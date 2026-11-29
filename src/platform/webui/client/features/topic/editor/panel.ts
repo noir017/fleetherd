@@ -1,5 +1,5 @@
 import { addDisposableListener, focusSafely } from '../../../base/dom.js';
-import { DisposableStore } from '../../../base/lifecycle.js';
+import { DisposableStore, MutableDisposable } from '../../../base/lifecycle.js';
 import {
   createMenu,
   openQuickPick,
@@ -80,6 +80,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
   private readonly _win: Window;
   private readonly _icons: TopicEditorIcons;
   private readonly _listeners = new DisposableStore();
+  private readonly _menuSelectionSub = new MutableDisposable();
   private _header: TopicHeaderController | null = null;
   private _messageMenu: MenuController | null = null;
   private _activeQuickPick: QuickPickController<string> | null = null;
@@ -336,6 +337,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
     }
     this._deps.onDispose?.(this);
     this._closeQuickPick();
+    this._menuSelectionSub.dispose();
     this._messageMenu?.dispose();
     this._messageMenu = null;
     this._header?.dispose();
@@ -433,6 +435,9 @@ export class TopicEditorPanel implements TopicEditorHandle {
       overlays: this._deps.overlays,
       align: 'start',
       className: 'wb-topic-message-menu',
+      onClose: () => {
+        this._menuSelectionSub.clear();
+      },
     });
     this._listeners.add(
       addDisposableListener(this.els.log, 'pointerdown', (ev: PointerEvent) => {
@@ -472,12 +477,12 @@ export class TopicEditorPanel implements TopicEditorHandle {
     this._listeners.add(addDisposableListener(this.els.log, 'touchcancel', onTouchEnd, { passive: true }));
     this._listeners.add(
       addDisposableListener(this.els.log, 'contextmenu', (ev: MouseEvent) => {
-        if (this._isTouchContextMenu(ev)) return;
         const target = ev.target;
         if (!(target instanceof Element)) return;
         const msgEl = target.closest<HTMLElement>('[data-k]');
         if (!msgEl) return;
-        if (this._openMessageMenuForElement(msgEl, { x: ev.clientX, y: ev.clientY })) {
+        const isTouch = this._isTouchContextMenu(ev);
+        if (this._openMessageMenuForElement(msgEl, { x: ev.clientX, y: ev.clientY }, !isTouch) && !isTouch) {
           ev.preventDefault();
         }
       }),
@@ -514,6 +519,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
   private _openMessageMenuForElement(
     msgEl: HTMLElement,
     anchor: HTMLElement | { readonly x: number; readonly y: number },
+    focusMenu = true,
   ): boolean {
     if (!this._deps.getMessageMenuGroups || !this._messageMenu) return false;
     const messageKey = msgEl.getAttribute('data-k') ?? '';
@@ -521,18 +527,55 @@ export class TopicEditorPanel implements TopicEditorHandle {
       messageKey && typeof this._transcript?.getMessage === 'function'
         ? this._transcript.getMessage(messageKey)
         : undefined;
-    const selectedText = extractSelectedMessageText(msgEl, this._win);
+    const fullText = msg ? extractMessageMarkdown(msg, msgEl) : (msgEl.textContent ?? '').trim();
+    let latestSelectedText = extractSelectedMessageText(msgEl, this._win);
+    const captureSelection = (): string | undefined => {
+      const live = extractSelectedMessageText(msgEl, this._win);
+      if (live) latestSelectedText = live;
+      return latestSelectedText || undefined;
+    };
     const payload: MessageMenuTarget = {
       topicId: this._topicId,
       messageKey,
-      text: msg ? extractMessageMarkdown(msg, msgEl) : (msgEl.textContent ?? '').trim(),
-      selectedText: selectedText || undefined,
+      text: fullText,
+      get selectedText(): string | undefined {
+        return captureSelection();
+      },
       element: msgEl,
     };
     const groups = this._deps.getMessageMenuGroups(payload);
     const entries = buildMessageMenuEntries(groups, payload, (name) => this._resolveIcon(name));
     if (entries.length === 0) return false;
-    this._messageMenu.open(anchor, entries);
+    this._messageMenu.open(anchor, entries, undefined, { focus: focusMenu });
+    const menuSub = new DisposableStore();
+    menuSub.add(
+      addDisposableListener(this._doc, 'selectionchange', () => {
+        const live = extractSelectedMessageText(msgEl, this._win);
+        if (live) latestSelectedText = live;
+      }),
+    );
+    menuSub.add(
+      addDisposableListener(this._messageMenu.el, 'pointerdown', () => {
+        captureSelection();
+      }),
+    );
+    menuSub.add(
+      addDisposableListener(
+        this._messageMenu.el,
+        'touchstart',
+        () => {
+          captureSelection();
+        },
+        { passive: true },
+      ),
+    );
+    menuSub.add(
+      addDisposableListener(this._messageMenu.el, 'mousedown', (ev: MouseEvent) => {
+        captureSelection();
+        ev.preventDefault();
+      }),
+    );
+    this._menuSelectionSub.value = menuSub;
     return true;
   }
 

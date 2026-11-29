@@ -54,6 +54,10 @@ export interface MenuOptions {
   readonly onClose?: () => void;
 }
 
+export interface MenuOpenOptions {
+  readonly focus?: boolean;
+}
+
 export interface MenuController extends Disposable {
   readonly el: HTMLElement;
   isOpen(): boolean;
@@ -61,6 +65,7 @@ export interface MenuController extends Disposable {
     anchor: MenuAnchor,
     items: readonly MenuEntry[],
     onSelect?: (id: string, item: MenuActionItem) => void,
+    openOpts?: MenuOpenOptions,
   ): void;
   close(focusBack?: boolean): void;
   setAnchor(anchor: MenuAnchor): void;
@@ -231,6 +236,7 @@ export function createMenu(opts: MenuOptions = {}): MenuController {
     anchor: MenuAnchor,
     items: readonly MenuEntry[],
     onSelect?: (id: string, item: MenuActionItem) => void,
+    openOpts?: MenuOpenOptions,
   ): void => {
     if (isAnchorElement(currentAnchor) && currentAnchor !== anchor) {
       currentAnchor.setAttribute('aria-expanded', 'false');
@@ -252,7 +258,9 @@ export function createMenu(opts: MenuOptions = {}): MenuController {
         restoreFocus: () => (lastAnchorElement && lastAnchorElement.isConnected ? lastAnchorElement : null),
       });
     }
-    focusSafely(enabledButtons()[0]);
+    if (openOpts?.focus !== false) {
+      focusSafely(enabledButtons()[0]);
+    }
   };
 
   listeners.add(

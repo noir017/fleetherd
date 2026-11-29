@@ -301,6 +301,14 @@ export function attachLogEvents(
     store.add(attachMessageActionsTap(log, doc, deps.onToggleMessageActions));
   }
   store.add(
+    addDisposableListener(log, 'mousedown', (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('button[data-msg-act="copy"], button[data-msg-act="quote"], button[data-msg-act="more"]')) {
+        e.preventDefault();
+      }
+    }),
+  );
+  store.add(
     addDisposableListener(log, 'click', (e) => {
       const target = e.target instanceof Element ? e.target : null;
       if (!target) return;

@@ -277,6 +277,42 @@ describe('createTranscriptController', () => {
     h.controller.dispose();
   });
 
+  it('copies and quotes selected text from inline message action buttons when selection is inside the message', () => {
+    const h = makeHarness();
+    h.controller.attachEvents(document);
+    h.controller.upsert({
+      id: 'a2',
+      html: '<p>Alpha beta gamma</p>',
+      at: 100,
+    });
+
+    const msgEl = h.log.querySelector<HTMLElement>('[data-k="2:a2"]')!;
+    const toolbar = msgEl.querySelector<HTMLElement>('.msg-actions')!;
+    const copyBtn = toolbar.querySelector<HTMLButtonElement>('[data-msg-act="copy"]')!;
+    const quoteBtn = toolbar.querySelector<HTMLButtonElement>('[data-msg-act="quote"]')!;
+
+    const mdEv = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    copyBtn.dispatchEvent(mdEv);
+    expect(mdEv.defaultPrevented).toBe(true);
+
+    const textNode = msgEl.querySelector('p')!.firstChild!;
+    const range = document.createRange();
+    range.setStart(textNode, 6);
+    range.setEnd(textNode, 10); // "beta"
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    copyBtn.click();
+    expect(h.spies.copied).toEqual(['beta']);
+
+    quoteBtn.click();
+    expect(h.spies.quoteToComposer).toHaveBeenCalledWith('> beta\n\n');
+
+    sel.removeAllRanges();
+    h.controller.dispose();
+  });
+
   it('renders turn-changes side-by-side diff button and toggles busy state on click', async () => {
     const h = makeHarness();
     let resolveDiff!: () => void;

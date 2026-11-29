@@ -252,11 +252,15 @@ function registerMessageMenus(ctx: PluginContext, deps: TopicPluginDeps): void {
     icon: 'undo',
     group: '1_clipboard',
     order: 20,
-    when: (target) => Boolean(asMessageTarget(target)?.text),
+    when: (target) => {
+      const msg = asMessageTarget(target);
+      return Boolean(msg?.selectedText || msg?.text);
+    },
     run: (target) => {
       const msg = asMessageTarget(target);
-      if (!msg?.text) return;
-      const quoted = formatQuoteReply(msg.text);
+      const toQuote = msg?.selectedText || msg?.text;
+      if (!toQuote) return;
+      const quoted = formatQuoteReply(toQuote);
       if (quoted) ctx.topics.insertIntoComposer(msg.topicId, quoted);
     },
   });

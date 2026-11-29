@@ -7,7 +7,12 @@ import { text } from '../../../services/api.js';
 import { createCodeBlocksController, type CodeBlocksController } from './code-blocks.js';
 import { attachLogEvents, postButton } from './events.js';
 import { clock, failedActions, renderMsgMarkup, stuck } from './markup.js';
-import { extractMessageMarkdown, formatQuoteReply, polishLabel } from './message-actions.js';
+import {
+  extractMessageMarkdown,
+  extractSelectedMessageText,
+  formatQuoteReply,
+  polishLabel,
+} from './message-actions.js';
 import { createScrollManager, type ScrollManager } from './scroll.js';
 import type {
   CodeViewModule,
@@ -665,7 +670,8 @@ class TranscriptControllerImpl implements TranscriptController {
     const m = this._msgAt(key);
     const el = this._deps.getEls()[key] ?? btn.closest<HTMLElement>('[data-k]');
     if (action === 'copy') {
-      const md = extractMessageMarkdown(m, el);
+      const selected = el ? extractSelectedMessageText(el) : '';
+      const md = selected || extractMessageMarkdown(m, el);
       if (!md) return;
       const icons = this._deps.getIcons().icon;
       this._deps.copyText(md, (ok) => {
@@ -687,7 +693,8 @@ class TranscriptControllerImpl implements TranscriptController {
       return;
     }
     if (action === 'quote') {
-      const md = extractMessageMarkdown(m, el);
+      const selected = el ? extractSelectedMessageText(el) : '';
+      const md = selected || extractMessageMarkdown(m, el);
       const quoted = formatQuoteReply(md);
       if (quoted) this._deps.quoteToComposer?.(quoted);
       return;

@@ -630,7 +630,7 @@ describe('features/topic/plugin', () => {
     h.overlays.dispose();
   });
 
-  it('does not intercept touch contextmenu, keeps mouse right-click, and copies selected text when inside the message', async () => {
+  it('keeps touch text selection while opening message menu and copies/quotes live selected text', async () => {
     const t1: TopicInfo = { id: 't-sel', title: 'Selection topic', lastAt: 1000, live: true };
     const h = makeHarness([t1]);
     const copied: string[] = [];
@@ -640,6 +640,9 @@ describe('features/topic/plugin', () => {
         registry: h.registry,
         overlays: h.overlays,
         copyText: (text) => copied.push(text),
+        onRegisterInsertHandler: (fn) => {
+          h.insertHandler = fn;
+        },
       }),
       { builtin: true },
     );
@@ -672,15 +675,31 @@ describe('features/topic/plugin', () => {
     panel.els.log.appendChild(msg2);
 
     const msgMenu = document.querySelector<HTMLElement>('.wb-topic-message-menu')!;
+    const sel = window.getSelection()!;
 
-    // 1. Touch contextmenu carrying pointerType='touch' must not be preventDefault'd or open custom menu.
+    // 1. Touch contextmenu carrying pointerType='touch' must not preventDefault (preserving native selection)
+    //    and opens the menu without stealing focus; dragging selection handles updates both Copy and Quote.
     const touchEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 30 });
     Object.defineProperty(touchEv, 'pointerType', { value: 'touch' });
     msg1.querySelector('p')!.dispatchEvent(touchEv);
     expect(touchEv.defaultPrevented).toBe(false);
+    expect(msgMenu.hidden).toBe(false);
+    expect(msgMenu.contains(document.activeElement)).toBe(false);
+
+    // Simulate dragging selection handles AFTER the bottom menu opened, then tapping Quote.
+    const pText = msg1.querySelector('p')!.firstChild!;
+    const touchRange = document.createRange();
+    touchRange.setStart(pText, 6);
+    touchRange.setEnd(pText, 10); // "beta"
+    sel.removeAllRanges();
+    sel.addRange(touchRange);
+    document.dispatchEvent(new Event('selectionchange'));
+    msgMenu.querySelector<HTMLButtonElement>('[data-menu-id="topic.message.quote"]')?.click();
+    expect(panel.els.input.value).toBe('> beta\n\n');
     expect(msgMenu.hidden).toBe(true);
 
-    // 2. Touch contextmenu without pointerType (e.g. Firefox/WebKit) after a touch pointerdown must also pass through.
+    // 2. Touch contextmenu without pointerType (e.g. WebView/WebKit) after a touch pointerdown also preserves native selection.
+    sel.removeAllRanges();
     const touchDown = new Event('pointerdown', { bubbles: true });
     Object.defineProperty(touchDown, 'pointerType', { value: 'touch' });
     Object.defineProperty(touchDown, 'pointerId', { value: 7 });
@@ -688,7 +707,8 @@ describe('features/topic/plugin', () => {
     const fallbackTouchCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 30 });
     msg1.querySelector('p')!.dispatchEvent(fallbackTouchCtx);
     expect(fallbackTouchCtx.defaultPrevented).toBe(false);
-    expect(msgMenu.hidden).toBe(true);
+    expect(msgMenu.hidden).toBe(false);
+    expect(msgMenu.contains(document.activeElement)).toBe(false);
 
     // 3. Mouse right-click after a touch interaction still opens the custom menu and prevents default.
     const mouseDown = new Event('pointerdown', { bubbles: true });
@@ -708,11 +728,9 @@ describe('features/topic/plugin', () => {
     expect(copied[0]).toContain('Delta epsilon');
 
     // 5. With selection inside a single text node of msg1, Copy copies only that slice.
-    const pText = msg1.querySelector('p')!.firstChild!;
     const r1 = document.createRange();
     r1.setStart(pText, 6);
     r1.setEnd(pText, 10); // "beta"
-    const sel = window.getSelection()!;
     sel.removeAllRanges();
     sel.addRange(r1);
 
@@ -725,6 +743,17 @@ describe('features/topic/plugin', () => {
     sel.removeAllRanges();
     msgMenu.querySelector<HTMLButtonElement>('[data-menu-id="topic.message.copy"]')?.click();
     expect(copied[1]).toBe('beta');
+
+    // 5b. With selection inside msg1, Quote quotes only the selected slice even if selection collapses on click.
+    panel.els.input.value = '';
+    sel.removeAllRanges();
+    sel.addRange(r1);
+    const mouseCtxQuote = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 25, clientY: 35 });
+    Object.defineProperty(mouseCtxQuote, 'pointerType', { value: 'mouse' });
+    msg1.querySelector('p')!.dispatchEvent(mouseCtxQuote);
+    sel.removeAllRanges();
+    msgMenu.querySelector<HTMLButtonElement>('[data-menu-id="topic.message.quote"]')?.click();
+    expect(panel.els.input.value).toBe('> beta\n\n');
 
     // 6. Selection spanning paragraph + code block + next paragraph keeps newlines/code and strips UI chrome (Wrap/Copy/lang).
     const r2 = document.createRange();
