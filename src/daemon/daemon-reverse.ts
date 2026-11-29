@@ -17,6 +17,7 @@ import {
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId } from '../types.js';
 import { sendBytesAsFile } from './agent-files.js';
+import { deliverCrossSession } from './cross-session.js';
 import { RELOAD_POD_TIMEOUT_MS, type DaemonContext } from './daemon-context.js';
 import { skillHarnessOf } from './managed-skills.js';
 import { addPod, gatewayKeyLine, removePod } from './pod-admin.js';
@@ -71,6 +72,7 @@ export const COORDINATION_WRITE_ACTIONS: ReadonlySet<IpcAction['kind']> = new Se
   'delete',
   'create-thread',
   'ask',
+  'sessions-send',
 ]);
 
 const SESSIONS_QUERY_KINDS = {
@@ -79,7 +81,8 @@ const SESSIONS_QUERY_KINDS = {
   'sessions-list': true,
 } as const satisfies Partial<Record<IpcAction['kind'], true>>;
 export type SessionsQuery = Extract<IpcAction, { kind: keyof typeof SESSIONS_QUERY_KINDS }>;
-const isSessionsQuery = (a: IpcAction): a is SessionsQuery => a.kind in SESSIONS_QUERY_KINDS;
+type SessionsAction = SessionsQuery | Extract<IpcAction, { kind: 'sessions-send' }>;
+const isSessionsAction = (a: IpcAction): a is SessionsAction => a.kind in SESSIONS_QUERY_KINDS || a.kind === 'sessions-send';
 
 type TaskAction = Extract<IpcAction, { kind: `task-${string}` }>;
 const isTaskAction = (a: IpcAction): a is TaskAction => a.kind.startsWith('task-');
@@ -102,6 +105,7 @@ export type ReverseDeps = Pick<
   | 'voice'
   | 'schedules'
   | 'delegation'
+  | 'crossSessionGuard'
   | 'externalTopics'
   | 'skillsRepo'
   | 'skillLibrary'
@@ -119,12 +123,14 @@ export class DaemonReverse {
    */
   private lastResolvedConversationId: ConversationId | undefined;
   private lastResolvedPlatform: string | undefined;
+  private lastResolvedExternal = false;
 
   constructor(private readonly ctx: ReverseDeps) {}
 
-  setResolved(conversationId: ConversationId | undefined, platform: string | undefined): void {
+  setResolved(conversationId: ConversationId | undefined, platform: string | undefined, external = false): void {
     this.lastResolvedConversationId = conversationId;
     this.lastResolvedPlatform = platform;
+    this.lastResolvedExternal = external;
   }
 
   /** Run a reverse command on behalf of a trusted external MCP caller with an explicit resolved target. */
@@ -132,7 +138,7 @@ export class DaemonReverse {
     action: IpcAction,
     target: { conversationId?: ConversationId; platformId: string; address: ConversationAddress }
   ): Promise<unknown> {
-    this.setResolved(target.conversationId, target.platformId);
+    this.setResolved(target.conversationId, target.platformId, true);
     return this.handleReverse(action, target.address);
   }
 
@@ -176,10 +182,13 @@ export class DaemonReverse {
     // Resolve BEFORE any await: the scratch slots are only synchronously valid.
     const { id: platformId, adapter: platform } = this.reverseAdapter();
     const conversation = this.lastResolvedConversationId;
+    const external = this.lastResolvedExternal;
     // Mark the conversation active on reverse commands so background jobs reporting between turns aren't idle-reclaimed.
     if (this.lastResolvedConversationId) this.ctx.registry.touch(this.lastResolvedConversationId);
     if (isTaskAction(action)) return this.ctx.delegation.handle(conversation, action);
-    if (isSessionsQuery(action)) return this.handleSessionsQuery(action, this.isPrivateCaller(conversation));
+    if (isSessionsAction(action)) {
+      return this.dispatchSessions(action, { conversationId: conversation, platformId, adapter: platform, address, external });
+    }
     if (isGatewayQuery(action)) return this.handleGatewayQuery(action, address);
     this.assertAgentMayWrite(platformId, address, action);
     switch (action.kind) {
@@ -227,6 +236,14 @@ export class DaemonReverse {
         throw new Error(`unknown reverse command: ${JSON.stringify(_exhaustive)}`);
       }
     }
+  }
+
+  private dispatchSessions(
+    action: SessionsAction,
+    source: { conversationId: ConversationId | undefined; platformId: string; adapter: PlatformAdapter; address: ConversationAddress; external: boolean }
+  ): unknown {
+    if (action.kind === 'sessions-send') return deliverCrossSession(this.ctx, action, source);
+    return this.handleSessionsQuery(action, this.isPrivateCaller(source.conversationId));
   }
 
   async handleGatewayQuery(action: GatewayQuery, address: ConversationAddress): Promise<unknown> {

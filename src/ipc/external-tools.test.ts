@@ -163,6 +163,10 @@ describe('externalAction: sessions', () => {
     expect(() => externalAction('sessions', { action: 'search', query: 'x', session: '#1' })).toThrow(/session does not apply to search/);
     expect(() => externalAction('sessions', { action: 'read', session: '#1', reply: true, limit: 5 })).toThrow(/--reply selects one turn/);
     expect(() => externalAction('sessions', { action: 'delete', session: '#1' })).toThrow(/action must be one of list, search, read/);
+    // Untrusted callers cannot use sessions send.
+    expect(() => externalAction('sessions', { action: 'send', session: 'web:main/2e233c24', text: 'hi' })).toThrow(
+      /action must be one of list, search, read/
+    );
     // Filled-in blanks are ignored as absent.
     expect(externalAction('sessions', { action: 'list', query: '', session: null })).toEqual({
       kind: 'sessions',
@@ -301,6 +305,20 @@ describe('externalToolDefinition', () => {
       kind: 'reverse',
       action: { kind: 'reload-config' },
     });
+    expect(
+      externalAction(
+        'sessions',
+        { action: 'send', topic: 'web:main/aaaaaaaa', session: 'web:main/bbbbbbbb', text: 'Ready to merge' },
+        trusted
+      )
+    ).toEqual({
+      kind: 'reverse',
+      topic: 'web:main/aaaaaaaa',
+      action: { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'Ready to merge' },
+    });
+    expect(() => externalAction('sessions', { action: 'send', session: '#12', text: '   ' }, trusted)).toThrow(/non-empty text/);
+    expect((externalToolDefinition('sessions', trusted).annotations as { readOnlyHint?: boolean }).readOnlyHint).toBe(false);
+    expect((externalToolDefinition('sessions').annotations as { readOnlyHint?: boolean }).readOnlyHint).toBe(true);
     for (const tool of ['schedule', 'send_file', 'messages', 'gateway'] as const) {
       expect(() => externalAction(tool, { action: 'list' })).toThrow(/requires a trusted caller/);
     }

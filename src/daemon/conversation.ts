@@ -1142,7 +1142,12 @@ export class ConversationRegistry {
     address: ConversationAddress,
     text: string,
     header: string,
-    opts: { queue?: boolean; forward?: { heading: string; text: string } } = {}
+    opts: {
+      queue?: boolean;
+      forward?: { heading: string; text: string };
+      promptText?: string;
+      onPosted?: (messageId: string) => void;
+    } = {}
   ): Promise<'started' | 'joined' | 'queued'> {
     return this.delegation.handTo(key, platformId, address, text, header, opts);
   }

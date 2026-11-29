@@ -363,7 +363,14 @@ export class ConversationDelegation {
     address: ConversationAddress,
     text: string,
     header: string,
-    opts: { queue?: boolean; forward?: { heading: string; text: string } } = {}
+    opts: {
+      queue?: boolean;
+      forward?: { heading: string; text: string };
+      /** Optional prompt text sent to the agent instead of `text` (avoids duplicating `header` in chat). */
+      promptText?: string;
+      /** Invoked with the posted chat message id once the dispatch message lands. */
+      onPosted?: (messageId: string) => void;
+    } = {}
   ): Promise<'started' | 'joined' | 'queued'> {
     const agentId = this.ctx.boundAgentOf(key);
     if (!agentId || !findAgent(this.ctx.config, agentId)) throw new Error('nobody answers that conversation yet; open it with task-new');
@@ -377,28 +384,50 @@ export class ConversationDelegation {
     }
     if (!text && !opts.forward) throw new Error('nothing to send');
     const posted = await adapter.sendMessage(address, text ? `${header}\n\n${text}` : header, { kind: 'dispatch' });
+    opts.onPosted?.(posted.messageId);
     const busy = !state.merger.isIdle();
     const joins = !opts.queue && busy && this.turns.runner.canSteer(key);
     this.turns.outcomes.personActed(key);
     this.ctx.touch(key);
     state.reclaimOnIdle = false;
-    const msg = {
-      conversation: {
-        platform: platformId,
-        channel: address.channel,
-        ...(address.thread ? { thread: address.thread } : {}),
-        kind: 'direct' as const,
-        user: DELEGATE_SENDER,
-      },
+    const msg = buildHandToMessage({
+      platformId,
+      address,
       messageId: posted.messageId,
-      content: [text, opts.forward ? `${opts.forward.heading}\n\n${opts.forward.text}` : ''].filter(Boolean).join('\n\n'),
+      body: opts.promptText ?? text,
+      forward: opts.forward,
       timestamp: this.ctx.clock.now(),
       immediate: !opts.queue,
-    };
+    });
     if (opts.queue) state.merger.queueBehind(msg);
     else void state.merger.ingest(msg);
     return !busy ? 'started' : joins ? 'joined' : 'queued';
   }
+}
+
+function buildHandToMessage(opts: {
+  platformId: string;
+  address: ConversationAddress;
+  messageId: string;
+  body: string;
+  forward?: { heading: string; text: string };
+  timestamp: number;
+  immediate: boolean;
+}): InboundMessage {
+  const parts = [opts.body, opts.forward ? `${opts.forward.heading}\n\n${opts.forward.text}` : ''].filter(Boolean);
+  return {
+    conversation: {
+      platform: opts.platformId,
+      channel: opts.address.channel,
+      ...(opts.address.thread ? { thread: opts.address.thread } : {}),
+      kind: 'direct',
+      user: DELEGATE_SENDER,
+    },
+    messageId: opts.messageId,
+    content: parts.join('\n\n'),
+    timestamp: opts.timestamp,
+    immediate: opts.immediate,
+  };
 }
 
 /** A task's directory as named: absolute, `~`-relative, or a name inside the agent's root (what task-agents lists). */
