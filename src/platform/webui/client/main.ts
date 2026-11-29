@@ -20,6 +20,7 @@ import type { TopicEditorElements, TopicEditorHandle } from './features/topic/ed
 import { stClock } from './features/topic/status/index.js';
 import type { HandoffAction, LaunchChoice, TranscriptMessage, WorkdirScreen } from './features/topic/transcript/index.js';
 import { isRowCurrent, type TopicSnapshotPayload } from './features/topics/index.js';
+import { subtreeOf } from './features/topics/tree.js';
 import { applyDomI18n, getLocale, initLocale, onLocaleChange, setLocale, t as tr } from './i18n/index.js';
 import { getTheme, setTheme } from './theme.js';
 import type { TopicInfo } from './plugins/api.js';
@@ -1164,7 +1165,11 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
         await post('api/topics/promote', { topic: id }, 0);
       },
       onEndTopic: async (id) => {
-        await post('api/send', { topic: id, text: '/kill' }, 0);
+        const ids = subtreeOf(id, state.topics)
+          .filter((t) => Boolean(t.live))
+          .map((t) => t.id);
+        if (ids.length === 0) return;
+        await post('api/topics/kill', { topic: id, topics: ids }, 0);
       },
       onDeleteTopic: (id) => deleteTopic(rt, id),
       onMarkAllRead: (visible) => {

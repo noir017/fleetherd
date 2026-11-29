@@ -226,6 +226,7 @@ describe('wb2 topics alignment', () => {
   it('supports mobile left-swipe actions and long-press bottom sheet (?m#sheet-row)', async () => {
     vi.useFakeTimers();
     const onStarTopic = vi.fn();
+    const onEndTopic = vi.fn();
     const t = makeTopic({
       id: 'm1',
       title: 'Mobile topic',
@@ -234,23 +235,53 @@ describe('wb2 topics alignment', () => {
       running: true,
       live: true,
     });
-    const h = setupWorkbenchTopics([t], '', { mobile: true, extraDeps: { onStarTopic } });
+    const idle = makeTopic({
+      id: 'm2',
+      title: 'Idle topic',
+      running: false,
+      live: false,
+    });
+    const h = setupWorkbenchTopics([t, idle], '', { mobile: true, extraDeps: { onStarTopic, onEndTopic } });
     const view = await h.mountView();
 
     const row = view.element.querySelector<HTMLElement>('[data-topic="m1"]')!;
     const wrap = row.closest<HTMLElement>('.wb-topic-swipe-wrap')!;
 
-    // Left-swipe reveals swipe actions
+    // Left-swipe reveals Star | Stop | More (without Delete)
     const PointerEv = typeof PointerEvent !== 'undefined' ? PointerEvent : MouseEvent;
     row.dispatchEvent(new PointerEv('pointerdown', { bubbles: true, clientX: 300, clientY: 100 }));
     document.dispatchEvent(new PointerEv('pointermove', { bubbles: true, clientX: 140, clientY: 102 }));
     document.dispatchEvent(new PointerEv('pointerup', { bubbles: true, clientX: 140, clientY: 102 }));
     expect(wrap.classList.contains('is-swiped')).toBe(true);
+    const swipeActs = Array.from(wrap.querySelectorAll<HTMLButtonElement>('[data-swipe-act]')).map((b) => b.getAttribute('data-swipe-act'));
+    expect(swipeActs).toEqual(['star', 'stop', 'more']);
 
     // Clicking Star swipe action stars the topic and closes swipe
     wrap.querySelector<HTMLButtonElement>('[data-swipe-act="star"]')!.click();
     expect(onStarTopic).toHaveBeenCalledWith('m1', true);
     expect(wrap.classList.contains('is-swiped')).toBe(false);
+
+    // Clicking Stop swipe action on a live topic ends the agent and closes swipe
+    row.dispatchEvent(new PointerEv('pointerdown', { bubbles: true, clientX: 300, clientY: 100 }));
+    document.dispatchEvent(new PointerEv('pointermove', { bubbles: true, clientX: 140, clientY: 102 }));
+    document.dispatchEvent(new PointerEv('pointerup', { bubbles: true, clientX: 140, clientY: 102 }));
+    const stopBtn = wrap.querySelector<HTMLButtonElement>('[data-swipe-act="stop"]')!;
+    expect(stopBtn.disabled).toBe(false);
+    stopBtn.click();
+    expect(onEndTopic).toHaveBeenCalledWith('m1');
+    expect(wrap.classList.contains('is-swiped')).toBe(false);
+
+    // Idle topic without live process disables Stop and ignores clicks
+    const idleRow = view.element.querySelector<HTMLElement>('[data-topic="m2"]')!;
+    const idleWrap = idleRow.closest<HTMLElement>('.wb-topic-swipe-wrap')!;
+    idleRow.dispatchEvent(new PointerEv('pointerdown', { bubbles: true, clientX: 300, clientY: 100 }));
+    document.dispatchEvent(new PointerEv('pointermove', { bubbles: true, clientX: 140, clientY: 102 }));
+    document.dispatchEvent(new PointerEv('pointerup', { bubbles: true, clientX: 140, clientY: 102 }));
+    const idleStopBtn = idleWrap.querySelector<HTMLButtonElement>('[data-swipe-act="stop"]')!;
+    expect(idleStopBtn.disabled).toBe(true);
+    idleStopBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(onEndTopic).toHaveBeenCalledTimes(1);
+    expect(idleWrap.classList.contains('is-swiped')).toBe(true);
 
     // Long-press opens bottom action sheet without Open in new tab
     row.dispatchEvent(new PointerEv('pointerdown', { bubbles: true, clientX: 120, clientY: 100 }));

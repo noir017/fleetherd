@@ -151,7 +151,7 @@ new topic beside it — see [`/fork`](chat-commands.md#forking-a-topic-fork)), *
 **Delete topic** (red, with the same confirmation as before). **End agent** ends the process behind this topic and
 every sub-agent topic under it as soon as it is clicked — the item reads **End agent + N
 sub-agents** when there are any, so how far it reaches is on screen before you press it, and a
-running turn is interrupted on purpose. Every conversation is kept, and the next message resumes it. A starred row shows a
+running turn is interrupted on purpose. Every conversation is kept, and the next message resumes it. On mobile (`< 640px`), swiping a topic row left reveals **Star**/**Unstar**, **Stop** (red, matching **End agent** for the topic and its live sub-agents, and disabled when neither has a live process), and **More** (which opens the bottom action sheet with **Delete topic** and the rest of the row actions; long-pressing the row opens the same sheet). A starred row shows a
 lit star at its end even when you are not hovering: a marker, not a button. Drag its right
 edge to make it wider or narrower — the width is kept in this browser — and double-click the edge
 for the default. On a narrow screen it becomes a drawer. Above the list, a search field and

@@ -408,7 +408,7 @@ export const zhCN = {
   'topics.confirmBatchDeleteTitle': '删除 {count} 个话题？',
   'topics.swipeStar': '收藏',
   'topics.swipeUnstar': '取消收藏',
+  'topics.swipeStop': '停止',
   'topics.swipeMore': '更多',
-  'topics.swipeDelete': '删除',
   'topics.statusIdle': '空闲',
 } as const satisfies Record<MessageKey, string>;

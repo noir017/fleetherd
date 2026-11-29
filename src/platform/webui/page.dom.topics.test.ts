@@ -1091,3 +1091,52 @@ describe('webui page: promote sub-agent topic to main topic', () => {
     expect(h.calls.find((c) => c.path === 'api/topics/promote')?.body).toEqual({ topic: child.id });
   });
 });
+
+describe('webui page: mobile topic swipe stop button', () => {
+  const PARENT = 'a1b2c3d4';
+  const CHILD = 'b2c3d4e5';
+  const IDLE = 'c3d4e5f6';
+
+  it('renders Star | Stop | More, posts api/topics/kill for live subtree, and disables Stop when idle', async () => {
+    const now = Date.now();
+    const h = await open({
+      width: 390,
+      height: 844,
+      replies: { 'api/topics/kill': { results: [] } },
+    });
+    await h.emit(
+      sync(PARENT, [], [PARENT, CHILD, IDLE], {
+        topics: [
+          { id: PARENT, title: 'Parent task', lastAt: now, running: false, live: true },
+          { id: CHILD, title: 'Subtask', parent: PARENT, lastAt: now - 1000, running: true, live: true },
+          { id: IDLE, title: 'Idle task', lastAt: now - 2000, running: false, live: false },
+        ],
+      }),
+    );
+
+    await h.click('#expand-sidebar');
+    await until('mobile topic list renders', () =>
+      Boolean(h.doc.querySelector(`.wb-topic-swipe-wrap[data-swipe-wrap="${PARENT}"]`)),
+    );
+    const parentWrap = h.doc.querySelector<HTMLElement>(`.wb-topic-swipe-wrap[data-swipe-wrap="${PARENT}"]`)!;
+    const acts = Array.from(parentWrap.querySelectorAll<HTMLButtonElement>('[data-swipe-act]')).map((b) =>
+      b.getAttribute('data-swipe-act'),
+    );
+    expect(acts).toEqual(['star', 'stop', 'more']);
+
+    const stopBtn = parentWrap.querySelector<HTMLButtonElement>('[data-swipe-act="stop"]')!;
+    expect(stopBtn.disabled).toBe(false);
+    stopBtn.click();
+    await until('api/topics/kill is posted', () => h.calls.some((c) => c.path === 'api/topics/kill'));
+    const killCall = h.calls.find((c) => c.path === 'api/topics/kill');
+    expect(killCall?.body).toEqual({ topic: PARENT, topics: [PARENT, CHILD] });
+
+    const idleStop = h.doc.querySelector<HTMLButtonElement>(
+      `.wb-topic-swipe-wrap[data-swipe-wrap="${IDLE}"] [data-swipe-act="stop"]`,
+    )!;
+    expect(idleStop.disabled).toBe(true);
+    idleStop.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true }));
+    await tick();
+    expect(h.calls.filter((c) => c.path === 'api/topics/kill')).toHaveLength(1);
+  });
+});

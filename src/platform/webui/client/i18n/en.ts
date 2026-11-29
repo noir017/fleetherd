@@ -406,8 +406,8 @@ export const en = {
   'topics.confirmBatchDeleteTitle': 'Delete {count} topics?',
   'topics.swipeStar': 'Star',
   'topics.swipeUnstar': 'Unstar',
+  'topics.swipeStop': 'Stop',
   'topics.swipeMore': 'More',
-  'topics.swipeDelete': 'Delete',
   'topics.statusIdle': 'Idle',
 } as const;
 

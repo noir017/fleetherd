@@ -145,4 +145,36 @@ describe('topics/row-render', () => {
     expect(agentOnlyHtml).toContain('<span class="topic-hc h-claude" title="Agent: cc">cc</span>');
     expect(agentOnlyHtml).not.toContain('topic-sep');
   });
+
+  it('renders mobile swipe actions in Star | Stop | More order without Delete, disabling Stop when no live process exists', () => {
+    const liveTopic = makeTopic({ id: 'live1', title: 'Active', live: true });
+    const parentDead = makeTopic({ id: 'p1', title: 'Parent', live: false });
+    const childLive = makeTopic({ id: 'c1', title: 'Child', parent: 'p1', live: true });
+    const idleTopic = makeTopic({ id: 'idle1', title: 'Idle', live: false });
+    const topics = [liveTopic, parentDead, childLive, idleTopic];
+    const baseCtx = {
+      activeTopicId: '',
+      topics,
+      rowMenuKey: null,
+      icons: ICONS,
+      unreadOf: () => 0,
+      topicById: () => null,
+      offSince: () => 0,
+      offTitle: () => '',
+      now: 1_700_000_060_000,
+    };
+
+    const liveHtml = wbTopicRowHtml({ t: liveTopic, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, baseCtx);
+    const acts = Array.from(liveHtml.matchAll(/data-swipe-act="([^"]+)"/g), (m) => m[1]);
+    expect(acts).toEqual(['star', 'stop', 'more']);
+    expect(liveHtml).not.toContain('wb-swipe-del');
+    expect(liveHtml).not.toContain('data-swipe-act="delete"');
+    expect(liveHtml).toContain('<button type="button" class="wb-swipe-btn wb-swipe-stop" data-swipe-act="stop" data-swipe-id="live1" tabindex="-1"><svg>p</svg><span>Stop</span></button>');
+
+    const parentHtml = wbTopicRowHtml({ t: parentDead, depth: 0, kids: 1, shut: true, under: '' }, { attr: 'data-topic', menu: 'topic' }, baseCtx);
+    expect(parentHtml).toContain('<button type="button" class="wb-swipe-btn wb-swipe-stop" data-swipe-act="stop" data-swipe-id="p1" tabindex="-1"><svg>p</svg><span>Stop</span></button>');
+
+    const idleHtml = wbTopicRowHtml({ t: idleTopic, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, baseCtx);
+    expect(idleHtml).toContain('<button type="button" class="wb-swipe-btn wb-swipe-stop" data-swipe-act="stop" data-swipe-id="idle1" tabindex="-1" disabled><svg>p</svg><span>Stop</span></button>');
+  });
 });
