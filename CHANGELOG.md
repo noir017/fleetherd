@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.53.2] - 2026-11-29
+
 ### Fixed
 
 - **Message Copy and Quote Reply now honour active text selection, including after dragging selection handles on mobile.** `topic.message.quote` and the inline `.msg-actions` Copy/Quote buttons previously ignored `extractSelectedMessageText`, and the message menu only snapshotted selection when opened — so adjusting mobile selection handles after long-press fell back to the entire message. The message menu now opens on touch long-press without blocking native selection or stealing focus, tracks `selectionchange` while open, and feeds the live selected slice to both Copy and Quote Reply.
