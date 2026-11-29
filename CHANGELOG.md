@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.53.0] - 2026-11-29
+
 ### Added
 
 - **Promote a sub-agent topic to an independent main topic.** Writing directly in a sub-agent's
