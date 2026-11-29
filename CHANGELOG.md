@@ -5,6 +5,29 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Promote a sub-agent topic to an independent main topic.** Writing directly in a sub-agent's
+  topic kept reporting every finished turn back to its parent and waking the parent agent. Sub-agent
+  topics now offer **Promote to main topic** in the topic row menu (including the mobile More sheet)
+  and the topic header menu (`POST /api/topics/promote`), clearing the parent link, dropping any
+  pending parent update cards or active review loops for that topic, and leaving the conversation to
+  continue on its own.
+- **Cross-session message delivery via `fleetherd sessions send <target> <text>`.** Agents (and
+  `trusted: true` external MCP callers via `sessions` `send`) can now queue a one-way turn into
+  another conversation by topic key, short id, or `#sessionId` without creating a parent-child link
+  or waking the sender on reply. Delivery reuses `handTo()` with a single-line source header,
+  enforces self-send, coordination-topic, private-agent, and ping-pong rate/hop guards, and honours
+  the existing `delegation.confirm` gate.
+
+### Changed
+
+- **Mobile topic swipe actions now show Star, Stop, and More (Delete lives in More only).** Swiping
+  a topic row on mobile previously exposed Delete on the far right where it was easy to tap by
+  mistake. The swipe tray now orders **Star | Stop | More**, with **Stop** ending live agents in the
+  topic's subtree (`POST /api/topics/kill`, disabled when idle) and Delete kept inside the More
+  action sheet.
+
 ## [3.52.0] - 2026-11-28
 
 ### Added
