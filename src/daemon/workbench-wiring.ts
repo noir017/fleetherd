@@ -41,6 +41,7 @@ export interface WorkbenchWiringDeps {
   readonly skillsRepo: SkillsRepo;
   readonly voice: VoiceIntake;
   readonly killTopicTree: (ref: ConversationRef, confirmed: ReadonlySet<string>) => TopicKillResult[];
+  readonly promoteTopic: (ref: ConversationRef) => void;
   readonly notifySkillArchived: (skill: SkillRecord) => void;
 }
 
@@ -50,6 +51,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   wb.useLivenessLookup((ref) => deps.registry.liveForRef(ref));
   wb.useIdleReclaim((ref) => deps.registry.reclaimIdleForRef(ref));
   wb.useTopicKill((ref, confirmed) => deps.killTopicTree(ref, confirmed));
+  wb.useTopicPromote((ref) => deps.promoteTopic(ref));
   wb.useScheduleLookup((ref) => deps.schedules?.targets(ref) ?? false);
 
   const schedulePanel = buildSchedulePanel(deps);

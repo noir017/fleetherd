@@ -2549,6 +2549,42 @@ describe('WebRoom: ending a topic and the topics under it', () => {
   });
 });
 
+describe('WebRoom: promoting a sub-agent topic to a main topic', () => {
+  it('clears parent, notifies delegation hook, announces topics, and emits room listener event', () => {
+    const { room, topic, seen, list } = attached();
+    const child = room.createTopic('sub', topic);
+    const promotedRefs: string[] = [];
+    const listenerEvents: unknown[] = [];
+    room.useTopicPromote((ref) => promotedRefs.push(ref.thread ?? ''));
+    room.onRoomEvent('topic', (payload) => listenerEvents.push(payload));
+    seen.length = 0;
+
+    expect(room.promoteTopic('ffffffff')).toBe(false);
+    expect(room.promoteTopic(child.id)).toBe(true);
+
+    expect(promotedRefs).toEqual([child.id]);
+    expect(listEvents(seen)).toHaveLength(1);
+    expect(list().find((t) => t.id === child.id)?.parent).toBeUndefined();
+    expect(listenerEvents).toEqual([{ action: 'promoted', topicId: child.id }]);
+  });
+
+  it('still promotes and announces when the daemon hook throws', () => {
+    const { room, topic, list } = attached();
+    const child = room.createTopic('sub', topic);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    room.useTopicPromote(() => {
+      throw new Error('delegation unavailable');
+    });
+    try {
+      expect(room.promoteTopic(child.id)).toBe(true);
+      expect(list().find((t) => t.id === child.id)?.parent).toBeUndefined();
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 describe('WebRoom: a full topic list makes room instead of refusing', () => {
   afterEach(() => vi.restoreAllMocks());
 

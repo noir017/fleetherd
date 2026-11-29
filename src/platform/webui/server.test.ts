@@ -1963,6 +1963,59 @@ describe('webui server: traffic', () => {
     });
   });
 
+  describe('promoting a sub-agent topic', () => {
+    it('clears parent, notifies the daemon hook, and answers 200', async () => {
+      const { base, room, topic } = await boot();
+      const cookie = await signIn(base);
+      const child = room.createTopic('sub', topic);
+      const promoted: string[] = [];
+      room.useTopicPromote((ref) => promoted.push(ref.thread ?? ''));
+
+      const res = await fetch(`${base}/api/topics/promote`, {
+        method: 'POST',
+        headers: { ...JSON_HEADERS, cookie },
+        body: JSON.stringify({ topic: child.id }),
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      expect(promoted).toEqual([child.id]);
+      expect(room.topics.get(child.id)?.parent).toBeUndefined();
+    });
+
+    it('answers 404 for an unknown topic and 400 for malformed bodies', async () => {
+      const { base } = await boot();
+      const cookie = await signIn(base);
+      const notFound = await fetch(`${base}/api/topics/promote`, {
+        method: 'POST',
+        headers: { ...JSON_HEADERS, cookie },
+        body: JSON.stringify({ topic: 'deadbeef' }),
+      });
+      expect(notFound.status).toBe(404);
+
+      for (const bad of [{ topic: '../etc' }, { topic: 'a1b2c3d4', extra: true }, {}]) {
+        const res = await fetch(`${base}/api/topics/promote`, {
+          method: 'POST',
+          headers: { ...JSON_HEADERS, cookie },
+          body: JSON.stringify(bad),
+        });
+        expect(res.status).toBe(400);
+      }
+    });
+
+    it('is behind the session, and refuses another origin', async () => {
+      const { base, topic } = await boot();
+      const body = JSON.stringify({ topic });
+      expect((await fetch(`${base}/api/topics/promote`, { method: 'POST', headers: JSON_HEADERS, body })).status).toBe(401);
+      const cookie = await signIn(base);
+      const res = await fetch(`${base}/api/topics/promote`, {
+        method: 'POST',
+        headers: { ...JSON_HEADERS, cookie, origin: 'https://evil.example' },
+        body,
+      });
+      expect(res.status).toBe(403);
+    });
+  });
+
   describe('scheduled tasks', () => {
     const task: SchedulePanelTask = {
       id: 'a1b2c3',

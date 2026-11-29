@@ -584,6 +584,8 @@ export class WebRoom {
   private idleReclaim: ((ref: ConversationRef) => boolean) | null = null;
   /** Likewise, but broader: ends a topic's agent and every agent under it. See `killTopic`. */
   private topicKill: ((ref: ConversationRef, confirmed: ReadonlySet<string>) => TopicKillResult[]) | null = null;
+  /** Notifies the daemon when a sub-agent topic is promoted to a main topic. See `promoteTopic`. */
+  private topicPromote: ((ref: ConversationRef) => void) | null = null;
   /** Likewise — see `useAgentCatalog`. Only ever read for a sync of an empty room. */
   private catalog: ((ref: ConversationRef) => AgentCatalog | undefined) | null = null;
   /** Bind a new/empty topic's agent and working directory in one step. */
@@ -745,6 +747,21 @@ export class WebRoom {
     if (!this.topics.star(id, on)) return false;
     this.announceTopics();
     this.notifyRoomListeners('topic', { action: 'starred', topicId: id, starred: on });
+    return true;
+  }
+
+  /** Detach a sub-agent topic from its parent, notify delegation to drop pending state, and announce. */
+  promoteTopic(id: string): boolean {
+    if (!this.topics.promote(id)) return false;
+    if (this.topicPromote) {
+      try {
+        this.topicPromote(this.conversation(id));
+      } catch (e) {
+        console.warn(`[webui] could not notify delegation of promoted topic ${id}:`, e instanceof Error ? e.message : e);
+      }
+    }
+    this.announceTopics();
+    this.notifyRoomListeners('topic', { action: 'promoted', topicId: id });
     return true;
   }
 
@@ -1495,6 +1512,11 @@ export class WebRoom {
   /** Accept the daemon's way of ending a topic's agent and every agent under it — see `killTopic`. */
   useTopicKill(kill: (ref: ConversationRef, confirmed: ReadonlySet<string>) => TopicKillResult[]): void {
     this.topicKill = kill;
+  }
+
+  /** Accept the daemon's cleanup hook when a sub-agent topic is promoted to a main topic. */
+  useTopicPromote(promote: (ref: ConversationRef) => void): void {
+    this.topicPromote = promote;
   }
 
   /**

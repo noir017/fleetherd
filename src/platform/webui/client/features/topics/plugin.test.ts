@@ -274,6 +274,20 @@ describe('topics built-in plugin', () => {
     const delEntry = flat.find((r) => r.item.id === 'topics.delete')!;
     await delEntry.item.run(noForkIdle);
     expect(onDeleteTopic).toHaveBeenCalledWith('t-nofork');
+    expect(flat.some((r) => r.item.id === 'topics.promote')).toBe(false);
+
+    // Verify promote menu item appears only for sub-agent topics (with parent)
+    const onPromoteTopic = vi.fn();
+    const subTopic = makeTopic({ id: 't-sub', title: 'Sub task', parent: 't-busy' });
+    const hSub = setupHarness([busyStarred, subTopic], '', { onPromoteTopic });
+    await hSub.manager.activate('topics');
+    const subGroups = hSub.registry.listMenuGroups('topic.row', subTopic).flat();
+    const promoteEntry = subGroups.find((r) => r.item.id === 'topics.promote');
+    expect(promoteEntry).toBeDefined();
+    expect(promoteEntry!.item.icon).toBe('arrowUp');
+    await promoteEntry!.item.run(subTopic);
+    expect(onPromoteTopic).toHaveBeenCalledWith('t-sub');
+    hSub.cleanup();
 
     view.dispose();
     h.cleanup();

@@ -81,6 +81,7 @@ export interface TopicsPluginDeps {
   readonly onStarTopic?: (id: string, nextStarred: boolean) => void | Promise<void>;
   readonly onCopyTopicRef?: (id: string) => void | Promise<void>;
   readonly onForkTopic?: (id: string) => void | Promise<void>;
+  readonly onPromoteTopic?: (id: string) => void | Promise<void>;
   readonly onEndTopic?: (id: string) => void | Promise<void>;
   readonly onDeleteTopic?: (id: string) => void | Promise<void>;
   readonly onMarkAllRead?: (visible: readonly Topic[]) => void | Promise<void>;
@@ -1062,6 +1063,15 @@ function createTopicMenuHandlers(rt: TopicsRuntime) {
     await rt.ctx.api.post('/api/send', { topic: target.id, text: '/fork', nonce });
   };
 
+  const promoteRun = async (target: unknown): Promise<void> => {
+    if (!isTopicTarget(target)) return;
+    if (rt.deps.onPromoteTopic) {
+      await rt.deps.onPromoteTopic(target.id);
+      return;
+    }
+    await rt.ctx.api.post('/api/topics/promote', { topic: target.id });
+  };
+
   const endRun = async (target: unknown): Promise<void> => {
     if (!isTopicTarget(target)) return;
     if (rt.deps.onEndTopic) {
@@ -1093,7 +1103,7 @@ function createTopicMenuHandlers(rt: TopicsRuntime) {
     await rt.ctx.api.post('/api/topics/delete', { topic: target.id });
   };
 
-  return { starRun, copyRefRun, forkRun, endRun, deleteRun };
+  return { starRun, copyRefRun, forkRun, promoteRun, endRun, deleteRun };
 }
 
 function registerTopicMenus(rt: TopicsRuntime, bucket: DisposableStore): void {
@@ -1102,7 +1112,7 @@ function registerTopicMenus(rt: TopicsRuntime, bucket: DisposableStore): void {
     const under = subtreeOf(target.id, rt.getTopics());
     return under.some((t) => Boolean(t.live));
   };
-  const { starRun, copyRefRun, forkRun, endRun, deleteRun } = createTopicMenuHandlers(rt);
+  const { starRun, copyRefRun, forkRun, promoteRun, endRun, deleteRun } = createTopicMenuHandlers(rt);
 
   const items: readonly MenuItem[] = [
     {
@@ -1146,6 +1156,16 @@ function registerTopicMenus(rt: TopicsRuntime, bucket: DisposableStore): void {
       disabled: (target) =>
         isTopicTarget(target) && Boolean(target.running || target.asking) ? tr('topic.forkBusyTitle') : false,
       run: forkRun,
+    },
+    {
+      id: 'topics.promote',
+      label: tr('topic.promote'),
+      icon: 'arrowUp',
+      title: tr('topic.promoteTitle'),
+      group: '1_primary',
+      order: 35,
+      when: (target) => isTopicTarget(target) && Boolean(target.parent),
+      run: promoteRun,
     },
     {
       id: 'topics.openInNewTab',

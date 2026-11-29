@@ -411,8 +411,39 @@ describe('features/topic/plugin', () => {
     expect(forkOnIdle.disabled).toBe(false);
     forkOnIdle.click();
     expect(onForkTopic).toHaveBeenCalledWith('t-idle');
+    expect(menuEl.querySelector('[data-menu-id="topic.title.promote"]')).toBeNull();
 
     panel.dispose();
+    h.manager.dispose();
+    h.registry.dispose();
+    h.events.dispose();
+    h.overlays.dispose();
+  });
+
+  it('shows topic.title.promote only for sub-agent topics and triggers promote action', async () => {
+    const parentTopic: TopicInfo = { id: 't-parent', title: 'Parent', lastAt: 1000 };
+    const childTopic: TopicInfo = { id: 't-child', title: 'Child', lastAt: 1001, parent: 't-parent' };
+    const h = makeHarness([parentTopic, childTopic]);
+    const onPromoteTopic = vi.fn();
+    h.manager.register(
+      createTopicPlugin({
+        registry: h.registry,
+        overlays: h.overlays,
+        onPromoteTopic,
+      }),
+    );
+    await h.manager.activate(TOPIC_PLUGIN_ID);
+
+    const parentItems = h.registry.listMenuGroups('topic.title', parentTopic).flat();
+    expect(parentItems.some((r) => r.item.id === 'topic.title.promote')).toBe(false);
+
+    const childItems = h.registry.listMenuGroups('topic.title', childTopic).flat();
+    const promoteItem = childItems.find((r) => r.item.id === 'topic.title.promote');
+    expect(promoteItem).toBeDefined();
+    expect(promoteItem!.item.icon).toBe('arrowUp');
+    await promoteItem!.item.run(childTopic);
+    expect(onPromoteTopic).toHaveBeenCalledWith('t-child');
+
     h.manager.dispose();
     h.registry.dispose();
     h.events.dispose();

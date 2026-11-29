@@ -1655,6 +1655,60 @@ export class Delegation {
   }
 
   /**
+   * Drop pending delegation state for a sub-agent topic promoted to a main topic so no stale
+   * `[sub-agent updates]` card reaches its former parent and no review loop keeps driving it.
+   */
+  promoteTopic(key: ConversationId): void {
+    const batch = this.batchFor(key);
+    this.owed.delete(key);
+    this.said.delete(key);
+    this.readTurn.delete(key);
+    this.detachLoop(key);
+    this.detachBatch(key, batch);
+    this.detachPendingUpdates(key);
+  }
+
+  private detachLoop(key: ConversationId): void {
+    const loop = this.loopOf(key);
+    if (!loop) return;
+    this.loops.delete(loop.work);
+    if (loop.review) this.reviewerOf.delete(loop.review.key);
+    this.persistLoops();
+  }
+
+  private detachBatch(key: ConversationId, batch?: Batch): void {
+    for (const list of this.batches.values()) {
+      for (const b of list) b.held.delete(key);
+    }
+    const b = this.batchOf.get(key) ?? batch;
+    if (!b) return;
+    if (this.batchOf.get(key) === b) {
+      this.batchOf.delete(key);
+      b.members.delete(key);
+    }
+    if (b.members.size === 0) {
+      this.dissolve(b);
+    } else if (b.held.size > 0 && this.batchDone(b)) {
+      this.queueUpdates(b.key, [], b.at);
+    }
+  }
+
+  private detachPendingUpdates(key: ConversationId): void {
+    for (const [parentKey, u] of this.updates) {
+      if (!u.children.delete(key)) continue;
+      u.fromLoop.delete(key);
+      if (u.children.size === 0 && !this.batches.get(parentKey)?.some((b) => b.held.size > 0)) {
+        u.cancel();
+        this.updates.delete(parentKey);
+      }
+    }
+    for (const [parentKey, h] of this.held) {
+      if (!h.children.delete(key)) continue;
+      if (h.children.size === 0) this.held.delete(parentKey);
+    }
+  }
+
+  /**
    * What a sub-agent's topic shows above what it is handed: whose words these are, linked. For an
    * external caller's sub-task, the caller is named before the link — the topic's title alone would
    * read as one the person opened.

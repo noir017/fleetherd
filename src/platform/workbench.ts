@@ -734,6 +734,8 @@ export interface WorkbenchHost {
   useIdleReclaim: (reclaim: (ref: ConversationRef) => boolean) => void;
   /** Ends a topic's agent and its subtree via the platform's own `childrenOf`, intersecting with `confirmed` so newcomers since the click are untouched. */
   useTopicKill: (kill: (ref: ConversationRef, confirmed: ReadonlySet<string>) => TopicKillResult[]) => void;
+  /** Notifies the daemon when a sub-agent topic is promoted to a main topic so delegation drops pending updates/loops for it. */
+  useTopicPromote: (promote: (ref: ConversationRef) => void) => void;
   useAgentCatalog: (lookup: (ref: ConversationRef) => AgentCatalog | undefined) => void;
   useTopicSetup: (
     setup: (ref: ConversationRef, opts: { agent?: string; cwd?: string; dryRun?: boolean }) => TopicSetupResult

@@ -1160,6 +1160,9 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
         await post('api/topics/star', { topic: id, starred: nextStarred }, 0);
       },
       onForkTopic: (id) => forkTopic(rt, id),
+      onPromoteTopic: async (id) => {
+        await post('api/topics/promote', { topic: id }, 0);
+      },
       onEndTopic: async (id) => {
         await post('api/send', { topic: id, text: '/kill' }, 0);
       },
@@ -1193,6 +1196,9 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
         shell.setPartVisible('sidebar', !shell.isPartVisible('sidebar'));
       },
       onForkTopic: (id) => void forkTopic(rt, id),
+      onPromoteTopic: (id) => {
+        void post('api/topics/promote', { topic: id }, 0);
+      },
       onDeleteTopic: (id) => void deleteTopic(rt, id),
       onCloseIdle: () => void rt.commands.execute('status.closeIdle'),
       onEditorCreated: (handle) => handleEditorMounted(rt, handle),

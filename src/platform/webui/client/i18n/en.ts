@@ -140,6 +140,8 @@ export const en = {
   'topic.fork': 'Fork',
   'topic.forkBusyTitle': 'A turn is running here — fork it once the turn ends',
   'topic.forkTitle': 'Copy this conversation into a new topic beside it: it carries on from here, and this one is unchanged (/fork)',
+  'topic.promote': 'Promote to main topic',
+  'topic.promoteTitle': 'Detach from parent topic so it stands on its own and stops reporting back',
   'topic.endAgent': 'End agent',
   'topic.endAgentSub': 'End agent + {count} sub-agent',
   'topic.endAgentSubs': 'End agent + {count} sub-agents',

@@ -359,6 +359,16 @@ export class TopicStore {
     return true;
   }
 
+  /** Detach a sub-agent topic from its parent so it stands as a main topic. */
+  promote(id: string): boolean {
+    const topic = this.topics.get(id);
+    if (!topic) return false;
+    if (topic.parent === undefined) return true;
+    delete topic.parent;
+    this.flush();
+    return true;
+  }
+
   /**
    * Delete a topic from the store and persist the list. The topics it opened stay, as topics of
    * their own: their work is not this one's to throw away, and the × on a parent is not a promise

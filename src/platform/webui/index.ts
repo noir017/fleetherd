@@ -666,6 +666,7 @@ function buildWorkbenchHost(room: WebRoom): WorkbenchHost {
     useInstructionsPanel: (panel) => room.useInstructionsPanel(panel),
     useIdleReclaim: (reclaim) => room.useIdleReclaim(reclaim),
     useTopicKill: (kill) => room.useTopicKill(kill),
+    useTopicPromote: (promote) => room.useTopicPromote(promote),
     useAgentCatalog: (lookup) => room.useAgentCatalog(lookup),
     useTopicSetup: (setup) => room.useTopicSetup(setup),
     useWorkdirBrowser: (browse) => room.useWorkdirBrowser(browse),
