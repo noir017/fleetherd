@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.54.0] - 2026-11-29
+
 ### Added
 
 - **Manual refresh button in the Web UI working directory picker.** Both the new-topic launcher
