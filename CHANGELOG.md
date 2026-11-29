@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.53.1] - 2026-11-29
+
 ### Fixed
 
 - **Removed type-only import cycle between `daemon/cross-session.ts` and `daemon/daemon-context.ts`.**
