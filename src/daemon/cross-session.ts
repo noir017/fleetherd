@@ -4,11 +4,10 @@ import { formatTarget, parseTarget, type ConversationAddress } from '../core/con
 import { localeOf } from '../core/i18n/index.js';
 import type { HistoryStore } from '../history/store.js';
 import { DEFAULT_ASK_TIMEOUT_MS, type IpcAction, type SessionSendResult } from '../ipc/protocol.js';
-import type { PlatformAdapter } from '../platform/adapter.js';
+import type { MessageKind, PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import type { ConversationStore } from './conversation-store.js';
-import type { AskButtonsOptions, AskOutcome } from './daemon-context.js';
 import type { ExternalTopics } from './external-topics.js';
 
 export const CROSS_SESSION_WINDOW_MS = 60_000;
@@ -128,8 +127,19 @@ export interface CrossSessionDeps {
     labels: string[],
     timeoutMs: number,
     conversationId?: ConversationId,
-    opts?: AskButtonsOptions
-  ) => Promise<AskOutcome | null>;
+    opts?: {
+      acceptsText?: boolean;
+      multi?: boolean;
+      timeoutNote?: string;
+      signal?: AbortSignal;
+      kind?: MessageKind;
+    }
+  ) => Promise<
+    | { kind: 'option'; labels: string[] }
+    | { kind: 'text'; text: string }
+    | { kind: 'timeout' }
+    | null
+  >;
 }
 
 export interface CrossSessionSource {
