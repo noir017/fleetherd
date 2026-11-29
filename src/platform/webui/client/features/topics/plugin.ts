@@ -740,9 +740,10 @@ class TopicsViewPanel implements TopicsViewInstance {
   private handleListClick(e: MouseEvent): void {
     const el = asElement(e.target);
     if (!el) return;
-    const swipeBtn = el.closest<HTMLElement>('[data-swipe-act]');
+    const swipeBtn = el.closest<HTMLButtonElement>('[data-swipe-act]');
     if (swipeBtn) {
       e.stopPropagation();
+      if (swipeBtn.disabled) return;
       const act = swipeBtn.getAttribute('data-swipe-act');
       const id = swipeBtn.getAttribute('data-swipe-id');
       this.gestures.closeAll();
@@ -795,10 +796,10 @@ class TopicsViewPanel implements TopicsViewInstance {
       this.openRowSheet(topicId);
       return;
     }
-    if (action === 'delete') {
-      const groups = this.rt.getMenuGroups('topic.row', topic);
-      const delItem = groups.flat().find((r) => r.item.id === 'topics.delete');
-      if (delItem) void delItem.item.run(topic);
+    if (action === 'stop') {
+      const hasLive = subtreeOf(topicId, this.rt.getTopics()).some((t) => Boolean(t.live));
+      if (!hasLive) return;
+      void endTopicById(this.rt, topicId);
     }
   }
 
@@ -1064,15 +1065,7 @@ function createTopicMenuHandlers(rt: TopicsRuntime) {
 
   const endRun = async (target: unknown): Promise<void> => {
     if (!isTopicTarget(target)) return;
-    if (rt.deps.onEndTopic) {
-      await rt.deps.onEndTopic(target.id);
-      return;
-    }
-    const ids = subtreeOf(target.id, rt.getTopics())
-      .filter((t) => Boolean(t.live))
-      .map((t) => t.id);
-    if (ids.length === 0) return;
-    await rt.ctx.api.post('/api/topics/kill', { topic: target.id, topics: ids });
+    await endTopicById(rt, target.id);
   };
 
   const deleteRun = async (target: unknown): Promise<void> => {

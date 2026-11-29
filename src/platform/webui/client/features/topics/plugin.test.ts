@@ -560,4 +560,32 @@ describe('topics built-in plugin', () => {
       h.cleanup();
     }
   });
+
+  it('posts /api/topics/kill with live subtree ids on swipe stop and ignores disabled stop', async () => {
+    const parent = makeTopic({ id: 'p1', title: 'Parent', live: false });
+    const liveChild = makeTopic({ id: 'c1', title: 'Live child', parent: 'p1', live: true });
+    const deadChild = makeTopic({ id: 'c2', title: 'Dead child', parent: 'p1', live: false });
+    const idle = makeTopic({ id: 'i1', title: 'Idle', live: false });
+    const h = setupHarness([parent, liveChild, deadChild, idle], '');
+
+    await h.manager.activate('topics');
+    const view = h.registry.getView('topics')!.component();
+    h.doc.getElementById('mount')!.appendChild(view.element);
+    view.init(undefined, makePanelInitCtx('topics'));
+
+    const parentStop = view.element.querySelector<HTMLButtonElement>('[data-swipe-wrap="p1"] [data-swipe-act="stop"]')!;
+    expect(parentStop.disabled).toBe(false);
+    parentStop.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.postJson).toHaveBeenCalledWith('/api/topics/kill', { topic: 'p1', topics: ['c1'] });
+
+    const idleStop = view.element.querySelector<HTMLButtonElement>('[data-swipe-wrap="i1"] [data-swipe-act="stop"]')!;
+    expect(idleStop.disabled).toBe(true);
+    idleStop.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.postJson).toHaveBeenCalledTimes(1);
+
+    view.dispose();
+    h.cleanup();
+  });
 });

@@ -103,7 +103,7 @@ test.describe('Workbench topics list, row menu, confirm dialog, and mobile gestu
     const row = page.locator(`.wb-sidebar .wb-topic-row[data-topic="${reviewId}"]`);
     await expect(row).toBeVisible();
 
-    // Left-swipe reveals Star / More / Delete
+    // Left-swipe reveals Star / Stop / More
     const box = await row.boundingBox();
     expect(box).not.toBeNull();
     if (box) {

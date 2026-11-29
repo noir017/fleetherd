@@ -1,7 +1,7 @@
 import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { ageHtml } from './age.js';
-import { agentOf, agentTagHtml, rowRunning, splitTitle } from './tree.js';
+import { agentOf, agentTagHtml, rowRunning, splitTitle, subtreeOf } from './tree.js';
 import type { RowHtmlOpts, Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
 
 export function rowHtml(o: RowHtmlOpts, rowMenuKey: string | null, icons: TopicIcons): string {
@@ -167,16 +167,17 @@ function wbMetaHtml(
   return `<span class="topic-sub">${fold}${hc}${sep}${detail}</span>`;
 }
 
-function swipeActionsHtml(t: Topic, icons: TopicIcons): string {
+function swipeActionsHtml(t: Topic, topics: readonly Topic[], icons: TopicIcons): string {
   const starLabel = tr(t.starred ? 'topics.swipeUnstar' : 'topics.swipeStar');
+  const stopLabel = tr('topics.swipeStop');
   const moreLabel = tr('topics.swipeMore');
-  const delLabel = tr('topics.swipeDelete');
+  const able = subtreeOf(t.id, topics).some((item) => Boolean(item.live));
   const id = text(t.id);
   return (
     `<div class="wb-topic-swipe-actions" aria-hidden="true">` +
     `<button type="button" class="wb-swipe-btn wb-swipe-star" data-swipe-act="star" data-swipe-id="${id}" tabindex="-1">${icons.star}<span>${text(starLabel)}</span></button>` +
+    `<button type="button" class="wb-swipe-btn wb-swipe-stop" data-swipe-act="stop" data-swipe-id="${id}" tabindex="-1"${able ? '' : ' disabled'}>${icons.power}<span>${text(stopLabel)}</span></button>` +
     `<button type="button" class="wb-swipe-btn wb-swipe-more" data-swipe-act="more" data-swipe-id="${id}" tabindex="-1">${icons.more}<span>${text(moreLabel)}</span></button>` +
-    `<button type="button" class="wb-swipe-btn wb-swipe-del" data-swipe-act="delete" data-swipe-id="${id}" tabindex="-1">${icons.trash}<span>${text(delLabel)}</span></button>` +
     `</div>`
   );
 }
@@ -234,5 +235,5 @@ export function wbTopicRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderC
     `${meta}` +
     `<span class="topic-acts">${more}</span>` +
     `</div>`;
-  return `<div class="wb-topic-swipe-wrap" data-swipe-wrap="${text(t.id)}">${swipeActionsHtml(t, ctx.icons)}${rowMarkup}</div>`;
+  return `<div class="wb-topic-swipe-wrap" data-swipe-wrap="${text(t.id)}">${swipeActionsHtml(t, ctx.topics, ctx.icons)}${rowMarkup}</div>`;
 }
