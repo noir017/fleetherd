@@ -564,6 +564,24 @@ describe('sessions <action> [arg]', () => {
     expect(sessions(['list'], { days: 7, before: 42 })).toMatchObject({ kind: 'sessions-list', before: 42 });
   });
 
+  it('builds sessions send for full topic ids, 8-char short ids, and #sessionId', () => {
+    expect(sessions(['send', 'web:main/3a9f0c12', 'hello there'])).toEqual({
+      kind: 'sessions-send',
+      session: 'web:main/3a9f0c12',
+      text: 'hello there',
+    });
+    expect(sessions(['send', '3a9f0c12', 'ping'])).toEqual({
+      kind: 'sessions-send',
+      session: '3a9f0c12',
+      text: 'ping',
+    });
+    expect(sessions(['send', '#12', 'part1', 'part2'])).toEqual({
+      kind: 'sessions-send',
+      session: '#12',
+      text: 'part1 part2',
+    });
+  });
+
   it('refuses a --limit over the bound in the command’s own words, not the schema path', () => {
     // `action.limit Number must be less than or equal to 200` is what the IPC boundary says, and
     // it names a field the caller never typed.
@@ -597,6 +615,11 @@ describe('sessions <action> [arg]', () => {
     [['read', '1'], { days: 7 }, /--days does not apply/],
     [['list'], { window: 3 }, /--window does not apply/],
     [['search', 'x'], { channel: 'tg:1' }, /--channel does not apply/],
+    [['send'], {}, /needs <session> <text>/],
+    [['send', '#12'], {}, /needs non-empty <text>/],
+    [['send', '#12', '   '], {}, /needs non-empty <text>/],
+    [['send', '#12', 'hi'], { days: 7 }, /--days does not apply/],
+    [['send', '#12', 'hi'], { channel: 'web:main/a' }, /--channel does not apply/],
     [['list'], { role: 'tool' }, /--role does not apply/],
     [['read', '1'], { role: 'robot' }, /--role must be user, agent or tool/],
     [['read', '1'], { turn: 'soon' }, /--turn takes last, done/],

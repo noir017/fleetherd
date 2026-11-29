@@ -134,6 +134,32 @@ fleetherd sessions list --days 7
 定时任务的输出排在普通对话后面，再按相关度、时间倒序——否则一个每分钟跑一次的任务会把
 用户真正要找的对话挤下去。
 
+## 向另一个会话投递消息
+
+```bash
+fleetherd sessions send web:main/c962cd3f "构建已完成，产物已就绪。"
+fleetherd sessions send c962cd3f - <<'EOF'
+给目标会话智能体的多行说明。
+EOF
+fleetherd sessions send '#12' "请检查最新的迁移日志。"
+```
+
+`sessions send <目标> <内容>` 向另一个会话的智能体单向投递消息（支持完整话题 id
+`web:main/c962cd3f`、无歧义的 8 位短话题 id 或 `#sessionId`）。与只往聊天窗口发文字的
+`send-message --channel` 不同，`sessions send` 会真正触发目标智能体：目标空闲时立即开启一轮，
+忙碌时排队等待（绝不打断正在运行的轮次），并异步返回 `{ target, status: 'started' | 'queued', messageId? }`。
+
+目标聊天窗口会显示可见来源头（`↳ Message from <源话题> (<agentId>)`，网页端带话题链接），
+送入目标智能体的内容仅附带一行来源标签，不注入任何网关指令。同时受五道护栏保护：
+
+- **权限门控**：复用 `delegation.confirm`（`true` 每次在源会话弹「发送 / 取消」确认按钮卡片，
+  仅限人点按钮确认、打字回复不算；`'first'` 每个源会话首次确认后放行；`false` 直接投递并在源会话留一条简洁记录）。
+  外部 MCP 调用（仅 `trusted: true` 可用）始终需要按钮确认。
+- **禁止自我投递与外部协调话题**：拒绝向当前会话自身或外部 MCP 协调话题投递。
+- **私密 Agent 隔离**：普通 Agent 不能向 `private: true` 会话投递，私密 Agent 也不能向外投递。
+- **绝不触发斜杠命令**：走内部投递路径，目标会话绝不会把内容解析为 `/setting`、`/kill` 等用户命令。
+- **防乒乓熔断**：单源会话 60 秒内最多 5 次；任意两会话间无人类发言时连续往返最多 3 跳，人在任一会话发言即重置计数。
+
 ## 补历史
 
 网页端从 2.13.0 起就把每个话题的记录存在磁盘上（[网页端](web-ui.md#要有的预期)）。

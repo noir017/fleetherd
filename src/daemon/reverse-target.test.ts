@@ -181,6 +181,7 @@ describe('a coordination topic an external caller opened', () => {
       delete: { kind: 'delete', messageId: 'm1', channelId },
       'create-thread': { kind: 'create-thread', messageId: 'm1', name: 'n', channelId },
       ask: { kind: 'ask', prompt: 'p', options: [], channelId },
+      'sessions-send': { kind: 'sessions-send', session: channelId, text: 'x' },
     };
     for (const kind of COORDINATION_WRITE_ACTIONS) {
       const action = actions[kind];

@@ -71,6 +71,8 @@ describe('parseIpcRequest — valid requests round-trip', () => {
     { kind: 'sessions-read', session: '12', turns: 3 },
     { kind: 'sessions-list' },
     { kind: 'sessions-list', days: 7, limit: 30 },
+    { kind: 'sessions-send', session: 'web:main/3a9f0c12', text: 'Build finished.' },
+    { kind: 'sessions-send', session: '#12', text: 'Check logs' },
     { kind: 'skills', action: 'list' },
     { kind: 'skills', action: 'show', name: 'deploy-check', file: 'references/api.md' },
     { kind: 'skills', action: 'patch', name: 'deploy-check', version: 'abc123', content: '---\nname: deploy-check\ndescription: x\n---\n' },
@@ -154,6 +156,11 @@ describe('parseIpcRequest — rejects malformed / hostile input', () => {
     ['sessions-read zero turns', { token: TOKEN, action: { kind: 'sessions-read', session: '1', turns: 0 } }],
     ['sessions-read zero tail', { token: TOKEN, action: { kind: 'sessions-read', session: '1', tail: 0 } }],
     ['sessions-list extra field', { token: TOKEN, action: { kind: 'sessions-list', query: 'x' } }],
+    ['sessions-send missing session', { token: TOKEN, action: { kind: 'sessions-send', text: 'hi' } }],
+    ['sessions-send empty session', { token: TOKEN, action: { kind: 'sessions-send', session: '', text: 'hi' } }],
+    ['sessions-send empty text', { token: TOKEN, action: { kind: 'sessions-send', session: '#1', text: '' } }],
+    ['sessions-send blank text', { token: TOKEN, action: { kind: 'sessions-send', session: '#1', text: '   \n\t ' } }],
+    ['sessions-send extra field', { token: TOKEN, action: { kind: 'sessions-send', session: '#1', text: 'hi', channelId: 'c' } }],
   ];
   it.each(bad)('rejects %s', (_label, raw) => {
     const r = parseIpcRequest(raw);

@@ -363,6 +363,17 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       before: z.number().int().positive().optional(),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal('sessions-send'),
+      session: z.string().min(1).max(200),
+      text: z
+        .string()
+        .min(1)
+        .max(20_000)
+        .refine((s) => s.trim().length > 0, 'text must not be blank'),
+    })
+    .strict(),
 ]);
 
 const IpcRequestSchema = z
@@ -510,7 +521,8 @@ export type IpcAction =
       tail?: number;
       limit?: number;
     }
-  | { kind: 'sessions-list'; days?: number; limit?: number; before?: number };
+  | { kind: 'sessions-list'; days?: number; limit?: number; before?: number }
+  | { kind: 'sessions-send'; session: string; text: string };
 
 // Compile-time alignment: the zod-inferred type must equal the hand-written union;
 // if either side drifts, this type errors.
@@ -871,4 +883,11 @@ export interface SessionReadResult {
     agent?: string;
   }>;
   note?: string;
+}
+
+/** Response body for sessions-send: one-way asynchronous delivery into another session's agent. */
+export interface SessionSendResult {
+  target: string;
+  status: 'started' | 'queued';
+  messageId?: string;
 }

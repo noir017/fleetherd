@@ -18,8 +18,8 @@ function matchStdinTargets(
 ): StdinTarget[] {
   const action = positionals[0]?.toLowerCase();
   return targets.filter((t) => {
-    if (t.kind === 'positional') return positionals[t.index] === '-';
     if (t.actions && (!action || !t.actions.includes(action))) return false;
+    if (t.kind === 'positional') return positionals[t.index] === '-';
     return opts[t.key] === '-';
   });
 }

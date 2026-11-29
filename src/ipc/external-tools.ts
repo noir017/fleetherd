@@ -56,6 +56,7 @@ export type ReverseExternalCommand = Extract<
         | 'ask'
         | 'voice-log';
     }
+  | { kind: 'sessions-send' }
   | { kind: 'pod-list' | 'pod-add' | 'pod-remove' | 'reload-config' }
 >;
 
@@ -286,8 +287,15 @@ const SESSIONS_ACTIONS = {
   read: { params: ['session', 'around', 'window', 'role', 'turn', 'turns', 'since', 'grep', 'tail', 'limit', 'full', 'reply'] },
 } as const satisfies Record<string, { params: readonly string[] }>;
 
+const TRUSTED_SESSIONS_ACTIONS = {
+  ...SESSIONS_ACTIONS,
+  send: { params: ['topic', 'session', 'text'] },
+} as const satisfies Record<string, { params: readonly string[] }>;
+
 type SessionsActionName = keyof typeof SESSIONS_ACTIONS;
+type TrustedSessionsActionName = keyof typeof TRUSTED_SESSIONS_ACTIONS;
 const SESSIONS_ACTION_NAMES = Object.keys(SESSIONS_ACTIONS) as SessionsActionName[];
+const TRUSTED_SESSIONS_ACTION_NAMES = Object.keys(TRUSTED_SESSIONS_ACTIONS) as TrustedSessionsActionName[];
 
 const SESSIONS_PARAMS: Record<string, ParamSpec> = {
   action: {
@@ -296,8 +304,10 @@ const SESSIONS_PARAMS: Record<string, ParamSpec> = {
       'search: keyword search across past conversations (returns session #id, message #id, and excerpt). ' +
       'read: open one conversation by #id, full topic key (e.g. web:main/3a9f0c12), or unambiguous 8-char short topic id.',
   },
+  topic: { description: 'send (trusted): your source topic id (e.g. web:main/3a9f0c12) where the confirmation card is posted.' },
   query: { description: 'search: keyword or phrase to look for (required).' },
   session: { description: 'read: conversation #id (e.g. #12 or 12), full topic key (web:main/3a9f0c12), or unambiguous 8-char short topic id (required).' },
+  text: { description: 'send (trusted): non-empty message text to deliver to the target session\'s agent.' },
   agent: { description: 'search: only conversations answered by this agent.' },
   days: { description: 'list/search: only conversations or messages from the last n days (list default 7).' },
   limit: { description: 'list: how many rows (default 30, max 200). search: how many hits (default 10, max 100). read: newest n messages (max 500).' },
@@ -319,6 +329,23 @@ const SESSIONS_DESCRIPTION =
   'Read-only access to the gateway\'s library of past conversations across all agents and platforms. ' +
   'Use list to browse recent topics, search to find hits by keyword, and read to inspect a referenced conversation ' +
   'by #id, full topic key (web:main/3a9f0c12), or unambiguous 8-char short topic id.';
+
+const TRUSTED_SESSIONS_DESCRIPTION =
+  'Access the gateway\'s library of past conversations across all agents and platforms (list, search, read) ' +
+  'and deliver one-way messages to another session\'s agent (send, subject to confirmation and anti-loop guards).';
+
+const TRUSTED_SESSIONS_PARAMS: Record<string, ParamSpec> = {
+  ...SESSIONS_PARAMS,
+  action: {
+    description:
+      `${SESSIONS_PARAMS.action!.description} ` +
+      'send (trusted): deliver a one-way message to another session\'s agent by #id, full topic key, or 8-char short topic id.',
+  },
+  session: {
+    description:
+      'read/send: conversation #id (e.g. #12 or 12), full topic key (web:main/3a9f0c12), or unambiguous 8-char short topic id (required).',
+  },
+};
 
 /** Build an action-dispatched JSON Schema from an action map and parameter descriptions. */
 function actionInputSchema(
@@ -407,9 +434,13 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
     case 'sessions':
       return {
         name,
-        description: SESSIONS_DESCRIPTION,
-        inputSchema: actionInputSchema('sessions', SESSIONS_ACTIONS, SESSIONS_PARAMS),
-        annotations: READ_ONLY_ANNOTATIONS,
+        description: trusted ? TRUSTED_SESSIONS_DESCRIPTION : SESSIONS_DESCRIPTION,
+        inputSchema: actionInputSchema(
+          'sessions',
+          trusted ? TRUSTED_SESSIONS_ACTIONS : SESSIONS_ACTIONS,
+          trusted ? TRUSTED_SESSIONS_PARAMS : SESSIONS_PARAMS
+        ),
+        annotations: trusted ? TASKS_ANNOTATIONS : READ_ONLY_ANNOTATIONS,
       };
     case 'tasks':
       return {
@@ -478,7 +509,7 @@ export function externalAction(name: ExternalToolName, args: unknown, opts?: Ext
       return { kind: 'skills', action };
     }
     case 'sessions':
-      return sessionsAction(args);
+      return sessionsAction(args, trusted);
     case 'tasks':
       return tasksAction(args, trusted);
     case 'schedule':
@@ -500,9 +531,30 @@ export function externalAction(name: ExternalToolName, args: unknown, opts?: Ext
   }
 }
 
-function sessionsAction(args: unknown): ExternalAction {
-  const { which, given } = parseActionArgs('sessions', SESSIONS_ACTION_NAMES, SESSIONS_ACTIONS, args);
+function sessionsAction(args: unknown, trusted: boolean): ExternalAction {
+  const actions: Record<string, { params: readonly string[] }> = trusted ? TRUSTED_SESSIONS_ACTIONS : SESSIONS_ACTIONS;
+  const names: readonly string[] = trusted ? TRUSTED_SESSIONS_ACTION_NAMES : SESSIONS_ACTION_NAMES;
+  const { which, given } = parseActionArgs(
+    'sessions',
+    names as readonly TrustedSessionsActionName[],
+    actions as Record<TrustedSessionsActionName, { params: readonly string[] }>,
+    args
+  );
   const str = (k: string): string | undefined => (given[k] === undefined ? undefined : String(given[k]));
+  if (which === 'send') {
+    // Second lock: untrusted callers must never deliver messages to another session.
+    if (!trusted) throw new Error('sessions: send requires a trusted caller');
+    const session = str('session');
+    if (session === undefined) throw new Error('sessions: send needs session');
+    const text = str('text');
+    if (text === undefined || !text.trim()) throw new Error('sessions: send needs non-empty text');
+    const topic = str('topic');
+    return {
+      kind: 'reverse',
+      ...(topic ? { topic } : {}),
+      action: { kind: 'sessions-send', session, text },
+    };
+  }
   let mapped: Record<string, unknown>;
   switch (which) {
     case 'list':

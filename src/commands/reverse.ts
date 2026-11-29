@@ -13,6 +13,7 @@ import type {
   SessionListResult,
   SessionReadResult,
   SessionSearchResult,
+  SessionSendResult,
   TaskActionResult,
   TaskAgentDetail,
   TaskAgentsResult,
@@ -584,7 +585,19 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   // conversation and "no rows match" for a filtered read, and only the request knows which.
   'sessions-read': (data, action) => renderSessionRead(action as SessionsReadAction, data),
   'sessions-list': renderSessionList,
+  'sessions-send': renderSessionSend,
 };
+
+/** sessions send: target, delivery status (`started` | `queued`), and optional messageId. */
+function renderSessionSend(data: unknown): string {
+  const result = data as SessionSendResult | undefined;
+  if (!result) return toon({ ok: true });
+  return toon({
+    target: result.target,
+    status: result.status,
+    ...(result.messageId ? { messageId: result.messageId } : {}),
+  });
+}
 
 /** task-agents: one row per agent; the directories joined, since a nested list breaks the table. */
 function renderTaskAgents(data: unknown): string {

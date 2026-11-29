@@ -5,6 +5,7 @@ import type { MessageKind, PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import type { ConversationStore } from './conversation-store.js';
+import type { CrossSessionGuard } from './cross-session.js';
 import type { Delegation } from './delegation.js';
 import type { ExternalTopics } from './external-topics.js';
 import type { ScheduleService } from './schedule-service.js';
@@ -38,6 +39,7 @@ export interface DaemonContext {
   readonly voice: VoiceIntake;
   readonly schedules: ScheduleService | undefined;
   readonly delegation: Delegation;
+  readonly crossSessionGuard: CrossSessionGuard;
   readonly externalTopics: ExternalTopics;
   readonly skillsRepo: SkillsRepo;
   readonly skillLibrary: SkillLibrary;

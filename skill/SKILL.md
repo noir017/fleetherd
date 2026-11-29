@@ -31,7 +31,7 @@ the topics.
 | `schedule` | a prompt or a bash command that runs later or repeatedly, and survives restarts |
 | `channels` | posting to another chat or topic, on any platform |
 | `history` | reading earlier messages the user refers to ("the file I sent above") |
-| `sessions` | searching every earlier conversation the gateway carried — all agents, all platforms |
+| `sessions` | searching earlier conversations and delivering one-way messages to another session's agent |
 | `messages` | an extra message, a quote-reply, editing, reacting, deleting |
 | `threads` | opening a thread from a message |
 | `ask` | a question with buttons that blocks until answered — only without a question tool of your own |
@@ -44,10 +44,10 @@ the topics.
 ### Common commands
 
 - **`tasks`**: `task-new [--agent <id>] [--cwd <dir>] [--title <t>] [--model <m>] [--option k=v] [--review-by <id> --review <text|->] <text|->` · `task-send <topic> [--interrupt] [--forward <other>] <text|->` · `task-read <topic> [--reply | --limit <n> --tail <n> --full --role <r> --turn <w> --turns <n> --since <id> --grep <t>]` · `tasks [-l <n>]` · `task-agents [id]`
-- **`sessions`**: `sessions search "<words>" [-a <agent>] [-d <days>] [-l <n>] [--tools]` · `sessions list [-d <days>] [-l <n>] [--before <id>]` · `sessions read <id|key|8hex> [--reply | --tail <n> --limit <n> --role <r> --turn <w> --turns <n> --since <id> --grep <t> | --around <msg> --window <n>]`
+- **`sessions`**: `sessions search "<words>" [-a <agent>] [-d <days>] [-l <n>] [--tools]` · `sessions list [-d <days>] [-l <n>] [--before <id>]` · `sessions read <id|key|8hex> [--reply | --tail <n> --limit <n> --role <r> --turn <w> --turns <n> --since <id> --grep <t> | --around <msg> --window <n>]` · `sessions send <id|key|8hex> <text|->`
 - **`skills`**: `skills search <words>` · `skills show <name> [file] [--again]` · `skills patch <name> --version <v> --content <text|->`
 
-Commands accepting long text (`task-new`, `task-send`, `schedule add/edit --prompt`, `skills create --body` / `patch --content` / `write-file --content`, `send-message`, `reply`, `edit-message`) accept `-` to read from stdin (e.g. `fleetherd task-new --title "x" - <<'EOF'`).
+Commands accepting long text (`task-new`, `task-send`, `sessions send`, `schedule add/edit --prompt`, `skills create --body` / `patch --content` / `write-file --content`, `send-message`, `reply`, `edit-message`) accept `-` to read from stdin (e.g. `fleetherd task-new --title "x" - <<'EOF'`).
 
 ## Output and errors
 

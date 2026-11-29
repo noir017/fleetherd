@@ -1417,6 +1417,15 @@ export class HistoryStore {
   }
 
   /**
+   * Resolve a session reference (`#id`, `id`, key, or unambiguous 8-char short topic id).
+   * Unlike `sessionOf`, ambiguity errors propagate so callers can ask for a fuller id.
+   */
+  resolveSession(ref: string): HistorySessionRow | undefined {
+    if (!this.db) return undefined;
+    return this.findSession(ref);
+  }
+
+  /**
    * What a review reads of one conversation: what the person and the agent said after the last
    * review's watermark, cut to a character budget, plus the facts the trigger needs — how many
    * messages the person sent in that span, and the id a review starts after next time — and the

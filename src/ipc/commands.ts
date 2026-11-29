@@ -25,7 +25,7 @@ export interface ReverseOption {
 
 /** A positional or option slot whose CLI value `-` reads long text from stdin. */
 export type StdinTarget =
-  | { kind: 'positional'; index: number; label: string }
+  | { kind: 'positional'; index: number; label: string; actions?: readonly string[] }
   | { kind: 'option'; key: string; flag: string; actions?: readonly string[] };
 
 export interface ReverseCommandSpec {
@@ -152,6 +152,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'search "<words>" returns the conversation id, the message id, the title, the agent and a matching excerpt. Quote a multi-word query — it is one argument. Two-character Chinese words work; a single character falls back to a substring match. Scheduled-task output sorts after ordinary conversations. Tool calls are left out; --tools searches them too, arguments included.',
       'read <session> prints the whole conversation (up to 500 messages), each run of tool calls folded into one line; --around <message> --window <n> shows n messages on each side of a hit, calls included. Adding --role, --turn (last | done | n), --turns (at most 100), --since (in write order; its note names the id to continue from; not with --turn/--turns/--tail/--limit), --grep, --tail or --limit selects rows instead, and each row then prints its turn number, that turn\'s outcome (done | stopped | failed | restart | running) and the agent. --tail <n> (like --limit <n>) keeps the newest n matching messages, oldest first (with --role tool, the newest n tool calls). --role tool lists the calls with their arguments. --full is accepted for task-read\'s sake and changes nothing. list [--days <n>] [--limit <n>] is the recent conversations; a full page says how to continue with --before <id>.',
       'read takes a session id (#12 or 12), the topic id other commands print (web:main/c962cd3f), or an unambiguous 8-char short topic id (c962cd3f). `sessions list` prints both id and key.',
+      'send <session> <text> delivers a one-way message to another conversation\'s agent (starts a turn when idle, queues behind a running turn, never interrupts). Accepts web:main/xxxxxxxx, an 8-char short topic id, or #sessionId. Pass `-` for <text> to read from stdin. Subject to confirmation gating (`delegation.confirm`), private-agent isolation, and anti-loop limits.',
     ],
   },
   {
@@ -890,8 +891,16 @@ function buildSessions(p: string[], opts: Record<string, unknown>): IpcAction {
         ...(num('before') !== undefined ? { before: num('before') } : {}),
       };
     }
+    case 'send': {
+      refuse([]);
+      const session = args[1];
+      if (!session) throw new Error('sessions send needs <session> <text>');
+      const text = args.slice(2).join(' ');
+      if (!text.trim()) throw new Error('sessions send needs non-empty <text>');
+      return { kind: 'sessions-send', session, text };
+    }
     default:
-      throw new Error(`unknown sessions action "${action}"; use search <words> | read <session> | list`);
+      throw new Error(`unknown sessions action "${action}"; use search <words> | read <session> | list | send <session> <text>`);
   }
 }
 
@@ -1217,11 +1226,12 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     },
   },
   {
-    usage: 'sessions <action> [arg]',
+    usage: 'sessions <action> [arg] [text]',
     topic: 'sessions',
     channel: false,
     description:
-      'The gateway\'s library of past conversations: search "<words>" [--agent] [--days] [--limit] [--tools] | read <session> [--around <message>] [--window] | read <session> [filters] | list [--days] [--limit] [--before]',
+      'The gateway\'s library of past conversations: search "<words>" [--agent] [--days] [--limit] [--tools] | read <session> [--around <message>] [--window] | read <session> [filters] | list [--days] [--limit] [--before] | send <session> <text>',
+    stdin: [{ kind: 'positional', index: 2, label: '<text>', actions: ['send'] }],
     options: [
       { flags: '-a, --agent <id>', description: 'search: only conversations answered by this agent' },
       { flags: '-d, --days <n>', description: 'search/list: only the last n days', parse: intArg('--days') },

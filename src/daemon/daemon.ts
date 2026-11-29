@@ -70,6 +70,7 @@ import { readHead } from './git-head.js';
 import { attachWorkbench } from './workbench-wiring.js';
 import { SkillsRepo, prepareSkillsRepo, skillsRemoteOf } from './skills-repo.js';
 import { SkillLibrary } from './skill-library.js';
+import { CrossSessionGuard } from './cross-session.js';
 import { Delegation, type ExternalOwner } from './delegation.js';
 import { commandSurface } from './delegation-surface.js';
 import { ExternalCalls } from './external-calls.js';
@@ -151,6 +152,7 @@ export class Daemon {
   private podsRead: Promise<unknown> = Promise.resolve();
   private readonly podReads = new Map<string, { at: Date; note?: string }>();
   private readonly delegation: Delegation;
+  private readonly crossSessionGuard: CrossSessionGuard;
   private readonly externalTopics = new ExternalTopics(path.join(configDir(), 'external-topics.json'));
   private readonly externalCalls: ExternalCalls;
   private readonly externalMcp: ExternalMcp;
@@ -197,6 +199,7 @@ export class Daemon {
       history
     );
     this.delegation = this.buildDelegation(config, clock);
+    this.crossSessionGuard = new CrossSessionGuard({ now: () => clock.now() });
     ({ calls: this.externalCalls, mcp: this.externalMcp } = this.buildExternal(clock));
     if (schedules) {
       this.schedules = new ScheduleService(
@@ -267,9 +270,15 @@ export class Daemon {
       hasPendingWork: (id: ConversationId) => this.menus.hasPendingWork(id),
       answerPendingAsk: (id: ConversationId, text: string) => this.menus.answerPendingAskWithText(id, text),
       cancelPendingAsks: (id: ConversationId, reason: string) => this.menus.cancelPendingAsks(id, reason),
-      supersedeProposals: (id: ConversationId) => this.delegation.personSpoke(id),
+      supersedeProposals: (id: ConversationId) => {
+        this.delegation.personSpoke(id);
+        this.crossSessionGuard.resetFor(id);
+      },
       retireWorkdirMenus: (id: ConversationId) => this.menus.retireWorkdirMenusFor(id, 'session-started'),
-      onDelegationSettingChanged: () => this.delegation.forgetConfirmations(),
+      onDelegationSettingChanged: () => {
+        this.delegation.forgetConfirmations();
+        this.crossSessionGuard.forgetConfirmations();
+      },
       onModelMenuRequest: (
         id: ConversationId,
         agentId: string,
@@ -365,6 +374,7 @@ export class Daemon {
       voice: this.voice,
       schedules: this.schedules,
       delegation: this.delegation,
+      crossSessionGuard: this.crossSessionGuard,
       externalTopics: this.externalTopics,
       skillsRepo: this.skillsRepo,
       skillLibrary: this.skillLibrary,
@@ -704,7 +714,10 @@ export class Daemon {
     this.registry.warmRemoteScans();
 
     if (diff.sections.includes('session')) this.registry.idleTimeoutChanged();
-    if (diff.sections.includes('delegation')) this.delegation.forgetConfirmations();
+    if (diff.sections.includes('delegation')) {
+      this.delegation.forgetConfirmations();
+      this.crossSessionGuard.forgetConfirmations();
+    }
     if (diff.sections.includes('mcp')) {
       void this.externalMcp.configure().catch((e: Error) => console.error(`[external-mcp] ⚠️  not listening: ${e.message}`));
     }

@@ -160,6 +160,39 @@ Scheduled-task output sorts after ordinary conversations, then by relevance, the
 first — a noisy every-minute task would otherwise bury the conversation someone is looking
 for.
 
+## Sending to another session
+
+```bash
+fleetherd sessions send web:main/c962cd3f "The build finished; artifacts are ready."
+fleetherd sessions send c962cd3f - <<'EOF'
+Multi-line note for the other session's agent.
+EOF
+fleetherd sessions send '#12' "Check the latest migration log."
+```
+
+`sessions send <target> <text>` delivers a one-way message into another conversation's agent
+(by full topic id `web:main/c962cd3f`, unambiguous 8-char short topic id, or `#sessionId`).
+Unlike `send-message --channel` (which only posts chat text), `sessions send` wakes the target
+agent: it starts a turn immediately when the target is idle, or queues behind the running turn
+without interrupting it, and returns `{ target, status: 'started' | 'queued', messageId? }`.
+
+The target chat shows a visible header (`↳ Message from <source> (<agent>)`, linked on the web
+UI), and the target agent receives the text under a single-line source label with no gateway
+instructions around it. Five guardrails apply:
+
+- **Confirmation gating**: reuses `delegation.confirm` (`true` confirms every send with Send /
+  Cancel buttons in the source conversation — typed replies never confirm; `'first'` confirms
+  once per source conversation; `false` sends directly and posts a concise record line).
+  External MCP callers (`trusted: true`) always wait on the confirmation card.
+- **No self-delivery or external coordination topics**: sending to the current conversation or
+  to an external caller's coordination topic is refused.
+- **Private agent isolation**: private agents cannot send to or receive from other sessions.
+- **No slash commands**: delivery goes through the internal dispatch path, so `/setting` or
+  `/kill` in the payload is never executed as a user command.
+- **Anti-loop circuit breaker**: capped at 5 sends per 60 seconds per source conversation, and
+  at 3 consecutive hops between any pair of conversations without a human message in either
+  (a human message in either conversation resets the pair's hop counter).
+
 ## What is imported
 
 The web UI has kept each topic's transcript on disk since 2.13.0
