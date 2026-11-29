@@ -3190,4 +3190,137 @@ describe('Delegation: persisted review loops across restarts', () => {
       console.log = origLog;
     }
   });
+
+  it('promoteTopic clears pending updates/said/owed/held/batches and removes review loops on disk', async () => {
+    const loopsFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-loop-promote-')), 'review-loops.json');
+    dirs.push(path.dirname(loopsFile));
+
+    const r = rig();
+    const heads = new Map<string, string>([[W, sha('a')]]);
+    const deps: DelegationDeps = {
+      ...r.deps,
+      reviewLoopsFile: loopsFile,
+      headOf: async (k) => {
+        const s = heads.get(k);
+        return s ? { sha: s, branch: 'feat/x' } : undefined;
+      },
+    };
+    const d = new Delegation(deps);
+
+    await d.handle(P, task('cc', 'build', { reviewBy: 'cx', review: REVIEW, rounds: 3 }));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+
+    // Trigger a pending update for W (and person words) before promoting W
+    d.personWrote(W, { text: 'follow up directly', attachments: [] });
+    r.activity.set(W, { outcome: { kind: 'done', at: r.clock.now(), line: 'done' } });
+    seedTurn(r.history, W, [{ role: 'agent', text: 'Done.' }]);
+    d.childChanged(W);
+
+    // Promote W: detach parent in platform record + call Delegation.promoteTopic
+    r.parents.delete(W);
+    d.promoteTopic(W);
+
+    // Pending update card must NOT be sent to former parent P
+    r.clock.advance(CARD_DELAY_MS * 2);
+    await settle();
+    expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);
+
+    // Review loop must be removed from memory and persisted file
+    const persisted = JSON.parse(fs.readFileSync(loopsFile, 'utf8')) as { loops: unknown[] };
+    expect(persisted.loops).toEqual([]);
+
+    // Future turns in W must not notify former parent P
+    d.childChanged(W);
+    r.clock.advance(CARD_DELAY_MS * 2);
+    await settle();
+    expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);
+    d.dispose();
+  });
+
+  it('promoteTopic releases remaining batch siblings when the promoted member was the last one at work', async () => {
+    const r = rig();
+    await r.d.handle(P, task('cc', 'part 1'));
+    await r.d.handle(P, task('cc', 'part 2'));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+    const c1 = 'web#main#c1000000';
+    const c2 = 'web#main#c2000000';
+
+    // c1 finishes while c2 is still running -> c1 is held in the batch
+    r.busy.add(c2);
+    r.activity.set(c1, { outcome: { kind: 'done', at: r.clock.now(), line: 'part 1 done' } });
+    r.replies.set(c1, 'part 1 done');
+    r.d.childChanged(c1);
+    r.clock.advance(CARD_DELAY_MS);
+    await settle();
+    expect(r.calls.filter(([c]) => c === 'prompt')).toHaveLength(0);
+
+    // Promote c2 -> c2 leaves the batch, so c1's held update is now released to P without c2
+    r.parents.delete(c2);
+    r.d.promoteTopic(c2);
+    r.clock.advance(CARD_DELAY_MS);
+    await settle();
+    const prompts = r.calls.filter(([c]) => c === 'prompt');
+    expect(prompts).toHaveLength(1);
+    const promptText = (prompts[0]![1] as { prompt: string }).prompt;
+    expect(promptText).toContain('c1000000');
+    expect(promptText).not.toContain('c2000000');
+  });
+
+  it('promoteTopic drops cooldown-held updates and detaches review loop when reviewer is promoted', async () => {
+    const loopsFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-loop-promote-r-')), 'review-loops.json');
+    dirs.push(path.dirname(loopsFile));
+
+    const r = rig();
+    const heads = new Map<string, string>([[W, sha('a')]]);
+    const deps: DelegationDeps = {
+      ...r.deps,
+      reviewLoopsFile: loopsFile,
+      headOf: async (k) => {
+        const s = heads.get(k);
+        return s ? { sha: s, branch: 'feat/x' } : undefined;
+      },
+    };
+    const d = new Delegation(deps);
+
+    await d.handle(P, task('cc', 'build', { reviewBy: 'cx', review: REVIEW, rounds: 3 }));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+
+    // Work commits and opens reviewer topic R
+    heads.set(W, sha('b'));
+    r.activity.set(W, { outcome: { kind: 'done', at: r.clock.now(), line: 'built' } });
+    seedTurn(r.history, W, [{ role: 'agent', text: 'Built v1.' }]);
+    d.childChanged(W);
+    r.clock.advance(CARD_DELAY_MS);
+    await settle();
+    await settle();
+
+    // Hold an update for R during parent cooldown, then promote R
+    r.cooling.add('cc');
+    r.activity.set(R, { outcome: { kind: 'failed', at: r.clock.now(), line: 'boom', reason: 'other' } });
+    r.failures.set(R, 'boom');
+    d.childChanged(R);
+    r.clock.advance(CARD_DELAY_MS);
+    await settle();
+
+    r.parents.delete(R);
+    d.promoteTopic(R);
+
+    // Lifting cooldown must NOT send a card for promoted R
+    r.cooling.delete('cc');
+    d.cooldownOver('cc');
+    r.clock.advance(CARD_DELAY_MS * 2);
+    await settle();
+    expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);
+
+    // Loop must be removed from persisted store
+    const persisted = JSON.parse(fs.readFileSync(loopsFile, 'utf8')) as { loops: unknown[] };
+    expect(persisted.loops).toEqual([]);
+    d.dispose();
+  });
 });

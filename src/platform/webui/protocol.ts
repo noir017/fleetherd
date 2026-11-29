@@ -161,6 +161,7 @@ export const TopicSetupRequestSchema = z
   .strict()
   .refine((v) => v.agent !== undefined || v.cwd !== undefined, 'agent or cwd is required');
 export const DeleteTopicRequestSchema = z.object({ topic: TopicId }).strict();
+export const PromoteTopicRequestSchema = z.object({ topic: TopicId }).strict();
 /**
  * Star or unstar a topic. The state is stated rather than toggled, so a retried request — `post`
  * retries on a dropped link — lands where it was meant to instead of flipping back.
@@ -474,6 +475,7 @@ export type ClickRequest = z.infer<typeof ClickRequestSchema>;
 export type CreateTopicRequest = z.infer<typeof CreateTopicRequestSchema>;
 export type TopicSetupRequest = z.infer<typeof TopicSetupRequestSchema>;
 export type DeleteTopicRequest = z.infer<typeof DeleteTopicRequestSchema>;
+export type PromoteTopicRequest = z.infer<typeof PromoteTopicRequestSchema>;
 export type StarTopicRequest = z.infer<typeof StarTopicRequestSchema>;
 export type SeenRequest = z.infer<typeof SeenRequestSchema>;
 export type PushSubscribeRequest = z.infer<typeof PushSubscribeSchema>;

@@ -1043,3 +1043,51 @@ describe('webui page: agent switch refusal handoff action', () => {
     expect(h.calls.filter((c) => c.path === 'api/send')).toEqual([]);
   });
 });
+
+describe('webui page: promote sub-agent topic to main topic', () => {
+  it('shows Promote to main topic in row menu and title menu only for sub-agent topics and posts api/topics/promote', async () => {
+    const h = await open({ width: 1280, height: 800, replies: { 'api/topics/promote': { ok: true } } });
+    const parent = {
+      id: 'a1b2c3d4',
+      title: 'Parent task',
+      lastAt: Date.now() - 120_000,
+      running: false,
+      msgCount: 2,
+    };
+    const child = {
+      id: 'b2c3d4e5',
+      title: 'Sub-agent work',
+      lastAt: Date.now() - 60_000,
+      running: false,
+      msgCount: 1,
+      parent: parent.id,
+    };
+    await h.emit(sync(child.id, [], [], { topics: [parent, child] }));
+
+    // Top-level topic row menu must NOT show promote
+    await h.click('[data-rm="topic:a1b2c3d4"]');
+    const rowMenu = h.doc.querySelector<HTMLElement>('.wb-topic-row-menu')!;
+    expect(rowMenu.hidden).toBe(false);
+    expect(rowMenu.querySelector('[data-menu-id="topics.promote"]')).toBeNull();
+    await h.click('[data-rm="topic:a1b2c3d4"]');
+
+    // Sub-agent topic row menu shows promote and posts api/topics/promote
+    await h.click('[data-rm="topic:b2c3d4e5"]');
+    const promoteRowBtn = rowMenu.querySelector<HTMLButtonElement>('[data-menu-id="topics.promote"]');
+    expect(promoteRowBtn).not.toBeNull();
+    promoteRowBtn!.click();
+    await until('row promote posted', () => h.calls.some((c) => c.path === 'api/topics/promote'));
+    expect(h.calls.find((c) => c.path === 'api/topics/promote')?.body).toEqual({ topic: child.id });
+
+    // Topic header ⋯ menu also shows promote for the active sub-agent topic
+    h.calls.length = 0;
+    await h.click('.wb-topic-more');
+    const titleMenu = h.doc.querySelector<HTMLElement>('.wb-topic-title-menu')!;
+    expect(titleMenu.hidden).toBe(false);
+    const promoteTitleBtn = titleMenu.querySelector<HTMLButtonElement>('[data-menu-id="topic.title.promote"]');
+    expect(promoteTitleBtn).not.toBeNull();
+    promoteTitleBtn!.click();
+    await until('title promote posted', () => h.calls.some((c) => c.path === 'api/topics/promote'));
+    expect(h.calls.find((c) => c.path === 'api/topics/promote')?.body).toEqual({ topic: child.id });
+  });
+});

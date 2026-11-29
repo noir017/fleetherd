@@ -58,6 +58,7 @@ import {
   CloseIdleRequestSchema,
   KillTopicRequestSchema,
   DeleteTopicRequestSchema,
+  PromoteTopicRequestSchema,
   EndTerminalRequestSchema,
   FramedSendHeaderSchema,
   GitCommitFileQuerySchema,
@@ -469,6 +470,7 @@ const GUARDED: Route[] = [
   { method: 'GET', path: '/api/topics/workdirs', run: browseTopicWorkdirs },
   { method: 'POST', path: '/api/topics/clear', run: clearTopics },
   { method: 'POST', path: '/api/topics/delete', run: deleteTopic },
+  { method: 'POST', path: '/api/topics/promote', run: promoteTopic },
   { method: 'POST', path: '/api/topics/star', run: starTopic },
   { method: 'POST', path: '/api/seen', run: seen },
   { method: 'GET', path: '/api/push', run: pushKey },
@@ -1151,6 +1153,15 @@ async function deleteTopic({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, DeleteTopicRequestSchema);
   if (!parsed) return;
   if (!ctx.room.deleteTopic(parsed.topic)) {
+    return send(req, res, 404, { error: 'no such topic' });
+  }
+  send(req, res, 200, { ok: true });
+}
+
+async function promoteTopic({ req, res }: Req, ctx: Ctx): Promise<void> {
+  const parsed = await readBody(req, res, PromoteTopicRequestSchema);
+  if (!parsed) return;
+  if (!ctx.room.promoteTopic(parsed.topic)) {
     return send(req, res, 404, { error: 'no such topic' });
   }
   send(req, res, 200, { ok: true });

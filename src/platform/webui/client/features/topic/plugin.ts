@@ -54,6 +54,7 @@ export interface TopicPluginDeps {
   readonly getMessageMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly onCopyRef?: (topicId: string) => void;
   readonly onForkTopic?: (topicId: string) => void;
+  readonly onPromoteTopic?: (topicId: string) => void | Promise<void>;
   readonly onKillAgent?: (topicId: string) => void;
   readonly onStopTurn?: (topicId: string) => void;
   readonly onCloseIdle?: () => void;
@@ -141,6 +142,28 @@ function registerTopicMenus(ctx: PluginContext, deps: TopicPluginDeps, instanceI
   });
 
   ctx.menus.register('topic.title', {
+    id: 'topic.title.promote',
+    label: tr('topic.promote'),
+    icon: 'arrowUp',
+    title: tr('topic.promoteTitle'),
+    group: '2_actions',
+    order: 15,
+    when: (target) => {
+      const topic = asTopicInfo(target);
+      return Boolean(topic?.parent);
+    },
+    run: (target) => {
+      const topic = asTopicInfo(target);
+      if (!topic) return;
+      if (deps.onPromoteTopic) {
+        void deps.onPromoteTopic(topic.id);
+        return;
+      }
+      void ctx.api.post('/api/topics/promote', { topic: topic.id });
+    },
+  });
+
+  ctx.menus.register('topic.title', {
     id: 'topic.title.endAgent',
     label: tr('topic.endAgent'),
     icon: 'power',
@@ -196,6 +219,11 @@ function registerTopicMenus(ctx: PluginContext, deps: TopicPluginDeps, instanceI
     },
   });
 
+  registerMessageMenus(ctx, deps);
+  void instanceId;
+}
+
+function registerMessageMenus(ctx: PluginContext, deps: TopicPluginDeps): void {
   ctx.menus.register('message', {
     id: 'topic.message.copy',
     label: tr('common.copy'),
@@ -232,8 +260,6 @@ function registerTopicMenus(ctx: PluginContext, deps: TopicPluginDeps, instanceI
       if (quoted) ctx.topics.insertIntoComposer(msg.topicId, quoted);
     },
   });
-
-  void instanceId;
 }
 
 function registerTopicCommands(

@@ -315,4 +315,25 @@ describe('TopicStore', () => {
     // The salvageable one keeps what was readable and defaults the rest.
     expect(store.get('cccccccc')).toEqual({ id: 'cccccccc', title: '', lastAt: 0 });
   });
+
+  it('promotes a sub-agent topic to a main topic, persists it, keeps its own children, and is idempotent', () => {
+    const store = new TopicStore(file);
+    const parent = store.create('parent');
+    const child = store.create('child', parent.id);
+    const grandchild = store.create('grandchild', child.id);
+
+    expect(store.promote('deadbeef')).toBe(false);
+    expect(store.promote(parent.id)).toBe(true);
+    expect(store.get(parent.id)?.parent).toBeUndefined();
+
+    expect(store.promote(child.id)).toBe(true);
+    expect(store.get(child.id)?.parent).toBeUndefined();
+    expect(store.get(grandchild.id)?.parent).toBe(child.id);
+
+    // Persisted across reload, and idempotent on an already top-level topic.
+    const reloaded = new TopicStore(file);
+    expect(reloaded.get(child.id)?.parent).toBeUndefined();
+    expect(reloaded.get(grandchild.id)?.parent).toBe(child.id);
+    expect(reloaded.promote(child.id)).toBe(true);
+  });
 });

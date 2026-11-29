@@ -18,6 +18,7 @@ function makeWorkbench() {
     useInstructionsPanel: vi.fn(),
     useIdleReclaim: vi.fn(),
     useTopicKill: vi.fn(),
+    useTopicPromote: vi.fn(),
     useAgentCatalog: vi.fn(),
     useTopicSetup: vi.fn(),
     useWorkdirBrowser: vi.fn(),
@@ -43,6 +44,7 @@ function makeDeps(instance: string, rawConfig: Record<string, unknown>): Workben
     skillsRepo: { write: vi.fn() } as unknown as WorkbenchWiringDeps['skillsRepo'],
     voice: { isConfigured: () => false, transcribeBuffer: vi.fn() } as unknown as WorkbenchWiringDeps['voice'],
     killTopicTree: vi.fn(() => []),
+    promoteTopic: vi.fn(),
     notifySkillArchived: vi.fn(),
   };
 }

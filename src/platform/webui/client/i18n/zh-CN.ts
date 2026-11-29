@@ -142,6 +142,8 @@ export const zhCN = {
   'topic.fork': '分支',
   'topic.forkBusyTitle': '当前有轮次正在运行 — 请等待结束后再分支',
   'topic.forkTitle': '将此对话复制到旁边的新话题中继续，原话题保持不变 (/fork)',
+  'topic.promote': '升格为主对话',
+  'topic.promoteTitle': '从父对话中独立出来，不再向原父对话汇报更新',
   'topic.endAgent': '结束 Agent',
   'topic.endAgentSub': '结束 Agent + {count} 个子 Agent',
   'topic.endAgentSubs': '结束 Agent + {count} 个子 Agent',

@@ -18,6 +18,7 @@ export interface RowMenuDeps {
   readonly onStarTopic: (id: string) => void;
   readonly onCopyTopicRef: (id: string) => void;
   readonly onForkTopic: (id: string) => void;
+  readonly onPromoteTopic?: (id: string) => void;
   readonly onEndTopic: (id: string) => void;
   readonly onDeleteTopic: (id: string) => void;
   readonly getScheduleTask: (id: string) => ScheduleTaskLike | null | undefined;
@@ -95,6 +96,14 @@ function buildTopicMenuItems(
       label: tr('topic.fork'),
       disabled: busy,
       title: busy ? tr('topic.forkBusyTitle') : tr('topic.forkTitle'),
+    });
+  }
+  if (t.parent) {
+    items.push({
+      key: 'promote',
+      icon: icons.arrowUp,
+      label: tr('topic.promote'),
+      title: tr('topic.promoteTitle'),
     });
   }
   items.push(
@@ -240,6 +249,7 @@ class RowMenuControllerImpl implements RowMenuController {
       if (what === 'star') this.deps.onStarTopic(id);
       else if (what === 'copy') this.deps.onCopyTopicRef(id);
       else if (what === 'fork') this.deps.onForkTopic(id);
+      else if (what === 'promote') this.deps.onPromoteTopic?.(id);
       else if (what === 'delete') this.deps.onDeleteTopic(id);
       else if (what === 'end') this.deps.onEndTopic(id);
     });

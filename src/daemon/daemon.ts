@@ -434,6 +434,7 @@ export class Daemon {
           skillsRepo: this.skillsRepo,
           voice: this.voice,
           killTopicTree: (ref, confirmed) => this.killTopicTree(ref, confirmed),
+          promoteTopic: (ref) => this.promoteTopic(ref),
           notifySkillArchived: (skill) => this.notifySkillArchived(skill, 'manual'),
         });
       }
@@ -493,6 +494,13 @@ export class Daemon {
     if (!conversation) return [];
     console.log(`[reclaim] ${conversation.key}: ending ${confirmed.size} confirmed agent(s) under this topic from the web UI`);
     return this.delegation.endTopic(conversation.key, confirmed, { platform: ref.platform, address });
+  }
+
+  private promoteTopic(ref: ConversationRef): void {
+    const address = { channel: ref.channel, ...(ref.thread !== undefined ? { thread: ref.thread } : {}) };
+    const conversation = this.registry.conversationAt(ref.platform, address);
+    if (!conversation) return;
+    this.delegation.promoteTopic(conversation.key);
   }
 
   private installSignalHandlers(): void {
