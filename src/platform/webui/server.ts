@@ -1128,6 +1128,7 @@ async function browseTopicWorkdirs({ req, res, url }: Req, ctx: Ctx): Promise<vo
   const agent = url.searchParams.get('agent') ?? undefined;
   const dir = url.searchParams.get('dir') ?? undefined;
   const atRoot = url.searchParams.get('root') === '1';
+  const refresh = url.searchParams.get('refresh') === '1';
   if (agent !== undefined && (agent.length === 0 || agent.length > 200)) {
     return send(req, res, 400, { error: 'invalid agent' });
   }
@@ -1138,6 +1139,7 @@ async function browseTopicWorkdirs({ req, res, url }: Req, ctx: Ctx): Promise<vo
     ...(agent !== undefined ? { agent } : {}),
     ...(dir !== undefined ? { dir } : {}),
     ...(atRoot ? { atRoot: true } : {}),
+    ...(refresh ? { refresh: true } : {}),
   });
   send(req, res, result.ok ? 200 : 400, result.ok ? result.screen : { error: result.error });
 }

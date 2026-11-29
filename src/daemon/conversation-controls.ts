@@ -864,7 +864,7 @@ export class ConversationControls {
   async scanWorkdirAt(
     agentId: string,
     dir: string,
-    opts?: { readonly cachedOnly?: boolean }
+    opts?: { readonly cachedOnly?: boolean; readonly refresh?: boolean }
   ): Promise<WorkdirScan> {
     const def = findAgent(this.ctx.config, agentId);
     if (!def) return { ok: false, reason: `agent "${agentId}" is not configured` };
@@ -872,17 +872,19 @@ export class ConversationControls {
     if (!def.host) return this.rankWorkdirScan(scanWorkdirs(dir, root));
     const host = remoteHosts.hostFor(def);
     if (!host) return { ok: false, reason: `host "${def.host}" is not connected` };
-    const key = `${def.host}\0${dir}`;
-    const cached = this.remoteScans.get(key);
-    if (cached?.ok) {
-      if (this.ctx.clock.now() - cached.at >= REMOTE_SCAN_TTL_MS) {
-        void this.fetchRemoteDir(def, dir);
+    if (!opts?.refresh) {
+      const key = `${def.host}\0${dir}`;
+      const cached = this.remoteScans.get(key);
+      if (cached?.ok) {
+        if (this.ctx.clock.now() - cached.at >= REMOTE_SCAN_TTL_MS) {
+          void this.fetchRemoteDir(def, dir);
+        }
+        return this.toWorkdirScan(dir, cached, root);
       }
-      return this.toWorkdirScan(dir, cached, root);
-    }
-    if (opts?.cachedOnly) {
-      void this.fetchRemoteDir(def, dir);
-      return { ok: false, reason: 'not cached' };
+      if (opts?.cachedOnly) {
+        void this.fetchRemoteDir(def, dir);
+        return { ok: false, reason: 'not cached' };
+      }
     }
     const listing = await this.fetchRemoteDir(def, dir);
     return this.toWorkdirScan(dir, listing, resolveAgentCwd(def));

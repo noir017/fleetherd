@@ -288,11 +288,18 @@ function workdirActionsBar(
   const homeBtn = w.home
     ? `<button type="button" class="wd-act wd-home" ${wdBrowseAttr(mode, w.home.buttonId, w.home.path)} title="${text(tr('workdir.rootTitle', { path: w.home.path }))}">${icons.icon.home ?? ''}<span>${text(tr('workdir.root'))}</span></button>`
     : '';
+  const refreshLabel = tr('common.refresh');
+  const refreshBtn =
+    mode.kind === 'msg'
+      ? w.refreshId
+        ? `<button type="button" class="wd-act wd-refresh" data-msg="${mode.msg}" data-btn="${text(w.refreshId)}" title="${text(refreshLabel)}" aria-label="${text(refreshLabel)}">${icons.icon.refresh ?? ''}</button>`
+        : ''
+      : `<button type="button" class="wd-act wd-refresh" data-wd-refresh="${text(w.browsing)}" title="${text(refreshLabel)}" aria-label="${text(refreshLabel)}">${icons.icon.refresh ?? ''}</button>`;
   const sc = w.selectCurrent;
   const pickBtn =
     `<button type="button" class="wd-choose wd-pick-bar${sc.current ? ' on' : ''}" ${wdPickAttr(mode, sc.buttonId, sc.path)} title="${text(tr('workdir.chooseTitle', { path: sc.path }))}">` +
     `${icons.icon.check ?? ''}<span>${text(tr('workdir.choose'))}</span></button>`;
-  return `<div class="wd-bar"><div class="wd-acts">${upBtn}${homeBtn}</div><nav class="wd-crumbs" aria-label="Path">${crumbs}</nav>${pickBtn}</div>`;
+  return `<div class="wd-bar"><div class="wd-acts">${upBtn}${homeBtn}${refreshBtn}</div><nav class="wd-crumbs" aria-label="Path">${crumbs}</nav>${pickBtn}</div>`;
 }
 
 function workdirEntriesBody(

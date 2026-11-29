@@ -107,6 +107,7 @@ describe('markup helpers', () => {
         ],
         parent: { path: '/', buttonId: 'up' },
         home: { path: '/ws', buttonId: 'home' },
+        refreshId: 'wdf:r1:0',
         selectCurrent: { path: '/ws', buttonId: 'cur', current: true, root: true },
         entries,
         truncated: 2,
@@ -117,6 +118,7 @@ describe('markup helpers', () => {
     expect(html).not.toContain('wd-cur');
     expect(html).not.toContain('wd-pick-cur');
     expect(html).toContain('class="wd-choose wd-pick-bar on" data-msg="m2" data-btn="cur"');
+    expect(html).toContain('class="wd-act wd-refresh" data-msg="m2" data-btn="wdf:r1:0"');
     expect(html).toContain('class="wd-q"');
     expect(html).toContain('class="wd-more"');
     expect(html).toContain('devbox');
@@ -128,6 +130,7 @@ describe('markup helpers', () => {
     );
     expect(launchOpen).not.toContain('wd-cur');
     expect(launchOpen).toContain('class="wd-choose wd-pick-bar" data-wd-pick="/home/me/projects"');
+    expect(launchOpen).toContain('class="wd-act wd-refresh" data-wd-refresh="/ws"');
     expect(launchOpen).toContain('data-launch-unfold="workdir" hidden');
 
     const launchFolded = workdirPickerHtml(

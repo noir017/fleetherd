@@ -743,7 +743,7 @@ export interface WorkbenchHost {
   useWorkdirBrowser: (
     browse: (
       ref: ConversationRef,
-      opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean }
+      opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
     ) => Promise<WorkdirBrowseResult>
   ) => void;
   useModelPicker: (picker: ModelPicker) => void;

@@ -79,6 +79,7 @@ export interface TranscriptDeps {
   readonly onLaunchShown?: (agentId: string) => void;
   readonly selectLaunchAgent?: (agentId: string) => void;
   readonly browseLaunchWorkdir?: (dir: string) => void;
+  readonly refreshLaunchWorkdir?: (dir: string) => void;
   readonly pickLaunchWorkdir?: (cwd: string) => void;
   readonly openReader: (link: HTMLAnchorElement) => void;
   readonly deliverLocal: (nonce: string) => void;
@@ -785,6 +786,7 @@ class TranscriptControllerImpl implements TranscriptController {
         sendCommand: this._deps.sendCommand,
         selectLaunchAgent: this._deps.selectLaunchAgent,
         browseLaunchWorkdir: this._deps.browseLaunchWorkdir,
+        refreshLaunchWorkdir: this._deps.refreshLaunchWorkdir,
         pickLaunchWorkdir: this._deps.pickLaunchWorkdir,
         unfoldLaunch: (part) => this.banners.unfoldLaunch(part),
         toggleBtw: (qk) => {

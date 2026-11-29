@@ -596,7 +596,7 @@ export class WebRoom {
   private workdirBrowser:
     | ((
         ref: ConversationRef,
-        opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean }
+        opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
       ) => Promise<WorkdirBrowseResult>)
     | null = null;
   /** Machines the daemon cannot reach — see `setOfflineMachines`. */
@@ -1032,7 +1032,7 @@ export class WebRoom {
   useWorkdirBrowser(
     browse: (
       ref: ConversationRef,
-      opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean }
+      opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
     ) => Promise<WorkdirBrowseResult>
   ): void {
     this.workdirBrowser = browse;
@@ -1040,7 +1040,7 @@ export class WebRoom {
 
   async browseWorkdir(
     topic: string,
-    opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean }
+    opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
   ): Promise<WorkdirBrowseResult> {
     if (!this.workdirBrowser) return { ok: false, error: 'This daemon does not support directory browsing.' };
     if (!this.topics.has(topic)) return { ok: false, error: 'No such topic.' };

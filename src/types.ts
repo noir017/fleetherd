@@ -942,6 +942,7 @@ export interface WorkdirScreen {
   breadcrumbs: WorkdirBreadcrumb[];
   parent?: { path: string; buttonId: string };
   home?: { path: string; name: string; buttonId: string };
+  refreshId?: string;
   selectCurrent: { path: string; buttonId: string; current: boolean; root: boolean };
   entries: WorkdirScreenEntry[];
   truncated: number;

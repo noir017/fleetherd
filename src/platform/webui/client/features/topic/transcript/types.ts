@@ -34,6 +34,7 @@ export interface WorkdirScreen {
   readonly breadcrumbs?: readonly WorkdirCrumb[];
   readonly parent?: { readonly path: string; readonly buttonId: string } | null;
   readonly home?: { readonly path: string; readonly buttonId: string } | null;
+  readonly refreshId?: string;
   readonly selectCurrent: WorkdirCurrent;
   readonly entries?: readonly WorkdirEntry[];
   readonly error?: string;

@@ -768,12 +768,19 @@ function loadLaunchWorkdirs(
   session: TopicEditorSession,
   tid: string,
   agentId: string,
-  opts?: { readonly dir?: string; readonly atRoot?: boolean; readonly silent?: boolean },
+  opts?: {
+    readonly dir?: string;
+    readonly atRoot?: boolean;
+    readonly silent?: boolean;
+    readonly refresh?: boolean;
+    readonly preserveOnError?: boolean;
+  },
 ): void {
   const seq = ++session.launchWdSeq;
   const params = new URLSearchParams({ t: tid, agent: agentId });
   if (opts?.dir) params.set('dir', opts.dir);
   if (opts?.atRoot) params.set('root', '1');
+  if (opts?.refresh) params.set('refresh', '1');
   void fetch(`api/topics/workdirs?${params.toString()}`, { credentials: 'same-origin' })
     .then((r) => (r.ok ? (r.json() as Promise<WorkdirScreen>) : null))
     .then((screen) => {
@@ -784,6 +791,8 @@ function loadLaunchWorkdirs(
         banners?.setLaunchWorkdir(screen, false);
       } else if (opts?.silent) {
         banners?.clearLaunchWorkdirLoading();
+      } else if (opts?.preserveOnError) {
+        banners?.setLaunchWorkdirError(tr('common.networkError'));
       } else {
         banners?.setLaunchWorkdir(null, false);
       }
@@ -792,6 +801,7 @@ function loadLaunchWorkdirs(
       if (seq !== session.launchWdSeq || session.topicId !== tid) return;
       const banners = session.editor?.transcript?.banners;
       if (opts?.silent) banners?.clearLaunchWorkdirLoading();
+      else if (opts?.preserveOnError) banners?.setLaunchWorkdirError(tr('common.networkError'));
       else banners?.setLaunchWorkdir(null, false);
     });
 }
@@ -904,6 +914,14 @@ function browseLaunchWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: s
   loadLaunchWorkdirs(rt, session, tid, agentId, { dir });
 }
 
+function refreshLaunchWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: string, dir: string): void {
+  const agentId = session.launch?.current;
+  if (!tid || !agentId) return;
+  const banners = session.editor?.transcript?.banners;
+  banners?.setLaunchWorkdir(null, true);
+  loadLaunchWorkdirs(rt, session, tid, agentId, { dir, refresh: true, preserveOnError: true });
+}
+
 function pickLaunchWorkdir(
   session: TopicEditorSession,
   els: TopicEditorElements,
@@ -987,6 +1005,7 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
       if (tid) selectLaunchAgent(rt, session, els, tid, agentId);
     },
     browseLaunchWorkdir: (dir: string) => browseLaunchWorkdir(rt, session, getTopicId(), dir),
+    refreshLaunchWorkdir: (dir: string) => refreshLaunchWorkdir(rt, session, getTopicId(), dir),
     pickLaunchWorkdir: (cwd: string) => pickLaunchWorkdir(session, els, getTopicId(), cwd),
     openReader: (link: Element) => {
       void rt.commands.execute(READER_OPEN_COMMAND, link);

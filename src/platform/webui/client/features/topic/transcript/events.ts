@@ -64,6 +64,7 @@ export interface LogEventsDeps {
   readonly sendCommand: (cmd: string) => void;
   readonly selectLaunchAgent?: (agentId: string) => void;
   readonly browseLaunchWorkdir?: (dir: string) => void;
+  readonly refreshLaunchWorkdir?: (dir: string) => void;
   readonly pickLaunchWorkdir?: (cwd: string) => void;
   readonly unfoldLaunch?: (part?: 'agents' | 'workdir') => void;
   readonly toggleBtw: (qk: string) => void;
@@ -119,6 +120,12 @@ function handleLaunchClick(target: Element, deps: LogEventsDeps): boolean {
   if (wdBrowse) {
     const dir = wdBrowse.getAttribute('data-wd-browse');
     if (dir) deps.browseLaunchWorkdir?.(dir);
+    return true;
+  }
+  const wdRefresh = target.closest('button[data-wd-refresh]');
+  if (wdRefresh) {
+    const dir = wdRefresh.getAttribute('data-wd-refresh');
+    if (dir) deps.refreshLaunchWorkdir?.(dir);
     return true;
   }
   const wdPick = target.closest('button[data-wd-pick]');

@@ -897,6 +897,17 @@ describe('the directory question for an agent on a host', () => {
     expect(refreshed.ok).toBe(true);
     if (refreshed.ok) expect(refreshed.options.map((o) => o.name)).toEqual(['work', 'new-app', 'proj']);
     expect(listDir).toHaveBeenCalledTimes(2);
+
+    // Explicit refresh bypasses the fresh cache immediately and updates it with the live listing.
+    listDir.mockResolvedValueOnce([
+      { name: 'proj', dir: true },
+      { name: 'new-app', dir: true },
+      { name: 'fresh-dir', dir: true },
+    ]);
+    const forced = await reg.scanWorkdirAt('rc', '/srv/work', { refresh: true });
+    expect(forced.ok).toBe(true);
+    if (forced.ok) expect(forced.options.map((o) => o.name)).toEqual(['work', 'fresh-dir', 'new-app', 'proj']);
+    expect(listDir).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -19,6 +19,7 @@ import {
   workdirPageCount,
   workdirPageOf,
   workdirParentOf,
+  workdirRefreshButtonId,
   workdirSummaryText,
   workdirUpButtonId,
   type WorkdirOption,
@@ -273,6 +274,8 @@ describe('directory browser helpers and WorkdirScreen', () => {
     });
     expect(screen.parent).toEqual({ path: '/home/u/workspace', buttonId: 'wdu:ab12cd34:0' });
     expect(screen.home).toEqual({ path: '/home/u/workspace', name: 'workspace', buttonId: 'wdh:ab12cd34:0' });
+    expect(screen.refreshId).toBe('wdf:ab12cd34:0');
+    expect(parseWorkdirButtonId(workdirRefreshButtonId('ab12cd34'))).toEqual({ kind: 'refresh', reqId: 'ab12cd34' });
     expect(screen.selectCurrent).toEqual({
       path: '/home/u/workspace/shop-api',
       buttonId: 'wdr:ab12cd34:0',

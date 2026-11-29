@@ -768,7 +768,7 @@ export class ConversationRegistry {
   /** Browse one level of directories for a topic's selected agent, using `/cd`'s screen format. */
   async browseWorkdirForRef(
     ref: ConversationRef,
-    opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean }
+    opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
   ): Promise<WorkdirBrowseResult> {
     const id = this.idForRef(ref);
     const agentId =
@@ -781,11 +781,7 @@ export class ConversationRegistry {
     const resolved = this.resolveBrowseDir(opts?.dir, opts?.atRoot ? root : current, posixPaths);
     if (!resolved.ok) return resolved;
     const targetDir = resolved.dir;
-    const scan = await this.controls.scanWorkdirAt(
-      agentId,
-      targetDir,
-      opts?.cachedOnly ? { cachedOnly: true } : undefined
-    );
+    const scan = await this.controls.scanWorkdirAt(agentId, targetDir, opts);
     if (opts?.cachedOnly && !scan.ok) return { ok: false, error: scan.reason };
     const screen = buildWorkdirScreen({
       reqId: 'launch',
@@ -979,7 +975,11 @@ export class ConversationRegistry {
     return this.controls.applyWorkdirChoice(id, expectAgentId, path);
   }
 
-  scanWorkdirAt(agentId: string, dir: string, opts?: { readonly cachedOnly?: boolean }): Promise<WorkdirScan> {
+  scanWorkdirAt(
+    agentId: string,
+    dir: string,
+    opts?: { readonly cachedOnly?: boolean; readonly refresh?: boolean }
+  ): Promise<WorkdirScan> {
     return this.controls.scanWorkdirAt(agentId, dir, opts);
   }
 

@@ -894,7 +894,7 @@ describe('webui server: topics', () => {
       expect(badRes.status).toBe(400);
     }
 
-    const browseCalls: Array<{ topic: string; agent?: string; dir?: string; atRoot?: boolean }> = [];
+    const browseCalls: Array<{ topic: string; agent?: string; dir?: string; atRoot?: boolean; refresh?: boolean }> = [];
     room.useWorkdirBrowser(async (ref, opts) => {
       browseCalls.push({ topic: ref.thread ?? '', ...opts });
       return {
@@ -912,12 +912,12 @@ describe('webui server: topics', () => {
       };
     });
     const wdRes = await fetch(
-      `${base}/api/topics/workdirs?t=${created.topic.id}&agent=oc&dir=${encodeURIComponent('/srv/sub')}&root=1`,
+      `${base}/api/topics/workdirs?t=${created.topic.id}&agent=oc&dir=${encodeURIComponent('/srv/sub')}&root=1&refresh=1`,
       { headers: { cookie } }
     );
     expect(wdRes.status).toBe(200);
     expect(await wdRes.json()).toMatchObject({ agentId: 'oc', browsing: '/srv/sub' });
-    expect(browseCalls).toEqual([{ topic: created.topic.id, agent: 'oc', dir: '/srv/sub', atRoot: true }]);
+    expect(browseCalls).toEqual([{ topic: created.topic.id, agent: 'oc', dir: '/srv/sub', atRoot: true, refresh: true }]);
     expect((await fetch(`${base}/api/topics/workdirs?t=${created.topic.id}`)).status).toBe(401);
   });
 

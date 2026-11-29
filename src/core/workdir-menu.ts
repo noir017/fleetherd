@@ -66,6 +66,8 @@ export const WORKDIR_UP_PREFIX = 'wdu:';
 export const WORKDIR_CRUMB_PREFIX = 'wdb:';
 /** Return-to-agent-root button: `wdh:<reqId>:0`. */
 export const WORKDIR_HOME_PREFIX = 'wdh:';
+/** Force-refresh current directory button: `wdf:<reqId>:0`. */
+export const WORKDIR_REFRESH_PREFIX = 'wdf:';
 
 /** A click on a workdir menu, once its id has been decoded. */
 export type WorkdirButtonClick =
@@ -74,7 +76,8 @@ export type WorkdirButtonClick =
   | { kind: 'enter'; reqId: string; index: number }
   | { kind: 'up'; reqId: string }
   | { kind: 'crumb'; reqId: string; index: number }
-  | { kind: 'home'; reqId: string };
+  | { kind: 'home'; reqId: string }
+  | { kind: 'refresh'; reqId: string };
 
 /** One rendered page: what to say, and what to offer. */
 export interface WorkdirMenuView {
@@ -144,6 +147,10 @@ export function workdirHomeButtonId(reqId: string): string {
   return formatButtonId(WORKDIR_HOME_PREFIX, reqId, 0);
 }
 
+export function workdirRefreshButtonId(reqId: string): string {
+  return formatButtonId(WORKDIR_REFRESH_PREFIX, reqId, 0);
+}
+
 /** Decode a workdir-menu button id, or null when it is some other menu's (or malformed). */
 export function parseWorkdirButtonId(buttonId: string): WorkdirButtonClick | null {
   const pick = parseButtonId(buttonId, WORKDIR_PICK_PREFIX);
@@ -158,6 +165,8 @@ export function parseWorkdirButtonId(buttonId: string): WorkdirButtonClick | nul
   if (crumb) return { kind: 'crumb', reqId: crumb.reqId, index: crumb.n };
   const home = parseButtonId(buttonId, WORKDIR_HOME_PREFIX);
   if (home) return { kind: 'home', reqId: home.reqId };
+  const refresh = parseButtonId(buttonId, WORKDIR_REFRESH_PREFIX);
+  if (refresh) return { kind: 'refresh', reqId: refresh.reqId };
   return null;
 }
 
@@ -271,6 +280,7 @@ export function buildWorkdirScreen(input: {
           },
         }
       : {}),
+    refreshId: workdirRefreshButtonId(input.reqId),
     selectCurrent: {
       path: input.browsing,
       buttonId: workdirPickButtonId(input.reqId, 0),

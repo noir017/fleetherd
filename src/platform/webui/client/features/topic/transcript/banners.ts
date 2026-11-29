@@ -171,6 +171,7 @@ export interface BannersController extends Disposable {
   setLaunchAgent(agentId: string, opts?: { readonly fold?: boolean }): void;
   setLaunchWorkdir(screen: WorkdirScreen | null, loading?: boolean): void;
   clearLaunchWorkdirLoading(): void;
+  setLaunchWorkdirError(error: string): void;
   setLaunchCwd(cwd: string, opts?: { readonly fold?: boolean }): void;
   unfoldLaunch(part?: LaunchFoldPart): void;
   takeMachines(list: readonly OfflineMachine[] | null | undefined): boolean;
@@ -262,6 +263,19 @@ class BannersControllerImpl implements BannersController {
   clearLaunchWorkdirLoading(): void {
     const host = this._launchEl?.querySelector<HTMLElement>('.launch-wd');
     if (host) host.classList.remove('loading');
+    const refreshBtn = host?.querySelector<HTMLButtonElement>('.wd-refresh');
+    if (refreshBtn) {
+      refreshBtn.disabled = false;
+      refreshBtn.classList.remove('busy');
+    }
+  }
+
+  setLaunchWorkdirError(error: string): void {
+    if (!this._launchWorkdir) {
+      this.clearLaunchWorkdirLoading();
+      return;
+    }
+    this.setLaunchWorkdir({ ...this._launchWorkdir, error }, false);
   }
 
   getSyncingEl(): HTMLElement | null {
@@ -399,6 +413,11 @@ class BannersControllerImpl implements BannersController {
     const host = this._launchEl.querySelector<HTMLElement>('.launch-wd');
     if (!host) return;
     host.classList.toggle('loading', loading);
+    const existingRefresh = host.querySelector<HTMLButtonElement>('.wd-refresh');
+    if (existingRefresh) {
+      existingRefresh.disabled = loading;
+      existingRefresh.classList.toggle('busy', loading);
+    }
     if (screen) {
       this._launchWorkdir = screen;
       const cwd = screen.current || screen.browsing;

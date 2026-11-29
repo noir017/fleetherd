@@ -1166,12 +1166,22 @@ export class DaemonMenus {
     if (click.kind === 'home') return menu.root;
     if (click.kind === 'crumb') return workdirBreadcrumbs(menu.browsing, menu.posixPaths)[click.index]?.path;
     if (click.kind === 'enter') return menu.options[click.index]?.path;
+    if (click.kind === 'refresh') return menu.browsing;
     return undefined;
   }
 
-  private async browseWorkdir(menu: PendingWorkdirMenu, reqId: string, targetDir: string): Promise<void> {
+  private async browseWorkdir(
+    menu: PendingWorkdirMenu,
+    reqId: string,
+    targetDir: string,
+    opts?: { readonly refresh?: boolean }
+  ): Promise<void> {
     const locale = localeOf(this.ctx.config);
-    const scan = await this.ctx.registry.scanWorkdirAt(menu.agentId, targetDir);
+    const scan = await this.ctx.registry.scanWorkdirAt(
+      menu.agentId,
+      targetDir,
+      opts?.refresh ? { refresh: true } : undefined
+    );
     if (this.pendingWorkdirMenus.get(reqId) !== menu) return;
     if (!scan.ok) {
       const errText = workdirUnreadableText(targetDir, scan.reason, locale);
@@ -1245,7 +1255,9 @@ export class DaemonMenus {
 
     if (click.kind !== 'pick') {
       const target = this.resolveBrowseTarget(menu, click);
-      if (target) void this.browseWorkdir(menu, click.reqId, target);
+      if (target) {
+        void this.browseWorkdir(menu, click.reqId, target, click.kind === 'refresh' ? { refresh: true } : undefined);
+      }
       return;
     }
 

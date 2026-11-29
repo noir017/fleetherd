@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Manual refresh button in the Web UI working directory picker.** Both the new-topic launcher
+  directory browser and `/cd` messages now include a refresh button beside the Up/Root controls
+  (`GET /api/topics/workdirs?…&refresh=1` and `wdf:` clicks), bypassing both the browser's directory
+  cache and the daemon's remote-host scan cache so newly created or removed folders appear immediately.
+
 ## [3.53.2] - 2026-11-29
 
 ### Fixed

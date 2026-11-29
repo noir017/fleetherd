@@ -785,6 +785,53 @@ describe('webui page: choosing an agent for a new topic', () => {
     expect(launch(hFail)!.querySelector('.agent-card.def')?.getAttribute('data-agent')).toBe('cc');
     expect(launch(hFail)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/work');
   });
+
+  it('refreshes the launch working directory on demand with refresh=1 and preserves the list on error', async () => {
+    const wdScreen = (browsing: string, names: string[]) => ({
+      agentId: 'cc',
+      root: '/work',
+      current: '/work',
+      browsing,
+      breadcrumbs: [{ name: '/', path: '/', buttonId: 'wdb:launch:0' }, { name: 'work', path: '/work', buttonId: 'wdb:launch:1' }],
+      selectCurrent: { path: browsing, buttonId: 'wdr:launch:0', current: browsing === '/work', root: browsing === '/work' },
+      entries: names.map((n, i) => ({ name: n, path: `${browsing}/${n}`, enterId: `wde:launch:${i + 1}`, pickId: `wdr:launch:${i + 1}` })),
+      truncated: 0,
+    });
+    const h = await open({
+      url: 'http://localhost:8787/?t=a1b2c3d4',
+      replies: {
+        'api/topics/workdirs?t=a1b2c3d4&agent=cc': wdScreen('/work', ['sub-a']),
+        'api/topics/workdirs?t=a1b2c3d4&agent=cc&dir=%2Fwork&refresh=1': wdScreen('/work', ['sub-a', 'sub-new']),
+      },
+    });
+    await h.emit(sync('a1b2c3d4', [], ['a1b2c3d4'], { agents }));
+    await tick();
+    expect(launch(h)!.querySelectorAll('.wd-row')).toHaveLength(1);
+
+    await h.click('.launch-wd button.wd-refresh');
+    await tick();
+    await tick();
+    expect(h.calls.some((c) => c.path === 'api/topics/workdirs?t=a1b2c3d4&agent=cc&dir=%2Fwork&refresh=1')).toBe(true);
+    expect(Array.from(launch(h)!.querySelectorAll('.wd-name')).map((el) => el.textContent)).toEqual(['sub-a', 'sub-new']);
+    expect(launch(h)!.querySelector('.launch-wd')!.classList.contains('loading')).toBe(false);
+
+    // Refresh failure keeps the current rows visible and shows the inline error.
+    const hErr = await open({
+      url: 'http://localhost:8787/?t=a1b2c3d4',
+      status: { 'api/topics/workdirs?t=a1b2c3d4&agent=cc&dir=%2Fwork&refresh=1': 500 },
+      replies: {
+        'api/topics/workdirs?t=a1b2c3d4&agent=cc': wdScreen('/work', ['sub-a']),
+      },
+    });
+    await hErr.emit(sync('a1b2c3d4', [], ['a1b2c3d4'], { agents }));
+    await tick();
+    await hErr.click('.launch-wd button.wd-refresh');
+    await tick();
+    await tick();
+    expect(launch(hErr)!.querySelector('.launch-wd')!.classList.contains('loading')).toBe(false);
+    expect(launch(hErr)!.querySelectorAll('.wd-row')).toHaveLength(1);
+    expect(launch(hErr)!.querySelector('.wd-err')?.textContent).toBeTruthy();
+  });
 });
 
 describe('webui page: a machine the gateway cannot reach', () => {
