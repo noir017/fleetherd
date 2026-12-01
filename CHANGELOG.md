@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.55.0] - 2026-12-01
+
 ### Changed
 
 - **Skip remote disk skill sync for `connect` agents and bound remote sync concurrency.** Remote
