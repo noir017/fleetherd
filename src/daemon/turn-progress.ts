@@ -1,4 +1,4 @@
-import type { ConversationId, ToolEvent } from '../types.js';
+import type { ConversationId, StatusLive, ToolEvent } from '../types.js';
 
 /**
  * What a conversation's agent is doing *right now* — the live half of the sub-agent view.
@@ -92,6 +92,16 @@ export class TurnProgressBoard {
   dispose(): void {
     this.turns.clear();
   }
+}
+
+/** A turn as the web UI's status strip shows it (AgentStatus.live). */
+export function statusLive(turn: LiveTurn): StatusLive {
+  const c = turn.current;
+  return {
+    startedAt: turn.startedAt,
+    steps: turn.steps,
+    ...(c ? { tool: c.tool, toolAt: c.at, ...(c.detail ? { detail: c.detail } : {}) } : {}),
+  };
 }
 
 /** One line, bounded: a preview that spans lines breaks a one-row-per-topic table. */

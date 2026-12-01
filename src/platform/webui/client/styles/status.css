@@ -70,11 +70,21 @@
 .mp-msg code,.mp-foot code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.95em;background:var(--field);padding:0 4px;border-radius:3px}
 .mp-wait{display:flex;align-items:center;gap:8px}
 .mp-foot{margin:0;padding:7px 12px 9px;border-top:1px solid var(--line);font-size:var(--fh-fs-xs);color:var(--dim)}
-.st-meter{display:inline-block;width:32px;height:4px;border-radius:2px;background:var(--line);overflow:hidden}
-.st-meter i{display:block;height:100%;background:var(--dim)}
+.st-meter{position:relative;display:inline-block;width:32px;height:4px;border-radius:2px;background:var(--line)}
+.st-meter>i{display:block;height:100%;max-width:100%;border-radius:2px;background:var(--dim)}
+/* Where the harness compacts by itself (AgentStatus.context.compactAt), past the meter's edges like
+   T3 Code's, so a 1px line still reads on a 4px bar. */
+.st-tick{position:absolute;top:-2px;bottom:-2px;width:1px;transform:translateX(-50%);background:var(--fg)}
 .st.warn{color:var(--warn)}
-.st.warn .st-meter i{background:var(--warn)}
+.st.warn .st-meter>i{background:var(--warn)}
 .st.bad{color:var(--err)}
-.st.bad .st-meter i{background:var(--err)}
+.st.bad .st-meter>i{background:var(--err)}
+/* The turn in flight: `Step 12 · Bash (8s)`, gone when it ends. */
+.st-live{color:var(--fg-muted);max-width:100%}
+.st-live-x{white-space:nowrap}
+.st-live-tool{display:inline-block;max-width:24ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.st-live-dot{width:6px;height:6px;flex:none;border-radius:50%;background:var(--fh-running,var(--accent));animation:st-live-pulse 1.6s ease-in-out infinite}
+@keyframes st-live-pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.st-live-dot{animation:none}}
 /* A pool the serving model is not spending from: shown only when the strip is open, and quieter. */
 .st.off{opacity:.55}

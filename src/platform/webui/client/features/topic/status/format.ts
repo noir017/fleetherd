@@ -2,7 +2,7 @@ import { icon } from '../../../../icons.js';
 import { t as tr } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
 import { EFFORT_OPT_ID } from './model-pop.js';
-import type { AgentStatus, QuotaPool, StatusOption, StatusPermissions } from './types.js';
+import type { AgentStatus, QuotaPool, StatusLive, StatusOption, StatusPermissions } from './types.js';
 
 export interface StatusRenderOptions {
   readonly fallbackOptions: readonly StatusOption[];
@@ -43,6 +43,16 @@ export function stLeft(ms: number): string {
   if (d > 0) return `${d}d${h ? ` ${h}h` : ''}`;
   if (h > 0) return `${h}h${mm ? ` ${mm}m` : ''}`;
   return `${m}m`;
+}
+
+/** A running clock: `8s`, `2m 05s`, `1h 03m`. Never negative (the page's clock may run behind). */
+export function stElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const two = (n: number) => `${n < 10 ? '0' : ''}${n}`;
+  if (m < 60) return `${m}m ${two(s % 60)}s`;
+  return `${Math.floor(m / 60)}h ${two(m % 60)}m`;
 }
 
 export function stClock(at: number): string {
@@ -154,18 +164,48 @@ export function optChips(
   return h;
 }
 
-function renderContextSegment(context: { readonly used: number; readonly size: number }): string {
-  const pct = Math.min(100, Math.max(0, Math.round((context.used / context.size) * 100)));
-  const cls = pct >= 80 ? 'bad' : pct >= 50 ? 'warn' : '';
+function clampPct(n: number): number {
+  return Math.min(100, Math.max(0, Math.round(n * 100)));
+}
+
+/**
+ * The meter fills against the window, as the footer counts it; with a compaction point inside the
+ * window (T3 Code's ThreadDetailsContext) a tick marks it, and warn/bad measure against it instead,
+ * because that is the wall the context actually hits.
+ */
+function renderContextSegment(context: NonNullable<AgentStatus['context']>): string {
+  const pct = clampPct(context.used / context.size);
+  const at = context.compactAt && context.compactAt > 0 && context.compactAt < context.size ? context.compactAt : 0;
+  const load = clampPct(context.used / (at || context.size));
+  const cls = load >= 80 ? 'bad' : load >= 50 ? 'warn' : '';
+  const tick = at ? `<span class="st-tick" style="left:${((at / context.size) * 100).toFixed(1)}%"></span>` : '';
+  const tip =
+    tr('status.contextTip', { used: context.used.toLocaleString(), size: context.size.toLocaleString() }) +
+    (at ? `\n${tr('status.compactTip', { tokens: at.toLocaleString() })}` : '');
   return seg(
     cls,
-    tr('status.contextTip', {
-      used: context.used.toLocaleString(),
-      size: context.size.toLocaleString(),
-    }),
-    `<i class="st-meter"><i style="width:${pct}%"></i></i>${pct}%` +
+    tip,
+    `<i class="st-meter"><i style="width:${pct}%"></i>${tick}</i>${pct}%` +
       `<span class="st-x">${stTokens(context.used)}/${stWindow(context.size)}</span>`,
   );
+}
+
+/**
+ * `Step 12 · Bash (8s)`: the turn in flight, its clock counting from the last tool's start (or the
+ * turn's, before any). `data-since` is what the controller's one-second tick re-reads.
+ */
+export function renderLiveSegment(live: StatusLive, now: number): string {
+  const since = live.toolAt ?? live.startedAt;
+  const clock = `<span class="st-live-t" data-since="${since}">${stElapsed(now - since)}</span>`;
+  const head =
+    live.tool && live.steps > 0
+      ? `${text(tr('status.liveStep', { n: live.steps }))} \u00b7 <span class="st-live-tool">${text(live.tool)}</span> (${clock})`
+      : `${text(tr('status.liveWorking'))} (${clock})`;
+  const tip =
+    tr('status.liveTip', { elapsed: stElapsed(now - live.startedAt) }) +
+    (live.tool && live.detail ? `\n${live.tool}: ${live.detail}` : '');
+  // One flex item: `.st`'s gap would otherwise space the parentheses away from the clock.
+  return seg('st-live', tip, `<span class="st-live-dot" aria-hidden="true"></span><span class="st-live-x">${head}</span>`);
 }
 
 function renderCostSegment(cost: { readonly amount: number; readonly currency: string }): string {
@@ -235,6 +275,9 @@ export function statusSegments(
     optChips(s.options ?? opts.fallbackOptions, opts.openOptId);
   out.push(seg('st-who', '', whoHtml));
   const info: string[] = [];
+  if (s.live) {
+    info.push(renderLiveSegment(s.live, now));
+  }
   if (s.context && s.context.size > 0) {
     info.push(renderContextSegment(s.context));
   }

@@ -534,8 +534,15 @@ export interface AgentStatus {
    * strip shows it as a switch; absent while the current model offers no levels.
    */
   effort?: string;
-  /** Tokens in context over the window — the same pair `/context` quotes. */
-  context?: { used: number; size: number };
+  /**
+   * Tokens in context over the window — the same pair `/context` quotes. `compactAt` is where the
+   * harness compacts on its own, when that is known below `size` (HarnessProfile.compactAt).
+   */
+  context?: { used: number; size: number; compactAt?: number };
+  /** The agent's own task list, latest as reported (ACP `plan`). Absent when it has none. */
+  plan?: PlanStep[];
+  /** The turn in flight (turn-progress.ts). Absent between turns. */
+  live?: StatusLive;
   /** Cumulative session cost, as the harness reports it. */
   cost?: { amount: number; currency: string };
   /**
@@ -550,6 +557,23 @@ export interface AgentStatus {
   options?: StatusOption[];
   /** The agent's effective permission level and offered levels (from core/permission-levels.ts). */
   permissions?: StatusPermissions;
+}
+
+/** One entry of an ACP `plan` (PlanEntry), as the web UI's status area lists it. */
+export interface PlanStep {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
+/** The turn in flight as the status strip shows it: `Step 12 · Bash (8s)`. Epoch ms, daemon clock. */
+export interface StatusLive {
+  startedAt: number;
+  /** Tool calls started this turn. */
+  steps: number;
+  /** The last tool started, and when; absent before the first. */
+  tool?: string;
+  detail?: string;
+  toolAt?: number;
 }
 
 export interface StatusPermissions {

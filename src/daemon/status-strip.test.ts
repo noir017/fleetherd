@@ -118,9 +118,34 @@ describe('the status strip, through the registry', () => {
     const r = rig({ canShow: true });
     r.onTurn((h) => h.onUsage?.({ used: 17_000, size: 1_048_576 }));
     await r.send('hi');
-    expect(r.shown.at(-1)?.context).toEqual({ used: 17_000, size: 1_048_576 });
+    // The turn's start took the window's leading edge (AgentStatus.live); the context lands at its end.
+    await drain(2_100);
+    // gemini-3.8-flash (the configured model) compacts at 256k of its 1M window (HarnessProfile.compactAt).
+    expect(r.shown.at(-1)?.context).toEqual({ used: 17_000, size: 1_048_576, compactAt: 256_000 });
     await r.send('/new');
     expect(r.shown.at(-1)).toBeUndefined();
+    r.dispose();
+  });
+
+  it('shows the turn while it runs, takes it down when it ends, and keeps the plan', async () => {
+    const r = rig({ canShow: true });
+    let end!: () => void;
+    const held = new Promise<void>((resolve) => (end = resolve));
+    r.onTurn((h) => {
+      h.onToolStart({ name: 'Bash', inputPreview: 'npm run lint' });
+      h.onPlan?.([{ content: 'Lint', status: 'in_progress' }]);
+      return held;
+    });
+    await r.send('hi');
+    // At once: the turn has started, nothing run yet.
+    expect(r.shown[0]?.live).toMatchObject({ steps: 0 });
+    await drain(2_100);
+    expect(r.shown.at(-1)?.live).toMatchObject({ steps: 1, tool: 'Bash', detail: 'npm run lint' });
+    expect(r.shown.at(-1)?.plan).toEqual([{ content: 'Lint', status: 'in_progress' }]);
+    end();
+    await drain(2_100);
+    expect(r.shown.at(-1)).not.toHaveProperty('live');
+    expect(r.shown.at(-1)?.plan).toEqual([{ content: 'Lint', status: 'in_progress' }]);
     r.dispose();
   });
 

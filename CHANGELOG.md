@@ -21,6 +21,22 @@ All notable changes to this project are documented here. The format is based on
   subagent, a workflow, a `sleep` timer, after T3 Code's rule) and for its answer to them, but not
   for a dev server or a watcher. Chat platforms are unchanged: the agent's own follow-up when a task
   ends reaches them as before.
+- **The web UI's status area shows the agent's plan, the turn in flight, and where it compacts.**
+  claude-agent-acp has been sending ACP `plan` updates for TodoWrite and the Task tools all along,
+  and the gateway dropped them, so the one place a long turn says what it is working through never
+  reached the page. They now land in a card above the status line — folded to `Plan · 2/5 ·` and
+  the step in progress, open to every step, faded once all are done, cleared by `/new` — as the
+  latest state rather than as messages, so it costs no room in a topic's backlog and a reconnect
+  gets it back. A subagent's own list stays out of it. Claude Code offers those tools only to
+  models up to 4.6, so an agent on a newer one needs `CLAUDE_CODE_ENABLE_TODO_TOOLS: "1"` in its
+  `env:` for there to be a list at all. While a turn runs the readings start with
+  `Step 12 · Bash (8s)`, from the progress the gateway already kept for sub-agent status, and the
+  context meter gets a tick where the harness compacts by itself, with amber and red measured
+  against that point: agy's measured compaction points (seen only under a larger `contextWindow`,
+  its meter already ending there), and `claude` only when the agent's `env:` sets
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` below the model's window — Claude Code's default threshold is
+  not reported by the adapter, and a guessed mark would read as a measurement. Chat platforms are
+  unchanged.
 
 ## [3.58.0] - 2026-12-01
 

@@ -15,6 +15,7 @@ import type {
   ElicitOption,
   ElicitQuestion,
   PermissionAnswer,
+  PlanStep,
   QuotaPool,
   ToolEvent,
 } from '../types.js';
@@ -680,7 +681,13 @@ export function translateUpdate(u: SessionUpdate, st: TurnState): void {
       ingestSessionInfo(u._meta, st);
       break;
 
-    // agent_thought_chunk / plan* / *_update etc.: not rendered.
+    // The agent's task list (claude: TodoWrite, and the Task* tools' shared list). Not rendered into
+    // the reply; the web UI's status area keeps the latest.
+    case 'plan':
+      ingestPlan(u, st);
+      break;
+
+    // agent_thought_chunk / *_update etc.: not rendered.
     default:
       break;
   }
@@ -692,6 +699,38 @@ function ingestSessionInfo(meta: unknown, st: TurnState): void {
   if (failure) st.onSessionFailure?.(failure);
   const ended = readSubagentStamp(meta)?.ended;
   if (ended) st.handlers.onSubagentEnd?.(ended.parent, ended.state === 'completed');
+}
+
+/** Bounds on a plan as the status carries it: it rides every status push for the session. */
+export const MAX_PLAN_STEPS = 50;
+export const PLAN_STEP_CHARS = 200;
+
+/**
+ * The main agent's task list. A subagent's TodoWrite would replace it, so a plan that is a
+ * subagent's — `parentToolUseId`, or the native-subagent relay's stamp — is dropped: the Task*
+ * tools' list is session-wide and claude-agent-acp republishes it unattributed from its hooks.
+ */
+function ingestPlan(u: Extract<SessionUpdate, { sessionUpdate: 'plan' }>, st: TurnState): void {
+  if (claudeAttribution(u._meta).parent || readSubagentStamp(u._meta)) return;
+  st.handlers.onPlan?.(planSteps(u.entries));
+}
+
+/** Wire entries as PlanStep[], bounded; an unknown status reads as pending. */
+export function planSteps(entries: readonly unknown[] | null | undefined): PlanStep[] {
+  const list = Array.isArray(entries) ? entries : [];
+  const out: PlanStep[] = [];
+  for (const e of list) {
+    if (!isRecord(e) || typeof e.content !== 'string') continue;
+    const content = e.content.replace(/\s+/g, ' ').trim();
+    if (!content) continue;
+    const status = e.status === 'in_progress' || e.status === 'completed' ? e.status : 'pending';
+    out.push({ content: content.length > PLAN_STEP_CHARS ? `${content.slice(0, PLAN_STEP_CHARS - 1)}…` : content, status });
+  }
+  if (out.length > MAX_PLAN_STEPS) {
+    console.debug(`[acp] plan of ${out.length} steps; showing the first ${MAX_PLAN_STEPS}`);
+    return out.slice(0, MAX_PLAN_STEPS);
+  }
+  return out;
 }
 
 /** The fields of a tool call (or of an update to one) the ledger keeps. */

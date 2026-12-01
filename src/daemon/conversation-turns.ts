@@ -16,6 +16,7 @@ import { deliveryIdOf, FailedInputs, type RetryRecord } from './failed-input.js'
 import type { ReviewFacts } from './review.js';
 import { beginSkillTurn, recordToolUse } from './skill-usage.js';
 import { TurnOutcomes } from './turn-outcomes.js';
+import { statusLive } from './turn-progress.js';
 import {
   TurnRunner,
   type TurnEnd,
@@ -124,6 +125,8 @@ export class ConversationTurns {
   private readonly quietTasksWarned = new Set<string>();
   /** A reload's respawn waiting for background work to end (RESPAWN_AFTER_BACKGROUND_MS). */
   private readonly respawnChecks = new Map<ConversationId, () => void>();
+  /** Turns between recordTurnStart and recordTurnEnd: a follow-up's tools must not revive the strip. */
+  private readonly liveTurns = new Set<ConversationId>();
   private drainingNow = false;
 
   constructor(
@@ -178,6 +181,7 @@ export class ConversationTurns {
       recordEffort: (id, effort) => ctx.status.effort(id, ctx.agents.peek(id)?.effortSelector?.()?.current ?? effort),
       recordOptions: (id, options) => ctx.status.options(id, options),
       recordQuota: (id, pools) => ctx.status.quota(id, pools),
+      recordPlan: (id, steps) => ctx.status.plan(id, steps),
       recordTool: (id, evt) => this.recordTool(id, evt),
       onToolActivity: (id, activeCount, finished) => {
         ctx.conversations.get(id)?.merger.setActiveTools(activeCount, finished);
@@ -203,6 +207,8 @@ export class ConversationTurns {
       nameConversation: (id, seed) => this.controls.nameConversation(id, seed),
       recordTurnStart: (id) => {
         ctx.progress.started(id);
+        this.liveTurns.add(id);
+        this.showLive(id);
         this.outcomes.turnStarted(id);
       },
       recordTurnEnd: (id, end) => this.recordTurnEnd(id, end),
@@ -221,13 +227,22 @@ export class ConversationTurns {
   }
 
   private recordTurnEnd(id: ConversationId, end: TurnEnd): void {
+    this.liveTurns.delete(id);
+    this.ctx.status.live(id, undefined);
     if (end.kind !== 'failed') this.failedInputs.ended(id);
     this.outcomes.turnEnded(id, end);
   }
 
   private recordTool(id: ConversationId, evt: ToolEvent): void {
     this.ctx.progress.tool(id, evt);
+    this.showLive(id);
     recordToolUse(id, this.ctx.agentIdOf(id), evt);
+  }
+
+  /** The turn's progress onto the status strip (StatusBoard throttles it). */
+  private showLive(id: ConversationId): void {
+    const turn = this.liveTurns.has(id) ? this.ctx.progress.progressOf(id) : undefined;
+    if (turn) this.ctx.status.live(id, statusLive(turn));
   }
 
   buildMerger(conversationId: ConversationId): InboundMerger {

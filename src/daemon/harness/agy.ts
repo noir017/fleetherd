@@ -3,8 +3,8 @@ import { instructionsHome } from '../../config/instructions.js';
 import { tCli } from '../../core/i18n/cli.js';
 import { agySplitModel } from '../agy-acp.js';
 import { AGY_COMMAND, runAgyCliCommand, runAgyCliFor, type AgyCliRunner } from '../agy-cli.js';
-import { parseAgyUsagePools } from '../agy-meters.js';
-import { agyRelay } from '../agy-relay.js';
+import { agyCompactionPoint, parseAgyUsagePools } from '../agy-meters.js';
+import { agyBudget, agyRelay } from '../agy-relay.js';
 import { agyTranscriptPath, readAgyContext } from '../agy-transcript.js';
 import { agyReferences, agyRuleNote, resolveAgyReference } from '../instruction-imports.js';
 import type { HarnessProfile, HarnessQuota, SkillHome } from './profile.js';
@@ -77,6 +77,9 @@ export const agyProfile: HarnessProfile = {
   contextMissingHint:
     ' agy reports usage once per turn, summed over every model call in it, so after a turn that ran tools the count comes from its transcript on the agent\'s machine, and is missing when that cannot be read; and agy never says how big its window is, so the daemon measures the context against where agy compacts, which it knows for the models it was measured on (Gemini 3.8 Flash, Claude Sonnet/Opus 4.6, GPT-OSS 120B) — any other model shows no numbers.',
   relay: agyRelay,
+  // The budget a relay gave it, else where Google tells it to compact (agy-meters.ts COMPACTION_POINTS).
+  // Usually the meter's own window already (agy-acp.ts agyWindow); a tick only under a larger `contextWindow`.
+  compactAt: (def, model) => agyBudget(def, model) ?? agyCompactionPoint(model),
   gatewayEnvVar: 'AGY_LLM_GATEWAY_URL',
   skillHomes: (home) => agySkillHomes(home),
   skillReaders: [{ name: 'agy', homes: agySkillHomes }],

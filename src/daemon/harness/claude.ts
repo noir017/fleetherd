@@ -36,6 +36,33 @@ export function claudeProbeInterval(failures: number, random: () => number = Mat
   return (8 + random() * 4) * MIN;
 }
 
+/**
+ * Claude Code compacts this far short of a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` below the model's
+ * window: 2.1.305's getContextUsage reports a 150,000 window as a 117,000 threshold (T3 Code's
+ * ClaudeAdapterV2, measured there). claude-agent-acp reports neither, only the compaction after.
+ */
+export const CLAUDE_AUTO_COMPACT_RESERVE = 33_000;
+
+/** Claude Code's isEnvTruthy. */
+function claudeEnvTruthy(v: string | undefined): boolean {
+  return v !== undefined && ['1', 'true', 'yes', 'on'].includes(v.trim().toLowerCase());
+}
+
+/**
+ * Where claude compacts, from the agent's own `env:` alone: a window set below the model's, less
+ * the reserve; nothing with auto-compaction off, and nothing otherwise — the default threshold
+ * moves with Claude Code releases and its settings files, and is not guessed here.
+ */
+export function claudeCompactAt(env: Record<string, string> | undefined, size: number): number | undefined {
+  if (!env) return undefined;
+  if (claudeEnvTruthy(env.DISABLE_COMPACT) || claudeEnvTruthy(env.DISABLE_AUTO_COMPACT)) return undefined;
+  const raw = env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+  const window = raw === undefined || raw.trim() === '' ? NaN : Number(raw);
+  // T3's validWindow: Claude Code takes 100k–1M and ignores the variable otherwise.
+  if (!Number.isFinite(window) || window < 100_000 || window > 1_000_000 || window >= size) return undefined;
+  return window - CLAUDE_AUTO_COMPACT_RESERVE;
+}
+
 function adapterResolves(resolve: () => string): boolean {
   try {
     resolve();
@@ -75,6 +102,7 @@ export const claudeProfile: HarnessProfile = {
     kind: 'acp',
     build: (_def, base) => ({ ...base, env: {}, meta: CLAUDE_NO_TOOLS_META }),
   },
+  compactAt: (def, _model, size) => claudeCompactAt(def.env, size),
   doctor: {
     command: () => 'claude-agent-acp',
     checkLocal: () => adapterResolves(resolveClaudeAdapterEntry),

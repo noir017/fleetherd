@@ -393,8 +393,9 @@ resident agents, the two idle ones exited and the one in a 75 s turn finished it
 closed topic's next message resumed its conversation.
 
 **The strip above the composer is the agent's live status** — what the footer says once per reply,
-kept current: agent, model and effort; a context meter; session cost; claude's prompt-cache
-countdown; agy's quota pools. The daemon pushes it (`TopicPresence.setStatus`, from
+kept current: agent, model and effort; a context meter (with a tick where the harness compacts,
+when that is known); the turn in flight; session cost; claude's prompt-cache countdown; agy's quota
+pools — and, in a card above it (`status/plan-card.ts`), the agent's plan. The daemon pushes it (`TopicPresence.setStatus`, from
 `daemon/status-board.ts`, which drops repeats and sends at most one per topic per 2 s), and three
 things about how it travels are deliberate:
 
@@ -405,7 +406,9 @@ things about how it travels are deliberate:
 - **Times are absolute and the page counts.** The daemon says when a cache expires or a pool
   refills once; `paintStatus` works out "41m" against the browser's clock. Its timer runs only
   while a countdown is on screen and the tab is visible, twice a minute — minutes are the finest
-  unit shown — and a repaint that would change nothing writes no DOM.
+  unit shown — and a repaint that would change nothing writes no DOM. The live turn's clock
+  (`Bash (8s)`) ticks every second while one is shown, and rewrites only its own text
+  (`.st-live-t[data-since]`): a whole repaint every second would take focus off a switch.
 - **Absent means unknown.** A topic whose agent has not reported since the daemon started has no
   status, and the strip is hidden rather than drawn with zeros. Switching topics clears it until
   the incoming sync says what the new one's is.

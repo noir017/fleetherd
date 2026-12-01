@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DETAIL_CHARS, RECENT_TOOLS, TurnProgressBoard } from './turn-progress.js';
+import { DETAIL_CHARS, RECENT_TOOLS, statusLive, TurnProgressBoard } from './turn-progress.js';
 
 /**
  * The live half of a sub-agent's status: what its turn is running right now. The board is fed from
@@ -59,5 +59,29 @@ describe('TurnProgressBoard', () => {
     expect(b.progressOf(ID)).toMatchObject({ steps: 0, recent: [] });
     b.forget(ID);
     expect(b.progressOf(ID)).toBeUndefined();
+  });
+});
+
+describe('statusLive', () => {
+  it('is the turn’s start and step count alone before the first tool', () => {
+    const { b } = board();
+    b.started(ID);
+    expect(statusLive(b.progressOf(ID)!)).toEqual({ startedAt: 1_000, steps: 0 });
+  });
+
+  it('names the last tool started, when, and its arguments', () => {
+    const { b, advance } = board();
+    b.started(ID);
+    advance(500);
+    b.tool(ID, tool('Read', 'a.ts'));
+    advance(250);
+    b.tool(ID, tool('Bash', 'npm run lint', 'probe'));
+    expect(statusLive(b.progressOf(ID)!)).toEqual({
+      startedAt: 1_000,
+      steps: 2,
+      tool: 'probe · Bash',
+      toolAt: 1_750,
+      detail: 'npm run lint',
+    });
   });
 });

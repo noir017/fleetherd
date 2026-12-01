@@ -6,6 +6,7 @@ import type {
   ElicitAnswer,
   ModelSelector,
   PermissionAnswer,
+  PlanStep,
   QuotaPool,
   SessionModeSelector,
   SessionOption,
@@ -83,6 +84,11 @@ export interface AgentStreamHandlers {
    * quota in a form the gateway reads, so for them the status bar simply has no quota segment.
    */
   onQuota?(pools: QuotaPool[]): void;
+  /**
+   * The main agent's task list (ACP `plan`), the whole list each time — empty when the harness
+   * cleared it. A subagent's own list never arrives here (agent-acp-translate.ts ingestPlan).
+   */
+  onPlan?(steps: PlanStep[]): void;
   /**
    * The agent stopped mid-turn to ask the user something (ACP `elicitation/create`), and is
    * blocked on the answer. Resolve with the user's choice, `decline`, or `cancel`.

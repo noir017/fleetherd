@@ -130,6 +130,24 @@ The readings under it — context, cache, quota, and the running cost last — a
 scroll the same way; a tap on them shows the token counts and any quota pool the current model is
 not spending from.
 
+**The agent's plan, the turn in flight, and where it compacts.** When the agent keeps a task list —
+Claude Code's TodoWrite or Task tools, or any ACP agent that sends a `plan` — a card above the
+status line shows it folded to one line, **Plan · 2/5 ·** and the step in progress; tap it to list
+every step, done, in progress or waiting. A new list replaces the old one, the card fades once every
+step is done, and `/new` takes it away. A subagent's own list is not shown there. Claude Code
+gives those tools only to models up to 4.6; for a newer one (Opus 5.5, say) set
+`CLAUDE_CODE_ENABLE_TODO_TOOLS: "1"` in the agent's `env:`, or it keeps no list and the card never
+appears. While a turn runs,
+the readings start with what it is doing — **Step 12 · Bash (8s)**: how many tools the turn has
+started, the last one, and how long since it started — and that goes when the turn ends. When the
+harness compacts its context before the window is full, a thin mark on the context meter shows
+where, and the meter turns amber and red against that point rather than the window's end. For
+`claude` that is only when the agent's `env:` sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` below the
+model's window (the mark sits 33k short of it) and neither `DISABLE_COMPACT` nor
+`DISABLE_AUTO_COMPACT` is set; Claude Code's default threshold is not guessed, so otherwise there is
+no mark. agy's meter already ends where it compacts, so its mark appears only under a larger
+`contextWindow`. Only the web UI shows these; a chat platform gets none of them.
+
 **Topics.** The sidebar on the left lists parallel conversations and switches between them,
 the same way a Telegram forum topic or a Feishu 话题 does: each has its own agent
 session and its own context, and each gets named automatically from what it turned

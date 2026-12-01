@@ -2,7 +2,7 @@ import { shortModelName } from '../core/runtime-footer.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { TopicPresence } from '../platform/workbench.js';
-import type { AgentStatus, ConversationId, QuotaPool, SessionOption, StatusOption, StatusPermissions } from '../types.js';
+import type { AgentStatus, ConversationId, PlanStep, QuotaPool, SessionOption, StatusLive, StatusOption, StatusPermissions } from '../types.js';
 import type { AgentUsage } from './agent.js';
 import type { CacheReading } from './claude-transcript.js';
 
@@ -60,6 +60,11 @@ export interface StatusBoardDeps {
    * Only the claude harness answers; see claude-transcript.ts. Absent = no harness can.
    */
   cacheReading?(id: ConversationId): Promise<CacheReading | undefined>;
+  /**
+   * Where the conversation's harness compacts, for a window of `size` on `model`
+   * (HarnessProfile.compactAt); undefined when it cannot be known. Absent = never known.
+   */
+  compactAt?(id: ConversationId, model: string | undefined, size: number): number | undefined;
   clock: { now(): number; schedule(fn: () => void, ms: number): () => void };
 }
 
@@ -74,6 +79,8 @@ interface Entry {
   cacheTtlMs?: number;
   quota?: QuotaPool[];
   options?: StatusOption[];
+  plan?: PlanStep[];
+  live?: StatusLive;
   /** The last status actually handed to the platform, serialized — the dedupe key. */
   sent?: string;
   /** Cancels the open throttle window; set while one is. */
@@ -134,6 +141,21 @@ export class StatusBoard {
   options(id: ConversationId, options: SessionOption[]): void {
     const e = this.entryOf(id);
     e.options = statusOptions(options);
+    this.publish(id, e);
+  }
+
+  /** The agent's task list, the whole of it each time; an empty one clears it. */
+  plan(id: ConversationId, steps: PlanStep[]): void {
+    const e = this.entryOf(id);
+    e.plan = steps.length > 0 ? steps : undefined;
+    this.publish(id, e);
+  }
+
+  /** The turn in flight (turn-progress.ts statusLive), or undefined once it has ended. */
+  live(id: ConversationId, live: StatusLive | undefined): void {
+    if (!live && !this.entries.get(id)?.live) return;
+    const e = this.entryOf(id);
+    e.live = live;
     this.publish(id, e);
   }
 
@@ -257,13 +279,21 @@ export class StatusBoard {
       agent: this.deps.agentOf(id),
       ...(short ? { model: short } : {}),
       ...(e.effort ? { effort: e.effort } : {}),
-      ...(e.context ? { context: e.context } : {}),
+      ...(e.context ? { context: this.withCompactAt(id, e.context, model) } : {}),
+      ...(e.plan ? { plan: e.plan } : {}),
+      ...(e.live ? { live: e.live } : {}),
       ...(e.cost ? { cost: e.cost } : {}),
       ...(e.cacheExpiresAt !== undefined ? { cacheExpiresAt: e.cacheExpiresAt } : {}),
       ...(e.quota?.length ? { quota: e.quota } : {}),
       ...(e.options?.length ? { options: e.options } : {}),
       ...(permissions ? { permissions } : {}),
     };
+  }
+
+  /** The context with its compaction point, drawn only when it falls inside the window. */
+  private withCompactAt(id: ConversationId, context: { used: number; size: number }, model: string | undefined): AgentStatus['context'] {
+    const at = this.deps.compactAt?.(id, model, context.size);
+    return at !== undefined && at > 0 && at < context.size ? { ...context, compactAt: at } : context;
   }
 
   /** The adapter and address a status for this conversation goes to, if any platform can show it. */

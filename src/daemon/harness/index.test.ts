@@ -4,7 +4,7 @@ import { HARNESS_FACTS } from '../../core/harness-facts.js';
 import { levelMode } from '../../core/permission-levels.js';
 import type { Harness } from '../../types.js';
 import { AGY_NO_TOOLS } from './agy.js';
-import { CLAUDE_NO_TOOLS_META } from './claude.js';
+import { CLAUDE_AUTO_COMPACT_RESERVE, CLAUDE_NO_TOOLS_META } from './claude.js';
 import { HARNESS_PROFILES } from './index.js';
 
 const ALL_HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy', 'opencode', 'gemini', 'dsh', 'custom'];
@@ -103,5 +103,44 @@ describe('HARNESS_PROFILES registry', () => {
       expect(levelMode(level, codexModes)).not.toBe('agent');
     }
     expect(HARNESS_FACTS.agy.ignoresSessionModes).toBe(true);
+  });
+});
+
+describe('compactAt: where a harness compacts by itself', () => {
+  const claude = (env: Record<string, string>, size = 1_000_000) =>
+    HARNESS_PROFILES.claude.compactAt?.(agent('claude', { env }), 'claude-opus-5-5', size);
+
+  it('claude: a CLAUDE_CODE_AUTO_COMPACT_WINDOW below the window, less 33k (T3 Code’s measurement)', () => {
+    expect(claude({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' })).toBe(200_000 - CLAUDE_AUTO_COMPACT_RESERVE);
+    expect(claude({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '150000' }, 200_000)).toBe(117_000);
+  });
+
+  it('claude: nothing at or above the window, out of Claude Code’s range, or not set — never a guess', () => {
+    expect(claude({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' }, 200_000)).toBeUndefined();
+    expect(claude({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '50000' })).toBeUndefined();
+    expect(claude({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: 'big' })).toBeUndefined();
+    expect(claude({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '' })).toBeUndefined();
+    expect(claude({})).toBeUndefined();
+  });
+
+  it('claude: nothing with auto-compaction off, however it is spelled', () => {
+    const w = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000' };
+    expect(claude({ ...w, DISABLE_AUTO_COMPACT: '1' })).toBeUndefined();
+    expect(claude({ ...w, DISABLE_COMPACT: 'true' })).toBeUndefined();
+    expect(claude({ ...w, DISABLE_COMPACT: ' Yes ' })).toBeUndefined();
+    expect(claude({ ...w, DISABLE_AUTO_COMPACT: '0' })).toBe(167_000);
+  });
+
+  it('agy: the measured compaction point by model, either spelling; nothing for an unmeasured one', () => {
+    const agy = (model: string) => HARNESS_PROFILES.agy.compactAt?.(agent('agy'), model, 1_048_576);
+    expect(agy('gemini-3.8-flash')).toBe(256_000);
+    expect(agy('Claude Opus 4.6 (Thinking)')).toBe(160_000);
+    expect(agy('gemini-4-pro')).toBeUndefined();
+  });
+
+  it('only claude and agy say', () => {
+    for (const h of ALL_HARNESSES.filter((x) => x !== 'claude' && x !== 'agy')) {
+      expect(HARNESS_PROFILES[h].compactAt, h).toBeUndefined();
+    }
   });
 });
