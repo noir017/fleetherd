@@ -62,7 +62,7 @@
 .set-seg button{min-width:44px;min-height:30px;padding:3px 10px;border:0;border-radius:4px;background:none;color:var(--dim);font:inherit;font-size:var(--fh-fs-sm);cursor:pointer;font-variant-numeric:tabular-nums}
 .set-seg button:hover{color:var(--fg)}
 .set-seg button[aria-checked="true"]{background:var(--accent-tab-bg);color:var(--accent-tab-fg);font-weight:600}
-.set-select{max-width:260px;min-height:32px;padding:4px 28px 4px 10px;border:1px solid var(--line);border-radius:6px;background:var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239a9a9a' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;color:var(--fg);font:inherit;font-size:var(--fh-fs-ui);text-overflow:ellipsis;-webkit-appearance:none;appearance:none;cursor:pointer}
+.set-select{display:inline-flex;align-items:center;max-width:260px;min-height:32px;padding:4px 8px 4px 10px;border:1px solid var(--line);border-radius:6px;background:var(--field);color:var(--fg);font:inherit;font-size:var(--fh-fs-ui)}
 .set-select:focus-visible,.set-seg button:focus-visible{outline:2px solid var(--own-edge);outline-offset:1px}
 /* The Agents section is a stack of cards, one per agent, under a heading per machine when there is
    more than one. A card is a summary — name, harness, model, permission level — and opens in place
@@ -107,7 +107,6 @@
 .ag-fixed{display:flex;align-items:center;min-height:32px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:var(--fh-fs-sm);color:var(--fg-cool)}
 .ag-fixed.unset{font-family:inherit;font-style:italic;color:var(--dim)}
 .set-select.unset{font-style:italic;color:var(--dim)}
-.set-select.unset option{font-style:normal;color:var(--fg)}
 /* What a value cannot say by itself — what the chosen level does, that it is not set, where it comes
    from, when it lands — on a line under it. */
 .ag-note{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:var(--fh-fs-xs);line-height:1.4;color:var(--dim)}
@@ -235,7 +234,7 @@
 .wb-set-col .set-seg{background:var(--fh-input,var(--field));border:1px solid var(--fh-input-line,var(--line));border-radius:2px;padding:2px;gap:2px}
 .wb-set-col .set-seg button{min-height:26px;min-width:0;padding:2px 10px;border-radius:2px;font-size:var(--fh-fs-sm);color:var(--fh-fg-dim,var(--dim))}
 .wb-set-col .set-seg button[aria-checked="true"]{background:var(--fh-accent,var(--accent));color:var(--fh-on-accent);font-weight:500}
-.wb-set-col .set-select{min-width:180px;min-height:30px;padding:3px 26px 3px 8px;border:1px solid var(--fh-input-line,var(--line));border-radius:2px;background-color:var(--fh-input,var(--field));color:var(--fh-fg,var(--fg));font-size:var(--fh-fs-sm)}
+.wb-set-col .set-select{min-width:180px;min-height:30px;padding:3px 6px 3px 8px;border:1px solid var(--fh-input-line,var(--line));border-radius:2px;background-color:var(--fh-input,var(--field));color:var(--fh-fg,var(--fg));font-size:var(--fh-fs-sm)}
 .wb-set-col .ag-card{border-radius:4px;background:var(--fh-card,var(--surface))}
 .wb-set-col .ag-place{margin:16px 2px 6px;font-size:var(--fh-fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--fh-fg-dim,var(--dim))}
 

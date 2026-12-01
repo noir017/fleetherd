@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
+import { defineDropdownElements } from '../../components/dropdown/index.js';
 import { setLocale } from '../../i18n/index.js';
 import { makeFilterBar } from './filter-bar.js';
 import { createIdleDialogController } from './idle-dialog.js';
@@ -59,6 +60,7 @@ describe('topics controllers', () => {
 
   it('makeFilterBar persists search/chips, prunes removed options, handles Escape, and supports Record sort i18n', () => {
     const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>');
+    defineDropdownElements(dom.window as unknown as Window & typeof globalThis);
     const storage = makeMemoryStorage();
     const onChange = vi.fn();
 

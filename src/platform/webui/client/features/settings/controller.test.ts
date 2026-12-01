@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 
 import type { SettingsScreen } from '../../../../../types.js';
+import { defineDropdownElements, type FhDropdownElement } from '../../components/dropdown/index.js';
 import { createSettingsFeature } from './controller.js';
 import type { SettingsFeatureDeps, SettingsWebMessage } from './types.js';
 
@@ -17,6 +18,7 @@ function makeHarness(overrides: Partial<SettingsFeatureDeps> = {}) {
     </body></html>`,
   );
   const doc = dom.window.document;
+  defineDropdownElements(dom.window as unknown as Window & typeof globalThis);
   let currentTopic = 'topic-a';
   const postCalls: Array<{ path: string; body: unknown; tries?: number; limit?: number }> = [];
   let postImpl = async (_path: string, _body: unknown): Promise<Response> =>
@@ -208,6 +210,43 @@ describe('features/settings/controller', () => {
       expect(h.doc.querySelector('.set-notice.error')).not.toBeNull();
     });
     expect(h.doc.querySelector('.set-switch')!.getAttribute('aria-checked')).toBe('false');
+    h.feature.dispose();
+  });
+
+  it('posts the option picked from a long choice and holds the dropdown while it is sent', () => {
+    const h = makeHarness();
+    const settings: SettingsScreen = {
+      level: 'list',
+      groups: [{ name: 'General' }],
+      rows: [
+        {
+          group: 'General',
+          label: 'Scope',
+          buttonId: 'sc:1',
+          value: 'per_channel',
+          control: {
+            kind: 'choice',
+            options: [
+              { buttonId: 'sts:1:2', label: 'per_channel', current: true },
+              { buttonId: 'sts:1:3', label: 'per_thread', detail: 'One session per thread', current: false },
+            ],
+          },
+        },
+      ],
+    };
+    h.feature.take(baseMsg({ id: 'm1', settings }));
+
+    const dd = h.doc.querySelector<FhDropdownElement>('fh-dropdown.set-select')!;
+    expect(dd.value).toBe('sts:1:2');
+    expect(dd.getAttribute('aria-label')).toBe('Scope');
+    dd.click();
+    const row = h.doc.querySelector<HTMLElement>('#fh-dd-pop [data-value="sts:1:3"]')!;
+    expect(row.title).toBe('One session per thread');
+    row.click();
+    expect(h.postCalls).toHaveLength(1);
+    expect(h.postCalls[0]!.body).toEqual({ topic: 'topic-a', messageId: 'm1', buttonId: 'sts:1:3' });
+    expect(dd.disabled).toBe(true);
+    expect(dd.classList.contains('busy')).toBe(true);
     h.feature.dispose();
   });
 

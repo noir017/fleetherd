@@ -163,7 +163,7 @@
 .fh-skill-ci-l{font-weight:500;font-size:var(--fh-fs-ui);color:var(--fh-fg-hi,var(--fg))}
 .fh-skill-ci-h{grid-column:1;color:var(--fh-fg-dim,var(--dim));font-size:var(--fh-fs-sm);line-height:1.45}
 .fh-skill-ci-ctl{grid-row:span 2;display:flex;align-items:center;justify-content:flex-end}
-.fh-skill-cat-ctl{gap:6px}
+.fh-skill-cat-ctl{display:flex;align-items:center;gap:6px}
 .fh-skill-cat-input{width:170px}
 .fh-skill-ra-ctl{flex-direction:column;align-items:flex-end;gap:6px}
 .fh-skill-ra-chips{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}

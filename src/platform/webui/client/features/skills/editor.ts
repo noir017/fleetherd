@@ -179,7 +179,6 @@ function renderResidentAgentsRow(
   const active = isSkillActive(skill);
   const disabled = !active || st.saving || skill.resident;
   const current = skill.residentAgents ?? [];
-  const datalistId = `fh-skill-ra-list-${skill.name}`;
   const candidates = availableAgents.filter((a) => !current.includes(a));
   const canAdd = !disabled && st.draftResidentAgent.trim() !== '';
   return html`
@@ -201,11 +200,10 @@ function renderResidentAgentsRow(
             </div>`
           : nothing}
         <div class="fh-skill-cat-ctl">
-          <input
+          <fh-combobox><input
             type="text"
             class="fh-input fh-skill-cat-input"
             data-sop="resident-agent-input"
-            list=${datalistId}
             .value=${st.draftResidentAgent}
             placeholder=${tSkill('wb.skills.residentAgentsPlaceholder', 'Agent id (e.g. gwt@laptop or gwt)…')}
             aria-label=${tSkill('wb.skills.residentAgentsField', 'Resident for')}
@@ -219,9 +217,9 @@ function renderResidentAgentsRow(
               }
             }}
           />
-          <datalist id=${datalistId}>
+          <datalist>
             ${candidates.map((id) => html`<option value=${id}></option>`)}
-          </datalist>
+          </datalist></fh-combobox>
           <button
             type="button"
             class="fh-btn fh-btn--secondary"
@@ -250,7 +248,6 @@ function renderPropertiesCard(
   const active = isSkillActive(skill);
   const currentCategory = (skill.category ?? '').trim();
   const categoryChanged = st.draftCategory.trim() !== currentCategory;
-  const datalistId = `fh-skill-cat-list-${skill.name}`;
   return html`
     <div class="fh-skill-ed-sub">${detailSubText(skill, deps.formatAgo, tSkill)}</div>
     ${skill.warning ? renderNotice({ tone: 'warn', message: skill.warning }) : nothing}
@@ -261,11 +258,10 @@ function renderPropertiesCard(
       <div class="fh-skill-ci">
         <span class="fh-skill-ci-l">${tSkill('wb.skills.categoryField', 'Category')}</span>
         <div class="fh-skill-ci-ctl fh-skill-cat-ctl">
-          <input
+          <fh-combobox><input
             type="text"
             class="fh-input fh-skill-cat-input"
             data-sop="category-input"
-            list=${datalistId}
             .value=${st.draftCategory}
             placeholder=${tSkill('wb.skills.categoryPlaceholder', 'Choose or type a category…')}
             aria-label=${tSkill('wb.skills.categoryField', 'Category')}
@@ -279,9 +275,9 @@ function renderPropertiesCard(
               }
             }}
           />
-          <datalist id=${datalistId}>
+          <datalist>
             ${categories.map((cat) => html`<option value=${cat}></option>`)}
-          </datalist>
+          </datalist></fh-combobox>
           <button
             type="button"
             class="fh-btn fh-btn--secondary"

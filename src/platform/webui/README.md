@@ -60,7 +60,7 @@ naming it, and they are all of them:
 | `client/main.ts` | Typed client entrypoint wiring `WorkbenchShell`, `ContributionRegistry`, `PluginManager`, all 12 built-in plugins, SSE stream, cache, and reads, bundled into `dist/webui-assets/app-<hash>.js` — see below |
 | `client/base/` | Typed foundation primitives: `lifecycle.ts` (`DisposableStore`, `MutableDisposable`), `event.ts` (`Emitter`), `html.ts` (`lit-html` re-exports + `escapeHtml`), `dom.ts` (disposable listeners, focus/class/attr/ResizeObserver helpers) |
 | `client/services/` | Typed client services: `boot.ts`, `storage.ts`, `store.ts`, `commands.ts`, `keybindings.ts`, `overlays.ts` (LIFO Esc stack), `api.ts` (`post`/`text`/`wait`/`sendLimit`), `stream.ts` (SSE lifecycle, backoff, parking, watchdog, `applyTopicRows`), `cache.ts` (two-layer memory + IndexedDB transcript cache wrapping `CACHE_CORE`), `reads.ts` (unread watermarks, `aa_reads` persistence/merging, `markAllRead`, `reportSeen`) |
-| `client/components/` | Reusable accessible `lit-html` + `--fh-*` workbench UI component library (only imports `base/`, `services/`, `i18n/`): `list/` (grouped list, keyboard nav, row `⋯` menu, empty state, multi-select), `filterbar/` (search, pinned/panel chips, sort, persistence, i18n), `actionbar/`, `tabs/` (permanent tab strip + `nav`/`value` segmented control), `menu/` (fixed viewport-clamped context menu + `OverlayManager`), `dialog/` (focus-trapped modal & async confirm dialog), `sheet/` (mobile bottom action sheet), `quickpick/` (live fuzzy filter & grouped picker), `form/` (field rows, text input, switch, select, value segmented, grouped list, radio group), `tree/` (collapsible keyboard-navigable tree), `badge/` (capsule badge, harness/status tag, pulsing status dot), `notice/` (`Notice` & `EmptyState`), `splitter/` (pointer/keyboard resize handle), and barrel `index.ts` |
+| `client/components/` | Reusable accessible `lit-html` + `--fh-*` workbench UI component library (only imports `base/`, `services/`, `i18n/`): `list/` (grouped list, keyboard nav, row `⋯` menu, empty state, multi-select), `filterbar/` (search, pinned/panel chips, sort, persistence, i18n), `actionbar/`, `tabs/` (permanent tab strip + `nav`/`value` segmented control), `menu/` (fixed viewport-clamped context menu + `OverlayManager`), `dropdown/` (`<fh-dropdown>` and `<fh-combobox>`, see [Dropdowns](#dropdowns)), `dialog/` (focus-trapped modal & async confirm dialog), `sheet/` (mobile bottom action sheet), `quickpick/` (live fuzzy filter & grouped picker), `form/` (field rows, text input, switch, select, value segmented, grouped list, radio group), `tree/` (collapsible keyboard-navigable tree), `badge/` (capsule badge, harness/status tag, pulsing status dot), `notice/` (`Notice` & `EmptyState`), `splitter/` (pointer/keyboard resize handle), and barrel `index.ts` |
 | `client/workbench/contracts.ts` | Frozen `DockEngine`, `PanelComponent`, `PanelRef`, and `LayoutState` (v1) contracts |
 | `client/workbench/dock/` | Dynamic & static dock engines: `splitview.ts` (pure 1D size math + pointer-drag `SplitView`), `gridview.ts` (binary row/column editor group tree + split/merge/normalize), `group.ts` (`EditorGroup` with single-tab titlebar / multi-tab strip, reorder, dirty dot), `dnd.ts` (pointer-event `DockDndController` with ghost, drop zones, Esc cancel, `allowSplit`), `serialize.ts` (`LayoutState` v1 validation, migration, missing-component pruning, `aa_layout` persistence), `engine.ts` (`DynamicDockEngine` implementing `DockEngine` + `onDidActiveTopicChange`), `layout-commands.ts` (17 layout commands, shortcuts, and `buildMoveViewMenuItems`), and `static.ts` (legacy P1 static engine) |
 | `client/workbench/parts/` | Workbench layout parts: `activity-bar.ts` (52px left nav rail with SVG icons & badges), `sidebar-part.ts`, `secondary-part.ts`, `panel-part.ts` (resizable bottom panel; each with header `⋯` move-view menu trigger and tab context menu), and `status-bar.ts` (22px left/right aligned status bar) |
@@ -1436,6 +1436,38 @@ waited behind other topics' streaming — which is what `paceByLane` removed (se
 
 Layout was measured in Chromium at 1280 and 390 px on 2026-10-31: a page of 24 model ids is
 620 px tall on a phone, inside the 716 px the chat log has there, with the question above it.
+
+## Dropdowns
+
+**No native `<select>` or `<datalist>` popup is left on the page** (since 3.57.0). The browser draws
+those itself — a rounded dark sheet of large bold rows on Chrome for Windows, a blue-highlighted
+list for a select — and no stylesheet reaches them, so every choice on the page looked like a
+different application from the menus beside it. Both are custom elements in
+`client/components/dropdown/`, and both open one shared list (`popup.ts`, one per document) drawn
+with the context menu's own classes, so a change to `.fh-menu` restyles them too:
+
+- **`<fh-dropdown>`** stands where a `<select>` stood, with the same markup — `<option>` children,
+  `selected`, `disabled`, `title` — and the same surface: `value`, `options`, `selectedIndex`,
+  `disabled`, `input` and `change` events. That is what let the settings page keep building it as a
+  string and reading `.value` in its delegated `change` listener. It is form-associated, so a
+  `<label for>` names it.
+- **`<fh-combobox>`** wraps the `<input>` and a `<datalist>` holding its suggestions — an
+  `<input list>`'s own markup without the `list` attribute. The field stays a plain input: whatever
+  is typed is its value, and a picked row only fills it in. Enter on an active row picks it and
+  stops there (a capture listener, so the field's own Enter does not also submit); Enter with no
+  active row is the field's. Escape closes the list and stops, so a dialog around it stays open.
+
+Focus never leaves the field: the list points at its active row with `aria-activedescendant`, which
+is what lets a combobox keep taking keystrokes while it is open. On a phone the list stays beside
+its field instead of becoming the bottom sheet every other menu is there (`responsive.css`): a
+combobox is typed into, and a sheet at the bottom of the page would sit under the keyboard.
+
+**Each window registers the elements for itself** (`defineDropdownElements(win)`): the classes
+extend that window's `HTMLElement`. The page's bundle does it on load. Under Vitest's
+`isolate: false` a module is evaluated once per worker, not per test file, so `vitest.setup.ts`
+registers them in each jsdom file's window, and a test that makes a `new JSDOM()` of its own calls
+`defineDropdownElements(dom.window)` — without it the elements stay unknown tags and `value` is a
+plain property.
 
 ## Built for a bad connection
 

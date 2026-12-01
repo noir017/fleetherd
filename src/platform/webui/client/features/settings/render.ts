@@ -6,6 +6,7 @@ import type {
   SettingsScreenRow,
 } from '../../../../../types.js';
 import { icon } from '../../../icons.js';
+import '../../components/dropdown/index.js';
 import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import type { SettingsWebMessage } from './types.js';
@@ -112,7 +113,7 @@ export function settingsChoiceHtml(
     h = '<option value="" selected disabled>' + text(value == null ? '' : value) + '</option>' + h;
   }
   return (
-    '<select class="set-select' +
+    '<fh-dropdown class="set-select' +
     (cls ? ' ' + cls : '') +
     '" data-fk="' +
     key +
@@ -120,7 +121,7 @@ export function settingsChoiceHtml(
     text(label) +
     '">' +
     h +
-    '</select>'
+    '</fh-dropdown>'
   );
 }
 

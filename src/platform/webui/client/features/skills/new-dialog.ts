@@ -20,7 +20,6 @@ export function openNewSkillDialog(
   let category = '';
   let body = '';
   const categories = store.categories();
-  const catListId = 'fh-skill-new-cat-list';
   const catLabel = ctx.i18n.t('wb.skills.categoryField') || 'Category';
   const catPlaceholder = ctx.i18n.t('wb.skills.categoryPlaceholder') || 'Choose or type a category…';
 
@@ -68,11 +67,10 @@ export function openNewSkillDialog(
           id: 'fh-skill-new-cat',
           label: catLabel,
           control: html`
-            <input
+            <fh-combobox><input
               id="fh-skill-new-cat"
               type="text"
               class="fh-input"
-              list=${catListId}
               .value=${category}
               placeholder=${catPlaceholder}
               aria-label=${catLabel}
@@ -81,9 +79,9 @@ export function openNewSkillDialog(
                 category = (ev.currentTarget as HTMLInputElement).value;
               }}
             />
-            <datalist id=${catListId}>
+            <datalist>
               ${categories.map((cat) => html`<option value=${cat}></option>`)}
-            </datalist>
+            </datalist></fh-combobox>
           `,
         })}
         ${renderFieldRow({

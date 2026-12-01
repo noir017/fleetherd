@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { html, render } from '../../base/html.js';
+import type { FhDropdownElement } from '../dropdown/index.js';
 import {
   renderFieldRow,
   renderSegmentedField,
@@ -65,9 +66,11 @@ describe('components/form', () => {
     sw.click();
     expect(onToggle).toHaveBeenCalledWith(true);
 
-    const sel = host.querySelector<HTMLSelectElement>('select')!;
-    sel.value = 'system';
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    const sel = host.querySelector<FhDropdownElement>('fh-dropdown')!;
+    expect(sel.value).toBe('dark');
+    expect(sel.shadowRoot!.querySelector('[part="label"]')!.textContent).toBe('Dark');
+    sel.click();
+    document.querySelector<HTMLElement>('#fh-dd-pop [data-value="system"]')!.click();
     expect(onSelect).toHaveBeenCalledWith('system', expect.any(Event));
 
     expect(host.querySelector('.fh-seg--value')).not.toBeNull();

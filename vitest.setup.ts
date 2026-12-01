@@ -18,3 +18,13 @@ import path from 'node:path';
  * Tests that need a particular home still set HOME themselves, as before.
  */
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'h-'));
+
+/**
+ * Custom elements are registered per window, and under `isolate: false` the web UI's modules are
+ * cached from whichever file loaded them first — so each jsdom file's own window is told about the
+ * page's elements here, the way the page's one window is told when its bundle loads.
+ */
+if (typeof window !== 'undefined' && typeof window.customElements !== 'undefined') {
+  const { defineDropdownElements } = await import('./src/platform/webui/client/components/dropdown/index.js');
+  defineDropdownElements(window);
+}
