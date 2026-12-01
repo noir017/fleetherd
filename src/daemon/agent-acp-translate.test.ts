@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import type { AgentStreamHandlers } from './agent.js';
-import { isRenderableUpdate, trackVisibleOutput, translateUpdate, type TurnState } from './agent-acp-translate.js';
+import { isRenderableUpdate, isReplayHeld, trackVisibleOutput, translateUpdate, type TurnState } from './agent-acp-translate.js';
 import type { AgentGoal } from '../types.js';
 
 const sink = (): AgentStreamHandlers =>
@@ -79,8 +79,9 @@ describe('agent_thought_chunk', () => {
     expect(calls).toEqual(['thought:mine']);
   });
 
-  it('counts as output that can be shown, so a replayed one is held back like replayed text', () => {
-    expect(isRenderableUpdate(thought('x') as SessionUpdate)).toBe(true);
+  it('is held back from a session/load replay like text, but is not renderable output', () => {
+    expect(isReplayHeld(thought('x') as SessionUpdate)).toBe(true);
+    expect(isRenderableUpdate(thought('x') as SessionUpdate)).toBe(false);
   });
 });
 

@@ -81,19 +81,29 @@ export function isResultUsage(update: SessionUpdate): boolean {
  * Whether an update can put something on screen, as opposed to reporting a fact the gateway
  * records and displays elsewhere (the topic name, `/context`, the footer, the slash menu).
  *
- * The distinction carries three separate rules — the replay gate, the cancel-wreckage filter and
- * whether a burst has begun — so it is named once rather than spelled out three times.
+ * The distinction carries three separate rules — the replay gate (which also holds thoughts, see
+ * isReplayHeld), the cancel-wreckage filter and whether a burst has begun — and the folded-prompt
+ * watch reads it too, so it is named once rather than spelled out at each.
  */
 export function isRenderableUpdate(update: SessionUpdate): boolean {
   switch (update.sessionUpdate) {
     case 'agent_message_chunk':
-    case 'agent_thought_chunk':
     case 'tool_call':
     case 'tool_call_update':
       return true;
     default:
       return false;
   }
+}
+
+/**
+ * Whether an update is held back while a `session/load` replays the history (the replay gate):
+ * everything renderable, and a thought too — the web UI draws one, and a replayed one is old.
+ * A thought is display only: it is NOT renderable, so it neither begins a background burst nor
+ * extends its quiet timer, nor disarms the folded-prompt watch (agent-acp-harness.ts).
+ */
+export function isReplayHeld(update: SessionUpdate): boolean {
+  return isRenderableUpdate(update) || update.sessionUpdate === 'agent_thought_chunk';
 }
 
 /**

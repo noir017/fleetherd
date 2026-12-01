@@ -107,6 +107,7 @@ import {
   flushPendingTools,
   hasOpenToolCall,
   isRenderableUpdate,
+  isReplayHeld,
   isResultUsage,
   parseFormElicitation,
   permissionRequestOf,
@@ -157,7 +158,7 @@ const CANCEL_FLUSH_MS = 1_000;
  * How long a burst of out-of-turn output may stay silent before it is sealed and decorated.
  * A generous backstop behind `FOLLOW_UP_SEAL_GRACE_MS` so long background tool calls aren't split.
  */
-const FOLLOW_UP_QUIET_MS = 180_000;
+export const FOLLOW_UP_QUIET_MS = 180_000;
 
 /**
  * Grace period after the harness reports a completed result before a burst of out-of-turn output
@@ -835,7 +836,7 @@ class AcpSession implements AgentSession {
       console.debug(`[acp] ${this.conversationId}: dropping a trailing update for a tool the cancel killed`);
       return;
     }
-    if (renderable && !this.promptedYet) {
+    if (isReplayHeld(update) && !this.promptedYet) {
       console.debug(`[acp] ${this.conversationId}: not rendering a ${update.sessionUpdate} from before the first prompt`);
       return;
     }
