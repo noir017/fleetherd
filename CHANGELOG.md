@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.55.2] - 2026-12-01
+
 ### Changed
 
 - **Show usage count and Resident/Library quick switcher on Web UI skill list rows.** Each row in
