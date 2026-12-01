@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.56.0] - 2026-12-01
+
 ### Added
 
 - **Per-agent resident skills (`fleetherd-resident-agents`).** Library skills can now be marked
