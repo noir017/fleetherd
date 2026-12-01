@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentDef } from '../config/schema.js';
-import type { ConnectPlace } from './connect-agent.js';
 import { deliveredTo } from './managed-skills.js';
 import { activeSkillFiles, isSkillName, SKILL_FILE } from './skills-store.js';
+
+export interface ProjectFileReader {
+  host: { readFile: (remotePath: string, maxBytes: number) => Promise<Buffer> };
+}
 
 export const DEFAULT_PROJECT_INSTRUCTIONS: readonly string[] = ['.agents/AGENTS.md'];
 const PROJECT_FILE_MAX_BYTES = 32 * 1024;
@@ -73,7 +76,7 @@ function stripFrontmatter(raw: string): string {
   return (match ? raw.slice(match[0].length) : raw).trim();
 }
 
-async function readProjectFile(cwd: string, rel: string, place: ConnectPlace | undefined): Promise<string | undefined> {
+async function readProjectFile(cwd: string, rel: string, place: ProjectFileReader | undefined): Promise<string | undefined> {
   if (!isSafeRelativePath(rel)) return undefined;
   try {
     if (place) {
@@ -116,7 +119,7 @@ function resolvePreloadedSkills(def: AgentDef, names: readonly string[], skillsD
 export async function loadProjectContext(opts: {
   def: AgentDef;
   cwd: string;
-  place: ConnectPlace | undefined;
+  place: ProjectFileReader | undefined;
   files?: readonly string[];
   skillsDir?: string;
 }): Promise<string | undefined> {
