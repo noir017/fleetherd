@@ -156,7 +156,7 @@ export class Scheduler {
     if (!task) return `no scheduled task #${id}`;
     if (task.state === 'expired') return `#${id} has expired (fixed-session tasks live 24h); register a new one instead`;
     if (task.state === 'done') {
-      if (task.run.kind === 'bash' && task.run.wake && (task.wakes ?? 0) >= task.run.wake.max) {
+      if (task.run.kind === 'bash' && task.run.wake?.max !== undefined && (task.wakes ?? 0) >= task.run.wake.max) {
         return `#${id} reached its wake limit (${task.run.wake.max}) and has ended`;
       }
       return `#${id} was a one-time task and has already had its run`;
@@ -322,5 +322,10 @@ export class Scheduler {
 }
 
 function isWakeCapReached(task: ScheduleTask, woke: boolean | undefined, wakes: number | undefined): boolean {
-  return woke === true && task.run.kind === 'bash' && task.run.wake !== undefined && (wakes ?? 0) >= task.run.wake.max;
+  return (
+    woke === true &&
+    task.run.kind === 'bash' &&
+    task.run.wake?.max !== undefined &&
+    (wakes ?? 0) >= task.run.wake.max
+  );
 }

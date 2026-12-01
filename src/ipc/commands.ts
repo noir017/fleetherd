@@ -113,8 +113,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       '--prompt with --session new: every run is a fresh session, in a new topic where the platform can open one without a message (web UI, Telegram forum groups), otherwise posted straight into the chat. --agent picks who answers; --cwd where it starts.',
       '--prompt with --session daily: the first run of each day opens a new topic, and later runs that day join it — one conversation per day, named with the date. The day is counted in --tz, by each run\'s planned time, so a catch-up after midnight joins the day it was meant for. Needs --cron and a platform that can open a topic with no message to reply to (web UI, Telegram forum groups); --agent and --cwd work as with new.',
       '--model names the model a --session new or daily task\'s conversations use. A fixed-session task runs in this conversation and keeps the model /model set here, so --model there is refused. The id must be in the agent\'s own /model list: a name it does not offer is refused when the task is added, with the list, and a run that cannot apply the model fails with the reason instead of quietly using another.',
-      '--bash: the gateway runs the command with `bash -lc` in --cwd (default: your working directory) and posts the exit code, duration and the end of the output; long output is attached as a file. --timeout defaults to 10m, at most 6h.',
-      '--wake (on --bash): wake the target conversation\'s agent with the run\'s output tail under a one-line `↳ Scheduled task "<name>" · exit <code> · <duration>` label. --wake-on picks which runs wake it: any (default with --wake), zero, nonzero, or comma-separated exit codes such as 1,2 (non-waking runs stay quiet in chat and are still recorded in history; pass --wake-on off on edit to disable waking). --wake-max caps how many times the task may wake the agent before ending (default 3, max 100). Lifetime (24h) and target follow --session fixed.',
+      '--bash: the gateway runs the command with `bash -lc` in --cwd (default: your working directory) and posts the exit code, duration and the end of the output; long output is attached as a file. --timeout defaults to 10m, at most 6h. --session new or --session daily opens/reuses a topic on platforms that support topics (e.g. web UI). --notify controls when output posts: always (default), never (silent), nonempty, zero, nonzero, or exit codes (e.g. 1,2). --notify-channel fans output out to extra channels (comma-separated ids from `fleetherd channels`).',
+      '--wake (on --bash): wake an agent with the run\'s output tail under a one-line `↳ Scheduled task "<name>" · exit <code> · <duration>` label (plus optional --wake-prompt). --wake-on picks which runs wake it: any (default with --wake), zero, nonzero, nonempty, or comma-separated exit codes such as 1,2 (non-waking runs stay quiet in chat unless --notify says otherwise; pass --wake-on off on edit to disable waking). With --session fixed (default), lifetime is 24h and --wake-max defaults to 3 (max 100). With --session new or --session daily, there is no 24h limit, --wake-max is optional (unlimited when omitted), and --agent / --model pick who handles the wake.',
       '--at takes +30m / +2h / 08:00 (the next time the clock reads that) / "2026-10-01 08:00" / an ISO time with a zone. --cron takes 5 fields (minute hour day month weekday); several 5-field expressions separated by `;` are one schedule that runs at whichever comes next (`0 9 * * *; 0 15 * * *` is twice a day). Both are read in --tz, default the gateway\'s own zone.',
       'For a long prompt, pass `--prompt -` and pipe it or use a heredoc (`fleetherd schedule add ... --prompt - <<\'EOF\'` or `< prompt.md`). Works on both local and remote hosts.',
       '--channel is where output goes (ids from `fleetherd channels`); default this conversation. On edit it moves the task there.',
@@ -618,9 +618,12 @@ const SCHEDULE_ADD_KEYS = [
   'host',
   'model',
   'timeout',
+  'notify',
+  'notifyChannel',
   'wake',
   'wakeOn',
   'wakeMax',
+  'wakePrompt',
 ] as const;
 
 /** What `schedule edit` may set: every one of add's options, `--channel` included (see buildScheduleEdit). */
@@ -683,9 +686,12 @@ function buildScheduleAdd(opts: Record<string, unknown>): IpcAction {
     host: str(opts.host),
     model: str(opts.model),
     timeoutMs: typeof opts.timeout === 'number' ? opts.timeout : undefined,
+    notify: str(opts.notify),
+    notifyChannels: tagList(opts.notifyChannel),
     wake: opts.wake === true ? true : undefined,
     wakeOn: str(opts.wakeOn),
     wakeMax: typeof opts.wakeMax === 'number' ? opts.wakeMax : undefined,
+    wakePrompt: str(opts.wakePrompt),
   };
 }
 
@@ -725,14 +731,17 @@ function buildScheduleEdit(p: string[], opts: Record<string, unknown>): IpcActio
     host: str(opts.host),
     model: str(opts.model),
     timeoutMs: typeof opts.timeout === 'number' ? opts.timeout : undefined,
+    notify: str(opts.notify),
+    notifyChannels: tagList(opts.notifyChannel),
     wake: opts.wake === true ? true : undefined,
     wakeOn: str(opts.wakeOn),
     wakeMax: typeof opts.wakeMax === 'number' ? opts.wakeMax : undefined,
+    wakePrompt: str(opts.wakePrompt),
   };
   const changed = SCHEDULE_EDIT_KEYS.some((k) => opts[k] !== undefined) || str(opts.channel) !== undefined;
   if (!changed) {
     throw new Error(
-      'schedule edit needs something to change: --prompt or --bash, --session, --agent, --model, --cwd, --host, --cron, --at, --tz, --name, --tag, --timeout, --wake, --wake-on, --wake-max or --channel'
+      'schedule edit needs something to change: --prompt or --bash, --session, --agent, --model, --cwd, --host, --cron, --at, --tz, --name, --tag, --timeout, --notify, --notify-channel, --wake, --wake-on, --wake-max, --wake-prompt or --channel'
     );
   }
   return action;
@@ -1279,18 +1288,30 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       },
       { flags: '--timeout <duration>', description: 'add/edit: --bash time limit, e.g. 90s, 10m (default 10m, max 6h)', parse: durationArg },
       {
+        flags: '--notify <rule>',
+        description: 'add/edit: --bash only — when to post output: always (default), never (silent), nonempty, zero, nonzero, or exit codes e.g. 1,2',
+      },
+      {
+        flags: '--notify-channel <ids>',
+        description: 'add/edit: extra channels to fan out output to (comma-separated ids from `fleetherd channels`; pass "" on edit to clear)',
+      },
+      {
         flags: '--wake',
-        description: "add/edit: --bash only — wake this conversation's agent with the output tail on matching runs (24h max, like --session fixed)",
+        description: 'add/edit: --bash only — wake an agent with the output tail on matching runs (fixed: 24h max; new/daily: long-lived with --agent/--model)',
       },
       {
         flags: '--wake-on <rule>',
         description:
-          'add/edit: which --bash runs wake the agent — any (default with --wake), zero, nonzero, or exit codes e.g. 1,2; off disables waking on edit (non-waking runs stay quiet in chat)',
+          'add/edit: which --bash runs wake the agent — any (default with --wake), zero, nonzero, nonempty, or exit codes e.g. 1,2; off disables waking on edit',
       },
       {
         flags: '--wake-max <n>',
-        description: 'add/edit: max times a waking --bash task may wake the agent before ending (default 3, max 100)',
+        description: 'add/edit: max times a waking --bash task may wake the agent before ending (fixed default 3, new/daily unlimited when omitted, max 100)',
         parse: intArg('--wake-max'),
+      },
+      {
+        flags: '--wake-prompt <text>',
+        description: 'add/edit: --bash wake instruction appended after the command output when waking the agent',
       },
       {
         flags: '--wait [duration]',

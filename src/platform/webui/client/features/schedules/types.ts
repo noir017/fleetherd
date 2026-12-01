@@ -41,9 +41,12 @@ export interface TaskEditPayload {
   cwd?: string | null;
   host?: string | null;
   timeoutMs?: number;
+  notify?: string | null;
+  notifyChannels?: string[];
   wake?: boolean;
   wakeOn?: string | null;
-  wakeMax?: number;
+  wakeMax?: number | null;
+  wakePrompt?: string | null;
   tags?: string[];
   target?: ScheduleTargetRequest;
 }

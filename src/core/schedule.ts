@@ -51,27 +51,37 @@ export const MAX_BASH_TIMEOUT_MS = 6 * 3_600_000;
 /** Default and maximum times a waking bash task may wake its conversation's agent before ending. */
 export const DEFAULT_WAKE_MAX = 3;
 export const MAX_WAKE_MAX = 100;
+export const MAX_NOTIFY_CHANNELS = 10;
 
-export type BashWakeOn = 'any' | 'zero' | 'nonzero' | number[];
+export type BashCondition = 'any' | 'zero' | 'nonzero' | 'nonempty' | number[];
+export type BashWakeOn = BashCondition;
+export type BashNotify = 'always' | 'never' | BashCondition;
 
 export interface BashWake {
-  on: BashWakeOn;
-  max: number;
+  on: BashCondition;
+  /** Optional on `new` / `daily` waking bash tasks (unlimited when absent); defaulted on `fixed`. */
+  max?: number;
+  /** Agent to wake when session is `new` or `daily`. */
+  agent?: string;
+  /** Optional model override when session is `new` or `daily`. */
+  model?: string;
+  /** Optional instruction appended after the bash output when waking the agent. */
+  prompt?: string;
 }
 
-export function parseWakeOn(raw: string): { ok: true; rule: BashWakeOn } | { ok: false; error: string } {
+export function parseBashCondition(raw: string, flag = '--wake-on'): { ok: true; rule: BashCondition } | { ok: false; error: string } {
   const s = raw.trim().toLowerCase();
-  if (s === 'any' || s === 'zero' || s === 'nonzero') return { ok: true, rule: s };
-  if (!s) return { ok: false, error: '--wake-on is empty; use any, zero, nonzero, or exit codes such as 1,2' };
+  if (s === 'any' || s === 'zero' || s === 'nonzero' || s === 'nonempty') return { ok: true, rule: s };
+  if (!s) return { ok: false, error: `${flag} is empty; use any, zero, nonzero, nonempty, or exit codes such as 1,2` };
   const codes: number[] = [];
   for (const part of s.split(',')) {
     const p = part.trim();
     if (!/^\d+$/.test(p)) {
-      return { ok: false, error: `--wake-on "${raw}" is invalid; use any, zero, nonzero, or comma-separated exit codes 0-255 (e.g. 1,2)` };
+      return { ok: false, error: `${flag} "${raw}" is invalid; use any, zero, nonzero, nonempty, or comma-separated exit codes 0-255 (e.g. 1,2)` };
     }
     const n = Number(p);
     if (n < 0 || n > 255) {
-      return { ok: false, error: `--wake-on exit code ${n} is out of range (0-255)` };
+      return { ok: false, error: `${flag} exit code ${n} is out of range (0-255)` };
     }
     if (!codes.includes(n)) codes.push(n);
   }
@@ -79,16 +89,45 @@ export function parseWakeOn(raw: string): { ok: true; rule: BashWakeOn } | { ok:
   return { ok: true, rule: codes };
 }
 
-export function formatWakeOn(rule: BashWakeOn): string {
+export function parseWakeOn(raw: string): { ok: true; rule: BashWakeOn } | { ok: false; error: string } {
+  return parseBashCondition(raw, '--wake-on');
+}
+
+export function parseBashNotify(raw: string): { ok: true; notify: BashNotify } | { ok: false; error: string } {
+  const s = raw.trim().toLowerCase();
+  if (s === 'always' || s === 'any') return { ok: true, notify: 'always' };
+  if (s === 'never' || s === 'off' || s === 'silent') return { ok: true, notify: 'never' };
+  if (!s) return { ok: false, error: '--notify is empty; use always, never, nonempty, zero, nonzero, or exit codes such as 1,2' };
+  const parsed = parseBashCondition(raw, '--notify');
+  return parsed.ok ? { ok: true, notify: parsed.rule } : parsed;
+}
+
+export function formatWakeOn(rule: BashCondition): string {
   return Array.isArray(rule) ? rule.join(',') : rule;
 }
 
-export function shouldWake(rule: BashWakeOn, outcome: BashOutcome): boolean {
+export function formatBashNotify(notify: BashNotify): string {
+  return Array.isArray(notify) ? notify.join(',') : notify;
+}
+
+export function matchesBashCondition(rule: BashCondition, outcome: BashOutcome): boolean {
   if (outcome.aborted) return false;
   if (rule === 'any') return true;
   if (rule === 'zero') return outcome.exitCode === 0 && !outcome.timedOut && !outcome.spawnError;
   if (rule === 'nonzero') return outcome.exitCode !== 0 || outcome.timedOut || Boolean(outcome.spawnError);
+  if (rule === 'nonempty') return outcome.tail.trim().length > 0 || outcome.timedOut || Boolean(outcome.spawnError);
   return outcome.exitCode !== null && !outcome.timedOut && !outcome.spawnError && rule.includes(outcome.exitCode);
+}
+
+export function shouldWake(rule: BashWakeOn, outcome: BashOutcome): boolean {
+  return matchesBashCondition(rule, outcome);
+}
+
+export function shouldNotifyBash(notify: BashNotify | undefined, outcome: BashOutcome, woke: boolean, hasWake: boolean): boolean {
+  if (notify === undefined) return hasWake ? woke : true;
+  if (notify === 'always') return true;
+  if (notify === 'never') return false;
+  return matchesBashCondition(notify, outcome);
 }
 
 /**
@@ -182,7 +221,16 @@ export type ScheduleRun =
    * `host`: the `hosts:` entry the registering agent ran on. A command an agent wrote names that
    * agent's machine — its paths, its tools — so it runs there, not on the gateway.
    */
-  | { kind: 'bash'; command: string; cwd?: string; timeoutMs: number; host?: string; wake?: BashWake };
+  | {
+      kind: 'bash';
+      command: string;
+      cwd?: string;
+      timeoutMs: number;
+      host?: string;
+      session?: 'fixed' | 'new' | 'daily';
+      notify?: BashNotify;
+      wake?: BashWake;
+    };
 
 /** Where a task's output goes: a platform instance and an address on it. */
 export interface ScheduleTarget {
@@ -258,6 +306,8 @@ export interface ScheduleTask {
   when: ScheduleWhen;
   run: ScheduleRun;
   target: ScheduleTarget;
+  /** Additional channels that also receive notifications when a run posts output (deduped against `target`). */
+  notifyChannels?: ScheduleTarget[];
   /** The conversation a fixed-session task runs in. */
   conversation?: string;
   /** A daily-session task's topic for the current day; absent until its first run of a day. */
@@ -453,7 +503,7 @@ export type ScheduleDecision =
 const MAX_CATCH_UP_STEPS = 100_000;
 
 export function decide(task: ScheduleTask, now: number, graceMs = CATCH_UP_GRACE_MS): ScheduleDecision {
-  if (task.run.kind === 'bash' && task.run.wake && (task.wakes ?? 0) >= task.run.wake.max) {
+  if (task.run.kind === 'bash' && task.run.wake?.max !== undefined && (task.wakes ?? 0) >= task.run.wake.max) {
     return { kind: 'done' };
   }
   // Strictly after registration: a task added at 10:00:00.000 sharp for `*/10` first runs at 10:10,
@@ -508,9 +558,12 @@ export interface NewTaskInput {
   host?: string | null;
   model?: string;
   timeoutMs?: number;
+  notify?: string;
+  notifyChannels?: string[];
   wake?: boolean;
   wakeOn?: string;
   wakeMax?: number;
+  wakePrompt?: string;
 }
 
 /** What the daemon knows that the input does not. */
@@ -524,6 +577,8 @@ export interface NewTaskContext {
   from: { key: string; platform: string; agent: string; cwd?: string; host?: string };
   /** Where output goes (`--channel`, else the registering conversation's own lane). */
   target: { platform: string; address: ConversationAddress };
+  /** Additional resolved targets from `notifyChannels`, when given. */
+  notifyTargets?: ReadonlyArray<{ platform: string; address: ConversationAddress }>;
   /**
    * Whether the target platform can open a topic. A daily-session task is refused without it:
    * its whole point is one conversation per day that the person can reply into, and the
@@ -565,29 +620,14 @@ export function buildTask(input: NewTaskInput, ctx: NewTaskContext): Built {
   if (input.session === 'daily' && input.at !== undefined) {
     return fail('--session daily needs --cron: a one-shot --at has no rest of the day to join; use --session new for a one-off topic');
   }
-  const when = parseWhen(input, ctx);
-  if ('error' in when) return fail(when.error);
-  const tags = taskTags(input);
-  if ('error' in tags) return fail(tags.error);
-
-  const base: TaskBase = {
-    id: ctx.id,
-    ...tags,
-    when,
-    target: {
-      platform: ctx.target.platform,
-      channel: ctx.target.address.channel,
-      ...(ctx.target.address.thread ? { thread: ctx.target.address.thread } : {}),
-    },
-    state: 'active',
-    createdAt: ctx.now,
-    createdBy: { conversation: ctx.from.key, platform: ctx.from.platform },
-    runs: 0,
-  };
+  const baseRes = buildTaskBase(input, ctx);
+  if (!baseRes.ok) return baseRes;
+  const base = baseRes.base;
   if (input.bash !== undefined) return buildBashTask(input, input.bash, ctx, base);
   if (input.timeoutMs !== undefined) return fail('--timeout is for --bash tasks; an agent turn is bounded by the gateway itself');
+  if (input.notify !== undefined) return fail('--notify is for --bash tasks; an agent turn posts its own reply');
   if (hasWakeFlags(input)) {
-    return fail('--wake, --wake-on and --wake-max are for --bash tasks; a --prompt task already runs an agent');
+    return fail('--wake, --wake-on, --wake-max and --wake-prompt are for --bash tasks; a --prompt task already runs an agent');
   }
   const prompt = input.prompt!;
   if (!prompt.trim()) return fail('--prompt is empty');
@@ -601,12 +641,61 @@ export function buildTask(input: NewTaskInput, ctx: NewTaskContext): Built {
   }
 }
 
+function buildTaskBase(input: NewTaskInput, ctx: NewTaskContext): { ok: true; base: TaskBase } | { ok: false; error: string } {
+  const when = parseWhen(input, ctx);
+  if ('error' in when) return fail(when.error);
+  const tags = taskTags(input);
+  if ('error' in tags) return fail(tags.error);
+  const notifyChannels = taskNotifyChannels(ctx.target, ctx.notifyTargets);
+  if ('error' in notifyChannels) return fail(notifyChannels.error);
+  return {
+    ok: true,
+    base: {
+      id: ctx.id,
+      ...tags,
+      when,
+      target: toScheduleTarget(ctx.target),
+      ...notifyChannels,
+      state: 'active',
+      createdAt: ctx.now,
+      createdBy: { conversation: ctx.from.key, platform: ctx.from.platform },
+      runs: 0,
+    },
+  };
+}
+
 /** The tags to store, or the refusal — `{}` when none were given, so the field stays absent. */
 function taskTags(input: NewTaskInput): { tags?: string[] } | { error: string } {
   if (input.tags === undefined) return {};
   const normalized = normalizeTags(input.tags);
   if (!normalized.ok) return { error: normalized.error };
   return normalized.tags.length ? { tags: normalized.tags } : {};
+}
+
+function toScheduleTarget(d: { platform: string; address: ConversationAddress }): ScheduleTarget {
+  return {
+    platform: d.platform,
+    channel: d.address.channel,
+    ...(d.address.thread ? { thread: d.address.thread } : {}),
+  };
+}
+
+function taskNotifyChannels(
+  primary: { platform: string; address: ConversationAddress },
+  extras: ReadonlyArray<{ platform: string; address: ConversationAddress }> | undefined
+): { notifyChannels?: ScheduleTarget[] } | { error: string } {
+  if (!extras?.length) return {};
+  const primaryTarget = toScheduleTarget(primary);
+  const out: ScheduleTarget[] = [];
+  for (const item of extras) {
+    const target = toScheduleTarget(item);
+    if (sameTarget(primaryTarget, target) || out.some((existing) => sameTarget(existing, target))) continue;
+    out.push(target);
+  }
+  if (out.length > MAX_NOTIFY_CHANNELS) {
+    return { error: `a task takes at most ${MAX_NOTIFY_CHANNELS} extra notify channels, got ${out.length}` };
+  }
+  return out.length ? { notifyChannels: out } : {};
 }
 
 function parseWhen(input: NewTaskInput, ctx: NewTaskContext): ScheduleWhen | { error: string } {
@@ -635,10 +724,10 @@ function parseWhen(input: NewTaskInput, ctx: NewTaskContext): ScheduleWhen | { e
 }
 
 function hasWakeFlags(input: NewTaskInput): boolean {
-  return input.wake !== undefined || input.wakeOn !== undefined || input.wakeMax !== undefined;
+  return input.wake !== undefined || input.wakeOn !== undefined || input.wakeMax !== undefined || input.wakePrompt !== undefined;
 }
 
-function buildWakingBashTask(
+function buildFixedWakingBashTask(
   name: string,
   run: Extract<ScheduleRun, { kind: 'bash' }>,
   ctx: NewTaskContext,
@@ -657,57 +746,140 @@ function buildWakingBashTask(
   return { ok: true, task };
 }
 
+function validateBashTimeout(timeoutMs: number): string | undefined {
+  return timeoutMs < 1_000 || timeoutMs > MAX_BASH_TIMEOUT_MS
+    ? `--timeout must be between 1s and ${MAX_BASH_TIMEOUT_MS / 3_600_000}h`
+    : undefined;
+}
+
 function buildBashTask(input: NewTaskInput, command: string, ctx: NewTaskContext, base: TaskBase): Built {
-  if (input.session === 'daily') {
-    return fail('--session daily is for --prompt tasks: a --bash task is run by the daemon and has no conversation to keep for the day');
-  }
-  if (input.model !== undefined) {
-    return fail('--model is for --prompt tasks; a --bash task is run by the daemon and has no model of its own');
-  }
-  if (input.agent !== undefined || input.session !== undefined) {
-    return fail('--agent and --session are for --prompt tasks; a --bash task is run by the daemon, not an agent');
-  }
   if (!command.trim()) return fail('--bash is empty');
   const timeoutMs = input.timeoutMs ?? DEFAULT_BASH_TIMEOUT_MS;
-  if (timeoutMs < 1_000 || timeoutMs > MAX_BASH_TIMEOUT_MS) {
-    return fail(`--timeout must be between 1s and ${MAX_BASH_TIMEOUT_MS / 3_600_000}h`);
-  }
-  const wakeRes = resolveBashWake(input);
+  const timeoutErr = validateBashTimeout(timeoutMs);
+  if (timeoutErr) return fail(timeoutErr);
+  const notifyRes = resolveBashNotify(input.notify);
+  if (!notifyRes.ok) return notifyRes;
+  const wakeRes = resolveBashWake(input, ctx);
   if (!wakeRes.ok) return wakeRes;
+  const sessionRes = resolveBashSession(input, wakeRes.wake !== undefined, ctx);
+  if (!sessionRes.ok) return sessionRes;
+  const nonWakeErr = nonWakingBashError(input, wakeRes.wake !== undefined);
+  if (nonWakeErr) return fail(nonWakeErr);
   // The machine it runs on: the one named, else the registering agent's. Its directory follows the
   // same rule a `new` task's does (taskCwd): named machine, nothing inferred from the caller.
   const host = input.host !== undefined ? (input.host ?? undefined) : ctx.from.host;
   const cwd = taskCwd(input, ctx);
-  const run: Extract<ScheduleRun, { kind: 'bash' }> = {
-    kind: 'bash',
-    command,
-    timeoutMs,
-    ...(cwd ? { cwd } : {}),
-    ...(host ? { host } : {}),
-    ...(wakeRes.wake ? { wake: wakeRes.wake } : {}),
-  };
+  const run = makeBashRun({ command, timeoutMs, cwd, host, session: sessionRes.session, notify: notifyRes.notify, wake: wakeRes.wake });
   const name = input.name?.trim() || defaultName(command);
-  if (wakeRes.wake) return buildWakingBashTask(name, run, ctx, base);
+  if (wakeRes.wake && (run.session ?? 'fixed') === 'fixed') return buildFixedWakingBashTask(name, run, ctx, base);
   return firstRunCheck({ ...base, name, run }, ctx.now);
 }
 
-function resolveBashWake(input: NewTaskInput): { ok: true; wake?: BashWake } | { ok: false; error: string } {
+function makeBashRun(p: {
+  command: string;
+  timeoutMs: number;
+  cwd?: string;
+  host?: string;
+  session?: 'fixed' | 'new' | 'daily';
+  notify?: BashNotify;
+  wake?: BashWake;
+}): Extract<ScheduleRun, { kind: 'bash' }> {
+  return {
+    kind: 'bash',
+    command: p.command,
+    timeoutMs: p.timeoutMs,
+    ...(p.cwd ? { cwd: p.cwd } : {}),
+    ...(p.host ? { host: p.host } : {}),
+    ...(p.session ? { session: p.session } : {}),
+    ...(p.notify ? { notify: p.notify } : {}),
+    ...(p.wake ? { wake: p.wake } : {}),
+  };
+}
+
+function nonWakingBashError(input: NewTaskInput, waking: boolean): string | undefined {
+  if (waking) return undefined;
+  if (input.model !== undefined) return '--model is for --prompt tasks or waking --bash tasks (--session new/daily)';
+  if (input.agent !== undefined) return '--agent is for --prompt tasks or waking --bash tasks (--session new/daily)';
+  return undefined;
+}
+
+function resolveBashNotify(raw: string | undefined): { ok: true; notify?: BashNotify } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true };
+  const parsed = parseBashNotify(raw);
+  if (!parsed.ok) return parsed;
+  return { ok: true, notify: parsed.notify };
+}
+
+function resolveBashSession(
+  input: NewTaskInput,
+  waking: boolean,
+  ctx: NewTaskContext
+): { ok: true; session?: 'fixed' | 'new' | 'daily' } | { ok: false; error: string } {
+  if (input.session === undefined) return { ok: true };
+  if (input.session === 'fixed' && !waking) {
+    return fail('--session fixed on --bash is only for waking tasks; omit --session to post directly, or use --session new / --session daily to open a topic');
+  }
+  if (input.session === 'daily' && !ctx.canOpenTopic) {
+    return fail(
+      '--session daily needs a target that can open a topic with no message to reply to (the web UI, a Telegram forum group): ' +
+        'use --session new to open a fresh topic or post into the chat instead'
+    );
+  }
+  return { ok: true, session: input.session };
+}
+
+function resolveBashWake(input: NewTaskInput, ctx: NewTaskContext): { ok: true; wake?: BashWake } | { ok: false; error: string } {
   const rawOn = input.wakeOn?.trim().toLowerCase();
   const isOff = rawOn === 'off';
   if (input.wake === true && isOff) return fail('--wake and --wake-on off contradict each other');
   if (input.wake === false && rawOn !== undefined && !isOff) return fail('--wake off and --wake-on contradict each other');
-  const enabled = input.wake === true || (rawOn !== undefined && !isOff);
+  const enabled = input.wake === true || (rawOn !== undefined && !isOff) || input.wakePrompt !== undefined;
   if (!enabled) {
-    if (input.wakeMax !== undefined) return fail('--wake-max is for a waking --bash task (pass --wake or --wake-on)');
-    return { ok: true };
+    return input.wakeMax !== undefined
+      ? fail('--wake-max is for a waking --bash task (pass --wake or --wake-on)')
+      : { ok: true };
   }
   const parsedOn = input.wakeOn !== undefined ? parseWakeOn(input.wakeOn) : ({ ok: true, rule: 'any' } as const);
   if (!parsedOn.ok) return parsedOn;
-  const max = input.wakeMax ?? DEFAULT_WAKE_MAX;
-  if (!Number.isInteger(max) || max < 1 || max > MAX_WAKE_MAX) {
+  const prompt = input.wakePrompt?.trim();
+  if (input.wakePrompt !== undefined && !prompt) return fail('--wake-prompt is empty');
+  return buildBashWakeConfig(input, parsedOn.rule, prompt, ctx);
+}
+
+function buildBashWakeConfig(
+  input: NewTaskInput,
+  rule: BashCondition,
+  prompt: string | undefined,
+  ctx: NewTaskContext
+): { ok: true; wake: BashWake } | { ok: false; error: string } {
+  const session = input.session ?? 'fixed';
+  const max = session === 'fixed' ? (input.wakeMax ?? DEFAULT_WAKE_MAX) : input.wakeMax;
+  if (max !== undefined && (!Number.isInteger(max) || max < 1 || max > MAX_WAKE_MAX)) {
     return fail(`--wake-max must be an integer between 1 and ${MAX_WAKE_MAX}`);
   }
-  return { ok: true, wake: { on: parsedOn.rule, max } };
+  if (session === 'fixed') {
+    if (input.model !== undefined) {
+      return fail('a fixed-session waking --bash task uses its topic model; use --session new or --session daily to set --model');
+    }
+    if (input.agent !== undefined) {
+      return fail('a fixed-session waking --bash task wakes its topic agent; use --session new or --session daily to set --agent');
+    }
+    return { ok: true, wake: { on: rule, max: max!, ...(prompt ? { prompt } : {}) } };
+  }
+  const agent = input.agent ?? ctx.from.agent;
+  const unknown = checkAgent(agent, ctx);
+  if (unknown) return fail(unknown);
+  const model = input.model?.trim();
+  return {
+    ok: true,
+    wake: {
+      on: rule,
+      ...(max !== undefined ? { max } : {}),
+      agent,
+      ...(model ? { model } : {}),
+      ...(prompt ? { prompt } : {}),
+    },
+  };
 }
 
 function checkAgent(agent: string, ctx: NewTaskContext): string | undefined {
@@ -816,7 +988,7 @@ function firstRunCheck(task: ScheduleTask, now: number): Built {
 export type TaskShape = 'bash' | 'fixed' | 'new' | 'daily';
 
 /** The settings a task keeps beyond its name, time, text, target and tags. */
-export type TaskSetting = 'agent' | 'model' | 'cwd' | 'host' | 'timeout' | 'wake' | 'at';
+export type TaskSetting = 'agent' | 'model' | 'cwd' | 'host' | 'timeout' | 'wake' | 'notify' | 'at';
 
 /**
  * Which settings each shape keeps — `at` meaning it may be a one-shot rather than a cron.
@@ -831,7 +1003,7 @@ export type TaskSetting = 'agent' | 'model' | 'cwd' | 'host' | 'timeout' | 'wake
  * `--host` there only says which machine a `--cwd` is on.
  */
 export const SHAPE_SETTINGS: Readonly<Record<TaskShape, readonly TaskSetting[]>> = {
-  bash: ['cwd', 'host', 'timeout', 'wake', 'at'],
+  bash: ['cwd', 'host', 'timeout', 'wake', 'notify', 'at'],
   fixed: ['agent', 'at'],
   new: ['agent', 'model', 'cwd', 'at'],
   daily: ['agent', 'model', 'cwd'],
@@ -876,10 +1048,17 @@ export interface EditTaskInput {
   /** `null` drops the task's model, so its conversations start on the agent's own; see `cwd`. */
   model?: string | null;
   timeoutMs?: number;
+  /** `null` resets bash notification rule back to default. */
+  notify?: string | null;
+  /** Full replacement list (`[]` clears extra notify channels; undefined keeps existing). */
+  notifyChannels?: string[];
   wake?: boolean;
   /** `'off'` or `null` disables waking on an existing bash task. */
   wakeOn?: string | null;
-  wakeMax?: number;
+  /** `null` clears the wake cap on a `new` / `daily` waking bash task. */
+  wakeMax?: number | null;
+  /** `null` clears the wake prompt on a waking bash task. */
+  wakePrompt?: string | null;
 }
 
 /**
@@ -921,7 +1100,7 @@ export function editTask(task: ScheduleTask, input: EditTaskInput, ctx: NewTaskC
 
   const windowProblem = fixedWindowProblem(next, ctx.now);
   if (windowProblem) return fail(windowProblem);
-  if (next.run.kind === 'bash' && next.run.wake && (next.wakes ?? 0) >= next.run.wake.max) {
+  if (next.run.kind === 'bash' && next.run.wake?.max !== undefined && (next.wakes ?? 0) >= next.run.wake.max) {
     return fail(`#${task.id} has already woken ${next.wakes} time(s); raise --wake-max above ${next.wakes}`);
   }
   return { ok: true, task: withoutStaleDayTopic(task, next) };
@@ -962,7 +1141,7 @@ export function editLockOf(task: ScheduleTask): string | undefined {
     return `#${task.id} has expired (a fixed-session task lives ${FIXED_SESSION_WINDOW_MS / 3_600_000}h); add a new task instead`;
   }
   if (task.state === 'done') {
-    if (task.run.kind === 'bash' && task.run.wake && (task.wakes ?? 0) >= task.run.wake.max) {
+    if (task.run.kind === 'bash' && task.run.wake?.max !== undefined && (task.wakes ?? 0) >= task.run.wake.max) {
       return `#${task.id} reached its wake limit (${task.run.wake.max}) and has ended; add a new task instead`;
     }
     return `#${task.id} was a one-time task and has already had its run; add a new task instead`;
@@ -986,14 +1165,21 @@ function editRefusal(task: ScheduleTask, input: EditTaskInput): string | undefin
  * how it runs — its target, its run, a fixed session's conversation — is the edit's, except a fixed
  * session's window, which stays the one it was registered with while it runs in the same conversation.
  */
+function isBoundFixedTask(task: ScheduleTask): boolean {
+  if (task.conversation === undefined) return false;
+  if (task.run.kind === 'agent') return task.run.session === 'fixed';
+  return task.run.wake !== undefined && (task.run.session ?? 'fixed') === 'fixed';
+}
+
 function preserveTask(task: ScheduleTask, built: ScheduleTask): ScheduleTask {
   const { expiresAt: newWindow, conversation, daySession: _none, ...fresh } = built;
-  const wasBound =
-    task.conversation !== undefined &&
-    ((task.run.kind === 'agent' && task.run.session === 'fixed') || (task.run.kind === 'bash' && task.run.wake !== undefined));
-  const sameSession = conversation !== undefined && wasBound && task.conversation === conversation;
+  const sameSession = conversation !== undefined && isBoundFixedTask(task) && task.conversation === conversation;
   const window = sameSession ? task.expiresAt : newWindow;
-  const keepWakes = sameSession && built.run.kind === 'bash' && built.run.wake !== undefined && task.wakes !== undefined;
+  const keepWakes =
+    built.run.kind === 'bash' &&
+    built.run.wake !== undefined &&
+    task.wakes !== undefined &&
+    ((built.run.session ?? 'fixed') !== 'fixed' || sameSession);
   return {
     ...fresh,
     id: task.id,
@@ -1042,15 +1228,14 @@ function fixedWindowProblem(task: ScheduleTask, now: number): string | undefined
  * by hand — see personModel).
  */
 export function sameDailyTopicScope(a: ScheduleTask, b: ScheduleTask): boolean {
-  return (
-    a.run.kind === 'agent' &&
-    b.run.kind === 'agent' &&
-    a.run.session === 'daily' &&
-    b.run.session === 'daily' &&
-    a.run.agent === b.run.agent &&
-    a.run.cwd === b.run.cwd &&
-    sameTarget(a.target, b.target)
-  );
+  if (!sameTarget(a.target, b.target) || a.run.cwd !== b.run.cwd) return false;
+  if (a.run.kind === 'agent' && b.run.kind === 'agent') {
+    return a.run.session === 'daily' && b.run.session === 'daily' && a.run.agent === b.run.agent;
+  }
+  if (a.run.kind === 'bash' && b.run.kind === 'bash') {
+    return a.run.session === 'daily' && b.run.session === 'daily' && a.run.wake?.agent === b.run.wake?.agent;
+  }
+  return false;
 }
 
 function withoutStaleDayTopic(task: ScheduleTask, next: ScheduleTask): ScheduleTask {
@@ -1102,21 +1287,35 @@ type Carry = <V>(setting: TaskSetting, own: V | undefined) => V | undefined;
 function mergedBash(common: NewTaskInput, run: ScheduleRun, input: EditTaskInput, carry: Carry): NewTaskInput {
   const own = run.kind === 'bash' ? run : undefined;
   const timeoutMs = input.timeoutMs ?? carry('timeout', own?.timeoutMs);
-  const ownWake = carry('wake', own?.wake);
-  const turningOff = input.wake === false || input.wakeOn === null || input.wakeOn?.trim().toLowerCase() === 'off';
-  const wakeFields: Pick<NewTaskInput, 'wake' | 'wakeOn' | 'wakeMax'> =
-    !turningOff && ownWake
-      ? {
-          wake: true,
-          wakeOn: input.wakeOn ?? formatWakeOn(ownWake.on),
-          wakeMax: input.wakeMax ?? ownWake.max,
-        }
-      : {};
+  const ownNotify = carry('notify', own?.notify);
+  const notify = input.notify === null ? undefined : (input.notify ?? (ownNotify ? formatBashNotify(ownNotify) : undefined));
+  const session = input.session ?? own?.session;
   return {
     ...common,
-    ...wakeFields,
+    ...mergedBashWake(carry('wake', own?.wake), session, input),
     bash: input.bash ?? own?.command ?? '',
+    ...(session !== undefined ? { session } : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(notify !== undefined ? { notify } : {}),
+  };
+}
+
+function mergedBashWake(
+  ownWake: BashWake | undefined,
+  session: NewTaskInput['session'],
+  input: EditTaskInput
+): Partial<NewTaskInput> {
+  const turningOff = input.wake === false || input.wakeOn === null || input.wakeOn?.trim().toLowerCase() === 'off';
+  if (turningOff || !ownWake) return {};
+  const wakeMax = input.wakeMax === null ? undefined : (input.wakeMax ?? ownWake.max);
+  const wakePrompt = input.wakePrompt === null ? undefined : (input.wakePrompt ?? ownWake.prompt);
+  const longLived = session !== undefined && session !== 'fixed';
+  return {
+    wake: true,
+    wakeOn: input.wakeOn ?? formatWakeOn(ownWake.on),
+    ...(wakeMax !== undefined ? { wakeMax } : {}),
+    ...(longLived ? { agent: input.agent ?? ownWake.agent, ...kept('model', input.model, ownWake.model) } : {}),
+    ...(wakePrompt !== undefined ? { wakePrompt } : {}),
   };
 }
 
@@ -1154,9 +1353,12 @@ function givenInput(input: EditTaskInput): NewTaskInput {
     ...(input.agent !== undefined ? { agent: input.agent } : {}),
     ...(typeof input.model === 'string' ? { model: input.model } : {}),
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+    ...(typeof input.notify === 'string' ? { notify: input.notify } : {}),
+    ...(input.notifyChannels !== undefined ? { notifyChannels: input.notifyChannels } : {}),
     ...(input.wake !== undefined ? { wake: input.wake } : {}),
     ...(typeof input.wakeOn === 'string' ? { wakeOn: input.wakeOn } : {}),
-    ...(input.wakeMax !== undefined ? { wakeMax: input.wakeMax } : {}),
+    ...(typeof input.wakeMax === 'number' ? { wakeMax: input.wakeMax } : {}),
+    ...(typeof input.wakePrompt === 'string' ? { wakePrompt: input.wakePrompt } : {}),
   };
 }
 
@@ -1200,8 +1402,19 @@ export function describeWhen(when: ScheduleWhen, plain = false, locale: Locale =
 
 export function describeRun(run: ScheduleRun, locale: Locale = 'en'): string {
   if (run.kind === 'bash') {
-    if (!run.wake) return 'bash';
-    return tWorkflows(locale, 'schedule.run.bashWake', { rule: formatWakeOn(run.wake.on), max: run.wake.max });
+    const parts: string[] = [];
+    if (!run.wake) {
+      parts.push('bash');
+    } else if (run.wake.max !== undefined) {
+      parts.push(tWorkflows(locale, 'schedule.run.bashWake', { rule: formatWakeOn(run.wake.on), max: run.wake.max }));
+    } else {
+      parts.push(tWorkflows(locale, 'schedule.run.bashWakeUnlimited', { rule: formatWakeOn(run.wake.on) }));
+    }
+    if (run.wake?.agent) parts.push(`${run.wake.agent}${run.wake.model ? ` · ${run.wake.model}` : ''}`);
+    if (run.session && run.session !== 'fixed') {
+      parts.push(tWorkflows(locale, run.session === 'daily' ? 'schedule.run.daily' : 'schedule.run.new'));
+    }
+    return parts.join(' · ');
   }
   const sessionKey: WorkflowMessageKey =
     run.session === 'fixed'
@@ -1316,6 +1529,9 @@ export function taskCardText(task: ScheduleTask, verb: string, now: number, loca
       value: `${describeRun(task.run, locale)}${until}`,
     }),
     tWorkflows(locale, 'schedule.card.postsTo', { target: targetId(task.target) }),
+    ...(task.notifyChannels?.length
+      ? [tWorkflows(locale, 'schedule.card.notifyChannels', { targets: task.notifyChannels.map((t) => `\`${targetId(t)}\``).join(', ') })]
+      : []),
     ...bodyLines(task, locale),
   ];
   if (task.tags?.length) lines.push(tWorkflows(locale, 'schedule.card.tags', { tags: task.tags.map((tag) => `\`${tag}\``).join(', ') }));
@@ -1361,7 +1577,7 @@ export function taskExpiredText(task: ScheduleTask, locale: Locale = 'en'): stri
 
 /** Posted where a waking bash task ran, when it hits its wake cap and ends. */
 export function taskWakeCapText(task: ScheduleTask, locale: Locale = 'en'): string {
-  const max = task.run.kind === 'bash' && task.run.wake ? task.run.wake.max : 0;
+  const max = task.run.kind === 'bash' ? (task.run.wake?.max ?? 0) : 0;
   return tWorkflows(locale, 'schedule.wakeCap', {
     id: task.id,
     name: task.name,
@@ -1395,17 +1611,37 @@ export function taskView(task: ScheduleTask, now: number, opts: { detail?: boole
   if (!opts.detail) return view;
   return {
     ...view,
-    ...(task.run.kind === 'bash'
-      ? {
-          command: task.run.command,
-          timeout: formatDuration(task.run.timeoutMs),
-          ...(task.run.wake ? { wakeOn: formatWakeOn(task.run.wake.on), wakeMax: task.run.wake.max, wakes: task.wakes ?? 0 } : {}),
-        }
-      : { prompt: task.run.prompt, ...(task.run.model ? { model: task.run.model } : {}) }),
+    ...(task.notifyChannels?.length ? { notifyChannels: task.notifyChannels.map(targetId).join(', ') } : {}),
+    ...taskDetailFields(task),
     cwd: task.run.cwd ?? '',
     // `schedule show` is where the audit happens: the last MAX_RUN_HISTORY runs, newest first,
     // each with the conversation its output went to. Kept off `list`, which stays one row a task.
     ...(task.history?.length ? { history: task.history.map((r) => runView(r, tz)) } : {}),
+  };
+}
+
+function taskDetailFields(task: ScheduleTask) {
+  if (task.run.kind !== 'bash') {
+    return { prompt: task.run.prompt, ...(task.run.model ? { model: task.run.model } : {}) };
+  }
+  const wake = task.run.wake;
+  return {
+    command: task.run.command,
+    timeout: formatDuration(task.run.timeoutMs),
+    ...(task.run.session ? { session: task.run.session } : {}),
+    ...(task.run.notify ? { notify: formatBashNotify(task.run.notify) } : {}),
+    ...(wake ? bashWakeDetailFields(wake, task.wakes ?? 0) : {}),
+  };
+}
+
+function bashWakeDetailFields(wake: BashWake, wakes: number) {
+  return {
+    wakeOn: formatWakeOn(wake.on),
+    ...(wake.max !== undefined ? { wakeMax: wake.max } : {}),
+    ...(wake.agent ? { wakeAgent: wake.agent } : {}),
+    ...(wake.model ? { model: wake.model } : {}),
+    ...(wake.prompt ? { wakePrompt: wake.prompt } : {}),
+    wakes,
   };
 }
 
@@ -1490,7 +1726,8 @@ export function bashWakeText(task: ScheduleTask, r: BashOutcome, timeoutMs: numb
           : `exit ${r.exitCode}`;
   const head = `↳ Scheduled task "${task.name}" · ${status} · ${formatDuration(r.durationMs)}`;
   const out = r.tail.replace(/\s+$/, '');
-  if (!out) return head;
   const shown = out.length > BASH_INLINE_LIMIT ? out.slice(out.length - BASH_INLINE_LIMIT) : out;
-  return `${head}\n\n${shown}`;
+  const base = shown ? `${head}\n\n${shown}` : head;
+  const prompt = task.run.kind === 'bash' ? task.run.wake?.prompt?.trim() : undefined;
+  return prompt ? `${base}\n\n${prompt}` : base;
 }

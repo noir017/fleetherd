@@ -268,7 +268,7 @@ export interface SchedulePanelRun {
 
 export type SchedulePanelShape = 'bash' | 'fixed' | 'new' | 'daily';
 
-export type SchedulePanelSetting = 'agent' | 'model' | 'cwd' | 'host' | 'timeout' | 'wake' | 'at';
+export type SchedulePanelSetting = 'agent' | 'model' | 'cwd' | 'host' | 'timeout' | 'wake' | 'notify' | 'at';
 
 export interface SchedulePanelFormContext {
   agents: string[];
@@ -295,9 +295,12 @@ export interface SchedulePanelTaskDetail extends SchedulePanelFormContext {
     cwd?: string;
     timeoutMs?: number;
     host?: string;
+    notify?: string;
+    notifyChannels?: string[];
     wake?: boolean;
     wakeOn?: string;
     wakeMax?: number;
+    wakePrompt?: string;
     target: string;
   };
   locked?: string;
@@ -317,9 +320,12 @@ export interface SchedulePanelEdit {
   cwd?: string | null;
   host?: string | null;
   timeoutMs?: number;
+  notify?: string | null;
+  notifyChannels?: string[];
   wake?: boolean;
   wakeOn?: string | null;
-  wakeMax?: number;
+  wakeMax?: number | null;
+  wakePrompt?: string | null;
   tags?: string[];
   target?: string;
 }

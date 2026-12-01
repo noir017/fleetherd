@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Scheduled bash notification channels, silence rules, Web UI topics, and long-lived agent wake.**
+  Bash scheduled tasks now support `--notify` (`always`, `never`, `nonempty`, `zero`, `nonzero`, or
+  exit codes), `--notify-channel` for multi-channel fan-out (deduped and guarded against external
+  coordination topics), and `--session new` / `--session daily` to open or reuse topics on
+  platforms like the Web UI just like agent tasks while staying silent when a run does not notify
+  or wake. Waking bash tasks (`--wake` / `--wake-on`, now also accepting `nonempty`) can run
+  long-lived under `--session new` or `--session daily` without the 24-hour window or mandatory
+  wake cap, with optional `--agent`, `--model`, and `--wake-prompt` overrides; all options are
+  exposed across CLI, MCP, and the Web UI schedule editor.
+
 ## [3.56.0] - 2026-12-01
 
 ### Added

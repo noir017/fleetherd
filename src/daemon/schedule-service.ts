@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findAgent, type Config } from '../config/schema.js';
-import { formatTarget, type ConversationAddress, type ConversationRef } from '../core/conversation.js';
+import { formatTarget, parseTarget, type ConversationAddress, type ConversationRef } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tWorkflows } from '../core/i18n/workflows.js';
 import { splitByMeasure } from '../core/stream-buffer.js';
@@ -21,6 +21,7 @@ import {
   runNoticeText,
   runView,
   sameDailyTopicScope,
+  shouldNotifyBash,
   shouldWake,
   targetId,
   taskCardText,
@@ -126,7 +127,8 @@ export class ScheduleService {
     };
     const host = this.hostOfCaller(caller);
     if (host) Object.assign(from, { host });
-    const built = buildTask(input, this.newContext(from, target, platform));
+    const notifyTargets = this.resolveNotifyTargets(input.notifyChannels, target.platform);
+    const built = buildTask(input, this.newContext(from, target, platform, notifyTargets));
     if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
@@ -162,7 +164,8 @@ export class ScheduleService {
       platform: target.platform,
       agent: this.config.routing.default,
     };
-    const built = buildTask(input, this.newContext(from, target, platform));
+    const notifyTargets = this.resolveNotifyTargets(input.notifyChannels, target.platform);
+    const built = buildTask(input, this.newContext(from, target, platform, notifyTargets));
     if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
@@ -173,7 +176,12 @@ export class ScheduleService {
   }
 
   /** What `buildTask` needs for a new task: the registering side, the target, and what it can do. */
-  private newContext(from: NewTaskContext['from'], target: Destination, platform: PlatformAdapter): NewTaskContext {
+  private newContext(
+    from: NewTaskContext['from'],
+    target: Destination,
+    platform: PlatformAdapter,
+    notifyTargets?: Destination[]
+  ): NewTaskContext {
     const targetConversation = this.registry.conversationAt(target.platform, target.address);
     return {
       now: this.clock.now(),
@@ -182,9 +190,25 @@ export class ScheduleService {
       agents: this.config.agents.map((a) => a.id),
       from,
       target,
+      ...(notifyTargets ? { notifyTargets } : {}),
       canOpenTopic: canOpenTopic(platform),
       ...(targetConversation ? { targetConversation } : {}),
     };
+  }
+
+  private resolveNotifyTargets(rawChannels: readonly string[] | undefined, defaultPlatform: string): Destination[] | undefined {
+    if (rawChannels === undefined) return undefined;
+    const instances = new Set(this.platforms.keys());
+    const out: Destination[] = [];
+    for (const raw of rawChannels) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const parsed = parseTarget(trimmed, instances);
+      const platform = parsed.platform ?? defaultPlatform;
+      this.runningPlatform(platform);
+      out.push({ platform, address: parsed.address });
+    }
+    return out;
   }
 
   /**
@@ -209,15 +233,24 @@ export class ScheduleService {
         `"${targetId(task.target)}" is a coordination topic an external caller opened; a scheduled task cannot run or post there`
       );
     }
+    for (const extra of task.notifyChannels ?? []) {
+      const addr = extra.thread ? { channel: extra.channel, thread: extra.thread } : { channel: extra.channel };
+      if (this.coordinationTopic(extra.platform, addr)) {
+        throw new Error(
+          `"${targetId(extra)}" is a coordination topic an external caller opened; a scheduled task cannot run or post there`
+        );
+      }
+    }
   }
 
   /** The model check, then the write and the card — the end of both adds. */
   private async commitAdd(task: ScheduleTask, caller: ConversationId | undefined): Promise<void> {
     this.assertNotCoordinationTopic(task);
-    if (task.run.kind === 'agent' && task.run.model !== undefined) {
+    const modelCheck = taskModelTarget(task);
+    if (modelCheck) {
       // The list is the agent's own (`/model` shows the same one), so a typo is refused HERE,
       // while the registering agent can still retry in this turn with a name that exists.
-      const why = await this.registry.scheduledModelProblem(task.run.agent, task.run.model, caller);
+      const why = await this.registry.scheduledModelProblem(modelCheck.agent, modelCheck.model, caller);
       if (why) throw new Error(why);
     }
     this.scheduler.add(task);
@@ -234,7 +267,7 @@ export class ScheduleService {
   async edit(id: string, given: EditTaskInput, caller: ConversationId, target?: Destination): Promise<ScheduleTaskView> {
     const input = this.withMachine(given);
     const task = this.editableTask(id);
-    const built = editTask(task, input, this.editContext(task, target));
+    const built = editTask(task, input, this.editContext(task, target, input.notifyChannels));
     if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
@@ -261,7 +294,7 @@ export class ScheduleService {
    */
   async editFromPanel(id: string, input: EditTaskInput, target?: Destination): Promise<ScheduleTask> {
     const task = this.editableTask(id);
-    const built = editTask(task, input, this.editContext(task, target));
+    const built = editTask(task, input, this.editContext(task, target, input.notifyChannels));
     if (!built.ok) throw new Error(built.error);
     const hostProblem = this.hostProblem(input.host, built.task);
     if (hostProblem) throw new Error(hostProblem);
@@ -304,8 +337,9 @@ export class ScheduleService {
   ): Promise<ScheduleTask> {
     this.assertNotCoordinationTopic(next);
     const named = input.model !== undefined || input.agent !== undefined;
-    if (named && next.run.kind === 'agent' && next.run.model !== undefined) {
-      const why = await this.registry.scheduledModelProblem(next.run.agent, next.run.model, caller);
+    const modelCheck = named ? taskModelTarget(next) : undefined;
+    if (modelCheck) {
+      const why = await this.registry.scheduledModelProblem(modelCheck.agent, modelCheck.model, caller);
       if (why) throw new Error(why);
     }
     const current = this.scheduler.get(task.id);
@@ -329,7 +363,11 @@ export class ScheduleService {
    * now — so an edit keeps what it does not name: a bash task stays on its machine, and a prompt
    * task turned into a bash one runs where its agent did.
    */
-  private editContext(task: ScheduleTask, moveTo: Destination | undefined): NewTaskContext {
+  private editContext(
+    task: ScheduleTask,
+    moveTo: Destination | undefined,
+    notifyChannels?: readonly string[]
+  ): NewTaskContext {
     const own = { platform: task.target.platform, address: targetAddress(task) };
     const target = moveTo ?? own;
     const moved = moveTo !== undefined && !(moveTo.platform === own.platform && sameAddress(moveTo.address, own.address));
@@ -337,6 +375,13 @@ export class ScheduleService {
     // that is not running must not make its tasks uneditable, and the check add makes was passed.
     const platform = moved ? this.runningPlatform(target.platform) : this.platforms.get(target.platform);
     const host = this.hostOfTask(task);
+    const notifyTargets =
+      notifyChannels !== undefined
+        ? this.resolveNotifyTargets(notifyChannels, target.platform)
+        : task.notifyChannels?.map((t) => ({
+            platform: t.platform,
+            address: t.thread ? { channel: t.channel, thread: t.thread } : { channel: t.channel },
+          }));
     return {
       now: this.clock.now(),
       id: task.id,
@@ -346,10 +391,11 @@ export class ScheduleService {
       from: {
         key: task.createdBy.conversation,
         platform: task.createdBy.platform,
-        agent: task.run.kind === 'agent' ? task.run.agent : this.config.routing.default,
+        agent: task.run.kind === 'agent' ? task.run.agent : (task.run.wake?.agent ?? this.config.routing.default),
         ...(host !== undefined ? { host } : {}),
       },
       target,
+      ...(notifyTargets ? { notifyTargets } : {}),
       canOpenTopic: platform !== undefined ? canOpenTopic(platform) : true,
       ...optional('targetConversation', this.fixedConversation(task, moved, target)),
     };
@@ -363,7 +409,8 @@ export class ScheduleService {
   private fixedConversation(task: ScheduleTask, moved: boolean, target: Destination): NewTaskContext['targetConversation'] {
     const boundToConv =
       task.conversation !== undefined &&
-      ((task.run.kind === 'agent' && task.run.session === 'fixed') || (task.run.kind === 'bash' && task.run.wake !== undefined));
+      ((task.run.kind === 'agent' && task.run.session === 'fixed') ||
+        (task.run.kind === 'bash' && task.run.wake !== undefined && (task.run.session ?? 'fixed') === 'fixed'));
     if (!moved && boundToConv && task.conversation !== undefined) {
       const bound = this.registry.boundAgentOf(task.conversation);
       return { key: task.conversation, ...(bound !== undefined ? { agent: bound } : {}) };
@@ -697,39 +744,165 @@ export class ScheduleService {
     }
     const outcome = { ...r, durationMs: this.clock.now() - started };
     const { status, error } = bashStatus(outcome, run.timeoutMs);
-    const wake = run.wake !== undefined;
-    if (wake && !shouldWake(run.wake!.on, outcome)) {
+    const hasWake = run.wake !== undefined;
+    const woke = hasWake && shouldWake(run.wake!.on, outcome);
+    const notify = shouldNotifyBash(run.notify, outcome, woke, hasWake);
+    if (!notify && !woke) {
       return { status, ...optional('exitCode', r.exitCode ?? undefined), ...optional('error', error) };
     }
-    const locale = localeOf(this.config);
-    const { text, attach } = bashResultText(task, outcome, run.timeoutMs, locale);
-    const address = targetAddress(task);
-    await platform.sendMessage(address, text).catch((e) => warn('bash result', e));
-    if (attach && r.logFile) {
-      await platform.sendFile(address, { path: r.logFile, name: `${task.id}-${stamp}.log` }).catch((e) => warn('bash log', e));
+    const dest = await this.openBashDestination(task, run, platform, planned);
+    if ('error' in dest) {
+      return { status: 'failed', ...optional('exitCode', r.exitCode ?? undefined), error: dest.error };
     }
-    if (wake) {
-      const key = task.conversation!;
-      const agentId = this.registry.boundAgentOf(key) ?? this.config.routing.default;
-      const turnResult = toResult(
-        await this.registry.runScheduledPrompt({
-          key,
-          platform: task.target.platform,
-          address,
-          agentId,
-          prompt: bashWakeText(task, outcome, run.timeoutMs),
-        })
-      );
-      await this.reportTurn(task, platform, address, turnResult, planned);
+    try {
+      if (notify) {
+        const locale = localeOf(this.config);
+        const { text, attach } = bashResultText(task, outcome, run.timeoutMs, locale);
+        await this.deliverBashOutput(task, platform, dest.address, text, attach ? r.logFile : undefined, stamp);
+      }
+      if (woke) {
+        const wakeResult = await this.runBashWake(task, run, platform, dest, outcome, planned);
+        if (wakeResult.modelError) {
+          return { status: 'failed', ...optional('exitCode', r.exitCode ?? undefined), error: wakeResult.modelError, conversation: dest.key };
+        }
+        return {
+          status,
+          ...optional('exitCode', r.exitCode ?? undefined),
+          ...optional('error', error),
+          conversation: dest.key,
+          woke: true,
+        };
+      }
       return {
         status,
         ...optional('exitCode', r.exitCode ?? undefined),
         ...optional('error', error),
-        conversation: key,
-        woke: true,
+        ...optional('conversation', dest.key),
       };
+    } finally {
+      if (dest.ephemeral && dest.key) this.registry.releaseScheduled(dest.key);
     }
-    return { status, ...optional('exitCode', r.exitCode ?? undefined), ...optional('error', error) };
+  }
+
+  private async openBashDestination(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    platform: PlatformAdapter,
+    planned: number
+  ): Promise<
+    | { address: ConversationAddress; key?: string; ephemeral?: boolean; reusedDay?: ScheduleDaySession }
+    | { error: string }
+  > {
+    if (run.session === 'new') {
+      const agentId = run.wake?.agent ?? this.config.routing.default;
+      const opened = await this.registry.openScheduledConversation({
+        platform: task.target.platform,
+        address: targetAddress(task),
+        agentId,
+        title: `⏰ ${task.name} · ${formatInZone(planned, task.when.tz)}`,
+        ...optional('cwd', run.cwd),
+        ephemeralKey: `schedule#${task.id}#${planned}`,
+        task: task.id,
+      });
+      return { address: opened.address, key: opened.key, ephemeral: opened.ephemeral };
+    }
+    if (run.session === 'daily') {
+      const day = formatDay(planned, task.when.tz);
+      const stored = this.store.get(task.id)?.daySession;
+      const reuse = stored?.day === day && (platform.topics?.hasThread(stored.address) ?? true) ? stored : undefined;
+      if (reuse) {
+        return { address: reuse.address, key: reuse.conversation, reusedDay: reuse };
+      }
+      const agentId = run.wake?.agent ?? this.config.routing.default;
+      try {
+        const opened = await this.registry.openScheduledConversation({
+          platform: task.target.platform,
+          address: targetAddress(task),
+          agentId,
+          title: `⏰ ${task.name} · ${day}`,
+          ...optional('cwd', run.cwd),
+          ephemeralKey: `schedule#${task.id}#${planned}`,
+          task: task.id,
+          mustOpen: true,
+        });
+        this.rememberDay(task, { day, conversation: opened.key, address: opened.address });
+        return { address: opened.address, key: opened.key };
+      } catch (e) {
+        const why = `could not open a topic for today's session: ${e instanceof Error ? e.message : String(e)}`;
+        await this.reportFailure(task, platform, targetAddress(task), 'failed', why, planned);
+        return { error: why };
+      }
+    }
+    return { address: targetAddress(task), ...optional('key', task.conversation) };
+  }
+
+  private async deliverBashOutput(
+    task: ScheduleTask,
+    platform: PlatformAdapter,
+    address: ConversationAddress,
+    text: string,
+    logFile: string | undefined,
+    stamp: string
+  ): Promise<void> {
+    const filePayload = logFile ? { path: logFile, name: `${task.id}-${stamp}.log` } : undefined;
+    await platform.sendMessage(address, text).catch((e) => warn('bash result', e));
+    if (filePayload) {
+      await platform.sendFile(address, filePayload).catch((e) => warn('bash log', e));
+    }
+    await this.fanOutNotify(task, text, filePayload);
+  }
+
+  private async fanOutNotify(
+    task: ScheduleTask,
+    text: string,
+    filePayload?: { path: string; name: string }
+  ): Promise<void> {
+    if (!task.notifyChannels?.length) return;
+    await Promise.all(
+      task.notifyChannels.map(async (extra) => {
+        const extraPlatform = this.platforms.get(extra.platform);
+        if (!extraPlatform) {
+          console.warn(`[schedule] #${task.id}: notify channel ${targetId(extra)} skipped — platform "${extra.platform}" is not running`);
+          return;
+        }
+        const addr = extra.thread ? { channel: extra.channel, thread: extra.thread } : { channel: extra.channel };
+        if (this.coordinationTopic(extra.platform, addr)) return;
+        await extraPlatform.sendMessage(addr, text).catch((e) => warn(`notify ${targetId(extra)}`, e));
+        if (filePayload) {
+          await extraPlatform.sendFile(addr, filePayload).catch((e) => warn(`notify file ${targetId(extra)}`, e));
+        }
+      })
+    );
+  }
+
+  private async runBashWake(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    platform: PlatformAdapter,
+    dest: { address: ConversationAddress; key?: string; reusedDay?: ScheduleDaySession },
+    outcome: Parameters<typeof bashWakeText>[1],
+    planned: number
+  ): Promise<{ modelError?: string }> {
+    const key = dest.key!;
+    const agentId = run.wake?.agent ?? this.registry.boundAgentOf(key) ?? this.config.routing.default;
+    if (run.wake?.model && (run.session === 'new' || (run.session === 'daily' && !dest.reusedDay?.personModel))) {
+      const why = await this.registry.applyScheduledModel(key, task.target.platform, agentId, run.wake.model);
+      if (why) {
+        await this.reportFailure(task, platform, dest.address, 'failed', why, planned);
+        return { modelError: why };
+      }
+    }
+    const turnResult = toResult(
+      await this.registry.runScheduledPrompt({
+        key,
+        platform: task.target.platform,
+        address: dest.address,
+        agentId,
+        prompt: bashWakeText(task, outcome, run.timeoutMs),
+      })
+    );
+    await this.reportTurn(task, platform, dest.address, turnResult, planned);
+    return {};
   }
 
   private async runAgent(
@@ -1144,4 +1317,14 @@ function warn(what: string, e: unknown): void {
 /** The same cap the scheduler puts on an error before storing it (scheduler.ts ERROR_LIMIT). */
 function capError(text: string): string {
   return text.length > ERROR_LIMIT ? `${text.slice(0, ERROR_LIMIT - 1)}…` : text;
+}
+
+function taskModelTarget(task: ScheduleTask): { agent: string; model: string } | undefined {
+  if (task.run.kind === 'agent' && task.run.model !== undefined) {
+    return { agent: task.run.agent, model: task.run.model };
+  }
+  if (task.run.kind === 'bash' && task.run.wake?.model !== undefined && task.run.wake.agent !== undefined) {
+    return { agent: task.run.wake.agent, model: task.run.wake.model };
+  }
+  return undefined;
 }

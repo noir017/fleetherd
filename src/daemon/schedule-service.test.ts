@@ -762,4 +762,127 @@ describe('ScheduleService waking bash tasks', () => {
     expect(store.get('wa1e01')!.state).toBe('done');
     expect(posted.some((m) => m.includes('reached its wake limit (2/2)'))).toBe(true);
   });
+
+  it('supports silent notify: never, conditional notify: nonempty, multi-channel fan-out, and daily topic + long-lived wake', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-schedule-notify-'));
+    dirs.push(dir);
+    const store = new ScheduleStore(path.join(dir, 'schedules.json'));
+    const webPosted: Array<{ address: { channel: string; thread?: string }; text: string }> = [];
+    const fsPosted: Array<{ address: { channel: string; thread?: string }; text: string }> = [];
+    const openedTopics: Array<{ title: string; agentId: string }> = [];
+    const appliedModels: Array<{ key: string; agentId: string; model: string }> = [];
+    const woken: Array<{ key: string; agentId: string; prompt: string }> = [];
+    let seq = 0;
+    const webPlatform = {
+      capabilities: { reply: true, thread: true, standaloneThread: true, buttons: true },
+      topics: {
+        create: async () => ({ channel: 'main', thread: `t${++seq}` }),
+        hasThread: () => true,
+      },
+      sendMessage: async (address: { channel: string; thread?: string }, text: string) => {
+        webPosted.push({ address, text });
+        return { address, messageId: 'm1' };
+      },
+      sendFile: async () => ({ address: { channel: 'main' }, messageId: 'f1' }),
+    };
+    const fsPlatform = {
+      capabilities: { reply: true, thread: false, buttons: true },
+      sendMessage: async (address: { channel: string; thread?: string }, text: string) => {
+        fsPosted.push({ address, text });
+        return { address, messageId: 'm2' };
+      },
+      sendFile: async () => ({ address: { channel: 'oc_1' }, messageId: 'f2' }),
+    };
+    const registry = {
+      conversationAt: () => ({ key: 'web#main#t0', agent: 'cc' }),
+      boundAgentOf: () => 'cc',
+      laneFor: () => undefined,
+      platformFor: () => 'web',
+      workdirOf: () => dir,
+      openScheduledConversation: async (p: { title: string; agentId: string }) => {
+        const thread = `sched-${++seq}`;
+        openedTopics.push({ title: p.title, agentId: p.agentId });
+        return { key: `web#main#${thread}`, address: { channel: 'main', thread }, ephemeral: false };
+      },
+      releaseScheduled: () => {},
+      scheduledModelProblem: async () => undefined,
+      applyScheduledModel: async (key: string, _p: string, agentId: string, model: string) => {
+        appliedModels.push({ key, agentId, model });
+        return undefined;
+      },
+      runScheduledPrompt: async (p: { key: string; agentId: string; prompt: string }) => {
+        woken.push(p);
+        return 'ok' as const;
+      },
+    };
+    const config = parseConfig({
+      platforms: { web: { type: 'webui', token: 'w' }, fs: { type: 'lark', appId: 'a', appSecret: 's' } },
+      agents: [
+        { id: 'cc', harness: 'claude' },
+        { id: 'oc', harness: 'opencode' },
+      ],
+      routing: { default: 'cc' },
+    });
+    const service = new ScheduleService(
+      config,
+      new Map([
+        ['web', webPlatform as never],
+        ['fs', fsPlatform as never],
+      ]),
+      registry as never,
+      { now: () => NOW, schedule: () => () => {} },
+      store,
+      path.join(dir, 'runs')
+    );
+
+    // 1) Silent run when notify=nonempty and command produces no output: no topic opened, no messages sent.
+    const silentTask = await service.addFromPanel(
+      { cron: '0 10 * * *', bash: 'true', session: 'daily', notify: 'nonempty', notifyChannels: ['fs:oc_1'] },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+    webPosted.length = 0;
+    fsPosted.length = 0;
+    await service.runTask(silentTask.id, undefined, 5_000);
+    expect(openedTopics).toEqual([]);
+    expect(webPosted).toEqual([]);
+    expect(fsPosted).toEqual([]);
+
+    // 2) Long-lived daily bash task with wake + custom agent/model/prompt + multi-channel fan-out.
+    const wakeTask = await service.addFromPanel(
+      {
+        name: 'renewals',
+        cron: '0 10 * * *',
+        bash: 'echo "domain.com due in 3d" && exit 2',
+        session: 'daily',
+        notify: 'nonempty',
+        notifyChannels: ['fs:oc_1'],
+        wake: true,
+        wakeOn: '2',
+        agent: 'oc',
+        model: 'fast',
+        wakePrompt: 'Handle due renewals.',
+      },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+    webPosted.length = 0;
+    fsPosted.length = 0;
+    await service.runTask(wakeTask.id, undefined, 5_000);
+    expect(openedTopics).toHaveLength(1);
+    expect(webPosted).toHaveLength(1);
+    expect(webPosted[0]!.address.thread).toBe('sched-1');
+    expect(fsPosted).toHaveLength(1);
+    expect(fsPosted[0]!.address).toEqual({ channel: 'oc_1' });
+    expect(appliedModels).toEqual([{ key: 'web#main#sched-1', agentId: 'oc', model: 'fast' }]);
+    expect(woken).toHaveLength(1);
+    expect(woken[0]!.agentId).toBe('oc');
+    expect(woken[0]!.prompt).toContain('domain.com due in 3d');
+    expect(woken[0]!.prompt).toContain('Handle due renewals.');
+    expect(store.get(wakeTask.id)!.state).toBe('active');
+    expect(store.get(wakeTask.id)!.wakes).toBe(1);
+
+    // Second run same day reuses the daily topic instead of opening a second one.
+    await service.runTask(wakeTask.id, undefined, 5_000);
+    expect(openedTopics).toHaveLength(1);
+    expect(woken).toHaveLength(2);
+  });
 });

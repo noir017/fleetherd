@@ -27,10 +27,20 @@ const WhenSchema = z.union([
   z.object({ at: z.number().finite(), tz: z.string().min(1) }).strict(),
 ]);
 
+const BashConditionSchema = z.union([
+  z.enum(['any', 'zero', 'nonzero', 'nonempty']),
+  z.array(z.number().int().min(0).max(255)).min(1),
+]);
+
+const BashNotifySchema = z.union([z.enum(['always', 'never']), BashConditionSchema]);
+
 const BashWakeSchema = z
   .object({
-    on: z.union([z.enum(['any', 'zero', 'nonzero']), z.array(z.number().int().min(0).max(255)).min(1)]),
-    max: z.number().int().positive(),
+    on: BashConditionSchema,
+    max: z.number().int().positive().optional(),
+    agent: z.string().min(1).optional(),
+    model: z.string().min(1).optional(),
+    prompt: z.string().min(1).optional(),
   })
   .strict();
 
@@ -52,6 +62,8 @@ const RunSchema = z.discriminatedUnion('kind', [
       cwd: z.string().min(1).optional(),
       timeoutMs: z.number().int().positive(),
       host: z.string().min(1).optional(),
+      session: z.enum(['fixed', 'new', 'daily']).optional(),
+      notify: BashNotifySchema.optional(),
       wake: BashWakeSchema.optional(),
     })
     .strict(),
@@ -78,6 +90,7 @@ const TaskSchema = z
     when: WhenSchema,
     run: RunSchema,
     target: TargetSchema,
+    notifyChannels: z.array(TargetSchema).optional(),
     conversation: z.string().min(1).optional(),
     // Absent in every file written before daily sessions existed, and absent on a daily task
     // until its first run of a day — optional is the migration.
@@ -115,11 +128,11 @@ const TaskSchema = z
     if (t.run.kind === 'agent' && t.run.session === 'fixed' && !t.conversation) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'a fixed-session task has no conversation' });
     }
-    if (t.run.kind === 'bash' && t.run.wake && !t.conversation) {
+    if (t.run.kind === 'bash' && t.run.wake && (t.run.session ?? 'fixed') === 'fixed' && !t.conversation) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'a waking bash task has no conversation' });
     }
     // A daily task's day comes from its cron; a one-shot has no second run to join.
-    if (t.run.kind === 'agent' && t.run.session === 'daily' && 'at' in t.when) {
+    if (t.run.session === 'daily' && 'at' in t.when) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'a daily-session task needs a cron, not a one-shot time' });
     }
     // buildTask refuses this too; repeated here so a hand-edited file cannot give a task a model

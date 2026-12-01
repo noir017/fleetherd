@@ -158,9 +158,12 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       host: z.string().min(1).max(64).optional(),
       model: z.string().min(1).max(200).optional(),
       timeoutMs: z.number().int().positive().optional(),
+      notify: z.string().min(1).max(100).optional(),
+      notifyChannels: z.array(z.string().min(1).max(200)).max(20).optional(),
       wake: z.boolean().optional(),
       wakeOn: z.string().min(1).max(100).optional(),
       wakeMax: z.number().int().positive().max(100).optional(),
+      wakePrompt: z.string().min(1).max(20_000).optional(),
     })
     .strict(),
   // The same fields as schedule-add, plus the task's id. `channelId` moves the task: it is where its
@@ -186,9 +189,12 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       host: z.string().min(1).max(64).optional(),
       model: z.string().min(1).max(200).optional(),
       timeoutMs: z.number().int().positive().optional(),
+      notify: z.string().min(1).max(100).optional(),
+      notifyChannels: z.array(z.string().max(200)).max(20).optional(),
       wake: z.boolean().optional(),
       wakeOn: z.string().min(1).max(100).optional(),
       wakeMax: z.number().int().positive().max(100).optional(),
+      wakePrompt: z.string().min(1).max(20_000).optional(),
     })
     .strict(),
   z.object({ kind: z.literal('schedule-list'), id: z.string().min(1).optional() }).strict(),
@@ -425,9 +431,12 @@ export type IpcAction =
       host?: string;
       model?: string;
       timeoutMs?: number;
+      notify?: string;
+      notifyChannels?: string[];
       wake?: boolean;
       wakeOn?: string;
       wakeMax?: number;
+      wakePrompt?: string;
     }
   | {
       kind: 'schedule-edit';
@@ -446,9 +455,12 @@ export type IpcAction =
       host?: string;
       model?: string;
       timeoutMs?: number;
+      notify?: string;
+      notifyChannels?: string[];
       wake?: boolean;
       wakeOn?: string;
       wakeMax?: number;
+      wakePrompt?: string;
     }
   | { kind: 'schedule-list'; id?: string }
   | { kind: 'reload-config' }
@@ -637,8 +649,13 @@ export interface ScheduleTaskView {
   model?: string;
   command?: string;
   timeout?: string;
+  session?: string;
+  notify?: string;
+  notifyChannels?: string;
   wakeOn?: string;
   wakeMax?: number;
+  wakeAgent?: string;
+  wakePrompt?: string;
   wakes?: number;
   cwd?: string;
   /** `show` only: the last runs, newest first (core/schedule.ts MAX_RUN_HISTORY). */
