@@ -576,8 +576,8 @@ describe('schedule over IPC', () => {
     expect((noTopic as { error: string }).error).toMatch(/needs a target that can open a topic with no message/);
     const oneShot = await r.call({ kind: 'schedule-add', at: '+1h', prompt: 'x', session: 'daily' });
     expect((oneShot as { error: string }).error).toMatch(/needs --cron/);
-    const bash = await r.call({ kind: 'schedule-add', cron: '0 8 * * *', bash: 'true', session: 'daily' });
-    expect((bash as { error: string }).error).toMatch(/--session daily is for --prompt tasks/);
+    const bashNoTopic = await r.call({ kind: 'schedule-add', cron: '0 8 * * *', bash: 'true', session: 'daily', channelId: 'tg:586' });
+    expect((bashNoTopic as { error: string }).error).toMatch(/needs a target that can open a topic/);
   });
 
   it('refuses daily where a topic needs a message, and still lets new fall back to the chat', async () => {

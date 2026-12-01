@@ -7,6 +7,7 @@ const en = {
   'schedule.run.daily': 'one session a day',
   'schedule.run.new': 'new session each run',
   'schedule.run.bashWake': 'bash · wake ({rule}, max {max})',
+  'schedule.run.bashWakeUnlimited': 'bash · wake ({rule})',
   'schedule.nextSuffix': ' · next {time}',
 
   // Schedule - Last Run & States & Statuses
@@ -37,6 +38,7 @@ const en = {
   'schedule.card.runs': '• Runs: {value}',
   'schedule.card.until': ' · until {time}',
   'schedule.card.postsTo': '• Posts to: `{target}`',
+  'schedule.card.notifyChannels': '• Also notifies: {targets}',
   'schedule.card.command': '• Command: {command}',
   'schedule.card.prompt': '• Prompt:',
   'schedule.card.tags': '• Tags: {tags}',
@@ -173,6 +175,7 @@ const zhCN: DictOf<typeof en> = {
   'schedule.run.daily': '每天一个会话',
   'schedule.run.new': '每次新建会话',
   'schedule.run.bashWake': 'bash · 唤醒（{rule}，最多 {max} 次）',
+  'schedule.run.bashWakeUnlimited': 'bash · 唤醒（{rule}）',
   'schedule.nextSuffix': ' · 下次执行 {time}',
 
   // Schedule - Last Run & States & Statuses
@@ -203,6 +206,7 @@ const zhCN: DictOf<typeof en> = {
   'schedule.card.runs': '• 运行模式：{value}',
   'schedule.card.until': ' · 截止至 {time}',
   'schedule.card.postsTo': '• 发送至：`{target}`',
+  'schedule.card.notifyChannels': '• 同步通知：{targets}',
   'schedule.card.command': '• 命令：{command}',
   'schedule.card.prompt': '• 提示词：',
   'schedule.card.tags': '• 标签：{tags}',

@@ -503,8 +503,15 @@ function renderFormRuntimeFields(
           />
           <div class="tp-hint">${tr('taskPage.timeoutHint')}</div>`
       : nothing}
-    ${has('wake')
-      ? html`<label class="tp-label" for="tp-wake">
+    ${has('wake') ? renderBashNotifyAndWakeFields(values, agents, onPatch) : nothing}`;
+}
+
+function renderBashNotifyAndWakeFields(
+  values: TaskFormValues,
+  agents: readonly string[],
+  onPatch: (patch: Partial<TaskFormValues>) => void,
+): TemplateResult {
+  return html`<label class="tp-label" for="tp-wake">
             <input
               id="tp-wake"
               type="checkbox"
@@ -514,6 +521,48 @@ function renderFormRuntimeFields(
             ${tr('taskPage.wakeAgent')}
           </label>
           <div class="tp-hint">${tr('taskPage.wakeHint')}</div>
+          <div class="tp-row2">
+            <div>
+              <label class="tp-label" for="tp-bash-session">${tr('taskPage.bashSession')}</label>
+              <select
+                id="tp-bash-session"
+                class="skill-field"
+                .value=${values.bashSession}
+                @change=${(ev: Event) =>
+                  onPatch({ bashSession: (ev.currentTarget as HTMLSelectElement).value as TaskFormValues['bashSession'] })}
+              >
+                <option value="">${tr('taskPage.bashSessionDirect')}</option>
+                <option value="new">${tr('taskPage.sessionNew')}</option>
+                <option value="daily">${tr('taskPage.sessionDaily')}</option>
+                ${values.wake ? html`<option value="fixed">${tr('taskPage.sessionFixed')}</option>` : nothing}
+              </select>
+            </div>
+            <div>
+              <label class="tp-label" for="tp-notify">${tr('taskPage.notifyRule')}</label>
+              <input
+                id="tp-notify"
+                class="skill-field tp-mono"
+                type="text"
+                placeholder="always"
+                autocomplete="off"
+                spellcheck="false"
+                .value=${values.notify}
+                @input=${(ev: Event) => onPatch({ notify: (ev.currentTarget as HTMLInputElement).value })}
+              />
+            </div>
+          </div>
+          <div class="tp-hint">${tr('taskPage.notifyRuleHint')}</div>
+          <label class="tp-label" for="tp-notify-channels">${tr('taskPage.notifyChannels')}</label>
+          <input
+            id="tp-notify-channels"
+            class="skill-field tp-mono"
+            type="text"
+            placeholder="fs:oc_..., tg:123"
+            autocomplete="off"
+            spellcheck="false"
+            .value=${values.notifyChannels}
+            @input=${(ev: Event) => onPatch({ notifyChannels: (ev.currentTarget as HTMLInputElement).value })}
+          />
           ${values.wake
             ? html`<div class="tp-row2">
                   <div>
@@ -537,14 +586,49 @@ function renderFormRuntimeFields(
                       type="number"
                       min="1"
                       max="100"
+                      placeholder=${values.bashSession === 'new' || values.bashSession === 'daily' ? '∞' : '3'}
                       .value=${values.wakeMax}
                       @input=${(ev: Event) => onPatch({ wakeMax: (ev.currentTarget as HTMLInputElement).value })}
                     />
                   </div>
                 </div>
+                ${values.bashSession === 'new' || values.bashSession === 'daily'
+                  ? html`<div class="tp-row2">
+                        <div>
+                          <label class="tp-label" for="tp-wake-agent">${tr('taskPage.agent')}</label>
+                          <select
+                            id="tp-wake-agent"
+                            class="skill-field"
+                            .value=${values.agent}
+                            @change=${(ev: Event) => onPatch({ agent: (ev.currentTarget as HTMLSelectElement).value })}
+                          >
+                            ${agents.map((a) => html`<option value=${a}>${a}</option>`)}
+                          </select>
+                        </div>
+                        <div>
+                          <label class="tp-label" for="tp-wake-model">${tr('taskPage.model')}</label>
+                          <input
+                            id="tp-wake-model"
+                            class="skill-field tp-mono"
+                            type="text"
+                            autocomplete="off"
+                            spellcheck="false"
+                            .value=${values.model}
+                            @input=${(ev: Event) => onPatch({ model: (ev.currentTarget as HTMLInputElement).value })}
+                          />
+                        </div>
+                      </div>`
+                  : nothing}
+                <label class="tp-label" for="tp-wake-prompt">${tr('taskPage.wakePrompt')}</label>
+                <textarea
+                  id="tp-wake-prompt"
+                  class="skill-field"
+                  rows="2"
+                  .value=${values.wakePrompt}
+                  @input=${(ev: Event) => onPatch({ wakePrompt: (ev.currentTarget as HTMLTextAreaElement).value })}
+                ></textarea>
                 <div class="tp-hint">${tr('taskPage.wakeRuleHint')}</div>`
-            : nothing}`
-      : nothing}`;
+            : nothing}`;
 }
 
 function renderFormScheduleFields(

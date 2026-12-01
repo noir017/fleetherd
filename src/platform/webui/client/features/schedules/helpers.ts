@@ -59,9 +59,13 @@ export interface TaskFormValues {
   readonly host: string;
   readonly cwd: string;
   readonly timeout: string;
+  readonly bashSession: '' | 'fixed' | 'new' | 'daily';
+  readonly notify: string;
+  readonly notifyChannels: string;
   readonly wake: boolean;
   readonly wakeOn: string;
   readonly wakeMax: string;
+  readonly wakePrompt: string;
   readonly targetKind: string;
   readonly targetOther: string;
   readonly tags: string;
@@ -440,11 +444,17 @@ function resolveInitialTargetKind(
   return first ? `topic:${first.id}` : 'other';
 }
 
-function initialWakeFields(f: TaskPageDetail['fields']): Pick<TaskFormValues, 'wake' | 'wakeOn' | 'wakeMax'> {
+function initialWakeFields(
+  f: TaskPageDetail['fields'],
+): Pick<TaskFormValues, 'bashSession' | 'notify' | 'notifyChannels' | 'wake' | 'wakeOn' | 'wakeMax' | 'wakePrompt'> {
   return {
+    bashSession: f.command !== undefined ? (f.session ?? '') : '',
+    notify: f.notify ?? '',
+    notifyChannels: f.notifyChannels?.join(', ') ?? '',
     wake: Boolean(f.wake),
     wakeOn: f.wakeOn ?? 'any',
-    wakeMax: f.wakeMax !== undefined ? String(f.wakeMax) : '3',
+    wakeMax: f.wakeMax !== undefined ? String(f.wakeMax) : '',
+    wakePrompt: f.wakePrompt ?? '',
   };
 }
 
@@ -519,6 +529,32 @@ function diffTimeoutSetting(
   return null;
 }
 
+function diffWakeLongLived(
+  values: TaskFormValues,
+  prev: TaskPageDetail['fields'],
+  fresh: boolean,
+  out: TaskEditPayload,
+): void {
+  if (values.bashSession !== 'new' && values.bashSession !== 'daily') return;
+  if (values.agent && (fresh || values.agent !== prev.agent)) out.agent = values.agent;
+  const model = values.model.trim();
+  if (fresh) {
+    if (model) out.model = model;
+    return;
+  }
+  const nextModel = diffNullableStr(model, prev.model, false, false);
+  if (nextModel !== undefined) out.model = nextModel;
+}
+
+function parseWakeMaxInput(raw: string, session: string): { ok: true; value: number | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  const value = trimmed ? Number(trimmed) : session === 'fixed' ? 3 : null;
+  if (value !== null && (!Number.isInteger(value) || value < 1 || value > 100)) {
+    return { ok: false, error: tr('taskPage.wakeMaxErr') };
+  }
+  return { ok: true, value };
+}
+
 function diffWakeSetting(
   values: TaskFormValues,
   prev: TaskPageDetail['fields'],
@@ -531,18 +567,25 @@ function diffWakeSetting(
     return null;
   }
   const wakeOn = values.wakeOn.trim() || 'any';
-  const wakeMax = Number(values.wakeMax.trim() || '3');
-  if (!Number.isInteger(wakeMax) || wakeMax < 1 || wakeMax > 100) {
-    return tr('taskPage.wakeMaxErr');
-  }
-  if (isNew || turned || !prev.wake) {
+  const wakeSession = values.bashSession || 'fixed';
+  const parsedMax = parseWakeMaxInput(values.wakeMax, wakeSession);
+  if (!parsedMax.ok) return parsedMax.error;
+  const wakeMax = parsedMax.value;
+  const wakePrompt = values.wakePrompt.trim();
+  const fresh = isNew || turned || !prev.wake;
+  if (fresh) {
     out.wake = true;
     out.wakeOn = wakeOn;
-    out.wakeMax = wakeMax;
+    if (wakeMax !== null) out.wakeMax = wakeMax;
+    if (wakePrompt) out.wakePrompt = wakePrompt;
+    diffWakeLongLived(values, prev, true, out);
     return null;
   }
   if (wakeOn !== (prev.wakeOn ?? 'any')) out.wakeOn = wakeOn;
-  if (wakeMax !== (prev.wakeMax ?? 3)) out.wakeMax = wakeMax;
+  if (wakeMax !== (prev.wakeMax ?? null)) out.wakeMax = wakeMax;
+  const nextPrompt = diffNullableStr(wakePrompt, prev.wakePrompt, isNew, false);
+  if (nextPrompt !== undefined) out.wakePrompt = nextPrompt;
+  diffWakeLongLived(values, prev, false, out);
   return null;
 }
 
@@ -574,6 +617,10 @@ function diffShapeSettings(
     const err = diffTimeoutSetting(values.timeout, prev.timeoutMs, isNew, turned, out);
     if (err) return err;
   }
+  if (has('notify')) {
+    const next = diffNullableStr(values.notify.trim(), prev.notify, isNew, false);
+    if (next !== undefined) out.notify = next;
+  }
   return has('wake') ? diffWakeSetting(values, prev, isNew, turned, out) : null;
 }
 
@@ -594,6 +641,11 @@ function diffBodyAndSession(
 ): void {
   if (values.kind === 'bash') {
     if (isNew || turned || values.text !== prev.command) out.command = values.text;
+    const nextBashSession = values.bashSession || undefined;
+    const prevBashSession = prev.command !== undefined ? prev.session : undefined;
+    if (nextBashSession !== undefined && (isNew || turned || nextBashSession !== prevBashSession)) {
+      out.session = nextBashSession;
+    }
     return;
   }
   if (isNew || turned || values.text !== prev.prompt) out.prompt = values.text;
@@ -617,6 +669,12 @@ function diffTargetAndTags(
   const tags = parseTagList(values.tags);
   const prevTags = detail.task?.tags ?? [];
   if (isNew ? tags.length > 0 : tags.join(',') !== prevTags.join(',')) out.tags = tags;
+
+  const notifyChannels = parseTagList(values.notifyChannels);
+  const prevChannels = detail.fields.notifyChannels ?? [];
+  if (isNew ? notifyChannels.length > 0 : notifyChannels.join(',') !== prevChannels.join(',')) {
+    out.notifyChannels = notifyChannels;
+  }
   return null;
 }
 

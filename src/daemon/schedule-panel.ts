@@ -3,6 +3,7 @@ import {
   describeRun,
   describeWhen,
   editLockOf,
+  formatBashNotify,
   formatDuration,
   formatInZone,
   formatWakeOn,
@@ -162,11 +163,23 @@ export function panelTaskDetail(task: ScheduleTask, ctx: PanelDetailContext): Sc
             command: run.command,
             timeoutMs: run.timeoutMs,
             ...(run.host ? { host: run.host } : {}),
-            ...(run.wake ? { wake: true, wakeOn: formatWakeOn(run.wake.on), wakeMax: run.wake.max } : {}),
+            ...(run.session ? { session: run.session } : {}),
+            ...(run.notify ? { notify: formatBashNotify(run.notify) } : {}),
+            ...(run.wake
+              ? {
+                  wake: true,
+                  wakeOn: formatWakeOn(run.wake.on),
+                  ...(run.wake.max !== undefined ? { wakeMax: run.wake.max } : {}),
+                  ...(run.wake.agent ? { agent: run.wake.agent } : {}),
+                  ...(run.wake.model ? { model: run.wake.model } : {}),
+                  ...(run.wake.prompt ? { wakePrompt: run.wake.prompt } : {}),
+                }
+              : {}),
           }
         : { prompt: run.prompt, agent: run.agent, session: run.session, ...(run.model ? { model: run.model } : {}) }),
       ...(run.cwd ? { cwd: run.cwd } : {}),
       target: targetId(task.target),
+      ...(task.notifyChannels?.length ? { notifyChannels: task.notifyChannels.map(targetId) } : {}),
     },
     ...(locked ? { locked } : {}),
     runs: runsOf(task).map((r) => panelRun(r, task.when.tz, ctx)),
@@ -215,13 +228,16 @@ export function panelEditInput(edit: SchedulePanelEdit): EditTaskInput {
  * a new task has nothing to empty. A `null` host stays — it is the gateway's machine, named.
  */
 export function panelNewInput(task: SchedulePanelNew): NewTaskInput {
-  const { command, target: _target, cwd, model, wakeOn, ...rest } = task;
+  const { command, target: _target, cwd, model, notify, wakeOn, wakeMax, wakePrompt, ...rest } = task;
   return {
     ...rest,
     ...(command !== undefined ? { bash: command } : {}),
     ...(cwd != null ? { cwd } : {}),
     ...(model != null ? { model } : {}),
+    ...(notify != null ? { notify } : {}),
     ...(wakeOn != null ? { wakeOn } : {}),
+    ...(wakeMax != null ? { wakeMax } : {}),
+    ...(wakePrompt != null ? { wakePrompt } : {}),
   };
 }
 

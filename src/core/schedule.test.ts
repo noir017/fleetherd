@@ -16,10 +16,12 @@ import {
   nextRunOf,
   normalizeTags,
   parseAt,
+  parseBashNotify,
   parseWakeOn,
   rebaseEdit,
   SHAPE_SETTINGS,
   shapeOf,
+  shouldNotifyBash,
   shouldWake,
   taskCardText,
   taskWakeCapText,
@@ -182,9 +184,9 @@ describe('buildTask', () => {
     expect(formatInZone(third!, SH)).toBe('2026-10-01 09:20');
   });
 
-  it('refuses a daily one-shot and a daily bash task, each naming why', () => {
+  it('refuses a daily one-shot and a daily bash task when target cannot open topics', () => {
     expect(refusal({ at: '+1h', prompt: 'x', session: 'daily' })).toMatch(/needs --cron.*no rest of the day.*--session new/);
-    expect(refusal({ cron: '0 8 * * *', bash: 'true', session: 'daily' })).toMatch(/--session daily is for --prompt tasks.*run by the daemon/);
+    expect(refusal({ cron: '0 8 * * *', bash: 'true', session: 'daily' }, ctx({ canOpenTopic: false }))).toMatch(/needs a target that can open a topic/);
   });
 
   it('a new-session task can name its model', () => {
@@ -265,7 +267,7 @@ describe('buildTask', () => {
   it('a bash task takes a timeout and no agent', () => {
     const t = built({ cron: '0 3 * * *', bash: 'du -sh /data', timeoutMs: 60_000 });
     expect(t.run).toEqual({ kind: 'bash', command: 'du -sh /data', timeoutMs: 60_000, cwd: '/work' });
-    expect(refusal({ cron: '0 3 * * *', bash: 'ls', agent: 'cc' })).toMatch(/--agent and --session are for --prompt/);
+    expect(refusal({ cron: '0 3 * * *', bash: 'ls', agent: 'cc' })).toMatch(/--agent is for --prompt tasks or waking --bash/);
     expect(refusal({ cron: '0 3 * * *', prompt: 'x', timeoutMs: 5_000 })).toMatch(/--timeout is for --bash/);
   });
 
@@ -417,7 +419,7 @@ describe('editTask', () => {
     const c = editCtx({ from: { key: 'web#main#t1', platform: 'web', agent: 'cc', host: 'box' } });
     const after = edited(onBox, { bash: 'du -sh /backup', timeoutMs: 120_000 }, c);
     expect(after.run).toEqual({ kind: 'bash', command: 'du -sh /backup', timeoutMs: 120_000, cwd: '/work', host: 'box' });
-    expect(refused(onBox, { agent: 'cc' }, c)).toMatch(/--agent and --session are for --prompt/);
+    expect(refused(onBox, { agent: 'cc' }, c)).toMatch(/--agent is for --prompt tasks or waking --bash/);
     expect(refused(onBox, { model: 'fast-model' }, c)).toMatch(/--model is for --prompt/);
     expect(refused(onBox, { timeoutMs: 500 }, c)).toMatch(/--timeout must be between 1s and 6h/);
   });
@@ -501,6 +503,7 @@ describe('editTask: kind, session and target', () => {
       host: { host: 'box' },
       timeout: { timeoutMs: 60_000 },
       wake: { wake: true },
+      notify: { notify: 'nonempty' },
       at: { at: '+1h', cron: undefined },
     };
     const base: Record<TaskShape, Parameters<typeof buildTask>[0]> = {
@@ -533,7 +536,7 @@ describe('editTask: kind, session and target', () => {
     expect(after.name).toBe(before.name);
     // A setting the new shape has no place for, given anyway, is refused in add's words.
     expect(refused(before, { bash: 'ls', model: 'm2' }, c)).toMatch(/--model is for --prompt tasks/);
-    expect(refused(before, { bash: 'ls', session: 'daily' }, c)).toMatch(/--session daily is for --prompt tasks/);
+    expect(refused(before, { bash: 'ls', session: 'fixed' }, c)).toMatch(/--session fixed on --bash is only for waking tasks/);
   });
 
   it('a fixed-session task becomes a bash task: its conversation and its window go', () => {
@@ -1010,5 +1013,55 @@ describe('waking bash tasks', () => {
     const t = { ...built({ cron: '*/5 * * * *', bash: 'check', wake: true, wakeMax: 2 }), wakes: 2 };
     expect(decide(t, NOW + 600_000)).toEqual({ kind: 'done' });
     expect(taskWakeCapText(t)).toContain('reached its wake limit (2/2)');
+  });
+
+  it('supports nonempty condition, notify rules, notifyChannels dedupe, and long-lived new/daily waking bash tasks', () => {
+    expect(parseWakeOn('nonempty')).toEqual({ ok: true, rule: 'nonempty' });
+    expect(parseBashNotify('never')).toEqual({ ok: true, notify: 'never' });
+    expect(parseBashNotify('silent')).toEqual({ ok: true, notify: 'never' });
+    expect(parseBashNotify('nonempty')).toEqual({ ok: true, notify: 'nonempty' });
+    expect(parseBashNotify('2,3')).toEqual({ ok: true, notify: [2, 3] });
+
+    const emptyOk: BashOutcome = { exitCode: 0, timedOut: false, aborted: false, tail: '   \n', bytes: 4, durationMs: 10 };
+    const nonEmptyOk: BashOutcome = { ...emptyOk, tail: 'due: example.com\n', bytes: 17 };
+    expect(shouldWake('nonempty', emptyOk)).toBe(false);
+    expect(shouldWake('nonempty', nonEmptyOk)).toBe(true);
+    expect(shouldNotifyBash('never', nonEmptyOk, true, true)).toBe(false);
+    expect(shouldNotifyBash('nonempty', emptyOk, false, false)).toBe(false);
+    expect(shouldNotifyBash('nonempty', nonEmptyOk, false, false)).toBe(true);
+
+    const t = built(
+      {
+        cron: '0 10 * * *',
+        bash: 'check-renewals',
+        session: 'daily',
+        notify: 'nonempty',
+        wake: true,
+        wakeOn: '2',
+        agent: 'oc',
+        model: 'fast',
+        wakePrompt: 'Review due renewals and notify the user.',
+      },
+      ctx({
+        notifyTargets: [
+          { platform: 'web', address: { channel: 'main', thread: 't1' } }, // duplicate of primary target
+          { platform: 'fs', address: { channel: 'oc_123' } },
+          { platform: 'fs', address: { channel: 'oc_123' } }, // duplicate extra
+        ],
+      })
+    );
+    expect(t.expiresAt).toBeUndefined();
+    expect(t.conversation).toBeUndefined();
+    expect(t.notifyChannels).toEqual([{ platform: 'fs', channel: 'oc_123' }]);
+    expect(t.run).toMatchObject({
+      kind: 'bash',
+      session: 'daily',
+      notify: 'nonempty',
+      wake: { on: [2], agent: 'oc', model: 'fast', prompt: 'Review due renewals and notify the user.' },
+    });
+    // Unlimited wakes when wakeMax is omitted on new/daily
+    expect(decide({ ...t, wakes: 500 }, NOW + 3_600_000)).not.toEqual({ kind: 'done' });
+    expect(bashWakeText(t, nonEmptyOk, 60_000)).toContain('Review due renewals and notify the user.');
+    expect(taskCardText(t, 'registered', NOW)).toContain('Also notifies: `fs:oc_123`');
   });
 });
