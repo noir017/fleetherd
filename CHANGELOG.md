@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Skip remote disk skill sync for `connect` agents and bound remote sync concurrency.** Remote
+  `connect` agents receive their instructions and resident skill list via `initialize._meta` rather
+  than reading files from the remote host, yet `prepareRemoteSpawn` previously waited for a serial
+  file-by-file sync of every managed skill before connecting — exceeding the 60s model probe timeout
+  on high-RTT links. `prepareRemoteSpawn` now skips remote provisions for `connect` agents, while
+  non-connect remote agents sync managed skills with bounded concurrency (8 in flight) and deduplicate
+  overlapping syncs per host instance.
+
+### Added
+
+- **Web UI agent preparation and model-probe failure hints.** Selecting an agent or peeking its
+  models/options now shows a live preparing indicator in the status bar and surfaces probe failures
+  or timeouts (`probeError`) with a one-click retry action; the model/settings popover also switches
+  to a slow-remote hint after 5s and distinguishes client timeouts from daemon disconnects.
+
 ## [3.54.0] - 2026-11-29
 
 ### Added
