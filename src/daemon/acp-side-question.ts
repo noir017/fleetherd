@@ -29,7 +29,8 @@ import { HARNESS_PROFILES } from './harness/index.js';
  *   codex-acp 2.5.0          The fork is live at once; resume is accepted and changes nothing.
  *   opencode 2.2.5           Answers, but the copy carries on with the TURN IN PROGRESS as well: it
  *                            re-ran the running turn's shell command and answered both. Twice, at 1.5 s
- *                            and at 8 s into the turn. See `forkCarriesOnRunningTurn` in `harness/opencode.ts`.
+ *                            and at 8 s into the turn. See `forkCarriesOnRunningTurn` in `harness/opencode.ts`;
+ *                            a `/btw` there waits for the turn to end (sideQuestionWaits).
  *
  * `session/fork` is still marked UNSTABLE in ACP 0.29.0's schema, which is one more reason the
  * capability is read off `initialize` every time rather than assumed from the harness's name.
@@ -57,19 +58,20 @@ export function forkSupportOf(init: { agentCapabilities?: { sessionCapabilities?
 
 /**
  * Why a side question cannot be asked of a live child, in words for the user — or undefined when it
- * can. Asked once the child is up, since both answers come from its `initialize`.
+ * can. Asked once the child is up, since the answer comes from its `initialize`.
  */
-export function sideQuestionRefusal(
-  agentId: string,
-  harness: AgentDef['harness'],
-  support: ForkSupport,
-  turnRunning: boolean
-): string | undefined {
+export function sideQuestionRefusal(agentId: string, support: ForkSupport): string | undefined {
   if (!support.fork) return `${agentId} does not support /btw: its agent declares no session/fork, which a side question is asked on.`;
-  if (turnRunning && HARNESS_PROFILES[harness].forkCarriesOnRunningTurn) {
-    return `${agentId} cannot take /btw while a turn runs: on ${harness}, a fork taken mid-turn carries on with that turn too and repeats its commands. Ask again when this turn ends.`;
-  }
   return undefined;
+}
+
+/**
+ * Whether a side question has to wait for the running turn to end before its fork is taken: on a
+ * harness whose fork carries on with that turn (opencode), it is queued rather than refused, and
+ * asked as it was put once the agent is between turns.
+ */
+export function sideQuestionWaits(harness: AgentDef['harness'], turnRunning: boolean): boolean {
+  return turnRunning && HARNESS_PROFILES[harness].forkCarriesOnRunningTurn === true;
 }
 
 /** One side question in flight, as the runtime that started it keeps track of it. */

@@ -43,7 +43,7 @@ import {
 } from '../core/settings.js';
 import type { SendOptions } from '../platform/adapter.js';
 import type { AgentHandoffAction, ConversationId, InboundMessage, MessageRef } from '../types.js';
-import { SideQuestionRefused } from './agent.js';
+import { SideQuestionDropped, SideQuestionRefused } from './agent.js';
 import { resolveConversationCwd } from './agent-common.js';
 import { formatAgyCliOutput, runAgyCliFor } from './agy-cli.js';
 import type { ConversationContext, ConversationState } from './conversation-context.js';
@@ -810,8 +810,9 @@ export class ConversationCommands {
   }
 
   /**
-   * `/btw`: asked of a fork of the session (AgentSession.sideQuestion), so a running turn is neither
-   * stopped nor queued behind and the context never sees it. Every reply goes out as a reply to the `/btw`.
+   * `/btw`: asked of a fork of the session (AgentSession.sideQuestion), so a running turn is not
+   * stopped and the context never sees it. Where the runtime has to wait for the turn (opencode) it
+   * says so, and says so again if it is dropped. Every reply goes out as a reply to the `/btw`.
    */
   private async answerSideQuestion(
     key: ConversationId,
@@ -845,14 +846,27 @@ export class ConversationCommands {
       return;
     }
     const render = this.turns.runner.beginAside(key, platform, address, text, asked);
+    const name = agentDisplayName(findAgent(this.ctx.config, state.agentId), state.agentId);
     try {
-      const outcome = await session.sideQuestion({ prompt: text, sessionToken: this.ctx.tokens.tokenFor(key) }, render.handlers);
+      const outcome = await session.sideQuestion(
+        {
+          prompt: text,
+          sessionToken: this.ctx.tokens.tokenFor(key),
+          onQueued: () => say(tMenus(locale, 'cmd_btw_queued', { name })),
+        },
+        render.handlers
+      );
       await render.finish(outcome === 'stopped' ? 'stopped' : undefined);
       console.log(`[btw] ${key} (${state.agentId}): side question ${outcome}`);
     } catch (e) {
       if (e instanceof SideQuestionRefused) {
         console.log(`[btw] ${key} (${state.agentId}): refused — ${e.message}`);
         say(e.message);
+        return;
+      }
+      if (e instanceof SideQuestionDropped) {
+        console.log(`[btw] ${key} (${state.agentId}): queued side question dropped (${e.why})`);
+        say(tMenus(locale, e.why === 'stopped' ? 'cmd_btw_dropped_stop' : 'cmd_btw_dropped_end'));
         return;
       }
       const why = e instanceof Error ? e.message : String(e);

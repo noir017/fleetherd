@@ -201,6 +201,10 @@ export const en = {
   cmd_btw_words_only:
     '/btw takes a question in words only. Send pictures and files as an ordinary message.',
   cmd_btw_unsupported: '{name} does not support /btw.',
+  cmd_btw_queued:
+    'Queued: {name} answers this once the current turn ends — a copy taken mid-turn would carry on with the turn and repeat its commands.',
+  cmd_btw_dropped_stop: 'Dropped this queued /btw: the turn was stopped. Ask again if you still want it answered.',
+  cmd_btw_dropped_end: 'Dropped this queued /btw: the conversation ended before it could be asked.',
   cmd_context_no_numbers:
     'No context numbers yet — they arrive with the first reply. Send a message, then /context.',
   cmd_context_not_reported:
@@ -441,6 +445,9 @@ export const zhCN: DictOf<typeof en> = {
     '用法：`/btw <问题>` — 会在当前会话的副本中提问并在旁路回复；回复后副本将被销毁，不会影响或中断主会话中正在进行的轮次。',
   cmd_btw_words_only: '/btw 仅接受文字提问。图片和文件请作为普通消息发送。',
   cmd_btw_unsupported: '{name} 不支持 /btw。',
+  cmd_btw_queued: '已排队：本轮结束后 {name} 再回答 —— 跑到一半取的副本会把这一轮接着跑下去、重复执行它的命令。',
+  cmd_btw_dropped_stop: '已取消排队的 /btw：这一轮被停止了。还想问的话请重新发。',
+  cmd_btw_dropped_end: '已取消排队的 /btw：会话在提问前就结束了。',
   cmd_context_no_numbers:
     '暂无上下文统计数据 — 数据随首次回复返回。请先发送一条消息，然后再使用 /context。',
   cmd_context_not_reported:

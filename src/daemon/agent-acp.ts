@@ -33,7 +33,7 @@ import type {
   SessionMemory,
   SessionModeSelector,
 } from './agent.js';
-import { asUndelivered, ForkRefused, SideQuestionRefused, TurnFailure } from './agent.js';
+import { asUndelivered, ForkRefused, SideQuestionDropped, SideQuestionRefused, TurnFailure } from './agent.js';
 import { forkInto, forkRefusal } from './acp-fork.js';
 import { relayNativeSubagents } from './acp-native-subagents.js';
 import {
@@ -41,6 +41,7 @@ import {
   forkSupportOf,
   NO_FORK,
   sideQuestionRefusal,
+  sideQuestionWaits,
   type ForkSupport,
   type SideAskHandle,
 } from './acp-side-question.js';
@@ -312,6 +313,8 @@ class AcpSession implements AgentSession {
 
   /** Active `/btw` side questions, keyed by fork session id. */
   private readonly sideAsks = new Map<string, SideAskHandle>();
+  /** `/btw`s waiting for the running turn to end (sideQuestionWaits): woken at its end, dropped by `/stop` or dispose. */
+  private readonly queuedAsks = new Set<{ wake(): void; drop(e: SideQuestionDropped): void }>();
   /** Session-scoped subagent names (background subagents outlive the turn that spawned them). */
   private readonly subagentNames = new Map<string, string>();
 
@@ -1203,6 +1206,7 @@ class AcpSession implements AgentSession {
   private cleanupTurnState(closePromptWindow: () => void): void {
     this.turnStopped = undefined;
     this.turnState = undefined;
+    for (const q of [...this.queuedAsks]) q.wake();
     this.onTurnUpdate = undefined;
     this.endTurnWait = undefined;
     this.joinTurn = undefined;
@@ -1262,13 +1266,22 @@ class AcpSession implements AgentSession {
     return true;
   }
 
-  async sideQuestion(input: { prompt: string; sessionToken: string }, handlers: AgentStreamHandlers): Promise<'done' | 'stopped'> {
+  async sideQuestion(
+    input: { prompt: string; sessionToken: string; onQueued?: () => void },
+    handlers: AgentStreamHandlers
+  ): Promise<'done' | 'stopped'> {
     if (!this.active && !this.store?.agentSession(this.conversationId, this.def.id)) {
       throw new SideQuestionRefused(`Nothing to ask ${this.def.id} about yet: it has no conversation here. Send it a message first.`);
     }
     await this.ensureStarted(input.sessionToken);
-    const refusal = sideQuestionRefusal(this.def.id, this.def.harness, this.forkSupport, this.turnState !== undefined);
+    const refusal = sideQuestionRefusal(this.def.id, this.forkSupport);
     if (refusal) throw new SideQuestionRefused(refusal);
+    if (sideQuestionWaits(this.def.harness, this.turnState !== undefined)) {
+      console.log(`[acp] ${this.conversationId}: /btw queued until the running turn ends (a ${this.def.harness} fork would carry on with it)`);
+      input.onQueued?.();
+      await this.untilBetweenTurns();
+      await this.ensureStarted(input.sessionToken);
+    }
     const [connection, parent] = [this.conn, this.active];
     if (!connection || !parent) throw new Error(`agent "${this.def.id}" went away before the question could be asked`);
     return askOnFork({
@@ -1289,8 +1302,35 @@ class AcpSession implements AgentSession {
   }
 
   stopSideQuestions(): number {
+    const queued = this.dropQueuedAsks('stopped');
     for (const handle of this.sideAsks.values()) handle.cancel();
-    return this.sideAsks.size;
+    return this.sideAsks.size + queued;
+  }
+
+  /** Wait until no turn runs; another turn starting first is waited out too. */
+  private async untilBetweenTurns(): Promise<void> {
+    while (this.turnState !== undefined) {
+      await new Promise<void>((resolve, reject) => {
+        const entry = {
+          wake: () => {
+            this.queuedAsks.delete(entry);
+            resolve();
+          },
+          drop: (e: SideQuestionDropped) => {
+            this.queuedAsks.delete(entry);
+            reject(e);
+          },
+        };
+        this.queuedAsks.add(entry);
+      });
+    }
+    if (this.disposed) throw new SideQuestionDropped('ended');
+  }
+
+  private dropQueuedAsks(why: SideQuestionDropped['why']): number {
+    const queued = [...this.queuedAsks];
+    for (const q of queued) q.drop(new SideQuestionDropped(why));
+    return queued.length;
   }
 
   async forkFrom(input: { sessionId: string; sessionToken: string }): Promise<void> {
@@ -1358,6 +1398,7 @@ class AcpSession implements AgentSession {
 
   dispose(): void {
     this.disposed = true;
+    this.dropQueuedAsks('ended');
     this.stopRedial?.abort();
     this.disposeChild();
   }

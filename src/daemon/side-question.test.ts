@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ConversationRegistry } from './conversation.js';
 import { parseConfig, type Config } from '../config/schema.js';
 import type { PlatformAdapter, SendOptions } from '../platform/adapter.js';
-import { SideQuestionRefused, type AgentFactory, type AgentSession, type AgentStreamHandlers } from './agent.js';
+import { SideQuestionDropped, SideQuestionRefused, type AgentFactory, type AgentSession, type AgentStreamHandlers } from './agent.js';
 import type { InboundMessage, MessageRef } from '../types.js';
 
 /**
@@ -30,7 +30,7 @@ function config(defaultAgent: string): Config {
 const drain = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** What the stub runtime does when asked a side question. */
-type SideScript = (handlers: AgentStreamHandlers, prompt: string) => Promise<'done' | 'stopped'>;
+type SideScript = (handlers: AgentStreamHandlers, prompt: string, onQueued?: () => void) => Promise<'done' | 'stopped'>;
 
 function rig(opts: { agent?: string; side?: SideScript; noSide?: boolean; reply?: 'ok' | 'refused' } = {}) {
   const prompts: string[] = [];
@@ -60,9 +60,13 @@ function rig(opts: { agent?: string; side?: SideScript; noSide?: boolean; reply?
           ...(opts.noSide
             ? {}
             : {
-                sideQuestion: async (input: { prompt: string }, handlers: AgentStreamHandlers) => {
+                sideQuestion: async (input: { prompt: string; onQueued?: () => void }, handlers: AgentStreamHandlers) => {
                   asked.push(input.prompt);
-                  return (opts.side ?? (async (h) => (h.onText('main is on '), h.onText('feat/x'), 'done')))(handlers, input.prompt);
+                  return (opts.side ?? (async (h) => (h.onText('main is on '), h.onText('feat/x'), 'done')))(
+                    handlers,
+                    input.prompt,
+                    input.onQueued
+                  );
                 },
                 stopSideQuestions: () => {
                   if (!stopSide) return 0;
@@ -184,6 +188,57 @@ describe('/btw while a turn runs', () => {
     expect(r.replies().at(-1)).toBe('⏹ Stopped the side question.');
     // Stopped before a word of it came: the question and the closing line, nothing in between.
     expect(r.asides()).toEqual(['↪ btw: anything?\n\nside question — not kept in this conversation · stopped']);
+  });
+});
+
+describe('/btw queued behind the running turn (opencode)', () => {
+  it('says it is queued under the /btw, then answers it once the runtime asks', async () => {
+    let go: () => void = () => {};
+    const r = rig({
+      side: async (h, _prompt, onQueued) => {
+        onQueued?.();
+        await new Promise<void>((resolve) => (go = resolve));
+        h.onText('feat/x');
+        return 'done';
+      },
+    });
+    await r.send('hello');
+    await r.send('/btw which branch?');
+    expect(r.asides()).toEqual([
+      'Queued: claude answers this once the current turn ends — a copy taken mid-turn would carry on with the turn and repeat its commands.',
+    ]);
+    expect(r.aborts()).toBe(0); // the turn is not stopped for it
+    go();
+    await drain();
+    expect(r.asides().at(-1)).toBe('↪ btw: which branch?\n\nfeat/x\n\nside question — not kept in this conversation');
+    expect(r.prompts).toEqual(['hello']); // and never sent to the conversation
+  });
+
+  it('tells the person when /stop drops it', async () => {
+    const r = rig({
+      side: (_h, _prompt, onQueued) =>
+        new Promise((_resolve, reject) => {
+          onQueued?.();
+          r.stoppable(() => reject(new SideQuestionDropped('stopped')));
+        }),
+    });
+    await r.send('hello');
+    await r.send('/btw q');
+    await r.send('/stop');
+    expect(r.asides().at(-1)).toBe('Dropped this queued /btw: the turn was stopped. Ask again if you still want it answered.');
+    // No answer was opened for it: the notice and the drop, nothing with a `↪ btw:` header.
+    expect(r.asides().some((a) => a.startsWith('↪ btw:'))).toBe(false);
+  });
+
+  it('tells the person when the conversation ends first', async () => {
+    const r = rig({
+      side: async (_h, _prompt, onQueued) => {
+        onQueued?.();
+        throw new SideQuestionDropped('ended');
+      },
+    });
+    await r.send('/btw q');
+    expect(r.asides().at(-1)).toBe('Dropped this queued /btw: the conversation ended before it could be asked.');
   });
 });
 

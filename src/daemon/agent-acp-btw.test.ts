@@ -1,10 +1,11 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAcpAgentFactory } from './agent-acp.js';
-import { forkSupportOf, sideQuestionRefusal } from './acp-side-question.js';
+import { forkSupportOf, sideQuestionRefusal, sideQuestionWaits } from './acp-side-question.js';
+import { HARNESS_PROFILES } from './harness/index.js';
 import { parseConfig, type Config } from '../config/schema.js';
-import { SideQuestionRefused, type AgentSession, type AgentStreamHandlers } from './agent.js';
+import { SideQuestionDropped, SideQuestionRefused, type AgentSession, type AgentStreamHandlers } from './agent.js';
 import type { AgentPermissionRequest } from '../types.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 
@@ -286,11 +287,99 @@ describe('forkSupportOf / sideQuestionRefusal', () => {
     expect(forkSupportOf({})).toEqual({ fork: false, resume: false, delete: false, close: false });
   });
 
-  it('holds opencode to between turns, where its fork would repeat the running one', () => {
+  it('refuses only an agent that declares no fork; agy (no fork) is refused, never queued', () => {
     const yes = { fork: true, resume: true, delete: true, close: true };
-    expect(sideQuestionRefusal('oc', 'opencode', yes, true)).toMatch(/cannot take \/btw while a turn runs/);
-    expect(sideQuestionRefusal('oc', 'opencode', yes, false)).toBeUndefined();
-    expect(sideQuestionRefusal('cc', 'claude', yes, true)).toBeUndefined();
-    expect(sideQuestionRefusal('ag', 'agy', { ...yes, fork: false }, false)).toMatch(/does not support \/btw/);
+    expect(sideQuestionRefusal('oc', yes)).toBeUndefined();
+    expect(sideQuestionRefusal('ag', { ...yes, fork: false })).toMatch(/does not support \/btw/);
+  });
+
+  it('holds opencode to between turns, where its fork would repeat the running one', () => {
+    expect(sideQuestionWaits('opencode', true)).toBe(true);
+    expect(sideQuestionWaits('opencode', false)).toBe(false);
+    expect(sideQuestionWaits('claude', true)).toBe(false);
+    expect(sideQuestionWaits('codex', true)).toBe(false);
+  });
+});
+
+/**
+ * The queue a `/btw` waits in where a fork taken mid-turn would carry on with the turn (opencode).
+ * The fake agent runs as `custom`, lent opencode's flag for the length of each test.
+ */
+describe('a side question queued behind the running turn', () => {
+  const custom = HARNESS_PROFILES.custom as { forkCarriesOnRunningTurn?: boolean };
+  beforeEach(() => {
+    custom.forkCarriesOnRunningTurn = true;
+  });
+  afterEach(() => {
+    delete custom.forkCarriesOnRunningTurn;
+  });
+
+  const askQueued = (s: AgentSession, prompt: string, c: Collected, onQueued: () => void): Promise<'done' | 'stopped'> =>
+    s.sideQuestion!({ prompt, sessionToken: 'tok', onQueued }, c.handlers);
+
+  it('says it is queued, takes no fork while the turn runs, and asks the question as put once it ends', async () => {
+    const { session, calls } = rig();
+    await session.runTurn({ prompt: 'the code word is PELICAN', sessionToken: 'tok' }, collector().handlers);
+    let turnOver = false;
+    const turn = session.runTurn({ prompt: 'slow work', sessionToken: 'tok' }, collector().handlers).then(() => {
+      turnOver = true;
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    const side = collector();
+    let queued = 0;
+    const answer = askQueued(session, 'what is the code word?', side, () => queued++);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(queued).toBe(1);
+    expect(turnOver).toBe(false);
+    expect(calls().some((c) => c.startsWith('session/fork'))).toBe(false);
+
+    expect(await answer).toBe('done');
+    expect(turnOver).toBe(true);
+    expect(side.text()).toBe('side knows [the code word is PELICAN | slow work]');
+    await turn;
+    expect(calls().filter((c) => /fork|resume|delete/.test(c))).toEqual([
+      'session/fork s1',
+      'session/resume fork-1',
+      'session/prompt fork-1',
+      'session/delete fork-1',
+    ]);
+  });
+
+  it('is asked at once, without a queue notice, when no turn runs', async () => {
+    const { session } = rig();
+    await session.runTurn({ prompt: 'hello', sessionToken: 'tok' }, collector().handlers);
+    let queued = 0;
+    expect(await askQueued(session, 'q', collector(), () => queued++)).toBe('done');
+    expect(queued).toBe(0);
+  });
+
+  it('is dropped by /stop, counted with the side questions it stopped, and never forked', async () => {
+    const { session, calls } = rig();
+    await session.runTurn({ prompt: 'hello', sessionToken: 'tok' }, collector().handlers);
+    const turn = session.runTurn({ prompt: 'slow work', sessionToken: 'tok' }, collector().handlers);
+    await new Promise((r) => setTimeout(r, 100));
+    const answer = askQueued(session, 'q', collector(), () => {}).catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(session.stopSideQuestions?.()).toBe(1);
+    const err = await answer;
+    expect(err).toBeInstanceOf(SideQuestionDropped);
+    expect((err as SideQuestionDropped).why).toBe('stopped');
+    await turn;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls().some((c) => c.startsWith('session/fork'))).toBe(false);
+    expect(session.stopSideQuestions?.()).toBe(0);
+  });
+
+  it('is dropped when the session ends before the turn does', async () => {
+    const { session } = rig();
+    await session.runTurn({ prompt: 'hello', sessionToken: 'tok' }, collector().handlers);
+    void session.runTurn({ prompt: 'slow work', sessionToken: 'tok' }, collector().handlers).catch(() => {});
+    await new Promise((r) => setTimeout(r, 100));
+    const answer = askQueued(session, 'q', collector(), () => {}).catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 50));
+    session.dispose();
+    const err = await answer;
+    expect(err).toBeInstanceOf(SideQuestionDropped);
+    expect((err as SideQuestionDropped).why).toBe('ended');
   });
 });
