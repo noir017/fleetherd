@@ -9,6 +9,7 @@ import type {
   AgentCommand,
   AgentElicitation,
   AgentPermissionRequest,
+  BackgroundTasksView,
   ConversationId,
   ElicitAnswer,
   PermissionAnswer,
@@ -316,6 +317,11 @@ export interface TurnRunnerDeps {
    * lane (see setLane) rather than anything scoped to a running turn.
    */
   followUpTarget?(id: ConversationId): { address: ConversationAddress; platformId: string } | undefined;
+  /**
+   * The background tasks this conversation's agent reports changed (AgentSession.backgroundTasks).
+   * Installed with the follow-up sink and for the same reason: the session outlives its child.
+   */
+  recordBackgroundTasks?(id: ConversationId, view: BackgroundTasksView): void;
   /**
    * Mark this conversation as active, because something is happening in it outside a turn.
    *
@@ -752,10 +758,7 @@ export class TurnRunner {
     const historyKind = kindForTrigger(trigger);
 
     const agent = this.agents.getOrCreate(conversationId, agentId);
-    // Re-installed every turn rather than once per session: the session object outlives its child
-    // (crash, `/cd`, idle reclaim all rebuild one underneath it), and a sink installed on a dead
-    // child would leave background output with nowhere to go.
-    agent.setFollowUpSink?.(this.followUpSink(conversationId));
+    this.installSessionSinks(agent, conversationId);
     const { prompt, images, files } = await this.buildPrompt(batch, platform, agentId);
     // Open the turn only now, immediately before the first row that names it: everything above
     // can throw (spawning an agent, building a prompt), and a turn opened before it would be left
@@ -1586,6 +1589,17 @@ export class TurnRunner {
         cards.abort();
       },
     };
+  }
+
+  /**
+   * Where the session sends what happens outside any turn: background output (FollowUpSink) and its
+   * background tasks' changes. Re-installed every turn rather than once per session: the session
+   * object outlives its child (crash, `/cd`, idle reclaim all rebuild one underneath it), and a sink
+   * installed on a dead child would leave background output with nowhere to go.
+   */
+  private installSessionSinks(agent: AgentSession, conversationId: ConversationId): void {
+    agent.setFollowUpSink?.(this.followUpSink(conversationId));
+    agent.watchBackgroundTasks?.((view) => this.deps.recordBackgroundTasks?.(conversationId, view));
   }
 
   /**

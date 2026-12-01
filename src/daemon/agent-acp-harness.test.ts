@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AgentDef } from '../config/schema.js';
 import type { QuotaPool } from '../types.js';
 import type { AgentStreamHandlers } from './agent.js';
-import { AgyMeterHelper } from './agent-acp-harness.js';
+import { AgyMeterHelper, clientCapabilitiesFor } from './agent-acp-harness.js';
 import type { AcpOptionState } from './agent-acp-options.js';
 import type { QuotaMeter } from './quota-meter.js';
 
@@ -68,5 +68,19 @@ describe('AgyMeterHelper: quota the harness reports by itself', () => {
     helper.recordReportedQuota([{ id: 'claude-5h', remaining: 0.7 }], handlers);
     expect(record).not.toHaveBeenCalled();
     expect(reported).toEqual([]);
+  });
+});
+
+describe('clientCapabilitiesFor: what initialize tells the harness', () => {
+  const def = (harness: AgentDef['harness']): AgentDef => ({ id: harness, harness, args: [] }) as unknown as AgentDef;
+
+  it('asks claude-agent-acp for its background task lifecycle (AIR asyncTasks), beside failures and subagents', () => {
+    const air = (clientCapabilitiesFor(def('claude'))._meta as { jetbrains: { air: { version: number; capabilities: string[] } } }).jetbrains.air;
+    expect(air.version).toBe(1);
+    expect(air.capabilities).toEqual(['sessionFailure', 'nativeSubagentSessions', 'asyncTasks']);
+  });
+
+  it('tells no other harness of AIR', () => {
+    expect(clientCapabilitiesFor(def('opencode'))._meta).toBeUndefined();
   });
 });

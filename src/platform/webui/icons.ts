@@ -94,6 +94,12 @@ const PATHS = {
     '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/>' +
     '<path d="M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z"/>',
   subagent: '<path d="M6 4v8a3 3 0 0 0 3 3h10.5"/><path d="m15.5 11 4 4-4 4"/>',
+  // Background work still going with no turn (a monitor, a topic's `monitoring` dot): a pulse.
+  activity: '<path d="M2.5 12h4l2.5-7 5 14 2.5-7h5"/>',
+  // A background workflow: two steps and the line between them.
+  workflow:
+    '<rect x="3" y="3.5" width="7.5" height="6" rx="1.5"/><rect x="13.5" y="14.5" width="7.5" height="6" rx="1.5"/>' +
+    '<path d="M6.75 9.5v2.5a3 3 0 0 0 3 3h3.75"/>',
   // A topic forked from another (`/fork`): one line from the source, splitting in two.
   fork:
     '<circle cx="6" cy="5" r="2.2"/><circle cx="18" cy="5" r="2.2"/><circle cx="12" cy="19" r="2.2"/>' +

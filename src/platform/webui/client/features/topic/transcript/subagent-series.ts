@@ -11,6 +11,8 @@ export interface SubagentRow {
   /** When its newest message was sent: the bar lists the latest first. */
   readonly at: number;
   readonly order: number;
+  /** The call that started it (its messages' `series`), which a background task names as its toolCallId. */
+  readonly call?: string;
   /** Name, state and duration from the newest message; the tools of all of them. */
   readonly p: ParsedSubagent;
 }
@@ -86,6 +88,7 @@ export class SubagentIndex {
         keys: list.map((x) => x.key),
         at: last.m.at,
         order: last.order,
+        ...(first.m.series ? { call: first.m.series } : {}),
         p: list.length === 1 ? last.p : this.merge(id, first, list),
       };
       rows.push(row);

@@ -37,7 +37,7 @@ import type {
   WorkdirBrowseResult,
 } from '../platform/workbench.js';
 import type { AgentCatalog, AgentHandoffAction, AgentStatus, ConversationId, InboundMessage, TopicActivity } from '../types.js';
-import type { AgentFactory } from './agent.js';
+import type { AgentFactory, AgentSession } from './agent.js';
 import { resolveAgentCwd, resolveConversationCwd } from './agent-common.js';
 import { isDirectory } from './workdir-scan.js';
 import { runAgyCliCommand } from './agy-cli.js';
@@ -871,6 +871,11 @@ export class ConversationRegistry {
     const normalized = path.normalize(raw);
     if (!isDirectory(normalized)) return { ok: false, error: `Directory does not exist: ${raw}` };
     return { ok: true, cwd: normalized };
+  }
+
+  /** The agent session already serving a conversation, if any; never starts one. */
+  sessionForRef(ref: ConversationRef): AgentSession | undefined {
+    return this.agents.peek(this.idForRef(ref));
   }
 
   /** Read off `reclaimState`, not `peek`: a handle outlives its reclaimed child. Absent reads as not live. */

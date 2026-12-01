@@ -14,6 +14,7 @@ import type {
   ToolFinishEvent,
   TurnFailureReason,
 } from '../types.js';
+import type { BackgroundTaskOutput, BackgroundTasksView } from '../types.js';
 import type { PromptImageType } from '../core/attachment-ingest.js';
 // ModelSelector lives in types.ts rather than here: core/model-menu.ts renders it into a paginated
 // button menu, and core may not import daemon/. Re-exported so the runtimes keep one import site.
@@ -315,7 +316,8 @@ export interface AgentSession {
   stopBackground?(): boolean;
   /**
    * Whether a follow-up burst is putting output on screen right now, with no turn running — the
-   * work stopBackground stops.
+   * work stopBackground stops — or is about to: a background task just ended and the harness has
+   * not answered it yet (claude: TASK_WAKE_GRACE_MS, cleared as soon as the answer renders).
    *
    * Read by a restart's wait for the work in progress (ConversationRegistry.turnsInProgress): the
    * merger is idle during a burst, so the gateway used to count nothing in progress and stop at
@@ -325,6 +327,30 @@ export interface AgentSession {
    * Optional, like stopBackground: a runtime with no out-of-turn output never has one.
    */
   backgroundActive?(): boolean;
+  /**
+   * The background tasks the harness reports on its own (claude's AIR `asyncTasks`: background Bash,
+   * Monitor, workflows): the ones still going and the last few that ended. Kept per session, not per
+   * turn — a background task outlives the turn that started it — and ended as `stopped` when the
+   * child goes. Undefined for a runtime whose harness reports none.
+   */
+  backgroundTasks?(): BackgroundTasksView | undefined;
+  /**
+   * Be told whenever backgroundTasks() changes, with the new view. Re-installed every turn, like
+   * setFollowUpSink, and the last one installed is the one called. Never called with a turn's
+   * handlers: a task's progress is not output, and must never open a follow-up bubble.
+   */
+  watchBackgroundTasks?(listener: (view: BackgroundTasksView) => void): void;
+  /**
+   * Stop one background task without touching the turn (claude: `_session/async_task/stop`). False
+   * when it is not a live task the harness said it can stop, or the harness answered it did not.
+   */
+  stopBackgroundTask?(taskId: string): Promise<boolean>;
+  /**
+   * The end of one task's output, read on the agent's machine from the file the harness named for
+   * it. The id is all a caller gives: the path is the harness's, never the caller's. Undefined when
+   * the task is unknown or named no file.
+   */
+  backgroundTaskOutput?(taskId: string): Promise<BackgroundTaskOutput | undefined>;
   /**
    * Whether this agent supports reconnecting to an interrupted turn to fetch its latest output
    * without resending the user's message (advertised in ACP `agentCapabilities._meta.fleetherd.reconnectTurn`).

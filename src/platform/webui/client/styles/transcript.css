@@ -260,6 +260,30 @@
 @media (prefers-reduced-motion:reduce){.sa-spin{animation:none}}
 .sa .tools{padding:0 8px 6px}
 .sa .tools:empty{display:none}
+/* A background task in the same bar (subagent-tray.ts taskHtml): its kind's icon, how long it has
+   run and its tokens, a state chip, Stop beside the row (a button cannot hold a button), and —
+   tapped — the end of its output. A stopped one is neither done nor failed: its edge goes grey. */
+.sa.st-stop{border-left-color:var(--fh-fg-dim)}
+.sa.st-stop .sa-s{background:var(--fh-hover);color:var(--fh-fg-dim)}
+.bt-row{display:flex;align-items:center;gap:4px;min-width:0}
+.bt-row>.sa-h{flex:1 1 auto;min-width:0}
+.bt .sa-h .ic-terminal,.bt .sa-h .ic-workflow,.bt .sa-h .ic-activity,.bt .sa-h .ic-clock{color:var(--fh-running)}
+.bt.st-ok .sa-h .ic-terminal,.bt.st-ok .sa-h .ic-workflow,.bt.st-ok .sa-h .ic-activity{color:var(--fh-fg-dim)}
+.bt-el{font-variant-numeric:tabular-nums}
+.bt-stop{flex:none;display:inline-flex;align-items:center;gap:4px;margin-right:6px;padding:2px 8px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-bg);color:var(--fh-fg);font:inherit;font-size:var(--fh-fs-xs);cursor:pointer}
+.bt-stop:hover{border-color:var(--fh-err);color:var(--fh-err)}
+.bt-stop:disabled{opacity:.6;cursor:default}
+.bt-stop .ic{width:10px;height:10px}
+.bt-out{padding:6px 10px 8px;border-top:1px solid var(--fh-line)}
+.bt-sum{margin:0 0 6px;color:var(--fh-fg);font-size:var(--fh-fs-xs);white-space:pre-wrap;overflow-wrap:anywhere}
+.bt-note{color:var(--fh-fg-dim);font-size:var(--fh-fs-xs)}
+.bt-note.bt-err{color:var(--fh-err)}
+.bt-pre{margin:4px 0 0;max-height:min(32vh,280px);overflow:auto;padding:6px 8px;border-radius:var(--fh-radius-card);background:var(--fh-bg-side);font-family:var(--fh-font-mono,ui-monospace,monospace);font-size:var(--fh-fs-xs);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.bt-reload{float:right;display:inline-flex;margin:-2px -4px 2px 8px;padding:3px;border:0;border-radius:var(--fh-radius-card);background:none;color:var(--fh-fg-dim);cursor:pointer}
+.bt-out .bt-pre{clear:both}
+.bt-reload:hover{background:var(--fh-hover);color:var(--fh-fg)}
+.bt-reload .ic{width:13px;height:13px}
+@media (max-width:640px){.bt .sa-m{max-width:42vw;overflow:hidden;text-overflow:ellipsis}.bt-stop span{display:none}}
 /* A message's buttons, drawn as a menu — see menu() in the script for why a grid, and why sized
    from the widest label. The 50% term is the two-column floor, and it gives up a whole gap rather
    than half of one: two halves plus a gap is a pixel over the row, and the floor quietly becomes

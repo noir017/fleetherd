@@ -22,6 +22,7 @@ import type {
   AgentCatalog,
   AgentHandoffAction,
   AgentStatus,
+  BackgroundTasksView,
   OfflineMachine,
   PendingQueueItem,
   SettingsScreen,
@@ -218,6 +219,15 @@ export const ClearTopicsRequestSchema = z.object({}).strict();
  * own — bounded by the store's cap, since a topic cannot be listed that the store does not hold.
  */
 export const CloseIdleRequestSchema = z.object({ topics: z.array(TopicId).min(1).max(MAX_TOPICS) }).strict();
+/**
+ * One background task of one topic: stop it, or read the end of its output. The task id is the
+ * harness's own (claude-agent-acp's `asyncTaskId`, a short token); the page sends nothing else —
+ * no path — and the daemon looks the task up in the topic's own session.
+ */
+export const BackgroundTaskRequestSchema = z
+  .object({ topic: TopicId, task: z.string().regex(/^[\w.:-]{1,128}$/, 'not a task id') })
+  .strict();
+export type BackgroundTaskRequest = z.infer<typeof BackgroundTaskRequestSchema>;
 /**
  * End the agent process behind one topic and the sub-agent topics under it — the row menu's
  * "End agent", which acts on the click. `topic` is the row the menu was opened on and `topics`
@@ -687,6 +697,8 @@ export type WebEvent =
       offline?: OfflineMachine[];
       /** Messages currently held in the gateway's mid-turn pending queue for this topic. */
       pending?: WebPendingItem[];
+      /** The topic's background tasks as of this sync; absent when it has none, live or ended. */
+      bgtasks?: BackgroundTasksView;
     }
   | { t: 'msg'; topic?: string; msg: WebMessage }
   | { t: 'del'; topic?: string; id: string }
@@ -701,6 +713,11 @@ export type WebEvent =
    */
   | { t: 'status'; topic?: string; status?: AgentStatus }
   | { t: 'pending'; topic?: string; items: WebPendingItem[] }
+  /**
+   * The topic's background tasks changed (the tray above the status line). STATE like `status`:
+   * never sequenced or kept in the backlog, and handed to a resumed stream after its replay.
+   */
+  | { t: 'bgtasks'; topic?: string; tasks: BackgroundTasksView }
   | { t: 'commands'; commands: SlashCommandSpec[] }
   /**
    * The whole topic list, at version `tv`: in a sync, and to a resumed stream whose list is older.

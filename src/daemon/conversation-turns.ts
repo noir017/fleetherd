@@ -6,7 +6,7 @@ import { InboundMerger, quoteMessages, stopInputNote } from '../core/inbound-mer
 import { formatLaneTitle } from '../core/lane-title.js';
 import { fallbackTitle } from '../core/title-namer.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
-import type { ConversationId, InboundMessage, PendingQueueItem, ToolEvent } from '../types.js';
+import type { BackgroundTasksView, ConversationId, InboundMessage, PendingQueueItem, ToolEvent } from '../types.js';
 import { resolveAgentCwd } from './agent-common.js';
 import type { RespawnCounts } from './config-reload.js';
 import type { ConversationContext, ConversationLane, ConversationState } from './conversation-context.js';
@@ -97,6 +97,16 @@ function stopHead(outcome: StopOutcome, calledOff: number, transcripts: number, 
 
 const SWEEP_INTERVAL_MS = 60_000;
 
+/** A background task nobody has heard from for this long is logged (and still left running). */
+export const BACKGROUND_QUIET_WARN_MS = 6 * 60 * 60_000;
+
+/**
+ * How long a reload's respawn waits after the last background task ended before it ends the child:
+ * Claude Code answers a finished task with a turn of its own (a follow-up), and that must not be cut
+ * off before it has had time to begin. Checked again while a follow-up is rendering.
+ */
+export const RESPAWN_AFTER_BACKGROUND_MS = 120_000;
+
 /**
  * How turns run: each conversation's merger and the TurnRunner behind it, delivery into the merger,
  * `/stop` and `/kill`, the restart drain, idle reclaim, and the retries and continues after a failure.
@@ -108,6 +118,12 @@ export class ConversationTurns {
   private cancelSweep: (() => void) | null = null;
   /** Said once per conversation, not every sweep. */
   private readonly unresumableWarned = new Set<ConversationId>();
+  /** Said once per stretch of background work, not every sweep. */
+  private readonly backgroundKeptWarned = new Set<ConversationId>();
+  /** Background task ids already logged as quiet (BACKGROUND_QUIET_WARN_MS). */
+  private readonly quietTasksWarned = new Set<string>();
+  /** A reload's respawn waiting for background work to end (RESPAWN_AFTER_BACKGROUND_MS). */
+  private readonly respawnChecks = new Map<ConversationId, () => void>();
   private drainingNow = false;
 
   constructor(
@@ -181,6 +197,7 @@ export class ConversationTurns {
         ctx.store?.recordLane?.(id, ctx.agentIdOf(id), platformId, address, ctx.clock.now());
       },
       followUpTarget: (id) => ctx.laneOf(id),
+      recordBackgroundTasks: (id, view) => this.backgroundTasksChanged(id, view),
       touch: (id) => ctx.touch(id),
       adoptThread: (id, address, platformId) => ctx.adoptThread(id, address, platformId),
       nameConversation: (id, seed) => this.controls.nameConversation(id, seed),
@@ -249,7 +266,7 @@ export class ConversationTurns {
             state.reclaimOnIdle = false;
             this.reclaimSession(conversationId, 'ask timed out (1h)');
           }
-          if (state?.respawnOnIdle) {
+          if (state?.respawnOnIdle && this.backgroundRunning(conversationId) === 0) {
             state.respawnOnIdle = false;
             ctx.agents.dispose(conversationId);
             console.log(`[reload] ${conversationId}: turn over — agent "${state.agentId}" restarts on its new definition with the next message`);
@@ -524,8 +541,62 @@ export class ConversationTurns {
     return n;
   }
 
+  /**
+   * Background tasks count only when the agent is waiting on them (BackgroundTask.holds, T3 Code's
+   * rule): a subagent, a workflow, a `sleep` timer. A dev server or a watcher the agent left running
+   * would otherwise hold every restart for the whole drain limit.
+   */
   private atWork(id: ConversationId, state: ConversationState): boolean {
-    return !state.merger.isIdle() || this.ctx.agents.peek(id)?.backgroundActive?.() === true;
+    const session = this.ctx.agents.peek(id);
+    if (!state.merger.isIdle() || session?.backgroundActive?.() === true) return true;
+    return (session?.backgroundTasks?.()?.tasks ?? []).some((t) => t.holds);
+  }
+
+  /** Live background tasks of any kind: none of them is ended by a reclaim or a respawn. */
+  private backgroundRunning(id: ConversationId): number {
+    return this.ctx.agents.peek(id)?.backgroundTasks?.()?.tasks.length ?? 0;
+  }
+
+  // ───────────────────────────── background tasks ─────────────────────────────
+
+  /** The agent's background tasks changed: show the lane, and finish a respawn they were holding up. */
+  private backgroundTasksChanged(id: ConversationId, view: BackgroundTasksView): void {
+    const lane = this.ctx.laneOf(id);
+    if (lane) {
+      try {
+        this.ctx.platforms.get(lane.platformId)?.presence?.setBackgroundTasks?.(lane.address, view);
+      } catch (e) {
+        console.warn('[conversation] failed to push background tasks:', e instanceof Error ? e.message : e);
+      }
+    }
+    if (view.tasks.length > 0) return;
+    this.backgroundKeptWarned.delete(id);
+    if (this.ctx.conversations.get(id)?.respawnOnIdle) this.scheduleRespawnCheck(id);
+  }
+
+  private scheduleRespawnCheck(id: ConversationId): void {
+    this.respawnChecks.get(id)?.();
+    this.respawnChecks.set(
+      id,
+      this.ctx.clock.schedule(() => {
+        this.respawnChecks.delete(id);
+        this.respawnAfterBackground(id);
+      }, RESPAWN_AFTER_BACKGROUND_MS)
+    );
+  }
+
+  /** A busy merger finishes it on idle; a follow-up still rendering or new background work waits. */
+  private respawnAfterBackground(id: ConversationId): void {
+    const state = this.ctx.conversations.get(id);
+    if (!state?.respawnOnIdle || !state.merger.isIdle() || this.ctx.hooks?.hasPendingWork?.(id)) return;
+    if (this.backgroundRunning(id) > 0) return;
+    if (this.ctx.agents.peek(id)?.backgroundActive?.()) {
+      this.scheduleRespawnCheck(id);
+      return;
+    }
+    state.respawnOnIdle = false;
+    this.ctx.agents.dispose(id);
+    console.log(`[reload] ${id}: background work over — agent "${state.agentId}" restarts on its new definition with the next message`);
   }
 
   // ───────────────────────────── idle reclaim ─────────────────────────────
@@ -558,6 +629,15 @@ export class ConversationTurns {
    */
   reclaimSession(id: ConversationId, reason: string): boolean {
     if (this.ctx.hooks?.hasPendingWork?.(id)) return false;
+    // The child is where the background tasks run: reclaiming it would end them, unasked.
+    const background = this.backgroundRunning(id);
+    if (background > 0) {
+      if (!this.backgroundKeptWarned.has(id)) {
+        this.backgroundKeptWarned.add(id);
+        console.log(`[reclaim] ${id} ${reason}, but ${background} background task(s) still running; leaving the child resident`);
+      }
+      return false;
+    }
     const session = this.ctx.agents.peek(id);
     if (!session) return false;
     const reclaim = session.reclaimState?.() ?? 'unresumable';
@@ -598,7 +678,7 @@ export class ConversationTurns {
         counts.kept++;
         continue;
       }
-      if (!state.merger.isIdle() || this.ctx.hooks?.hasPendingWork?.(id)) {
+      if (!state.merger.isIdle() || this.ctx.hooks?.hasPendingWork?.(id) || this.backgroundRunning(id) > 0) {
         state.respawnOnIdle = true;
         counts.afterTurn++;
         continue;
@@ -613,12 +693,30 @@ export class ConversationTurns {
     const idleMs = this.ctx.config.session.idleTimeoutMs;
     if (!(idleMs > 0)) return;
     const now = this.ctx.clock.now();
+    this.warnQuietTasks(now);
     for (const [id, state] of this.ctx.conversations) {
       if (now - state.lastActivityAt <= idleMs) continue;
       if (!state.merger.isIdle()) continue;
       const idleMin = Math.round((now - state.lastActivityAt) / 60_000);
       this.reclaimSession(id, `idle for ${idleMin}m`);
     }
+  }
+
+  /** A background task silent for BACKGROUND_QUIET_WARN_MS is logged once — and left running. */
+  private warnQuietTasks(now: number): void {
+    const live = new Set<string>();
+    for (const id of this.ctx.conversations.keys()) {
+      for (const t of this.ctx.agents.peek(id)?.backgroundTasks?.()?.tasks ?? []) {
+        live.add(t.id);
+        if (now - t.lastAt <= BACKGROUND_QUIET_WARN_MS || this.quietTasksWarned.has(t.id)) continue;
+        this.quietTasksWarned.add(t.id);
+        console.warn(
+          `[reclaim] ${id}: background task ${t.id} (${t.kind}, ${JSON.stringify(t.description ?? t.name)}) has reported nothing for ` +
+            `${Math.round((now - t.lastAt) / 3_600_000)}h; leaving it running`
+        );
+      }
+    }
+    for (const id of this.quietTasksWarned) if (!live.has(id)) this.quietTasksWarned.delete(id);
   }
 
   reclaimAfterAskTimeout(id: ConversationId): void {
@@ -661,6 +759,9 @@ export class ConversationTurns {
   /** A released conversation (a throwaway scheduled run, shutdown) leaves nothing behind here. */
   release(id: ConversationId): void {
     this.unresumableWarned.delete(id);
+    this.backgroundKeptWarned.delete(id);
+    this.respawnChecks.get(id)?.();
+    this.respawnChecks.delete(id);
     this.outcomes.release(id);
     this.failedInputs.forget(id);
   }

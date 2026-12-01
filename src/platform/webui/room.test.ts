@@ -33,7 +33,7 @@ import {
 import { MAX_TOPICS, TopicStore, type Topic } from './topics.js';
 import { icon } from './icons.js';
 import { hasTopic } from './index.js';
-import type { InboundMessage } from '../../types.js';
+import type { BackgroundTask, BackgroundTasksView, InboundMessage } from '../../types.js';
 import type { WebEvent, WebMessage } from './protocol.js';
 import { WORKDIR_PICK_PREFIX, WORKDIR_PAGE_PREFIX } from '../../core/workdir-menu.js';
 import { MODEL_PICK_PREFIX, MODEL_PAGE_PREFIX } from '../../core/model-menu.js';
@@ -2793,6 +2793,69 @@ describe('WebRoom: the agent status strip', () => {
     const resumed: Seen[] = [];
     room.subscribe(topic, (id, ev) => resumed.push({ id, ev }), lastId);
     expect(resumed.filter((s) => s.ev.t === 'status').map((s) => s.ev)).toEqual([{ t: 'status' }]);
+  });
+});
+
+describe('WebRoom: background tasks', () => {
+  const task = (id: string, over: Partial<BackgroundTask> = {}): BackgroundTask => ({
+    id,
+    kind: 'command',
+    name: id,
+    state: 'running',
+    startedAt: 1,
+    lastAt: 1,
+    stoppable: true,
+    hasOutput: true,
+    holds: false,
+    ...over,
+  });
+  const running = (...ids: string[]): BackgroundTasksView => ({ tasks: ids.map((id) => task(id)), settled: [] });
+
+  it('tells the clients reading that topic, unnumbered, and drops a repeat', () => {
+    const { room, topic, seen } = attached();
+    seen.length = 0;
+    room.setBackgroundTasks(topic, running('b1'));
+    room.setBackgroundTasks(topic, running('b1'));
+    const own = seen.filter((s) => s.ev.t === 'bgtasks');
+    expect(own).toHaveLength(1);
+    expect(own[0]).toEqual({ id: '', ev: { t: 'bgtasks', tasks: running('b1') } });
+  });
+
+  it('puts the count on the row and the topic in "monitoring" while no turn runs', () => {
+    const { room, topic } = attached();
+    room.setBackgroundTasks(topic, running('b1', 'm1'));
+    expect(room.topicList().find((t) => t.id === topic)).toMatchObject({ bg: 2, stage: 'monitoring' });
+    room.setBackgroundTasks(topic, { tasks: [], settled: [task('b1', { state: 'completed' })] });
+    const row = room.topicList().find((t) => t.id === topic);
+    expect(row?.bg).toBeUndefined();
+    expect(row?.stage).not.toBe('monitoring');
+  });
+
+  it('hands the tasks to a page that syncs, and to a resumed page after its replay', () => {
+    const { room, topic, seen, off } = attached();
+    room.setBackgroundTasks(topic, running('b1'));
+    const synced: Seen[] = [];
+    room.subscribe(topic, (id, ev) => synced.push({ id, ev }));
+    expect(synced[0]?.ev).toMatchObject({ t: 'sync', bgtasks: running('b1') });
+
+    room.post(topic, { own: false, html: '<p>one</p>' }, 'one');
+    const lastId = seen.filter((s) => s.id !== '').at(-1)?.id ?? '';
+    off();
+    for (let i = 0; i < 400; i++) room.setBackgroundTasks(topic, { tasks: [task('b1', { totalTokens: i })], settled: [] });
+    const resumed: Seen[] = [];
+    room.subscribe(topic, (id, ev) => resumed.push({ id, ev }), lastId);
+    expect(kinds(resumed)).not.toContain('sync');
+    expect(resumed.filter((s) => s.ev.t === 'bgtasks').map((s) => s.ev)).toEqual([
+      { t: 'bgtasks', tasks: { tasks: [task('b1', { totalTokens: 399 })], settled: [] } },
+    ]);
+  });
+
+  it('holds a topic with background work from eviction', () => {
+    const { room, topic } = attached();
+    room.setBackgroundTasks(topic, running('srv'));
+    expect((room as unknown as { inUse(id: string): boolean }).inUse(topic)).toBe(true);
+    room.setBackgroundTasks(topic, { tasks: [], settled: [] });
+    expect((room as unknown as { inUse(id: string): boolean }).inUse(topic)).toBe(false);
   });
 });
 

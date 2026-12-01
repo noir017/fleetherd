@@ -1035,6 +1035,16 @@ export function hasOpenToolCall(st: TurnState): boolean {
 }
 
 /**
+ * The shell command a tool call in the ledger runs (its `rawInput.command`), for a background task
+ * that names the call it came from: the adapter describes a background Bash by the call's
+ * `description`, and only the command says whether it is a timer (core/background-tasks.ts).
+ */
+export function toolCommandOf(st: TurnState | undefined, toolCallId: string | undefined): string | undefined {
+  const input = toolCallId ? st?.toolLedger.get(toolCallId)?.rawInput : undefined;
+  return isRecord(input) && typeof input.command === 'string' ? input.command : undefined;
+}
+
+/**
  * Turn end: started-but-unfinished close as success; has-params-but-not-started get start+finish;
  * pure pending shells (never ran) skipped.
  *

@@ -56,6 +56,7 @@ import type {
   AgentCatalog,
   AgentHandoffAction,
   AgentStatus,
+  BackgroundTasksView,
   ButtonInteraction,
   InboundMessage,
   OfflineMachine,
@@ -70,6 +71,7 @@ import type {
 } from '../../types.js';
 import type { ButtonSpec, MessageKind } from '../adapter.js';
 import type {
+  BackgroundTasksPanel,
   ConversationWorkdir,
   GitBranchesResult,
   GitCommitResult,
@@ -499,6 +501,9 @@ interface Room {
    */
   status?: AgentStatus;
   statusKey?: string;
+  /** The background tasks the daemon last pushed (see `setBackgroundTasks`): STATE, like `status`. */
+  bg?: BackgroundTasksView;
+  bgKey?: string;
   /** Recallable mid-turn messages held by the gateway for this topic (STATE, never sequenced). */
   pending: WebPendingItem[];
   /** Draft send payloads held out of `stored` while the message sits in `pending`. */
@@ -582,6 +587,7 @@ export class WebRoom {
   private instructionsPanel: InstructionsPanel | null = null;
   /** Likewise, but it acts: ends an idle topic's agent process. See `closeIdle`. */
   private idleReclaim: ((ref: ConversationRef) => boolean) | null = null;
+  private bgPanel: BackgroundTasksPanel | null = null;
   /** Likewise, but broader: ends a topic's agent and every agent under it. See `killTopic`. */
   private topicKill: ((ref: ConversationRef, confirmed: ReadonlySet<string>) => TopicKillResult[]) | null = null;
   /** Notifies the daemon when a sub-agent topic is promoted to a main topic. See `promoteTopic`. */
@@ -733,7 +739,9 @@ export class WebRoom {
       Boolean(room?.awaiting.size) ||
       this.liveOf(topicId) ||
       Boolean(this.terminal?.has(topicId)) ||
-      this.scheduledOf(topicId)
+      this.scheduledOf(topicId) ||
+      // Its agent's background work would go on with nowhere to report.
+      liveTasksOf(room) > 0
     );
   }
 
@@ -1451,6 +1459,27 @@ export class WebRoom {
     this.idleReclaim = reclaim;
   }
 
+  /** Accept the daemon's hands on a topic's background tasks — see `stopBackgroundTask`. */
+  useBackgroundTasks(panel: BackgroundTasksPanel): void {
+    this.bgPanel = panel;
+  }
+
+  /** Stop one background task of a topic, by its id. The daemon checks it is that topic's, and stoppable. */
+  async stopBackgroundTask(topicId: string, taskId: string): Promise<{ ok: true; stopped: boolean } | { ok: false; error: string }> {
+    if (!this.topics.has(topicId)) return { ok: false, error: 'no such topic' };
+    if (!this.bgPanel) return { ok: false, error: 'background tasks are not available here' };
+    const result = await this.bgPanel.stop(this.conversation(topicId), taskId);
+    console.log(`[webui] "${this.instance.id}": stop background task ${taskId} in ${topicId} → ${result.ok ? (result.stopped ? 'stopped' : 'not stopped') : result.error}`);
+    return result;
+  }
+
+  /** The end of one background task's output; the file is the one the harness named, never the page's. */
+  async backgroundTaskOutput(topicId: string, taskId: string): ReturnType<BackgroundTasksPanel['output']> {
+    if (!this.topics.has(topicId)) return { ok: false, error: 'no such topic' };
+    if (!this.bgPanel) return { ok: false, error: 'background tasks are not available here' };
+    return this.bgPanel.output(this.conversation(topicId), taskId);
+  }
+
   /**
    * Accept the daemon's way of asking which agents a topic could be given to, which the page lays
    * out over an empty transcript. Not polled and not announced: it is read when an empty room is
@@ -1642,9 +1671,11 @@ export class WebRoom {
       const work = this.workOf(t.id);
       const running = Boolean(room?.typing);
       const asking = this.awaitingQuestion(room);
+      const bg = liveTasksOf(room);
       const stage = topicStage({
         running,
         asking,
+        monitoring: bg > 0,
         activity: { ...(t.outcome ? { outcome: t.outcome } : {}), ...(t.retry ? { retry: t.retry } : {}) },
         ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}),
       });
@@ -1662,6 +1693,7 @@ export class WebRoom {
         asking,
         live: this.liveOf(t.id),
         term: Boolean(this.terminal?.has(t.id)),
+        ...(bg > 0 ? { bg } : {}),
         msgCount: room?.msgCount ?? 0,
         stage,
         ...(line ? { line } : {}),
@@ -1898,6 +1930,7 @@ export class WebRoom {
     if (!sentReplay) return false;
     if (!this.deliver(client, { t: 'status', ...tag, ...(room.status ? { status: room.status } : {}) })) return false;
     if (!this.deliver(client, { t: 'pending', ...tag, items: room.pending })) return false;
+    if (room.bg && !this.deliver(client, { t: 'bgtasks', ...tag, tasks: room.bg })) return false;
     if (!client.multiplexed) {
       if (!this.deliver(client, { t: 'machines', offline: [...this.offline] })) return false;
       if (topicsVersion === undefined && !this.deliver(client, { t: 'commands', commands: this.commands })) {
@@ -2048,6 +2081,7 @@ export class WebRoom {
       ...(includeGlobals ? { commands: this.commands, topics, tv: this.topicsVer } : {}),
       ...(room.status ? { status: room.status } : {}),
       ...(room.pending.length > 0 ? { pending: room.pending } : {}),
+      ...(room.bg && (room.bg.tasks.length > 0 || room.bg.settled.length > 0) ? { bgtasks: room.bg } : {}),
       ...(agents ? { agents } : {}),
       ...(includeGlobals && this.offline.length > 0 ? { offline: [...this.offline] } : {}),
     };
@@ -2439,6 +2473,34 @@ export class WebRoom {
         this.deliver(client, ev, undefined, data);
       }
     }
+  }
+
+  /**
+   * Replace a topic's background tasks and tell whoever is reading that topic — delivered like
+   * `setStatus`, never kept in the backlog. The count of live ones is on the topic's row (`bg`), so
+   * a change to it re-announces the list.
+   */
+  setBackgroundTasks(topicId: string, view: BackgroundTasksView): void {
+    const room = this.roomOf(topicId);
+    const key = JSON.stringify(view);
+    if (key === room.bgKey) return;
+    const before = room.bg?.tasks.length ?? 0;
+    room.bg = view;
+    room.bgKey = key;
+    const ev: WebEvent = { t: 'bgtasks', tasks: view };
+    const data = JSON.stringify(ev);
+    let muxEv: WebEvent | undefined;
+    let muxData: string | undefined;
+    for (const client of [...this.clients]) {
+      if (!client.topics.has(topicId)) continue;
+      if (client.multiplexed) {
+        muxEv ??= { t: 'bgtasks', topic: topicId, tasks: view };
+        this.deliver(client, muxEv, undefined, (muxData ??= JSON.stringify(muxEv)));
+      } else {
+        this.deliver(client, ev, undefined, data);
+      }
+    }
+    if (view.tasks.length !== before) this.scheduleTopics();
   }
 
   setPendingQueue(topicId: string, items: readonly PendingQueueItem[]): void {
@@ -2950,6 +3012,11 @@ export class WebRoom {
  * operator read every sub-agent's reply after all, which is the reading a parent agent is there to do.
  * The page's Needs-you list applies the same rule (page.ts needsYou).
  */
+/** How many background tasks the daemon last said are still going in a room. */
+function liveTasksOf(room: Room | undefined): number {
+  return room?.bg?.tasks.length ?? 0;
+}
+
 export function operatorStage(t: Pick<Topic, 'stage' | 'parent'>): TopicStage {
   const stage = t.stage ?? 'idle';
   return t.parent !== undefined && stage !== 'answer' && needsPerson(stage) ? 'idle' : stage;

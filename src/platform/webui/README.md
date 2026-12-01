@@ -1290,6 +1290,17 @@ have a kind of their own, drawn in two places rather than as a bubble:
     which the sealed card repeated in the next one. The row is keyed by the first message, which
     also keeps the transcript's line; a later message is an empty `.m.sa-cont`, and its edits
     repaint the first one's line (`transcript/index.ts` `_repaintSubagentLine`).
+  - The same bar lists the topic's **background tasks** (daemon README, Background tasks), from the
+    `bgtasks` STATE the room keeps per topic (`setBackgroundTasks`: never sequenced, in a sync's
+    `bgtasks`, re-sent to a resumed stream after its replay) and the page keeps in `state.bgTasks`.
+    A task whose `toolCallId` is a subagent row's `series` is drawn on that row; any other is a row
+    of its own (`[data-sat="t:<id>"]`). Its elapsed time is painted by a one-second tick into
+    `[data-bt-since]` spans, not by repainting the row, so an open output pane keeps its scroll.
+    **Stop** (`[data-bt-stop]`) posts `api/tasks/stop`; opening a row (and its refresh button)
+    posts `api/tasks/output` — both `{topic, task}` and nothing else (`BackgroundTaskRequestSchema`,
+    `.strict()`), answered through `WorkbenchHost.useBackgroundTasks`. The live count is also the
+    topic row's `bg`, which with no turn makes its stage `monitoring` (`row-render.ts` draws the
+    `activity` icon with the count) and holds the topic from eviction (`inUse`).
 
 A third is not about sub-agents but is drawn the same way:
 

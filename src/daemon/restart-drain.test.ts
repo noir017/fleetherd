@@ -5,6 +5,7 @@ import { parseConfig, type Config } from '../config/schema.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession } from './agent.js';
 import type { InboundMessage, SteerOutcome } from '../types.js';
+import { BackgroundTaskBoard } from '../core/background-tasks.js';
 
 /**
  * A SIGTERM with work in progress (an update recreating the container): the gateway waits for the
@@ -100,6 +101,8 @@ function rig(steer?: SteerOutcome) {
   const release = new Map<string, () => void>();
   /** Conversations whose agent is reporting in on background work, with no turn running. */
   const background = new Set<string>();
+  /** Each conversation's background tasks, by a substring of its id (AgentSession.backgroundTasks). */
+  const tasks = new Map<string, BackgroundTaskBoard>();
   const sessions = new Map<string, AgentSession>();
   const factory: AgentFactory = {
     getOrCreate(conversationId) {
@@ -121,6 +124,7 @@ function rig(steer?: SteerOutcome) {
             : {}),
           abort: () => release.get(conversationId)?.(),
           backgroundActive: () => [...background].some((c) => conversationId.includes(c)),
+          backgroundTasks: () => [...tasks].find(([c]) => conversationId.includes(c))?.[1].view(),
           dispose: () => {},
         } as AgentSession;
         sessions.set(conversationId, s);
@@ -166,7 +170,7 @@ function rig(steer?: SteerOutcome) {
     await settle();
   };
   const said = (channel: string): string[] => sent.filter((s) => s.channel === channel).map((s) => s.text);
-  return { reg, send, finish, prompts, steered, said, background };
+  return { reg, send, finish, prompts, steered, said, background, tasks };
 }
 
 describe('while the gateway waits to restart', () => {
@@ -208,6 +212,32 @@ describe('while the gateway waits to restart', () => {
     expect(r.said('bg').at(-1)).toMatch(/restarts when this turn is done/);
 
     r.background.delete('bg');
+    expect(r.reg.turnsInProgress()).toBe(0);
+  });
+
+  it('waits for background work the agent is waiting on, not for what it left running', async () => {
+    // T3 Code's rule: a dev server or a watcher would hold every restart for the whole drain limit,
+    // while a subagent, a workflow or a `sleep` timer is work whose end the agent will act on.
+    const r = rig();
+    await r.send('bg', 'start things');
+    await r.finish('bg');
+    const board = new BackgroundTaskBoard();
+    r.tasks.set('bg', board);
+    const spawn = (id: string, taskType: string, command?: string): void =>
+      void board.apply({ kind: 'spawned', id, name: id, taskType, description: id, canStop: true }, 0, command);
+
+    spawn('server', 'shell', 'npm run dev');
+    spawn('watch', 'monitor');
+    expect(r.reg.turnsInProgress()).toBe(0);
+
+    spawn('timer', 'shell', 'sleep 40 && echo done');
+    expect(r.reg.turnsInProgress()).toBe(1);
+    board.apply({ kind: 'state', id: 'timer', state: 'completed' }, 1);
+    expect(r.reg.turnsInProgress()).toBe(0);
+
+    spawn('flow', 'workflow');
+    expect(r.reg.turnsInProgress()).toBe(1);
+    board.apply({ kind: 'state', id: 'flow', state: 'stopped' }, 2);
     expect(r.reg.turnsInProgress()).toBe(0);
   });
 

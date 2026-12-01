@@ -2,6 +2,8 @@ import type { ConversationAddress, ConversationRef } from '../core/conversation.
 import type {
   AgentCatalog,
   AgentStatus,
+  BackgroundTaskOutput,
+  BackgroundTasksView,
   EffortSelector,
   MessageRef,
   OfflineMachine,
@@ -74,6 +76,16 @@ export type ModelPickerResult = { ok: true; model: string; text: string } | { ok
 export interface ModelPicker {
   list(ref: ConversationRef): Promise<ModelPickerList>;
   choose(ref: ConversationRef, value: string): Promise<ModelPickerResult>;
+}
+
+/**
+ * A conversation's background tasks, acted on from a page (`useBackgroundTasks`): stop one, or read
+ * the end of its output. Both take the task's id and nothing else — the output file is the one the
+ * harness named, looked up by the daemon, never a path a page sends.
+ */
+export interface BackgroundTasksPanel {
+  stop(ref: ConversationRef, taskId: string): Promise<{ ok: true; stopped: boolean } | { ok: false; error: string }>;
+  output(ref: ConversationRef, taskId: string): Promise<({ ok: true } & BackgroundTaskOutput) | { ok: false; error: string }>;
 }
 
 /** Actions a platform (WebUI) can invoke on a conversation's pending mid-turn message queue. */
@@ -709,6 +721,8 @@ export interface TopicPresence {
   setStatus: (address: ConversationAddress, status: AgentStatus | undefined) => void;
   setActivity: (address: ConversationAddress, activity: TopicActivity | undefined) => void;
   setPendingQueue: (address: ConversationAddress, items: readonly PendingQueueItem[]) => void;
+  /** The conversation's background tasks changed (AgentSession.backgroundTasks). STATE, like status. */
+  setBackgroundTasks?: (address: ConversationAddress, view: BackgroundTasksView) => void;
   markPendingDelivered: (address: ConversationAddress, messageIds: readonly string[]) => void;
   usePendingQueueActions: (actions: PendingQueueActions) => void;
   setOfflineMachines: (machines: readonly OfflineMachine[]) => void;
@@ -743,6 +757,8 @@ export interface WorkbenchHost {
   useInstructionsPanel: (panel: InstructionsPanel) => void;
   /** Ends an idle agent process only within the idle sweeper's own gates (no active turn/pending question, resumable runtime). */
   useIdleReclaim: (reclaim: (ref: ConversationRef) => boolean) => void;
+  /** Stop a background task or read its output, by task id only (`BackgroundTasksPanel`). */
+  useBackgroundTasks?: (panel: BackgroundTasksPanel) => void;
   /** Ends a topic's agent and its subtree via the platform's own `childrenOf`, intersecting with `confirmed` so newcomers since the click are untouched. */
   useTopicKill: (kill: (ref: ConversationRef, confirmed: ReadonlySet<string>) => TopicKillResult[]) => void;
   /** Notifies the daemon when a sub-agent topic is promoted to a main topic so delegation drops pending updates/loops for it. */

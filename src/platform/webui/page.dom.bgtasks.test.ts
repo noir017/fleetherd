@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { face, message, open, sync, tick, webMessageHtml, type Harness } from './page.dom.test-helpers.js';
+
+/**
+ * The harness's background tasks (claude's AIR asyncTasks — background commands, monitors,
+ * workflows) in the bar above the status line, beside the subagents (subagent-tray.ts), and the
+ * sidebar's `monitoring` dot. Driven through the `bgtasks` state the room pushes (room.ts
+ * setBackgroundTasks) and the two routes the bar posts to.
+ */
+describe('webui page: background tasks', () => {
+  const T = 'a1b2c3d4';
+  const NOW = Date.now();
+
+  const task = (id: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id,
+    kind: 'command',
+    name: id,
+    state: 'running',
+    startedAt: NOW - 65_000,
+    lastAt: NOW,
+    stoppable: true,
+    hasOutput: true,
+    holds: false,
+    ...over,
+  });
+  const TASKS = {
+    tasks: [
+      task('b1', { description: 'sleep 40 && echo done', holds: true, totalTokens: 1500 }),
+      task('m1', { kind: 'monitor', description: 'watch the log', hasOutput: false }),
+    ],
+    settled: [task('s1', { description: 'npm run build', state: 'completed', endedAt: NOW - 1_000, stoppable: false })],
+  };
+
+  const tray = (h: Harness): HTMLElement => h.el('subagents');
+  const head = (h: Harness): HTMLElement | null => tray(h).querySelector<HTMLElement>('.sat-h');
+  const rows = (h: Harness): string[] => Array.from(tray(h).querySelectorAll('.sat-list .sa-h .sa-n')).map(face);
+
+  it('counts what is running, folded, and opens to a row each with its kind, time, tokens and Stop', async () => {
+    const h = await open();
+    await h.emit(sync(T, [message('w1', '<p>hi</p>')], [T], { bgtasks: TASKS }));
+    await tick();
+    expect(tray(h).hidden).toBe(false);
+    expect(face(head(h))).toBe('2 running[chevronDown]');
+
+    await h.click('#subagents .sat-h');
+    expect(rows(h)).toEqual(['sleep 40 && echo done', 'watch the log', 'npm run build']);
+    const b1 = tray(h).querySelector('[data-sat-k="t:b1"]');
+    expect(b1?.querySelector('.ic-terminal')).not.toBeNull();
+    expect(face(b1?.querySelector('.sa-m'))).toMatch(/^command · 1m 0\ds · 1\.5k tokens$/);
+    expect(face(b1?.querySelector('.sa-s'))).toBe('Waiting');
+    expect(tray(h).querySelector('[data-sat-k="t:m1"] .ic-activity')).not.toBeNull();
+    expect(face(tray(h).querySelector('[data-sat-k="t:m1"] .sa-s'))).toBe('Running');
+    // Only a live task the harness can stop gets the button; an ended one says how it ended.
+    expect(Array.from(tray(h).querySelectorAll('[data-bt-stop]')).map((b) => b.getAttribute('data-bt-stop'))).toEqual(['b1', 'm1']);
+    expect(face(tray(h).querySelector('[data-sat-k="t:s1"] .sa-s'))).toBe('[check]Done');
+  });
+
+  it('stops one with the topic and its id, nothing else', async () => {
+    const h = await open({ replies: { 'api/tasks/stop': { ok: true, stopped: true } } });
+    await h.emit(sync(T, [], [T], { bgtasks: TASKS }));
+    await h.click('#subagents .sat-h');
+    await h.click('#subagents [data-bt-stop="m1"]');
+    await tick();
+    expect(h.calls.filter((c) => c.path === 'api/tasks/stop').map((c) => c.body)).toEqual([{ topic: T, task: 'm1' }]);
+  });
+
+  it('reads the end of the output when a row is opened, and again on request', async () => {
+    const h = await open({ replies: { 'api/tasks/output': { ok: true, text: 'line1\ndone\n', truncated: true, bytes: 90_000 } } });
+    await h.emit(sync(T, [], [T], { bgtasks: TASKS }));
+    await h.click('#subagents .sat-h');
+    await h.click('#subagents [data-sat="t:b1"]');
+    await tick();
+    await tick();
+    expect(h.calls.filter((c) => c.path === 'api/tasks/output').map((c) => c.body)).toEqual([{ topic: T, task: 'b1' }]);
+    expect(tray(h).querySelector('[data-sat-k="t:b1"] .bt-pre')?.textContent).toBe('line1\ndone\n');
+    expect(face(tray(h).querySelector('[data-sat-k="t:b1"] .bt-note'))).toBe('Showing the last 32 KB.');
+
+    await h.click('#subagents [data-bt-reload="b1"]');
+    await tick();
+    expect(h.calls.filter((c) => c.path === 'api/tasks/output')).toHaveLength(2);
+
+    // A task that named no file says so, and asks nothing.
+    await h.click('#subagents [data-sat="t:m1"]');
+    await tick();
+    expect(face(tray(h).querySelector('[data-sat-k="t:m1"] .bt-note'))).toBe('No output file for this one.');
+    expect(h.calls.filter((c) => c.path === 'api/tasks/output')).toHaveLength(3);
+  });
+
+  it('follows the state the room pushes: one that ends is counted out, all ended folds to a count', async () => {
+    const h = await open();
+    await h.emit(sync(T, [], [T], { bgtasks: TASKS }));
+    await h.emit({ t: 'bgtasks', tasks: { tasks: [TASKS.tasks[1]], settled: [task('b1', { state: 'stopped', stoppable: false }), ...TASKS.settled] } });
+    await tick();
+    expect(face(head(h))).toBe('1 running[chevronDown]');
+    await h.emit({ t: 'bgtasks', tasks: { tasks: [], settled: TASKS.settled } });
+    await tick();
+    expect(face(head(h))).toBe('[activity]1 background item · ended[chevronDown]');
+  });
+
+  it("merges a task into the subagent row its call started (by toolCallId), as one row", async () => {
+    const h = await open();
+    const card = { ...message('m1', webMessageHtml('subagent', '↳ back end\n💻 Bash: "go test"')), kind: 'subagent', series: 'toolu_A', at: NOW };
+    // The bar's clock is the page's: a task an agent call started a minute ago reads as such.
+    await h.emit(sync(T, [card], [T], { bgtasks: { tasks: [task('a1', { kind: 'agent', toolCallId: 'toolu_A', totalTokens: 2000 })], settled: [] } }));
+    await h.click('#subagents .sat-h');
+    expect(tray(h).querySelectorAll('.sat-list > .sa')).toHaveLength(1);
+    const row = tray(h).querySelector('[data-sat-k="1:m1"]');
+    expect(face(row?.querySelector('.sa-h'))).toMatch(/^\[subagent\]back end1 tool · 1m 0\ds · 2\.0k tokensRunning\[chevronDown\]$/);
+    expect(row?.querySelector('[data-bt-stop="a1"]')).not.toBeNull();
+    expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
+  });
+
+  it('marks a topic whose agent has background work and no turn with a pulse and how many', async () => {
+    const h = await open();
+    const topics = [
+      { id: T, title: 'Topic a', lastAt: 1000, running: false, stage: 'monitoring', bg: 2, live: true },
+      { id: 'b2c3d4e5', title: 'Topic b', lastAt: 999, running: false, stage: 'idle', live: true },
+    ];
+    await h.emit(sync(T, [], [T, 'b2c3d4e5'], { topics }));
+    await tick();
+    const dot = h.doc.querySelector(`[data-t="${T}"] .topic-dot, [data-topic="${T}"] .topic-dot, [data-id="${T}"] .topic-dot`);
+    expect(dot?.classList.contains('monitoring')).toBe(true);
+    expect(face(dot)).toBe('[activity]2');
+    expect(dot?.getAttribute('title')).toBe('2 background tasks running');
+    const other = Array.from(h.doc.querySelectorAll('.topic-dot')).find((d) => d !== dot && d.closest('[data-t="b2c3d4e5"], [data-topic="b2c3d4e5"], [data-id="b2c3d4e5"]'));
+    expect(other?.classList.contains('monitoring')).toBe(false);
+  });
+});
