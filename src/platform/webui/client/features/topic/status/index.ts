@@ -1,7 +1,8 @@
 import { addDisposableListener } from '../../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import { t as tr } from '../../../i18n/index.js';
-import { hasCountdown, renderBareStatus, statusSegments } from './format.js';
+import { hasCountdown, renderBareStatus, statusSegments, stElapsed } from './format.js';
+import { renderPlanCard, planSummary } from './plan-card.js';
 import { createModelPopController, EFFORT_OPT_ID, PERM_OPT_ID, type ModelPopElements } from './model-pop.js';
 import { createPendingQueueController } from './pending-queue.js';
 import type {
@@ -18,13 +19,18 @@ export * from './types.js';
 export * from './format.js';
 export * from './pending-queue.js';
 export * from './model-pop.js';
+export * from './plan-card.js';
 
 export const STATUS_TICK_MS = 30000;
+/** The live segment's clock (`Bash (8s)`): only its text is rewritten, never the strip. */
+export const LIVE_TICK_MS = 1000;
 export const PEEK_DEBOUNCE_MS = 400;
 const SCROLLERS = ['.st-who', '.st-info'] as const;
 
 export interface TopicStatusDeps {
   readonly statusEl: HTMLElement | null;
+  /** The plan card above the status line (AgentStatus.plan); absent = no plan shown. */
+  readonly planEl?: HTMLElement | null;
   readonly pendingQueueEl: HTMLElement | null;
   readonly modelPopEls: ModelPopElements;
   readonly doc?: Document;
@@ -87,7 +93,11 @@ class TopicStatusControllerImpl implements TopicStatusController {
 
   private agentStatus: AgentStatus | null = null;
   private statusTimer: ReturnType<typeof setInterval> | null = null;
+  private liveTimer: ReturnType<typeof setInterval> | null = null;
   private statusHtml = '';
+  private planHtml = '';
+  /** The topic whose plan card is open; another topic's opens folded. */
+  private planOpenTopic: string | null = null;
   private chosenTopic: string | null = null;
   private readonly opk: PeekState = {
     topic: null,
@@ -177,13 +187,54 @@ class TopicStatusControllerImpl implements TopicStatusController {
   }
 
   armStatusTick(): void {
-    const want = hasCountdown(this.agentStatus) && this.doc.visibilityState !== 'hidden';
+    const visible = this.doc.visibilityState !== 'hidden';
+    const want = hasCountdown(this.agentStatus) && visible;
     if (want && !this.statusTimer) {
       this.statusTimer = setInterval(() => this.paintStatus(), STATUS_TICK_MS);
     } else if (!want && this.statusTimer) {
       clearInterval(this.statusTimer);
       this.statusTimer = null;
     }
+    const live = Boolean(this.agentStatus?.live) && visible;
+    if (live && !this.liveTimer) {
+      this.liveTimer = setInterval(() => this.tickLive(), LIVE_TICK_MS);
+    } else if (!live && this.liveTimer) {
+      clearInterval(this.liveTimer);
+      this.liveTimer = null;
+    }
+  }
+
+  /** Rewrite the live clocks in place: a whole repaint every second would take focus off a switch. */
+  private tickLive(): void {
+    const now = this.nowFn();
+    this.deps.statusEl?.querySelectorAll<HTMLElement>('.st-live-t[data-since]').forEach((el) => {
+      const since = Number(el.getAttribute('data-since'));
+      if (Number.isFinite(since)) el.textContent = stElapsed(now - since);
+    });
+  }
+
+  private paintPlan(): void {
+    const el = this.deps.planEl;
+    if (!el) return;
+    const t = this.deps.getTopic();
+    const plan = this.agentStatus?.plan;
+    const open = Boolean(t) && this.planOpenTopic === t;
+    const html = plan?.length ? renderPlanCard(plan, open) : '';
+    el.hidden = !html;
+    el.classList.toggle('open', Boolean(html) && open);
+    el.classList.toggle('done', Boolean(plan?.length) && !planSummary(plan ?? []).current);
+    if (html === this.planHtml) return;
+    this.planHtml = html;
+    el.innerHTML = html;
+  }
+
+  private togglePlan(): void {
+    const t = this.deps.getTopic();
+    const head = this.deps.planEl?.querySelector('.plan-h');
+    const focused = Boolean(head) && this.doc.activeElement === head;
+    this.planOpenTopic = this.planOpenTopic === t ? null : t;
+    this.paintPlan();
+    if (focused) this.deps.planEl?.querySelector<HTMLElement>('.plan-h')?.focus();
   }
 
   peekOptions(): void {
@@ -299,6 +350,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   setStatus(s: AgentStatus | null | undefined): void {
     this.agentStatus = s || null;
     this.paintStatus();
+    this.paintPlan();
     this.armStatusTick();
   }
 
@@ -375,7 +427,9 @@ class TopicStatusControllerImpl implements TopicStatusController {
 
   onLocaleChange(): void {
     this.statusHtml = '';
+    this.planHtml = '';
     this.paintStatus();
+    this.paintPlan();
     this.pop.refreshI18n();
   }
 
@@ -439,6 +493,14 @@ class TopicStatusControllerImpl implements TopicStatusController {
         }),
       );
     }
+    const planEl = this.deps.planEl;
+    if (planEl) {
+      this.listeners.add(
+        addDisposableListener(planEl, 'click', (e) => {
+          if (e.target instanceof Element && e.target.closest('.plan-h')) this.togglePlan();
+        }),
+      );
+    }
     this.listeners.add(
       addDisposableListener(this.doc, 'visibilitychange', () => {
         if (this.doc.visibilityState !== 'hidden') this.paintStatus();
@@ -452,6 +514,10 @@ class TopicStatusControllerImpl implements TopicStatusController {
     if (this.statusTimer) {
       clearInterval(this.statusTimer);
       this.statusTimer = null;
+    }
+    if (this.liveTimer) {
+      clearInterval(this.liveTimer);
+      this.liveTimer = null;
     }
     if (this.opk.timer) {
       clearTimeout(this.opk.timer);

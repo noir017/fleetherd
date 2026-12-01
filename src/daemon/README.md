@@ -1095,6 +1095,9 @@ Each harness reports a different subset, and an absent field is shown as nothing
 | cost | `onUsage.cost` — claude and opencode; kept across the mid-stream snapshots that carry none |
 | cache expiry | claude only: `claude-transcript.ts`, read once a moment after each model cycle ends |
 | quota | `onQuota` — an agent's `quotaCommand`, else its harness's source (`HarnessProfile.quota`: agy's `agy -p=/usage`, claude's relay probe), scheduled by `quota-meter.ts`; claude's `_claude/rateLimit` on a `usage_update`, when it comes, replaces the probe (`claude-rate-limit.ts`) |
+| context.compactAt | `HarnessProfile.compactAt`, read at compose time with the window it would mark: agy's measured points or its relay budget; claude's only from the agent's own `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (less 33k). Kept only inside the window |
+| plan | `onPlan` — ACP `plan`, the main agent's only (`agent-acp-translate.ts` ingestPlan drops a subagent's), the whole list each time; in-turn and follow-up alike |
+| live | `turn-progress.ts` via `ConversationTurns`: set at `recordTurnStart` and each `recordTool`, cleared at `recordTurnEnd`. A follow-up's tools never set it: the progress board keeps a finished turn's record for `task-status`, and a strip revived from it would never be taken down |
 
 **Why the cache expiry comes off a transcript.** Headless Claude Code runs no status line at all
 (probed on 2.1.291: zero invocations in a whole turn), so the `prompt_cache` its TUI status line is

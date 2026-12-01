@@ -96,6 +96,27 @@ button:disabled{opacity:.5;cursor:default}
 .sat-list{position:relative;display:flex;flex-direction:column;gap:6px;max-height:min(40vh,360px);overflow-y:auto;overscroll-behavior:contain;padding:6px;border-top:1px solid var(--fh-line)}
 .sat-list[hidden]{display:none}
 .sat-list>.sa{flex:none;background:var(--fh-bg)}
+/* The agent's plan (status/plan-card.ts): one line folded, every step open, faded once all are done. */
+.wb-topic-plan{margin:0 0 8px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-bg-side);font-size:var(--fh-fs-sm)}
+.wb-topic-plan[hidden]{display:none}
+.wb-topic-plan.done{opacity:.6}
+.plan-h{display:flex;align-items:center;gap:5px;width:100%;min-height:30px;padding:4px 10px;border:0;border-radius:var(--fh-radius-card);background:none;color:var(--fh-fg-dim);font:inherit;line-height:1.4;text-align:left;white-space:nowrap;cursor:pointer}
+.plan-h:hover{background:var(--fh-hover)}
+.plan-h:focus-visible{outline:1px solid var(--fh-accent);outline-offset:-1px}
+.plan-k{flex:none;color:var(--fh-fg)}
+.plan-n{flex:none;font-variant-numeric:tabular-nums}
+.wb-topic-plan.done .plan-n{color:var(--fh-ok)}
+.plan-cur{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--fh-fg)}
+.plan-h .ic-chevronDown{width:14px;height:14px;flex:none;margin-left:auto;transition:transform .15s}
+.wb-topic-plan.open .plan-h .ic-chevronDown{transform:rotate(180deg)}
+.plan-list{list-style:none;margin:0;padding:4px 0;max-height:min(40vh,260px);overflow-y:auto;overscroll-behavior:contain;border-top:1px solid var(--fh-line)}
+.plan-i{display:flex;align-items:flex-start;gap:8px;padding:3px 10px;line-height:1.45;color:var(--fh-fg-dim)}
+.plan-i .ic{width:14px;height:14px;flex:none;margin-top:2px}
+.plan-i.is-completed .ic{color:var(--fh-ok)}
+.plan-i.is-in_progress{color:var(--fh-fg-hi)}
+.plan-i.is-in_progress .ic{color:var(--fh-running)}
+.plan-i.is-pending .ic{opacity:.5}
+.plan-t{min-width:0;overflow-wrap:anywhere}
 .wb-topic-editor .wb-topic-status-row{display:flex;align-items:center;gap:8px;margin:0 0 8px;min-width:0;font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
 .wb-topic-editor .wb-topic-status-row:not(:has(> :not([hidden]))){display:none}
 .wb-topic-editor .wb-topic-status,
@@ -172,7 +193,9 @@ button:disabled{opacity:.5;cursor:default}
      push the other onto a second line, and the chips grow a thousand times faster, up to what
      they need, before the directory gets any of what is left. Each floor is min(fixed, the name's
      own width), from the --n length format.ts and panel.ts set, so a short name is never padded. */
-  .wb-topic-subagents{margin:-2px 0 6px}
+  .wb-topic-subagents,
+  .wb-topic-plan{margin:-2px 0 6px}
+  .plan-h{min-height:32px;font-size:var(--fh-fs-xs)}
   .sat-h{min-height:32px;font-size:var(--fh-fs-xs)}
   .wb-topic-editor .wb-topic-status-row{flex-wrap:wrap;gap:0 6px;margin:-4px 0 4px}
   .wb-topic-editor .wb-topic-status-row:not(:has(> :not([hidden]):not(.wb-topic-power))){display:none}

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { configDir } from '../config/load.js';
 import type { AgentDef, Config } from '../config/schema.js';
 import { agentDisplayName, findAgent } from '../config/schema.js';
+import { HARNESS_PROFILES } from './harness/index.js';
 import { harnessCommandName } from '../core/command-translate.js';
 import { agentCatalog, agentGroups, agentPlaceOf } from '../core/agent-menu.js';
 import {
@@ -141,6 +142,10 @@ export class ConversationRegistry {
         this.conversations.get(id)?.modelOverride ?? findAgent(this.config, this.agentIdOf(id))?.model,
       permissionsOf: (id) => this.controls?.permissionsForAgent(this.agentIdOf(id)),
       cacheReading: (id) => this.recorder.cacheReading(id),
+      compactAt: (id, model, size) => {
+        const def = findAgent(this.config, this.agentIdOf(id));
+        return def ? HARNESS_PROFILES[def.harness].compactAt?.(def, model, size) : undefined;
+      },
       clock: this.clock,
     });
     const ctx = this.makeContext();

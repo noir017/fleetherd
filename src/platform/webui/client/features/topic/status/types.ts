@@ -1,7 +1,15 @@
-import type { AgentStatus, QuotaPool, SessionOption, StatusOption, StatusPermissions } from '../../../../../../types.js';
+import type {
+  AgentStatus,
+  PlanStep,
+  QuotaPool,
+  SessionOption,
+  StatusLive,
+  StatusOption,
+  StatusPermissions,
+} from '../../../../../../types.js';
 import type { WebPendingItem } from '../../../../protocol.js';
 
-export type { AgentStatus, QuotaPool, SessionOption, StatusOption, StatusPermissions, WebPendingItem };
+export type { AgentStatus, PlanStep, QuotaPool, SessionOption, StatusLive, StatusOption, StatusPermissions, WebPendingItem };
 
 export type PendingReason = 'sending' | 'tool' | 'delay' | 'turn';
 

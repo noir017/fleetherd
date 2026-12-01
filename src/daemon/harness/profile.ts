@@ -194,6 +194,11 @@ export interface HarnessProfile {
   readonly quota?: HarnessQuota;
   /** Extra hint appended to `/context` when a turn completed without reporting context numbers. */
   readonly contextMissingHint?: string;
+  /**
+   * Where the harness compacts its context by itself, in tokens, for a window of `size` — the tick
+   * on the web UI's context meter. Undefined when it is not known: no tick rather than a guess.
+   */
+  readonly compactAt?: (def: AgentDef, model: string | undefined, size: number) => number | undefined;
   /** Log probe for diagnosing silent turns (e.g. opencode rate-limit retries). */
   readonly logProbe?: HarnessLogProbe;
   /** Loopback API relay transform for this harness, if the agent's settings require one. */

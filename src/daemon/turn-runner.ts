@@ -14,6 +14,7 @@ import type {
   PermissionAnswer,
   InboundMessage,
   MessageRef,
+  PlanStep,
   QuotaPool,
   SessionOption,
   SteerOutcome,
@@ -278,6 +279,8 @@ export interface TurnRunnerDeps {
   recordEffort?(id: ConversationId, effort: string | undefined): void;
   recordOptions?(id: ConversationId, options: SessionOption[]): void;
   recordQuota?(id: ConversationId, pools: QuotaPool[]): void;
+  /** The agent's task list (AgentStreamHandlers.onPlan), for the status strip alone. */
+  recordPlan?(id: ConversationId, steps: PlanStep[]): void;
   /**
    * Record that a turn ran to completion here.
    *
@@ -1296,6 +1299,7 @@ export class TurnRunner {
       onOptions: (options) => this.deps.recordOptions?.(conversationId, options),
       // Nothing per-turn reads quota — the footer has no field for it — so it goes straight through.
       onQuota: (pools) => this.deps.recordQuota?.(conversationId, pools),
+      onPlan: (steps) => this.deps.recordPlan?.(conversationId, steps),
       /**
        * An aside about this turn — the harness logged an error and is retrying.
        *
@@ -1861,6 +1865,7 @@ export class TurnRunner {
       },
       onOptions: (options) => this.deps.recordOptions?.(conversationId, options),
       onQuota: (pools) => this.deps.recordQuota?.(conversationId, pools),
+      onPlan: (steps) => this.deps.recordPlan?.(conversationId, steps),
       // A background cycle's own failure, or a retry inside one (see session-failure.ts). Sent
       // straight to the lane rather than through open(): a notice is not output, and opening the
       // burst's message for it would post a follow-up marker over nothing. Unordered against a

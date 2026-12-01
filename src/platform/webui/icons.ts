@@ -29,6 +29,9 @@ const PATHS = {
   chevronLeft: '<path d="M15 5.5 8.5 12l6.5 6.5"/>',
   chevronDown: '<path d="m5.5 9 6.5 6.5L18.5 9"/>',
   check: '<path d="m4.5 12.5 5 5L19.5 7"/>',
+  // A plan step not started, and the one in progress (the status area's plan card).
+  circle: '<circle cx="12" cy="12" r="7.5"/>',
+  circleDot: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>',
   cross: '<path d="M6 6l12 12M18 6 6 18"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',

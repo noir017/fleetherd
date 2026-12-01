@@ -46,6 +46,7 @@ function rig(
     reading?: CacheReading | undefined;
     agent?: string;
     permissionsOf?: (id: string) => AgentStatus['permissions'];
+    compactAt?: StatusBoardDeps['compactAt'];
   } = {}
 ) {
   const clock = makeClock();
@@ -63,6 +64,7 @@ function rig(
     agentOf: () => opts.agent ?? 'cc',
     configuredModel: () => 'anthropic/claude-opus-5-5',
     ...(opts.permissionsOf ? { permissionsOf: opts.permissionsOf } : {}),
+    ...(opts.compactAt ? { compactAt: opts.compactAt } : {}),
     cacheReading,
     clock,
   };
@@ -241,5 +243,71 @@ describe('StatusBoard', () => {
     board.refresh('c1');
     expect(shown.at(-1)?.permissions).toEqual(perms);
     expect(board.statusOf('c1')?.permissions).toEqual(perms);
+  });
+});
+
+describe('StatusBoard: plan, live turn, compaction point', () => {
+  const PLAN = [
+    { content: 'Read the code', status: 'completed' as const },
+    { content: 'Write the fix', status: 'in_progress' as const },
+  ];
+
+  it('carries the latest plan, replaces it whole, and drops it when the harness clears it', async () => {
+    const { board, clock, shown } = rig();
+    board.plan('c1', PLAN);
+    expect(shown.at(-1)?.plan).toEqual(PLAN);
+    await clock.advance(MIN_INTERVAL_MS);
+    board.plan('c1', [{ content: 'Ship', status: 'pending' }]);
+    expect(shown.at(-1)?.plan).toEqual([{ content: 'Ship', status: 'pending' }]);
+    await clock.advance(MIN_INTERVAL_MS);
+    board.plan('c1', []);
+    expect(shown.at(-1)).not.toHaveProperty('plan');
+  });
+
+  it('clears the plan with the rest on reset (/new)', () => {
+    const { board, shown } = rig();
+    board.plan('c1', PLAN);
+    board.reset('c1');
+    expect(shown.at(-1)).toBeUndefined();
+    expect(board.statusOf('c1')).toBeUndefined();
+  });
+
+  it('throttles the live turn like any change, and its end always lands', async () => {
+    const { board, clock, shown } = rig();
+    board.live('c1', { startedAt: T0, steps: 0 });
+    board.live('c1', { startedAt: T0, steps: 1, tool: 'Bash', toolAt: T0 + 10 });
+    board.live('c1', { startedAt: T0, steps: 2, tool: 'Read', toolAt: T0 + 20 });
+    expect(shown.map((s) => s?.live?.steps)).toEqual([0]);
+    await clock.advance(MIN_INTERVAL_MS);
+    expect(shown.at(-1)?.live).toEqual({ startedAt: T0, steps: 2, tool: 'Read', toolAt: T0 + 20 });
+    board.live('c1', undefined);
+    await clock.advance(MIN_INTERVAL_MS);
+    expect(shown.at(-1)).not.toHaveProperty('live');
+  });
+
+  it('does nothing for a turn end with no live turn shown', () => {
+    const { board, shown } = rig();
+    board.live('c1', undefined);
+    expect(shown).toEqual([]);
+    expect(board.statusOf('c1')).toBeUndefined();
+  });
+
+  it('adds the compaction point inside the window, and nothing at or past its edge', () => {
+    const asked: Array<[string | undefined, number]> = [];
+    const at = { value: 167_000 as number | undefined };
+    const { board } = rig({
+      compactAt: (_id, model, size) => {
+        asked.push([model, size]);
+        return at.value;
+      },
+    });
+    board.usage('c1', { used: 1000, size: 1_000_000 });
+    expect(board.statusOf('c1')?.context).toEqual({ used: 1000, size: 1_000_000, compactAt: 167_000 });
+    // Asked with the full model id, not the short name the strip prints.
+    expect(asked[0]).toEqual(['anthropic/claude-opus-5-5', 1_000_000]);
+    at.value = 1_000_000;
+    expect(board.statusOf('c1')?.context).toEqual({ used: 1000, size: 1_000_000 });
+    at.value = undefined;
+    expect(board.statusOf('c1')?.context).toEqual({ used: 1000, size: 1_000_000 });
   });
 });
