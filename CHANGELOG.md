@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.55.1] - 2026-12-01
+
 ### Changed
 
 - **Unified scheduled task topic lists with the Web UI topic row component.** Both the Schedules
