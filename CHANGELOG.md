@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Unified scheduled task topic lists with the Web UI topic row component.** Both the Schedules
+  sidebar Sessions tab and the task detail page's Sessions card now render rows through the shared
+  `wb-topic-swipe-wrap` / `wbTopicRowHtml` component and interaction controller instead of separate
+  custom markup, bringing consistent desktop/mobile styling, `topic.row` context menus, mobile
+  left-swipe actions and long-press bottom sheets, sub-agent folding, and live relative ages across
+  all topic lists.
+
 ## [3.55.0] - 2026-12-01
 
 ### Changed

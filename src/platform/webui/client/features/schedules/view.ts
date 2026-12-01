@@ -23,20 +23,27 @@ import type { PluginContext, TopicInfo } from '../../plugins/api.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import {
   buildFilterGroups,
-  collectScheduledSessionTree,
   filterAndSortTasks,
-  formatClock,
   formatDueIn,
   formatLastRun,
   formatLastRunShort,
-  formatRelativeAge,
   groupScheduledSessions,
-  harnessClass,
   resolveTargetShort,
   scheduledSessions,
   type SessionGroup,
   taskTags,
 } from './helpers.js';
+import {
+  buildTopicRowRenderContext,
+  createTopicRowInteraction,
+  resolveTopicIcons,
+  wbTopicRowHtml,
+  type TopicRowInteractionController,
+  type TreeRow,
+  type TreeRowRenderContext,
+} from '../topics/topic-row-list.js';
+import { createTreeWalker, runOwners, subtreeOf, topicTree } from '../topics/tree.js';
+import type { Topic } from '../topics/types.js';
 import type { SchedulesStore } from './store.js';
 import type {
   SchedulePanelComponent,
@@ -46,6 +53,7 @@ import type {
 
 const SUBTAB_STORAGE_KEY = 'subtab';
 const SESS_GROUPS_STORAGE_KEY = 'sess_groups';
+const SESS_FOLDED_STORAGE_KEY = 'sess_folded';
 
 function taskDotStatus(t: SchedulePanelTask): { tone: StatusTone; pulsing: boolean } {
   if (t.running) return { tone: 'ok', pulsing: true };
@@ -131,84 +139,32 @@ function renderTaskRow(
   </div>`;
 }
 
-function sessionDotStatus(t: TopicInfo): { tone: StatusTone; pulsing: boolean } {
-  if (t.asking) return { tone: 'warn', pulsing: true };
-  if (t.running) return { tone: 'ok', pulsing: true };
-  if (t.stage === 'failed') return { tone: 'err', pulsing: false };
-  if (t.live) return { tone: 'live', pulsing: false };
-  return { tone: 'idle', pulsing: false };
-}
-
-function sessionStateLabel(t: TopicInfo): string {
-  if (t.asking) return tr('topic.awaitingYou');
-  if (t.running) return tr('topic.running');
-  if (t.stage === 'failed') return tr('topic.failed');
-  if (t.stage === 'review') return tr('topic.finished');
-  return '';
-}
-
-function sessionRowClass(t: TopicInfo, depth: number, activeId: string | undefined): string {
-  return `topic-item sess-item${depth > 0 ? ` is-sub is-d${depth}` : ''}${t.id === activeId ? ' on' : ''}${t.running ? ' running' : ' idle'}`;
-}
-
-function renderSessionItem(
-  t: TopicInfo,
-  depth: number,
-  activeId: string | undefined,
-  unread: number,
-  nowMs: number,
-  onOpenTopic: (id: string) => void,
-): TemplateResult {
-  const dot = sessionDotStatus(t);
-  const count = t.msgCount || 0;
-  const stateLabel = sessionStateLabel(t);
-  const age = t.lastAt ? formatRelativeAge(t.lastAt, nowMs) : '';
-  const bits = [
-    count ? tr(count === 1 ? 'sched.msgOne' : 'sched.msgMany', { count }) : '',
-    stateLabel,
-  ].filter(Boolean);
-  const harnessLabel = t.agent?.harness || t.agent?.id || '';
-
-  return html`<div
-    class=${sessionRowClass(t, depth, activeId)}
-    data-sess=${t.id}
-    role="button"
-    tabindex="0"
-    title=${t.lastAt ? tr('age.ended', { when: formatClock(t.lastAt) }) : t.title}
-    @click=${() => onOpenTopic(t.id)}
-    @keydown=${(ev: KeyboardEvent) => {
-      if (ev.key === 'Enter' || ev.key === ' ') {
-        ev.preventDefault();
-        onOpenTopic(t.id);
-      }
-    }}
-  >
-    ${renderStatusDot({ status: dot.tone, pulsing: dot.pulsing })}
-    <span class="topic-main">
-      <span class="topic-title">${t.title || tr('common.untitled')}</span>
-      <span class="topic-sub">
-        <span class="topic-dir">
-          ${harnessLabel ? html`<span class=${harnessClass(t.agent?.harness)}>${harnessLabel}</span>` : nothing}
-          ${bits.join(' \u00b7 ')}
-        </span>
-      </span>
-    </span>
-    ${age ? html`<span class="sched-row-age">${age}</span>` : nothing}
-    ${unread > 0 ? html`<span class="topic-badge">${unread > 99 ? '99+' : unread}</span>` : nothing}
-  </div>`;
+function matchesSessionQuery(t: Topic, query: string): boolean {
+  const hay = `${t.title || ''} ${t.agent?.id || ''} ${t.agent?.harness || ''} ${t.dir?.name || ''} ${t.dir?.host || ''}`.toLowerCase();
+  return hay.includes(query);
 }
 
 function renderSessionGroup(
   g: SessionGroup,
-  depthMap: ReadonlyMap<string, number>,
+  rows: readonly TreeRow[],
+  renderCtx: TreeRowRenderContext,
   open: boolean,
-  activeId: string | undefined,
-  unreadOf: (t: TopicInfo) => number,
-  nowMs: number,
   onToggle: (key: string) => void,
-  onOpenTopic: (id: string) => void,
 ): TemplateResult {
   const id = `sess-g-${g.key.replace(/:/g, '-')}`;
+  const rowsHtml = rows
+    .map((row) =>
+      wbTopicRowHtml(
+        row,
+        {
+          attr: 'data-topic',
+          menu: 'sess',
+          moreTitle: tr('topic.topicActions'),
+        },
+        renderCtx,
+      ),
+    )
+    .join('');
   return html`<div class="sess-group">
     <button
       type="button"
@@ -234,7 +190,7 @@ function renderSessionGroup(
         : nothing}
     </button>
     <div class="sess-group-rows" id=${id} ?hidden=${!open}>
-      ${g.items.map((item) => renderSessionItem(item, depthMap.get(item.id) ?? 0, activeId, unreadOf(item), nowMs, onOpenTopic))}
+      ${unsafeHTML(rowsHtml)}
     </div>
   </div>`;
 }
@@ -263,7 +219,9 @@ class SchedulesView implements SchedulesViewController {
   private readonly _menu: ReturnType<typeof createMenu>;
   private readonly _segmented: ReturnType<typeof createSegmented>;
   private readonly _filterBar: ReturnType<typeof createFilterBar>;
+  private readonly _topicRows: TopicRowInteractionController;
   private readonly _sessGroups: Record<string, boolean>;
+  private readonly _sessFolded: Record<string, boolean>;
   private _actionBarHost: SidebarActionBarHost | null = null;
   private _subtab: ScheduleSubtab;
   private _activeTaskId: string | null = null;
@@ -324,6 +282,7 @@ class SchedulesView implements SchedulesViewController {
 
     this._subtab = ctx.storage.get<string>(SUBTAB_STORAGE_KEY) === 'sessions' ? 'sessions' : 'tasks';
     this._sessGroups = { ...(ctx.storage.get<Record<string, boolean>>(SESS_GROUPS_STORAGE_KEY) ?? {}) };
+    this._sessFolded = { ...(ctx.storage.get<Record<string, boolean>>(SESS_FOLDED_STORAGE_KEY) ?? {}) };
     this._menu = createMenu({
       overlays: deps.overlays,
       doc: this._doc,
@@ -333,6 +292,8 @@ class SchedulesView implements SchedulesViewController {
       },
     });
     this._disposables.add(this._menu);
+    this._topicRows = this._createTopicRows();
+    this._disposables.add(this._topicRows);
 
     this._segmented = createSegmented(
       {
@@ -437,6 +398,7 @@ class SchedulesView implements SchedulesViewController {
       created: tr('sched.sortCreated'),
     });
     this._paint();
+    this._topicRows.paintAges();
   }
 
   refreshTopics(): void {
@@ -651,49 +613,126 @@ class SchedulesView implements SchedulesViewController {
     this._menu.setAnchor(anchor);
   }
 
+  private _createTopicRows(): TopicRowInteractionController {
+    const deps = this._deps;
+    return createTopicRowInteraction({
+      container: this._listHost,
+      menuPrefix: 'sess',
+      doc: this._doc,
+      win: deps.win ?? window,
+      overlays: deps.overlays,
+      nowFn: this._now,
+      getTopics: () => this._ctx.topics.list() as unknown as readonly Topic[],
+      getIcons: () => resolveTopicIcons(deps.getIcons?.()),
+      getMenuGroups: (where, target) =>
+        deps.getMenuGroups?.(where, target) ?? deps.registry?.listMenuGroups(where, target) ?? [],
+      activateOnClick: true,
+      onActivate: (id) => this._ctx.topics.open(id),
+      canOpenInNewTab: deps.canOpenInNewTab,
+      onOpenInNewTab: (id) => this._ctx.editors.open('topic', { topicId: id }, { preview: false }),
+      onToggleFold: (id) => {
+        this._sessFolded[id] = this._sessFolded[id] === false;
+        this._ctx.storage.set(SESS_FOLDED_STORAGE_KEY, this._sessFolded);
+        this._paintBody();
+      },
+      onStarTopic: async (id, nextStarred) => {
+        if (deps.onStarTopic) {
+          await deps.onStarTopic(id, nextStarred);
+          return;
+        }
+        await this._ctx.api.post('/api/topics/star', { topic: id, starred: nextStarred });
+      },
+      onEndTopic: async (id) => {
+        if (deps.onEndTopic) {
+          await deps.onEndTopic(id);
+          return;
+        }
+        const ids = subtreeOf(id, this._ctx.topics.list() as unknown as readonly Topic[])
+          .filter((t) => Boolean(t.live))
+          .map((t) => t.id);
+        if (ids.length === 0) return;
+        await this._ctx.api.post('/api/topics/kill', { topic: id, topics: ids });
+      },
+    });
+  }
+
   private _paintSessionsBody(): void {
-    const tree = collectScheduledSessionTree(this._ctx.topics.list());
-    const depthMap = new Map<string, number>();
-    const filteredTopics: TopicInfo[] = [];
-    for (const entry of tree) {
-      depthMap.set(entry.topic.id, entry.depth);
-      if (this._sessQuery) {
-        const hay = `${entry.topic.title || ''} ${entry.topic.agent?.id || ''} ${entry.topic.agent?.harness || ''}`.toLowerCase();
-        if (!hay.includes(this._sessQuery)) continue;
-      }
-      filteredTopics.push(entry.topic);
+    const allTopics = this._ctx.topics.list() as unknown as readonly Topic[];
+    const owners = runOwners(allTopics);
+    const sessTopics = allTopics.filter((t) => Boolean(owners[t.id]));
+    const tree = topicTree(sessTopics);
+    tree.roots.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+    for (const kids of Object.values(tree.kids)) {
+      kids.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
     }
-    const sessions = filteredTopics;
-    if (sessions.length === 0) {
+    const matchingRoots = this._sessQuery
+      ? tree.roots.filter((root) =>
+          subtreeOf(root.id, sessTopics).some((member) => matchesSessionQuery(member, this._sessQuery)),
+        )
+      : tree.roots;
+    if (matchingRoots.length === 0) {
       render(html`<div class="sched-empty">${tr('sched.noSessions')}</div>`, this._listHost);
+      this._topicRows.syncOpenMenu();
       return;
     }
-    const activeId = this._ctx.topics.active()?.id;
+    const activeId = this._ctx.topics.active()?.id ?? '';
     const nowMs = this._now();
-    const groups = groupScheduledSessions(sessions, activeId, this._unreadOf, nowMs);
+    const groups = groupScheduledSessions(
+      matchingRoots as unknown as readonly TopicInfo[],
+      activeId || undefined,
+      this._unreadOf,
+      nowMs,
+    );
+    for (const g of groups) {
+      for (const rootInfo of g.items) {
+        for (const sub of subtreeOf(rootInfo.id, sessTopics).slice(1)) {
+          if (sub.id === activeId) g.current = true;
+          g.unread += this._unreadOf(sub as unknown as TopicInfo);
+          if (sub.running) g.running++;
+          if (sub.asking) g.asking++;
+        }
+      }
+    }
+    const renderCtx = buildTopicRowRenderContext({
+      activeTopicId: activeId,
+      topics: allTopics,
+      rowMenuKey: this._topicRows.getOpenMenuKey(),
+      icons: resolveTopicIcons(this._deps.getIcons?.()),
+      unreadOf: (t) => this._unreadOf(t as unknown as TopicInfo),
+      offSince: this._deps.offSince,
+      offTitle: this._deps.offTitle,
+      now: nowMs,
+    });
+    const foldState: Record<string, boolean> = this._sessQuery
+      ? Object.fromEntries(sessTopics.map((t) => [t.id, false]))
+      : this._sessFolded;
     render(
-      html`<div class="fh-schedules-session-list">
+      html`<div class="fh-schedules-session-list wb-topics-list">
         ${groups.map((g, idx) => {
           const open = g.current || (this._sessGroups[g.key] ?? idx === 0);
+          const walker = createTreeWalker(tree, activeId, foldState);
+          for (const rootInfo of g.items) {
+            const rootTopic = renderCtx.topicById(rootInfo.id);
+            if (rootTopic) walker.walk(rootTopic, 0);
+          }
           return renderSessionGroup(
             g,
-            depthMap,
+            walker.rows,
+            renderCtx,
             open,
-            activeId,
-            this._unreadOf,
-            nowMs,
             (key) => {
               const prev = this._sessGroups[key];
               this._sessGroups[key] = prev === undefined ? false : !prev;
               this._ctx.storage.set(SESS_GROUPS_STORAGE_KEY, this._sessGroups);
               this._paintBody();
             },
-            (id) => this._ctx.topics.open(id),
           );
         })}
       </div>`,
       this._listHost,
     );
+    this._topicRows.syncOpenMenu();
+    this._topicRows.armAgeTick();
   }
 }
 

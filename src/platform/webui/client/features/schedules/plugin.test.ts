@@ -290,7 +290,9 @@ describe('features/schedules plugin', () => {
     // Switches segmented tab to Sessions and opens scheduled session topic.
     const sessionsSeg = view.element.querySelector<HTMLButtonElement>('[data-seg-value="sessions"]')!;
     sessionsSeg.click();
-    const sessRow = view.element.querySelector<HTMLElement>('[data-sess="sess-1"]')!;
+    const sessWrap = view.element.querySelector<HTMLElement>('.wb-topic-swipe-wrap[data-swipe-wrap="sess-1"]')!;
+    expect(sessWrap).not.toBeNull();
+    const sessRow = sessWrap.querySelector<HTMLElement>('.wb-topic-row[data-topic="sess-1"]')!;
     expect(sessRow).not.toBeNull();
     sessRow.click();
     expect(openTopic).toHaveBeenCalledWith('sess-1');
@@ -541,6 +543,102 @@ describe('features/schedules plugin', () => {
         'task-1',
       ]);
     } finally {
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+  });
+
+  it('renders scheduled sessions and task detail sessions with shared wb-topic-swipe-wrap component, menus, swipe actions, and sub-agent folding', async () => {
+    const onStarTopic = vi.fn();
+    const onEndTopic = vi.fn();
+    const menuAction = vi.fn();
+    const { registry, events, manager, openTopic } = makeHarness({
+      topicsList: [
+        { id: 'topic-main', title: 'Main Workspace', lastAt: 1700000000000 },
+        {
+          id: 'sess-1',
+          title: 'nightly-ci-report #3',
+          lastAt: 1700000000000,
+          scheduled: true,
+          task: 'task-1',
+          live: true,
+          msgCount: 4,
+        },
+        {
+          id: 'sess-1-sub',
+          title: 'Sub-agent worker',
+          parent: 'sess-1',
+          lastAt: 1700000000500,
+          live: true,
+        },
+      ],
+    });
+    registry.registerMenu('topic.row', {
+      id: 'topics.testAction',
+      label: 'Custom Action',
+      group: '1_primary',
+      order: 10,
+      run: (target: unknown) => {
+        menuAction(target);
+      },
+    });
+    manager.register(
+      createSchedulesPlugin({
+        now: () => 1700000100000,
+        registry,
+        onStarTopic,
+        onEndTopic,
+      }),
+      { builtin: true },
+    );
+    await manager.activateAll();
+
+    const view = registry.getView('schedules')!.component();
+    const editor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(view.element);
+    document.body.appendChild(editor.element);
+    view.init(undefined, makePanelInitContext('schedules').ctx);
+    editor.init({ id: 'task-1', mode: 'view' }, makePanelInitContext('schedule:task-1').ctx);
+    await flushMicrotasks();
+
+    try {
+      // Sidebar Sessions tab uses shared wb-topic-swipe-wrap + sub-agent folding + swipe + context menu.
+      view.element.querySelector<HTMLButtonElement>('[data-seg-value="sessions"]')!.click();
+      const listEl = view.element.querySelector<HTMLElement>('.fh-schedules-session-list.wb-topics-list')!;
+      expect(listEl).not.toBeNull();
+      expect(listEl.querySelector('.wb-topic-swipe-wrap[data-swipe-wrap="sess-1"]')).not.toBeNull();
+      // Sub-agent is folded by default until [data-fold] is clicked.
+      expect(listEl.querySelector('[data-topic="sess-1-sub"]')).toBeNull();
+      listEl.querySelector<HTMLButtonElement>('[data-fold="sess-1"]')!.click();
+      expect(listEl.querySelector('.wb-topic-swipe-wrap[data-swipe-wrap="sess-1-sub"]')).not.toBeNull();
+
+      // Swipe star & stop buttons invoke callbacks.
+      listEl.querySelector<HTMLButtonElement>('[data-swipe-act="star"][data-swipe-id="sess-1"]')!.click();
+      expect(onStarTopic).toHaveBeenCalledWith('sess-1', true);
+      listEl.querySelector<HTMLButtonElement>('[data-swipe-act="stop"][data-swipe-id="sess-1"]')!.click();
+      expect(onEndTopic).toHaveBeenCalledWith('sess-1');
+
+      // Row ⋯ button opens shared topic.row menu.
+      listEl.querySelector<HTMLButtonElement>('[data-rm="sess:sess-1"]')!.click();
+      const menuBtn = document.body.querySelector<HTMLButtonElement>('.wb-topic-row-menu [data-menu-id="topics.testAction"]')!;
+      expect(menuBtn).not.toBeNull();
+      menuBtn.click();
+      expect(menuAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'sess-1' }));
+
+      // Task detail editor Sessions card also uses shared wb-topic-swipe-wrap + menu + click open.
+      const cardList = editor.element.querySelector<HTMLElement>('.tp-topics.wb-topics-list')!;
+      expect(cardList).not.toBeNull();
+      const cardWrap = cardList.querySelector<HTMLElement>('.wb-topic-swipe-wrap[data-swipe-wrap="sess-1"]')!;
+      expect(cardWrap).not.toBeNull();
+      cardWrap.querySelector<HTMLElement>('.wb-topic-row[data-topic="sess-1"]')!.click();
+      expect(openTopic).toHaveBeenCalledWith('sess-1');
+
+      cardList.querySelector<HTMLButtonElement>('[data-rm="tp:sess-1"]')!.click();
+      expect(document.body.querySelector('.wb-topic-row-menu [data-menu-id="topics.testAction"]')).not.toBeNull();
+    } finally {
+      editor.dispose();
       view.dispose();
       manager.dispose();
       events.dispose();

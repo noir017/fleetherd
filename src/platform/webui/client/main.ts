@@ -1261,11 +1261,24 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
     },
     schedules: {
       overlays,
+      registry,
+      getIcons: () => icons.icon,
       unreadOf: (t) => rt.readsService.unreadOf(t as unknown as Topic),
       markAllRead: async (list) => {
         await rt.readsService.markAllRead(list as unknown as Topic[], tr('topic.nounPlural'), (msg) =>
           console.warn('[schedules]', msg),
         );
+      },
+      canOpenInNewTab: () => shell.getMode() === 'desktop',
+      onStarTopic: async (id, nextStarred) => {
+        await post('api/topics/star', { topic: id, starred: nextStarred }, 0);
+      },
+      onEndTopic: async (id) => {
+        const ids = subtreeOf(id, state.topics)
+          .filter((t) => Boolean(t.live))
+          .map((t) => t.id);
+        if (ids.length === 0) return;
+        await post('api/topics/kill', { topic: id, topics: ids }, 0);
       },
       onBadgeChange: () => registry.refreshActivityBadges(),
     },

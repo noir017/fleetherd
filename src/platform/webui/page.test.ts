@@ -25,6 +25,7 @@ const TRANSCRIPT_MARKUP_SOURCE = fs.readFileSync(
   'utf8',
 );
 const TOPICS_PLUGIN_SOURCE = fs.readFileSync(path.join(clientDir, 'features', 'topics', 'plugin.ts'), 'utf8');
+const TOPIC_ROW_LIST_SOURCE = fs.readFileSync(path.join(clientDir, 'features', 'topics', 'topic-row-list.ts'), 'utf8');
 const SCHEDULES_PLUGIN_SOURCE = fs.readFileSync(path.join(clientDir, 'features', 'schedules', 'plugin.ts'), 'utf8');
 const STATUS_PLUGIN_SOURCE = fs.readFileSync(path.join(clientDir, 'features', 'status', 'plugin.ts'), 'utf8');
 const COMPOSER_ATTACHMENTS_SOURCE = fs.readFileSync(
@@ -215,7 +216,7 @@ describe('webui page', () => {
     expect(html).toContain('id="workbench-root"');
     expect(SHELL_SOURCE).toContain('attachRegistry');
     expect(SHELL_SOURCE).not.toContain('aa_workbench');
-    expect(TOPICS_PLUGIN_SOURCE).toContain("closest('[data-topic]')");
+    expect(TOPIC_ROW_LIST_SOURCE).toContain("closest('[data-topic]')");
     expect(html).toContain('topic-badge');
     expect(html).toContain('topic-dot');
     expect(html).toContain('.topic-item.idle');

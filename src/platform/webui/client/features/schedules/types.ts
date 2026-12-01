@@ -7,7 +7,9 @@ import type {
 import type { ScheduleTargetRequest } from '../../../protocol.js';
 import type { MenuEntry } from '../../components/index.js';
 import type { MenuLocation, TopicInfo, ViewContribution } from '../../plugins/api.js';
+import type { ContributionRegistry, ResolvedMenuItem } from '../../plugins/registry.js';
 import type { OverlayManager } from '../../services/overlays.js';
+import type { TopicIcons } from '../topics/types.js';
 
 export type SchedulePanelComponent = ReturnType<ViewContribution['component']>;
 export type SchedulePanelInitContext = Parameters<SchedulePanelComponent['init']>[1];
@@ -72,11 +74,19 @@ export interface ScheduleFormResponse {
 
 export interface SchedulesPluginDeps {
   readonly overlays?: OverlayManager;
+  readonly registry?: Pick<ContributionRegistry, 'listMenuGroups'>;
+  readonly getMenuGroups?: (where: MenuLocation, target: unknown) => readonly (readonly ResolvedMenuItem[])[];
+  readonly getIcons?: () => Partial<TopicIcons>;
   readonly doc?: Document;
   readonly win?: Window;
   readonly now?: () => number;
   readonly unreadOf?: (topic: TopicInfo) => number;
   readonly markAllRead?: (topics: readonly TopicInfo[]) => void | Promise<void>;
+  readonly offSince?: (host: string) => number;
+  readonly offTitle?: (host: string) => string;
+  readonly canOpenInNewTab?: () => boolean;
+  readonly onStarTopic?: (id: string, nextStarred: boolean) => void | Promise<void>;
+  readonly onEndTopic?: (id: string) => void | Promise<void>;
   readonly resolveMenuEntries?: (where: MenuLocation, target: unknown) => readonly MenuEntry[];
   readonly onBadgeChange?: () => void;
   readonly onOp?: (id: string, action: SchedulePanelAction) => void;

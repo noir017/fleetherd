@@ -1,10 +1,8 @@
 import { addDisposableListener } from '../../base/dom.js';
-import { icon } from '../../../icons.js';
 import { DisposableStore } from '../../base/lifecycle.js';
 import {
   createActionBar,
   createFilterBar,
-  createMenu,
   createSegmented,
   createSidebarActionBarHost,
   openConfirmDialog,
@@ -13,8 +11,6 @@ import {
   type FilterBarController,
   type FilterBarGroup as ComponentFilterBarGroup,
   type FilterBarOption as ComponentFilterBarOption,
-  type MenuController,
-  type MenuEntry,
   type SegmentedController,
   type SidebarActionBarHost,
   type SidebarActionBarVisibilityApi,
@@ -24,7 +20,6 @@ import {
   type DomListBatchAction,
   type DomListNavigationController,
 } from '../../components/list/index.js';
-import { escapeAttrValue } from '../../components/shared.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import {
   definePlugin,
@@ -38,13 +33,15 @@ import {
 import type { ContributionRegistry, ResolvedMenuItem } from '../../plugins/registry.js';
 import { text } from '../../services/api.js';
 import type { OverlayManager } from '../../services/overlays.js';
-import { createAgeTicker } from './age.js';
-import { createTopicGestures, type TopicGesturesController } from './gestures.js';
 import { createTopicPrefetcher, type TopicPrefetchDeps, type TopicPrefetcher } from './prefetch.js';
-import { wbTopicRowHtml } from './row-render.js';
-import { createTopicRowSheet, type TopicRowSheetController } from './row-sheet.js';
 import {
-  agentOf,
+  createTopicRowInteraction,
+  resolveTopicIcons,
+  resolveTopicIconSvg,
+  wbTopicRowHtml,
+  type TopicRowInteractionController,
+} from './topic-row-list.js';
+import {
   buildTabForest,
   buildTopicFilterGroups,
   buildTopicForest,
@@ -93,34 +90,6 @@ export interface TopicsPluginDeps {
   readonly now?: () => number;
 }
 
-const DEFAULT_ICONS: TopicIcons = {
-  more: icon('more'),
-  star: icon('star'),
-  chevronRight: icon('chevronRight'),
-  chevronDown: icon('chevronDown'),
-  fork: icon('fork'),
-  offline: icon('offline'),
-  search: icon('search'),
-  cross: icon('cross'),
-  filter: icon('filter'),
-  sort: icon('sort'),
-  arrowUp: icon('arrowUp'),
-  arrowDown: icon('arrowDown'),
-  copy: icon('copy'),
-  power: icon('power'),
-  trash: icon('trash'),
-  pause: icon('pause'),
-  play: icon('play'),
-  clock: icon('clock'),
-  pencil: icon('pencil'),
-  plus: icon('plus'),
-  check: icon('check'),
-  bell: icon('bell'),
-  dot: icon('dot'),
-  globe: icon('globe'),
-  expand: icon('expand'),
-};
-
 function asElement(target: EventTarget | null): Element | null {
   return target && typeof (target as Element).closest === 'function' ? (target as Element) : null;
 }
@@ -134,13 +103,7 @@ function toTopic(info: TopicInfo): Topic {
 }
 
 function resolveIcons(deps: TopicsPluginDeps): TopicIcons {
-  const custom = deps.getIcons?.();
-  return custom ? { ...DEFAULT_ICONS, ...custom } : DEFAULT_ICONS;
-}
-
-function resolveIconSvg(icons: TopicIcons, name: string | undefined): string | undefined {
-  if (!name) return undefined;
-  return icons[name] ?? (name.startsWith('<svg') ? name : undefined);
+  return resolveTopicIcons(deps.getIcons?.());
 }
 
 function mapFilterGroups(
@@ -155,51 +118,10 @@ function mapFilterGroups(
       value: o.value,
       label: o.label,
       short: o.short,
-      icon: resolveIconSvg(icons, o.icon),
+      icon: resolveTopicIconSvg(icons, o.icon),
       count: o.count,
     })),
   }));
-}
-
-function toMenuEntries(
-  groups: readonly (readonly ResolvedMenuItem[])[],
-  target: Topic,
-  icons: TopicIcons,
-  topics: readonly Topic[],
-): MenuEntry[] {
-  const entries: MenuEntry[] = [];
-  let aliveSub = 0;
-  for (const child of subtreeOf(target.id, topics).slice(1)) {
-    if (child.live) aliveSub++;
-  }
-  for (let i = 0; i < groups.length; i++) {
-    const group = groups[i];
-    if (!group || group.length === 0) continue;
-    if (entries.length > 0) entries.push({ kind: 'separator' });
-    for (const resolved of group) {
-      const item = resolved.item;
-      let label = item.label;
-      let title = resolved.disabledReason ?? item.title;
-      if (item.id === 'topics.endAgent' && aliveSub > 0 && !resolved.disabled) {
-        label = tr(aliveSub === 1 ? 'topic.endAgentSub' : 'topic.endAgentSubs', { count: aliveSub });
-        title = tr(aliveSub === 1 ? 'topic.endAgentSubTitle' : 'topic.endAgentSubsTitle', { count: aliveSub });
-      }
-      entries.push({
-        kind: 'item',
-        id: item.id,
-        label,
-        icon: resolveIconSvg(icons, item.icon),
-        shortcut: item.id === 'topics.openInNewTab' ? 'Ctrl' : undefined,
-        title,
-        disabled: resolved.disabled,
-        danger: item.danger,
-        onSelect: () => {
-          void item.run(target);
-        },
-      });
-    }
-  }
-  return entries;
 }
 
 interface TopicsRuntime {
@@ -340,23 +262,6 @@ async function confirmAction(
     overlays: rt.deps.overlays,
     doc: rt.doc,
   });
-}
-
-function topicSheetSubtitle(t: Topic, topics: readonly Topic[]): string {
-  const parts: string[] = [];
-  const agent = agentOf(t);
-  if (agent) parts.push(agent.label);
-  if (t.dir) parts.push(t.dir.host ? `${t.dir.host} · ${t.dir.name}` : t.dir.name);
-  const running = rowRunning(t, topics);
-  const state = t.asking
-    ? tr('topic.awaitingYou')
-    : running
-      ? tr('topic.running')
-      : t.stage === 'failed'
-        ? tr('topic.failed')
-        : tr('topics.statusIdle');
-  parts.push(state);
-  return parts.join(' · ');
 }
 
 function groupKeyForRow(
@@ -588,16 +493,11 @@ class TopicsViewPanel implements TopicsViewInstance {
   private readonly batchBarHost: HTMLElement;
   private readonly listEl: HTMLElement;
   private readonly listeners = new DisposableStore();
-  private readonly ageTicker: ReturnType<typeof createAgeTicker>;
   private readonly segmented: SegmentedController;
   private readonly actionBar: ActionBarController;
   private readonly filterBar: FilterBarController;
-  private readonly menu: MenuController;
-  private readonly rowSheet: TopicRowSheetController;
-  private readonly gestures: TopicGesturesController;
+  private readonly topicRows: TopicRowInteractionController;
   private readonly listNav: DomListNavigationController;
-  private menuKey: string | null = null;
-  private menuPointAnchor = false;
   private disposed = false;
   private panelVisible = true;
   private actionBarHost: SidebarActionBarHost | null = null;
@@ -642,7 +542,6 @@ class TopicsViewPanel implements TopicsViewInstance {
     this.element.appendChild(this.batchBarHost);
     this.element.appendChild(this.listEl);
 
-    this.ageTicker = createAgeTicker(doc, rt.nowFn);
     const icons = rt.getIcons();
     this.segmented = createSegmented(
       {
@@ -685,27 +584,23 @@ class TopicsViewPanel implements TopicsViewInstance {
     );
     filterHost.appendChild(this.filterBar.el);
 
-    this.menu = createMenu({
-      doc,
-      win,
-      overlays: rt.deps.overlays,
-      align: 'end',
-      className: 'wb-topic-row-menu',
-      onClose: () => {
-        this.menuKey = null;
-        this.menuPointAnchor = false;
-      },
-    });
-    this.rowSheet = createTopicRowSheet({
-      doc,
-      overlays: rt.deps.overlays,
-    });
-    this.gestures = createTopicGestures({
+    this.topicRows = createTopicRowInteraction({
       container: this.listEl,
+      menuPrefix: 'topic',
       doc,
       win,
-      isMobile: () => this.isMobileMode(),
-      onLongPress: (topicId) => this.openRowSheet(topicId),
+      overlays: rt.deps.overlays,
+      nowFn: rt.nowFn,
+      getTopics: () => rt.getTopics(),
+      topicById: (id) => rt.topicById(id),
+      getIcons: () => rt.getIcons(),
+      getMenuGroups: (where, target) => rt.getMenuGroups(where, target),
+      canOpenInNewTab: rt.deps.canOpenInNewTab,
+      isBatchMode: () => this.listNav.isBatchMode(),
+      onOpenInNewTab: (id) => rt.ctx.editors.open('topic', { topicId: id }, { preview: false }),
+      onToggleFold: (id) => rt.toggleFold(id),
+      onStarTopic: (id, nextStarred) => starTopicById(rt, id, nextStarred),
+      onEndTopic: (id) => endTopicById(rt, id),
     });
     this.listNav = attachListNavigation({
       container: this.listEl,
@@ -716,141 +611,20 @@ class TopicsViewPanel implements TopicsViewInstance {
       ctrlSelect: false,
       getBatchActions: (ids) => buildTopicsBatchActions(this.rt, ids, () => this.listNav.clearSelection()),
       onActivate: (id) => {
-        if (this.gestures.consumeSuppressedClick()) return;
-        if (this.gestures.getOpenId()) {
-          this.gestures.closeAll();
-          return;
-        }
+        if (this.topicRows.consumeSuppressedClick()) return;
+        if (this.topicRows.closeGesturesIfOpen()) return;
         this.rt.openTopic(id);
       },
     });
-    this.bindEvents();
-  }
-
-  private isMobileMode(): boolean {
-    if (this.element.closest('[data-wb-mode="mobile"]')) return true;
-    return this.rt.win.innerWidth > 0 && this.rt.win.innerWidth < 640;
-  }
-
-  private bindEvents(): void {
-    this.listeners.add(this.ageTicker.attach());
-    this.listeners.add(addDisposableListener(this.listEl, 'click', (e) => this.handleListClick(e)));
-    this.listeners.add(addDisposableListener(this.listEl, 'contextmenu', (e) => this.handleContextMenu(e)));
-  }
-
-  private handleListClick(e: MouseEvent): void {
-    const el = asElement(e.target);
-    if (!el) return;
-    const swipeBtn = el.closest<HTMLButtonElement>('[data-swipe-act]');
-    if (swipeBtn) {
-      e.stopPropagation();
-      if (swipeBtn.disabled) return;
-      const act = swipeBtn.getAttribute('data-swipe-act');
-      const id = swipeBtn.getAttribute('data-swipe-id');
-      this.gestures.closeAll();
-      if (id && act) this.handleSwipeAction(id, act);
-      return;
-    }
-    if (el.closest('[data-filter-clear]')) {
-      e.stopPropagation();
-      this.filterBar.clear();
-      return;
-    }
-    const more = el.closest<HTMLElement>('[data-rm]');
-    if (more) {
-      e.stopPropagation();
-      const raw = more.getAttribute('data-rm') ?? '';
-      const id = raw.startsWith('topic:') ? raw.slice('topic:'.length) : raw;
-      if (id) {
-        if (this.isMobileMode()) this.openRowSheet(id);
-        else this.openContextMenu(id, more);
-      }
-      return;
-    }
-    const fold = el.closest('[data-fold]');
-    if (fold) {
-      e.stopPropagation();
-      const foldId = fold.getAttribute('data-fold');
-      if (foldId) this.rt.toggleFold(foldId);
-      return;
-    }
-    this.openNewTabOnCtrlClick(e, el);
-  }
-
-  private openNewTabOnCtrlClick(e: MouseEvent, el: Element): void {
-    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || this.listNav.isBatchMode()) return;
-    if (this.rt.deps.canOpenInNewTab && !this.rt.deps.canOpenInNewTab()) return;
-    const id = el.closest<HTMLElement>('[data-topic]')?.getAttribute('data-topic');
-    if (!id) return;
-    e.stopPropagation();
-    this.rt.ctx.editors.open('topic', { topicId: id }, { preview: false });
-  }
-
-  private handleSwipeAction(topicId: string, action: string): void {
-    const topic = this.rt.topicById(topicId);
-    if (!topic) return;
-    if (action === 'star') {
-      void starTopicById(this.rt, topicId, !topic.starred);
-      return;
-    }
-    if (action === 'more') {
-      this.openRowSheet(topicId);
-      return;
-    }
-    if (action === 'stop') {
-      const hasLive = subtreeOf(topicId, this.rt.getTopics()).some((t) => Boolean(t.live));
-      if (!hasLive) return;
-      void endTopicById(this.rt, topicId);
-    }
-  }
-
-  private openRowSheet(topicId: string): void {
-    const topic = this.rt.topicById(topicId);
-    if (!topic) return;
-    const entries = toMenuEntries(
-      this.rt.getMenuGroups('topic.row', topic),
-      topic,
-      this.rt.getIcons(),
-      this.rt.getTopics(),
+    this.listeners.add(
+      addDisposableListener(this.listEl, 'click', (e) => {
+        const el = asElement(e.target);
+        if (el?.closest('[data-filter-clear]')) {
+          e.stopPropagation();
+          this.filterBar.clear();
+        }
+      }),
     );
-    if (entries.length === 0) return;
-    const title = topic.title || tr('topics.newPlaceholderTitle');
-    const subtitle = topicSheetSubtitle(topic, this.rt.getTopics());
-    this.rowSheet.open({ title, subtitle }, entries);
-  }
-
-  private handleContextMenu(e: MouseEvent): void {
-    const id = asElement(e.target)?.closest('[data-topic]')?.getAttribute('data-topic');
-    if (!id) return;
-    e.preventDefault();
-    if (this.isMobileMode()) {
-      this.openRowSheet(id);
-      return;
-    }
-    this.openContextMenu(id, { x: e.clientX, y: e.clientY });
-  }
-
-  private openContextMenu(
-    topicId: string,
-    anchor: HTMLElement | { readonly x: number; readonly y: number },
-  ): void {
-    const topic = this.rt.topicById(topicId);
-    if (!topic) return;
-    const key = `topic:${topicId}`;
-    if (this.menu.isOpen() && this.menuKey === key && !('x' in anchor)) {
-      this.menu.close(true);
-      return;
-    }
-    const entries = toMenuEntries(
-      this.rt.getMenuGroups('topic.row', topic),
-      topic,
-      this.rt.getIcons(),
-      this.rt.getTopics(),
-    );
-    if (entries.length === 0) return;
-    this.menuKey = key;
-    this.menuPointAnchor = 'x' in anchor;
-    this.menu.open(anchor, entries);
   }
 
   init(params?: unknown, panelCtx?: { readonly api?: SidebarActionBarVisibilityApi }): void {
@@ -929,7 +703,7 @@ class TopicsViewPanel implements TopicsViewInstance {
       this.filterBar.setGroups(mapFilterGroups(fg.groups, currentIcons));
     }
 
-    const openKey = this.menu.isOpen() ? this.menuKey : null;
+    const openKey = this.topicRows.getOpenMenuKey();
     const rendered = renderTopicRowsHtml(
       this.rt,
       tabForest,
@@ -943,26 +717,9 @@ class TopicsViewPanel implements TopicsViewInstance {
     if (rendered.html !== this.lastListHtml) {
       this.applyRenderedList(rendered.html, rendered.items);
       this.listNav.sync();
-      this.ageTicker.armAgeTick();
+      this.topicRows.armAgeTick();
     }
-    this.syncOpenMenu();
-  }
-
-  private syncOpenMenu(): void {
-    if (!this.menu.isOpen() || !this.menuKey) return;
-    const id = this.menuKey.startsWith('topic:') ? this.menuKey.slice('topic:'.length) : this.menuKey;
-    if (this.menuPointAnchor) {
-      if (!this.listEl.querySelector(`[data-topic="${escapeAttrValue(id)}"]`)) {
-        this.menu.close(false);
-      }
-      return;
-    }
-    const anchor = this.listEl.querySelector<HTMLElement>(`[data-rm="${escapeAttrValue(this.menuKey)}"]`);
-    if (!anchor) {
-      this.menu.close(false);
-      return;
-    }
-    this.menu.setAnchor(anchor);
+    this.topicRows.syncOpenMenu();
   }
 
   private applyRenderedList(html: string, items: readonly RenderedTopicItem[]): void {
@@ -1003,7 +760,7 @@ class TopicsViewPanel implements TopicsViewInstance {
     this.mobileTitleEl.textContent = tr('sidebar.topics');
     this.filterBar.refreshI18n(tr('sidebar.searchTopics'));
     this.paint();
-    this.ageTicker.paintAges();
+    this.topicRows.paintAges();
   }
 
   dispose(): void {
@@ -1011,13 +768,10 @@ class TopicsViewPanel implements TopicsViewInstance {
     this.disposed = true;
     this.rt.views.delete(this);
     this.listNav.dispose();
-    this.gestures.dispose();
-    this.rowSheet.dispose();
-    this.menu.dispose();
+    this.topicRows.dispose();
     this.filterBar.dispose();
     this.actionBar.dispose();
     this.segmented.dispose();
-    this.ageTicker.dispose();
     this.listeners.dispose();
     this.element.remove();
   }
