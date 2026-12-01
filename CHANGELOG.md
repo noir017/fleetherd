@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.60.0] - 2026-12-01
+
 ### Added
 
 - **Per-project local instructions and preloaded skills for `connect` agents.** The gateway now
