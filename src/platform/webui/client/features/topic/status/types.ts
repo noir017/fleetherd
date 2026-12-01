@@ -1,7 +1,7 @@
-import type { AgentStatus, QuotaPool, SessionOption, StatusOption, StatusPermissions } from '../../../../../../types.js';
+import type { AgentStatus, QuotaPool, SessionOption, StatusGoal, StatusOption, StatusPermissions } from '../../../../../../types.js';
 import type { WebPendingItem } from '../../../../protocol.js';
 
-export type { AgentStatus, QuotaPool, SessionOption, StatusOption, StatusPermissions, WebPendingItem };
+export type { AgentStatus, QuotaPool, SessionOption, StatusGoal, StatusOption, StatusPermissions, WebPendingItem };
 
 export type PendingReason = 'sending' | 'tool' | 'delay' | 'turn';
 
@@ -18,6 +18,7 @@ export interface StatusIcons {
   readonly bolt: string;
   readonly undo: string;
   readonly check: string;
+  readonly goal?: string;
 }
 
 export interface ModelOptionItem {

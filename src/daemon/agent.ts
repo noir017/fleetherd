@@ -1,6 +1,7 @@
 import type {
   AgentCommand,
   AgentElicitation,
+  AgentGoal,
   AgentPermissionRequest,
   EffortSelector,
   ElicitAnswer,
@@ -126,6 +127,17 @@ export interface AgentStreamHandlers {
    * answer) says so in the log rather than failing the turn.
    */
   onImage?(image: AgentImage): void;
+  /**
+   * The goal the agent is pursuing changed (claude's `/goal`, daemon/claude-goal.ts); `null` when it
+   * was cleared. A full snapshot each time, like onUsage. For the status strip only.
+   */
+  onGoal?(goal: AgentGoal | null): void;
+  /**
+   * A piece of the agent's thinking (ACP `agent_thought_chunk`), shown as a folded row in the tool
+   * bubble. Given only by a render whose platform shows thoughts (PlatformCapabilities.thoughts);
+   * absent, a thought is dropped where it is read and nothing else about the turn changes.
+   */
+  onThought?(delta: string): void;
 }
 
 /** One picture an agent sent back (AgentStreamHandlers.onImage). */

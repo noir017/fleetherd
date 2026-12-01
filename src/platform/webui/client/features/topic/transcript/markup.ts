@@ -67,10 +67,12 @@ export function foldLines(
 ): string {
   const st = opened[key];
   let i = 0;
-  return html.replace(/<div class="tl">/g, () => {
-    const n = i++;
-    return `<div class="tl${lineOpen(st, n) ? ' open' : ''}" data-i="${n}">`;
-  });
+  return html
+    .replace(/<div class="tl">/g, () => {
+      const n = i++;
+      return `<div class="tl${lineOpen(st, n) ? ' open' : ''}" data-i="${n}">`;
+    })
+    .replace(/<span class="tl-k"><\/span>/g, () => `<span class="tl-k">${text(tr('msg.thought'))}</span>`);
 }
 
 export function allToggle(

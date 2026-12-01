@@ -5,6 +5,32 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The web UI shows the goal the agent is pursuing.** Claude Code's `/goal`, typed as an ordinary
+  message, already reached the agent as it stood; what it set was reported by claude-agent-acp on
+  every change and dropped by the gateway. A thin bar above the status line now names the goal, how
+  it stands (pursuing, set, paused, blocked, limited), how many times the agent has checked it, and
+  the time spent on it — counted only while it is active and a turn runs, the way Orca counts it —
+  and is gone once the goal is met or cleared. It is part of the topic's status, so a page that
+  reconnects gets it with the rest. Read-only: the goal is the agent's to change, so there is no
+  button that sets or clears one, and chat platforms are unchanged.
+- **The web UI shows the agent's thinking, folded into its tool bubble.** A harness's thought
+  (`agent_thought_chunk`) was read and thrown away. It is now a row of the tool bubble, marked
+  Thought, folded to one line like a tool call and opened on a click — T3 Code's and Orca's
+  arrangement — streaming in at the reply's own pace and kept to its last 16 KB. A subagent's
+  thinking stays out, as its reply does. Only the web UI asks for it; on every chat platform the
+  messages a turn sends are byte for byte what they were, and neither the conversation library nor
+  `fetch-messages` carries it.
+
+### Changed
+
+- **`/btw` on opencode waits for the running turn instead of refusing.** Its fork, taken mid-turn,
+  carries on with that turn and repeats its commands, so a side question sent while a turn ran was
+  turned away with "ask again". It is now queued, with a note saying so under the question, and asked
+  as it was put the moment the turn ends; `/stop`, or the conversation ending first, drops it and says
+  that too. agy, which declares no fork, still refuses it.
+
 ## [3.58.0] - 2026-12-01
 
 ### Added

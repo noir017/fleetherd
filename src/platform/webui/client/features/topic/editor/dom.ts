@@ -253,6 +253,12 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   subagentTrayEl.setAttribute('role', 'region');
   subagentTrayEl.setAttribute('aria-label', tr('subagents.aria'));
 
+  const goalEl = el(doc, 'div', 'wb-topic-goal');
+  assignIdIfAbsent(doc, goalEl, 'goal');
+  goalEl.hidden = true;
+  goalEl.setAttribute('role', 'button');
+  goalEl.setAttribute('aria-expanded', 'false');
+
   const statusRowEl = el(doc, 'div', 'wb-topic-status-row');
   const statusEl = el(doc, 'div', 'wb-topic-status status');
   assignIdIfAbsent(doc, statusEl, 'status');
@@ -281,6 +287,7 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   barEl.append(
     pendingQueueEl,
     machineNoteEl,
+    goalEl,
     subagentTrayEl,
     statusRowEl,
     popups.btwBox,
@@ -303,6 +310,7 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
     pendingQueueEl,
     machineNoteEl,
     subagentTrayEl,
+    goalEl,
     statusRowEl,
     statusEl,
     dirEl,

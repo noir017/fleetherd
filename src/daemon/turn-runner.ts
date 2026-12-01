@@ -15,6 +15,7 @@ import type {
   InboundMessage,
   MessageRef,
   QuotaPool,
+  AgentGoal,
   SessionOption,
   SteerOutcome,
   ToolEvent,
@@ -278,6 +279,8 @@ export interface TurnRunnerDeps {
   recordEffort?(id: ConversationId, effort: string | undefined): void;
   recordOptions?(id: ConversationId, options: SessionOption[]): void;
   recordQuota?(id: ConversationId, pools: QuotaPool[]): void;
+  /** The goal the agent reported (AgentStreamHandlers.onGoal), for the status strip alone. */
+  recordGoal?(id: ConversationId, goal: AgentGoal | null): void;
   /**
    * Record that a turn ran to completion here.
    *
@@ -1256,6 +1259,18 @@ export class TurnRunner {
         });
       },
       onSubagentEnd: (parent, ok) => enqueue(() => cards.onSubagentEnd(parent, ok)),
+      // The agent's thinking, as a folded row in the tool bubble — given only where the platform
+      // shows one, so everywhere else translate drops it and the turn renders as it always did.
+      // Like a tool start, the bubble takes its place before anything written after it.
+      ...(platform.capabilities.thoughts
+        ? {
+            onThought: (delta: string) =>
+              enqueue(async () => {
+                tools.onThought(delta);
+                await tools.placed(BUBBLE_PLACEMENT_WAIT_MS);
+              }),
+          }
+        : {}),
       onSegmentBreak: () => {
         rollSegment(ref);
         // Tool→text boundary: finish the current (pre-tool) buffer, reset the tool segment, then start a
@@ -1296,6 +1311,7 @@ export class TurnRunner {
       onOptions: (options) => this.deps.recordOptions?.(conversationId, options),
       // Nothing per-turn reads quota — the footer has no field for it — so it goes straight through.
       onQuota: (pools) => this.deps.recordQuota?.(conversationId, pools),
+      onGoal: (goal) => this.deps.recordGoal?.(conversationId, goal),
       /**
        * An aside about this turn — the harness logged an error and is retrying.
        *
@@ -1398,6 +1414,12 @@ export class TurnRunner {
   }
 
   /** How this platform's tool bubbles are drawn — the reply's and every subagent card alike. */
+  /** Whether the lane a background burst would render in shows thoughts (PlatformCapabilities.thoughts). */
+  private showsThoughts(conversationId: ConversationId): boolean {
+    const target = this.deps.followUpTarget?.(conversationId);
+    return target !== undefined && this.platforms.get(target.platformId)?.capabilities.thoughts === true;
+  }
+
   private toolRendererOptions(platform: PlatformAdapter): ToolRendererOptions {
     return {
       mode: this.config.tools.mode,
@@ -1421,6 +1443,8 @@ export class TurnRunner {
       retryIntervalMs: this.config.tools.retryIntervalMs,
       maxRetryMs: this.config.tools.maxRetryMs,
       maxRetryAfterMs: this.config.outbound.maxRetryAfterMs,
+      // A thought streams in like the reply does, so it is repainted no more often than the reply is.
+      thoughtIntervalMs: this.config.stream.flushIntervalMs,
     };
   }
 
@@ -1681,7 +1705,7 @@ export class TurnRunner {
         }
         tried = false;
         facts = {};
-        return this.buildFollowUpHandlers(conversationId, open, () => render, facts);
+        return this.buildFollowUpHandlers(conversationId, open, () => render, facts, this.showsThoughts(conversationId));
       },
       close: (reason = 'done') => {
         const done = render;
@@ -1809,7 +1833,9 @@ export class TurnRunner {
     /** The open render, WITHOUT opening one — for events that must not cause a message. */
     peek: () => Render | undefined,
     /** Written on every model/effort report, so a message opened later still starts with them. */
-    facts: BurstFacts
+    facts: BurstFacts,
+    /** The lane's platform shows thoughts (PlatformCapabilities.thoughts); else none is taken. */
+    showsThoughts: boolean
   ): AgentStreamHandlers {
     const touch = (): void => this.deps.touch?.(conversationId);
     return {
@@ -1817,6 +1843,14 @@ export class TurnRunner {
         touch();
         open()?.handlers.onText(delta);
       },
+      ...(showsThoughts
+        ? {
+            onThought: (delta: string) => {
+              touch();
+              open()?.handlers.onThought?.(delta);
+            },
+          }
+        : {}),
       onToolStart: (evt) => {
         touch();
         open()?.handlers.onToolStart(evt);
@@ -1861,6 +1895,7 @@ export class TurnRunner {
       },
       onOptions: (options) => this.deps.recordOptions?.(conversationId, options),
       onQuota: (pools) => this.deps.recordQuota?.(conversationId, pools),
+      onGoal: (goal) => this.deps.recordGoal?.(conversationId, goal),
       // A background cycle's own failure, or a retry inside one (see session-failure.ts). Sent
       // straight to the lane rather than through open(): a notice is not output, and opening the
       // burst's message for it would post a follow-up marker over nothing. Unordered against a

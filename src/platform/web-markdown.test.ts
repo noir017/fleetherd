@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
-import { renderWebMarkdown, renderWebSubagent, renderWebToolLines, escapeHtml, inline } from './web-markdown.js';
+import { renderWebMarkdown, renderWebSubagent, renderWebToolLines, escapeHtml, inline, withoutThoughts } from './web-markdown.js';
+import { thoughtBlock } from '../core/tool-renderer.js';
 import { formatDuration, subagentHeader } from '../core/tool-renderer.js';
 import { icon } from './webui/icons.js';
 
@@ -594,5 +595,32 @@ describe('inline output is unchanged by the fast paths', () => {
     const t0 = performance.now();
     expect(inline(line)).toBe(line);
     expect(performance.now() - t0).toBeLessThan(1000);
+  });
+});
+
+describe('a thought in a tool bubble', () => {
+  const glyph = (g: string): string | undefined => (g === '💭' ? '<svg class="ic ic-bulb"></svg>' : undefined);
+
+  it('is one folded row like a tool line, escaped, with an empty label for the page to fill', () => {
+    const src = [thoughtBlock('Is <b>this</b> the store?\n```\nnot code\n```'), '💻 Bash: "ls"'].join('\n');
+    expect(renderWebToolLines(src, glyph)).toBe(
+      '<div class="tools">' +
+        '<div class="tl"><span class="tl-c tl-th"><svg class="ic ic-bulb"></svg><span class="tl-k"></span> Is &lt;b&gt;this&lt;/b&gt; the store?\n```\nnot code\n```</span></div>' +
+        '<div class="tl"><span class="tl-c">💻 Bash: &quot;ls&quot;</span></div>' +
+        '</div>'
+    );
+  });
+
+  it('holds a `~~~` line of its own text, and runs to the end when its closing fence was cut off', () => {
+    const html = renderWebToolLines(thoughtBlock('a\n~~~\nb'));
+    expect(html.match(/class="tl"/g)?.length).toBe(1);
+    expect(html).toContain('a\n~~~\nb');
+    expect(renderWebToolLines('~~~thought\nhalf a thou')).toContain('half a thou</span></div>');
+  });
+
+  it('is left out of what fetch-messages hands back, and nothing else is', () => {
+    const src = [thoughtBlock('one'), '💻 Bash: "ls" ✓ 5ms', thoughtBlock('two ~~~~ three')].join('\n');
+    expect(withoutThoughts(src)).toBe('💻 Bash: "ls" ✓ 5ms');
+    expect(withoutThoughts('📖 Read: "thought.md"')).toBe('📖 Read: "thought.md"');
   });
 });

@@ -24,6 +24,7 @@ import { buildInputPreview, isNonEmptyObject, stripCode, truncateToolName } from
 import { agyAcpToolLabel, agyMcpCall, agyMcpLabel, type AgyTurnWatch } from './agy-acp.js';
 import { readPromptRefusal, readSessionFailure, type SessionFailure } from './session-failure.js';
 import { readSubagentStamp } from './acp-native-subagents.js';
+import { readGoal } from './claude-goal.js';
 import { claudeRateLimitPools } from './claude-rate-limit.js';
 import { customOptionsOf, liveEffortName, liveModelName } from './agent-acp-options.js';
 
@@ -86,6 +87,7 @@ export function isResultUsage(update: SessionUpdate): boolean {
 export function isRenderableUpdate(update: SessionUpdate): boolean {
   switch (update.sessionUpdate) {
     case 'agent_message_chunk':
+    case 'agent_thought_chunk':
     case 'tool_call':
     case 'tool_call_update':
       return true;
@@ -680,18 +682,24 @@ export function translateUpdate(u: SessionUpdate, st: TurnState): void {
       ingestSessionInfo(u._meta, st);
       break;
 
-    // agent_thought_chunk / plan* / *_update etc.: not rendered.
+    case 'agent_thought_chunk':
+      ingestThought(u, st);
+      break;
+
+    // plan* / *_update etc.: not rendered.
     default:
       break;
   }
 }
 
-/** A failure record, or the end of a subagent as acp-native-subagents.ts relays it. */
+/** A failure record, the end of a subagent as acp-native-subagents.ts relays it, or a goal (claude-goal.ts). */
 function ingestSessionInfo(meta: unknown, st: TurnState): void {
   const failure = readSessionFailure(meta);
   if (failure) st.onSessionFailure?.(failure);
   const ended = readSubagentStamp(meta)?.ended;
   if (ended) st.handlers.onSubagentEnd?.(ended.parent, ended.state === 'completed');
+  const goal = readGoal(meta);
+  if (goal !== undefined) st.handlers.onGoal?.(goal);
 }
 
 /** The fields of a tool call (or of an update to one) the ledger keeps. */
@@ -727,6 +735,21 @@ function ingestText(u: Extract<SessionUpdate, { sessionUpdate: 'agent_message_ch
   if (id !== undefined) st.textMessageId = id;
   st.lastSegment = 'text';
   st.handlers.onText(text);
+}
+
+/**
+ * Forward a piece of the agent's thinking — only to a render that shows it (onThought, the web UI's
+ * alone), so everywhere else a thought changes nothing, not even where the reply's segments break.
+ * It joins the tool bubble, so after text it starts a segment the way a tool does. A subagent's is
+ * left out, as its text is (see ingestText).
+ */
+function ingestThought(u: Extract<SessionUpdate, { sessionUpdate: 'agent_thought_chunk' }>, st: TurnState): void {
+  const onThought = st.handlers.onThought;
+  if (!onThought || u.content.type !== 'text' || !u.content.text) return;
+  if (claudeAttribution(u._meta).parent) return;
+  if (st.lastSegment === 'text') st.handlers.onSegmentBreak();
+  st.lastSegment = 'tool';
+  onThought(u.content.text);
 }
 
 /**

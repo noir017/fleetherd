@@ -126,7 +126,7 @@ import type {
   VoiceTranscriber,
 } from '../workbench.js';
 import type { WebuiPlatformConfig } from '../../config/platform-schemas.js';
-import { escapeHtml, renderWebMarkdown, renderWebSubagent, renderWebToolLines } from '../web-markdown.js';
+import { escapeHtml, renderWebMarkdown, renderWebSubagent, renderWebToolLines, withoutThoughts } from '../web-markdown.js';
 import { toolGlyph } from './icons.js';
 import type {
   ClickRequest,
@@ -2857,7 +2857,7 @@ export class WebRoom {
       conversation: this.conversation(topicId),
       platformType: 'webui',
       messageId: s.msg.id,
-      content: s.text,
+      content: s.msg.kind === 'tools' ? withoutThoughts(s.text) : s.text,
       timestamp: s.msg.at,
       authorIsBot: !s.msg.own,
     }));

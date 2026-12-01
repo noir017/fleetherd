@@ -162,6 +162,7 @@ export class ConversationTurns {
       recordEffort: (id, effort) => ctx.status.effort(id, ctx.agents.peek(id)?.effortSelector?.()?.current ?? effort),
       recordOptions: (id, options) => ctx.status.options(id, options),
       recordQuota: (id, pools) => ctx.status.quota(id, pools),
+      recordGoal: (id, goal) => ctx.status.goal(id, goal),
       recordTool: (id, evt) => this.recordTool(id, evt),
       onToolActivity: (id, activeCount, finished) => {
         ctx.conversations.get(id)?.merger.setActiveTools(activeCount, finished);
@@ -187,8 +188,12 @@ export class ConversationTurns {
       recordTurnStart: (id) => {
         ctx.progress.started(id);
         this.outcomes.turnStarted(id);
+        ctx.status.turn(id, true);
       },
-      recordTurnEnd: (id, end) => this.recordTurnEnd(id, end),
+      recordTurnEnd: (id, end) => {
+        ctx.status.turn(id, false);
+        this.recordTurnEnd(id, end);
+      },
       recordPersonWords: (id, words) => ctx.hooks?.onPersonWords?.(id, words),
       takeUndelivered: (id) => this.failedInputs.take(id),
       keepFailedInput: (id, failure) => this.failedInputs.failed(id, failure),

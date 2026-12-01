@@ -1056,6 +1056,7 @@ function buildStatusDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId: (
   const session = getOrCreateSession(state, els.root);
   return {
     statusEl: els.statusEl,
+    goalEl: els.goalEl,
     pendingQueueEl: els.pendingQueueEl,
     modelPopEls: {
       modelPop: els.modelPop,

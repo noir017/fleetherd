@@ -2,6 +2,7 @@ import { addDisposableListener } from '../../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import { t as tr } from '../../../i18n/index.js';
 import { hasCountdown, renderBareStatus, statusSegments } from './format.js';
+import { createGoalBanner, type GoalBanner } from './goal.js';
 import { createModelPopController, EFFORT_OPT_ID, PERM_OPT_ID, type ModelPopElements } from './model-pop.js';
 import { createPendingQueueController } from './pending-queue.js';
 import type {
@@ -18,6 +19,7 @@ export * from './types.js';
 export * from './format.js';
 export * from './pending-queue.js';
 export * from './model-pop.js';
+export * from './goal.js';
 
 export const STATUS_TICK_MS = 30000;
 export const PEEK_DEBOUNCE_MS = 400;
@@ -25,6 +27,8 @@ const SCROLLERS = ['.st-who', '.st-info'] as const;
 
 export interface TopicStatusDeps {
   readonly statusEl: HTMLElement | null;
+  /** The goal banner above the strip (status/goal.ts); absent where the layout has none. */
+  readonly goalEl?: HTMLElement | null;
   readonly pendingQueueEl: HTMLElement | null;
   readonly modelPopEls: ModelPopElements;
   readonly doc?: Document;
@@ -84,6 +88,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   private readonly listeners = new DisposableStore();
   private readonly pop: ReturnType<typeof createModelPopController>;
   private readonly pendingQueue: ReturnType<typeof createPendingQueueController>;
+  private readonly goal: GoalBanner;
 
   private agentStatus: AgentStatus | null = null;
   private statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -141,6 +146,12 @@ class TopicStatusControllerImpl implements TopicStatusController {
       setNote: deps.setNote,
       fetchFn: deps.fetchFn,
       postFn: deps.postFn,
+    });
+    this.goal = createGoalBanner({
+      el: deps.goalEl ?? null,
+      doc: this.doc,
+      now: this.nowFn,
+      icon: () => deps.getIcons().goal ?? '',
     });
     this.pendingQueue = createPendingQueueController({
       pendingQueueEl: deps.pendingQueueEl,
@@ -300,6 +311,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.agentStatus = s || null;
     this.paintStatus();
     this.armStatusTick();
+    this.goal.set(this.agentStatus?.goal);
   }
 
   onMessageArrived(): void {
@@ -376,6 +388,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   onLocaleChange(): void {
     this.statusHtml = '';
     this.paintStatus();
+    this.goal.repaint();
     this.pop.refreshI18n();
   }
 
@@ -443,12 +456,14 @@ class TopicStatusControllerImpl implements TopicStatusController {
       addDisposableListener(this.doc, 'visibilitychange', () => {
         if (this.doc.visibilityState !== 'hidden') this.paintStatus();
         this.armStatusTick();
+        this.goal.repaint();
       }),
     );
   }
 
   dispose(): void {
     this.listeners.dispose();
+    this.goal.dispose();
     if (this.statusTimer) {
       clearInterval(this.statusTimer);
       this.statusTimer = null;

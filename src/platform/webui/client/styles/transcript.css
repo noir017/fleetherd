@@ -225,6 +225,9 @@
 .tl-s{flex:none;white-space:pre}
 .tl.open{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
 .tl.open .tl-c{white-space:inherit}
+/* The agent's thinking (web-markdown.ts takeThought): a row like a tool's, quieter, its label in front. */
+.tl-th{font-style:italic}
+.tl-k{font-style:normal;font-weight:600;margin-left:4px}
 /* "Show all" / "Collapse", sitting in the timestamp row: a control on every tool bubble, so it is
    dressed as dim text rather than as one of the message's buttons, which are things to answer. */
 .t .tl-all{background:none;border:0;padding:0 2px;margin-left:10px;font-size:inherit;color:var(--dim);text-decoration:underline;cursor:pointer}
