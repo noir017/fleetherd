@@ -53,6 +53,15 @@ function createFilterStorageAdapter(ctx: PluginContext): FilterBarStorageAdapter
   };
 }
 
+function renderScopedResidentTag(skill: SkillPanelEntry): TemplateResult | typeof nothing {
+  if (skill.resident || !skill.residentAgents?.length) return nothing;
+  const label =
+    skill.residentAgents.length === 1
+      ? skill.residentAgents[0]!
+      : `${skill.residentAgents[0]!} +${skill.residentAgents.length - 1}`;
+  return renderTag({ label, tone: 'neutral', title: skill.residentAgents.join(', ') });
+}
+
 function renderSkillItemRow(
   skill: SkillPanelEntry,
   copied: boolean,
@@ -74,6 +83,7 @@ function renderSkillItemRow(
         <span class="fh-skill-row-title">
           ${pinIcon ? html`<span class="fh-skill-pin-icon" aria-hidden="true">${renderSvgUnsafe(pinIcon)}</span>` : nothing}
           <span class="fh-skill-row-name">${skill.name}</span>
+          ${renderScopedResidentTag(skill)}
           ${skill.status === 'expired'
             ? renderTag({ label: tr('skills.expiredCap'), tone: 'warn', title: tr('skills.expiredTitle') })
             : nothing}

@@ -7,6 +7,7 @@ import {
   activeSkillFiles,
   activeSkillStamp,
   frontmatterFields,
+  isResidentFor,
   listSkillFiles,
   recordSkillUse,
   showSkill,
@@ -116,11 +117,12 @@ export class SkillLibrary {
     const results = hits.map((h): SearchResult => {
       const s = skills.get(h.name)!;
       const md = s.files.get(SKILL_FILE)?.toString('utf8') ?? '';
+      const resident = isResidentFor(s.meta, asker.agent);
       const row: SearchResult = {
         name: h.name,
         description: descriptionOf(md),
         ...(s.meta.category ? { category: s.meta.category } : {}),
-        resident: s.meta.resident,
+        resident,
       };
       // An external caller can open neither the path nor the agent's own skill list: both lines
       // would be dead ends for it, and `help` below names the way it actually reads a hit.
@@ -128,7 +130,7 @@ export class SkillLibrary {
       return {
         ...row,
         path: `${SKILLS_HOME}/${h.name}/${SKILL_FILE}`,
-        ...(s.meta.resident ? { note: 'already in your skill list: use it from there' } : {}),
+        ...(resident ? { note: 'already in your skill list: use it from there' } : {}),
       };
     });
     recordQueryEvent(this.dir(), {
@@ -165,7 +167,11 @@ export class SkillLibrary {
       const c = s.meta.category ?? 'other';
       const entry = counts.get(c) ?? { count: 0, library: [] };
       entry.count++;
-      if (!s.meta.resident && askers.every((a) => skillReaches(s.meta, a.host, a.harness))) entry.library.push(s.name);
+      const inLibrary =
+        askers.length > 0
+          ? askers.every((a) => !isResidentFor(s.meta, a.agent) && skillReaches(s.meta, a.host, a.harness))
+          : !s.meta.resident;
+      if (inLibrary) entry.library.push(s.name);
       counts.set(c, entry);
     }
     const categories = [...counts]

@@ -7,7 +7,7 @@ import type { AgentProvision, HostFiles } from './provision.js';
 import { selfInvocation } from './reverse-cli-shim.js';
 import { syncSkillCopy } from './skill-copy.js';
 import { allSkillDirs, linkSkill, removeSkillLink, skillHomes } from './skill-link.js';
-import { activeSkillFiles, archivedSkillNames, frontmatterFields, SKILL_FILE, skillReaches, type SkillFileSet } from './skills-store.js';
+import { activeSkillFiles, archivedSkillNames, frontmatterFields, isResidentFor, SKILL_FILE, skillReaches, type SkillFileSet } from './skills-store.js';
 import { envOf } from '../legacy-name.js';
 
 /**
@@ -103,10 +103,13 @@ export function applyManagedSkills(def: AgentDef, home: string, dir?: string): M
     // A library skill is on disk for the search to point at, never linked: a link would put its
     // description in this agent's context, which is what the library tier exists to avoid. One
     // that was resident before has its links taken back, in every directory a link could be in.
-    if (!skill.meta.resident) {
-      for (const d of allSkillDirs(home)) {
-        const r = removeSkillLink(path.join(d, skill.name), owned);
-        if (r.outcome !== 'skipped') results.push({ name: skill.name, path: r.link, outcome: r.outcome, ...(r.detail ? { detail: r.detail } : {}) });
+    if (!isResidentFor(skill.meta, def.id)) {
+      // When targeted to specific agents, leave links another agent sharing this HOME may have made.
+      if (!skill.meta.residentAgents?.length) {
+        for (const d of allSkillDirs(home)) {
+          const r = removeSkillLink(path.join(d, skill.name), owned);
+          if (r.outcome !== 'skipped') results.push({ name: skill.name, path: r.link, outcome: r.outcome, ...(r.detail ? { detail: r.detail } : {}) });
+        }
       }
       continue;
     }
@@ -160,7 +163,7 @@ export function placeManagedSkills(def: AgentDef, home: string, dir?: string): M
 function connectResidentSkills(def: AgentDef, dir?: string): Array<{ name: string; description: string }> {
   const out: Array<{ name: string; description: string }> = [];
   for (const skill of activeSkillFiles(dir)) {
-    if (!skill.meta.resident || !deliveredTo(skill, def)) continue;
+    if (!isResidentFor(skill.meta, def.id) || !deliveredTo(skill, def)) continue;
     const raw = skill.files.get(SKILL_FILE)?.toString('utf8') ?? '';
     const description = frontmatterFields(raw).get('description')?.trim();
     if (description) out.push({ name: skill.name, description });
@@ -294,8 +297,10 @@ async function syncOneActiveSkill(
     console.warn(`[skills] ${host.id}: could not place "${skill.name}":`, e instanceof Error ? e.message : e);
     return;
   }
-  if (!skill.meta.resident) {
-    await unlinkLibrarySkill(host, home, key, skill.name, owned, cache, limit);
+  if (!isResidentFor(skill.meta, def.id)) {
+    if (!skill.meta.residentAgents?.length) {
+      await unlinkLibrarySkill(host, home, key, skill.name, owned, cache, limit);
+    }
     return;
   }
   const pendingHomes = homes.filter((h) => {

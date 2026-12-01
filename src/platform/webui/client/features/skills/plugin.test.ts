@@ -641,4 +641,57 @@ describe('features/skills plugin', () => {
     panel.dispose();
     h.cleanup();
   });
+
+  it('shows scoped resident agent tags in the list and lets the editor add/remove residentAgents', async () => {
+    let currentAgents = ['gwt@laptop'];
+    const scopedSkill = () => makeSkill({ name: 'laptop-helper', resident: false, residentAgents: currentAgents.length ? [...currentAgents] : undefined });
+    const h = createHarness({
+      listResponse: async () => ({
+        enabled: true,
+        skills: [scopedSkill()],
+        agents: ['gwt@laptop', 'gwt@uniagent'],
+        searches: null,
+      }),
+      opHandler: async (op) => {
+        if (op.action === 'resident-agents') currentAgents = [...op.agents];
+        return { ok: true, skills: [scopedSkill()], detail: makeDetail(scopedSkill()) };
+      },
+    });
+
+    await h.manager.activate(SKILLS_PLUGIN_ID);
+
+    const viewPanel = h.registry.getView(SKILLS_VIEW_ID)!.component();
+    viewPanel.init({}, makePanelInitCtx('skills-view').ctx);
+    await flushMicrotasks();
+    const row = viewPanel.element.querySelector<HTMLElement>('[data-skill-name="laptop-helper"]')!;
+    expect(row.textContent).toContain('gwt@laptop');
+
+    const editorPanel = h.registry.getEditor(SKILL_EDITOR_KIND)!.component();
+    editorPanel.init({ name: 'laptop-helper' }, makePanelInitCtx('skill-editor').ctx);
+    await flushMicrotasks();
+
+    const input = editorPanel.element.querySelector<HTMLInputElement>('[data-sop="resident-agent-input"]')!;
+    input.value = 'gwt@uniagent';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    editorPanel.element.querySelector<HTMLButtonElement>('[data-sop="resident-agent-add"]')!.click();
+    await flushMicrotasks();
+
+    expect(h.opCalls).toContainEqual({
+      action: 'resident-agents',
+      name: 'laptop-helper',
+      agents: ['gwt@laptop', 'gwt@uniagent'],
+    });
+
+    editorPanel.element.querySelector<HTMLButtonElement>('[data-sop="resident-agent-remove"][data-agent="gwt@laptop"]')!.click();
+    await flushMicrotasks();
+    expect(h.opCalls).toContainEqual({
+      action: 'resident-agents',
+      name: 'laptop-helper',
+      agents: ['gwt@uniagent'],
+    });
+
+    editorPanel.dispose();
+    viewPanel.dispose();
+    h.cleanup();
+  });
 });

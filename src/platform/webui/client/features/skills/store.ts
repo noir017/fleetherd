@@ -30,6 +30,7 @@ export interface SkillsSnapshot {
   readonly enabled: boolean;
   readonly list: readonly SkillPanelEntry[];
   readonly searches: SkillPanelSearches | null;
+  readonly agents: readonly string[];
   readonly loading: boolean;
   readonly fetchedAt: number;
   readonly error: string | null;
@@ -77,6 +78,7 @@ export class SkillsStore implements Disposable {
   private _enabled = true;
   private _list: SkillPanelEntry[] = [];
   private _searches: SkillPanelSearches | null = null;
+  private _agents: string[] = [];
   private _loading = false;
   private _fetchedAt = 0;
   private _error: string | null = null;
@@ -102,6 +104,7 @@ export class SkillsStore implements Disposable {
       enabled: this._enabled,
       list: this._list,
       searches: this._searches,
+      agents: this._agents,
       loading: this._loading,
       fetchedAt: this._fetchedAt,
       error: this._error,
@@ -119,6 +122,10 @@ export class SkillsStore implements Disposable {
       if (cat) set.add(cat);
     }
     return [...set].sort((a, b) => a.localeCompare(b));
+  }
+
+  agents(): readonly string[] {
+    return this._agents;
   }
 
   recordSnapshot(name: string, filePath: string, versionOrId: string, content: string): void {
@@ -165,6 +172,7 @@ export class SkillsStore implements Disposable {
         this._enabled = res.enabled !== false;
         this._list = Array.isArray(res.skills) ? res.skills.filter(isValidSkillEntry) : [];
         this._searches = res.searches ?? null;
+        this._agents = Array.isArray(res.agents) ? res.agents.filter((a): a is string => typeof a === 'string' && a.length > 0) : [];
         this._fetchedAt = Date.now();
         this._error = null;
         this._saveCache();
@@ -302,6 +310,10 @@ export class SkillsStore implements Disposable {
 
   setCategory(name: string, category: string): Promise<SkillOpOutcome> {
     return this.execOp({ action: 'category', name, category });
+  }
+
+  setResidentAgents(name: string, agents: string[]): Promise<SkillOpOutcome> {
+    return this.execOp({ action: 'resident-agents', name, agents });
   }
 
   create(params: { name: string; description: string; body?: string; category?: string }): Promise<SkillOpOutcome> {

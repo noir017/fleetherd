@@ -23,6 +23,7 @@ import {
   revertSkill,
   setCategory,
   setResident,
+  setResidentAgents,
   showSkill,
   skillHistory,
   writeSkillFile,
@@ -62,6 +63,7 @@ function entryOf(skill: SkillRecord): SkillPanelEntry {
     ...(skill.problem ? { problem: skill.problem } : {}),
     ...(skill.warning ? { warning: skill.warning } : {}),
     resident: skill.resident,
+    ...(skill.residentAgents?.length ? { residentAgents: [...skill.residentAgents] } : {}),
     ...(skill.category ? { category: skill.category } : {}),
   };
 }
@@ -76,6 +78,8 @@ export interface SkillsPanelOptions {
    * it. Absent in a test, where the write simply runs.
    */
   write?: <T>(fn: () => T) => Promise<T>;
+  /** Non-private configured agent ids, offered as resident-target choices in the web UI. */
+  agents?: () => string[];
 }
 
 /** A change made on the page is a person's: the commit says `fleetherd-web`. */
@@ -106,6 +110,7 @@ export function buildSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel 
 
   return {
     list,
+    ...(options.agents ? { agents: options.agents } : {}),
     searches(): SkillPanelSearches {
       const s = summarizeQueries(readQueryEvents(root()), Date.now(), SEARCHES_SHOWN);
       const view = (o: SearchOutcome): SkillPanelSearch => ({ at: o.at, query: o.query, hits: [...o.hits], ...(o.agent ? { agent: o.agent } : {}) });
@@ -158,6 +163,8 @@ export function buildSkillsPanel(options: SkillsPanelOptions = {}): SkillsPanel 
             return done();
           case 'resident':
             return await write(() => setResident(request.name, request.resident, root(), Date.now(), PERSON));
+          case 'resident-agents':
+            return await write(() => setResidentAgents(request.name, request.agents, root(), Date.now(), PERSON));
           case 'category':
             return await write(() => setCategory(request.name, request.category, root(), Date.now(), PERSON));
           case 'revert':

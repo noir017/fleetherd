@@ -20,6 +20,7 @@ export interface SkillListResponse {
   readonly enabled?: boolean;
   readonly skills?: SkillPanelEntry[];
   readonly searches?: SkillPanelSearches | null;
+  readonly agents?: string[];
 }
 
 export interface SkillOpResponse {

@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Per-agent resident skills (`fleetherd-resident-agents`).** Library skills can now be marked
+  resident for specific agents via `metadata.fleetherd-resident-agents` (supporting both exact
+  pod-scoped IDs like `gwt@laptop` and bare IDs like `gwt`), keeping them in the library for all
+  other agents. Delivered to matching `connect` agents via `initialize._meta.fleetherd.skills` and
+  to file-based harnesses on spawn, respected by `skills search` / library listings, protected from
+  unattended automatic review changes, and editable in the Web UI Skills editor under **Resident for**
+  with scoped badges on Library list rows.
+
 ## [3.55.2] - 2026-12-01
 
 ### Changed

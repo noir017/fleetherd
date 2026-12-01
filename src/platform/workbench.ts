@@ -344,6 +344,7 @@ export interface SkillPanelEntry {
   problem?: string;
   warning?: string;
   resident: boolean;
+  residentAgents?: string[];
   category?: string;
 }
 
@@ -392,6 +393,7 @@ export type SkillPanelOp =
   | { action: 'restore'; name: string }
   | { action: 'pin'; name: string; pinned: boolean }
   | { action: 'resident'; name: string; resident: boolean }
+  | { action: 'resident-agents'; name: string; agents: string[] }
   | { action: 'category'; name: string; category: string }
   | { action: 'revert'; name: string; id: string };
 
@@ -402,6 +404,7 @@ export type SkillPanelResult =
 export interface SkillsPanel {
   list(): SkillPanelEntry[];
   searches?(): SkillPanelSearches;
+  agents?(): string[];
   op(op: SkillPanelOp): Promise<SkillPanelResult>;
 }
 

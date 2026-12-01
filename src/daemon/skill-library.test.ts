@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LIBRARY_NAMES_MAX } from '../ipc/tools.js';
 import { SkillLibrary, type LibraryAsker } from './skill-library.js';
 import { readQueryEvents } from './skill-queries.js';
-import { activeSkillFiles, createSkill, listSkills, patchSkill, setResident, showSkill, writeSkillFile } from './skills-store.js';
+import { activeSkillFiles, createSkill, listSkills, patchSkill, setResident, setResidentAgents, showSkill, writeSkillFile } from './skills-store.js';
 
 // Counted, not replaced: what the index tests ask is how often the library read every skill whole.
 vi.mock('./skills-store.js', async (importOriginal) => {
@@ -223,5 +223,25 @@ describe('the index', () => {
     fs.rmSync(reference);
     found('检查部署');
     expect(reads()).toBe(before + 2);
+  });
+
+  it('treats residentAgents skills as resident for matching agents and library for others', () => {
+    createSkill({ name: 'laptop-guide', description: 'Use when running laptop tasks', now: T0 + 1 }, dir);
+    setResidentAgents('laptop-guide', ['gwt@laptop'], dir, T0 + 2);
+
+    const gwtLaptop: LibraryAsker = { agent: 'gwt@laptop', host: 'laptop', harness: 'custom' };
+    const gwtUni: LibraryAsker = { agent: 'gwt@uniagent', host: 'uniagent', harness: 'custom' };
+
+    const laptopHit = library.search('laptop tasks', gwtLaptop, T0 + 3).results.find((r) => r.name === 'laptop-guide');
+    expect(laptopHit).toMatchObject({ name: 'laptop-guide', resident: true, note: expect.stringMatching(/already in your skill list/) });
+
+    const uniHit = library.search('laptop tasks', gwtUni, T0 + 4).results.find((r) => r.name === 'laptop-guide');
+    expect(uniHit).toMatchObject({ name: 'laptop-guide', resident: false });
+    expect(uniHit?.note).toBeUndefined();
+
+    const laptopLib = library.categories(gwtLaptop).categories.flatMap((c) => c.library);
+    const uniLib = library.categories(gwtUni).categories.flatMap((c) => c.library);
+    expect(laptopLib).not.toContain('laptop-guide');
+    expect(uniLib).toContain('laptop-guide');
   });
 });

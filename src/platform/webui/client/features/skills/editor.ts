@@ -40,6 +40,7 @@ interface SkillEditorState {
   draftPath: string;
   draftContent: string;
   draftCategory: string;
+  draftResidentAgent: string;
   copied: boolean;
   usingCodeMirror: boolean;
   selectedHistoryId: string | null;
@@ -56,6 +57,13 @@ function detailSubText(
   if (skill.description) parts.push(skill.description);
   if (skill.category) {
     parts.push(tSkill('wb.skills.categoryLabel', `Category ${skill.category}`, { category: skill.category }));
+  }
+  if (!skill.resident && skill.residentAgents && skill.residentAgents.length > 0) {
+    parts.push(
+      tSkill('wb.skills.residentAgentsLabel', `Resident for ${skill.residentAgents.join(', ')}`, {
+        agents: skill.residentAgents.join(', '),
+      }),
+    );
   }
   if (skill.agents && skill.agents.length > 0) {
     parts.push(tSkill('wb.skills.agentsLabel', `Sent to ${skill.agents.join(', ')}`, { agents: skill.agents.join(', ') }));
@@ -94,6 +102,9 @@ interface EditorCallbacks {
   readonly onChangeTier: (resident: boolean) => void;
   readonly onCategoryInput: (category: string) => void;
   readonly onApplyCategory: () => void;
+  readonly onResidentAgentInput: (value: string) => void;
+  readonly onAddResidentAgent: () => void;
+  readonly onRemoveResidentAgent: (agentId: string) => void;
   readonly onTogglePin: () => void;
   readonly onRefresh: () => void;
   readonly onSelectFile: (path: string) => void;
@@ -158,11 +169,81 @@ function renderEditorTopBar(
   `;
 }
 
+function renderResidentAgentsRow(
+  st: SkillEditorState,
+  cb: EditorCallbacks,
+  availableAgents: readonly string[],
+  tSkill: (key: string, fallback: string, vars?: Record<string, unknown>) => string,
+): TemplateResult {
+  const skill = st.detail!.skill;
+  const active = isSkillActive(skill);
+  const disabled = !active || st.saving || skill.resident;
+  const current = skill.residentAgents ?? [];
+  const datalistId = `fh-skill-ra-list-${skill.name}`;
+  const candidates = availableAgents.filter((a) => !current.includes(a));
+  const canAdd = !disabled && st.draftResidentAgent.trim() !== '';
+  return html`
+    <div class="fh-skill-ci">
+      <span class="fh-skill-ci-l">${tSkill('wb.skills.residentAgentsField', 'Resident for')}</span>
+      <div class="fh-skill-ci-ctl fh-skill-ra-ctl">
+        ${current.length > 0
+          ? html`<div class="fh-skill-ra-chips">
+              ${current.map(
+                (agentId) => html`<button
+                  type="button"
+                  class="fh-skill-ra-chip"
+                  data-sop="resident-agent-remove"
+                  data-agent=${agentId}
+                  ?disabled=${!active || st.saving}
+                  @click=${() => cb.onRemoveResidentAgent(agentId)}
+                ><span>${agentId}</span><span aria-hidden="true">×</span></button>`,
+              )}
+            </div>`
+          : nothing}
+        <div class="fh-skill-cat-ctl">
+          <input
+            type="text"
+            class="fh-input fh-skill-cat-input"
+            data-sop="resident-agent-input"
+            list=${datalistId}
+            .value=${st.draftResidentAgent}
+            placeholder=${tSkill('wb.skills.residentAgentsPlaceholder', 'Agent id (e.g. gwt@laptop or gwt)…')}
+            aria-label=${tSkill('wb.skills.residentAgentsField', 'Resident for')}
+            autocomplete="off"
+            ?disabled=${disabled}
+            @input=${(ev: Event) => cb.onResidentAgentInput((ev.currentTarget as HTMLInputElement).value)}
+            @keydown=${(ev: KeyboardEvent) => {
+              if (ev.key === 'Enter' && canAdd) {
+                ev.preventDefault();
+                cb.onAddResidentAgent();
+              }
+            }}
+          />
+          <datalist id=${datalistId}>
+            ${candidates.map((id) => html`<option value=${id}></option>`)}
+          </datalist>
+          <button
+            type="button"
+            class="fh-btn fh-btn--secondary"
+            data-sop="resident-agent-add"
+            ?disabled=${!canAdd}
+            @click=${cb.onAddResidentAgent}
+          >${tSkill('wb.skills.residentAgentsAdd', 'Add')}</button>
+        </div>
+      </div>
+      <span class="fh-skill-ci-h">${skill.resident
+        ? tSkill('wb.skills.residentAgentsAllHint', 'Already resident for every agent; switch to Library to target specific agents.')
+        : tSkill('wb.skills.residentAgentsHint', 'Make this library skill resident for specific agents (exact id like gwt@laptop, or bare id like gwt).')}</span>
+    </div>
+  `;
+}
+
 function renderPropertiesCard(
   st: SkillEditorState,
   deps: ResolvedSkillsDeps,
   cb: EditorCallbacks,
   categories: readonly string[],
+  availableAgents: readonly string[],
   tSkill: (key: string, fallback: string, vars?: Record<string, unknown>) => string,
 ): TemplateResult {
   const skill = st.detail!.skill;
@@ -237,6 +318,7 @@ function renderPropertiesCard(
         </div>
         <span class="fh-skill-ci-h">${tSkill('wb.skills.tierHint', 'Resident skills appear in every agent’s skill list.')}</span>
       </div>
+      ${renderResidentAgentsRow(st, cb, availableAgents, tSkill)}
       <div class="fh-skill-ci">
         <span class="fh-skill-ci-l">${tSkill('wb.skills.enabledLabel', 'Enabled')}</span>
         <div class="fh-skill-ci-ctl">
@@ -538,6 +620,7 @@ class SkillEditorPanel implements SkillPanelComponent {
     draftPath: '',
     draftContent: '',
     draftCategory: '',
+    draftResidentAgent: '',
     copied: false,
     usingCodeMirror: false,
     selectedHistoryId: null,
@@ -749,6 +832,7 @@ class SkillEditorPanel implements SkillPanelComponent {
     this._st.draftPath = outcome.detail.file.path;
     this._st.draftContent = outcome.detail.file.content;
     this._st.draftCategory = outcome.detail.skill.category ?? '';
+    this._st.draftResidentAgent = '';
     this._st.selectedHistoryId = null;
     this._st.historyDiffLoading = false;
     this._st.historyDiff = null;
@@ -998,6 +1082,59 @@ class SkillEditorPanel implements SkillPanelComponent {
     });
   }
 
+  private _handleAddResidentAgent(): void {
+    if (!this._st.detail || !isSkillActive(this._st.detail.skill) || this._st.saving || this._st.detail.skill.resident) {
+      return;
+    }
+    const raw = this._st.draftResidentAgent.trim();
+    if (!raw) return;
+    const current = this._st.detail.skill.residentAgents ?? [];
+    const added = raw.split(',').map((s) => s.trim()).filter(Boolean);
+    const next = [...new Set([...current, ...added])];
+    if (next.length === current.length) {
+      this._st.draftResidentAgent = '';
+      this._paint();
+      return;
+    }
+    this._applyResidentAgents(next);
+  }
+
+  private _handleRemoveResidentAgent(agentId: string): void {
+    if (!this._st.detail || !isSkillActive(this._st.detail.skill) || this._st.saving) return;
+    const current = this._st.detail.skill.residentAgents ?? [];
+    const next = current.filter((a) => a !== agentId);
+    if (next.length === current.length) return;
+    this._applyResidentAgents(next);
+  }
+
+  private _applyResidentAgents(nextAgents: string[]): void {
+    if (!this._st.detail) return;
+    const skillName = this._st.detail.skill.name;
+    const dirty = isEditorDirty(this._st);
+    this._st.saving = true;
+    this._st.error = null;
+    this._paint();
+    void this._store.setResidentAgents(skillName, nextAgents).then((outcome) => {
+      if (this._disposed) return;
+      this._st.saving = false;
+      if (!outcome.ok) {
+        this._st.error = outcome.error || tr('common.didNotWork');
+        this._paint();
+        return;
+      }
+      const fresh = this._store.find(skillName);
+      if (fresh && this._st.detail) {
+        this._st.detail = { ...this._st.detail, skill: fresh };
+      }
+      this._st.draftResidentAgent = '';
+      if (!dirty) {
+        void this._loadSkill(skillName, this._st.detail?.file.path);
+      } else {
+        this._paint();
+      }
+    });
+  }
+
   private _buildCallbacks(): EditorCallbacks {
     return {
       onCopyName: () => this._handleCopyName(),
@@ -1008,6 +1145,12 @@ class SkillEditorPanel implements SkillPanelComponent {
         this._paint();
       },
       onApplyCategory: () => this._handleApplyCategory(),
+      onResidentAgentInput: (value) => {
+        this._st.draftResidentAgent = value;
+        this._paint();
+      },
+      onAddResidentAgent: () => this._handleAddResidentAgent(),
+      onRemoveResidentAgent: (agentId) => this._handleRemoveResidentAgent(agentId),
       onTogglePin: () => this._handleTogglePin(),
       onRefresh: () => {
         if (this._st.name) void this._loadSkill(this._st.name, this._st.detail?.file.path ?? this._st.requestedFile);
@@ -1115,7 +1258,7 @@ class SkillEditorPanel implements SkillPanelComponent {
               onDismiss: this._cb.onDismissError,
             })
           : nothing}
-        ${renderPropertiesCard(this._st, this._deps, this._cb, this._store.categories(), tSkill)}
+        ${renderPropertiesCard(this._st, this._deps, this._cb, this._store.categories(), this._store.agents(), tSkill)}
         ${renderFilesBar(this._st, this._deps, this._cb, tSkill)}
       `,
       this._chromeHost,

@@ -102,6 +102,7 @@ name: server-ops
 description: Use when operating a build server — deploys, backups, log rotation.
 metadata:
   fleetherd-resident: "true"        # absent: the library
+  fleetherd-resident-agents: "gwt@laptop" # optional: resident only for these agents (exact id or bare id)
   fleetherd-category: "运维"
   fleetherd-hosts: "uniagent, buildbox"   # optional: only agents on these hosts get it
   fleetherd-harnesses: "claude, codex"    # optional: only these harnesses get it
@@ -113,6 +114,11 @@ metadata:
   characters** — written as "Use when …" — and why only a person makes a skill resident: the web
   UI's **Resident** / **Library** switch, or a commit. A `patch` from an agent or from the
   review that changes `fleetherd-resident` is refused.
+- **Agent-scoped resident (`fleetherd-resident-agents`)** makes a library skill resident only for
+  the listed agents while keeping it in the library for everyone else. Each entry matches either
+  an exact agent id (such as `gwt@laptop`, targeting one pod) or a bare id without `@host` (such
+  as `gwt`, targeting every pod's `gwt`). The same 120-character description limit and automatic
+  review protection apply, and the web UI skill editor exposes it under **Resident for**.
 - **Library** skills are everything else. They are delivered to every host like a resident one but
   linked nowhere, so they cost no context until an agent looks one up with the `skills` tool. A
   skill an agent or the review creates starts here.

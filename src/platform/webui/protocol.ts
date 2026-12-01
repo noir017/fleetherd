@@ -451,6 +451,7 @@ export const SkillOpRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('restore'), name: SkillName }).strict(),
   z.object({ action: z.literal('pin'), name: SkillName, pinned: z.boolean() }).strict(),
   z.object({ action: z.literal('resident'), name: SkillName, resident: z.boolean() }).strict(),
+  z.object({ action: z.literal('resident-agents'), name: SkillName, agents: z.array(z.string().min(1).max(64)).max(50) }).strict(),
   z.object({ action: z.literal('category'), name: SkillName, category: z.string().max(64) }).strict(),
   z.object({ action: z.literal('revert'), name: SkillName, id: SkillHistoryId }).strict(),
 ]);

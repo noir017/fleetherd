@@ -1290,10 +1290,16 @@ export class WebRoom {
    * Every managed skill, for the page, and the searches of the library worth a look. `enabled:
    * false` when the daemon offered none.
    */
-  skills(): { enabled: boolean; skills: SkillPanelEntry[]; searches?: SkillPanelSearches } {
+  skills(): { enabled: boolean; skills: SkillPanelEntry[]; searches?: SkillPanelSearches; agents?: string[] } {
     if (!this.skillsPanel) return { enabled: false, skills: [] };
     const searches = this.skillsPanel.searches?.();
-    return { enabled: true, skills: this.skillsPanel.list(), ...(searches ? { searches } : {}) };
+    const agents = this.skillsPanel.agents?.();
+    return {
+      enabled: true,
+      skills: this.skillsPanel.list(),
+      ...(searches ? { searches } : {}),
+      ...(agents ? { agents } : {}),
+    };
   }
 
   /** Carry out one skills operation, with the fresh list (and detail, for `show`). */

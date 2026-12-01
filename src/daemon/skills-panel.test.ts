@@ -207,4 +207,20 @@ describe('skills panel', () => {
       unread: [],
     });
   });
+
+  it('updates and clears residentAgents and exposes configured agents', async () => {
+    const panel = buildSkillsPanel({ dir, agents: () => ['gwt@laptop', 'gwt@uniagent'] });
+    expect(panel.agents?.()).toEqual(['gwt@laptop', 'gwt@uniagent']);
+    await panel.op({ action: 'create', name: 'laptop-notes', description: 'Use on laptop' });
+
+    const updated = await panel.op({ action: 'resident-agents', name: 'laptop-notes', agents: ['gwt@laptop'] });
+    expect(updated).toMatchObject({
+      ok: true,
+      skills: [expect.objectContaining({ name: 'laptop-notes', resident: false, residentAgents: ['gwt@laptop'] })],
+    });
+
+    const cleared = await panel.op({ action: 'resident-agents', name: 'laptop-notes', agents: [] });
+    expect(cleared.ok).toBe(true);
+    expect(panel.list()[0]?.residentAgents).toBeUndefined();
+  });
 });

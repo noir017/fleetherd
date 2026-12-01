@@ -39,6 +39,12 @@ const SKILLS_EN_STRINGS: Record<string, string> = {
   'wb.skills.categoryPlaceholder': 'Choose or type a category…',
   'wb.skills.categoryHint': 'Pick an existing group or type a new one; clear to uncategorize.',
   'wb.skills.categoryApply': 'Set',
+  'wb.skills.residentAgentsField': 'Resident for',
+  'wb.skills.residentAgentsPlaceholder': 'Agent id (e.g. gwt@laptop or gwt)…',
+  'wb.skills.residentAgentsAdd': 'Add',
+  'wb.skills.residentAgentsHint': 'Make this library skill resident for specific agents (exact id like gwt@laptop, or bare id like gwt).',
+  'wb.skills.residentAgentsAllHint': 'Already resident for every agent; switch to Library to target specific agents.',
+  'wb.skills.residentAgentsLabel': 'Resident for {agents}',
   'wb.skills.agentsLabel': 'Sent to {agents}',
 };
 
@@ -68,6 +74,12 @@ const SKILLS_ZH_STRINGS: Record<string, string> = {
   'wb.skills.categoryPlaceholder': '选择或输入自定义分类…',
   'wb.skills.categoryHint': '选已有分类或直接输入新分类名；留空则归入其他',
   'wb.skills.categoryApply': '设置',
+  'wb.skills.residentAgentsField': '指定常驻',
+  'wb.skills.residentAgentsPlaceholder': '输入或选择 Agent（如 gwt@laptop 或 gwt）…',
+  'wb.skills.residentAgentsAdd': '添加',
+  'wb.skills.residentAgentsHint': '对指定 Agent 常驻（支持精确 ID 如 gwt@laptop，或裸 ID 如 gwt 匹配同名 Agent）。',
+  'wb.skills.residentAgentsAllHint': '当前已对所有 Agent 常驻；切回库内后可按指定 Agent 生效。',
+  'wb.skills.residentAgentsLabel': '常驻于 {agents}',
   'wb.skills.agentsLabel': '发给 {agents}',
 };
 

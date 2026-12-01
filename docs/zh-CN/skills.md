@@ -82,6 +82,7 @@ name: server-ops
 description: Use when operating a build server — deploys, backups, log rotation.
 metadata:
   fleetherd-resident: "true"        # 没有这行就是库内
+  fleetherd-resident-agents: "gwt@laptop" # 可选：仅对指定智能体常驻（支持精确 ID 或裸 ID）
   fleetherd-category: "运维"
   fleetherd-hosts: "uniagent, buildbox"   # 可选：只给这些主机上的智能体
   fleetherd-harnesses: "claude, codex"    # 可选：只给这些 harness
@@ -91,6 +92,9 @@ metadata:
 - **常驻**技能会链接进每个 harness 的技能目录，每个智能体的每次请求都带着它的名字和描述。所以描述限制在
   **120 个字符**以内，写成「…时使用」；也所以只有人能把技能设为常驻：Web UI 上的 **Resident** / **Library** 开关，
   或者直接提交到仓库。智能体或复盘的 `patch` 如果改了 `fleetherd-resident`，会被拒绝。
+- **按智能体常驻（`fleetherd-resident-agents`）**：让库内技能只对指定的智能体常驻，其他智能体仍留在库内按需检索。
+  支持精确 ID（如 `gwt@laptop`，只对 `laptop` 上的 `gwt` 生效）与裸 ID（如 `gwt`，匹配所有主机上的 `gwt`）。
+  同样受 120 字符描述上限与自动复盘保护约束，可在 Web UI 技能详情页的 **指定常驻** 中直接增删。
 - **库内**技能是其余所有技能。它们和常驻技能一样下发到每台主机，但不链接到任何地方，所以在智能体用 `skills` 工具查到之前，
   不占任何上下文。智能体或复盘新建的技能都从这里开始。
 - **分类**把技能分组；`skills` 工具的描述末尾按分类列出这个智能体能用的库内技能名（`In the library: 协作: grilling, siyuan-notes; other: email-reader.`），

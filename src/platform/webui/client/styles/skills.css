@@ -165,6 +165,11 @@
 .fh-skill-ci-ctl{grid-row:span 2;display:flex;align-items:center;justify-content:flex-end}
 .fh-skill-cat-ctl{gap:6px}
 .fh-skill-cat-input{width:170px}
+.fh-skill-ra-ctl{flex-direction:column;align-items:flex-end;gap:6px}
+.fh-skill-ra-chips{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
+.fh-skill-ra-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid var(--fh-line,var(--line));border-radius:3px;background:var(--fh-btn2,var(--field));color:var(--fh-fg,var(--fg));font:inherit;font-size:var(--fh-fs-xs);cursor:pointer}
+.fh-skill-ra-chip:hover:not(:disabled){border-color:var(--fh-err,var(--err));color:var(--fh-err,var(--err))}
+.fh-skill-ra-chip:disabled{opacity:.45;cursor:default}
 .fh-skill-pin-btn.is-pinned{background:var(--fh-accent,var(--accent));color:var(--fh-on-accent);border-color:transparent}
 .fh-skill-ed-section{font-size:var(--fh-fs-xs);font-weight:600;color:var(--fh-fg-dim,var(--dim));text-transform:uppercase;letter-spacing:.05em;margin:20px 2px 8px}
 .fh-skill-files-box{border:1px solid var(--fh-line,var(--line));border-bottom:0;border-radius:4px 4px 0 0;background:var(--fh-card,var(--surface));overflow:hidden}

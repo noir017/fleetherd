@@ -6,7 +6,7 @@ import type { AgentDef } from '../config/schema.js';
 import type { Welcome } from '../remote/connection.js';
 import type { HostFiles } from './provision.js';
 import { applyManagedSkills, createManagedSkillsProvision, managedSkillsHome, placeManagedSkills } from './managed-skills.js';
-import { archiveSkill, createSkill, patchSkill, removeSkillFile, setResident, showSkill, skillDir, writeSkillFile } from './skills-store.js';
+import { archiveSkill, createSkill, patchSkill, removeSkillFile, setResident, setResidentAgents, showSkill, skillDir, writeSkillFile } from './skills-store.js';
 
 /**
  * Delivery writes into a throwaway HOME, as skill-link.test.ts does: `applyManagedSkills` is the
@@ -520,5 +520,34 @@ describe('placeManagedSkills on a remote host', () => {
     expect(host.writes).toHaveLength(26);
     expect(host.links.get('/home/u/.claude/skills/skill-00')).toBe('/home/u/.fleetherd/skills/skill-00');
     expect(host.links.get('/home/u/.agents/skills/skill-00')).toBe('/home/u/.fleetherd/skills/skill-00');
+  });
+
+  it('delivers residentAgents skills only to matching connect agents (exact pod id and bare id)', () => {
+    createSkill({ name: 'laptop-only', description: 'Use on laptop gwt', now: T0 + 2 }, dir);
+    setResidentAgents('laptop-only', ['gwt@laptop'], dir, T0 + 3);
+    createSkill({ name: 'all-gwt', description: 'Use on any gwt', now: T0 + 4 }, dir);
+    setResidentAgents('all-gwt', ['gwt'], dir, T0 + 5);
+
+    const provision = createManagedSkillsProvision(dir);
+    const gwtLaptop = { id: 'gwt@laptop', harness: 'custom', host: 'laptop', connect: { url: 'tcp://127.0.0.1:7790' }, env: {} } as unknown as AgentDef;
+    const gwtUni = { id: 'gwt@uniagent', harness: 'custom', host: 'uniagent', connect: { url: 'tcp://127.0.0.1:7790' }, env: {} } as unknown as AgentDef;
+    const museLaptop = { id: 'muse@laptop', harness: 'custom', host: 'laptop', connect: { url: 'tcp://127.0.0.1:7791' }, env: {} } as unknown as AgentDef;
+
+    expect(provision.meta?.(gwtLaptop)).toEqual({
+      skills: [
+        { name: 'all-gwt', description: 'Use on any gwt' },
+        { name: 'deploy-check', description: 'Use when checking a deployment' },
+        { name: 'laptop-only', description: 'Use on laptop gwt' },
+      ],
+    });
+    expect(provision.meta?.(gwtUni)).toEqual({
+      skills: [
+        { name: 'all-gwt', description: 'Use on any gwt' },
+        { name: 'deploy-check', description: 'Use when checking a deployment' },
+      ],
+    });
+    expect(provision.meta?.(museLaptop)).toEqual({
+      skills: [{ name: 'deploy-check', description: 'Use when checking a deployment' }],
+    });
   });
 });

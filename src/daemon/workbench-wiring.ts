@@ -60,6 +60,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
     buildSkillsPanel({
       notifyArchived: (skill) => deps.notifySkillArchived(skill),
       write: (fn) => deps.skillsRepo.write(fn),
+      agents: () => deps.config().agents.filter((a) => !a.private).map((a) => a.id),
     })
   );
   const reviewPanel = buildReviewPanelFor(deps);

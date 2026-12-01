@@ -10,6 +10,7 @@ import {
   archivedSkillNames,
   conversationSkillFiles,
   createSkill,
+  isResidentFor,
   listSkills,
   listSkillFiles,
   patchSkill,
@@ -19,6 +20,7 @@ import {
   restoreSkill,
   setCategory,
   setResident,
+  setResidentAgents,
   frontmatterMetadata,
   skillMetaOf,
   revertSkill,
@@ -513,5 +515,46 @@ describe('the metadata keys under their names before 3.0.0', () => {
 
     // Invalid characters are rejected by validateCategory.
     expect(() => setCategory(skill.name, 'bad:cat', dir, T0 + 6)).toThrow(/may not contain/);
+  });
+
+  it('matches residentAgents by exact id and bare id, validates writes, and blocks automatic review changes', () => {
+    const skill = create();
+    const updated = setResidentAgents(skill.name, ['gwt@laptop', 'cc', 'gwt@laptop'], dir, T0 + 1);
+    expect(updated.resident).toBe(false);
+    expect(updated.residentAgents).toEqual(['gwt@laptop', 'cc']);
+    expect(showSkill(skill.name, undefined, dir).content).toContain('fleetherd-resident-agents: "gwt@laptop, cc"');
+
+    const meta = skillMetaOf(activeSkillFiles(dir).find((s) => s.name === skill.name)!.files);
+    expect(isResidentFor(meta, 'gwt@laptop')).toBe(true);
+    expect(isResidentFor(meta, 'gwt@uniagent')).toBe(false);
+    expect(isResidentFor(meta, 'cc')).toBe(true);
+    expect(isResidentFor(meta, 'cc@uniagent')).toBe(true);
+    expect(isResidentFor(meta, 'gwt-private@laptop')).toBe(false);
+    expect(isResidentFor(meta, undefined)).toBe(false);
+
+    // Automatic review cannot alter fleetherd-resident-agents.
+    const v = showSkill(skill.name, undefined, dir).version;
+    expect(() =>
+      patchSkill(
+        {
+          name: skill.name,
+          version: v,
+          content: md('metadata:\n  fleetherd-resident-agents: "gwt@uniagent"\n'),
+          by: { kind: 'review' },
+          now: T0 + 2,
+        },
+        dir
+      )
+    ).toThrow(/fleetherd-resident-agents/);
+
+    // Rejects invalid agent ids and descriptions over the resident limit.
+    expect(() => setResidentAgents(skill.name, ['bad agent'], dir, T0 + 3)).toThrow(/invalid resident agent id/);
+    createSkill({ name: 'long-desc', description: 'a'.repeat(130), now: T0 + 4 }, dir);
+    expect(() => setResidentAgents('long-desc', ['gwt@laptop'], dir, T0 + 5)).toThrow(/at most 120/);
+
+    // Clearing removes the frontmatter key.
+    const cleared = setResidentAgents(skill.name, [], dir, T0 + 6);
+    expect(cleared.residentAgents).toBeUndefined();
+    expect(showSkill(skill.name, undefined, dir).content).not.toContain('fleetherd-resident-agents');
   });
 });

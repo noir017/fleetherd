@@ -80,6 +80,7 @@ export const EXTRA_DIRS = ['references', 'templates', 'scripts'] as const;
  * read, as one key (metaValue); the gateway writes only the current one.
  */
 export const META_RESIDENT = 'fleetherd-resident';
+export const META_RESIDENT_AGENTS = 'fleetherd-resident-agents';
 export const META_CATEGORY = 'fleetherd-category';
 export const META_HOSTS = 'fleetherd-hosts';
 export const META_HARNESSES = 'fleetherd-harnesses';
@@ -105,6 +106,7 @@ export type ExtraDir = (typeof EXTRA_DIRS)[number];
  */
 export interface SkillMeta {
   resident: boolean;
+  residentAgents?: string[];
   category?: string;
   hosts?: string[];
   harnesses?: string[];
@@ -192,6 +194,7 @@ export interface SkillRecord {
   /** Delivered, but breaking a rule a person should know about (a resident description too long). */
   warning?: string;
   resident: boolean;
+  residentAgents?: string[];
   category?: string;
   hosts?: string[];
   harnesses?: string[];
@@ -400,15 +403,29 @@ function residentOf(meta: Map<string, string>): boolean {
 export function skillMetaOf(files: Map<string, Buffer>): SkillMeta {
   const md = files.get(SKILL_FILE);
   const meta = md ? frontmatterMetadata(md.toString('utf8')) : new Map<string, string>();
+  const residentAgents = listOf(metaValue(meta, META_RESIDENT_AGENTS));
   const category = metaValue(meta, META_CATEGORY)?.trim();
   const hosts = listOf(metaValue(meta, META_HOSTS));
   const harnesses = listOf(metaValue(meta, META_HARNESSES));
   return {
     resident: residentOf(meta),
+    ...(residentAgents ? { residentAgents } : {}),
     ...(category ? { category } : {}),
     ...(hosts ? { hosts } : {}),
     ...(harnesses ? { harnesses } : {}),
   };
+}
+
+/**
+ * Whether a skill is resident for `agentId`: globally resident, or `residentAgents` names either
+ * the exact agent id (`gwt@laptop`) or its bare id without `@host` (`gwt`).
+ */
+export function isResidentFor(meta: SkillMeta, agentId?: string): boolean {
+  if (meta.resident) return true;
+  if (!agentId || !meta.residentAgents?.length) return false;
+  const at = agentId.indexOf('@');
+  const bare = at > 0 ? agentId.slice(0, at) : agentId;
+  return meta.residentAgents.some((entry) => entry === agentId || entry === bare);
 }
 
 /**
@@ -424,11 +441,17 @@ export function skillReaches(meta: SkillMeta, host: string, harness: string): bo
 
 /** The warning a person should see on a delivered skill, or undefined. */
 function skillWarning(meta: SkillMeta, files: Map<string, Buffer>): string | undefined {
-  if (!meta.resident) return undefined;
+  if (!meta.resident && !meta.residentAgents?.length) return undefined;
   const length = [...descriptionOf(files)].length;
   return length > RESIDENT_DESCRIPTION_MAX
     ? `the description is ${length} characters; a resident skill's is in every agent's context and should be at most ${RESIDENT_DESCRIPTION_MAX}`
     : undefined;
+}
+
+function sameList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const la = a ?? [];
+  const lb = b ?? [];
+  return la.length === lb.length && la.every((v, i) => v === lb[i]);
 }
 
 /**
@@ -437,15 +460,22 @@ function skillWarning(meta: SkillMeta, files: Map<string, Buffer>): string | und
  * person chose — is the person's call, made on the web UI's page or in the repository.
  */
 function assertResidentUnchanged(before: SkillMeta, after: SkillMeta, by: SkillChangeBy | undefined): void {
-  if (before.resident === after.resident || by?.kind !== 'review') return;
-  throw new Error(
-    `${META_RESIDENT} decides whether a skill is in every agent's context, and automatic review cannot change it; patch the skill without changing that line`
-  );
+  if (by?.kind !== 'review') return;
+  if (before.resident !== after.resident) {
+    throw new Error(
+      `${META_RESIDENT} decides whether a skill is in every agent's context, and automatic review cannot change it; patch the skill without changing that line`
+    );
+  }
+  if (!sameList(before.residentAgents, after.residentAgents)) {
+    throw new Error(
+      `${META_RESIDENT_AGENTS} decides which agents get a skill as resident, and automatic review cannot change it; patch the skill without changing that line`
+    );
+  }
 }
 
 /** A resident skill's description must fit one short line; checked on every write the gateway makes. */
 function assertResidentDescription(meta: SkillMeta, content: string): void {
-  if (!meta.resident) return;
+  if (!meta.resident && !meta.residentAgents?.length) return;
   const description = frontmatterFields(content).get('description')?.trim() ?? '';
   const length = [...description].length;
   if (length > RESIDENT_DESCRIPTION_MAX) {
@@ -491,6 +521,36 @@ export function withResident(content: string, resident: boolean): string {
 export function withCategory(content: string, category: string | undefined): string {
   const encoded = category !== undefined ? JSON.stringify(validateCategory(category)) : undefined;
   return withMetadataKey(content, META_CATEGORY, encoded, 'SKILL.md has no frontmatter to set the category in');
+}
+
+const RESIDENT_AGENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:@[A-Za-z0-9][A-Za-z0-9_-]*)?$/;
+const RESIDENT_AGENTS_MAX = 50;
+
+function validateResidentAgents(raw: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const id = item.trim();
+    if (!id) continue;
+    if (id.length > 64 || !RESIDENT_AGENT_RE.test(id)) {
+      throw new Error(`invalid resident agent id ${JSON.stringify(item)}: use an agent id such as gwt or gwt@laptop`);
+    }
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  if (out.length > RESIDENT_AGENTS_MAX) {
+    throw new Error(`too many resident agents (${out.length} > ${RESIDENT_AGENTS_MAX})`);
+  }
+  return out;
+}
+
+/** SKILL.md with `fleetherd-resident-agents` set or removed. */
+export function withResidentAgents(content: string, agents: readonly string[] | undefined): string {
+  const clean = agents ? validateResidentAgents(agents) : [];
+  const encoded = clean.length > 0 ? JSON.stringify(clean.join(', ')) : undefined;
+  return withMetadataKey(content, META_RESIDENT_AGENTS, encoded, 'SKILL.md has no frontmatter to set resident agents in');
 }
 
 function composeSkillMd(name: string, description: string, body: string, category?: string): string {
@@ -1122,6 +1182,38 @@ export function setResident(name: string, resident: boolean, dir = configDir(), 
   next.set(SKILL_FILE, Buffer.from(content));
   writeAtomic(path.join(skillDir(clean, dir), SKILL_FILE), content, 0o600);
   commit(dir, clean, { action: resident ? 'resident' : 'library', before, after: skillVersionOf(next), by, now });
+  return recordOf(clean, readUsage(dir).skills[clean] ?? defaultUsage(clean, dir), next, false, now);
+}
+
+/**
+ * Set or clear which specific agents receive a skill as resident (`fleetherd-resident-agents`).
+ * Passing an empty list removes the key so the skill follows its global `fleetherd-resident` tier.
+ */
+export function setResidentAgents(
+  name: string,
+  agents: readonly string[],
+  dir = configDir(),
+  now = Date.now(),
+  by: SkillChangeBy = { kind: 'person' }
+): SkillRecord {
+  const clean = validateSkillName(name);
+  requireActive(clean, dir);
+  const normalized = validateResidentAgents(agents);
+  const files = readSkillFiles(clean, dir);
+  const md = files.get(SKILL_FILE)?.toString('utf8') ?? '';
+  const prevMeta = skillMetaOf(files);
+  if (sameList(prevMeta.residentAgents, normalized)) {
+    return recordOf(clean, readUsage(dir).skills[clean] ?? defaultUsage(clean, dir), files, false, now);
+  }
+  const content = withResidentAgents(md, normalized);
+  assertSkillMd(content, clean);
+  assertResidentDescription({ ...prevMeta, ...(normalized.length > 0 ? { residentAgents: normalized } : { residentAgents: undefined }) }, content);
+  ensureRepo(dir);
+  const before = skillVersionOf(files);
+  const next = new Map(files);
+  next.set(SKILL_FILE, Buffer.from(content));
+  writeAtomic(path.join(skillDir(clean, dir), SKILL_FILE), content, 0o600);
+  commit(dir, clean, { action: 'resident-agents', before, after: skillVersionOf(next), by, now });
   return recordOf(clean, readUsage(dir).skills[clean] ?? defaultUsage(clean, dir), next, false, now);
 }
 
