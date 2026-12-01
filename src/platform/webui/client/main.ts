@@ -849,6 +849,7 @@ function rollbackAgentChoice(
   }
   if (prevScreen) banners?.setLaunchWorkdir(prevScreen, false);
   else banners?.setLaunchWorkdir(null, false);
+  session.editor?.status?.clearAgentChoice(prevLaunch?.agentChosen ? prevLaunch.current : undefined);
   els.noteEl.textContent = errorMsg;
 }
 
@@ -869,7 +870,7 @@ function selectLaunchAgent(
 
   if (session.launch) session.launch = { ...session.launch, current: agentId, agentChosen: true };
   banners?.setLaunchAgent(agentId, { fold: true });
-  session.editor?.status?.onAgentChosen();
+  session.editor?.status?.onAgentChosen(agentId);
 
   // Keep the picker interactive when re-confirming the current agent or hitting client cache.
   const keepCurrent = sameAgent && prevScreen?.agentId === agentId;
@@ -936,7 +937,7 @@ function pickLaunchWorkdir(
   ++session.launchWdSeq;
   if (session.launch) session.launch = { ...session.launch, agentChosen: true, cwdChosen: true };
   session.editor?.transcript?.banners.setLaunchCwd(cwd, { fold: true });
-  session.editor?.status?.onAgentChosen();
+  session.editor?.status?.onAgentChosen(agentId);
   void post('api/topics/setup', { topic: tid, agent: agentId, cwd }, 1)
     .then((r) => r.json().then((j: { ok?: boolean; agent?: string; cwd?: string; error?: string }) => ({ r, j })))
     .then(({ r, j }) => {

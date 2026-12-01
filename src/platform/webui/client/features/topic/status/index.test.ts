@@ -208,4 +208,81 @@ describe('features/topic/status/index', () => {
 
     ctl.dispose();
   });
+
+  it('shows preparing indicator while peeking and surfaces probeError with retry', async () => {
+    const status = makeEl();
+    const { doc } = makeDoc('visible');
+    let resolvePeek!: (res: unknown) => void;
+    const fetchFn = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePeek = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          agent: 'gwt@laptop',
+          model: 'gemini-3',
+          options: [],
+        }),
+      });
+
+    const ctl = createTopicStatusController({
+      statusEl: status.el,
+      pendingQueueEl: null,
+      modelPopEls: {
+        modelPop: makeEl().el,
+        mpList: makeEl().el,
+        mpFilter: makeEl().el as unknown as HTMLInputElement,
+        mpAgent: makeEl().el,
+        mpHeading: makeEl().el,
+        mpFoot: makeEl().el,
+        mpClose: makeEl().el,
+      },
+      doc,
+      getTopic: () => 't-remote',
+      isSynced: () => true,
+      hasLauncher: () => true,
+      hasMessages: () => false,
+      narrow: () => false,
+      getIcons: () => ({ clock: '', bolt: '', undo: '', check: '' }),
+      inl: (s) => s,
+      setNote: () => {},
+      onRetireLocalNonce: () => {},
+      onRecallContent: () => {},
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    ctl.onAgentChosen('gwt@laptop');
+    expect(status.el.innerHTML).toContain('gwt@laptop');
+    expect(status.el.innerHTML).toContain('st-probe-wait');
+    expect(status.el.innerHTML).toContain('Preparing agent');
+
+    ctl.peekOptions();
+    expect(status.el.innerHTML).toContain('st-probe-wait');
+
+    resolvePeek({
+      ok: true,
+      json: async () => ({
+        agent: 'gwt@laptop',
+        options: [],
+        probeError: 'no answer in 60s',
+      }),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.el.innerHTML).not.toContain('st-probe-wait');
+    expect(status.el.innerHTML).toContain('st-probe-err');
+    expect(status.el.innerHTML).toContain('no answer in 60s');
+
+    // Retry clears the error and populates the model.
+    ctl.peekOptions();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.el.innerHTML).not.toContain('st-probe-err');
+    expect(status.el.innerHTML).toContain('gemini-3');
+
+    ctl.dispose();
+  });
 });

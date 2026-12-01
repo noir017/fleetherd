@@ -19,6 +19,8 @@ export interface BareStatusRenderOptions {
   readonly permissions?: StatusPermissions | null;
   readonly openModel: boolean;
   readonly openOptId: string | null;
+  readonly loading?: boolean;
+  readonly probeError?: string;
 }
 
 // Same units as core/runtime-footer.ts formatTokens / formatWindow so status and reply footer match.
@@ -258,5 +260,15 @@ export function renderBareStatus(opts: BareStatusRenderOptions): string {
     effortChip(opts.effort, opts.openOptId === EFFORT_OPT_ID) +
     permChip(opts.permissions, opts.openOptId === '__permissions__') +
     optChips(opts.options, opts.openOptId);
-  return seg('st-who', '', bareWho);
+  let out = seg('st-who', '', bareWho);
+  if (opts.loading) {
+    out += `<span class="st st-probe-wait"><span class="set-spin" aria-hidden="true"></span>${text(tr('status.preparing'))}</span>`;
+  } else if (opts.probeError) {
+    out +=
+      `<button type="button" class="st st-probe-err" title="${text(tr('status.probeRetryTitle'))}">` +
+      `${icon('failed', 'st-picon')}` +
+      `<span class="st-probe-text">${text(tr('status.probeFailed', { reason: opts.probeError }))}</span>` +
+      `${icon('refresh', 'st-picon st-probe-retry')}</button>`;
+  }
+  return out;
 }

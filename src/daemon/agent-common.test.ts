@@ -119,4 +119,37 @@ describe('agent provision dispatch', () => {
     expect(res.cwd).toBe('/home/me/.fleetherd/agents/cc');
     expect(seen).toEqual(['first:myhost:cc:/home/me/alt:i1', 'second:myhost:cc:/home/me/alt:i1']);
   });
+
+  it('prepareRemoteSpawn skips remote disk provisions for connect agents while still resolving cwd', async () => {
+    const seen: string[] = [];
+    const welcome: Welcome = { version: '9.0.0', instance: 'i1', home: '/home/me', pid: 1, os: 'linux', arch: 'amd64', resumed: false };
+    const host = {
+      id: 'myhost',
+      ready: async () => welcome,
+      mkdirp: async () => {},
+      stat: async () => ({ exists: true, dir: true }),
+    } as unknown as RemoteHost;
+    const connectDef = {
+      id: 'gwt',
+      harness: 'custom',
+      host: 'myhost',
+      connect: { url: 'tcp://127.0.0.1:7790' },
+      args: [],
+      env: {},
+      permissions: 'auto',
+      options: {},
+    } as AgentDef;
+    const prov: AgentProvision = {
+      name: 'managed-skills',
+      skills: true,
+      local: () => {},
+      remote: async () => {
+        seen.push('remote-called');
+      },
+    };
+    const res = await prepareRemoteSpawn(connectDef, host, '/home/me/.fleetherd/agents/gwt', [prov]);
+    expect(res.welcome).toBe(welcome);
+    expect(res.cwd).toBe('/home/me/.fleetherd/agents/gwt');
+    expect(seen).toEqual([]);
+  });
 });

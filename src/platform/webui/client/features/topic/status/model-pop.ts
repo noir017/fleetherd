@@ -13,6 +13,7 @@ import type {
 } from './types.js';
 
 export const MODEL_WAIT_MS = 45000;
+export const SLOW_WAIT_MS = 5000;
 export const PERM_OPT_ID = '__permissions__';
 /** The daemon's EFFORT_OPTION_ID (platform/workbench.ts): `api/options` takes the effort switch under it. */
 export const EFFORT_OPT_ID = '__effort__';
@@ -67,6 +68,8 @@ interface PopState {
   data: ModelListResponse | OptionListResponse | null;
   err: string;
   loading: boolean;
+  slow: boolean;
+  slowTimer: ReturnType<typeof setTimeout> | null;
   busy: boolean;
   seq: number;
 }
@@ -174,6 +177,8 @@ class ModelPopControllerImpl implements ModelPopController {
     data: null,
     err: '',
     loading: false,
+    slow: false,
+    slowTimer: null,
     busy: false,
     seq: 0,
   };
@@ -269,16 +274,26 @@ class ModelPopControllerImpl implements ModelPopController {
     if (mpAgent) mpAgent.textContent = d && d.agent ? d.agent : '';
     if (mpFilter) mpFilter.hidden = !shouldShowFilter(d, this.mp.opt);
     if (this.mp.loading) {
-      const label = this.mp.opt ? tr('modelPop.askingSettings') : tr('modelPop.askingModels');
+      const label = this.mp.slow
+        ? tr('modelPop.askingSlow')
+        : this.mp.opt
+          ? tr('modelPop.askingSettings')
+          : tr('modelPop.askingModels');
       mpList.innerHTML = `<div class="mp-msg mp-wait"><span class="set-spin" aria-hidden="true"></span>${text(label)}</div>`;
       return;
     }
     if (this.mp.err) {
-      mpList.innerHTML = `<div class="mp-msg err">${this.deps.inl(this.mp.err)}</div>`;
+      mpList.innerHTML =
+        `<div class="mp-msg err">${this.deps.inl(this.mp.err)}</div>` +
+        `<div class="mp-msg-acts"><button type="button" class="mp-retry">${text(tr('modelPop.retry'))}</button></div>`;
       return;
     }
     if (!d || !d.ok) {
-      mpList.innerHTML = `<div class="mp-msg">${this.deps.inl(d && d.text ? d.text : '')}</div>`;
+      const retry =
+        d && (d as OptionListResponse).reason === 'error'
+          ? `<div class="mp-msg-acts"><button type="button" class="mp-retry">${text(tr('modelPop.retry'))}</button></div>`
+          : '';
+      mpList.innerHTML = `<div class="mp-msg">${this.deps.inl(d && d.text ? d.text : '')}</div>${retry}`;
       return;
     }
     const checkIcon = this.deps.getIcons().check;
@@ -298,6 +313,11 @@ class ModelPopControllerImpl implements ModelPopController {
     const { modelPop, mpList } = this.deps.els;
     if (!modelPop || modelPop.hidden) return;
     this.mp.seq++;
+    if (this.mp.slowTimer) {
+      clearTimeout(this.mp.slowTimer);
+      this.mp.slowTimer = null;
+    }
+    this.mp.slow = false;
     modelPop.hidden = true;
     if (mpList) mpList.innerHTML = '';
     this.deps.onVisibilityChange();
@@ -308,11 +328,16 @@ class ModelPopControllerImpl implements ModelPopController {
     const t = this.deps.getTopic();
     if (!t || !modelPop) return;
     const n = ++this.mp.seq;
+    if (this.mp.slowTimer) {
+      clearTimeout(this.mp.slowTimer);
+      this.mp.slowTimer = null;
+    }
     this.mp.topic = t;
     this.mp.opt = opt;
     this.mp.data = null;
     this.mp.err = '';
     this.mp.loading = true;
+    this.mp.slow = false;
     this.mp.busy = false;
     if (mpFilter) mpFilter.value = '';
     this.applyChromeText(opt);
@@ -321,10 +346,26 @@ class ModelPopControllerImpl implements ModelPopController {
     this.render();
     // Skip focus on narrow screens so the virtual keyboard does not cover the list.
     if (!this.deps.narrow() && mpFilter) mpFilter.focus();
+    this.mp.slowTimer = setTimeout(() => {
+      this.mp.slowTimer = null;
+      if (n !== this.mp.seq || !this.mp.loading) return;
+      this.mp.slow = true;
+      this.render();
+    }, SLOW_WAIT_MS);
     const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
       if (ctl) ctl.abort();
     }, MODEL_WAIT_MS);
+    const clearTimers = (): void => {
+      clearTimeout(timer);
+      if (this.mp.slowTimer) {
+        clearTimeout(this.mp.slowTimer);
+        this.mp.slowTimer = null;
+      }
+      this.mp.slow = false;
+    };
     const url = `${opt ? 'api/options?t=' : 'api/models?t='}${encodeURIComponent(t)}`;
     const init: RequestInit = ctl
       ? { credentials: 'same-origin', signal: ctl.signal }
@@ -335,7 +376,7 @@ class ModelPopControllerImpl implements ModelPopController {
       )
       .then(
         ({ r, j }) => {
-          clearTimeout(timer);
+          clearTimers();
           if (n !== this.mp.seq) return;
           this.mp.loading = false;
           if (!r.ok) this.mp.err = tr('modelPop.httpErr', { status: r.status });
@@ -344,10 +385,10 @@ class ModelPopControllerImpl implements ModelPopController {
           if (r.ok && j && j.ok) this.deps.onListLoaded(t);
         },
         () => {
-          clearTimeout(timer);
+          clearTimers();
           if (n !== this.mp.seq) return;
           this.mp.loading = false;
-          this.mp.err = tr('modelPop.reachErr');
+          this.mp.err = timedOut ? tr('modelPop.timeoutErr') : tr('modelPop.reachErr');
           this.render();
         },
       );
@@ -439,6 +480,10 @@ class ModelPopControllerImpl implements ModelPopController {
       store.add(
         addDisposableListener(mpList, 'click', (e) => {
           const target = e.target;
+          if (target instanceof Element && target.closest('.mp-retry')) {
+            this.openPop(this.mp.opt);
+            return;
+          }
           const btn = target instanceof Element ? target.closest<HTMLButtonElement>('.mp-opt') : null;
           if (btn) this.chooseModel(btn);
         }),

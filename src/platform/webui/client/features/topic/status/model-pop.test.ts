@@ -1,20 +1,27 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { setLocale } from '../../../i18n/index.js';
 import {
+  createModelPopController,
   EFFORT_OPT_ID,
   effortListData,
   findSessionOption,
   matchesFilter,
+  MODEL_WAIT_MS,
   renderModelOptionsHtml,
   renderSessionOptionsHtml,
   shouldShowFilter,
+  SLOW_WAIT_MS,
 } from './model-pop.js';
 import type { ModelListResponse, OptionListResponse } from './types.js';
 
 describe('features/topic/status/model-pop', () => {
   beforeEach(() => {
     setLocale('en');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('matches filter queries case-insensitively with whitespace trimming', () => {
@@ -138,5 +145,61 @@ describe('features/topic/status/model-pop', () => {
     });
     const failed: OptionListResponse = { ok: false, agent: 'cc', reason: 'error', text: 'cc could not start: boom' };
     expect(effortListData(failed)).toBe(failed);
+  });
+
+  it('switches to slow-wait hint after SLOW_WAIT_MS and reports timeout distinctly from network error', async () => {
+    vi.useFakeTimers();
+    const makeEl = () =>
+      ({
+        hidden: true,
+        innerHTML: '',
+        textContent: '',
+        value: '',
+        placeholder: '',
+        focus: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        querySelectorAll: () => [],
+      }) as unknown as HTMLElement;
+    const modelPop = makeEl();
+    const mpList = makeEl();
+    const fetchFn = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    });
+    const ctl = createModelPopController({
+      els: {
+        modelPop,
+        mpList,
+        mpFilter: makeEl() as unknown as HTMLInputElement,
+        mpAgent: makeEl(),
+        mpHeading: makeEl(),
+        mpFoot: makeEl(),
+        mpClose: makeEl(),
+      },
+      doc: { addEventListener: () => {}, removeEventListener: () => {} } as unknown as Document,
+      getTopic: () => 't1',
+      getIcons: () => ({ check: '✓' }),
+      narrow: () => true,
+      inl: (s) => s,
+      resolveOptName: (id) => id,
+      onVisibilityChange: () => {},
+      onListLoaded: () => {},
+      onModelChosen: () => {},
+      onOptionChosen: () => {},
+      setNote: () => {},
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    ctl.openModel();
+    expect(mpList.innerHTML).toContain('Asking the agent for its models');
+
+    await vi.advanceTimersByTimeAsync(SLOW_WAIT_MS);
+    expect(mpList.innerHTML).toContain('Still waiting for the agent');
+
+    await vi.advanceTimersByTimeAsync(MODEL_WAIT_MS - SLOW_WAIT_MS);
+    expect(mpList.innerHTML).toContain('Timed out waiting for the agent');
+    expect(mpList.innerHTML).toContain('class="mp-retry"');
   });
 });

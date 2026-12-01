@@ -283,8 +283,11 @@ export async function prepareRemoteSpawn(
       if (!st.exists || !st.dir) throw new Error(`agent "${def.id}": working directory ${root} does not exist on host "${host.id}"`);
     }
   }
-  const home = remoteAgentHome(def, welcome);
-  for (const p of provisions) await p.remote(host, def, home, welcome);
+  // Connect agents are dialled over TCP and receive provisions via initialize `_meta` (matching local spawnChild).
+  if (!def.connect) {
+    const home = remoteAgentHome(def, welcome);
+    for (const p of provisions) await p.remote(host, def, home, welcome);
+  }
   return { welcome, cwd: dir };
 }
 
