@@ -12,6 +12,7 @@ import {
   openConfirmDialog,
   renderNotice,
   renderSegmented,
+  type FhDropdownElement,
   type NoticeTone,
 } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
@@ -148,17 +149,17 @@ function renderQuickPresetControls(
   }
   if (preset.kind === 'weekly') {
     return html`<div class="tp-quick-row">
-      <select
+      <fh-dropdown
         id="tp-quick-dow"
         class="skill-field tp-quick-dow"
         aria-label=${ctx.i18n.t('wb.sched.quickWeekly')}
         .value=${preset.dow}
-        @change=${(ev: Event) => onPresetChange({ ...preset, dow: (ev.currentTarget as HTMLSelectElement).value })}
+        @change=${(ev: Event) => onPresetChange({ ...preset, dow: (ev.currentTarget as FhDropdownElement).value })}
       >
         ${['1', '2', '3', '4', '5', '6', '0'].map(
           (d) => html`<option value=${d} ?selected=${preset.dow === d}>${ctx.i18n.t(`wb.sched.dow${d}`)}</option>`,
         )}
-      </select>
+      </fh-dropdown>
       <input
         id="tp-quick-time"
         class="skill-field tp-quick-time"
@@ -184,20 +185,20 @@ function renderQuickPresetControls(
         if (Number.isFinite(num) && num >= 1) onPresetChange({ ...preset, every: num });
       }}
     />
-    <select
+    <fh-dropdown
       id="tp-quick-unit"
       class="skill-field tp-quick-unit"
       aria-label=${ctx.i18n.t('wb.sched.quickInterval')}
       .value=${preset.unit}
       @change=${(ev: Event) => {
-        const unit = (ev.currentTarget as HTMLSelectElement).value === 'h' ? 'h' : 'm';
+        const unit = (ev.currentTarget as FhDropdownElement).value === 'h' ? 'h' : 'm';
         const every = unit === 'h' ? Math.min(23, preset.every) : Math.min(59, preset.every);
         onPresetChange({ ...preset, unit, every });
       }}
     >
       <option value="m" ?selected=${preset.unit === 'm'}>${ctx.i18n.t('wb.sched.quickUnitMin')}</option>
       <option value="h" ?selected=${preset.unit === 'h'}>${ctx.i18n.t('wb.sched.quickUnitHour')}</option>
-    </select>
+    </fh-dropdown>
   </div>`;
 }
 
@@ -435,18 +436,18 @@ function renderFormRuntimeFields(
 
   return html`${has('agent')
       ? html`<label class="tp-label" for="tp-agent">${tr('taskPage.agent')}</label>
-          <select
+          <fh-dropdown
             id="tp-agent"
             class="skill-field"
             .value=${values.agent}
-            @change=${(ev: Event) => onPatch({ agent: (ev.currentTarget as HTMLSelectElement).value })}
+            @change=${(ev: Event) => onPatch({ agent: (ev.currentTarget as FhDropdownElement).value })}
           >
             ${agents.map(
               (ag) => html`<option value=${ag} ?selected=${ag === values.agent}>
                 ${ag}${detail.agentHosts[ag] ? ` \u00b7 ${detail.agentHosts[ag]}` : ''}
               </option>`,
             )}
-          </select>`
+          </fh-dropdown>`
       : nothing}
     ${has('model')
       ? html`<label class="tp-label" for="tp-model">${tr('taskPage.model')}</label>
@@ -464,15 +465,15 @@ function renderFormRuntimeFields(
       : nothing}
     ${has('host')
       ? html`<label class="tp-label" for="tp-host">${tr('taskPage.machine')}</label>
-          <select
+          <fh-dropdown
             id="tp-host"
             class="skill-field"
             .value=${values.host}
-            @change=${(ev: Event) => onPatch({ host: (ev.currentTarget as HTMLSelectElement).value })}
+            @change=${(ev: Event) => onPatch({ host: (ev.currentTarget as FhDropdownElement).value })}
           >
             <option value="" ?selected=${values.host === ''}>${tr('taskPage.gatewayMachineCap')}</option>
             ${detail.hosts.map((host) => html`<option value=${host} ?selected=${host === values.host}>${host}</option>`)}
-          </select>`
+          </fh-dropdown>`
       : nothing}
     ${has('cwd')
       ? html`<label class="tp-label" for="tp-cwd">${tr('taskPage.directory')}</label>
@@ -613,30 +614,29 @@ function renderFormScheduleFields(
               @input=${(ev: Event) => onPatch({ cron: (ev.currentTarget as HTMLInputElement).value })}
             />`}
       </div>
-      <div>
+      <fh-combobox>
         <input
           id="tp-tz"
           class="skill-field"
           type="text"
-          list="tp-tzs"
           aria-label=${tr('taskPage.tzAria')}
           autocomplete="off"
           spellcheck="false"
           .value=${values.tz}
           @input=${(ev: Event) => onPatch({ tz: (ev.currentTarget as HTMLInputElement).value })}
         />
-        <datalist id="tp-tzs">
+        <datalist>
           ${timeZones.map((tz) => html`<option value=${tz}></option>`)}
         </datalist>
-      </div>
+      </fh-combobox>
     </div>
     <div class="tp-hint">${effectiveWhenMode === 'at' ? tr('taskPage.atHint') : tr('taskPage.cronHint')}</div>
     <label class="tp-label" for="tp-target">${tr('taskPage.postsTo')}</label>
-    <select
+    <fh-dropdown
       id="tp-target"
       class="skill-field"
       .value=${values.targetKind}
-      @change=${(ev: Event) => onPatch({ targetKind: (ev.currentTarget as HTMLSelectElement).value })}
+      @change=${(ev: Event) => onPatch({ targetKind: (ev.currentTarget as FhDropdownElement).value })}
     >
       ${selectableTopics.map(
         (t) => html`<option value=${`topic:${t.id}`} ?selected=${values.targetKind === `topic:${t.id}`}>
@@ -644,24 +644,25 @@ function renderFormScheduleFields(
         </option>`,
       )}
       <option value="other" ?selected=${values.targetKind === 'other'}>${tr('taskPage.anotherChat')}</option>
-    </select>
+    </fh-dropdown>
     ${values.targetKind === 'other'
-      ? html`<input
-          id="tp-target-other"
-          class="skill-field tp-mono"
-          type="text"
-          list="tp-chans"
-          placeholder="channel-id"
-          aria-label=${tr('taskPage.targetOtherAria')}
-          autocomplete="off"
-          spellcheck="false"
-          .value=${values.targetOther}
-          @input=${(ev: Event) => onPatch({ targetOther: (ev.currentTarget as HTMLInputElement).value })}
-        />`
+      ? html`<fh-combobox>
+          <input
+            id="tp-target-other"
+            class="skill-field tp-mono"
+            type="text"
+            placeholder="channel-id"
+            aria-label=${tr('taskPage.targetOtherAria')}
+            autocomplete="off"
+            spellcheck="false"
+            .value=${values.targetOther}
+            @input=${(ev: Event) => onPatch({ targetOther: (ev.currentTarget as HTMLInputElement).value })}
+          />
+          <datalist>
+            ${detail.channels.map((ch) => html`<option value=${ch.id}>${ch.title}</option>`)}
+          </datalist>
+        </fh-combobox>`
       : nothing}
-    <datalist id="tp-chans">
-      ${detail.channels.map((ch) => html`<option value=${ch.id}>${ch.title}</option>`)}
-    </datalist>
     <div class="tp-hint">${targetHintText(values.targetKind === 'other', shape)}</div>
     <label class="tp-label" for="tp-tags">${tr('sched.tags')}</label>
     <input

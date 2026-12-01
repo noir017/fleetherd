@@ -560,6 +560,9 @@ describe('features/skills plugin', () => {
     const catInput = editor.element.querySelector<HTMLInputElement>('[data-sop="category-input"]')!;
     const applyBtn = editor.element.querySelector<HTMLButtonElement>('[data-sop="category-apply"]')!;
     expect(applyBtn.disabled).toBe(true);
+    expect(catInput.hasAttribute('list')).toBe(false);
+    expect(catInput.closest('fh-combobox')).not.toBeNull();
+    expect(catInput.getAttribute('role')).toBe('combobox');
 
     catInput.value = '移动通信';
     catInput.dispatchEvent(new Event('input', { bubbles: true }));

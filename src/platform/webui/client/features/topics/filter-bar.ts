@@ -1,5 +1,7 @@
 import { addDisposableListener } from '../../base/dom.js';
 import { DisposableStore } from '../../base/lifecycle.js';
+import '../../components/dropdown/index.js';
+import type { FhDropdownElement } from '../../components/dropdown/index.js';
 import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import type {
@@ -89,7 +91,7 @@ function buildFilterBarHtml(opts: FilterBarOpts, icons: TopicIcons): string {
   if (opts.sort) {
     html +=
       `<span class="fb-tools"><span class="fb-sort" title="${text(tr('common.sort'))}">${icons.sort}` +
-      `<select class="fb-sortsel" aria-label="${text(tr('common.sort'))}"></select></span>` +
+      `<fh-dropdown class="fb-sortsel" aria-label="${text(tr('common.sort'))}"></fh-dropdown></span>` +
       `<button type="button" class="fb-dir fb-btn" aria-label="${text(tr('common.ascending'))}" title="${text(tr('common.ascending'))}"></button></span>`;
   }
   html +=
@@ -177,7 +179,7 @@ function updateChipCounts(root: HTMLElement, groups: readonly FilterBarGroup[]):
 }
 
 function applySortOptionsHtml(
-  sortSel: HTMLSelectElement,
+  sortSel: FhDropdownElement,
   sortOptions: readonly FilterBarSortOption[] | Readonly<Record<string, string>>,
   currentSort: string,
 ): void {
@@ -207,7 +209,7 @@ interface FilterBarDom {
   readonly sum: HTMLElement;
   readonly sumText: HTMLElement;
   readonly clearBtn: HTMLButtonElement;
-  readonly sortSel: HTMLSelectElement | null;
+  readonly sortSel: FhDropdownElement | null;
   readonly dirBtn: HTMLButtonElement | null;
 }
 
@@ -223,7 +225,7 @@ function queryFilterBarDom(root: HTMLElement): FilterBarDom {
     sum: root.querySelector<HTMLElement>('.fb-sum')!,
     sumText: root.querySelector<HTMLElement>('.fb-sumtext')!,
     clearBtn: root.querySelector<HTMLButtonElement>('.fb-clear')!,
-    sortSel: root.querySelector<HTMLSelectElement>('.fb-sortsel'),
+    sortSel: root.querySelector<FhDropdownElement>('.fb-sortsel'),
     dirBtn: root.querySelector<HTMLButtonElement>('.fb-dir'),
   };
 }

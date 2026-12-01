@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Every dropdown on the web UI now opens the page's own list, not the browser's.** The skill
+  category and "Resident for" fields, the new-skill dialog, the scheduled-task form (agent, machine,
+  posts-to, weekday, interval unit, time zone, channel id), the settings page's choices, the git
+  window's base branch and the topic list's sort all used a native `<select>` or `<datalist>`, whose
+  popup the browser draws itself — on Chrome for Windows a rounded dark sheet of large bold rows that
+  no stylesheet reaches, so each one looked like a different application from the menus beside it.
+  They now open one list drawn like the context menus: the width of its field, the current value
+  checked, arrow keys, Enter and Escape, type-ahead on the choices, and suggestions filtered as you
+  type in the fields that take free text — where Enter on a highlighted suggestion fills it in
+  without submitting, and Escape closes the list without closing the dialog around it. On a phone
+  the list stays beside its field, with rows sized for a finger, instead of turning into a bottom
+  sheet the keyboard would cover.
+
 ## [3.56.0] - 2026-12-01
 
 ### Added

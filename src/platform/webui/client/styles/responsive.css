@@ -43,7 +43,7 @@
   .fb-search{height:36px}
   .fb-q{font-size:var(--fh-fs-lg)}
   .fb-btn,.fb-sort{height:36px}
-  .fb-sort select{font-size:var(--fh-fs-lg);max-width:140px}
+  .fb-sort .fb-sortsel{font-size:var(--fh-fs-lg);max-width:140px}
   .fb-dir{width:36px}
   .fb-chip{min-height:32px;padding:4px 10px}
   /* The pinned row keeps its four chips on one line in a drawer too: the finger target comes
@@ -379,7 +379,7 @@
     color: var(--fh-err);
     font-weight: 600;
   }
-  body .fh-menu {
+  body .fh-menu:not(.fh-dd-pop) {
     left: 0 !important;
     right: 0;
     bottom: 0;
@@ -392,6 +392,12 @@
     border: 0;
     border-top: 1px solid var(--fh-line);
     border-radius: 14px 14px 0 0;
+  }
+  /* A dropdown stays beside its field: a combobox is typed into, and a bottom sheet would sit under the keyboard. */
+  body .fh-menu.fh-dd-pop {
+    padding: 4px 0;
+    border-radius: 10px;
+    box-shadow: 0 8px 28px var(--shadow-lg);
   }
   body .fh-menu .fh-menu-item {
     width: 100%;

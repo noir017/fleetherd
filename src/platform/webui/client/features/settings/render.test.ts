@@ -77,7 +77,7 @@ describe('features/settings/render', () => {
       { buttonId: 'b2', label: 'per_thread', current: false },
     ];
     const sel = settingsChoiceHtml('Scope', longOpts, 'r1', 'custom-90m');
-    expect(sel).toContain('<select class="set-select"');
+    expect(sel).toContain('<fh-dropdown class="set-select"');
     expect(sel).toContain('<option value="" selected disabled>custom-90m</option>');
   });
 

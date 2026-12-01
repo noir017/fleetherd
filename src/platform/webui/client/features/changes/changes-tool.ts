@@ -3,6 +3,7 @@ import { icon } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore } from '../../base/lifecycle.js';
 import {
+  type FhDropdownElement,
   renderActionBar,
   renderEmptyState,
   renderNotice,
@@ -526,19 +527,19 @@ function paintHeader(ct: ChangesToolCtx): void {
         })}
       </div>
       ${showBase && state.branches.length > 0
-        ? html`<select
+        ? html`<fh-dropdown
             class="fh-changes-base"
             aria-label=${ctx.i18n.t('git.baseTitle')}
             .value=${state.base}
             @change=${(ev: Event) => {
-              state.base = (ev.target as HTMLSelectElement).value;
+              state.base = (ev.target as FhDropdownElement).value;
               state.selectedPath = '';
               ct.viewer.clear();
               void loadStatus(ct);
             }}
           >
             ${state.branches.map((b) => html`<option value=${b} ?selected=${b === state.base}>${b}</option>`)}
-          </select>`
+          </fh-dropdown>`
         : nothing}`,
     headerHost,
   );

@@ -1,6 +1,8 @@
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
+import type { FhDropdownElement } from '../dropdown/index.js';
+import '../dropdown/index.js';
 import { type IconInput, renderIcon } from '../shared.js';
 import { renderSegmented, type SegmentedOption } from '../tabs/index.js';
 
@@ -132,7 +134,7 @@ export function renderSwitch(opts: SwitchOptions): TemplateResult {
 
 export function renderSelect(opts: SelectOptions): TemplateResult {
   const cls = `fh-select${opts.invalid ? ' is-invalid' : ''}${opts.className ? ` ${opts.className}` : ''}`;
-  return html`<select
+  return html`<fh-dropdown
     class=${cls}
     id=${opts.id ?? nothing}
     name=${opts.name ?? nothing}
@@ -140,12 +142,12 @@ export function renderSelect(opts: SelectOptions): TemplateResult {
     aria-invalid=${opts.invalid ? 'true' : nothing}
     ?disabled=${Boolean(opts.disabled)}
     .value=${opts.value}
-    @change=${(ev: Event) => opts.onChange((ev.currentTarget as HTMLSelectElement).value, ev)}
+    @change=${(ev: Event) => opts.onChange((ev.currentTarget as FhDropdownElement).value, ev)}
   >
     ${opts.options.map(
       (opt) => html`<option value=${opt.value} ?disabled=${Boolean(opt.disabled)} ?selected=${opt.value === opts.value}>${opt.label}</option>`,
     )}
-  </select>`;
+  </fh-dropdown>`;
 }
 
 export function renderSegmentedField(opts: SegmentedFieldOptions): TemplateResult {

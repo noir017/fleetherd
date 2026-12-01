@@ -1012,6 +1012,54 @@
   color: var(--fh-fg-dim);
 }
 
+/* Dropdown list (<fh-dropdown>, <fh-combobox>): the context menu's look, above dialogs and sheets */
+.fh-menu.fh-dd-pop {
+  z-index: 1400;
+  box-sizing: border-box;
+  max-width: min(480px, calc(100vw - 16px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.fh-dd-pop .fh-menu-item:hover:not(.is-active) {
+  background: transparent;
+  color: var(--fh-fg);
+}
+
+.fh-dd-pop .fh-menu-item.is-checked:hover:not(.is-active) {
+  color: var(--fh-fg-hi);
+}
+
+.fh-dd-pop .fh-menu-item.is-active {
+  background: var(--fh-sel);
+  color: var(--fh-fg-hi);
+}
+
+.fh-dd-pop .fh-menu-item[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fh-dd-detail {
+  flex: 0 1 auto;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fh-fg-dim);
+  font-size: var(--fh-fs-xs);
+}
+
+fh-dropdown {
+  outline: 0;
+}
+
+fh-dropdown:focus-visible,
+fh-dropdown[aria-expanded="true"] {
+  outline: 1px solid var(--fh-accent);
+  outline-offset: -1px;
+}
+
 /* Modal Dialog (4px radius) */
 .fh-dialog-backdrop {
   position: fixed;

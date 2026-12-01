@@ -37,6 +37,18 @@ export {
 } from './dialog/index.js';
 
 export {
+  COMBOBOX_TAG,
+  defineDropdownElements,
+  DROPDOWN_TAG,
+  filterSuggestions,
+  listboxPopup,
+  placeListbox,
+  type FhDropdownElement,
+  type ListboxItem,
+  type ListboxOpenOptions,
+} from './dropdown/index.js';
+
+export {
   createFilterBar,
   type FilterBarController,
   type FilterBarGroup,

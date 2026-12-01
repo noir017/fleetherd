@@ -1,5 +1,6 @@
 import { addDisposableListener, focusSafely } from '../../base/dom.js';
 import { DisposableStore } from '../../base/lifecycle.js';
+import type { FhDropdownElement } from '../../components/dropdown/index.js';
 import { t as tr } from '../../i18n/index.js';
 import { post as defaultPost, text } from '../../services/api.js';
 import { renderSettingsScreen } from './render.js';
@@ -52,10 +53,10 @@ function asElement(target: EventTarget | null): Element | null {
   return 'closest' in target && typeof (target as Element).closest === 'function' ? (target as Element) : null;
 }
 
-function asSelectElement(target: EventTarget | null): HTMLSelectElement | null {
+function asDropdownElement(target: EventTarget | null): FhDropdownElement | null {
   const el = asElement(target);
-  if (!el || el.tagName !== 'SELECT') return null;
-  return el as HTMLSelectElement;
+  if (!el || el.tagName !== 'FH-DROPDOWN') return null;
+  return el as FhDropdownElement;
 }
 
 function optimisticToggleControl(el: HTMLElement): void {
@@ -289,7 +290,7 @@ function toggleAgent(state: SettingsState, deps: ResolvedDeps, top: Element): vo
 function postSetting(
   state: SettingsState,
   deps: ResolvedDeps,
-  el: HTMLButtonElement | HTMLInputElement | HTMLSelectElement,
+  el: HTMLButtonElement | HTMLInputElement | FhDropdownElement,
   id: string | null,
   value?: string,
 ): void {
@@ -412,7 +413,7 @@ export function createSettingsFeature(rawDeps: SettingsFeatureDeps): SettingsFea
   );
   disposables.add(
     addDisposableListener(deps.settingsBody, 'change', (e) => {
-      const sel = asSelectElement(e.target);
+      const sel = asDropdownElement(e.target);
       if (!sel || !sel.classList.contains('set-select')) return;
       postSetting(state, deps, sel, sel.value);
     }),

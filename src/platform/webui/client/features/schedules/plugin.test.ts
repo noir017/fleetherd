@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SchedulePanelFormContext, SchedulePanelTask, SchedulePanelTaskDetail } from '../../../../workbench.js';
 import { Emitter } from '../../base/event.js';
+import type { FhDropdownElement } from '../../components/index.js';
 import { setLocale } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
 import { PluginManager } from '../../plugins/host.js';
@@ -404,9 +405,9 @@ describe('features/schedules plugin', () => {
     expect(cronVal()).toBe('30 2 * * *');
 
     pickSeg('weekly');
-    const dowEl = editor.element.querySelector<HTMLSelectElement>('#tp-quick-dow')!;
-    dowEl.value = '5';
-    dowEl.dispatchEvent(new Event('change', { bubbles: true }));
+    const dowEl = editor.element.querySelector<FhDropdownElement>('#tp-quick-dow')!;
+    dowEl.click();
+    document.querySelector<HTMLElement>('#fh-dd-pop [data-value="5"]')!.click();
     expect(cronVal()).toBe('30 2 * * 5');
 
     pickSeg('interval');
@@ -415,7 +416,7 @@ describe('features/schedules plugin', () => {
     everyEl.dispatchEvent(new Event('input', { bubbles: true }));
     expect(cronVal()).toBe('*/15 * * * *');
 
-    const unitEl = editor.element.querySelector<HTMLSelectElement>('#tp-quick-unit')!;
+    const unitEl = editor.element.querySelector<FhDropdownElement>('#tp-quick-unit')!;
     unitEl.value = 'h';
     unitEl.dispatchEvent(new Event('change', { bubbles: true }));
     expect(cronVal()).toBe('0 */15 * * *');

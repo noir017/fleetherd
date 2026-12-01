@@ -146,7 +146,6 @@
 .tp-row2{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:0 10px}
 .tp-when{margin-top:8px}
 .tp-text{display:block;width:100%;box-sizing:border-box;margin-top:8px;min-height:180px;resize:vertical;background:var(--bg-code);border:1px solid var(--line);border-radius:5px;color:var(--fg);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:var(--fh-fs-sm);line-height:1.5;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere}
-select.skill-field{appearance:auto}
 /* The form's two segmented choices — what it runs, and the session — and the id field "Another
    chat…" opens under "Posts to". */
 .tp-seg{margin-top:8px;max-width:100%}
@@ -274,6 +273,9 @@ select.skill-field{appearance:auto}
 .fh-fld-label{display:block;margin-bottom:6px;font-size:var(--fh-fs-sm);font-weight:600;color:var(--fh-fg-hi)}
 .fh-frow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .fh-task-form .skill-field{display:block;width:100%;min-height:28px;padding:4px 8px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-ctrl);background:var(--fh-input);color:var(--fh-fg-hi);font:inherit;font-size:var(--fh-fs-ui);box-sizing:border-box;margin-top:4px}
+.fh-task-form fh-combobox{margin-top:4px}
+.fh-task-form fh-dropdown.skill-field{display:flex;align-items:center}
+.fh-task-form fh-combobox>.skill-field{margin-top:0}
 .fh-task-form .fh-inp--name{max-width:360px}
 .fh-task-form .tp-text{min-height:84px;background:var(--fh-input);border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-ctrl);color:var(--fh-fg-hi);font-family:var(--fh-font-mono);font-size:var(--fh-fs-sm);line-height:1.6}
 .fh-task-form .tp-row2{margin-top:8px;gap:8px}
