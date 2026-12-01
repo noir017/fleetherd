@@ -124,7 +124,7 @@ export function renderWebToolLines(src: string, glyph?: ToolGlyph): string {
   const out: string[] = [];
   let i = 0;
   while (i < lines.length) {
-    const consumed = takeBlank(lines, i) ?? takeFence(lines, i, out);
+    const consumed = takeBlank(lines, i) ?? takeThought(lines, i, out, glyph) ?? takeFence(lines, i, out);
     if (consumed !== null) {
       i += consumed;
       continue;
@@ -138,6 +138,45 @@ export function renderWebToolLines(src: string, glyph?: ToolGlyph): string {
     i += 1;
   }
   return `<div class="tools">${out.join('')}</div>`;
+}
+
+const THOUGHT_OPEN_RE = /^(~{3,})thought$/;
+
+/**
+ * The agent's thinking in a tool bubble (core/tool-renderer.ts thoughtBlock): one `.tl` row like a
+ * tool's, so it folds to a line and opens on a click the same way, its text escaped and never
+ * markdown. `.tl-k` is left empty for the page to name in the reader's language (client
+ * transcript/markup.ts foldLines). A block cut off before its closing fence runs to the end.
+ */
+function takeThought(lines: readonly string[], i: number, out: string[], glyph: ToolGlyph | undefined): number | null {
+  const open = THOUGHT_OPEN_RE.exec(lines[i] ?? '');
+  if (!open) return null;
+  const fence = open[1];
+  let j = i + 1;
+  while (j < lines.length && lines[j] !== fence) j++;
+  const body = lines.slice(i + 1, j).join('\n').trim();
+  out.push(`<div class="tl"><span class="tl-c tl-th">${glyph?.('💭') ?? ''}<span class="tl-k"></span> ${escapeHtml(body)}</span></div>`);
+  return j < lines.length ? j - i + 1 : j - i;
+}
+
+/**
+ * A tool bubble's text without its thoughts: what `fetch-messages` hands an agent reading the topic
+ * back — the calls it made, not pages of its own thinking it never asked for.
+ */
+export function withoutThoughts(src: string): string {
+  if (!src.includes('thought')) return src;
+  const lines = src.split('\n');
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const open = THOUGHT_OPEN_RE.exec(lines[i] ?? '');
+    if (!open) {
+      kept.push(lines[i] ?? '');
+      continue;
+    }
+    while (i + 1 < lines.length && lines[i + 1] !== open[1]) i++;
+    i++;
+  }
+  return kept.join('\n');
 }
 
 /**

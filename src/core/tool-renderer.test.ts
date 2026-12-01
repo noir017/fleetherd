@@ -2,9 +2,11 @@ import { describe, it, expect } from 'vitest';
 import type { MessageRef, ToolEvent, ToolFinishEvent } from '../types.js';
 import { MessageNotEditableError, RateLimitedError, WriteDroppedError } from './outbound-errors.js';
 import {
+  THOUGHT_LIMIT,
   ToolRenderer,
   formatDuration,
   subagentHeader,
+  thoughtBlock,
   type BubbleSink,
   type ToolRendererOptions,
 } from './tool-renderer.js';
@@ -1132,5 +1134,96 @@ describe('sealBubble', () => {
     expect(sends).toHaveLength(2);
     expect(sends[1]).toBe('💻 Bash: "sleep 5" ✓ 500ms');
     expect(edits).toHaveLength(0);
+  });
+});
+
+describe('thought lines (onThought)', () => {
+  const acc = (over: Partial<ToolRendererOptions> = {}) => makeOpts({ grouping: 'accumulate', thoughtIntervalMs: 1000, ...over });
+
+  it('fences a thought so nothing in it can close the block', () => {
+    expect(thoughtBlock('plan')).toBe('~~~thought\nplan\n~~~');
+    expect(thoughtBlock('a\n~~~~\nb')).toBe('~~~~~thought\na\n~~~~\nb\n~~~~~');
+  });
+
+  it('draws the first piece at once, then repaints what streams in at most once per interval', async () => {
+    const t = makeSink({ withEdit: true });
+    const r = new ToolRenderer(acc(), t.sink);
+    r.onThought('Let me ');
+    await t.flush();
+    expect(t.sends).toEqual(['~~~thought\nLet me \n~~~']);
+    r.onThought('look ');
+    r.onThought('at the tests.');
+    await t.flush();
+    expect(t.edits).toEqual([]);
+    await t.advanceTo(1000);
+    expect(t.edits.map((e) => e.text)).toEqual(['~~~thought\nLet me look at the tests.\n~~~']);
+  });
+
+  it('puts a tool under the thought, and the next thought on a line of its own', async () => {
+    const t = makeSink({ withEdit: true });
+    const r = new ToolRenderer(acc(), t.sink);
+    r.onThought('first');
+    r.onToolStart(start('Bash', 'npm test', 0));
+    r.onThought('second');
+    await t.advanceTo(5000);
+    expect(t.edits.at(-1)?.text).toBe('~~~thought\nfirst\n~~~\n💻 Bash: "npm test"\n~~~thought\nsecond\n~~~');
+  });
+
+  it('keeps the newest part of a thought past the limit', async () => {
+    const t = makeSink({ withEdit: true });
+    const r = new ToolRenderer(acc(), t.sink);
+    r.onThought('x'.repeat(THOUGHT_LIMIT));
+    r.onThought('TAIL');
+    await r.settle(10);
+    const body = t.edits.at(-1)?.text.split('\n')[1] ?? '';
+    expect(body.length).toBe(THOUGHT_LIMIT);
+    expect(body.startsWith('…')).toBe(true);
+    expect(body.endsWith('xTAIL')).toBe(true);
+  });
+
+  it('paints a thought still waiting on its interval before a turn waits on the bubble', async () => {
+    const t = makeSink({ withEdit: true });
+    const r = new ToolRenderer(acc(), t.sink);
+    r.onThought('a');
+    await t.flush();
+    r.onThought('b');
+    await r.settle(10);
+    expect(t.edits.at(-1)?.text).toBe('~~~thought\nab\n~~~');
+  });
+
+  it('is not carried into the next bubble once shown, unlike a tool still running', async () => {
+    const t = makeSink({ withEdit: true });
+    const r = new ToolRenderer(acc(), t.sink);
+    r.onThought('why');
+    r.onToolStart(start('Bash', 'sleep 9', 0));
+    await t.advanceTo(2000);
+    r.sealBubble();
+    r.onToolStart(start('Read', 'a.ts', 1));
+    await t.advanceTo(4000);
+    expect(t.sends.at(-1)).toBe('💻 Bash: "sleep 9"\n📖 Read: "a.ts"');
+  });
+
+  it('shows nothing where it cannot accumulate, or with tools off', async () => {
+    for (const opts of [makeOpts({ grouping: 'separate' }), acc({ mode: 'off' })]) {
+      const t = makeSink({ withEdit: true });
+      const r = new ToolRenderer(opts, t.sink);
+      r.onThought('hidden');
+      await t.advanceTo(5000);
+      expect(t.sends).toEqual([]);
+    }
+    const noEdit = makeSink({ withEdit: false });
+    new ToolRenderer(acc(), noEdit.sink).onThought('hidden');
+    await noEdit.advanceTo(5000);
+    expect(noEdit.sends).toEqual([]);
+  });
+
+  it("does not let a thought between two calls hide the second from `new` mode's dedupe", async () => {
+    const t = makeSink({ withEdit: true });
+    const r = new ToolRenderer(acc({ mode: 'new' }), t.sink);
+    r.onToolStart(start('Bash', 'ls', 0));
+    r.onThought('hmm');
+    r.onToolStart(start('Bash', 'ls -a', 1));
+    await t.advanceTo(5000);
+    expect(t.edits.at(-1)?.text).toBe('💻 Bash: "ls"\n~~~thought\nhmm\n~~~\n💻 Bash: "ls -a"');
   });
 });

@@ -254,6 +254,7 @@ export const zhCN = {
   'msg.notDelivered': '未送达 — Agent 未收到此消息。',
   'msg.showAll': '展开全部',
   'msg.collapse': '收起',
+  'msg.thought': '思考',
   'msg.turnFilesOne': '更改了 1 个文件',
   'msg.turnFilesMany': '更改了 {count} 个文件',
   'msg.turnChangesTitle': '第 {turn} 轮更改',
@@ -318,6 +319,13 @@ export const zhCN = {
 
   // Status strip & model/options popover
   'status.tapDetails': '点击查看详情',
+  'goal.pursuing': '正在推进目标',
+  'goal.set': '已设目标',
+  'goal.paused': '目标已暂停',
+  'goal.blocked': '目标受阻',
+  'goal.limited': '目标受限',
+  'goal.checks': '已检查 {count} 次',
+  'goal.checksOne': '已检查 1 次',
   'status.model': '模型',
   'status.contextTip': '上下文已用 {used} / {size} tokens',
   'status.costTip': '当前会话费用（由工具上报：{amount} {currency}）',

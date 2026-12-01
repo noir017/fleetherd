@@ -273,6 +273,13 @@ export interface PlatformCapabilities {
    */
   toolPreviewLimit?: number;
   /**
+   * The platform shows the agent's thinking (ACP `agent_thought_chunk`) as a folded row in its tool
+   * bubble (core/tool-renderer.ts thoughtBlock). Only the web UI, which folds a row to one line and
+   * opens it on a click; everywhere else it is left out, and what the chat receives is byte for byte
+   * what it was before thoughts were read.
+   */
+  thoughts?: boolean;
+  /**
    * How many in-place edits ONE message accepts over its lifetime. Omit when the platform only
    * rate-limits edits (Telegram/Discord/Slack) — that is the common case and means "unbounded".
    *

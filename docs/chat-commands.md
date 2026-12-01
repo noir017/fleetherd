@@ -98,7 +98,7 @@ send pictures as an ordinary message.
 |---|---|
 | `claude` | yes |
 | `codex` | yes |
-| `opencode` | between turns only — a copy taken mid-turn carries on with that turn too, repeating its commands, so it is refused while one runs |
+| `opencode` | between turns only — a copy taken mid-turn carries on with that turn too, repeating its commands, so a `/btw` sent while one runs is queued (it says so) and asked as soon as the turn ends; `/stop`, or the conversation ending first, drops it and says so |
 | `agy`, `gemini`, `dsh` | not supported |
 | `custom` | if the agent declares `session/fork` (CodeBuddy does not); otherwise it says so |
 

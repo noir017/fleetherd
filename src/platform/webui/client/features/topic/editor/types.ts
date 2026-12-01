@@ -82,6 +82,7 @@ export interface TopicEditorElements {
   readonly statusEl: HTMLElement;
   readonly subagentTrayEl: HTMLElement;
   readonly planEl: HTMLElement;
+  readonly goalEl: HTMLElement;
   readonly dirEl: HTMLElement;
   readonly dirNameEl: HTMLElement;
   readonly dirFullEl: HTMLElement;

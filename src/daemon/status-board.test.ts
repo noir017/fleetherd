@@ -311,3 +311,65 @@ describe('StatusBoard: plan, live turn, compaction point', () => {
     expect(board.statusOf('c1')?.context).toEqual({ used: 1000, size: 1_000_000 });
   });
 });
+
+describe('goal', () => {
+  const GOAL = { objective: 'all tests pass', status: 'active' as const };
+
+  it('carries the goal, its clock running only while a turn runs, and banks each turn', async () => {
+    const { board, clock } = rig();
+    board.goal('c1', GOAL);
+    // Set between turns: shown, but its clock is not going.
+    expect(board.statusOf('c1')?.goal).toEqual({ objective: 'all tests pass', status: 'active', usedSeconds: 0 });
+    board.turn('c1', true);
+    expect(board.statusOf('c1')?.goal).toEqual({ ...GOAL, usedSeconds: 0, since: T0 });
+    await clock.advance(90_500);
+    board.turn('c1', false);
+    expect(board.statusOf('c1')?.goal).toEqual({ ...GOAL, usedSeconds: 90 });
+    await clock.advance(HOUR); // idle: nothing accrues
+    board.turn('c1', true);
+    // The half second the first turn spent past 90 s rides on `since`, so the page's sum loses none.
+    expect(board.statusOf('c1')?.goal).toEqual({ ...GOAL, usedSeconds: 90, since: T0 + 90_500 + HOUR - 500 });
+  });
+
+  it('keeps the clock when the same goal is reported again, restarts it for another, and drops it on null', async () => {
+    const { board, clock } = rig();
+    board.turn('c1', true);
+    board.goal('c1', GOAL); // announced as the `/goal` prompt goes out
+    await clock.advance(10_000);
+    board.goal('c1', { ...GOAL, iterations: 1, createdAt: 5 }); // Claude Code confirms it
+    expect(board.statusOf('c1')?.goal).toEqual({ ...GOAL, iterations: 1, usedSeconds: 10, since: T0 + 10_000 });
+    board.goal('c1', { objective: 'ship it', status: 'active' });
+    expect(board.statusOf('c1')?.goal).toEqual({ objective: 'ship it', status: 'active', usedSeconds: 0, since: T0 + 10_000 });
+    board.goal('c1', null);
+    expect(board.statusOf('c1')?.goal).toBeUndefined();
+  });
+
+  it('stops the clock on a goal that is no longer active', async () => {
+    const { board, clock } = rig();
+    board.turn('c1', true);
+    board.goal('c1', GOAL);
+    await clock.advance(5_000);
+    board.goal('c1', { ...GOAL, status: 'paused' });
+    await clock.advance(60_000);
+    expect(board.statusOf('c1')?.goal).toEqual({ ...GOAL, status: 'paused', usedSeconds: 5 });
+  });
+
+  it('pushes the goal to the strip, and a turn boundary with no goal pushes nothing', async () => {
+    const { board, clock, shown } = rig();
+    board.turn('c1', true);
+    board.turn('c1', false);
+    expect(shown).toEqual([]);
+    board.goal('c1', GOAL);
+    expect(shown.at(-1)?.goal).toEqual({ ...GOAL, usedSeconds: 0 });
+    await clock.advance(MIN_INTERVAL_MS);
+    board.turn('c1', true);
+    expect(shown.at(-1)?.goal?.since).toBe(T0 + MIN_INTERVAL_MS);
+  });
+
+  it('is gone after a reset', () => {
+    const { board } = rig();
+    board.goal('c1', GOAL);
+    board.reset('c1');
+    expect(board.statusOf('c1')).toBeUndefined();
+  });
+});

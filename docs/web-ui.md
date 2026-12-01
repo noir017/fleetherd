@@ -124,6 +124,15 @@ the level. Tapping it opens the same popover with the available permission level
 `full`) and updates that agent's permission level without leaving the conversation. The working
 directory follows, by its last folder; the whole path is its tooltip.
 
+**The goal, above the status line.** When the agent is pursuing a goal — Claude Code's own `/goal`,
+typed as an ordinary message, which reaches it as it stands — a thin bar above the status line names
+it: **Pursuing goal** while a turn works on it, **Goal set** between turns, or **Goal paused**,
+**Goal blocked** or **Goal limited**, then the goal itself, how many times the agent has checked its
+work against it, and the time spent on it, counted only while it is active and a turn runs. Tap it
+to read the whole goal and why the last check said it is not met yet. It goes away once the goal is
+met or `/goal clear` clears it. The bar only shows the goal: changing it is the agent's (`/goal`),
+not a button's.
+
 **The status line on a phone.** The chips stay on one line. When they do not fit, the working
 directory and then the agent's name are cut short first, and after that the line scrolls sideways.
 The readings under it — context, cache, quota, and the running cost last — are one line too and
@@ -324,6 +333,14 @@ first 40 (`tools.previewLimit`). The row is cut at the edge of the bubble, so a 
 screen shows as much as fits, and the ✓ and duration at its end always stay visible.
 Click a row to read it in full, and again to fold it; **Show all** under the bubble
 opens every row, including the ones the agent adds after you press it.
+
+**The agent's thinking, folded.** When the agent thinks out loud before it acts — what its harness
+sends as thought (Claude Code's extended thinking, and any other ACP agent that reports one) — it is
+a row of the tool bubble too, marked **Thought** with a light bulb, in the order it came: thinking,
+then the call it led to. It is folded to one line like a tool, and grows as the agent goes on; click
+it to read the whole of it. A long one keeps its last 16 KB. A subagent's thinking is left out, as
+its reply is. Only the web UI shows it: a chat app gets exactly the messages it got before, and
+neither the conversation library nor an agent reading the topic back (`fetch-messages`) sees it.
 
 **Subagents, in a bar above the status line.** When the agent starts subagents of its own —
 Claude Code's Agent tool, in the foreground or the background — their tool calls stay out of the

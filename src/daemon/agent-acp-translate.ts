@@ -25,6 +25,7 @@ import { buildInputPreview, isNonEmptyObject, stripCode, truncateToolName } from
 import { agyAcpToolLabel, agyMcpCall, agyMcpLabel, type AgyTurnWatch } from './agy-acp.js';
 import { readPromptRefusal, readSessionFailure, type SessionFailure } from './session-failure.js';
 import { readSubagentStamp } from './acp-native-subagents.js';
+import { readGoal } from './claude-goal.js';
 import { claudeRateLimitPools } from './claude-rate-limit.js';
 import { customOptionsOf, liveEffortName, liveModelName } from './agent-acp-options.js';
 
@@ -81,8 +82,9 @@ export function isResultUsage(update: SessionUpdate): boolean {
  * Whether an update can put something on screen, as opposed to reporting a fact the gateway
  * records and displays elsewhere (the topic name, `/context`, the footer, the slash menu).
  *
- * The distinction carries three separate rules — the replay gate, the cancel-wreckage filter and
- * whether a burst has begun — so it is named once rather than spelled out three times.
+ * The distinction carries three separate rules — the replay gate (which also holds thoughts, see
+ * isReplayHeld), the cancel-wreckage filter and whether a burst has begun — and the folded-prompt
+ * watch reads it too, so it is named once rather than spelled out at each.
  */
 export function isRenderableUpdate(update: SessionUpdate): boolean {
   switch (update.sessionUpdate) {
@@ -93,6 +95,16 @@ export function isRenderableUpdate(update: SessionUpdate): boolean {
     default:
       return false;
   }
+}
+
+/**
+ * Whether an update is held back while a `session/load` replays the history (the replay gate):
+ * everything renderable, and a thought too — the web UI draws one, and a replayed one is old.
+ * A thought is display only: it is NOT renderable, so it neither begins a background burst nor
+ * extends its quiet timer, nor disarms the folded-prompt watch (agent-acp-harness.ts).
+ */
+export function isReplayHeld(update: SessionUpdate): boolean {
+  return isRenderableUpdate(update) || update.sessionUpdate === 'agent_thought_chunk';
 }
 
 /**
@@ -687,18 +699,24 @@ export function translateUpdate(u: SessionUpdate, st: TurnState): void {
       ingestPlan(u, st);
       break;
 
-    // agent_thought_chunk / *_update etc.: not rendered.
+    case 'agent_thought_chunk':
+      ingestThought(u, st);
+      break;
+
+    // *_update etc.: not rendered.
     default:
       break;
   }
 }
 
-/** A failure record, or the end of a subagent as acp-native-subagents.ts relays it. */
+/** A failure record, the end of a subagent as acp-native-subagents.ts relays it, or a goal (claude-goal.ts). */
 function ingestSessionInfo(meta: unknown, st: TurnState): void {
   const failure = readSessionFailure(meta);
   if (failure) st.onSessionFailure?.(failure);
   const ended = readSubagentStamp(meta)?.ended;
   if (ended) st.handlers.onSubagentEnd?.(ended.parent, ended.state === 'completed');
+  const goal = readGoal(meta);
+  if (goal !== undefined) st.handlers.onGoal?.(goal);
 }
 
 /** Bounds on a plan as the status carries it: it rides every status push for the session. */
@@ -766,6 +784,21 @@ function ingestText(u: Extract<SessionUpdate, { sessionUpdate: 'agent_message_ch
   if (id !== undefined) st.textMessageId = id;
   st.lastSegment = 'text';
   st.handlers.onText(text);
+}
+
+/**
+ * Forward a piece of the agent's thinking — only to a render that shows it (onThought, the web UI's
+ * alone), so everywhere else a thought changes nothing, not even where the reply's segments break.
+ * It joins the tool bubble, so after text it starts a segment the way a tool does. A subagent's is
+ * left out, as its text is (see ingestText).
+ */
+function ingestThought(u: Extract<SessionUpdate, { sessionUpdate: 'agent_thought_chunk' }>, st: TurnState): void {
+  const onThought = st.handlers.onThought;
+  if (!onThought || u.content.type !== 'text' || !u.content.text) return;
+  if (claudeAttribution(u._meta).parent) return;
+  if (st.lastSegment === 'text') st.handlers.onSegmentBreak();
+  st.lastSegment = 'tool';
+  onThought(u.content.text);
 }
 
 /**

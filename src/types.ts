@@ -557,6 +557,42 @@ export interface AgentStatus {
   options?: StatusOption[];
   /** The agent's effective permission level and offered levels (from core/permission-levels.ts). */
   permissions?: StatusPermissions;
+  /** The goal the agent is pursuing (Claude Code's `/goal`); absent when none is set. */
+  goal?: StatusGoal;
+}
+
+/** Where a goal stands, in claude-agent-acp's words (its GoalSnapshot.status). */
+export type GoalStatus = 'active' | 'paused' | 'blocked' | 'limited' | 'complete';
+
+/**
+ * A goal the agent reported (claude-agent-acp's `session_info_update._meta.goal`, read in
+ * daemon/claude-goal.ts). Read-only here: the gateway shows it and never sets or clears one.
+ */
+export interface AgentGoal {
+  objective: string;
+  status: GoalStatus;
+  /** How many times the harness has checked the goal against the work so far. */
+  iterations?: number;
+  /** Why the last check said it is not met yet. */
+  lastReason?: string;
+  /** The harness's own stamp for when it was set; tells a goal set again with the same words apart. */
+  createdAt?: number;
+}
+
+/**
+ * A goal as the status strip carries it: what the agent reported, plus the time spent on it, which
+ * the harness does not report. Time accrues only while the goal is active and a turn runs
+ * (core/goal-clock.ts); the page adds the seconds since `since` to `usedSeconds` as it draws.
+ */
+export interface StatusGoal {
+  objective: string;
+  status: GoalStatus;
+  iterations?: number;
+  lastReason?: string;
+  /** Seconds spent pursuing it in turns that have ended (and before `since` in the one running). */
+  usedSeconds: number;
+  /** When the running turn took it up, epoch ms; absent unless it is active and a turn runs. */
+  since?: number;
 }
 
 /** One entry of an ACP `plan` (PlanEntry), as the web UI's status area lists it. */

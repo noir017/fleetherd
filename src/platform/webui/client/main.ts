@@ -1060,6 +1060,7 @@ function buildStatusDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId: (
   return {
     statusEl: els.statusEl,
     planEl: els.planEl,
+    goalEl: els.goalEl,
     pendingQueueEl: els.pendingQueueEl,
     modelPopEls: {
       modelPop: els.modelPop,

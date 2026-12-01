@@ -252,6 +252,7 @@ export const en = {
   'msg.notDelivered': 'Not delivered — the agent never saw this.',
   'msg.showAll': 'Show all',
   'msg.collapse': 'Collapse',
+  'msg.thought': 'Thought',
   'msg.turnFilesOne': '1 file changed',
   'msg.turnFilesMany': '{count} files changed',
   'msg.turnChangesTitle': 'Turn {turn} changes',
@@ -316,6 +317,13 @@ export const en = {
 
   // Status strip & model/options popover
   'status.tapDetails': 'Tap for details',
+  'goal.pursuing': 'Pursuing goal',
+  'goal.set': 'Goal set',
+  'goal.paused': 'Goal paused',
+  'goal.blocked': 'Goal blocked',
+  'goal.limited': 'Goal limited',
+  'goal.checks': '{count} checks',
+  'goal.checksOne': '1 check',
   'status.model': 'Model',
   'status.contextTip': '{used} of {size} tokens in context',
   'status.costTip': 'Session cost so far, as the harness reports it ({amount} {currency})',

@@ -7,6 +7,7 @@ import {
   type AcpClock,
   autonomousResultOrigin,
   createAcpAgentFactory,
+  FOLLOW_UP_QUIET_MS,
   FOLLOW_UP_SEAL_GRACE_MS,
   TOOL_SILENCE_FACTOR,
 } from './agent-acp.js';
@@ -232,6 +233,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       }
       text(sessionId, 'the bridge is online');
       autonomousResultUsage(sessionId, 1200);
+      if (asked.includes('THINK_AFTER')) {
+        // Only thinking after the cycle that swallowed the prompt: still not the prompt's own output.
+        const think = (t) => notify(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: t } });
+        think('Is there anything else to check? ');
+        setTimeout(() => think('No. '), 30);
+      }
       unsettled = msg.id;
       return;
     }
@@ -435,6 +442,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       resultUsage(sessionId, 1000);
       reply(msg.id, { stopReason: 'end_turn' });
       setTimeout(() => notify(sessionId, { sessionUpdate: 'session_info_update', title: 'Done' }), 20);
+      if (asked.includes('THINK_AFTER')) {
+        const think = (t) => notify(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: t } });
+        setTimeout(() => think('Anything left? '), 40);
+        setTimeout(() => think('No.'), 60);
+      }
       return;
     }
     if (asked.includes('BG_TOOL')) {
@@ -613,6 +625,8 @@ function sinkSpy(): {
   finishes: boolean[];
   /** Notices sent while no turn was running. */
   notices: string[];
+  /** Thinking handed to the burst (onThought). */
+  thoughts: string[];
   closes: () => number;
 } {
   const text: string[] = [];
@@ -620,6 +634,7 @@ function sinkSpy(): {
   const facts: string[] = [];
   const finishes: boolean[] = [];
   const notices: string[] = [];
+  const thoughts: string[] = [];
   let closes = 0;
   return {
     text,
@@ -627,6 +642,7 @@ function sinkSpy(): {
     facts,
     finishes,
     notices,
+    thoughts,
     closes: () => closes,
     install: (session) =>
       session.setFollowUpSink?.({
@@ -638,6 +654,7 @@ function sinkSpy(): {
           onModel: (m) => void facts.push(`model:${m}`),
           onEffort: (e) => void facts.push(`effort:${e}`),
           onNotice: (t) => void notices.push(t),
+          onThought: (t) => void thoughts.push(t),
         }),
         close: () => void closes++,
       }),
@@ -834,6 +851,20 @@ describe('stopping background output', () => {
     // every turn — but nothing is working, so "stopped the background work" would be untrue.
     expect(session.stopBackground?.()).toBe(false);
     expect(session.backgroundActive?.()).toBe(false);
+    expect(sink.closes()).toBe(0);
+  });
+
+  it('does not count thinking as background work: no burst begun, no quiet timer armed, as before thoughts were read', async () => {
+    const time = manualClock();
+    const { session } = rig({ clock: time.clock });
+    const sink = sinkSpy();
+    sink.install(session);
+    await session.runTurn({ prompt: 'META_ONLY THINK_AFTER', sessionToken: 'tok' }, collector().handlers);
+    await until(() => sink.thoughts.length === 2);
+    // Shown where the sink shows thoughts, and nothing more: what the reader decides is unchanged.
+    expect(sink.thoughts).toEqual(['Anything left? ', 'No.']);
+    expect(session.backgroundActive?.()).toBe(false);
+    expect(time.armedNow(FOLLOW_UP_QUIET_MS)).toBe(false);
     expect(sink.closes()).toBe(0);
   });
 
@@ -1188,6 +1219,16 @@ describe('a prompt folded into an autonomous cycle (claude-agent-acp #1145)', ()
     const { session } = rig({ turnTimeoutMs: TIMEOUT });
     const turn = collector();
     await session.runTurn({ prompt: 'FOLD_ME', sessionToken: 'tok' }, turn.handlers);
+
+    expect(turn.turn.join('')).toBe('the bridge is reachable; checking the backend. the bridge is online');
+  });
+
+  it('still ends the turn when the cycle sends nothing after it but thinking', async () => {
+    // Thinking is not the prompt's own output: it must not call off the wait the way text or a
+    // tool does, or the turn sits until the watchdog fails it as hung — the bug this watch fixed.
+    const { session } = rig({ turnTimeoutMs: TIMEOUT });
+    const turn = collector();
+    await session.runTurn({ prompt: 'FOLD_ME THINK_AFTER', sessionToken: 'tok' }, turn.handlers);
 
     expect(turn.turn.join('')).toBe('the bridge is reachable; checking the backend. the bridge is online');
   });

@@ -1,6 +1,7 @@
 import type {
   AgentCommand,
   AgentElicitation,
+  AgentGoal,
   AgentPermissionRequest,
   EffortSelector,
   ElicitAnswer,
@@ -133,6 +134,17 @@ export interface AgentStreamHandlers {
    * answer) says so in the log rather than failing the turn.
    */
   onImage?(image: AgentImage): void;
+  /**
+   * The goal the agent is pursuing changed (claude's `/goal`, daemon/claude-goal.ts); `null` when it
+   * was cleared. A full snapshot each time, like onUsage. For the status strip only.
+   */
+  onGoal?(goal: AgentGoal | null): void;
+  /**
+   * A piece of the agent's thinking (ACP `agent_thought_chunk`), shown as a folded row in the tool
+   * bubble. Given only by a render whose platform shows thoughts (PlatformCapabilities.thoughts);
+   * absent, a thought is dropped where it is read and nothing else about the turn changes.
+   */
+  onThought?(delta: string): void;
 }
 
 /** One picture an agent sent back (AgentStreamHandlers.onImage). */
@@ -376,10 +388,17 @@ export interface AgentSession {
    * at all — nothing to fork yet, an agent that declares no fork — and with an ordinary error when
    * the asking failed.
    *
+   * Where a fork taken mid-turn would carry on with the turn (opencode), it waits for the turn to
+   * end instead, calling `onQueued` once when it starts waiting, and rejects with a
+   * SideQuestionDropped if `/stop` or the end of the session drops it before then.
+   *
    * Optional: a runtime that has no notion of it omits it, and the gateway says so.
    */
-  sideQuestion?(input: { prompt: string; sessionToken: string }, handlers: AgentStreamHandlers): Promise<'done' | 'stopped'>;
-  /** Cancel every side question still being answered (`/stop`), returning how many there were. */
+  sideQuestion?(
+    input: { prompt: string; sessionToken: string; onQueued?: () => void },
+    handlers: AgentStreamHandlers
+  ): Promise<'done' | 'stopped'>;
+  /** Cancel every side question still being answered or waiting to be (`/stop`), returning how many there were. */
   stopSideQuestions?(): number;
   /**
    * Begin this conversation as a copy of another one's session (`/fork`): the child is started, and
@@ -577,6 +596,17 @@ export class SideQuestionRefused extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SideQuestionRefused';
+  }
+}
+
+/**
+ * A side question that was waiting for the turn to end (AgentSession.sideQuestion) and never got
+ * asked: `/stop` dropped it (`stopped`), or the session it was to fork went away (`ended`).
+ */
+export class SideQuestionDropped extends Error {
+  constructor(readonly why: 'stopped' | 'ended') {
+    super(why === 'stopped' ? 'the queued side question was dropped by /stop' : 'the session ended before the side question was asked');
+    this.name = 'SideQuestionDropped';
   }
 }
 

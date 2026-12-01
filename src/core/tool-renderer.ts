@@ -84,6 +84,25 @@ export function subagentHeader(name: string, end?: { ok: boolean; durationMs: nu
   return end ? `${head} ${end.ok ? '✓' : '✗'} ${formatDuration(end.durationMs)}` : head;
 }
 
+/** Most of one thought a bubble carries; past it the start goes and the newest part stays. */
+export const THOUGHT_LIMIT = 16_384;
+
+/** The info string that opens a thought's block in a bubble (see thoughtBlock). */
+export const THOUGHT_INFO = 'thought';
+
+/**
+ * One thought as a tool bubble carries it: a `~~~thought` fence around the text, the fence longer
+ * than any run of `~` inside so nothing in the thought can close it. ⚠️ web-markdown.ts
+ * renderWebToolLines reads it back as a folded row; keep the two in step. Only a platform that
+ * shows thoughts is ever sent one (PlatformCapabilities.thoughts).
+ */
+export function thoughtBlock(text: string): string {
+  let longest = 0;
+  for (const run of text.match(/~+/g) ?? []) longest = Math.max(longest, run.length);
+  const fence = '~'.repeat(Math.max(3, longest + 1));
+  return `${fence}${THOUGHT_INFO}\n${text}\n${fence}`;
+}
+
 export interface ToolRendererOptions {
   mode: ToolMode;
   /**
@@ -125,6 +144,12 @@ export interface ToolRendererOptions {
   maxRetryMs?: number;
   /** Ceiling on a platform-stated wait (`RateLimitedError.retryAfterMs`). */
   maxRetryAfterMs?: number;
+  /**
+   * How often a thought still streaming in is repainted (onThought). A thought arrives a few
+   * tokens at a time, and a repaint per chunk would rewrite the whole bubble dozens of times a
+   * second; its first chunk is drawn at once, the rest at most this often. Default 1 s.
+   */
+  thoughtIntervalMs?: number;
   locale?: Locale;
 }
 
@@ -172,6 +197,12 @@ interface ToolLine {
    * marked delivered by a write that never contained it.
    */
   finishRev?: number;
+  /**
+   * The agent's thinking, for a thought line (onThought) rather than a tool's: drawn as its own
+   * block, with no owner prefix and no ✓. `finishRev` then marks its latest text, so a seal carries
+   * it over only while that text has not been shown.
+   */
+  thought?: string;
 }
 
 export class ToolRenderer {
@@ -225,6 +256,8 @@ export class ToolRenderer {
    */
   private sentIndexes = new Set<number>();
   private aborted = false;
+  /** Cancels the throttled repaint of a thought still streaming in (onThought). */
+  private thoughtTimer: (() => void) | null = null;
 
   constructor(
     private readonly opts: ToolRendererOptions,
@@ -310,6 +343,41 @@ export class ToolRenderer {
   }
 
   /**
+   * A piece of the agent's thinking: appended to the thought line at the bottom of the bubble, or a
+   * new one under whatever came since. Accumulate only — a thought grows, and a bubble per piece is
+   * no way to show that — and never in `off` mode. Kept to THOUGHT_LIMIT, newest part first.
+   */
+  onThought(delta: string): void {
+    if (this.aborted || this.opts.mode === 'off' || !this.accumulateActive || !delta) return;
+    if (this.closeAtRev !== null) this.rotate();
+    this.lastToolKey = null; // a tool after it is not a repeat of the one before it
+    const last = this.lines.at(-1);
+    const fresh = last?.thought === undefined;
+    const line: ToolLine = fresh ? { name: '', body: '', thought: '' } : last;
+    if (fresh) this.lines.push(line);
+    const text = (line.thought ?? '') + delta;
+    line.thought = text.length > THOUGHT_LIMIT ? `…${text.slice(text.length - THOUGHT_LIMIT + 1)}` : text;
+    line.finishRev = this.rev + 1;
+    if (fresh) {
+      this.flushThought();
+      this.touch();
+      return;
+    }
+    this.thoughtTimer ??= this.sink.schedule(() => {
+      this.thoughtTimer = null;
+      this.touch();
+    }, this.opts.thoughtIntervalMs ?? 1_000);
+  }
+
+  /** Paint a thought's throttled text now (the segment ends, or a turn waits on its bubbles). */
+  private flushThought(): void {
+    if (!this.thoughtTimer) return;
+    this.thoughtTimer();
+    this.thoughtTimer = null;
+    this.touch();
+  }
+
+  /**
    * Put `text` above the tools in every bubble this renderer paints, in place of the owner prefix on
    * each line — a renderer that draws one subagent's card names it once, at the top. Changing it
    * repaints the open bubble. Accumulate only: a separate bubble per tool keeps its prefix.
@@ -385,6 +453,7 @@ export class ToolRenderer {
    */
   resetSegment(): void {
     this.lastToolKey = null;
+    this.flushThought();
     if (this.aborted || this.lines.length === 0) {
       this.rotate();
       return;
@@ -410,6 +479,8 @@ export class ToolRenderer {
 
   /** Actually start a fresh segment: empty line set, no open bubble. */
   private rotate(): void {
+    this.thoughtTimer?.();
+    this.thoughtTimer = null;
     this.lines = [];
     this.bubbleRef = null;
     this.bubbleEdits = 0;
@@ -429,6 +500,7 @@ export class ToolRenderer {
    * WAITING for its tool bubbles, it does not cancel them — a write already queued still lands.
    */
   settle(timeoutMs: number): Promise<void> {
+    this.flushThought();
     if (this.idle()) return Promise.resolve();
     return new Promise<void>((resolve) => {
       let done = false;
@@ -496,6 +568,8 @@ export class ToolRenderer {
     this.aborted = true;
     this.cancelRetry?.();
     this.cancelRetry = null;
+    this.thoughtTimer?.();
+    this.thoughtTimer = null;
     this.releaseWaiters();
     // An aborted renderer owes nothing, so anything holding a message back for a bubble that is
     // never coming is let go too — an interrupted turn must not leave the reply waiting.
@@ -729,7 +803,7 @@ export class ToolRenderer {
     this.bubbleRef = null;
     this.bubbleEdits = 0;
     this.lastPaintedText = null;
-    this.lines = this.lines.filter((l) => l.finish === undefined || !this.finishDelivered(l));
+    this.lines = this.lines.filter((l) => (l.finish === undefined && l.thought === undefined) || !this.finishDelivered(l));
   }
 
   /** Whether the platform has actually shown this line's finish mark. */
@@ -744,7 +818,7 @@ export class ToolRenderer {
       if (byIndex) return byIndex;
     }
     // No index or no hit: take the earliest unfinished line with the same name.
-    return this.lines.find((l) => l.name === evt.name && l.finish === undefined);
+    return this.lines.find((l) => l.thought === undefined && l.name === evt.name && l.finish === undefined);
   }
 
   /** Render the line set into one block (lines joined by \n; verbose JSON under its line). */
@@ -752,6 +826,11 @@ export class ToolRenderer {
     const parts: string[] = this.header !== undefined ? [this.header] : [];
     let above: ToolLine | undefined;
     for (const l of this.lines) {
+      if (l.thought !== undefined) {
+        parts.push(thoughtBlock(l.thought));
+        above = l;
+        continue;
+      }
       let row = (this.header !== undefined ? '' : this.ownerPrefix(l.agent, above?.agent)) + l.body;
       above = l;
       if (l.finish) {

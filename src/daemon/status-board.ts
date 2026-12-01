@@ -2,7 +2,8 @@ import { shortModelName } from '../core/runtime-footer.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { TopicPresence } from '../platform/workbench.js';
-import type { AgentStatus, ConversationId, PlanStep, QuotaPool, SessionOption, StatusLive, StatusOption, StatusPermissions } from '../types.js';
+import type { AgentGoal, AgentStatus, ConversationId, PlanStep, QuotaPool, SessionOption, StatusLive, StatusOption, StatusPermissions } from '../types.js';
+import { statusGoal, turnGoalClock, updateGoalClock, type GoalClock } from '../core/goal-clock.js';
 import type { AgentUsage } from './agent.js';
 import type { CacheReading } from './claude-transcript.js';
 
@@ -81,6 +82,10 @@ interface Entry {
   options?: StatusOption[];
   plan?: PlanStep[];
   live?: StatusLive;
+  /** The goal the agent reported, with the time spent on it (core/goal-clock.ts). */
+  goal?: GoalClock;
+  /** A turn is running here: an active goal's clock is going. */
+  turnRunning?: boolean;
   /** The last status actually handed to the platform, serialized — the dedupe key. */
   sent?: string;
   /** Cancels the open throttle window; set while one is. */
@@ -156,6 +161,23 @@ export class StatusBoard {
     if (!live && !this.entries.get(id)?.live) return;
     const e = this.entryOf(id);
     e.live = live;
+    this.publish(id, e);
+  }
+
+  /** The goal the agent reported, or `null` when it cleared it (AgentStreamHandlers.onGoal). */
+  goal(id: ConversationId, goal: AgentGoal | null): void {
+    const e = this.entryOf(id);
+    e.goal = updateGoalClock(e.goal, goal, this.deps.clock.now(), e.turnRunning === true);
+    this.publish(id, e);
+  }
+
+  /** A turn started or ended. Only a goal's clock reads it, so nothing is sent without one. */
+  turn(id: ConversationId, running: boolean): void {
+    const e = this.entries.get(id) ?? (running ? this.entryOf(id) : undefined);
+    if (!e) return;
+    e.turnRunning = running;
+    if (!e.goal) return;
+    e.goal = turnGoalClock(e.goal, running, this.deps.clock.now());
     this.publish(id, e);
   }
 
@@ -287,6 +309,7 @@ export class StatusBoard {
       ...(e.quota?.length ? { quota: e.quota } : {}),
       ...(e.options?.length ? { options: e.options } : {}),
       ...(permissions ? { permissions } : {}),
+      ...(e.goal ? { goal: statusGoal(e.goal) } : {}),
     };
   }
 
