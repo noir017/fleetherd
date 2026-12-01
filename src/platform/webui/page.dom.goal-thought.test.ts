@@ -40,6 +40,8 @@ describe('webui page: the goal banner over the status strip', () => {
     expect(part(h, 'gl-k')).toBe('Goal set');
     expect(part(h, 'gl-d')).toBe('1h 2m');
     expect(part(h, 'gl-n')).toBe('3 checks');
+    await h.emit(status({ objective: 'ship it', status: 'active', iterations: 1, usedSeconds: 3_725 }));
+    expect(part(h, 'gl-n')).toBe('1 check');
     await wait(1_100);
     expect(part(h, 'gl-d')).toBe('1h 2m');
   });

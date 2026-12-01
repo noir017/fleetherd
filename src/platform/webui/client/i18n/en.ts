@@ -299,6 +299,7 @@ export const en = {
   'goal.blocked': 'Goal blocked',
   'goal.limited': 'Goal limited',
   'goal.checks': '{count} checks',
+  'goal.checksOne': '1 check',
   'status.model': 'Model',
   'status.contextTip': '{used} of {size} tokens in context',
   'status.costTip': 'Session cost so far, as the harness reports it ({amount} {currency})',

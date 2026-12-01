@@ -51,7 +51,8 @@ export function goalLabel(goal: StatusGoal): string | null {
 /** The banner's markup. Read-only: Claude's goal is the agent's, so there is nothing here to press but the row itself. */
 export function goalBannerHtml(goal: StatusGoal, now: number, icon: string): string {
   const label = goalLabel(goal) ?? '';
-  const checks = goal.iterations ? `<span class="gl-n">${text(tr('goal.checks', { count: goal.iterations }))}</span>` : '';
+  const n = goal.iterations;
+  const checks = n ? `<span class="gl-n">${text(n === 1 ? tr('goal.checksOne') : tr('goal.checks', { count: n }))}</span>` : '';
   const why = goal.lastReason ? `<div class="gl-why">${text(goal.lastReason)}</div>` : '';
   return (
     `<div class="gl-row"><span class="gl-ic">${icon}</span>` +

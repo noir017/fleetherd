@@ -301,6 +301,7 @@ export const zhCN = {
   'goal.blocked': '目标受阻',
   'goal.limited': '目标受限',
   'goal.checks': '已检查 {count} 次',
+  'goal.checksOne': '已检查 1 次',
   'status.model': '模型',
   'status.contextTip': '上下文已用 {used} / {size} tokens',
   'status.costTip': '当前会话费用（由工具上报：{amount} {currency}）',
