@@ -64,6 +64,8 @@ const RELOAD_KIND = {
   workdirSort: 'live',
   // Live: gateway messages and menus read config.locale on demand.
   locale: 'live',
+  // Live: read when a connect agent session starts (`connectMeta`).
+  projectInstructions: 'live',
 } as const satisfies Record<keyof UserConfig, 'ignore' | 'restart' | 'agents' | 'live'>;
 
 type LiveSection = { [K in keyof typeof RELOAD_KIND]: (typeof RELOAD_KIND)[K] extends 'live' ? K : never }[keyof typeof RELOAD_KIND];

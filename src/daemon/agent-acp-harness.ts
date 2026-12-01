@@ -299,6 +299,7 @@ export async function launchAcpChild(opts: {
   sessionToken: string;
   place: RemotePlace | undefined;
   topic?: string;
+  projectInstructions?: readonly string[];
   provisions: readonly AgentProvision[];
   onRelayHeaders?: (headers: Record<string, string>) => void;
 }): Promise<{
@@ -309,8 +310,10 @@ export async function launchAcpChild(opts: {
   mcpServers: () => McpServer[];
   disposeRelay: () => void;
 }> {
-  const { def, cwd, socketPath, sessionToken, place, topic, provisions, onRelayHeaders } = opts;
-  const initExtra = def.connect ? { _meta: await connectMeta(def, def.connect, place, provisions, topic) } : {};
+  const { def, cwd, socketPath, sessionToken, place, topic, projectInstructions, provisions, onRelayHeaders } = opts;
+  const initExtra = def.connect
+    ? { _meta: await connectMeta(def, def.connect, place, provisions, topic, cwd, projectInstructions) }
+    : {};
   const { command, args } = def.connect
     ? { command: def.connect.url, args: [] }
     : resolveHarness(def, place !== undefined);

@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Per-project local instructions and preloaded skills for `connect` agents.** The gateway now
+  reads optional project-local files under the session's working directory (default
+  `.agents/AGENTS.md`, configurable via top-level `projectInstructions` or disabled with `[]`) over
+  the host link, extracts any gateway skill names listed under YAML frontmatter `skills:`, inlines
+  their `SKILL.md` bodies from the gateway's skills store (skipped for `private` agents), and sends
+  the assembled text to `connect` agents in `_meta.fleetherd.projectContext` without mixing it into
+  global standing instructions.
+
 ## [3.59.0] - 2026-12-01
 
 ### Added

@@ -22,6 +22,7 @@ import type { Welcome } from '../remote/connection.js';
 import type { RemoteHost } from '../remote/host.js';
 import { expandRemoteHome, type AgentChild } from './agent-common.js';
 import type { AgentProvision } from './provision.js';
+import { loadProjectContext } from './project-context.js';
 
 /** `tcp://host:port` → `host:port`, what both sides dial. */
 export function connectAddress(connect: AgentConnect): string {
@@ -107,7 +108,9 @@ export async function connectMeta(
   connect: AgentConnect,
   place: ConnectPlace | undefined,
   provisions: readonly AgentProvision[],
-  topic?: string
+  topic?: string,
+  cwd?: string,
+  projectInstructions?: readonly string[]
 ): Promise<Record<string, unknown>> {
   const gateway: Record<string, unknown> = { host: place ? place.host.id : os.hostname() };
   if (connect.tokenFile) gateway['token'] = await readToken(def, connect.tokenFile, place);
@@ -119,6 +122,10 @@ export async function connectMeta(
     }
   }
   if (topic) gateway['topic'] = topic;
+  if (cwd) {
+    const projectContext = await loadProjectContext({ def, cwd, place, files: projectInstructions });
+    if (projectContext) gateway['projectContext'] = projectContext;
+  }
   return { ...(connect.meta ?? {}), fleetherd: gateway };
 }
 

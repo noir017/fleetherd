@@ -265,7 +265,8 @@ export function createAcpAgentFactory(
           hasQuotaSource(def) ? quota : undefined,
           opts.redial,
           locale,
-          opts.clock
+          opts.clock,
+          () => cfg.projectInstructions
         );
         sessions.set(sessionId, s);
       }
@@ -373,7 +374,8 @@ class AcpSession implements AgentSession {
     quota?: QuotaMeter,
     private readonly redialTiming?: RedialTiming,
     private readonly locale: Locale = 'en',
-    private readonly clock: AcpClock = REAL_CLOCK
+    private readonly clock: AcpClock = REAL_CLOCK,
+    private readonly projectInstructions?: () => readonly string[] | undefined
   ) {
     this.conversationId = conversationId;
     this.cwd = resolveConversationCwd(def, conversationId, store);
@@ -703,6 +705,7 @@ class AcpSession implements AgentSession {
       sessionToken,
       place,
       topic,
+      projectInstructions: this.projectInstructions?.(),
       provisions,
       onRelayHeaders: this.def.quotaAccountHeader ? (h) => this.agyMeter.observeRelayHeaders(h) : undefined,
     });

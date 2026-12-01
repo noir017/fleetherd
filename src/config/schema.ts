@@ -1263,6 +1263,22 @@ export const ConfigSchema = z
      * Gateway UI/chat/CLI language (`'en'` | `'zh-CN'`). Defaults to `'en'` when omitted.
      */
     locale: LocaleSchema.optional(),
+
+    /**
+     * Relative paths inside a session's working directory that the gateway reads and injects into
+     * connect agents as per-project context (plus any gateway skills named in YAML frontmatter
+     * `skills:`). Defaults to `['.agents/AGENTS.md']`; set `[]` to disable.
+     */
+    projectInstructions: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .refine((p) => !p.startsWith('/') && !p.startsWith('\\') && !/^[A-Za-z]:/.test(p) && !p.split(/[/\\]/).includes('..'), {
+            message: 'must be a relative path inside the working directory (no leading / or ..)',
+          })
+      )
+      .optional(),
   })
   // Referential-integrity + cross-field checks (fail-fast at load). Otherwise a typo
   // would surface only when that agent/platform is used, as an obscure runtime error.
