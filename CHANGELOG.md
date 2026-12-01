@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.60.1] - 2026-12-01
+
 ### Fixed
 
 - Removed the type-only import cycle between `daemon/connect-agent.ts` and `daemon/project-context.ts`.
