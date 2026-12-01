@@ -56,6 +56,7 @@ export interface OptionPeekResponse {
   readonly effort?: string;
   readonly options?: readonly StatusOption[];
   readonly permissions?: StatusPermissions;
+  readonly probeError?: string;
 }
 
 export interface ModelChoiceResponse {

@@ -51,7 +51,8 @@ export interface TopicStatusController extends Disposable {
   schedulePeek(): void;
   peekOptions(): void;
   onMessageArrived(): void;
-  onAgentChosen(): void;
+  onAgentChosen(agentId?: string): void;
+  clearAgentChoice(fallbackAgent?: string): void;
   openModelPop(): void;
   openOptPop(id: string): void;
   closeModelPop(): void;
@@ -70,6 +71,8 @@ interface PeekState {
   effort: string | null;
   options: StatusOption[];
   permissions: StatusPermissions | null;
+  loading: boolean;
+  error: string;
   seq: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
@@ -93,6 +96,8 @@ class TopicStatusControllerImpl implements TopicStatusController {
     effort: null,
     options: [],
     permissions: null,
+    loading: false,
+    error: '',
     seq: 0,
     timer: null,
   };
@@ -194,19 +199,40 @@ class TopicStatusControllerImpl implements TopicStatusController {
       this.opk.options = [];
       this.opk.permissions = null;
     }
+    this.opk.loading = true;
+    this.opk.error = '';
+    this.paintStatus();
     this.fetchFn(`api/options?peek=1&t=${encodeURIComponent(t)}`, { credentials: 'same-origin' })
-      .then((r) => (r.ok ? (r.json() as Promise<OptionPeekResponse>) : null))
+      .then(async (r): Promise<{ ok: true; j: OptionPeekResponse } | { ok: false; status: number }> => {
+        if (!r.ok) return { ok: false, status: r.status };
+        return { ok: true, j: (await r.json()) as OptionPeekResponse };
+      })
       .then(
-        (j) => {
-          if (n !== this.opk.seq || t !== this.opk.topic || !j) return;
-          this.opk.agent = j.agent || '';
-          this.opk.model = j.model || '';
-          this.opk.effort = j.effort || null;
-          this.opk.options = j.options ? [...j.options] : [];
-          this.opk.permissions = j.permissions ?? null;
+        (res) => {
+          if (n !== this.opk.seq || t !== this.opk.topic) return;
+          this.opk.loading = false;
+          if (!res.ok) {
+            this.opk.error = `HTTP ${res.status}`;
+            this.paintStatus();
+            return;
+          }
+          const j = res.j;
+          if (j) {
+            this.opk.agent = j.agent || this.opk.agent;
+            this.opk.model = j.model || '';
+            this.opk.effort = j.effort || null;
+            this.opk.options = j.options ? [...j.options] : [];
+            this.opk.permissions = j.permissions ?? null;
+            this.opk.error = j.probeError || '';
+          }
           this.paintStatus();
         },
-        () => {},
+        () => {
+          if (n !== this.opk.seq || t !== this.opk.topic) return;
+          this.opk.loading = false;
+          this.opk.error = tr('status.probeReachErr');
+          this.paintStatus();
+        },
       );
   }
 
@@ -243,6 +269,8 @@ class TopicStatusControllerImpl implements TopicStatusController {
       permissions: opkSame ? this.opk.permissions : null,
       openModel,
       openOptId,
+      loading: opkSame ? this.opk.loading : false,
+      probeError: opkSame ? this.opk.error : '',
     });
   }
 
@@ -281,20 +309,34 @@ class TopicStatusControllerImpl implements TopicStatusController {
     }
   }
 
-  onAgentChosen(): void {
+  onAgentChosen(agentId?: string): void {
     const t = this.deps.getTopic();
     if (!t) return;
     this.chosenTopic = t;
     this.pop.close();
     this.opk.topic = t;
-    this.opk.agent = '';
+    this.opk.agent = agentId || '';
     this.opk.model = '';
     this.opk.effort = null;
     this.opk.options = [];
     this.opk.permissions = null;
+    this.opk.loading = Boolean(agentId);
+    this.opk.error = '';
     if (this.opk.timer) {
       clearTimeout(this.opk.timer);
       this.opk.timer = null;
+    }
+    this.paintStatus();
+  }
+
+  clearAgentChoice(fallbackAgent?: string): void {
+    const t = this.deps.getTopic();
+    if (!t) return;
+    if (!fallbackAgent) this.chosenTopic = null;
+    if (this.opk.topic === t) {
+      this.opk.agent = fallbackAgent || '';
+      this.opk.loading = false;
+      this.opk.error = '';
     }
     this.paintStatus();
   }
@@ -360,6 +402,10 @@ class TopicStatusControllerImpl implements TopicStatusController {
   }
 
   private handleStatusClick(target: Element): void {
+    if (target.closest('.st-probe-err')) {
+      this.peekOptions();
+      return;
+    }
     if (target.closest('.st-perm')) {
       this.togglePermPop();
       return;

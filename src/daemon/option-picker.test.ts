@@ -46,7 +46,7 @@ interface Fake {
   refuse?: string;
 }
 
-function rig(opts: { stored?: boolean } = {}) {
+function rig(opts: { stored?: boolean; startError?: Error } = {}) {
   const fakes = new Map<string, Fake>();
   const sessions = new Map<string, AgentSession>();
   const created: string[] = [];
@@ -64,6 +64,7 @@ function rig(opts: { stored?: boolean } = {}) {
           dispose: () => {},
           ensureSession: async () => {
             f.ensured++;
+            if (opts.startError) throw opts.startError;
             f.options ??= [structuredClone(ACCOUNTS)];
           },
           sessionOptions: () => f.options,
@@ -104,7 +105,7 @@ function rig(opts: { stored?: boolean } = {}) {
     registry: {
       idForRef(ref: typeof REF): ConversationId;
       statusOf(id: ConversationId): AgentStatus | undefined;
-      optionStatusForRef(ref: typeof REF): Promise<{ agent: string; options: StatusOption[] }>;
+      optionStatusForRef(ref: typeof REF): Promise<{ agent: string; options: StatusOption[]; probeError?: string }>;
       optionsForRef(ref: typeof REF): Promise<SessionOptionList>;
       chooseOptionForRef(ref: typeof REF, id: string, value: string): Promise<SessionOptionResult>;
     };
@@ -250,5 +251,13 @@ describe('what a status line draws before anything has reported', () => {
       permissions: DEFAULT_PERMS,
     });
     expect(r.created).toEqual([]);
+  });
+
+  it('surfaces probeError when the background probe fails on a fresh topic', async () => {
+    const r = rig({ startError: new Error('no answer in 60s') });
+    const peek = await r.registry.optionStatusForRef(REF);
+    expect(peek.agent).toBe('browser');
+    expect(peek.options).toEqual([]);
+    expect(peek.probeError).toBe('no answer in 60s');
   });
 });

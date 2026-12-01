@@ -98,6 +98,8 @@ export interface SessionOptionPeek {
   effort?: string;
   options: StatusOption[];
   permissions?: StatusPermissions;
+  /** Reason the background probe failed or timed out, when nothing could be learned from the agent. */
+  probeError?: string;
 }
 
 /** `effort`: the current model's levels, on either answer, since an agent with no settings of its own may still have them. */

@@ -460,4 +460,65 @@ describe('placeManagedSkills on a remote host', () => {
     expect(host.removed).not.toContain('/home/u/.agents/skills/codex-only');
     expect(host.removedPaths).not.toContainEqual({ path: '/home/u/.fleetherd/skills/codex-only', owned: '/home/u/.fleetherd/skills' });
   });
+
+  it('skips remote disk sync for connect agents while still exposing resident skills via meta', async () => {
+    const host = new FakeHost();
+    const provision = createManagedSkillsProvision(dir);
+    const connectAgent = {
+      id: 'gwt',
+      harness: 'custom',
+      host: 'h1',
+      connect: { url: 'tcp://127.0.0.1:7790' },
+      env: {},
+    } as unknown as AgentDef;
+    await provision.remote(host as unknown as HostFiles, connectAgent, '/home/u', welcome('i1'));
+    expect(host.writes).toEqual([]);
+    expect(host.links.size).toBe(0);
+    expect(host.removed).toEqual([]);
+    expect(host.listFilesCalls).toEqual([]);
+    expect(provision.meta?.(connectAgent)).toEqual({
+      skills: [{ name: 'deploy-check', description: 'Use when checking a deployment' }],
+    });
+  });
+
+  it('syncs remote skills with bounded concurrency and coalesces overlapping syncs on the same instance', async () => {
+    for (let i = 0; i < 12; i++) {
+      const name = `skill-${String(i).padStart(2, '0')}`;
+      createSkill({ name, description: `Desc ${i}`, now: T0 + i }, dir);
+      writeSkillFile({ name, file: 'references/a.md', content: `A-${i}`, now: T0 + i + 1 }, dir);
+      setResident(name, true, dir, T0 + i + 1);
+    }
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const track = async <T>(fn: () => Promise<T>): Promise<T> => {
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      await new Promise((r) => setTimeout(r, 5));
+      try {
+        return await fn();
+      } finally {
+        inFlight--;
+      }
+    };
+    const host = new FakeHost();
+    const origWrite = host.writeFile.bind(host);
+    const origList = host.listFiles.bind(host);
+    const origLink = host.ensureLink.bind(host);
+    host.writeFile = (p: string) => track(() => origWrite(p));
+    host.listFiles = (d: string) => track(() => origList(d));
+    host.ensureLink = (t: string, l: string) => track(() => origLink(t, l));
+
+    const provision = createManagedSkillsProvision(dir);
+    const codex = { id: 'cx', harness: 'codex', env: {} } as unknown as AgentDef;
+    await Promise.all([
+      provision.remote(host as unknown as HostFiles, claude, '/home/u', welcome('i1')),
+      provision.remote(host as unknown as HostFiles, codex, '/home/u', welcome('i1')),
+    ]);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(8);
+    // Overlapping second call waited for the first and reused cached files (13 skills × 2 files = 26 writes, not 52).
+    expect(host.writes).toHaveLength(26);
+    expect(host.links.get('/home/u/.claude/skills/skill-00')).toBe('/home/u/.fleetherd/skills/skill-00');
+    expect(host.links.get('/home/u/.agents/skills/skill-00')).toBe('/home/u/.fleetherd/skills/skill-00');
+  });
 });

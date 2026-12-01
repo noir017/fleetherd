@@ -168,13 +168,38 @@ function connectResidentSkills(def: AgentDef, dir?: string): Array<{ name: strin
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Upper bound on concurrent remote host RPCs during managed-skill sync to avoid saturating one SSH channel. */
+const REMOTE_SYNC_CONCURRENCY = 8;
+
+type RpcLimiter = <T>(fn: () => Promise<T>) => Promise<T>;
+
+function createLimiter(max: number): RpcLimiter {
+  let active = 0;
+  const queue: Array<() => void> = [];
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active >= max) {
+      await new Promise<void>((resolve) => queue.push(resolve));
+    }
+    active++;
+    try {
+      return await fn();
+    } finally {
+      active--;
+      queue.shift()?.();
+    }
+  };
+}
+
 /** Delete files the copy still has that this version no longer carries (always after writing). */
-async function pruneManagedFiles(host: HostFiles, copy: string, skill: { files: Map<string, Buffer> }): Promise<void> {
-  const have = await host.listFiles(copy);
-  for (const rel of have) {
-    if (skill.files.has(rel)) continue;
-    await host.removePath(`${copy}/${rel}`, copy);
-  }
+async function pruneManagedFiles(
+  host: HostFiles,
+  copy: string,
+  skill: { files: Map<string, Buffer> },
+  limit: RpcLimiter
+): Promise<void> {
+  const have = await limit(() => host.listFiles(copy));
+  const stale = have.filter((rel) => !skill.files.has(rel));
+  await Promise.all(stale.map((rel) => limit(() => host.removePath(`${copy}/${rel}`, copy))));
 }
 
 async function remoteStaleSkillNames(host: HostFiles, owned: string, activeNames: ReadonlySet<string>): Promise<string[]> {
@@ -210,114 +235,174 @@ async function unlinkManaged(
   else if (r.outcome === 'kept') console.warn(`[skills] ${host.id}: ${r.link} is ${r.detail ?? 'not ours'} — leaving it alone`);
 }
 
+interface RemoteSkillCache {
+  readonly files: Map<string, string>;
+  readonly links: Map<string, string>;
+  readonly archived: Set<string>;
+  readonly ownedCheckedFor: Map<string, string>;
+}
+
+async function unlinkLibrarySkill(
+  host: HostFiles,
+  home: string,
+  key: string,
+  name: string,
+  owned: string,
+  cache: RemoteSkillCache,
+  limit: RpcLimiter
+): Promise<void> {
+  const dirs = allSkillDirs(home).filter((d) => cache.links.get(`${key}@${d}`) !== 'absent');
+  await Promise.all(
+    dirs.map(async (d) => {
+      const linkKey = `${key}@${d}`;
+      try {
+        await limit(() => unlinkManaged(host, d, name, owned, 'in the library now'));
+        cache.links.set(linkKey, 'absent');
+      } catch (e) {
+        console.warn(`[skills] ${host.id}: could not take back "${name}" from ${d}:`, e instanceof Error ? e.message : e);
+      }
+    })
+  );
+}
+
+async function syncOneActiveSkill(
+  host: HostFiles,
+  def: AgentDef,
+  home: string,
+  homes: ReadonlyArray<{ dir: string; requires: string }>,
+  owned: string,
+  w: Welcome,
+  skill: SkillFileSet,
+  cache: RemoteSkillCache,
+  limit: RpcLimiter
+): Promise<void> {
+  const key = `${host.id}@${w.instance}@${skill.name}`;
+  cache.archived.delete(key);
+  if (!deliveredTo(skill, def)) return;
+  const copy = `${owned}/${skill.name}`;
+  try {
+    if (cache.files.get(key) !== skill.version) {
+      await Promise.all(
+        [...skill.files].map(([rel, data]) =>
+          limit(() => host.writeFile(`${copy}/${rel}`, data, rel.startsWith('scripts/') ? 0o555 : 0o444, { atomic: true }))
+        )
+      );
+      await pruneManagedFiles(host, copy, skill, limit);
+      cache.files.set(key, skill.version);
+    }
+  } catch (e) {
+    console.warn(`[skills] ${host.id}: could not place "${skill.name}":`, e instanceof Error ? e.message : e);
+    return;
+  }
+  if (!skill.meta.resident) {
+    await unlinkLibrarySkill(host, home, key, skill.name, owned, cache, limit);
+    return;
+  }
+  const pendingHomes = homes.filter((h) => {
+    const state = cache.links.get(`${key}@${h.dir}`);
+    return state !== 'linked' && state !== 'occupied';
+  });
+  await Promise.all(
+    pendingHomes.map(async (h) => {
+      const linkKey = `${key}@${h.dir}`;
+      try {
+        const outcome = await limit(() => linkManaged(host, copy, h, skill.name, owned));
+        if (outcome === 'linked' || outcome === 'relinked' || outcome === 'current') cache.links.set(linkKey, 'linked');
+        else if (outcome === 'occupied') cache.links.set(linkKey, 'occupied');
+      } catch (e) {
+        console.warn(`[skills] ${host.id}: could not link "${skill.name}" for ${h.dir}:`, e instanceof Error ? e.message : e);
+      }
+    })
+  );
+}
+
+async function retireManagedSkills(
+  host: HostFiles,
+  home: string,
+  owned: string,
+  w: Welcome,
+  active: SkillFileSet[],
+  dir: string | undefined,
+  cache: RemoteSkillCache,
+  limit: RpcLimiter
+): Promise<void> {
+  const activeNames = new Set(active.map((s) => s.name));
+  const archived = new Set(archivedSkillNames(dir));
+  const stale = new Set<string>(archived);
+  const instanceKey = `${host.id}@${w.instance}`;
+  const activeKey = [...activeNames].sort().join('\0');
+  const needScan = cache.ownedCheckedFor.get(instanceKey) !== activeKey;
+  let scanOk = true;
+  if (needScan) {
+    try {
+      for (const name of await limit(() => remoteStaleSkillNames(host, owned, activeNames))) stale.add(name);
+    } catch (e) {
+      scanOk = false;
+      console.warn(`[skills] ${host.id}: could not list ${owned}:`, e instanceof Error ? e.message : e);
+    }
+  }
+  let allRetired = true;
+  const pendingStale = [...stale].filter((name) => !cache.archived.has(`${instanceKey}@${name}`));
+  const dirs = allSkillDirs(home);
+  await Promise.all(
+    pendingStale.map(async (name) => {
+      const key = `${instanceKey}@${name}`;
+      const why = archived.has(name) ? 'archived' : 'removed';
+      try {
+        await Promise.all(
+          dirs.map(async (d) => {
+            await limit(() => unlinkManaged(host, d, name, owned, why));
+            cache.links.set(`${key}@${d}`, 'absent');
+          })
+        );
+        await limit(() => host.removePath(`${owned}/${name}`, owned));
+        cache.files.set(key, 'absent');
+        cache.archived.add(key);
+      } catch (e) {
+        allRetired = false;
+        console.warn(`[skills] ${host.id}: could not take back ${why} "${name}":`, e instanceof Error ? e.message : e);
+      }
+    })
+  );
+  if (needScan && scanOk && allRetired) cache.ownedCheckedFor.set(instanceKey, activeKey);
+}
+
 /**
  * Managed skills provision (local + remote). Remote files (`host@instance@skill`) and links
  * (`host@instance@skill@dir`) are cached separately — a single key caused a second harness on the
  * same host to skip linking entirely; archived skills are retired once per instance.
  */
 export function createManagedSkillsProvision(dir?: string): AgentProvision<ManagedResult[], void> {
-  const managedFiles = new Map<string, string>();
-  const managedLinks = new Map<string, string>();
-  const managedArchived = new Set<string>();
-  const ownedCheckedFor = new Map<string, string>();
-
-  async function unlinkLibrarySkill(host: HostFiles, home: string, key: string, name: string, owned: string): Promise<void> {
-    for (const d of allSkillDirs(home)) {
-      const linkKey = `${key}@${d}`;
-      if (managedLinks.get(linkKey) === 'absent') continue;
-      try {
-        await unlinkManaged(host, d, name, owned, 'in the library now');
-        managedLinks.set(linkKey, 'absent');
-      } catch (e) {
-        console.warn(`[skills] ${host.id}: could not take back "${name}" from ${d}:`, e instanceof Error ? e.message : e);
-      }
-    }
-  }
-
-  async function placeActiveManagedSkills(host: HostFiles, def: AgentDef, home: string, owned: string, w: Welcome, active: SkillFileSet[]): Promise<void> {
-    const homes = skillHomes(def.harness, home, def.command);
-    for (const skill of active) {
-      const key = `${host.id}@${w.instance}@${skill.name}`;
-      managedArchived.delete(key);
-      if (!deliveredTo(skill, def)) continue;
-      const copy = `${owned}/${skill.name}`;
-      try {
-        if (managedFiles.get(key) !== skill.version) {
-          for (const [rel, data] of skill.files) {
-            await host.writeFile(`${copy}/${rel}`, data, rel.startsWith('scripts/') ? 0o555 : 0o444, { atomic: true });
-          }
-          await pruneManagedFiles(host, copy, skill);
-          managedFiles.set(key, skill.version);
-        }
-      } catch (e) {
-        console.warn(`[skills] ${host.id}: could not place "${skill.name}":`, e instanceof Error ? e.message : e);
-        continue;
-      }
-      if (!skill.meta.resident) {
-        await unlinkLibrarySkill(host, home, key, skill.name, owned);
-        continue;
-      }
-      for (const h of homes) {
-        const linkKey = `${key}@${h.dir}`;
-        if (managedLinks.get(linkKey) === 'linked' || managedLinks.get(linkKey) === 'occupied') continue;
-        try {
-          const outcome = await linkManaged(host, copy, h, skill.name, owned);
-          if (outcome === 'linked' || outcome === 'relinked' || outcome === 'current') managedLinks.set(linkKey, 'linked');
-          else if (outcome === 'occupied') managedLinks.set(linkKey, 'occupied');
-        } catch (e) {
-          console.warn(`[skills] ${host.id}: could not link "${skill.name}" for ${h.dir}:`, e instanceof Error ? e.message : e);
-        }
-      }
-    }
-  }
-
-  async function retireManagedSkills(host: HostFiles, home: string, owned: string, w: Welcome, active: SkillFileSet[]): Promise<void> {
-    const activeNames = new Set(active.map((s) => s.name));
-    const archived = new Set(archivedSkillNames(dir));
-    const stale = new Set<string>(archived);
-    const instanceKey = `${host.id}@${w.instance}`;
-    const activeKey = [...activeNames].sort().join('\0');
-    const needScan = ownedCheckedFor.get(instanceKey) !== activeKey;
-    let scanOk = true;
-    if (needScan) {
-      try {
-        for (const name of await remoteStaleSkillNames(host, owned, activeNames)) stale.add(name);
-      } catch (e) {
-        scanOk = false;
-        console.warn(`[skills] ${host.id}: could not list ${owned}:`, e instanceof Error ? e.message : e);
-      }
-    }
-    let allRetired = true;
-    for (const name of stale) {
-      const key = `${instanceKey}@${name}`;
-      if (managedArchived.has(key)) continue;
-      const why = archived.has(name) ? 'archived' : 'removed';
-      try {
-        for (const d of allSkillDirs(home)) {
-          await unlinkManaged(host, d, name, owned, why);
-          managedLinks.set(`${key}@${d}`, 'absent');
-        }
-        await host.removePath(`${owned}/${name}`, owned);
-        managedFiles.set(key, 'absent');
-        managedArchived.add(key);
-      } catch (e) {
-        allRetired = false;
-        console.warn(`[skills] ${host.id}: could not take back ${why} "${name}":`, e instanceof Error ? e.message : e);
-      }
-    }
-    if (needScan && scanOk && allRetired) ownedCheckedFor.set(instanceKey, activeKey);
-  }
+  const cache: RemoteSkillCache = {
+    files: new Map<string, string>(),
+    links: new Map<string, string>(),
+    archived: new Set<string>(),
+    ownedCheckedFor: new Map<string, string>(),
+  };
+  const inFlight = new Map<string, Promise<void>>();
 
   return {
     name: 'managed-skills',
     skills: true,
     local: (def, home) => placeManagedSkills(def, home, dir),
     remote: async (host, def, home, w) => {
-      if (envOf('NO_SKILL_LINK')) return;
-      const owned = managedSkillsHome(home);
-      const active = activeSkillFiles(dir);
-      await placeActiveManagedSkills(host, def, home, owned, w, active);
-      await retireManagedSkills(host, home, owned, w, active);
+      if (envOf('NO_SKILL_LINK') || def.connect) return;
+      const instanceKey = `${host.id}@${w.instance}`;
+      const prev = inFlight.get(instanceKey);
+      const run = (prev ? prev.catch(() => {}) : Promise.resolve()).then(async () => {
+        const limit = createLimiter(REMOTE_SYNC_CONCURRENCY);
+        const owned = managedSkillsHome(home);
+        const active = activeSkillFiles(dir);
+        const homes = skillHomes(def.harness, home, def.command);
+        await Promise.all(active.map((skill) => syncOneActiveSkill(host, def, home, homes, owned, w, skill, cache, limit)));
+        await retireManagedSkills(host, home, owned, w, active, dir, cache, limit);
+      });
+      inFlight.set(instanceKey, run);
+      try {
+        await run;
+      } finally {
+        if (inFlight.get(instanceKey) === run) inFlight.delete(instanceKey);
+      }
     },
     meta: (def) => {
       const skills = connectResidentSkills(def, dir);

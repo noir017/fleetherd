@@ -59,6 +59,14 @@
 .mp-opt.busy{background:var(--own);box-shadow:inset 2px 0 0 var(--own-edge)}
 .mp-msg{padding:12px;font-size:var(--fh-fs-sm);line-height:1.5;color:var(--fg-muted);white-space:pre-line}
 .mp-msg.err{color:var(--err-soft)}
+.mp-msg-acts{padding:0 12px 12px}
+.mp-retry{font:inherit;font-size:var(--fh-fs-xs);color:var(--fg);background:var(--field);border:1px solid var(--line-2);border-radius:6px;padding:3px 10px;cursor:pointer}
+.mp-retry:hover{background:var(--hover-2)}
+.st-probe-wait{color:var(--dim)}
+.st-probe-err{padding:0 4px;margin:0 -4px;border:0;border-radius:4px;background:none;color:var(--warn);font:inherit;cursor:pointer;max-width:48ch}
+.st-probe-err:hover{background:var(--field)}
+.st-probe-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-probe-retry{opacity:.8}
 .mp-msg code,.mp-foot code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.95em;background:var(--field);padding:0 4px;border-radius:3px}
 .mp-wait{display:flex;align-items:center;gap:8px}
 .mp-foot{margin:0;padding:7px 12px 9px;border-top:1px solid var(--line);font-size:var(--fh-fs-xs);color:var(--dim)}

@@ -140,7 +140,8 @@ describe('webui page: the model switch in the status line', () => {
     await h.click('#status .st-model');
     await new Promise((r) => setTimeout(r, 120));
     expect(h.longTimers).toContain(45000);
-    expect(h.el('mp-list').textContent).toContain('Could not reach the daemon for the list');
+    expect(h.el('mp-list').textContent).toContain('Timed out waiting for the agent to respond');
+    expect(h.el('mp-list').querySelector('.mp-retry')).not.toBeNull();
   });
 
   it('closes on Escape, on the ×, on a click outside, and with the topic', async () => {
@@ -237,6 +238,41 @@ describe('webui page: the model switch in the status line', () => {
     await h.click('#status .st-opt[data-opt="account"]');
     await tick();
     expect(rows(h).map((r) => r.getAttribute('data-v'))).toEqual(['work', 'home']);
+  });
+
+  it('shows preparing state and probeError with click-to-retry when a remote agent probe fails', async () => {
+    const agents = { groups: [{ name: 'laptop', agents: [{ id: 'gwt@laptop', harness: 'custom', kind: 'gwt' }] }], current: 'gwt@laptop' };
+    let releasePeek!: () => void;
+    const peekGate = new Promise<void>((r) => {
+      releasePeek = r;
+    });
+    const peekKey = `api/options?peek=1&t=${T}`;
+    const replies: Record<string, unknown> = {
+      'api/topics/setup': { ok: true, agent: 'gwt@laptop', cwd: '/work' },
+      [peekKey]: { agent: 'gwt@laptop', options: [], probeError: 'no answer in 60s' },
+    };
+    const h = await open({
+      held: { [peekKey]: peekGate },
+      replies,
+    });
+    await h.emit(sync(T, [], [T], { agents }));
+    await h.click('.agent-card[data-agent="gwt@laptop"]');
+    // While peek is still in flight, status strip shows the preparing spinner.
+    expect(h.doc.querySelector('#status .st-probe-wait')?.textContent).toContain('Preparing agent');
+
+    releasePeek();
+    await tick();
+    await tick();
+    const errBtn = h.doc.querySelector('#status .st-probe-err') as HTMLButtonElement | null;
+    expect(errBtn).not.toBeNull();
+    expect(errBtn?.textContent).toContain('no answer in 60s');
+
+    // Clicking the error pill retries the peek and clears the error once ready.
+    replies[peekKey] = { agent: 'gwt@laptop', model: 'gemini-3', options: [] };
+    await h.click('#status .st-probe-err');
+    await tick();
+    expect(h.doc.querySelector('#status .st-probe-err')).toBeNull();
+    expect(chip(h)?.textContent).toBe('gemini-3');
   });
 
   it('takes the switch away again when a failed send empties the room and the choice comes back', async () => {

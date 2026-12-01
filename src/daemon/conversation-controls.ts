@@ -618,13 +618,20 @@ export class ConversationControls {
     const kinds = fresh ? await this.ctx.modelCatalog.learnOptions(agent) : (this.ctx.modelCatalog.options(agent) ?? []);
     const model = this.peekModelFor(id, agent, live, fresh);
     const effort = await this.peekEffortFor(id, agent, fresh);
+    const probeError = this.probeErrorFor(agent);
     return {
       agent,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       options: kinds.map((k) => peekOptionStatus(k, fresh)),
       ...(permissions ? { permissions } : {}),
+      ...(probeError ? { probeError } : {}),
     };
+  }
+
+  private probeErrorFor(agent: string): string | undefined {
+    const known = this.ctx.modelCatalog.get(agent);
+    return known?.kind === 'error' ? known.reason : undefined;
   }
 
   /**
