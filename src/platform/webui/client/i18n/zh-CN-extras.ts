@@ -305,6 +305,7 @@ export const zhCNExtras = {
   'skills.pinned': '已置顶',
   'skills.lastUsed': '上次使用 {ago}',
   'skills.neverUsed': '从未使用',
+  'skills.useOne': '使用 1 次',
   'skills.useMany': '使用 {count} 次',
   'skills.tierAria': '层级',
   'skills.tierResidentTitle': '出现在每个 Agent 的技能列表中',

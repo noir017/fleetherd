@@ -11,6 +11,7 @@ import {
   type FilterBarStorageAdapter,
   type ListGroup,
   type ListItem,
+  renderSegmented,
   renderTag,
 } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
@@ -57,6 +58,7 @@ function renderSkillItemRow(
   copied: boolean,
   deps: ResolvedSkillsDeps,
   onCopy: (name: string) => void,
+  onToggleResident: (name: string, resident: boolean) => void,
 ): TemplateResult {
   const icons = deps.icons();
   const active = isSkillActive(skill);
@@ -64,6 +66,7 @@ function renderSkillItemRow(
   const copyIcon = getSkillIcon(icons, copied ? 'check' : 'copy');
   const pinIcon = skill.pinned ? getSkillIcon(icons, 'pin') : '';
   const age = formatIsoAgo(skill.lastUsedAt || skill.createdAt, deps.formatAgo);
+  const usesLabel = tr(skill.uses === 1 ? 'skills.useOne' : 'skills.useMany', { count: skill.uses });
 
   return html`
     <div class=${`fh-skill-row${active ? '' : ' is-archived'}`} data-skill-name=${skill.name}>
@@ -71,7 +74,6 @@ function renderSkillItemRow(
         <span class="fh-skill-row-title">
           ${pinIcon ? html`<span class="fh-skill-pin-icon" aria-hidden="true">${renderSvgUnsafe(pinIcon)}</span>` : nothing}
           <span class="fh-skill-row-name">${skill.name}</span>
-          ${skill.resident ? html`<span class="fh-skill-row-tier">${tr('skills.tabResident')}</span>` : nothing}
           ${skill.status === 'expired'
             ? renderTag({ label: tr('skills.expiredCap'), tone: 'warn', title: tr('skills.expiredTitle') })
             : nothing}
@@ -92,6 +94,41 @@ function renderSkillItemRow(
         </span>
       </div>
       <div class="fh-skill-row-desc">${skill.description || tr('skills.noDesc')}</div>
+      <div class="fh-skill-row-foot">
+        <span class="fh-skill-row-uses">${usesLabel}</span>
+        <span
+          class="fh-skill-row-tier-ctl"
+          @click=${(ev: MouseEvent) => ev.stopPropagation()}
+          @keydown=${(ev: KeyboardEvent) => ev.stopPropagation()}
+        >
+          ${renderSegmented({
+            kind: 'value',
+            className: 'fh-skill-row-tier-seg',
+            ariaLabel: tr('skills.tierAria'),
+            value: skill.resident ? 'resident' : 'library',
+            options: [
+              {
+                value: 'resident',
+                label: tr('skills.tabResident'),
+                title: tr('skills.tierResidentTitle'),
+                disabled: !active,
+              },
+              {
+                value: 'library',
+                label: tr('skills.tabLibrary'),
+                title: tr('skills.tierLibraryTitle'),
+                disabled: !active,
+              },
+            ],
+            onChange: (val) => {
+              const nextResident = val === 'resident';
+              if (nextResident !== skill.resident) {
+                onToggleResident(skill.name, nextResident);
+              }
+            },
+          })}
+        </span>
+      </div>
       ${skill.warning ? html`<div class="fh-skill-row-warn">${skill.warning}</div>` : nothing}
       ${skill.problem
         ? html`<div class="fh-skill-row-problem">${tr('skills.notDelivered')}${skill.problem}</div>`
@@ -328,7 +365,15 @@ class SkillsViewPanel implements SkillPanelComponent {
         },
         renderItem: (item) =>
           item.data
-            ? renderSkillItemRow(item.data, this._copiedNames.has(item.id), this._deps, (n) => this._handleCopy(n))
+            ? renderSkillItemRow(
+                item.data,
+                this._copiedNames.has(item.id),
+                this._deps,
+                (n) => this._handleCopy(n),
+                (n, resident) => {
+                  void this._store.setResident(n, resident);
+                },
+              )
             : html`${item.label}`,
         onActivate: (item) => {
           this._ctx.editors.open('skill', { name: item.id }, { id: `skill:${item.id}` });

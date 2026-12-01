@@ -576,4 +576,69 @@ describe('features/skills plugin', () => {
     editor.dispose();
     h.cleanup();
   });
+
+  it('shows usage count and quick Resident/Library tier toggle on each skill list row', async () => {
+    let skills: SkillPanelEntry[] = [
+      makeSkill({ name: 'alpha-resident', resident: true, category: 'core', uses: 12 }),
+      makeSkill({ name: 'beta-library', resident: false, category: 'ops', uses: 3 }),
+      makeSkill({ name: 'gamma-archived', resident: false, status: 'archived', category: 'legacy', uses: 1 }),
+    ];
+    const h = createHarness({
+      listResponse: async () => ({ enabled: true, skills, searches: null }),
+      opHandler: async (op) => {
+        if (op.action === 'resident') {
+          skills = skills.map((s) => (s.name === op.name ? { ...s, resident: op.resident } : s));
+          return { ok: true, skills };
+        }
+        return { ok: true, skills };
+      },
+    });
+    await h.manager.activate(SKILLS_PLUGIN_ID);
+
+    const panel = h.registry.getView(SKILLS_VIEW_ID)!.component();
+    document.body.appendChild(panel.element);
+    panel.init({}, makePanelInitCtx('skills-view').ctx);
+    await flushMicrotasks();
+
+    const betaRow = panel.element.querySelector<HTMLElement>('[data-skill-name="beta-library"]')!;
+    expect(betaRow.querySelector('.fh-skill-row-uses')?.textContent).toBe('3 uses');
+
+    const gammaRow = panel.element.querySelector<HTMLElement>('[data-skill-name="gamma-archived"]')!;
+    expect(gammaRow.querySelector('.fh-skill-row-uses')?.textContent).toBe('1 use');
+    const gammaResidentBtn = gammaRow.querySelector<HTMLButtonElement>('[data-seg-value="resident"]')!;
+    const gammaLibraryBtn = gammaRow.querySelector<HTMLButtonElement>('[data-seg-value="library"]')!;
+    expect(gammaResidentBtn.disabled).toBe(true);
+    expect(gammaLibraryBtn.disabled).toBe(true);
+
+    // Clicking Resident toggles tier without opening the editor and moves item to Resident tab
+    const betaResidentBtn = betaRow.querySelector<HTMLButtonElement>('[data-seg-value="resident"]')!;
+    betaResidentBtn.click();
+    await flushMicrotasks();
+
+    expect(h.opCalls).toEqual([{ action: 'resident', name: 'beta-library', resident: true }]);
+    expect(h.openEditor).not.toHaveBeenCalled();
+    expect(panel.element.querySelector('[data-skill-name="beta-library"]')).toBeNull();
+    expect(
+      panel.element.querySelector('[role="tab"][data-seg-value="resident"] .fh-seg-count')?.textContent,
+    ).toBe('2');
+    expect(
+      panel.element.querySelector('[role="tab"][data-seg-value="library"] .fh-seg-count')?.textContent,
+    ).toBe('1');
+
+    // Switch to Resident tab and toggle beta-library back to Library
+    panel.element.querySelector<HTMLButtonElement>('[role="tab"][data-seg-value="resident"]')!.click();
+    const movedRow = panel.element.querySelector<HTMLElement>('[data-skill-name="beta-library"]')!;
+    expect(movedRow.querySelector('.fh-skill-row-uses')?.textContent).toBe('3 uses');
+    movedRow.querySelector<HTMLButtonElement>('[data-seg-value="library"]')!.click();
+    await flushMicrotasks();
+
+    expect(h.opCalls).toEqual([
+      { action: 'resident', name: 'beta-library', resident: true },
+      { action: 'resident', name: 'beta-library', resident: false },
+    ]);
+    expect(h.openEditor).not.toHaveBeenCalled();
+
+    panel.dispose();
+    h.cleanup();
+  });
 });

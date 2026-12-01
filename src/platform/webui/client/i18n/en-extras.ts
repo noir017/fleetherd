@@ -305,6 +305,7 @@ export const enExtras = {
   'skills.pinned': 'pinned',
   'skills.lastUsed': 'last used {ago}',
   'skills.neverUsed': 'never used',
+  'skills.useOne': '1 use',
   'skills.useMany': '{count} uses',
   'skills.tierAria': 'Tier',
   'skills.tierResidentTitle': 'In every agent’s skill list',

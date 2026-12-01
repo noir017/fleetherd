@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Show usage count and Resident/Library quick switcher on Web UI skill list rows.** Each row in
+  the Skills sidebar now displays its usage count and a compact Resident/Library segmented toggle
+  (disabled while archived) so tiers can be switched directly from the list without opening the
+  skill editor, matching the pre-workbench Skills view.
+
 ## [3.55.1] - 2026-12-01
 
 ### Changed

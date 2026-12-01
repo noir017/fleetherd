@@ -131,6 +131,11 @@
 .fh-skill-row .fh-skill-copy{width:22px;height:22px;padding:0;opacity:0;transition:opacity .12s}
 .fh-skill-row:hover .fh-skill-copy,.fh-skill-row:focus-within .fh-skill-copy{opacity:1}
 .fh-skill-row-desc{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim,var(--dim));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fh-skill-row-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;min-width:0}
+.fh-skill-row-uses{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim,var(--dim));font-variant-numeric:tabular-nums;white-space:nowrap}
+.fh-skill-row-tier-ctl{flex:none;display:inline-flex;align-items:center}
+.fh-skill-row-tier-seg{padding:1px;gap:1px}
+.fh-skill-row-tier-seg .fh-seg-item{padding:1px 7px;font-size:var(--fh-fs-2xs);line-height:1.4}
 .fh-skill-row-warn{font-size:var(--fh-fs-xs);color:var(--fh-warn,var(--warn));overflow-wrap:anywhere}
 .fh-skill-row-problem{font-size:var(--fh-fs-xs);color:var(--fh-err,var(--err));overflow-wrap:anywhere}
 .fh-skill-searches-group{padding-bottom:4px}
@@ -190,6 +195,8 @@
   .fh-skill-row .fh-skill-copy{opacity:1}
   .fh-skill-row-name{font-size:var(--fh-fs-body)}
   .fh-skill-row-desc{font-size:var(--fh-fs-ui)}
+  .fh-skill-row-uses{font-size:var(--fh-fs-sm)}
+  .fh-skill-row-tier-seg .fh-seg-item{padding:3px 9px;font-size:var(--fh-fs-xs)}
   .fh-skill-ed-bar{padding:0 12px 0 14px}
   .fh-skill-ed-col{padding:14px 16px 24px}
   .fh-skill-ed-sub{font-size:var(--fh-fs-ui)}
