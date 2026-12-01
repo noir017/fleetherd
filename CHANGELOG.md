@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.59.0] - 2026-12-01
+
 ### Added
 
 - **Background tasks in the web UI, and kept alive until they end.** A `claude` agent's background
