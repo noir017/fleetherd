@@ -717,7 +717,7 @@ export interface TopicActivity {
  * Where a conversation stands, from a person's point of view (core/topic-stage.ts). The first three
  * of the `needs-you` ones are the only ones a list of things to do shows; see `needsPerson`.
  */
-export type TopicStage = 'answer' | 'failed' | 'review' | 'retrying' | 'working' | 'idle';
+export type TopicStage = 'answer' | 'failed' | 'review' | 'retrying' | 'working' | 'monitoring' | 'idle';
 
 /**
  * One row of the settings screen the web UI draws for `/setting`.
@@ -980,4 +980,68 @@ export type TopicKillOutcome = 'ended' | 'no-child' | 'unresumable';
 export interface TopicKillResult {
   topic: string;
   outcome: TopicKillOutcome;
+}
+
+// ───────────────────────── Background tasks (claude's AIR asyncTasks) ─────────────────────────
+
+/**
+ * What a harness's background task is, in the vocabulary of Orca's worker dock
+ * (`agent-session-background-task-wire.ts`): a subagent, a workflow, a shell command, a monitor
+ * (a watcher Claude Code runs and reads), or anything else the harness names.
+ */
+export type BackgroundTaskKind = 'agent' | 'workflow' | 'command' | 'monitor' | 'unknown';
+
+/** claude-agent-acp's own task states (`AsyncTaskState`, 0.81.0 acp-subagents.d.ts). */
+export type BackgroundTaskState = 'running' | 'paused' | 'completed' | 'failed' | 'stopped';
+
+/**
+ * One background task as a page is shown it (core/background-tasks.ts BackgroundTaskBoard.view).
+ * Never carries the task's output file: the page asks for the output by `id`, and the gateway reads
+ * the path it recorded from the harness itself.
+ */
+export interface BackgroundTask {
+  id: string;
+  kind: BackgroundTaskKind;
+  /** The harness's name for it (a workflow's name, else its description). */
+  name: string;
+  /** What it is doing, as the harness last described it; the row's label. */
+  description?: string;
+  state: BackgroundTaskState;
+  /** Epoch ms when the gateway first heard of it. */
+  startedAt: number;
+  /** Epoch ms when it ended; only on a settled task. */
+  endedAt?: number;
+  /** Epoch ms of the last word from it (spawn, progress or state). */
+  lastAt: number;
+  totalTokens?: number;
+  toolUses?: number;
+  lastToolName?: string;
+  /** The harness's own summary, on progress or at the end. */
+  summary?: string;
+  /** The harness said it can stop it, and it is still running. */
+  stoppable: boolean;
+  /** The tool call that started it, which the page merges a subagent row with. */
+  toolCallId?: string;
+  /** The harness named an output file the gateway can read on request. */
+  hasOutput: boolean;
+  /**
+   * It is work the agent is waiting on rather than something it left running (a dev server, a
+   * watcher): a restart waits for it (core/background-tasks.ts holdsWork).
+   */
+  holds: boolean;
+}
+
+/** A conversation's background tasks: the ones still going, and the last few that ended. */
+export interface BackgroundTasksView {
+  tasks: BackgroundTask[];
+  settled: BackgroundTask[];
+}
+
+/** The tail of a background task's output file, read on the agent's machine on request. */
+export interface BackgroundTaskOutput {
+  text: string;
+  /** The file holds more than `text`: only its end was read. */
+  truncated: boolean;
+  /** The file's size in bytes, when the machine said. */
+  bytes?: number;
 }

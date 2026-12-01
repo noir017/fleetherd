@@ -689,7 +689,7 @@ export interface TaskRow {
   agent: string;
   /** The directory it works in, short (`~/workspace/fleetherd`); empty when unknown. */
   cwd: string;
-  /** TopicStage: answer | failed | review | retrying | working | idle. */
+  /** TopicStage: answer | failed | review | retrying | working | monitoring | idle. */
   stage: string;
   /**
    * The line beside it: the question, the failure, the reply's first line — or, while it works,

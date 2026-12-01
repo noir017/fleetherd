@@ -44,6 +44,17 @@ describe('topicStage — first matching row wins', () => {
     expect(topicStage({ running: false, asking: false, activity: done(5), seenAt: 9 })).toBe('idle');
   });
 
+  it('background work with no turn is "monitoring": under answer, retrying and working, over what the last turn left', () => {
+    expect(topicStage({ running: false, asking: false, monitoring: true })).toBe('monitoring');
+    expect(topicStage({ running: false, asking: false, monitoring: true, activity: failed(5) })).toBe('monitoring');
+    expect(topicStage({ running: false, asking: false, monitoring: true, activity: done(5) })).toBe('monitoring');
+    expect(topicStage({ running: true, asking: false, monitoring: true })).toBe('working');
+    expect(topicStage({ running: false, asking: true, monitoring: true })).toBe('answer');
+    expect(
+      topicStage({ running: false, asking: false, monitoring: true, activity: { ...failed(5), retry: { attempt: 1, max: 3, at: 10 } } })
+    ).toBe('retrying');
+  });
+
   it('nothing known is idle', () => {
     expect(topicStage({ running: false, asking: false })).toBe('idle');
   });
@@ -51,7 +62,7 @@ describe('topicStage — first matching row wins', () => {
 
 describe('needsPerson', () => {
   it('is true exactly for answer, failed and review', () => {
-    const all: TopicStage[] = ['answer', 'failed', 'review', 'retrying', 'working', 'idle'];
+    const all: TopicStage[] = ['answer', 'failed', 'review', 'retrying', 'working', 'monitoring', 'idle'];
     expect(all.filter(needsPerson)).toEqual(['answer', 'failed', 'review']);
   });
 });

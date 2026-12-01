@@ -1252,6 +1252,34 @@ together at the end. The relay drops that end like any subagent's that ran no to
 leaves the first card as it was. Recorded by `project-scripts/fleetherd-subagent-resume/probe.mjs`
 (2026-11-28), replayed in the same test.
 
+**Background tasks** (`acp-async-tasks.ts`, `core/background-tasks.ts`). claude's profile also
+declares AIR `asyncTasks`, under which claude-agent-acp 0.81.0 publishes the life of the work Claude
+Code leaves running — a background Bash, a Monitor, a workflow; never a subagent, which it leaves to
+the extension above — as `async_task_spawned` / `_progress` / `_state_update`, and accepts
+`_session/async_task/stop` for one task. The same relay pattern carries them: `relayAsyncTasks`
+turns each into a `session_info_update` stamped with the parsed event, and `AcpSession` takes it
+off the pump before anything chooses a destination — a task's lifecycle is never output, never
+opens a follow-up, never re-arms a turn's watchdog — into a `BackgroundTaskBoard` that belongs to
+the session, not the turn (ended as `stopped` when the child goes). Three things the live adapter
+does that the board must absorb, recorded with a real `claude` on 2026-12-01
+(`project-scripts/fleetherd-bg-tasks/`): a task is often first announced from the SDK's level of
+running tasks with no tool call, which a later progress names — so the Bash command, which is what
+says whether it is a `sleep` timer, is looked up whenever a tool call id arrives; the level closes a
+finished task as `stopped` and the real end corrects it a moment later; and after a stop the adapter
+writes `**Task stopped by user:** …` as ordinary reply text to a client without `session.notices`,
+which the session holds back while a stop it asked for is pending. Declaring the capability also
+adds `_meta.air.asyncTasks.backgrounded` to the Bash result's `tool_call_update`; nothing reads it.
+
+What the board feeds: `ConversationTurns` counts a live task toward a restart only when the agent
+waits on it (`holds`: a subagent, a workflow, an unnamed kind, a `sleep` timer — T3 Code's
+`backgroundWorkHoldsCompletion` and `isClaudeSleepTimer`), and `backgroundActive()` stays true for
+up to `TASK_WAKE_GRACE_MS` after a task completes or fails, until Claude Code's answer to it renders;
+idle reclaim, the web UI's Close idle and a reload's respawn refuse any child with a live task, of
+any kind (`respawnOnIdle` is finished `RESPAWN_AFTER_BACKGROUND_MS` after the last one ends). The web
+UI gets the view as STATE (`presence.setBackgroundTasks`), and stops a task or reads its output's
+tail through `useBackgroundTasks` by task id alone — the file is the one the harness named, read on
+the agent's machine with `tail` through `Workspace.run` (`background-task-output.ts`).
+
 The `claude` adapter is **bundled** as a dependency and resolved via
 `resolveClaudeAdapterEntry`, so it needs no separate install. Every other harness —
 `codex`, `gemini`, `opencode`, `dsh`, `custom` — is located on PATH.

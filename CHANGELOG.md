@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Background tasks in the web UI, and kept alive until they end.** A `claude` agent's background
+  commands, Monitors and workflows used to be invisible once its turn ended: nothing said they were
+  still running, nothing could stop one without stopping the whole conversation, and the idle sweep
+  or a reload could end the agent's process — and the work with it — while they ran. The gateway now
+  asks claude-agent-acp for their lifecycle (AIR `asyncTasks`) and keeps them per conversation,
+  turn or no turn. The web UI lists them in the subagent bar above the status line — folded to how
+  many are running, open to a row each with its kind, a live elapsed time, its tokens and **Stop**
+  for that one task, and its output's last 32 KB read from the agent's machine when the row is
+  opened — and the sidebar marks a topic with work running and no turn as `monitoring`. Idle reclaim
+  and a reload's respawn leave an agent with a background task running alone (one quiet for six
+  hours is logged, not ended); a gateway restart waits for the tasks the agent is waiting on (a
+  subagent, a workflow, a `sleep` timer, after T3 Code's rule) and for its answer to them, but not
+  for a dev server or a watcher. Chat platforms are unchanged: the agent's own follow-up when a task
+  ends reaches them as before.
+
 ## [3.58.0] - 2026-12-01
 
 ### Added

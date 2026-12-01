@@ -640,6 +640,7 @@ function buildTopicPresence(room: WebRoom, topicOf: TopicResolver): TopicPresenc
     setStatus: (address, status) => room.setStatus(topicOf(address, 'setStatus'), status),
     setActivity: (address, activity) => room.setActivity(topicOf(address, 'setActivity'), activity),
     setPendingQueue: (address, items) => room.setPendingQueue(topicOf(address, 'setPendingQueue'), items),
+    setBackgroundTasks: (address, view) => room.setBackgroundTasks(topicOf(address, 'setBackgroundTasks'), view),
     markPendingDelivered: (address, messageIds) =>
       room.markPendingDelivered(topicOf(address, 'markPendingDelivered'), messageIds),
     usePendingQueueActions: (actions) => room.usePendingQueueActions(actions),
@@ -665,6 +666,7 @@ function buildWorkbenchHost(room: WebRoom): WorkbenchHost {
     useFilesPanel: (panel) => room.useFilesPanel(panel),
     useInstructionsPanel: (panel) => room.useInstructionsPanel(panel),
     useIdleReclaim: (reclaim) => room.useIdleReclaim(reclaim),
+    useBackgroundTasks: (panel) => room.useBackgroundTasks(panel),
     useTopicKill: (kill) => room.useTopicKill(kill),
     useTopicPromote: (promote) => room.useTopicPromote(promote),
     useAgentCatalog: (lookup) => room.useAgentCatalog(lookup),

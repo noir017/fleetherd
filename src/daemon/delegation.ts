@@ -3030,6 +3030,8 @@ function describeStage(stage: TopicStage, locale: Locale = 'en'): string {
       return tWorkflows(locale, 'delegation.stage.retrying');
     case 'working':
       return tWorkflows(locale, 'delegation.stage.working');
+    case 'monitoring':
+      return tWorkflows(locale, 'delegation.stage.monitoring');
     case 'idle':
       return tWorkflows(locale, 'delegation.stage.idle');
     default: {

@@ -14,7 +14,7 @@ import type {
   RequestPermissionResponse,
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
-import type { PermissionAnswer, SessionOption, SteerOutcome } from '../types.js';
+import type { BackgroundTaskOutput, BackgroundTasksView, PermissionAnswer, SessionOption, SteerOutcome } from '../types.js';
 import type { AgentDef, Config } from '../config/schema.js';
 import type { HarnessQuota } from './harness/profile.js';
 import { findAgent } from '../config/schema.js';
@@ -36,6 +36,15 @@ import type {
 import { asUndelivered, ForkRefused, SideQuestionRefused, TurnFailure } from './agent.js';
 import { forkInto, forkRefusal } from './acp-fork.js';
 import { relayNativeSubagents } from './acp-native-subagents.js';
+import {
+  ASYNC_TASK_STOP_METHOD,
+  isStopAcknowledgement,
+  readAsyncTaskStamp,
+  relayAsyncTasks,
+} from './acp-async-tasks.js';
+import { BackgroundTaskBoard, type AsyncTaskEvent } from '../core/background-tasks.js';
+import { readOutputTail } from './background-task-output.js';
+import { workspaceFor } from './workspace.js';
 import {
   askOnFork,
   forkSupportOf,
@@ -110,6 +119,7 @@ import {
   parseFormElicitation,
   permissionRequestOf,
   permissionResponse,
+  toolCommandOf,
   trackVisibleOutput,
   translateUpdate,
   type TurnState,
@@ -184,6 +194,16 @@ export const TOOL_SILENCE_FACTOR = 2;
  * (`/kill`'s remedy) so the next message resumes via `session/load`.
  */
 export const STOP_GRACE_MS = 20_000;
+
+/** How long a requested task stop's acknowledgement line is watched for (see isStopAcknowledgement). */
+const STOP_ACK_WAIT_MS = 15_000;
+
+/**
+ * How long after a background task ends, with no turn running, the harness is taken to be about to
+ * answer it: Claude Code wakes the model with a task-notification when one completes or fails (not
+ * when it is stopped), and until that reply renders nothing else says work is under way.
+ */
+export const TASK_WAKE_GRACE_MS = 60_000;
 
 /** Thrown by the per-turn silence watchdog so runTurn can reap the hung subprocess before rethrowing. */
 class TurnTimeoutError extends TurnFailure {
@@ -314,6 +334,14 @@ class AcpSession implements AgentSession {
   private readonly sideAsks = new Map<string, SideAskHandle>();
   /** Session-scoped subagent names (background subagents outlive the turn that spawned them). */
   private readonly subagentNames = new Map<string, string>();
+
+  /** Background tasks the harness reports (AIR asyncTasks): session-scoped, never cleared with a turn. */
+  private readonly tasks = new BackgroundTaskBoard();
+  private tasksListener: ((view: BackgroundTasksView) => void) | undefined;
+  /** Stops asked for whose acknowledgement line has not been held back yet. */
+  private readonly stopAcks = new Set<symbol>();
+  /** Until when (epoch ms) a background task that just ended is waiting on the harness's reply. */
+  private wakeBy = 0;
 
   /** Mid-turn steering & stop coordination. */
   private joinTurn: ((blocks: ContentBlock[]) => Promise<SteerOutcome>) | undefined;
@@ -461,6 +489,10 @@ class AcpSession implements AgentSession {
     this.promptedYet = false;
     this.clearReplayFence();
     this.options.resetChild();
+    this.stopAcks.clear();
+    this.wakeBy = 0;
+    // The tasks lived in the child; with it gone, none of them runs.
+    if (this.tasks.endAll(Date.now())) this.tasksChanged();
   }
 
   private canResume(): boolean {
@@ -679,10 +711,12 @@ class AcpSession implements AgentSession {
       () => this.resetHandles()
     );
 
-    const stream = relayNativeSubagents(
-      ndJsonStream(
-        Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
-        Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
+    const stream = relayAsyncTasks(
+      relayNativeSubagents(
+        ndJsonStream(
+          Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
+          Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
+        )
       )
     );
     const app = client()
@@ -769,6 +803,7 @@ class AcpSession implements AgentSession {
     if (!renderable) return this.followUpState.state;
     if (!this.burstRendering) {
       this.burstRendering = true;
+      this.wakeBy = 0;
       console.log(`[acp] ${this.conversationId}: output arrived outside a turn; rendering it as a follow-up`);
     }
     this.armFollowUpQuiet(FOLLOW_UP_QUIET_MS);
@@ -827,6 +862,19 @@ class AcpSession implements AgentSession {
   }
 
   private dispatchPumpUpdate(update: SessionUpdate): void {
+    // Before anything that would pick a destination: a task's lifecycle is not output, so it must
+    // never be what opens a follow-up bubble, nor re-arm a turn's silence watchdog.
+    const task = readAsyncTaskStamp(update);
+    if (task) {
+      this.recordAsyncTask(task);
+      return;
+    }
+    if (this.stopAcks.size > 0 && isStopAcknowledgement(update)) {
+      const first = this.stopAcks.values().next().value;
+      if (first !== undefined) this.stopAcks.delete(first);
+      console.debug(`[acp] ${this.conversationId}: holding back the harness's "task stopped" line`);
+      return;
+    }
     const renderable = isRenderableUpdate(update);
     if (renderable && this.isWreckage(update)) {
       console.debug(`[acp] ${this.conversationId}: dropping a trailing update for a tool the cancel killed`);
@@ -857,6 +905,33 @@ class AcpSession implements AgentSession {
       return;
     }
     if (isResultUsage(update)) this.armFollowUpQuiet(FOLLOW_UP_SEAL_GRACE_MS);
+  }
+
+  private recordAsyncTask(ev: AsyncTaskEvent): void {
+    const command = toolCommandOf(this.turnState, ev.toolCallId) ?? toolCommandOf(this.followUpState?.state, ev.toolCallId);
+    // The adapter may close a task as `stopped` from its level of running tasks, then correct it with
+    // the real end a moment later (async-tasks.js backgroundTasksChanged): that correction wakes too.
+    const wakes =
+      ev.kind === 'state' &&
+      (ev.state === 'completed' || ev.state === 'failed') &&
+      (this.tasks.isLive(ev.id) || this.tasks.endedAs(ev.id) === 'stopped');
+    if (!this.tasks.apply(ev, Date.now(), command)) return;
+    if (wakes && !this.turnState) this.wakeBy = Date.now() + TASK_WAKE_GRACE_MS;
+    if (ev.kind === 'spawned') {
+      console.log(`[acp] ${this.conversationId}: background task ${ev.id} (${ev.taskType}) started: ${JSON.stringify(ev.name)}`);
+    } else if (ev.kind === 'state') {
+      console.log(`[acp] ${this.conversationId}: background task ${ev.id} is ${ev.state}`);
+    }
+    this.tasksChanged();
+  }
+
+  private tasksChanged(): void {
+    if (!this.tasksListener) return;
+    try {
+      this.tasksListener(this.tasks.view());
+    } catch (e) {
+      console.warn(`[acp] ${this.conversationId}: background task listener failed:`, e instanceof Error ? e.message : e);
+    }
   }
 
   private async pumpUpdates(session: ActiveSession): Promise<void> {
@@ -1245,11 +1320,45 @@ class AcpSession implements AgentSession {
   }
 
   backgroundActive(): boolean {
-    return !this.turnState && this.burstRendering;
+    return !this.turnState && (this.burstRendering || Date.now() < this.wakeBy);
   }
 
   supportsReconnect(): boolean {
     return this.resume.reconnect;
+  }
+
+  backgroundTasks(): BackgroundTasksView {
+    return this.tasks.view();
+  }
+
+  watchBackgroundTasks(listener: (view: BackgroundTasksView) => void): void {
+    this.tasksListener = listener;
+  }
+
+  async stopBackgroundTask(taskId: string): Promise<boolean> {
+    const [conn, active] = [this.conn, this.active];
+    if (!this.tasks.isStoppable(taskId) || !conn || !active) return false;
+    const ack = Symbol(taskId);
+    this.stopAcks.add(ack);
+    const forget = this.clock.schedule(() => this.stopAcks.delete(ack), STOP_ACK_WAIT_MS);
+    let stopped = false;
+    try {
+      const res: unknown = await conn.agent.request(ASYNC_TASK_STOP_METHOD, { sessionId: active.sessionId, asyncTaskId: taskId });
+      stopped = !!res && typeof res === 'object' && (res as { stopped?: unknown }).stopped === true;
+    } finally {
+      if (!stopped) {
+        this.stopAcks.delete(ack);
+        forget();
+      }
+    }
+    console.log(`[acp] ${this.conversationId}: stop of background task ${taskId} → ${stopped ? 'stopped' : 'not stopped'}`);
+    return stopped;
+  }
+
+  async backgroundTaskOutput(taskId: string): Promise<BackgroundTaskOutput | undefined> {
+    const file = this.tasks.outputPathOf(taskId);
+    if (!file) return undefined;
+    return readOutputTail(workspaceFor(this.def, this.cwd), file);
   }
 
   stopBackground(): boolean {

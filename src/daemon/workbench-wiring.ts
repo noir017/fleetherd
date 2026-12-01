@@ -12,6 +12,7 @@ import type {
   WorkbenchHost,
 } from '../platform/workbench.js';
 import type { TopicKillResult } from '../types.js';
+import { buildBackgroundTasksPanel } from './background-tasks-panel.js';
 import type { ConversationRegistry } from './conversation.js';
 import { buildFilesPanel } from './file-panel.js';
 import { buildGitPanel } from './git-panel.js';
@@ -50,6 +51,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   wb.useWorkdirLookup((ref) => deps.registry.workdirForRef(ref));
   wb.useLivenessLookup((ref) => deps.registry.liveForRef(ref));
   wb.useIdleReclaim((ref) => deps.registry.reclaimIdleForRef(ref));
+  wb.useBackgroundTasks?.(buildBackgroundTasksPanel((ref) => deps.registry.sessionForRef(ref)));
   wb.useTopicKill((ref, confirmed) => deps.killTopicTree(ref, confirmed));
   wb.useTopicPromote((ref) => deps.promoteTopic(ref));
   wb.useScheduleLookup((ref) => deps.schedules?.targets(ref) ?? false);

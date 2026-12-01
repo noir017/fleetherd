@@ -40,6 +40,7 @@ export const DEFAULT_TOPIC_ICONS: TopicIcons = {
   dot: icon('dot'),
   globe: icon('globe'),
   expand: icon('expand'),
+  activity: icon('activity'),
 };
 
 export function resolveTopicIcons(custom?: Partial<TopicIcons>): TopicIcons {

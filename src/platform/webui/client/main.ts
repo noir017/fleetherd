@@ -3,7 +3,7 @@
 // Bundled by `scripts/webui-client.mjs` into `dist/webui-assets/app-<hash>.js` with two build-time
 // markers replaced before bundling with `clientIcons()` (`icons.ts`) and `CACHE_CORE` (`cache-script.ts`).
 
-import type { OfflineMachine, SlashCommandSpec } from '../../../types.js';
+import type { BackgroundTasksView, OfflineMachine, SlashCommandSpec } from '../../../types.js';
 import type { WebEvent, WebMessage } from '../protocol.js';
 import type { Topic } from '../topics.js';
 import { Emitter } from './base/event.js';
@@ -98,6 +98,8 @@ interface AppState {
   epochConfirmed: boolean;
   offline: OfflineMachine[];
   commands: SlashCommandSpec[];
+  /** Each topic's background tasks as last pushed (`bgtasks`, a sync's `bgtasks`); absent = none. */
+  readonly bgTasks: Map<string, BackgroundTasksView>;
   sessions: Map<string, TopicEditorSession>;
   sessionByRoot: WeakMap<HTMLElement, TopicEditorSession>;
   bootstrapped: boolean;
@@ -966,6 +968,7 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
     btwClose: els.btwClose,
     machineNoteEl: els.machineNoteEl,
     subagentTrayEl: els.subagentTrayEl,
+    getTasks: () => state.bgTasks.get(getTopicId()),
     forkNote: els.forkNote,
     getExtraCodeRoots: () => Array.from(document.querySelectorAll<HTMLElement>('.wb-reader-editor')),
     getData: () => session.data,
@@ -1510,6 +1513,7 @@ function handleSyncEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'sync' }>): 
   if (targets.length === 0) return;
 
   const { epochChanged, hasGlobals } = applySyncGlobals(rt, ev);
+  setTopicBgTasks(rt, ev.topic, ev.bgtasks);
   for (const session of targets) {
     const overlaps = !epochChanged && windowOverlapsSession(session, ev, state.epoch);
     session.autoFillPages = 0;
@@ -1618,6 +1622,14 @@ function adoptCachedTopicMessages(rt: AppRuntime, session: TopicEditorSession, t
       session.editor?.transcript?.adopt(c.msgs as unknown as readonly TranscriptMessage[]);
     }
   });
+}
+
+/** A topic's background tasks changed: keep them, and repaint the bar of every pane showing it. */
+function setTopicBgTasks(rt: AppRuntime, topicId: string, view: BackgroundTasksView | undefined): void {
+  const { state } = rt;
+  if (view && (view.tasks.length > 0 || view.settled.length > 0)) state.bgTasks.set(topicId, view);
+  else state.bgTasks.delete(topicId);
+  for (const s of sessionsForTopic(state, topicId)) s.editor?.transcript?.subagents.refresh();
 }
 
 function eventTargetTopic(state: AppState, evTopic?: string): string {
@@ -1854,6 +1866,10 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
       const e = ev as Extract<WebEvent, { t: 'pending' }>;
       const targetTopic = eventTargetTopic(state, e.topic);
       for (const s of sessionsForTopic(state, targetTopic)) s.editor?.status?.setPending(e.items || []);
+    },
+    bgtasks: () => {
+      const e = ev as Extract<WebEvent, { t: 'bgtasks' }>;
+      setTopicBgTasks(rt, eventTargetTopic(state, e.topic), e.tasks);
     },
     machines: () => {
       const offline = (ev as Extract<WebEvent, { t: 'machines' }>).offline || [];
@@ -2146,6 +2162,7 @@ function bootstrap(): void {
     epochConfirmed: false,
     offline: [],
     commands: [],
+    bgTasks: new Map(),
     sessions: new Map(),
     sessionByRoot: new WeakMap(),
     bootstrapped: false,

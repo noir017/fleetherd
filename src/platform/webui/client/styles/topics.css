@@ -316,6 +316,12 @@
 .wb-topics-list .wb-topic-row .topic-dot.asking{background:var(--fh-warn);box-shadow:none;animation:pulse 1.6s ease-in-out infinite}
 .wb-topics-list .wb-topic-row .topic-dot.failed{background:var(--fh-err);box-shadow:none}
 .wb-topics-list .wb-topic-row .topic-dot.review{background:var(--fh-ok);box-shadow:none}
+/* `monitoring` (Orca's AgentStateDot): no turn, background tasks still going — a pulse glyph in the
+   running colour in place of the dot, with how many beside it. Not animated: nothing needs a look. */
+.topic-dot.monitoring,.wb-topics-list .wb-topic-row .topic-dot.monitoring{position:relative;display:inline-flex;align-items:center;justify-content:center;width:10px;height:10px;flex:0 0 10px;border-radius:0;background:none;box-shadow:none;animation:none;color:var(--fh-running);overflow:visible}
+.topic-dot.monitoring .ic{width:10px;height:10px;flex:none}
+/* The count rides the glyph's top-right corner, in the gap beside the dot column, not in the title. */
+.topic-dot-n{position:absolute;top:-6px;right:-7px;font-size:8px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
 
 .wb-topics-list .wb-topic-row .topic-title{grid-column:2;grid-row:1;font-weight:500;font-size:var(--fh-fs-ui);line-height:1.4;color:var(--fh-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-topics-list .wb-topic-row.on .topic-title{color:var(--fh-fg-hi)}

@@ -1899,6 +1899,83 @@ describe('webui server: traffic', () => {
     });
   });
 
+  describe("a topic's background tasks", () => {
+    const panel = (asked: string[]) => ({
+      stop: async (ref: { thread?: string }, task: string) => {
+        asked.push(`stop ${ref.thread} ${task}`);
+        return { ok: true as const, stopped: true };
+      },
+      output: async (ref: { thread?: string }, task: string) => {
+        asked.push(`output ${ref.thread} ${task}`);
+        return { ok: true as const, text: 'tail of it', truncated: false };
+      },
+    });
+
+    it('stops one, and reads the end of its output, by topic and task id only', async () => {
+      const { base, room, topic } = await boot();
+      const cookie = await signIn(base);
+      const asked: string[] = [];
+      room.useBackgroundTasks(panel(asked) as never);
+      const post = (route: string) =>
+        fetch(`${base}/api/tasks/${route}`, { method: 'POST', headers: { ...JSON_HEADERS, cookie }, body: JSON.stringify({ topic, task: 'b7x2k9' }) });
+
+      const stop = await post('stop');
+      expect(stop.status).toBe(200);
+      expect(await stop.json()).toEqual({ ok: true, stopped: true });
+      const out = await post('output');
+      expect(out.status).toBe(200);
+      expect(await out.json()).toEqual({ ok: true, text: 'tail of it', truncated: false });
+      expect(asked).toEqual([`stop ${topic} b7x2k9`, `output ${topic} b7x2k9`]);
+    });
+
+    it.each([
+      ['a path where the task id goes', { task: '../../etc/passwd' }],
+      ['a path beside the task id', { task: 'b1', path: '/etc/passwd' }],
+      ['no task id', {}],
+      ['a topic id that is not one', { topic: '../x', task: 'b1' }],
+    ])('refuses %s, before the daemon is asked', async (_label, extra) => {
+      const { base, room, topic } = await boot();
+      const cookie = await signIn(base);
+      const asked: string[] = [];
+      room.useBackgroundTasks(panel(asked) as never);
+      for (const route of ['stop', 'output']) {
+        const res = await fetch(`${base}/api/tasks/${route}`, {
+          method: 'POST',
+          headers: { ...JSON_HEADERS, cookie },
+          body: JSON.stringify({ topic, ...extra }),
+        });
+        expect(res.status).toBe(400);
+      }
+      expect(asked).toEqual([]);
+    });
+
+    it('answers 400 for a topic it does not hold, and when no daemon handed it the tasks', async () => {
+      const { base, room, topic } = await boot();
+      const cookie = await signIn(base);
+      const post = (body: unknown) =>
+        fetch(`${base}/api/tasks/stop`, { method: 'POST', headers: { ...JSON_HEADERS, cookie }, body: JSON.stringify(body) });
+      expect((await post({ topic, task: 'b1' })).status).toBe(400);
+      room.useBackgroundTasks(panel([]) as never);
+      expect((await post({ topic: 'ffffffff', task: 'b1' })).status).toBe(400);
+    });
+
+    it('is behind the session, and refuses another origin', async () => {
+      const { base, room, topic } = await boot();
+      const asked: string[] = [];
+      room.useBackgroundTasks(panel(asked) as never);
+      const body = JSON.stringify({ topic, task: 'b1' });
+      expect((await fetch(`${base}/api/tasks/stop`, { method: 'POST', headers: JSON_HEADERS, body })).status).toBe(401);
+      const cookie = await signIn(base);
+      const res = await fetch(`${base}/api/tasks/output`, {
+        method: 'POST',
+        headers: { ...JSON_HEADERS, cookie, origin: 'https://evil.example' },
+        body,
+      });
+      expect(res.status).toBe(403);
+      expect(asked).toEqual([]);
+    });
+  });
+
   describe('ending a topic and the topics under it', () => {
     it('ends through the daemon and answers each topic it walked', async () => {
       const { base, room, topic } = await boot();

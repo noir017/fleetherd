@@ -325,6 +325,22 @@ A chat platform gets the same thing as text: one message per subagent, `↳ {nam
 line and its tools under it, edited as it goes. Only `claude` agents say which subagent ran a
 tool; other harnesses' subagents still share the agent's bubble.
 
+**Background tasks, in the same bar.** What a `claude` agent leaves running when it ends its turn —
+a command it put in the background, a Monitor, a workflow — is listed there too, beside the
+subagents: folded, the bar says how many are running (**2 running**); open, each task is a row with
+its kind, how long it has run (counting while it runs), its tokens when it reports them, and
+**Running**, or **Waiting** for work the agent will act on when it ends (a subagent, a workflow, a
+`sleep` timer), or how it ended. **Stop** on a row stops that one task and nothing else — the
+conversation and its other tasks go on. Tap a row to read the last 32 KB of its output, read from
+the machine the agent runs on when you open it (a remote host's too, with no file window needed);
+the page only ever names the task, never a file. The topic's row in the sidebar shows a small pulse
+and how many are running while no turn is (**monitoring**); it needs nothing from you, so it is not
+moved up. A topic with background work is not closed as idle, and an agent with a task still
+running is not restarted by a reload until the task ends; a gateway restart waits for the tasks the
+agent is waiting on, and for its answer to them, but not for a dev server or a watcher it left
+running. A chat platform sees none of this: the agent's own report when a task ends arrives there as
+it always did.
+
 **Sub-agent traffic.** A bubble that is about a sub-agent rather than a reply is marked at its
 top with **Sub-agent task** or **Sub-agent report**, and gets a rail in a colour of its own. A
 task is the hand-off: the card that asks you to start the sub-agents, the record of what started,

@@ -100,6 +100,11 @@ export interface Topic {
    */
   term?: boolean;
   /**
+   * How many background tasks the agent reports still going here (AgentSession.backgroundTasks):
+   * a background command, a monitor, a workflow. Derived like `running`, never persisted; absent at 0.
+   */
+  bg?: number;
+  /**
    * Where this topic's conversation is working, when the daemon gave the adapter a way to ask
    * (`WorkbenchHost.useWorkdirLookup`). Both halves are sent because they answer different
    * questions: `name` is the project you recognise at a glance in a 240px column, and `path` is

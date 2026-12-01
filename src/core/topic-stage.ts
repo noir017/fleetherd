@@ -24,6 +24,8 @@ export interface TopicFacts {
   running: boolean;
   /** A question is on screen and nothing moves until it is answered (an ask, an elicitation, a permission request). */
   asking: boolean;
+  /** Background tasks the harness reports are still going, with no turn running (BackgroundTaskBoard). */
+  monitoring?: boolean;
   /** What the gateway pushed about the last turn (see TopicActivity). */
   activity?: TopicActivity;
   /** When the person last looked at this conversation, epoch ms; absent = never, as far as anyone can tell. */
@@ -38,6 +40,7 @@ export interface TopicFacts {
  * | `answer`   | a question is on screen                                                 |
  * | `retrying` | the last turn failed and an automatic continue is scheduled             |
  * | `working`  | a turn is running (a new turn supersedes whatever the last one left)    |
+ * | `monitoring` | no turn, but background tasks the agent started are still going       |
  * | `failed`   | the last turn failed after the person last looked                       |
  * | `review`   | the last turn finished after the person last looked                     |
  * | `idle`     | none of the above                                                       |
@@ -45,6 +48,9 @@ export interface TopicFacts {
  * `answer` beats `working` because a question holds its turn open — both are true at once, and only
  * one of them says what the conversation is waiting for. `retrying` beats `working` for the moment
  * between a failure and its continue, when nothing is running yet but nothing needs a person either.
+ * `monitoring` (Orca's state of the same name) sits under `working` and over what the last turn
+ * left: the agent is not done while its background work runs, so the reply or failure it left is
+ * shown once that work ends — and the work itself needs nobody (needsPerson is false).
  *
  * Both `failed` and `review` clear once the person has looked (`outcome.at <= seenAt`): once seen,
  * the topic no longer needs attention and returns to `idle`. Callers that omit `seenAt` (such as
@@ -54,6 +60,7 @@ export function topicStage(f: TopicFacts): TopicStage {
   if (f.asking) return 'answer';
   if (f.activity?.retry) return 'retrying';
   if (f.running) return 'working';
+  if (f.monitoring) return 'monitoring';
   const outcome = f.activity?.outcome;
   if (outcome?.kind === 'failed' && outcome.at > (f.seenAt ?? 0)) return 'failed';
   if (outcome?.kind === 'done' && outcome.at > (f.seenAt ?? 0)) return 'review';

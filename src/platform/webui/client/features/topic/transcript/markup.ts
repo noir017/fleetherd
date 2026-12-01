@@ -111,8 +111,11 @@ export function parseSubagent(html: string): ParsedSubagent | null {
   };
 }
 
-/** A subagent's name, tool count, duration and state, in the reader's language. */
-export function subagentHead(p: ParsedSubagent, icons: TranscriptIcons): string {
+/**
+ * A subagent's name, tool count, duration and state, in the reader's language. `meta` is markup
+ * added to the counts — the elapsed time and tokens of the background task its call started.
+ */
+export function subagentHead(p: ParsedSubagent, icons: TranscriptIcons, meta = ''): string {
   const count = p.tools === 1 ? tr('msg.subagentToolsOne') : tr('msg.subagentToolsMany', { count: p.tools });
   const state =
     p.st === 'ok'
@@ -122,7 +125,7 @@ export function subagentHead(p: ParsedSubagent, icons: TranscriptIcons): string 
         : '<span class="sa-spin"></span>' + text(tr('msg.subagentRunning'));
   return (
     `${icons.icon.subagent ?? ''}<span class="sa-n">${p.name}</span>` +
-    `<span class="sa-m">${text(count)}${p.dur ? ' · ' + p.dur : ''}</span>` +
+    `<span class="sa-m">${text(count)}${p.dur ? ' · ' + p.dur : ''}${meta}</span>` +
     `<span class="sa-s">${state}</span>`
   );
 }

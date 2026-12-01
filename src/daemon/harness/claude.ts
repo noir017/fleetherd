@@ -8,6 +8,7 @@ import { claudeProjectsDir, remoteClaudeProjectsDir } from '../claude-transcript
 import { claudeReferences, resolveClaudeReference } from '../instruction-imports.js';
 import { SESSION_FAILURE_CAPABILITY } from '../session-failure.js';
 import { NATIVE_SUBAGENT_SESSIONS } from '../acp-native-subagents.js';
+import { ASYNC_TASKS_CAPABILITY } from '../acp-async-tasks.js';
 import type { HarnessProfile, SkillHome } from './profile.js';
 
 /** Resolve the bundled `@agentclientprotocol/claude-agent-acp` entry script. Throws if node_modules is incomplete. */
@@ -57,9 +58,12 @@ export const claudeProfile: HarnessProfile = {
       ? { command: 'claude-agent-acp', args: [...def.args] }
       : { command: process.execPath, args: [resolveClaudeAdapterEntry(), ...def.args] },
   // Only claude is told of AIR: opencode validates capabilities strictly. Typed failure records
-  // (session-failure.ts), and each subagent's own end (acp-native-subagents.ts).
+  // (session-failure.ts), each subagent's own end (acp-native-subagents.ts), and its background
+  // tasks' lifecycle (acp-async-tasks.ts).
   capabilityMeta: () => ({
-    jetbrains: { air: { version: 1, capabilities: [SESSION_FAILURE_CAPABILITY, NATIVE_SUBAGENT_SESSIONS] } },
+    jetbrains: {
+      air: { version: 1, capabilities: [SESSION_FAILURE_CAPABILITY, NATIVE_SUBAGENT_SESSIONS, ASYNC_TASKS_CAPABILITY] },
+    },
   }),
   quota: {
     read: readClaudeQuota,

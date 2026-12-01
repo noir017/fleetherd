@@ -96,6 +96,9 @@ export interface RowHtmlOpts {
   key?: string;
   legend?: string;
   dot?: string;
+  /** What the dot holds, when it is more than a dot (`monitoring`: a pulse and a count). */
+  dotInner?: string;
+  dotTitle?: string;
   title?: string;
   sub?: string;
   time?: string;

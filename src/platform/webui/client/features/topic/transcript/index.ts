@@ -1,3 +1,4 @@
+import type { BackgroundTasksView } from '../../../../../../types.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import { t as tr } from '../../../i18n/index.js';
 import { createBannersController, type BannersController } from './banners.js';
@@ -44,6 +45,8 @@ export interface TranscriptDeps {
   readonly btwClose: HTMLElement | null;
   readonly machineNoteEl: HTMLElement;
   readonly subagentTrayEl?: HTMLElement | null;
+  /** The topic's background tasks, for the bar above the status line (subagent-tray.ts). */
+  readonly getTasks?: () => BackgroundTasksView | undefined;
   readonly forkNote: HTMLElement;
   readonly getExtraCodeRoots: () => readonly (HTMLElement | null | undefined)[];
   readonly getData: () => Record<string, TranscriptMessage | undefined>;
@@ -206,6 +209,8 @@ class TranscriptControllerImpl implements TranscriptController {
       el: deps.subagentTrayEl ?? null,
       getData: deps.getData,
       getIcons: deps.getIcons,
+      ...(deps.getTasks ? { getTasks: deps.getTasks } : {}),
+      getTopic: deps.getTopic,
     });
     this.btw = createBtwController({
       btwBox: deps.btwBox,

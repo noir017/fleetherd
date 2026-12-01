@@ -3,7 +3,9 @@ import { ConversationRegistry } from './conversation.js';
 import { parseConfig, type Config } from '../config/schema.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession, ReclaimState } from './agent.js';
-import type { ConversationId, InboundMessage } from '../types.js';
+import type { BackgroundTasksView, ConversationId, InboundMessage } from '../types.js';
+import { BackgroundTaskBoard } from '../core/background-tasks.js';
+import { BACKGROUND_QUIET_WARN_MS, RESPAWN_AFTER_BACKGROUND_MS } from './conversation-turns.js';
 
 /**
  * Idle reclaim: stopping a conversation's resident agent child without stopping the conversation.
@@ -40,6 +42,17 @@ interface RigOptions {
   pendingWork?: boolean;
   /** 0 disables reclaim entirely. */
   idleTimeoutMs?: number;
+  /** Background tasks the agent reports (AgentSession.backgroundTasks); a test may change them later. */
+  tasks?: BackgroundTasksView;
+}
+
+/** A view with one live task of each kind given, built the way the runtime builds it. */
+function liveTasks(...kinds: Array<[string, string, string?]>): BackgroundTasksView {
+  const board = new BackgroundTaskBoard();
+  for (const [id, taskType, command] of kinds) {
+    board.apply({ kind: 'spawned', id, name: id, taskType, description: id, canStop: true }, 0, command);
+  }
+  return board.view();
 }
 
 function rig(opts: RigOptions = {}) {
@@ -74,6 +87,7 @@ function rig(opts: RigOptions = {}) {
 
   const disposed: string[] = [];
   const sessions = new Map<string, AgentSession>();
+  const bg: { view: BackgroundTasksView | undefined; listener?: (v: BackgroundTasksView) => void } = { view: opts.tasks };
   // Whether each stub currently has a "child", the way both real runtimes track theirs: a turn
   // spawns one and dispose tears it down, and reclaimState answers from that rather than from the
   // handle's existence. Without it the stub would report a reclaimed session as still running,
@@ -93,6 +107,10 @@ function rig(opts: RigOptions = {}) {
             return opts.hang ? new Promise<void>(() => {}) : Promise.resolve();
           },
           abort: () => {},
+          backgroundTasks: () => bg.view,
+          watchBackgroundTasks: (l) => {
+            bg.listener = l;
+          },
           reclaimState: () => (down.has(conversationId) ? 'no-child' : (opts.reclaimState ?? 'resumable')),
           // Note what dispose does NOT do here, mirroring both real runtimes: the handle stays in
           // the map and rebuilds its child on the next turn.
@@ -119,6 +137,11 @@ function rig(opts: RigOptions = {}) {
     reg,
     disposed,
     factory,
+    /** The agent reports its background tasks changed, as the runtime does. */
+    setTasks: (view: BackgroundTasksView) => {
+      bg.view = view;
+      bg.listener?.(view);
+    },
     /** Stand in for the spawn a real turn does, when a test replaces runTurn with its own. */
     spawn: (id: ConversationId) => void down.delete(id),
     advance: (ms: number) => {
@@ -350,6 +373,7 @@ describe('reclaimIdleForRef', () => {
     ['mid-turn', { hang: true }],
     ['with a question pending', { pendingWork: true }],
     ['on a runtime that cannot resume', { reclaimState: 'unresumable' as const }],
+    ['while a background command it started is still running', { tasks: liveTasks(['srv', 'shell', 'npm run dev']) }],
   ])('leaves the child alone %s', async (_label, opts: RigOptions) => {
     const h = rig(opts);
     h.reg.route(inbound('hello', 'm1'));
@@ -413,5 +437,70 @@ describe('reviewFacts', () => {
 
   it('has nothing to say about a conversation that never ran here', () => {
     expect(rig().reg.reviewFacts()).toEqual([]);
+  });
+});
+
+/**
+ * Background tasks live in the agent's child: a background command, a monitor, a workflow. Ending
+ * the child for being idle ends them too, so neither the sweeper nor a reload's respawn does it
+ * while one runs — whatever its kind, since "the agent is not waiting on it" is not "nobody is".
+ */
+describe('background tasks keep the child', () => {
+  it('the idle sweep leaves a child with a background task running, says so once, and reclaims it after', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const h = rig({ tasks: liveTasks(['mon', 'monitor']) });
+      h.reg.route(inbound('watch the log', 'm1'));
+      await drain();
+
+      h.advance(IDLE_MS * 3);
+      h.reg.reclaimIdleSessions();
+      h.reg.reclaimIdleSessions();
+      expect(h.disposed).toEqual([]);
+      expect(log.mock.calls.filter((c) => String(c[0]).includes('background task(s) still running'))).toHaveLength(1);
+
+      h.setTasks({ tasks: [], settled: [] });
+      h.reg.reclaimIdleSessions();
+      expect(h.disposed).toEqual([KEY]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('logs a task silent for hours once, and still does not end it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const h = rig({ tasks: liveTasks(['flow', 'workflow']) });
+      h.reg.route(inbound('run the workflow', 'm1'));
+      await drain();
+
+      h.advance(BACKGROUND_QUIET_WARN_MS + 60_000);
+      h.reg.reclaimIdleSessions();
+      h.reg.reclaimIdleSessions();
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('has reported nothing'))).toHaveLength(1);
+      expect(h.disposed).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a reload respawns the agent only once its background work is over, and gives the follow-up time first', async () => {
+    const h = rig({ tasks: liveTasks(['timer', 'shell', 'sleep 40 && echo done']) });
+    h.reg.route(inbound('set a timer', 'm1'));
+    await drain();
+
+    expect(h.reg.respawnAgents(new Set(['cc']))).toEqual({ now: 0, afterTurn: 1, kept: 0 });
+    expect(h.factory.peek(KEY)).toBeDefined();
+
+    vi.useFakeTimers();
+    try {
+      h.setTasks({ tasks: [], settled: [] });
+      vi.advanceTimersByTime(RESPAWN_AFTER_BACKGROUND_MS - 1_000);
+      expect(h.factory.peek(KEY)).toBeDefined();
+      vi.advanceTimersByTime(1_000);
+      expect(h.factory.peek(KEY)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

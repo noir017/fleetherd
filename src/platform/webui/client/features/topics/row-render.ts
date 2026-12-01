@@ -15,7 +15,7 @@ export function rowHtml(o: RowHtmlOpts, rowMenuKey: string | null, icons: TopicI
   return (
     `<div class="topic-item${o.cls ? ` ${o.cls}` : ''}"${o.attrs}>` +
     `${o.legend || ''}` +
-    `<span class="${o.dot || 'topic-dot'}"></span>` +
+    `<span class="${o.dot || 'topic-dot'}"${o.dotTitle ? ` title="${text(o.dotTitle)}" aria-label="${text(o.dotTitle)}"` : ''}>${o.dotInner || ''}</span>` +
     `<span class="topic-main">${o.title || ''}${sub}</span>` +
     `${o.badge || ''}` +
     `<span class="topic-acts">${o.mark || ''}${more}</span>` +
@@ -71,10 +71,41 @@ export interface TreeRowRenderContext {
 function dotClassFor(t: Topic, isRunning: boolean): string {
   if (t.asking) return 'topic-dot asking';
   if (isRunning) return 'topic-dot running';
+  if (isMonitoring(t)) return 'topic-dot monitoring';
   if (t.stage === 'failed') return 'topic-dot failed';
   if (t.stage === 'review' && !t.parent) return 'topic-dot review';
   if (t.live) return 'topic-dot live';
   return 'topic-dot';
+}
+
+/** No turn, background tasks still going (the server's `monitoring` stage, with its count). */
+function isMonitoring(t: Topic): boolean {
+  return t.stage === 'monitoring' && (t.bg ?? 0) > 0;
+}
+
+/** Orca's AgentStateDot for `monitoring`: a pulse in the running colour, with how many beside it. */
+function monitoringDot(t: Topic, icons: TopicIcons): { inner: string; title: string } | undefined {
+  if (!isMonitoring(t)) return undefined;
+  const n = t.bg ?? 0;
+  return {
+    inner: `${icons.activity ?? ''}<span class="topic-dot-n">${n}</span>`,
+    title: n === 1 ? tr('topic.monitoringOne') : tr('topic.monitoring', { count: n }),
+  };
+}
+
+/** The dot for rowHtml: its class, and for `monitoring` what it holds and its title. */
+function dotOpts(t: Topic, isRunning: boolean, icons: TopicIcons): Pick<RowHtmlOpts, 'dot' | 'dotInner' | 'dotTitle'> {
+  const dot = dotClassFor(t, isRunning);
+  const mon = dot === 'topic-dot monitoring' ? monitoringDot(t, icons) : undefined;
+  return mon ? { dot, dotInner: mon.inner, dotTitle: mon.title } : { dot };
+}
+
+/** The dot as markup: a dot, or for `monitoring` its glyph and count with a title saying what they are. */
+function dotHtmlFor(t: Topic, isRunning: boolean, icons: TopicIcons): string {
+  const cls = dotClassFor(t, isRunning);
+  const mon = cls === 'topic-dot monitoring' ? monitoringDot(t, icons) : undefined;
+  if (!mon) return `<span class="${cls}"></span>`;
+  return `<span class="${cls}" title="${text(mon.title)}" aria-label="${text(mon.title)}">${mon.inner}</span>`;
 }
 
 function foldButtonHtml(row: TreeRow, icons: TopicIcons): string {
@@ -123,7 +154,7 @@ export function treeRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderCont
       attrs: ` ${o.attr}="${text(t.id)}" role="button" tabindex="0"${o.attrs || ''}`,
       key: `${o.menu}:${t.id}`,
       legend: agentTagHtml(t),
-      dot: dotClassFor(t, isRunning),
+      ...dotOpts(t, isRunning, ctx.icons),
       title,
       sub: fold ? `<span class="topic-line">${fold}${line}</span>` : line,
       time: o.time !== undefined ? o.time : ageHtml(t, ctx.topics, ctx.now),
@@ -229,7 +260,7 @@ export function wbTopicRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderC
   const meta = wbMetaHtml(row, o, ctx, untitled);
   const rowMarkup =
     `<div class="topic-item wb-topic-row ${cls}" ${o.attr}="${text(t.id)}" role="button" tabindex="0"${o.attrs || ''}>` +
-    `<span class="${dotClassFor(t, isRunning)}"></span>` +
+    `${dotHtmlFor(t, isRunning, ctx.icons)}` +
     `${title}` +
     `<span class="topic-tail">${term}${badge}${starMark}${age}</span>` +
     `${meta}` +

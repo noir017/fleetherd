@@ -55,6 +55,7 @@ import {
   ClickRequestSchema,
   CreateTopicRequestSchema,
   ClearTopicsRequestSchema,
+  BackgroundTaskRequestSchema,
   CloseIdleRequestSchema,
   KillTopicRequestSchema,
   DeleteTopicRequestSchema,
@@ -478,6 +479,11 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/push/unsubscribe', run: pushUnsubscribe },
   { method: 'POST', path: '/api/topics/close-idle', run: closeIdle },
   { method: 'POST', path: '/api/topics/kill', run: killTopic },
+  // A topic's background tasks (the tray above its status line): stop one, or read the end of its
+  // output. Both take a topic id and the harness's task id in a `.strict()` body — never a path:
+  // the daemon reads the file the harness named, on the machine the agent runs on.
+  { method: 'POST', path: '/api/tasks/stop', run: stopBackgroundTask },
+  { method: 'POST', path: '/api/tasks/output', run: backgroundTaskOutput },
   // The scheduled-task panel: the list, and one action on one task. Behind the same session as
   // everything else; the four verbs are validated in protocol.ts before they reach the daemon.
   { method: 'GET', path: '/api/schedules', run: scheduleList },
@@ -1259,6 +1265,22 @@ async function killTopic({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, KillTopicRequestSchema);
   if (!parsed) return;
   send(req, res, 200, ctx.room.killTopic(parsed.topic, parsed.topics));
+}
+
+/** Stop one background task. `stopped: false` is the harness's answer (already ended, not stoppable). */
+async function stopBackgroundTask({ req, res }: Req, ctx: Ctx): Promise<void> {
+  const parsed = await readBody(req, res, BackgroundTaskRequestSchema);
+  if (!parsed) return;
+  const result = await ctx.room.stopBackgroundTask(parsed.topic, parsed.task);
+  send(req, res, result.ok ? 200 : 400, result);
+}
+
+/** The end of one background task's output file, read when the page opens it — never streamed. */
+async function backgroundTaskOutput({ req, res }: Req, ctx: Ctx): Promise<void> {
+  const parsed = await readBody(req, res, BackgroundTaskRequestSchema);
+  if (!parsed) return;
+  const result = await ctx.room.backgroundTaskOutput(parsed.topic, parsed.task);
+  send(req, res, result.ok ? 200 : 400, result);
 }
 
 /**
