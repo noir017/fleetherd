@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.62.0] - 2026-12-02
+
 ### Changed
 
 - **Default project instructions for `connect` agents.** `projectInstructions` now defaults to
