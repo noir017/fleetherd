@@ -45,6 +45,14 @@ export function forkRefusal(agentId: string, support: ForkSupport): string | und
 }
 
 /** The copy, as the child that made it now holds it. */
+/** Truncation point passed to ACP `session/fork` via `_meta.jetbrains.air.fork` (inclusive of this assistant message). */
+export interface ForkPoint {
+  messageId: string;
+  messageFingerprint?: string;
+  messageOccurrence?: number;
+}
+
+/** The copy, as the child that made it now holds it. */
 export interface ForkedSession {
   session: ActiveSession;
   /** What the copy reported about itself: the answer to resume where one was sent, else to fork. */
@@ -61,10 +69,38 @@ export interface ForkedSession {
  */
 export async function forkInto(
   ctx: ClientContext,
-  a: { sourceId: string; cwd: string; mcpServers: McpServer[]; support: ForkSupport; onStep(step: 'session/fork' | 'session/resume'): void }
+  a: {
+    sourceId: string;
+    cwd: string;
+    mcpServers: McpServer[];
+    support: ForkSupport;
+    forkPoint?: ForkPoint;
+    onStep(step: 'session/fork' | 'session/resume'): void;
+  }
 ): Promise<ForkedSession> {
   a.onStep('session/fork');
-  const forked = await ctx.request('session/fork', { sessionId: a.sourceId, cwd: a.cwd, mcpServers: a.mcpServers });
+  const forkMeta = a.forkPoint
+    ? {
+        _meta: {
+          jetbrains: {
+            air: {
+              fork: {
+                version: 1,
+                messageId: a.forkPoint.messageId,
+                ...(a.forkPoint.messageFingerprint ? { messageFingerprint: a.forkPoint.messageFingerprint } : {}),
+                ...(a.forkPoint.messageOccurrence !== undefined ? { messageOccurrence: a.forkPoint.messageOccurrence } : {}),
+              },
+            },
+          },
+        },
+      }
+    : {};
+  const forked = await ctx.request('session/fork', {
+    sessionId: a.sourceId,
+    cwd: a.cwd,
+    mcpServers: a.mcpServers,
+    ...forkMeta,
+  });
   // attachSession is TS-private on ClientContext but stable at runtime, as agent-acp.ts already
   // relies on for session/load.
   const session = (ctx as unknown as { attachSession(r: { sessionId: string }): ActiveSession }).attachSession(forked);

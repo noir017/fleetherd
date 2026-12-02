@@ -766,6 +766,20 @@ export type WebEvent =
   | { t: 'bye' };
 
 /**
+ * Emitted over SSE when `/rewind <N>` truncates a topic in place. Exported separately from
+ * `WebEvent` until the client branch adds its `rewound` handler to `Record<WebEvent['t'], () => void>`.
+ */
+export interface RewoundEvent {
+  t: 'rewound';
+  topic: string;
+  fromKey: string;
+  turn: number;
+  text: string;
+}
+
+export type ServerWebEvent = WebEvent | RewoundEvent;
+
+/**
  * One topic's state, as `GET api/topic` answers it.
  *
  * The same three things a sync says about the room itself, plus the event id that sync would
@@ -917,6 +931,8 @@ export interface WebMessage {
    * the diff (`window.openGitWindow`), which is what keeps it off a page without that panel.
    */
   turnChanges?: TurnChangeEntry;
+  /** 1-based turn number when this own message opens a rewindable turn in the current generation. */
+  rewindTurn?: number;
   /**
    * The run of the daemon this message was said in (that run's sync `epoch`), set only on a message
    * kept on disk from an EARLIER run — a topic's transcript, restored at startup.

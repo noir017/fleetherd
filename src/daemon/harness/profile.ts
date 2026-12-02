@@ -188,6 +188,8 @@ export interface HarnessProfile {
   readonly takesPromptMidTurn?: boolean;
   /** True when `session/fork` taken mid-turn carries on with the running turn and repeats its commands. */
   readonly forkCarriesOnRunningTurn?: boolean;
+  /** True when ACP `session/fork` honours `_meta.jetbrains.air.fork` for truncated `/rewind` and `/fork <N>`. */
+  readonly supportsTruncatedFork?: boolean;
   /** True when the ACP runtime attaches `agyTurnWatch` for inline warning/context handling. */
   readonly usesAgyTurnWatch?: boolean;
   /** The harness's own quota source, read when the agent has no `quotaCommand` (quota-meter.ts schedules it). */

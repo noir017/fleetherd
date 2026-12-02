@@ -465,6 +465,7 @@ function parseKept(value: unknown): Kept | null {
   const { msg, text } = value as { msg?: Record<string, unknown>; text?: unknown };
   if (!msg || typeof text !== 'string') return null;
   const { id, own, html, at, g, reactions, quote, file, nonce, kind, series, turnChanges, handoff } = msg;
+  const rewindTurn = msg.rewindTurn;
   if (typeof id !== 'string' || typeof html !== 'string' || typeof at !== 'number' || typeof g !== 'number') return null;
   const k = keptKind(kind);
   const q = keptQuote(quote);
@@ -494,6 +495,7 @@ function parseKept(value: unknown): Kept | null {
       // the way into that turn's diff, off every reply that had one.
       ...(tc ? { turnChanges: tc } : {}),
       ...(ho ? { handoff: ho } : {}),
+      ...(typeof rewindTurn === 'number' && Number.isInteger(rewindTurn) && rewindTurn >= 1 ? { rewindTurn } : {}),
     },
   };
 }
@@ -680,6 +682,18 @@ function buildWorkbenchHost(room: WebRoom): WorkbenchHost {
     attachTurnChanges: (address, entry, reply) => {
       if (address.channel !== CHANNEL || !address.thread) return;
       room.attachTurnChanges(address.thread, entry, reply?.messageId);
+    },
+    markRewindTurn: (address, messageId, turn) => {
+      if (address.channel !== CHANNEL || !address.thread) return;
+      room.markRewindTurn(address.thread, messageId, turn);
+    },
+    clearRewindTurns: (address) => {
+      if (address.channel !== CHANNEL || !address.thread) return;
+      room.clearRewindTurns(address.thread);
+    },
+    rewindTopic: (address, turn, text) => {
+      if (address.channel !== CHANNEL || !address.thread) return false;
+      return room.rewindTopic(address.thread, turn, text);
     },
   };
 }

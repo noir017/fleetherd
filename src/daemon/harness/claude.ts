@@ -103,6 +103,7 @@ export const claudeProfile: HarnessProfile = {
     build: (_def, base) => ({ ...base, env: {}, meta: CLAUDE_NO_TOOLS_META }),
   },
   compactAt: (def, _model, size) => claudeCompactAt(def.env, size),
+  supportsTruncatedFork: true,
   doctor: {
     command: () => 'claude-agent-acp',
     checkLocal: () => adapterResolves(resolveClaudeAdapterEntry),

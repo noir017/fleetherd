@@ -9,6 +9,12 @@ import {
   type AgentButtonClick,
   type AgentGroup,
 } from '../core/agent-menu.js';
+import {
+  buildRewindMenu,
+  parseRewindButtonId,
+  type RewindButtonClick,
+  type RewindMenuTurn,
+} from '../core/rewind-menu.js';
 import { parseButtonId, PICK_PREFIX, parsePickButtonId } from '../core/button-id.js';
 import {
   genericNativeNames,
@@ -299,6 +305,13 @@ interface PendingAgentMenu {
   retry?: string;
 }
 
+interface PendingRewindMenu {
+  conversationId: ConversationId;
+  conversation: ConversationRef;
+  turns: RewindMenuTurn[];
+  ref?: MessageRef;
+}
+
 /** Subset of DaemonContext used by DaemonMenus (narrow consumer port). */
 export type MenuDeps = Pick<
   DaemonContext,
@@ -318,6 +331,7 @@ export class DaemonMenus {
   private pendingScheduleMenus = new Map<string, PendingScheduleMenu>();
   private pendingWorkdirMenus = new Map<string, PendingWorkdirMenu>();
   private pendingAgentMenus = new Map<string, PendingAgentMenu>();
+  private pendingRewindMenus = new Map<string, PendingRewindMenu>();
 
   constructor(private readonly ctx: MenuDeps) {}
 
@@ -617,6 +631,11 @@ export class DaemonMenus {
     const agentClick = parseAgentButtonId(ev.buttonId);
     if (agentClick) {
       this.onAgentClick(ev, agentClick);
+      return;
+    }
+    const rewindClick = parseRewindButtonId(ev.buttonId);
+    if (rewindClick) {
+      this.onRewindClick(ev, rewindClick);
       return;
     }
     const retry = parseRetryButtonId(ev.buttonId);
@@ -1422,6 +1441,67 @@ export class DaemonMenus {
       : { text: 'That agent is no longer configured.' };
     this.editAgentMenu(menu, result.text, [], result.handoff ? { handoff: result.handoff } : undefined);
     if (def) this.ctx.registry.offerPlacement(menu.conversationId, def.id, menu.conversation);
+  }
+
+  onRewindMenuRequest(conversationId: ConversationId, conversation: ConversationRef, turns: RewindMenuTurn[]): void {
+    const adapter = this.ctx.platforms.get(conversation.platform);
+    if (!adapter) return;
+    const locale = localeOf(this.ctx.config);
+    for (const [reqId, old] of this.pendingRewindMenus) {
+      if (old.conversationId !== conversationId) continue;
+      this.pendingRewindMenus.delete(reqId);
+      this.editRewindMenu(old, tMenus(locale, 'picker_replaced'), []);
+    }
+    const reqId = randomUUID().slice(0, 8);
+    const pending: PendingRewindMenu = { conversationId, conversation, turns: [...turns] };
+    this.pendingRewindMenus.set(reqId, pending);
+    const view = buildRewindMenu({ reqId, turns: pending.turns, locale });
+    void adapter
+      .sendButtons(addressOf(conversation), view.text, view.buttons)
+      .then((ref) => {
+        pending.ref = ref;
+      })
+      .catch((e) => {
+        this.pendingRewindMenus.delete(reqId);
+        console.error('[rewind] failed to post the menu:', e instanceof Error ? e.message : e);
+      });
+  }
+
+  private editRewindMenu(menu: PendingRewindMenu, text: string, buttons: Array<{ id: string; label: string }>): void {
+    const adapter = this.ctx.platforms.get(menu.conversation.platform);
+    if (!adapter || !menu.ref) return;
+    void adapter
+      .editButtons(menu.ref, text, buttons)
+      .catch((e) => console.warn('[rewind] menu edit failed:', e instanceof Error ? e.message : e));
+  }
+
+  private onRewindClick(ev: ButtonInteraction, click: RewindButtonClick): void {
+    const clicker = ev.conversation;
+    const allow = this.ctx.config.access.allowFrom;
+    if (allow.length > 0 && !allow.includes(`${clicker.platform}:${clicker.user}`)) {
+      console.log(`[access] denied rewind-menu click from ${clicker.platform}:${clicker.user}`);
+      return;
+    }
+    const locale = localeOf(this.ctx.config);
+    const menu = this.pendingRewindMenus.get(click.reqId);
+    if (!menu) {
+      this.replyToClick(ev, tMenus(locale, 'rewind_menu_expired'));
+      return;
+    }
+    this.pendingRewindMenus.delete(click.reqId);
+    if (click.kind === 'cancel') {
+      this.editRewindMenu(menu, tMenus(locale, 'rewind_menu_cancelled'), []);
+      return;
+    }
+    void this.ctx.registry
+      .rewindTurn(menu.conversationId, menu.conversation, click.turn)
+      .then((body) => {
+        if (body !== undefined) this.editRewindMenu(menu, body, []);
+      })
+      .catch((e) => {
+        console.error('[rewind] menu click failed:', e instanceof Error ? e.message : e);
+        this.editRewindMenu(menu, tMenus(locale, 'rewind_failed', { reason: e instanceof Error ? e.message : String(e) }), []);
+      });
   }
 
   // ───────────────────── /setting menu ─────────────────────

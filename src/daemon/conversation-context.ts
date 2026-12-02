@@ -4,6 +4,7 @@ import type { InboundMerger } from '../core/inbound-merger.js';
 import type { SettingOption, SettingRow } from '../core/settings.js';
 import type { WorkdirOption } from '../core/workdir-menu.js';
 import type { AgentGroup } from '../core/agent-menu.js';
+import type { RewindMenuTurn } from '../core/rewind-menu.js';
 import type { HistoryStore } from '../history/store.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type {
@@ -120,6 +121,7 @@ export interface ConversationHooks {
     }
   ): void;
   onAgentMenuRequest?(id: ConversationId, msg: InboundMessage, menu: { groups: AgentGroup[]; current: string | undefined }): void;
+  onRewindMenuRequest?(id: ConversationId, conv: ConversationRef, turns: RewindMenuTurn[]): void;
   offlinePlaces?(): ReadonlySet<string>;
   /** Work held outside a turn (a blocked `ask`). A query, not pin/unpin: a leaked pin would keep a child forever. */
   hasPendingWork?(id: ConversationId): boolean;
@@ -132,6 +134,7 @@ export interface ConversationHooks {
   retireWorkdirMenus?(id: ConversationId): void;
   cancelPendingVoice?(id: ConversationId, reason: string): number;
   stopSubAgents?(id: ConversationId): number;
+  hasActiveSubAgents?(id: ConversationId): boolean;
   onScheduleSetting?(id: ConversationId, msg: InboundMessage, args: string[], canMenu: boolean): void;
   scheduleSummary?(): string | undefined;
   onDelegationSettingChanged?(): void;
@@ -191,5 +194,5 @@ export interface ConversationContext {
     announce?: boolean
   ): string;
   chooseAgent(key: ConversationId, agentId: string, conv: ConversationRef): SwitchRefusal;
-  resetConversation(id: ConversationId): void;
+  resetConversation(id: ConversationId, opts?: { keepRewindMarkers?: boolean }): void;
 }

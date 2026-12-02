@@ -1554,6 +1554,18 @@ export class Delegation {
     return stopped;
   }
 
+  /** Whether `key` has any unfinished sub-agent topic under it (running, retrying, awaiting answer, or active review loop). */
+  hasActiveSubAgents(key: ConversationId, seen: Set<ConversationId> = new Set(), at?: TopicAt): boolean {
+    const here = this.place(key, at);
+    if (!here || seen.has(key) || !commandSurface(here.adapter).nested) return false;
+    seen.add(key);
+    for (const c of this.childrenOf(here)) {
+      if (this.atWork(c.key)) return true;
+      if (this.hasActiveSubAgents(c.key, seen, { platform: c.platformId, address: c.address })) return true;
+    }
+    return false;
+  }
+
   /**
    * End the agent process behind this conversation and every sub-agent topic under it — the web
    * UI's "End agent" (`WorkbenchHost.useTopicKill`). `/kill` applied to a tree.

@@ -82,11 +82,45 @@ export interface HistoryTurnRecord extends HistoryTurnStart {
 }
 
 /** How a turn ended, when it ends. */
+/** Truncation anchor captured from the main agent's last assistant message in a turn. */
+export interface HistoryTurnAnchor {
+  messageId: string;
+  sha256?: string;
+}
+
+/** Stored anchor for truncated `session/fork` (`_meta.jetbrains.air.fork`). */
+export interface HistoryRewindAnchor {
+  messageId: string;
+  sha256?: string;
+  occurrence?: number;
+}
+
+/** One rewindable turn shown by bare `/rewind`. */
+export interface HistoryRewindCandidate {
+  turn: number;
+  at: number;
+  text: string;
+}
+
+/** Resolved rewind target within the current generation. */
+export type HistoryRewindPlan =
+  | { ok: true; kind: 'clear'; turn: number; generation: number; userText: string }
+  | { ok: true; kind: 'truncate'; turn: number; generation: number; prevTurn: number; anchor: HistoryRewindAnchor; userText: string }
+  | { ok: false; reason: 'no-session' | 'not-found' | 'wrong-generation' | 'already-rolled-back' | 'no-anchor'; prevTurn?: number };
+
+/** Resolved truncated-fork anchor for `/fork <N>` (inclusive of turn N). */
+export type HistoryForkPointResult =
+  | { ok: true; turn: number; anchor: HistoryRewindAnchor }
+  | { ok: false; reason: 'no-session' | 'not-found' | 'wrong-generation' | 'already-rolled-back' | 'no-anchor' };
+
+/** How a turn ended, when it ends. */
 export interface HistoryTurnEnd {
   outcome: HistoryOutcome;
   at: number;
   /** Why it failed, whole (bounded at 200k characters); empty for every other outcome. */
   detail?: string;
+  /** Main agent's last text message anchor for rewind / truncated fork. */
+  anchor?: HistoryTurnAnchor;
 }
 
 /**
@@ -610,7 +644,11 @@ export class HistoryStore {
           started_at INTEGER NOT NULL,
           ended_at INTEGER,
           outcome TEXT,
-          detail TEXT NOT NULL DEFAULT ''
+          detail TEXT NOT NULL DEFAULT '',
+          acp_message_id TEXT,
+          assistant_sha256 TEXT,
+          assistant_occurrence INTEGER,
+          rolled_back_at INTEGER
         );
         CREATE INDEX IF NOT EXISTS turns_session ON turns(session_id, seq);
         CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(body, tokenize = 'unicode61');
@@ -678,6 +716,11 @@ export class HistoryStore {
     if (!reviewCols.some((c) => c.name === 'model')) db.exec('ALTER TABLE reviews ADD COLUMN model TEXT');
     if (!reviewCols.some((c) => c.name === 'messages_read')) db.exec('ALTER TABLE reviews ADD COLUMN messages_read INTEGER');
     if (!reviewCols.some((c) => c.name === 'duration_ms')) db.exec('ALTER TABLE reviews ADD COLUMN duration_ms INTEGER');
+    const turnCols = db.prepare('PRAGMA table_info(turns)').all() as Array<{ name: string }>;
+    if (!turnCols.some((c) => c.name === 'acp_message_id')) db.exec('ALTER TABLE turns ADD COLUMN acp_message_id TEXT');
+    if (!turnCols.some((c) => c.name === 'assistant_sha256')) db.exec('ALTER TABLE turns ADD COLUMN assistant_sha256 TEXT');
+    if (!turnCols.some((c) => c.name === 'assistant_occurrence')) db.exec('ALTER TABLE turns ADD COLUMN assistant_occurrence INTEGER');
+    if (!turnCols.some((c) => c.name === 'rolled_back_at')) db.exec('ALTER TABLE turns ADD COLUMN rolled_back_at INTEGER');
   }
 
   /**
@@ -799,10 +842,168 @@ export class HistoryStore {
   endTurn(turnId: number | undefined, end: HistoryTurnEnd): void {
     if (turnId === undefined) return;
     this.guard('turn end', () => {
-      this.db
-        ?.prepare('UPDATE turns SET outcome = ?, ended_at = ?, detail = ? WHERE id = ?')
-        .run(end.outcome, end.at, end.detail ?? '', turnId);
+      const db = this.db;
+      if (!db) return;
+      const anchor = end.anchor;
+      if (!anchor?.messageId) {
+        db.prepare('UPDATE turns SET outcome = ?, ended_at = ?, detail = ? WHERE id = ?').run(
+          end.outcome,
+          end.at,
+          end.detail ?? '',
+          turnId
+        );
+        return;
+      }
+      let occurrence: number | null = null;
+      if (anchor.sha256) {
+        const meta = db.prepare('SELECT session_id, generation FROM turns WHERE id = ?').get(turnId) as
+          | { session_id: number | bigint; generation: number | bigint }
+          | undefined;
+        if (meta) {
+          const prior = db
+            .prepare(
+              'SELECT COUNT(*) AS n FROM turns WHERE session_id = ? AND generation = ? AND rolled_back_at IS NULL AND assistant_sha256 = ? AND id < ?'
+            )
+            .get(Number(meta.session_id), Number(meta.generation), anchor.sha256, turnId) as { n: number | bigint };
+          occurrence = Number(prior.n) + 1;
+        }
+      }
+      db.prepare(
+        'UPDATE turns SET outcome = ?, ended_at = ?, detail = ?, acp_message_id = ?, assistant_sha256 = ?, assistant_occurrence = ? WHERE id = ?'
+      ).run(end.outcome, end.at, end.detail ?? '', anchor.messageId, anchor.sha256 ?? null, occurrence, turnId);
     });
+  }
+
+  /** Resolve how to rewind `key` to before `targetSeq` within `generation`. */
+  planRewind(key: string, targetSeq: number, generation: number): HistoryRewindPlan {
+    if (!this.db) return { ok: false, reason: 'no-session' };
+    const session = this.findSession(key);
+    if (!session) return { ok: false, reason: 'no-session' };
+    const db = this.db;
+    const target = db
+      .prepare('SELECT id, seq, generation, rolled_back_at FROM turns WHERE session_id = ? AND seq = ?')
+      .get(session.id, targetSeq) as
+      | { id: number | bigint; seq: number | bigint; generation: number | bigint; rolled_back_at: number | bigint | null }
+      | undefined;
+    if (!target) return { ok: false, reason: 'not-found' };
+    if (Number(target.generation) !== generation) return { ok: false, reason: 'wrong-generation' };
+    if (target.rolled_back_at !== null && target.rolled_back_at !== undefined) {
+      return { ok: false, reason: 'already-rolled-back' };
+    }
+    const userText = this.turnUserText(session.id, Number(target.id));
+    const prev = db
+      .prepare(
+        `SELECT seq, acp_message_id, assistant_sha256, assistant_occurrence
+         FROM turns
+         WHERE session_id = ? AND generation = ? AND rolled_back_at IS NULL AND seq < ?
+         ORDER BY seq DESC LIMIT 1`
+      )
+      .get(session.id, generation, targetSeq) as
+      | {
+          seq: number | bigint;
+          acp_message_id: string | null;
+          assistant_sha256: string | null;
+          assistant_occurrence: number | bigint | null;
+        }
+      | undefined;
+    if (!prev) return { ok: true, kind: 'clear', turn: targetSeq, generation, userText };
+    if (!prev.acp_message_id) return { ok: false, reason: 'no-anchor', prevTurn: Number(prev.seq) };
+    return {
+      ok: true,
+      kind: 'truncate',
+      turn: targetSeq,
+      generation,
+      prevTurn: Number(prev.seq),
+      anchor: anchorFromRow(prev),
+      userText,
+    };
+  }
+
+  /** Resolve the truncated-fork anchor for `/fork <N>` (keeping through turn N inclusive). */
+  forkPointForTurn(key: string, targetSeq: number, generation: number): HistoryForkPointResult {
+    if (!this.db) return { ok: false, reason: 'no-session' };
+    const session = this.findSession(key);
+    if (!session) return { ok: false, reason: 'no-session' };
+    const row = this.db
+      .prepare(
+        'SELECT seq, generation, rolled_back_at, acp_message_id, assistant_sha256, assistant_occurrence FROM turns WHERE session_id = ? AND seq = ?'
+      )
+      .get(session.id, targetSeq) as
+      | {
+          seq: number | bigint;
+          generation: number | bigint;
+          rolled_back_at: number | bigint | null;
+          acp_message_id: string | null;
+          assistant_sha256: string | null;
+          assistant_occurrence: number | bigint | null;
+        }
+      | undefined;
+    if (!row) return { ok: false, reason: 'not-found' };
+    if (Number(row.generation) !== generation) return { ok: false, reason: 'wrong-generation' };
+    if (row.rolled_back_at !== null && row.rolled_back_at !== undefined) {
+      return { ok: false, reason: 'already-rolled-back' };
+    }
+    if (!row.acp_message_id) return { ok: false, reason: 'no-anchor' };
+    return { ok: true, turn: Number(row.seq), anchor: anchorFromRow(row) };
+  }
+
+  /** Whether `targetSeq` in `generation` is currently a valid rewind target. */
+  canRewindTurn(key: string, targetSeq: number, generation: number): boolean {
+    return this.planRewind(key, targetSeq, generation).ok;
+  }
+
+  /** Most recent rewindable person turns in `generation`, newest first (at most `limit`). */
+  listRewindableTurns(key: string, generation: number, limit = 8): HistoryRewindCandidate[] {
+    if (!this.db) return [];
+    const session = this.findSession(key);
+    if (!session) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT id, seq, trigger, started_at, acp_message_id
+         FROM turns
+         WHERE session_id = ? AND generation = ? AND rolled_back_at IS NULL
+         ORDER BY seq ASC`
+      )
+      .all(session.id, generation) as Array<{
+      id: number | bigint;
+      seq: number | bigint;
+      trigger: string;
+      started_at: number | bigint;
+      acp_message_id: string | null;
+    }>;
+    const rewindable: HistoryRewindCandidate[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      const prev = i > 0 ? rows[i - 1] : undefined;
+      if (prev && !prev.acp_message_id) continue;
+      if (row.trigger !== 'person') continue;
+      const text = this.turnUserText(session.id, Number(row.id));
+      rewindable.push({ turn: Number(row.seq), at: Number(row.started_at), text });
+    }
+    return rewindable.slice(-Math.max(1, limit)).reverse();
+  }
+
+  /** Soft-mark turns `seq >= fromSeq` in `generation` as rolled back; returns how many rows were marked. */
+  markTurnsRolledBack(key: string, generation: number, fromSeq: number, at: number): number {
+    return (
+      this.guard('rewind', () => {
+        const session = this.findSession(key);
+        if (!session) return 0;
+        const res = this.requireDb()
+          .prepare(
+            'UPDATE turns SET rolled_back_at = ? WHERE session_id = ? AND generation = ? AND seq >= ? AND rolled_back_at IS NULL'
+          )
+          .run(at, session.id, generation, fromSeq);
+        return Number(res.changes);
+      }) ?? 0
+    );
+  }
+
+  private turnUserText(sessionId: number, turnId: number): string {
+    const rows = this.requireDb()
+      .prepare("SELECT text FROM messages WHERE session_id = ? AND turn = ? AND role = 'user' ORDER BY id ASC")
+      .all(sessionId, turnId) as Array<{ text: string }>;
+    return rows.map((r) => stripAttachmentNote(String(r.text ?? ''))).join('\n');
   }
 
   /** The title a conversation was renamed to, once the namer knows it. */
@@ -915,7 +1116,8 @@ export class HistoryStore {
              s.id AS session, s.title AS title, s.agent AS agent, s.platform AS platform
       FROM ${match ? 'messages_fts JOIN messages m ON m.id = messages_fts.rowid' : 'messages m'}
       JOIN sessions s ON s.id = m.session_id
-      WHERE ${where.join(' AND ')}
+      LEFT JOIN turns t ON t.id = m.turn
+      WHERE ${[...where, '(t.id IS NULL OR t.rolled_back_at IS NULL)'].join(' AND ')}
       ORDER BY CASE WHEN m.kind = 'schedule' THEN 1 ELSE 0 END,
                ${match ? 'bm25(messages_fts),' : ''} m.ts DESC
       LIMIT ?`;
@@ -1006,8 +1208,8 @@ export class HistoryStore {
     const { rows: folded, scanned } = this.foldingScan(
       {
         select: `SELECT m.id AS id, m.ts AS ts, m.role AS role, m.kind AS kind, ${foldTextColumn('m.')} AS text,
-                 m.turn AS turn_ref FROM messages m`,
-        where: ['m.session_id = ?'],
+                 m.turn AS turn_ref FROM messages m LEFT JOIN turns t ON t.id = m.turn`,
+        where: ['m.session_id = ?', '(t.id IS NULL OR t.rolled_back_at IS NULL)'],
         params: [session.id],
         order: OLDEST_FIRST,
       },
@@ -1028,18 +1230,20 @@ export class HistoryStore {
     const around = opts.around;
     if (around === undefined) throw new Error('--around needs a message id');
     const anchor = db
-      .prepare('SELECT id, ts FROM messages WHERE id = ? AND session_id = ?')
+      .prepare(
+        'SELECT m.id AS id, m.ts AS ts FROM messages m LEFT JOIN turns t ON t.id = m.turn WHERE m.id = ? AND m.session_id = ? AND (t.id IS NULL OR t.rolled_back_at IS NULL)'
+      )
       .get(around, session.id) as { id: number; ts: number } | undefined;
     if (!anchor) throw new Error(`message ${around} is not in conversation ${session.id}`);
     const window = Math.max(0, Math.min(opts.window ?? 10, 100));
     const before = db
       .prepare(
-        'SELECT id, ts, role, kind, text FROM messages WHERE session_id = ? AND (ts < ? OR (ts = ? AND id <= ?)) ORDER BY ts DESC, id DESC LIMIT ?'
+        'SELECT m.id, m.ts, m.role, m.kind, m.text FROM messages m LEFT JOIN turns t ON t.id = m.turn WHERE m.session_id = ? AND (t.id IS NULL OR t.rolled_back_at IS NULL) AND (m.ts < ? OR (m.ts = ? AND m.id <= ?)) ORDER BY m.ts DESC, m.id DESC LIMIT ?'
       )
       .all(session.id, anchor.ts, anchor.ts, anchor.id, window + 1) as Array<Record<string, unknown>>;
     const after = db
       .prepare(
-        'SELECT id, ts, role, kind, text FROM messages WHERE session_id = ? AND (ts > ? OR (ts = ? AND id > ?)) ORDER BY ts, id LIMIT ?'
+        'SELECT m.id, m.ts, m.role, m.kind, m.text FROM messages m LEFT JOIN turns t ON t.id = m.turn WHERE m.session_id = ? AND (t.id IS NULL OR t.rolled_back_at IS NULL) AND (m.ts > ? OR (m.ts = ? AND m.id > ?)) ORDER BY m.ts, m.id LIMIT ?'
       )
       .all(session.id, anchor.ts, anchor.ts, anchor.id, window) as Array<Record<string, unknown>>;
     const all = [...before.reverse().map(messageRow), ...after.map(messageRow)];
@@ -1208,7 +1412,7 @@ export class HistoryStore {
     turnIds: number[] | undefined
   ): { where: string[]; params: Array<string | number> } {
     const db = this.requireDb();
-    const where = ['m.session_id = ?'];
+    const where = ['m.session_id = ?', '(t.id IS NULL OR t.rolled_back_at IS NULL)'];
     const params: Array<string | number> = [session.id];
     if (opts.role) {
       where.push('m.role = ?');
@@ -1265,9 +1469,11 @@ export class HistoryStore {
 
   private turnCount(session: HistorySessionRow): number {
     return Number(
-      (this.requireDb().prepare('SELECT COUNT(*) AS n FROM turns WHERE session_id = ?').get(session.id) as {
-        n: number | bigint;
-      }).n
+      (
+        this.requireDb()
+          .prepare('SELECT COUNT(*) AS n FROM turns WHERE session_id = ? AND rolled_back_at IS NULL')
+          .get(session.id) as { n: number | bigint }
+      ).n
     );
   }
 
@@ -1275,15 +1481,13 @@ export class HistoryStore {
   private lastTurns(session: HistorySessionRow, asked: number, count: number): TurnSelection {
     const db = this.requireDb();
     const n = Math.max(1, Math.min(asked, 100));
-    const max = Number(
-      (db.prepare('SELECT MAX(seq) AS seq FROM turns WHERE session_id = ?').get(session.id) as { seq: number | bigint })
-        .seq
-    );
     const ids = (
-      db.prepare('SELECT id FROM turns WHERE session_id = ? AND seq > ? ORDER BY seq').all(session.id, max - n) as Array<{
-        id: number | bigint;
-      }>
-    ).map((r) => Number(r.id));
+      db
+        .prepare('SELECT id FROM turns WHERE session_id = ? AND rolled_back_at IS NULL ORDER BY seq DESC LIMIT ?')
+        .all(session.id, n) as Array<{ id: number | bigint }>
+    )
+      .map((r) => Number(r.id))
+      .reverse();
     // Said rather than refused: 150 turns is a reasonable thing to ask for, and the newest 100
     // are the half an agent reads first anyway. Only when the cap really dropped turns — a
     // three-turn conversation asked for 150 shows all three, and a note about 100 would be false.
@@ -1295,7 +1499,7 @@ export class HistoryStore {
 
   private lastTurn(session: HistorySessionRow): TurnSelection {
     const row = this.requireDb()
-      .prepare('SELECT id FROM turns WHERE session_id = ? ORDER BY seq DESC LIMIT 1')
+      .prepare('SELECT id FROM turns WHERE session_id = ? AND rolled_back_at IS NULL ORDER BY seq DESC LIMIT 1')
       .get(session.id) as { id: number | bigint } | undefined;
     if (!row) throw new Error(`conversation ${session.id} has no recorded turns`);
     return { ids: [Number(row.id)] };
@@ -1313,7 +1517,7 @@ export class HistoryStore {
     // normally" would reach back past the reset. (Explicit turn numbers and --turns still
     // reach the older ones, because those ask for a turn rather than for "the last one".)
     const newest = db
-      .prepare('SELECT agent, generation FROM turns WHERE session_id = ? ORDER BY seq DESC LIMIT 1')
+      .prepare('SELECT agent, generation FROM turns WHERE session_id = ? AND rolled_back_at IS NULL ORDER BY seq DESC LIMIT 1')
       .get(session.id) as { agent: string; generation: number | bigint } | undefined;
     if (!newest) throw new Error(`conversation ${session.id} has no recorded turns`);
     const live = current?.(session.key);
@@ -1321,7 +1525,7 @@ export class HistoryStore {
     const generation = live?.generation ?? Number(newest.generation);
     const row = db
       .prepare(
-        "SELECT id FROM turns WHERE session_id = ? AND agent = ? AND generation = ? AND outcome = 'done' ORDER BY seq DESC LIMIT 1"
+        "SELECT id FROM turns WHERE session_id = ? AND agent = ? AND generation = ? AND outcome = 'done' AND rolled_back_at IS NULL ORDER BY seq DESC LIMIT 1"
       )
       .get(session.id, agent, generation) as { id: number | bigint } | undefined;
     if (!row) {
@@ -1345,7 +1549,7 @@ export class HistoryStore {
       throw new Error(`--turn takes last, done, or a turn number (1 = the first), got ${JSON.stringify(which)}`);
     }
     const row = this.requireDb()
-      .prepare('SELECT id FROM turns WHERE session_id = ? AND seq = ?')
+      .prepare('SELECT id FROM turns WHERE session_id = ? AND seq = ? AND rolled_back_at IS NULL')
       .get(session.id, seq) as { id: number | bigint } | undefined;
     if (!row) throw new Error(`conversation ${session.id} has ${count} turn(s); there is no turn ${seq}`);
     return { ids: [Number(row.id)] };
@@ -1451,22 +1655,25 @@ export class HistoryStore {
     const db = this.requireDb();
     const session = this.findSession(key);
     if (!session) return undefined;
-    const excluded = "kind NOT IN ('schedule', 'subagent', 'review')";
-    const said = `${excluded} AND role != 'tool'`;
+    const excluded = "m.kind NOT IN ('schedule', 'subagent', 'review')";
+    const said = `${excluded} AND m.role != 'tool' AND (t.id IS NULL OR t.rolled_back_at IS NULL)`;
     const count = (sql: string): number =>
       Number((db.prepare(sql).get(session.id, afterId) as { n: number | bigint }).n);
-    const total = count(`SELECT COUNT(*) AS n FROM messages WHERE session_id = ? AND id > ? AND ${said}`);
+    const total = count(
+      `SELECT COUNT(*) AS n FROM messages m LEFT JOIN turns t ON t.id = m.turn WHERE m.session_id = ? AND m.id > ? AND ${said}`
+    );
     const lastRow = db.prepare('SELECT MAX(id) AS id FROM messages WHERE session_id = ?').get(session.id) as
       | { id: number | bigint | null }
       | undefined;
     const userMessages = count(
-      "SELECT COUNT(*) AS n FROM messages WHERE session_id = ? AND id > ? AND role = 'user' AND kind = 'normal'"
+      "SELECT COUNT(*) AS n FROM messages m LEFT JOIN turns t ON t.id = m.turn WHERE m.session_id = ? AND m.id > ? AND m.role = 'user' AND m.kind = 'normal' AND (t.id IS NULL OR t.rolled_back_at IS NULL)"
     );
     const rows = db
       .prepare(
-        `SELECT id, ts, role, kind, text FROM messages
-         WHERE session_id = ? AND id > ? AND ${said}
-         ORDER BY ts DESC, id DESC LIMIT ?`
+        `SELECT m.id, m.ts, m.role, m.kind, m.text FROM messages m
+         LEFT JOIN turns t ON t.id = m.turn
+         WHERE m.session_id = ? AND m.id > ? AND ${said}
+         ORDER BY m.ts DESC, m.id DESC LIMIT ?`
       )
       .all(session.id, afterId, REVIEW_WINDOW_ROWS) as Array<Record<string, unknown>>;
     const newestFirst = rows.map(messageRow).map((m) => ({ ...m, text: clipForReview(m.text) }));
@@ -1485,10 +1692,12 @@ export class HistoryStore {
     const skillCalls = (
       db
         .prepare(
-          `SELECT text FROM messages
-           WHERE session_id = ? AND id > ? AND ${excluded} AND role = 'tool'
-             AND (text LIKE '%skills/%' OR text LIKE '%Skill%' OR text LIKE '%"skill"%')
-           ORDER BY id LIMIT ?`
+          `SELECT m.text FROM messages m
+           LEFT JOIN turns t ON t.id = m.turn
+           WHERE m.session_id = ? AND m.id > ? AND ${excluded} AND m.role = 'tool'
+             AND (t.id IS NULL OR t.rolled_back_at IS NULL)
+             AND (m.text LIKE '%skills/%' OR m.text LIKE '%Skill%' OR m.text LIKE '%"skill"%')
+           ORDER BY m.id LIMIT ?`
         )
         .all(session.id, afterId, REVIEW_SKILL_CALLS) as Array<{ text: string }>
     ).map((r) => String(r.text));
@@ -1959,4 +2168,22 @@ function jsonArray<T>(value: unknown): T[] {
   } catch {
     return [];
   }
+}
+
+function anchorFromRow(row: {
+  acp_message_id: string | null;
+  assistant_sha256: string | null;
+  assistant_occurrence: number | bigint | null;
+}): HistoryRewindAnchor {
+  return {
+    messageId: row.acp_message_id!,
+    ...(row.assistant_sha256 ? { sha256: row.assistant_sha256 } : {}),
+    ...(row.assistant_occurrence !== null && row.assistant_occurrence !== undefined
+      ? { occurrence: Number(row.assistant_occurrence) }
+      : {}),
+  };
+}
+
+function stripAttachmentNote(text: string): string {
+  return text.replace(/\n\[attachments: [^\]]+\]$/, '');
 }

@@ -313,6 +313,8 @@ export class Daemon {
         msg: InboundMessage,
         menu: Parameters<DaemonMenus['onAgentMenuRequest']>[2]
       ) => this.menus.onAgentMenuRequest(id, msg.conversation, menu),
+      onRewindMenuRequest: (id: ConversationId, conv: ConversationRef, turns: Parameters<DaemonMenus['onRewindMenuRequest']>[2]) =>
+        this.menus.onRewindMenuRequest(id, conv, turns),
       offlinePlaces: () => this.offlineNames,
       takeVoice: (id: ConversationId, msg: InboundMessage) => this.voice.take(id, msg),
       supersedeVoice: (id: ConversationId) => this.voice.supersede(id),
@@ -324,6 +326,7 @@ export class Daemon {
         words: Parameters<Delegation['personWrote']>[1]
       ) => this.delegation.personWrote(id, words),
       stopSubAgents: (id: ConversationId) => this.delegation.stopOpened(id),
+      hasActiveSubAgents: (id: ConversationId) => this.delegation.hasActiveSubAgents(id),
       onCooldownOver: (agentId: string) => this.delegation.cooldownOver(agentId),
     };
   }

@@ -24,6 +24,7 @@ import { addressOf, type ConversationAddress, type ConversationRef } from '../co
 import { normalizeLocale, localeOf, type Locale } from '../core/i18n/index.js';
 import { formatRuntimeFooter, formatTokens } from '../core/runtime-footer.js';
 import { parseTextCommand } from '../core/text-command.js';
+import { parseTurnArg } from '../core/rewind-menu.js';
 import {
   modelListAgent,
   resolveSettingKey,
@@ -62,7 +63,8 @@ const KILL_RE = /^\/kill(@\S+)?$/;
 const RECALL_RE = /^\/(recall|unqueue)(@\S+)?(?:\s+(all))?$/i;
 const SENDNOW_RE = /^\/sendnow(@\S+)?$/i;
 const RELOAD_RE = /^\/reload(@\S+)?$/;
-const FORK_RE = /^\/fork(@\S+)?$/;
+const FORK_RE = /^\/fork(@\S+)?(?:\s+(\S.*))?$/;
+const REWIND_RE = /^\/rewind(@\S+)?(?:\s+(\S.*))?$/;
 
 /** Accepted spellings; only the first of each is registered in the platform menu (the aliases trade). */
 const SETTING_NAMES = new Set(['setting', 'settings', 'config']);
@@ -157,8 +159,41 @@ export class ConversationCommands {
     if (this.answerQueueCommand(key, text, conv, ack)) return true;
 
     // Before the merger: a /fork queued behind a turn would copy whatever that turn left.
-    if (FORK_RE.test(text)) {
+    const forkMatch = FORK_RE.exec(text);
+    if (forkMatch) {
+      const rawTurn = forkMatch[2];
+      if (rawTurn !== undefined) {
+        const turn = parseTurnArg(rawTurn);
+        if (turn === undefined) {
+          ack('/fork', tMenus(localeOf(this.ctx.config), 'fork_invalid_turn', { raw: rawTurn.trim() }));
+          return true;
+        }
+        void this.controls.forkAndReport(key, msg, address, fallbackAgent, turn).then((body) => ack('/fork', body));
+        return true;
+      }
       void this.controls.forkAndReport(key, msg, address, fallbackAgent).then((body) => ack('/fork', body));
+      return true;
+    }
+
+    const rewindMatch = REWIND_RE.exec(text);
+    if (rewindMatch) {
+      const rawTurn = rewindMatch[2];
+      if (rawTurn !== undefined) {
+        const turn = parseTurnArg(rawTurn);
+        if (turn === undefined) {
+          ack('/rewind', tMenus(localeOf(this.ctx.config), 'rewind_invalid_turn', { raw: rawTurn.trim() }));
+          return true;
+        }
+        void this.controls
+          .rewindAndReport(key, conv, address, fallbackAgent, turn)
+          .then((body) => {
+            if (body !== undefined) ack('/rewind', body);
+          });
+        return true;
+      }
+      void this.controls.rewindAndReport(key, conv, address, fallbackAgent).then((body) => {
+        if (body !== undefined) ack('/rewind', body);
+      });
       return true;
     }
 

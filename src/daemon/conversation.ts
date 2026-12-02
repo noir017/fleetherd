@@ -192,7 +192,7 @@ export class ConversationRegistry {
       rebind: (key, state, agentId, platformId, address, announce) =>
         this.rebind(key, state, agentId, platformId, address, announce),
       chooseAgent: (key, agentId, conv) => this.chooseAgent(key, agentId, conv),
-      resetConversation: (id) => this.resetConversation(id),
+      resetConversation: (id, opts) => this.resetConversation(id, opts),
     };
   }
 
@@ -985,6 +985,10 @@ export class ConversationRegistry {
     return this.controls.applyWorkdirChoice(id, expectAgentId, path);
   }
 
+  rewindTurn(id: ConversationId, conv: ConversationRef, turn: number): Promise<string | undefined> {
+    return this.controls.rewindAndReport(id, conv, addressOf(conv), this.agentIdOf(id), turn);
+  }
+
   scanWorkdirAt(
     agentId: string,
     dir: string,
@@ -1168,7 +1172,7 @@ export class ConversationRegistry {
    * `/new`: dispose the child and forget EVERY agent's session id, so the next message starts fresh
    * even after a restart. The binding, directory and model/effort choices are kept (keepSetup).
    */
-  resetConversation(id: ConversationId): void {
+  resetConversation(id: ConversationId, opts?: { keepRewindMarkers?: boolean }): void {
     // Not read off in-memory state alone: `/cd` and `/new` can arrive before a conversation has any.
     const agentId = this.conversations.get(id)?.agentId ?? this.store?.boundAgent(id);
     // Read before clear(): the generation must survive the reset it counts.
@@ -1187,6 +1191,10 @@ export class ConversationRegistry {
       this.store?.bind(id, agentId);
       this.store?.setGeneration?.(id, agentId, generation);
       putSetupBack();
+    }
+    if (!opts?.keepRewindMarkers) {
+      const lane = this.laneFor(id);
+      if (lane) this.platforms.get(lane.platformId)?.workbench?.clearRewindTurns?.(lane.address);
     }
   }
 

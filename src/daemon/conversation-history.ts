@@ -71,6 +71,21 @@ export class ConversationHistory {
     }
   }
 
+  /** Whether `turnSeq` in `id` can currently be used as a rewind point (harness supports it + anchor/first-turn rule). */
+  canRewindTurn(id: ConversationId, turnSeq: number): boolean {
+    const history = this.ctx.history;
+    if (!history) return false;
+    const agentId = this.ctx.agentIdOf(id);
+    const def = findAgent(this.ctx.config, agentId);
+    if (!def || HARNESS_PROFILES[def.harness].supportsTruncatedFork !== true) return false;
+    const generation = this.ctx.store?.conversationGeneration?.(id) ?? 0;
+    try {
+      return history.canRewindTurn(id, turnSeq, generation);
+    } catch {
+      return false;
+    }
+  }
+
   /** The prompt-cache reading from a claude session's transcript, read where its Claude Code wrote it. */
   async cacheReading(id: ConversationId): Promise<CacheReading | undefined> {
     const agentId = this.ctx.agentIdOf(id);

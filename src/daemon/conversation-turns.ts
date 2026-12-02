@@ -225,6 +225,7 @@ export class ConversationTurns {
       recordHistory: (id, event) => this.history.record(id, event),
       beginHistoryTurn: (id, start) => this.history.beginTurn(id, start),
       endHistoryTurn: (turnId, end) => this.history.endTurn(turnId, end),
+      canRewindTurn: (id, turnSeq) => this.history.canRewindTurn(id, turnSeq),
       // `start` refuses a platform with no `attachTurnChanges`, so every chat platform skips it.
       turnChangesStart: (id, ref, platform, address) => ctx.turnChanges.start(id, ref, platform, address),
       turnChangesEnd: (handle) => ctx.turnChanges.finish(handle),
