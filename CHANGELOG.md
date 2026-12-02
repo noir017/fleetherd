@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Default project instructions for `connect` agents.** `projectInstructions` now defaults to
+  `['AGENTS.md', '.agents/AGENTS.md']`, walks upward from `cwd` to the git repository root
+  (merging root-to-cwd, deduplicated by content hash), and replaces >32 KiB files with an explicit
+  full-path read notice instead of truncating them mid-file.
+
 ## [3.61.0] - 2026-12-02
 
 ### Added

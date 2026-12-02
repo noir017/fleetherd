@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentDef } from '../config/schema.js';
@@ -5,12 +6,21 @@ import { deliveredTo } from './managed-skills.js';
 import { activeSkillFiles, isSkillName, SKILL_FILE } from './skills-store.js';
 
 export interface ProjectFileReader {
-  host: { readFile: (remotePath: string, maxBytes: number) => Promise<Buffer> };
+  host: {
+    readFile: (remotePath: string, maxBytes: number) => Promise<Buffer>;
+    stat?: (remotePath: string) => Promise<{ exists: boolean; dir?: boolean; size?: number }>;
+  };
 }
 
-export const DEFAULT_PROJECT_INSTRUCTIONS: readonly string[] = ['.agents/AGENTS.md'];
+export const DEFAULT_PROJECT_INSTRUCTIONS: readonly string[] = ['AGENTS.md', '.agents/AGENTS.md'];
 const PROJECT_FILE_MAX_BYTES = 32 * 1024;
 const PROJECT_CONTEXT_MAX_BYTES = 64 * 1024;
+const MAX_ANCESTOR_DEPTH = 32;
+
+type ReadProjectFileResult =
+  | { kind: 'ok'; text: string }
+  | { kind: 'oversize'; size: number; fullPath: string }
+  | { kind: 'missing' };
 
 export interface ParsedProjectInstruction {
   skills: string[];
@@ -76,20 +86,54 @@ function stripFrontmatter(raw: string): string {
   return (match ? raw.slice(match[0].length) : raw).trim();
 }
 
-async function readProjectFile(cwd: string, rel: string, place: ProjectFileReader | undefined): Promise<string | undefined> {
-  if (!isSafeRelativePath(rel)) return undefined;
-  try {
-    if (place) {
-      const remotePath = path.posix.join(cwd, rel.replace(/\\/g, '/'));
-      const raw = await place.host.readFile(remotePath, PROJECT_FILE_MAX_BYTES);
-      return raw.toString('utf8');
+async function findSearchDirs(cwd: string, place: ProjectFileReader | undefined): Promise<string[]> {
+  const p = place ? path.posix : path;
+  const normalized = p.resolve(place ? cwd.replace(/\\/g, '/') : cwd);
+  if (place && typeof place.host.stat !== 'function') return [normalized];
+  const visited: string[] = [];
+  let dir = normalized;
+  for (let i = 0; i < MAX_ANCESTOR_DEPTH; i++) {
+    visited.push(dir);
+    const gitPath = p.join(dir, '.git');
+    const hasGit = place
+      ? await place.host.stat!(gitPath).then((s) => s.exists, () => false)
+      : fs.existsSync(gitPath);
+    if (hasGit) return visited.reverse();
+    const parent = p.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return [normalized];
+}
+
+async function readProjectFile(dir: string, rel: string, place: ProjectFileReader | undefined): Promise<ReadProjectFileResult> {
+  if (!isSafeRelativePath(rel)) return { kind: 'missing' };
+  if (place) {
+    const remotePath = path.posix.join(dir, rel.replace(/\\/g, '/'));
+    if (typeof place.host.stat === 'function') {
+      const st = await place.host.stat(remotePath).catch(() => undefined);
+      if (!st?.exists || st.dir) return { kind: 'missing' };
+      if (st.size !== undefined && st.size > PROJECT_FILE_MAX_BYTES) {
+        return { kind: 'oversize', size: st.size, fullPath: remotePath };
+      }
     }
-    const localPath = path.join(cwd, rel);
-    const raw = fs.readFileSync(localPath);
-    const capped = raw.byteLength > PROJECT_FILE_MAX_BYTES ? raw.subarray(0, PROJECT_FILE_MAX_BYTES) : raw;
-    return capped.toString('utf8');
+    try {
+      const raw = await place.host.readFile(remotePath, PROJECT_FILE_MAX_BYTES);
+      return { kind: 'ok', text: raw.toString('utf8') };
+    } catch (e) {
+      const m = e instanceof Error ? e.message.match(/is (\d+) bytes, over the/) : null;
+      if (m?.[1]) return { kind: 'oversize', size: Number(m[1]), fullPath: remotePath };
+      return { kind: 'missing' };
+    }
+  }
+  const localPath = path.join(dir, rel);
+  try {
+    const st = fs.statSync(localPath);
+    if (!st.isFile()) return { kind: 'missing' };
+    if (st.size > PROJECT_FILE_MAX_BYTES) return { kind: 'oversize', size: st.size, fullPath: localPath };
+    return { kind: 'ok', text: fs.readFileSync(localPath, 'utf8') };
   } catch {
-    return undefined;
+    return { kind: 'missing' };
   }
 }
 
@@ -116,6 +160,16 @@ function resolvePreloadedSkills(def: AgentDef, names: readonly string[], skillsD
   return sections;
 }
 
+function formatFileLabel(dir: string, rel: string, multiDir: boolean, place: ProjectFileReader | undefined): string {
+  if (!multiDir) return rel;
+  return place ? path.posix.join(dir, rel.replace(/\\/g, '/')) : path.join(dir, rel);
+}
+
+function formatOversizeNote(label: string, fullPath: string, size: number): string {
+  const kib = (size / 1024).toFixed(1);
+  return `## ${label}\n\nNote: \`${fullPath}\` is ${kib} KiB (exceeds 32 KiB inline limit); read it in full with your remote tools before acting.`;
+}
+
 export async function loadProjectContext(opts: {
   def: AgentDef;
   cwd: string;
@@ -126,19 +180,34 @@ export async function loadProjectContext(opts: {
   const relPaths = opts.files ?? DEFAULT_PROJECT_INSTRUCTIONS;
   if (!opts.cwd || relPaths.length === 0) return undefined;
 
+  const dirs = await findSearchDirs(opts.cwd, opts.place);
   const bodies: string[] = [];
   const skillNames: string[] = [];
   const seenSkills = new Set<string>();
+  const seenHashes = new Set<string>();
+  const seenOversize = new Set<string>();
 
-  for (const rel of relPaths) {
-    const text = await readProjectFile(opts.cwd, rel, opts.place);
-    if (text === undefined) continue;
-    const parsed = parseProjectInstructionFile(text);
-    if (parsed.body) bodies.push(`## ${rel}\n\n${parsed.body}`);
-    for (const name of parsed.skills) {
-      if (!seenSkills.has(name)) {
-        seenSkills.add(name);
-        skillNames.push(name);
+  for (const dir of dirs) {
+    for (const rel of relPaths) {
+      const res = await readProjectFile(dir, rel, opts.place);
+      if (res.kind === 'missing') continue;
+      const label = formatFileLabel(dir, rel, dirs.length > 1, opts.place);
+      if (res.kind === 'oversize') {
+        if (seenOversize.has(res.fullPath)) continue;
+        seenOversize.add(res.fullPath);
+        bodies.push(formatOversizeNote(label, res.fullPath, res.size));
+        continue;
+      }
+      const hash = createHash('sha256').update(res.text).digest('hex');
+      if (seenHashes.has(hash)) continue;
+      seenHashes.add(hash);
+      const parsed = parseProjectInstructionFile(res.text);
+      if (parsed.body) bodies.push(`## ${label}\n\n${parsed.body}`);
+      for (const name of parsed.skills) {
+        if (!seenSkills.has(name)) {
+          seenSkills.add(name);
+          skillNames.push(name);
+        }
       }
     }
   }

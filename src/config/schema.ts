@@ -1267,7 +1267,7 @@ export const ConfigSchema = z
     /**
      * Relative paths inside a session's working directory that the gateway reads and injects into
      * connect agents as per-project context (plus any gateway skills named in YAML frontmatter
-     * `skills:`). Defaults to `['.agents/AGENTS.md']`; set `[]` to disable.
+     * `skills:`). Defaults to `['AGENTS.md', '.agents/AGENTS.md']`; set `[]` to disable.
      */
     projectInstructions: z
       .array(

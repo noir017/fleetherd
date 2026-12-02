@@ -159,4 +159,64 @@ describe('loadProjectContext', () => {
     expect(() => parseConfig({ ...baseCfg, projectInstructions: ['../escape.md'] })).toThrow();
     expect(() => parseConfig({ ...baseCfg, projectInstructions: ['/abs/path.md'] })).toThrow();
   });
+
+  it('reads AGENTS.md and .agents/AGENTS.md by default without reading CLAUDE.md, and deduplicates identical content', async () => {
+    const root = makeTempDir('proj-default-');
+    writeFileSync(join(root, 'AGENTS.md'), 'Repo root rules.', 'utf8');
+    writeFileSync(join(root, 'CLAUDE.md'), 'Should not be read by default.', 'utf8');
+    mkdirSync(join(root, '.agents'), { recursive: true });
+    writeFileSync(join(root, '.agents', 'AGENTS.md'), 'Repo root rules.', 'utf8');
+
+    const ctx = await loadProjectContext({ def: baseDef(), cwd: root, place: undefined });
+    expect(ctx).toContain('## AGENTS.md\n\nRepo root rules.');
+    expect(ctx).not.toContain('## .agents/AGENTS.md');
+    expect(ctx).not.toContain('Should not be read by default.');
+  });
+
+  it('walks upward to git root (including worktree .git file) and merges root-to-cwd, stopping at cwd when outside git', async () => {
+    const parent = makeTempDir('proj-outside-');
+    writeFileSync(join(parent, 'AGENTS.md'), 'Unrelated parent rules.', 'utf8');
+    const subNoGit = join(parent, 'plain-dir');
+    mkdirSync(subNoGit, { recursive: true });
+    writeFileSync(join(subNoGit, 'AGENTS.md'), 'Plain dir rules.', 'utf8');
+
+    const noGitCtx = await loadProjectContext({ def: baseDef(), cwd: subNoGit, place: undefined });
+    expect(noGitCtx).toContain('Plain dir rules.');
+    expect(noGitCtx).not.toContain('Unrelated parent rules.');
+
+    const repo = makeTempDir('proj-git-');
+    writeFileSync(join(repo, '.git'), 'gitdir: /tmp/fake-gitdir\n', 'utf8');
+    writeFileSync(join(repo, 'AGENTS.md'), 'Root repo rules.', 'utf8');
+    const nested = join(repo, 'packages', 'app');
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, 'AGENTS.md'), 'App package rules.', 'utf8');
+
+    const gitCtx = await loadProjectContext({ def: baseDef(), cwd: nested, place: undefined });
+    expect(gitCtx).toContain('Root repo rules.');
+    expect(gitCtx).toContain('App package rules.');
+    expect(gitCtx!.indexOf('Root repo rules.')).toBeLessThan(gitCtx!.indexOf('App package rules.'));
+  });
+
+  it('emits a full-path read notice instead of truncating files over 32 KiB (local and remote)', async () => {
+    const root = makeTempDir('proj-big-');
+    const bigBody = 'x'.repeat(35 * 1024);
+    writeFileSync(join(root, 'AGENTS.md'), bigBody, 'utf8');
+
+    const localCtx = await loadProjectContext({ def: baseDef(), cwd: root, place: undefined });
+    expect(localCtx).toContain('exceeds 32 KiB inline limit');
+    expect(localCtx).toContain(join(root, 'AGENTS.md'));
+    expect(localCtx).not.toContain(bigBody);
+
+    const stat = vi.fn(async (p: string) => {
+      if (p === '/srv/repo/.git') return { exists: true, dir: true };
+      if (p === '/srv/repo/AGENTS.md') return { exists: true, dir: false, size: 40 * 1024 };
+      return { exists: false };
+    });
+    const readFile = vi.fn(async () => Buffer.from('unused'));
+    const place = { host: { id: 'uniagent', stat, readFile }, welcome: { home: '/home/user' } } as unknown as ConnectPlace;
+
+    const remoteCtx = await loadProjectContext({ def: baseDef(), cwd: '/srv/repo/sub', place });
+    expect(remoteCtx).toContain('`/srv/repo/AGENTS.md` is 40.0 KiB (exceeds 32 KiB inline limit)');
+    expect(readFile).not.toHaveBeenCalled();
+  });
 });
