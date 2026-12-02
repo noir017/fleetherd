@@ -95,6 +95,8 @@ type RemoteListingCache =
 export class ConversationControls {
   /** Naming calls in flight: the store gate cannot cover the seconds before the platform accepts a rename. */
   private readonly namingInFlight = new Set<ConversationId>();
+  /** Conversations currently executing `/rewind` in place; prevents concurrent rewinds on the same lane. */
+  private readonly rewinding = new Set<ConversationId>();
   /** Cached remote directory listings keyed by `<host>\0<dir>` (shared across agents on the same host). */
   private readonly remoteScans = new Map<string, RemoteListingCache>();
   /** Coalesces concurrent remote `listDir` RPCs for the same `<host>\0<dir>`. */
@@ -358,13 +360,11 @@ export class ConversationControls {
       this.ctx.store?.clear(conv.key);
       opened.discard();
       console.warn(`[fork] ${key} (${agentId}): ${e instanceof Error ? e.message : e}`);
-      return e instanceof ForkRefused ? e.message : tMenus(locale, 'fork_failed', { reason: e instanceof Error ? e.message : String(e) });
+      return forkFailureText(e, locale);
     }
     console.log(`[fork] ${key} (${agentId}) → ${conv.key} at turn ${turn ?? '?'}`);
     if (targetTurn === undefined) this.warnIfForkRaced(key, turn, platformId, opened.address, label);
-    const link = opened.address.thread ? `[${subjectOf(opened.title)}](?t=${opened.address.thread})` : `"${opened.title}"`;
-    const at = turn !== undefined ? tMenus(locale, 'fork_at_turn', { turn }) : '';
-    return tMenus(locale, 'fork_success', { link, at });
+    return formatForkSuccess(opened, turn, locale);
   }
 
   // ───────────────────────────── `/rewind` ─────────────────────────────
@@ -389,21 +389,14 @@ export class ConversationControls {
     }
     const generation = this.ctx.store?.conversationGeneration?.(key) ?? 0;
     if (targetTurn === undefined) {
-      const turns = this.ctx.history?.listRewindableTurns(key, generation, REWIND_LIST_LIMIT) ?? [];
-      if (turns.length === 0) return tMenus(locale, 'rewind_list_empty');
-      const adapter = this.ctx.platforms.get(conv.platform);
-      if (adapter?.capabilities.buttons && this.ctx.hooks?.onRewindMenuRequest) {
-        this.ctx.hooks.onRewindMenuRequest(key, conv, turns);
-        return undefined;
-      }
-      return rewindListText(turns, locale);
+      return this.listOrShowRewindMenu(key, conv, generation, locale);
     }
     const busy = this.rewindBusyRefusal(key, label, locale);
     if (busy) return busy;
     const plan = this.ctx.history?.planRewind(key, targetTurn, generation);
     if (!plan || !plan.ok) return this.rewindPlanRefusal(plan, targetTurn, locale);
     if (plan.kind === 'clear') {
-      return this.executeRewindClear(key, address, conv.platform, targetTurn, plan.generation, plan.userText, locale);
+      return this.executeRewindClear(key, address, conv.platform, targetTurn, plan.generation, plan.userText, label, locale);
     }
     return this.executeRewindTruncate(
       key,
@@ -420,7 +413,29 @@ export class ConversationControls {
     );
   }
 
-  private rewindBusyRefusal(key: ConversationId, label: string, locale: Locale): string | undefined {
+  private listOrShowRewindMenu(
+    key: ConversationId,
+    conv: ConversationRef,
+    generation: number,
+    locale: Locale
+  ): string | undefined {
+    const turns = this.ctx.history?.listRewindableTurns(key, generation, REWIND_LIST_LIMIT) ?? [];
+    if (turns.length === 0) return tMenus(locale, 'rewind_list_empty');
+    const adapter = this.ctx.platforms.get(conv.platform);
+    if (adapter?.capabilities.buttons && this.ctx.hooks?.onRewindMenuRequest) {
+      this.ctx.hooks.onRewindMenuRequest(key, conv, turns);
+      return undefined;
+    }
+    return rewindListText(turns, locale);
+  }
+
+  private rewindBusyRefusal(
+    key: ConversationId,
+    label: string,
+    locale: Locale,
+    opts?: { ignoreRewinding?: boolean }
+  ): string | undefined {
+    if (!opts?.ignoreRewinding && this.rewinding.has(key)) return tMenus(locale, 'rewind_busy_turn', { label });
     if (this.ctx.isBusy(key)) return tMenus(locale, 'rewind_busy_turn', { label });
     if (this.ctx.agents.peek(key)?.backgroundActive?.()) return tMenus(locale, 'rewind_busy_background', { label });
     if (this.ctx.hooks?.hasActiveSubAgents?.(key)) return tMenus(locale, 'rewind_busy_subagents');
@@ -448,22 +463,25 @@ export class ConversationControls {
     targetTurn: number,
     generation: number,
     userText: string,
+    label: string,
     locale: Locale
   ): Promise<string | undefined> {
-    // Yield one microtask so WebRoom.deliverSubmit finishes posting the `/rewind 1` command before truncation.
-    await Promise.resolve();
-    this.ctx.hooks?.cancelPendingAsks?.(key, 'rewound');
-    this.ctx.hooks?.cancelPendingVoice?.(key, 'rewound');
-    this.ctx.conversations.get(key)?.merger.dropKept();
-    this.ctx.resetConversation(key, { keepRewindMarkers: true });
-    this.ctx.history?.markTurnsRolledBack(key, generation, targetTurn, this.ctx.clock.now());
-    console.log(`[rewind] ${key}: cleared context to before turn ${targetTurn}`);
-    const workbench = this.ctx.platforms.get(platformId)?.workbench;
-    if (workbench?.rewindTopic) {
-      if (!workbench.rewindTopic(address, targetTurn, userText)) workbench.clearRewindTurns?.(address);
-      return undefined;
+    this.rewinding.add(key);
+    try {
+      // Yield one microtask so WebRoom.deliverSubmit finishes posting the `/rewind 1` command before truncation.
+      await Promise.resolve();
+      const busy = this.rewindBusyRefusal(key, label, locale, { ignoreRewinding: true });
+      if (busy) return busy;
+      this.ctx.hooks?.cancelPendingAsks?.(key, 'rewound');
+      this.ctx.hooks?.cancelPendingVoice?.(key, 'rewound');
+      this.ctx.conversations.get(key)?.merger.dropKept();
+      this.ctx.resetConversation(key, { keepRewindMarkers: true });
+      this.ctx.history?.markTurnsRolledBack(key, generation, targetTurn, this.ctx.clock.now());
+      console.log(`[rewind] ${key}: cleared context to before turn ${targetTurn}`);
+      return this.deliverRewindOutcome(platformId, address, targetTurn, userText, locale, true);
+    } finally {
+      this.rewinding.delete(key);
     }
-    return formatRewindReceipt(targetTurn, userText, locale);
   }
 
   private async executeRewindTruncate(
@@ -484,29 +502,50 @@ export class ConversationControls {
     if (!this.ctx.agents.rewindInPlace) {
       return tMenus(locale, 'rewind_unsupported', { label, harness: def.harness });
     }
+    this.rewinding.add(key);
     try {
-      await this.ctx.agents.rewindInPlace(key, agentId, {
-        sessionId: sourceId,
-        sessionToken: this.ctx.tokens.tokenFor(key),
-        forkPoint: toForkPoint(anchor),
-      });
-    } catch (e) {
-      console.warn(`[rewind] ${key} (${agentId}) to before turn ${targetTurn}: ${e instanceof Error ? e.message : e}`);
-      return e instanceof ForkRefused
-        ? e.message
-        : tMenus(locale, 'rewind_failed', { reason: e instanceof Error ? e.message : String(e) });
+      try {
+        await this.ctx.agents.rewindInPlace(key, agentId, {
+          sessionId: sourceId,
+          sessionToken: this.ctx.tokens.tokenFor(key),
+          forkPoint: toForkPoint(anchor),
+          canCommit: () => this.rewindBusyRefusal(key, label, locale, { ignoreRewinding: true }) === undefined,
+        });
+      } catch (e) {
+        const busy = this.rewindBusyRefusal(key, label, locale, { ignoreRewinding: true });
+        if (busy) return busy;
+        console.warn(`[rewind] ${key} (${agentId}) to before turn ${targetTurn}: ${e instanceof Error ? e.message : e}`);
+        return e instanceof ForkRefused
+          ? e.message
+          : tMenus(locale, 'rewind_failed', { reason: e instanceof Error ? e.message : String(e) });
+      }
+      const busyAfter = this.rewindBusyRefusal(key, label, locale, { ignoreRewinding: true });
+      if (busyAfter) return busyAfter;
+      this.ctx.hooks?.cancelPendingAsks?.(key, 'rewound');
+      this.ctx.hooks?.cancelPendingVoice?.(key, 'rewound');
+      this.ctx.conversations.get(key)?.merger.dropKept();
+      const state = this.ctx.conversations.get(key);
+      if (state) this.ctx.forgetUsage(key, state);
+      this.ctx.history?.markTurnsRolledBack(key, generation, targetTurn, this.ctx.clock.now());
+      console.log(`[rewind] ${key} (${agentId}): rewound to before turn ${targetTurn}`);
+      return this.deliverRewindOutcome(platformId, address, targetTurn, userText, locale, false);
+    } finally {
+      this.rewinding.delete(key);
     }
-    this.ctx.hooks?.cancelPendingAsks?.(key, 'rewound');
-    this.ctx.hooks?.cancelPendingVoice?.(key, 'rewound');
-    this.ctx.conversations.get(key)?.merger.dropKept();
-    const state = this.ctx.conversations.get(key);
-    if (state) this.ctx.forgetUsage(key, state);
-    this.ctx.history?.markTurnsRolledBack(key, generation, targetTurn, this.ctx.clock.now());
-    console.log(`[rewind] ${key} (${agentId}): rewound to before turn ${targetTurn}`);
+  }
+
+  private deliverRewindOutcome(
+    platformId: string,
+    address: ConversationAddress,
+    targetTurn: number,
+    userText: string,
+    locale: Locale,
+    clearMarkersOnMiss: boolean
+  ): string | undefined {
     const workbench = this.ctx.platforms.get(platformId)?.workbench;
     if (workbench?.rewindTopic) {
-      workbench.rewindTopic(address, targetTurn, userText);
-      return undefined;
+      if (workbench.rewindTopic(address, targetTurn, userText)) return undefined;
+      if (clearMarkersOnMiss) workbench.clearRewindTurns?.(address);
     }
     return formatRewindReceipt(targetTurn, userText, locale);
   }
@@ -1276,4 +1315,18 @@ function peekOptionStatus(
     ...(fresh && kind.defaultValue !== undefined ? { value: kind.defaultValue } : {}),
     ...(fresh && kind.defaultNote ? { note: kind.defaultNote } : {}),
   };
+}
+
+function forkFailureText(e: unknown, locale: Locale): string {
+  return e instanceof ForkRefused ? e.message : tMenus(locale, 'fork_failed', { reason: e instanceof Error ? e.message : String(e) });
+}
+
+function formatForkSuccess(
+  opened: { address: ConversationAddress; title: string },
+  turn: number | undefined,
+  locale: Locale
+): string {
+  const link = opened.address.thread ? `[${subjectOf(opened.title)}](?t=${opened.address.thread})` : `"${opened.title}"`;
+  const at = turn !== undefined ? tMenus(locale, 'fork_at_turn', { turn }) : '';
+  return tMenus(locale, 'fork_success', { link, at });
 }

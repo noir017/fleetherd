@@ -495,9 +495,13 @@ function parseKept(value: unknown): Kept | null {
       // the way into that turn's diff, off every reply that had one.
       ...(tc ? { turnChanges: tc } : {}),
       ...(ho ? { handoff: ho } : {}),
-      ...(typeof rewindTurn === 'number' && Number.isInteger(rewindTurn) && rewindTurn >= 1 ? { rewindTurn } : {}),
+      ...keptRewindTurn(rewindTurn),
     },
   };
+}
+
+function keptRewindTurn(value: unknown): { rewindTurn: number } | Record<string, never> {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? { rewindTurn: value } : {};
 }
 
 function keptFile(file: unknown): WebMessage['file'] {

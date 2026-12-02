@@ -18,12 +18,18 @@ import type {
 } from '../types.js';
 import type { BackgroundTaskOutput, BackgroundTasksView } from '../types.js';
 import type { PromptImageType } from '../core/attachment-ingest.js';
-import type { ForkPoint } from './acp-fork.js';
 // ModelSelector lives in types.ts rather than here: core/model-menu.ts renders it into a paginated
 // button menu, and core may not import daemon/. Re-exported so the runtimes keep one import site.
 // EffortSelector likewise, for core/effort-menu.ts; SteerOutcome for core/inbound-merger.ts;
 // SessionModeSelector for core/settings.ts.
-export type { EffortSelector, ForkPoint, ModelSelector, SessionModeSelector, SteerOutcome };
+export type { EffortSelector, ModelSelector, SessionModeSelector, SteerOutcome };
+
+/** Truncation point passed to ACP `session/fork` via `_meta.jetbrains.air.fork` (inclusive of this assistant message). */
+export interface ForkPoint {
+  messageId: string;
+  messageFingerprint?: string;
+  messageOccurrence?: number;
+}
 
 /** Main agent's last assistant text anchor reported at turn end for `/rewind` and `/fork <N>`. */
 export interface TurnAnchor {
@@ -423,8 +429,12 @@ export interface AgentSession {
    * Rejects with ForkRefused when the agent declares no fork, and with an ordinary error when the
    * fork could not be made. Optional: a runtime with no notion of it omits it, and `/fork` says so.
    */
-  forkFrom?(input: { sessionId: string; sessionToken: string }): Promise<void>;
-  forkFrom?(input: { sessionId: string; sessionToken: string; forkPoint?: ForkPoint }): Promise<void>;
+  forkFrom?(input: {
+    sessionId: string;
+    sessionToken: string;
+    forkPoint?: ForkPoint;
+    canCommit?: () => boolean;
+  }): Promise<void>;
   /**
    * Whether this session's agent declares `session/fork` — undefined until a child of it has answered
    * `initialize`, since that answer is the only place it is said. Non-spawning, like modelSelector.
@@ -665,6 +675,6 @@ export interface AgentFactory {
   rewindInPlace?(
     conversationId: string,
     agentId: string,
-    input: { sessionId: string; sessionToken: string; forkPoint: ForkPoint }
+    input: { sessionId: string; sessionToken: string; forkPoint: ForkPoint; canCommit?: () => boolean }
   ): Promise<void>;
 }

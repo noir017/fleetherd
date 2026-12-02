@@ -1192,10 +1192,12 @@ export class ConversationRegistry {
       this.store?.setGeneration?.(id, agentId, generation);
       putSetupBack();
     }
-    if (!opts?.keepRewindMarkers) {
-      const lane = this.laneFor(id);
-      if (lane) this.platforms.get(lane.platformId)?.workbench?.clearRewindTurns?.(lane.address);
-    }
+    if (!opts?.keepRewindMarkers) this.clearRewindMarkers(id);
+  }
+
+  private clearRewindMarkers(id: ConversationId): void {
+    const lane = this.laneFor(id);
+    if (lane) this.platforms.get(lane.platformId)?.workbench?.clearRewindTurns?.(lane.address);
   }
 
   /** How a conversation is set up (directory, model, effort), as opposed to what was said: survives `/new`. */

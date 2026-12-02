@@ -81,7 +81,6 @@ export interface HistoryTurnRecord extends HistoryTurnStart {
   generation: number;
 }
 
-/** How a turn ended, when it ends. */
 /** Truncation anchor captured from the main agent's last assistant message in a turn. */
 export interface HistoryTurnAnchor {
   messageId: string;
@@ -1428,7 +1427,11 @@ export class HistoryStore {
     }
     if (opts.since !== undefined) {
       const exists = db
-        .prepare('SELECT 1 AS yes FROM messages WHERE id = ? AND session_id = ?')
+        .prepare(
+          `SELECT 1 AS yes FROM messages m
+           LEFT JOIN turns t ON t.id = m.turn
+           WHERE m.id = ? AND m.session_id = ? AND (t.id IS NULL OR t.rolled_back_at IS NULL)`
+        )
         .get(opts.since, session.id);
       if (!exists) throw new Error(`message ${opts.since} is not in conversation ${session.id}`);
       where.push('m.id > ?');
@@ -1588,7 +1591,11 @@ export class HistoryStore {
     params.push(limit);
     const rows = db
       .prepare(
-        `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS messages
+        `SELECT s.*, (
+           SELECT COUNT(*) FROM messages m
+           LEFT JOIN turns t ON t.id = m.turn
+           WHERE m.session_id = s.id AND (t.id IS NULL OR t.rolled_back_at IS NULL)
+         ) AS messages
          FROM sessions s
          WHERE ${where.join(' AND ')}
          ORDER BY s.last_at DESC, s.id DESC
@@ -1882,7 +1889,9 @@ export class HistoryStore {
     const db = this.requireDb();
     const trimmed = ref.trim();
     if (!trimmed) return undefined;
-    const count = counted ? ', (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS messages' : '';
+    const count = counted
+      ? ', (SELECT COUNT(*) FROM messages m LEFT JOIN turns t ON t.id = m.turn WHERE m.session_id = s.id AND (t.id IS NULL OR t.rolled_back_at IS NULL)) AS messages'
+      : '';
     const isNumeric = /^#?\d+$/.test(trimmed);
     if (isNumeric) {
       const id = Number(trimmed.replace(/^#/, ''));

@@ -386,7 +386,6 @@ told with — one row per sub-agent, folded and opened exactly like a tool bubbl
 with the message, so a reload and a daemon restart keep it; a chat platform shows the same text
 unmarked.
 
-**Side questions.** A [`/btw`](chat-commands.md#side-questions-btw) and its answer stay out of the
 **Rewinding a turn.** On `claude` and `codex` topics, the message action bar on the opening user
 message of each rewindable turn includes a **Rewind** button (disabled while a turn is running).
 Confirming removes that turn and later messages from the transcript and places the prompt text back

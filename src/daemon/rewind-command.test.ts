@@ -26,10 +26,12 @@ function setup(opts: {
   harness?: 'claude' | 'codex' | 'opencode' | 'agy';
   platform?: 'web' | 'tg';
   hasButtons?: boolean;
-  hasActiveSubAgents?: boolean;
+  hasActiveSubAgents?: boolean | (() => boolean);
   backgroundActive?: boolean;
   locale?: 'en' | 'zh-CN';
   rewindFail?: string;
+  rewindTopicResult?: boolean;
+  onRewindInPlace?: (input: { canCommit?: () => boolean }) => Promise<void>;
 } = {}) {
   const dir = tempDir();
   const harness = opts.harness ?? 'claude';
@@ -88,7 +90,7 @@ function setup(opts: {
             },
             rewindTopic: (address: ConversationAddress, turn: number, text: string) => {
               rewoundCalls.push({ address, turn, text });
-              return true;
+              return opts.rewindTopicResult ?? true;
             },
           },
         }
@@ -130,6 +132,8 @@ function setup(opts: {
     },
     rewindInPlace: async (id, agentId, input) => {
       if (opts.rewindFail) throw new Error(opts.rewindFail);
+      if (opts.onRewindInPlace) await opts.onRewindInPlace(input);
+      if (input.canCommit && !input.canCommit()) throw new Error('aborted by canCommit');
       rewindCalls.push({ sessionId: input.sessionId, forkPoint: input.forkPoint });
       store.setAgentSession(id, agentId, 'rewound-session-id');
     },
@@ -152,7 +156,8 @@ function setup(opts: {
       onRewindMenuRequest: (_id, _conv, turns) => {
         menuRequests.push({ turns: turns.map((t) => t.turn) });
       },
-      hasActiveSubAgents: () => opts.hasActiveSubAgents === true,
+      hasActiveSubAgents: () =>
+        typeof opts.hasActiveSubAgents === 'function' ? opts.hasActiveSubAgents() : opts.hasActiveSubAgents === true,
     },
     store,
     undefined,
@@ -337,6 +342,86 @@ describe('/rewind and /fork <N>', () => {
       expect(h.sent[0]).toContain('第 1 轮');
     } finally {
       h.cleanup();
+    }
+  });
+
+  it('rejects concurrent /rewind calls and aborts if conversation becomes busy mid-rewind', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let sawSecondRewind = false;
+    const h = setup({
+      harness: 'claude',
+      platform: 'tg',
+      onRewindInPlace: async () => {
+        await gate;
+      },
+    });
+    try {
+      h.seedTurns(true);
+      const first = h.send('/rewind 2');
+      await new Promise((r) => setTimeout(r, 10));
+      // Second /rewind while first is in flight must be refused immediately.
+      await h.send('/rewind 2');
+      sawSecondRewind = h.sent.some((m) => m.includes('正在执行本轮对话'));
+      expect(sawSecondRewind).toBe(true);
+      release();
+      await first;
+      await new Promise((r) => setTimeout(r, 20));
+      expect(h.rewindCalls).toHaveLength(1);
+    } finally {
+      h.cleanup();
+    }
+
+    // Mid-rewind busy race: conversation becomes busy before commit; canCommit() aborts without mutating store/history.
+    let subActive = false;
+    let canCommitResult: boolean | undefined;
+    const h2 = setup({
+      harness: 'claude',
+      platform: 'tg',
+      hasActiveSubAgents: () => subActive,
+      onRewindInPlace: async (input) => {
+        subActive = true;
+        canCommitResult = input.canCommit?.();
+      },
+    });
+    try {
+      h2.seedTurns(true);
+      await h2.send('/rewind 2');
+      expect(canCommitResult).toBe(false);
+      expect(h2.rewindCalls).toEqual([]);
+      expect(h2.store.agentSession(h2.key, 'a1')).toBe('orig-session-id');
+      expect(h2.history.turnRecord(h2.key, 'last')?.turn).toBe(2);
+      expect(h2.sent[0]).toContain('子代理');
+    } finally {
+      h2.cleanup();
+    }
+  });
+
+  it('falls back to text receipt on web UI when workbench.rewindTopic returns false', async () => {
+    const hTrunc = setup({ harness: 'claude', platform: 'web', rewindTopicResult: false });
+    try {
+      hTrunc.seedTurns(true);
+      await hTrunc.send('/rewind 2');
+      expect(hTrunc.rewoundCalls).toHaveLength(1);
+      expect(hTrunc.sent).toHaveLength(1);
+      expect(hTrunc.sent[0]).toContain('已回退到第 2 轮之前');
+      expect(hTrunc.sent[0]).toContain('> turn two question');
+    } finally {
+      hTrunc.cleanup();
+    }
+
+    const hClear = setup({ harness: 'claude', platform: 'web', rewindTopicResult: false });
+    try {
+      hClear.seedTurns(true);
+      await hClear.send('/rewind 1');
+      expect(hClear.rewoundCalls).toHaveLength(1);
+      expect(hClear.clearedRewind).toEqual([hClear.address]);
+      expect(hClear.sent).toHaveLength(1);
+      expect(hClear.sent[0]).toContain('已回退到第 1 轮之前');
+    } finally {
+      hClear.cleanup();
     }
   });
 });

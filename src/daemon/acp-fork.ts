@@ -1,6 +1,9 @@
 import type { ActiveSession, ClientContext } from '@agentclientprotocol/sdk';
 import type { McpServer, SessionConfigOption, SessionModeState } from '@agentclientprotocol/sdk';
 import type { ForkSupport } from './acp-side-question.js';
+import type { ForkPoint } from './agent.js';
+
+export type { ForkPoint };
 
 /**
  * `/fork` over ACP: a new topic whose session starts as a copy of another topic's, and is kept.
@@ -42,14 +45,6 @@ import type { ForkSupport } from './acp-side-question.js';
 export function forkRefusal(agentId: string, support: ForkSupport): string | undefined {
   if (support.fork) return undefined;
   return `${agentId} does not support /fork: its agent declares no session/fork, which a fork is made with.`;
-}
-
-/** The copy, as the child that made it now holds it. */
-/** Truncation point passed to ACP `session/fork` via `_meta.jetbrains.air.fork` (inclusive of this assistant message). */
-export interface ForkPoint {
-  messageId: string;
-  messageFingerprint?: string;
-  messageOccurrence?: number;
 }
 
 /** The copy, as the child that made it now holds it. */

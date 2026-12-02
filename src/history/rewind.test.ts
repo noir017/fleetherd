@@ -115,11 +115,16 @@ describe('HistoryStore rewind & truncated fork', () => {
       // Soft-mark turns >= 2 as rolled back.
       expect(store.markTurnsRolledBack(key, 0, 2, 4000)).toBe(2);
 
-      // Rolled-back turns are excluded from rewind, fork, turnRecord, read, and search.
+      // Rolled-back turns are excluded from rewind, fork, turnRecord, read, list, --since, and search.
       expect(store.planRewind(key, 2, 0)).toEqual({ ok: false, reason: 'already-rolled-back' });
       expect(store.forkPointForTurn(key, 3, 0)).toEqual({ ok: false, reason: 'already-rolled-back' });
       expect(store.turnRecord(key, 'last')?.turn).toBe(1);
-      expect(store.read(key).messages.map((m) => m.text)).toEqual(['first prompt', 'OK']);
+      const readAfter = store.read(key);
+      expect(readAfter.messages.map((m) => m.text)).toEqual(['first prompt', 'OK']);
+      expect(readAfter.session.messages).toBe(2);
+      expect(store.list({ all: true }).find((s) => s.key === key)?.messages).toBe(2);
+      // Message id 3 belongs to rolled-back turn 2 and must be rejected as a --since cursor.
+      expect(() => store.read(key, { since: 3 })).toThrow(/not in conversation/);
       expect(store.search('third')).toEqual([]);
 
       // Next turn continues seq at 4 and can still rewind to before turn 4 using turn 1's anchor.

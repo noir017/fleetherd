@@ -783,18 +783,20 @@ function ingestText(u: Extract<SessionUpdate, { sessionUpdate: 'agent_message_ch
   const id = typeof u.messageId === 'string' && u.messageId !== '' ? u.messageId : undefined;
   const newMessage = id !== undefined && st.textMessageId !== undefined && id !== st.textMessageId;
   if (st.lastSegment === 'tool' || (st.lastSegment === 'text' && newMessage)) st.handlers.onSegmentBreak();
-  if (id !== undefined) {
-    if (id !== st.textMessageId) {
-      st.textMessageId = id;
-      st.textMessageBody = text;
-    } else {
-      st.textMessageBody = (st.textMessageBody ?? '') + text;
-    }
-  } else if (st.textMessageId !== undefined) {
-    st.textMessageBody = (st.textMessageBody ?? '') + text;
-  }
+  recordTextAnchor(id, text, st);
   st.lastSegment = 'text';
   st.handlers.onText(text);
+}
+
+function recordTextAnchor(id: string | undefined, text: string, st: TurnState): void {
+  if (id !== undefined && id !== st.textMessageId) {
+    st.textMessageId = id;
+    st.textMessageBody = text;
+    return;
+  }
+  if (st.textMessageId !== undefined) {
+    st.textMessageBody = (st.textMessageBody ?? '') + text;
+  }
 }
 
 /**

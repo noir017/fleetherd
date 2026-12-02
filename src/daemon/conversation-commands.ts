@@ -132,17 +132,7 @@ export class ConversationCommands {
     };
 
     if (CONTEXT_CLEAR_RE.test(text)) {
-      const locale = localeOf(this.ctx.config);
-      const agentId = this.ctx.boundAgentFor(key, fallbackAgent);
-      // Before the reset: a question or transcript waiting here belongs to the context being discarded.
-      this.callOffPending(key, 'context cleared');
-      // What a `/stop` kept was written for that context too.
-      const dropped = this.ctx.conversations.get(key)?.merger.dropKept() ?? [];
-      this.ctx.resetConversation(key);
-      console.log(`[conversation] ${key} context cleared by ${conv.platform}:${conv.user}`);
-      ack('context clear', withInputNote(tMenus(locale, 'cmd_context_cleared'), [], dropped));
-      // A reset is the one moment "where should this happen" costs nothing to ask.
-      this.controls.afterRemoteListing(findAgent(this.ctx.config, agentId), () => this.controls.offerWorkdirMenu(key, agentId, conv));
+      this.answerContextClear(key, conv, fallbackAgent, ack);
       return true;
     }
 
@@ -158,44 +148,7 @@ export class ConversationCommands {
 
     if (this.answerQueueCommand(key, text, conv, ack)) return true;
 
-    // Before the merger: a /fork queued behind a turn would copy whatever that turn left.
-    const forkMatch = FORK_RE.exec(text);
-    if (forkMatch) {
-      const rawTurn = forkMatch[2];
-      if (rawTurn !== undefined) {
-        const turn = parseTurnArg(rawTurn);
-        if (turn === undefined) {
-          ack('/fork', tMenus(localeOf(this.ctx.config), 'fork_invalid_turn', { raw: rawTurn.trim() }));
-          return true;
-        }
-        void this.controls.forkAndReport(key, msg, address, fallbackAgent, turn).then((body) => ack('/fork', body));
-        return true;
-      }
-      void this.controls.forkAndReport(key, msg, address, fallbackAgent).then((body) => ack('/fork', body));
-      return true;
-    }
-
-    const rewindMatch = REWIND_RE.exec(text);
-    if (rewindMatch) {
-      const rawTurn = rewindMatch[2];
-      if (rawTurn !== undefined) {
-        const turn = parseTurnArg(rawTurn);
-        if (turn === undefined) {
-          ack('/rewind', tMenus(localeOf(this.ctx.config), 'rewind_invalid_turn', { raw: rawTurn.trim() }));
-          return true;
-        }
-        void this.controls
-          .rewindAndReport(key, conv, address, fallbackAgent, turn)
-          .then((body) => {
-            if (body !== undefined) ack('/rewind', body);
-          });
-        return true;
-      }
-      void this.controls.rewindAndReport(key, conv, address, fallbackAgent).then((body) => {
-        if (body !== undefined) ack('/rewind', body);
-      });
-      return true;
-    }
+    if (this.answerForkOrRewindCommand(key, text, msg, address, fallbackAgent, ack)) return true;
 
     if (this.answerGatewayCommand(key, text, fallbackAgent, conv, address, ack)) return true;
 
@@ -223,6 +176,25 @@ export class ConversationCommands {
     return false;
   }
 
+  private answerContextClear(
+    key: ConversationId,
+    conv: ConversationRef,
+    fallbackAgent: string,
+    ack: (what: string, body: string) => void
+  ): void {
+    const locale = localeOf(this.ctx.config);
+    const agentId = this.ctx.boundAgentFor(key, fallbackAgent);
+    // Before the reset: a question or transcript waiting here belongs to the context being discarded.
+    this.callOffPending(key, 'context cleared');
+    // What a `/stop` kept was written for that context too.
+    const dropped = this.ctx.conversations.get(key)?.merger.dropKept() ?? [];
+    this.ctx.resetConversation(key);
+    console.log(`[conversation] ${key} context cleared by ${conv.platform}:${conv.user}`);
+    ack('context clear', withInputNote(tMenus(locale, 'cmd_context_cleared'), [], dropped));
+    // A reset is the one moment "where should this happen" costs nothing to ask.
+    this.controls.afterRemoteListing(findAgent(this.ctx.config, agentId), () => this.controls.offerWorkdirMenu(key, agentId, conv));
+  }
+
   private answerQueueCommand(
     key: ConversationId,
     text: string,
@@ -239,6 +211,40 @@ export class ConversationCommands {
       return true;
     }
     return false;
+  }
+
+  private answerForkOrRewindCommand(
+    key: ConversationId,
+    text: string,
+    msg: InboundMessage,
+    address: ConversationAddress,
+    fallbackAgent: string,
+    ack: (what: string, body: string) => void
+  ): boolean {
+    // Before the merger: a /fork queued behind a turn would copy whatever that turn left.
+    const forkMatch = FORK_RE.exec(text);
+    if (forkMatch) {
+      const rawTurn = forkMatch[2];
+      const turn = rawTurn !== undefined ? parseTurnArg(rawTurn) : undefined;
+      if (rawTurn !== undefined && turn === undefined) {
+        ack('/fork', tMenus(localeOf(this.ctx.config), 'fork_invalid_turn', { raw: rawTurn.trim() }));
+        return true;
+      }
+      void this.controls.forkAndReport(key, msg, address, fallbackAgent, turn).then((body) => ack('/fork', body));
+      return true;
+    }
+    const rewindMatch = REWIND_RE.exec(text);
+    if (!rewindMatch) return false;
+    const rawTurn = rewindMatch[2];
+    const turn = rawTurn !== undefined ? parseTurnArg(rawTurn) : undefined;
+    if (rawTurn !== undefined && turn === undefined) {
+      ack('/rewind', tMenus(localeOf(this.ctx.config), 'rewind_invalid_turn', { raw: rawTurn.trim() }));
+      return true;
+    }
+    void this.controls.rewindAndReport(key, msg.conversation, address, fallbackAgent, turn).then((body) => {
+      if (body !== undefined) ack('/rewind', body);
+    });
+    return true;
   }
 
   /** `/help` and `/reload`: about the gateway rather than this conversation's agent. */
