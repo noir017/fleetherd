@@ -763,11 +763,11 @@ export type WebEvent =
    * back-off — new, so it carries no resume point and the daemon that answers sends a full sync.
    * It used to stop for good and ask for a reload, which on a phone nobody saw until they typed.
    */
-  | { t: 'bye' };
+  | { t: 'bye' }
+  | RewoundEvent;
 
 /**
- * Emitted over SSE when `/rewind <N>` truncates a topic in place. Exported separately from
- * `WebEvent` until the client branch adds its `rewound` handler to `Record<WebEvent['t'], () => void>`.
+ * Emitted over SSE when `/rewind <N>` truncates a topic in place.
  */
 export interface RewoundEvent {
   t: 'rewound';
@@ -775,9 +775,8 @@ export interface RewoundEvent {
   fromKey: string;
   turn: number;
   text: string;
+  attachments?: readonly unknown[];
 }
-
-export type ServerWebEvent = WebEvent | RewoundEvent;
 
 /**
  * One topic's state, as `GET api/topic` answers it.

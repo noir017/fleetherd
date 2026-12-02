@@ -1835,15 +1835,6 @@ function handleResumedEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'resumed'
   rt.registry.refreshActivityBadges();
 }
 
-interface RewoundStreamEvent {
-  readonly t: 'rewound';
-  readonly topic?: string;
-  readonly fromKey: string;
-  readonly turn: number;
-  readonly text: string;
-  readonly attachments?: readonly unknown[];
-}
-
 function extractComposerAttachments(list: readonly unknown[] | undefined): ComposerAttachment[] {
   if (!Array.isArray(list) || list.length === 0) return [];
   const out: ComposerAttachment[] = [];
@@ -1892,7 +1883,7 @@ function syncRewoundReadState(
   }
 }
 
-function handleRewoundEvent(rt: AppRuntime, ev: RewoundStreamEvent): void {
+function handleRewoundEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'rewound' }>): void {
   const { state } = rt;
   const targetTopic = eventTargetTopic(state, ev.topic);
   if (!targetTopic) return;
@@ -1922,10 +1913,6 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
   const ev = raw as unknown as WebEvent;
   if (typeof ev.t === 'string' && ev.t.startsWith('plugin:')) {
     rt.events.emit(ev.t as `plugin:${string}:${string}`, (ev as { readonly data?: unknown }).data);
-    return;
-  }
-  if (raw.t === 'rewound') {
-    handleRewoundEvent(rt, raw as unknown as RewoundStreamEvent);
     return;
   }
   const { state } = rt;
@@ -1975,6 +1962,7 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
     topics: () => handleTopicsEvent(rt, ev as Extract<WebEvent, { t: 'topics' }>),
     'topic-rows': () => handleTopicsEvent(rt, ev as Extract<WebEvent, { t: 'topic-rows' }>),
     resumed: () => handleResumedEvent(rt, ev as Extract<WebEvent, { t: 'resumed' }>),
+    rewound: () => handleRewoundEvent(rt, ev as Extract<WebEvent, { t: 'rewound' }>),
     bye: () => {},
   };
   handlers[ev.t]?.();

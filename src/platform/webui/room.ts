@@ -134,7 +134,6 @@ import type {
   ClickRequest,
   MessagesPage,
   ReviewOpRequest,
-  RewoundEvent,
   ScheduleTargetRequest,
   SendRequest,
   TopicSnapshot,
@@ -1210,8 +1209,7 @@ export class WebRoom {
     }
     room.queue = room.queue.filter((id) => !drop.has(id));
     this.keep(topicId);
-    const ev: RewoundEvent = { t: 'rewound', topic: topicId, fromKey, turn, text };
-    this.emit(topicId, ev as unknown as WebEvent);
+    this.emit(topicId, { t: 'rewound', topic: topicId, fromKey, turn, text });
     this.announceTopics();
     return true;
   }
