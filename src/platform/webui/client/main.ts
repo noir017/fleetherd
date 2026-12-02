@@ -1863,20 +1863,54 @@ function extractComposerAttachments(list: readonly unknown[] | undefined): Compo
   return out;
 }
 
+function resolveRewoundFromKey(fromKey: string | undefined, epoch: number): string {
+  if (typeof fromKey !== 'string' || !fromKey) return '';
+  return fromKey.includes(':') ? fromKey : `${epoch}:${fromKey}`;
+}
+
+function syncRewoundReadState(
+  rt: AppRuntime,
+  targetTopic: string,
+  refSession: TopicEditorSession,
+  dropped: number,
+): void {
+  const cur = topicById(rt.state, targetTopic);
+  const remaining =
+    refSession.hasMore && typeof cur?.msgCount === 'number'
+      ? Math.max(0, cur.msgCount - dropped)
+      : countLoadedMessages(refSession);
+  if (cur && typeof cur.msgCount === 'number') {
+    cur.msgCount = Math.min(cur.msgCount, remaining);
+  }
+  if (visibleTopicIds(rt).includes(targetTopic)) {
+    rt.readsService.setCount(targetTopic, remaining);
+    return;
+  }
+  const prevRead = rt.readsService.getCount(targetTopic);
+  if (prevRead !== undefined && prevRead > remaining) {
+    rt.readsService.setCount(targetTopic, remaining);
+  }
+}
+
 function handleRewoundEvent(rt: AppRuntime, ev: RewoundStreamEvent): void {
   const { state } = rt;
   const targetTopic = eventTargetTopic(state, ev.topic);
   if (!targetTopic) return;
-  const fromKey =
-    typeof ev.fromKey === 'string' && ev.fromKey
-      ? ev.fromKey.includes(':')
-        ? ev.fromKey
-        : `${state.epoch}:${ev.fromKey}`
-      : '';
+  const fromKey = resolveRewoundFromKey(ev.fromKey, state.epoch);
   const sessions = sessionsForTopic(state, targetTopic);
-  for (const s of sessions) {
-    if (fromKey) s.editor?.transcript?.truncateFrom(fromKey);
+  if (sessions.length === 0) {
+    rt.cacheService.forget(targetTopic);
+    rt.cacheService.drop(targetTopic);
+    return;
   }
+  let dropped = 0;
+  for (const s of sessions) {
+    if (fromKey) {
+      const n = s.editor?.transcript?.truncateFrom(fromKey) ?? 0;
+      if (n > dropped) dropped = n;
+    }
+  }
+  syncRewoundReadState(rt, targetTopic, sessions[0]!, dropped);
   const focused = focusedSession(state);
   const composerSession = focused && focused.topicId === targetTopic ? focused : sessions[0];
   const files = extractComposerAttachments(ev.attachments);

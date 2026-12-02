@@ -123,7 +123,10 @@ function confirmRewind(
     doc: deps.doc,
     overlays: deps.overlays,
   }).then((ok) => {
-    if (ok) deps.onRewindTopic?.(topicId, turn);
+    if (!ok) return;
+    const latest = resolveTopicById(ctx, topicId);
+    if (latest && (latest.running || latest.asking)) return;
+    deps.onRewindTopic?.(topicId, turn);
   });
 }
 

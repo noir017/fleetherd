@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { message, open, sync, tick, type Harness } from './page.dom.test-helpers.js';
 
 const T = 'a1b2c3d4';
+const T2 = 'b2c3d4e5';
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 function ownMsg(id: string, rawText: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -237,5 +239,164 @@ describe('webui page: message rewind', () => {
     const sends = h.calls.filter((c) => c.path === 'api/send');
     expect(sends).toHaveLength(1);
     expect((sends[0]!.body as Record<string, unknown>).text).toBe('/rewind 1');
+  });
+
+  it('prepends rewound text before existing draft and merges attachments without dropping existing ones', async () => {
+    const h = await open();
+    await h.emit(
+      sync(
+        T,
+        [ownMsg('w1', 'original prompt', { rewindTurn: 1 }), message('w2', '<p>reply</p>')],
+        [T],
+        { epoch: 100 },
+      ),
+    );
+
+    const input = h.doc.querySelector<HTMLTextAreaElement>('.wb-topic-editor textarea')!;
+    // Seed an existing draft and an existing attachment via an earlier rewound event.
+    await h.emit({
+      t: 'rewound',
+      topic: T,
+      fromKey: '100:nonexistent',
+      turn: 1,
+      text: 'existing draft',
+      attachments: [{ name: 'keep.txt', mime: 'text/plain', data: 'a2VlcA==' }],
+    });
+    expect(input.value).toBe('existing draft');
+    expect(Array.from(h.doc.querySelectorAll('.wb-topic-editor .chip-name')).map((el) => el.textContent)).toEqual([
+      'keep.txt',
+    ]);
+
+    // Rewind with new text and new attachment: text is prepended with blank line, attachments merged.
+    await h.emit({
+      t: 'rewound',
+      topic: T,
+      fromKey: '100:w1',
+      turn: 1,
+      text: 'original prompt',
+      attachments: [{ name: 'rewound.txt', mime: 'text/plain', data: 'cmV3' }],
+    });
+    expect(input.value).toBe('original prompt\n\nexisting draft');
+    expect(input.selectionStart).toBe('original prompt\n\nexisting draft'.length);
+    expect(Array.from(h.doc.querySelectorAll('.wb-topic-editor .chip-name')).map((el) => el.textContent)).toEqual([
+      'rewound.txt',
+      'keep.txt',
+    ]);
+
+    // Rewind with no attachments keeps existing attachments intact.
+    await h.emit({
+      t: 'rewound',
+      topic: T,
+      fromKey: '100:nonexistent',
+      turn: 1,
+      text: 'another prompt',
+    });
+    expect(input.value).toBe('another prompt\n\noriginal prompt\n\nexisting draft');
+    expect(Array.from(h.doc.querySelectorAll('.wb-topic-editor .chip-name')).map((el) => el.textContent)).toEqual([
+      'rewound.txt',
+      'keep.txt',
+    ]);
+  });
+
+  it('ignores DOM/composer and drops cache instead of polluting when rewound arrives for a non-open topic', async () => {
+    const h = await open();
+    await h.emit(
+      sync(
+        T,
+        [ownMsg('w1', 'topic T message', { rewindTurn: 1 }), message('w2', '<p>topic T reply</p>')],
+        [T, T2],
+        { epoch: 100 },
+      ),
+    );
+    const input = h.doc.querySelector<HTMLTextAreaElement>('.wb-topic-editor textarea')!;
+    input.value = 'draft in T';
+
+    // Rewound event for another topic T2 while T is active.
+    await h.emit({
+      t: 'rewound',
+      topic: T2,
+      fromKey: '100:x1',
+      turn: 1,
+      text: 'prompt from T2',
+    });
+
+    // Wait past the 400ms cacheService.scheduleSave debounce to verify T's messages are never saved into T2's cache.
+    await wait(500);
+
+    expect(logKeys(h)).toEqual(['100:w1', '100:w2']);
+    expect(input.value).toBe('draft in T');
+
+    // Switching to T2 must NOT paint T's messages from a polluted cache before T2's sync arrives.
+    const rowT2 = h.doc.querySelector<HTMLElement>(`[data-topic="${T2}"]`)!;
+    rowT2.click();
+    await tick();
+    expect(h.doc.querySelector('#log')?.textContent).not.toContain('topic T message');
+  });
+
+  it('clears actions-open state on truncated message and lowers read watermark so new replies count as unread', async () => {
+    const h = await open();
+    await h.emit(
+      sync(
+        T,
+        [
+          ownMsg('w1', 'first', { rewindTurn: 1 }),
+          message('w2', '<p>first reply</p>'),
+          ownMsg('w3', 'second', { rewindTurn: 2 }),
+          message('w4', '<p>second reply</p>'),
+        ],
+        [T, T2],
+        { epoch: 100 },
+      ),
+    );
+
+    const ls = h.doc.defaultView!.localStorage;
+    const readsBefore = JSON.parse(ls.getItem('aa_reads') || '{}') as Record<string, number>;
+    expect(readsBefore[T]).toBe(4);
+
+    // Simulate touch tap opening actions on w3 before rewinding from w3.
+    const w3El = h.doc.querySelector<HTMLElement>('[data-k="100:w3"]')!;
+    const down = new h.doc.defaultView!.Event('pointerdown', { bubbles: true });
+    Object.defineProperty(down, 'pointerType', { value: 'touch' });
+    w3El.dispatchEvent(down);
+    const click = new h.doc.defaultView!.MouseEvent('click', { bubbles: true, cancelable: true });
+    Object.defineProperty(click, 'pointerType', { value: 'touch' });
+    w3El.querySelector('.raw')!.dispatchEvent(click);
+    expect(w3El.classList.contains('actions-open')).toBe(true);
+
+    await h.emit({
+      t: 'rewound',
+      topic: T,
+      fromKey: '100:w3',
+      turn: 2,
+      text: 'second',
+    });
+
+    expect(logKeys(h)).toEqual(['100:w1', '100:w2']);
+    // Read watermark lowered from 4 to 2.
+    const readsAfter = JSON.parse(ls.getItem('aa_reads') || '{}') as Record<string, number>;
+    expect(readsAfter[T]).toBe(2);
+
+    // A re-sent message reusing the same key does not inherit stale actions-open state.
+    await h.emit({ t: 'msg', topic: T, msg: ownMsg('w3', 'second edited', { rewindTurn: 2 }) });
+    expect(h.doc.querySelector<HTMLElement>('[data-k="100:w3"]')?.classList.contains('actions-open')).toBe(false);
+  });
+
+  it('does not send /rewind if topic starts running while confirmation dialog is open', async () => {
+    const h = await open();
+    await h.emit(
+      sync(T, [ownMsg('w1', 'prompt one', { rewindTurn: 1 }), message('w2', '<p>reply</p>')], [T], { epoch: 100 }),
+    );
+
+    h.doc.querySelector<HTMLButtonElement>('[data-k="100:w1"] [data-msg-act="rewind"]')!.click();
+    await tick();
+    expect(h.doc.querySelector('.fh-dialog')).not.toBeNull();
+
+    // Topic becomes busy while the dialog is still open.
+    await h.emit({ t: 'typing', topic: T, on: true });
+
+    h.doc.querySelector<HTMLButtonElement>('.fh-dialog [data-dialog-action="confirm"]')!.click();
+    await tick();
+
+    expect(h.calls.filter((c) => c.path === 'api/send')).toHaveLength(0);
   });
 });

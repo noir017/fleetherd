@@ -186,15 +186,23 @@ class ComposerControllerImpl implements ComposerController {
 
   setRewoundDraft(content: string, files: readonly ComposerAttachment[] = []): void {
     const input = this.deps.els.input;
-    input.value = content;
-    const end = content.length;
+    const existing = input.value;
+    const next =
+      !existing.trim() || existing === content
+        ? content
+        : !content
+          ? existing
+          : `${content}\n\n${existing}`;
+    input.value = next;
+    const end = next.length;
     try {
       input.setSelectionRange(end, end);
     } catch {
       // Ignore selection errors when textarea is detached.
     }
     if (files.length > 0) {
-      this.attachments.setFiles([...files]);
+      const prevFiles = this.attachments.getFiles();
+      this.attachments.setFiles([...files, ...prevFiles]);
       this.attachments.renderChips();
     }
     this.slashHints.suggest();

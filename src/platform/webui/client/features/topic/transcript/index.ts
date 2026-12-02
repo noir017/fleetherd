@@ -121,7 +121,7 @@ export interface TranscriptController extends Disposable {
   forgetOpenedPrefix(prefix: string): void;
   upsert(m: TranscriptMessage): void;
   drop(key: string): void;
-  truncateFrom(fromKey: string): void;
+  truncateFrom(fromKey: string): number;
   syncRewindButtons(busy?: boolean): void;
   reconcile(
     list: readonly TranscriptMessage[],
@@ -382,8 +382,8 @@ class TranscriptControllerImpl implements TranscriptController {
     this.banners.syncEmptyNote();
   }
 
-  truncateFrom(fromKey: string): void {
-    if (!fromKey) return;
+  truncateFrom(fromKey: string): number {
+    if (!fromKey) return 0;
     const keys: string[] = [];
     let cutting = false;
     for (let n: ChildNode | null = this._deps.log.firstChild; n; n = n.nextSibling) {
@@ -398,8 +398,12 @@ class TranscriptControllerImpl implements TranscriptController {
       if (k) this.drop(k);
     }
     if (keys.length > 0) {
+      this.scroll.forgetView(this._deps.getTopic());
+      this.scroll.clearView();
       this.banners.placeDivider();
+      this.scroll.toBottom();
     }
+    return keys.length;
   }
 
   syncRewindButtons(busyOverride?: boolean): void {
@@ -411,6 +415,8 @@ class TranscriptControllerImpl implements TranscriptController {
       if (!btn) continue;
       btn.disabled = busy;
       btn.title = title;
+      const k = btn.getAttribute('data-msg-k');
+      if (k) delete this._sig[k];
     }
   }
 

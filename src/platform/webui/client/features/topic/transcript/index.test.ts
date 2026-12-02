@@ -665,4 +665,50 @@ describe('createTranscriptController', () => {
     composer.remove();
     outside.remove();
   });
+
+  it('invalidates _sig in syncRewindButtons so a later paint restores enabled state', () => {
+    const h = makeHarness();
+    h.controller.upsert({
+      id: 'u1',
+      own: true,
+      rewindTurn: 1,
+      html: '<div class="raw">retry me</div>',
+      at: 100,
+    });
+
+    const btn = (): HTMLButtonElement => h.els['2:u1']!.querySelector<HTMLButtonElement>('[data-msg-act="rewind"]')!;
+    expect(btn().disabled).toBe(false);
+
+    h.controller.syncRewindButtons(true);
+    expect(btn().disabled).toBe(true);
+
+    // Topic is idle in harness; repainting must not skip DOM write due to stale _sig.
+    h.controller.paint('2:u1');
+    expect(btn().disabled).toBe(false);
+
+    h.controller.dispose();
+  });
+
+  it('clears saved scroll view anchor and returns dropped count in truncateFrom', () => {
+    const h = makeHarness();
+    h.controller.upsert({ id: 'u1', own: true, rewindTurn: 1, html: '<div class="raw">one</div>', at: 100 });
+    h.controller.upsert({ id: 'a1', html: '<p>reply</p>', at: 101 });
+
+    // Simulate scrolled-up viewport so saveView records an anchor on the topic.
+    Object.defineProperty(h.log, 'scrollHeight', { value: 1000, configurable: true });
+    Object.defineProperty(h.log, 'clientHeight', { value: 200, configurable: true });
+    h.log.scrollTop = 100;
+    h.els['2:u1']!.getBoundingClientRect = () =>
+      ({ top: 10, bottom: 60, left: 0, right: 200, width: 200, height: 50, x: 0, y: 10, toJSON: () => ({}) }) as DOMRect;
+    h.els['2:a1']!.getBoundingClientRect = () =>
+      ({ top: 60, bottom: 120, left: 0, right: 200, width: 200, height: 60, x: 0, y: 60, toJSON: () => ({}) }) as DOMRect;
+    h.controller.scroll.saveView('t1', false);
+    expect(h.controller.scroll.getSavedView('t1')).toBeDefined();
+
+    const dropped = h.controller.truncateFrom('2:u1');
+    expect(dropped).toBe(2);
+    expect(h.controller.scroll.getSavedView('t1')).toBeUndefined();
+
+    h.controller.dispose();
+  });
 });
