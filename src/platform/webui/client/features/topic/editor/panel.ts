@@ -213,6 +213,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
     this._header?.refresh(topic, this._streamState);
     this.els.stopBtn.hidden = !topic?.running;
     this.els.composerForm.classList.toggle('is-running', Boolean(topic?.running));
+    this._transcript?.syncRewindButtons?.(Boolean(topic?.running || topic?.asking));
     this._syncStatusRow(topic?.dir, topic?.live, topic?.agent?.harness);
   }
 
@@ -372,6 +373,11 @@ export class TopicEditorPanel implements TopicEditorHandle {
         ...baseDeps,
         quoteToComposer: baseDeps.quoteToComposer ?? ((text) => this.insertIntoComposer(text)),
         openMessageMenu: baseDeps.openMessageMenu ?? ((key, anchor) => this._openMessageMenuFromAnchor(key, anchor)),
+        onRewindMessage:
+          baseDeps.onRewindMessage ??
+          (this._deps.onRewindMessage
+            ? (turn) => this._deps.onRewindMessage!(this._topicId, turn)
+            : undefined),
         openTurnDiffSideBySide:
           baseDeps.openTurnDiffSideBySide ??
           (this._deps.onOpenTurnDiffSideBySide
@@ -542,6 +548,12 @@ export class TopicEditorPanel implements TopicEditorHandle {
         return captureSelection();
       },
       element: msgEl,
+      own: Boolean(msg?.own),
+      ...(msg?.rewindTurn !== undefined ? { rewindTurn: msg.rewindTurn } : {}),
+      isHistory:
+        typeof this._transcript?.isHistory === 'function'
+          ? this._transcript.isHistory(msg)
+          : msgEl.classList.contains('hist'),
     };
     const groups = this._deps.getMessageMenuGroups(payload);
     const entries = buildMessageMenuEntries(groups, payload, (name) => this._resolveIcon(name));

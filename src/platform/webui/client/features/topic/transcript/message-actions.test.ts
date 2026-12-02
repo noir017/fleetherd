@@ -15,6 +15,7 @@ const ICONS: TranscriptIcons = {
   icon: {
     copy: '<svg class="ic-copy"></svg>',
     undo: '<svg class="ic-undo"></svg>',
+    rewind: '<svg class="ic-rewind"></svg>',
     chat: '<svg class="ic-chat"></svg>',
     more: '<svg class="ic-more"></svg>',
     check: '<svg class="ic-check"></svg>',
@@ -79,6 +80,41 @@ describe('transcript/message-actions', () => {
     expect(histHtml).not.toContain('data-msg-act="btw"');
   });
 
+  it('renders rewind between quote and more only on live own messages with rewindTurn, and disables when busy', () => {
+    const ownRewindable: TranscriptMessage = {
+      id: 'u1',
+      own: true,
+      rewindTurn: 2,
+      html: '<div class="raw">retry me</div>',
+      at: 1,
+    };
+    const ownPlain: TranscriptMessage = { id: 'u2', own: true, html: '<div class="raw">plain</div>', at: 2 };
+    const assistantWithTurn: TranscriptMessage = {
+      id: 'a1',
+      rewindTurn: 2,
+      html: '<p>reply</p>',
+      at: 3,
+    };
+
+    const host = document.createElement('div');
+    host.innerHTML = messageActionsMarkup('1:u1', ownRewindable, ICONS, false, false);
+    const acts = Array.from(host.querySelectorAll('button')).map((b) => b.getAttribute('data-msg-act'));
+    expect(acts).toEqual(['copy', 'quote', 'rewind', 'more']);
+    const rewindBtn = host.querySelector<HTMLButtonElement>('[data-msg-act="rewind"]')!;
+    expect(rewindBtn.disabled).toBe(false);
+    expect(rewindBtn.title).toBe('Rewind to here');
+    expect(rewindBtn.innerHTML).toContain('ic-rewind');
+
+    host.innerHTML = messageActionsMarkup('1:u1', ownRewindable, ICONS, false, true);
+    const busyBtn = host.querySelector<HTMLButtonElement>('[data-msg-act="rewind"]')!;
+    expect(busyBtn.disabled).toBe(true);
+    expect(busyBtn.title).toContain('turn ends');
+
+    expect(messageActionsMarkup('1:u2', ownPlain, ICONS, false)).not.toContain('data-msg-act="rewind"');
+    expect(messageActionsMarkup('1:a1', assistantWithTurn, ICONS, false)).not.toContain('data-msg-act="rewind"');
+    expect(messageActionsMarkup('0:u1', ownRewindable, ICONS, true)).not.toContain('data-msg-act="rewind"');
+  });
+
   it('supports ArrowLeft, ArrowRight, Home, and End keyboard navigation inside toolbar', () => {
     const host = document.createElement('div');
     host.innerHTML = messageActionsMarkup('1:a1', { id: 'a1', html: '<p>hi</p>', at: 1 }, ICONS, false);
@@ -102,6 +138,41 @@ describe('transcript/message-actions', () => {
 
     handleToolbarKeydown(new KeyboardEvent('keydown', { key: 'Home', cancelable: true }), toolbar);
     expect(document.activeElement).toBe(buttons[0]);
+  });
+
+  it('navigates across rewind button when enabled and skips it when disabled', () => {
+    const ownRewindable: TranscriptMessage = {
+      id: 'u1',
+      own: true,
+      rewindTurn: 2,
+      html: '<div class="raw">hello</div>',
+      at: 1,
+    };
+
+    const host = document.createElement('div');
+    host.innerHTML = messageActionsMarkup('1:u1', ownRewindable, ICONS, false, false);
+    document.body.appendChild(host);
+    const toolbar = host.querySelector<HTMLElement>('.msg-actions')!;
+    const quoteBtn = toolbar.querySelector<HTMLButtonElement>('[data-msg-act="quote"]')!;
+    const rewindBtn = toolbar.querySelector<HTMLButtonElement>('[data-msg-act="rewind"]')!;
+    const moreBtn = toolbar.querySelector<HTMLButtonElement>('[data-msg-act="more"]')!;
+
+    quoteBtn.focus();
+    handleToolbarKeydown(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }), toolbar);
+    expect(document.activeElement).toBe(rewindBtn);
+    handleToolbarKeydown(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }), toolbar);
+    expect(document.activeElement).toBe(moreBtn);
+
+    host.innerHTML = messageActionsMarkup('1:u1', ownRewindable, ICONS, false, true);
+    const busyToolbar = host.querySelector<HTMLElement>('.msg-actions')!;
+    const busyQuote = busyToolbar.querySelector<HTMLButtonElement>('[data-msg-act="quote"]')!;
+    const busyRewind = busyToolbar.querySelector<HTMLButtonElement>('[data-msg-act="rewind"]')!;
+    const busyMore = busyToolbar.querySelector<HTMLButtonElement>('[data-msg-act="more"]')!;
+    expect(busyRewind.disabled).toBe(true);
+
+    busyQuote.focus();
+    handleToolbarKeydown(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }), busyToolbar);
+    expect(document.activeElement).toBe(busyMore);
   });
 
   it('extracts clean plain text from an in-message selection while stripping UI chrome', () => {
