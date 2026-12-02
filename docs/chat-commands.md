@@ -21,6 +21,8 @@ Discord, Slack), and equally usable as plain text everywhere else.
 | `/super <job>` | split a job across agents working in parallel — web UI only, see [Sub-agents](sub-agents.md) |
 | `/btw <question>` | ask something on the side, even mid-turn — answered apart and kept out of the conversation, see [below](#side-questions-btw) |
 | `/fork` | copy this conversation into a new topic beside it, to carry on two ways from here — web UI only, see [below](#forking-a-topic-fork) |
+| `/fork <N>` | copy this conversation truncated after turn N into a new topic beside it — web UI only, see [below](#forking-a-topic-fork) |
+| `/rewind [N]` | rewind this conversation in place to before turn N (conversation only; files on disk are kept), see [below](#rewinding-a-conversation-rewind) |
 
 `/usage` and `/context` sent while the agent is in the middle of a turn are answered by the
 gateway itself — context, cost so far, how long the turn has run — instead of being passed to the
@@ -112,6 +114,12 @@ the same agent, directory, model and effort, the same permission level, and ever
 far — the agent's own copy of its session, not a summary. Carry on in either; neither sees the
 other's turns. It is also in each topic's ⋯ menu as **Fork**.
 
+Pass a turn number (`/fork <N>`) to fork the conversation **truncated after turn N** (keeping turn
+N and discarding later turns in the copy). Turn numbers follow the same 1-based numbering shown in
+the `/fork` receipt (`at turn N`). Truncated `/fork <N>` uses the same anchor mechanism as
+`/rewind` and requires `claude` or `codex` plus a recorded anchor on turn N (turns from before the
+upgrade have no anchor and cannot be used).
+
 ```
 you    /fork
 agent  Forked into fix login (fork) at turn 6: it carries on from everything said here so far,
@@ -139,6 +147,41 @@ that cannot copy a session:
 Only the web UI has a topic list to put the copy in; anywhere else `/fork` says so. Only you can
 fork a topic — no agent can, so an agent cannot open conversations of its own without the
 [sub-agent](sub-agents.md) card.
+
+## Rewinding a conversation (`/rewind`)
+
+`/rewind <N>` rewinds the current conversation **in place** to **before turn N** — discarding turn N
+and every turn after it from the agent's context so you can rephrase and retry without opening a
+new topic. **Files on disk are never reverted** (only the conversation context is rewound; on chat
+platforms, already-sent messages also stay in the chat history).
+
+- `/rewind` (no argument): lists up to the 8 most recent rewindable turns in the current context
+  (turn number, time, and first 60 characters of your message). Platforms with interactive buttons
+  show a clickable menu; others prompt you to send `/rewind <N>`.
+- `/rewind <N>`: rewinds to before turn `N` (1-based turn number in the current context). When `N`
+  is the first turn of the current context (e.g. `/rewind 1`), context is cleared in place (same
+  session effect as `/new`, keeping the same topic). The previous agent session is kept on disk and
+  not deleted.
+- On IM platforms, the gateway replies with a confirmation quoting your original prompt(s) from
+  turn `N` (including any mid-turn messages merged into that turn). In the web UI, messages from
+  turn `N` onward are removed from the transcript and the prompt text is placed back in the composer
+  for editing.
+
+| Harness | `/rewind` & `/fork <N>` |
+|---|---|
+| `claude` | yes (`claude-agent-acp 0.81.0`) |
+| `codex` | yes (`codex-acp 2.5.0`) |
+| `opencode`, `agy`, `gemini`, `dsh`, `custom` | not supported (refused with reason) |
+
+It is refused without side effects when:
+- a turn or background task is currently running in the conversation;
+- the conversation still has unfinished sub-agents;
+- turn `N` is not in the current context (predates `/new` or `/cd`), was already rewound, or its
+  preceding turn has no recorded anchor (turns recorded before the upgrade cannot be used as rewind
+  points);
+- the bound harness does not support truncated fork.
+
+Only a person can trigger `/rewind` — no agent, reverse command, or MCP tool can invoke it.
 
 ## Agent commands
 

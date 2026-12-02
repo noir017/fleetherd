@@ -509,6 +509,8 @@ export interface TurnState {
   handlers: AgentStreamHandlers;
   /** The ACP `messageId` of the main agent's last text chunk, when the harness sends one. */
   textMessageId?: string;
+  /** Concatenated text of all chunks belonging to `textMessageId`, for SHA-256 fork fingerprinting. */
+  textMessageBody?: string;
   /** 'none' start / 'text' streaming body / 'tool' just had a tool. Used for onSegmentBreak. */
   lastSegment: 'none' | 'text' | 'tool';
   /** toolCallId → evolving tool state (accumulated across tool_call ↔ tool_call_update). */
@@ -781,9 +783,20 @@ function ingestText(u: Extract<SessionUpdate, { sessionUpdate: 'agent_message_ch
   const id = typeof u.messageId === 'string' && u.messageId !== '' ? u.messageId : undefined;
   const newMessage = id !== undefined && st.textMessageId !== undefined && id !== st.textMessageId;
   if (st.lastSegment === 'tool' || (st.lastSegment === 'text' && newMessage)) st.handlers.onSegmentBreak();
-  if (id !== undefined) st.textMessageId = id;
+  recordTextAnchor(id, text, st);
   st.lastSegment = 'text';
   st.handlers.onText(text);
+}
+
+function recordTextAnchor(id: string | undefined, text: string, st: TurnState): void {
+  if (id !== undefined && id !== st.textMessageId) {
+    st.textMessageId = id;
+    st.textMessageBody = text;
+    return;
+  }
+  if (st.textMessageId !== undefined) {
+    st.textMessageBody = (st.textMessageBody ?? '') + text;
+  }
 }
 
 /**

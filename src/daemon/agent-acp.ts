@@ -34,7 +34,8 @@ import type {
   SessionModeSelector,
 } from './agent.js';
 import { asUndelivered, ForkRefused, SideQuestionDropped, SideQuestionRefused, TurnFailure } from './agent.js';
-import { forkInto, forkRefusal } from './acp-fork.js';
+import { createHash } from 'node:crypto';
+import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
 import { relayNativeSubagents } from './acp-native-subagents.js';
 import {
   ASYNC_TASK_STOP_METHOD,
@@ -281,6 +282,39 @@ export function createAcpAgentFactory(
       s.dispose();
       sessions.delete(sessionId);
     },
+    async rewindInPlace(
+      conversationId: string,
+      agentId: string,
+      input: { sessionId: string; sessionToken: string; forkPoint: ForkPoint; canCommit?: () => boolean }
+    ): Promise<void> {
+      const def = findAgent(cfg, agentId);
+      if (!def) throw new Error(`unknown agent id: ${agentId} (check the routing and agents config)`);
+      const candidate = new AcpSession(
+        def,
+        socketPath,
+        conversationId,
+        turnTimeoutMs,
+        opts.provisions,
+        store,
+        hasQuotaSource(def) ? quota : undefined,
+        opts.redial,
+        locale,
+        opts.clock,
+        () => cfg.projectInstructions
+      );
+      try {
+        await candidate.forkFrom(input);
+        if (input.canCommit && !input.canCommit()) {
+          throw new ForkRefused('Rewind aborted: conversation became busy while rewinding.');
+        }
+      } catch (e) {
+        candidate.dispose();
+        throw e;
+      }
+      const previous = sessions.get(conversationId);
+      sessions.set(conversationId, candidate);
+      previous?.dispose();
+    },
   };
 }
 
@@ -331,7 +365,7 @@ class AcpSession implements AgentSession {
   private embeddedContext = false;
   private forkSupport: ForkSupport = NO_FORK;
   private forkKnown = false;
-  private forkSeed: string | undefined;
+  private forkSeed: { sessionId: string; forkPoint?: ForkPoint; canCommit?: () => boolean } | undefined;
 
   /** Active `/btw` side questions, keyed by fork session id. */
   private readonly sideAsks = new Map<string, SideAskHandle>();
@@ -565,10 +599,11 @@ class AcpSession implements AgentSession {
 
   private async startAsFork(
     ctx: ClientContext,
-    sourceId: string,
+    seed: { sessionId: string; forkPoint?: ForkPoint; canCommit?: () => boolean },
     mcpServers: () => McpServer[],
     progress: StartupProgress
   ): Promise<void> {
+    const { sessionId: sourceId, forkPoint } = seed;
     const refusal = forkRefusal(this.def.id, this.forkSupport);
     if (refusal) throw new ForkRefused(refusal);
     const forked = await forkInto(ctx, {
@@ -576,6 +611,7 @@ class AcpSession implements AgentSession {
       cwd: this.cwd,
       mcpServers: mcpServers(),
       support: this.forkSupport,
+      ...(forkPoint ? { forkPoint } : {}),
       onStep: (step) => {
         progress.step = step;
       },
@@ -586,6 +622,9 @@ class AcpSession implements AgentSession {
     console.log(`[acp] ${this.conversationId}: started as a fork of ${sourceId} (${forked.session.sessionId})`);
     progress.step = 'session/set_config_option';
     await this.options.reapplyPreferences(ctx, forked.session.sessionId, this.options.initialModelHint());
+    if (seed.canCommit && !seed.canCommit()) {
+      throw new ForkRefused('Rewind aborted: conversation became busy while rewinding.');
+    }
     this.store?.setAgentSession(this.conversationId, this.def.id, forked.session.sessionId);
   }
 
@@ -1277,6 +1316,7 @@ class AcpSession implements AgentSession {
       logWatch.stop();
       unwatchLink();
       fold.stop();
+      emitTurnAnchor(state, handlers);
       this.cleanupTurnState(closePromptWindow);
       this.agyMeter.quotaAfterTurn(handlers, this.cwd);
     }
@@ -1446,11 +1486,20 @@ class AcpSession implements AgentSession {
     return queued.length;
   }
 
-  async forkFrom(input: { sessionId: string; sessionToken: string }): Promise<void> {
+  async forkFrom(input: {
+    sessionId: string;
+    sessionToken: string;
+    forkPoint?: ForkPoint;
+    canCommit?: () => boolean;
+  }): Promise<void> {
     if (this.active || this.starting || this.proc) {
       throw new Error(`agent "${this.def.id}" already has a session here; a fork must be its first`);
     }
-    this.forkSeed = input.sessionId;
+    this.forkSeed = {
+      sessionId: input.sessionId,
+      ...(input.forkPoint ? { forkPoint: input.forkPoint } : {}),
+      ...(input.canCommit ? { canCommit: input.canCommit } : {}),
+    };
     try {
       await this.ensureStarted(input.sessionToken);
     } finally {
@@ -1515,4 +1564,10 @@ class AcpSession implements AgentSession {
     this.stopRedial?.abort();
     this.disposeChild();
   }
+}
+
+function emitTurnAnchor(state: TurnState, handlers: AgentStreamHandlers): void {
+  if (!state.textMessageId) return;
+  const sha256 = `sha256:${createHash('sha256').update(state.textMessageBody ?? '').digest('hex')}`;
+  handlers.onTurnAnchor?.({ messageId: state.textMessageId, sha256 });
 }

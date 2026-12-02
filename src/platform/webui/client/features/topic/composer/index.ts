@@ -184,6 +184,34 @@ class ComposerControllerImpl implements ComposerController {
     }
   }
 
+  setRewoundDraft(content: string, files: readonly ComposerAttachment[] = []): void {
+    const input = this.deps.els.input;
+    const existing = input.value;
+    const next =
+      !existing.trim() || existing === content
+        ? content
+        : !content
+          ? existing
+          : `${content}\n\n${existing}`;
+    input.value = next;
+    const end = next.length;
+    try {
+      input.setSelectionRange(end, end);
+    } catch {
+      // Ignore selection errors when textarea is detached.
+    }
+    if (files.length > 0) {
+      const prevFiles = this.attachments.getFiles();
+      this.attachments.setFiles([...files, ...prevFiles]);
+      this.attachments.renderChips();
+    }
+    this.slashHints.suggest();
+    this.grow();
+    const curTopic = this.deps.getTopic();
+    if (curTopic) this.stashDraft(curTopic);
+    input.focus();
+  }
+
   private appendDictation(into: string, dictated: string): void {
     if (!dictated) return;
     const curTopic = this.deps.getTopic();

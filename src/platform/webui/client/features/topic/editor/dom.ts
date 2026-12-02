@@ -16,6 +16,7 @@ export const DEFAULT_TOPIC_EDITOR_ICONS: TopicEditorIcons = {
   clock: icon('clock'),
   bolt: icon('bolt'),
   undo: icon('undo'),
+  rewind: icon('rewind'),
   fork: icon('fork'),
   power: icon('power'),
   pause: icon('pause'),

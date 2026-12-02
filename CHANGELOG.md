@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **In-place conversation rewind (`/rewind`) and truncated topic fork (`/fork <N>`).** Fixing a
+  misstated turn used to mean either starting over with `/new` or cluttering the sidebar with
+  disposable `/fork` topics. The gateway now records each completed turn's last main-agent ACP
+  `messageId` (plus SHA-256 content fingerprint and occurrence count) in `history.db` and passes
+  `_meta.jetbrains.air.fork` to ACP `session/fork` on `claude` and `codex` so `/rewind <N>` rewinds
+  the conversation in place to before turn `N` (keeping disk files untouched, soft-marking rolled-back
+  turns in `history.db`, and truncating the web UI transcript via a `rewound` SSE event) and
+  `/fork <N>` forks a new topic truncated after turn `N`. Bare `/rewind` lists up to the 8 most
+  recent rewindable turns (as buttons where supported).
+
 ## [3.60.1] - 2026-12-01
 
 ### Fixed

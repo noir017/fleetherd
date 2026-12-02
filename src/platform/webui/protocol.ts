@@ -763,7 +763,20 @@ export type WebEvent =
    * back-off — new, so it carries no resume point and the daemon that answers sends a full sync.
    * It used to stop for good and ask for a reload, which on a phone nobody saw until they typed.
    */
-  | { t: 'bye' };
+  | { t: 'bye' }
+  | RewoundEvent;
+
+/**
+ * Emitted over SSE when `/rewind <N>` truncates a topic in place.
+ */
+export interface RewoundEvent {
+  t: 'rewound';
+  topic: string;
+  fromKey: string;
+  turn: number;
+  text: string;
+  attachments?: readonly unknown[];
+}
 
 /**
  * One topic's state, as `GET api/topic` answers it.
@@ -917,6 +930,8 @@ export interface WebMessage {
    * the diff (`window.openGitWindow`), which is what keeps it off a page without that panel.
    */
   turnChanges?: TurnChangeEntry;
+  /** 1-based turn number when this own message opens a rewindable turn in the current generation. */
+  rewindTurn?: number;
   /**
    * The run of the daemon this message was said in (that run's sync `epoch`), set only on a message
    * kept on disk from an EARLIER run — a topic's transcript, restored at startup.

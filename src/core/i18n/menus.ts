@@ -21,6 +21,7 @@ export const en = {
   cmd_desc_reload: 'Apply an edited config.yaml without restarting the daemon',
   cmd_desc_title: 'Name this topic (it is named automatically otherwise)',
   cmd_desc_fork: 'Copy this conversation into a new topic beside it (web UI)',
+  cmd_desc_rewind: 'Rewind this conversation to before a previous turn (does not touch files)',
   cmd_desc_skills: "List the current agent's own commands",
   cmd_desc_help: 'List the commands this gateway understands',
 
@@ -246,6 +247,37 @@ export const en = {
     '{label} is still reporting on background work here. /fork once it has finished.',
   fork_warn_raced:
     '⚠ {label} started a turn in the original topic while this copy was being made, so the copy may end part-way through that turn. If that matters, delete this topic and /fork again once the turn ends.',
+  fork_invalid_turn: 'Invalid turn number "{raw}". Use a positive integer, e.g. `/fork 2`.',
+  fork_truncated_unsupported:
+    '{label} ({harness}) does not support truncated /fork <turn>. Only claude and codex support forking at a specific turn.',
+  fork_turn_not_found: 'Turn {turn} was not found in this conversation.',
+  fork_turn_wrong_generation: 'Turn {turn} is not in the current context (it predates /new or /cd).',
+  fork_turn_rolled_back: 'Turn {turn} has already been rewound.',
+  fork_turn_no_anchor:
+    'Turn {turn} cannot be used as a fork point because it has no recorded anchor (turns from before the upgrade cannot be used).',
+
+  // Rewind
+  rewind_invalid_turn: 'Invalid turn number "{raw}". Use a positive integer, e.g. `/rewind 2`.',
+  rewind_nothing_yet: 'Nothing to rewind yet: {label} has no conversation here.',
+  rewind_unsupported:
+    '{label} ({harness}) does not support /rewind. Only claude and codex support rewinding.',
+  rewind_failed: 'Could not rewind: {reason}',
+  rewind_busy_turn: '{label} is in the middle of a turn here. Stop it or wait for it to finish before rewinding.',
+  rewind_busy_background: '{label} still has background work running here. Wait for it to finish before rewinding.',
+  rewind_busy_subagents: 'This conversation still has unfinished sub-agents. Wait for them to finish or stop them before rewinding.',
+  rewind_turn_not_found: 'Turn {turn} was not found in this conversation.',
+  rewind_turn_wrong_generation: 'Turn {turn} is not in the current context (it predates /new or /cd).',
+  rewind_turn_rolled_back: 'Turn {turn} has already been rewound.',
+  rewind_turn_no_anchor:
+    'Turn {turn} cannot be used as a rewind point: turn {prevTurn} has no recorded anchor (turns from before the upgrade cannot be used as rewind points).',
+  rewind_success: 'Rewound to before turn {turn}. Files on disk and already-sent messages are unaffected.',
+  rewind_list_empty: 'No rewindable turns in the current context.',
+  rewind_list_header: 'Rewindable turns in the current context (files on disk are kept):',
+  rewind_list_hint: 'Send `/rewind <turn>` to rewind to before that turn.',
+  rewind_menu_header: 'Choose a turn to rewind to before it (files on disk are kept):',
+  rewind_menu_expired: 'That rewind menu has expired — send `/rewind` again.',
+  rewind_menu_cancelled: 'Rewind cancelled.',
+  rewind_menu_cancel_btn: 'Cancel',
 
   // Session options
   opt_start_failed: 'Could not start {agent} to ask for its settings:\n{error}',
@@ -279,6 +311,7 @@ export const zhCN: DictOf<typeof en> = {
   cmd_desc_reload: '在不重启网关的情况下应用修改后的 config.yaml',
   cmd_desc_title: '为当前话题命名（未设置时将自动命名）',
   cmd_desc_fork: '将当前会话复刻为同级新话题（Web UI）',
+  cmd_desc_rewind: '将对话回退到指定轮次之前（不还原磁盘文件）',
   cmd_desc_skills: '列出当前 Agent 的专属技能与命令',
   cmd_desc_help: '列出此网关支持的所有命令',
 
@@ -488,6 +521,34 @@ export const zhCN: DictOf<typeof en> = {
     '{label} 仍在此汇报后台任务。请在完成后使用 /fork。',
   fork_warn_raced:
     '⚠ 在创建副本的过程中，{label} 在原话题中开启了新一轮对话，因此副本可能只截取到了该轮次的部分内容。如需完整内容，可删除此话题并在原话题对话结束后重新运行 /fork。',
+  fork_invalid_turn: '无效的轮次号“{raw}”。请提供正整数，例如 `/fork 2`。',
+  fork_truncated_unsupported:
+    '{label}（{harness}）不支持按轮次截断分叉 `/fork <轮次>`。目前仅 claude 和 codex 支持。',
+  fork_turn_not_found: '当前会话中未找到第 {turn} 轮。',
+  fork_turn_wrong_generation: '第 {turn} 轮不在当前上下文中（它属于 /new 或 /cd 之前的会话）。',
+  fork_turn_rolled_back: '第 {turn} 轮已经被回退过，无法作为分叉点。',
+  fork_turn_no_anchor: '第 {turn} 轮没有记录锚点（升级前的轮次不能作为分叉点）。',
+
+  // 回退
+  rewind_invalid_turn: '无效的轮次号“{raw}”。请提供正整数，例如 `/rewind 2`。',
+  rewind_nothing_yet: '暂无内容可回退：{label} 在此尚无会话。',
+  rewind_unsupported: '{label}（{harness}）不支持 /rewind。目前仅 claude 和 codex 支持回退。',
+  rewind_failed: '无法回退：{reason}',
+  rewind_busy_turn: '{label} 正在执行本轮对话。请等待结束或先 /stop 再回退。',
+  rewind_busy_background: '{label} 仍有后台任务未结束，请完成后再回退。',
+  rewind_busy_subagents: '此会话派出的子代理还有未结束的任务，请等待结束或先停止后再回退。',
+  rewind_turn_not_found: '当前会话中未找到第 {turn} 轮。',
+  rewind_turn_wrong_generation: '第 {turn} 轮不在当前上下文中（它属于 /new 或 /cd 之前的会话）。',
+  rewind_turn_rolled_back: '第 {turn} 轮已经被回退过。',
+  rewind_turn_no_anchor: '无法回退到第 {turn} 轮之前：上一轮（第 {prevTurn} 轮）没有记录锚点，升级前的轮次不能作为回退点。',
+  rewind_success: '已回退到第 {turn} 轮之前，磁盘文件和已发出的消息不受影响',
+  rewind_list_empty: '当前上下文中没有可回退的轮次。',
+  rewind_list_header: '当前上下文中可回退的轮次（不还原磁盘文件）：',
+  rewind_list_hint: '发送 `/rewind <轮次号>` 可回退到该轮之前。',
+  rewind_menu_header: '选择要回退到的轮次（将丢弃该轮及之后对话，磁盘文件不受影响）：',
+  rewind_menu_expired: '该回退菜单已过期，请重新发送 `/rewind`。',
+  rewind_menu_cancelled: '已取消回退。',
+  rewind_menu_cancel_btn: '取消',
 
   // 会话选项
   opt_start_failed: '无法启动 {agent} 以获取其设置：\n{error}',

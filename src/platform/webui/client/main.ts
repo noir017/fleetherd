@@ -15,7 +15,7 @@ import { createStatusNotifyBridge } from './features/status/notify-bridge.js';
 import type { StatusNotifyBridge, StatusPluginError } from './features/status/types.js';
 import { TERMINAL_TOGGLE_COMMAND } from './features/terminal/plugin.js';
 import type { LocalBubbleMessage } from './features/topic/composer/index.js';
-import type { ComposerTopicStatusBridge } from './features/topic/composer/types.js';
+import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
 import type { TopicEditorElements, TopicEditorHandle } from './features/topic/editor/index.js';
 import { stClock } from './features/topic/status/index.js';
 import type { HandoffAction, LaunchChoice, TranscriptMessage, WorkdirScreen } from './features/topic/transcript/index.js';
@@ -736,6 +736,12 @@ async function forkTopic(rt: AppRuntime, id: string): Promise<void> {
   await post('api/send', { topic: id, text: '/fork', nonce }, 0);
 }
 
+async function rewindTopic(rt: AppRuntime, id: string, turn: number): Promise<void> {
+  if (!id || !Number.isFinite(turn) || turn <= 0) return;
+  const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  await post('api/send', { topic: id, text: `/rewind ${turn}`, nonce }, 0);
+}
+
 function buildTopicEditorDeps(rt: AppRuntime) {
   return {
     transcriptDeps: (els: TopicEditorElements, getTopicId: () => string) =>
@@ -1226,6 +1232,7 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
         shell.setPartVisible('sidebar', !shell.isPartVisible('sidebar'));
       },
       onForkTopic: (id) => void forkTopic(rt, id),
+      onRewindTopic: (id, turn) => void rewindTopic(rt, id, turn),
       onPromoteTopic: (id) => {
         void post('api/topics/promote', { topic: id }, 0);
       },
@@ -1828,6 +1835,80 @@ function handleResumedEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'resumed'
   rt.registry.refreshActivityBadges();
 }
 
+function extractComposerAttachments(list: readonly unknown[] | undefined): ComposerAttachment[] {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const out: ComposerAttachment[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<ComposerAttachment>;
+    if (
+      typeof rec.name === 'string' &&
+      rec.name &&
+      typeof rec.mime === 'string' &&
+      typeof rec.data === 'string' &&
+      rec.data
+    ) {
+      out.push({ name: rec.name, mime: rec.mime, data: rec.data });
+    }
+  }
+  return out;
+}
+
+function resolveRewoundFromKey(fromKey: string | undefined, epoch: number): string {
+  if (typeof fromKey !== 'string' || !fromKey) return '';
+  return fromKey.includes(':') ? fromKey : `${epoch}:${fromKey}`;
+}
+
+function syncRewoundReadState(
+  rt: AppRuntime,
+  targetTopic: string,
+  refSession: TopicEditorSession,
+  dropped: number,
+): void {
+  const cur = topicById(rt.state, targetTopic);
+  const remaining =
+    refSession.hasMore && typeof cur?.msgCount === 'number'
+      ? Math.max(0, cur.msgCount - dropped)
+      : countLoadedMessages(refSession);
+  if (cur && typeof cur.msgCount === 'number') {
+    cur.msgCount = Math.min(cur.msgCount, remaining);
+  }
+  if (visibleTopicIds(rt).includes(targetTopic)) {
+    rt.readsService.setCount(targetTopic, remaining);
+    return;
+  }
+  const prevRead = rt.readsService.getCount(targetTopic);
+  if (prevRead !== undefined && prevRead > remaining) {
+    rt.readsService.setCount(targetTopic, remaining);
+  }
+}
+
+function handleRewoundEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'rewound' }>): void {
+  const { state } = rt;
+  const targetTopic = eventTargetTopic(state, ev.topic);
+  if (!targetTopic) return;
+  const fromKey = resolveRewoundFromKey(ev.fromKey, state.epoch);
+  const sessions = sessionsForTopic(state, targetTopic);
+  if (sessions.length === 0) {
+    rt.cacheService.forget(targetTopic);
+    rt.cacheService.drop(targetTopic);
+    return;
+  }
+  let dropped = 0;
+  for (const s of sessions) {
+    if (fromKey) {
+      const n = s.editor?.transcript?.truncateFrom(fromKey) ?? 0;
+      if (n > dropped) dropped = n;
+    }
+  }
+  syncRewoundReadState(rt, targetTopic, sessions[0]!, dropped);
+  const focused = focusedSession(state);
+  const composerSession = focused && focused.topicId === targetTopic ? focused : sessions[0];
+  const files = extractComposerAttachments(ev.attachments);
+  composerSession?.editor?.composer?.setRewoundDraft(ev.text ?? '', files);
+  rt.cacheService.scheduleSave(targetTopic);
+}
+
 function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
   const ev = raw as unknown as WebEvent;
   if (typeof ev.t === 'string' && ev.t.startsWith('plugin:')) {
@@ -1881,6 +1962,7 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
     topics: () => handleTopicsEvent(rt, ev as Extract<WebEvent, { t: 'topics' }>),
     'topic-rows': () => handleTopicsEvent(rt, ev as Extract<WebEvent, { t: 'topic-rows' }>),
     resumed: () => handleResumedEvent(rt, ev as Extract<WebEvent, { t: 'resumed' }>),
+    rewound: () => handleRewoundEvent(rt, ev as Extract<WebEvent, { t: 'rewound' }>),
     bye: () => {},
   };
   handlers[ev.t]?.();

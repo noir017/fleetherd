@@ -15,6 +15,7 @@ export const codexProfile: HarnessProfile = {
   gatewayEnvVar: 'OPENAI_BASE_URL',
   // PATH command (@agentclientprotocol/codex-acp), not bundled (~284 MB native binary).
   launch: (def) => ({ command: 'codex-acp', args: [...def.args] }),
+  supportsTruncatedFork: true,
   reviewIsolation: {
     kind: 'acp',
     build: (def, base) => {

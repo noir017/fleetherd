@@ -1,6 +1,9 @@
 import type { ActiveSession, ClientContext } from '@agentclientprotocol/sdk';
 import type { McpServer, SessionConfigOption, SessionModeState } from '@agentclientprotocol/sdk';
 import type { ForkSupport } from './acp-side-question.js';
+import type { ForkPoint } from './agent.js';
+
+export type { ForkPoint };
 
 /**
  * `/fork` over ACP: a new topic whose session starts as a copy of another topic's, and is kept.
@@ -61,10 +64,38 @@ export interface ForkedSession {
  */
 export async function forkInto(
   ctx: ClientContext,
-  a: { sourceId: string; cwd: string; mcpServers: McpServer[]; support: ForkSupport; onStep(step: 'session/fork' | 'session/resume'): void }
+  a: {
+    sourceId: string;
+    cwd: string;
+    mcpServers: McpServer[];
+    support: ForkSupport;
+    forkPoint?: ForkPoint;
+    onStep(step: 'session/fork' | 'session/resume'): void;
+  }
 ): Promise<ForkedSession> {
   a.onStep('session/fork');
-  const forked = await ctx.request('session/fork', { sessionId: a.sourceId, cwd: a.cwd, mcpServers: a.mcpServers });
+  const forkMeta = a.forkPoint
+    ? {
+        _meta: {
+          jetbrains: {
+            air: {
+              fork: {
+                version: 1,
+                messageId: a.forkPoint.messageId,
+                ...(a.forkPoint.messageFingerprint ? { messageFingerprint: a.forkPoint.messageFingerprint } : {}),
+                ...(a.forkPoint.messageOccurrence !== undefined ? { messageOccurrence: a.forkPoint.messageOccurrence } : {}),
+              },
+            },
+          },
+        },
+      }
+    : {};
+  const forked = await ctx.request('session/fork', {
+    sessionId: a.sourceId,
+    cwd: a.cwd,
+    mcpServers: a.mcpServers,
+    ...forkMeta,
+  });
   // attachSession is TS-private on ClientContext but stable at runtime, as agent-acp.ts already
   // relies on for session/load.
   const session = (ctx as unknown as { attachSession(r: { sessionId: string }): ActiveSession }).attachSession(forked);

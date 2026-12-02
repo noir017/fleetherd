@@ -1,6 +1,6 @@
 import type { AgentDef } from '../config/schema.js';
 import { agentDisplayName, findAgent } from '../config/schema.js';
-import { localeOf } from '../core/i18n/index.js';
+import { localeOf, type Locale } from '../core/i18n/index.js';
 import { tMenus } from '../core/i18n/menus.js';
 import { addressOf, type ConversationAddress, type ConversationRef } from '../core/conversation.js';
 import {
@@ -58,12 +58,19 @@ import type {
   StatusOption,
   StatusPermissions,
 } from '../types.js';
-import { forkRefusal } from './acp-fork.js';
+import {
+  formatRewindReceipt,
+  REWIND_LIST_LIMIT,
+  rewindListText,
+} from '../core/rewind-menu.js';
+import type { HistoryRewindAnchor, HistoryRewindPlan } from '../history/store.js';
+import { forkRefusal, type ForkPoint } from './acp-fork.js';
 import { NO_FORK } from './acp-side-question.js';
 import { ForkRefused, type AgentSession } from './agent.js';
 import { resolveAgentCwd } from './agent-common.js';
 import type { ConversationContext, ConversationState } from './conversation-context.js';
 import type { ConversationHistory } from './conversation-history.js';
+import { HARNESS_PROFILES } from './harness/index.js';
 import { remoteHosts } from './remote-hosts.js';
 import { resolveAgent, routeInputFromRef } from './routing.js';
 import { statusOptions } from './status-board.js';
@@ -88,6 +95,8 @@ type RemoteListingCache =
 export class ConversationControls {
   /** Naming calls in flight: the store gate cannot cover the seconds before the platform accepts a rename. */
   private readonly namingInFlight = new Set<ConversationId>();
+  /** Conversations currently executing `/rewind` in place; prevents concurrent rewinds on the same lane. */
+  private readonly rewinding = new Set<ConversationId>();
   /** Cached remote directory listings keyed by `<host>\0<dir>` (shared across agents on the same host). */
   private readonly remoteScans = new Map<string, RemoteListingCache>();
   /** Coalesces concurrent remote `listDir` RPCs for the same `<host>\0<dir>`. */
@@ -238,7 +247,8 @@ export class ConversationControls {
     key: ConversationId,
     msg: InboundMessage,
     address: ConversationAddress,
-    fallbackAgent: string
+    fallbackAgent: string,
+    targetTurn?: number
   ): Promise<string> {
     const locale = localeOf(this.ctx.config);
     const platformId = msg.conversation.platform;
@@ -246,9 +256,16 @@ export class ConversationControls {
     const forkThread = adapter?.topics?.forkThread;
     if (!forkThread) return tMenus(locale, 'fork_web_only');
     const agentId = this.ctx.boundAgentFor(key, fallbackAgent);
-    const label = agentDisplayName(findAgent(this.ctx.config, agentId), agentId);
+    const def = findAgent(this.ctx.config, agentId);
+    const label = agentDisplayName(def, agentId);
     if (!this.ctx.store?.agentSession(key, agentId)) {
       return tMenus(locale, 'fork_nothing_yet', { label });
+    }
+    let forkPoint: ForkPoint | undefined;
+    if (targetTurn !== undefined) {
+      const resolved = this.resolveForkPoint(key, targetTurn, label, def, locale);
+      if (!resolved.ok) return resolved.refusal;
+      forkPoint = resolved.forkPoint;
     }
     const session = this.ctx.agents.getOrCreate(key, agentId);
     if (!session.forkFrom) return tMenus(locale, 'fork_unsupported', { label });
@@ -257,7 +274,48 @@ export class ConversationControls {
     // Read again: a source whose stored session could not be reloaded just now has a fresh one.
     const sourceId = this.ctx.store?.agentSession(key, agentId);
     if (!sourceId) return tMenus(locale, 'fork_nothing_yet', { label });
-    return this.makeFork({ key, address, platformId, forkThread, agentId, label, sourceId });
+    return this.makeFork({
+      key,
+      address,
+      platformId,
+      forkThread,
+      agentId,
+      label,
+      sourceId,
+      ...(forkPoint ? { forkPoint } : {}),
+      ...(targetTurn !== undefined ? { targetTurn } : {}),
+    });
+  }
+
+  private resolveForkPoint(
+    key: ConversationId,
+    targetTurn: number,
+    label: string,
+    def: AgentDef | undefined,
+    locale: Locale
+  ): { ok: true; forkPoint: ForkPoint } | { ok: false; refusal: string } {
+    if (!def || HARNESS_PROFILES[def.harness].supportsTruncatedFork !== true) {
+      return {
+        ok: false,
+        refusal: tMenus(locale, 'fork_truncated_unsupported', { label, harness: def?.harness ?? 'unknown' }),
+      };
+    }
+    const generation = this.ctx.store?.conversationGeneration?.(key) ?? 0;
+    const res = this.ctx.history?.forkPointForTurn(key, targetTurn, generation);
+    if (!res || !res.ok) {
+      const reason = res?.reason ?? 'not-found';
+      if (reason === 'wrong-generation') {
+        return { ok: false, refusal: tMenus(locale, 'fork_turn_wrong_generation', { turn: targetTurn }) };
+      }
+      if (reason === 'already-rolled-back') {
+        return { ok: false, refusal: tMenus(locale, 'fork_turn_rolled_back', { turn: targetTurn }) };
+      }
+      if (reason === 'no-anchor') {
+        return { ok: false, refusal: tMenus(locale, 'fork_turn_no_anchor', { turn: targetTurn }) };
+      }
+      return { ok: false, refusal: tMenus(locale, 'fork_turn_not_found', { turn: targetTurn }) };
+    }
+    return { ok: true, forkPoint: toForkPoint(res.anchor) };
   }
 
   private async makeFork(f: {
@@ -268,10 +326,12 @@ export class ConversationControls {
     agentId: string;
     label: string;
     sourceId: string;
+    forkPoint?: ForkPoint;
+    targetTurn?: number;
   }): Promise<string> {
-    const { key, address, platformId, forkThread, agentId, label, sourceId } = f;
+    const { key, address, platformId, forkThread, agentId, label, sourceId, forkPoint, targetTurn } = f;
     const locale = localeOf(this.ctx.config);
-    const turn = this.history.lastTurnOf(key);
+    const turn = targetTurn ?? this.history.lastTurnOf(key);
     let opened: Awaited<ReturnType<typeof forkThread>>;
     try {
       opened = await forkThread(address, turn !== undefined ? { turn } : {});
@@ -288,7 +348,11 @@ export class ConversationControls {
     try {
       const fork = this.ctx.agents.getOrCreate(conv.key, agentId);
       if (!fork.forkFrom) throw new Error(`${label} cannot start a session as a copy`);
-      await fork.forkFrom({ sessionId: sourceId, sessionToken: this.ctx.tokens.tokenFor(conv.key) });
+      await fork.forkFrom({
+        sessionId: sourceId,
+        sessionToken: this.ctx.tokens.tokenFor(conv.key),
+        ...(forkPoint ? { forkPoint } : {}),
+      });
     } catch (e) {
       // Nothing of the copy exists, so neither should a topic that says it is one.
       this.ctx.agents.dispose(conv.key);
@@ -296,13 +360,194 @@ export class ConversationControls {
       this.ctx.store?.clear(conv.key);
       opened.discard();
       console.warn(`[fork] ${key} (${agentId}): ${e instanceof Error ? e.message : e}`);
-      return e instanceof ForkRefused ? e.message : tMenus(locale, 'fork_failed', { reason: e instanceof Error ? e.message : String(e) });
+      return forkFailureText(e, locale);
     }
     console.log(`[fork] ${key} (${agentId}) → ${conv.key} at turn ${turn ?? '?'}`);
-    this.warnIfForkRaced(key, turn, platformId, opened.address, label);
-    const link = opened.address.thread ? `[${subjectOf(opened.title)}](?t=${opened.address.thread})` : `"${opened.title}"`;
-    const at = turn !== undefined ? tMenus(locale, 'fork_at_turn', { turn }) : '';
-    return tMenus(locale, 'fork_success', { link, at });
+    if (targetTurn === undefined) this.warnIfForkRaced(key, turn, platformId, opened.address, label);
+    return formatForkSuccess(opened, turn, locale);
+  }
+
+  // ───────────────────────────── `/rewind` ─────────────────────────────
+
+  /**
+   * `/rewind` (list/menu) or `/rewind <N>` (in-place conversation-only rewind to before turn N).
+   * Returns undefined when the web UI handled truncation silently or when a button menu was posted.
+   */
+  async rewindAndReport(
+    key: ConversationId,
+    conv: ConversationRef,
+    address: ConversationAddress,
+    fallbackAgent: string,
+    targetTurn?: number
+  ): Promise<string | undefined> {
+    const locale = localeOf(this.ctx.config);
+    const agentId = this.ctx.boundAgentFor(key, fallbackAgent);
+    const def = findAgent(this.ctx.config, agentId);
+    const label = agentDisplayName(def, agentId);
+    if (!def || HARNESS_PROFILES[def.harness].supportsTruncatedFork !== true) {
+      return tMenus(locale, 'rewind_unsupported', { label, harness: def?.harness ?? 'unknown' });
+    }
+    const generation = this.ctx.store?.conversationGeneration?.(key) ?? 0;
+    if (targetTurn === undefined) {
+      return this.listOrShowRewindMenu(key, conv, generation, locale);
+    }
+    const busy = this.rewindBusyRefusal(key, label, locale);
+    if (busy) return busy;
+    const plan = this.ctx.history?.planRewind(key, targetTurn, generation);
+    if (!plan || !plan.ok) return this.rewindPlanRefusal(plan, targetTurn, locale);
+    if (plan.kind === 'clear') {
+      return this.executeRewindClear(key, address, conv.platform, targetTurn, plan.generation, plan.userText, label, locale);
+    }
+    return this.executeRewindTruncate(
+      key,
+      address,
+      conv.platform,
+      agentId,
+      label,
+      def,
+      targetTurn,
+      plan.generation,
+      plan.anchor,
+      plan.userText,
+      locale
+    );
+  }
+
+  private listOrShowRewindMenu(
+    key: ConversationId,
+    conv: ConversationRef,
+    generation: number,
+    locale: Locale
+  ): string | undefined {
+    const turns = this.ctx.history?.listRewindableTurns(key, generation, REWIND_LIST_LIMIT) ?? [];
+    if (turns.length === 0) return tMenus(locale, 'rewind_list_empty');
+    const adapter = this.ctx.platforms.get(conv.platform);
+    if (adapter?.capabilities.buttons && this.ctx.hooks?.onRewindMenuRequest) {
+      this.ctx.hooks.onRewindMenuRequest(key, conv, turns);
+      return undefined;
+    }
+    return rewindListText(turns, locale);
+  }
+
+  private rewindBusyRefusal(
+    key: ConversationId,
+    label: string,
+    locale: Locale,
+    opts?: { ignoreRewinding?: boolean }
+  ): string | undefined {
+    if (!opts?.ignoreRewinding && this.rewinding.has(key)) return tMenus(locale, 'rewind_busy_turn', { label });
+    if (this.ctx.isBusy(key)) return tMenus(locale, 'rewind_busy_turn', { label });
+    if (this.ctx.agents.peek(key)?.backgroundActive?.()) return tMenus(locale, 'rewind_busy_background', { label });
+    if (this.ctx.hooks?.hasActiveSubAgents?.(key)) return tMenus(locale, 'rewind_busy_subagents');
+    return undefined;
+  }
+
+  private rewindPlanRefusal(
+    plan: Extract<HistoryRewindPlan, { ok: false }> | undefined,
+    targetTurn: number,
+    locale: Locale
+  ): string {
+    const reason = plan?.reason ?? 'not-found';
+    if (reason === 'wrong-generation') return tMenus(locale, 'rewind_turn_wrong_generation', { turn: targetTurn });
+    if (reason === 'already-rolled-back') return tMenus(locale, 'rewind_turn_rolled_back', { turn: targetTurn });
+    if (reason === 'no-anchor') {
+      return tMenus(locale, 'rewind_turn_no_anchor', { turn: targetTurn, prevTurn: plan?.prevTurn ?? targetTurn - 1 });
+    }
+    return tMenus(locale, 'rewind_turn_not_found', { turn: targetTurn });
+  }
+
+  private async executeRewindClear(
+    key: ConversationId,
+    address: ConversationAddress,
+    platformId: string,
+    targetTurn: number,
+    generation: number,
+    userText: string,
+    label: string,
+    locale: Locale
+  ): Promise<string | undefined> {
+    this.rewinding.add(key);
+    try {
+      // Yield one microtask so WebRoom.deliverSubmit finishes posting the `/rewind 1` command before truncation.
+      await Promise.resolve();
+      const busy = this.rewindBusyRefusal(key, label, locale, { ignoreRewinding: true });
+      if (busy) return busy;
+      this.ctx.hooks?.cancelPendingAsks?.(key, 'rewound');
+      this.ctx.hooks?.cancelPendingVoice?.(key, 'rewound');
+      this.ctx.conversations.get(key)?.merger.dropKept();
+      this.ctx.resetConversation(key, { keepRewindMarkers: true });
+      this.ctx.history?.markTurnsRolledBack(key, generation, targetTurn, this.ctx.clock.now());
+      console.log(`[rewind] ${key}: cleared context to before turn ${targetTurn}`);
+      return this.deliverRewindOutcome(platformId, address, targetTurn, userText, locale, true);
+    } finally {
+      this.rewinding.delete(key);
+    }
+  }
+
+  private async executeRewindTruncate(
+    key: ConversationId,
+    address: ConversationAddress,
+    platformId: string,
+    agentId: string,
+    label: string,
+    def: AgentDef,
+    targetTurn: number,
+    generation: number,
+    anchor: HistoryRewindAnchor,
+    userText: string,
+    locale: Locale
+  ): Promise<string | undefined> {
+    const sourceId = this.ctx.store?.agentSession(key, agentId);
+    if (!sourceId) return tMenus(locale, 'rewind_nothing_yet', { label });
+    if (!this.ctx.agents.rewindInPlace) {
+      return tMenus(locale, 'rewind_unsupported', { label, harness: def.harness });
+    }
+    this.rewinding.add(key);
+    try {
+      try {
+        await this.ctx.agents.rewindInPlace(key, agentId, {
+          sessionId: sourceId,
+          sessionToken: this.ctx.tokens.tokenFor(key),
+          forkPoint: toForkPoint(anchor),
+          canCommit: () => this.rewindBusyRefusal(key, label, locale, { ignoreRewinding: true }) === undefined,
+        });
+      } catch (e) {
+        const busy = this.rewindBusyRefusal(key, label, locale, { ignoreRewinding: true });
+        if (busy) return busy;
+        console.warn(`[rewind] ${key} (${agentId}) to before turn ${targetTurn}: ${e instanceof Error ? e.message : e}`);
+        return e instanceof ForkRefused
+          ? e.message
+          : tMenus(locale, 'rewind_failed', { reason: e instanceof Error ? e.message : String(e) });
+      }
+      const busyAfter = this.rewindBusyRefusal(key, label, locale, { ignoreRewinding: true });
+      if (busyAfter) return busyAfter;
+      this.ctx.hooks?.cancelPendingAsks?.(key, 'rewound');
+      this.ctx.hooks?.cancelPendingVoice?.(key, 'rewound');
+      this.ctx.conversations.get(key)?.merger.dropKept();
+      const state = this.ctx.conversations.get(key);
+      if (state) this.ctx.forgetUsage(key, state);
+      this.ctx.history?.markTurnsRolledBack(key, generation, targetTurn, this.ctx.clock.now());
+      console.log(`[rewind] ${key} (${agentId}): rewound to before turn ${targetTurn}`);
+      return this.deliverRewindOutcome(platformId, address, targetTurn, userText, locale, false);
+    } finally {
+      this.rewinding.delete(key);
+    }
+  }
+
+  private deliverRewindOutcome(
+    platformId: string,
+    address: ConversationAddress,
+    targetTurn: number,
+    userText: string,
+    locale: Locale,
+    clearMarkersOnMiss: boolean
+  ): string | undefined {
+    const workbench = this.ctx.platforms.get(platformId)?.workbench;
+    if (workbench?.rewindTopic) {
+      if (workbench.rewindTopic(address, targetTurn, userText)) return undefined;
+      if (clearMarkersOnMiss) workbench.clearRewindTurns?.(address);
+    }
+    return formatRewindReceipt(targetTurn, userText, locale);
   }
 
   /**
@@ -1003,7 +1248,11 @@ export class ConversationControls {
       this.ctx.forgetUsage(id, state);
     }
     const lane = this.ctx.laneFor(id);
-    if (lane) this.ctx.platforms.get(lane.platformId)?.workbench?.refreshWorkdir(lane.address);
+    if (lane) {
+      const wb = this.ctx.platforms.get(lane.platformId)?.workbench;
+      wb?.refreshWorkdir(lane.address);
+      wb?.clearRewindTurns?.(lane.address);
+    }
     console.log(`[workdir] ${id} → ${path} (agent ${agentId}; every session id dropped)`);
     return { kind: 'applied', path };
   }
@@ -1038,6 +1287,14 @@ export class ConversationControls {
   }
 }
 
+function toForkPoint(anchor: HistoryRewindAnchor): ForkPoint {
+  return {
+    messageId: anchor.messageId,
+    ...(anchor.sha256 ? { messageFingerprint: anchor.sha256 } : {}),
+    ...(anchor.occurrence !== undefined ? { messageOccurrence: anchor.occurrence } : {}),
+  };
+}
+
 /** A session's own settings, or undefined when it has none: an empty list is no answer. */
 function nonEmpty(options: SessionOption[] | undefined): SessionOption[] | undefined {
   return options && options.length > 0 ? options : undefined;
@@ -1058,4 +1315,18 @@ function peekOptionStatus(
     ...(fresh && kind.defaultValue !== undefined ? { value: kind.defaultValue } : {}),
     ...(fresh && kind.defaultNote ? { note: kind.defaultNote } : {}),
   };
+}
+
+function forkFailureText(e: unknown, locale: Locale): string {
+  return e instanceof ForkRefused ? e.message : tMenus(locale, 'fork_failed', { reason: e instanceof Error ? e.message : String(e) });
+}
+
+function formatForkSuccess(
+  opened: { address: ConversationAddress; title: string },
+  turn: number | undefined,
+  locale: Locale
+): string {
+  const link = opened.address.thread ? `[${subjectOf(opened.title)}](?t=${opened.address.thread})` : `"${opened.title}"`;
+  const at = turn !== undefined ? tMenus(locale, 'fork_at_turn', { turn }) : '';
+  return tMenus(locale, 'fork_success', { link, at });
 }

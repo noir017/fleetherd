@@ -25,7 +25,7 @@ import type {
 import type { PlatformAdapter } from '../platform/adapter.js';
 import { SubagentCards } from './subagent-cards.js';
 import { commandSurface } from './delegation-surface.js';
-import type { AgentFactory, AgentImage, AgentSession, AgentStreamHandlers, AgentUsage, FollowUpSink, TurnFile, TurnImage } from './agent.js';
+import type { AgentFactory, AgentImage, AgentSession, AgentStreamHandlers, AgentUsage, FollowUpSink, TurnAnchor, TurnFile, TurnImage } from './agent.js';
 import { promptUndelivered } from './agent.js';
 import { promptIdOf } from './failed-input.js';
 import { retryButtons } from '../core/turn-retry.js';
@@ -386,6 +386,8 @@ export interface TurnRunnerDeps {
    */
   beginHistoryTurn?(id: ConversationId, start: HistoryTurnStart): HistoryTurnRef | undefined;
   endHistoryTurn?(turnId: number | undefined, end: HistoryTurnEnd): void;
+  /** Whether `turnSeq` in `id` can currently be used as a rewind point (sets `rewindTurn` on Web UI own message). */
+  canRewindTurn?(id: ConversationId, turnSeq: number): boolean;
   /**
    * File one fact of this turn in the conversation library (`src/history/`): the prompt, a tool
    * line, the reply.
@@ -777,9 +779,19 @@ export class TurnRunner {
     });
     const turnId = turnIdOf(historyTurn);
     const turnSeq = turnSeqOf(historyTurn);
+    if (trigger === 'person' && turnSeq !== undefined && own[0]?.messageId && this.deps.canRewindTurn?.(conversationId, turnSeq)) {
+      platform.workbench?.markRewindTurn?.(address, own[0].messageId, turnSeq);
+    }
     // Everything that turns agent events into messages in this lane. Shared with the follow-up
     // path (see followUpSink) so out-of-turn output renders exactly like in-turn output.
     const render = this.beginRender(conversationId, platform, address, historyKind, turnId);
+    let turnAnchor: TurnAnchor | undefined;
+    const turnHandlers: AgentStreamHandlers = {
+      ...render.handlers,
+      onTurnAnchor: (anchor) => {
+        turnAnchor = anchor;
+      },
+    };
     const ref = render.ref;
     // The library keeps the prompt WITHOUT the inlined attachment text — the file names, not
     // what was in the files. `mergePrompt` is the same text minus the attachment block.
@@ -830,7 +842,7 @@ export class TurnRunner {
             model: this.deps.getModelOverride(conversationId),
             ...(commandSurface(platform).nested ? { topic: formatTarget(platformId, address) } : {}),
           },
-          render.handlers
+          turnHandlers
         );
       }
       if (stopped()) {
@@ -877,7 +889,10 @@ export class TurnRunner {
       this.reportEnd(conversationId, withTurn(end, historyTurn));
       // The permanent record, in every way out — including the failure path that rethrows above,
       // which is why this is in the finally rather than after the try.
-      this.endHistoryTurn(turnId, historyEndOf(end, this.clock.now()));
+      this.endHistoryTurn(turnId, {
+        ...historyEndOf(end, this.clock.now()),
+        ...(end.kind === 'done' && turnAnchor ? { anchor: turnAnchor } : {}),
+      });
       // And what the turn changed on disk. Last, and not awaited: the reply has already been
       // flushed and reported, and a slow end snapshot must not hold any of that open.
       if (changes) this.endTurnChanges(changes, ref.lastRef);

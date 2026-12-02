@@ -24,6 +24,19 @@ import type { PromptImageType } from '../core/attachment-ingest.js';
 // SessionModeSelector for core/settings.ts.
 export type { EffortSelector, ModelSelector, SessionModeSelector, SteerOutcome };
 
+/** Truncation point passed to ACP `session/fork` via `_meta.jetbrains.air.fork` (inclusive of this assistant message). */
+export interface ForkPoint {
+  messageId: string;
+  messageFingerprint?: string;
+  messageOccurrence?: number;
+}
+
+/** Main agent's last assistant text anchor reported at turn end for `/rewind` and `/fork <N>`. */
+export interface TurnAnchor {
+  messageId: string;
+  sha256?: string;
+}
+
 /**
  * Thin wrapper over the agent runtime (ACP implementation in agent-acp.ts). One AgentSession per session
  * key, context retained across turns. Under the ACP resident process the token is a per-session stable
@@ -145,6 +158,8 @@ export interface AgentStreamHandlers {
    * absent, a thought is dropped where it is read and nothing else about the turn changes.
    */
   onThought?(delta: string): void;
+  /** Main agent's last text message anchor for rewind / truncated fork, emitted at turn end. */
+  onTurnAnchor?(anchor: TurnAnchor): void;
 }
 
 /** One picture an agent sent back (AgentStreamHandlers.onImage). */
@@ -414,7 +429,12 @@ export interface AgentSession {
    * Rejects with ForkRefused when the agent declares no fork, and with an ordinary error when the
    * fork could not be made. Optional: a runtime with no notion of it omits it, and `/fork` says so.
    */
-  forkFrom?(input: { sessionId: string; sessionToken: string }): Promise<void>;
+  forkFrom?(input: {
+    sessionId: string;
+    sessionToken: string;
+    forkPoint?: ForkPoint;
+    canCommit?: () => boolean;
+  }): Promise<void>;
   /**
    * Whether this session's agent declares `session/fork` — undefined until a child of it has answered
    * `initialize`, since that answer is the only place it is said. Non-spawning, like modelSelector.
@@ -648,4 +668,13 @@ export interface AgentFactory {
   peek(sessionId: string): AgentSession | undefined;
   /** Release and remove a session (called on shutdown / `/new`); no-op if absent. */
   dispose(sessionId: string): void;
+  /**
+   * Rewind an existing conversation in place by forking `input.sessionId` at `input.forkPoint` in a
+   * fresh child process, swapping the live session on success and disposing the old child.
+   */
+  rewindInPlace?(
+    conversationId: string,
+    agentId: string,
+    input: { sessionId: string; sessionToken: string; forkPoint: ForkPoint; canCommit?: () => boolean }
+  ): Promise<void>;
 }

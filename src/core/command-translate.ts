@@ -104,6 +104,7 @@ export const DAEMON_COMMANDS: SlashCommandSpec[] = [
   // parallel conversation, which an agent must not be able to do without the sub-agent card
   // (AGENTS.md, Security invariant 6) — so there is no reverse command or native tool for it.
   { name: 'fork', description: 'Copy this conversation into a new topic beside it (web UI)' },
+  { name: 'rewind', description: 'Rewind this conversation to before a previous turn (does not touch files)' },
   { name: 'skills', description: "List the current agent's own commands" },
   { name: 'help', description: 'List the commands this gateway understands' },
 ];

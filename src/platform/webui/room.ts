@@ -515,6 +515,8 @@ interface Room {
       at: number;
     }
   >;
+  /** Rewind turn numbers assigned before `recordWithId` posts the draft message. */
+  pendingRewindTurns: Map<string, number>;
 }
 
 export class WebRoom {
@@ -1154,6 +1156,62 @@ export class WebRoom {
     rec.msg = { ...rec.msg, turnChanges: entry };
     this.emit(topicId, { t: 'msg', msg: rec.msg });
     this.keep(topicId);
+  }
+
+  /** Tag the first own message of a rewindable turn with its turn number. */
+  markRewindTurn(topicId: string, messageId: string, turn: number): void {
+    if (!messageId || !this.topics.has(topicId)) return;
+    const room = this.roomOf(topicId);
+    const rec = room.stored.get(messageId);
+    if (!rec) {
+      if (room.pendingDrafts.has(messageId)) room.pendingRewindTurns.set(messageId, turn);
+      return;
+    }
+    if (!rec.msg.own || rec.msg.rewindTurn === turn) return;
+    rec.msg = { ...rec.msg, rewindTurn: turn };
+    this.emit(topicId, { t: 'msg', msg: rec.msg });
+    this.keep(topicId);
+  }
+
+  /** Strip `rewindTurn` markers from all stored messages in a topic (after `/new` or `/cd`). */
+  clearRewindTurns(topicId: string): void {
+    if (!this.topics.has(topicId)) return;
+    const room = this.rooms.get(topicId);
+    if (!room) return;
+    room.pendingRewindTurns.clear();
+    let changed = false;
+    for (const rec of room.stored.values()) {
+      if (rec.msg.rewindTurn === undefined) continue;
+      const { rewindTurn: _drop, ...rest } = rec.msg;
+      rec.msg = rest;
+      this.emit(topicId, { t: 'msg', msg: rec.msg });
+      changed = true;
+    }
+    if (changed) this.keep(topicId);
+  }
+
+  /** Remove messages from turn `turn`'s opening user message onward and emit a `rewound` SSE event. */
+  rewindTopic(topicId: string, turn: number, text: string): boolean {
+    if (!this.topics.has(topicId)) return false;
+    const room = this.roomOf(topicId);
+    this.flush(room, topicId);
+    const entries = [...room.stored.entries()];
+    const idx = entries.findIndex(([, rec]) => rec.msg.rewindTurn === turn);
+    if (idx < 0) return false;
+    const first = entries[idx]![1];
+    const fromKey = `${first.msg.g ?? this.startedAt}:${first.msg.id}`;
+    const drop = new Set<string>();
+    for (let i = idx; i < entries.length; i += 1) {
+      const id = entries[i]![0];
+      drop.add(id);
+      room.stored.delete(id);
+      room.awaiting.delete(id);
+    }
+    room.queue = room.queue.filter((id) => !drop.has(id));
+    this.keep(topicId);
+    this.emit(topicId, { t: 'rewound', topic: topicId, fromKey, turn, text });
+    this.announceTopics();
+    return true;
   }
 
   /**
@@ -2029,6 +2087,7 @@ export class WebRoom {
     const touched = new Set<string>(room.queue);
     const gone = new Set<string>();
     for (const { ev } of missed) {
+      if ((ev as { t: string }).t === 'rewound') return undefined;
       if (ev.t === 'msg') {
         touched.add(ev.msg.id);
         gone.delete(ev.msg.id);
@@ -2875,12 +2934,16 @@ export class WebRoom {
     attachments: Array<NonNullable<InboundMessage['attachments']>[number]>
   ): void {
     if (this.topics.seed(req.topic, req.text)) this.announceTopics();
+    const room = this.roomOf(req.topic);
+    const rewindTurn = room.pendingRewindTurns.get(id);
+    if (rewindTurn !== undefined) room.pendingRewindTurns.delete(id);
     this.post(
       req.topic,
       {
         own: true,
         html: renderBody(req.text, attachments, this.keepPictures(req.files ?? [])),
         ...(req.nonce !== undefined ? { nonce: req.nonce } : {}),
+        ...(rewindTurn !== undefined ? { rewindTurn } : {}),
       },
       req.text,
       id
@@ -2964,6 +3027,7 @@ export class WebRoom {
         awaiting: new Set(),
         pending: [],
         pendingDrafts: new Map(),
+        pendingRewindTurns: new Map(),
       };
       this.rooms.set(topicId, room);
     }

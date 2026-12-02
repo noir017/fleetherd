@@ -398,6 +398,7 @@ export interface MsgMarkupContext {
   readonly canOpenGit: boolean;
   readonly canOpenSideDiff?: boolean;
   readonly showMessageActions?: boolean;
+  readonly topicBusy?: boolean;
   readonly hasOutbox: (nonce: string) => boolean;
   readonly isBtwHeld: (key: string, m: TranscriptMessage) => boolean;
   /** The subagent a message is part of: its first message's key, and its state across all of them. */
@@ -487,7 +488,7 @@ export function renderMsgMarkup(
       : '';
   h += `<div class="t">${text(clock(m.at))}${reactions}${linesToggle(key, kind, ctx.opened)}</div>`;
   if (ctx.showMessageActions !== false && !(!hist && m.workdir)) {
-    h += messageActionsMarkup(key, m, ctx.icons, hist);
+    h += messageActionsMarkup(key, m, ctx.icons, hist, Boolean(ctx.topicBusy));
   }
   return { cls, h };
 }

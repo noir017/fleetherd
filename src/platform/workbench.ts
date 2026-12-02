@@ -779,4 +779,10 @@ export interface WorkbenchHost {
   useVoiceTranscriber: (transcriber: VoiceTranscriber) => void;
   /** Hangs a turn's change summary off `reply` captured at turn end so a slow snapshot never lands under a later turn's answer. */
   attachTurnChanges: (address: ConversationAddress, entry: TurnChangeEntry, reply?: MessageRef) => void;
+  /** Annotates the first user message of a rewindable turn with its 1-based turn number. */
+  markRewindTurn?: (address: ConversationAddress, messageId: string, turn: number) => void;
+  /** Clears `rewindTurn` markers from all stored messages in a topic (after `/new` or `/cd`). */
+  clearRewindTurns?: (address: ConversationAddress) => void;
+  /** Truncates stored messages from the first user message of `turn` onward and emits a `rewound` SSE event. */
+  rewindTopic?: (address: ConversationAddress, turn: number, text: string) => boolean;
 }
