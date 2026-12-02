@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.61.0] - 2026-12-02
+
 ### Added
 
 - **In-place conversation rewind (`/rewind`) and truncated topic fork (`/fork <N>`).** Fixing a
