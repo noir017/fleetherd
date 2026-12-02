@@ -54,6 +54,7 @@ export interface TopicPluginDeps {
   readonly getMessageMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly onCopyRef?: (topicId: string) => void;
   readonly onForkTopic?: (topicId: string) => void;
+  readonly onRewindTopic?: (topicId: string, turn: number) => void;
   readonly onPromoteTopic?: (topicId: string) => void | Promise<void>;
   readonly onKillAgent?: (topicId: string) => void;
   readonly onStopTurn?: (topicId: string) => void;
@@ -103,6 +104,27 @@ function resolveTopicById(ctx: PluginContext, id: string): TopicInfo | undefined
 function hasAnyIdleTopic(ctx: PluginContext, deps: TopicPluginDeps): boolean {
   if (deps.hasIdleAgents) return deps.hasIdleAgents();
   return ctx.topics.list().some((t) => Boolean(t.live && !t.running && !t.asking));
+}
+
+function confirmRewind(
+  ctx: PluginContext,
+  deps: TopicPluginDeps,
+  topicId: string,
+  turn: number,
+): void {
+  if (!topicId || !Number.isFinite(turn) || turn <= 0) return;
+  const topic = resolveTopicById(ctx, topicId);
+  if (topic && (topic.running || topic.asking)) return;
+  void openConfirmDialog({
+    title: polishLabel('msg.rewindConfirmTitle'),
+    body: polishLabel('msg.rewindConfirmBody'),
+    confirmLabel: polishLabel('msg.rewindConfirmAction'),
+    danger: true,
+    doc: deps.doc,
+    overlays: deps.overlays,
+  }).then((ok) => {
+    if (ok) deps.onRewindTopic?.(topicId, turn);
+  });
 }
 
 function registerTopicMenus(ctx: PluginContext, deps: TopicPluginDeps, instanceId: string): void {
@@ -264,6 +286,29 @@ function registerMessageMenus(ctx: PluginContext, deps: TopicPluginDeps): void {
       if (quoted) ctx.topics.insertIntoComposer(msg.topicId, quoted);
     },
   });
+
+  ctx.menus.register('message', {
+    id: 'topic.message.rewind',
+    label: polishLabel('msg.rewind'),
+    icon: 'rewind',
+    group: '2_actions',
+    order: 10,
+    when: (target) => {
+      const msg = asMessageTarget(target);
+      return Boolean(msg && msg.own && msg.rewindTurn !== undefined && !msg.isHistory);
+    },
+    disabled: (target) => {
+      const msg = asMessageTarget(target);
+      if (!msg) return false;
+      const topic = resolveTopicById(ctx, msg.topicId);
+      return topic && (topic.running || topic.asking) ? polishLabel('msg.rewindBusyTitle') : false;
+    },
+    run: (target) => {
+      const msg = asMessageTarget(target);
+      if (!msg || msg.rewindTurn === undefined) return;
+      confirmRewind(ctx, deps, msg.topicId, msg.rewindTurn);
+    },
+  });
 }
 
 function registerTopicCommands(
@@ -416,6 +461,7 @@ function registerTopicEditor(
         onToggleTopicTool: deps.onToggleTopicTool,
         getTitleMenuGroups: resolveTitleMenus,
         getMessageMenuGroups: resolveMessageMenus,
+        onRewindMessage: (topicId, turn) => confirmRewind(ctx, deps, topicId, turn),
         onOpenTurnDiffSideBySide: async (topicId, turn, panelId) => {
           await state.openTurnDiff(topicId, turn, panelId);
         },

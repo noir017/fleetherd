@@ -90,6 +90,7 @@ export interface TranscriptDeps {
   readonly discardLocal: (nonce: string) => void;
   readonly quoteToComposer?: (text: string) => void;
   readonly openMessageMenu?: (key: string, anchor: HTMLElement) => void;
+  readonly onRewindMessage?: (turn: number, key: string) => void;
   readonly openTurnDiffSideBySide?: (turn: number) => Promise<void> | void;
   readonly canOpenSideDiff?: () => boolean;
   readonly onHandoff?: (handoff: HandoffAction, btn: HTMLButtonElement) => void;
@@ -111,6 +112,7 @@ export interface TranscriptController extends Disposable {
   readonly banners: BannersController;
   readonly subagents: SubagentTrayController;
   getMessage(key: string): TranscriptMessage | undefined;
+  isHistory(m: TranscriptMessage | undefined): boolean;
   paint(key: string, before?: Node | null): void;
   msgMarkup(key: string, m: TranscriptMessage, hist: boolean): MsgMarkupResult;
   toggleAll(key: string): void;
@@ -119,6 +121,8 @@ export interface TranscriptController extends Disposable {
   forgetOpenedPrefix(prefix: string): void;
   upsert(m: TranscriptMessage): void;
   drop(key: string): void;
+  truncateFrom(fromKey: string): void;
+  syncRewindButtons(busy?: boolean): void;
   reconcile(
     list: readonly TranscriptMessage[],
     opts?: { readonly partial?: boolean; readonly dropDisconnected?: boolean },
@@ -238,11 +242,21 @@ class TranscriptControllerImpl implements TranscriptController {
       opened: this._opened,
       canOpenGit: Boolean(getOpenGitWindow()),
       canOpenSideDiff,
+      topicBusy: this._isTopicBusy(),
       hasOutbox: this._deps.hasOutbox,
       isBtwHeld: (k, msg) => this.btw.isHeld(k, msg),
       subagentRow: (k) => this.subagents.rowOf(k),
       btwLineMarkup: (k, msg, asked, h) => this.btw.lineMarkup(k, msg, asked, h),
     });
+  }
+
+  private _isTopicBusy(): boolean {
+    const topic = this._deps.topicById(this._deps.getTopic());
+    return Boolean(topic?.running || topic?.asking);
+  }
+
+  isHistory(m: TranscriptMessage | undefined): boolean {
+    return this._deps.isHistory(m);
   }
 
   getMessage(key: string): TranscriptMessage | undefined {
@@ -366,6 +380,38 @@ class TranscriptControllerImpl implements TranscriptController {
       if (first && els[first]) this.paint(first);
     }
     this.banners.syncEmptyNote();
+  }
+
+  truncateFrom(fromKey: string): void {
+    if (!fromKey) return;
+    const keys: string[] = [];
+    let cutting = false;
+    for (let n: ChildNode | null = this._deps.log.firstChild; n; n = n.nextSibling) {
+      if (!(n instanceof Element)) continue;
+      const k = n.getAttribute('data-k');
+      if (!k) continue;
+      if (!cutting && k === fromKey) cutting = true;
+      if (cutting) keys.push(k);
+    }
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (k) this.drop(k);
+    }
+    if (keys.length > 0) {
+      this.banners.placeDivider();
+    }
+  }
+
+  syncRewindButtons(busyOverride?: boolean): void {
+    const busy = busyOverride ?? this._isTopicBusy();
+    const title = polishLabel(busy ? 'msg.rewindBusyTitle' : 'msg.rewind');
+    const btns = this._deps.log.querySelectorAll<HTMLButtonElement>('button[data-msg-act="rewind"]');
+    for (let i = 0; i < btns.length; i++) {
+      const btn = btns[i];
+      if (!btn) continue;
+      btn.disabled = busy;
+      btn.title = title;
+    }
   }
 
   sinkLocals(): void {
@@ -672,45 +718,64 @@ class TranscriptControllerImpl implements TranscriptController {
     }
   }
 
+  private _copyMessageAction(m: TranscriptMessage | undefined, el: HTMLElement | null, btn: HTMLButtonElement): void {
+    const selected = el ? extractSelectedMessageText(el) : '';
+    const md = selected || extractMessageMarkdown(m, el);
+    if (!md) return;
+    const icons = this._deps.getIcons().icon;
+    this._deps.copyText(md, (ok) => {
+      if (!ok) return;
+      const doneLabel = tr('common.copied');
+      btn.classList.add('is-done');
+      btn.setAttribute('aria-label', doneLabel);
+      btn.title = doneLabel;
+      if (icons.check) btn.innerHTML = icons.check;
+      setTimeout(() => {
+        if (!btn.isConnected) return;
+        const origLabel = polishLabel('msg.copyMarkdown');
+        btn.classList.remove('is-done');
+        btn.setAttribute('aria-label', origLabel);
+        btn.title = origLabel;
+        if (icons.copy) btn.innerHTML = icons.copy;
+      }, 1500);
+    });
+  }
+
   private _handleMessageAction(action: string, key: string, btn: HTMLButtonElement): void {
     const m = this._msgAt(key);
     const el = this._deps.getEls()[key] ?? btn.closest<HTMLElement>('[data-k]');
     if (action === 'copy') {
-      const selected = el ? extractSelectedMessageText(el) : '';
-      const md = selected || extractMessageMarkdown(m, el);
-      if (!md) return;
-      const icons = this._deps.getIcons().icon;
-      this._deps.copyText(md, (ok) => {
-        if (!ok) return;
-        const doneLabel = tr('common.copied');
-        btn.classList.add('is-done');
-        btn.setAttribute('aria-label', doneLabel);
-        btn.title = doneLabel;
-        if (icons.check) btn.innerHTML = icons.check;
-        setTimeout(() => {
-          if (!btn.isConnected) return;
-          const origLabel = polishLabel('msg.copyMarkdown');
-          btn.classList.remove('is-done');
-          btn.setAttribute('aria-label', origLabel);
-          btn.title = origLabel;
-          if (icons.copy) btn.innerHTML = icons.copy;
-        }, 1500);
-      });
+      this._copyMessageAction(m, el, btn);
       return;
     }
     if (action === 'quote') {
-      const selected = el ? extractSelectedMessageText(el) : '';
-      const md = selected || extractMessageMarkdown(m, el);
-      const quoted = formatQuoteReply(md);
-      if (quoted) this._deps.quoteToComposer?.(quoted);
+      this._quoteMessageAction(m, el);
       return;
     }
     if (action === 'btw') {
       this._deps.quoteToComposer?.('/btw ');
       return;
     }
+    if (action === 'rewind') {
+      this._rewindMessageAction(m, key, btn);
+      return;
+    }
     if (action === 'more') {
       this._deps.openMessageMenu?.(key, btn);
+    }
+  }
+
+  private _quoteMessageAction(m: TranscriptMessage | undefined, el: HTMLElement | null): void {
+    const selected = el ? extractSelectedMessageText(el) : '';
+    const md = selected || extractMessageMarkdown(m, el);
+    const quoted = formatQuoteReply(md);
+    if (quoted) this._deps.quoteToComposer?.(quoted);
+  }
+
+  private _rewindMessageAction(m: TranscriptMessage | undefined, key: string, btn: HTMLButtonElement): void {
+    if (btn.disabled) return;
+    if (m?.own && m.rewindTurn !== undefined && !this._deps.isHistory(m)) {
+      this._deps.onRewindMessage?.(m.rewindTurn, key);
     }
   }
 

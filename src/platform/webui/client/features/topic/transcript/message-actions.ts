@@ -6,6 +6,12 @@ export const TOPIC_POLISH_EN = {
   'msg.actionsAria': 'Message actions',
   'msg.copyMarkdown': 'Copy Markdown',
   'msg.quoteReply': 'Quote reply',
+  'msg.rewind': 'Rewind to here',
+  'msg.rewindBusyTitle': 'A turn is running here — rewind once the turn ends',
+  'msg.rewindConfirmTitle': 'Rewind to here?',
+  'msg.rewindConfirmBody':
+    'This message and everything after it will be discarded, and its text will return to the input box so you can edit and resend it. File changes on disk, messages already sent, and spawned sub-agents will not be undone.',
+  'msg.rewindConfirmAction': 'Rewind',
   'msg.askAside': 'Ask aside (/btw)',
   'msg.moreActions': 'More actions',
   'msg.openDiffSideBySide': 'Open Diff Side-by-Side',
@@ -15,6 +21,12 @@ export const TOPIC_POLISH_ZH: Readonly<Record<keyof typeof TOPIC_POLISH_EN, stri
   'msg.actionsAria': '消息操作',
   'msg.copyMarkdown': '复制 Markdown',
   'msg.quoteReply': '引用回复',
+  'msg.rewind': '回退到此处',
+  'msg.rewindBusyTitle': '这一轮结束后才能回退',
+  'msg.rewindConfirmTitle': '回退到此处？',
+  'msg.rewindConfirmBody':
+    '这条消息和它之后的对话都会丢弃，原文放回输入框，可以修改后重发。磁盘上的文件改动、已经发出的消息和派出的子代理不会撤销。',
+  'msg.rewindConfirmAction': '回退',
   'msg.askAside': '顺便问 (/btw)',
   'msg.moreActions': '更多操作',
   'msg.openDiffSideBySide': '并排打开 Diff',
@@ -279,6 +291,7 @@ export function messageActionsMarkup(
   m: TranscriptMessage,
   icons: TranscriptIcons,
   hist: boolean,
+  topicBusy = false,
 ): string {
   const k = text(key);
   const copyLabel = text(polishLabel('msg.copyMarkdown'));
@@ -289,6 +302,13 @@ export function messageActionsMarkup(
   let btns =
     `<button type="button" class="msg-act-btn" data-msg-act="copy" data-msg-k="${k}" title="${copyLabel}" aria-label="${copyLabel}">${icons.icon.copy ?? ''}</button>` +
     `<button type="button" class="msg-act-btn" data-msg-act="quote" data-msg-k="${k}" title="${quoteLabel}" aria-label="${quoteLabel}">${icons.icon.undo ?? ''}</button>`;
+
+  if (m.own && m.rewindTurn !== undefined && !hist) {
+    const rewindLabel = text(polishLabel('msg.rewind'));
+    const rewindTitle = text(polishLabel(topicBusy ? 'msg.rewindBusyTitle' : 'msg.rewind'));
+    const disabledAttr = topicBusy ? ' disabled' : '';
+    btns += `<button type="button" class="msg-act-btn" data-msg-act="rewind" data-msg-k="${k}"${disabledAttr} title="${rewindTitle}" aria-label="${rewindLabel}">${icons.icon.rewind ?? ''}</button>`;
+  }
 
   if (!m.own && !hist) {
     const btwLabel = text(polishLabel('msg.askAside'));

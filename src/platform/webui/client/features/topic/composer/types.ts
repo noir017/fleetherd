@@ -159,6 +159,7 @@ export interface ComposerController extends Disposable {
   seedDraft(id: string, draftText: string): void;
   hasDraft(id: string): boolean;
   recallContent(content: string): void;
+  setRewoundDraft(content: string, files?: readonly ComposerAttachment[]): void;
   setCommands(list: readonly SlashCommand[]): void;
   suggest(): void;
   isHintsOpen(): boolean;

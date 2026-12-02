@@ -32,6 +32,9 @@ export interface MessageMenuTarget {
   readonly text: string;
   readonly selectedText?: string;
   readonly element: HTMLElement;
+  readonly own?: boolean;
+  readonly rewindTurn?: number;
+  readonly isHistory?: boolean;
 }
 
 export interface TopicEditorIcons {
@@ -48,6 +51,7 @@ export interface TopicEditorIcons {
   readonly clock: string;
   readonly bolt: string;
   readonly undo: string;
+  readonly rewind?: string;
   readonly fork: string;
   readonly power: string;
   readonly pause: string;
@@ -140,6 +144,7 @@ export interface TopicEditorDeps {
   readonly onToggleTopicTool?: (toolId: string, topicId: string) => void;
   readonly getTitleMenuGroups?: (topic: TopicInfo) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly getMessageMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
+  readonly onRewindMessage?: (topicId: string, turn: number) => void;
   readonly onOpenTurnDiffSideBySide?: (topicId: string, turn: number, panelId?: string) => Promise<void> | void;
   readonly canOpenSideDiff?: () => boolean;
   readonly onBack?: () => void;

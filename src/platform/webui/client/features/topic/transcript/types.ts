@@ -90,6 +90,7 @@ export interface TranscriptMessage {
   /** The subagent this message is part of (protocol.ts WebMessage.series). */
   readonly series?: string;
   readonly turnChanges?: TurnChangeEntry;
+  readonly rewindTurn?: number;
   readonly g?: number;
   _g?: number;
   readonly _local?: boolean;
@@ -126,6 +127,7 @@ export interface TranscriptTopicLike {
   readonly id: string;
   readonly title?: string;
   readonly running?: boolean;
+  readonly asking?: boolean;
   readonly forkOf?: string;
   readonly forkTurn?: number;
   readonly dir?: { readonly host?: string; readonly path?: string } | null;

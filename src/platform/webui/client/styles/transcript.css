@@ -390,6 +390,8 @@
 .msg-act-btn:hover{background:var(--fh-hover);color:var(--fh-fg-hi)}
 .msg-act-btn:focus-visible{outline:1px solid var(--fh-accent);outline-offset:1px;color:var(--fh-fg-hi)}
 .msg-act-btn.is-done{color:var(--fh-ok)}
+.msg-act-btn:disabled{opacity:.4;cursor:not-allowed}
+.msg-act-btn:disabled:hover{background:transparent;color:var(--fh-fg-dim)}
 @media(hover:none){.msg-actions{position:static;height:0;overflow:hidden;margin-top:0;padding:0;border-width:0;opacity:0;pointer-events:none}.m:hover>.msg-actions{opacity:0;pointer-events:none}.m.actions-open>.msg-actions,.m:focus-within>.msg-actions,.msg-actions:focus-within{height:auto;overflow:visible;margin-top:6px;padding:2px;border-width:1px;opacity:1;pointer-events:auto}}
 /* A picture the agent sent, drawn in the bubble. Capped in both directions: a screenshot of a
    4K display would otherwise push the timestamp and everything after it off the fold, and the
