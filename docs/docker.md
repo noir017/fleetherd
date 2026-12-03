@@ -80,7 +80,7 @@ docker compose up -d
     socket: /run/webui-term/webui-term.sock
     endCommand: [ssh, -F, none, -o, BatchMode=yes, -i, /home/fleetherd/.config/fleetherd/ssh/id_ed25519,
                  -o, UserKnownHostsFile=/home/fleetherd/.config/fleetherd/ssh/known_hosts,
-                 -o, StrictHostKeyChecking=yes, me@devbox,
+                 -o, StrictHostKeyChecking=yes, -o, HostKeyAlgorithms=-*-cert-v01@openssh.com, me@devbox,
                  tmux, -L, web, kill-session, -t, "web-{topic}"]
   ```
 
