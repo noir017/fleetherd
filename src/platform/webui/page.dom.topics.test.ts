@@ -832,6 +832,81 @@ describe('webui page: choosing an agent for a new topic', () => {
     expect(launch(hErr)!.querySelectorAll('.wd-row')).toHaveLength(1);
     expect(launch(hErr)!.querySelector('.wd-err')?.textContent).toBeTruthy();
   });
+
+  it('creates a new subfolder inline from the workdir picker and navigates into it', async () => {
+    const wdScreen = (browsing: string, names: string[]) => ({
+      agentId: 'cc',
+      root: '/work',
+      current: '/work',
+      browsing,
+      breadcrumbs:
+        browsing === '/work'
+          ? [{ name: '/', path: '/', buttonId: 'wdb:launch:0' }, { name: 'work', path: '/work', buttonId: 'wdb:launch:1' }]
+          : [
+              { name: '/', path: '/', buttonId: 'wdb:launch:0' },
+              { name: 'work', path: '/work', buttonId: 'wdb:launch:1' },
+              { name: 'my-app', path: '/work/my-app', buttonId: 'wdb:launch:2' },
+            ],
+      selectCurrent: { path: browsing, buttonId: 'wdr:launch:0', current: browsing === '/work', root: browsing === '/work' },
+      entries: names.map((n, i) => ({ name: n, path: `${browsing}/${n}`, enterId: `wde:launch:${i + 1}`, pickId: `wdr:launch:${i + 1}` })),
+      truncated: 0,
+    });
+    const h = await open({
+      url: 'http://localhost:8787/?t=a1b2c3d4',
+      replies: {
+        'api/topics/workdirs?t=a1b2c3d4&agent=cc': wdScreen('/work', ['sub-a']),
+        'api/topics/workdirs/mkdir': {
+          ok: true,
+          path: '/work/my-app',
+          screen: wdScreen('/work/my-app', []),
+        },
+      },
+    });
+    await h.emit(sync('a1b2c3d4', [], ['a1b2c3d4'], { agents }));
+    await tick();
+
+    const bar = () => launch(h)!.querySelector<HTMLElement>('.wd-mkdir')!;
+    expect(bar().hidden).toBe(true);
+
+    // Clicking the new-folder button reveals the inline input bar.
+    await h.click('.launch-wd button[data-wd-mkdir-toggle]');
+    expect(bar().hidden).toBe(false);
+
+    // Submitting empty name shows validation error without calling API.
+    await h.click('.launch-wd button[data-wd-mkdir-submit]');
+    expect(launch(h)!.querySelector<HTMLElement>('.wd-mkdir-err')!.hidden).toBe(false);
+    expect(h.calls.some((c) => c.path === 'api/topics/workdirs/mkdir')).toBe(false);
+
+    // Typing a folder name and clicking Create posts to mkdir and enters the new directory.
+    const input = launch(h)!.querySelector<HTMLInputElement>('.wd-mkdir-input')!;
+    input.value = 'my-app';
+    await h.click('.launch-wd button[data-wd-mkdir-submit]');
+    await tick();
+    await tick();
+
+    const mkdirCall = h.calls.find((c) => c.path === 'api/topics/workdirs/mkdir');
+    expect(mkdirCall?.body).toEqual({ topic: 'a1b2c3d4', agent: 'cc', dir: '/work', name: 'my-app' });
+    expect(launch(h)!.querySelector<HTMLElement>('.wd-picker')?.getAttribute('data-browsing')).toBe('/work/my-app');
+
+    // Server error keeps the input open and surfaces the error message.
+    const hErr = await open({
+      url: 'http://localhost:8787/?t=a1b2c3d4',
+      status: { 'api/topics/workdirs/mkdir': 400 },
+      replies: {
+        'api/topics/workdirs?t=a1b2c3d4&agent=cc': wdScreen('/work', ['sub-a']),
+        'api/topics/workdirs/mkdir': { ok: false, error: 'Directory already exists: sub-a' },
+      },
+    });
+    await hErr.emit(sync('a1b2c3d4', [], ['a1b2c3d4'], { agents }));
+    await tick();
+    await hErr.click('.launch-wd button[data-wd-mkdir-toggle]');
+    hErr.doc.querySelector<HTMLInputElement>('.wd-mkdir-input')!.value = 'sub-a';
+    await hErr.click('.launch-wd button[data-wd-mkdir-submit]');
+    await tick();
+    await tick();
+    expect(launch(hErr)!.querySelector<HTMLElement>('.wd-mkdir')!.hidden).toBe(false);
+    expect(launch(hErr)!.querySelector<HTMLElement>('.wd-mkdir-err')!.textContent).toBe('Directory already exists: sub-a');
+  });
 });
 
 describe('webui page: a machine the gateway cannot reach', () => {

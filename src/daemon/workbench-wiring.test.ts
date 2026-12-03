@@ -22,6 +22,7 @@ function makeWorkbench() {
     useAgentCatalog: vi.fn(),
     useTopicSetup: vi.fn(),
     useWorkdirBrowser: vi.fn(),
+    useWorkdirCreator: vi.fn(),
     useModelPicker: vi.fn(),
     useOptionPicker: vi.fn(),
     useTurnChanges: vi.fn(),

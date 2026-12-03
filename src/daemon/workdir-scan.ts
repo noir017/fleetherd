@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
 import type { WorkdirOption } from '../core/workdir-menu.js';
 
@@ -113,5 +113,41 @@ export function isDirectory(path: string): boolean {
     return statSync(path).isDirectory();
   } catch {
     return false;
+  }
+}
+
+/** Validate a single subdirectory name (no path separators, traversal, or control characters). */
+export function validateWorkdirName(raw: string): { ok: true; name: string } | { ok: false; error: string } {
+  const name = raw.trim();
+  if (!name) return { ok: false, error: 'Folder name cannot be empty.' };
+  if (name.length > 255) return { ok: false, error: 'Folder name is too long.' };
+  if (/[\x00-\x1f\x7f]/.test(name)) return { ok: false, error: 'Folder name contains invalid characters.' };
+  if (name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+    return { ok: false, error: 'Folder name must be a single directory name without path separators.' };
+  }
+  return { ok: true, name };
+}
+
+/** Create one immediate subdirectory inside an existing local parent directory. */
+export function createLocalWorkdir(
+  parentDir: string,
+  name: string
+): { ok: true; path: string } | { ok: false; error: string } {
+  if (!isDirectory(parentDir)) return { ok: false, error: `Parent directory does not exist: ${parentDir}` };
+  const target = join(parentDir, name);
+  try {
+    const existing = lstatSync(target);
+    return {
+      ok: false,
+      error: existing.isDirectory() ? `Directory already exists: ${name}` : `A file with that name already exists: ${name}`,
+    };
+  } catch {
+    // Target does not exist — safe to create.
+  }
+  try {
+    mkdirSync(target);
+    return { ok: true, path: target };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }

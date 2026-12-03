@@ -691,6 +691,7 @@ export interface InstructionsPanel {
 
 export type TopicSetupResult = { ok: true; agent: string; cwd: string } | { ok: false; error: string };
 export type WorkdirBrowseResult = { ok: true; screen: WorkdirScreen } | { ok: false; error: string };
+export type WorkdirCreateResult = { ok: true; path: string; screen: WorkdirScreen } | { ok: false; error: string };
 
 /**
  * Topic tree & lifecycle capability (web UI). Presence of `adapter.topics` gates sub-agent
@@ -772,6 +773,12 @@ export interface WorkbenchHost {
       ref: ConversationRef,
       opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
     ) => Promise<WorkdirBrowseResult>
+  ) => void;
+  useWorkdirCreator: (
+    create: (
+      ref: ConversationRef,
+      opts: { agent?: string; dir: string; name: string }
+    ) => Promise<WorkdirCreateResult>
   ) => void;
   useModelPicker: (picker: ModelPicker) => void;
   useOptionPicker: (picker: SessionOptionPicker) => void;

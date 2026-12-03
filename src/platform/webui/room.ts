@@ -107,6 +107,7 @@ import type {
   ReviewPanelList,
   TopicSetupResult,
   WorkdirBrowseResult,
+  WorkdirCreateResult,
   SchedulePanelAction,
   SchedulePanelDetailResult,
   SchedulePanelEdit,
@@ -607,6 +608,13 @@ export class WebRoom {
         opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
       ) => Promise<WorkdirBrowseResult>)
     | null = null;
+  /** Create one subdirectory inside a browsed directory for a topic's agent. */
+  private workdirCreator:
+    | ((
+        ref: ConversationRef,
+        opts: { agent?: string; dir: string; name: string }
+      ) => Promise<WorkdirCreateResult>)
+    | null = null;
   /** Machines the daemon cannot reach — see `setOfflineMachines`. */
   private offline: readonly OfflineMachine[] = [];
   /** The poll that keeps `liveness` honest; only ever running once a lookup exists. */
@@ -1055,6 +1063,24 @@ export class WebRoom {
     if (!this.workdirBrowser) return { ok: false, error: 'This daemon does not support directory browsing.' };
     if (!this.topics.has(topic)) return { ok: false, error: 'No such topic.' };
     return this.workdirBrowser(this.conversation(topic), opts);
+  }
+
+  useWorkdirCreator(
+    create: (
+      ref: ConversationRef,
+      opts: { agent?: string; dir: string; name: string }
+    ) => Promise<WorkdirCreateResult>
+  ): void {
+    this.workdirCreator = create;
+  }
+
+  async createWorkdir(
+    topic: string,
+    opts: { agent?: string; dir: string; name: string }
+  ): Promise<WorkdirCreateResult> {
+    if (!this.workdirCreator) return { ok: false, error: 'This daemon does not support creating directories.' };
+    if (!this.topics.has(topic)) return { ok: false, error: 'No such topic.' };
+    return this.workdirCreator(this.conversation(topic), opts);
   }
 
   /**

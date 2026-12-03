@@ -208,6 +208,11 @@ export const en = {
   'workdir.filterPlaceholder': 'Filter subfolders…',
   'workdir.noMatch': 'No matching subfolders.',
   'workdir.truncated': '+{count} more subfolders not shown.',
+  'workdir.newFolder': 'New folder',
+  'workdir.newFolderPlaceholder': 'New folder name…',
+  'workdir.create': 'Create',
+  'workdir.creating': 'Creating…',
+  'workdir.nameRequired': 'Enter a folder name.',
 
   // Messages, bubbles, code blocks, btw
   'msg.dispatch': 'Sub-agent task',

@@ -74,7 +74,14 @@ import { HARNESS_PROFILES } from './harness/index.js';
 import { remoteHosts } from './remote-hosts.js';
 import { resolveAgent, routeInputFromRef } from './routing.js';
 import { statusOptions } from './status-board.js';
-import { isDirectory, scanWorkdirs, workdirScanFrom, type WorkdirScan } from './workdir-scan.js';
+import {
+  createLocalWorkdir,
+  isDirectory,
+  scanWorkdirs,
+  validateWorkdirName,
+  workdirScanFrom,
+  type WorkdirScan,
+} from './workdir-scan.js';
 
 /** How long a menu offered on the side (a bare `/cc`, `/new`) waits for a remote root's first listing. */
 export const REMOTE_LISTING_WAIT_MS = 5_000;
@@ -1140,6 +1147,45 @@ export class ConversationControls {
     }
     const listing = await this.fetchRemoteDir(def, dir);
     return this.toWorkdirScan(dir, listing, resolveAgentCwd(def));
+  }
+
+  /** Create one immediate subdirectory inside `parentDir` on the agent's local or remote host. */
+  async createWorkdir(
+    agentId: string,
+    parentDir: string,
+    rawName: string
+  ): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+    const checked = validateWorkdirName(rawName);
+    if (!checked.ok) return checked;
+    const def = findAgent(this.ctx.config, agentId);
+    if (!def) return { ok: false, error: `No agent "${agentId}" is configured.` };
+    if (!def.host) return createLocalWorkdir(parentDir, checked.name);
+
+    const host = remoteHosts.hostFor(def);
+    if (!host) return { ok: false, error: `Host "${def.host}" is not connected.` };
+    const base = parentDir === '/' ? '/' : parentDir.replace(/\/+$/, '');
+    const target = base === '/' ? `/${checked.name}` : `${base}/${checked.name}`;
+    try {
+      await host.ready();
+      const parentStat = await host.stat(parentDir, 15_000);
+      if (!parentStat.exists || !parentStat.dir) {
+        return { ok: false, error: `Parent directory does not exist: ${parentDir}` };
+      }
+      const targetStat = await host.stat(target, 15_000);
+      if (targetStat.exists) {
+        return {
+          ok: false,
+          error: targetStat.dir
+            ? `Directory already exists: ${checked.name}`
+            : `A file with that name already exists: ${checked.name}`,
+        };
+      }
+      await host.mkdirp(target, undefined, 15_000);
+      this.remoteScans.delete(`${def.host}\0${parentDir}`);
+      return { ok: true, path: target };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   /** Post a directory menu; false (silently) whenever there is nothing to ask, so the caller falls through. */

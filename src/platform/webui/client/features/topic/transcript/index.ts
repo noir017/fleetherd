@@ -6,7 +6,8 @@ import { createSubagentTray, type SubagentTrayController } from './subagent-tray
 import { btwAsked, createBtwController, seqOf, type BtwController } from './btw.js';
 import { text } from '../../../services/api.js';
 import { createCodeBlocksController, type CodeBlocksController } from './code-blocks.js';
-import { attachLogEvents, postButton } from './events.js';
+import { attachLogEvents, postButton, type WorkdirMkdirRequest } from './events.js';
+export type { WorkdirMkdirRequest };
 import { clock, failedActions, renderMsgMarkup, stuck } from './markup.js';
 import {
   extractMessageMarkdown,
@@ -84,6 +85,7 @@ export interface TranscriptDeps {
   readonly browseLaunchWorkdir?: (dir: string) => void;
   readonly refreshLaunchWorkdir?: (dir: string) => void;
   readonly pickLaunchWorkdir?: (cwd: string) => void;
+  readonly createWorkdir?: (req: WorkdirMkdirRequest) => void;
   readonly openReader: (link: HTMLAnchorElement) => void;
   readonly deliverLocal: (nonce: string) => void;
   readonly copyLocal: (nonce: string, btn: HTMLElement) => void;
@@ -864,6 +866,7 @@ class TranscriptControllerImpl implements TranscriptController {
         browseLaunchWorkdir: this._deps.browseLaunchWorkdir,
         refreshLaunchWorkdir: this._deps.refreshLaunchWorkdir,
         pickLaunchWorkdir: this._deps.pickLaunchWorkdir,
+        createWorkdir: this._deps.createWorkdir,
         unfoldLaunch: (part) => this.banners.unfoldLaunch(part),
         toggleBtw: (qk) => {
           if (this.btw.isOpen() && this.btw.getKey() === qk) this.btw.close(true);

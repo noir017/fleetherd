@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConversationRegistry } from './conversation.js';
@@ -941,6 +941,111 @@ describe('scanWorkdirAt (parent and subfolder browsing)', () => {
       }
     } finally {
       rmSync(parentDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('createWorkdirForRef', () => {
+  it('creates a local subdirectory, rejects duplicates/invalid names/locked sessions, and returns the new screen', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'workdir-mkdir-'));
+    try {
+      const existingFile = join(root, 'README.md');
+      writeFileSync(existingFile, 'hi');
+      const cfg = parseConfig({
+        platforms: { discord: { type: 'discord', token: 't' } },
+        agents: [{ id: 'cc', harness: 'claude', cwd: root }],
+        routing: { default: 'cc' },
+      });
+      const { reg, store } = rig({ config: cfg });
+      const ref = { platform: 'discord', channel: 'c1', user: 'u1', kind: 'group' as const };
+
+      // Invalid names are rejected before touching disk.
+      expect(await reg.createWorkdirForRef(ref, { agent: 'cc', dir: root, name: '   ' })).toMatchObject({ ok: false });
+      expect(await reg.createWorkdirForRef(ref, { agent: 'cc', dir: root, name: 'a/b' })).toMatchObject({ ok: false });
+      expect(await reg.createWorkdirForRef(ref, { agent: 'cc', dir: root, name: '..' })).toMatchObject({ ok: false });
+
+      // Existing file is refused.
+      const fileConflict = await reg.createWorkdirForRef(ref, { agent: 'cc', dir: root, name: 'README.md' });
+      expect(fileConflict.ok).toBe(false);
+
+      // Creating a fresh directory succeeds and returns a WorkdirScreen browsing into it.
+      const created = await reg.createWorkdirForRef(ref, { agent: 'cc', dir: root, name: 'new-proj' });
+      expect(created.ok).toBe(true);
+      const expectedPath = join(root, 'new-proj');
+      if (created.ok) {
+        expect(created.path).toBe(expectedPath);
+        expect(created.screen.browsing).toBe(expectedPath);
+        expect(created.screen.parent?.path).toBe(root);
+      }
+
+      // Duplicate directory is refused.
+      const dup = await reg.createWorkdirForRef(ref, { agent: 'cc', dir: root, name: 'new-proj' });
+      expect(dup.ok).toBe(false);
+
+      // Locked conversation refuses directory creation.
+      store.setAgentSession('discord#c1#', 'cc', 'sess-1');
+      const locked = await reg.createWorkdirForRef(ref, { agent: 'cc', dir: root, name: 'after-lock' });
+      expect(locked.ok).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('creates a remote subdirectory via stat + mkdirp and invalidates the cached parent listing', async () => {
+    const listDir = vi.fn(async (p: string) =>
+      p === '/srv/work' ? [{ name: 'existing', dir: true }] : [],
+    );
+    const stat = vi.fn(async (p: string) => {
+      if (p === '/srv/work') return { exists: true, dir: true };
+      if (p === '/srv/work/existing') return { exists: true, dir: true };
+      return { exists: false };
+    });
+    const mkdirp = vi.fn(async () => {});
+    const host = {
+      conn: { welcome: { home: '/home/u' } },
+      ready: async () => ({}),
+      listDir,
+      stat,
+      mkdirp,
+    } as unknown as RemoteHost;
+    const spy = vi.spyOn(remoteHosts, 'hostFor').mockReturnValue(host);
+    try {
+      const cfg = parseConfig({
+        platforms: { discord: { type: 'discord', token: 't' } },
+        hosts: { box: { ssh: 'u@box' } },
+        agents: [{ id: 'rc', harness: 'claude', host: 'box', cwd: '/srv/work' }],
+        routing: { default: 'rc' },
+      });
+      const { reg } = rig({ config: cfg });
+      const ref = { platform: 'discord', channel: 'c1', user: 'u1', kind: 'group' as const };
+
+      // Prime the parent cache.
+      await reg.scanWorkdirAt('rc', '/srv/work');
+      expect(listDir).toHaveBeenCalledTimes(1);
+
+      // Existing remote directory is refused without calling mkdirp.
+      const conflict = await reg.createWorkdirForRef(ref, { agent: 'rc', dir: '/srv/work', name: 'existing' });
+      expect(conflict.ok).toBe(false);
+      expect(mkdirp).not.toHaveBeenCalled();
+
+      // New remote directory calls mkdirp, returns its screen, and invalidates parent cache.
+      const res = await reg.createWorkdirForRef(ref, { agent: 'rc', dir: '/srv/work', name: 'demo' });
+      expect(res.ok).toBe(true);
+      expect(mkdirp).toHaveBeenCalledWith('/srv/work/demo', undefined, 15_000);
+      if (res.ok) {
+        expect(res.path).toBe('/srv/work/demo');
+        expect(res.screen.browsing).toBe('/srv/work/demo');
+      }
+
+      // Scanning parent again must hit live listDir (cache was invalidated).
+      listDir.mockResolvedValueOnce([{ name: 'demo', dir: true }, { name: 'existing', dir: true }]);
+      const parentScan = await reg.scanWorkdirAt('rc', '/srv/work');
+      expect(parentScan.ok).toBe(true);
+      if (parentScan.ok) {
+        expect(parentScan.options.map((o) => o.name)).toEqual(['work', 'demo', 'existing']);
+      }
+    } finally {
+      spy.mockRestore();
     }
   });
 });

@@ -210,6 +210,11 @@ export const zhCN = {
   'workdir.filterPlaceholder': '筛选子文件夹…',
   'workdir.noMatch': '没有匹配的子文件夹。',
   'workdir.truncated': '另有 {count} 个子文件夹未展示。',
+  'workdir.newFolder': '新建文件夹',
+  'workdir.newFolderPlaceholder': '输入新文件夹名称…',
+  'workdir.create': '创建',
+  'workdir.creating': '创建中…',
+  'workdir.nameRequired': '请输入文件夹名称。',
 
   // Messages, bubbles, code blocks, btw
   'msg.dispatch': '子 Agent 任务',

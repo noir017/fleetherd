@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Create new subfolder inside the Web UI working directory picker.** Starting a fresh project in a
+  new directory previously required shelling into the machine or creating the folder manually before
+  picking it. Both the new-topic launcher and `/cd` directory pickers now include a New Folder button
+  that creates a subdirectory on the agent's local or remote host (`POST /api/topics/workdirs/mkdir`)
+  and navigates into it directly.
+
 ## [3.62.0] - 2026-12-02
 
 ### Changed

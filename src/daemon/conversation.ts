@@ -36,6 +36,7 @@ import type {
   TurnChangeFileResult,
   TurnChangeStatusResult,
   WorkdirBrowseResult,
+  WorkdirCreateResult,
 } from '../platform/workbench.js';
 import type { AgentCatalog, AgentHandoffAction, AgentStatus, ConversationId, InboundMessage, TopicActivity } from '../types.js';
 import type { AgentFactory, AgentSession } from './agent.js';
@@ -803,6 +804,29 @@ export class ConversationRegistry {
       ...(scan.ok ? {} : { error: scan.reason }),
     });
     return { ok: true, screen };
+  }
+
+  /** Create a subdirectory under `opts.dir` for a topic's agent and return the new directory's screen. */
+  async createWorkdirForRef(
+    ref: ConversationRef,
+    opts: { agent?: string; dir: string; name: string }
+  ): Promise<WorkdirCreateResult> {
+    const id = this.idForRef(ref);
+    const agentId =
+      opts.agent ?? this.boundAgentFor(id, resolveAgent(this.config, routeInputFromRef(ref)).agentId);
+    const def = findAgent(this.config, agentId);
+    if (!def) return { ok: false, error: `No agent "${agentId}" is configured.` };
+    if (this.controls.isWorkdirLocked(id, agentId)) {
+      return { ok: false, error: 'Working directory cannot be changed once the session has started.' };
+    }
+    const resolved = this.resolveBrowseDir(opts.dir, resolveAgentCwd(def), Boolean(def.host));
+    if (!resolved.ok) return resolved;
+    const created = await this.controls.createWorkdir(agentId, resolved.dir, opts.name);
+    if (!created.ok) return created;
+    console.log(`[workdir] mkdir ${created.path} (agent ${agentId})`);
+    const browsed = await this.browseWorkdirForRef(ref, { agent: agentId, dir: created.path, refresh: true });
+    if (!browsed.ok) return browsed;
+    return { ok: true, path: created.path, screen: browsed.screen };
   }
 
   private resolveBrowseDir(

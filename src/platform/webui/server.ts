@@ -89,6 +89,7 @@ import {
   InstructionsWriteRequestSchema,
   StarTopicRequestSchema,
   TopicSetupRequestSchema,
+  CreateWorkdirRequestSchema,
   VoiceTranscribeRequestSchema,
   TOPIC_ID,
   parseBody,
@@ -469,6 +470,7 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/topics', run: createTopic },
   { method: 'POST', path: '/api/topics/setup', run: setupTopic },
   { method: 'GET', path: '/api/topics/workdirs', run: browseTopicWorkdirs },
+  { method: 'POST', path: '/api/topics/workdirs/mkdir', run: createTopicWorkdir },
   { method: 'POST', path: '/api/topics/clear', run: clearTopics },
   { method: 'POST', path: '/api/topics/delete', run: deleteTopic },
   { method: 'POST', path: '/api/topics/promote', run: promoteTopic },
@@ -1148,6 +1150,17 @@ async function browseTopicWorkdirs({ req, res, url }: Req, ctx: Ctx): Promise<vo
     ...(refresh ? { refresh: true } : {}),
   });
   send(req, res, result.ok ? 200 : 400, result.ok ? result.screen : { error: result.error });
+}
+
+async function createTopicWorkdir({ req, res }: Req, ctx: Ctx): Promise<void> {
+  const parsed = await readBody(req, res, CreateWorkdirRequestSchema);
+  if (!parsed) return;
+  const result = await ctx.room.createWorkdir(parsed.topic, {
+    ...(parsed.agent !== undefined ? { agent: parsed.agent } : {}),
+    dir: parsed.dir,
+    name: parsed.name,
+  });
+  send(req, res, result.ok ? 200 : 400, result);
 }
 
 async function starTopic({ req, res }: Req, ctx: Ctx): Promise<void> {

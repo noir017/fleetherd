@@ -161,6 +161,14 @@ export const TopicSetupRequestSchema = z
   })
   .strict()
   .refine((v) => v.agent !== undefined || v.cwd !== undefined, 'agent or cwd is required');
+export const CreateWorkdirRequestSchema = z
+  .object({
+    topic: TopicId,
+    agent: z.string().min(1).max(200).optional(),
+    dir: TopicCwd,
+    name: z.string().min(1).max(255),
+  })
+  .strict();
 export const DeleteTopicRequestSchema = z.object({ topic: TopicId }).strict();
 export const PromoteTopicRequestSchema = z.object({ topic: TopicId }).strict();
 /**
@@ -488,6 +496,7 @@ export type SendRequest = z.infer<typeof SendRequestSchema>;
 export type ClickRequest = z.infer<typeof ClickRequestSchema>;
 export type CreateTopicRequest = z.infer<typeof CreateTopicRequestSchema>;
 export type TopicSetupRequest = z.infer<typeof TopicSetupRequestSchema>;
+export type CreateWorkdirRequest = z.infer<typeof CreateWorkdirRequestSchema>;
 export type DeleteTopicRequest = z.infer<typeof DeleteTopicRequestSchema>;
 export type PromoteTopicRequest = z.infer<typeof PromoteTopicRequestSchema>;
 export type StarTopicRequest = z.infer<typeof StarTopicRequestSchema>;

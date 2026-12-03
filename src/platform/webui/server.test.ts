@@ -989,6 +989,75 @@ describe('webui server: topics', () => {
     expect(coldBody.workdir).toBeUndefined();
   });
 
+  it('creates a subdirectory through POST /api/topics/workdirs/mkdir with auth and schema checks', async () => {
+    const { base, room } = await boot();
+    const cookie = await signIn(base);
+    const topic = room.createTopic('mkdir-test').id;
+    const calls: Array<{ agent?: string; dir: string; name: string }> = [];
+    room.useWorkdirCreator(async (_ref, opts) => {
+      calls.push(opts);
+      if (opts.name === 'exists') return { ok: false, error: 'Directory already exists: exists' };
+      const next = `${opts.dir}/${opts.name}`;
+      return {
+        ok: true,
+        path: next,
+        screen: {
+          agentId: opts.agent ?? 'cc',
+          root: '/srv',
+          current: '/srv',
+          browsing: next,
+          breadcrumbs: [
+            { name: '/', path: '/', buttonId: 'wdb:launch:0' },
+            { name: 'srv', path: '/srv', buttonId: 'wdb:launch:1' },
+            { name: opts.name, path: next, buttonId: 'wdb:launch:2' },
+          ],
+          parent: { path: opts.dir, buttonId: 'wdu:launch:0' },
+          selectCurrent: { path: next, buttonId: 'wdr:launch:0', current: false, root: false },
+          entries: [],
+          truncated: 0,
+        },
+      };
+    });
+
+    // Unauthenticated call is rejected.
+    const unauth = await fetch(`${base}/api/topics/workdirs/mkdir`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ topic, dir: '/srv', name: 'demo' }),
+    });
+    expect(unauth.status).toBe(401);
+
+    // Valid request returns 200 with created path and screen.
+    const okRes = await fetch(`${base}/api/topics/workdirs/mkdir`, {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, cookie },
+      body: JSON.stringify({ topic, agent: 'cc', dir: '/srv', name: 'demo' }),
+    });
+    expect(okRes.status).toBe(200);
+    const okBody = (await okRes.json()) as { ok: boolean; path: string; screen: { browsing: string } };
+    expect(okBody.ok).toBe(true);
+    expect(okBody.path).toBe('/srv/demo');
+    expect(okBody.screen.browsing).toBe('/srv/demo');
+    expect(calls).toEqual([{ agent: 'cc', dir: '/srv', name: 'demo' }]);
+
+    // Creator error returns 400 with error text.
+    const errRes = await fetch(`${base}/api/topics/workdirs/mkdir`, {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, cookie },
+      body: JSON.stringify({ topic, agent: 'cc', dir: '/srv', name: 'exists' }),
+    });
+    expect(errRes.status).toBe(400);
+    expect(await errRes.json()).toEqual({ ok: false, error: 'Directory already exists: exists' });
+
+    // Path traversal in dir is rejected by schema.
+    const badDir = await fetch(`${base}/api/topics/workdirs/mkdir`, {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, cookie },
+      body: JSON.stringify({ topic, dir: '/srv/../etc', name: 'demo' }),
+    });
+    expect(badDir.status).toBe(400);
+  });
+
   it('streams only the topic that was asked for', async () => {
     const { base, port, room, topic } = await boot();
     const cookie = await signIn(base);

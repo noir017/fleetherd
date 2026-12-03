@@ -679,6 +679,7 @@ function buildWorkbenchHost(room: WebRoom): WorkbenchHost {
     useAgentCatalog: (lookup) => room.useAgentCatalog(lookup),
     useTopicSetup: (setup) => room.useTopicSetup(setup),
     useWorkdirBrowser: (browse) => room.useWorkdirBrowser(browse),
+    useWorkdirCreator: (create) => room.useWorkdirCreator(create),
     useModelPicker: (picker) => room.useModelPicker(picker),
     useOptionPicker: (picker) => room.useOptionPicker(picker),
     useTurnChanges: (panel) => room.useTurnChanges(panel),

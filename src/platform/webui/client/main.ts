@@ -18,7 +18,13 @@ import type { LocalBubbleMessage } from './features/topic/composer/index.js';
 import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
 import type { TopicEditorElements, TopicEditorHandle } from './features/topic/editor/index.js';
 import { stClock } from './features/topic/status/index.js';
-import type { HandoffAction, LaunchChoice, TranscriptMessage, WorkdirScreen } from './features/topic/transcript/index.js';
+import type {
+  HandoffAction,
+  LaunchChoice,
+  TranscriptMessage,
+  WorkdirMkdirRequest,
+  WorkdirScreen,
+} from './features/topic/transcript/index.js';
 import { isRowCurrent, type TopicSnapshotPayload } from './features/topics/index.js';
 import { subtreeOf } from './features/topics/tree.js';
 import { applyDomI18n, getLocale, initLocale, onLocaleChange, setLocale, t as tr } from './i18n/index.js';
@@ -931,6 +937,72 @@ function refreshLaunchWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: 
   loadLaunchWorkdirs(rt, session, tid, agentId, { dir, refresh: true, preserveOnError: true });
 }
 
+function setMkdirBusy(picker: HTMLElement, busy: boolean, error?: string): void {
+  const input = picker.querySelector<HTMLInputElement>('.wd-mkdir-input');
+  const submit = picker.querySelector<HTMLButtonElement>('button[data-wd-mkdir-submit]');
+  const err = picker.querySelector<HTMLElement>('.wd-mkdir-err');
+  if (input) input.disabled = busy;
+  if (submit) {
+    submit.disabled = busy;
+    submit.textContent = busy ? tr('workdir.creating') : tr('workdir.create');
+  }
+  if (err) {
+    err.textContent = error ?? '';
+    err.hidden = !error;
+  }
+}
+
+function invalidateWorkdirCache(state: AppState, agentId: string, dir: string): void {
+  state.workdirCache.delete(`${agentId}\0${dir}`);
+  const rootCached = state.workdirCache.get(agentId);
+  if (rootCached && rootCached.browsing === dir) state.workdirCache.delete(agentId);
+}
+
+function createTopicWorkdir(
+  rt: AppRuntime,
+  session: TopicEditorSession,
+  tid: string,
+  req: WorkdirMkdirRequest,
+): void {
+  if (!tid) return;
+  const seq = req.mode === 'launch' ? ++session.launchWdSeq : 0;
+  setMkdirBusy(req.picker, true);
+  void post('api/topics/workdirs/mkdir', { topic: tid, agent: req.agentId, dir: req.dir, name: req.name }, 1)
+    .then((r) =>
+      r
+        .json()
+        .catch(() => ({}))
+        .then((j: { ok?: boolean; path?: string; screen?: WorkdirScreen; error?: string }) => ({ r, j })),
+    )
+    .then(({ r, j }) => {
+      if (session.topicId !== tid) return;
+      if (req.mode === 'launch' && seq !== session.launchWdSeq) return;
+      if (!r.ok || !j.ok) {
+        setMkdirBusy(req.picker, false, j.error || tr('common.networkError'));
+        req.picker.querySelector<HTMLInputElement>('.wd-mkdir-input')?.focus();
+        return;
+      }
+      invalidateWorkdirCache(rt.state, req.agentId, req.dir);
+      if (req.mode === 'launch' && j.screen && typeof j.screen.browsing === 'string') {
+        cacheWorkdirScreen(rt.state, j.screen);
+        session.editor?.transcript?.banners.setLaunchWorkdir(j.screen, false);
+        return;
+      }
+      setMkdirBusy(req.picker, false);
+      const bar = req.picker.querySelector<HTMLElement>('.wd-mkdir');
+      if (bar) bar.hidden = true;
+      const input = req.picker.querySelector<HTMLInputElement>('.wd-mkdir-input');
+      if (input) input.value = '';
+      req.picker.querySelector<HTMLButtonElement>('button.wd-refresh')?.click();
+    })
+    .catch(() => {
+      if (session.topicId !== tid) return;
+      if (req.mode === 'launch' && seq !== session.launchWdSeq) return;
+      setMkdirBusy(req.picker, false, tr('common.networkError'));
+      req.picker.querySelector<HTMLInputElement>('.wd-mkdir-input')?.focus();
+    });
+}
+
 function pickLaunchWorkdir(
   session: TopicEditorSession,
   els: TopicEditorElements,
@@ -1017,6 +1089,7 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
     browseLaunchWorkdir: (dir: string) => browseLaunchWorkdir(rt, session, getTopicId(), dir),
     refreshLaunchWorkdir: (dir: string) => refreshLaunchWorkdir(rt, session, getTopicId(), dir),
     pickLaunchWorkdir: (cwd: string) => pickLaunchWorkdir(session, els, getTopicId(), cwd),
+    createWorkdir: (req: WorkdirMkdirRequest) => createTopicWorkdir(rt, session, getTopicId(), req),
     openReader: (link: Element) => {
       void rt.commands.execute(READER_OPEN_COMMAND, link);
     },
