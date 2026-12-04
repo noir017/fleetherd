@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.63.0] - 2026-12-04
+
 ### Added
 
 - **Create new subfolder inside the Web UI working directory picker.** Starting a fresh project in a
