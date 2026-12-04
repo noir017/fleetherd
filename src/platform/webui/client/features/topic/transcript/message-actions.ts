@@ -303,7 +303,7 @@ export function messageActionsMarkup(
     `<button type="button" class="msg-act-btn" data-msg-act="copy" data-msg-k="${k}" title="${copyLabel}" aria-label="${copyLabel}">${icons.icon.copy ?? ''}</button>` +
     `<button type="button" class="msg-act-btn" data-msg-act="quote" data-msg-k="${k}" title="${quoteLabel}" aria-label="${quoteLabel}">${icons.icon.undo ?? ''}</button>`;
 
-  if (m.own && m.rewindTurn !== undefined && !hist) {
+  if (m.own && m.rewindTurn !== undefined) {
     const rewindLabel = text(polishLabel('msg.rewind'));
     const rewindTitle = text(polishLabel(topicBusy ? 'msg.rewindBusyTitle' : 'msg.rewind'));
     const disabledAttr = topicBusy ? ' disabled' : '';

@@ -80,7 +80,7 @@ describe('transcript/message-actions', () => {
     expect(histHtml).not.toContain('data-msg-act="btw"');
   });
 
-  it('renders rewind between quote and more only on live own messages with rewindTurn, and disables when busy', () => {
+  it('renders rewind between quote and more on own messages with rewindTurn (including across daemon restarts), and disables when busy', () => {
     const ownRewindable: TranscriptMessage = {
       id: 'u1',
       own: true,
@@ -112,7 +112,7 @@ describe('transcript/message-actions', () => {
 
     expect(messageActionsMarkup('1:u2', ownPlain, ICONS, false)).not.toContain('data-msg-act="rewind"');
     expect(messageActionsMarkup('1:a1', assistantWithTurn, ICONS, false)).not.toContain('data-msg-act="rewind"');
-    expect(messageActionsMarkup('0:u1', ownRewindable, ICONS, true)).not.toContain('data-msg-act="rewind"');
+    expect(messageActionsMarkup('0:u1', ownRewindable, ICONS, true)).toContain('data-msg-act="rewind"');
   });
 
   it('supports ArrowLeft, ArrowRight, Home, and End keyboard navigation inside toolbar', () => {

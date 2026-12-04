@@ -530,9 +530,9 @@ function createTerminalPanelComponent(state: TerminalSessionState): PanelCompone
       element.append(state.dom.bar, state.dom.termHost, state.dom.keysBar);
       const paramTopic = extractTopicId(params);
       state.activeTopicId = paramTopic ?? state.ctx.topics.active()?.id ?? state.activeTopicId;
-      state.panelVisible = true;
+      state.panelVisible = panelCtx.api.isVisible ?? true;
       updateMoveButton(state);
-      if (state.boot.terminal && state.activeTopicId) {
+      if (state.panelVisible && state.boot.terminal && state.activeTopicId) {
         state.showTopic(state.activeTopicId);
       } else {
         state.paint();

@@ -13,6 +13,17 @@ All notable changes to this project are documented here. The format is based on
   that creates a subdirectory on the agent's local or remote host (`POST /api/topics/workdirs/mkdir`)
   and navigates into it directly.
 
+### Fixed
+
+- **Web UI terminal auto-starting on hidden layout restore.** When `tool:terminal` remained in a
+  hidden bottom panel from a previous session, `createTerminalPanelComponent.init()` unconditionally
+  set `panelVisible = true` instead of reading `panelCtx.api.isVisible`, causing every subsequent
+  topic switch or new topic to mount a hidden terminal iframe and attach a live WebSocket session.
+- **Web UI rewind button disappearing after daemon restarts.** Message actions and the message
+  context menu gated the Rewind button on `!isHistory`, which checks whether a message predates the
+  current daemon startup epoch rather than whether its context was cleared by `/new` or `/cd`.
+  Persisted `rewindTurn` markers from earlier daemon runs now keep their Rewind action available.
+
 ## [3.62.0] - 2026-12-02
 
 ### Changed

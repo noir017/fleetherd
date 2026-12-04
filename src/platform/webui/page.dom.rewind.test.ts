@@ -17,7 +17,7 @@ function logKeys(h: Harness): string[] {
 }
 
 describe('webui page: message rewind', () => {
-  it('renders rewind button only on live own messages with rewindTurn, and updates when server attaches it', async () => {
+  it('renders rewind button on own messages with rewindTurn (including pre-restart messages), and updates when server attaches it', async () => {
     const h = await open();
     const epoch = 100;
     await h.emit(
@@ -34,9 +34,9 @@ describe('webui page: message rewind', () => {
       ),
     );
 
-    // History own message (different generation) has no rewind button.
-    const histEl = h.doc.querySelector<HTMLElement>('[data-k="50:w1"]')!;
-    expect(histEl.querySelector('[data-msg-act="rewind"]')).toBeNull();
+    // Pre-restart own message (earlier daemon epoch) still has rewind button when rewindTurn is persisted.
+    const prevEpochEl = h.doc.querySelector<HTMLElement>('[data-k="50:w1"]')!;
+    expect(prevEpochEl.querySelector('[data-msg-act="rewind"]')).not.toBeNull();
 
     // Live own message with rewindTurn has rewind button placed between quote and more.
     const ownEl = h.doc.querySelector<HTMLElement>('[data-k="100:w2"]')!;

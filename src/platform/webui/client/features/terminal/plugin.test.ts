@@ -43,6 +43,7 @@ function makeMemoryStorage(): StorageService {
 function makePanelContext(
   id = 'tool:terminal',
   initialGroup: string = 'panel',
+  initialVisible?: boolean,
 ): {
   readonly ctx: PanelInitContext;
   readonly close: ReturnType<typeof vi.fn>;
@@ -55,12 +56,16 @@ function makePanelContext(
   const close = vi.fn();
   const setTitle = vi.fn();
   let group = initialGroup;
+  let visible = initialVisible;
   const api: PanelRef = {
     id,
     get group() {
       return group;
     },
     params: undefined,
+    get isVisible() {
+      return visible;
+    },
     onDidVisibilityChange: visibility.event,
     onDidDimensionsChange: dimensions.event,
     setTitle,
@@ -72,7 +77,10 @@ function makePanelContext(
     ctx: { id, api },
     close,
     setTitle,
-    setVisibility: (visible: boolean) => visibility.fire(visible),
+    setVisibility: (nextVisible: boolean) => {
+      visible = nextVisible;
+      visibility.fire(nextVisible);
+    },
     setGroup: (nextGroup: string) => {
       group = nextGroup;
       dimensions.fire({ width: 320, height: 600 });
@@ -448,5 +456,28 @@ describe('features/terminal/plugin', () => {
     h.manager.dispose();
     expect(document.body.querySelector('.wb-term-menu')).toBeNull();
     expect(comp.element.querySelectorAll('iframe')).toHaveLength(0);
+  });
+
+  it('does not auto-start terminal iframes when initialized in a hidden panel or switching topics while hidden', async () => {
+    const h = makeHarness();
+    await h.manager.activate(TERMINAL_PLUGIN_ID);
+
+    const tool = h.registry.getTopicTool(TERMINAL_TOOL_ID)!;
+    const comp = tool.component();
+    const panel = makePanelContext('tool:terminal', 'panel', false);
+    comp.init(undefined, panel.ctx);
+
+    expect(comp.element.querySelectorAll('iframe')).toHaveLength(0);
+
+    h.setActiveTopic('t2');
+    expect(comp.element.querySelectorAll('iframe')).toHaveLength(0);
+
+    // Once the panel becomes visible, it mounts the terminal for the active topic.
+    panel.setVisibility(true);
+    expect(comp.element.querySelectorAll('iframe')).toHaveLength(1);
+    expect(comp.element.querySelector('iframe')?.getAttribute('src')).toBe('term/?arg=t2');
+
+    comp.dispose();
+    h.manager.dispose();
   });
 });

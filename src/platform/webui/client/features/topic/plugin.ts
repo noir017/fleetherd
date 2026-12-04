@@ -298,7 +298,7 @@ function registerMessageMenus(ctx: PluginContext, deps: TopicPluginDeps): void {
     order: 10,
     when: (target) => {
       const msg = asMessageTarget(target);
-      return Boolean(msg && msg.own && msg.rewindTurn !== undefined && !msg.isHistory);
+      return Boolean(msg && msg.own && msg.rewindTurn !== undefined);
     },
     disabled: (target) => {
       const msg = asMessageTarget(target);

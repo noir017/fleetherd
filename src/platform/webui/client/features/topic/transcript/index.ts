@@ -782,7 +782,7 @@ class TranscriptControllerImpl implements TranscriptController {
 
   private _rewindMessageAction(m: TranscriptMessage | undefined, key: string, btn: HTMLButtonElement): void {
     if (btn.disabled) return;
-    if (m?.own && m.rewindTurn !== undefined && !this._deps.isHistory(m)) {
+    if (m?.own && m.rewindTurn !== undefined) {
       this._deps.onRewindMessage?.(m.rewindTurn, key);
     }
   }
