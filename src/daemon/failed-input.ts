@@ -182,6 +182,7 @@ export class FailedInputs {
 
   /** The record a Retry button names, while it is still its conversation's newest. */
   peek(retryId: string): RetryRecord | undefined {
+    if (!retryId) return undefined;
     for (const r of this.records.values()) if (r.id === retryId) return r;
     return undefined;
   }
@@ -195,6 +196,19 @@ export class FailedInputs {
     if (!record) return undefined;
     this.drop(record.conversation);
     this.held.delete(record.conversation);
+    return record;
+  }
+
+  /**
+   * Retire the notice for a Reconnect attempt while keeping its saved input so a failed reconnect
+   * still offers Resend rather than dropping the prompt.
+   */
+  claimReconnect(retryId: string): RetryRecord | undefined {
+    const record = this.peek(retryId);
+    if (!record) return undefined;
+    if (record.notice) this.retireNotice(record.notice);
+    record.id = '';
+    record.notice = undefined;
     return record;
   }
 

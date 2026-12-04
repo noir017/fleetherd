@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **Avoid reconnect loops when a browser agent rolls back a failed send.** When a `connect` agent
+  reports that the message disappeared from the page or was not shown within the reconnect wait
+  window, `failTurn` no longer offers Reconnect—showing Retry (resend) instead—and a failed
+  Reconnect attempt preserves the original prompt in `FailedInputs` so Resend remains available.
+
 ## [3.63.0] - 2026-12-04
 
 ### Added

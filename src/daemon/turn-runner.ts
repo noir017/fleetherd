@@ -946,7 +946,7 @@ export class TurnRunner {
     // turn when the agent never received it, and offered to Retry either way (FailedInputs).
     const undelivered = promptUndelivered(err);
     const kept = this.keepFailedInput(conversationId, { input: t.input, undelivered, agentId: t.agentId });
-    const canReconnect = !undelivered && t.supportsReconnect === true;
+    const canReconnect = !undelivered && t.supportsReconnect === true && !isReconnectUnavailable(err);
     const retryId = kept.retryId ?? (canReconnect ? this.deps.keepInterrupted?.(conversationId, t.agentId) : undefined);
     const canResend = kept.retryId !== undefined;
     // Log error detail (InboundMerger only adds a ❌ reaction, keeping no reason).
@@ -2360,4 +2360,14 @@ export class TurnRunner {
       return { prompt: base, images: [], files: [] };
     }
   }
+}
+
+/** Failures where the remote page/session does not have the turn, so reconnecting would loop. */
+function isReconnectUnavailable(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    /disappeared from the page/i.test(msg) ||
+    /did not show this message within/i.test(msg) ||
+    /shows a different latest message/i.test(msg)
+  );
 }

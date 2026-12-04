@@ -833,7 +833,7 @@ export class ConversationTurns {
     // By id: two agents on one harness share a display name, and which one is the whole question.
     const name = target;
     if (opts.reconnect) {
-      this.useRetry(record.id, key);
+      this.useRetry(record.id, key, true);
       this.enqueueReconnect(key, lane.platformId, lane.address, bound);
       return { done: true, text: tRuntime(this.locale, 'reconnectingTo', { bound }) };
     }
@@ -893,8 +893,9 @@ export class ConversationTurns {
     return record ? { conversation: record.conversation, agentId: this.ctx.boundAgentOf(record.conversation) ?? record.agentId } : undefined;
   }
 
-  private useRetry(retryId: string, key: ConversationId): void {
-    this.failedInputs.claim(retryId);
+  private useRetry(retryId: string, key: ConversationId, forReconnect = false): void {
+    if (forReconnect) this.failedInputs.claimReconnect(retryId);
+    else this.failedInputs.claim(retryId);
     this.outcomes.personActed(key);
   }
 

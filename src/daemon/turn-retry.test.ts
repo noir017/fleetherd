@@ -73,7 +73,7 @@ function rig(opts: { buttons: boolean; agents?: string[]; supportsReconnect?: bo
   /** Each prompt's RunTurnInput.promptId, in the same order. */
   const ids: Array<string | undefined> = [];
   /** How the next turns go: 'undelivered' fails before the prompt is sent; 'ok' answers. */
-  const script: Array<'undelivered' | 'delivered' | 'ok'> = [];
+  const script: Array<'undelivered' | 'delivered' | 'disappeared' | 'not-shown' | 'ok'> = [];
   const factory: AgentFactory = {
     getOrCreate(conversationId, agentId): AgentSession {
       return {
@@ -84,6 +84,12 @@ function rig(opts: { buttons: boolean; agents?: string[]; supportsReconnect?: bo
           prompts.push({ agent: agentId, prompt: input.prompt, ...(input.reconnect ? { reconnect: true } : {}) });
           ids.push(input.promptId);
           if (step === 'delivered') throw new TurnFailure('upstream busy', 'service');
+          if (step === 'disappeared') {
+            throw new TurnFailure('The message disappeared from the page (the site likely rolled back a failed send).', 'other');
+          }
+          if (step === 'not-shown') {
+            throw new TurnFailure('The page did not show this message within 60s, so nothing was taken from it; reconnect again once it has loaded.', 'other');
+          }
           h.onText('done');
         },
         abort: () => {},
@@ -224,5 +230,29 @@ describe('the ❌ notice’s Retry buttons', () => {
     expect(recon).toEqual({ done: true, text: '↻ Reconnecting to cc…' });
     await drain();
     expect(r.prompts.at(-1)).toEqual({ agent: 'cc', prompt: '', reconnect: true });
+  });
+
+  it('disables Reconnect and keeps Retry when a message disappeared or a reconnect times out', async () => {
+    const r = rig({ buttons: true, supportsReconnect: true });
+    r.script.push('disappeared');
+    r.reg.route(inbound('rolled back task'));
+    await drain();
+    expect(r.buttons[0]!.buttons.map((b) => b.label)).toEqual(['Retry']);
+
+    // If a reconnect was attempted after a normal delivered failure and then timed out waiting for the message,
+    // Reconnect is dropped and the original prompt is still available to Retry (resend).
+    r.script.push('delivered', 'not-shown', 'ok');
+    r.reg.route(inbound('lost mid-turn'));
+    await drain();
+    expect(r.buttons[1]!.buttons.map((b) => b.label)).toEqual(['Reconnect', 'Resend']);
+
+    await r.reg.retryTurn({ retryId: r.retryIdOf(1), user: 'u1', reconnect: true });
+    await drain();
+    expect(r.buttons[2]!.buttons.map((b) => b.label)).toEqual(['Retry']);
+
+    const resend = await r.reg.retryTurn({ retryId: r.retryIdOf(2), user: 'u1' });
+    expect(resend).toEqual({ done: true, text: '↻ Retrying with cc.' });
+    await drain();
+    expect(r.prompts.at(-1)).toEqual({ agent: 'cc', prompt: 'lost mid-turn' });
   });
 });
