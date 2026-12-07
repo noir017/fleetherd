@@ -126,6 +126,138 @@ describe('workbench/shell', () => {
     shell.dispose();
   });
 
+  it('narrows the secondary before collapsing the sidebar, and gives the width back when room returns or it closes', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), initialWidth: 1280, initialHeight: 800 });
+
+    // 1280 − 52 activity bar − 264 sidebar − 640 editor leaves 324 for the secondary (default 480).
+    shell.setPartVisible('secondary', true);
+    expect(shell.isPartVisible('sidebar')).toBe(true);
+    expect(shell.secondary.element.style.width).toBe('324px');
+    expect(shell.sidebar.element.style.width).toBe('264px');
+
+    // Wider window: the secondary grows back to the width it had, never past it.
+    shell.layout(1600, 800);
+    expect(shell.secondary.element.style.width).toBe('480px');
+    shell.layout(1366, 800);
+    expect(shell.secondary.element.style.width).toBe('410px');
+
+    // Closing it gives back the full width for next time, so the saved layout never keeps the narrow one.
+    shell.setPartVisible('secondary', false);
+    expect(shell.dock.getPartSize('secondary')).toBe(480);
+    shell.layout(1600, 800);
+    shell.setPartVisible('secondary', true);
+    expect(shell.secondary.element.style.width).toBe('480px');
+
+    // Below 52 + 264 + 280 + 640 = 1236 even the narrowest secondary leaves too little: the sidebar folds,
+    // and comes back with a narrowed secondary when the window widens again.
+    shell.layout(1200, 800);
+    expect(shell.isPartVisible('sidebar')).toBe(false);
+    expect(shell.secondary.element.style.width).toBe('480px');
+    shell.layout(1300, 800);
+    expect(shell.isPartVisible('sidebar')).toBe(true);
+    expect(shell.secondary.element.style.width).toBe('344px');
+
+    // A sidebar the person opens on a narrow window stays open; the secondary gives way down to its minimum.
+    shell.layout(1200, 800);
+    expect(shell.isPartVisible('sidebar')).toBe(false);
+    shell.setPartVisible('sidebar', true);
+    expect(shell.isPartVisible('sidebar')).toBe(true);
+    expect(shell.secondary.element.style.width).toBe('280px');
+
+    shell.dispose();
+    root.remove();
+  });
+
+  it('toggles an activity whose view lives in the secondary there, leaving the primary side bar alone', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), initialWidth: 1440, initialHeight: 900 });
+    for (const [id, part] of [['topics', 'sidebar'], ['history', 'sidebar'], ['schedules', 'secondary']] as const) {
+      shell.views.register({ id, title: id, part, component: () => makePanel(`${id}-view`) });
+    }
+    shell.activity.register({ id: 'topics', title: 'Topics', icon: 'chat', view: 'topics', order: 10 });
+    shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20, badge: () => 'dot' });
+    shell.activity.register({ id: 'history', title: 'History', icon: 'history', view: 'history', order: 50 });
+    shell.views.reveal('topics');
+    const item = (id: string): HTMLElement => root.querySelector<HTMLElement>(`.wb-activity-item[data-activity-id="${id}"]`)!;
+
+    expect(shell.viewPart('schedules')).toBe('secondary');
+    expect(shell.sideActivities().map((a) => [a.item.id, a.open])).toEqual([['schedules', false]]);
+
+    item('schedules').click();
+    expect(shell.isPartVisible('secondary')).toBe(true);
+    expect(shell.dock.getActivePartPanel('secondary')).toBe('schedules');
+    expect(shell.isPartVisible('sidebar')).toBe(true);
+    expect(shell.dock.getActivePartPanel('sidebar')).toBe('topics');
+    expect(item('topics').classList.contains('is-active')).toBe(true);
+    expect(item('schedules').classList.contains('is-active')).toBe(false);
+    expect(item('schedules').classList.contains('is-open')).toBe(true);
+    expect(item('schedules').getAttribute('aria-pressed')).toBe('true');
+    expect(shell.sideActivities().map((a) => [a.item.id, a.open])).toEqual([['schedules', true]]);
+
+    // A second click closes the secondary, not the primary side bar.
+    item('schedules').click();
+    expect(shell.isPartVisible('secondary')).toBe(false);
+    expect(shell.isPartVisible('sidebar')).toBe(true);
+    expect(item('schedules').classList.contains('is-open')).toBe(false);
+
+    // The phone's bottom bar and More list only what opens in the primary drawer.
+    expect(shell.mobileNavActivities().primary.map((a) => a.id)).toEqual(['topics', 'history']);
+    const navChanged = vi.fn();
+    shell.onDidChangeMobileNav(navChanged);
+    shell.layout(390, 844);
+    expect(Array.from(root.querySelectorAll('.wb-stack-tab')).map((el) => el.getAttribute('data-tab-id'))).toEqual([
+      'topics',
+      'history',
+      'more',
+    ]);
+
+    // Moved back to the primary side bar, it is a tab again.
+    shell.layout(1440, 900);
+    shell.toggleView('schedules');
+    root.querySelector<HTMLButtonElement>('.wb-secondary .wb-part-more')!.click();
+    const toSidebar = Array.from(document.querySelectorAll<HTMLElement>('.wb-view-move-menu [role="menuitem"]')).find((el) =>
+      el.textContent?.includes('Primary'),
+    );
+    toSidebar!.click();
+    expect(shell.viewPart('schedules')).toBe('sidebar');
+    expect(navChanged).toHaveBeenCalled();
+    expect(shell.mobileNavActivities().primary.map((a) => a.id)).toEqual(['topics', 'schedules', 'history']);
+
+    shell.dispose();
+    root.remove();
+  });
+
+  it('closes whichever drawer is open on a phone when an editor opens', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), initialWidth: 390, initialHeight: 844 });
+    shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
+    shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20 });
+    shell.editors.register({ kind: 'task', title: () => 'Task', component: () => makePanel('task') });
+    shell.toggleView('schedules');
+    expect(shell.isPartVisible('secondary')).toBe(true);
+    expect(root.querySelector('.wb-shell')?.classList.contains('is-secondary-open')).toBe(true);
+    shell.editors.open('task', {});
+    expect(shell.isPartVisible('secondary')).toBe(false);
+    expect(root.querySelector('.wb-shell')?.classList.contains('is-secondary-open')).toBe(false);
+
+    // The editor's tab strip ends with the same way back in, kept in step with the drawer.
+    const sideBtn = (): HTMLButtonElement | null =>
+      root.querySelector<HTMLButtonElement>('.wb-group-head .wb-group-side-btn[data-side-view="schedules"]');
+    expect(sideBtn()).not.toBeNull();
+    expect(sideBtn()!.getAttribute('aria-pressed')).toBe('false');
+    sideBtn()!.click();
+    expect(shell.isPartVisible('secondary')).toBe(true);
+    expect(sideBtn()!.getAttribute('aria-pressed')).toBe('true');
+    sideBtn()!.click();
+    expect(shell.isPartVisible('secondary')).toBe(false);
+    shell.dispose();
+    root.remove();
+  });
+
   it('switches cleanly between desktop, tablet drawers, and mobile slide-out drawer', () => {
     const root = document.createElement('div');
     const storage = makeMemoryStorage();
@@ -470,7 +602,7 @@ describe('workbench/shell', () => {
     const storage = makeMemoryStorage();
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const shell = new WorkbenchShell({ root, storage, initialWidth: 1440, initialHeight: 900 });
+    const shell = new WorkbenchShell({ root, storage, initialWidth: 1600, initialHeight: 900 });
     shell.views.register({
       id: 'topics',
       title: 'Topics',
@@ -513,7 +645,7 @@ describe('workbench/shell', () => {
 
     const root2 = document.createElement('div');
     document.body.appendChild(root2);
-    const shell2 = new WorkbenchShell({ root: root2, storage, initialWidth: 1440, initialHeight: 900 });
+    const shell2 = new WorkbenchShell({ root: root2, storage, initialWidth: 1600, initialHeight: 900 });
     shell2.views.register({
       id: 'topics',
       title: 'Topics',

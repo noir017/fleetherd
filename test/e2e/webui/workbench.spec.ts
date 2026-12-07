@@ -93,12 +93,23 @@ test.describe('Web UI workbench cutover suite', () => {
   }) => {
     await loginViaUi(page, gateway.baseUrl, gateway.secret);
 
-    for (const id of ['history', 'schedules', 'reviews', 'skills', 'settings', 'topics']) {
+    for (const id of ['history', 'reviews', 'skills', 'settings', 'topics']) {
       const btn = page.locator(`.wb-activity-item[data-activity-id="${id}"]`);
       await expect(btn).toBeVisible();
       await btn.click();
       await expect(btn).toHaveClass(/\bis-active\b/);
     }
+
+    // Scheduled opens and closes the right-hand side bar, leaving the topic list where it is.
+    const sched = page.locator('.wb-activity-item[data-activity-id="schedules"]');
+    await sched.click();
+    await expect(sched).toHaveClass(/\bis-open\b/);
+    await expect(page.locator('.wb-secondary .fh-schedules-view')).toBeVisible();
+    await expect(page.locator('.wb-activity-item[data-activity-id="topics"]')).toHaveClass(/\bis-active\b/);
+    await expect(page.locator('#topics')).toBeVisible();
+    await sched.click();
+    await expect(sched).not.toHaveClass(/\bis-open\b/);
+    await expect(page.locator('.wb-secondary')).toBeHidden();
 
     // Topic selection still works after switching views.
     const secondId = seededIds[TOPIC_TWO];

@@ -65,6 +65,8 @@ export interface TopicPluginDeps {
   readonly copyText?: (text: string) => void;
   readonly onBack?: () => void;
   readonly onToggleSidebar?: () => void;
+  readonly getSideViews?: () => readonly TopicEditorToolDescriptor[];
+  readonly onToggleSideView?: (viewId: string) => void;
   readonly onTopicChange?: (nextTopicId: string, prevTopicId: string) => void;
   readonly onEditorCreated?: (handle: TopicEditorHandle) => void;
   readonly onEditorFocused?: (handle: TopicEditorHandle) => void;
@@ -509,6 +511,8 @@ function registerTopicEditor(
         canOpenSideDiff,
         onBack: deps.onBack,
         onToggleSidebar: deps.onToggleSidebar,
+        getSideViews: deps.getSideViews,
+        onToggleSideView: deps.onToggleSideView,
         onTopicChange: deps.onTopicChange,
         onMount: (handle) => {
           state.mountedEditors.add(handle);

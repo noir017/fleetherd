@@ -20,7 +20,8 @@ export interface SidebarActionBarHost extends Disposable {
 }
 
 function findSidebarActionsHost(viewEl: HTMLElement): HTMLElement | null {
-  return viewEl.closest('.wb-sidebar')?.querySelector<HTMLElement>('.wb-sidebar-head > .wb-part-actions') ?? null;
+  const part = viewEl.closest('.wb-sidebar, .wb-secondary');
+  return part?.querySelector<HTMLElement>(':scope > .wb-part-head > .wb-part-actions') ?? null;
 }
 
 export function createSidebarActionBarHost(opts: SidebarActionBarHostOptions): SidebarActionBarHost {

@@ -84,8 +84,11 @@ function buildHeaderDom(doc: Document, icons: TopicEditorIcons) {
   moreBtn.setAttribute('aria-expanded', 'false');
   moreBtn.innerHTML = icons.more;
 
-  header.append(menuBtn, backBtn, statusDotHost, titleEl, statePillEl, connPillEl, spacer, toolsHost, moreBtn);
-  return { header, menuBtn, backBtn, statusDotHost, titleEl, statePillEl, connPillEl, toolsHost, moreBtn };
+  const sideHost = el(doc, 'div', 'wb-topic-side');
+  sideHost.hidden = true;
+
+  header.append(menuBtn, backBtn, statusDotHost, titleEl, statePillEl, connPillEl, spacer, toolsHost, moreBtn, sideHost);
+  return { header, menuBtn, backBtn, statusDotHost, titleEl, statePillEl, connPillEl, toolsHost, moreBtn, sideHost };
 }
 
 function buildBtwAndModelPopDom(doc: Document, icons: TopicEditorIcons) {

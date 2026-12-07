@@ -38,6 +38,7 @@ export class ActivityBarPart implements Disposable {
   private readonly _renderDisposables = new DisposableStore();
   private readonly _onDidSelect = new Emitter<ActivityBarItem>();
   private _activeId: string | undefined;
+  private _openViews: ReadonlySet<string> = new Set();
   private _seq = 0;
 
   readonly onDidSelect: Event<ActivityBarItem> = this._onDidSelect.event;
@@ -87,6 +88,17 @@ export class ActivityBarPart implements Disposable {
 
   getActive(): string | undefined {
     return this._activeId;
+  }
+
+  /** Marks the items whose view is showing outside the primary side bar (they toggle, not navigate). */
+  setOpenViews(viewIds: ReadonlySet<string>): void {
+    const same = viewIds.size === this._openViews.size && [...viewIds].every((v) => this._openViews.has(v));
+    if (same) return;
+    this._openViews = new Set(viewIds);
+    for (const entry of this._items.values()) {
+      const btn = this._buttons.get(entry.item.id);
+      if (btn) this._paintOpen(btn, entry.item);
+    }
   }
 
   getItems(): readonly ActivityBarItem[] {
@@ -152,6 +164,7 @@ export class ActivityBarPart implements Disposable {
     btn.title = item.title;
     btn.setAttribute('aria-label', item.title);
     if (item.id === this._activeId) btn.setAttribute('aria-current', 'page');
+    this._paintOpen(btn, item);
 
     const iconWrap = this._doc.createElement('span');
     iconWrap.className = 'wb-activity-icon';
@@ -172,6 +185,13 @@ export class ActivityBarPart implements Disposable {
     );
     this._buttons.set(item.id, btn);
     return btn;
+  }
+
+  private _paintOpen(btn: HTMLButtonElement, item: ActivityBarItem): void {
+    const open = this._openViews.has(item.view);
+    btn.classList.toggle('is-open', open);
+    if (open) btn.setAttribute('aria-pressed', 'true');
+    else btn.removeAttribute('aria-pressed');
   }
 
   private _paintBadge(btn: HTMLButtonElement, value: number | 'dot' | null): void {

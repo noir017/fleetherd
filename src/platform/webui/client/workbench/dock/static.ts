@@ -362,7 +362,7 @@ export class StaticDockEngine implements DockEngine {
     }
 
     return {
-      v: 1,
+      v: 2,
       parts,
       grid: {
         type: 'leaf',
@@ -377,7 +377,7 @@ export class StaticDockEngine implements DockEngine {
   }
 
   fromJSON(state: LayoutState): void {
-    if (!state || state.v !== 1) return;
+    if (!state || state.v !== 2) return;
     this._clearAllPanels();
 
     for (const partId of PART_IDS) {

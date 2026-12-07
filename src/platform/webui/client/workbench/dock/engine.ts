@@ -30,6 +30,7 @@ import {
   createDefaultLayoutState,
   DEFAULT_GROUP_ID,
   DEFAULT_PART_LAYOUT,
+  LAYOUT_SCHEMA_VERSION,
   LAYOUT_STORAGE_KEY,
   type LayoutStorage,
   loadSavedLayout,
@@ -76,6 +77,7 @@ export interface DynamicDockOptions {
   readonly resolveIcon?: (name: string) => string;
   readonly alwaysShowTabs?: boolean;
   readonly renderSingleHeader?: EditorGroupOptions['renderSingleHeader'];
+  readonly renderGroupHeaderEnd?: EditorGroupOptions['renderHeaderEnd'];
   readonly resolveTopicId?: (panel: PanelRef, componentName: string) => string | undefined;
   readonly defaultLayout?: () => LayoutState;
 }
@@ -229,6 +231,7 @@ export class DynamicDockEngine implements DockEngine {
         resolveIcon: this._resolveIcon,
         alwaysShowTabs: this._alwaysShowTabs,
         renderSingleHeader: this._renderSingleHeader,
+        renderHeaderEnd: options.renderGroupHeaderEnd,
         onTabPointerDown: (info) => this._onGroupTabPointerDown(info),
       }),
     });
@@ -256,6 +259,10 @@ export class DynamicDockEngine implements DockEngine {
 
   getGroups(): readonly EditorGroup[] {
     return this._gridView.getGroups();
+  }
+
+  refreshGroupHeaders(): void {
+    for (const group of this.getGroups()) group.refreshHeader();
   }
 
   getGroup(groupId: string): EditorGroup | undefined {
@@ -482,7 +489,7 @@ export class DynamicDockEngine implements DockEngine {
     const activeGroup = this._gridView.getActiveGroupId();
     const maximizedGroup = this._maximizedGroup;
     return {
-      v: 1,
+      v: LAYOUT_SCHEMA_VERSION,
       parts,
       grid: this._gridView.getTree(),
       panels,

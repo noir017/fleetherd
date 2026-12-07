@@ -151,6 +151,8 @@ export class TopicEditorPanel implements TopicEditorHandle {
       getTitleMenuGroups: this._deps.getTitleMenuGroups,
       onBack: this._deps.onBack,
       onToggleSidebar: this._deps.onToggleSidebar,
+      getSideViews: this._deps.getSideViews,
+      onToggleSideView: this._deps.onToggleSideView,
     });
 
     this._initSubControllers();

@@ -31,21 +31,26 @@ Topics, Topic editor, History, Scheduled, Reviews, Skills, Settings, Changes, Fi
 Reader, and Status):
 
 - **Activity bar** (left rail): switches the primary sidebar between **Topics**, **History**,
-  **Scheduled**, **Reviews**, **Skills**, and **Settings** (pinned at the bottom).
+  **Reviews**, **Skills**, and **Settings** (pinned at the bottom). **Scheduled** is the exception:
+  its clock opens and closes the secondary sidebar on the right, so the topic list stays beside it.
 - **Primary sidebar, editor area, secondary sidebar, and bottom panel**: lists live in the primary
   sidebar, conversations and editors (settings, skills, history, files, diffs, document reader)
-  open in the center editor area, topic-scoped **Changes** and **Files** open in the secondary
-  sidebar on the right, and per-topic **Terminal** docks in the resizable bottom panel.
+  open in the center editor area, **Scheduled** and topic-scoped **Changes** and **Files** open in
+  the secondary sidebar on the right, and per-topic **Terminal** docks in the resizable bottom panel.
 - **Status bar** (bottom strip): shows connection state, running/idle agent counts (**Close idle**),
   plugin errors, **Notifications**, **Low attention**, **Language** (`English` / `简体中文`),
   **Theme** (`System` / `Dark` / `Light`, VS Code Dark Modern `#1f1f1f` / Light Modern `#ffffff`),
   and daemon version.
-- **Responsive breakpoints**: desktop (`≥ 1024px`) shows the full multi-pane workbench and
-  auto-collapses the primary sidebar when the editor becomes narrow; tablet (`640–1023px`) turns
-  sidebars into slide-over drawers; mobile (`< 640px`) keeps the topic view as the main screen and
-  slides the sidebar drawer in over it via the header menu button or a swipe from the left edge,
-  with a bottom tab bar (**Topics**, **Scheduled**, **Skills**, and **More** for **Reviews**,
-  **History**, **Settings**, device preferences, and gateway status). Picking a topic, tapping
+- **Responsive breakpoints**: desktop (`≥ 1024px`) shows the full multi-pane workbench; when the
+  editor would drop below 640px it narrows the secondary sidebar first (down to 280px) and collapses
+  the primary sidebar only when that is not enough, giving both back as the window widens — so a
+  1280px laptop keeps the topic list, the scheduled tasks and the conversation side by side.
+  Tablet (`640–1023px`) turns sidebars into slide-over drawers, one at a time; mobile (`< 640px`)
+  keeps the topic view as the main screen and slides the sidebar drawer in over it via the header
+  menu button or a swipe from the left edge, with a bottom tab bar (**Topics**, **Skills**,
+  **Reviews**, and **More** for **History**, **Settings**, device preferences, and gateway status).
+  **Scheduled** slides in from the right instead, from the clock at the right end of the topic
+  header — or of the tab strip, when more than one tab is open. Picking a topic or a task, tapping
   outside, swiping it back, or using the phone back gesture closes the drawer; topic tools (Changes,
   Files, Terminal) stay reachable from the topic header.
 - **Drag-and-drop splits, view movement, and layout persistence**: on desktop (`≥ 1024px`), drag
@@ -227,9 +232,9 @@ Beside it, **Mark all read** clears every unread badge in the topic list and tel
 finished replies it had not seen have been read, as the Sessions tab's button does for scheduled
 runs; it is greyed out while there is nothing to mark.
 
-**Side tasks.** The clock at the right of the chat header opens a panel with two tabs at its
-foot: **Scheduled** and **Reviews**. Inside **Scheduled**, two sub-tabs under the header separate
-**Tasks** (default) and **Sessions**. **Tasks** lists every task the gateway has registered — what
+**Scheduled tasks.** **Scheduled** opens in the secondary sidebar on the right — beside the topic
+list, not in its place — so it can stay open while you switch topics. Inside, two sub-tabs under the
+header separate **Tasks** (default) and **Sessions**. **Tasks** lists every task the gateway has registered — what
 it runs, when it runs next, where its output goes, and how the last run ended. Above that list a
 search field, **Filter** and a sort narrow and order it: the search matches the task's name, its
 prompt or command, and its target; a row of four **Status** chips under the search — Running,
@@ -247,7 +252,7 @@ group and the one holding the topic on screen start open, and a folded header st
 replies are unread and whether a run is working or waiting on an answer. **Mark all read**, the
 check icon in the panel's title while Sessions is open, clears every run's unread badge at once and
 tells the daemon the replies it had not seen have been read.
-**Reviews** lists the automatic reviews of
+**Reviews**, in the activity bar, lists the automatic reviews of
 quiet conversations (see [skills](skills.md#auto-review)): what each one changed, what the store
 refused and why, the preferences it noticed, and the command that undoes each change. Opening a
 review shows its reviewer, model, message count, duration, and inline diffs for applied skill edits,
@@ -259,17 +264,15 @@ each with **Adopt** and **Dismiss**. Adopt opens a new topic with a draft that a
 the suggestion to your instructions; nothing is sent, so you can edit it, switch agent with
 `/agent` first, or throw it away. The suggestion leaves the list only once a message that still
 carries it goes out from that topic. Dismiss takes it off the list without doing anything else.
-A run — or a sub-agent under one — waiting on an answer puts an amber dot on the clock itself, on
-the Scheduled tab, and on the Sessions sub-tab, since it has no row in the topic list to show it.
-The panel is a column of its own on a wide screen. It is the same component as the topic sidebar
-on the other edge — same header and footer rows, same ×, same slide and backdrop — and only its
-default width and the width at which it stops being a column differ. Below 1024px it is a drawer
-that slides in from the right, at most 88% of the screen wide, with a strip of the chat still
-visible; below 640px the topic sidebar is that same drawer on the left. The dimmed chat behind it
-is what closes it. It is closed by default, and only a docked panel is restored on a reload; on a
-narrow screen it opens from the clock each time. Opening a session leaves a docked panel where it
-is. It is narrower than the topic sidebar — drag its left edge to resize it, double-click the edge
-for the default width. A task is a row like a topic's: a state dot, the name, and one line under it
+A run — or a sub-agent under one — waiting on an answer puts an amber dot on the clock (in the
+activity bar, and on a phone in the topic header) and on the Sessions sub-tab, since it has no row
+in the topic list to show it. Its list rows, header buttons and row menus are the topic sidebar's
+own. Below 1024px it is a drawer that slides in from the right edge and never shows together with
+the topic drawer on the left; the dimmed chat behind it is what closes it. It is closed by default;
+a column left open on a wide screen comes back after a reload, and on a narrow screen it opens from
+the clock each time. Opening a session or switching topics leaves it where it is. Drag its left
+edge to resize it, double-click the edge for the default width; like any view it can also be moved
+to the primary sidebar with its **⋯** button, where the clock switches to it as before. A task is a row like a topic's: a state dot, the name, and one line under it
 with what it is doing (a countdown, `running now`, or the state word), where it posts, how the last
 run ended (red when it was not ok) and its tags. The cron expression, the next run in full, the
 target and the run mode are on the row's hover card and on the task's page a tap opens. The page

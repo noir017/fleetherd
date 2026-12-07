@@ -237,7 +237,7 @@ export function createSchedulesPlugin(deps: SchedulesPluginDeps = {}): WebuiPlug
         id: 'schedules',
         title: tr('sideTasks.tabScheduled'),
         icon: 'clock',
-        part: 'sidebar',
+        part: 'secondary',
         component: () => {
           const view = createSchedulesViewComponent(ctx, store, deps, resolveTaskMenu);
           views.add(view);

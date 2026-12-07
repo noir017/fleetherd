@@ -47,6 +47,8 @@ export interface EditorGroupOptions {
     actions: EditorGroupHeaderActions,
   ) => void;
   readonly onTabPointerDown?: (info: EditorGroupTabDragStartEvent) => void;
+  /** Appends controls after the tab strip (the phone's buttons for the secondary side bar). */
+  readonly renderHeaderEnd?: (head: HTMLElement) => void;
 }
 
 export interface EditorGroupAddPanelOptions {
@@ -149,6 +151,7 @@ export class EditorGroup implements Disposable {
   private readonly _alwaysShowTabs: boolean;
   private readonly _renderSingleHeader?: EditorGroupOptions['renderSingleHeader'];
   private readonly _onTabPointerDown?: EditorGroupOptions['onTabPointerDown'];
+  private readonly _renderHeaderEnd?: EditorGroupOptions['renderHeaderEnd'];
 
   private _panels: ManagedPanel[] = [];
   private _activePanelId: string | undefined;
@@ -181,6 +184,7 @@ export class EditorGroup implements Disposable {
     this._alwaysShowTabs = options.alwaysShowTabs ?? false;
     this._renderSingleHeader = options.renderSingleHeader;
     this._onTabPointerDown = options.onTabPointerDown;
+    this._renderHeaderEnd = options.renderHeaderEnd;
 
     this.element = this._doc.createElement('div');
     this.element.className = 'wb-editor-group';
@@ -608,6 +612,10 @@ export class EditorGroup implements Disposable {
     }
   }
 
+  refreshHeader(): void {
+    this._renderHeader();
+  }
+
   private _renderHeader(): void {
     this._headerDisposables.clear();
     const multi = this._panels.length >= 2;
@@ -673,6 +681,7 @@ export class EditorGroup implements Disposable {
       strip.appendChild(this._createTabElement(panel, i, strip));
     }
     this.headerElement.appendChild(strip);
+    this._renderHeaderEnd?.(this.headerElement);
   }
 
   private _createTabElement(panel: ManagedPanel, index: number, strip: HTMLElement): HTMLButtonElement {

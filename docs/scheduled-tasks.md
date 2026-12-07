@@ -152,16 +152,16 @@ another — for a bash task `--host` is the machine that runs the command, on `a
 `--host gateway` is the gateway's own machine, so `edit <id> --host gateway --cwd /srv/app` brings a
 command back from a remote host.
 
-On the web UI, the clock at the right of the chat header opens the **⏰ Side tasks** panel of its
-own: the bottom has **Scheduled** and **Reviews** tabs. Under **Scheduled**, the **Tasks** sub-tab
-is the same list, plus "run now", a search field, filters and a sort. The search matches the task's
+On the web UI, the clock in the activity bar opens **Scheduled** in the side bar on the right,
+beside the topic list, and the same clock closes it; on a phone the clock is at the right end of the
+topic header. Its **Tasks** sub-tab is the same list, plus "run now", a search field, filters and a sort. The search matches the task's
 name, its prompt or command, and its target. **Filter** narrows by **Status** — Running, Active,
 Paused, and Ended (expired and done together) — and by **Tags**, which offers every tag in use plus
 **Untagged**. The sort is Status (the default, the list's own order), Next run, Last run or Created,
 ascending or descending; a task with no next run, or one that has never run, stays at the bottom
 either way. The keyword, filters and sort are kept in this browser. A task is a row like a topic's:
 its ⋯ holds Pause or Resume, Run now, Edit and Delete. Only the Tasks sub-tab has this bar —
-Sessions and Reviews do not — and the **+** in the panel's head, which adds a task.
+Sessions does not — and the **+** in the side bar's head, which adds a task.
 
 A tap on a task opens **its page**: the schedule and the next run, how it runs (agent, model,
 session), its directory, where it posts, the whole prompt or command, and the same actions as
@@ -187,12 +187,10 @@ agent's own. A directory is a path on the machine the task runs on and must be a
 checked there before anything is stored. The conversation the task posts to gets the card, and a
 task moved elsewhere also tells the conversation it left. A task that is running cannot be edited
 until the run ends, and one that has expired or had its one run cannot be edited at all. Closing a
-form with changes asks first. On a phone the same panel is a drawer from the right, with the chat
+form with changes asks first. On a phone the same list is a drawer from the right, with the chat
 still visible behind it and a tap on the dimmed area to close it. A task that runs in a new or daily
 session opens topics; the **Sessions** sub-tab lists those topics, with any sub-agents a run opened
-nested under it, and none of them appear in the ordinary topic list. The panel's second outer tab, **Reviews**, is the automatic review of quiet
-conversations — see [skills](skills.md#auto-review) — not scheduled work, and shares the panel only
-because both are background jobs with no conversation of their own.
+nested under it, and none of them appear in the ordinary topic list.
 `/setting` has a **⏰ Scheduled tasks** button everywhere: every task with its
 next and last run, and pause, resume and delete (delete asks twice). Where there are no buttons,
 `/setting schedule [pause|resume|delete|run <id>]` does the same by typing.

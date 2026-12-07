@@ -46,9 +46,10 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     // Schedules: Tasks + Detail + Edit + Sessions
     await page.locator('.wb-activity-item[data-activity-id="schedules"]').click();
     await expect(page.locator('.fh-schedules-header')).toHaveCount(0);
-    await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="schedules.refresh"]')).toBeVisible();
-    await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="schedules.new"]')).toBeVisible();
-    const taskRow = page.locator('.fh-schedules-view .sched-row').first();
+    await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.refresh"]')).toBeVisible();
+    await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.new"]')).toBeVisible();
+    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    const taskRow = page.locator('.wb-secondary .fh-schedules-view .sched-row').first();
     await expect(taskRow).toBeVisible();
     await taskRow.click();
     await expect(page.locator('.fh-schedule-editor .tp-view')).toBeVisible();
@@ -102,7 +103,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     await page.locator('.fh-schedules-subnav button').nth(1).click();
 
     const unread = page.locator('.fh-schedules-view .sess-group-flag.unread');
-    const markAll = page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="schedules.markAllRead"]');
+    const markAll = page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.markAllRead"]');
     await expect(unread.first()).toBeVisible({ timeout: 30_000 });
     await expect(markAll).toBeEnabled();
     await markAll.click();
@@ -124,13 +125,18 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     const histOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(histOverflow).toBe(false);
 
-    await page.locator('.wb-stack-tab[data-tab-id="schedules"]').click();
-    await expect(page.locator('.fh-schedules-view .sched-row').first()).toBeVisible();
-    await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="schedules.refresh"]')).toBeVisible();
-    await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="schedules.new"]')).toBeVisible();
+    // Scheduled is the drawer on the right, opened from the clock at the end of the topic header.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await expect(page.locator('.wb-stack-tab[data-tab-id="schedules"]')).toHaveCount(0);
+    await page.locator('.wb-topic-side-btn[data-view-id="schedules"]').click();
+    await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
+    await expect(page.locator('.wb-secondary .fh-schedules-view .sched-row').first()).toBeVisible();
+    await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.refresh"]')).toBeVisible();
+    await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.new"]')).toBeVisible();
     const titleFit = await page.evaluate(() => {
-      const head = document.querySelector<HTMLElement>('.wb-sidebar-head')!;
-      const title = head.querySelector<HTMLElement>('.wb-part-title')!;
+      const head = document.querySelector<HTMLElement>('.wb-secondary-head')!;
+      const title = head.querySelector<HTMLElement>('.wb-part-tab.is-active')!;
       const hr = head.getBoundingClientRect();
       const tr = title.getBoundingClientRect();
       return { width: tr.width, inside: tr.left >= hr.left && tr.right <= hr.right + 1 };

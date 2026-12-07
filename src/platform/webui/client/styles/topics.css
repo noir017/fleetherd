@@ -280,9 +280,11 @@
 .wb-topics-head{display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:6px 10px 0;flex:none}
 .wb-topics-head[hidden]{display:none}
 .wb-topics-head .fh-btn--ghost,
-.wb-sidebar-head .wb-part-actions .fh-btn--ghost{background:transparent;border-color:transparent;color:var(--fh-fg)}
+.wb-sidebar-head .wb-part-actions .fh-btn--ghost,
+.wb-secondary-head .wb-part-actions .fh-btn--ghost{background:transparent;border-color:transparent;color:var(--fh-fg)}
 .wb-topics-head .fh-btn--ghost:hover:not(:disabled),
-.wb-sidebar-head .wb-part-actions .fh-btn--ghost:hover:not(:disabled){background:var(--fh-act-hover);color:var(--fh-fg-hi)}
+.wb-sidebar-head .wb-part-actions .fh-btn--ghost:hover:not(:disabled),
+.wb-secondary-head .wb-part-actions .fh-btn--ghost:hover:not(:disabled){background:var(--fh-act-hover);color:var(--fh-fg-hi)}
 .wb-topics-mobile-title{display:none}
 .wb-topics-filter .fh-fb-row{flex-wrap:nowrap}
 .wb-topics-filter .fh-fb-search{min-width:0}

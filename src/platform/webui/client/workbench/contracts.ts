@@ -73,7 +73,7 @@ export interface PanelLayoutState {
 }
 
 export interface LayoutState {
-  readonly v: 1;
+  readonly v: 2;
   readonly parts: Record<PartId, PartLayoutState>;
   readonly grid: GridNodeState;
   readonly panels: Record<string, PanelLayoutState>;

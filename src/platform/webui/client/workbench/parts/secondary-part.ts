@@ -17,6 +17,7 @@ export class SecondaryPart implements DockPartHost, Disposable {
   readonly element: HTMLElement;
   readonly header: HTMLElement;
   readonly body: HTMLElement;
+  readonly actionsEl: HTMLElement;
 
   private readonly _doc: Document;
   private readonly _tabsEl: HTMLElement;
@@ -53,6 +54,10 @@ export class SecondaryPart implements DockPartHost, Disposable {
     const spacer = this._doc.createElement('span');
     spacer.className = 'wb-spacer';
     this.header.appendChild(spacer);
+
+    this.actionsEl = this._doc.createElement('div');
+    this.actionsEl.className = 'wb-part-actions';
+    this.header.appendChild(this.actionsEl);
 
     this._moreBtn = this._doc.createElement('button');
     this._moreBtn.type = 'button';

@@ -31,6 +31,8 @@ export interface TopicHeaderDeps {
   readonly getTitleMenuGroups?: (topic: TopicInfo) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly onBack?: () => void;
   readonly onToggleSidebar?: () => void;
+  readonly getSideViews?: () => readonly TopicEditorToolDescriptor[];
+  readonly onToggleSideView?: (viewId: string) => void;
 }
 
 export interface TopicHeaderController extends Disposable {
@@ -161,6 +163,30 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
     );
   };
 
+  const renderSideViews = (): void => {
+    const views = deps.getSideViews?.() ?? [];
+    deps.els.sideHost.hidden = views.length === 0;
+    render(
+      html`${views.map((view) => {
+        const iconMarkup = deps.resolveIcon ? deps.resolveIcon(view.icon) : view.icon;
+        const badge = view.badge;
+        return html`<button
+          type="button"
+          class=${`wb-icon-btn wb-topic-side-btn${view.active ? ' is-active' : ''}`}
+          data-view-id=${view.id}
+          title=${view.title}
+          aria-label=${view.title}
+          aria-pressed=${view.active ? 'true' : 'false'}
+          @click=${() => deps.onToggleSideView?.(view.id)}
+        >
+          ${renderIcon(iconMarkup, 'wb-topic-side-icon')}
+          ${badge === 'dot' ? renderBadge({ dot: true }) : badge != null && badge !== '' && badge !== 0 ? renderBadge({ count: badge }) : nothing}
+        </button>`;
+      })}`,
+      deps.els.sideHost,
+    );
+  };
+
   const refresh = (topic: TopicInfo | undefined, streamState: TopicStreamState): void => {
     currentTopic = topic;
     deps.els.titleEl.textContent = topic?.title || tr('common.untitled');
@@ -196,6 +222,7 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
     }
 
     renderTools(topic);
+    renderSideViews();
 
     const hasMenu = Boolean(topic && deps.getTitleMenuGroups);
     deps.els.moreBtn.hidden = !hasMenu;
@@ -212,6 +239,7 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
       menu.dispose();
       listeners.dispose();
       render(nothing, deps.els.toolsHost);
+      render(nothing, deps.els.sideHost);
     },
   };
 }

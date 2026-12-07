@@ -217,7 +217,7 @@ describe('features/schedules plugin', () => {
 
     expect(registry.getActivity('schedules')?.icon).toBe('clock');
     expect(registry.getActivity('schedules')?.order).toBe(20);
-    expect(registry.getView('schedules')?.part).toBe('sidebar');
+    expect(registry.getView('schedules')?.part).toBe('secondary');
     expect(registry.getEditor('schedule')).toBeDefined();
     expect(registry.commands.has('schedules.new')).toBe(true);
     expect(registry.commands.has('schedules.refresh')).toBe(true);

@@ -259,9 +259,12 @@ export class SplitView implements Disposable {
   private readonly _storageKey?: string;
   private readonly _disposables = new DisposableStore();
   private readonly _onDidChange = new Emitter<readonly number[]>();
+  private readonly _onDidUserResize = new Emitter<void>();
   private _totalSize = 0;
 
   readonly onDidChange: Event<readonly number[]> = this._onDidChange.event;
+  /** A person dragged or reset a sash: the sizes now are the ones they chose. */
+  readonly onDidUserResize: Event<void> = this._onDidUserResize.event;
 
   constructor(options: SplitViewOptions) {
     this._container = options.container;
@@ -287,6 +290,7 @@ export class SplitView implements Disposable {
     });
 
     this._disposables.add(this._onDidChange);
+    this._disposables.add(this._onDidUserResize);
     this._mountDom();
   }
 
@@ -377,6 +381,7 @@ export class SplitView implements Disposable {
       this._container.classList.remove('is-resizing');
       this._savePersisted();
       dragDisposables.dispose();
+      this._onDidUserResize.fire();
     };
 
     dragDisposables.add(addDisposableListener(win, 'pointermove', onMove));
@@ -397,6 +402,7 @@ export class SplitView implements Disposable {
     }
     this.layout(this._totalSize || this._measureContainer());
     this._savePersisted();
+    this._onDidUserResize.fire();
   }
 
   private _measureContainer(): number {

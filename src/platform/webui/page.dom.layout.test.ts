@@ -9,6 +9,7 @@ import {
   open,
   type Harness,
 } from './page.dom.test-helpers.js';
+import { STYLE_SOURCE } from './page.test-helpers.js';
 
 describe('webui page: workbench responsive layout (desktop, tablet, mobile)', () => {
   it('mounts the three-part workbench shell by default on desktop (>= 1024px) without any dev flag', async () => {
@@ -74,7 +75,8 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
     const tabIds = Array.from(tabBar.querySelectorAll('.wb-stack-tab')).map((el) =>
       el.getAttribute('data-tab-id'),
     );
-    expect(tabIds).toEqual(['topics', 'schedules', 'skills', 'more']);
+    // Scheduled tasks open in the right-hand drawer, so their way in is the topic header, not a tab.
+    expect(tabIds).toEqual(['topics', 'skills', 'reviews', 'more']);
     expect((h.doc.querySelector('.wb-activity-bar') as HTMLElement).inert).toBe(true);
 
     // Topics actions (+, mark all read, clear) live in the drawer title bar, not a separate row.
@@ -88,7 +90,8 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
     const moreNav = Array.from(
       h.doc.querySelectorAll<HTMLElement>('.wb-stack-more .fh-mgroup:first-of-type [data-group-item]'),
     ).map((el) => el.dataset.groupItem);
-    expect(moreNav).toEqual(['review-prefs', 'reviews', 'history', 'settings']);
+    // Reviews is a tab of the bar now, so More does not list it a second time.
+    expect(moreNav).toEqual(['review-prefs', 'history', 'settings']);
     await h.click('.wb-stack-tab[data-tab-id="topics"]');
 
     await h.click('.wb-sidebar [data-topic="b2c3d4e5"]');
@@ -102,6 +105,40 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
     await tick();
     expect(shellEl.classList.contains('is-sidebar-open')).toBe(false);
     expect(backdrop.hidden).toBe(true);
+  });
+
+  it('opens scheduled tasks from the topic header into a right-hand drawer on a phone', async () => {
+    const h = await open({ width: 390, height: 844, replies: { 'api/schedules': { enabled: true, tasks: [] } } });
+    await h.emit(sync('a1b2c3d4', [message('m1', '<p>mobile</p>')], ['a1b2c3d4', 'b2c3d4e5']));
+    const shellEl = h.doc.querySelector('.wb-shell') as HTMLElement;
+    const backdrop = h.doc.querySelector('.wb-drawer-backdrop') as HTMLElement;
+
+    const clock = (): HTMLButtonElement =>
+      h.doc.querySelector<HTMLButtonElement>('.wb-topic-side .wb-topic-side-btn[data-view-id="schedules"]')!;
+    expect(clock()).not.toBeNull();
+    expect((h.doc.querySelector('.wb-topic-side') as HTMLElement).hidden).toBe(false);
+    expect(clock().getAttribute('aria-pressed')).toBe('false');
+
+    await h.click('.wb-topic-side-btn[data-view-id="schedules"]');
+    await tick();
+    expect(shellEl.classList.contains('is-secondary-open')).toBe(true);
+    expect(shellEl.classList.contains('is-sidebar-open')).toBe(false);
+    expect(backdrop.hidden).toBe(false);
+    expect(h.doc.querySelector('.wb-secondary .wb-part-tab.is-active[data-panel-id="schedules"]')).not.toBeNull();
+    expect(clock().getAttribute('aria-pressed')).toBe('true');
+
+    // The left drawer and the right one never show together.
+    await h.click('#expand-sidebar');
+    expect(shellEl.classList.contains('is-sidebar-open')).toBe(true);
+    expect(shellEl.classList.contains('is-secondary-open')).toBe(false);
+
+    await h.click('.wb-topic-side-btn[data-view-id="schedules"]');
+    await tick();
+    expect(shellEl.classList.contains('is-secondary-open')).toBe(true);
+    backdrop.click();
+    await tick();
+    expect(shellEl.classList.contains('is-secondary-open')).toBe(false);
+    expect(clock().getAttribute('aria-pressed')).toBe('false');
   });
 });
 
@@ -143,6 +180,41 @@ describe('webui page: workbench activity bar and built-in views', () => {
     await tick();
     expect((h.doc.querySelector('.wb-sidebar') as HTMLElement).hidden).toBe(false);
     expect(topicsBtn.classList.contains('is-active')).toBe(true);
+  });
+
+  it('opens scheduled tasks in the right-hand side bar beside the topic list, and closes it on a second click', async () => {
+    const h = await open({ width: 1280, height: 800, replies: { 'api/schedules': { enabled: true, tasks: [] } } });
+    await h.emit(sync('a1b2c3d4', [], ['a1b2c3d4', 'b2c3d4e5']));
+    const sidebar = h.doc.querySelector('.wb-sidebar') as HTMLElement;
+    const secondary = h.doc.querySelector('.wb-secondary') as HTMLElement;
+    const topicsBtn = h.doc.querySelector('.wb-activity-item[data-activity-id="topics"]') as HTMLElement;
+    const schedBtn = h.doc.querySelector('.wb-activity-item[data-activity-id="schedules"]') as HTMLElement;
+    expect(secondary.hidden).toBe(true);
+
+    schedBtn.click();
+    await tick();
+    expect(secondary.hidden).toBe(false);
+    expect(secondary.querySelector('.wb-part-tab.is-active[data-panel-id="schedules"]')).not.toBeNull();
+    // 1280 − 52 − 264 − 640: the right side bar gives way so the topic list can stay.
+    expect(secondary.style.width).toBe('324px');
+    expect(sidebar.hidden).toBe(false);
+    expect(sidebar.querySelector('[data-topic="b2c3d4e5"]')).not.toBeNull();
+    expect(topicsBtn.classList.contains('is-active')).toBe(true);
+    expect(schedBtn.classList.contains('is-open')).toBe(true);
+    // The header button is the phone's way in; here the activity bar is, and the stylesheet hides it
+    // everywhere but the phone (jsdom does not apply the stylesheet, so this reads its text).
+    expect(STYLE_SOURCE).toMatch(/\.wb-group-side-btn,\s*\.wb-topic-side\s*\{\s*display:\s*none;/);
+    expect(STYLE_SOURCE).toMatch(/\.wb-root\[data-wb-mode="mobile"\] \.wb-topic-side:not\(\[hidden\]\)\s*\{\s*display:\s*inline-flex;/);
+
+    // Switching topics leaves it open.
+    await h.click('.wb-sidebar [data-topic="b2c3d4e5"]');
+    expect(secondary.hidden).toBe(false);
+
+    schedBtn.click();
+    await tick();
+    expect(secondary.hidden).toBe(true);
+    expect(sidebar.hidden).toBe(false);
+    expect(schedBtn.classList.contains('is-open')).toBe(false);
   });
 });
 
