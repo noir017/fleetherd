@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.65.1] - 2026-12-07
+
 ### Fixed
 
 - **A narrower browser window no longer squeezes the Web UI's side bars first.** Shrinking the
