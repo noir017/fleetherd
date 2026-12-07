@@ -19,8 +19,10 @@ import {
   extractMessageMarkdown,
   extractSelectedMessageText,
 } from '../transcript/index.js';
+import { polishLabel } from '../transcript/message-actions.js';
 import { buildTopicEditorDom, resolveTopicEditorIcons } from './dom.js';
 import { createTopicHeaderController, type TopicHeaderController } from './header.js';
+import { createSelectionBubble, type SelectionBubbleController } from './selection-bubble.js';
 import {
   parseTopicEditorInput,
   type MessageMenuTarget,
@@ -83,6 +85,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
   private readonly _menuSelectionSub = new MutableDisposable();
   private _header: TopicHeaderController | null = null;
   private _messageMenu: MenuController | null = null;
+  private _selectionBubble: SelectionBubbleController | null = null;
   private _activeQuickPick: QuickPickController<string> | null = null;
   private _panelCtx: TopicPanelInitContext | null = null;
   private _topicId = '';
@@ -153,6 +156,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
     this._initSubControllers();
     this._wireQuickPickInterception();
     this._wireMessageContextMenu();
+    this._wireSelectionBubble();
     this._listeners.add(
       addDisposableListener(this.els.powerBtn, 'click', () => {
         this._composer?.command('/kill');
@@ -189,6 +193,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
     }
     this._header?.closeMenu();
     this._messageMenu?.close(false);
+    this._selectionBubble?.hide();
     this._closeQuickPick();
     this._status?.closeModelPop();
     this._transcript?.resetForTopicSwitch(nextId);
@@ -341,6 +346,8 @@ export class TopicEditorPanel implements TopicEditorHandle {
     this._menuSelectionSub.dispose();
     this._messageMenu?.dispose();
     this._messageMenu = null;
+    this._selectionBubble?.dispose();
+    this._selectionBubble = null;
     this._header?.dispose();
     this._header = null;
     this._transcript?.dispose();
@@ -487,12 +494,50 @@ export class TopicEditorPanel implements TopicEditorHandle {
         if (!(target instanceof Element)) return;
         const msgEl = target.closest<HTMLElement>('[data-k]');
         if (!msgEl) return;
-        const isTouch = this._isTouchContextMenu(ev);
-        if (this._openMessageMenuForElement(msgEl, { x: ev.clientX, y: ev.clientY }, !isTouch) && !isTouch) {
+        // A long press belongs to the platform's own text selection; the selection bar and the
+        // tap-revealed action bar carry the menu on touch.
+        if (this._isTouchContextMenu(ev)) return;
+        if (this._openMessageMenuForElement(msgEl, { x: ev.clientX, y: ev.clientY })) {
           ev.preventDefault();
         }
       }),
     );
+  }
+
+  private _wireSelectionBubble(): void {
+    const getGroups = this._deps.getSelectionMenuGroups;
+    if (!getGroups) return;
+    this._selectionBubble = createSelectionBubble({
+      log: this.els.log,
+      doc: this._doc,
+      win: this._win,
+      ariaLabel: polishLabel('msg.selectionActionsAria'),
+      doneIcon: this._icons.check,
+      getEntries: (msgEl, selectedText) => {
+        const target = { ...this._messageTarget(msgEl), selectedText };
+        return buildMessageMenuEntries(getGroups(target), target, (name) => this._resolveIcon(name));
+      },
+    });
+  }
+
+  private _messageTarget(msgEl: HTMLElement): MessageMenuTarget {
+    const messageKey = msgEl.getAttribute('data-k') ?? '';
+    const msg =
+      messageKey && typeof this._transcript?.getMessage === 'function'
+        ? this._transcript.getMessage(messageKey)
+        : undefined;
+    return {
+      topicId: this._topicId,
+      messageKey,
+      text: msg ? extractMessageMarkdown(msg, msgEl) : (msgEl.textContent ?? '').trim(),
+      element: msgEl,
+      own: Boolean(msg?.own),
+      ...(msg?.rewindTurn !== undefined ? { rewindTurn: msg.rewindTurn } : {}),
+      isHistory:
+        typeof this._transcript?.isHistory === 'function'
+          ? this._transcript.isHistory(msg)
+          : msgEl.classList.contains('hist'),
+    };
   }
 
   private _isTouchContextMenu(ev: MouseEvent): boolean {
@@ -525,15 +570,9 @@ export class TopicEditorPanel implements TopicEditorHandle {
   private _openMessageMenuForElement(
     msgEl: HTMLElement,
     anchor: HTMLElement | { readonly x: number; readonly y: number },
-    focusMenu = true,
   ): boolean {
     if (!this._deps.getMessageMenuGroups || !this._messageMenu) return false;
-    const messageKey = msgEl.getAttribute('data-k') ?? '';
-    const msg =
-      messageKey && typeof this._transcript?.getMessage === 'function'
-        ? this._transcript.getMessage(messageKey)
-        : undefined;
-    const fullText = msg ? extractMessageMarkdown(msg, msgEl) : (msgEl.textContent ?? '').trim();
+    this._selectionBubble?.hide();
     let latestSelectedText = extractSelectedMessageText(msgEl, this._win);
     const captureSelection = (): string | undefined => {
       const live = extractSelectedMessageText(msgEl, this._win);
@@ -541,24 +580,15 @@ export class TopicEditorPanel implements TopicEditorHandle {
       return latestSelectedText || undefined;
     };
     const payload: MessageMenuTarget = {
-      topicId: this._topicId,
-      messageKey,
-      text: fullText,
+      ...this._messageTarget(msgEl),
       get selectedText(): string | undefined {
         return captureSelection();
       },
-      element: msgEl,
-      own: Boolean(msg?.own),
-      ...(msg?.rewindTurn !== undefined ? { rewindTurn: msg.rewindTurn } : {}),
-      isHistory:
-        typeof this._transcript?.isHistory === 'function'
-          ? this._transcript.isHistory(msg)
-          : msgEl.classList.contains('hist'),
     };
     const groups = this._deps.getMessageMenuGroups(payload);
     const entries = buildMessageMenuEntries(groups, payload, (name) => this._resolveIcon(name));
     if (entries.length === 0) return false;
-    this._messageMenu.open(anchor, entries, undefined, { focus: focusMenu });
+    this._messageMenu.open(anchor, entries);
     const menuSub = new DisposableStore();
     menuSub.add(
       addDisposableListener(this._doc, 'selectionchange', () => {

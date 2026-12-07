@@ -248,7 +248,23 @@ function registerTopicMenus(ctx: PluginContext, deps: TopicPluginDeps, instanceI
   void instanceId;
 }
 
+function copyFor(deps: TopicPluginDeps): (text: string) => void {
+  return (text) => {
+    if (deps.copyText) {
+      deps.copyText(text);
+    } else {
+      copyTextToClipboard(text, () => {}, typeof navigator !== 'undefined' ? navigator : undefined, deps.doc);
+    }
+  };
+}
+
 function registerMessageMenus(ctx: PluginContext, deps: TopicPluginDeps): void {
+  const copy = copyFor(deps);
+  const quote = (topicId: string, text: string): void => {
+    const quoted = formatQuoteReply(text);
+    if (quoted) ctx.topics.insertIntoComposer(topicId, quoted);
+  };
+
   ctx.menus.register('message', {
     id: 'topic.message.copy',
     label: tr('common.copy'),
@@ -262,12 +278,7 @@ function registerMessageMenus(ctx: PluginContext, deps: TopicPluginDeps): void {
     run: (target) => {
       const msg = asMessageTarget(target);
       const toCopy = msg?.selectedText || msg?.text;
-      if (!toCopy) return;
-      if (deps.copyText) {
-        deps.copyText(toCopy);
-      } else {
-        copyTextToClipboard(toCopy, () => {}, typeof navigator !== 'undefined' ? navigator : undefined, deps.doc);
-      }
+      if (toCopy) copy(toCopy);
     },
   });
 
@@ -284,9 +295,33 @@ function registerMessageMenus(ctx: PluginContext, deps: TopicPluginDeps): void {
     run: (target) => {
       const msg = asMessageTarget(target);
       const toQuote = msg?.selectedText || msg?.text;
-      if (!toQuote) return;
-      const quoted = formatQuoteReply(toQuote);
-      if (quoted) ctx.topics.insertIntoComposer(msg.topicId, quoted);
+      if (msg && toQuote) quote(msg.topicId, toQuote);
+    },
+  });
+
+  ctx.menus.register('message.selection', {
+    id: 'topic.selection.quote',
+    label: polishLabel('msg.quoteSelection'),
+    icon: 'undo',
+    group: '1_clipboard',
+    order: 10,
+    when: (target) => Boolean(asMessageTarget(target)?.selectedText),
+    run: (target) => {
+      const msg = asMessageTarget(target);
+      if (msg?.selectedText) quote(msg.topicId, msg.selectedText);
+    },
+  });
+
+  ctx.menus.register('message.selection', {
+    id: 'topic.selection.copy',
+    label: tr('common.copy'),
+    icon: 'copy',
+    group: '1_clipboard',
+    order: 20,
+    when: (target) => Boolean(asMessageTarget(target)?.selectedText),
+    run: (target) => {
+      const selected = asMessageTarget(target)?.selectedText;
+      if (selected) copy(selected);
     },
   });
 
@@ -446,6 +481,8 @@ function registerTopicEditor(
     deps.getTitleMenuGroups ? deps.getTitleMenuGroups(topic) : deps.registry ? deps.registry.listMenuGroups('topic.title', topic) : [];
   const resolveMessageMenus = (target: MessageMenuTarget): readonly (readonly TopicEditorMenuEntry[])[] =>
     deps.getMessageMenuGroups ? deps.getMessageMenuGroups(target) : deps.registry ? deps.registry.listMenuGroups('message', target) : [];
+  const resolveSelectionMenus = (target: MessageMenuTarget): readonly (readonly TopicEditorMenuEntry[])[] =>
+    deps.registry ? deps.registry.listMenuGroups('message.selection', target) : [];
   const canOpenSideDiff = (): boolean =>
     Boolean(deps.onOpenTurnDiff || deps.registry?.getEditor(DIFF_EDITOR_KIND));
 
@@ -464,6 +501,7 @@ function registerTopicEditor(
         onToggleTopicTool: deps.onToggleTopicTool,
         getTitleMenuGroups: resolveTitleMenus,
         getMessageMenuGroups: resolveMessageMenus,
+        getSelectionMenuGroups: resolveSelectionMenus,
         onRewindMessage: (topicId, turn) => confirmRewind(ctx, deps, topicId, turn),
         onOpenTurnDiffSideBySide: async (topicId, turn, panelId) => {
           await state.openTurnDiff(topicId, turn, panelId);

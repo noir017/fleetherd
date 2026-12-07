@@ -144,6 +144,8 @@ export interface TopicEditorDeps {
   readonly onToggleTopicTool?: (toolId: string, topicId: string) => void;
   readonly getTitleMenuGroups?: (topic: TopicInfo) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly getMessageMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
+  /** Actions on the floating bar over a text selection inside one message. */
+  readonly getSelectionMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly onRewindMessage?: (topicId: string, turn: number) => void;
   readonly onOpenTurnDiffSideBySide?: (topicId: string, turn: number, panelId?: string) => Promise<void> | void;
   readonly canOpenSideDiff?: () => boolean;

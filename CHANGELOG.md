@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Quote or copy selected text from a floating bar in the Web UI.** Quoting part of a message
+  meant a right-click on a computer and a long press on a phone, and the long press then opened a
+  bottom menu over the very handles you were adjusting. Selecting text inside a message now brings
+  up a small bar beside it with Quote and Copy once the selection settles — above it with a mouse,
+  below it on a phone so the phone's own copy bar stays visible. A long press on a phone is left to
+  the native selection and no longer opens the menu; the tap-revealed action bar still carries the
+  rest. The bar is a new plugin menu location, `message.selection`, so a plugin can add its own
+  actions on a selection.
+
 ### Fixed
 
 - **Avoid reconnect loops when a browser agent rolls back a failed send.** When a `connect` agent

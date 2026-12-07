@@ -402,6 +402,16 @@
 .msg-act-btn:disabled{opacity:.4;cursor:not-allowed}
 .msg-act-btn:disabled:hover{background:transparent;color:var(--fh-fg-dim)}
 @media(hover:none){.msg-actions{position:static;height:0;overflow:hidden;margin-top:0;padding:0;border-width:0;opacity:0;pointer-events:none}.m:hover>.msg-actions{opacity:0;pointer-events:none}.m.actions-open>.msg-actions,.m:focus-within>.msg-actions,.msg-actions:focus-within{height:auto;overflow:visible;margin-top:6px;padding:2px;border-width:1px;opacity:1;pointer-events:auto}}
+.wb-sel-bubble{position:fixed;left:0;top:0;z-index:1100;display:inline-flex;align-items:center;gap:2px;padding:3px;background:var(--fh-bg-widget);border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);box-shadow:0 4px 14px var(--shadow-lg);color:var(--fh-fg);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.wb-sel-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border:0;border-radius:var(--fh-radius-ctrl);background:transparent;color:var(--fh-fg);font:inherit;font-size:var(--fh-fs-sm);white-space:nowrap;cursor:pointer}
+.wb-sel-icon{display:inline-flex}
+.wb-sel-icon .ic{width:14px;height:14px}
+.wb-sel-btn:hover:not(:disabled),.wb-sel-btn:focus-visible{background:var(--fh-hover);color:var(--fh-fg-hi);outline:0}
+.wb-sel-btn:disabled{opacity:.45;cursor:not-allowed}
+.wb-sel-btn.is-done{color:var(--fh-ok)}
+.wb-sel-btn.is-danger{color:var(--fh-err)}
+.wb-sel-sep{align-self:stretch;width:1px;margin:3px 2px;background:var(--fh-line)}
+@media(hover:none){.wb-sel-btn{height:34px;padding:0 12px;font-size:var(--fh-fs-ui)}.wb-sel-icon .ic{width:16px;height:16px}}
 /* A picture the agent sent, drawn in the bubble. Capped in both directions: a screenshot of a
    4K display would otherwise push the timestamp and everything after it off the fold, and the
    point of showing it here is to recognise it, not to read it — that is what tapping is for. */

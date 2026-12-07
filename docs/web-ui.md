@@ -386,6 +386,14 @@ told with — one row per sub-agent, folded and opened exactly like a tool bubbl
 with the message, so a reload and a daemon restart keep it; a chat platform shows the same text
 unmarked.
 
+**Quoting a selection.** Select text inside a message and a small bar appears next to it with
+**Quote** and **Copy**: Quote puts the selection into the composer as a `>` quote, Copy copies just
+the selected text. It shows once the selection settles — when the mouse button is released, or when
+you stop dragging the handles on a phone, where it sits below the selection to stay clear of the
+phone's own copy bar. A selection that spans two messages gets no bar. On a phone a long press is
+left to the phone's own text selection; the rest of a message's actions are on the bar a tap on the
+message reveals. Right-clicking a message still opens its full menu on a computer.
+
 **Rewinding a turn.** On `claude` and `codex` topics, the message action bar on the opening user
 message of each rewindable turn includes a **Rewind** button (disabled while a turn is running).
 Confirming removes that turn and later messages from the transcript and places the prompt text back

@@ -69,7 +69,7 @@ platforms:
 - `ctx.activity.register({ id, title, icon, view, badge?, order? })`：在左侧导航条注册图标并绑定目标视图。
 - `ctx.statusBar.register({ id, align, order?, render, onClick? })`：在底部状态栏左侧或右侧注册状态项。
 - `ctx.commands.register(id, run, meta?)` / `ctx.commands.execute(id, ...args)`：注册和执行工作台命令（可附带 `keybinding`）。
-- `ctx.menus.register(where, item)`：向 `'topic.row'`、`'topic.title'`、`'task.row'` 或 `'message'` 菜单追加项。
+- `ctx.menus.register(where, item)`：向 `'topic.row'`、`'topic.title'`、`'task.row'` 或 `'message'` 菜单追加项；`'message.selection'` 是在一条消息里选中文字时浮出的小条，它的目标对象带 `selectedText`。
 - `ctx.settings.registerSection({ id, title, scope: 'device', component })`：注册本设备设置分区（运行时强制 `scope: 'device'`，插件不能改写 `config.yaml`）。
 - `ctx.events.on(key, cb)`：订阅工作台事件（`topic.active`、`topic.list`、`topic.message`、`topic.turnEnd`、`stream.state`、`locale.change`、`theme.change`）及服务端推送的 `plugin:<id>:<type>` SSE 事件。
 - `ctx.topics`：读取 `list()`、`active()`，调用 `open(id)` 或 `insertIntoComposer(id, text)`。
