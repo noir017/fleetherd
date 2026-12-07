@@ -170,6 +170,24 @@ describe('workbench/shell', () => {
     root.remove();
   });
 
+  it('takes a narrower window out of the editor, not the side bars', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), initialWidth: 1440, initialHeight: 900 });
+    expect(shell.sidebar.element.style.width).toBe('264px');
+    shell.layout(1200, 800);
+    expect(shell.sidebar.element.style.width).toBe('264px');
+    // So the room left for the secondary is judged against the sidebar's own width: 1200 − 52 − 264 − 640
+    // is under 280, and the sidebar folds rather than sitting squeezed beside it.
+    shell.setPartVisible('secondary', true);
+    expect(shell.isPartVisible('sidebar')).toBe(false);
+    shell.setPartVisible('secondary', false);
+    expect(shell.isPartVisible('sidebar')).toBe(true);
+    expect(shell.sidebar.element.style.width).toBe('264px');
+    shell.dispose();
+    root.remove();
+  });
+
   it('toggles an activity whose view lives in the secondary there, leaving the primary side bar alone', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);

@@ -1038,10 +1038,6 @@ export class WorkbenchShell implements Disposable {
       }
     }
     this._setSecondaryWidth(width, wanted);
-    // The split view shrinks low-priority panes first, so without this a window that narrowed
-    // would squeeze the sidebar and secondary while the editor kept its old width.
-    const sides = (this.dock.isPartVisible('sidebar') ? this._sidebarWidth() : 0) + this._secondaryWidth();
-    this._splitView.setPaneSizes({ center: avail - sides });
   }
 
   private _sidebarWidth(): number {
@@ -1107,6 +1103,10 @@ export class WorkbenchShell implements Disposable {
         this._backdrop.hidden = true;
         this._splitView.setPaneVisible('sidebar', sbVisible, false);
         this._splitView.setPaneVisible('secondary', secVisible, false);
+        // The split view shrinks its low-priority panes first, so a window that narrowed would
+        // squeeze the side bars while the editor kept its width: the editor takes what is left.
+        const sides = (sbVisible ? this._sidebarWidth() : 0) + (secVisible ? this._secondaryWidth() : 0);
+        this._splitView.setPaneSizes({ center: workW - sides });
         this._splitView.layout(workW);
       }
 

@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A narrower browser window no longer squeezes the Web UI's side bars first.** Shrinking the
+  window took the width out of the topic list (down to 180px) before the conversation lost any,
+  and 3.65.0's check for whether the scheduled tasks fit beside the topic list then measured that
+  squeezed list: on a window dragged from 1440px to 1200px the right side bar opened beside a
+  cramped topic list instead of folding it away. The conversation now takes the change, and the
+  side bars keep the widths you gave them.
+
 ## [3.65.0] - 2026-12-07
 
 ### Changed
