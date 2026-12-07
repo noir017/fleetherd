@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.64.0] - 2026-12-07
+
 ### Added
 
 - **Quote or copy selected text from a floating bar in the Web UI.** Quoting part of a message
