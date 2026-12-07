@@ -41,8 +41,8 @@ Reader, and Status):
   plugin errors, **Notifications**, **Low attention**, **Language** (`English` / `简体中文`),
   **Theme** (`System` / `Dark` / `Light`, VS Code Dark Modern `#1f1f1f` / Light Modern `#ffffff`),
   and daemon version.
-- **Responsive breakpoints**: desktop (`≥ 1024px`) shows the full multi-pane workbench; when the
-  editor would drop below 640px it narrows the secondary sidebar first (down to 280px) and collapses
+- **Responsive breakpoints**: desktop (`≥ 1024px`) shows the full multi-pane workbench, and a
+  narrower window comes out of the editor, not the side bars; when the editor would drop below 640px it narrows the secondary sidebar first (down to 280px) and collapses
   the primary sidebar only when that is not enough, giving both back as the window widens — so a
   1280px laptop keeps the topic list, the scheduled tasks and the conversation side by side.
   Tablet (`640–1023px`) turns sidebars into slide-over drawers, one at a time; mobile (`< 640px`)
