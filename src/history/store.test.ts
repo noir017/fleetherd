@@ -289,7 +289,8 @@ describe('HistoryStore', () => {
 
   it('is idempotent per imported source', () => {
     const { store } = tempStore();
-    const at = Date.UTC(2026, 10, 4, 9, 0);
+    // Recent, not a fixed date: list({ days: 30 }) stops seeing it a month later.
+    const at = Date.now() - 3_600_000;
     const meta = { key: 'webui#main#12345678', platform: 'webui', title: 't', kind: 'normal' as const, at };
     const messages = [{ ts: at, role: 'user' as const, kind: 'normal' as const, text: '导入一次' }];
     expect(store.importSession('webui-transcripts-webui/12345678.json', meta, messages).status).toBe('imported');
