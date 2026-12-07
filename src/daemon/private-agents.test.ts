@@ -42,7 +42,8 @@ function rig(defaultAgent: 'cc' | 'secret') {
   dirs.push(dir);
   const history = new HistoryStore(path.join(dir, 'history.db'));
   const store = new ConversationStore(path.join(dir, 'conversations.json'));
-  const at = Date.UTC(2026, 10, 28, 9, 0);
+  // Recent, not a fixed date: sessions-list only shows the last few days.
+  const at = Date.now() - 3_600_000;
   const said = (key: string, agent: string, text: string): number => {
     const session = history.session({ key, platform: 'tg', agent, at })!;
     const turn = history.startTurn(session, { agent, generation: 0, trigger: 'person', at })!;

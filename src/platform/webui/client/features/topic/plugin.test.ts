@@ -630,7 +630,7 @@ describe('features/topic/plugin', () => {
     h.overlays.dispose();
   });
 
-  it('keeps touch text selection while opening message menu and copies/quotes live selected text', async () => {
+  it('leaves a long press to the native selection, offers a selection bar, and copies/quotes live selected text', async () => {
     const t1: TopicInfo = { id: 't-sel', title: 'Selection topic', lastAt: 1000, live: true };
     const h = makeHarness([t1]);
     const copied: string[] = [];
@@ -677,29 +677,14 @@ describe('features/topic/plugin', () => {
     const msgMenu = document.querySelector<HTMLElement>('.wb-topic-message-menu')!;
     const sel = window.getSelection()!;
 
-    // 1. Touch contextmenu carrying pointerType='touch' must not preventDefault (preserving native selection)
-    //    and opens the menu without stealing focus; dragging selection handles updates both Copy and Quote.
+    // 1. A long press (touch contextmenu) is left to the platform's own selection: no default
+    //    prevented and no bottom menu, with or without pointerType (WebView/WebKit after a touch pointerdown).
     const touchEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 30 });
     Object.defineProperty(touchEv, 'pointerType', { value: 'touch' });
     msg1.querySelector('p')!.dispatchEvent(touchEv);
     expect(touchEv.defaultPrevented).toBe(false);
-    expect(msgMenu.hidden).toBe(false);
-    expect(msgMenu.contains(document.activeElement)).toBe(false);
-
-    // Simulate dragging selection handles AFTER the bottom menu opened, then tapping Quote.
-    const pText = msg1.querySelector('p')!.firstChild!;
-    const touchRange = document.createRange();
-    touchRange.setStart(pText, 6);
-    touchRange.setEnd(pText, 10); // "beta"
-    sel.removeAllRanges();
-    sel.addRange(touchRange);
-    document.dispatchEvent(new Event('selectionchange'));
-    msgMenu.querySelector<HTMLButtonElement>('[data-menu-id="topic.message.quote"]')?.click();
-    expect(panel.els.input.value).toBe('> beta\n\n');
     expect(msgMenu.hidden).toBe(true);
 
-    // 2. Touch contextmenu without pointerType (e.g. WebView/WebKit) after a touch pointerdown also preserves native selection.
-    sel.removeAllRanges();
     const touchDown = new Event('pointerdown', { bubbles: true });
     Object.defineProperty(touchDown, 'pointerType', { value: 'touch' });
     Object.defineProperty(touchDown, 'pointerId', { value: 7 });
@@ -707,8 +692,28 @@ describe('features/topic/plugin', () => {
     const fallbackTouchCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 30 });
     msg1.querySelector('p')!.dispatchEvent(fallbackTouchCtx);
     expect(fallbackTouchCtx.defaultPrevented).toBe(false);
-    expect(msgMenu.hidden).toBe(false);
-    expect(msgMenu.contains(document.activeElement)).toBe(false);
+    expect(msgMenu.hidden).toBe(true);
+
+    // 2. Once the selection settles, the floating bar offers Quote and Copy on the selected slice.
+    const pText = msg1.querySelector('p')!.firstChild!;
+    const touchRange = document.createRange();
+    touchRange.setStart(pText, 6);
+    touchRange.setEnd(pText, 10); // "beta"
+    sel.removeAllRanges();
+    sel.addRange(touchRange);
+    document.dispatchEvent(new Event('selectionchange'));
+    const bubble = document.querySelector<HTMLElement>('.wb-sel-bubble')!;
+    await vi.waitFor(() => expect(bubble.hidden).toBe(false));
+    expect(Array.from(bubble.querySelectorAll('[data-sel-id]')).map((b) => b.getAttribute('data-sel-id'))).toEqual([
+      'topic.selection.quote',
+      'topic.selection.copy',
+    ]);
+    bubble.querySelector<HTMLButtonElement>('[data-sel-id="topic.selection.quote"]')!.click();
+    expect(panel.els.input.value).toBe('> beta\n\n');
+    bubble.querySelector<HTMLButtonElement>('[data-sel-id="topic.selection.copy"]')!.click();
+    expect(copied).toEqual(['beta']);
+    copied.length = 0;
+    panel.els.input.value = '';
 
     // 3. Mouse right-click after a touch interaction still opens the custom menu and prevents default.
     const mouseDown = new Event('pointerdown', { bubbles: true });

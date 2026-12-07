@@ -69,7 +69,7 @@ Key capabilities on `ctx: PluginContext`:
 - `ctx.activity.register({ id, title, icon, view, badge?, order? })`: Add an icon to the activity bar to reveal a view.
 - `ctx.statusBar.register({ id, align, order?, render, onClick? })`: Add a left- or right-aligned status bar item.
 - `ctx.commands.register(id, run, meta?)` / `ctx.commands.execute(id, ...args)`: Register and invoke workbench commands (optionally with `keybinding`).
-- `ctx.menus.register(where, item)`: Append items to `'topic.row'`, `'topic.title'`, `'task.row'`, or `'message'` menus.
+- `ctx.menus.register(where, item)`: Append items to `'topic.row'`, `'topic.title'`, `'task.row'`, or `'message'` menus, or to `'message.selection'` — the bar over text selected inside one message, whose target carries `selectedText`.
 - `ctx.settings.registerSection({ id, title, scope: 'device', component })`: Add a device-local settings section (`scope` is enforced to `'device'` at runtime; plugins cannot write `config.yaml`).
 - `ctx.events.on(key, cb)`: Subscribe to workbench events (`topic.active`, `topic.list`, `topic.message`, `topic.turnEnd`, `stream.state`, `locale.change`, `theme.change`) and server-pushed plugin SSE events (`plugin:<id>:<type>`).
 - `ctx.topics`: Read `list()`, `active()`, `open(id)`, or `insertIntoComposer(id, text)`.
