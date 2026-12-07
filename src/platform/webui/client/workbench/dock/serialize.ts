@@ -9,7 +9,7 @@ import type {
 import { createLeafNode, listGroups, normalizeGrid, removeGroup } from './gridview.js';
 
 export const LAYOUT_STORAGE_KEY = 'aa_layout';
-export const LAYOUT_SCHEMA_VERSION = 1 as const;
+export const LAYOUT_SCHEMA_VERSION = 2 as const;
 export const DEFAULT_GROUP_ID = 'main';
 
 const PART_IDS: readonly PartId[] = ['sidebar', 'secondary', 'panel'];
@@ -229,7 +229,40 @@ export function migrateLayoutState(raw: unknown): LayoutState | null {
   if (raw.v === LAYOUT_SCHEMA_VERSION) {
     return validateLayoutState(raw);
   }
+  if (raw.v === 1) {
+    const v1 = validateLayoutState({ ...raw, v: LAYOUT_SCHEMA_VERSION });
+    return v1 ? dropSidePartViews(v1) : null;
+  }
   return null;
+}
+
+/**
+ * v1 → v2 (scheduled tasks moved to the secondary side bar): views a v1 layout kept in the side
+ * parts are dropped, so each opens again in the part its contribution names now. Editors and topic
+ * tools stay where they were; a side part left with nothing is closed, except the primary side bar,
+ * where the topic list is opened at start.
+ */
+function dropSidePartViews(state: LayoutState): LayoutState {
+  const dropped = new Set<string>();
+  const parts = {} as Record<PartId, PartLayoutState>;
+  for (const partId of PART_IDS) {
+    const part = state.parts[partId];
+    const kept = part.panels.filter((id) => {
+      if (!state.panels[id]?.component.startsWith('view:')) return true;
+      dropped.add(id);
+      return false;
+    });
+    const activePanel =
+      part.activePanel && kept.includes(part.activePanel) ? part.activePanel : kept[0];
+    parts[partId] = {
+      visible: part.visible && (kept.length > 0 || partId === 'sidebar'),
+      size: part.size,
+      panels: kept,
+      ...(activePanel !== undefined ? { activePanel } : {}),
+    };
+  }
+  const panels = Object.fromEntries(Object.entries(state.panels).filter(([id]) => !dropped.has(id)));
+  return { ...state, parts, panels };
 }
 
 function pruneGridLeaves(node: GridNodeState, validPanelIds: ReadonlySet<string>): GridNodeState {

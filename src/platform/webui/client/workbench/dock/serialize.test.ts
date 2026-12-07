@@ -30,7 +30,7 @@ function createMemoryStorage(): StorageLike & { readonly store: Map<string, stri
 
 function makeSampleLayout(): LayoutState {
   return {
-    v: 1,
+    v: 2,
     parts: {
       sidebar: { visible: true, size: 264, panels: ['view:topics'], activePanel: 'view:topics' },
       secondary: {
@@ -64,11 +64,43 @@ function makeSampleLayout(): LayoutState {
 }
 
 describe('workbench/dock/serialize (pure node)', () => {
-  it('validates a well-formed v1 LayoutState and preserves structure', () => {
+  it('validates a well-formed v2 LayoutState and preserves structure', () => {
     const sample = makeSampleLayout();
     const validated = validateLayoutState(sample);
     expect(validated).toEqual(sample);
     expect(migrateLayoutState(sample)).toEqual(sample);
+  });
+
+  it('migrates a v1 layout by dropping the views it kept in side parts, keeping tools and editors', () => {
+    const v2 = makeSampleLayout();
+    const v1 = {
+      ...v2,
+      v: 1,
+      parts: {
+        sidebar: { visible: true, size: 264, panels: ['view:topics', 'view:schedules'], activePanel: 'view:schedules' },
+        secondary: { ...v2.parts.secondary, panels: ['tool:changes', 'view:history', 'tool:files'], activePanel: 'view:history' },
+        panel: { visible: true, size: 220, panels: ['view:reviews'], activePanel: 'view:reviews' },
+      },
+      panels: {
+        ...v2.panels,
+        'view:schedules': { id: 'view:schedules', component: 'view:schedules', title: 'Scheduled' },
+        'view:history': { id: 'view:history', component: 'view:history', title: 'History' },
+        'view:reviews': { id: 'view:reviews', component: 'view:reviews', title: 'Reviews' },
+      },
+    };
+    const migrated = migrateLayoutState(v1);
+    expect(migrated?.v).toBe(2);
+    expect(migrated?.parts.sidebar).toEqual({ visible: true, size: 264, panels: [] });
+    expect(migrated?.parts.secondary).toEqual({
+      visible: true,
+      size: 400,
+      panels: ['tool:changes', 'tool:files'],
+      activePanel: 'tool:changes',
+    });
+    expect(migrated?.parts.panel).toEqual({ visible: false, size: 220, panels: [] });
+    expect(Object.keys(migrated?.panels ?? {}).filter((id) => id.startsWith('view:'))).toEqual([]);
+    expect(migrated?.grid).toEqual(v2.grid);
+    expect(validateLayoutState(migrated)).toEqual(migrated);
   });
 
   it('rejects malformed, unknown-version, cyclic, or structurally inconsistent states', () => {
@@ -77,7 +109,7 @@ describe('workbench/dock/serialize (pure node)', () => {
     expect(validateLayoutState('not-an-object')).toBeNull();
     expect(validateLayoutState([])).toBeNull();
 
-    const wrongVersion = { ...makeSampleLayout(), v: 2 };
+    const wrongVersion = { ...makeSampleLayout(), v: 3 };
     expect(validateLayoutState(wrongVersion)).toBeNull();
     expect(migrateLayoutState(wrongVersion)).toBeNull();
     expect(migrateLayoutState({ ...makeSampleLayout(), v: 0 })).toBeNull();

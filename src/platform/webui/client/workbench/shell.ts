@@ -46,6 +46,7 @@ export const SPLIT_STORAGE_KEY = 'aa_split_sizes';
 export const DESKTOP_BREAKPOINT = 1024;
 export const MOBILE_BREAKPOINT = 640;
 export const MIN_EDITOR_WIDTH = 640;
+export const SECONDARY_MIN_WIDTH = 280;
 export const ACTIVITY_BAR_WIDTH = 52;
 export const STATUS_BAR_HEIGHT = 22;
 
@@ -97,6 +98,18 @@ export interface OpenEditorRequest extends OpenEditorOptions {
   readonly id?: string;
 }
 
+export interface SideActivity {
+  readonly item: ActivityBarItem;
+  readonly open: boolean;
+}
+
+export interface MobileNavActivities {
+  readonly primary: readonly ActivityBarItem[];
+  readonly extra: readonly ActivityBarItem[];
+}
+
+const MOBILE_PRIMARY_TABS = 3;
+
 export class WorkbenchShell implements Disposable {
   readonly root: HTMLElement;
   readonly activityBar: ActivityBarPart;
@@ -139,6 +152,10 @@ export class WorkbenchShell implements Disposable {
   private _width: number;
   private _height: number;
   private _sidebarAutoCollapsed = false;
+  private _secondaryNarrowedFrom: number | undefined;
+  private _mobileNavSig = '';
+  private _sideButtonsSig = '';
+  private readonly _onDidChangeMobileNav = new Emitter<void>();
   private _editorSeq = 0;
   private _pendingSavedLayout: LayoutState | null = null;
   private _suppressAutoSave = true;
@@ -146,6 +163,8 @@ export class WorkbenchShell implements Disposable {
 
   readonly onDidModeChange: Event<ShellMode> = this._onDidModeChange.event;
   readonly onDidActiveTopicChange: Event<string | undefined> = this._onDidActiveTopicChange.event;
+  /** The activities on the phone's bottom bar or in its More panel changed. */
+  readonly onDidChangeMobileNav: Event<void> = this._onDidChangeMobileNav.event;
 
   readonly editors = {
     register: (e: EditorContribution): Disposable => this._registerEditor(e),
@@ -184,6 +203,7 @@ export class WorkbenchShell implements Disposable {
     refreshBadges: (): void => {
       this.activityBar.refreshBadges();
       this.mobileTabBar.refreshBadges();
+      this._refreshGroupSideButtons();
     },
     setActive: (id: string | undefined): void => {
       this.activityBar.setActive(id);
@@ -268,7 +288,7 @@ export class WorkbenchShell implements Disposable {
         {
           id: 'secondary',
           element: this.secondary.element,
-          minSize: 280,
+          minSize: SECONDARY_MIN_WIDTH,
           maxSize: 720,
           defaultSize: 480,
           visible: false,
@@ -291,6 +311,7 @@ export class WorkbenchShell implements Disposable {
         sidebar: this._mode === 'desktop',
       },
       resolveIcon: this._resolveIcon,
+      renderGroupHeaderEnd: (head) => this._renderGroupSideButtons(head),
       parts: {
         sidebar: this.sidebar,
         secondary: this.secondary,
@@ -374,6 +395,7 @@ export class WorkbenchShell implements Disposable {
       for (const view of registry.listViews()) {
         viewSubs.add(this._registerView(view));
       }
+      this._syncMobileTabs();
     };
 
     const syncEditors = (): void => {
@@ -451,6 +473,50 @@ export class WorkbenchShell implements Disposable {
     return this.dock.isPartVisible(part);
   }
 
+  /** On a phone a drawer covers the editor area, so whatever was picked in one closes it. */
+  closeMobileDrawers(): void {
+    if (this._mode !== 'mobile') return;
+    if (!this.dock.isPartVisible('sidebar') && !this.dock.isPartVisible('secondary')) return;
+    this.dock.setPartVisible('sidebar', false);
+    this.dock.setPartVisible('secondary', false);
+    this._syncLayout();
+  }
+
+  /** Where a view lives now: the part a person moved it to, else the part it was registered for. */
+  viewPart(viewId: string): PartId {
+    const group = this.dock.getPanel(viewId)?.group;
+    if (group && isPartId(group)) return group;
+    return this._views.get(viewId)?.part ?? 'sidebar';
+  }
+
+  isViewShowing(viewId: string): boolean {
+    const part = this.viewPart(viewId);
+    return this.dock.isPartVisible(part) && this.dock.getActivePartPanel(part) === viewId;
+  }
+
+  /** Shows the view, or closes its part when the view is already what that part shows. */
+  toggleView(viewId: string): boolean {
+    if (this.isViewShowing(viewId)) {
+      this.setPartVisible(this.viewPart(viewId), false);
+      return false;
+    }
+    return this._revealView(viewId) !== undefined;
+  }
+
+  /** Activities whose view lives outside the primary side bar: they open and close their own part. */
+  sideActivities(): readonly SideActivity[] {
+    return this.activityBar
+      .getItems()
+      .filter((item) => this.viewPart(item.view) !== 'sidebar')
+      .map((item) => ({ item, open: this.isViewShowing(item.view) }));
+  }
+
+  /** The phone's bottom bar and More panel list only what opens in the primary side bar drawer. */
+  mobileNavActivities(): MobileNavActivities {
+    const items = this.activityBar.getItems().filter((item) => this.viewPart(item.view) === 'sidebar');
+    return { primary: items.slice(0, MOBILE_PRIMARY_TABS), extra: items.slice(MOBILE_PRIMARY_TABS) };
+  }
+
   setPartVisible(part: PartId, visible: boolean): void {
     if (part === 'sidebar') {
       this._sidebarAutoCollapsed = false;
@@ -458,18 +524,20 @@ export class WorkbenchShell implements Disposable {
       if (isDrawerMode(this._mode) && visible) {
         this.dock.setPartVisible('secondary', false);
       }
+      this._fitDesktopSides(false);
       this._syncLayout();
       return;
     }
 
     if (part === 'secondary') {
       if (visible) {
-        this._maybeAutoCollapseSidebar();
         if (isDrawerMode(this._mode)) {
           this.dock.setPartVisible('sidebar', false);
         }
         this.dock.setPartVisible('secondary', true);
+        this._fitDesktopSides();
       } else {
+        this._restoreSecondaryWidth();
         this.dock.setPartVisible('secondary', false);
         this._maybeRestoreSidebar();
       }
@@ -509,10 +577,7 @@ export class WorkbenchShell implements Disposable {
       }
     }
     this._leaveMobileMoreIfNeeded(prevMode, nextMode);
-    if (nextMode === 'desktop' && this.dock.isPartVisible('secondary')) {
-      this._maybeAutoCollapseSidebar();
-      this._maybeRestoreSidebarIfFits();
-    }
+    this._fitDesktopSides();
     this._syncLayout();
 
     if (prevMode !== nextMode) {
@@ -547,6 +612,7 @@ export class WorkbenchShell implements Disposable {
       resetSavedLayout(this._storage, LAYOUT_STORAGE_KEY);
       this._storage.remove(SPLIT_STORAGE_KEY);
       this._sidebarAutoCollapsed = false;
+      this._secondaryNarrowedFrom = undefined;
       this._splitView.resetSizes();
       this.dock.exitMaximized();
       this._collapseExtraGroups();
@@ -605,6 +671,7 @@ export class WorkbenchShell implements Disposable {
     );
     this._disposables.add(this._onDidModeChange);
     this._disposables.add(this._onDidActiveTopicChange);
+    this._disposables.add(this._onDidChangeMobileNav);
     this._disposables.add(this.activityBar);
     this._disposables.add(this.sidebar);
     this._disposables.add(this.secondary);
@@ -631,16 +698,21 @@ export class WorkbenchShell implements Disposable {
     if (fallback) this._revealView(fallback, { openPart: false });
   }
 
+  private _mobileNavSignature(): string {
+    const { primary, extra } = this.mobileNavActivities();
+    return `${primary.map((a) => a.id).join(',')}|${extra.map((a) => a.id).join(',')}`;
+  }
+
   private _syncMobileTabs(): void {
-    const activities = this.activityBar.getItems();
-    const primary: MobileNavTab[] = activities.slice(0, 3).map((a) => ({
+    const nav = this.mobileNavActivities();
+    const primary: MobileNavTab[] = nav.primary.map((a) => ({
       id: a.id,
       title: a.title,
       icon: a.icon,
       view: a.view,
       badge: a.badge,
     }));
-    const extra = activities.slice(3);
+    const extra = nav.extra;
     const moreBadge = (): number | 'dot' | null => {
       let sum = 0;
       let hasDot = false;
@@ -655,6 +727,11 @@ export class WorkbenchShell implements Disposable {
     const tabs: MobileNavTab[] = [...primary, { id: 'more', title: tr('mobile.more'), icon: 'more', view: 'more', badge: moreBadge }];
     this.mobileTabBar.setTabs(tabs);
     this.mobileTabBar.setActive(this.dock.getActivePartPanel('sidebar') ?? 'topics');
+    const sig = this._mobileNavSignature();
+    if (sig !== this._mobileNavSig) {
+      this._mobileNavSig = sig;
+      this._onDidChangeMobileNav.fire();
+    }
   }
 
   private _loadInitialSavedLayout(): void {
@@ -793,6 +870,10 @@ export class WorkbenchShell implements Disposable {
   private _wirePartEvents(): void {
     this._disposables.add(
       this.activityBar.onDidSelect((item) => {
+        if (this.viewPart(item.view) !== 'sidebar') {
+          this.toggleView(item.view);
+          return;
+        }
         const isCurrent =
           this.activityBar.getActive() === item.id && this.dock.isPartVisible('sidebar');
         if (isCurrent && this._mode !== 'mobile') {
@@ -868,6 +949,12 @@ export class WorkbenchShell implements Disposable {
     );
 
     this._disposables.add(
+      this._splitView.onDidUserResize(() => {
+        this._secondaryNarrowedFrom = undefined;
+      }),
+    );
+
+    this._disposables.add(
       this._splitView.onDidChange(() => {
         if (this._mode !== 'desktop') return;
         const sb = this._splitView.getPreferredPaneSize('sidebar');
@@ -894,7 +981,10 @@ export class WorkbenchShell implements Disposable {
         if (!(target instanceof Element)) return;
         if (target.closest('.wb-group-mobile-menu')) {
           this.setPartVisible('sidebar', !this.dock.isPartVisible('sidebar'));
+          return;
         }
+        const side = target.closest<HTMLElement>('.wb-group-side-btn')?.dataset.sideView;
+        if (side) this.toggleView(side);
       }),
     );
 
@@ -924,35 +1014,64 @@ export class WorkbenchShell implements Disposable {
       }),
     );
   }
-  private _maybeAutoCollapseSidebar(): void {
-    if (this._mode !== 'desktop') return;
-    if (!this.dock.isPartVisible('sidebar')) return;
+  /**
+   * Desktop with the secondary open: keep the editor at MIN_EDITOR_WIDTH by narrowing the secondary
+   * first (to its minimum) and collapsing the sidebar only when that is not enough; both come back
+   * as room returns. A sidebar the person just opened is never collapsed again (allowCollapse).
+   */
+  private _fitDesktopSides(allowCollapse = true): void {
+    if (this._mode !== 'desktop' || !this.dock.isPartVisible('secondary')) return;
+    const wanted = this._secondaryNarrowedFrom ?? this._secondaryWidth();
     const avail = Math.max(0, this._width - ACTIVITY_BAR_WIDTH);
-    const sbW = this._splitView.getPreferredPaneSize('sidebar') || this.dock.getPartSize('sidebar');
-    const secW =
-      this._splitView.getPreferredPaneSize('secondary') || this.dock.getPartSize('secondary');
-    if (avail - sbW - secW < MIN_EDITOR_WIDTH) {
-      this._sidebarAutoCollapsed = true;
-      this.dock.setPartVisible('sidebar', false);
+    const roomBeside = avail - this._sidebarWidth() - MIN_EDITOR_WIDTH;
+    let width = wanted;
+    if (this.dock.isPartVisible('sidebar') || this._sidebarAutoCollapsed) {
+      if (roomBeside >= SECONDARY_MIN_WIDTH || !allowCollapse) {
+        if (this._sidebarAutoCollapsed) {
+          this._sidebarAutoCollapsed = false;
+          this.dock.setPartVisible('sidebar', true);
+        }
+        width = Math.max(SECONDARY_MIN_WIDTH, Math.min(wanted, roomBeside));
+      } else if (!this._sidebarAutoCollapsed) {
+        this._sidebarAutoCollapsed = true;
+        this.dock.setPartVisible('sidebar', false);
+      }
     }
+    this._setSecondaryWidth(width, wanted);
+    // The split view shrinks low-priority panes first, so without this a window that narrowed
+    // would squeeze the sidebar and secondary while the editor kept its old width.
+    const sides = (this.dock.isPartVisible('sidebar') ? this._sidebarWidth() : 0) + this._secondaryWidth();
+    this._splitView.setPaneSizes({ center: avail - sides });
+  }
+
+  private _sidebarWidth(): number {
+    return this._splitView.getPreferredPaneSize('sidebar') || this.dock.getPartSize('sidebar');
+  }
+
+  private _secondaryWidth(): number {
+    return this._splitView.getPreferredPaneSize('secondary') || this.dock.getPartSize('secondary');
+  }
+
+  private _setSecondaryWidth(width: number, wanted: number): void {
+    const next = Math.round(width);
+    this._secondaryNarrowedFrom = next < Math.round(wanted) ? Math.round(wanted) : undefined;
+    if (next !== Math.round(this._secondaryWidth())) {
+      this._splitView.setPaneSize('secondary', next, false, false);
+    }
+  }
+
+  // Before the dock hides the part, so the width it remembers is the person's, not the narrowed one.
+  private _restoreSecondaryWidth(): void {
+    const wanted = this._secondaryNarrowedFrom;
+    if (wanted === undefined) return;
+    this._secondaryNarrowedFrom = undefined;
+    this._splitView.setPaneSize('secondary', wanted, false, false);
   }
 
   private _maybeRestoreSidebar(): void {
     if (!this._sidebarAutoCollapsed) return;
     this._sidebarAutoCollapsed = false;
     if (this._mode === 'desktop') {
-      this.dock.setPartVisible('sidebar', true);
-    }
-  }
-
-  private _maybeRestoreSidebarIfFits(): void {
-    if (!this._sidebarAutoCollapsed || this._mode !== 'desktop') return;
-    const avail = Math.max(0, this._width - ACTIVITY_BAR_WIDTH);
-    const sbW = this._splitView.getPreferredPaneSize('sidebar') || this.dock.getPartSize('sidebar');
-    const secW =
-      this._splitView.getPreferredPaneSize('secondary') || this.dock.getPartSize('secondary');
-    if (avail - sbW - secW >= MIN_EDITOR_WIDTH) {
-      this._sidebarAutoCollapsed = false;
       this.dock.setPartVisible('sidebar', true);
     }
   }
@@ -968,6 +1087,9 @@ export class WorkbenchShell implements Disposable {
         this.activityBar.setActive(activeSidebar);
         this.mobileTabBar.setActive(activeSidebar);
       }
+      this.activityBar.setOpenViews(this._openSideViews(secVisible));
+      if (this._mobileNavSignature() !== this._mobileNavSig) this._syncMobileTabs();
+      this._refreshGroupSideButtons();
       const mobile = this._mode === 'mobile';
       const drawer = isDrawerMode(this._mode);
       const workW = mobile ? this._width : Math.max(0, this._width - ACTIVITY_BAR_WIDTH);
@@ -1007,6 +1129,47 @@ export class WorkbenchShell implements Disposable {
     } finally {
       this._syncingLayout = false;
     }
+  }
+
+  // A phone has no activity bar: the editor group's tab strip ends with these, as its ☰ starts it.
+  private _renderGroupSideButtons(head: HTMLElement): void {
+    for (const { item, open } of this.sideActivities()) {
+      const btn = this._doc.createElement('button');
+      btn.type = 'button';
+      btn.className = `wb-icon-btn wb-group-side-btn${open ? ' is-active' : ''}`;
+      btn.dataset.sideView = item.view;
+      btn.dataset.dndIgnore = '1';
+      btn.title = item.title;
+      btn.setAttribute('aria-label', item.title);
+      btn.setAttribute('aria-pressed', String(open));
+      btn.innerHTML = this._resolveIcon?.(item.icon) ?? '';
+      const badge = item.badge?.() ?? null;
+      if (badge !== null && badge !== 0) {
+        const b = this._doc.createElement('span');
+        b.className = badge === 'dot' ? 'wb-badge wb-badge-dot' : 'wb-badge';
+        b.textContent = badge === 'dot' ? '' : String(badge);
+        btn.appendChild(b);
+      }
+      head.appendChild(btn);
+    }
+  }
+
+  private _refreshGroupSideButtons(): void {
+    const sig = `${this._mode}|${this.sideActivities()
+      .map(({ item, open }) => `${item.view}:${open}:${item.badge?.() ?? ''}`)
+      .join(',')}`;
+    if (sig === this._sideButtonsSig) return;
+    this._sideButtonsSig = sig;
+    this.dock.refreshGroupHeaders();
+  }
+
+  private _openSideViews(secVisible: boolean): ReadonlySet<string> {
+    const open = new Set<string>();
+    const secondary = secVisible ? this.dock.getActivePartPanel('secondary') : undefined;
+    if (secondary) open.add(secondary);
+    const panel = this.dock.isPartVisible('panel') ? this.dock.getActivePartPanel('panel') : undefined;
+    if (panel) open.add(panel);
+    return open;
   }
 
   private _registerView(v: ViewContribution): Disposable {
@@ -1084,9 +1247,7 @@ export class WorkbenchShell implements Disposable {
       params: input,
       position: opts?.position ?? { group: activeGroup },
     });
-    if (this._mode === 'mobile' && this.dock.isPartVisible('sidebar')) {
-      this.setPartVisible('sidebar', false);
-    }
+    this.closeMobileDrawers();
     return ref;
   }
 

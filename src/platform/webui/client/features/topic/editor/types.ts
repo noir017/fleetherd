@@ -75,6 +75,8 @@ export interface TopicEditorElements {
   readonly connPillEl: HTMLElement;
   readonly toolsHost: HTMLElement;
   readonly moreBtn: HTMLButtonElement;
+  /** Buttons for views outside the primary side bar; shown only on a phone, where no activity bar is. */
+  readonly sideHost: HTMLElement;
   readonly forkNote: HTMLButtonElement;
   readonly log: HTMLElement;
   readonly typingEl: HTMLElement;
@@ -151,6 +153,8 @@ export interface TopicEditorDeps {
   readonly canOpenSideDiff?: () => boolean;
   readonly onBack?: () => void;
   readonly onToggleSidebar?: () => void;
+  readonly getSideViews?: () => readonly TopicEditorToolDescriptor[];
+  readonly onToggleSideView?: (viewId: string) => void;
   readonly onTopicChange?: (nextTopicId: string, prevTopicId: string) => void;
   readonly onMount?: (handle: TopicEditorHandle) => void;
   readonly onFocus?: (handle: TopicEditorHandle) => void;

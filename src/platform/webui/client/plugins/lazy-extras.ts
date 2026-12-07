@@ -447,7 +447,7 @@ export function createLazySchedulesPlugin(loader: ExtrasLoader, deps?: Schedules
     activities: [
       { id: 'schedules', title: tr('sideTasks.tabScheduled'), icon: 'clock', view: 'schedules', order: 20, hasBadge: true },
     ],
-    views: [{ id: 'schedules', title: tr('sideTasks.tabScheduled'), icon: 'clock', part: 'sidebar' }],
+    views: [{ id: 'schedules', title: tr('sideTasks.tabScheduled'), icon: 'clock', part: 'secondary' }],
     editors: [
       {
         kind: 'schedule',

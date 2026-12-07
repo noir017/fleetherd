@@ -167,7 +167,7 @@ class MockDockEngine implements DockEngine {
       panels[id] = { id, component: 'mock', title: id, params: rec.params };
     }
     return {
-      v: 1,
+      v: 2,
       parts: this.parts,
       grid: this.grid,
       panels,
@@ -484,7 +484,7 @@ describe('layout-commands', () => {
 
     it('invokes getDefaultLayout and engine.fromJSON when provided', async () => {
       const defaultState: LayoutState = {
-        v: 1,
+        v: 2,
         parts: {
           sidebar: { visible: true, size: 264, panels: ['topics'], activePanel: 'topics' },
           secondary: { visible: false, size: 420, panels: [] },

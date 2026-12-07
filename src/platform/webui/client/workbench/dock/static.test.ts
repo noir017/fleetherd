@@ -133,7 +133,7 @@ describe('workbench/dock/static (StaticDockEngine)', () => {
     engine.setPartSize('sidebar', 300);
 
     const snapshot = engine.toJSON();
-    expect(snapshot.v).toBe(1);
+    expect(snapshot.v).toBe(2);
     expect(snapshot.parts.sidebar.size).toBe(300);
     expect(snapshot.parts.sidebar.panels).toEqual(['v-topics']);
     expect(snapshot.grid).toEqual({

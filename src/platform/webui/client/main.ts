@@ -16,7 +16,7 @@ import type { StatusNotifyBridge, StatusPluginError } from './features/status/ty
 import { TERMINAL_TOGGLE_COMMAND } from './features/terminal/plugin.js';
 import type { LocalBubbleMessage } from './features/topic/composer/index.js';
 import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
-import type { TopicEditorElements, TopicEditorHandle } from './features/topic/editor/index.js';
+import type { TopicEditorElements, TopicEditorHandle, TopicEditorToolDescriptor } from './features/topic/editor/index.js';
 import { stClock } from './features/topic/status/index.js';
 import type {
   HandoffAction,
@@ -555,9 +555,7 @@ function mountSeededLaunch(rt: AppRuntime, session: TopicEditorSession, opts: Sw
 }
 
 function closeMobileSidebar(rt: AppRuntime): void {
-  if (rt.shell.getMode() === 'mobile' && rt.shell.isPartVisible('sidebar')) {
-    rt.shell.setPartVisible('sidebar', false);
-  }
+  rt.shell.closeMobileDrawers();
 }
 
 function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): void {
@@ -1303,6 +1301,10 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       },
       onToggleSidebar: () => {
         shell.setPartVisible('sidebar', !shell.isPartVisible('sidebar'));
+      },
+      getSideViews: () => sideViewDescriptors(shell),
+      onToggleSideView: (viewId) => {
+        shell.toggleView(viewId);
       },
       onForkTopic: (id) => void forkTopic(rt, id),
       onRewindTopic: (id, turn) => void rewindTopic(rt, id, turn),
@@ -2153,8 +2155,8 @@ function syncMobileMoreState(rt: AppRuntime): void {
   const activities = rt.registry.listActivities();
   const revAct = activities.find((a) => a.id === 'reviews');
   const revCount = revAct?.badge?.();
-  const extraItems = activities
-    .slice(3)
+  const nav = rt.shell.mobileNavActivities();
+  const extraItems = nav.extra
     .filter((a) => !BUILTIN_MORE_IDS.has(a.id))
     .map((a) => {
       const b = a.badge?.();
@@ -2175,6 +2177,7 @@ function syncMobileMoreState(rt: AppRuntime): void {
   rt.shell.setMobileMoreState({
     prefsBadge: typeof revCount === 'number' && revCount > 0 ? String(revCount) : undefined,
     extraItems,
+    hiddenItems: nav.primary.map((a) => a.id).filter((id) => BUILTIN_MORE_IDS.has(id)),
     notificationsEnabled: rt.notifyBridge.getState().enabled,
     lowAttention: rt.workbenchRoot.classList.contains('calm'),
     theme: getTheme(),
@@ -2223,6 +2226,7 @@ function wireMobileMore(rt: AppRuntime): void {
   });
   rt.events.on('topic.list', sync);
   rt.shell.onDidModeChange(sync);
+  rt.shell.onDidChangeMobileNav(sync);
   sync();
 }
 
@@ -2382,6 +2386,7 @@ function bootstrap(): void {
   registerBuiltinPlugins(pluginManager, createDefaultBuiltinPluginFactories(buildBuiltinDeps(rt)));
   void pluginManager.activateAll().then(() => finishBootstrap(rt));
   wireShellEventsAndLocale(rt);
+  wireSideViewButtons(rt);
 
   commands.register('workbench.resetLayout', () => shell.resetLayout(), { title: 'Reset Layout' });
   commands.register('workbench.toggleTerminal', () => void commands.execute(TERMINAL_TOGGLE_COMMAND));
@@ -2497,6 +2502,32 @@ function startBootstrapStream(
     clearTimeout(timer);
     startStream();
   });
+}
+
+function sideViewDescriptors(shell: WorkbenchShell): TopicEditorToolDescriptor[] {
+  return shell.sideActivities().map(({ item, open }) => ({
+    id: item.view,
+    title: item.title,
+    icon: item.icon,
+    active: open,
+    badge: item.badge?.() ?? null,
+  }));
+}
+
+// The phone's topic header carries the buttons for views outside the primary side bar; repaint it
+// only when one of them opened, closed or changed its badge, not on every layout tick.
+function wireSideViewButtons(rt: AppRuntime): void {
+  let last = '';
+  const sync = (): void => {
+    const sig = JSON.stringify(sideViewDescriptors(rt.shell));
+    if (sig === last) return;
+    last = sig;
+    for (const s of rt.state.sessions.values()) s.editor?.refreshHeader();
+  };
+  rt.shell.dock.onDidLayoutChange(sync);
+  rt.registry.onDidChangeActivityBadges(sync);
+  rt.registry.onDidChangeActivity(sync);
+  rt.shell.onDidModeChange(sync);
 }
 
 function wireShellEventsAndLocale(rt: AppRuntime): void {

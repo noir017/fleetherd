@@ -30,6 +30,8 @@ export interface MobileMoreExtraItem {
 export interface MobileMoreState {
   readonly prefsBadge?: string;
   readonly extraItems?: readonly MobileMoreExtraItem[];
+  /** Fixed rows (reviews, history, settings) left out because the bottom bar already has them. */
+  readonly hiddenItems?: readonly string[];
   readonly notificationsEnabled?: boolean;
   readonly lowAttention?: boolean;
   readonly theme?: 'system' | 'dark' | 'light';
@@ -229,7 +231,7 @@ function buildMoreNavItems(
       chevron: true,
       onClick: () => state.onOpenSettings?.(),
     },
-  ];
+  ].filter((item) => !state.hiddenItems?.includes(item.id));
   for (const extra of state.extraItems ?? []) {
     items.push({
       id: extra.id,

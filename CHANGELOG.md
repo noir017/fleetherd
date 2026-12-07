@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Scheduled tasks open on the right in the Web UI, beside the topic list.** The clock used to swap
+  the left side bar from the topic list to the task list, so going from a task's run to another
+  topic and back meant switching the side bar each time. It now opens and closes the side bar on
+  the right, and the task list stays there while you switch topics. When the window is too narrow
+  for the topic list, the tasks and a 640px conversation, the right side bar narrows first (down to
+  280px) and the topic list folds only when that is not enough, so a 1280px laptop keeps all three;
+  the files and changes views on that side benefit too. Tablets and phones get it as a drawer from
+  the right: on a phone the clock sits at the right end of the topic header (or of the tab strip
+  when a task page is open), and the bottom tab bar keeps only what opens on the left — Reviews
+moves up into it, and More stops listing it a second time. The layout
+  saved in the browser is migrated once: views it had kept in a side bar reopen where they now
+  belong, so a view you had moved by hand goes back to its default place one time.
+
 ## [3.64.0] - 2026-12-07
 
 ### Added

@@ -149,9 +149,10 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
     await expect(page.locator('.wb-stack-tabbar')).toBeVisible();
     await expect(page.locator('.wb-drawer-backdrop')).toBeVisible();
 
-    for (const id of ['topics', 'schedules', 'skills', 'more']) {
+    for (const id of ['topics', 'skills', 'more']) {
       await expect(page.locator(`.wb-stack-tab[data-tab-id="${id}"]`)).toBeVisible();
     }
+    await expect(page.locator('.wb-stack-tab[data-tab-id="schedules"]')).toHaveCount(0);
     // Topic actions (+, mark all read, clear) live in the drawer title bar, not a separate row
     for (const actId of ['topics.new', 'topics.markAllRead', 'topics.clearUnstarred']) {
       await expect(page.locator(`.wb-sidebar-head > .wb-part-actions button[data-action-id="${actId}"]`)).toBeVisible();
@@ -223,7 +224,7 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
 
 test.describe('Web UI mobile drawer navigation and cached topic open', () => {
 
-  test('mobile drawer switches across Schedules, Skills, Reviews, History, Settings, and reaches topic tools', async ({
+  test('mobile drawer switches across Skills, Reviews, History, Settings, and reaches topic tools and Scheduled', async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -234,18 +235,20 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     await page.locator('#expand-sidebar').click();
     await expect(page.locator('.wb-sidebar')).toBeVisible();
 
-    for (const id of ['schedules', 'skills']) {
+    for (const id of ['skills', 'reviews']) {
       await page.locator(`.wb-stack-tab[data-tab-id="${id}"]`).click();
       await expect(page.locator(`.wb-stack-tab[data-tab-id="${id}"]`)).toHaveClass(/is-active/);
       await expect(page.locator('.wb-sidebar')).toBeVisible();
-      if (id === 'schedules') {
-        await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="schedules.refresh"]')).toBeVisible();
-        await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="schedules.new"]')).toBeVisible();
+      if (id === 'reviews') {
+        await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id]')).toHaveCount(1);
+        await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="reviews.refresh"]')).toBeVisible();
       }
     }
 
-    // More tab reveals Reviews, History, and Settings inside the drawer
-    for (const itemId of ['reviews', 'history', 'settings']) {
+    // More tab reveals History and Settings inside the drawer; Reviews is a tab, so not listed again
+    await page.locator('.wb-stack-tab[data-tab-id="more"]').click();
+    await expect(page.locator('.wb-stack-more [data-group-item="reviews"]')).toHaveCount(0);
+    for (const itemId of ['history', 'settings']) {
       await page.locator('.wb-stack-tab[data-tab-id="more"]').click();
       await expect(page.locator('.wb-stack-tab[data-tab-id="more"]')).toHaveClass(/is-active/);
       const item = page.locator(`.wb-stack-more [data-group-item="${itemId}"]`);
@@ -253,10 +256,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
       await item.click();
       await expect(page.locator('.wb-stack-tab[data-tab-id="more"]')).toHaveClass(/is-active/);
       await expect(page.locator('.wb-sidebar')).toBeVisible();
-      if (itemId === 'reviews') {
-        await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id]')).toHaveCount(1);
-        await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="reviews.refresh"]')).toBeVisible();
-      } else if (itemId === 'history') {
+      if (itemId === 'history') {
         await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id]')).toHaveCount(1);
         await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="history.refresh"]')).toBeVisible();
       } else if (itemId === 'settings') {
@@ -296,6 +296,17 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
     await page.locator('.wb-secondary .wb-part-close').click();
     await expect(page.locator('.wb-secondary')).toBeHidden();
+
+    // Scheduled slides in from the right, from the clock at the end of the topic header.
+    const clock = page.locator('.wb-topic-side-btn[data-view-id="schedules"]');
+    await expect(clock).toBeVisible();
+    await clock.click();
+    await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
+    await expect(page.locator('.wb-secondary .fh-schedules-view')).toBeVisible();
+    await expect(clock).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('.wb-secondary .wb-part-close').click();
+    await expect(page.locator('.wb-secondary')).toBeHidden();
+    await expect(clock).toHaveAttribute('aria-pressed', 'false');
   });
 
   test('mobile long topic opens at the bottom and second open paints immediately from cache with ?last= resume', async ({

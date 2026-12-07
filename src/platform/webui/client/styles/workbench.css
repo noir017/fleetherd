@@ -86,8 +86,13 @@
 }
 
 .wb-activity-item:hover,
-.wb-activity-item.is-active {
+.wb-activity-item.is-active,
+.wb-activity-item.is-open {
   color: var(--fh-fg-hi);
+}
+
+.wb-activity-item.is-open .wb-activity-icon {
+  color: var(--fh-accent);
 }
 
 .wb-activity-item.is-active::before {
@@ -730,7 +735,9 @@
 }
 
 .wb-topic-menu,
-.wb-group-mobile-menu {
+.wb-group-mobile-menu,
+.wb-group-side-btn,
+.wb-topic-side {
   display: none;
 }
 
@@ -766,6 +773,32 @@
   height: 35px;
   border-right: 1px solid var(--fh-line);
   border-radius: 0;
+}
+
+/* Pinned to the strip's right end, so a row of tabs that scrolls never carries it out of reach. */
+.wb-root[data-wb-mode="mobile"] .wb-group-side-btn {
+  position: sticky;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 40px;
+  height: 35px;
+  margin-left: auto;
+  border-left: 1px solid var(--fh-line);
+  border-radius: 0;
+  background: var(--fh-bg-side);
+}
+
+.wb-root[data-wb-mode="mobile"] .wb-group-side-btn.is-active {
+  color: var(--fh-accent);
+}
+
+.wb-root[data-wb-mode="mobile"] .wb-group-side-btn .wb-badge {
+  position: absolute;
+  top: 5px;
+  right: 6px;
 }
 
 .wb-root[data-wb-mode="mobile"] .wb-activity-bar {
@@ -846,6 +879,7 @@
 }
 
 .wb-root[data-wb-mode="mobile"] .wb-sidebar-head .wb-part-actions .fh-btn--icon,
+.wb-root[data-wb-mode="mobile"] .wb-secondary-head .wb-part-actions .fh-btn--icon,
 .wb-root[data-wb-mode="mobile"] .wb-sidebar-head .wb-part-more,
 .wb-root[data-wb-mode="mobile"] .wb-sidebar-head .wb-part-close {
   min-width: 34px;
@@ -856,6 +890,7 @@
 }
 
 .wb-root[data-wb-mode="mobile"] .wb-sidebar-head .wb-part-actions .fh-btn--icon svg,
+.wb-root[data-wb-mode="mobile"] .wb-secondary-head .wb-part-actions .fh-btn--icon svg,
 .wb-root[data-wb-mode="mobile"] .wb-sidebar-head .wb-part-more svg,
 .wb-root[data-wb-mode="mobile"] .wb-sidebar-head .wb-part-close svg {
   width: 18px;
@@ -974,6 +1009,38 @@
 .wb-root[data-wb-mode="mobile"] .wb-topic-menu svg {
   width: 20px;
   height: 20px;
+}
+
+/* The phone's way into views outside the primary side bar (the activity bar is hidden there). */
+.wb-root[data-wb-mode="mobile"] .wb-topic-side:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+}
+
+.wb-root[data-wb-mode="mobile"] .wb-topic-side-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 44px;
+}
+
+.wb-root[data-wb-mode="mobile"] .wb-topic-side-btn.is-active {
+  color: var(--fh-accent);
+}
+
+.wb-root[data-wb-mode="mobile"] .wb-topic-side-icon,
+.wb-root[data-wb-mode="mobile"] .wb-topic-side-icon svg {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+}
+
+.wb-root[data-wb-mode="mobile"] .wb-topic-side-btn .fh-badge {
+  position: absolute;
+  top: 8px;
+  right: 6px;
 }
 
 .wb-root[data-wb-mode="mobile"] .wb-topic-tool-label {

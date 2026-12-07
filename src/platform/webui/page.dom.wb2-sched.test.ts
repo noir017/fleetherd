@@ -181,7 +181,7 @@ describe('wb2-sched workbench alignment', () => {
     registry.dispose();
   });
 
-  it('hosts History, Schedules, Reviews, and Skills actions in sidebar title bar with no in-view header/count rows', async () => {
+  it('hosts History, Schedules, Reviews, and Skills actions in their side bar title bar with no in-view header/count rows', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const registry = new ContributionRegistry();
@@ -226,12 +226,22 @@ describe('wb2-sched workbench alignment', () => {
         (el) => el.dataset.actionId ?? '',
       );
 
-    // Schedules shows Refresh + New in title bar, with no in-view header or count row.
+    const secondaryActionIds = (): string[] =>
+      Array.from(root.querySelectorAll<HTMLElement>('.wb-secondary-head > .wb-part-actions [data-action-id]')).map(
+        (el) => el.dataset.actionId ?? '',
+      );
+
+    // Schedules opens in the secondary side bar and shows Refresh + New in its title bar, with no
+    // in-view header or count row; the primary side bar keeps whatever it was showing.
     shell.views.reveal('schedules');
     await flush();
-    expect(actionIds()).toEqual(['schedules.refresh', 'schedules.new']);
+    expect(shell.isPartVisible('secondary')).toBe(true);
+    expect(secondaryActionIds()).toEqual(['schedules.refresh', 'schedules.new']);
     expect(root.querySelector('.fh-schedules-header')).toBeNull();
     expect(root.querySelector('.sched-summary')).toBeNull();
+    shell.setPartVisible('secondary', false);
+    await flush();
+    expect(secondaryActionIds()).toEqual([]);
 
     // Switching from Schedules to History leaves ONLY History's Refresh button in the title bar.
     shell.views.reveal('history');
