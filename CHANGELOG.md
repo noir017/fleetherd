@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.65.0] - 2026-12-07
+
 ### Changed
 
 - **Scheduled tasks open on the right in the Web UI, beside the topic list.** The clock used to swap
