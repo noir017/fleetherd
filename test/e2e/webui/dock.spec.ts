@@ -82,7 +82,7 @@ test.describe('Web UI dynamic dock engine E2E', () => {
     const savedRaw = await page.evaluate(() => localStorage.getItem('aa_layout'));
     expect(savedRaw).toBeTruthy();
     const saved = JSON.parse(savedRaw!) as { v: number; grid: { type: string } };
-    expect(saved.v).toBe(1);
+    expect(saved.v).toBe(2);
     expect(saved.grid.type).toBe('branch');
 
     // Reload page and confirm split editor layout is restored.
