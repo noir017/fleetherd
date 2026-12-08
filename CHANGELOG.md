@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Web UI on a phone no longer sits on "Reconnecting…" after coming back from the
+  background.** A phone's connections are often dead by the time it is unlocked, and the first
+  request after the return could land on one and get no answer at all; the page waited for its
+  65-second silence check before trying again, so quitting and reopening the app was faster. Each
+  attempt now has 4 seconds to open (doubling to 30 for a network that is just slow) before a new
+  one is made, the browser's own retry after a dropped stream comes after 1 second instead of 3,
+  and the session check before a retry gives up after 3 seconds. In a real browser with the first
+  connection after the return swallowed, a message sent while away appeared after 4.1 s instead of
+  75.1 s. The gateway log now notes each return (`page back after …`: how long away, which attempt
+  got through, how long after the return), so how it goes on a real phone can be read there.
+
 ## [3.72.0] - 2026-12-08
 
 ### Added

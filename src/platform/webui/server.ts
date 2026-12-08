@@ -134,6 +134,12 @@ export interface TerminalSettings {
 /** Keeps proxies and NAT tables from dropping an idle stream and lets the page's watchdog see it is alive. */
 const HEARTBEAT_MS = 25_000;
 
+/** The browser's own wait before it retries a dropped stream (3 s unless told; see `stream`). */
+const STREAM_RETRY_MS = 1_000;
+
+/** `<away ms>.<attempt>.<ms since the page came back>.<page clock>`, from the page's stream client. */
+const PAGE_BACK = /^(\d{1,10})\.(\d{1,4})\.(\d{1,10})\.(\d{1,15})$/;
+
 /** How long `stop()` waits for connections to end before destroying them. */
 const SHUTDOWN_GRACE_MS = 2_000;
 
@@ -897,8 +903,14 @@ function stream({ req, res, url }: Req, ctx: Ctx): void {
   ];
   // The version of the topic list the page holds, so a resume carries the list only if it moved.
   const tv = Number(url.searchParams.get('tv') ?? NaN);
-  const sink = (id: string, _ev: unknown, data: string): void =>
-    out.write(`${id ? `id: ${id}\n` : ''}data: ${data}\n\n`);
+  logPageBack(url.searchParams.get('back'));
+  // `retry:` rides on the first event rather than a write of its own, so the first chunk a reader
+  // gets is still the sync or the replay.
+  let retry = `retry: ${STREAM_RETRY_MS}\n`;
+  const sink = (id: string, _ev: unknown, data: string): void => {
+    out.write(`${retry}${id ? `id: ${id}\n` : ''}data: ${data}\n\n`);
+    retry = '';
+  };
   const parsedTv = Number.isInteger(tv) ? tv : undefined;
   const unsubscribe =
     topics.length > 1
@@ -915,6 +927,17 @@ function stream({ req, res, url }: Req, ctx: Ctx): void {
   };
   req.on('close', leave);
   res.on('close', leave);
+}
+
+function logPageBack(raw: string | null): void {
+  const m = raw ? PAGE_BACK.exec(raw) : null;
+  if (!m) return;
+  const [, away, attempt, since, at] = m.map(Number) as [number, number, number, number, number];
+  const s = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
+  console.log(
+    `[webui] page back after ${Math.round(away / 1000)}s: attempt ${attempt}, sent ${s(since)} after it came back, ` +
+      `${s(Date.now() - at)} on the way by the page's clock`
+  );
 }
 
 /**
