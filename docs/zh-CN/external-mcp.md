@@ -70,6 +70,10 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 无需先调 `open` 新建空协调话题。子任务提议仍必弹 Start 确认卡、仍禁用 `task-send`，但子任务会直接挂在当前对话下，
 完成后也会自动唤醒该智能体汇报结果。
 
+`agents:` 同时也是网关判断一个 `connect` 智能体到底有没有这个调用方工具的唯一依据：只有被某个调用方列出的
+智能体，才会在 `initialize` 里收到它所在的话题（给 `tasks` 用）和常驻技能（给 `skills` 用）
+（见[智能体](agents.md)）。没接这个代理、哪里都没列的网页智能体，不会被告知去用它没有的工具。
+
 ## 完整信任模式（`trusted: true`）
 
 对由你本人直接控制、走私有 MCP 代理接入的主力智能体（如 `gwt`），可在对应 `callers` 项加上 `trusted: true`：

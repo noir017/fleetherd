@@ -993,6 +993,8 @@ export const ConfigSchema = z
                  * Agents whose own topics this caller may propose sub-tasks in directly (no `open`
                  * coordination topic needed). A base id like `gemini-task` also matches pod-qualified
                  * `gemini-task@<host>`. Proposals still wait on a Start card and cannot `task-send`.
+                 * Also the only record that such an agent has this caller's tools: a `connect` agent is
+                 * told about `skills` and `tasks` only when a caller lists it (config/mcp-callers.ts).
                  */
                 agents: z.array(z.string().min(1)).optional(),
               })

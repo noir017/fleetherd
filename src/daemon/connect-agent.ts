@@ -97,36 +97,61 @@ export interface ConnectPlace {
   welcome: Welcome;
 }
 
+/** What a connect agent's `initialize` says beyond its own `meta`. */
+export interface ConnectMetaOptions {
+  topic?: string;
+  cwd?: string;
+  projectInstructions?: readonly string[];
+  /** The external MCP tools a caller lists this agent for (config/mcp-callers.ts callerToolsFor). */
+  tools?: ReadonlySet<string>;
+}
+
+/**
+ * Fields that only make sense to an agent holding one of the external MCP tools: a web agent's
+ * driver turns `skills` into "read them with `fleetherd_skills`" and `topic` into "delegate with
+ * `fleetherd_tasks`". Sent only to an agent a caller lists, or an agent without them is told to
+ * use tools it does not have (2026-12-08, a Muse agent answering "I have no fleetherd_tasks").
+ */
+const NEEDS_TOOL: Readonly<Record<string, string>> = { skills: 'skills', topic: 'tasks' };
+
 /**
  * The `_meta` of a connect agent's `initialize`: its `meta` as written, and the gateway's own
  * `fleetherd` entry — host name, optional token from `tokenFile` (read on the agent's machine),
  * metadata contributed by each provision's `meta` facet (for agents that cannot receive files),
- * and optional topic.
+ * and optional topic; `skills` and `topic` only when a caller grants the tool they are for.
  */
 export async function connectMeta(
   def: AgentDef,
   connect: AgentConnect,
   place: ConnectPlace | undefined,
   provisions: readonly AgentProvision[],
-  topic?: string,
-  cwd?: string,
-  projectInstructions?: readonly string[]
+  opts: ConnectMetaOptions = {}
 ): Promise<Record<string, unknown>> {
+  const tools = opts.tools ?? new Set<string>();
+  const granted = (field: string): boolean => {
+    const tool = NEEDS_TOOL[field];
+    return tool === undefined || tools.has(tool);
+  };
   const gateway: Record<string, unknown> = { host: place ? place.host.id : os.hostname() };
   if (connect.tokenFile) gateway['token'] = await readToken(def, connect.tokenFile, place);
   for (const p of provisions) {
     const fields = p.meta?.(def);
     if (!fields) continue;
     for (const [k, v] of Object.entries(fields)) {
-      if (v !== undefined) gateway[k] = v;
+      if (v !== undefined && granted(k)) gateway[k] = v;
     }
   }
-  if (topic) gateway['topic'] = topic;
-  if (cwd) {
-    const projectContext = await loadProjectContext({ def, cwd, place, files: projectInstructions });
+  if (opts.topic && granted('topic')) gateway['topic'] = opts.topic;
+  if (opts.cwd) {
+    const projectContext = await loadProjectContext({ def, cwd: opts.cwd, place, files: opts.projectInstructions });
     if (projectContext) gateway['projectContext'] = projectContext;
   }
   return { ...(connect.meta ?? {}), fleetherd: gateway };
+}
+
+/** Whether a connect agent may be told its topic: only one a caller lets use `tasks` there. */
+export function topicGranted(tools: ReadonlySet<string>): boolean {
+  return tools.has(NEEDS_TOOL['topic']!);
 }
 
 /** The most a token file may be: a token, not a document. */

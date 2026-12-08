@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A `connect` agent is told about the gateway's tools only when it can call them.** Every connect
+  agent was sent its topic and the resident skills in `initialize`, and a web agent's driver turns
+  those into "delegate with `fleetherd_tasks`" and "read skills with `fleetherd_skills`" — so a web
+  agent with no MCP proxy behind it, such as a Muse agent, opened its answers with "I have no
+  `fleetherd_tasks` tool". Both are now sent only to an agent that an `mcp.callers[]` entry lists
+  under `agents` and grants `tasks` (the topic) or `skills` (the resident skills); the topic on each
+  prompt follows the same rule. `agents` was already what let such an agent act in its own topic, so
+  it is now also the one record that it has those tools; an agent listed nowhere gets its token, its
+  machine and its instructions, as before, and nothing else.
+
 ## [3.72.0] - 2026-12-08
 
 ### Added

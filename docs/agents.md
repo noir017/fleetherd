@@ -142,6 +142,13 @@ without a pod's `@host`), which a harness would have read from a file of its own
 `args`, `env` and `instructions` do not apply; `cwd`, `permissions`, `quotaCommand` and the rest do.
 A connect agent cannot run [reviews](sub-agents.md), which need a process of their own.
 
+What it can use of the gateway's tools it reaches only through the [MCP entrance](external-mcp.md),
+so that is all it is told about: the resident skills (`skills`, which a web agent reads with the
+entrance's `skills` tool) and the topic it is in (`topic`, which it passes to `tasks`) are sent only
+when an `mcp.callers[]` entry lists the agent under `agents` and grants that tool. An agent no
+caller lists gets its token, its machine and its instructions, and nothing about tools it does not
+have.
+
 When the connection drops — the service restarting, a network blip — the turn waits it out rather
 than failing: the address is dialled again for up to two minutes (after 1, 2, 4, 8, then every 15
 seconds), the session is loaded again, and the turn picks up where the service left it. Nothing is

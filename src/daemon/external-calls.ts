@@ -1,5 +1,6 @@
 import { encode } from '@toon-format/toon';
 import type { Config } from '../config/schema.js';
+import { matchesCallerAgent } from '../config/mcp-callers.js';
 import { addressOf, formatAddress, parseTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tMenus } from '../core/i18n/menus.js';
@@ -397,9 +398,4 @@ function subTopicOf(a: Exclude<IpcAction, { kind: 'task-agents' }>): string {
 
 function notYours(topic: string): Error {
   return new Error(`"${topic}" is not a topic you opened, or a sub-task under one; list without a topic shows yours`);
-}
-
-/** Exact match or pod-qualified `<name>@<host>` match against `caller.agents`. */
-function matchesCallerAgent(bound: string, allowed: readonly string[]): boolean {
-  return allowed.some((name) => bound === name || bound.startsWith(`${name}@`));
 }

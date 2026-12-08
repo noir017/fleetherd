@@ -31,7 +31,7 @@ import { agyWindow } from './agy-acp.js';
 import { isAgentAnswer } from './agent-reconnect.js';
 import { markActivePools } from './agy-meters.js';
 import { AGY_CONTEXT_REFRESH_MS, readAgyContext } from './agy-transcript.js';
-import { connectAddress, connectHere, connectMeta } from './connect-agent.js';
+import { connectAddress, connectHere, connectMeta, topicGranted } from './connect-agent.js';
 import { HARNESS_PROFILES } from './harness/index.js';
 import { harnessLogProbe, readHarnessErrors } from './harness-log.js';
 import { extractAccountFromHeaders, scopeQuotaPools, type QuotaMeter } from './quota-meter.js';
@@ -301,6 +301,8 @@ export async function launchAcpChild(opts: {
   topic?: string;
   projectInstructions?: readonly string[];
   provisions: readonly AgentProvision[];
+  /** The external MCP tools a caller lists this agent for; a connect agent is told only of those. */
+  tools?: ReadonlySet<string>;
   onRelayHeaders?: (headers: Record<string, string>) => void;
 }): Promise<{
   command: string;
@@ -310,9 +312,9 @@ export async function launchAcpChild(opts: {
   mcpServers: () => McpServer[];
   disposeRelay: () => void;
 }> {
-  const { def, cwd, socketPath, sessionToken, place, topic, projectInstructions, provisions, onRelayHeaders } = opts;
+  const { def, cwd, socketPath, sessionToken, place, topic, projectInstructions, provisions, tools, onRelayHeaders } = opts;
   const initExtra = def.connect
-    ? { _meta: await connectMeta(def, def.connect, place, provisions, topic, cwd, projectInstructions) }
+    ? { _meta: await connectMeta(def, def.connect, place, provisions, { topic, cwd, projectInstructions, tools }) }
     : {};
   const { command, args } = def.connect
     ? { command: def.connect.url, args: [] }
@@ -392,13 +394,15 @@ export function buildTurnPromptInput(
   def: AgentDef,
   input: RunTurnInput,
   blocksOf: (input: Pick<RunTurnInput, 'prompt' | 'images' | 'files'>) => ContentBlock[],
-  promptId?: string
+  promptId?: string,
+  tools: ReadonlySet<string> = new Set()
 ): ContentBlock[] {
   if (input.reconnect) return reconnectBlocks(promptId);
   const blocks = blocksOf(input);
   // Carry the topic on the prompt too for connect agents: a session warmed up by `/model`
-  // before the first turn initialized without one.
-  const meta = { ...(def.connect && input.topic ? { topic: input.topic } : {}), ...(promptId ? { promptId } : {}) };
+  // before the first turn initialized without one. Only where `connectMeta` would send it.
+  const topic = def.connect && input.topic && topicGranted(tools) ? input.topic : undefined;
+  const meta = { ...(topic ? { topic } : {}), ...(promptId ? { promptId } : {}) };
   const last = blocks[blocks.length - 1];
   if (Object.keys(meta).length > 0 && last?.type === 'text') {
     blocks[blocks.length - 1] = { ...last, _meta: { fleetherd: meta } } as ContentBlock;

@@ -80,6 +80,11 @@ directly to `tasks new` / `list` instead of calling `open`. Proposals still wait
 and `task-send` remains disabled, while sub-tasks attach under that conversation and notify the
 bound agent there when they finish.
 
+`agents:` is also how the gateway knows a `connect` agent has this caller's tools at all: only an
+agent some caller lists is told its topic (for `tasks`) and its resident skills (for `skills`) in
+`initialize` ([agents](agents.md#an-agent-that-is-already-running-connect)). A web agent without
+the proxy, listed nowhere, is not told to use tools it does not have.
+
 ## Trusted callers (`trusted: true`)
 
 For an operator-controlled agent behind a private MCP proxy, set `trusted: true` on its `callers` entry:
