@@ -265,7 +265,12 @@ export interface SchedulePanel {
   form(): SchedulePanelFormContext;
   add(task: SchedulePanelNew): Promise<SchedulePanelDetailResult>;
   edit(id: string, edit: SchedulePanelEdit): Promise<SchedulePanelDetailResult>;
+  log?(id: string, stamp: string): SchedulePanelLogResult;
 }
+
+export type SchedulePanelLogResult =
+  | { ok: true; content: string }
+  | { ok: false; status: 400 | 404 | 500; error: string };
 
 export interface SchedulePanelRun {
   at: number;
@@ -276,6 +281,8 @@ export interface SchedulePanelRun {
   error?: string;
   topic?: string;
   where?: string;
+  log?: string;
+  tail?: string;
 }
 
 export type SchedulePanelShape = 'bash' | 'fixed' | 'new' | 'daily';

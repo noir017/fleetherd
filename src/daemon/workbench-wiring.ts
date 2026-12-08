@@ -174,6 +174,12 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
           change.target !== undefined ? panelTarget(change.target, instance, instances) : undefined
         )
       ),
+    log: (id, stamp) => {
+      const res = schedules.readRunLogFile(id, stamp);
+      if (res.ok) return { ok: true, content: res.content.toString('utf8') };
+      const status = res.reason === 'invalid' ? 400 : res.reason === 'error' ? 500 : 404;
+      return { ok: false, status, error: res.error };
+    },
   };
 }
 

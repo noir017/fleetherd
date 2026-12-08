@@ -112,6 +112,7 @@ import type {
   SchedulePanelDetailResult,
   SchedulePanelEdit,
   SchedulePanelFormContext,
+  SchedulePanelLogResult,
   SchedulePanelNew,
   SchedulePanelResult,
   SchedulePanelTask,
@@ -1323,6 +1324,14 @@ export class WebRoom {
     if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
     const detail = this.schedulePanel.detail(id);
     return detail ? { ok: true, detail } : { ok: false, error: `no scheduled task #${id}` };
+  }
+
+  /** One bash run's full log file, looked up by task id and recorded log stamp. */
+  scheduleLog(id: string, stamp: string): SchedulePanelLogResult {
+    if (!this.schedulePanel?.log) {
+      return { ok: false, status: 404, error: 'scheduled task logs are not enabled in this daemon' };
+    }
+    return this.schedulePanel.log(id, stamp);
   }
 
   /**

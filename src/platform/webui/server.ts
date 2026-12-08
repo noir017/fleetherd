@@ -45,6 +45,7 @@ import type { Socket } from 'node:net';
 import path from 'node:path';
 import { brotliCompress, constants as zlibConstants, createGzip, gzip, gzipSync } from 'node:zlib';
 
+import { LOG_STAMP_RE } from '../../core/schedule.js';
 import type { InstructionsPanel, InstructionsTarget } from '../workbench.js';
 import { ASSET_FILE, loadAssets, type WebAssets } from './assets.js';
 import { SESSION_COOKIE, readCookie, sessionCookie, type WebAuth } from './auth.js';
@@ -492,6 +493,7 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/schedules/op', run: scheduleOp },
   // A task's page: its detail and runs, and an edit — `schedule edit`, with its rules, from a form.
   { method: 'GET', path: '/api/schedules/task', run: scheduleDetail },
+  { method: 'GET', path: '/api/schedules/log', run: scheduleLog },
   { method: 'POST', path: '/api/schedules/edit', run: scheduleEdit },
   { method: 'GET', path: '/api/schedules/form', run: scheduleForm },
   { method: 'POST', path: '/api/schedules/add', run: scheduleAdd },
@@ -1324,6 +1326,47 @@ function scheduleDetail({ req, res, url }: Req, ctx: Ctx): void {
   if (!id.success) return send(req, res, 400, { ok: false, error: 'not a task id' });
   const result = ctx.room.scheduleDetail(id.data);
   send(req, res, result.ok ? 200 : 404, result);
+}
+
+/** One bash run's full log file as plain text. Only stamps recorded in the task's history are served. */
+function scheduleLog({ res, url }: Req, ctx: Ctx): void {
+  const id = ScheduleTaskId.safeParse(url.searchParams.get('id') ?? '');
+  if (!id.success) {
+    res.writeHead(400, {
+      'content-type': 'text/plain; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+    });
+    res.end('not a task id\n');
+    return;
+  }
+  const stamp = url.searchParams.get('log') ?? '';
+  if (!LOG_STAMP_RE.test(stamp)) {
+    res.writeHead(400, {
+      'content-type': 'text/plain; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+    });
+    res.end('invalid log stamp\n');
+    return;
+  }
+  const result = ctx.room.scheduleLog(id.data, stamp);
+  if (!result.ok) {
+    res.writeHead(result.status, {
+      'content-type': 'text/plain; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+    });
+    res.end(`${result.error}\n`);
+    return;
+  }
+  res.writeHead(200, {
+    'content-type': 'text/plain; charset=utf-8',
+    'content-disposition': `inline; filename="${id.data}-${stamp}.log"`,
+    'x-content-type-options': 'nosniff',
+    'cache-control': 'no-store',
+  });
+  res.end(result.content);
 }
 
 /**

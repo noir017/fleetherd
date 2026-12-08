@@ -233,6 +233,50 @@ describe("the web UI task page", () => {
     expect(panelTaskDetail({ ...t, lastRun: { at: NOW, status: 'ok' } }, ctx).runs).toEqual([{ at: NOW, atText: '2026-11-04 10:00', status: 'ok' }]);
   });
 
+  it('carries log stamp and output tail on bash runs and omits them when absent', () => {
+    const bash = task({ cron: '*/10 * * * *', bash: 'curl -fsS http://myhost/health' });
+    const page = panelTaskDetail(
+      {
+        ...bash,
+        history: [
+          {
+            at: NOW,
+            status: 'failed',
+            durationMs: 320,
+            exitCode: 1,
+            error: 'exit 1',
+            log: '2026-11-04T02-00-00-000Z',
+            tail: 'curl: (7) Failed to connect to myhost',
+          },
+          {
+            at: NOW - 600_000,
+            status: 'missed',
+            error: 'the gateway was down',
+          },
+        ],
+      },
+      ctx
+    );
+    expect(page.runs).toEqual([
+      {
+        at: NOW,
+        atText: '2026-11-04 10:00',
+        status: 'failed',
+        durationMs: 320,
+        exitCode: 1,
+        error: 'exit 1',
+        log: '2026-11-04T02-00-00-000Z',
+        tail: 'curl: (7) Failed to connect to myhost',
+      },
+      {
+        at: NOW - 600_000,
+        atText: '2026-11-04 09:50',
+        status: 'missed',
+        error: 'the gateway was down',
+      },
+    ]);
+  });
+
   it('turns the page edit into schedule edit input: command is --bash, nulls pass through, the target is not a field', () => {
     expect(panelEditInput({ command: 'ls', cwd: null, model: null, host: null, name: 'n' })).toEqual({ bash: 'ls', cwd: null, model: null, host: null, name: 'n' });
     expect(panelEditInput({ prompt: 'p', session: 'daily', tags: ['ci'], target: 'tg:-100/7' })).toEqual({ prompt: 'p', session: 'daily', tags: ['ci'] });

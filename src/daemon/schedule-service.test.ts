@@ -1059,5 +1059,29 @@ describe('ScheduleService waking bash tasks', () => {
 
     // Out-of-range --run throws.
     expect(() => service.readLog(bashTask.id, 99)).toThrow(/between 1 and/);
+
+    // Direct readRunLogFile security checks:
+    // 1) Recorded log with file on disk succeeds.
+    const validStamp = second.log!;
+    expect(service.readRunLogFile(bashTask.id, validStamp)).toMatchObject({ ok: true });
+
+    // 2) Path traversal / invalid stamp is rejected.
+    expect(service.readRunLogFile(bashTask.id, '../etc/passwd')).toMatchObject({ ok: false, reason: 'invalid' });
+
+    // 3) Unrecorded stamp is refused even when a matching file exists on disk.
+    const strayStamp = '2026-11-01T00-00-00-000Z';
+    fs.writeFileSync(path.join(runsDir, bashTask.id, `${strayStamp}.log`), 'unrecorded secret\n');
+    expect(service.readRunLogFile(bashTask.id, strayStamp)).toMatchObject({ ok: false, reason: 'not-found' });
+
+    // 4) Rotated (deleted) recorded stamp reports reason='rotated'.
+    expect(service.readRunLogFile(bashTask.id, latest.log!)).toMatchObject({ ok: false, reason: 'rotated' });
+
+    // 5) Symlink pointing outside <runsDir>/<id>/ is refused.
+    const outside = path.join(dir, 'outside.txt');
+    fs.writeFileSync(outside, 'outside secret\n');
+    const targetLog = path.join(runsDir, bashTask.id, `${validStamp}.log`);
+    fs.rmSync(targetLog);
+    fs.symlinkSync(outside, targetLog);
+    expect(service.readRunLogFile(bashTask.id, validStamp)).toMatchObject({ ok: false, reason: 'invalid' });
   });
 });
