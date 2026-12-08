@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **`task-read` and the other task commands, refused for a topic this conversation did not open,
+  now say how to read it.** The refusal only pointed at `fleetherd tasks`, which lists this
+  conversation's own sub-agents — not what an agent reading another's topic, or a scheduled task's
+  run, was after; two sessions in a week spent two or three `help | grep` rounds finding `sessions
+  read`. It now names `fleetherd sessions read <id>`, and `schedule show <task id>`, whose history
+  holds the conversation of each run.
+
 ## [3.72.0] - 2026-12-08
 
 ### Added

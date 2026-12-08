@@ -1751,7 +1751,9 @@ export class Delegation {
       throw new Error(
         this.externalOf(here)
           ? `"${topic}" is not a sub-task under a topic you opened; list without a topic shows yours`
-          : `"${topic}" is not a topic this conversation opened; \`fleetherd tasks\` lists the ones it did`
+          : `"${topic}" is not a topic this conversation opened; \`fleetherd tasks\` lists the ones it did. ` +
+            'To read any other conversation (a topic someone else opened, a scheduled task\'s run), use ' +
+            '`fleetherd sessions read <id>`; the conversation of each run of a scheduled task is in the history of `fleetherd schedule show <task id>`.'
       );
     }
     const conv = this.deps.registry.conversationAt(here.platformId, address);

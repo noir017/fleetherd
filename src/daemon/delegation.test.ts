@@ -1106,6 +1106,10 @@ describe('Delegation: acting on the topics it opened, and only those', () => {
     r.bound.set('web#main#bbbbbbbb', 'cx');
     await expect(r.d.handle(P, { kind: 'task-send', topic: 'bbbbbbbb', text: 'x' })).rejects.toThrow(/not a topic this conversation opened/);
     await expect(r.d.handle('web#main#c1000000', { kind: 'task-stop', topic: 'c1000000' })).rejects.toThrow(/not a topic/);
+    // Reading someone else's topic or a scheduled run is `sessions read`, and the refusal says so.
+    const refusal = r.d.handle(P, { kind: 'task-read', topic: 'bbbbbbbb' });
+    await expect(refusal).rejects.toThrow(/`fleetherd sessions read <id>`/);
+    await expect(refusal).rejects.toThrow(/`fleetherd schedule show <task id>`/);
   });
 
   /** A second child, so one topic has a reply the other can be sent. */
