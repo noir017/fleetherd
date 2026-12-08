@@ -16,7 +16,7 @@ import {
 import { AcpOptionState } from './agent-acp-options.js';
 import { dshModelDisplayValue, dshModelSelectorValue } from './harness/dsh.js';
 import type { AgentDef } from '../config/schema.js';
-import type { AgentImage, AgentUsage } from './agent.js';
+import type { AgentFile, AgentImage, AgentUsage } from './agent.js';
 import type { ToolEvent, ToolFinishEvent } from '../types.js';
 
 /** Recording TurnState: capture handler calls as an event string for order assertions. */
@@ -484,6 +484,59 @@ describe('translateUpdate image blocks in the reply', () => {
   it('is dropped by a render that takes no pictures', () => {
     const { st, events } = recorder();
     feed(st, { sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: 'iVBORw0K', mimeType: 'image/png' } });
+    expect(events).toEqual([]);
+  });
+});
+
+describe('translateUpdate resource blocks in the reply', () => {
+  function fileRecorder() {
+    const r = recorder();
+    const files: AgentFile[] = [];
+    r.st.handlers.onFile = (file) => {
+      files.push(file);
+      r.events.push('file');
+    };
+    return { ...r, files };
+  }
+
+  it('forwards embedded blob and text resources to onFile with decoded URI name', () => {
+    const { st, events, files } = fileRecorder();
+    feed(st, {
+      sessionUpdate: 'agent_message_chunk',
+      content: {
+        type: 'resource',
+        resource: {
+          uri: `file:///${encodeURIComponent('罗斯福时代的世界.html')}`,
+          blob: Buffer.from('<h1>ok</h1>').toString('base64'),
+          mimeType: 'text/html',
+        },
+      },
+    });
+    feed(st, {
+      sessionUpdate: 'agent_message_chunk',
+      content: {
+        type: 'resource',
+        resource: {
+          uri: 'file:///tmp/notes.md',
+          text: '# hello',
+          mimeType: 'text/markdown',
+        },
+      },
+    });
+    expect(events).toEqual(['file', 'file']);
+    expect(files).toEqual([
+      { data: Buffer.from('<h1>ok</h1>').toString('base64'), mimeType: 'text/html', name: '罗斯福时代的世界.html' },
+      { text: '# hello', mimeType: 'text/markdown', name: 'notes.md' },
+    ]);
+  });
+
+  it('skips subagent resource blocks', () => {
+    const { st, events } = fileRecorder();
+    feed(st, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'resource', resource: { uri: 'file:///a.txt', text: 'hi' } },
+      _meta: { claudeCode: { parentToolUseId: 'toolu_01' } },
+    });
     expect(events).toEqual([]);
   });
 });

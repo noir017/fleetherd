@@ -25,7 +25,7 @@ import type {
 import type { PlatformAdapter } from '../platform/adapter.js';
 import { SubagentCards } from './subagent-cards.js';
 import { commandSurface } from './delegation-surface.js';
-import type { AgentFactory, AgentImage, AgentSession, AgentStreamHandlers, AgentUsage, FollowUpSink, TurnAnchor, TurnFile, TurnImage } from './agent.js';
+import type { AgentFactory, AgentFile, AgentImage, AgentSession, AgentStreamHandlers, AgentUsage, FollowUpSink, TurnAnchor, TurnFile, TurnImage } from './agent.js';
 import { promptUndelivered } from './agent.js';
 import { promptIdOf } from './failed-input.js';
 import { retryButtons } from '../core/turn-retry.js';
@@ -43,7 +43,7 @@ import type { HistoryEvent } from '../history/record.js';
 import { kindForTrigger, toolText } from '../history/record.js';
 import type { HistoryKind, HistoryTurnEnd, HistoryTurnRef, HistoryTurnStart, HistoryTrigger } from '../history/store.js';
 import type { TurnChangesHandle } from './turn-changes.js';
-import { decodeAgentImage, sendBytesAsFile } from './agent-files.js';
+import { decodeAgentFile, decodeAgentImage, sendBytesAsFile } from './agent-files.js';
 import {
   CONTINUE_SENDER,
   DELEGATE_SENDER,
@@ -1208,6 +1208,8 @@ export class TurnRunner {
     let unkeyedTools = 0;
     /** Pictures this render was sent, numbering the ones the agent did not name (image-1.png, …). */
     let pictures = 0;
+    /** Files this render was sent, numbering the ones the agent did not name (attachment-1, …). */
+    let files = 0;
     const recordTool = (evt: ToolEvent, input: unknown): void => {
       this.recordHistory(conversationId, {
         type: 'tool',
@@ -1384,6 +1386,7 @@ export class TurnRunner {
         }
       },
       onImage: (image) => this.sendImage(conversationId, image, ++pictures, { ref, makeStream, tools, enqueue, platform, address }),
+      onFile: (file) => this.sendAgentFile(conversationId, file, ++files, { ref, makeStream, tools, enqueue, platform, address }),
     };
   }
 
@@ -1430,6 +1433,41 @@ export class TurnRunner {
         console.log(`[turn] ${conversationId}: sent picture ${picture.name} (${picture.bytes.length} bytes) from the agent`);
       } catch (e) {
         console.warn(`[turn] ${conversationId}: could not send picture ${picture.name} from the agent:`, describeOutboundError(e));
+      }
+      r.ref.stream = r.makeStream(r.ref.stream.openFence());
+    });
+  }
+
+  /** A file attachment in the agent's reply: sent in place on the effects chain, like `sendImage`. */
+  private sendAgentFile(
+    conversationId: ConversationId,
+    file: AgentFile,
+    seq: number,
+    r: {
+      ref: TurnRef;
+      makeStream: (carry?: OpenFence) => StreamBuffer;
+      tools: ToolRenderer;
+      enqueue: (fn: () => Promise<void> | void) => void;
+      platform: PlatformAdapter;
+      address: ConversationAddress;
+    }
+  ): void {
+    const decoded = decodeAgentFile(file, seq);
+    if ('refused' in decoded) {
+      console.warn(`[turn] ${conversationId}: not sending file ${seq} from the agent: ${decoded.refused}`);
+      return;
+    }
+    r.ref.producedOutput = true;
+    rollSegment(r.ref);
+    r.enqueue(async () => {
+      await r.ref.stream.complete();
+      r.tools.resetSegment();
+      await r.tools.placed(BUBBLE_PLACEMENT_WAIT_MS);
+      try {
+        r.ref.lastRef = await sendBytesAsFile(r.platform, r.address, decoded.bytes, { fileName: decoded.name });
+        console.log(`[turn] ${conversationId}: sent file ${decoded.name} (${decoded.bytes.length} bytes) from the agent`);
+      } catch (e) {
+        console.warn(`[turn] ${conversationId}: could not send file ${decoded.name} from the agent:`, describeOutboundError(e));
       }
       r.ref.stream = r.makeStream(r.ref.stream.openFence());
     });
@@ -1835,6 +1873,7 @@ export class TurnRunner {
       },
       // Text only, like its tools: a file posted in the lane would read as the running turn's.
       onImage: () => console.log(`[btw] ${conversationId}: not showing a picture in a side answer`),
+      onFile: () => console.log(`[btw] ${conversationId}: not sending a file in a side answer`),
     };
     return {
       handlers,
@@ -1895,6 +1934,10 @@ export class TurnRunner {
       onImage: (image) => {
         touch();
         open()?.handlers.onImage?.(image);
+      },
+      onFile: (file) => {
+        touch();
+        open()?.handlers.onFile?.(file);
       },
       // Via peek, not open: a segment boundary before anything was rendered has no buffer to
       // rotate, and opening a message for one would defeat the laziness.

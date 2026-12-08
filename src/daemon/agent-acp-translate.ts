@@ -154,6 +154,14 @@ export function trackVisibleOutput(
             },
           }
         : {}),
+      ...(handlers.onFile
+        ? {
+            onFile: (file) => {
+              see();
+              handlers.onFile?.(file);
+            },
+          }
+        : {}),
     },
   };
 }
@@ -627,6 +635,7 @@ export function translateUpdate(u: SessionUpdate, st: TurnState): void {
   switch (u.sessionUpdate) {
     case 'agent_message_chunk':
       if (u.content.type === 'image') ingestImage(u, st);
+      else if (u.content.type === 'resource') ingestResource(u, st);
       else ingestText(u, st);
       break;
 
@@ -832,6 +841,28 @@ function ingestImage(u: Extract<SessionUpdate, { sessionUpdate: 'agent_message_c
   }
   const name = typeof uri === 'string' ? lastPathSegment(uri) : undefined;
   st.handlers.onImage?.({ data, mimeType: typeof mimeType === 'string' ? mimeType : '', ...(name ? { name } : {}) });
+}
+
+/** Forward an ACP `resource` (`EmbeddedResource`) block in `agent_message_chunk` to `onFile`. */
+function ingestResource(u: Extract<SessionUpdate, { sessionUpdate: 'agent_message_chunk' }>, st: TurnState): void {
+  if (u.content.type !== 'resource') return;
+  const res = u.content.resource;
+  if (!res || typeof res !== 'object') return;
+  if (claudeAttribution(u._meta).parent) {
+    console.debug('[acp] not rendering a subagent file into the reply');
+    return;
+  }
+  const payload = resourcePayload(res);
+  if (!payload) return;
+  const name = typeof res.uri === 'string' ? lastPathSegment(res.uri) : undefined;
+  const mimeType = typeof res.mimeType === 'string' && res.mimeType ? res.mimeType : undefined;
+  st.handlers.onFile?.({ ...payload, ...(mimeType ? { mimeType } : {}), ...(name ? { name } : {}) });
+}
+
+function resourcePayload(res: { blob?: unknown; text?: unknown }): { data: string } | { text: string } | undefined {
+  if (typeof res.blob === 'string' && res.blob.length > 0) return { data: res.blob };
+  if (typeof res.text === 'string' && res.text.length > 0) return { text: res.text };
+  return undefined;
 }
 
 /** The file name at the end of a URI (`file:///tmp/chart.png` → `chart.png`), if it ends in one. */

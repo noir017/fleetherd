@@ -148,6 +148,11 @@ export interface AgentStreamHandlers {
    */
   onImage?(image: AgentImage): void;
   /**
+   * A file attachment in the agent's reply (an ACP `resource` block in `agent_message_chunk`),
+   * sent into the chat as a downloadable file between the text around it.
+   */
+  onFile?(file: AgentFile): void;
+  /**
    * The goal the agent is pursuing changed (claude's `/goal`, daemon/claude-goal.ts); `null` when it
    * was cleared. A full snapshot each time, like onUsage. For the status strip only.
    */
@@ -169,6 +174,18 @@ export interface AgentImage {
   /** What the agent says it is. Never trusted: the bytes are sniffed before anything is sent. */
   mimeType: string;
   /** A file name the agent gave it (the last segment of ACP `ImageContent.uri`), when it gave one. */
+  name?: string;
+}
+
+/** One file an agent sent back (AgentStreamHandlers.onFile, from an ACP `resource` block). */
+export interface AgentFile {
+  /** Base64-encoded bytes (ACP `BlobResourceContents.blob`), mutually exclusive with `text`. */
+  data?: string;
+  /** UTF-8 text payload (ACP `TextResourceContents.text`), mutually exclusive with `data`. */
+  text?: string;
+  /** Optional MIME type claimed by the agent. */
+  mimeType?: string;
+  /** A file name the agent gave it (the last segment of ACP `resource.uri`), when it gave one. */
   name?: string;
 }
 

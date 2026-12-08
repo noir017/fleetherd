@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { decodeAgentImage, MAX_AGENT_IMAGE_BYTES, sendBytesAsFile } from './agent-files.js';
+import { decodeAgentFile, decodeAgentImage, MAX_AGENT_FILE_BYTES, MAX_AGENT_IMAGE_BYTES, sendBytesAsFile } from './agent-files.js';
 import type { ConversationAddress } from '../core/conversation.js';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -48,6 +48,31 @@ describe('decodeAgentImage', () => {
     expect(name('.hidden.png')).toBe('hidden.png');
     expect(name('..')).toBe('image-7.png');
     expect(name('x'.repeat(200))).toBe(`${'x'.repeat(80)}.png`);
+  });
+});
+
+describe('decodeAgentFile', () => {
+  it('decodes base64 blob and keeps unicode file names with extension', () => {
+    const html = Buffer.from('<!doctype html><h1>hi</h1>', 'utf8');
+    const f = decodeAgentFile({ data: b64(html), mimeType: 'text/html', name: '罗斯福时代的世界.html' }, 1);
+    expect(f).toEqual({ bytes: html, name: '罗斯福时代的世界.html' });
+  });
+
+  it('decodes UTF-8 text resources and derives a fallback extension from mimeType', () => {
+    const f = decodeAgentFile({ text: '# Notes', mimeType: 'text/markdown; charset=utf-8' }, 2);
+    expect(f).toEqual({ bytes: Buffer.from('# Notes', 'utf8'), name: 'attachment-2.md' });
+  });
+
+  it('sanitizes dangerous characters and path traversal in file names', () => {
+    const data = b64(Buffer.from('ok'));
+    expect(decodeAgentFile({ data, name: '../../evil<>.html' }, 1)).toMatchObject({ name: 'evil_.html' });
+    expect(decodeAgentFile({ data, name: '..' }, 3)).toMatchObject({ name: 'attachment-3' });
+  });
+
+  it('refuses empty or oversized files', () => {
+    expect(decodeAgentFile({ data: '' }, 1)).toHaveProperty('refused');
+    const oversized = 'A'.repeat(Math.ceil(((MAX_AGENT_FILE_BYTES + 3) * 4) / 3));
+    expect(decodeAgentFile({ data: oversized, name: 'big.bin' }, 1)).toHaveProperty('refused');
   });
 });
 

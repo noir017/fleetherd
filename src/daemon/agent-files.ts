@@ -5,7 +5,7 @@ import { sniffImageType, type PromptImageType } from '../core/attachment-ingest.
 import type { ConversationAddress } from '../core/conversation.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { MessageRef } from '../types.js';
-import type { AgentImage } from './agent.js';
+import type { AgentFile, AgentImage } from './agent.js';
 
 /**
  * What an agent puts into the chat as a file: a picture in its reply (AgentStreamHandlers.onImage),
@@ -20,6 +20,7 @@ import type { AgentImage } from './agent.js';
  * copy of itself.
  */
 export const MAX_AGENT_IMAGE_BYTES = 15 * 1024 * 1024;
+export const MAX_AGENT_FILE_BYTES = MAX_AGENT_IMAGE_BYTES;
 
 const EXTENSION: Record<PromptImageType, string> = {
   'image/png': 'png',
@@ -35,6 +36,52 @@ export interface AgentPicture {
   mimeType: PromptImageType;
   /** The file name it is sent under, its extension the sniffed type's. */
   name: string;
+}
+
+/** A generic file attachment from the agent, checked and ready to send. */
+export interface DecodedAgentFile {
+  bytes: Buffer;
+  name: string;
+}
+
+const MIME_EXT: Record<string, string> = {
+  'text/html': 'html',
+  'text/plain': 'txt',
+  'text/markdown': 'md',
+  'text/csv': 'csv',
+  'application/json': 'json',
+  'application/pdf': 'pdf',
+  'application/zip': 'zip',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'video/mp4': 'mp4',
+};
+
+/** Decode and check one embedded file resource from an agent's reply, or say why it is refused. */
+export function decodeAgentFile(file: AgentFile, seq: number): DecodedAgentFile | { refused: string } {
+  let bytes: Buffer;
+  if (typeof file.data === 'string' && file.data.length > 0) {
+    const data = file.data.replace(/^data:[^,]*,/, '');
+    const estimate = Math.floor((data.length * 3) / 4);
+    if (estimate > MAX_AGENT_FILE_BYTES + 2) return { refused: `about ${estimate} bytes, over ${MAX_AGENT_FILE_BYTES}` };
+    bytes = Buffer.from(data, 'base64');
+  } else if (typeof file.text === 'string' && file.text.length > 0) {
+    if (Buffer.byteLength(file.text, 'utf8') > MAX_AGENT_FILE_BYTES) {
+      return { refused: `over ${MAX_AGENT_FILE_BYTES} bytes` };
+    }
+    bytes = Buffer.from(file.text, 'utf8');
+  } else {
+    return { refused: 'no data' };
+  }
+  if (bytes.length === 0) return { refused: 'no data' };
+  if (bytes.length > MAX_AGENT_FILE_BYTES) return { refused: `${bytes.length} bytes, over ${MAX_AGENT_FILE_BYTES}` };
+  const clean = file.name ? safeFileName(file.name) : '';
+  const mime = file.mimeType?.split(';')[0]?.trim().toLowerCase();
+  const ext = mime ? MIME_EXT[mime] : undefined;
+  const name = clean || (ext ? `attachment-${seq}.${ext}` : `attachment-${seq}`);
+  return { bytes, name };
 }
 
 /**
@@ -72,6 +119,12 @@ function safeStem(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? '';
   const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
   return stem.replace(/[\u0000-\u001f\u007f<>:"|?*]+/g, '_').replace(/^[.\s]+/, '').trim().slice(0, 80);
+}
+
+/** Sanitize an agent-supplied file name while preserving its extension and non-ASCII letters. */
+function safeFileName(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? '';
+  return base.replace(/[\u0000-\u001f\u007f<>:"|?*]+/g, '_').replace(/^[.\s]+/, '').trim().slice(0, 120);
 }
 
 /**

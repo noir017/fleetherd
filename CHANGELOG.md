@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **ACP `resource` blocks in agent replies are now delivered as file attachments.** When an ACP
+  agent emits an `EmbeddedResource` (`blob` base64 or UTF-8 `text`) inside `agent_message_chunk`,
+  the gateway validates its size (up to 15 MB), preserves the sanitized filename from `resource.uri`,
+  and sends it in place via `sendFile` just like inline images.
+
 ### Fixed
 
 - **`fleetherd update --force` and `restart --force` now interrupt an update or restart already

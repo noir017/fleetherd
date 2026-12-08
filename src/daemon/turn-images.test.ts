@@ -186,4 +186,22 @@ describe('a picture in the reply', () => {
 
     expect(h.log).toContain('file:image-1.png');
   });
+
+  it('sends an agent file attachment in place between text segments', async () => {
+    const html = Buffer.from('<!doctype html><title>Demo</title>', 'utf8');
+    const h = rig(async (t) => {
+      t.onText('导出好了：');
+      t.onFile?.({ data: html.toString('base64'), mimeType: 'text/html', name: 'demo.html' });
+      t.onText('直接打开即可。');
+    });
+    h.reg.route(inbound('发我 html'));
+    await vi.waitFor(() => {
+      expect(h.log).toContain('react:✅');
+    }, WAIT);
+
+    expect(h.log.filter((l) => !l.startsWith('react:'))).toEqual(['导出好了：', 'file:demo.html', '直接打开即可。']);
+    expect(h.files).toHaveLength(1);
+    expect(h.files[0]!.bytes).toEqual(html);
+    expect(fs.existsSync(h.files[0]!.path)).toBe(false);
+  });
 });
