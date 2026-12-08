@@ -108,4 +108,4 @@ fleetherd doctor        # 其余参数都交给容器里的 fleetherd CLI
 `update` 和 `restart` 的切换过程脱离当前终端运行，写进 compose 目录下的 `update.log`，所以命令所在的会话断了也能做完——
 智能体更新自己所在的网关时就是这样，重启会把它停掉。有东西正在跑时，它们会列出来、让网关先跑完，然后命令立刻返回，
 这样即使是让智能体去更新网关，它这一轮也能先结束；否则跟着日志一直等到网关回来。镜像没变但容器没在运行时，`update`
-也会把它启动。`--force` 会立刻停掉网关，切断正在跑的东西。compose 文件默认读 `~/apps/fleetherd` 里的（`FLEETHERD_APP_DIR` 可以改）。
+也会把它启动。`--force` 会立刻停掉网关，切断正在跑的东西——即便已有一次 `update` 或 `restart` 正在后台等待，也会直接打断它并立即切换。compose 文件默认读 `~/apps/fleetherd` 里的（`FLEETHERD_APP_DIR` 可以改）。

@@ -15,7 +15,8 @@
 #                     command's session ends. With a turn, a scheduled run or an agent's
 #                     background work in progress, the gateway finishes it first (at most
 #                     30 min) and this returns at once: `fleetherd status` shows it. --force
-#                     restarts at once, cutting them off; --dry-run only reports.
+#                     restarts at once, cutting them off (including an update/restart already
+#                     waiting in the background); --dry-run only reports.
 #   fleetherd restart [--force]   the same, without pulling
 #   fleetherd reload              hot-reload config.yaml, .env and pods via SIGHUP (no restart)
 #   fleetherd logs [args]         docker logs -t (default: --tail 200)
@@ -125,11 +126,50 @@ draining_since() {
 
 # One update or restart at a time: a second one while the first waits would stop the container
 # under it. The lock is fd 9, so the detached half (detach) holds it until it is done.
+# With --force ($2 = 1), an already-waiting update/restart is cut short via SIGINT and followed
+# until it finishes; LOCK_HANDLED=1 tells the caller no second switch is needed.
 take_lock() {
+    local kind="$1" force="${2:-0}" active from waiter
+    LOCK_HANDLED=0
     [ -d "${APP_DIR}" ] || die "no ${APP_DIR} (set FLEETHERD_APP_DIR)"
     command -v flock >/dev/null || return 0
-    exec 9>"${APP_DIR}/.update.lock"
-    flock -n 9 || die "an update or restart is already under way — see ${UPDATE_LOG}"
+    exec 9>>"${APP_DIR}/.update.lock"
+    if flock -n 9; then
+        printf '%s\n' "${kind}" >"${APP_DIR}/.update.lock"
+        return 0
+    fi
+    [ "${force}" -eq 1 ] || die "an update or restart is already under way — see ${UPDATE_LOG}"
+    active="$(head -n 1 "${APP_DIR}/.update.lock" 2>/dev/null || true)"
+    : >>"${UPDATE_LOG}"
+    from=$(( $(stat -c %s "${UPDATE_LOG}") + 1 ))
+    if [ -n "$(draining_since)" ]; then
+        report_busy || true
+        say "--force: cutting short the waiting $([ "${active}" = restart ] && echo restart || echo update) (the conversations are kept)"
+        docker kill --signal SIGINT "${CONTAINER}" >/dev/null 2>&1 || true
+        ( exec 9>>"${APP_DIR}/.update.lock"; flock 9 ) &
+    else
+        say "--force: an update or restart is already under way; waiting for it to finish (log: ${UPDATE_LOG})"
+        (
+            exec 9>>"${APP_DIR}/.update.lock"
+            signaled=0
+            while ! flock -n 9; do
+                if [ "${signaled}" -eq 0 ] && [ -n "$(draining_since)" ]; then
+                    docker kill --signal SIGINT "${CONTAINER}" >/dev/null 2>&1 || true
+                    signaled=1
+                fi
+                sleep 0.5
+            done
+        ) &
+    fi
+    waiter=$!
+    tail -c +"${from}" --pid="${waiter}" -f "${UPDATE_LOG}" >&2 || true
+    wait "${waiter}" || true
+    if [ "${kind}" = up ] && [ "${active}" = restart ]; then
+        flock -n 9 || die "an update or restart is already under way — see ${UPDATE_LOG}"
+        printf '%s\n' "${kind}" >"${APP_DIR}/.update.lock"
+        return 0
+    fi
+    LOCK_HANDLED=1
 }
 
 # Run the switch (__switch) in a session of its own, writing to update.log — always, not only when
@@ -242,6 +282,10 @@ do_update() {
     done
     [ -f "${APP_DIR}/docker-compose.yml" ] || die "no ${APP_DIR}/docker-compose.yml (set FLEETHERD_APP_DIR)"
     check_compose
+    if [ "${dry}" -eq 0 ]; then
+        take_lock up "${force}"
+        [ "${LOCK_HANDLED}" -eq 0 ] || return 0
+    fi
     # Read from the compose file, not hard-coded: pinning a version there is followed here.
     ref="$(sed -n 's/^[[:space:]]*image:[[:space:]]*//p' "${APP_DIR}/docker-compose.yml" | head -1)"
     [ -n "${ref}" ] || die "no image: in ${APP_DIR}/docker-compose.yml"
@@ -303,6 +347,8 @@ do_restart() {
     local force=0 hosts
     case "${1:-}" in --force) force=1 ;; '') ;; *) die "restart: unknown argument $1 (--force)" ;; esac
     check_compose
+    take_lock restart "${force}"
+    [ "${LOCK_HANDLED}" -eq 0 ] || return 0
     hosts="$(previous_hosts)"
     if [ "${force}" -eq 0 ] && report_busy; then
         detach 1 restart 0 "${hosts}"
@@ -331,8 +377,8 @@ do_reload() {
 command -v docker >/dev/null || die "docker not found"
 pick_container
 case "${1:-}" in
-    update)  shift; take_lock; do_update "$@" ;;
-    restart) shift; take_lock; do_restart "$@" ;;
+    update)  shift; do_update "$@" ;;
+    restart) shift; do_restart "$@" ;;
     reload)  shift; do_reload "$@" ;;
     # The detached half of an update or restart (detach); not for typing.
     __switch)

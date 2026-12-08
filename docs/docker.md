@@ -123,5 +123,6 @@ when it updates the gateway it runs under, since the restart stops it. If anythi
 they list it, let the gateway finish it first, and return at once, so an agent asked to update the
 gateway can end its own turn; otherwise they follow the log until the gateway is back. `update` also
 starts a container that is not running even when the image has not changed. `--force` stops the
-gateway at once, cutting off what is in progress. The compose file is read from `~/apps/fleetherd`
+gateway at once, cutting off what is in progress — including an `update` or `restart` already
+waiting in the background. The compose file is read from `~/apps/fleetherd`
 (`FLEETHERD_APP_DIR` changes it).

@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **`fleetherd update --force` and `restart --force` now interrupt an update or restart already
+  waiting in the background.** The host wrapper (`docker/fleetherd-host`) used to take `.update.lock`
+  before parsing `--force`, so running `--force` while a previous `update` or `restart` was draining
+  in the background was rejected as "already under way". It now parses flags first, sends `SIGINT`
+  to cut short the waiting drain, and follows `update.log` until the switch finishes.
+
 ## [3.67.0] - 2026-12-08
 
 ### Changed
