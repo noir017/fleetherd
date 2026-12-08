@@ -7,12 +7,14 @@ import {
   formatDuration,
   formatInZone,
   formatWakeOn,
+  MAX_RUN_HISTORY,
   nextRunOf,
   SHAPE_SETTINGS,
   targetId,
   type EditTaskInput,
   type NewTaskInput,
   type ScheduleRunRecord,
+  type ScheduleRunStatus,
   type ScheduleTask,
 } from '../core/schedule.js';
 import type {
@@ -38,9 +40,24 @@ import type { Destination } from './schedule-service.js';
 /** What is still going to happen first, then what is paused, then what has ended. */
 const STATE_RANK: Record<ScheduleTask['state'], number> = { active: 0, paused: 1, expired: 2, done: 3 };
 
+function recentStatusesOf(task: ScheduleTask): ScheduleRunStatus[] {
+  const source = task.history && task.history.length > 0 ? task.history : task.lastRun ? [task.lastRun] : [];
+  return source.slice(0, MAX_RUN_HISTORY).map((r) => r.status);
+}
+
+function failStreakOf(recent: readonly ScheduleRunStatus[]): number {
+  let streak = 0;
+  for (const status of recent) {
+    if (status === 'failed') streak++;
+    else break;
+  }
+  return streak;
+}
+
 export function panelTask(task: ScheduleTask, now: number, running: boolean, instance: string): SchedulePanelTask {
   const next = nextRunOf(task, now);
   const run = task.run;
+  const recent = recentStatusesOf(task);
   return {
     id: task.id,
     name: task.name,
@@ -66,8 +83,11 @@ export function panelTask(task: ScheduleTask, now: number, running: boolean, ins
     running,
     detail: run.kind === 'bash' ? run.command : run.prompt,
     kind: run.kind,
+    ...(run.kind === 'agent' ? { agent: run.agent } : {}),
     ...(run.cwd ? { cwd: run.cwd } : {}),
     ...(task.expiresAt !== undefined ? { expires: formatInZone(task.expiresAt, task.when.tz) } : {}),
+    recent,
+    failStreak: failStreakOf(recent),
   };
 }
 
