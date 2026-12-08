@@ -130,13 +130,12 @@ function renderTaskRow(
     >
       ${renderStatusDot({ status: dot.tone, pulsing: dot.pulsing })}
       <span class="topic-main">
-        <span class="sched-title-row">
-          <span class="topic-title">${t.name}</span>
+        <span class="topic-title">${t.name}</span>
+        <span class="topic-sub">
           ${streak >= 1
             ? html`<span class="sched-fail-badge">${tr('sched.failStreak', { count: streak })}</span>`
             : nothing}
-        </span>
-        <span class="topic-sub">
+          ${renderSparkbar(t)}
           <span class="topic-dir sched-line">
             ${t.when ? html`<span class="sched-when">${t.when}</span>` : nothing}
             <span class="sched-target">${` \u00b7 \u2192 ${resolveTargetShort(t, topics)}`}</span>
@@ -145,7 +144,6 @@ function renderTaskRow(
               : nothing}
             ${taskTags(t).map((tag) => html`<span class="sched-row-tag">${` \u00b7 #${tag}`}</span>`)}
           </span>
-          ${renderSparkbar(t)}
         </span>
       </span>
       ${rightLabel ? html`<span class=${`sched-row-age${t.running ? ' is-running' : ''}`}>${rightLabel}</span>` : nothing}

@@ -707,7 +707,10 @@ describe('features/schedules plugin', () => {
 
       // Health indicators: failStreak badge, error dot, and sparkbar (oldest -> newest, capped at 10).
       const failRow = view.element.querySelector<HTMLElement>('.sched-item[data-id="t-fail"]')!;
-      expect(failRow.querySelector('.sched-fail-badge')?.textContent).toBe('Failed 2×');
+      expect(failRow.querySelector('.topic-title')?.textContent).toBe('deploy-check');
+      const failSubChildren = Array.from(failRow.querySelector('.topic-sub')!.children).map((el) => el.className);
+      expect(failSubChildren).toEqual(['sched-fail-badge', 'sched-spark', 'topic-dir sched-line']);
+      expect(failRow.querySelector('.topic-sub .sched-fail-badge')?.textContent).toBe('Failed 2×');
       expect(failRow.querySelector('.fh-dot--err')).not.toBeNull();
       const failBars = Array.from(failRow.querySelectorAll('.sched-spark-bar')).map((el) => el.className);
       expect(failBars).toEqual([
