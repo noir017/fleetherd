@@ -379,11 +379,18 @@ export async function untilAsync(what: string, ok: () => Promise<boolean>): Prom
 export async function opens(h: Harness, url: string): Promise<void> {
   await within(`the stream opens at ${url}`, 1000, () => {
     try {
-      return h.live().url === url;
+      return withoutBack(h.live().url) === url;
     } catch {
       return false;
     }
   });
+}
+
+/** A stream URL less its `back=` timing, which tests that care about it read on their own. */
+export function withoutBack(url: string): string {
+  const [path = '', query = ''] = url.split('?');
+  const kept = query.split('&').filter((p) => p && !p.startsWith('back='));
+  return kept.length ? `${path}?${kept.join('&')}` : path;
 }
 
 /**
