@@ -382,7 +382,7 @@ export function groupTasks(tasks: readonly SchedulePanelTask[], groupBy: TaskGro
   let tail: TaskGroup | null = null;
   for (const t of live) {
     const meta = taskGroupMeta(t, groupBy);
-    let group = meta.tail ? tail : named.get(meta.key);
+    let group: TaskGroup | null | undefined = meta.tail ? tail : named.get(meta.key);
     if (!group) {
       group = { key: meta.key, label: meta.label, items: [], failing: 0, ended: false };
       if (meta.tail) tail = group;

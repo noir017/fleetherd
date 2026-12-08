@@ -49,7 +49,17 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.refresh"]')).toBeVisible();
     await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.new"]')).toBeVisible();
     await expect(page.locator('.wb-sidebar')).toBeVisible();
+    const ciGroupHead = page.locator('.wb-secondary .fh-schedules-view [data-tgroup="tag:ci"]');
+    await expect(ciGroupHead).toBeVisible();
+    await expect(ciGroupHead).toHaveAttribute('aria-expanded', 'true');
     const taskRow = page.locator('.wb-secondary .fh-schedules-view .sched-row').first();
+    await expect(taskRow).toBeVisible();
+    // Collapsing and re-expanding the tag group hides and restores its rows.
+    await ciGroupHead.click();
+    await expect(ciGroupHead).toHaveAttribute('aria-expanded', 'false');
+    await expect(taskRow).toBeHidden();
+    await ciGroupHead.click();
+    await expect(ciGroupHead).toHaveAttribute('aria-expanded', 'true');
     await expect(taskRow).toBeVisible();
     await taskRow.click();
     await expect(page.locator('.fh-schedule-editor .tp-view')).toBeVisible();
