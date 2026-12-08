@@ -262,3 +262,23 @@ describe('global options beside a command\'s own', () => {
     expect(r.action).toMatchObject({ kind: 'fetch-messages', channelId: undefined });
   });
 });
+
+describe('--channel in a command\'s --help', () => {
+  function helpOf(spec: (typeof REVERSE_COMMANDS)[number]): string {
+    const program = new Command();
+    registerReverseCommand(program, spec, () => undefined);
+    return program.commands[0]!.helpInformation();
+  }
+
+  it('says what a reading command reads, not where it posts', () => {
+    const help = helpOf(fetchSpec);
+    expect(help).toMatch(/--channel <id>\s+which conversation to read/);
+    expect(help).not.toContain('where to post');
+    expect(helpOf(sendMessageSpec)).toMatch(/--channel <id>\s+where to post/);
+  });
+
+  it('leaves it out for a command that refuses it, and still gives that command its sentence', () => {
+    expect(helpOf(sessionsSpec)).not.toContain('--channel');
+    expect(() => parse(['sessions', 'list', '-c', 'main/abc'])).toThrow(/--channel does not apply/);
+  });
+});

@@ -45,10 +45,13 @@ export interface ReverseCommandSpec {
   /**
    * `false` for a command that does not accept `--channel` — a gateway-wide one, or one acting on
    * what this conversation owns. The flag stays registered (so passing it gets a sentence rather
-   * than commander's "unknown option"), but the help page leaves it out: a page that advertises a
+   * than commander's "unknown option"), but the help pages leave it out: a page that advertises a
    * flag the command refuses teaches an agent to distrust the page.
+   *
+   * `'read'` for a command that reads from the conversation `--channel` names instead of posting
+   * there: the flag is described as what it reads (READ_CHANNEL_OPTION), not "where to post".
    */
-  channel?: false;
+  channel?: false | 'read';
   /** Positional/option slots that accept `-` on the CLI to read text from stdin (MCP tools ignore this). */
   stdin?: readonly StdinTarget[];
 }
@@ -274,7 +277,8 @@ export function renderHelpTopic(name: string): string | undefined {
   const lines = [`${topic.name} — ${topic.summary}`, ''];
   for (const spec of REVERSE_COMMANDS.filter((c) => c.topic === topic.name)) {
     lines.push(`  fleetherd ${spec.usage}`, `    ${spec.description}`);
-    const options = spec.channel === false ? spec.options : [...spec.options, CHANNEL_OPTION];
+    const channel = channelOptionOf(spec);
+    const options = channel ? [...spec.options, channel] : spec.options;
     for (const opt of options) lines.push(`      ${opt.flags}${opt.description ? `  ${opt.description}` : ''}`);
     lines.push('');
   }
@@ -334,6 +338,18 @@ export const CHANNEL_OPTION: ReverseOption = {
   flags: '-c, --channel <id>',
   description: 'where to post, as an id from `fleetherd channels` (default: this conversation)',
 };
+
+/** `--channel` on a command that reads (`channel: 'read'`): the same flag, said as what it reads. */
+export const READ_CHANNEL_OPTION: ReverseOption = {
+  flags: CHANNEL_OPTION.flags,
+  description: 'which conversation to read, as an id from `fleetherd channels` (default: this conversation)',
+};
+
+/** The `--channel` a command's help shows, worded for what the command does there; none for `channel: false`. */
+export function channelOptionOf(spec: ReverseCommandSpec): ReverseOption | undefined {
+  if (spec.channel === false) return undefined;
+  return spec.channel === 'read' ? READ_CHANNEL_OPTION : CHANNEL_OPTION;
+}
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
@@ -1151,6 +1167,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
   {
     usage: 'fetch-messages',
     topic: 'history',
+    channel: 'read',
     description: 'Fetch channel message history (TOON table written to stdout for the agent to read)',
     options: [
       { flags: '-l, --limit <n>', description: 'number of messages', parse: intArg('--limit') },

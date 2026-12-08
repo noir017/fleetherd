@@ -1,5 +1,5 @@
 import type { IpcAction } from './protocol.js';
-import { CHANNEL_OPTION, REVERSE_COMMANDS, type ReverseCommandSpec, type ReverseOption } from './commands.js';
+import { CHANNEL_OPTION, REVERSE_COMMANDS, channelOptionOf, type ReverseCommandSpec, type ReverseOption } from './commands.js';
 
 /**
  * The reverse commands an agent gets as native tools — served over MCP by `fleetherd mcp`
@@ -142,7 +142,7 @@ export function optionKey(opt: ReverseOption): string {
 }
 
 function optionsOf(spec: ReverseCommandSpec, tool?: NativeTool): ReverseOption[] {
-  const all = [...spec.options, CHANNEL_OPTION];
+  const all = [...spec.options, channelOptionOf(spec) ?? CHANNEL_OPTION];
   return tool?.options ? all.filter((o) => tool.options!.includes(optionKey(o))) : all;
 }
 

@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format is based on
   run, was after; two sessions in a week spent two or three `help | grep` rounds finding `sessions
   read`. It now names `fleetherd sessions read <id>`, and `schedule show <task id>`, whose history
   holds the conversation of each run.
+- **`fetch-messages --channel` is described as the conversation it reads.** Every command's `-c,
+  --channel` said "where to post", including the one that only reads, and the commands that refuse
+  the flag (`sessions`, `skills`, the task commands …) still listed it in their `--help`. Now the
+  reading command says "which conversation to read", and a command that refuses the flag no longer
+  shows it — passing it still gets the sentence saying why it does not apply.
 
 ## [3.72.0] - 2026-12-08
 
