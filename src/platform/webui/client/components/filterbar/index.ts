@@ -36,11 +36,18 @@ export interface FilterBarSortDef {
   readonly dir?: 'asc' | 'desc';
 }
 
+export interface FilterBarGroupByDef {
+  readonly label: string;
+  readonly options: readonly FilterBarSortOption[];
+  readonly value?: string;
+}
+
 export interface FilterBarState {
   q: string;
   sel: Record<string, string[] | undefined>;
   sort: string;
   dir: FilterBarSortDir;
+  groupBy?: string;
   open: boolean;
 }
 
@@ -63,6 +70,7 @@ export interface FilterBarOptions {
   readonly placeholder?: string;
   readonly groups?: readonly FilterBarGroup[];
   readonly sort?: FilterBarSortDef | null;
+  readonly groupBy?: FilterBarGroupByDef | null;
   readonly icons?: FilterBarIcons;
   readonly overlays?: OverlayManager;
   readonly storage?: StorageService | FilterBarStorageAdapter | null;
@@ -81,6 +89,7 @@ export interface FilterBarController extends Disposable {
   refreshI18n(
     placeholder?: string,
     sortOptions?: readonly FilterBarSortOption[] | Readonly<Record<string, string>>,
+    groupBy?: { label?: string; options?: readonly FilterBarSortOption[] | Readonly<Record<string, string>> },
   ): void;
 }
 
@@ -132,9 +141,29 @@ function parseSavedSel(raw: unknown): Record<string, string[] | undefined> {
   return out;
 }
 
+function resolveOptionValue(
+  current: string | undefined,
+  options: readonly FilterBarSortOption[],
+  fallback: string | undefined,
+): string {
+  const offered = options.map((o) => o.value);
+  if (current && offered.includes(current)) return current;
+  return fallback && offered.includes(fallback) ? fallback : (offered[0] ?? '');
+}
+
+function applySavedFields(st: FilterBarState, rec: Record<string, unknown>): void {
+  if (typeof rec.q === 'string') st.q = rec.q;
+  st.sel = parseSavedSel(rec.sel);
+  if (typeof rec.sort === 'string') st.sort = rec.sort;
+  if (rec.dir === 'asc' || rec.dir === 'desc') st.dir = rec.dir;
+  if (typeof rec.groupBy === 'string') st.groupBy = rec.groupBy;
+  st.open = rec.open === true;
+}
+
 function loadState(
   key: string,
   sortDef: FilterBarSortDef | null,
+  groupByDef: FilterBarGroupByDef | null,
   storage: StorageService | FilterBarStorageAdapter | null | undefined,
 ): FilterBarState {
   const st: FilterBarState = { q: '', sel: {}, sort: '', dir: '', open: false };
@@ -142,22 +171,19 @@ function loadState(
     const raw = readPersistedRaw(storage, key);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const rec = parsed as Record<string, unknown>;
-      if (typeof rec.q === 'string') st.q = rec.q;
-      st.sel = parseSavedSel(rec.sel);
-      if (typeof rec.sort === 'string') st.sort = rec.sort;
-      if (rec.dir === 'asc' || rec.dir === 'desc') st.dir = rec.dir;
-      st.open = rec.open === true;
+      applySavedFields(st, parsed as Record<string, unknown>);
     }
   } catch {
     // Ignore malformed JSON.
   }
   if (sortDef) {
-    const offered = sortDef.options.map((o) => o.value);
-    if (!offered.includes(st.sort)) {
-      st.sort = sortDef.value && offered.includes(sortDef.value) ? sortDef.value : (offered[0] ?? '');
-    }
+    st.sort = resolveOptionValue(st.sort, sortDef.options, sortDef.value);
     if (!st.dir) st.dir = sortDef.dir === 'desc' ? 'desc' : 'asc';
+  }
+  if (groupByDef) {
+    st.groupBy = resolveOptionValue(st.groupBy, groupByDef.options, groupByDef.value);
+  } else {
+    delete st.groupBy;
   }
   return st;
 }
@@ -219,6 +245,8 @@ interface FilterBarViewModel {
   readonly sortDef: FilterBarSortDef | null;
   readonly sortOptions: readonly FilterBarSortOption[];
   readonly sortMenuOpen: boolean;
+  readonly groupByLabel: string;
+  readonly groupByOptions: readonly FilterBarSortOption[];
   readonly counts: { shown: number; total: number } | null;
   readonly showSummary: boolean;
   readonly onQueryInput: (val: string) => void;
@@ -226,6 +254,7 @@ interface FilterBarViewModel {
   readonly onTogglePanel: () => void;
   readonly onToggleSort: (anchor: HTMLElement) => void;
   readonly onToggleChip: (groupId: string, value: string) => void;
+  readonly onPickGroupBy: (value: string) => void;
   readonly onClearAll: () => void;
 }
 
@@ -284,6 +313,7 @@ function renderFilterBarSort(vm: FilterBarViewModel): TemplateResult | typeof no
 }
 
 function renderFilterBarTemplate(vm: FilterBarViewModel): TemplateResult {
+  const hasPanel = vm.panelGroups.length > 0 || vm.groupByOptions.length > 0;
   return html`<div class="fh-fb-row">
     <div class="fh-fb-search">
       ${renderIcon(vm.icons.search, 'fh-fb-search-icon')}
@@ -306,7 +336,7 @@ function renderFilterBarTemplate(vm: FilterBarViewModel): TemplateResult {
         @click=${vm.onQueryClear}
       >${vm.icons.cross ? renderIcon(vm.icons.cross, 'fh-icon') : html`<span aria-hidden="true">×</span>`}</button>
     </div>
-    ${vm.panelGroups.length > 0
+    ${hasPanel
       ? html`<button
           type="button"
           class=${`fh-fb-filter fh-btn fh-btn--secondary${vm.panelActive ? ' is-active' : ''}`}
@@ -332,7 +362,7 @@ function renderFilterBarTemplate(vm: FilterBarViewModel): TemplateResult {
     <span class="fh-fb-sumtext">${vm.counts ? tr('common.showingOf', { shown: vm.counts.shown, total: vm.counts.total }) : ''}</span>
     <button type="button" class="fh-fb-clear" @click=${vm.onClearAll}>${tr('common.clear')}</button>
   </div>
-  <div class="fh-fb-panel" ?hidden=${!vm.st.open || vm.panelGroups.length === 0}>
+  <div class="fh-fb-panel" ?hidden=${!vm.st.open || !hasPanel}>
     ${vm.panelGroups.map(
       (g) => html`<div class="fh-fb-group">
         <div class="fh-fb-label">${g.label}</div>
@@ -341,6 +371,23 @@ function renderFilterBarTemplate(vm: FilterBarViewModel): TemplateResult {
         </div>
       </div>`,
     )}
+    ${vm.groupByOptions.length > 0
+      ? html`<div class="fh-fb-group">
+          <div class="fh-fb-label">${vm.groupByLabel}</div>
+          <div class="fh-fb-chips" role="group" aria-label=${vm.groupByLabel}>
+            ${vm.groupByOptions.map((o) => {
+              const active = vm.st.groupBy === o.value;
+              return html`<button
+                type="button"
+                class=${`fh-fb-chip${active ? ' is-active' : ''}`}
+                data-fb-groupby=${o.value}
+                aria-pressed=${active ? 'true' : 'false'}
+                @click=${() => vm.onPickGroupBy(o.value)}
+              ><span class="fh-fb-chip-label">${o.label}</span></button>`;
+            })}
+          </div>
+        </div>`
+      : nothing}
   </div>`;
 }
 
@@ -359,7 +406,14 @@ function snapshotFilterState(st: FilterBarState, groups: readonly FilterBarGroup
     const vals = st.sel[g.id];
     if (vals && vals.length > 0) sel[g.id] = vals.slice();
   }
-  return { q: st.q, sel, sort: st.sort, dir: st.dir, open: st.open };
+  return {
+    q: st.q,
+    sel,
+    sort: st.sort,
+    dir: st.dir,
+    ...(st.groupBy !== undefined ? { groupBy: st.groupBy } : {}),
+    open: st.open,
+  };
 }
 
 function toggleFilterSelection(st: FilterBarState, groupId: string, value: string): void {
@@ -438,9 +492,12 @@ export function createFilterBar(
   let groups: readonly FilterBarGroup[] = opts.groups ? [...opts.groups] : [];
   let sortOptions: readonly FilterBarSortOption[] = opts.sort ? [...opts.sort.options] : [];
   const sortDef = opts.sort ?? null;
+  const groupByDef = opts.groupBy ?? null;
+  let groupByLabel = groupByDef?.label ?? '';
+  let groupByOptions: readonly FilterBarSortOption[] = groupByDef ? [...groupByDef.options] : [];
   let counts: { shown: number; total: number } | null = null;
   let disposed = false;
-  const st = loadState(opts.key, sortDef, opts.storage);
+  const st = loadState(opts.key, sortDef, groupByDef, opts.storage);
 
   const snapshot = (): FilterBarState => snapshotFilterState(st, groups);
   const hasSel = (): boolean => groups.some((g) => Boolean(st.sel[g.id]?.length));
@@ -528,6 +585,8 @@ export function createFilterBar(
         sortDef,
         sortOptions,
         sortMenuOpen: sortMenu?.isOpen() ?? false,
+        groupByLabel,
+        groupByOptions,
         counts,
         showSummary: isActive() && counts !== null,
         onQueryInput: (val) => { st.q = val; emit(); },
@@ -535,6 +594,7 @@ export function createFilterBar(
         onTogglePanel: togglePanel,
         onToggleSort: toggleSort,
         onToggleChip: toggleChip,
+        onPickGroupBy: (val) => { if (st.groupBy !== val) { st.groupBy = val; emit(); } },
         onClearAll: clear,
       }),
       root,
@@ -558,9 +618,11 @@ export function createFilterBar(
       paint();
     },
     clear,
-    refreshI18n(nextPlaceholder, nextSortOptions): void {
+    refreshI18n(nextPlaceholder, nextSortOptions, nextGroupBy): void {
       if (nextPlaceholder !== undefined) placeholder = nextPlaceholder;
       if (nextSortOptions) sortOptions = applySortOptionsUpdate(sortOptions, nextSortOptions);
+      if (nextGroupBy?.label !== undefined) groupByLabel = nextGroupBy.label;
+      if (nextGroupBy?.options) groupByOptions = applySortOptionsUpdate(groupByOptions, nextGroupBy.options);
       paint();
     },
     dispose(): void {
