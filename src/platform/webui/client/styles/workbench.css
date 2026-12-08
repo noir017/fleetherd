@@ -1105,11 +1105,39 @@
   display: none;
 }
 
+/* Without its label the desktop's segmented group is a lone boxed icon; on a phone the tools
+   are plain icon buttons like the side-view ones beside them. */
+.wb-root[data-wb-mode="mobile"] .wb-topic-tools {
+  gap: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
 .wb-root[data-wb-mode="mobile"] .wb-topic-tool-btn {
-  min-width: 36px;
-  height: 40px;
-  padding: 0 6px;
+  position: relative;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
   justify-content: center;
+  color: var(--fh-fg);
+}
+
+.wb-root[data-wb-mode="mobile"] .wb-topic-tool-btn.is-active {
+  background: transparent;
+  color: var(--fh-accent);
+}
+
+.wb-root[data-wb-mode="mobile"] .wb-topic-tool-icon,
+.wb-root[data-wb-mode="mobile"] .wb-topic-tool-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.wb-root[data-wb-mode="mobile"] .wb-topic-tool-btn .fh-badge {
+  position: absolute;
+  top: 8px;
+  right: 6px;
 }
 
 .wb-root[data-wb-mode="mobile"] .wb-topic-more {

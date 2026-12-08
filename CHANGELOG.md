@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **On a phone, the terminal button in a topic's header looks like the buttons beside it.** It
+  kept the desktop's boxed button group even with its label hidden, so it showed as a framed square
+  with a smaller, dimmer icon than the Changes and Scheduled buttons next to it. It is now a plain
+  44px icon button like them, and turns the accent colour while the terminal is open. The desktop
+  header is unchanged.
+
 ## [3.69.0] - 2026-12-08
 
 ### Changed
