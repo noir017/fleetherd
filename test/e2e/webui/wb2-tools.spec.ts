@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { test, expect, loginViaUi } from './fixtures.js';
+import { test, expect, loginViaUi, showRightActivityBar } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
@@ -57,6 +57,7 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await expect(page.locator('#topic-title')).toContainText(TOPIC_TITLE);
 
     // Open Changes from the right-hand activity bar
+    await showRightActivityBar(page);
     const changesBtn = page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]');
     await changesBtn.click();
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
@@ -118,6 +119,7 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     const backdrop = page.locator('.wb-drawer-backdrop');
     if (await backdrop.isVisible()) await backdrop.click();
 
+    await showRightActivityBar(page);
     const changesBtn = page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]');
     await changesBtn.click();
     // Record tablet screenshot (secondary drawer visibility is owned by workbench shell)

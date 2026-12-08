@@ -121,7 +121,7 @@ mark.fh-search-hit.is-current{background:var(--fh-accent);color:var(--fh-on-acce
   .wb-history-q{font-size:var(--fh-fs-lg)}
   .wb-history-grp{position:sticky;top:0;z-index:1;background:var(--fh-bg);padding:14px 16px 6px;font-size:var(--fh-fs-sm)}
   .wb-history-view .hist-item{min-height:66px;padding:10px 16px;border:0;border-bottom:1px solid var(--fh-line)}
-  .wb-history-view .hist-item.on{background:var(--fh-bg);border-color:var(--fh-line)}
+  .wb-history-view .hist-item.on{background:var(--fh-sel);border-color:var(--fh-line);box-shadow:inset 3px 0 0 var(--fh-accent)}
   .wb-history-view .hist-title{font-size:var(--fh-fs-lg)}
   .wb-history-view .hist-meta{font-size:var(--fh-fs-ui)}
   .wb-history-view .hist-age{font-size:var(--fh-fs-sm)}

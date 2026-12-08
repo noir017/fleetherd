@@ -391,7 +391,7 @@
 .wb-root[data-wb-mode="mobile"] .wb-swipe-stop:disabled{background:var(--fh-btn2);color:var(--fh-fg-dim);opacity:.6;cursor:default}
 .wb-root[data-wb-mode="mobile"] .wb-swipe-more{background:var(--fh-idle)}
 .wb-root[data-wb-mode="mobile"] .wb-topics-list .wb-topic-row{--row-bg:var(--fh-bg);min-height:66px;padding:10px 16px;gap:4px 12px;border:0;background:var(--fh-bg);z-index:2;touch-action:pan-y}
-.wb-root[data-wb-mode="mobile"] .wb-topics-list .wb-topic-row.on{background:var(--fh-bg);border-color:transparent;color:inherit}
+.wb-root[data-wb-mode="mobile"] .wb-topics-list .wb-topic-row.on{--row-bg:var(--fh-sel);background:var(--fh-sel);border-color:transparent;box-shadow:inset 3px 0 0 var(--fh-accent)}
 .wb-root[data-wb-mode="mobile"] .wb-topics-list .wb-topic-row.sub.d1{padding-left:38px}
 .wb-root[data-wb-mode="mobile"] .wb-topics-list .wb-topic-row.sub.d2{padding-left:52px}
 .wb-root[data-wb-mode="mobile"] .wb-topics-list .wb-topic-row.sub.d3{padding-left:66px}

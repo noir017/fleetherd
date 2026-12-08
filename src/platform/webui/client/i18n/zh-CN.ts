@@ -419,6 +419,9 @@ export const zhCN = {
   // Instructions panel
   'gate.subtitle': '输入登录密钥',
   'gate.note': '密钥由运维写在网关配置里',
+  // Workbench chrome
+  'wb.secondaryBar.show': '显示右侧活动栏',
+  'wb.secondaryBar.hide': '隐藏右侧活动栏',
   'mobile.more': '更多',
   'mobile.back': '返回',
   'mobile.reviews': '复盘',

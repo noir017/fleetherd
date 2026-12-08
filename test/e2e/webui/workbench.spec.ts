@@ -1,4 +1,4 @@
-import { test, expect, loginViaUi } from './fixtures.js';
+import { test, expect, loginViaUi, showRightActivityBar } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
@@ -31,7 +31,8 @@ test.describe('Web UI workbench cutover suite', () => {
     const root = page.locator('#workbench-root');
     await expect(root).toHaveAttribute('data-wb-mode', 'desktop');
     await expect(page.locator('.wb-activity-bar').first()).toBeVisible();
-    await expect(page.locator('.wb-activity-bar--secondary')).toBeVisible();
+    await expect(page.locator('.wb-activity-bar--secondary')).toBeHidden();
+    await expect(page.locator('.wb-group-bar-toggle')).toBeVisible();
     await expect(page.locator('.wb-sidebar')).toBeVisible();
     await expect(page.locator('.wb-editor-area')).toBeVisible();
     await expect(page.locator('.wb-status-bar')).toBeVisible();
@@ -104,6 +105,7 @@ test.describe('Web UI workbench cutover suite', () => {
     // Scheduled is on the right-hand bar; it opens and closes the right-hand side bar, leaving the
     // topic list where it is.
     await expect(page.locator('.wb-activity-bar:not(.wb-activity-bar--secondary) [data-activity-id="schedules"]')).toHaveCount(0);
+    await showRightActivityBar(page);
     const sched = page.locator('.wb-activity-bar--secondary [data-activity-id="schedules"]');
     await sched.click();
     await expect(sched).toHaveClass(/\bis-active\b/);

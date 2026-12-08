@@ -291,7 +291,7 @@
   .fh-search-box{height:38px;border-radius:10px;padding:0 10px;font-size:var(--fh-fs-body)}
   .fh-search-input{font-size:var(--fh-fs-lg)}
   .fh-schedules-view .sched-row{min-height:66px;padding:10px 16px;gap:4px 12px;border:0;border-bottom:1px solid var(--fh-line)}
-  .fh-schedules-view .sched-row.on{background:var(--fh-bg);border-color:var(--fh-line)}
+  .fh-schedules-view .sched-row.on{background:var(--fh-sel);border-color:var(--fh-line);box-shadow:inset 3px 0 0 var(--fh-accent)}
   .fh-schedules-view .sched-row .topic-title{font-size:var(--fh-fs-lg)}
   .fh-schedules-view .sched-row .topic-sub{font-size:var(--fh-fs-ui)}
   .fh-schedules-view .sched-row-age{font-size:var(--fh-fs-sm)}

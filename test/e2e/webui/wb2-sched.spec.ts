@@ -1,4 +1,4 @@
-import { expect, loginViaUi, test } from './fixtures.js';
+import { expect, loginViaUi, showRightActivityBar, test } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
@@ -44,6 +44,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     await loginViaUi(page, gateway.baseUrl, gateway.secret);
 
     // Schedules: Tasks + Detail + Edit + Sessions
+    await showRightActivityBar(page);
     await page.locator('.wb-activity-item[data-activity-id="schedules"]').click();
     await expect(page.locator('.fh-schedules-header')).toHaveCount(0);
     await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.refresh"]')).toBeVisible();
@@ -99,6 +100,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     });
     expect(ran.ok).toBe(true);
 
+    await showRightActivityBar(page);
     await page.locator('.wb-activity-item[data-activity-id="schedules"]').click();
     await page.locator('.fh-schedules-subnav button').nth(1).click();
 

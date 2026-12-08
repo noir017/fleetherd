@@ -17,6 +17,7 @@ import type {
 import {
   buildMoveViewMenuItems,
   collectGridLeaves,
+  cornerGroupId,
   findAdjacentGroup,
   LAYOUT_COMMAND_IDS,
   LAYOUT_STORAGE_KEY,
@@ -203,6 +204,7 @@ function createHarness(opts: {
   onResetLayout?: () => void;
   getDefaultLayout?: () => LayoutState | undefined;
   getActiveViewId?: () => string | undefined;
+  toggleSecondaryActivityBar?: () => boolean;
 } = {}) {
   const engine = new MockDockEngine();
   const commands = new CommandRegistry();
@@ -222,6 +224,7 @@ function createHarness(opts: {
     onResetLayout: opts.onResetLayout,
     getDefaultLayout: opts.getDefaultLayout,
     getActiveViewId: opts.getActiveViewId,
+    toggleSecondaryActivityBar: opts.toggleSecondaryActivityBar ?? (() => true),
   });
   return { engine, commands, keybindings, storage, reg };
 }
@@ -255,6 +258,32 @@ describe('layout-commands', () => {
       expect(findAdjacentGroup(grid, 'g3', 'above')).toBe('g2');
       expect(findAdjacentGroup(grid, 'g1', 'left')).toBeUndefined();
       expect(findAdjacentGroup(grid, 'g2', 'right')).toBeUndefined();
+      // The top-right corner is g2's: right of g1 and above g3; a maximized group is the whole area.
+      expect(cornerGroupId(grid)).toBe('g2');
+      expect(cornerGroupId(grid, 'g3')).toBe('g3');
+      expect(cornerGroupId({ type: 'leaf', group: 'main', panels: [] })).toBe('main');
+      const stacked: GridNodeState = {
+        type: 'branch',
+        orientation: 'vertical',
+        sizes: [0.5, 0.5],
+        children: [
+          { type: 'leaf', group: 'top', panels: [] },
+          { type: 'leaf', group: 'bottom', panels: [] },
+        ],
+      };
+      expect(cornerGroupId(stacked)).toBe('top');
+    });
+
+    it('registers the right activity bar toggle only for a host that has one', () => {
+      const toggle = vi.fn(() => true);
+      const { commands } = createHarness({ toggleSecondaryActivityBar: toggle });
+      void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar);
+      expect(toggle).toHaveBeenCalledTimes(1);
+
+      const bare = new CommandRegistry();
+      registerLayoutCommands({ engine: new MockDockEngine(), commands: bare });
+      expect(bare.has(LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar)).toBe(false);
+      expect(bare.has(LAYOUT_COMMAND_IDS.toggleSecondary)).toBe(true);
     });
   });
 

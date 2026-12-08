@@ -152,7 +152,8 @@ another — for a bash task `--host` is the machine that runs the command, on `a
 `--host gateway` is the gateway's own machine, so `edit <id> --host gateway --cwd /srv/app` brings a
 command back from a remote host.
 
-On the web UI, the clock in the right activity bar opens **Scheduled** in the side bar on the right,
+On the web UI, the clock in the right activity bar (turned on with the button at the top-right corner
+of the editor area) opens **Scheduled** in the side bar on the right,
 beside the topic list, and the same clock closes it; on a phone the clock is at the right end of the
 topic header. Its **Tasks** sub-tab is the same list, plus "run now", a search field, filters and a sort. The search matches the task's
 name, its prompt or command, and its target. **Filter** narrows by **Status** — Running, Active,

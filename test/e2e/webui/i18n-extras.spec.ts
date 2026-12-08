@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
-import { expect, loginViaUi, test } from './fixtures.js';
+import { expect, loginViaUi, showRightActivityBar, test } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
@@ -65,6 +65,7 @@ test.describe('extras chunk strings', () => {
         for (const key of await rawKeys(page)) seen.add(key);
       };
 
+      await showRightActivityBar(page);
       await page.locator('.wb-activity-item[data-activity-id="schedules"]').click();
       await expect(page.getByPlaceholder(EXTRAS[locale]['sched.searchTasks']!)).toBeVisible();
       await page.locator('.fh-schedules-view .sched-row').first().click();

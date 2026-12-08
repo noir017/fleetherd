@@ -24,6 +24,7 @@ export const LAYOUT_COMMAND_IDS = {
   toggleSidebar: 'workbench.action.toggleSidebar',
   toggleSecondary: 'workbench.action.toggleSecondary',
   togglePanel: 'workbench.action.togglePanel',
+  toggleSecondaryActivityBar: 'workbench.action.toggleSecondaryActivityBar',
   resetLayout: 'workbench.action.resetLayout',
 } as const;
 
@@ -50,6 +51,7 @@ export interface LayoutCommandsDeps {
   readonly notify?: (message: string) => void;
   readonly setPartVisible?: (part: PartId, visible: boolean) => void;
   readonly onResetLayout?: () => void;
+  readonly toggleSecondaryActivityBar?: () => boolean;
   readonly getDefaultLayout?: () => LayoutState | undefined;
   readonly getActivePanel?: () => PanelRef | undefined;
   readonly getActiveViewId?: () => string | undefined;
@@ -204,6 +206,17 @@ function matchesEdge(current: NormalizedRect, candidate: NormalizedRect, directi
   }
   if (Math.abs(candidate.y + candidate.height - current.y) > RECT_EPSILON) return 0;
   return overlapLength(current.x, current.width, candidate.x, candidate.width);
+}
+
+/** The group whose header ends at the editor area's top-right corner (the maximized one, if any). */
+export function cornerGroupId(grid: GridNodeState, maximizedGroup?: string): string | undefined {
+  if (maximizedGroup) return maximizedGroup;
+  let best: NormalizedRect | undefined;
+  for (const rect of computeLeafRects(grid)) {
+    if (rect.y > RECT_EPSILON) continue;
+    if (!best || rect.x + rect.width > best.x + best.width + RECT_EPSILON) best = rect;
+  }
+  return best?.group;
 }
 
 export function findAdjacentGroup(
@@ -573,6 +586,15 @@ function createPartAndViewCommandSpecs(
       keybinding: 'Mod+J',
       run: () => togglePart('panel'),
     },
+    ...(deps.toggleSecondaryActivityBar
+      ? [
+          {
+            id: LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar,
+            title: tr(deps, 'wb.cmd.toggleSecondaryActivityBar', 'Toggle Right Activity Bar'),
+            run: deps.toggleSecondaryActivityBar,
+          },
+        ]
+      : []),
     {
       id: LAYOUT_COMMAND_IDS.resetLayout,
       title: tr(deps, 'wb.cmd.resetLayout', 'Reset Layout'),
