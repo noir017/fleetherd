@@ -30,7 +30,8 @@ test.describe('Web UI workbench cutover suite', () => {
 
     const root = page.locator('#workbench-root');
     await expect(root).toHaveAttribute('data-wb-mode', 'desktop');
-    await expect(page.locator('.wb-activity-bar')).toBeVisible();
+    await expect(page.locator('.wb-activity-bar').first()).toBeVisible();
+    await expect(page.locator('.wb-activity-bar--secondary')).toBeVisible();
     await expect(page.locator('.wb-sidebar')).toBeVisible();
     await expect(page.locator('.wb-editor-area')).toBeVisible();
     await expect(page.locator('.wb-status-bar')).toBeVisible();
@@ -100,15 +101,17 @@ test.describe('Web UI workbench cutover suite', () => {
       await expect(btn).toHaveClass(/\bis-active\b/);
     }
 
-    // Scheduled opens and closes the right-hand side bar, leaving the topic list where it is.
-    const sched = page.locator('.wb-activity-item[data-activity-id="schedules"]');
+    // Scheduled is on the right-hand bar; it opens and closes the right-hand side bar, leaving the
+    // topic list where it is.
+    await expect(page.locator('.wb-activity-bar:not(.wb-activity-bar--secondary) [data-activity-id="schedules"]')).toHaveCount(0);
+    const sched = page.locator('.wb-activity-bar--secondary [data-activity-id="schedules"]');
     await sched.click();
-    await expect(sched).toHaveClass(/\bis-open\b/);
+    await expect(sched).toHaveClass(/\bis-active\b/);
     await expect(page.locator('.wb-secondary .fh-schedules-view')).toBeVisible();
     await expect(page.locator('.wb-activity-item[data-activity-id="topics"]')).toHaveClass(/\bis-active\b/);
     await expect(page.locator('#topics')).toBeVisible();
     await sched.click();
-    await expect(sched).not.toHaveClass(/\bis-open\b/);
+    await expect(sched).not.toHaveClass(/\bis-active\b/);
     await expect(page.locator('.wb-secondary')).toBeHidden();
 
     // Topic selection still works after switching views.

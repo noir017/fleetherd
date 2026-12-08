@@ -30,29 +30,34 @@ laid out as a grid with the current choice lit, and hold 24 to a page where chat
 Topics, Topic editor, History, Scheduled, Reviews, Skills, Settings, Changes, Files, Terminal,
 Reader, and Status):
 
-- **Activity bar** (left rail): switches the primary sidebar between **Topics**, **History**,
-  **Reviews**, **Skills**, and **Settings** (pinned at the bottom). **Scheduled** is the exception:
-  its clock opens and closes the secondary sidebar on the right, so the topic list stays beside it.
-- **Primary sidebar, editor area, secondary sidebar, and bottom panel**: lists live in the primary
-  sidebar, conversations and editors (settings, skills, history, files, diffs, document reader)
-  open in the center editor area, **Scheduled** and topic-scoped **Changes** and **Files** open in
-  the secondary sidebar on the right, and per-topic **Terminal** docks in the resizable bottom panel.
+- **Activity bars** (a rail at each edge, mirror images of each other): the left one switches the
+  primary sidebar between **Topics**, **Files** (when the [file window](#files) is on), **Skills**,
+  **Reviews**, **History**, and **Settings** (pinned at the bottom); the right one holds **Changes**
+  and **Scheduled**, each opening and closing the secondary sidebar, so the topic list stays beside
+  them. A button sits on the bar of the side bar its view is in: move a view to the other side bar
+  and its button moves with it.
+- **Primary sidebar, editor area, secondary sidebar, and bottom panel**: lists and the file tree
+  live in the primary sidebar, conversations and editors (settings, skills, history, files, diffs,
+  document reader) open in the center editor area, **Changes** and **Scheduled** open in the
+  secondary sidebar on the right — both follow the topic you are in — and per-topic **Terminal**
+  docks in the resizable bottom panel, opened from the topic header.
 - **Status bar** (bottom strip): shows connection state, running/idle agent counts (**Close idle**),
   plugin errors, **Notifications**, **Low attention**, **Language** (`English` / `简体中文`),
   **Theme** (`System` / `Dark` / `Light`, VS Code Dark Modern `#1f1f1f` / Light Modern `#ffffff`),
   and daemon version.
 - **Responsive breakpoints**: desktop (`≥ 1024px`) shows the full multi-pane workbench, and a
-  narrower window comes out of the editor, not the side bars; when the editor would drop below 640px it narrows the secondary sidebar first (down to 280px) and collapses
+  narrower window comes out of the editor, not the side bars; when the editor would drop below 640px it narrows the secondary sidebar first (down to 264px) and collapses
   the primary sidebar only when that is not enough, giving both back as the window widens — so a
   1280px laptop keeps the topic list, the scheduled tasks and the conversation side by side.
   Tablet (`640–1023px`) turns sidebars into slide-over drawers, one at a time; mobile (`< 640px`)
   keeps the topic view as the main screen and slides the sidebar drawer in over it via the header
-  menu button or a swipe from the left edge, with a bottom tab bar (**Topics**, **Skills**,
-  **Reviews**, and **More** for **History**, **Settings**, device preferences, and gateway status).
-  **Scheduled** slides in from the right instead, from the clock at the right end of the topic
-  header — or of the tab strip, when more than one tab is open. Picking a topic or a task, tapping
-  outside, swiping it back, or using the phone back gesture closes the drawer; topic tools (Changes,
-  Files, Terminal) stay reachable from the topic header.
+  menu button or a swipe from the left edge, with a bottom tab bar of the left rail's first four
+  (**Topics**, **Files** when it is on, **Skills**, **Reviews**, **History**) and **More** for the
+  rest, **Settings**, device preferences, and gateway status. **Changes** and **Scheduled** slide in
+  from the right instead, from their buttons at the right end of the topic header — or of the tab
+  strip, when more than one tab is open — into a drawer with a bottom tab bar of its own to move
+  between them. Picking a topic or a task, tapping outside, swiping it back, or using the phone back
+  gesture closes the drawer; the Terminal stays in the topic header.
 - **Drag-and-drop splits, view movement, and layout persistence**: on desktop (`≥ 1024px`), drag
   any editor tab onto the left, right, top, or bottom edge of an editor group to split side by
   side, or drag tabs within the permanent editor tab strip to reorder them (press `Esc` to cancel a
@@ -265,14 +270,14 @@ the suggestion to your instructions; nothing is sent, so you can edit it, switch
 `/agent` first, or throw it away. The suggestion leaves the list only once a message that still
 carries it goes out from that topic. Dismiss takes it off the list without doing anything else.
 A run — or a sub-agent under one — waiting on an answer puts an amber dot on the clock (in the
-activity bar, and on a phone in the topic header) and on the Sessions sub-tab, since it has no row
+right activity bar, and on a phone in the topic header) and on the Sessions sub-tab, since it has no row
 in the topic list to show it. Its list rows, header buttons and row menus are the topic sidebar's
 own. Below 1024px it is a drawer that slides in from the right edge and never shows together with
 the topic drawer on the left; the dimmed chat behind it is what closes it. It is closed by default;
 a column left open on a wide screen comes back after a reload, and on a narrow screen it opens from
 the clock each time. Opening a session or switching topics leaves it where it is. Drag its left
 edge to resize it, double-click the edge for the default width; like any view it can also be moved
-to the primary sidebar with its **⋯** button, where the clock switches to it as before. A task is a row like a topic's: a state dot, the name, and one line under it
+to the primary sidebar with its **⋯** button, and its clock moves to the left activity bar with it. A task is a row like a topic's: a state dot, the name, and one line under it
 with what it is doing (a countdown, `running now`, or the state word), where it posts, how the last
 run ended (red when it was not ok) and its tags. The cron expression, the next run in full, the
 target and the run mode are on the row's hover card and on the task's page a tap opens. The page
@@ -483,7 +488,9 @@ overwrites.
 
 ## Changes
 
-The branch icon in the chat header opens the repository the topic's working directory sits in. It
+**Changes**, on the right activity bar (on a phone, the branch icon at the right end of the topic
+header), opens the repository the topic's working directory sits in, and follows you from topic to
+topic. It
 is read-only: it lists what changed, shows a diff, and takes comments into the composer — nothing
 here stages, commits or discards, because an agent is usually working in that repository at the
 same time.
@@ -636,10 +643,11 @@ ttyd -i ~/.config/fleetherd/webui-term-web.sock -b /term -W -a -O \
 
 ## Files
 
-Turned on, the chat header grows a folder button that opens a file browser and editor for the
-machine the topic's agent runs on — this one, or a remote host, whichever the topic uses. The left
-side is a directory tree that expands as you open it (a drawer on a phone); the right side holds
-the breadcrumbs, a filename search over the project, and the file itself. Inside a git repository,
+Turned on, the left activity bar grows **Files** (on a phone, a tab of the left drawer's bottom
+bar): a file browser and editor for the machine the topic's agent runs on — this one, or a remote
+host, whichever the topic uses — that follows you from topic to topic. The side bar holds a filename
+search over the project and a directory tree that expands as you open it; a file you pick is
+previewed under the tree, and **Open in editor** opens it in the editor area. Inside a git repository,
 changed files and directories in the tree carry git status badges (`M`, `A`, `?`, etc.) so modified
 and untracked entries stand out while browsing. Files up to 1 MiB of
 UTF-8 text are editable; images (PNG, JPEG, GIF, WebP, up to 5 MiB) are shown, and anything else

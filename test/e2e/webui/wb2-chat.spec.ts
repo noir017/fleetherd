@@ -35,7 +35,8 @@ test.describe('wb2-chat topic editor alignment', () => {
     expect(richId).toBeTruthy();
     await page.goto(`${gateway.baseUrl}/?t=${richId}`);
     await expect(page.locator('.wb-topic-editor .m').first()).toBeVisible();
-    await expect(page.locator('.wb-topic-editor .wb-topic-tools')).toBeVisible();
+    // Changes and files are on the activity bars; with no terminal the header has no tools to show.
+    await expect(page.locator('.wb-topic-editor .wb-topic-tools')).toBeHidden();
     await expect(page.locator('.wb-topic-editor .tl').first()).toBeVisible();
     await expect(page.locator('.wb-topic-editor .wb-topic-status-row')).toBeVisible();
     await expect(page.locator('.wb-topic-editor .wb-topic-dir')).toBeVisible();

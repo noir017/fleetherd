@@ -1,5 +1,4 @@
-import { icon } from '../../../icons.js';
-import { definePlugin, type PluginContext, type TopicInfo, type WebuiPlugin } from '../../plugins/api.js';
+import { definePlugin, type PluginContext, type WebuiPlugin } from '../../plugins/api.js';
 import { createChangesToolPanel } from './changes-tool.js';
 import { CommentDraftStore } from './comment-queue.js';
 import { createDiffEditorPanel } from './diff-editor.js';
@@ -7,7 +6,8 @@ import { diffEditorTitle, openDiffEditor } from './diff-helpers.js';
 import type { ChangesPluginDeps } from './types.js';
 
 export const CHANGES_PLUGIN_ID = 'changes';
-export const CHANGES_TOOL_ID = 'changes';
+export const CHANGES_VIEW_ID = 'changes';
+export const CHANGES_ACTIVITY_ORDER = 18;
 export const DIFF_EDITOR_KIND = 'diff';
 
 const EN_DICT: Record<string, string> = {
@@ -56,10 +56,6 @@ const ZH_DICT: Record<string, string> = {
   'changes.commentHint': '加到下方输入框，对话一直可见',
 };
 
-export function isChangesAvailable(topic: TopicInfo): boolean {
-  return Boolean(topic.id && topic.dir?.path);
-}
-
 export function createChangesPlugin(deps: ChangesPluginDeps = {}): WebuiPlugin {
   return definePlugin({
     id: CHANGES_PLUGIN_ID,
@@ -68,13 +64,19 @@ export function createChangesPlugin(deps: ChangesPluginDeps = {}): WebuiPlugin {
       ctx.i18n.add('zh-CN', ZH_DICT);
       const commentQueue = ctx.subscriptions.add(new CommentDraftStore());
 
-      ctx.topicTools.register({
-        id: CHANGES_TOOL_ID,
+      ctx.views.register({
+        id: CHANGES_VIEW_ID,
         title: ctx.i18n.t('git.title'),
-        icon: icon('git'),
-        defaultPart: 'secondary',
-        available: isChangesAvailable,
+        icon: 'git',
+        part: 'secondary',
         component: () => createChangesToolPanel(ctx, deps, commentQueue),
+      });
+      ctx.activity.register({
+        id: CHANGES_VIEW_ID,
+        title: ctx.i18n.t('git.title'),
+        icon: 'git',
+        view: CHANGES_VIEW_ID,
+        order: CHANGES_ACTIVITY_ORDER,
       });
 
       ctx.editors.register({

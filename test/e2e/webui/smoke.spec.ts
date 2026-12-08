@@ -41,7 +41,7 @@ test.describe('Web UI smoke suite', () => {
 
     await expect(page.locator('#gate')).toBeHidden();
     await expect(page.locator('#workbench-root')).toBeVisible();
-    await expect(page.locator('.wb-activity-bar')).toBeVisible();
+    await expect(page.locator('.wb-activity-bar').first()).toBeVisible();
     await expect(page.locator('.wb-sidebar')).toBeVisible();
     await expect(page.locator('#topics')).toBeVisible();
     await expect(page.locator('#input')).toBeVisible();

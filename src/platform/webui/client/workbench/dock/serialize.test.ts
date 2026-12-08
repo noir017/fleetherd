@@ -254,6 +254,29 @@ describe('workbench/dock/serialize (pure node)', () => {
     expect(pruned.activeGroup).toBe('main');
   });
 
+  it('closes a side part whose every panel was pruned, but never the primary side bar', () => {
+    const sample = makeSampleLayout();
+    const opened: LayoutState = {
+      ...sample,
+      parts: {
+        ...sample.parts,
+        sidebar: { ...sample.parts.sidebar, visible: true },
+        secondary: { ...sample.parts.secondary, visible: true },
+        panel: { ...sample.parts.panel, visible: true },
+      },
+    };
+    // Since 3.66.0 changes and files are views, so a saved layout's tool:changes / tool:files go.
+    const pruned = pruneMissingComponents(opened, ['editor:topic', 'editor:diff']);
+    expect(pruned.parts.secondary).toMatchObject({ visible: false, panels: [] });
+    expect(pruned.parts.panel).toMatchObject({ visible: false, panels: [] });
+    expect(pruned.parts.sidebar).toMatchObject({ visible: true, panels: [] });
+
+    // A part that keeps a panel stays as it was.
+    const kept = pruneMissingComponents(opened, ['view:topics', 'tool:files', 'tool:terminal']);
+    expect(kept.parts.secondary.visible).toBe(true);
+    expect(kept.parts.panel.visible).toBe(true);
+  });
+
   it('keeps a single empty leaf group when all editor components are pruned', () => {
     const sample: LayoutState = { ...makeSampleLayout(), maximizedGroup: 'g1' };
     const pruned = pruneMissingComponents(sample, ['view:topics']);

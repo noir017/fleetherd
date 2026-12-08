@@ -8,7 +8,7 @@ import type { ApiClient } from '../../services/api.js';
 import { StorageService, type StorageLike } from '../../services/storage.js';
 import {
   CHANGES_PLUGIN_ID,
-  CHANGES_TOOL_ID,
+  CHANGES_VIEW_ID,
   DIFF_EDITOR_KIND,
   createChangesPlugin,
 } from './plugin.js';
@@ -101,19 +101,18 @@ describe('features/changes plugin', () => {
     document.body.innerHTML = '';
   });
 
-  it('registers topic tool and diff editor with available(topic) gating and cleans up on dispose', async () => {
+  it('registers a secondary side bar view with its activity and the diff editor, and cleans up on dispose', async () => {
     const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
     manager.register(createChangesPlugin(), { builtin: true });
     await manager.activate(CHANGES_PLUGIN_ID);
 
-    const tool = registry.getTopicTool(CHANGES_TOOL_ID);
-    expect(tool).toBeDefined();
-    expect(tool?.defaultPart).toBe('secondary');
-    expect(tool?.icon).toContain('<svg');
-    expect(tool?.available(TOPIC_WITH_DIR)).toBe(true);
-    expect(tool?.available(TOPIC_WITHOUT_DIR)).toBe(false);
-    expect(registry.listAvailableTopicTools(TOPIC_WITH_DIR).map((t) => t.id)).toEqual([CHANGES_TOOL_ID]);
-    expect(registry.listAvailableTopicTools(TOPIC_WITHOUT_DIR)).toEqual([]);
+    expect(registry.getView(CHANGES_VIEW_ID)?.part).toBe('secondary');
+    expect(registry.listActivities().find((a) => a.id === CHANGES_VIEW_ID)).toMatchObject({
+      view: CHANGES_VIEW_ID,
+      icon: 'git',
+    });
+    // No longer a topic tool: the topic header does not repeat what the activity bar reaches.
+    expect(registry.listAvailableTopicTools(TOPIC_WITH_DIR)).toEqual([]);
 
     const editor = registry.getEditor(DIFF_EDITOR_KIND);
     expect(editor).toBeDefined();
@@ -121,7 +120,8 @@ describe('features/changes plugin', () => {
     expect(editor?.title({ topicId: 'topic-alpha', path: 'src/app.ts', sha: 'abcdef123456' })).toBe('app.ts (abcdef1)');
 
     manager.deactivate(CHANGES_PLUGIN_ID);
-    expect(registry.getTopicTool(CHANGES_TOOL_ID)).toBeUndefined();
+    expect(registry.getView(CHANGES_VIEW_ID)).toBeUndefined();
+    expect(registry.listActivities()).toEqual([]);
     expect(registry.getEditor(DIFF_EDITOR_KIND)).toBeUndefined();
     expect(registry.commands.has('changes.openDiff')).toBe(false);
 
@@ -192,8 +192,7 @@ describe('features/changes plugin', () => {
     );
     await manager.activate(CHANGES_PLUGIN_ID);
 
-    const tool = registry.getTopicTool(CHANGES_TOOL_ID)!;
-    const panel = tool.component();
+    const panel = registry.getView(CHANGES_VIEW_ID)!.component();
     document.body.appendChild(panel.element);
     panel.init(undefined, makePanelInitCtx('changes').ctx);
     await flushMicrotasks();

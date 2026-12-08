@@ -5,6 +5,26 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The Web UI's right side bar has an activity bar of its own, and Files moved to the left.**
+  3.65.0 put scheduled tasks on the right, but on a wide screen their clock stayed on the left rail,
+  among buttons that switch the left side bar — one button there opened the other side. The right
+  edge now has a rail mirroring the left one, with **Changes** and **Scheduled**; the text tabs that
+  switched between them at the top of the right side bar are gone, and its header shows the view's
+  title as the left one does. **Files** is now a view of the left side bar, on the left rail after
+  Topics, so the tree sits where file trees usually do and the right side keeps what you read beside
+  the conversation. Both follow the topic you are in. A button sits on the rail of the side its view
+  is on: move a view across with **⋯** and its button moves too. Changes and Files are no longer
+  repeated in the topic header, which keeps Terminal. On a phone the left drawer's bottom bar holds
+  four tabs before More (with Files on, Topics, Files, Skills, Reviews; otherwise History joins
+  them), the right drawer gets a bottom bar of its own for Changes and Scheduled, and its way in is
+  their two buttons at the right end of the topic header. The second rail takes 52px, so the right
+  side bar now narrows to 264px instead of 280px before the topic list folds: a 1280px window still
+  keeps the topic list, the right side bar and a 640px conversation side by side. A layout saved in
+  the browser with Files or Changes open on the right loads without them, and the right side bar
+  starts closed if nothing else was in it.
+
 ## [3.65.1] - 2026-12-07
 
 ### Fixed

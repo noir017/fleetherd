@@ -55,6 +55,7 @@ export interface MobileMoreState {
 export interface MobileTabBarOptions {
   readonly doc?: Document;
   readonly resolveIcon?: (name: string) => string;
+  readonly label?: string;
 }
 
 export interface MobileMorePanelController {
@@ -94,7 +95,7 @@ export class MobileTabBar implements Disposable {
     this._resolveIcon = options.resolveIcon ?? defaultResolveIcon;
     this.element = this._doc.createElement('nav');
     this.element.className = 'wb-stack-tabbar';
-    this.element.setAttribute('aria-label', 'Mobile navigation');
+    this.element.setAttribute('aria-label', options.label ?? 'Mobile navigation');
     this.element.hidden = true;
     this._disposables.add(this._onDidSelectTab);
     this._disposables.add(this._tabDisposables);
