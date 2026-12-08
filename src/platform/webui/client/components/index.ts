@@ -52,6 +52,7 @@ export {
   createFilterBar,
   type FilterBarController,
   type FilterBarGroup,
+  type FilterBarGroupByDef,
   type FilterBarIcons,
   type FilterBarOption,
   type FilterBarOptions,

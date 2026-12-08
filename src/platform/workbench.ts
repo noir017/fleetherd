@@ -25,6 +25,8 @@ export interface ConversationWorkdir {
 }
 
 /** One scheduled task DTO for the web UI side panel (`daemon/schedule-panel.ts`). */
+export type SchedulePanelRunStatus = 'ok' | 'failed' | 'interrupted' | 'skipped' | 'missed';
+
 export interface SchedulePanelTask {
   id: string;
   name: string;
@@ -40,7 +42,7 @@ export interface SchedulePanelTask {
   last?: {
     at: number;
     atText: string;
-    status: 'ok' | 'failed' | 'interrupted' | 'skipped' | 'missed';
+    status: SchedulePanelRunStatus;
     durationMs?: number;
     exitCode?: number;
     error?: string;
@@ -49,8 +51,13 @@ export interface SchedulePanelTask {
   running: boolean;
   detail: string;
   kind: 'agent' | 'bash';
+  agent?: string;
   cwd?: string;
   expires?: string;
+  /** Most recent run statuses, newest first (up to 20). */
+  recent?: SchedulePanelRunStatus[];
+  /** Consecutive `failed` runs from the most recent run; stops at any non-failed status. */
+  failStreak?: number;
 }
 
 export type SchedulePanelAction = 'pause' | 'resume' | 'run' | 'remove' | 'tags';

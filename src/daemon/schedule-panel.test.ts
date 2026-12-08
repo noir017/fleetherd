@@ -47,7 +47,10 @@ describe('the web UI task panel', () => {
     expect(view.run).toBe('cc · fixed session');
     expect(view.detail).toBe('summarise the failures');
     expect(view.kind).toBe('agent');
+    expect(view.agent).toBe('cc');
     expect(view.running).toBe(false);
+    expect(view.recent).toEqual([]);
+    expect(view.failStreak).toBe(0);
   });
 
   it('hands the page the tags and the registration time, for its Tags filter and Created sort', () => {
@@ -71,6 +74,7 @@ describe('the web UI task panel', () => {
     expect(view.run).toBe('bash · 2m');
     expect(view.detail).toBe('pg_dump app');
     expect(view.kind).toBe('bash');
+    expect(view.agent).toBeUndefined();
     expect(view.running).toBe(true);
   });
 
@@ -103,6 +107,49 @@ describe('the web UI task panel', () => {
     expect(view.last?.atText).toBe('2026-11-03 08:00');
     expect(view.last?.status).toBe('failed');
     expect(view.last?.error).toBe('exit 1');
+    expect(view.recent).toEqual(['failed']);
+    expect(view.failStreak).toBe(1);
+  });
+
+  it('computes recent (newest first, max 20) and failStreak stopping at any non-failed status', () => {
+    const base = task({ cron: '0 8 * * *', prompt: 'x' });
+    const history = [
+      { at: NOW - 1000, status: 'failed' as const },
+      { at: NOW - 2000, status: 'failed' as const },
+      { at: NOW - 3000, status: 'interrupted' as const },
+      { at: NOW - 4000, status: 'failed' as const },
+      ...Array.from({ length: 20 }, (_, i) => ({ at: NOW - (i + 5) * 1000, status: 'ok' as const })),
+    ];
+    const view = panelTask({ ...base, history }, NOW, false, 'web');
+    expect(view.recent).toHaveLength(20);
+    expect(view.recent?.slice(0, 5)).toEqual(['failed', 'failed', 'interrupted', 'failed', 'ok']);
+    expect(view.failStreak).toBe(2);
+
+    for (const nonFail of ['ok', 'interrupted', 'missed', 'skipped'] as const) {
+      const reset = panelTask(
+        {
+          ...base,
+          history: [
+            { at: NOW - 1000, status: nonFail },
+            { at: NOW - 2000, status: 'failed' },
+          ],
+        },
+        NOW,
+        false,
+        'web',
+      );
+      expect(reset.failStreak).toBe(0);
+    }
+
+    // Empty history falls back to lastRun if present.
+    const fallback = panelTask(
+      { ...base, history: [], lastRun: { at: NOW - 1000, status: 'failed' } },
+      NOW,
+      false,
+      'web',
+    );
+    expect(fallback.recent).toEqual(['failed']);
+    expect(fallback.failStreak).toBe(1);
   });
 
   it('orders active by next run, then paused, then ended', () => {

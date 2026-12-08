@@ -28,9 +28,15 @@ import {
   formatLastRun,
   formatLastRunShort,
   groupScheduledSessions,
+  groupTasks,
   resolveTargetShort,
+  runStatusWord,
   scheduledSessions,
   type SessionGroup,
+  type TaskGroup,
+  type TaskGroupBy,
+  taskFailStreak,
+  taskRecentRuns,
   taskTags,
 } from './helpers.js';
 import {
@@ -54,12 +60,26 @@ import type {
 const SUBTAB_STORAGE_KEY = 'subtab';
 const SESS_GROUPS_STORAGE_KEY = 'sess_groups';
 const SESS_FOLDED_STORAGE_KEY = 'sess_folded';
+const TASK_GROUPS_STORAGE_KEY = 'task_groups';
+const SPARKBAR_MAX = 10;
 
 function taskDotStatus(t: SchedulePanelTask): { tone: StatusTone; pulsing: boolean } {
   if (t.running) return { tone: 'ok', pulsing: true };
-  if (t.last && t.last.status !== 'ok') return { tone: 'err', pulsing: false };
+  if (taskFailStreak(t) >= 1) return { tone: 'err', pulsing: false };
   if (t.state === 'active') return { tone: 'live', pulsing: false };
   return { tone: 'idle', pulsing: false };
+}
+
+function renderSparkbar(t: SchedulePanelTask): TemplateResult | typeof nothing {
+  const recent = taskRecentRuns(t);
+  if (recent.length === 0) return nothing;
+  const slice = recent.slice(0, SPARKBAR_MAX).reverse();
+  const tip = slice.map((s) => runStatusWord(s)).join(' \u2192 ');
+  return html`<span
+    class="sched-spark"
+    aria-label=${tr('sched.recentRunsAria', { count: slice.length })}
+    title=${tip}
+  >${slice.map((s) => html`<span class=${`sched-spark-bar is-${s}`}></span>`)}</span>`;
 }
 
 function taskRowTooltip(t: SchedulePanelTask, topics: readonly TopicInfo[], nowMs: number): string {
@@ -84,6 +104,7 @@ function renderTaskRow(
 ): TemplateResult {
   const taskState = t.state || 'active';
   const dot = taskDotStatus(t);
+  const streak = taskFailStreak(t);
   const lastShort = formatLastRunShort(t, nowMs);
   const rightLabel = t.running
     ? tr('sched.statusRunning')
@@ -109,7 +130,12 @@ function renderTaskRow(
     >
       ${renderStatusDot({ status: dot.tone, pulsing: dot.pulsing })}
       <span class="topic-main">
-        <span class="topic-title">${t.name}</span>
+        <span class="sched-title-row">
+          <span class="topic-title">${t.name}</span>
+          ${streak >= 1
+            ? html`<span class="sched-fail-badge">${tr('sched.failStreak', { count: streak })}</span>`
+            : nothing}
+        </span>
         <span class="topic-sub">
           <span class="topic-dir sched-line">
             ${t.when ? html`<span class="sched-when">${t.when}</span>` : nothing}
@@ -119,6 +145,7 @@ function renderTaskRow(
               : nothing}
             ${taskTags(t).map((tag) => html`<span class="sched-row-tag">${` \u00b7 #${tag}`}</span>`)}
           </span>
+          ${renderSparkbar(t)}
         </span>
       </span>
       ${rightLabel ? html`<span class=${`sched-row-age${t.running ? ' is-running' : ''}`}>${rightLabel}</span>` : nothing}
@@ -195,6 +222,40 @@ function renderSessionGroup(
   </div>`;
 }
 
+function normalizeGroupBy(raw: string | undefined): TaskGroupBy {
+  if (raw === 'kind' || raw === 'agent' || raw === 'none') return raw;
+  return 'tag';
+}
+
+function renderTaskGroup(
+  g: TaskGroup,
+  open: boolean,
+  onToggle: (key: string) => void,
+  renderRow: (task: SchedulePanelTask) => TemplateResult,
+): TemplateResult {
+  const id = `task-g-${g.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  return html`<div class=${`sess-group task-group${g.ended ? ' is-ended' : ''}`} data-task-group=${g.key}>
+    <button
+      type="button"
+      class="sess-group-head"
+      data-tgroup=${g.key}
+      aria-expanded=${open ? 'true' : 'false'}
+      aria-controls=${id}
+      @click=${() => onToggle(g.key)}
+    >
+      <span class="sess-group-caret">${unsafeHTML(open ? icon('chevronDown') : icon('chevronRight'))}</span>
+      <span class="sess-group-name">${g.label}</span>
+      <span class="sess-group-count">${g.items.length}</span>
+      ${g.failing > 0
+        ? html`<span class="sess-group-flag failing">${tr('sched.failingCount', { count: g.failing })}</span>`
+        : nothing}
+    </button>
+    <div class="task-group-rows" id=${id} ?hidden=${!open}>
+      ${g.items.map(renderRow)}
+    </div>
+  </div>`;
+}
+
 export interface SchedulesViewController extends SchedulePanelComponent {
   refreshLocale(): void;
   refreshTopics(): void;
@@ -222,6 +283,9 @@ class SchedulesView implements SchedulesViewController {
   private readonly _topicRows: TopicRowInteractionController;
   private readonly _sessGroups: Record<string, boolean>;
   private readonly _sessFolded: Record<string, boolean>;
+  private readonly _taskGroups: Record<string, boolean>;
+  private readonly _tempTaskGroups = new Map<string, boolean>();
+  private _lastTempScope = '';
   private _actionBarHost: SidebarActionBarHost | null = null;
   private _subtab: ScheduleSubtab;
   private _activeTaskId: string | null = null;
@@ -283,6 +347,7 @@ class SchedulesView implements SchedulesViewController {
     this._subtab = ctx.storage.get<string>(SUBTAB_STORAGE_KEY) === 'sessions' ? 'sessions' : 'tasks';
     this._sessGroups = { ...(ctx.storage.get<Record<string, boolean>>(SESS_GROUPS_STORAGE_KEY) ?? {}) };
     this._sessFolded = { ...(ctx.storage.get<Record<string, boolean>>(SESS_FOLDED_STORAGE_KEY) ?? {}) };
+    this._taskGroups = { ...(ctx.storage.get<Record<string, boolean>>(TASK_GROUPS_STORAGE_KEY) ?? {}) };
     this._menu = createMenu({
       overlays: deps.overlays,
       doc: this._doc,
@@ -340,6 +405,16 @@ class SchedulesView implements SchedulesViewController {
           value: 'status',
           dir: 'asc',
         },
+        groupBy: {
+          label: tr('sched.groupBy'),
+          value: 'tag',
+          options: [
+            { value: 'tag', label: tr('sched.groupTag') },
+            { value: 'kind', label: tr('sched.groupKind') },
+            { value: 'agent', label: tr('sched.groupAgent') },
+            { value: 'none', label: tr('sched.groupNone') },
+          ],
+        },
         onChange: () => this._paintBody(),
       },
       this._doc,
@@ -391,12 +466,24 @@ class SchedulesView implements SchedulesViewController {
     const ph = this._ctx.i18n.t('wb.sched.searchSessions');
     this._sessSearchInput.placeholder = ph;
     this._sessSearchInput.setAttribute('aria-label', ph);
-    this._filterBar.refreshI18n(tr('sched.searchTasks'), {
-      status: tr('sched.sortStatus'),
-      next: tr('sched.sortNext'),
-      last: tr('sched.sortLast'),
-      created: tr('sched.sortCreated'),
-    });
+    this._filterBar.refreshI18n(
+      tr('sched.searchTasks'),
+      {
+        status: tr('sched.sortStatus'),
+        next: tr('sched.sortNext'),
+        last: tr('sched.sortLast'),
+        created: tr('sched.sortCreated'),
+      },
+      {
+        label: tr('sched.groupBy'),
+        options: {
+          tag: tr('sched.groupTag'),
+          kind: tr('sched.groupKind'),
+          agent: tr('sched.groupAgent'),
+          none: tr('sched.groupNone'),
+        },
+      },
+    );
     this._paint();
     this._topicRows.paintAges();
   }
@@ -543,7 +630,8 @@ class SchedulesView implements SchedulesViewController {
       return;
     }
     const topics = this._ctx.topics.list();
-    const filtered = filterAndSortTasks(snap.tasks, this._filterBar.state(), topics);
+    const fs = this._filterBar.state();
+    const filtered = filterAndSortTasks(snap.tasks, fs, topics);
     this._filterBar.setCounts(filtered.length, snap.tasks.length);
 
     if (snap.tasks.length === 0) {
@@ -568,33 +656,61 @@ class SchedulesView implements SchedulesViewController {
       return;
     }
     const nowMs = this._now();
+    const groupBy = normalizeGroupBy(fs.groupBy);
+    const isSearching = fs.q.trim() !== '';
+    const statusSel = fs.sel.status ?? [];
+    const onlyEndedFilter = statusSel.length === 1 && statusSel[0] === 'ended';
+    const tempScope = `${isSearching ? fs.q.trim() : ''}|${onlyEndedFilter ? '1' : '0'}`;
+    if (tempScope !== this._lastTempScope) {
+      this._lastTempScope = tempScope;
+      this._tempTaskGroups.clear();
+    }
+    const grouped = groupTasks(filtered, groupBy);
+    const renderRow = (task: SchedulePanelTask): TemplateResult =>
+      renderTaskRow(
+        task,
+        this._activeTaskId === task.id,
+        this._menuTaskId === task.id && this._menu.isOpen(),
+        topics,
+        nowMs,
+        (t) => {
+          this._activeTaskId = t.id;
+          this._paintBody();
+          this._ctx.editors.open('schedule', { id: t.id, mode: 'view', title: t.name }, { id: `schedule:${t.id}` });
+        },
+        (anchor, t) => {
+          if (this._menu.isOpen() && this._menuTaskId === t.id) {
+            this._menu.close(true);
+            return;
+          }
+          const entries = this._resolveTaskMenu(t);
+          if (entries.length > 0) {
+            this._menuTaskId = t.id;
+            this._menu.open(anchor, entries);
+          }
+        },
+      );
+    const isGroupOpen = (g: TaskGroup): boolean => {
+      const tempForced = isSearching || (g.ended && onlyEndedFilter);
+      if (tempForced) return this._tempTaskGroups.get(g.key) ?? true;
+      return g.ended ? this._taskGroups[g.key] === true : this._taskGroups[g.key] !== false;
+    };
+    const toggleGroup = (g: TaskGroup): void => {
+      const next = !isGroupOpen(g);
+      const tempForced = isSearching || (g.ended && onlyEndedFilter);
+      if (tempForced) {
+        this._tempTaskGroups.set(g.key, next);
+      } else {
+        this._taskGroups[g.key] = next;
+        this._ctx.storage.set(TASK_GROUPS_STORAGE_KEY, this._taskGroups);
+      }
+      this._paintBody();
+    };
     render(
       html`<div class="fh-schedules-task-list">
-        ${filtered.map((task) =>
-          renderTaskRow(
-            task,
-            this._activeTaskId === task.id,
-            this._menuTaskId === task.id && this._menu.isOpen(),
-            topics,
-            nowMs,
-            (t) => {
-              this._activeTaskId = t.id;
-              this._paintBody();
-              this._ctx.editors.open('schedule', { id: t.id, mode: 'view', title: t.name }, { id: `schedule:${t.id}` });
-            },
-            (anchor, t) => {
-              if (this._menu.isOpen() && this._menuTaskId === t.id) {
-                this._menu.close(true);
-                return;
-              }
-              const entries = this._resolveTaskMenu(t);
-              if (entries.length > 0) {
-                this._menuTaskId = t.id;
-                this._menu.open(anchor, entries);
-              }
-            },
-          ),
-        )}
+        ${grouped.flat.map(renderRow)}
+        ${grouped.groups.map((g) => renderTaskGroup(g, isGroupOpen(g), () => toggleGroup(g), renderRow))}
+        ${grouped.ended ? renderTaskGroup(grouped.ended, isGroupOpen(grouped.ended), () => toggleGroup(grouped.ended!), renderRow) : nothing}
       </div>`,
       this._listHost,
     );

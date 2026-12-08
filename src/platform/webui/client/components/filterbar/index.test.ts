@@ -138,4 +138,64 @@ describe('components/filterbar', () => {
     bar.dispose();
     expect(document.querySelector('.fh-fb-sort-menu')).toBeNull();
   });
+
+  it('supports single-select groupBy with persistence, clear preservation, and i18n refresh', () => {
+    const storage = makeMemoryStorage();
+    const onChange = vi.fn();
+    const bar = createFilterBar({
+      key: 'test_fb_group',
+      groupBy: {
+        label: 'Group by',
+        value: 'tag',
+        options: [
+          { value: 'tag', label: 'Tag' },
+          { value: 'kind', label: 'Type' },
+          { value: 'none', label: 'None' },
+        ],
+      },
+      storage,
+      onChange,
+    });
+    document.body.appendChild(bar.el);
+
+    expect(bar.state().groupBy).toBe('tag');
+    expect(bar.active()).toBe(false);
+
+    // Filter button is visible even with no filter groups when groupBy is configured
+    const filterBtn = bar.el.querySelector<HTMLButtonElement>('.fh-fb-filter')!;
+    filterBtn.click();
+    expect(bar.el.querySelector('[data-fb-groupby="tag"]')?.getAttribute('aria-pressed')).toBe('true');
+
+    bar.el.querySelector<HTMLButtonElement>('[data-fb-groupby="kind"]')!.click();
+    expect(bar.state().groupBy).toBe('kind');
+    expect(JSON.parse(storage.getItem('test_fb_group')!)).toMatchObject({ groupBy: 'kind' });
+    expect(bar.active()).toBe(false);
+
+    // Clearing filters preserves groupBy
+    bar.clear();
+    expect(bar.state().groupBy).toBe('kind');
+
+    // i18n refresh updates groupBy label and option labels
+    bar.refreshI18n(undefined, undefined, { label: '分组', options: { tag: '标签', kind: '类型' } });
+    expect(bar.el.querySelector('.fh-fb-panel .fh-fb-label')?.textContent).toBe('分组');
+    expect(bar.el.querySelector('[data-fb-groupby="kind"] .fh-fb-chip-label')?.textContent).toBe('类型');
+
+    // New instance restores persisted groupBy
+    bar.dispose();
+    const restored = createFilterBar({
+      key: 'test_fb_group',
+      groupBy: {
+        label: 'Group by',
+        value: 'tag',
+        options: [
+          { value: 'tag', label: 'Tag' },
+          { value: 'kind', label: 'Type' },
+          { value: 'none', label: 'None' },
+        ],
+      },
+      storage,
+    });
+    expect(restored.state().groupBy).toBe('kind');
+    restored.dispose();
+  });
 });

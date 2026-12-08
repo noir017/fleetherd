@@ -1,5 +1,6 @@
 import type {
   SchedulePanelFormContext,
+  SchedulePanelRunStatus,
   SchedulePanelSetting,
   SchedulePanelShape,
   SchedulePanelTask,
@@ -43,6 +44,22 @@ export interface SessionGroup {
   running: number;
   asking: number;
   current: boolean;
+}
+
+export type TaskGroupBy = 'tag' | 'kind' | 'agent' | 'none';
+
+export interface TaskGroup {
+  readonly key: string;
+  readonly label: string;
+  readonly items: SchedulePanelTask[];
+  failing: number;
+  readonly ended: boolean;
+}
+
+export interface TaskGroupsResult {
+  readonly flat: SchedulePanelTask[];
+  readonly groups: TaskGroup[];
+  readonly ended: TaskGroup | null;
 }
 
 export interface TaskFormValues {
@@ -153,6 +170,32 @@ export function taskStatusKey(t: SchedulePanelTask): 'running' | 'paused' | 'act
   return 'ended';
 }
 
+export function isEndedTask(t: SchedulePanelTask): boolean {
+  return t.state === 'expired' || t.state === 'done';
+}
+
+export function taskRecentRuns(t: SchedulePanelTask): readonly SchedulePanelRunStatus[] {
+  if (t.recent) return t.recent;
+  return t.last ? [t.last.status] : [];
+}
+
+export function taskFailStreak(t: SchedulePanelTask): number {
+  if (typeof t.failStreak === 'number') return t.failStreak;
+  let streak = 0;
+  for (const status of taskRecentRuns(t)) {
+    if (status === 'failed') streak++;
+    else break;
+  }
+  return streak;
+}
+
+export function taskAgentOf(t: SchedulePanelTask): string {
+  if (t.kind !== 'agent') return '';
+  if (t.agent) return t.agent;
+  const head = (t.run || '').split(' \u00b7 ')[0]?.trim() ?? '';
+  return head;
+}
+
 export function taskTags(t: SchedulePanelTask): string[] {
   return t.tags && t.tags.length > 0 ? t.tags : [];
 }
@@ -190,7 +233,7 @@ export function formatLastRunShort(t: SchedulePanelTask, nowMs: number): string 
 }
 
 export function buildFilterGroups(tasks: readonly SchedulePanelTask[]): FilterBarGroup[] {
-  const counts = { running: 0, active: 0, paused: 0, ended: 0 };
+  const counts = { running: 0, active: 0, failing: 0, paused: 0, ended: 0 };
   const tags: Record<string, number> = {};
   const order: string[] = [];
   let untagged = 0;
@@ -198,6 +241,7 @@ export function buildFilterGroups(tasks: readonly SchedulePanelTask[]): FilterBa
   for (const t of tasks) {
     const list = taskTags(t);
     counts[taskStatusKey(t)]++;
+    if (taskFailStreak(t) >= 1) counts.failing++;
     if (list.length === 0) untagged++;
     for (const tag of list) {
       if (tags[tag] === undefined) {
@@ -225,6 +269,7 @@ export function buildFilterGroups(tasks: readonly SchedulePanelTask[]): FilterBa
       options: [
         { value: 'running', label: tr('sched.statusRunning'), short: tr('filter.runShort'), icon: icon('play'), count: counts.running },
         { value: 'active', label: tr('sched.statusActive'), short: tr('sched.statusActive'), icon: icon('clock'), count: counts.active },
+        { value: 'failing', label: tr('sched.statusFailing'), short: tr('sched.statusFailingShort'), icon: icon('failed'), count: counts.failing },
         { value: 'paused', label: tr('sched.statusPaused'), short: tr('sched.statusPausedShort'), icon: icon('pause'), count: counts.paused },
         { value: 'ended', label: tr('sched.statusEnded'), short: tr('sched.statusEndedShort'), icon: icon('stop'), count: counts.ended },
       ],
@@ -247,7 +292,10 @@ export function matchesTaskFilter(
     }
   }
   const statusSel = sel.status;
-  if (statusSel && statusSel.length > 0 && !statusSel.includes(taskStatusKey(t))) return false;
+  if (statusSel && statusSel.length > 0) {
+    const hit = statusSel.includes(taskStatusKey(t)) || (statusSel.includes('failing') && taskFailStreak(t) >= 1);
+    if (!hit) return false;
+  }
   const tagSel = sel.tags;
   if (tagSel && tagSel.length > 0) {
     const tags = taskTags(t);
@@ -289,6 +337,63 @@ export function filterAndSortTasks(
     return d !== 0 ? (desc ? -d : d) : a.i - b.i;
   });
   return valued.concat(missing).map((r) => r.t);
+}
+
+function taskGroupMeta(t: SchedulePanelTask, groupBy: Exclude<TaskGroupBy, 'none'>): {
+  key: string;
+  label: string;
+  tail: boolean;
+} {
+  if (groupBy === 'tag') {
+    const first = taskTags(t)[0];
+    if (first) return { key: `tag:${first}`, label: first, tail: false };
+    return { key: 'tag:__untagged__', label: tr('sched.groupUncategorized'), tail: true };
+  }
+  if (groupBy === 'kind') {
+    return t.kind === 'bash'
+      ? { key: 'kind:bash', label: tr('sched.groupKindBash'), tail: false }
+      : { key: 'kind:agent', label: tr('sched.groupKindAgent'), tail: false };
+  }
+  const agent = taskAgentOf(t);
+  if (agent) return { key: `agent:${agent}`, label: agent, tail: false };
+  return { key: 'agent:__bash__', label: tr('sched.groupKindBash'), tail: true };
+}
+
+export function groupTasks(tasks: readonly SchedulePanelTask[], groupBy: TaskGroupBy): TaskGroupsResult {
+  const live: SchedulePanelTask[] = [];
+  const endedItems: SchedulePanelTask[] = [];
+  let endedFailing = 0;
+  for (const t of tasks) {
+    if (isEndedTask(t)) {
+      endedItems.push(t);
+      if (taskFailStreak(t) >= 1) endedFailing++;
+    } else {
+      live.push(t);
+    }
+  }
+  const ended: TaskGroup | null =
+    endedItems.length > 0
+      ? { key: 'ended', label: tr('sched.groupEnded'), items: endedItems, failing: endedFailing, ended: true }
+      : null;
+  if (groupBy === 'none') {
+    return { flat: live, groups: [], ended };
+  }
+  const named = new Map<string, TaskGroup>();
+  let tail: TaskGroup | null = null;
+  for (const t of live) {
+    const meta = taskGroupMeta(t, groupBy);
+    let group: TaskGroup | null | undefined = meta.tail ? tail : named.get(meta.key);
+    if (!group) {
+      group = { key: meta.key, label: meta.label, items: [], failing: 0, ended: false };
+      if (meta.tail) tail = group;
+      else named.set(meta.key, group);
+    }
+    group.items.push(t);
+    if (taskFailStreak(t) >= 1) group.failing++;
+  }
+  const groups = Array.from(named.values()).sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  if (tail) groups.push(tail);
+  return { flat: [], groups, ended };
 }
 
 export function scheduledSessions(topics: readonly TopicInfo[]): TopicInfo[] {

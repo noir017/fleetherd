@@ -159,12 +159,12 @@ command back from a remote host.
 On the web UI, the clock in the right activity bar (opened with the button at the top-right corner
 of the editor area) opens **Scheduled** in the side bar on the right,
 beside the topic list, and the same clock closes it; on a phone the clock is at the right end of the
-topic header. Its **Tasks** sub-tab is the same list, plus "run now", a search field, filters and a sort. The search matches the task's
+topic header. Its **Tasks** sub-tab shows collapsible task groups, plus "run now", a search field, filters and a sort. By default tasks are grouped by their first tag (with untagged tasks in **Uncategorized** at the end); **Filter** lets you switch **Group by** to **Type** (Agent vs Bash), **Agent**, or **None**, and each group header shows its task count and how many are failing. Expired and done tasks are folded into a single **Ended** group at the bottom (collapsed by default; temporarily expanded when searching or when **Status** is filtered to Ended only, without overwriting saved fold state). Each row shows a compact recent-run health bar (oldest to newest on desktop) and a consecutive failure badge when failing. The search matches the task's
 name, its prompt or command, and its target. **Filter** narrows by **Status** — Running, Active,
-Paused, and Ended (expired and done together) — and by **Tags**, which offers every tag in use plus
+Failing, Paused, and Ended (expired and done together) — and by **Tags**, which offers every tag in use plus
 **Untagged**. The sort is Status (the default, the list's own order), Next run, Last run or Created,
 ascending or descending; a task with no next run, or one that has never run, stays at the bottom
-either way. The keyword, filters and sort are kept in this browser. A task is a row like a topic's:
+either way. The keyword, filters, grouping, sort and group fold states are kept in this browser. A task is a row like a topic's:
 its ⋯ holds Pause or Resume, Run now, Edit and Delete. Only the Tasks sub-tab has this bar —
 Sessions does not — and the **+** in the side bar's head, which adds a task.
 
