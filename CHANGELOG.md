@@ -17,6 +17,14 @@ All notable changes to this project are documented here. The format is based on
   Bar** is gone with the bar's separate state; **Toggle Secondary Side Bar** (Ctrl/Cmd+Alt+B) now
   opens and closes the right side the way the toggle does.
 
+### Fixed
+
+- **A topic whose agent still has background tasks going is listed under Running, not Idle.** When a
+  turn ended with a background command, monitor or workflow still running, the row showed the pulse
+  and count for it but sat in the Idle group, sorted and filtered as idle, as if nothing were
+  happening there. The Running group, the **Running** filter chip and the list's order now count
+  those tasks as work in progress; the row's dot still tells them apart from a running turn.
+
 ## [3.70.0] - 2026-12-08
 
 ### Fixed

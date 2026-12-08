@@ -200,7 +200,8 @@ edge to make it wider or narrower — the width is kept in this browser — and 
 for the default. On a narrow screen it becomes a drawer. Above the list, a search field and
 **Filter** narrow it: the search matches the title, the agent, the directory name, its full
 path and the machine, word by word, and a row of four state chips under the search — **Needs
-you**, **Running**, **Idle**, **No agent** — is always on screen. **Filter** holds the rest: star,
+you**, **Running** (a turn in progress, or background tasks the agent left going after it),
+**Idle**, **No agent** — is always on screen; the list's group headings use the same states. **Filter** holds the rest: star,
 agent and host. Several values in one group widen the result, values in different groups narrow
 it. When the column is too narrow for the state words, the chips keep their icon and count and
 the full name moves to the hover text. Filtering keeps or drops a whole conversation — the root

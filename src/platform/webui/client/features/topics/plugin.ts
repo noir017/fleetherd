@@ -48,7 +48,7 @@ import {
   buildTopicRows,
   NEEDS_WHAT,
   needsYou,
-  rowRunning,
+  rowBusy,
   subtreeOf,
 } from './tree.js';
 import type { FilterBarGroup, Topic, TopicForest, TopicIcons, TreeRow } from './types.js';
@@ -273,7 +273,7 @@ function groupKeyForRow(
   const t = row.t;
   if (needsYou(t, activeId)) return 'topics.groupNeeds';
   if (!t.title) return 'topics.groupNew';
-  if (rowRunning(t, topics)) return 'topics.groupRunning';
+  if (rowBusy(t, topics)) return 'topics.groupRunning';
   if (tab === 'starred' || t.starred) return 'topics.groupStarred';
   return 'topics.groupIdle';
 }

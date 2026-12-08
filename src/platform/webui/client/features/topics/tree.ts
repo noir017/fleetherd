@@ -173,6 +173,11 @@ export function rowRunning(t: Topic, topics: readonly Topic[]): boolean {
   return Boolean(t.running) || busyBelow(t.id, topics);
 }
 
+/** Work still going: a turn here or below, or background tasks the agent left running after its turn. */
+export function rowBusy(t: Topic, topics: readonly Topic[]): boolean {
+  return rowRunning(t, topics) || (t.bg ?? 0) > 0;
+}
+
 export function needsYou(t: Topic, activeTopicId: string): boolean {
   if (t.id === activeTopicId || !t.stage || NEEDS_ORDER[t.stage] === undefined) return false;
   return !t.parent || t.stage === 'answer';
@@ -180,7 +185,7 @@ export function needsYou(t: Topic, activeTopicId: string): boolean {
 
 export function stateRank(t: Topic, topics: readonly Topic[], activeTopicId: string): number {
   if (needsYou(t, activeTopicId)) return 0;
-  if (rowRunning(t, topics)) return 1;
+  if (rowBusy(t, topics)) return 1;
   return t.live ? 2 : 3;
 }
 

@@ -166,6 +166,29 @@ describe('wb2 topics alignment', () => {
     h.cleanup();
   });
 
+  it('puts a topic whose agent left background tasks running under Running, not Idle', async () => {
+    const tBg = makeTopic({ id: 'b1', title: 'Waiting on a test run', stage: 'monitoring', bg: 1, live: true });
+    const tIdle = makeTopic({ id: 'i1', title: 'Old PR', live: true });
+    const h = setupWorkbenchTopics([tIdle, tBg], '');
+    const view = await h.mountView();
+    const groupOf = (id: string): string | null | undefined => {
+      let current: string | null = null;
+      for (const el of view.element.querySelectorAll<HTMLElement>('.wb-topics-grp, [data-topic]')) {
+        if (el.classList.contains('wb-topics-grp')) current = el.textContent;
+        else if (el.dataset.topic === id) return current;
+      }
+      return undefined;
+    };
+
+    expect(groupOf('b1')).toBe('Running');
+    expect(groupOf('i1')).toBe('Idle');
+    // Its dot still says what kind of work it is: background tasks, and how many.
+    expect(view.element.querySelector('[data-topic="b1"] .topic-dot')?.classList.contains('monitoring')).toBe(true);
+
+    view.dispose();
+    h.cleanup();
+  });
+
   it('renders row menu in 3 separated groups with Open in new tab shortcut and dynamic sub-agent end label', async () => {
     const parent = makeTopic({ id: 'p1', title: 'Parent', live: true });
     const child = makeTopic({ id: 'c1', title: 'Child', parent: 'p1', live: true });
