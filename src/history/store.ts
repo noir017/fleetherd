@@ -46,7 +46,11 @@ const DatabaseSync = loadSqlite();
 /** What a conversation, or one turn in it, was. `background` is only ever a turn kind. */
 export type HistoryKind = 'normal' | 'schedule' | 'subagent' | 'background' | 'review';
 
-export type HistoryRole = 'user' | 'agent' | 'tool';
+/**
+ * `error` is the gateway's own row: why a turn failed, written when it fails, so a read of the
+ * conversation says it beside the prompt that got no answer instead of leaving the prompt alone.
+ */
+export type HistoryRole = 'user' | 'agent' | 'tool' | 'error';
 
 /**
  * What started a turn — the sender the daemon put on the batch that opened it, or `background`
@@ -1663,7 +1667,7 @@ export class HistoryStore {
     const session = this.findSession(key);
     if (!session) return undefined;
     const excluded = "m.kind NOT IN ('schedule', 'subagent', 'review')";
-    const said = `${excluded} AND m.role != 'tool' AND (t.id IS NULL OR t.rolled_back_at IS NULL)`;
+    const said = `${excluded} AND m.role NOT IN ('tool', 'error') AND (t.id IS NULL OR t.rolled_back_at IS NULL)`;
     const count = (sql: string): number =>
       Number((db.prepare(sql).get(session.id, afterId) as { n: number | bigint }).n);
     const total = count(

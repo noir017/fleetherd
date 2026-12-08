@@ -810,8 +810,8 @@ export interface TaskReadResult {
   messages: Array<{
     /** The library's message id, which `--since` resumes from. */
     id: number;
-    /** The library's role: a prompt, a reply, or a tool line. */
-    role: 'user' | 'agent' | 'tool';
+    /** The library's role: a prompt, a reply, a tool line, or why the turn failed. */
+    role: 'user' | 'agent' | 'tool' | 'error';
     at: string;
     text: string;
     /** The turn it belongs to (1 = the first) and how that turn ended; absent for a pre-turns row. */

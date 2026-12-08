@@ -2975,9 +2975,9 @@ function isNews(stage: TopicStage | undefined): boolean {
   return stage !== undefined && stage !== 'working' && stage !== 'idle' && stage !== 'retrying';
 }
 
-/** The library's three roles, narrowed for the result (writes are typed; nothing else is stored). */
-function roleOf(role: string): 'user' | 'agent' | 'tool' {
-  return role === 'user' || role === 'tool' ? role : 'agent';
+/** The library's roles, narrowed for the result (writes are typed; nothing else is stored). */
+function roleOf(role: string): 'user' | 'agent' | 'tool' | 'error' {
+  return role === 'user' || role === 'tool' || role === 'error' ? role : 'agent';
 }
 
 /** The least a quote needs to say anything at all: its cut notice (or its whole text, if short). */

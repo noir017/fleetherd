@@ -66,6 +66,10 @@ Who owns which row:
   by `/stop`, by a new turn taking the lane, or by the agent process exiting is `stopped`;
 - a scheduled run is a turn of its own (`schedule`), even when it speaks into a normal topic;
 - a stopped turn keeps what it had written. The turn ran, and its partial reply is real.
+- a failed turn ends with one row of role `error` carrying why it failed — the same words as the
+  turn's own record — so `sessions read`, and `sessions read --turn <n>` for that turn, show the
+  reason under the prompt that got no answer. Turns that failed before this row existed have the
+  reason only in their record (`task-read --turn <n>`).
 
 An existing `history.db` is migrated in place: the `turn` and `call` columns are added and left
 empty on old rows, which read as turn `?`, outcome `unknown`. No turn is invented for them. Rows folded in

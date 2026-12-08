@@ -889,10 +889,7 @@ export class TurnRunner {
       this.reportEnd(conversationId, withTurn(end, historyTurn));
       // The permanent record, in every way out — including the failure path that rethrows above,
       // which is why this is in the finally rather than after the try.
-      this.endHistoryTurn(turnId, {
-        ...historyEndOf(end, this.clock.now()),
-        ...(end.kind === 'done' && turnAnchor ? { anchor: turnAnchor } : {}),
-      });
+      this.closeHistoryTurn(conversationId, turnId, historyKind, end, turnAnchor);
       // And what the turn changed on disk. Last, and not awaited: the reply has already been
       // flushed and reported, and a slow end snapshot must not hold any of that open.
       if (changes) this.endTurnChanges(changes, ref.lastRef);
@@ -1003,6 +1000,25 @@ export class TurnRunner {
     } catch (e) {
       console.error('[history] could not close a turn:', e instanceof Error ? e.message : e);
     }
+  }
+
+  /**
+   * Close the turn's record. A failed turn's reason is also written as a row of the conversation:
+   * without it a read showed the prompt and nothing after it, and the reason lived only in the
+   * turn's record, which `sessions read` does not print.
+   */
+  private closeHistoryTurn(
+    conversationId: ConversationId,
+    turnId: number | undefined,
+    kind: HistoryKind,
+    end: TurnEnd,
+    anchor: TurnAnchor | undefined
+  ): void {
+    const closing = historyEndOf(end, this.clock.now());
+    if (closing.outcome === 'failed' && closing.detail) {
+      this.recordHistory(conversationId, { type: 'error', text: closing.detail, kind, at: closing.at, turn: turnId });
+    }
+    this.endHistoryTurn(turnId, { ...closing, ...(end.kind === 'done' && anchor ? { anchor } : {}) });
   }
 
   /** `own`, behind whatever a failed start left for this conversation (TurnRunnerDeps.takeUndelivered). */

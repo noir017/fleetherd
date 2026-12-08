@@ -212,6 +212,66 @@ describe('a failed turn’s record', () => {
     // number instead of by "last" (see TurnEnd.turn).
     expect(live).toEqual([{ kind: 'failed', error: expect.any(Error), turn: 7 }]);
   });
+
+  it('writes the reason as an error row of the turn, so a read of the conversation shows it', async () => {
+    // 2026-12: 25 failed turns in a week read as a prompt and nothing after it; the reason was only
+    // in the turn's record, which `sessions read` does not print.
+    const rows: Array<{ type: string; text?: string; turn?: number; kind?: string }> = [];
+    const ended: Array<{ outcome: string; detail?: string }> = [];
+    const platform = {
+      capabilities: { thread: false, editMessage: true, maxMessageLength: 2_000 },
+      measureRendered: (s: string) => s.length,
+      sendMessage: async (address: { channel: string }) => ({ address, messageId: 'm' }),
+      editMessage: async () => {},
+      addReaction: async () => {},
+      startTyping: async () => {},
+      stopTyping: async () => {},
+    } as unknown as PlatformAdapter;
+    let fail = true;
+    const factory: AgentFactory = {
+      getOrCreate: (conversationId): AgentSession => ({
+        conversationId,
+        runTurn: async () => {
+          if (fail) throw new Error('upstream 503: service unavailable');
+        },
+        abort: () => {},
+        dispose: () => {},
+      }),
+      peek: () => undefined,
+      dispose: () => {},
+    };
+    const cfg = parseConfig({
+      platforms: { discord: { type: 'discord', token: 't' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc', pipeline: [] },
+    });
+    const runner = new TurnRunner(
+      cfg,
+      new Map([['discord', platform]]),
+      factory,
+      { now: () => 1_000, schedule: () => () => {} },
+      {
+        tokenFor: () => 'tok',
+        agentIdOf: () => 'cc',
+        getModelOverride: () => undefined,
+        setLane: () => {},
+        beginHistoryTurn: () => ({ id: 42, seq: 3 }),
+        endHistoryTurn: (_id, end) => ended.push(end),
+        recordHistory: (_id, event) => rows.push(event),
+      }
+    );
+
+    await expect(runner.runTurn('discord#c1', [inbound('go')])).rejects.toThrow(/503/);
+    const errors = rows.filter((r) => r.type === 'error');
+    expect(errors).toEqual([{ type: 'error', text: 'upstream 503: service unavailable', kind: 'normal', at: 1_000, turn: 42 }]);
+    expect(ended[0]).toMatchObject({ outcome: 'failed', detail: 'upstream 503: service unavailable' });
+
+    // A turn that ends normally writes no such row.
+    fail = false;
+    rows.length = 0;
+    await runner.runTurn('discord#c1', [inbound('again')]);
+    expect(rows.filter((r) => r.type === 'error')).toEqual([]);
+  });
 });
 
 describe('a turn stopped before the agent was asked', () => {

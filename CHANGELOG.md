@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A failed turn says why in the conversation library, not only in its record.** `sessions read`
+  showed a failed turn as the prompt and nothing after it — in one week about 25 turns read that
+  way, eight of them in a row in one sub-agent's topic — while the reason sat in the turn's record,
+  which only `task-read --turn <n>` printed. A failed turn now ends with a row of role `error`
+  carrying the same words, so a whole read and `--turn <n>` both show it under the prompt. The
+  skill review leaves these rows out, as it does tool calls. Turns that failed before this keep the
+  reason only in their record.
+
 ## [3.72.0] - 2026-12-08
 
 ### Added
