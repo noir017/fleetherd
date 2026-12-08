@@ -97,7 +97,7 @@
   .fh-rev-nv-cv{display:inline-flex;align-items:center}
   .fh-rev-grp{position:sticky;top:0;z-index:1;background:var(--fh-bg);padding:14px 16px 6px;font-size:var(--fh-fs-sm)}
   .fh-reviews-view .rev-item{min-height:66px;padding:10px 16px;gap:4px;border:0;border-bottom:1px solid var(--fh-line)}
-  .fh-reviews-view .rev-item.on{background:var(--fh-bg);border-color:var(--fh-line)}
+  .fh-reviews-view .rev-item.on{background:var(--fh-sel);border-color:var(--fh-line);box-shadow:inset 3px 0 0 var(--fh-accent)}
   .fh-reviews-view .rev-topic{font-size:var(--fh-fs-lg)}
   .fh-reviews-view .rev-result{font-size:var(--fh-fs-ui)}
   .fh-reviews-view .rev-when{font-size:var(--fh-fs-sm)}

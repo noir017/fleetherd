@@ -102,6 +102,20 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
 
     await h.click('#expand-sidebar');
     expect(shellEl.classList.contains('is-sidebar-open')).toBe(true);
+    // The drawer marks the topic on screen, and the phone's rules keep that row highlighted
+    // (jsdom does not apply the stylesheet, so this reads its text).
+    expect(h.doc.querySelector('.wb-sidebar [data-topic="b2c3d4e5"]')?.classList.contains('on')).toBe(true);
+    expect(h.doc.querySelector('.wb-sidebar [data-topic="a1b2c3d4"]')?.classList.contains('on')).toBe(false);
+    for (const row of [
+      '.wb-root[data-wb-mode="mobile"] .wb-topics-list .wb-topic-row.on',
+      '.wb-history-view .hist-item.on',
+      '.fh-reviews-view .rev-item.on',
+      '.fh-schedules-view .sched-row.on',
+    ]) {
+      const rules = STYLE_SOURCE.split(row + '{').slice(1).map((rest) => rest.slice(0, rest.indexOf('}')));
+      expect(rules.length, row).toBeGreaterThan(0);
+      for (const rule of rules) expect(rule, row).toContain('background:var(--fh-sel)');
+    }
     backdrop.click();
     await tick();
     expect(shellEl.classList.contains('is-sidebar-open')).toBe(false);
@@ -215,9 +229,19 @@ describe('webui page: workbench activity bar and built-in views', () => {
     const sidebar = h.doc.querySelector('.wb-sidebar') as HTMLElement;
     const secondary = h.doc.querySelector('.wb-secondary') as HTMLElement;
     const topicsBtn = h.doc.querySelector('.wb-activity-item[data-activity-id="topics"]') as HTMLElement;
-    const schedBtn = h.doc.querySelector('.wb-activity-bar--secondary [data-activity-id="schedules"]') as HTMLElement;
+    const rightBar = h.doc.querySelector('.wb-activity-bar--secondary') as HTMLElement;
+    const schedBtn = rightBar.querySelector('[data-activity-id="schedules"]') as HTMLElement;
     expect(secondary.hidden).toBe(true);
     expect(schedBtn.classList.contains('is-active')).toBe(false);
+
+    // The right activity bar is hidden until the toggle at the top-right of the editor area turns it on.
+    expect(rightBar.hidden).toBe(true);
+    const barToggle = h.doc.querySelector('.wb-group-head .wb-group-bar-toggle') as HTMLButtonElement;
+    expect(barToggle.getAttribute('aria-pressed')).toBe('false');
+    barToggle.click();
+    await tick();
+    expect(rightBar.hidden).toBe(false);
+    expect(secondary.hidden).toBe(true);
 
     schedBtn.click();
     await tick();

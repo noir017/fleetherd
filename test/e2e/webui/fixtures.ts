@@ -66,3 +66,10 @@ export async function loginViaUi(page: Page, baseUrl: string, secret: string): P
   await expect(page.locator('#workbench-root')).toBeVisible();
   await expect(page.locator('#gate')).toBeHidden();
 }
+
+/** The right activity bar starts hidden; its toggle closes the editor area's top-right tab strip. */
+export async function showRightActivityBar(page: Page): Promise<void> {
+  const toggle = page.locator('.wb-group-head .wb-group-bar-toggle');
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+  await expect(page.locator('.wb-activity-bar--secondary')).toBeVisible();
+}

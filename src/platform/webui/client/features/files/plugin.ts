@@ -12,7 +12,6 @@ export const FILES_ACTIVITY_ORDER = 15;
 export const FILE_EDITOR_KIND = 'file';
 
 const EN_DICT: Record<string, string> = {
-  'files.openInEditor': 'Open in editor',
   'files.noActiveTopic': 'Select a topic with a working directory to browse files.',
   'files.confirmOverwrite': 'Overwrite "{name}" on disk with your version? Newer changes on disk will be lost.',
   'files.revealInTree': 'Reveal in file tree',
@@ -28,7 +27,6 @@ const EN_DICT: Record<string, string> = {
 };
 
 const ZH_DICT: Record<string, string> = {
-  'files.openInEditor': '在编辑器中打开',
   'files.noActiveTopic': '选择一个带工作目录的话题以浏览文件。',
   'files.confirmOverwrite': '确定要用当前内容覆盖磁盘上的 "{name}"？磁盘上的较新改动将丢失。',
   'files.revealInTree': '在文件树中定位',

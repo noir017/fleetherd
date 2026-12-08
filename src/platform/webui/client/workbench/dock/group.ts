@@ -47,8 +47,8 @@ export interface EditorGroupOptions {
     actions: EditorGroupHeaderActions,
   ) => void;
   readonly onTabPointerDown?: (info: EditorGroupTabDragStartEvent) => void;
-  /** Appends controls after the tab strip (the phone's buttons for the secondary side bar). */
-  readonly renderHeaderEnd?: (head: HTMLElement) => void;
+  /** Appends controls after the tab strip (the right activity bar's toggle, the phone's side buttons). */
+  readonly renderHeaderEnd?: (head: HTMLElement, groupId: string) => void;
 }
 
 export interface EditorGroupAddPanelOptions {
@@ -640,6 +640,7 @@ export class EditorGroup implements Disposable {
         return;
       }
       this._renderDefaultSingleHeader(only);
+      this._renderHeaderEnd?.(this.headerElement, this.id);
       return;
     }
 
@@ -681,7 +682,7 @@ export class EditorGroup implements Disposable {
       strip.appendChild(this._createTabElement(panel, i, strip));
     }
     this.headerElement.appendChild(strip);
-    this._renderHeaderEnd?.(this.headerElement);
+    this._renderHeaderEnd?.(this.headerElement, this.id);
   }
 
   private _createTabElement(panel: ManagedPanel, index: number, strip: HTMLElement): HTMLButtonElement {

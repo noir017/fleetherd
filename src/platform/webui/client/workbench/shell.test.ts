@@ -11,6 +11,7 @@ import {
   LAYOUT_STORAGE_KEY,
   mountWorkbench,
   resolveShellMode,
+  SECONDARY_BAR_STORAGE_KEY,
   WorkbenchShell,
 } from './shell.js';
 
@@ -170,16 +171,26 @@ describe('workbench/shell', () => {
     root.remove();
   });
 
-  it('counts the right activity bar in the room the side bars and the editor share', () => {
+  it('keeps the right activity bar hidden until it is turned on, and counts it in the room only while shown', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
-    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), initialWidth: 1280, initialHeight: 800 });
+    const storage = makeMemoryStorage();
+    const shell = new WorkbenchShell({ root, storage, initialWidth: 1280, initialHeight: 800 });
     shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
     shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20 });
-    expect(shell.secondaryActivityBar.element.hidden).toBe(false);
+    expect(shell.isSecondaryActivityBarShown()).toBe(false);
+    expect(shell.secondaryActivityBar.element.hidden).toBe(true);
+    expect(root.querySelector('.wb-shell')?.classList.contains('has-secondary-bar')).toBe(false);
 
-    // 1280 − 2 × 52 − 264 − 640 leaves 272: the topic list stays beside the secondary.
+    // Hidden: 1280 − 52 − 264 − 640 leaves 324 beside the topic list.
     shell.toggleView('schedules');
+    expect(shell.isPartVisible('sidebar')).toBe(true);
+    expect(shell.secondary.element.style.width).toBe('324px');
+
+    // Shown: 1280 − 2 × 52 − 264 − 640 leaves 272, and the topic list still stays.
+    shell.setSecondaryActivityBarShown(true);
+    expect(shell.secondaryActivityBar.element.hidden).toBe(false);
+    expect(root.querySelector('.wb-shell')?.classList.contains('has-secondary-bar')).toBe(true);
     expect(shell.isPartVisible('sidebar')).toBe(true);
     expect(shell.secondary.element.style.width).toBe('272px');
     expect(shell.sidebar.element.style.width).toBe('264px');
@@ -187,6 +198,77 @@ describe('workbench/shell', () => {
     // 1200 − 104 − 264 − 640 = 192 is under the minimum: the sidebar folds instead.
     shell.layout(1200, 800);
     expect(shell.isPartVisible('sidebar')).toBe(false);
+
+    // A phone never shows it, whatever was chosen on a wider screen.
+    shell.layout(390, 844);
+    expect(shell.secondaryActivityBar.element.hidden).toBe(true);
+
+    // The choice is kept in the browser, and resetting the layout hides the bar again.
+    expect(storage.getRaw(SECONDARY_BAR_STORAGE_KEY)).toBe('1');
+    shell.dispose();
+    const again = new WorkbenchShell({ root, storage, initialWidth: 1280, initialHeight: 800 });
+    again.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
+    again.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20 });
+    expect(again.isSecondaryActivityBarShown()).toBe(true);
+    expect(again.secondaryActivityBar.element.hidden).toBe(false);
+    again.resetLayout();
+    expect(again.isSecondaryActivityBarShown()).toBe(false);
+    expect(again.secondaryActivityBar.element.hidden).toBe(true);
+    expect(storage.getRaw(SECONDARY_BAR_STORAGE_KEY)).toBeNull();
+    again.dispose();
+    root.remove();
+  });
+
+  it('shows or hides the right activity bar from a toggle at the top-right of the editor area', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const commands = new CommandRegistry();
+    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), commands, initialWidth: 1440, initialHeight: 900 });
+    let waiting: 'dot' | null = 'dot';
+    shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
+    shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20, badge: () => waiting });
+    shell.editors.register({ kind: 'doc', title: (input) => `Doc ${(input as { n: number }).n}`, component: () => makePanel('doc') });
+    shell.editors.open('doc', { n: 1 }, { id: 'doc:1' });
+    const toggles = (): HTMLButtonElement[] => Array.from(root.querySelectorAll<HTMLButtonElement>('.wb-group-head .wb-group-bar-toggle'));
+    const toggle = (): HTMLButtonElement => toggles()[0]!;
+
+    expect(toggles()).toHaveLength(1);
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    expect(toggle().title).toBe('Show right activity bar');
+    // Hidden, the bar cannot show the clock's dot, so the toggle carries it.
+    expect(toggle().querySelector('.wb-badge-dot')).not.toBeNull();
+    waiting = null;
+    shell.activity.refreshBadges();
+    expect(toggle().querySelector('.wb-badge-dot')).toBeNull();
+    waiting = 'dot';
+    shell.activity.refreshBadges();
+
+    toggle().click();
+    expect(shell.isSecondaryActivityBarShown()).toBe(true);
+    expect(shell.secondaryActivityBar.element.hidden).toBe(false);
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
+    expect(toggle().classList.contains('is-active')).toBe(true);
+    expect(toggle().title).toBe('Hide right activity bar');
+    expect(toggle().querySelector('.wb-badge-dot')).toBeNull();
+    // Showing the bar opens nothing by itself.
+    expect(shell.isPartVisible('secondary')).toBe(false);
+    toggle().click();
+    expect(shell.isSecondaryActivityBarShown()).toBe(false);
+    expect(shell.secondaryActivityBar.element.hidden).toBe(true);
+
+    // The command palette reaches the same switch.
+    void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar);
+    expect(shell.isSecondaryActivityBarShown()).toBe(true);
+    void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar);
+    expect(shell.isSecondaryActivityBarShown()).toBe(false);
+
+    // Split side by side, only the right-hand group's strip carries it.
+    shell.editors.open('doc', { n: 2 }, { id: 'doc:2' });
+    shell.dock.movePanel('doc:2', { group: shell.dock.getPanel('doc:2')!.group, direction: 'right' });
+    expect(shell.dock.getGroups()).toHaveLength(2);
+    expect(toggles()).toHaveLength(1);
+    expect(toggle().closest<HTMLElement>('.wb-editor-group')?.dataset.groupId).toBe(shell.dock.getPanel('doc:2')!.group);
+
     shell.dispose();
     root.remove();
   });
@@ -220,6 +302,7 @@ describe('workbench/shell', () => {
     shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20, badge: () => 'dot' });
     shell.activity.register({ id: 'history', title: 'History', icon: 'history', view: 'history', order: 50 });
     shell.views.reveal('topics');
+    shell.setSecondaryActivityBarShown(true);
     const left = shell.activityBar.element;
     const right = shell.secondaryActivityBar.element;
     const ids = (bar: HTMLElement): (string | undefined)[] =>
@@ -313,7 +396,7 @@ describe('workbench/shell', () => {
     expect(tab('schedules').classList.contains('is-active')).toBe(true);
     expect(tab('changes').classList.contains('is-active')).toBe(false);
 
-    // Wider than a phone the right activity bar is there, so the drawer's bottom bar goes.
+    // Wider than a phone the right side bar is no drawer, so it has no bottom bar.
     shell.layout(1440, 900);
     expect(bar.hidden).toBe(true);
     shell.dispose();

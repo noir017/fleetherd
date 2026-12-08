@@ -1,4 +1,4 @@
-import { test, expect, loginViaUi } from './fixtures.js';
+import { test, expect, loginViaUi, showRightActivityBar } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
@@ -26,6 +26,20 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
 
     await expect(page.locator('#workbench-root')).toHaveAttribute('data-wb-mode', 'desktop');
     await expect(page.locator('.wb-activity-item[data-activity-id="topics"]')).toHaveClass(/\bis-active\b/);
+
+    // The right activity bar starts hidden; its toggle ends the tab strip at the window's top-right corner.
+    await expect(page.locator('.wb-activity-bar--secondary')).toBeHidden();
+    const toggleBox = async (): Promise<Record<string, number>> =>
+      page.evaluate(() => {
+        const r = document.querySelector('.wb-group-head .wb-group-bar-toggle')!.getBoundingClientRect();
+        // `|| 0` folds a sub-pixel -0 into 0, which toEqual tells apart.
+        return { gap: Math.round(window.innerWidth - r.right) || 0, top: Math.round(r.top) || 0, w: Math.round(r.width), h: Math.round(r.height) };
+      });
+    await expect(page.locator('.wb-group-bar-toggle')).toHaveAttribute('aria-pressed', 'false');
+    expect(await toggleBox()).toEqual({ gap: 0, top: 0, w: 38, h: 38 });
+    await showRightActivityBar(page);
+    await expect(page.locator('.wb-group-bar-toggle')).toHaveAttribute('aria-pressed', 'true');
+    expect(await toggleBox()).toEqual({ gap: 52, top: 0, w: 38, h: 38 });
 
     const metrics = await page.evaluate(() => ({
       railW: Math.round(document.querySelector('.wb-activity-bar')!.getBoundingClientRect().width),
@@ -100,6 +114,7 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
     await expect(page.locator('.wb-drawer-backdrop')).toBeHidden();
 
     // Open secondary pane drawer (520px)
+    await showRightActivityBar(page);
     await page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]').click();
     await expect(page.locator('.wb-secondary')).toBeVisible();
     await expect(page.locator('.wb-drawer-backdrop')).toBeVisible();

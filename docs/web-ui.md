@@ -34,8 +34,11 @@ Reader, and Status):
   primary sidebar between **Topics**, **Files** (when the [file window](#files) is on), **Skills**,
   **Reviews**, **History**, and **Settings** (pinned at the bottom); the right one holds **Changes**
   and **Scheduled**, each opening and closing the secondary sidebar, so the topic list stays beside
-  them. A button sits on the bar of the side bar its view is in: move a view to the other side bar
-  and its button moves with it.
+  them. The right one is hidden until you turn it on with the button at the top-right corner of the
+  editor area, at the end of the tab row; the browser remembers the choice, **Reset Layout** hides
+  it again, and while it is hidden that button carries the dot a waiting scheduled run would put on
+  the clock. A button sits on the bar of the side bar its view is in: move a view to the other side
+  bar and its button moves with it.
 - **Primary sidebar, editor area, secondary sidebar, and bottom panel**: lists and the file tree
   live in the primary sidebar, conversations and editors (settings, skills, history, files, diffs,
   document reader) open in the center editor area, **Changes** and **Scheduled** open in the
@@ -270,7 +273,7 @@ the suggestion to your instructions; nothing is sent, so you can edit it, switch
 `/agent` first, or throw it away. The suggestion leaves the list only once a message that still
 carries it goes out from that topic. Dismiss takes it off the list without doing anything else.
 A run — or a sub-agent under one — waiting on an answer puts an amber dot on the clock (in the
-right activity bar, and on a phone in the topic header) and on the Sessions sub-tab, since it has no row
+right activity bar, on the button that shows it while it is hidden, and on a phone in the topic header) and on the Sessions sub-tab, since it has no row
 in the topic list to show it. Its list rows, header buttons and row menus are the topic sidebar's
 own. Below 1024px it is a drawer that slides in from the right edge and never shows together with
 the topic drawer on the left; the dimmed chat behind it is what closes it. It is closed by default;
@@ -488,8 +491,8 @@ overwrites.
 
 ## Changes
 
-**Changes**, on the right activity bar (on a phone, the branch icon at the right end of the topic
-header), opens the repository the topic's working directory sits in, and follows you from topic to
+**Changes**, on the right activity bar (shown with the button at the top-right corner of the editor
+area; on a phone, the branch icon at the right end of the topic header), opens the repository the topic's working directory sits in, and follows you from topic to
 topic. It
 is read-only: it lists what changed, shows a diff, and takes comments into the composer — nothing
 here stages, commits or discards, because an agent is usually working in that repository at the
@@ -646,8 +649,8 @@ ttyd -i ~/.config/fleetherd/webui-term-web.sock -b /term -W -a -O \
 Turned on, the left activity bar grows **Files** (on a phone, a tab of the left drawer's bottom
 bar): a file browser and editor for the machine the topic's agent runs on — this one, or a remote
 host, whichever the topic uses — that follows you from topic to topic. The side bar holds a filename
-search over the project and a directory tree that expands as you open it; a file you pick is
-previewed under the tree, and **Open in editor** opens it in the editor area. Inside a git repository,
+search over the project and a directory tree that expands as you open it; a file you click opens
+in the editor area at once, or comes to the front if it is already open there. Inside a git repository,
 changed files and directories in the tree carry git status badges (`M`, `A`, `?`, etc.) so modified
 and untracked entries stand out while browsing. Files up to 1 MiB of
 UTF-8 text are editable; images (PNG, JPEG, GIF, WebP, up to 5 MiB) are shown, and anything else

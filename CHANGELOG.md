@@ -5,6 +5,31 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The Web UI's right activity bar is hidden until you ask for it.** 3.66.0 gave the right edge a
+  rail of its own, and it took 52px on every wide screen for two buttons, Changes and Scheduled,
+  that most of a day goes by without. A button at the top-right corner of the editor area, at the
+  end of the tab row, now shows or hides it, and the browser remembers which; **Reset Layout** and
+  the command palette's **Toggle Right Activity Bar** reach the same switch. While the rail is
+  hidden, the amber dot a scheduled run waiting on you puts on the clock shows on that button
+  instead, so the signal is not lost with the rail. With the editor split, only the top-right
+  group's tab row carries the button. Phones are unchanged: they never had the rail, and reach the
+  right drawer from the buttons in the topic header.
+- **A file clicked in the Web UI's file tree opens in the editor area at once.** It used to show a
+  preview under the tree first, and opening it took a second click on **Open in editor** (or on the
+  pencil that appeared on the row when hovered): two steps for what is nearly always one intent, with
+  a preview pane taking room from the tree meanwhile. The preview pane and the pencil are gone; a
+  file already open comes to the front instead of opening twice, and a directory still just expands.
+
+### Fixed
+
+- **On a phone, the topic list marks the topic you are in again.** The phone's stylesheet painted
+  the current row like every other one, so opening the drawer gave no hint of where you were; the
+  History, Reviews and Scheduled lists did the same with the item open in the editor. All four now
+  show it with the selection colour and an accent bar on its left edge, as the wide layout does with
+  its frame.
+
 ## [3.66.0] - 2026-12-08
 
 ### Changed
