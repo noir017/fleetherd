@@ -56,8 +56,12 @@ export function formatRunSummary(
 ): { readonly text: string; readonly isError: boolean } {
   const exitPart = run.exitCode != null ? tr('taskPage.exitCode', { code: run.exitCode }) : '';
   if (run.error) {
+    const alreadyStatesExit =
+      run.exitCode != null &&
+      (run.error.includes(exitPart) ||
+        new RegExp(`\\bexit(?:ed)?(?:\\s+code)?\\s+${run.exitCode}\\b`, 'i').test(run.error));
     return {
-      text: exitPart ? `${run.error} (${exitPart})` : run.error,
+      text: exitPart && !alreadyStatesExit ? `${run.error} (${exitPart})` : run.error,
       isError: true,
     };
   }

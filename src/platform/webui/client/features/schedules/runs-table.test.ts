@@ -10,7 +10,7 @@ import { ContributionRegistry, type PluginTopicsBridge, WebuiEventBus } from '..
 import type { ApiClient } from '../../services/api.js';
 import { StorageService } from '../../services/storage.js';
 import { createSchedulesPlugin } from './plugin.js';
-import { countRunsByStatus, filterRunsByStatus, runBadgeTone } from './runs-table.js';
+import { countRunsByStatus, filterRunsByStatus, formatRunSummary, runBadgeTone } from './runs-table.js';
 import type { SchedulePanelInitContext } from './types.js';
 
 const SAMPLE_RUNS: readonly SchedulePanelRun[] = [
@@ -125,6 +125,36 @@ describe('features/schedules run history table', () => {
     expect(runBadgeTone('failed')).toBe('err');
     expect(runBadgeTone('interrupted')).toBe('warn');
     expect(runBadgeTone('skipped')).toBe('idle');
+  });
+
+  it('does not duplicate exit code in formatRunSummary when error already states it', () => {
+    const fakeCtx = { i18n: { t: (k: string) => k } } as never;
+    expect(
+      formatRunSummary({ at: 1, atText: '2026-11-24 08:00', status: 'failed', exitCode: 1, error: 'exit 1' }, fakeCtx),
+    ).toEqual({ text: 'exit 1', isError: true });
+    expect(
+      formatRunSummary(
+        { at: 1, atText: '2026-11-24 08:00', status: 'failed', exitCode: 2, error: 'command failed (exit code 2)' },
+        fakeCtx,
+      ),
+    ).toEqual({ text: 'command failed (exit code 2)', isError: true });
+    expect(
+      formatRunSummary(
+        { at: 1, atText: '2026-11-24 08:00', status: 'failed', exitCode: 1, error: 'Timeout waiting for runner' },
+        fakeCtx,
+      ),
+    ).toEqual({ text: 'Timeout waiting for runner (exit 1)', isError: true });
+
+    setLocale('zh-CN');
+    expect(
+      formatRunSummary({ at: 1, atText: '2026-11-24 08:00', status: 'failed', exitCode: 1, error: 'exit 1' }, fakeCtx),
+    ).toEqual({ text: 'exit 1', isError: true });
+    expect(
+      formatRunSummary(
+        { at: 1, atText: '2026-11-24 08:00', status: 'failed', exitCode: 1, error: 'Timeout waiting for runner' },
+        fakeCtx,
+      ),
+    ).toEqual({ text: 'Timeout waiting for runner (退出码 1)', isError: true });
   });
 
   it('renders structured table with status filter, summary, session jump, and empty state', async () => {
