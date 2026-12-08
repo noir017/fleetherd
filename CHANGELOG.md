@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.72.0] - 2026-12-08
+
 ### Added
 
 - **Every bash run of a scheduled task keeps its output, including the runs that post nothing.**
