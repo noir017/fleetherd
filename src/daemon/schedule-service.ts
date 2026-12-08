@@ -15,6 +15,7 @@ import {
   formatDay,
   formatDuration,
   formatInZone,
+  LOG_STAMP_RE,
   nextRunOf,
   normalizeTags,
   rebaseEdit,
@@ -41,11 +42,15 @@ import type { SoloOutcome } from '../core/inbound-merger.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId } from '../types.js';
 import type { ScheduleListResult, ScheduleOpResult, ScheduleTaskView } from '../ipc/protocol.js';
+import type { ScheduleLogResult } from '../ipc/protocol.js';
 import type { ConversationRegistry } from './conversation.js';
 import { runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import { remoteHosts } from './remote-hosts.js';
 import type { ScheduleStore } from './schedule-store.js';
 import { Scheduler, ERROR_LIMIT, type ScheduleRunResult } from './scheduler.js';
+
+/** Max UTF-8 bytes returned inline by `schedule log`; larger logs return the end with a note. */
+const CLI_LOG_MAX_BYTES = 64 * 1024;
 
 /**
  * Scheduled tasks, wired to the rest of the daemon: how a run is carried out (a bash process, or a
@@ -572,6 +577,122 @@ export class ScheduleService {
       return { tasks: [taskView(task, now, { detail: true, here: caller })] };
     }
     return { tasks: this.scheduler.list().map((t) => taskView(t, now, { here: caller })) };
+  }
+
+  /**
+   * Read one recorded bash run's log file off disk. Enforces three invariants:
+   * (1) stamp matches LOG_STAMP_RE, (2) stamp is recorded in the task's own run history,
+   * and (3) the resolved path stays inside `<runsDir>/<task.id>/` with no symlink escape.
+   */
+  readRunLogFile(
+    id: string,
+    stamp: string
+  ):
+    | { ok: true; content: Buffer; bytes: number }
+    | { ok: false; reason: 'invalid' | 'not-found' | 'rotated' | 'error'; error: string } {
+    if (!LOG_STAMP_RE.test(stamp)) {
+      return { ok: false, reason: 'invalid', error: 'invalid log stamp' };
+    }
+    const task = this.scheduler.get(id);
+    if (!task) {
+      return { ok: false, reason: 'not-found', error: `no scheduled task #${id}` };
+    }
+    if (!task.history?.some((r) => r.log === stamp)) {
+      return { ok: false, reason: 'not-found', error: `log "${stamp}" is not recorded in #${id}'s run history` };
+    }
+    const taskDir = path.resolve(this.runsDir, task.id);
+    const filePath = path.resolve(taskDir, `${stamp}.log`);
+    if (!filePath.startsWith(taskDir + path.sep)) {
+      return { ok: false, reason: 'invalid', error: 'invalid log path' };
+    }
+    try {
+      const stat = fs.lstatSync(filePath);
+      if (!stat.isFile()) {
+        return { ok: false, reason: 'invalid', error: 'log path is not a regular file' };
+      }
+      const realDir = fs.realpathSync(taskDir);
+      const realFile = fs.realpathSync(filePath);
+      if (!realFile.startsWith(realDir + path.sep)) {
+        return { ok: false, reason: 'invalid', error: 'log path escapes runs directory' };
+      }
+      const content = fs.readFileSync(realFile);
+      return { ok: true, content, bytes: content.length };
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') {
+        return { ok: false, reason: 'rotated', error: 'log file is no longer on disk (rotated out after 20 runs)' };
+      }
+      return { ok: false, reason: 'error', error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  /** `schedule log <id> [--run <n>]`: full bash run log (n=1 latest), capped for CLI output. */
+  readLog(id: string, runIndex = 1): ScheduleLogResult {
+    const task = this.scheduler.get(id);
+    if (!task) throw new Error(`no scheduled task #${id}; \`fleetherd schedule list\` shows them all`);
+    const history: readonly ScheduleRunRecord[] = task.history ?? (task.lastRun ? [task.lastRun] : []);
+    if (history.length === 0) {
+      throw new Error(`#${id} ("${task.name}") has no recorded runs yet`);
+    }
+    if (runIndex < 1 || runIndex > history.length) {
+      throw new Error(`#${id} has ${history.length} recorded run(s); --run must be between 1 and ${history.length}`);
+    }
+    const rec = history[runIndex - 1]!;
+    const base: ScheduleLogResult = {
+      id: task.id,
+      name: task.name,
+      run: runIndex,
+      total: history.length,
+      at: formatInZone(rec.at, task.when.tz),
+      status: rec.status,
+      took: rec.durationMs !== undefined ? formatDuration(rec.durationMs) : '',
+      ...(rec.exitCode !== undefined ? { exitCode: rec.exitCode } : {}),
+      ...(rec.error ? { error: rec.error } : {}),
+    };
+    if (rec.status === 'missed' || rec.status === 'skipped') {
+      return { ...base, note: `run #${runIndex} was ${rec.status} (${rec.error ?? 'did not execute'}), so no log was written` };
+    }
+    if (!rec.log) {
+      if (task.run.kind === 'agent') {
+        const where = rec.conversation ? `check conversation ${rec.conversation}` : 'check its conversation transcript';
+        return { ...base, note: `#${id} is an agent task (no bash log file); ${where}` };
+      }
+      if (rec.tail) {
+        return { ...base, content: rec.tail, note: 'no full log file was recorded for this run; showing saved output tail' };
+      }
+      return { ...base, note: `no log file was recorded for run #${runIndex}${rec.error ? ` (${rec.error})` : ''}` };
+    }
+    const file = this.readRunLogFile(task.id, rec.log);
+    if (!file.ok) {
+      if (file.reason === 'rotated') {
+        return {
+          ...base,
+          log: rec.log,
+          ...(rec.tail ? { content: rec.tail } : {}),
+          note: rec.tail
+            ? `${file.error}; showing saved output tail`
+            : file.error,
+        };
+      }
+      return { ...base, log: rec.log, note: file.error };
+    }
+    if (file.bytes === 0) {
+      return { ...base, log: rec.log, bytes: 0, note: 'command produced no output' };
+    }
+    if (file.bytes > CLI_LOG_MAX_BYTES) {
+      let start = file.bytes - CLI_LOG_MAX_BYTES;
+      while (start < file.bytes && (file.content[start]! & 0xc0) === 0x80) start++;
+      const shown = file.content.subarray(start);
+      return {
+        ...base,
+        log: rec.log,
+        bytes: file.bytes,
+        truncated: true,
+        content: shown.toString('utf8'),
+        note: `output truncated to the last ${shown.length} of ${file.bytes} bytes`,
+      };
+    }
+    return { ...base, log: rec.log, bytes: file.bytes, content: file.content.toString('utf8') };
   }
 
   /**

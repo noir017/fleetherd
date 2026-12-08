@@ -41,7 +41,7 @@ export type SessionsCommand = Extract<
 /** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `gateway`. */
 export type ReverseExternalCommand = Extract<
   IpcAction,
-  | { kind: 'schedule-add' | 'schedule-edit' | 'schedule-list' | 'schedule-op' }
+  | { kind: 'schedule-add' | 'schedule-edit' | 'schedule-list' | 'schedule-log' | 'schedule-op' }
   | { kind: 'send-file' }
   | {
       kind:
