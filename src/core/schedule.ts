@@ -289,6 +289,10 @@ export interface ScheduleRunRecord {
   error?: string;
   /** The conversation its output went to, when it ran in one — a new/daily run opens its own. */
   conversation?: string;
+  /** Bash runs only: stamp of the log file written under `<runsDir>/<task.id>/<stamp>.log`. */
+  log?: string;
+  /** Bash runs only: end of combined stdout+stderr, UTF-8 capped at RUN_TAIL_BYTES. */
+  tail?: string;
 }
 
 /**
@@ -297,6 +301,21 @@ export interface ScheduleRunRecord {
  * "what happened over the last few days" audit a daily task is asked about.
  */
 export const MAX_RUN_HISTORY = 20;
+
+/** Max UTF-8 bytes of bash output kept per run inside schedules.json. */
+export const RUN_TAIL_BYTES = 2048;
+
+/** Strict format of a bash run log stamp (ISO timestamp with `:` and `.` replaced by `-`). */
+export const LOG_STAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/;
+
+/** Keep at most `maxBytes` UTF-8 bytes from the end of `text` without splitting a codepoint. */
+export function truncateTailUtf8(text: string, maxBytes = RUN_TAIL_BYTES): string {
+  const buf = Buffer.from(text, 'utf8');
+  if (buf.length <= maxBytes) return text;
+  let start = buf.length - maxBytes;
+  while (start < buf.length && (buf[start]! & 0xc0) === 0x80) start++;
+  return buf.subarray(start).toString('utf8');
+}
 
 export interface ScheduleTask {
   id: string;

@@ -11,6 +11,7 @@ import {
   formatDay,
   formatInZone,
   formatWakeOn,
+  LOG_STAMP_RE,
   MAX_TAG_LENGTH,
   MAX_TASK_TAGS,
   nextRunOf,
@@ -19,6 +20,7 @@ import {
   parseBashNotify,
   parseWakeOn,
   rebaseEdit,
+  RUN_TAIL_BYTES,
   SHAPE_SETTINGS,
   shapeOf,
   shouldNotifyBash,
@@ -26,6 +28,7 @@ import {
   taskCardText,
   taskWakeCapText,
   taskView,
+  truncateTailUtf8,
   zonedToEpoch,
   type BashOutcome,
   type NewTaskContext,
@@ -1063,5 +1066,25 @@ describe('waking bash tasks', () => {
     expect(decide({ ...t, wakes: 500 }, NOW + 3_600_000)).not.toEqual({ kind: 'done' });
     expect(bashWakeText(t, nonEmptyOk, 60_000)).toContain('Review due renewals and notify the user.');
     expect(taskCardText(t, 'registered', NOW)).toContain('Also notifies: `fs:oc_123`');
+  });
+
+  it('truncates bash run tail on a UTF-8 codepoint boundary and validates log stamps', () => {
+    expect(truncateTailUtf8('short output')).toBe('short output');
+    // 3-byte CJK chars repeated past 2048 bytes: must cut cleanly without U+FFFD replacement chars.
+    const cjk = '测'.repeat(1000);
+    const cut = truncateTailUtf8(cjk, RUN_TAIL_BYTES);
+    expect(Buffer.byteLength(cut, 'utf8')).toBeLessThanOrEqual(RUN_TAIL_BYTES);
+    expect(cut).not.toContain('\uFFFD');
+    expect(cut.length).toBe(Math.floor(RUN_TAIL_BYTES / 3));
+    // 4-byte emoji near boundary.
+    const mixed = `a${'🎉'.repeat(10)}`;
+    const cutEmoji = truncateTailUtf8(mixed, 10);
+    expect(Buffer.byteLength(cutEmoji, 'utf8')).toBeLessThanOrEqual(10);
+    expect(cutEmoji).toBe('🎉🎉');
+
+    expect(LOG_STAMP_RE.test('2026-12-08T05-20-25-123Z')).toBe(true);
+    expect(LOG_STAMP_RE.test('../2026-12-08T05-20-25-123Z')).toBe(false);
+    expect(LOG_STAMP_RE.test('2026-12-08T05:20:25.123Z')).toBe(false);
+    expect(LOG_STAMP_RE.test('2026-12-08T05-20-25-123Z.log')).toBe(false);
   });
 });

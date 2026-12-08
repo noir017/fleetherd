@@ -28,6 +28,10 @@ export interface ScheduleRunResult {
   conversation?: string;
   /** True when a waking bash run matched its rule and woke the conversation's agent. */
   woke?: boolean;
+  /** Bash runs only: stamp of the written log file. */
+  log?: string;
+  /** Bash runs only: bounded end of combined output. */
+  tail?: string;
 }
 
 /**
@@ -297,6 +301,8 @@ export class Scheduler {
     const record: ScheduleRunRecord = {
       ...lastRun,
       ...(result.conversation !== undefined ? { conversation: result.conversation } : {}),
+      ...(result.log !== undefined ? { log: result.log } : {}),
+      ...(result.tail !== undefined ? { tail: result.tail } : {}),
     };
     const wakes = result.woke ? (current.wakes ?? 0) + 1 : current.wakes;
     const oneShotDone = !manual && 'at' in current.when;

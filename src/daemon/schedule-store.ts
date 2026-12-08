@@ -77,6 +77,8 @@ const RunRecordSchema = z
     exitCode: z.number().int().optional(),
     error: z.string().optional(),
     conversation: z.string().min(1).optional(),
+    log: z.string().min(1).optional(),
+    tail: z.string().optional(),
   })
   .strict();
 

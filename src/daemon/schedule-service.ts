@@ -28,6 +28,7 @@ import {
   taskExpiredText,
   taskWakeCapText,
   taskView,
+  truncateTailUtf8,
   type EditTaskInput,
   type NewTaskContext,
   type NewTaskInput,
@@ -744,15 +745,20 @@ export class ScheduleService {
     }
     const outcome = { ...r, durationMs: this.clock.now() - started };
     const { status, error } = bashStatus(outcome, run.timeoutMs);
+    const rawTail = r.tail.replace(/\s+$/, '');
+    const bashOutput = {
+      ...optional('log', r.logFile ? stamp : undefined),
+      ...optional('tail', rawTail ? truncateTailUtf8(rawTail) : undefined),
+    };
     const hasWake = run.wake !== undefined;
     const woke = hasWake && shouldWake(run.wake!.on, outcome);
     const notify = shouldNotifyBash(run.notify, outcome, woke, hasWake);
     if (!notify && !woke) {
-      return { status, ...optional('exitCode', r.exitCode ?? undefined), ...optional('error', error) };
+      return { status, ...optional('exitCode', r.exitCode ?? undefined), ...optional('error', error), ...bashOutput };
     }
     const dest = await this.openBashDestination(task, run, platform, planned);
     if ('error' in dest) {
-      return { status: 'failed', ...optional('exitCode', r.exitCode ?? undefined), error: dest.error };
+      return { status: 'failed', ...optional('exitCode', r.exitCode ?? undefined), error: dest.error, ...bashOutput };
     }
     try {
       if (notify) {
@@ -763,7 +769,7 @@ export class ScheduleService {
       if (woke) {
         const wakeResult = await this.runBashWake(task, run, platform, dest, outcome, planned);
         if (wakeResult.modelError) {
-          return { status: 'failed', ...optional('exitCode', r.exitCode ?? undefined), error: wakeResult.modelError, conversation: dest.key };
+          return { status: 'failed', ...optional('exitCode', r.exitCode ?? undefined), error: wakeResult.modelError, conversation: dest.key, ...bashOutput };
         }
         return {
           status,
@@ -771,6 +777,7 @@ export class ScheduleService {
           ...optional('error', error),
           conversation: dest.key,
           woke: true,
+          ...bashOutput,
         };
       }
       return {
@@ -778,6 +785,7 @@ export class ScheduleService {
         ...optional('exitCode', r.exitCode ?? undefined),
         ...optional('error', error),
         ...optional('conversation', dest.key),
+        ...bashOutput,
       };
     } finally {
       if (dest.ephemeral && dest.key) this.registry.releaseScheduled(dest.key);
