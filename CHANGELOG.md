@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.68.0] - 2026-12-08
+
 ### Added
 
 - **ACP `resource` blocks in agent replies are now delivered as file attachments.** When an ACP
