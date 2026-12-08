@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.71.0] - 2026-12-08
+
 ### Changed
 
 - **The Web UI's right activity bar and right side bar now show and hide strictly together.** 3.69.0
