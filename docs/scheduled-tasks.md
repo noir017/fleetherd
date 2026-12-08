@@ -28,7 +28,11 @@ still going, and one missed because the gateway was down. The same reason twice 
 reported once, so a task that keeps failing does not fill the chat. `schedule show <id>` prints the
 last 20 runs — when each ran, how it ended, how long it took, and the topic its output went to —
 so "how did the last few days go" is one command, not a reading of the conversation library per
-day. Missed and skipped runs are in that list too.
+day. Missed and skipped runs are in that list too. Every bash run — including quiet ones
+(`--notify never`, conditional `--notify`, or `--wake-on` runs that did not fire) — also keeps its
+log stamp and the last 2 KB of output, and `fleetherd schedule log <id> [--run <n>]` prints the
+full log of the `n`th most recent run (`1` by default, truncated to the tail if oversized, or
+explaining why a run has no log or was rotated out).
 
 A daily task counts days in **its own time zone**, by each run's planned time: the first run of
 2026-11-04 opens `⏰ name · 2026-11-04`, the rest of that day's runs reply into it, and the first
@@ -169,7 +173,9 @@ session), its directory, where it posts, the whole prompt or command, and the sa
 buttons. The tags are edited there — the × removes one, and typing in **+ tag** and pressing Enter
 adds one. Below are its **Sessions**, the topics its runs opened that the web UI still has, and its
 **Runs**, the last twenty with how each ended, how long it took, and an **Open** for the topic it
-posted into. A tap on a session or an Open goes to that topic.
+posted into. Bash runs can be expanded inline to inspect their saved output tail, with a **Full
+log** link beside each row that opens the complete log file. A tap on a session or an Open goes to
+that topic.
 
 **+** opens an empty form for a new task, and **Edit** — on the page, or in the row's ⋯ — the same
 form filled from the task. It holds everything `schedule add` takes: what it runs (an agent prompt
