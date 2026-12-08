@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.73.0] - 2026-12-08
+
 ### Fixed
 
 - **The Web UI on a phone no longer sits on "Reconnecting…" after coming back from the
