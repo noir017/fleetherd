@@ -94,17 +94,15 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await expect(page.locator('.fh-files-search-icon')).toBeVisible();
     const readmeRow = page.locator('.fh-tree-row', { hasText: 'README.md' }).first();
     await expect(readmeRow).toBeVisible();
+    // One click on a file opens it in the editor area; verify segmented Source/Preview & footer
     await readmeRow.click();
-    await expect(page.locator('.fh-files-preview-head')).toBeVisible();
+    await expect(page.locator('.fh-file-editor')).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS_DIR, 'desktop-dark-files.png') });
 
     await setTheme(page, 'light');
     await page.screenshot({ path: path.join(SHOTS_DIR, 'desktop-light-files.png') });
     await setTheme(page, 'dark');
 
-    // Open README.md in file editor, verify segmented Source/Preview & footer
-    await page.locator('[data-files-preview-open]').click();
-    await expect(page.locator('.fh-file-editor')).toBeVisible();
     await expect(page.locator('.fh-file-mode-seg')).toBeVisible();
     await expect(page.locator('.fh-file-editor-foot')).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS_DIR, 'desktop-dark-file-editor.png') });

@@ -195,15 +195,14 @@ describe('features/files plugin', () => {
     await flushMicrotasks();
     expect(panel.element.querySelector('[data-tree-id="/workspace/demo-repo/src/index.ts"]')).not.toBeNull();
 
-    // Click file -> renders inline preview with Open in editor button
+    // Clicking a directory opens nothing in the editor area.
+    expect(openEditor).not.toHaveBeenCalled();
+
+    // Clicking a file opens it in the editor area at once: no preview under the tree, no second click.
     const readmeRow = panel.element.querySelector<HTMLElement>('[data-tree-id="/workspace/demo-repo/README.md"]')!;
     readmeRow.click();
-    await flushMicrotasks();
-    expect(panel.element.querySelector('.fh-files-preview-code')?.textContent).toContain('# Demo');
-
-    // Click Open in editor button -> calls ctx.editors.open('file', ...)
-    const openBtn = panel.element.querySelector<HTMLButtonElement>('[data-files-preview-open="/workspace/demo-repo/README.md"]')!;
-    openBtn.click();
+    expect(panel.element.querySelector('.fh-files-preview')).toBeNull();
+    expect(openEditor).toHaveBeenCalledTimes(1);
     expect(openEditor).toHaveBeenCalledWith(
       'file',
       {

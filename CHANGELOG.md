@@ -16,6 +16,11 @@ All notable changes to this project are documented here. The format is based on
   instead, so the signal is not lost with the rail. With the editor split, only the top-right
   group's tab row carries the button. Phones are unchanged: they never had the rail, and reach the
   right drawer from the buttons in the topic header.
+- **A file clicked in the Web UI's file tree opens in the editor area at once.** It used to show a
+  preview under the tree first, and opening it took a second click on **Open in editor** (or on the
+  pencil that appeared on the row when hovered): two steps for what is nearly always one intent, with
+  a preview pane taking room from the tree meanwhile. The preview pane and the pencil are gone; a
+  file already open comes to the front instead of opening twice, and a directory still just expands.
 
 ### Fixed
 

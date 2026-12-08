@@ -26,7 +26,6 @@ import {
   relativePath,
   resolveFilesApi,
   sepOf,
-  toEditorDoc,
   type FilesHttpClient,
 } from './helpers.js';
 import type { FileTabStore } from './tab-store.js';
@@ -37,7 +36,6 @@ import type {
   FilesPluginDeps,
   FilesTreeCacheEntry,
   FileTreeItemData,
-  PartialFilesPanelFile,
   RevealInTreeRequest,
 } from './types.js';
 
@@ -53,11 +51,9 @@ interface FilesToolState {
   searchHits: readonly FilesPanelHit[] | null;
   searchTruncated: boolean;
   creating: { dir: boolean; name: string } | null;
-  preview: { path: string; name: string; kind: string; snippet: string; dataUrl?: string } | null;
   notice: { text: string; tone: 'info' | 'ok' | 'warn' | 'err' } | null;
   loading: boolean;
   seq: number;
-  previewSeq: number;
   disposed: boolean;
 }
 
@@ -74,11 +70,9 @@ interface FilesToolContext {
   readonly hitsHost: HTMLElement;
   readonly treeEmptyHost: HTMLElement;
   readonly treeWrap: HTMLElement;
-  readonly previewHost: HTMLElement;
   paintAll: () => void;
   refreshRoot: () => Promise<void>;
   loadDir: (dirPath: string) => Promise<void>;
-  previewFile: (filePath: string) => Promise<void>;
   openInEditor: (filePath: string) => void;
   runSearch: () => Promise<void>;
   submitCreate: () => Promise<void>;
@@ -223,32 +217,6 @@ function paintSearchHits(tc: FilesToolContext): void {
   );
 }
 
-function paintPreview(tc: FilesToolContext): void {
-  const { ctx, state, previewHost } = tc;
-  if (!state.preview) {
-    render(nothing, previewHost);
-    return;
-  }
-  const p = state.preview;
-  render(
-    html`<div class="fh-files-preview-head">
-        <span class="fh-files-preview-name" title=${p.path}>${p.name}</span>
-        <button
-          type="button"
-          class="fh-btn fh-btn--primary"
-          data-files-preview-open=${p.path}
-          @click=${() => tc.openInEditor(p.path)}
-        >${ctx.i18n.t('files.openInEditor')}</button>
-      </div>
-      ${p.kind === 'image' && p.dataUrl
-        ? html`<img class="fh-files-preview-img" src=${p.dataUrl} alt=${p.name} />`
-        : p.kind === 'text'
-          ? html`<pre class="fh-files-preview-code">${p.snippet}</pre>`
-          : renderEmptyState({ title: ctx.i18n.t('files.cannotShow') })}`,
-    previewHost,
-  );
-}
-
 function syncTree(tc: FilesToolContext): void {
   const { ctx, state, tree, treeEmptyHost, treeWrap } = tc;
   if (!isFilesFeatureEnabled(tc.deps)) {
@@ -351,36 +319,6 @@ async function loadFilesDir(tc: FilesToolContext, dirPath: string): Promise<void
   }
 }
 
-async function loadFilePreview(tc: FilesToolContext, filePath: string): Promise<void> {
-  const { state, deps, http, ctx } = tc;
-  const topicId = state.topicId;
-  if (!topicId || !isFilesFeatureEnabled(deps)) return;
-  const mine = ++state.previewSeq;
-  try {
-    const res = await http.get('read', { topic: topicId, path: filePath });
-    if (state.disposed || mine !== state.previewSeq) return;
-    if (!res.ok) {
-      state.notice = { text: fileErrorMessage(ctx, res, res.body), tone: 'err' };
-      tc.paintAll();
-      return;
-    }
-    const file = res.body as PartialFilesPanelFile;
-    const snippet = toEditorDoc(file.text || '').split('\n').slice(0, 40).join('\n');
-    state.preview = {
-      path: file.path || filePath,
-      name: file.name || baseName(filePath),
-      kind: file.kind || '',
-      snippet,
-      dataUrl: file.dataUrl,
-    };
-    paintPreview(tc);
-  } catch {
-    if (state.disposed || mine !== state.previewSeq) return;
-    state.notice = { text: ctx.i18n.t('common.reachDaemonError'), tone: 'err' };
-    tc.paintAll();
-  }
-}
-
 async function runFilesSearch(tc: FilesToolContext): Promise<void> {
   const { state, http, ctx } = tc;
   const q = state.searchQuery.trim();
@@ -420,10 +358,8 @@ function bindFilesTopic(tc: FilesToolContext, topic: TopicInfo | undefined): voi
   state.searchQuery = '';
   state.searchHits = null;
   state.creating = null;
-  state.preview = null;
   state.notice = null;
   state.seq += 1;
-  state.previewSeq += 1;
   if (!nextId || !isFilesFeatureEnabled(deps)) {
     state.loading = false;
     tc.paintAll();
@@ -492,7 +428,6 @@ function createFilesTreeController(
   callbacks: {
     openInEditor: (filePath: string) => void;
     loadDir: (dirPath: string) => void;
-    previewFile: (filePath: string) => void;
   },
 ): TreeController<FileTreeItemData> {
   return createTree<FileTreeItemData>(
@@ -504,19 +439,6 @@ function createFilesTreeController(
       renderNode: (node: TreeNode<FileTreeItemData>) => html`
         ${renderIcon(node.icon, 'fh-tree-icon')}
         <span class="fh-tree-label">${node.label}</span>
-        ${node.data && !node.data.dir
-          ? html`<button
-              type="button"
-              class="fh-btn fh-btn--ghost fh-btn--icon fh-files-open-btn"
-              data-files-open-editor=${node.data.path}
-              title=${ctx.i18n.t('files.openInEditor')}
-              aria-label=${ctx.i18n.t('files.openInEditor')}
-              @click=${(ev: MouseEvent) => {
-                ev.stopPropagation();
-                if (node.data) callbacks.openInEditor(node.data.path);
-              }}
-            >${renderIcon(icon('pencil'), 'fh-icon')}</button>`
-          : nothing}
         ${node.data?.gitStatus
           ? html`<span
               class=${`fh-files-git fh-files-git--${gitBadgeClass(node.data.gitStatus)}`}
@@ -538,7 +460,7 @@ function createFilesTreeController(
         }
         state.selectedPath = node.data.path;
         state.currentDir = dirOf(node.data.path) || state.root;
-        callbacks.previewFile(node.data.path);
+        callbacks.openInEditor(node.data.path);
       },
     },
     doc,
@@ -558,11 +480,9 @@ function createInitialToolState(): FilesToolState {
     searchHits: null,
     searchTruncated: false,
     creating: null,
-    preview: null,
     notice: null,
     loading: false,
     seq: 0,
-    previewSeq: 0,
     disposed: false,
   };
 }
@@ -589,9 +509,7 @@ export function createFilesToolPanel(
   treeEmptyHost.className = 'fh-files-tree-empty';
   const treeWrap = doc.createElement('div');
   treeWrap.className = 'fh-files-tree-wrap';
-  const previewHost = doc.createElement('div');
-  previewHost.className = 'fh-files-preview';
-  element.append(headerHost, noticeHost, hitsHost, treeEmptyHost, treeWrap, previewHost);
+  element.append(headerHost, noticeHost, hitsHost, treeEmptyHost, treeWrap);
 
   const state = createInitialToolState();
 
@@ -616,7 +534,6 @@ export function createFilesToolPanel(
     createFilesTreeController(ctx, doc, state, {
       openInEditor,
       loadDir: (dirPath) => void loadFilesDir(tc, dirPath),
-      previewFile: (filePath) => void loadFilePreview(tc, filePath),
     }),
   );
   treeWrap.appendChild(tree.el);
@@ -634,7 +551,6 @@ export function createFilesToolPanel(
     hitsHost,
     treeEmptyHost,
     treeWrap,
-    previewHost,
     paintAll: () => {
       if (state.disposed) return;
       paintToolHeader(tc);
@@ -644,7 +560,6 @@ export function createFilesToolPanel(
       );
       paintSearchHits(tc);
       syncTree(tc);
-      paintPreview(tc);
     },
     loadDir: (dirPath: string) => loadFilesDir(tc, dirPath),
     refreshRoot: async (): Promise<void> => {
@@ -660,7 +575,6 @@ export function createFilesToolPanel(
         await revealFileInTree(tc, pending);
       }
     },
-    previewFile: (filePath: string) => loadFilePreview(tc, filePath),
     openInEditor,
     runSearch: () => runFilesSearch(tc),
     submitCreate: () => submitCreateEntry(tc),
@@ -691,13 +605,11 @@ export function createFilesToolPanel(
       if (state.disposed) return;
       state.disposed = true;
       state.seq += 1;
-      state.previewSeq += 1;
       store.dispose();
       render(nothing, headerHost);
       render(nothing, noticeHost);
       render(nothing, hitsHost);
       render(nothing, treeEmptyHost);
-      render(nothing, previewHost);
       element.remove();
     },
   };

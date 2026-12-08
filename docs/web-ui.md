@@ -649,8 +649,8 @@ ttyd -i ~/.config/fleetherd/webui-term-web.sock -b /term -W -a -O \
 Turned on, the left activity bar grows **Files** (on a phone, a tab of the left drawer's bottom
 bar): a file browser and editor for the machine the topic's agent runs on — this one, or a remote
 host, whichever the topic uses — that follows you from topic to topic. The side bar holds a filename
-search over the project and a directory tree that expands as you open it; a file you pick is
-previewed under the tree, and **Open in editor** opens it in the editor area. Inside a git repository,
+search over the project and a directory tree that expands as you open it; a file you click opens
+in the editor area at once, or comes to the front if it is already open there. Inside a git repository,
 changed files and directories in the tree carry git status badges (`M`, `A`, `?`, etc.) so modified
 and untracked entries stand out while browsing. Files up to 1 MiB of
 UTF-8 text are editable; images (PNG, JPEG, GIF, WebP, up to 5 MiB) are shown, and anything else
