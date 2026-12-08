@@ -49,6 +49,7 @@ const GATEWAY_QUERY_KINDS = {
   'schedule-add': true,
   'schedule-edit': true,
   'schedule-list': true,
+  'schedule-log': true,
   'schedule-op': true,
   'reload-config': true,
   'pod-list': true,
@@ -266,6 +267,7 @@ export class DaemonReverse {
       case 'schedule-add':
       case 'schedule-edit':
       case 'schedule-list':
+      case 'schedule-log':
       case 'schedule-op':
         return this.handleScheduleQuery(action, address, id);
       case 'reload-config':
@@ -304,7 +306,7 @@ export class DaemonReverse {
   }
 
   private async handleScheduleQuery(
-    action: Extract<GatewayQuery, { kind: 'schedule-add' | 'schedule-edit' | 'schedule-list' | 'schedule-op' }>,
+    action: Extract<GatewayQuery, { kind: 'schedule-add' | 'schedule-edit' | 'schedule-list' | 'schedule-log' | 'schedule-op' }>,
     address: ConversationAddress,
     caller: ConversationId | undefined
   ): Promise<unknown> {
@@ -327,6 +329,8 @@ export class DaemonReverse {
       }
       case 'schedule-list':
         return schedules.list(caller, action.id);
+      case 'schedule-log':
+        return schedules.readLog(action.id, action.run);
       case 'schedule-op':
         if (action.op === 'run' && action.waitMs !== undefined) return schedules.runTask(action.id, caller, action.waitMs);
         return { task: schedules.op(action.id, action.op, caller) };

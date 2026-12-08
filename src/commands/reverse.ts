@@ -8,6 +8,7 @@ import type {
   IpcAction,
   ListChannelsResult,
   ScheduleListResult,
+  ScheduleLogResult,
   ScheduleRunView,
   ScheduleTaskView,
   SessionListResult,
@@ -346,6 +347,21 @@ function renderScheduleList(data: unknown): string {
   });
 }
 
+/** schedule-log: metadata header followed by the run's verbatim log output (or why none exists). */
+function renderScheduleLog(data: unknown): string {
+  const result = data as ScheduleLogResult | undefined;
+  if (!result) return toon({ ok: true });
+  const header = [
+    `task: #${result.id} ${result.name}`,
+    `run: ${result.run}/${result.total} · ${result.at} · ${result.status}${result.took ? ` · ${result.took}` : ''}${result.exitCode !== undefined ? ` · exit ${result.exitCode}` : ''}`,
+    ...(result.error ? [`error: ${result.error}`] : []),
+    ...(result.log ? [`log: ${result.log}${result.bytes !== undefined ? ` (${result.bytes} bytes)` : ''}`] : []),
+    ...(result.note ? [`note: ${result.note}`] : []),
+  ];
+  if (!result.content) return header.join('\n');
+  return [...header, '', result.content].join('\n');
+}
+
 /**
  * sessions search: one row per hit, with the ids that take the agent to the next step. A hit
  * without its conversation id would only be a tease — the excerpt is where to look, and the id
@@ -564,6 +580,7 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'schedule-edit': renderScheduleTask,
   'schedule-op': renderScheduleTask,
   'schedule-list': renderScheduleList,
+  'schedule-log': renderScheduleLog,
   // Already a sentence written for a person (it is also the reply to /reload in chat).
   'reload-config': (data) => (data as { summary?: string } | undefined)?.summary ?? '',
   'pod-add': (data) => (data as { summary?: string } | undefined)?.summary ?? '',

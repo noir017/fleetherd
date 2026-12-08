@@ -94,6 +94,10 @@ export function runBashCommand(opts: {
   }
   const logFile = openLog(opts.logDir, opts.stamp);
   const log = logFile ? fs.createWriteStream(logFile, { mode: 0o600 }) : undefined;
+  let logFailed = false;
+  log?.on('error', () => {
+    logFailed = true;
+  });
   const env: Record<string, string | undefined> = { ...(opts.env ?? process.env) };
   deleteEnv(env, 'TURN_TOKEN');
 
@@ -111,7 +115,7 @@ export function runBashCommand(opts: {
       settled = true;
       for (const undo of cleanups) undo();
       log?.end();
-      resolve({ ...r, tail: tail.toString('utf8'), bytes, timedOut, aborted, ...(logFile ? { logFile } : {}) });
+      resolve({ ...r, tail: tail.toString('utf8'), bytes, timedOut, aborted, ...(logFile && !logFailed ? { logFile } : {}) });
     };
 
     let child: ReturnType<typeof spawn>;
@@ -224,9 +228,11 @@ export async function runRemoteBashCommand(
     return { exitCode: null, timedOut: false, aborted, tail: '', bytes: 0, ...(aborted ? {} : { spawnError: e instanceof Error ? e.message : String(e) }) };
   }
   const logFile = openLog(opts.logDir, opts.stamp);
+  let wroteLog = false;
   if (logFile) {
     try {
       fs.writeFileSync(logFile, r.output, { mode: 0o600 });
+      wroteLog = true;
     } catch (e) {
       console.warn(`[schedule] cannot write ${logFile}: ${e instanceof Error ? e.message : e}`);
     }
@@ -238,7 +244,7 @@ export async function runRemoteBashCommand(
     aborted: r.cancelled === true,
     tail,
     bytes: r.output.length,
-    ...(logFile ? { logFile } : {}),
+    ...(logFile && wroteLog ? { logFile } : {}),
     ...(r.spawnError ? { spawnError: r.spawnError } : {}),
   };
 }

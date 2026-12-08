@@ -198,6 +198,7 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('schedule-list'), id: z.string().min(1).optional() }).strict(),
+  z.object({ kind: z.literal('schedule-log'), id: z.string().min(1), run: z.number().int().positive().max(1000).optional() }).strict(),
   // About the whole deployment: no target, so no channelId.
   z.object({ kind: z.literal('reload-config') }).strict(),
   // The hosts (pods) agents run on (daemon/pod-admin.ts). The daemon validates the values in full;
@@ -463,6 +464,7 @@ export type IpcAction =
       wakePrompt?: string;
     }
   | { kind: 'schedule-list'; id?: string }
+  | { kind: 'schedule-log'; id: string; run?: number }
   | { kind: 'reload-config' }
   | { kind: 'pod-list' }
   | { kind: 'pod-add'; name: string; ssh: string; hostKey: string }
@@ -665,6 +667,24 @@ export interface ScheduleTaskView {
 /** Response body for schedule-list. */
 export interface ScheduleListResult {
   tasks: ScheduleTaskView[];
+}
+
+/** Response body for `schedule log <id> [--run <n>]`. */
+export interface ScheduleLogResult {
+  id: string;
+  name: string;
+  run: number;
+  total: number;
+  at: string;
+  status: string;
+  took: string;
+  exitCode?: number;
+  error?: string;
+  log?: string;
+  bytes?: number;
+  truncated?: boolean;
+  content?: string;
+  note?: string;
 }
 
 /**

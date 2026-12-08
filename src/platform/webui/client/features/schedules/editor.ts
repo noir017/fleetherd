@@ -378,6 +378,8 @@ function renderViewContent(
   busy: boolean,
   runFilter: RunStatusFilter,
   onRunFilterChange: (next: RunStatusFilter) => void,
+  expandedRuns: ReadonlySet<string>,
+  onToggleRunOutput: (key: string) => void,
   onAction: (action: 'edit' | 'pause' | 'resume' | 'run' | 'remove') => void,
   onRemoveTag: (tag: string) => void,
   onAddTags: (raw: string, input: HTMLInputElement) => void,
@@ -412,8 +414,11 @@ function renderViewContent(
       ctx,
       runs: detail.runs,
       filter: runFilter,
+      taskId: t.id,
       topics,
+      expandedRuns,
       onFilterChange: onRunFilterChange,
+      onToggleRunOutput,
       onOpenTopic,
     })}
   </div>`;
@@ -905,6 +910,7 @@ class ScheduleEditor implements ScheduleEditorController {
   private _preset: QuickPresetState = { kind: 'daily', time: '09:00', dow: '1', every: 30, unit: 'm' };
   private _notice: EditorNotice | null = null;
   private _runFilter: RunStatusFilter = 'all';
+  private _expandedRuns = new Set<string>();
   private _saving = false;
   private _seq = 0;
   private _disposed = false;
@@ -1012,6 +1018,7 @@ class ScheduleEditor implements ScheduleEditorController {
       this._detail = null;
       this._formValues = null;
       this._runFilter = 'all';
+      this._expandedRuns.clear();
     }
     this._paint();
     if (this._mode === 'new') void this._loadNewForm();
@@ -1284,6 +1291,12 @@ class ScheduleEditor implements ScheduleEditorController {
       this._runFilter,
       (next) => {
         this._runFilter = next;
+        this._paint();
+      },
+      this._expandedRuns,
+      (key) => {
+        if (this._expandedRuns.has(key)) this._expandedRuns.delete(key);
+        else this._expandedRuns.add(key);
         this._paint();
       },
       (act) => this._handleViewAction(act),

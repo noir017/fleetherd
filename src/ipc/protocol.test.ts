@@ -40,6 +40,8 @@ describe('parseIpcRequest — valid requests round-trip', () => {
     { kind: 'schedule-edit', id: 'a1b2c3', session: 'daily', channelId: 'tg:-100/7', prompt: 'brief' },
     { kind: 'schedule-list' },
     { kind: 'schedule-list', id: 'a1b2c3' },
+    { kind: 'schedule-log', id: 'a1b2c3' },
+    { kind: 'schedule-log', id: 'a1b2c3', run: 2 },
     { kind: 'schedule-op', id: 'a1b2c3', op: 'remove' },
     { kind: 'schedule-op', id: 'a1b2c3', op: 'run', waitMs: MAX_RUN_WAIT_MS },
     { kind: 'task-agents', agent: 'gt' },

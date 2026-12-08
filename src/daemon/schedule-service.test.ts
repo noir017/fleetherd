@@ -885,4 +885,203 @@ describe('ScheduleService waking bash tasks', () => {
     expect(openedTopics).toHaveLength(1);
     expect(woken).toHaveLength(2);
   });
+
+  it('records log stamp and 2KB-capped UTF-8 tail on bash runs including --notify never, and omits them on agent runs', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-sched-out-'));
+    const store = new ScheduleStore(path.join(dir, 'schedules.json'));
+    const runsDir = path.join(dir, 'runs');
+    const webPlatform = {
+      id: 'web',
+      type: 'webui' as const,
+      capabilities: { thread: true, createThread: true },
+      topics: { hasThread: () => true },
+      sendMessage: async (address: { channel: string; thread?: string }) => ({ address, messageId: 'm1' }),
+      sendFile: async (address: { channel: string; thread?: string }) => ({ address, messageId: 'f1' }),
+    };
+    const registry = {
+      conversationAt: () => ({ key: 'web#main#t0', agent: 'cc' }),
+      boundAgentOf: () => 'cc',
+      laneFor: () => undefined,
+      platformFor: () => 'web',
+      workdirOf: () => dir,
+      openScheduledConversation: async () => ({ key: 'web#main#sched-1', address: { channel: 'main', thread: 'sched-1' }, ephemeral: false }),
+      releaseScheduled: () => {},
+      scheduledModelProblem: async () => undefined,
+      applyScheduledModel: async () => undefined,
+      runScheduledPrompt: async () => 'ok' as const,
+    };
+    const config = parseConfig({
+      platforms: { web: { type: 'webui', token: 'w' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    const service = new ScheduleService(
+      config,
+      new Map([['web', webPlatform as never]]),
+      registry as never,
+      { now: () => NOW, schedule: () => () => {} },
+      store,
+      runsDir
+    );
+
+    // 1) Silent failing bash run (--notify never): still records log stamp and tail.
+    const silentBash = await service.addFromPanel(
+      { cron: '*/10 * * * *', bash: 'echo "probe failed: timeout" >&2; exit 1', notify: 'never' },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+    await service.runTask(silentBash.id, undefined, 5_000);
+    const silentRec = store.get(silentBash.id)!.history?.[0];
+    expect(silentRec?.status).toBe('failed');
+    expect(silentRec?.exitCode).toBe(1);
+    expect(silentRec?.tail).toBe('probe failed: timeout');
+    expect(silentRec?.log).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/);
+    const logPath = path.join(runsDir, silentBash.id, `${silentRec!.log}.log`);
+    expect(fs.readFileSync(logPath, 'utf8')).toContain('probe failed: timeout');
+
+    // 2) Long UTF-8 output is capped at 2048 bytes in schedules.json, while full log is on disk.
+    const bigBash = await service.addFromPanel(
+      { cron: '0 8 * * *', bash: 'node -e \'process.stdout.write("前" + "测".repeat(1200) + "TAIL_END")\'', notify: 'never' },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+    await service.runTask(bigBash.id, undefined, 5_000);
+    const bigRec = store.get(bigBash.id)!.history?.[0];
+    expect(bigRec?.tail).toBeDefined();
+    expect(Buffer.byteLength(bigRec!.tail!, 'utf8')).toBeLessThanOrEqual(2048);
+    expect(bigRec!.tail!).toMatch(/TAIL_END$/);
+    expect(bigRec!.tail!).not.toContain('\uFFFD');
+    const bigLog = fs.readFileSync(path.join(runsDir, bigBash.id, `${bigRec!.log}.log`), 'utf8');
+    expect(bigLog.startsWith('前')).toBe(true);
+    expect(bigLog.endsWith('TAIL_END')).toBe(true);
+
+    // 3) Agent run does not record log or tail.
+    const agentTask = await service.addFromPanel(
+      { cron: '0 8 * * *', prompt: 'hello', agent: 'cc', session: 'new' },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+    await service.runTask(agentTask.id, undefined, 5_000);
+    const agentRec = store.get(agentTask.id)!.history?.[0];
+    expect(agentRec?.status).toBe('ok');
+    expect(agentRec?.log).toBeUndefined();
+    expect(agentRec?.tail).toBeUndefined();
+  });
+
+  it('readLog returns full log, truncates oversized logs, and explains missing/rotated/agent/skipped runs', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-sched-log-'));
+    const store = new ScheduleStore(path.join(dir, 'schedules.json'));
+    const runsDir = path.join(dir, 'runs');
+    const webPlatform = {
+      id: 'web',
+      type: 'webui' as const,
+      capabilities: { thread: true, createThread: true },
+      topics: { hasThread: () => true },
+      sendMessage: async (address: { channel: string; thread?: string }) => ({ address, messageId: 'm1' }),
+      sendFile: async (address: { channel: string; thread?: string }) => ({ address, messageId: 'f1' }),
+    };
+    const registry = {
+      conversationAt: () => ({ key: 'web#main#t0', agent: 'cc' }),
+      boundAgentOf: () => 'cc',
+      laneFor: () => undefined,
+      platformFor: () => 'web',
+      workdirOf: () => dir,
+      openScheduledConversation: async () => ({ key: 'web#main#sched-1', address: { channel: 'main', thread: 'sched-1' }, ephemeral: false }),
+      releaseScheduled: () => {},
+      scheduledModelProblem: async () => undefined,
+      applyScheduledModel: async () => undefined,
+      runScheduledPrompt: async () => 'ok' as const,
+    };
+    const config = parseConfig({
+      platforms: { web: { type: 'webui', token: 'w' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    let now = NOW;
+    const service = new ScheduleService(
+      config,
+      new Map([['web', webPlatform as never]]),
+      registry as never,
+      { now: () => now, schedule: () => () => {} },
+      store,
+      runsDir
+    );
+
+    const bashTask = await service.addFromPanel(
+      { cron: '*/10 * * * *', bash: 'echo "run-one-line"', notify: 'never' },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+    await service.runTask(bashTask.id, undefined, 5_000);
+    now += 60_000;
+    await service.runTask(bashTask.id, undefined, 5_000);
+
+    // Default run=1 returns latest full log; run=2 returns older run.
+    const latest = service.readLog(bashTask.id);
+    expect(latest.run).toBe(1);
+    expect(latest.total).toBe(2);
+    expect(latest.content).toContain('run-one-line');
+    expect(latest.truncated).toBeUndefined();
+
+    const second = service.readLog(bashTask.id, 2);
+    expect(second.run).toBe(2);
+    expect(second.content).toContain('run-one-line');
+
+    // Oversized log (>64KB) returns the tail with truncated=true and a note.
+    const hugeLogPath = path.join(runsDir, bashTask.id, `${latest.log!}.log`);
+    fs.writeFileSync(hugeLogPath, `${'A'.repeat(70_000)}END_MARKER`);
+    const huge = service.readLog(bashTask.id, 1);
+    expect(huge.truncated).toBe(true);
+    expect(huge.content).toMatch(/END_MARKER$/);
+    expect(huge.note).toMatch(/truncated/i);
+
+    // Rotated (deleted) log file explains why and falls back to saved tail.
+    fs.rmSync(hugeLogPath);
+    const rotated = service.readLog(bashTask.id, 1);
+    expect(rotated.note).toMatch(/rotated out/i);
+    expect(rotated.content).toBe('run-one-line');
+
+    // Missed/skipped run explains why no log exists.
+    const current = store.get(bashTask.id)!;
+    store.put({
+      ...current,
+      history: [{ at: now + 60_000, status: 'missed', error: 'the gateway was not running at the time' }, ...(current.history ?? [])],
+    });
+    const missed = service.readLog(bashTask.id, 1);
+    expect(missed.content).toBeUndefined();
+    expect(missed.note).toMatch(/missed/);
+
+    // Agent task explains why no bash log exists.
+    const agentTask = await service.addFromPanel(
+      { cron: '0 8 * * *', prompt: 'hi', agent: 'cc', session: 'new' },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+    await service.runTask(agentTask.id, undefined, 5_000);
+    const agentLog = service.readLog(agentTask.id);
+    expect(agentLog.content).toBeUndefined();
+    expect(agentLog.note).toMatch(/agent task/i);
+
+    // Out-of-range --run throws.
+    expect(() => service.readLog(bashTask.id, 99)).toThrow(/between 1 and/);
+
+    // Direct readRunLogFile security checks:
+    // 1) Recorded log with file on disk succeeds.
+    const validStamp = second.log!;
+    expect(service.readRunLogFile(bashTask.id, validStamp)).toMatchObject({ ok: true });
+
+    // 2) Path traversal / invalid stamp is rejected.
+    expect(service.readRunLogFile(bashTask.id, '../etc/passwd')).toMatchObject({ ok: false, reason: 'invalid' });
+
+    // 3) Unrecorded stamp is refused even when a matching file exists on disk.
+    const strayStamp = '2026-11-01T00-00-00-000Z';
+    fs.writeFileSync(path.join(runsDir, bashTask.id, `${strayStamp}.log`), 'unrecorded secret\n');
+    expect(service.readRunLogFile(bashTask.id, strayStamp)).toMatchObject({ ok: false, reason: 'not-found' });
+
+    // 4) Rotated (deleted) recorded stamp reports reason='rotated'.
+    expect(service.readRunLogFile(bashTask.id, latest.log!)).toMatchObject({ ok: false, reason: 'rotated' });
+
+    // 5) Symlink pointing outside <runsDir>/<id>/ is refused.
+    const outside = path.join(dir, 'outside.txt');
+    fs.writeFileSync(outside, 'outside secret\n');
+    const targetLog = path.join(runsDir, bashTask.id, `${validStamp}.log`);
+    fs.rmSync(targetLog);
+    fs.symlinkSync(outside, targetLog);
+    expect(service.readRunLogFile(bashTask.id, validStamp)).toMatchObject({ ok: false, reason: 'invalid' });
+  });
 });

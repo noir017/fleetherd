@@ -120,6 +120,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       '--channel is where output goes (ids from `fleetherd channels`); default this conversation. On edit it moves the task there.',
       'A run missed while the gateway was down is made once if it is less than an hour late, otherwise recorded as missed. A run that comes due while the previous one is still going is skipped. A run that is missed, skipped or fails says so in the conversation it posts to, once per reason — silence now means it ran.',
       '`add` and `show` print the task id; `list` shows every task with its next run and last result; `show` also prints the last 20 runs with their time, result, duration and the topic each output went to; pause / resume / run / rm take the id.',
+      '`log <id> [--run <n>]` prints the full log of a bash run (n=1 is the latest run, the default; large logs show the end with a truncation note; runs without a log explain why).',
       '`run <id>` runs it once, now, without touching its schedule; `--wait` waits for it to end and prints the result (status, exit code, duration) instead of making you poll. `--wait 30m` waits that long; it gives up after 10m by default and says the run is still going. A wait is at most 1h, and at least 1s.',
       '--tag labels a task for the web UI\'s task list: one comma-separated list, at most 5 tags of up to 24 characters each. A tag is letters (Chinese included), digits and - _ . / — no spaces or commas; it is trimmed and lowercased. edit replaces the whole set; --tag "" clears it.',
       '`edit <id> [options]` changes a task in place, with any option add takes: --prompt on a --bash task makes it a prompt task (and --bash the reverse), --session changes the mode, --channel moves where it posts. What is not given stays, where the task\'s new shape still has a place for it: a task turned into a fixed session drops its own --cwd and --model (its topic\'s apply), and one turned into --bash drops its agent and model. The id, the tags, the run count, the history and the last result stay; the next run is recomputed from now under a new time rule. A task that becomes a fixed session, or moves to another conversation as one, gets 24h from the edit; one that stays in its conversation keeps its window. The gateway posts the updated card where it posts now, and where it posted before when --channel moved it. A daily task whose agent, directory or target changes opens a new topic for the rest of today; the day\'s earlier topic is left as it is.',
@@ -668,6 +669,7 @@ function sessionOf(opts: Record<string, unknown>): 'fixed' | 'new' | 'daily' | u
 
 function buildScheduleAdd(opts: Record<string, unknown>): IpcAction {
   if (opts.wait !== undefined) throw new Error('--wait only applies to `schedule run`');
+  if (opts.run !== undefined) throw new Error('--run only applies to `schedule log`');
   checkHostCwd(opts);
   const session = sessionOf(opts);
   return {
@@ -704,6 +706,7 @@ function buildScheduleAdd(opts: Record<string, unknown>): IpcAction {
  */
 function buildScheduleEdit(p: string[], opts: Record<string, unknown>): IpcAction {
   if (opts.wait !== undefined) throw new Error('--wait only applies to `schedule run`');
+  if (opts.run !== undefined) throw new Error('--run only applies to `schedule log`');
   checkHostCwd(opts);
   const taskId = p[1]?.replace(/^#/, '');
   if (!taskId) throw new Error('schedule edit needs a task id (`fleetherd schedule list` shows them)');
@@ -767,6 +770,8 @@ function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
       return { kind: 'schedule-list' };
     case 'show':
       return { kind: 'schedule-list', id: id() };
+    case 'log':
+      return buildScheduleLog(id(), opts);
     case 'pause':
     case 'resume':
       return { kind: 'schedule-op', id: id(), op: action };
@@ -779,8 +784,14 @@ function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
     case 'delete':
       return { kind: 'schedule-op', id: id(), op: 'remove' };
     default:
-      throw new Error(`unknown schedule action "${action}"; use add | list | show | edit | pause | resume | run | rm`);
+      throw new Error(`unknown schedule action "${action}"; use add | list | show | log | edit | pause | resume | run | rm`);
   }
+}
+
+function buildScheduleLog(id: string, opts: Record<string, unknown>): IpcAction {
+  const run = typeof opts.run === 'number' ? opts.run : undefined;
+  if (run !== undefined && run < 1) throw new Error('--run must be a positive integer (1 = latest run)');
+  return { kind: 'schedule-log', id, ...(run !== undefined ? { run } : {}) };
 }
 
 /**
@@ -800,6 +811,7 @@ function sessionsReply(session: string, opts: Record<string, unknown>): IpcActio
 /** Refuse the add/edit flags — and `--channel` — on an action that has no use for them. */
 function refuseStrayFlags(action: string, opts: Record<string, unknown>): void {
   if (action !== 'run' && opts.wait !== undefined) throw new Error('--wait only applies to `schedule run`');
+  if (action !== 'log' && opts.run !== undefined) throw new Error('--run only applies to `schedule log`');
   const stray = SCHEDULE_ADD_KEYS.find((k) => opts[k] !== undefined);
   if (stray) throw new Error(`--${flagName(stray)} only applies to \`schedule add\` and \`schedule edit\``);
   if (str(opts.channel) !== undefined) {
@@ -1264,7 +1276,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     usage: 'schedule <action> [id]',
     topic: 'schedule',
     description:
-      'Scheduled tasks kept by the gateway (they survive restarts): add | list | show <id> | edit <id> [options] | pause <id> | resume <id> | run <id> [--wait] | rm <id>',
+      'Scheduled tasks kept by the gateway (they survive restarts): add | list | show <id> | log <id> [--run <n>] | edit <id> [options] | pause <id> | resume <id> | run <id> [--wait] | rm <id>',
     stdin: [{ kind: 'option', key: 'prompt', flag: '--prompt', actions: ['add', 'edit'] }],
     options: [
       {
@@ -1317,6 +1329,11 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
         flags: '--wait [duration]',
         description: `run only: wait for the run to end and print its result (default ${DEFAULT_RUN_WAIT_MS / 60_000}m, at most ${MAX_RUN_WAIT_MS / 60_000}h)`,
         parse: waitArg,
+      },
+      {
+        flags: '--run <n>',
+        description: 'log only: 1-based run index from newest (default 1 = latest)',
+        parse: intArg('--run'),
       },
     ],
     build: buildSchedule,

@@ -180,6 +180,18 @@
 .fh-run-badge--idle{color:var(--fh-fg-dim,var(--dim));background:var(--fh-bg-code,var(--field))}
 .fh-run-summary{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fh-fg,var(--fg))}
 .fh-run-summary.is-error{color:var(--fh-err,var(--err-soft-3))}
+.fh-run-summary-inner{display:flex;align-items:center;gap:8px;min-width:0}
+.fh-run-summary-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fh-run-output-actions{display:inline-flex;align-items:center;gap:6px;flex:none}
+.fh-run-tail-toggle{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border:1px solid var(--fh-line,var(--line));border-radius:3px;background:var(--fh-bg-side,var(--surface));color:var(--fh-fg-dim,var(--dim));font:inherit;font-size:var(--fh-fs-xs);cursor:pointer;white-space:nowrap}
+.fh-run-tail-toggle:hover,.fh-run-tail-toggle.is-open{border-color:var(--fh-accent,var(--accent));color:var(--fh-fg-hi,var(--fg))}
+.fh-run-tail-caret{display:inline-flex;align-items:center}
+.fh-run-tail-caret svg.ic{width:12px;height:12px}
+.fh-run-log-link{font-size:var(--fh-fs-xs);color:var(--fh-accent,var(--accent));text-decoration:none;white-space:nowrap}
+.fh-run-log-link:hover{text-decoration:underline}
+.fh-run-output-row td{padding:0 10px 10px;background:var(--fh-bg-side,var(--surface))}
+.fh-run-output-row:hover{background:var(--fh-bg-side,var(--surface))}
+.fh-run-tail{margin:0;padding:8px 10px;max-height:240px;overflow:auto;border:1px solid var(--fh-line,var(--line));border-radius:4px;background:var(--fh-bg-code,var(--field));color:var(--fh-fg,var(--fg));font-family:"Cascadia Code","JetBrains Mono",Consolas,monospace;font-size:var(--fh-fs-xs);line-height:1.45;white-space:pre-wrap;word-break:break-word}
 .fh-run-session{white-space:nowrap;text-align:right}
 .fh-run-dash{color:var(--fh-fg-dim,var(--dim))}
 

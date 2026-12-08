@@ -2315,6 +2315,55 @@ describe('webui server: traffic', () => {
       expect((await fetch(`${base}/api/schedules/task?id=../x`, { headers: { cookie } })).status).toBe(400);
     });
 
+    it('serves a recorded bash run log as plain text, rejects bad ids/stamps with 400, and reports rotated logs as 404', async () => {
+      const { base, room } = await boot();
+      const cookie = await signIn(base);
+      const stamp = '2026-11-04T02-00-00-000Z';
+      const rotated = '2026-11-01T02-00-00-000Z';
+      const calls: Array<{ id: string; stamp: string }> = [];
+      room.useSchedulePanel({
+        ...NO_DETAIL,
+        list: () => [task],
+        op: () => ({ ok: true, tasks: [task] }),
+        log: (id, s) => {
+          calls.push({ id, stamp: s });
+          if (id === 'a1b2c3' && s === stamp) return { ok: true, content: 'probe failed: connection refused\n' };
+          if (id === 'a1b2c3' && s === rotated) return { ok: false, status: 404, error: 'log file was rotated out' };
+          return { ok: false, status: 404, error: `no recorded log ${s} for #${id}` };
+        },
+      });
+
+      const ok = await fetch(`${base}/api/schedules/log?id=a1b2c3&log=${stamp}`, { headers: { cookie } });
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get('content-type')).toContain('text/plain');
+      expect(ok.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(ok.headers.get('content-disposition')).toBe(`inline; filename="a1b2c3-${stamp}.log"`);
+      expect(await ok.text()).toBe('probe failed: connection refused\n');
+
+      const gone = await fetch(`${base}/api/schedules/log?id=a1b2c3&log=${rotated}`, { headers: { cookie } });
+      expect(gone.status).toBe(404);
+      expect(gone.headers.get('content-type')).toContain('text/plain');
+      expect(await gone.text()).toContain('rotated out');
+
+      const unknown = await fetch(`${base}/api/schedules/log?id=a1b2c3&log=2026-11-02T00-00-00-000Z`, { headers: { cookie } });
+      expect(unknown.status).toBe(404);
+      expect(calls).toHaveLength(3);
+
+      // Bad task ids or non-stamp paths are rejected at the HTTP gate before reaching the panel.
+      for (const q of [
+        `id=../x&log=${stamp}`,
+        `id=a1b2c3&log=../secret`,
+        `id=a1b2c3&log=${stamp}.log`,
+        `id=a1b2c3&log=`,
+        `log=${stamp}`,
+      ]) {
+        const bad = await fetch(`${base}/api/schedules/log?${q}`, { headers: { cookie } });
+        expect(bad.status).toBe(400);
+        expect(bad.headers.get('x-content-type-options')).toBe('nosniff');
+      }
+      expect(calls).toHaveLength(3);
+    });
+
     it('carries an edit through as the fields the page sent, and hands back the refusal in the service words', async () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
@@ -2408,6 +2457,7 @@ describe('webui server: traffic', () => {
       const { base } = await boot();
       expect((await fetch(`${base}/api/schedules`)).status).toBe(401);
       expect((await fetch(`${base}/api/schedules/task?id=a1b2c3`)).status).toBe(401);
+      expect((await fetch(`${base}/api/schedules/log?id=a1b2c3&log=2026-11-04T02-00-00-000Z`)).status).toBe(401);
       const edit = await fetch(`${base}/api/schedules/edit`, {
         method: 'POST',
         headers: JSON_HEADERS,

@@ -1,5 +1,8 @@
 import type { SchedulePanelRun } from '../../../../workbench.js';
-import { html, type TemplateResult } from '../../base/html.js';
+import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+
+import { icon } from '../../../icons.js';
+import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { renderStatusDot } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext, TopicInfo } from '../../plugins/api.js';
@@ -103,15 +106,87 @@ function renderSessionCell(
   return html`<span class="fh-run-dash">\u2014</span>`;
 }
 
+export function runOutputKey(run: SchedulePanelRun, index: number): string {
+  return `${run.at}:${run.log ?? index}`;
+}
+
+export function scheduleLogHref(taskId: string, stamp: string): string {
+  return `/api/schedules/log?id=${encodeURIComponent(taskId)}&log=${encodeURIComponent(stamp)}`;
+}
+
+function renderRunRow(opts: {
+  readonly ctx: PluginContext;
+  readonly run: SchedulePanelRun;
+  readonly index: number;
+  readonly taskId?: string;
+  readonly topics: readonly TopicInfo[];
+  readonly expandedRuns?: ReadonlySet<string>;
+  readonly onToggleRunOutput?: (key: string) => void;
+  readonly onOpenTopic: (id: string) => void;
+}): TemplateResult {
+  const { ctx, run: r, index, taskId, topics, expandedRuns, onToggleRunOutput, onOpenTopic } = opts;
+  const tone = runBadgeTone(r.status);
+  const summary = formatRunSummary(r, ctx);
+  const key = runOutputKey(r, index);
+  const hasTail = Boolean(r.tail);
+  const expanded = hasTail && Boolean(expandedRuns?.has(key));
+  const logHref = taskId && r.log ? scheduleLogHref(taskId, r.log) : '';
+  return html`<tr class="fh-run-row" data-run-status=${r.status}>
+    <td class="fh-run-time">${r.atText}</td>
+    <td class="fh-run-status-cell">
+      <span class=${`fh-run-badge fh-run-badge--${tone}`}>
+        ${renderStatusDot({ status: tone })}
+        <span>${runStatusWord(r.status)}</span>
+      </span>
+    </td>
+    <td class="fh-run-dur">${r.durationMs != null ? formatDuration(r.durationMs) : '\u2014'}</td>
+    <td class=${`fh-run-summary${summary.isError ? ' is-error' : ''}`}>
+      <div class="fh-run-summary-inner">
+        <span class="fh-run-summary-text" title=${summary.text}>${summary.text}</span>
+        ${hasTail || logHref
+          ? html`<span class="fh-run-output-actions">
+              ${hasTail
+                ? html`<button
+                    type="button"
+                    class=${`fh-run-tail-toggle${expanded ? ' is-open' : ''}`}
+                    data-run-output-toggle=${key}
+                    aria-expanded=${expanded ? 'true' : 'false'}
+                    @click=${() => onToggleRunOutput?.(key)}
+                  ><span class="fh-run-tail-caret">${unsafeHTML(icon(expanded ? 'chevronDown' : 'chevronRight'))}</span><span>${ctx.i18n.t('wb.sched.output')}</span></button>`
+                : nothing}
+              ${logHref
+                ? html`<a
+                    class="fh-run-log-link"
+                    data-run-log-link=${r.log!}
+                    href=${logHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >${ctx.i18n.t('wb.sched.fullLog')}</a>`
+                : nothing}
+            </span>`
+          : nothing}
+      </div>
+    </td>
+    <td class="fh-run-session">${renderSessionCell(r, topics, onOpenTopic)}</td>
+  </tr>${expanded
+    ? html`<tr class="fh-run-output-row" data-run-output-for=${key}>
+        <td colspan="5"><pre class="fh-run-tail">${r.tail}</pre></td>
+      </tr>`
+    : nothing}`;
+}
+
 export function renderRunsTableSection(opts: {
   readonly ctx: PluginContext;
   readonly runs: readonly SchedulePanelRun[];
   readonly filter: RunStatusFilter;
+  readonly taskId?: string;
   readonly topics: readonly TopicInfo[];
+  readonly expandedRuns?: ReadonlySet<string>;
   readonly onFilterChange: (next: RunStatusFilter) => void;
+  readonly onToggleRunOutput?: (key: string) => void;
   readonly onOpenTopic: (id: string) => void;
 }): TemplateResult {
-  const { ctx, runs, filter, topics, onFilterChange, onOpenTopic } = opts;
+  const { ctx, runs, filter, taskId, topics, expandedRuns, onFilterChange, onToggleRunOutput, onOpenTopic } = opts;
   const counts = countRunsByStatus(runs);
   const filtered = filterRunsByStatus(runs, filter);
   const tabs = buildFilterTabs(counts, ctx);
@@ -158,22 +233,18 @@ export function renderRunsTableSection(opts: {
                 </tr>
               </thead>
               <tbody>
-                ${filtered.map((r) => {
-                  const tone = runBadgeTone(r.status);
-                  const summary = formatRunSummary(r, ctx);
-                  return html`<tr class="fh-run-row" data-run-status=${r.status}>
-                    <td class="fh-run-time">${r.atText}</td>
-                    <td class="fh-run-status-cell">
-                      <span class=${`fh-run-badge fh-run-badge--${tone}`}>
-                        ${renderStatusDot({ status: tone })}
-                        <span>${runStatusWord(r.status)}</span>
-                      </span>
-                    </td>
-                    <td class="fh-run-dur">${r.durationMs != null ? formatDuration(r.durationMs) : '\u2014'}</td>
-                    <td class=${`fh-run-summary${summary.isError ? ' is-error' : ''}`} title=${summary.text}>${summary.text}</td>
-                    <td class="fh-run-session">${renderSessionCell(r, topics, onOpenTopic)}</td>
-                  </tr>`;
-                })}
+                ${filtered.map((run, index) =>
+                  renderRunRow({
+                    ctx,
+                    run,
+                    index,
+                    taskId,
+                    topics,
+                    expandedRuns,
+                    onToggleRunOutput,
+                    onOpenTopic,
+                  }),
+                )}
               </tbody>
             </table>
           </div>`}

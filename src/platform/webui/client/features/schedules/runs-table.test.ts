@@ -195,4 +195,102 @@ describe('features/schedules run history table', () => {
     events.dispose();
     registry.dispose();
   });
+
+  it('expands bash run tail output inline and links to the full log route', async () => {
+    const registry = new ContributionRegistry();
+    const events = new WebuiEventBus();
+    const storage = new StorageService();
+    const stamp1 = '2026-11-24T08-00-00-000Z';
+    const stamp2 = '2026-11-23T08-00-00-000Z';
+    const bashRuns: SchedulePanelRun[] = [
+      {
+        at: 1700000000000,
+        atText: '2026-11-24 08:00',
+        status: 'failed',
+        durationMs: 250,
+        exitCode: 1,
+        error: 'exit 1',
+        log: stamp1,
+        tail: 'line 1\n<script>alert(1)</script>\nprobe failed on myhost',
+      },
+      {
+        at: 1699990000000,
+        atText: '2026-11-23 08:00',
+        status: 'ok',
+        durationMs: 120,
+        exitCode: 0,
+        log: stamp2,
+      },
+      {
+        at: 1699980000000,
+        atText: '2026-11-22 08:00',
+        status: 'missed',
+        error: 'the gateway was down',
+      },
+    ];
+    const topics: PluginTopicsBridge = {
+      list: () => [],
+      active: () => undefined,
+      open: vi.fn(),
+      insertIntoComposer: vi.fn(),
+    };
+    const api: ApiClient = {
+      get: vi.fn(async () => new Response('{}')),
+      post: vi.fn(async () => new Response('{}')),
+      getJson: async <T>(path: string): Promise<T> => {
+        if (path === '/api/schedules') return { enabled: true, tasks: [SAMPLE_TASK] } as T;
+        if (path.startsWith('/api/schedules/task')) return { ok: true, detail: makeDetail(bashRuns) } as T;
+        throw new Error(`Unexpected GET ${path}`);
+      },
+      postJson: async <T>(): Promise<T> => ({ ok: true }) as T,
+    };
+
+    const manager = new PluginManager({ registry, events, storage, api, topics });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+
+    const editor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(editor.element);
+    editor.init({ id: 'task-1', mode: 'view' }, makePanelInitCtx('schedule:task-1'));
+    await flushMicrotasks();
+
+    const rows = editor.element.querySelectorAll<HTMLTableRowElement>('tbody tr.fh-run-row');
+    expect(rows.length).toBe(3);
+
+    // Row 0 (has tail + log): shows expand button with SVG icon and full-log link; tail starts collapsed.
+    const toggle0 = rows[0]!.querySelector<HTMLButtonElement>('[data-run-output-toggle]')!;
+    expect(toggle0).not.toBeNull();
+    expect(toggle0.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle0.querySelector('svg')).not.toBeNull();
+    const link0 = rows[0]!.querySelector<HTMLAnchorElement>('[data-run-log-link]')!;
+    expect(link0.getAttribute('href')).toBe(`/api/schedules/log?id=task-1&log=${encodeURIComponent(stamp1)}`);
+    expect(editor.element.querySelector('.fh-run-output-row')).toBeNull();
+
+    // Clicking toggle expands the tail row and safely escapes HTML.
+    toggle0.click();
+    const expandedPre = editor.element.querySelector<HTMLPreElement>('.fh-run-output-row .fh-run-tail')!;
+    expect(expandedPre).not.toBeNull();
+    expect(expandedPre.textContent).toBe('line 1\n<script>alert(1)</script>\nprobe failed on myhost');
+    expect(expandedPre.querySelector('script')).toBeNull();
+    expect(editor.element.querySelector('[data-run-output-toggle]')!.getAttribute('aria-expanded')).toBe('true');
+
+    // Clicking again collapses it.
+    editor.element.querySelector<HTMLButtonElement>('[data-run-output-toggle]')!.click();
+    expect(editor.element.querySelector('.fh-run-output-row')).toBeNull();
+
+    // Row 1 (log only, empty output): shows full-log link, no expand toggle.
+    expect(rows[1]!.querySelector('[data-run-output-toggle]')).toBeNull();
+    expect(rows[1]!.querySelector<HTMLAnchorElement>('[data-run-log-link]')!.getAttribute('href')).toBe(
+      `/api/schedules/log?id=task-1&log=${encodeURIComponent(stamp2)}`,
+    );
+
+    // Row 2 (missed run): neither toggle nor log link.
+    expect(rows[2]!.querySelector('[data-run-output-toggle]')).toBeNull();
+    expect(rows[2]!.querySelector('[data-run-log-link]')).toBeNull();
+
+    editor.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });

@@ -339,6 +339,8 @@ describe('schedule <action> [id]', () => {
     [['list'], { kind: 'schedule-list' }],
     [['ls'], { kind: 'schedule-list' }],
     [['show', 'a1b2c3'], { kind: 'schedule-list', id: 'a1b2c3' }],
+    [['log', 'a1b2c3'], { kind: 'schedule-log', id: 'a1b2c3' }],
+    [['log', '#a1b2c3'], { kind: 'schedule-log', id: 'a1b2c3' }],
     [['pause', '#a1b2c3'], { kind: 'schedule-op', id: 'a1b2c3', op: 'pause' }],
     [['resume', 'a1b2c3'], { kind: 'schedule-op', id: 'a1b2c3', op: 'resume' }],
     [['run', 'a1b2c3'], { kind: 'schedule-op', id: 'a1b2c3', op: 'run' }],
@@ -346,6 +348,16 @@ describe('schedule <action> [id]', () => {
     [['delete', 'a1b2c3'], { kind: 'schedule-op', id: 'a1b2c3', op: 'remove' }],
   ])('schedule %j', (positionals, want) => {
     expect(schedule(positionals)).toEqual(want);
+  });
+
+  it('parses schedule log with optional --run and refuses stray flags', () => {
+    expect(schedule(['log', 'a1b2c3'], { run: 3 })).toEqual({ kind: 'schedule-log', id: 'a1b2c3', run: 3 });
+    expect(() => schedule(['log'])).toThrow(/needs a task id/);
+    expect(() => schedule(['log', 'a1b2c3'], { run: 0 })).toThrow(/positive integer/);
+    expect(() => schedule(['list'], { run: 1 })).toThrow(/--run only applies to `schedule log`/);
+    expect(() => schedule(['add'], { cron: '0 8 * * *', bash: 'true', run: 1 })).toThrow(/--run only applies to `schedule log`/);
+    expect(() => schedule(['edit', 'a1b2c3'], { name: 'x', run: 1 })).toThrow(/--run only applies to `schedule log`/);
+    expect(() => schedule(['log', 'a1b2c3'], { wait: 1000 })).toThrow(/--wait only applies to `schedule run`/);
   });
 
   it('builds an edit from its id and options, with no session or channel of its own', () => {

@@ -209,6 +209,8 @@ function panelRun(r: ScheduleRunRecord, tz: string, ctx: PanelDetailContext): Sc
     ...(r.error !== undefined ? { error: r.error } : {}),
     ...(here ? { topic: lane.address.thread } : {}),
     ...(lane && !here ? { where: targetId({ platform: lane.platformId, ...lane.address }) } : {}),
+    ...(r.log !== undefined ? { log: r.log } : {}),
+    ...(r.tail !== undefined ? { tail: r.tail } : {}),
   };
 }
 
