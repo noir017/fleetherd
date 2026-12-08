@@ -28,6 +28,11 @@ All notable changes to this project are documented here. The format is based on
   `--since` read with `--limit` is now a page, oldest first; when more follow, its note says so and
   names the id the next page continues from. `--since` with `--turn`, `--turns` or `--tail` is still
   refused: those read from the newest end.
+- **`task-agents` lists each machine's project directories once, not once per agent.** Every row
+  carried its agent's `dirs`, and the agents of one machine share a root, so the same few dozen
+  names were repeated for each of them: 5.5 KB for 19 agents, most of it repeats. The agent table
+  no longer has the column; a `dirs` table after it gives each machine and root with its
+  directories, merged across that machine's agents.
 
 ## [3.72.0] - 2026-12-08
 

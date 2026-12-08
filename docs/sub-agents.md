@@ -196,7 +196,8 @@ by a restart is handled as any cut-off turn is today.
   models (marking the default), every setting with its values and the agent's note on each, its
   permission level, how many turns are running on it right now, and whether it is waiting out a
   usage limit. It starts a session of that agent to ask — running no prompt — so it takes a few
-  seconds on a cold agent; plain `task-agents` lists every agent from the config alone.
+  seconds on a cold agent; plain `task-agents` lists every agent from the config alone, then each
+  machine's project directories once.
 - With agents on several [machines](remote-hosts.md), a part goes to another machine only when it
   needs that machine; otherwise it stays on the agent's own, which has the same checkouts and tools.
   A part that runs elsewhere shows `@ <host>` on the card.

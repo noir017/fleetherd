@@ -616,14 +616,32 @@ function renderSessionSend(data: unknown): string {
   });
 }
 
-/** task-agents: one row per agent; the directories joined, since a nested list breaks the table. */
+/**
+ * task-agents: one row per agent, then each machine's project directories once.
+ *
+ * The directories used to be a column of every row, and the agents of one machine share a root, so
+ * the same list of a few dozen names was printed once per agent — 5.5 KB for 19 agents, nine tenths
+ * of it repeats. They are listed per machine and root instead, joined into one cell (a nested list
+ * breaks the table).
+ */
 function renderTaskAgents(data: unknown): string {
   const agents = (data as TaskAgentsResult | undefined)?.agents ?? [];
   if (agents.length === 0) return toon({ count: 0, note: 'no agents are configured' });
+  // Merged rather than taken from the first agent: each agent's list is its own top few, and a
+  // name only one of them lists must not be lost.
+  const dirs = new Map<string, { where: string; root: string; dirs: string[] }>();
+  for (const a of agents) {
+    if (a.dirs.length === 0) continue;
+    const key = `${a.where}\n${a.root}`;
+    const group = dirs.get(key) ?? { where: a.where, root: a.root, dirs: [] };
+    for (const d of a.dirs) if (!group.dirs.includes(d)) group.dirs.push(d);
+    dirs.set(key, group);
+  }
   return toon({
-    agents: agents.map((a) => ({ ...a, dirs: a.dirs.join(', ') })),
+    agents: agents.map(({ dirs: _dirs, ...row }) => row),
+    ...(dirs.size > 0 ? { dirs: [...dirs.values()].map((g) => ({ ...g, dirs: g.dirs.join(', ') })) } : {}),
     help: [
-      'task-new [--agent <id>] [--model <id>] [--cwd <dir>] "<the task>" proposes a sub-task; without --agent it uses this conversation\'s agent. --cwd is the root or one of its dirs.',
+      'task-new [--agent <id>] [--model <id>] [--cwd <dir>] "<the task>" proposes a sub-task; without --agent it uses this conversation\'s agent. --cwd is the agent\'s root or one of the dirs listed for its machine (where) and root.',
       'here=true: on the same machine as you — prefer these. Another machine has its own checkouts and tools; use one only when the work needs that machine.',
     ],
   });

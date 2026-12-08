@@ -178,6 +178,26 @@ describe('task-agents output', () => {
     expect(list).toContain('here=true: on the same machine as you');
   });
 
+  it('lists each machine\'s directories once, not once per agent', () => {
+    const row = (id: string, where: string, root: string, dirs: string[]) => ({ id, harness: 'claude', where, here: where === 'box', model: '', root, dirs });
+    const out = renderResult(
+      { kind: 'task-agents' },
+      {
+        agents: [
+          row('cc@box', 'box', '/w', ['alpha', 'beta']),
+          row('oc@box', 'box', '/w', ['alpha', 'beta', 'gamma']),
+          row('cc@far', 'far', '/srv', ['delta']),
+          row('ag@far', 'far', '/other', []),
+        ],
+      }
+    ).stdout;
+    expect(out).toContain('agents[4]{id,harness,where,here,model,root}:');
+    expect(out).toContain('dirs[2]{where,root,dirs}:');
+    expect(out).toContain('box,/w,"alpha, beta, gamma"');
+    expect(out).toContain('far,/srv,delta');
+    expect(out.match(/alpha/g)).toHaveLength(1);
+  });
+
   it('says why the lists are empty when the agent could not be asked', () => {
     const out = renderResult({ kind: 'task-agents', agent: 'gt' }, { ...detail, models: [], settings: [], error: 'no answer in 45s' }).stdout;
     expect(out).toContain('error: no answer in 45s');
