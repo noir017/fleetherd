@@ -128,7 +128,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     // Scheduled is the drawer on the right, opened from the clock at the end of the topic header.
     await page.keyboard.press('Escape');
     await expect(page.locator('.wb-sidebar')).toBeHidden();
-    await expect(page.locator('.wb-stack-tab[data-tab-id="schedules"]')).toHaveCount(0);
+    await expect(page.locator('.wb-sidebar .wb-stack-tab[data-tab-id="schedules"]')).toHaveCount(0);
     await page.locator('.wb-topic-side-btn[data-view-id="schedules"]').click();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
     await expect(page.locator('.wb-secondary .fh-schedules-view .sched-row').first()).toBeVisible();
@@ -136,7 +136,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.new"]')).toBeVisible();
     const titleFit = await page.evaluate(() => {
       const head = document.querySelector<HTMLElement>('.wb-secondary-head')!;
-      const title = head.querySelector<HTMLElement>('.wb-part-tab.is-active')!;
+      const title = head.querySelector<HTMLElement>('.wb-part-title')!;
       const hr = head.getBoundingClientRect();
       const tr = title.getBoundingClientRect();
       return { width: tr.width, inside: tr.left >= hr.left && tr.right <= hr.right + 1 };

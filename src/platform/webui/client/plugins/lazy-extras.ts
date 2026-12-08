@@ -1,4 +1,3 @@
-import { icon } from '../../icons.js';
 import { type Disposable, DisposableStore, toDisposable } from '../base/lifecycle.js';
 import type { ChangesPluginDeps } from '../features/changes/types.js';
 import type { FilesPluginDeps } from '../features/files/types.js';
@@ -561,15 +560,8 @@ export function createLazyChangesPlugin(loader: ExtrasLoader, deps?: ChangesPlug
   return createLazyPluginShell({
     id: 'changes',
     loadPlugin: async () => (await loader())?.createChangesPlugin(deps) ?? null,
-    topicTools: [
-      {
-        id: 'changes',
-        title: tr('git.title'),
-        icon: icon('git'),
-        defaultPart: 'secondary',
-        available: (topic) => Boolean(topic.id && topic.dir?.path),
-      },
-    ],
+    activities: [{ id: 'changes', title: tr('git.title'), icon: 'git', view: 'changes', order: 18 }],
+    views: [{ id: 'changes', title: tr('git.title'), icon: 'git', part: 'secondary' }],
     editors: [{ kind: 'diff', title: (input) => stringField(input, 'path') ?? tr('git.title') }],
     commands: [{ id: 'changes.openDiff' }],
   });
@@ -581,15 +573,9 @@ export function createLazyFilesPlugin(loader: ExtrasLoader, deps?: FilesPluginDe
   return createLazyPluginShell({
     id: 'files',
     loadPlugin: async () => (await loader())?.createFilesPlugin(deps) ?? null,
-    topicTools: [
-      {
-        id: 'files',
-        title: tr('files.title'),
-        icon: icon('folder'),
-        defaultPart: 'secondary',
-        available: (topic) => isEnabled() && Boolean(topic.id && topic.dir?.path),
-      },
-    ],
+    // Security invariant 9: with files.enabled off there is no view and no button.
+    activities: isEnabled() ? [{ id: 'files', title: tr('files.title'), icon: 'folder', view: 'files', order: 15 }] : [],
+    views: [{ id: 'files', title: tr('files.title'), icon: 'folder', part: 'sidebar', when: isEnabled }],
     editors: [{ kind: 'file', title: (input) => stringField(input, 'path') ?? tr('files.title') }],
     commands: [
       { id: 'files.openFile' },

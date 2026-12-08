@@ -179,7 +179,7 @@ test.describe('Web UI external plugins: error isolation', () => {
     await loginViaUi(page, gateway.baseUrl, gateway.secret);
 
     await expect(page.locator('#workbench-root')).toBeVisible();
-    await expect(page.locator('.wb-activity-bar')).toBeVisible();
+    await expect(page.locator('.wb-activity-bar').first()).toBeVisible();
     await expect(page.locator('.wb-sidebar')).toBeVisible();
     await expect(page.locator('.wb-editor-area')).toBeVisible();
     await expect(page.locator('.wb-status-bar')).toBeVisible();

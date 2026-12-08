@@ -323,8 +323,11 @@ export function pruneMissingComponents(
     const kept = part.panels.filter((id) => validPanelIds.has(id));
     const activePanel =
       part.activePanel && kept.includes(part.activePanel) ? part.activePanel : kept[0];
+    // A part whose every panel is gone (a tool that became a view, a feature turned off) would open
+    // empty; the primary side bar is exempt, the topic list is put there at start.
+    const emptied = kept.length === 0 && part.panels.length > 0 && partId !== 'sidebar';
     parts[partId] = {
-      visible: part.visible,
+      visible: part.visible && !emptied,
       size: part.size,
       panels: kept,
       ...(activePanel !== undefined ? { activePanel } : {}),

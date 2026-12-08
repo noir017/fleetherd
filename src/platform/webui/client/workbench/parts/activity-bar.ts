@@ -16,6 +16,10 @@ export interface ActivityBarOptions {
   readonly doc?: Document;
   readonly logoText?: string;
   readonly resolveIcon?: (name: string) => string;
+  /** The primary bar sits at the left edge with the logo; the secondary one mirrors it at the right. */
+  readonly side?: 'primary' | 'secondary';
+  /** Which registered items this bar shows; re-applied by refresh(). */
+  readonly accepts?: (item: ActivityBarItem) => boolean;
 }
 
 interface RegisteredActivity {
@@ -32,6 +36,9 @@ export class ActivityBarPart implements Disposable {
   private readonly _doc: Document;
   private readonly _logoText: string;
   private readonly _resolveIcon: (name: string) => string;
+  private readonly _side: 'primary' | 'secondary';
+  private readonly _accepts: (item: ActivityBarItem) => boolean;
+  private _shownSig = '';
   private readonly _items = new Map<string, RegisteredActivity>();
   private readonly _buttons = new Map<string, HTMLButtonElement>();
   private readonly _disposables = new DisposableStore();
@@ -47,9 +54,12 @@ export class ActivityBarPart implements Disposable {
     this._doc = options.doc ?? document;
     this._logoText = options.logoText ?? 'f';
     this._resolveIcon = options.resolveIcon ?? defaultResolveIcon;
+    this._side = options.side ?? 'primary';
+    this._accepts = options.accepts ?? (() => true);
     this.element = this._doc.createElement('nav');
-    this.element.className = 'wb-activity-bar';
-    this.element.setAttribute('aria-label', 'Activity bar');
+    this.element.className =
+      this._side === 'secondary' ? 'wb-activity-bar wb-activity-bar--secondary' : 'wb-activity-bar';
+    this.element.setAttribute('aria-label', this._side === 'secondary' ? 'Secondary activity bar' : 'Activity bar');
     this._disposables.add(this._onDidSelect);
     this._disposables.add(this._renderDisposables);
     this._render();
@@ -101,8 +111,18 @@ export class ActivityBarPart implements Disposable {
     }
   }
 
+  /** Every registered item, shown here or not. */
   getItems(): readonly ActivityBarItem[] {
     return this._sortedItems().map((e) => e.item);
+  }
+
+  getShownItems(): readonly ActivityBarItem[] {
+    return this._shownItems().map((e) => e.item);
+  }
+
+  /** Re-applies `accepts`, redrawing only when the set of shown items changed. */
+  refresh(): void {
+    if (this._signature(this._shownItems()) !== this._shownSig) this._render();
   }
 
   refreshBadges(): void {
@@ -127,18 +147,28 @@ export class ActivityBarPart implements Disposable {
     });
   }
 
+  private _shownItems(): RegisteredActivity[] {
+    return this._sortedItems().filter((e) => this._accepts(e.item));
+  }
+
+  private _signature(entries: readonly RegisteredActivity[]): string {
+    return entries.map((e) => e.item.id).join(',');
+  }
+
   private _render(): void {
     this._renderDisposables.clear();
     this._buttons.clear();
     this.element.replaceChildren();
 
+    // The secondary bar keeps the logo's room blank, so its items line up with the primary bar's.
     const logo = this._doc.createElement('div');
-    logo.className = 'wb-activity-logo';
+    logo.className = this._side === 'secondary' ? 'wb-activity-logo wb-activity-logo--blank' : 'wb-activity-logo';
     logo.setAttribute('aria-hidden', 'true');
-    logo.textContent = this._logoText;
+    if (this._side === 'primary') logo.textContent = this._logoText;
     this.element.appendChild(logo);
 
-    const sorted = this._sortedItems();
+    const sorted = this._shownItems();
+    this._shownSig = this._signature(sorted);
     const topItems = sorted.filter((e) => (e.item.section ?? 'top') === 'top');
     const bottomItems = sorted.filter((e) => e.item.section === 'bottom');
 

@@ -5,7 +5,7 @@ import { PluginManager } from '../../plugins/host.js';
 import type { TopicInfo } from '../../plugins/api.js';
 import type { ApiClient } from '../../services/api.js';
 import { StorageService } from '../../services/storage.js';
-import { createChangesPlugin, CHANGES_PLUGIN_ID, CHANGES_TOOL_ID } from './plugin.js';
+import { createChangesPlugin, CHANGES_PLUGIN_ID, CHANGES_VIEW_ID } from './plugin.js';
 import { createFilesPlugin, FILES_PLUGIN_ID, FILE_EDITOR_KIND } from '../files/plugin.js';
 import { createTerminalPlugin, TERMINAL_PLUGIN_ID, TERMINAL_TOOL_ID } from '../terminal/plugin.js';
 import { createReaderPlugin, READER_PLUGIN_ID, READER_EDITOR_KIND, READER_OPEN_IMAGE_COMMAND } from '../reader/plugin.js';
@@ -114,9 +114,9 @@ describe('wb2-tools mockup alignment checks', () => {
     manager.register(createChangesPlugin({ fetchFn }), { builtin: true });
     await manager.activate(CHANGES_PLUGIN_ID);
 
-    const panel = registry.getTopicTool(CHANGES_TOOL_ID)!.component();
+    const panel = registry.getView(CHANGES_VIEW_ID)!.component();
     document.body.appendChild(panel.element);
-    panel.init(undefined, makePanelInitCtx('tool:changes'));
+    panel.init(undefined, makePanelInitCtx(CHANGES_VIEW_ID));
     await flushMicrotasks();
 
     // Auto-selects first file inline without opening a separate editor tab.

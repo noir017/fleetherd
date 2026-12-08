@@ -56,8 +56,8 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await page.locator(`#topics .topic-item[data-topic="${topicId}"]`).click();
     await expect(page.locator('#topic-title')).toContainText(TOPIC_TITLE);
 
-    // Open Changes secondary sidebar
-    const changesBtn = page.locator('[data-tool-id="changes"]').first();
+    // Open Changes from the right-hand activity bar
+    const changesBtn = page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]');
     await changesBtn.click();
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
     await expect(page.locator('.fh-changes-summary')).toBeVisible();
@@ -85,9 +85,11 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await page.locator(`#topics .topic-item[data-topic="${topicId}"]`).click();
     await expect(page.locator('#topic-title')).toContainText(TOPIC_TITLE);
 
-    const filesBtn = page.locator('[data-tool-id="files"]').first();
+    // The file tree is a view of the left side bar, beside the topic list on the left bar.
+    const filesBtn = page.locator('.wb-activity-item[data-activity-id="files"]');
     await filesBtn.click();
-    await expect(page.locator('.fh-files-tool')).toBeVisible();
+    await expect(filesBtn).toHaveClass(/\bis-active\b/);
+    await expect(page.locator('.wb-sidebar .fh-files-tool')).toBeVisible();
     await expect(page.locator('.fh-files-search-icon')).toBeVisible();
     const readmeRow = page.locator('.fh-tree-row', { hasText: 'README.md' }).first();
     await expect(readmeRow).toBeVisible();
@@ -116,7 +118,7 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     const backdrop = page.locator('.wb-drawer-backdrop');
     if (await backdrop.isVisible()) await backdrop.click();
 
-    const changesBtn = page.locator('[data-tool-id="changes"]').first();
+    const changesBtn = page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]');
     await changesBtn.click();
     // Record tablet screenshot (secondary drawer visibility is owned by workbench shell)
     await page.waitForTimeout(400);
@@ -137,8 +139,8 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await page.locator(`.wb-sidebar .topic-item[data-topic="${topicId}"]`).click();
     await expect(page.locator('.wb-sidebar')).toBeHidden();
 
-    // Open Changes tool drawer from topic header
-    await page.locator('.wb-topic-tools [data-tool-id="changes"]').click();
+    // Open Changes drawer from its button at the end of the topic header
+    await page.locator('.wb-topic-side-btn[data-view-id="changes"]').click();
     await expect(page.locator('.wb-secondary')).toBeVisible();
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
     await expect(page.locator('.fh-changes-summary')).toBeVisible();
@@ -155,12 +157,13 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await page.locator('[data-changes-mobile-back]').click();
     await expect(page.locator('.fh-changes-tool.is-mobile-diff')).toHaveCount(0);
 
-    // Switch to Files tool drawer
+    // Files is a tab of the left drawer's bottom bar
     await page.locator('.wb-secondary .wb-part-close').click();
     await expect(page.locator('.wb-secondary')).toBeHidden();
-    await page.locator('.wb-topic-tools [data-tool-id="files"]').click();
-    await expect(page.locator('.wb-secondary')).toBeVisible();
-    await expect(page.locator('.fh-files-tool')).toBeVisible();
+    await page.locator('#expand-sidebar').click();
+    await page.locator('.wb-sidebar .wb-stack-tab[data-tab-id="files"]').click();
+    await expect(page.locator('.wb-sidebar')).toBeVisible();
+    await expect(page.locator('.wb-sidebar .fh-files-tool')).toBeVisible();
     await expect(page.locator('.fh-files-mpath')).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS_DIR, 'mobile-dark-files.png') });
 
@@ -170,9 +173,9 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
       document.documentElement.dataset.theme = 'light';
     });
     await page.screenshot({ path: path.join(SHOTS_DIR, 'mobile-light-files.png') });
-    await page.locator('.wb-secondary .wb-part-close').click();
-    await expect(page.locator('.wb-secondary')).toBeHidden();
-    await page.locator('.wb-topic-tools [data-tool-id="changes"]').click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.wb-sidebar')).toBeHidden();
+    await page.locator('.wb-topic-side-btn[data-view-id="changes"]').click();
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS_DIR, 'mobile-light-changes.png') });
   });

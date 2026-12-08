@@ -6,7 +6,10 @@ import type { DockPartHost, DockTabInfo } from '../dock/engine.js';
 export interface SidebarPartOptions {
   readonly doc?: Document;
   readonly resolveIcon?: (name: string) => string;
+  /** Panels an activity bar button reaches; a part showing only these needs no tab strip. */
   readonly isActivityView?: (panelId: string) => boolean;
+  /** The primary side bar is at the left; the secondary one mirrors it at the right, hidden at first. */
+  readonly position?: 'primary' | 'secondary';
 }
 
 export interface PartMoveMenuRequest {
@@ -45,13 +48,16 @@ export class SidebarPart implements DockPartHost, Disposable {
     this._doc = options.doc ?? document;
     this._isActivityView = options.isActivityView;
     const resolveIcon = options.resolveIcon ?? defaultResolveIcon;
+    const secondary = options.position === 'secondary';
+    const cls = secondary ? 'wb-secondary' : 'wb-sidebar';
 
     this.element = this._doc.createElement('aside');
-    this.element.className = 'wb-sidebar';
-    this.element.setAttribute('aria-label', 'Sidebar');
+    this.element.className = cls;
+    this.element.setAttribute('aria-label', secondary ? 'Secondary sidebar' : 'Sidebar');
+    this.element.hidden = secondary;
 
     this.header = this._doc.createElement('div');
-    this.header.className = 'wb-part-head wb-sidebar-head';
+    this.header.className = `wb-part-head ${cls}-head`;
 
     this._titleEl = this._doc.createElement('span');
     this._titleEl.className = 'wb-part-title';
@@ -77,19 +83,19 @@ export class SidebarPart implements DockPartHost, Disposable {
     this._closeBtn = this._doc.createElement('button');
     this._closeBtn.type = 'button';
     this._closeBtn.className = 'wb-icon-btn wb-part-close';
-    this._closeBtn.setAttribute('aria-label', 'Close sidebar');
+    this._closeBtn.setAttribute('aria-label', secondary ? 'Close secondary sidebar' : 'Close sidebar');
     const crossSvg = resolveIcon('cross');
     if (crossSvg) this._closeBtn.innerHTML = crossSvg;
     else this._closeBtn.textContent = '×';
     this.header.appendChild(this._closeBtn);
 
     this._tabsEl = this._doc.createElement('div');
-    this._tabsEl.className = 'wb-part-tabs';
+    this._tabsEl.className = `wb-part-tabs ${cls}-tabs`;
     this._tabsEl.setAttribute('role', 'tablist');
     this._tabsEl.hidden = true;
 
     this.body = this._doc.createElement('div');
-    this.body.className = 'wb-part-body wb-sidebar-body';
+    this.body.className = `wb-part-body ${cls}-body`;
 
     this.element.append(this.header, this._tabsEl, this.body);
 

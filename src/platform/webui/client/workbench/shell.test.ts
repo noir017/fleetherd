@@ -150,7 +150,7 @@ describe('workbench/shell', () => {
     shell.setPartVisible('secondary', true);
     expect(shell.secondary.element.style.width).toBe('480px');
 
-    // Below 52 + 264 + 280 + 640 = 1236 even the narrowest secondary leaves too little: the sidebar folds,
+    // Below 52 + 264 + 264 + 640 = 1220 even the narrowest secondary leaves too little: the sidebar folds,
     // and comes back with a narrowed secondary when the window widens again.
     shell.layout(1200, 800);
     expect(shell.isPartVisible('sidebar')).toBe(false);
@@ -164,8 +164,29 @@ describe('workbench/shell', () => {
     expect(shell.isPartVisible('sidebar')).toBe(false);
     shell.setPartVisible('sidebar', true);
     expect(shell.isPartVisible('sidebar')).toBe(true);
-    expect(shell.secondary.element.style.width).toBe('280px');
+    expect(shell.secondary.element.style.width).toBe('264px');
 
+    shell.dispose();
+    root.remove();
+  });
+
+  it('counts the right activity bar in the room the side bars and the editor share', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), initialWidth: 1280, initialHeight: 800 });
+    shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
+    shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20 });
+    expect(shell.secondaryActivityBar.element.hidden).toBe(false);
+
+    // 1280 − 2 × 52 − 264 − 640 leaves 272: the topic list stays beside the secondary.
+    shell.toggleView('schedules');
+    expect(shell.isPartVisible('sidebar')).toBe(true);
+    expect(shell.secondary.element.style.width).toBe('272px');
+    expect(shell.sidebar.element.style.width).toBe('264px');
+
+    // 1200 − 104 − 264 − 640 = 192 is under the minimum: the sidebar folds instead.
+    shell.layout(1200, 800);
+    expect(shell.isPartVisible('sidebar')).toBe(false);
     shell.dispose();
     root.remove();
   });
@@ -178,7 +199,7 @@ describe('workbench/shell', () => {
     shell.layout(1200, 800);
     expect(shell.sidebar.element.style.width).toBe('264px');
     // So the room left for the secondary is judged against the sidebar's own width: 1200 − 52 − 264 − 640
-    // is under 280, and the sidebar folds rather than sitting squeezed beside it.
+    // is under 264, and the sidebar folds rather than sitting squeezed beside it.
     shell.setPartVisible('secondary', true);
     expect(shell.isPartVisible('sidebar')).toBe(false);
     shell.setPartVisible('secondary', false);
@@ -188,7 +209,7 @@ describe('workbench/shell', () => {
     root.remove();
   });
 
-  it('toggles an activity whose view lives in the secondary there, leaving the primary side bar alone', () => {
+  it('puts an activity whose view lives in the secondary on the right bar, toggling that part alone', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), initialWidth: 1440, initialHeight: 900 });
@@ -199,40 +220,54 @@ describe('workbench/shell', () => {
     shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20, badge: () => 'dot' });
     shell.activity.register({ id: 'history', title: 'History', icon: 'history', view: 'history', order: 50 });
     shell.views.reveal('topics');
-    const item = (id: string): HTMLElement => root.querySelector<HTMLElement>(`.wb-activity-item[data-activity-id="${id}"]`)!;
+    const left = shell.activityBar.element;
+    const right = shell.secondaryActivityBar.element;
+    const ids = (bar: HTMLElement): (string | undefined)[] =>
+      Array.from(bar.querySelectorAll<HTMLElement>('.wb-activity-item')).map((el) => el.dataset.activityId);
+    const item = (bar: HTMLElement, id: string): HTMLElement => bar.querySelector<HTMLElement>(`[data-activity-id="${id}"]`)!;
 
     expect(shell.viewPart('schedules')).toBe('secondary');
+    expect(ids(left)).toEqual(['topics', 'history']);
+    expect(ids(right)).toEqual(['schedules']);
+    expect(right.hidden).toBe(false);
+    expect(right.classList.contains('wb-activity-bar--secondary')).toBe(true);
+    expect(root.querySelector('.wb-shell')?.classList.contains('has-secondary-bar')).toBe(true);
+    expect(item(right, 'schedules').querySelector('.wb-badge-dot')).not.toBeNull();
     expect(shell.sideActivities().map((a) => [a.item.id, a.open])).toEqual([['schedules', false]]);
 
-    item('schedules').click();
+    item(right, 'schedules').click();
     expect(shell.isPartVisible('secondary')).toBe(true);
     expect(shell.dock.getActivePartPanel('secondary')).toBe('schedules');
     expect(shell.isPartVisible('sidebar')).toBe(true);
     expect(shell.dock.getActivePartPanel('sidebar')).toBe('topics');
-    expect(item('topics').classList.contains('is-active')).toBe(true);
-    expect(item('schedules').classList.contains('is-active')).toBe(false);
-    expect(item('schedules').classList.contains('is-open')).toBe(true);
-    expect(item('schedules').getAttribute('aria-pressed')).toBe('true');
+    expect(item(left, 'topics').classList.contains('is-active')).toBe(true);
+    expect(item(right, 'schedules').classList.contains('is-active')).toBe(true);
     expect(shell.sideActivities().map((a) => [a.item.id, a.open])).toEqual([['schedules', true]]);
+    // Only activities' views there: the part's header carries a title, not a tab strip.
+    expect(root.querySelector<HTMLElement>('.wb-secondary .wb-part-tabs')!.hidden).toBe(true);
+    expect(root.querySelector('.wb-secondary-head .wb-part-title')?.textContent).toBe('schedules');
 
     // A second click closes the secondary, not the primary side bar.
-    item('schedules').click();
+    item(right, 'schedules').click();
     expect(shell.isPartVisible('secondary')).toBe(false);
     expect(shell.isPartVisible('sidebar')).toBe(true);
-    expect(item('schedules').classList.contains('is-open')).toBe(false);
+    expect(item(right, 'schedules').classList.contains('is-active')).toBe(false);
 
     // The phone's bottom bar and More list only what opens in the primary drawer.
     expect(shell.mobileNavActivities().primary.map((a) => a.id)).toEqual(['topics', 'history']);
     const navChanged = vi.fn();
     shell.onDidChangeMobileNav(navChanged);
     shell.layout(390, 844);
-    expect(Array.from(root.querySelectorAll('.wb-stack-tab')).map((el) => el.getAttribute('data-tab-id'))).toEqual([
+    expect(Array.from(root.querySelectorAll('.wb-sidebar .wb-stack-tab')).map((el) => el.getAttribute('data-tab-id'))).toEqual([
       'topics',
       'history',
       'more',
     ]);
+    expect(right.inert).toBe(true);
+    // One activity on the right: its drawer needs no bottom bar.
+    expect(root.querySelector<HTMLElement>('.wb-secondary .wb-stack-tabbar')!.hidden).toBe(true);
 
-    // Moved back to the primary side bar, it is a tab again.
+    // Moved to the primary side bar, its button moves to the left bar and the right one goes.
     shell.layout(1440, 900);
     shell.toggleView('schedules');
     root.querySelector<HTMLButtonElement>('.wb-secondary .wb-part-more')!.click();
@@ -243,7 +278,44 @@ describe('workbench/shell', () => {
     expect(shell.viewPart('schedules')).toBe('sidebar');
     expect(navChanged).toHaveBeenCalled();
     expect(shell.mobileNavActivities().primary.map((a) => a.id)).toEqual(['topics', 'schedules', 'history']);
+    expect(ids(left)).toEqual(['topics', 'schedules', 'history']);
+    expect(ids(right)).toEqual([]);
+    expect(right.hidden).toBe(true);
+    expect(root.querySelector('.wb-shell')?.classList.contains('has-secondary-bar')).toBe(false);
 
+    shell.dispose();
+    root.remove();
+  });
+
+  it('gives the right drawer a bottom bar of its activities on a phone, as the left drawer has', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), initialWidth: 390, initialHeight: 844 });
+    shell.views.register({ id: 'changes', title: 'Changes', part: 'secondary', component: () => makePanel('c') });
+    shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
+    shell.activity.register({ id: 'changes', title: 'Changes', icon: 'git', view: 'changes', order: 18 });
+    shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20 });
+    const bar = root.querySelector<HTMLElement>('.wb-secondary .wb-stack-tabbar')!;
+    const tab = (id: string): HTMLButtonElement => bar.querySelector<HTMLButtonElement>(`[data-tab-id="${id}"]`)!;
+
+    expect(bar.hidden).toBe(false);
+    expect(Array.from(bar.querySelectorAll<HTMLElement>('.wb-stack-tab')).map((el) => el.dataset.tabId)).toEqual([
+      'changes',
+      'schedules',
+    ]);
+    shell.toggleView('changes');
+    expect(shell.isPartVisible('secondary')).toBe(true);
+    expect(tab('changes').classList.contains('is-active')).toBe(true);
+
+    tab('schedules').click();
+    expect(shell.isPartVisible('secondary')).toBe(true);
+    expect(shell.dock.getActivePartPanel('secondary')).toBe('schedules');
+    expect(tab('schedules').classList.contains('is-active')).toBe(true);
+    expect(tab('changes').classList.contains('is-active')).toBe(false);
+
+    // Wider than a phone the right activity bar is there, so the drawer's bottom bar goes.
+    shell.layout(1440, 900);
+    expect(bar.hidden).toBe(true);
     shell.dispose();
     root.remove();
   });
@@ -264,7 +336,7 @@ describe('workbench/shell', () => {
 
     // The editor's tab strip ends with the same way back in, kept in step with the drawer.
     const sideBtn = (): HTMLButtonElement | null =>
-      root.querySelector<HTMLButtonElement>('.wb-group-head .wb-group-side-btn[data-side-view="schedules"]');
+      root.querySelector<HTMLButtonElement>('.wb-group-head .wb-group-side > .wb-group-side-btn[data-side-view="schedules"]');
     expect(sideBtn()).not.toBeNull();
     expect(sideBtn()!.getAttribute('aria-pressed')).toBe('false');
     sideBtn()!.click();

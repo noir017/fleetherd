@@ -29,6 +29,15 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
 
     const metrics = await page.evaluate(() => ({
       railW: Math.round(document.querySelector('.wb-activity-bar')!.getBoundingClientRect().width),
+      rightRailW: Math.round(document.querySelector('.wb-activity-bar--secondary')!.getBoundingClientRect().width),
+      // The right bar mirrors the left: flush with the window's edge, its first item level with the left's.
+      rightRailGap: Math.round(
+        window.innerWidth - document.querySelector('.wb-activity-bar--secondary')!.getBoundingClientRect().right,
+      ),
+      firstItemTopDelta: Math.round(
+        document.querySelector('.wb-activity-bar--secondary .wb-activity-item')!.getBoundingClientRect().top -
+          document.querySelector('.wb-activity-bar .wb-activity-item')!.getBoundingClientRect().top,
+      ),
       sidebarHeadH: Math.round(document.querySelector('.wb-sidebar-head')!.getBoundingClientRect().height),
       tabBarH: Math.round(document.querySelector('.wb-group-head.wb-tab-bar')!.getBoundingClientRect().height),
       topicHeadH: Math.round(document.querySelector('.wb-topic-header')!.getBoundingClientRect().height),
@@ -36,6 +45,9 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
     }));
     expect(metrics).toEqual({
       railW: 52,
+      rightRailW: 52,
+      rightRailGap: 0,
+      firstItemTopDelta: 0,
       sidebarHeadH: 48,
       tabBarH: 38,
       topicHeadH: 48,
@@ -59,7 +71,7 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
     // Desktop 1200px auto-collapses primary sidebar when opening secondary pane, and restores on close.
     await page.locator('.wb-activity-item[data-activity-id="topics"]').click();
     await page.setViewportSize({ width: 1200, height: 800 });
-    await page.locator('[data-tool-id="changes"]').click();
+    await page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]').click();
     await expect(page.locator('.wb-secondary')).toBeVisible();
     await expect(page.locator('.wb-sidebar')).toBeHidden();
     await page.locator('.wb-secondary .wb-part-close').click();
@@ -88,7 +100,7 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
     await expect(page.locator('.wb-drawer-backdrop')).toBeHidden();
 
     // Open secondary pane drawer (520px)
-    await page.locator('[data-tool-id="changes"]').click();
+    await page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]').click();
     await expect(page.locator('.wb-secondary')).toBeVisible();
     await expect(page.locator('.wb-drawer-backdrop')).toBeVisible();
     const paneW = await page.evaluate(() => Math.round(document.querySelector('.wb-secondary')!.getBoundingClientRect().width));

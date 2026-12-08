@@ -145,14 +145,15 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
     await page.locator('#expand-sidebar').click();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-sidebar-open/);
     await expect(page.locator('.wb-sidebar')).toBeVisible();
-    await expect(page.locator('.wb-activity-bar')).toBeHidden();
-    await expect(page.locator('.wb-stack-tabbar')).toBeVisible();
+    await expect(page.locator('.wb-activity-bar').first()).toBeHidden();
+    await expect(page.locator('.wb-activity-bar--secondary')).toBeHidden();
+    await expect(page.locator('.wb-sidebar .wb-stack-tabbar')).toBeVisible();
     await expect(page.locator('.wb-drawer-backdrop')).toBeVisible();
 
     for (const id of ['topics', 'skills', 'more']) {
       await expect(page.locator(`.wb-stack-tab[data-tab-id="${id}"]`)).toBeVisible();
     }
-    await expect(page.locator('.wb-stack-tab[data-tab-id="schedules"]')).toHaveCount(0);
+    await expect(page.locator('.wb-sidebar .wb-stack-tab[data-tab-id="schedules"]')).toHaveCount(0);
     // Topic actions (+, mark all read, clear) live in the drawer title bar, not a separate row
     for (const actId of ['topics.new', 'topics.markAllRead', 'topics.clearUnstarred']) {
       await expect(page.locator(`.wb-sidebar-head > .wb-part-actions button[data-action-id="${actId}"]`)).toBeVisible();
@@ -286,14 +287,23 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
       .toBe('rgb(31, 31, 31)');
     await page.locator('.wb-tab.is-active .wb-tab-close').click();
 
-    // Close drawer via backdrop and open topic tool (Changes) from topic header
+    // Close drawer via backdrop and open Changes from its button at the end of the topic header
     await expect(page.locator('.wb-sidebar')).toBeHidden();
 
-    const changesBtn = page.locator('.wb-topic-tools [data-tool-id="changes"]');
+    await expect(page.locator('.wb-topic-tools [data-tool-id="changes"]')).toHaveCount(0);
+    const changesBtn = page.locator('.wb-topic-side-btn[data-view-id="changes"]');
     await expect(changesBtn).toBeVisible();
     await changesBtn.click();
     await expect(page.locator('.wb-secondary')).toBeVisible();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
+    // The right drawer has the left one's bottom bar, to move between its views.
+    const rightTabs = page.locator('.wb-secondary .wb-stack-tabbar');
+    await expect(rightTabs).toBeVisible();
+    await expect(rightTabs.locator('.wb-stack-tab')).toHaveCount(2);
+    await expect(rightTabs.locator('.wb-stack-tab[data-tab-id="changes"]')).toHaveClass(/\bis-active\b/);
+    await rightTabs.locator('.wb-stack-tab[data-tab-id="schedules"]').click();
+    await expect(page.locator('.wb-secondary .fh-schedules-view')).toBeVisible();
+    await expect(rightTabs.locator('.wb-stack-tab[data-tab-id="schedules"]')).toHaveClass(/\bis-active\b/);
     await page.locator('.wb-secondary .wb-part-close').click();
     await expect(page.locator('.wb-secondary')).toBeHidden();
 

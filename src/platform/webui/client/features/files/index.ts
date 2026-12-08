@@ -1,9 +1,8 @@
 export {
   FILES_PLUGIN_ID,
-  FILES_TOOL_ID,
+  FILES_VIEW_ID,
   FILE_EDITOR_KIND,
   createFilesPlugin,
-  isFilesAvailable,
 } from './plugin.js';
 export {
   ancestorDirs,

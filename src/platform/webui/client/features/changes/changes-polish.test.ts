@@ -11,7 +11,7 @@ import { diffEditorPanelId } from './diff-helpers.js';
 import { computeTextHunks, extractPatchHunks, resolveNextHunkIndex } from './hunk-nav.js';
 import {
   CHANGES_PLUGIN_ID,
-  CHANGES_TOOL_ID,
+  CHANGES_VIEW_ID,
   DIFF_EDITOR_KIND,
   createChangesPlugin,
 } from './plugin.js';
@@ -146,9 +146,9 @@ describe('features/changes P3-3 polish', () => {
     manager.register(createChangesPlugin({ fetchFn }), { builtin: true });
     await manager.activate(CHANGES_PLUGIN_ID);
 
-    const toolPanel = registry.getTopicTool(CHANGES_TOOL_ID)!.component();
+    const toolPanel = registry.getView(CHANGES_VIEW_ID)!.component();
     document.body.appendChild(toolPanel.element);
-    toolPanel.init(undefined, makePanelInitCtx('tool:changes').ctx);
+    toolPanel.init(undefined, makePanelInitCtx(CHANGES_VIEW_ID).ctx);
     await flushMicrotasks();
 
     const openBtns = toolPanel.element.querySelectorAll<HTMLButtonElement>('[data-open-diff-editor]');

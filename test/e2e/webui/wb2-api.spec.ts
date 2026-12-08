@@ -154,7 +154,7 @@ test.describe('wb2-api: desktop workbench integrations', () => {
     await page.goto(`${gateway.baseUrl}/?t=${activeId}`);
     await expect(page.locator('.wb-topic-editor .m').first()).toBeVisible();
 
-    await page.locator('[data-tool-id="files"]').first().click();
+    await page.locator('.wb-activity-item[data-activity-id="files"]').click();
     await expect(page.locator('.fh-files-tool')).toBeVisible();
     const readmeRow = page.locator('.fh-files-tree-wrap .fh-tree-row').filter({ hasText: 'README.md' }).first();
     await expect(readmeRow.locator('[data-git-status="M"]')).toBeVisible();

@@ -1,6 +1,5 @@
-import { icon } from '../../../icons.js';
 import { addDisposableListener } from '../../base/dom.js';
-import { definePlugin, type PluginContext, type TopicInfo, type WebuiPlugin } from '../../plugins/api.js';
+import { definePlugin, type PluginContext, type WebuiPlugin } from '../../plugins/api.js';
 import { createFileEditorPanel } from './file-editor.js';
 import { createFilesToolPanel } from './files-tool.js';
 import { canonicalFileKey, fileEditorTitle, isFileEditorInput, isFilesFeatureEnabled } from './helpers.js';
@@ -8,7 +7,8 @@ import { FileTabStore } from './tab-store.js';
 import type { FilesPluginDeps } from './types.js';
 
 export const FILES_PLUGIN_ID = 'files';
-export const FILES_TOOL_ID = 'files';
+export const FILES_VIEW_ID = 'files';
+export const FILES_ACTIVITY_ORDER = 15;
 export const FILE_EDITOR_KIND = 'file';
 
 const EN_DICT: Record<string, string> = {
@@ -43,11 +43,6 @@ const ZH_DICT: Record<string, string> = {
   'files.versionCheckHint': 'UTF-8 · {eol} · 保存前核对版本',
 };
 
-export function isFilesAvailable(topic: TopicInfo, deps: FilesPluginDeps): boolean {
-  // Security invariant 9: gate availability strictly on files.enabled.
-  return isFilesFeatureEnabled(deps) && Boolean(topic.id && topic.dir?.path);
-}
-
 export function createFilesPlugin(deps: FilesPluginDeps = {}): WebuiPlugin {
   return definePlugin({
     id: FILES_PLUGIN_ID,
@@ -66,14 +61,25 @@ export function createFilesPlugin(deps: FilesPluginDeps = {}): WebuiPlugin {
         );
       }
 
-      ctx.topicTools.register({
-        id: FILES_TOOL_ID,
+      // Security invariant 9: with files.enabled off there is no view and no button.
+      const enabled = (): boolean => isFilesFeatureEnabled(deps);
+      ctx.views.register({
+        id: FILES_VIEW_ID,
         title: ctx.i18n.t('files.title'),
-        icon: icon('folder'),
-        defaultPart: 'secondary',
-        available: (topic) => isFilesAvailable(topic, deps),
+        icon: 'folder',
+        part: 'sidebar',
+        when: enabled,
         component: () => createFilesToolPanel(ctx, deps, tabStore),
       });
+      if (enabled()) {
+        ctx.activity.register({
+          id: FILES_VIEW_ID,
+          title: ctx.i18n.t('files.title'),
+          icon: 'folder',
+          view: FILES_VIEW_ID,
+          order: FILES_ACTIVITY_ORDER,
+        });
+      }
 
       ctx.editors.register({
         kind: FILE_EDITOR_KIND,

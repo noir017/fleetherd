@@ -9,7 +9,7 @@ import { StorageService, type StorageLike } from '../../services/storage.js';
 import {
   FILE_EDITOR_KIND,
   FILES_PLUGIN_ID,
-  FILES_TOOL_ID,
+  FILES_VIEW_ID,
   createFilesPlugin,
 } from './plugin.js';
 import type { FeaturePanelInitContext, FeaturePanelRef } from './types.js';
@@ -92,29 +92,21 @@ const TOPIC_WITH_DIR: TopicInfo = {
   dir: { name: 'demo-repo', path: '/workspace/demo-repo' },
 };
 
-const TOPIC_WITHOUT_DIR: TopicInfo = {
-  id: 'topic-nodir',
-  title: 'No dir',
-  lastAt: 1700000000000,
-};
-
 describe('features/files plugin', () => {
   afterEach(() => {
     document.body.innerHTML = '';
   });
 
-  it('disables topic tool and blocks editor requests when files.enabled is false (Security invariant 9)', async () => {
+  it('has no view, no button, and blocks editor requests when files.enabled is false (Security invariant 9)', async () => {
     const { registry, events, manager, openEditor } = makeHarness(TOPIC_WITH_DIR);
     const fetchFn = vi.fn(async () => jsonResponse({ ok: true }));
 
     manager.register(createFilesPlugin({ filesEnabled: false, fetchFn }), { builtin: true });
     await manager.activate(FILES_PLUGIN_ID);
 
-    const tool = registry.getTopicTool(FILES_TOOL_ID);
-    expect(tool).toBeDefined();
-    expect(tool?.defaultPart).toBe('secondary');
-    expect(tool?.icon).toContain('<svg');
-    expect(tool?.available(TOPIC_WITH_DIR)).toBe(false);
+    expect(registry.getView(FILES_VIEW_ID)?.part).toBe('sidebar');
+    expect(registry.listViews().map((v) => v.id)).not.toContain(FILES_VIEW_ID);
+    expect(registry.listActivities().map((a) => a.id)).not.toContain(FILES_VIEW_ID);
     expect(registry.listAvailableTopicTools(TOPIC_WITH_DIR)).toEqual([]);
 
     await registry.executeCommand('files.openFile', { topicId: 'topic-beta', path: '/workspace/demo-repo/a.ts' });
@@ -130,7 +122,7 @@ describe('features/files plugin', () => {
 
     editorPanel.dispose();
     manager.deactivate(FILES_PLUGIN_ID);
-    expect(registry.getTopicTool(FILES_TOOL_ID)).toBeUndefined();
+    expect(registry.getView(FILES_VIEW_ID)).toBeUndefined();
     expect(registry.getEditor(FILE_EDITOR_KIND)).toBeUndefined();
 
     manager.dispose();
@@ -179,11 +171,17 @@ describe('features/files plugin', () => {
     manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
     await manager.activate(FILES_PLUGIN_ID);
 
-    const tool = registry.getTopicTool(FILES_TOOL_ID)!;
-    expect(tool.available(TOPIC_WITH_DIR)).toBe(true);
-    expect(tool.available(TOPIC_WITHOUT_DIR)).toBe(false);
+    // The file tree is a view of the primary side bar, with its own activity bar button.
+    const view = registry.getView(FILES_VIEW_ID)!;
+    expect(view.part).toBe('sidebar');
+    expect(registry.listViews().map((v) => v.id)).toContain(FILES_VIEW_ID);
+    expect(registry.listActivities().find((a) => a.id === FILES_VIEW_ID)).toMatchObject({
+      view: FILES_VIEW_ID,
+      icon: 'folder',
+    });
+    expect(registry.listAvailableTopicTools(TOPIC_WITH_DIR)).toEqual([]);
 
-    const panel = tool.component();
+    const panel = view.component();
     document.body.appendChild(panel.element);
     panel.init(undefined, makePanelInitCtx('files').ctx);
     await flushMicrotasks();
@@ -581,10 +579,10 @@ describe('features/files plugin', () => {
     manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
     await manager.activate(FILES_PLUGIN_ID);
 
-    const toolPanel = registry.getTopicTool(FILES_TOOL_ID)!.component();
+    const toolPanel = registry.getView(FILES_VIEW_ID)!.component();
     const editorPanel = registry.getEditor(FILE_EDITOR_KIND)!.component();
     document.body.append(toolPanel.element, editorPanel.element);
-    toolPanel.init(undefined, makePanelInitCtx('tool:files').ctx);
+    toolPanel.init(undefined, makePanelInitCtx(FILES_VIEW_ID).ctx);
     editorPanel.init(
       {
         topicId: 'topic-beta',

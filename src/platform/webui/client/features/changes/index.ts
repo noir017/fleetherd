@@ -1,9 +1,8 @@
 export {
   CHANGES_PLUGIN_ID,
-  CHANGES_TOOL_ID,
+  CHANGES_VIEW_ID,
   DIFF_EDITOR_KIND,
   createChangesPlugin,
-  isChangesAvailable,
 } from './plugin.js';
 export {
   buildDiffCommentBlock,
