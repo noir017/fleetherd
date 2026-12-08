@@ -80,6 +80,8 @@ describe('help topics', () => {
     // The rule that makes the whole feature worth having must be on the page the agent reads.
     expect(page).toMatch(/rather than a scheduling tool built into your own harness/);
     expect(page).toMatch(/lives 24h/);
+    // Where the accepted models are listed, so nobody passes a wrong one to read the refusal's list.
+    expect(page).toMatch(/--model <id>\s+add\/edit: .*`fleetherd task-agents <agent>`/);
   });
 
   it('answers undefined for a page that does not exist (the CLI then tries a command name)', () => {

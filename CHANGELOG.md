@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format is based on
   the flag (`sessions`, `skills`, the task commands …) still listed it in their `--help`. Now the
   reading command says "which conversation to read", and a command that refuses the flag no longer
   shows it — passing it still gets the sentence saying why it does not apply.
+- **`schedule --model` says where its accepted values are listed.** The option said only "model
+  for a --session new or daily task", and agents passed a wrong name on purpose to read the list in
+  the refusal. Its help, the schedule page's note and the scheduled-tasks doc now point at
+  `fleetherd task-agents <agent>`, which prints that agent's models.
 
 ## [3.72.0] - 2026-12-08
 

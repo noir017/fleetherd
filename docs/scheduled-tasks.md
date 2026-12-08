@@ -48,8 +48,8 @@ instead of on every run. A create that fails — or a topic that comes back empt
 and says so in the chat, rather than posting into a conversation nobody can reply into.
 
 A **new-session** or **daily** task can name the model its conversations use with `--model <id>`.
-The id must be one the agent's own `/model` list offers: a name it does not offer is refused when
-the task is registered, and the error lists what it does offer; a harness with no model selector
+The id must be one the agent's own `/model` list offers — `fleetherd task-agents <agent>` prints
+that list: a name it does not offer is refused when the task is registered, and the error lists what it does offer; a harness with no model selector
 cannot take one at all. Each conversation the task opens starts on that model — in a daily task,
 when the day's session opens — and a model the agent refuses fails that run with the reason, never
 a silent fallback to another model. A **fixed-session** task runs in your own conversation and
