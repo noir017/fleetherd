@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.66.0] - 2026-12-08
+
 ### Changed
 
 - **The Web UI's right side bar has an activity bar of its own, and Files moved to the left.**
