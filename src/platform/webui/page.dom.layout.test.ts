@@ -234,14 +234,21 @@ describe('webui page: workbench activity bar and built-in views', () => {
     expect(secondary.hidden).toBe(true);
     expect(schedBtn.classList.contains('is-active')).toBe(false);
 
-    // The right activity bar is hidden until the toggle at the top-right of the editor area turns it on.
+    // The right side is closed until the toggle at the top-right of the editor area opens it, bar and side bar at once.
     expect(rightBar.hidden).toBe(true);
-    const barToggle = h.doc.querySelector('.wb-group-head .wb-group-bar-toggle') as HTMLButtonElement;
-    expect(barToggle.getAttribute('aria-pressed')).toBe('false');
-    barToggle.click();
+    const barToggle = (): HTMLButtonElement => h.doc.querySelector('.wb-group-head .wb-group-bar-toggle') as HTMLButtonElement;
+    expect(barToggle().getAttribute('aria-pressed')).toBe('false');
+    barToggle().click();
     await tick();
     expect(rightBar.hidden).toBe(false);
+    expect(secondary.hidden).toBe(false);
+    expect(barToggle().getAttribute('aria-pressed')).toBe('true');
+    barToggle().click();
+    await tick();
+    expect(rightBar.hidden).toBe(true);
     expect(secondary.hidden).toBe(true);
+    barToggle().click();
+    await tick();
 
     schedBtn.click();
     await tick();

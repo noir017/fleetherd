@@ -219,12 +219,14 @@ describe('workbench/shell', () => {
     root.remove();
   });
 
-  it('shows or hides the right activity bar from a toggle at the top-right of the editor area', () => {
+  it('opens and closes the whole right side — bar and side bar — from one toggle at the top-right of the editor area', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const commands = new CommandRegistry();
     const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), commands, initialWidth: 1440, initialHeight: 900 });
     let waiting: 'dot' | null = 'dot';
+    shell.views.register({ id: 'changes', title: 'Changes', part: 'secondary', component: () => makePanel('c') });
+    shell.activity.register({ id: 'changes', title: 'Changes', icon: 'git', view: 'changes', order: 10 });
     shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
     shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20, badge: () => waiting });
     shell.editors.register({ kind: 'doc', title: (input) => `Doc ${(input as { n: number }).n}`, component: () => makePanel('doc') });
@@ -234,7 +236,7 @@ describe('workbench/shell', () => {
 
     expect(toggles()).toHaveLength(1);
     expect(toggle().getAttribute('aria-pressed')).toBe('false');
-    expect(toggle().title).toBe('Show right activity bar');
+    expect(toggle().title).toBe('Open right side bar');
     // Hidden, the bar cannot show the clock's dot, so the toggle carries it.
     expect(toggle().querySelector('.wb-badge-dot')).not.toBeNull();
     waiting = null;
@@ -243,22 +245,40 @@ describe('workbench/shell', () => {
     waiting = 'dot';
     shell.activity.refreshBadges();
 
+    // One click opens both, on the bar's first view.
     toggle().click();
     expect(shell.isSecondaryActivityBarShown()).toBe(true);
     expect(shell.secondaryActivityBar.element.hidden).toBe(false);
+    expect(shell.isPartVisible('secondary')).toBe(true);
+    expect(shell.views.active('secondary')).toBe('changes');
     expect(toggle().getAttribute('aria-pressed')).toBe('true');
     expect(toggle().classList.contains('is-active')).toBe(true);
-    expect(toggle().title).toBe('Hide right activity bar');
+    expect(toggle().title).toBe('Close right side bar');
     expect(toggle().querySelector('.wb-badge-dot')).toBeNull();
-    // Showing the bar opens nothing by itself.
-    expect(shell.isPartVisible('secondary')).toBe(false);
+
+    // One click closes both.
+    shell.toggleView('schedules');
     toggle().click();
+    expect(shell.isPartVisible('secondary')).toBe(false);
     expect(shell.isSecondaryActivityBarShown()).toBe(false);
     expect(shell.secondaryActivityBar.element.hidden).toBe(true);
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
 
-    // The command palette reaches the same switch.
+    // Opening again comes back to the view last shown.
+    toggle().click();
+    expect(shell.views.active('secondary')).toBe('schedules');
+    // With only the bar left (its active view clicked shut), the toggle reads closed and one click reopens the view.
+    shell.toggleView('schedules');
+    expect(shell.isSecondaryActivityBarShown()).toBe(true);
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    toggle().click();
+    expect(shell.isPartVisible('secondary')).toBe(true);
+    toggle().click();
+
+    // The command palette still shows or hides the bar alone.
     void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar);
     expect(shell.isSecondaryActivityBarShown()).toBe(true);
+    expect(shell.isPartVisible('secondary')).toBe(false);
     void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar);
     expect(shell.isSecondaryActivityBarShown()).toBe(false);
 

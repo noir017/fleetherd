@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { test, expect, loginViaUi, showRightActivityBar } from './fixtures.js';
+import { test, expect, loginViaUi, openRightView } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
@@ -57,9 +57,7 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await expect(page.locator('#topic-title')).toContainText(TOPIC_TITLE);
 
     // Open Changes from the right-hand activity bar
-    await showRightActivityBar(page);
-    const changesBtn = page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]');
-    await changesBtn.click();
+    await openRightView(page, 'changes');
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
     await expect(page.locator('.fh-changes-summary')).toBeVisible();
     await expect(page.locator('.fh-changes-file').first()).toBeVisible();
@@ -117,9 +115,7 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     const backdrop = page.locator('.wb-drawer-backdrop');
     if (await backdrop.isVisible()) await backdrop.click();
 
-    await showRightActivityBar(page);
-    const changesBtn = page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]');
-    await changesBtn.click();
+    await openRightView(page, 'changes');
     // Record tablet screenshot (secondary drawer visibility is owned by workbench shell)
     await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(SHOTS_DIR, 'tablet-dark-changes.png') });

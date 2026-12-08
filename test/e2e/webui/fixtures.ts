@@ -67,9 +67,16 @@ export async function loginViaUi(page: Page, baseUrl: string, secret: string): P
   await expect(page.locator('#gate')).toBeHidden();
 }
 
-/** The right activity bar starts hidden; its toggle closes the editor area's top-right tab strip. */
-export async function showRightActivityBar(page: Page): Promise<void> {
+/**
+ * The right side starts closed; the toggle closing the editor area's top-right tab strip opens its bar
+ * and side bar together, on the view last shown. Then the view asked for is picked, unless it is that one.
+ */
+export async function openRightView(page: Page, activityId: string): Promise<void> {
   const toggle = page.locator('.wb-group-head .wb-group-bar-toggle');
   if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
   await expect(page.locator('.wb-activity-bar--secondary')).toBeVisible();
+  await expect(page.locator('.wb-secondary')).toBeVisible();
+  const item = page.locator(`.wb-activity-bar--secondary [data-activity-id="${activityId}"]`);
+  if (!/\bis-active\b/.test((await item.getAttribute('class')) ?? '')) await item.click();
+  await expect(item).toHaveClass(/\bis-active\b/);
 }

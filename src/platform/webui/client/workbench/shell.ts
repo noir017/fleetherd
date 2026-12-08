@@ -580,6 +580,20 @@ export class WorkbenchShell implements Disposable {
     return this._secondaryBarShown;
   }
 
+  /** The corner toggle opens and closes the right side as one: its activity bar and its side bar. */
+  toggleSecondarySide(): boolean {
+    if (this.dock.isPartVisible('secondary')) {
+      this.setPartVisible('secondary', false);
+      this.setSecondaryActivityBarShown(false);
+      return false;
+    }
+    // The bar first, so the side bar's width is fitted with the bar already counted.
+    this.setSecondaryActivityBarShown(true);
+    const view = this.dock.getActivePartPanel('secondary') ?? this.secondaryActivityBar.getShownItems()[0]?.view;
+    if (!view || !this._revealView(view)) this.setPartVisible('secondary', true);
+    return true;
+  }
+
   setPartVisible(part: PartId, visible: boolean): void {
     if (part === 'sidebar') {
       this._sidebarAutoCollapsed = false;
@@ -1050,7 +1064,7 @@ export class WorkbenchShell implements Disposable {
         const target = ev.target;
         if (!(target instanceof Element)) return;
         if (target.closest('.wb-group-bar-toggle')) {
-          this.toggleSecondaryActivityBar();
+          this.toggleSecondarySide();
           return;
         }
         if (this._mode !== 'mobile') return;
@@ -1249,20 +1263,20 @@ export class WorkbenchShell implements Disposable {
     });
   }
 
-  // Wider than a phone: the top-right corner of the editor area shows or hides the right activity bar.
+  // Wider than a phone: the top-right corner of the editor area opens or closes the whole right side.
   private _renderSecondaryBarToggle(head: HTMLElement): void {
     if (this.secondaryActivityBar.getShownItems().length === 0) return;
-    const shown = this._secondaryBarShown;
-    const label = tr(shown ? 'wb.secondaryBar.hide' : 'wb.secondaryBar.show');
+    const open = this.dock.isPartVisible('secondary');
+    const label = tr(open ? 'wb.secondarySide.close' : 'wb.secondarySide.open');
     const btn = this._doc.createElement('button');
     btn.type = 'button';
-    btn.className = `wb-icon-btn wb-group-bar-toggle${shown ? ' is-active' : ''}`;
+    btn.className = `wb-icon-btn wb-group-bar-toggle${open ? ' is-active' : ''}`;
     btn.dataset.dndIgnore = '1';
     btn.title = label;
     btn.setAttribute('aria-label', label);
-    btn.setAttribute('aria-pressed', String(shown));
+    btn.setAttribute('aria-pressed', String(open));
     btn.innerHTML = this._resolveIcon?.('sideBarRight') ?? '';
-    if (!shown && this._secondaryBarHasBadge()) {
+    if (!this._secondaryBarShown && this._secondaryBarHasBadge()) {
       const dot = this._doc.createElement('span');
       dot.className = 'wb-badge wb-badge-dot';
       btn.appendChild(dot);
@@ -1302,7 +1316,7 @@ export class WorkbenchShell implements Disposable {
 
   private _refreshGroupSideButtons(): void {
     const bar = this.secondaryActivityBar.getShownItems().length > 0;
-    const toggle = `${bar}:${this._secondaryBarShown}:${this._cornerGroupId() ?? ''}:${bar && this._secondaryBarHasBadge()}`;
+    const toggle = `${bar}:${this._secondaryBarShown}:${this.dock.isPartVisible('secondary')}:${this._cornerGroupId() ?? ''}:${bar && this._secondaryBarHasBadge()}`;
     const sig = `${this._mode}|${getLocale()}|${toggle}|${this.sideActivities()
       .map(({ item, open }) => `${item.view}:${open}:${item.badge?.() ?? ''}`)
       .join(',')}`;

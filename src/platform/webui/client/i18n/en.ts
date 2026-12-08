@@ -418,8 +418,8 @@ export const en = {
   'gate.subtitle': 'Enter login secret',
   'gate.note': 'The secret is configured by the operator in the gateway config',
   // Workbench chrome
-  'wb.secondaryBar.show': 'Show right activity bar',
-  'wb.secondaryBar.hide': 'Hide right activity bar',
+  'wb.secondarySide.open': 'Open right side bar',
+  'wb.secondarySide.close': 'Close right side bar',
   'mobile.more': 'More',
   'mobile.back': 'Back',
   'mobile.reviews': 'Reviews',

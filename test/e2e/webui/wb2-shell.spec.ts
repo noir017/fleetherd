@@ -1,4 +1,4 @@
-import { test, expect, loginViaUi, showRightActivityBar } from './fixtures.js';
+import { test, expect, loginViaUi, openRightView } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
@@ -27,18 +27,24 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
     await expect(page.locator('#workbench-root')).toHaveAttribute('data-wb-mode', 'desktop');
     await expect(page.locator('.wb-activity-item[data-activity-id="topics"]')).toHaveClass(/\bis-active\b/);
 
-    // The right activity bar starts hidden; its toggle ends the tab strip at the window's top-right corner.
+    // The right side starts closed; its toggle ends the tab strip at the window's top-right corner, and
+    // one click opens the bar and the side bar together, the toggle then ending the strip beside them.
     await expect(page.locator('.wb-activity-bar--secondary')).toBeHidden();
     const toggleBox = async (): Promise<Record<string, number>> =>
       page.evaluate(() => {
         const r = document.querySelector('.wb-group-head .wb-group-bar-toggle')!.getBoundingClientRect();
+        const sec = document.querySelector<HTMLElement>('.wb-secondary')!;
+        const right = sec.hidden ? 0 : Math.round(sec.getBoundingClientRect().width);
         // `|| 0` folds a sub-pixel -0 into 0, which toEqual tells apart.
-        return { gap: Math.round(window.innerWidth - r.right) || 0, top: Math.round(r.top) || 0, w: Math.round(r.width), h: Math.round(r.height) };
+        return { gap: Math.round(window.innerWidth - r.right - right) || 0, top: Math.round(r.top) || 0, w: Math.round(r.width), h: Math.round(r.height) };
       });
-    await expect(page.locator('.wb-group-bar-toggle')).toHaveAttribute('aria-pressed', 'false');
+    const barToggle = page.locator('.wb-group-head .wb-group-bar-toggle');
+    await expect(barToggle).toHaveAttribute('aria-pressed', 'false');
     expect(await toggleBox()).toEqual({ gap: 0, top: 0, w: 38, h: 38 });
-    await showRightActivityBar(page);
-    await expect(page.locator('.wb-group-bar-toggle')).toHaveAttribute('aria-pressed', 'true');
+    await barToggle.click();
+    await expect(barToggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.wb-activity-bar--secondary')).toBeVisible();
+    await expect(page.locator('.wb-secondary')).toBeVisible();
     expect(await toggleBox()).toEqual({ gap: 52, top: 0, w: 38, h: 38 });
 
     const metrics = await page.evaluate(() => ({
@@ -68,6 +74,13 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
       statusBarH: 26,
     });
 
+    // A second click closes both.
+    await barToggle.click();
+    await expect(barToggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.wb-activity-bar--secondary')).toBeHidden();
+    await expect(page.locator('.wb-secondary')).toBeHidden();
+    expect(await toggleBox()).toEqual({ gap: 0, top: 0, w: 38, h: 38 });
+
     // Status bar brand, connection check icon, and idle dialog flow.
     await expect(page.locator('[data-status-id="status.brand"]')).toHaveClass(/\bis-prominent\b/);
     await expect(page.locator('[data-status-id="status.connection"] .ic-check')).toBeVisible();
@@ -85,7 +98,7 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
     // Desktop 1200px auto-collapses primary sidebar when opening secondary pane, and restores on close.
     await page.locator('.wb-activity-item[data-activity-id="topics"]').click();
     await page.setViewportSize({ width: 1200, height: 800 });
-    await page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]').click();
+    await barToggle.click();
     await expect(page.locator('.wb-secondary')).toBeVisible();
     await expect(page.locator('.wb-sidebar')).toBeHidden();
     await page.locator('.wb-secondary .wb-part-close').click();
@@ -114,8 +127,7 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
     await expect(page.locator('.wb-drawer-backdrop')).toBeHidden();
 
     // Open secondary pane drawer (520px)
-    await showRightActivityBar(page);
-    await page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]').click();
+    await openRightView(page, 'changes');
     await expect(page.locator('.wb-secondary')).toBeVisible();
     await expect(page.locator('.wb-drawer-backdrop')).toBeVisible();
     const paneW = await page.evaluate(() => Math.round(document.querySelector('.wb-secondary')!.getBoundingClientRect().width));

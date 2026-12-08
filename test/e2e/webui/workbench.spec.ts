@@ -1,4 +1,4 @@
-import { test, expect, loginViaUi, showRightActivityBar } from './fixtures.js';
+import { test, expect, loginViaUi, openRightView } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
@@ -105,9 +105,8 @@ test.describe('Web UI workbench cutover suite', () => {
     // Scheduled is on the right-hand bar; it opens and closes the right-hand side bar, leaving the
     // topic list where it is.
     await expect(page.locator('.wb-activity-bar:not(.wb-activity-bar--secondary) [data-activity-id="schedules"]')).toHaveCount(0);
-    await showRightActivityBar(page);
+    await openRightView(page, 'schedules');
     const sched = page.locator('.wb-activity-bar--secondary [data-activity-id="schedules"]');
-    await sched.click();
     await expect(sched).toHaveClass(/\bis-active\b/);
     await expect(page.locator('.wb-secondary .fh-schedules-view')).toBeVisible();
     await expect(page.locator('.wb-activity-item[data-activity-id="topics"]')).toHaveClass(/\bis-active\b/);

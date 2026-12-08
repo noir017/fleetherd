@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The Web UI's top-right toggle opens and closes the whole right side in one click.** Since 3.67.0
+  it only showed the right activity bar, so getting to Changes or Scheduled took a second click on
+  the bar, and closing took two as well. One click now opens the bar and the right side bar together,
+  on the view you had last (Changes the first time), and the next click closes both. The toggle reads
+  pressed while the right side bar shows; the command palette's **Toggle Right Activity Bar** still
+  shows or hides the bar alone.
+
 ## [3.68.0] - 2026-12-08
 
 ### Added
