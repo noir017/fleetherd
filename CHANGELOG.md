@@ -5,6 +5,32 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Every bash run of a scheduled task keeps its output, including the runs that post nothing.**
+  A task with `--notify never`, a conditional `--notify`, or a `--wake-on` rule that did not match
+  left only a status and an exit code behind: a watcher could fail every ten minutes for a day and
+  `schedule show` said `failed · exit 1` each time, with no way to see why. Each run's record now
+  carries the end of its output (about 2 KB) and the name of its full log, which the gateway was
+  already writing and keeping for the last 20 runs. `fleetherd schedule log <id> [--run <n>]`
+  prints a run's whole log (the newest by default; past 64 KB, its end), and says why when there is
+  none — an agent task, a missed or skipped run, a log already rotated out. On the web UI, each bash
+  run in a task's **Runs** opens to show its output, with a link to the full log; the route serves
+  only logs named in that task's own history.
+
+### Changed
+
+- **The Web UI's scheduled task list is grouped, folds what has ended, and shows which tasks are
+  failing.** With dozens of tasks the list was one flat column, a third of it one-shot tasks long
+  finished, and a task failing quietly looked like any other. Tasks are now grouped under their
+  first tag (untagged ones last), or by kind or agent, or not at all — chosen beside the filter and
+  kept with it; groups fold, and stay folded. Expired and done tasks leave their groups for one
+  **Ended** group at the bottom, folded by default and still deleted only by hand; a search, or the
+  Ended filter, opens it for as long as it is needed. Each row carries a strip of its recent runs
+  and, when its latest runs failed, a **Failed N×** badge and a red dot, and the Status
+  filter gains **Failing**. A run the gateway interrupted, missed or skipped does not count as the
+  task failing.
+
 ## [3.71.0] - 2026-12-08
 
 ### Changed
