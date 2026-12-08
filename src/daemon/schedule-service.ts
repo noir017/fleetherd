@@ -646,53 +646,52 @@ export class ScheduleService {
       at: formatInZone(rec.at, task.when.tz),
       status: rec.status,
       took: rec.durationMs !== undefined ? formatDuration(rec.durationMs) : '',
-      ...(rec.exitCode !== undefined ? { exitCode: rec.exitCode } : {}),
-      ...(rec.error ? { error: rec.error } : {}),
+      ...optional('exitCode', rec.exitCode),
+      ...optional('error', rec.error),
     };
     if (rec.status === 'missed' || rec.status === 'skipped') {
       return { ...base, note: `run #${runIndex} was ${rec.status} (${rec.error ?? 'did not execute'}), so no log was written` };
     }
     if (!rec.log) {
-      if (task.run.kind === 'agent') {
-        const where = rec.conversation ? `check conversation ${rec.conversation}` : 'check its conversation transcript';
-        return { ...base, note: `#${id} is an agent task (no bash log file); ${where}` };
-      }
-      if (rec.tail) {
-        return { ...base, content: rec.tail, note: 'no full log file was recorded for this run; showing saved output tail' };
-      }
-      return { ...base, note: `no log file was recorded for run #${runIndex}${rec.error ? ` (${rec.error})` : ''}` };
+      return this.readLogWithoutFile(task, rec, base, runIndex);
     }
     const file = this.readRunLogFile(task.id, rec.log);
     if (!file.ok) {
-      if (file.reason === 'rotated') {
-        return {
-          ...base,
-          log: rec.log,
-          ...(rec.tail ? { content: rec.tail } : {}),
-          note: rec.tail
-            ? `${file.error}; showing saved output tail`
-            : file.error,
-        };
-      }
-      return { ...base, log: rec.log, note: file.error };
+      return this.readLogFileError(base, rec, file);
     }
-    if (file.bytes === 0) {
-      return { ...base, log: rec.log, bytes: 0, note: 'command produced no output' };
+    return formatCliLogBody(base, rec.log, file.content, file.bytes);
+  }
+
+  private readLogWithoutFile(
+    task: ScheduleTask,
+    rec: ScheduleRunRecord,
+    base: ScheduleLogResult,
+    runIndex: number
+  ): ScheduleLogResult {
+    if (task.run.kind === 'agent') {
+      const where = rec.conversation ? `check conversation ${rec.conversation}` : 'check its conversation transcript';
+      return { ...base, note: `#${task.id} is an agent task (no bash log file); ${where}` };
     }
-    if (file.bytes > CLI_LOG_MAX_BYTES) {
-      let start = file.bytes - CLI_LOG_MAX_BYTES;
-      while (start < file.bytes && (file.content[start]! & 0xc0) === 0x80) start++;
-      const shown = file.content.subarray(start);
+    if (rec.tail) {
+      return { ...base, content: rec.tail, note: 'no full log file was recorded for this run; showing saved output tail' };
+    }
+    return { ...base, note: `no log file was recorded for run #${runIndex}${rec.error ? ` (${rec.error})` : ''}` };
+  }
+
+  private readLogFileError(
+    base: ScheduleLogResult,
+    rec: ScheduleRunRecord,
+    file: { reason: 'invalid' | 'not-found' | 'rotated' | 'error'; error: string }
+  ): ScheduleLogResult {
+    if (file.reason === 'rotated') {
       return {
         ...base,
         log: rec.log,
-        bytes: file.bytes,
-        truncated: true,
-        content: shown.toString('utf8'),
-        note: `output truncated to the last ${shown.length} of ${file.bytes} bytes`,
+        ...optional('content', rec.tail),
+        note: rec.tail ? `${file.error}; showing saved output tail` : file.error,
       };
     }
-    return { ...base, log: rec.log, bytes: file.bytes, content: file.content.toString('utf8') };
+    return { ...base, log: rec.log, note: file.error };
   }
 
   /**
@@ -866,20 +865,16 @@ export class ScheduleService {
     }
     const outcome = { ...r, durationMs: this.clock.now() - started };
     const { status, error } = bashStatus(outcome, run.timeoutMs);
-    const rawTail = r.tail.replace(/\s+$/, '');
-    const bashOutput = {
-      ...optional('log', r.logFile ? stamp : undefined),
-      ...optional('tail', rawTail ? truncateTailUtf8(rawTail) : undefined),
-    };
+    const bashOutput = bashRunOutputFields(r, stamp);
     const hasWake = run.wake !== undefined;
     const woke = hasWake && shouldWake(run.wake!.on, outcome);
     const notify = shouldNotifyBash(run.notify, outcome, woke, hasWake);
     if (!notify && !woke) {
-      return { status, ...optional('exitCode', r.exitCode ?? undefined), ...optional('error', error), ...bashOutput };
+      return { status, ...optional('error', error), ...bashOutput };
     }
     const dest = await this.openBashDestination(task, run, platform, planned);
     if ('error' in dest) {
-      return { status: 'failed', ...optional('exitCode', r.exitCode ?? undefined), error: dest.error, ...bashOutput };
+      return { status: 'failed', error: dest.error, ...bashOutput };
     }
     try {
       if (notify) {
@@ -890,11 +885,10 @@ export class ScheduleService {
       if (woke) {
         const wakeResult = await this.runBashWake(task, run, platform, dest, outcome, planned);
         if (wakeResult.modelError) {
-          return { status: 'failed', ...optional('exitCode', r.exitCode ?? undefined), error: wakeResult.modelError, conversation: dest.key, ...bashOutput };
+          return { status: 'failed', error: wakeResult.modelError, conversation: dest.key, ...bashOutput };
         }
         return {
           status,
-          ...optional('exitCode', r.exitCode ?? undefined),
           ...optional('error', error),
           conversation: dest.key,
           woke: true,
@@ -903,7 +897,6 @@ export class ScheduleService {
       }
       return {
         status,
-        ...optional('exitCode', r.exitCode ?? undefined),
         ...optional('error', error),
         ...optional('conversation', dest.key),
         ...bashOutput,
@@ -1456,4 +1449,36 @@ function taskModelTarget(task: ScheduleTask): { agent: string; model: string } |
     return { agent: task.run.wake.agent, model: task.run.wake.model };
   }
   return undefined;
+}
+
+function bashRunOutputFields(
+  r: BashRunResult,
+  stamp: string
+): { exitCode?: number; log?: string; tail?: string } {
+  const rawTail = r.tail.replace(/\s+$/, '');
+  return {
+    ...optional('exitCode', r.exitCode ?? undefined),
+    ...optional('log', r.logFile ? stamp : undefined),
+    ...optional('tail', rawTail ? truncateTailUtf8(rawTail) : undefined),
+  };
+}
+
+function formatCliLogBody(base: ScheduleLogResult, log: string, content: Buffer, bytes: number): ScheduleLogResult {
+  if (bytes === 0) {
+    return { ...base, log, bytes: 0, note: 'command produced no output' };
+  }
+  if (bytes > CLI_LOG_MAX_BYTES) {
+    let start = bytes - CLI_LOG_MAX_BYTES;
+    while (start < bytes && (content[start]! & 0xc0) === 0x80) start++;
+    const shown = content.subarray(start);
+    return {
+      ...base,
+      log,
+      bytes,
+      truncated: true,
+      content: shown.toString('utf8'),
+      note: `output truncated to the last ${shown.length} of ${bytes} bytes`,
+    };
+  }
+  return { ...base, log, bytes, content: content.toString('utf8') };
 }

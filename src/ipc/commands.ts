@@ -770,11 +770,8 @@ function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
       return { kind: 'schedule-list' };
     case 'show':
       return { kind: 'schedule-list', id: id() };
-    case 'log': {
-      const run = typeof opts.run === 'number' ? opts.run : undefined;
-      if (run !== undefined && run < 1) throw new Error('--run must be a positive integer (1 = latest run)');
-      return { kind: 'schedule-log', id: id(), ...(run !== undefined ? { run } : {}) };
-    }
+    case 'log':
+      return buildScheduleLog(id(), opts);
     case 'pause':
     case 'resume':
       return { kind: 'schedule-op', id: id(), op: action };
@@ -789,6 +786,12 @@ function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
     default:
       throw new Error(`unknown schedule action "${action}"; use add | list | show | log | edit | pause | resume | run | rm`);
   }
+}
+
+function buildScheduleLog(id: string, opts: Record<string, unknown>): IpcAction {
+  const run = typeof opts.run === 'number' ? opts.run : undefined;
+  if (run !== undefined && run < 1) throw new Error('--run must be a positive integer (1 = latest run)');
+  return { kind: 'schedule-log', id, ...(run !== undefined ? { run } : {}) };
 }
 
 /**
