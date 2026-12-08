@@ -646,4 +646,120 @@ describe('features/schedules plugin', () => {
       registry.dispose();
     }
   });
+
+  it('groups tasks by tag by default, collapses ended tasks, shows health sparkbar/badge, and auto-expands on search without overwriting persisted fold state', async () => {
+    localStorage.removeItem('aa_sched_filter');
+    const tasks: SchedulePanelTask[] = [
+      {
+        ...SAMPLE_TASK,
+        id: 't-fail',
+        name: 'deploy-check',
+        tags: ['ops', 'ci'],
+        agent: 'coder',
+        recent: ['failed', 'failed', 'ok', 'interrupted'],
+        failStreak: 2,
+        last: { at: 1699999000000, atText: 'today', status: 'failed' },
+      },
+      {
+        ...SAMPLE_TASK,
+        id: 't-untagged',
+        name: 'cleanup-tmp',
+        tags: [],
+        kind: 'bash',
+        agent: undefined,
+        run: 'bash · 2m · myhost',
+        recent: Array.from({ length: 12 }, (_, i) => (i === 0 ? 'ok' : 'skipped')),
+        failStreak: 0,
+      },
+      {
+        ...SAMPLE_TASK,
+        id: 't-ended',
+        name: 'one-shot-migration',
+        tags: ['ops'],
+        state: 'done',
+        recent: ['ok'],
+        failStreak: 0,
+      },
+    ];
+
+    const { registry, events, manager, storage } = makeHarness({
+      getJson: async (path: string) => {
+        if (path === '/api/schedules') return { enabled: true, tasks };
+        return {};
+      },
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+
+    const view = registry.getView('schedules')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedules').ctx);
+    await flushMicrotasks();
+
+    try {
+      // Default grouping: tag (ops, Uncategorized) + collapsed Ended at the bottom.
+      const groupHeads = Array.from(view.element.querySelectorAll<HTMLButtonElement>('[data-tgroup]'));
+      expect(groupHeads.map((b) => b.dataset.tgroup)).toEqual(['tag:ops', 'tag:__untagged__', 'ended']);
+      expect(groupHeads[0]?.getAttribute('aria-expanded')).toBe('true');
+      expect(groupHeads[0]?.querySelector('.sess-group-flag.failing')?.textContent).toContain('1');
+      expect(groupHeads[2]?.getAttribute('aria-expanded')).toBe('false');
+      expect(view.element.querySelector<HTMLElement>('[data-task-group="ended"] .task-group-rows')?.hidden).toBe(true);
+
+      // Health indicators: failStreak badge, error dot, and sparkbar (oldest -> newest, capped at 10).
+      const failRow = view.element.querySelector<HTMLElement>('.sched-item[data-id="t-fail"]')!;
+      expect(failRow.querySelector('.sched-fail-badge')?.textContent).toBe('Failed 2×');
+      expect(failRow.querySelector('.fh-dot--err')).not.toBeNull();
+      const failBars = Array.from(failRow.querySelectorAll('.sched-spark-bar')).map((el) => el.className);
+      expect(failBars).toEqual([
+        'sched-spark-bar is-interrupted',
+        'sched-spark-bar is-ok',
+        'sched-spark-bar is-failed',
+        'sched-spark-bar is-failed',
+      ]);
+      expect(view.element.querySelectorAll('.sched-item[data-id="t-untagged"] .sched-spark-bar')).toHaveLength(10);
+
+      // Collapsing ops persists to storage.
+      groupHeads[0]!.click();
+      expect(view.element.querySelector<HTMLButtonElement>('[data-tgroup="tag:ops"]')?.getAttribute('aria-expanded')).toBe('false');
+      const savedGroups = () => storage.scope('plugin:schedules').getJson<Record<string, boolean>>('task_groups');
+      expect(savedGroups()?.['tag:ops']).toBe(false);
+
+      // Searching temporarily expands matching groups (including collapsed ops & ended) without overwriting stored state.
+      const searchInput = view.element.querySelector<HTMLInputElement>('.fh-fb-q')!;
+      searchInput.value = 'migration';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      expect(view.element.querySelector<HTMLButtonElement>('[data-tgroup="ended"]')?.getAttribute('aria-expanded')).toBe('true');
+      expect(savedGroups()?.ended).toBeUndefined();
+
+      // Clearing search restores previous collapsed states.
+      searchInput.value = '';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      expect(view.element.querySelector<HTMLButtonElement>('[data-tgroup="tag:ops"]')?.getAttribute('aria-expanded')).toBe('false');
+      expect(view.element.querySelector<HTMLButtonElement>('[data-tgroup="ended"]')?.getAttribute('aria-expanded')).toBe('false');
+
+      // Filtering Status = Ended only temporarily expands Ended without mutating persisted state.
+      view.element.querySelector<HTMLButtonElement>('.fh-fb-filter')!.click();
+      view.element.querySelector<HTMLButtonElement>('[data-fb-group="status"][data-fb-value="ended"]')!.click();
+      expect(view.element.querySelector<HTMLButtonElement>('[data-tgroup="ended"]')?.getAttribute('aria-expanded')).toBe('true');
+      expect(savedGroups()?.ended).toBeUndefined();
+
+      // Switching Status to Failing shows only failing tasks.
+      view.element.querySelector<HTMLButtonElement>('[data-fb-group="status"][data-fb-value="ended"]')!.click();
+      view.element.querySelector<HTMLButtonElement>('[data-fb-group="status"][data-fb-value="failing"]')!.click();
+      expect(Array.from(view.element.querySelectorAll<HTMLElement>('.sched-item')).map((el) => el.dataset.id)).toEqual(['t-fail']);
+
+      // Switching groupBy to kind regroups non-ended tasks by type.
+      view.element.querySelector<HTMLButtonElement>('[data-fb-group="status"][data-fb-value="failing"]')!.click();
+      view.element.querySelector<HTMLButtonElement>('[data-fb-groupby="kind"]')!.click();
+      expect(
+        Array.from(view.element.querySelectorAll<HTMLButtonElement>('[data-tgroup]')).map((b) => b.dataset.tgroup),
+      ).toEqual(['kind:agent', 'kind:bash', 'ended']);
+    } finally {
+      localStorage.removeItem('aa_sched_filter');
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+  });
 });
