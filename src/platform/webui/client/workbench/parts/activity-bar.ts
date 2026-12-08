@@ -20,6 +20,8 @@ export interface ActivityBarOptions {
   readonly side?: 'primary' | 'secondary';
   /** Which registered items this bar shows; re-applied by refresh(). */
   readonly accepts?: (item: ActivityBarItem) => boolean;
+  /** Put in the logo's place, which keeps its room so the two bars' items still line up. */
+  readonly head?: HTMLElement;
 }
 
 interface RegisteredActivity {
@@ -38,6 +40,7 @@ export class ActivityBarPart implements Disposable {
   private readonly _resolveIcon: (name: string) => string;
   private readonly _side: 'primary' | 'secondary';
   private readonly _accepts: (item: ActivityBarItem) => boolean;
+  private readonly _head: HTMLElement | undefined;
   private _shownSig = '';
   private readonly _items = new Map<string, RegisteredActivity>();
   private readonly _buttons = new Map<string, HTMLButtonElement>();
@@ -56,6 +59,7 @@ export class ActivityBarPart implements Disposable {
     this._resolveIcon = options.resolveIcon ?? defaultResolveIcon;
     this._side = options.side ?? 'primary';
     this._accepts = options.accepts ?? (() => true);
+    this._head = options.head;
     this.element = this._doc.createElement('nav');
     this.element.className =
       this._side === 'secondary' ? 'wb-activity-bar wb-activity-bar--secondary' : 'wb-activity-bar';
@@ -160,12 +164,16 @@ export class ActivityBarPart implements Disposable {
     this._buttons.clear();
     this.element.replaceChildren();
 
-    // The secondary bar keeps the logo's room blank, so its items line up with the primary bar's.
-    const logo = this._doc.createElement('div');
-    logo.className = this._side === 'secondary' ? 'wb-activity-logo wb-activity-logo--blank' : 'wb-activity-logo';
-    logo.setAttribute('aria-hidden', 'true');
-    if (this._side === 'primary') logo.textContent = this._logoText;
-    this.element.appendChild(logo);
+    if (this._head) {
+      this.element.appendChild(this._head);
+    } else {
+      // The secondary bar keeps the logo's room blank, so its items line up with the primary bar's.
+      const logo = this._doc.createElement('div');
+      logo.className = this._side === 'secondary' ? 'wb-activity-logo wb-activity-logo--blank' : 'wb-activity-logo';
+      logo.setAttribute('aria-hidden', 'true');
+      if (this._side === 'primary') logo.textContent = this._logoText;
+      this.element.appendChild(logo);
+    }
 
     const sorted = this._shownItems();
     this._shownSig = this._signature(sorted);

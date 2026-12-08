@@ -11,7 +11,6 @@ import {
   LAYOUT_STORAGE_KEY,
   mountWorkbench,
   resolveShellMode,
-  SECONDARY_BAR_STORAGE_KEY,
   WorkbenchShell,
 } from './shell.js';
 
@@ -171,26 +170,24 @@ describe('workbench/shell', () => {
     root.remove();
   });
 
-  it('keeps the right activity bar hidden until it is turned on, and counts it in the room only while shown', () => {
+  it('shows the right activity bar only with the right side bar, and counts it in the room only then', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const storage = makeMemoryStorage();
     const shell = new WorkbenchShell({ root, storage, initialWidth: 1280, initialHeight: 800 });
     shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
     shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20 });
+    const bar = shell.secondaryActivityBar.element;
+    const hasBar = (): boolean | undefined => root.querySelector('.wb-shell')?.classList.contains('has-secondary-bar');
     expect(shell.isSecondaryActivityBarShown()).toBe(false);
-    expect(shell.secondaryActivityBar.element.hidden).toBe(true);
-    expect(root.querySelector('.wb-shell')?.classList.contains('has-secondary-bar')).toBe(false);
+    expect(bar.hidden).toBe(true);
+    expect(hasBar()).toBe(false);
 
-    // Hidden: 1280 − 52 − 264 − 640 leaves 324 beside the topic list.
+    // Open: 1280 − 2 × 52 − 264 − 640 leaves 272 beside the topic list, which stays.
     shell.toggleView('schedules');
-    expect(shell.isPartVisible('sidebar')).toBe(true);
-    expect(shell.secondary.element.style.width).toBe('324px');
-
-    // Shown: 1280 − 2 × 52 − 264 − 640 leaves 272, and the topic list still stays.
-    shell.setSecondaryActivityBarShown(true);
-    expect(shell.secondaryActivityBar.element.hidden).toBe(false);
-    expect(root.querySelector('.wb-shell')?.classList.contains('has-secondary-bar')).toBe(true);
+    expect(shell.isSecondaryActivityBarShown()).toBe(true);
+    expect(bar.hidden).toBe(false);
+    expect(hasBar()).toBe(true);
     expect(shell.isPartVisible('sidebar')).toBe(true);
     expect(shell.secondary.element.style.width).toBe('272px');
     expect(shell.sidebar.element.style.width).toBe('264px');
@@ -199,27 +196,36 @@ describe('workbench/shell', () => {
     shell.layout(1200, 800);
     expect(shell.isPartVisible('sidebar')).toBe(false);
 
-    // A phone never shows it, whatever was chosen on a wider screen.
+    // A phone never shows it.
     shell.layout(390, 844);
-    expect(shell.secondaryActivityBar.element.hidden).toBe(true);
+    expect(bar.hidden).toBe(true);
 
-    // The choice is kept in the browser, and resetting the layout hides the bar again.
-    expect(storage.getRaw(SECONDARY_BAR_STORAGE_KEY)).toBe('1');
+    // Closing the side bar by its own close button takes the bar with it.
+    shell.layout(1280, 800);
+    shell.toggleView('schedules');
+    expect(bar.hidden).toBe(false);
+    root.querySelector<HTMLButtonElement>('.wb-secondary .wb-part-close')!.click();
+    expect(shell.isPartVisible('secondary')).toBe(false);
+    expect(bar.hidden).toBe(true);
+    expect(hasBar()).toBe(false);
+
+    // It follows the saved layout, and resetting the layout closes both.
+    shell.toggleView('schedules');
     shell.dispose();
     const again = new WorkbenchShell({ root, storage, initialWidth: 1280, initialHeight: 800 });
     again.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
     again.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20 });
-    expect(again.isSecondaryActivityBarShown()).toBe(true);
+    again.restoreLayout();
+    expect(again.isPartVisible('secondary')).toBe(true);
     expect(again.secondaryActivityBar.element.hidden).toBe(false);
     again.resetLayout();
-    expect(again.isSecondaryActivityBarShown()).toBe(false);
+    expect(again.isPartVisible('secondary')).toBe(false);
     expect(again.secondaryActivityBar.element.hidden).toBe(true);
-    expect(storage.getRaw(SECONDARY_BAR_STORAGE_KEY)).toBeNull();
     again.dispose();
     root.remove();
   });
 
-  it('opens and closes the whole right side — bar and side bar — from one toggle at the top-right of the editor area', () => {
+  it('opens and closes the whole right side from one toggle: in the editor area corner while closed, atop its bar while open', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
     const commands = new CommandRegistry();
@@ -231,63 +237,65 @@ describe('workbench/shell', () => {
     shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20, badge: () => waiting });
     shell.editors.register({ kind: 'doc', title: (input) => `Doc ${(input as { n: number }).n}`, component: () => makePanel('doc') });
     shell.editors.open('doc', { n: 1 }, { id: 'doc:1' });
-    const toggles = (): HTMLButtonElement[] => Array.from(root.querySelectorAll<HTMLButtonElement>('.wb-group-head .wb-group-bar-toggle'));
-    const toggle = (): HTMLButtonElement => toggles()[0]!;
+    const bar = shell.secondaryActivityBar.element;
+    const corners = (): HTMLButtonElement[] => Array.from(root.querySelectorAll<HTMLButtonElement>('.wb-group-head .wb-group-bar-toggle'));
+    const corner = (): HTMLButtonElement => corners()[0]!;
+    const inBar = bar.querySelector<HTMLButtonElement>('.wb-activity-bar-toggle')!;
+    const item = (id: string): HTMLButtonElement => bar.querySelector<HTMLButtonElement>(`[data-activity-id="${id}"]`)!;
+    const expectClosed = (): void => {
+      expect(shell.isPartVisible('secondary')).toBe(false);
+      expect(bar.hidden).toBe(true);
+      expect(corners()).toHaveLength(1);
+    };
 
-    expect(toggles()).toHaveLength(1);
-    expect(toggle().getAttribute('aria-pressed')).toBe('false');
-    expect(toggle().title).toBe('Open right side bar');
+    expectClosed();
+    expect(corner().getAttribute('aria-pressed')).toBe('false');
+    expect(corner().title).toBe('Open right side bar');
     // Hidden, the bar cannot show the clock's dot, so the toggle carries it.
-    expect(toggle().querySelector('.wb-badge-dot')).not.toBeNull();
+    expect(corner().querySelector('.wb-badge-dot')).not.toBeNull();
     waiting = null;
     shell.activity.refreshBadges();
-    expect(toggle().querySelector('.wb-badge-dot')).toBeNull();
+    expect(corner().querySelector('.wb-badge-dot')).toBeNull();
     waiting = 'dot';
     shell.activity.refreshBadges();
 
-    // One click opens both, on the bar's first view.
-    toggle().click();
-    expect(shell.isSecondaryActivityBarShown()).toBe(true);
-    expect(shell.secondaryActivityBar.element.hidden).toBe(false);
+    // One click opens both, on the bar's first view, and the toggle moves to the bar's top, above its items.
+    corner().click();
     expect(shell.isPartVisible('secondary')).toBe(true);
+    expect(bar.hidden).toBe(false);
     expect(shell.views.active('secondary')).toBe('changes');
-    expect(toggle().getAttribute('aria-pressed')).toBe('true');
-    expect(toggle().classList.contains('is-active')).toBe(true);
-    expect(toggle().title).toBe('Close right side bar');
-    expect(toggle().querySelector('.wb-badge-dot')).toBeNull();
+    expect(corners()).toHaveLength(0);
+    expect(bar.firstElementChild).toBe(inBar);
+    expect(inBar.nextElementSibling).toBe(item('changes'));
+    expect(inBar.getAttribute('aria-pressed')).toBe('true');
+    expect(inBar.title).toBe('Close right side bar');
 
-    // One click closes both.
-    shell.toggleView('schedules');
-    toggle().click();
-    expect(shell.isPartVisible('secondary')).toBe(false);
-    expect(shell.isSecondaryActivityBarShown()).toBe(false);
-    expect(shell.secondaryActivityBar.element.hidden).toBe(true);
-    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    // One click there closes both, and the toggle is back in the corner.
+    item('schedules').click();
+    inBar.click();
+    expectClosed();
 
     // Opening again comes back to the view last shown.
-    toggle().click();
+    corner().click();
     expect(shell.views.active('secondary')).toBe('schedules');
-    // With only the bar left (its active view clicked shut), the toggle reads closed and one click reopens the view.
-    shell.toggleView('schedules');
-    expect(shell.isSecondaryActivityBarShown()).toBe(true);
-    expect(toggle().getAttribute('aria-pressed')).toBe('false');
-    toggle().click();
-    expect(shell.isPartVisible('secondary')).toBe(true);
-    toggle().click();
+    // Its own button shut, the open view closes the whole side too: the bar is never left alone.
+    item('schedules').click();
+    expectClosed();
 
-    // The command palette still shows or hides the bar alone.
-    void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar);
-    expect(shell.isSecondaryActivityBarShown()).toBe(true);
-    expect(shell.isPartVisible('secondary')).toBe(false);
-    void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar);
-    expect(shell.isSecondaryActivityBarShown()).toBe(false);
+    // The command palette's Toggle Secondary Side Bar does what the toggle does.
+    void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondary);
+    expect(shell.isPartVisible('secondary')).toBe(true);
+    expect(bar.hidden).toBe(false);
+    expect(shell.views.active('secondary')).toBe('schedules');
+    void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondary);
+    expectClosed();
 
     // Split side by side, only the right-hand group's strip carries it.
     shell.editors.open('doc', { n: 2 }, { id: 'doc:2' });
     shell.dock.movePanel('doc:2', { group: shell.dock.getPanel('doc:2')!.group, direction: 'right' });
     expect(shell.dock.getGroups()).toHaveLength(2);
-    expect(toggles()).toHaveLength(1);
-    expect(toggle().closest<HTMLElement>('.wb-editor-group')?.dataset.groupId).toBe(shell.dock.getPanel('doc:2')!.group);
+    expect(corners()).toHaveLength(1);
+    expect(corner().closest<HTMLElement>('.wb-editor-group')?.dataset.groupId).toBe(shell.dock.getPanel('doc:2')!.group);
 
     shell.dispose();
     root.remove();
@@ -322,7 +330,6 @@ describe('workbench/shell', () => {
     shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20, badge: () => 'dot' });
     shell.activity.register({ id: 'history', title: 'History', icon: 'history', view: 'history', order: 50 });
     shell.views.reveal('topics');
-    shell.setSecondaryActivityBarShown(true);
     const left = shell.activityBar.element;
     const right = shell.secondaryActivityBar.element;
     const ids = (bar: HTMLElement): (string | undefined)[] =>
@@ -332,13 +339,14 @@ describe('workbench/shell', () => {
     expect(shell.viewPart('schedules')).toBe('secondary');
     expect(ids(left)).toEqual(['topics', 'history']);
     expect(ids(right)).toEqual(['schedules']);
-    expect(right.hidden).toBe(false);
+    expect(right.hidden).toBe(true);
     expect(right.classList.contains('wb-activity-bar--secondary')).toBe(true);
-    expect(root.querySelector('.wb-shell')?.classList.contains('has-secondary-bar')).toBe(true);
     expect(item(right, 'schedules').querySelector('.wb-badge-dot')).not.toBeNull();
     expect(shell.sideActivities().map((a) => [a.item.id, a.open])).toEqual([['schedules', false]]);
 
-    item(right, 'schedules').click();
+    shell.toggleSecondarySide();
+    expect(right.hidden).toBe(false);
+    expect(root.querySelector('.wb-shell')?.classList.contains('has-secondary-bar')).toBe(true);
     expect(shell.isPartVisible('secondary')).toBe(true);
     expect(shell.dock.getActivePartPanel('secondary')).toBe('schedules');
     expect(shell.isPartVisible('sidebar')).toBe(true);
@@ -350,9 +358,10 @@ describe('workbench/shell', () => {
     expect(root.querySelector<HTMLElement>('.wb-secondary .wb-part-tabs')!.hidden).toBe(true);
     expect(root.querySelector('.wb-secondary-head .wb-part-title')?.textContent).toBe('schedules');
 
-    // A second click closes the secondary, not the primary side bar.
+    // A second click closes the secondary, with its bar, not the primary side bar.
     item(right, 'schedules').click();
     expect(shell.isPartVisible('secondary')).toBe(false);
+    expect(right.hidden).toBe(true);
     expect(shell.isPartVisible('sidebar')).toBe(true);
     expect(item(right, 'schedules').classList.contains('is-active')).toBe(false);
 

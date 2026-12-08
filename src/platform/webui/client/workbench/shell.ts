@@ -43,8 +43,6 @@ import {
 
 export const LAYOUT_STORAGE_KEY = SERIALIZE_LAYOUT_KEY;
 export const SPLIT_STORAGE_KEY = 'aa_split_sizes';
-/** '1' while the right activity bar is shown; absent (the default) keeps it hidden. */
-export const SECONDARY_BAR_STORAGE_KEY = 'aa_secondary_bar';
 
 export const DESKTOP_BREAKPOINT = 1024;
 export const MOBILE_BREAKPOINT = 640;
@@ -148,6 +146,8 @@ export class WorkbenchShell implements Disposable {
   private readonly _splitView: SplitView;
   private readonly _moveMenu: MenuController;
   private readonly _mobileDrawer: MobileDrawerController;
+  /** The right side's toggle while it is open, at the top of its activity bar. */
+  private readonly _barToggle: HTMLButtonElement;
   private readonly _morePanel: MobileMorePanelController;
   private _commands: CommandRegistry | undefined;
   private _layoutCommandsRegistered = false;
@@ -165,7 +165,6 @@ export class WorkbenchShell implements Disposable {
   private _width: number;
   private _height: number;
   private _sidebarAutoCollapsed = false;
-  private _secondaryBarShown = false;
   private _dockReady = false;
   private _secondaryNarrowedFrom: number | undefined;
   private _mobileNavSig = '';
@@ -245,7 +244,6 @@ export class WorkbenchShell implements Disposable {
     this._doc = options.doc ?? options.root.ownerDocument;
     this._win = options.win ?? this._doc.defaultView;
     this._storage = options.storage ?? new StorageService();
-    this._secondaryBarShown = this._storage.getRaw(SECONDARY_BAR_STORAGE_KEY) === '1';
     this._overlays = options.overlays;
     this._notifyCallback = options.notify;
     this._autoSaveLayout = options.autoSaveLayout ?? true;
@@ -262,11 +260,13 @@ export class WorkbenchShell implements Disposable {
       resolveIcon: this._resolveIcon,
       accepts: (item) => this.viewPart(item.view) !== 'secondary',
     });
+    this._barToggle = this._createSecondaryToggle('wb-activity-bar-toggle');
     this.secondaryActivityBar = new ActivityBarPart({
       doc: this._doc,
       resolveIcon: this._resolveIcon,
       side: 'secondary',
       accepts: (item) => this.viewPart(item.view) === 'secondary',
+      head: this._barToggle,
     });
     const isActivityView = (panelId: string): boolean =>
       panelId === 'more' || this.activityBar.getItems().some((a) => a.view === panelId);
@@ -561,34 +561,17 @@ export class WorkbenchShell implements Disposable {
     return { primary: items.slice(0, MOBILE_PRIMARY_TABS), extra: items.slice(MOBILE_PRIMARY_TABS) };
   }
 
-  /** The right activity bar is off until the person turns it on; a phone never shows it. */
+  /** The right activity bar shows only with the secondary side bar, never alone; a phone never shows it. */
   isSecondaryActivityBarShown(): boolean {
-    return this._secondaryBarShown;
+    return this._mode !== 'mobile' && this.dock.isPartVisible('secondary') && this.secondaryActivityBar.getShownItems().length > 0;
   }
 
-  setSecondaryActivityBarShown(shown: boolean): void {
-    if (this._secondaryBarShown === shown) return;
-    this._secondaryBarShown = shown;
-    if (shown) this._storage.setRaw(SECONDARY_BAR_STORAGE_KEY, '1');
-    else this._storage.remove(SECONDARY_BAR_STORAGE_KEY);
-    this._fitDesktopSides();
-    this._syncLayout();
-  }
-
-  toggleSecondaryActivityBar(): boolean {
-    this.setSecondaryActivityBarShown(!this._secondaryBarShown);
-    return this._secondaryBarShown;
-  }
-
-  /** The corner toggle opens and closes the right side as one: its activity bar and its side bar. */
+  /** Opens the right side on the view it last showed (else its bar's first), or closes it. */
   toggleSecondarySide(): boolean {
     if (this.dock.isPartVisible('secondary')) {
       this.setPartVisible('secondary', false);
-      this.setSecondaryActivityBarShown(false);
       return false;
     }
-    // The bar first, so the side bar's width is fitted with the bar already counted.
-    this.setSecondaryActivityBarShown(true);
     const view = this.dock.getActivePartPanel('secondary') ?? this.secondaryActivityBar.getShownItems()[0]?.view;
     if (!view || !this._revealView(view)) this.setPartVisible('secondary', true);
     return true;
@@ -688,8 +671,6 @@ export class WorkbenchShell implements Disposable {
     try {
       resetSavedLayout(this._storage, LAYOUT_STORAGE_KEY);
       this._storage.remove(SPLIT_STORAGE_KEY);
-      this._storage.remove(SECONDARY_BAR_STORAGE_KEY);
-      this._secondaryBarShown = false;
       this._sidebarAutoCollapsed = false;
       this._secondaryNarrowedFrom = undefined;
       this._splitView.resetSizes();
@@ -764,6 +745,7 @@ export class WorkbenchShell implements Disposable {
     this._disposables.add(this.dock);
     this._disposables.add(this._moveMenu);
     this._disposables.add(this._mobileDrawer);
+    this._disposables.add(addDisposableListener(this._barToggle, 'click', () => this.toggleSecondarySide()));
     this._syncMobileTabs();
     if (options.commands) {
       this._disposables.add(this._attachLayoutCommands(options.commands, options.keybindings));
@@ -867,7 +849,7 @@ export class WorkbenchShell implements Disposable {
       notify: (msg) => this._notify(msg),
       setPartVisible: (part, visible) => this.setPartVisible(part, visible),
       onResetLayout: () => this.resetLayout(),
-      toggleSecondaryActivityBar: () => this.toggleSecondaryActivityBar(),
+      toggleSecondary: () => this.toggleSecondarySide(),
       getActiveViewId: () => this._getActiveViewId(),
     });
     return toDisposable(() => {
@@ -1129,13 +1111,9 @@ export class WorkbenchShell implements Disposable {
     this._setSecondaryWidth(width, wanted);
   }
 
-  private _hasSecondaryActivityBar(): boolean {
-    return this._mode !== 'mobile' && this._secondaryBarShown && this.secondaryActivityBar.getShownItems().length > 0;
-  }
-
   private _activityBarsWidth(): number {
     if (this._mode === 'mobile') return 0;
-    return this._hasSecondaryActivityBar() ? 2 * ACTIVITY_BAR_WIDTH : ACTIVITY_BAR_WIDTH;
+    return this.isSecondaryActivityBarShown() ? 2 * ACTIVITY_BAR_WIDTH : ACTIVITY_BAR_WIDTH;
   }
 
   private _sidebarWidth(): number {
@@ -1179,7 +1157,7 @@ export class WorkbenchShell implements Disposable {
       this._syncActivityBars(secVisible);
       const mobile = this._mode === 'mobile';
       const drawer = isDrawerMode(this._mode);
-      const rightBar = this._hasSecondaryActivityBar();
+      const rightBar = this.isSecondaryActivityBarShown();
       const workW = Math.max(0, this._width - this._activityBarsWidth());
       const workH = mobile ? this._height : Math.max(0, this._height - STATUS_BAR_HEIGHT);
 
@@ -1247,7 +1225,7 @@ export class WorkbenchShell implements Disposable {
     // Groups draw their first header while the dock is still being built.
     if (!this._dockReady) return;
     this._renderGroupSideButtons(head);
-    if (groupId === this._cornerGroupId()) this._renderSecondaryBarToggle(head);
+    if (groupId === this._cornerGroupId() && !this.isSecondaryActivityBarShown()) this._renderSecondaryBarToggle(head);
   }
 
   private _cornerGroupId(): string | undefined {
@@ -1255,7 +1233,7 @@ export class WorkbenchShell implements Disposable {
     return cornerGroupId(state.grid, state.maximizedGroup);
   }
 
-  /** While the bar is hidden its badges have nowhere to show, so the toggle carries a dot for them. */
+  /** While the bar is hidden its badges have nowhere to show, so the corner toggle carries a dot for them. */
   private _secondaryBarHasBadge(): boolean {
     return this.secondaryActivityBar.getShownItems().some((item) => {
       const badge = item.badge?.() ?? null;
@@ -1263,25 +1241,36 @@ export class WorkbenchShell implements Disposable {
     });
   }
 
-  // Wider than a phone: the top-right corner of the editor area opens or closes the whole right side.
+  // Wider than a phone, while the right side is closed: the top-right corner of the editor area opens it.
   private _renderSecondaryBarToggle(head: HTMLElement): void {
     if (this.secondaryActivityBar.getShownItems().length === 0) return;
-    const open = this.dock.isPartVisible('secondary');
-    const label = tr(open ? 'wb.secondarySide.close' : 'wb.secondarySide.open');
-    const btn = this._doc.createElement('button');
-    btn.type = 'button';
-    btn.className = `wb-icon-btn wb-group-bar-toggle${open ? ' is-active' : ''}`;
+    const btn = this._createSecondaryToggle('wb-group-bar-toggle');
     btn.dataset.dndIgnore = '1';
-    btn.title = label;
-    btn.setAttribute('aria-label', label);
-    btn.setAttribute('aria-pressed', String(open));
-    btn.innerHTML = this._resolveIcon?.('sideBarRight') ?? '';
-    if (!this._secondaryBarShown && this._secondaryBarHasBadge()) {
+    if (this._secondaryBarHasBadge()) {
       const dot = this._doc.createElement('span');
       dot.className = 'wb-badge wb-badge-dot';
       btn.appendChild(dot);
     }
     head.appendChild(btn);
+  }
+
+  /** The right side's toggle: in the editor area's corner while it is closed, atop its bar while open. */
+  private _createSecondaryToggle(className: string): HTMLButtonElement {
+    const btn = this._doc.createElement('button');
+    btn.type = 'button';
+    btn.className = `wb-icon-btn ${className}`;
+    btn.innerHTML = this._resolveIcon?.('sideBarRight') ?? '';
+    this._paintSecondaryToggle(btn);
+    return btn;
+  }
+
+  private _paintSecondaryToggle(btn: HTMLButtonElement): void {
+    const open = this._dockReady && this.dock.isPartVisible('secondary');
+    const label = tr(open ? 'wb.secondarySide.close' : 'wb.secondarySide.open');
+    btn.classList.toggle('is-active', open);
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-pressed', String(open));
   }
 
   // A phone has no activity bar: the editor group's tab strip ends with these, as its ☰ starts it.
@@ -1316,7 +1305,8 @@ export class WorkbenchShell implements Disposable {
 
   private _refreshGroupSideButtons(): void {
     const bar = this.secondaryActivityBar.getShownItems().length > 0;
-    const toggle = `${bar}:${this._secondaryBarShown}:${this.dock.isPartVisible('secondary')}:${this._cornerGroupId() ?? ''}:${bar && this._secondaryBarHasBadge()}`;
+    this._paintSecondaryToggle(this._barToggle);
+    const toggle = `${bar}:${this.isSecondaryActivityBarShown()}:${this._cornerGroupId() ?? ''}:${bar && this._secondaryBarHasBadge()}`;
     const sig = `${this._mode}|${getLocale()}|${toggle}|${this.sideActivities()
       .map(({ item, open }) => `${item.view}:${open}:${item.badge?.() ?? ''}`)
       .join(',')}`;

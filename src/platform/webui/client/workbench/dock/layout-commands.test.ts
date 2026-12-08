@@ -204,7 +204,7 @@ function createHarness(opts: {
   onResetLayout?: () => void;
   getDefaultLayout?: () => LayoutState | undefined;
   getActiveViewId?: () => string | undefined;
-  toggleSecondaryActivityBar?: () => boolean;
+  toggleSecondary?: () => boolean;
 } = {}) {
   const engine = new MockDockEngine();
   const commands = new CommandRegistry();
@@ -224,7 +224,7 @@ function createHarness(opts: {
     onResetLayout: opts.onResetLayout,
     getDefaultLayout: opts.getDefaultLayout,
     getActiveViewId: opts.getActiveViewId,
-    toggleSecondaryActivityBar: opts.toggleSecondaryActivityBar ?? (() => true),
+    toggleSecondary: opts.toggleSecondary,
   });
   return { engine, commands, keybindings, storage, reg };
 }
@@ -274,16 +274,18 @@ describe('layout-commands', () => {
       expect(cornerGroupId(stacked)).toBe('top');
     });
 
-    it('registers the right activity bar toggle only for a host that has one', () => {
+    it('lets the host decide how Toggle Secondary Side Bar opens and closes the right side', () => {
       const toggle = vi.fn(() => true);
-      const { commands } = createHarness({ toggleSecondaryActivityBar: toggle });
-      void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar);
+      const setPartVisible = vi.fn();
+      const { commands } = createHarness({ toggleSecondary: toggle, setPartVisible });
+      void commands.execute(LAYOUT_COMMAND_IDS.toggleSecondary);
       expect(toggle).toHaveBeenCalledTimes(1);
+      expect(setPartVisible).not.toHaveBeenCalled();
 
-      const bare = new CommandRegistry();
-      registerLayoutCommands({ engine: new MockDockEngine(), commands: bare });
-      expect(bare.has(LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar)).toBe(false);
-      expect(bare.has(LAYOUT_COMMAND_IDS.toggleSecondary)).toBe(true);
+      const shown = vi.fn();
+      const { commands: bare } = createHarness({ setPartVisible: shown });
+      void bare.execute(LAYOUT_COMMAND_IDS.toggleSecondary);
+      expect(shown).toHaveBeenCalledWith('secondary', true);
     });
   });
 

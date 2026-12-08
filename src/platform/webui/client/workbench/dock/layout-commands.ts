@@ -24,7 +24,6 @@ export const LAYOUT_COMMAND_IDS = {
   toggleSidebar: 'workbench.action.toggleSidebar',
   toggleSecondary: 'workbench.action.toggleSecondary',
   togglePanel: 'workbench.action.togglePanel',
-  toggleSecondaryActivityBar: 'workbench.action.toggleSecondaryActivityBar',
   resetLayout: 'workbench.action.resetLayout',
 } as const;
 
@@ -51,7 +50,8 @@ export interface LayoutCommandsDeps {
   readonly notify?: (message: string) => void;
   readonly setPartVisible?: (part: PartId, visible: boolean) => void;
   readonly onResetLayout?: () => void;
-  readonly toggleSecondaryActivityBar?: () => boolean;
+  /** How the host opens or closes the secondary side bar, when it does more than show the part. */
+  readonly toggleSecondary?: () => boolean;
   readonly getDefaultLayout?: () => LayoutState | undefined;
   readonly getActivePanel?: () => PanelRef | undefined;
   readonly getActiveViewId?: () => string | undefined;
@@ -578,7 +578,7 @@ function createPartAndViewCommandSpecs(
       id: LAYOUT_COMMAND_IDS.toggleSecondary,
       title: tr(deps, 'wb.cmd.toggleSecondary', 'Toggle Secondary Side Bar'),
       keybinding: 'Mod+Alt+B',
-      run: () => togglePart('secondary'),
+      run: () => (deps.toggleSecondary ? deps.toggleSecondary() : togglePart('secondary')),
     },
     {
       id: LAYOUT_COMMAND_IDS.togglePanel,
@@ -586,15 +586,6 @@ function createPartAndViewCommandSpecs(
       keybinding: 'Mod+J',
       run: () => togglePart('panel'),
     },
-    ...(deps.toggleSecondaryActivityBar
-      ? [
-          {
-            id: LAYOUT_COMMAND_IDS.toggleSecondaryActivityBar,
-            title: tr(deps, 'wb.cmd.toggleSecondaryActivityBar', 'Toggle Right Activity Bar'),
-            run: deps.toggleSecondaryActivityBar,
-          },
-        ]
-      : []),
     {
       id: LAYOUT_COMMAND_IDS.resetLayout,
       title: tr(deps, 'wb.cmd.resetLayout', 'Reset Layout'),

@@ -114,6 +114,7 @@ test.describe('Web UI workbench cutover suite', () => {
     await sched.click();
     await expect(sched).not.toHaveClass(/\bis-active\b/);
     await expect(page.locator('.wb-secondary')).toBeHidden();
+    await expect(page.locator('.wb-activity-bar--secondary')).toBeHidden();
 
     // Topic selection still works after switching views.
     const secondId = seededIds[TOPIC_TWO];

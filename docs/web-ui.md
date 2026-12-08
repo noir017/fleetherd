@@ -34,12 +34,14 @@ Reader, and Status):
   primary sidebar between **Topics**, **Files** (when the [file window](#files) is on), **Skills**,
   **Reviews**, **History**, and **Settings** (pinned at the bottom); the right one holds **Changes**
   and **Scheduled**, each opening and closing the secondary sidebar, so the topic list stays beside
-  them. The right side is closed until you open it with the button at the top-right corner of the
-  editor area, at the end of the tab row: one click opens the rail and the secondary sidebar
-  together, on the view you had last (Changes the first time), and another closes both. The browser
-  remembers it, **Reset Layout** closes it again, and while the rail is hidden that button carries
-  the dot a waiting scheduled run would put on the clock. A button sits on the bar of the side bar its view is in: move a view to the other side
-  bar and its button moves with it.
+  them. The right rail and the secondary sidebar show and hide together, never one without the
+  other. They start closed; the button at the top-right corner of the editor area, at the end of the
+  tab row, opens both on the view you had last (Changes the first time), and then sits at the top of
+  the right rail, above Changes, to close both again. Closing the sidebar any other way — its ×, or
+  clicking the open view's own button — takes the rail with it. The browser remembers it, **Reset
+  Layout** closes it, and while it is closed that button carries the dot a waiting scheduled run
+  would put on the clock. A button sits on the bar of the side bar its view is in: move a view to
+  the other side bar and its button moves with it.
 - **Primary sidebar, editor area, secondary sidebar, and bottom panel**: lists and the file tree
   live in the primary sidebar, conversations and editors (settings, skills, history, files, diffs,
   document reader) open in the center editor area, **Changes** and **Scheduled** open in the

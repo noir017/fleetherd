@@ -72,6 +72,15 @@
   background: transparent;
 }
 
+/* While the right side is open its toggle takes the logo's room atop the right bar, so items stay level. */
+.wb-activity-bar .wb-activity-bar-toggle {
+  width: 30px;
+  height: 30px;
+  margin-bottom: 8px;
+  border-radius: 4px;
+  color: var(--fh-accent);
+}
+
 .wb-activity-item {
   position: relative;
   width: 44px;

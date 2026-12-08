@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The Web UI's right activity bar and right side bar now show and hide strictly together.** 3.69.0
+  made the top-right toggle open both at once, but the bar could still be left alone: closing the
+  side bar with its × or by clicking the open view's button again took the side bar away and kept the
+  bar. Now the bar shows only while the side bar does, however it was closed. And while the right
+  side is open its toggle moves to the top of the right bar, above Changes, in the room that was
+  left blank to line the two bars up, instead of sitting beside the side bar at the end of the tab
+  row; it returns to the corner when the side closes. The command palette's **Toggle Right Activity
+  Bar** is gone with the bar's separate state; **Toggle Secondary Side Bar** (Ctrl/Cmd+Alt+B) now
+  opens and closes the right side the way the toggle does.
+
 ## [3.70.0] - 2026-12-08
 
 ### Fixed

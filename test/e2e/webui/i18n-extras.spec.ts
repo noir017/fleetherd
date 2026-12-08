@@ -94,7 +94,7 @@ test.describe('extras chunk strings', () => {
 
       await page.locator('.wb-activity-item[data-activity-id="topics"]').click();
       await page.locator(`#topics .topic-item[data-topic="${topicId}"]`).click();
-      await page.locator('.wb-activity-bar--secondary [data-activity-id="changes"]').click();
+      await openRightView(page, 'changes');
       await expect(page.locator('.fh-changes-tool')).toBeVisible();
       await check();
       await page.locator('.wb-activity-item[data-activity-id="files"]').click();

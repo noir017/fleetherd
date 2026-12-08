@@ -28,24 +28,25 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
     await expect(page.locator('.wb-activity-item[data-activity-id="topics"]')).toHaveClass(/\bis-active\b/);
 
     // The right side starts closed; its toggle ends the tab strip at the window's top-right corner, and
-    // one click opens the bar and the side bar together, the toggle then ending the strip beside them.
+    // one click opens the bar and the side bar together, the toggle moving atop the bar, above Changes.
     await expect(page.locator('.wb-activity-bar--secondary')).toBeHidden();
-    const toggleBox = async (): Promise<Record<string, number>> =>
-      page.evaluate(() => {
-        const r = document.querySelector('.wb-group-head .wb-group-bar-toggle')!.getBoundingClientRect();
-        const sec = document.querySelector<HTMLElement>('.wb-secondary')!;
-        const right = sec.hidden ? 0 : Math.round(sec.getBoundingClientRect().width);
+    const boxOf = async (selector: string): Promise<Record<string, number>> =>
+      page.evaluate((sel) => {
+        const r = document.querySelector(sel)!.getBoundingClientRect();
         // `|| 0` folds a sub-pixel -0 into 0, which toEqual tells apart.
-        return { gap: Math.round(window.innerWidth - r.right - right) || 0, top: Math.round(r.top) || 0, w: Math.round(r.width), h: Math.round(r.height) };
-      });
-    const barToggle = page.locator('.wb-group-head .wb-group-bar-toggle');
-    await expect(barToggle).toHaveAttribute('aria-pressed', 'false');
-    expect(await toggleBox()).toEqual({ gap: 0, top: 0, w: 38, h: 38 });
-    await barToggle.click();
-    await expect(barToggle).toHaveAttribute('aria-pressed', 'true');
+        return { gap: Math.round(window.innerWidth - r.right) || 0, top: Math.round(r.top) || 0, w: Math.round(r.width), h: Math.round(r.height) };
+      }, selector);
+    const cornerToggle = page.locator('.wb-group-head .wb-group-bar-toggle');
+    const railToggle = page.locator('.wb-activity-bar--secondary .wb-activity-bar-toggle');
+    await expect(cornerToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(await boxOf('.wb-group-head .wb-group-bar-toggle')).toEqual({ gap: 0, top: 0, w: 38, h: 38 });
+    await cornerToggle.click();
     await expect(page.locator('.wb-activity-bar--secondary')).toBeVisible();
     await expect(page.locator('.wb-secondary')).toBeVisible();
-    expect(await toggleBox()).toEqual({ gap: 52, top: 0, w: 38, h: 38 });
+    await expect(cornerToggle).toHaveCount(0);
+    await expect(railToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(await boxOf('.wb-activity-bar--secondary .wb-activity-bar-toggle')).toEqual({ gap: 11, top: 8, w: 30, h: 30 });
+    await expect(page.locator('.wb-activity-bar--secondary > :nth-child(2)')).toHaveAttribute('data-activity-id', 'changes');
 
     const metrics = await page.evaluate(() => ({
       railW: Math.round(document.querySelector('.wb-activity-bar')!.getBoundingClientRect().width),
@@ -74,12 +75,12 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
       statusBarH: 26,
     });
 
-    // A second click closes both.
-    await barToggle.click();
-    await expect(barToggle).toHaveAttribute('aria-pressed', 'false');
+    // A second click closes both, and the toggle is back in the corner.
+    await railToggle.click();
     await expect(page.locator('.wb-activity-bar--secondary')).toBeHidden();
     await expect(page.locator('.wb-secondary')).toBeHidden();
-    expect(await toggleBox()).toEqual({ gap: 0, top: 0, w: 38, h: 38 });
+    await expect(cornerToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(await boxOf('.wb-group-head .wb-group-bar-toggle')).toEqual({ gap: 0, top: 0, w: 38, h: 38 });
 
     // Status bar brand, connection check icon, and idle dialog flow.
     await expect(page.locator('[data-status-id="status.brand"]')).toHaveClass(/\bis-prominent\b/);
@@ -98,11 +99,13 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
     // Desktop 1200px auto-collapses primary sidebar when opening secondary pane, and restores on close.
     await page.locator('.wb-activity-item[data-activity-id="topics"]').click();
     await page.setViewportSize({ width: 1200, height: 800 });
-    await barToggle.click();
+    await cornerToggle.click();
     await expect(page.locator('.wb-secondary')).toBeVisible();
     await expect(page.locator('.wb-sidebar')).toBeHidden();
+    // Closed by its own ×, the side bar takes its activity bar with it.
     await page.locator('.wb-secondary .wb-part-close').click();
     await expect(page.locator('.wb-secondary')).toBeHidden();
+    await expect(page.locator('.wb-activity-bar--secondary')).toBeHidden();
     await expect(page.locator('.wb-sidebar')).toBeVisible();
   });
 

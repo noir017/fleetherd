@@ -72,8 +72,7 @@ export async function loginViaUi(page: Page, baseUrl: string, secret: string): P
  * and side bar together, on the view last shown. Then the view asked for is picked, unless it is that one.
  */
 export async function openRightView(page: Page, activityId: string): Promise<void> {
-  const toggle = page.locator('.wb-group-head .wb-group-bar-toggle');
-  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+  if (!(await page.locator('.wb-secondary').isVisible())) await page.locator('.wb-group-head .wb-group-bar-toggle').click();
   await expect(page.locator('.wb-activity-bar--secondary')).toBeVisible();
   await expect(page.locator('.wb-secondary')).toBeVisible();
   const item = page.locator(`.wb-activity-bar--secondary [data-activity-id="${activityId}"]`);

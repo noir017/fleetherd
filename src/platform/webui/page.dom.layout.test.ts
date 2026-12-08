@@ -234,20 +234,25 @@ describe('webui page: workbench activity bar and built-in views', () => {
     expect(secondary.hidden).toBe(true);
     expect(schedBtn.classList.contains('is-active')).toBe(false);
 
-    // The right side is closed until the toggle at the top-right of the editor area opens it, bar and side bar at once.
+    // The right side is closed until the toggle at the top-right of the editor area opens it, bar and side
+    // bar at once; open, the toggle sits atop the bar, above Changes, and closes both again.
     expect(rightBar.hidden).toBe(true);
-    const barToggle = (): HTMLButtonElement => h.doc.querySelector('.wb-group-head .wb-group-bar-toggle') as HTMLButtonElement;
-    expect(barToggle().getAttribute('aria-pressed')).toBe('false');
-    barToggle().click();
+    const cornerToggle = (): HTMLButtonElement | null => h.doc.querySelector('.wb-group-head .wb-group-bar-toggle');
+    const barToggle = rightBar.querySelector('.wb-activity-bar-toggle') as HTMLButtonElement;
+    expect(cornerToggle()?.getAttribute('aria-pressed')).toBe('false');
+    cornerToggle()!.click();
     await tick();
     expect(rightBar.hidden).toBe(false);
     expect(secondary.hidden).toBe(false);
-    expect(barToggle().getAttribute('aria-pressed')).toBe('true');
-    barToggle().click();
+    expect(cornerToggle()).toBeNull();
+    expect(barToggle.nextElementSibling?.getAttribute('data-activity-id')).toBe('changes');
+    expect(barToggle.getAttribute('aria-pressed')).toBe('true');
+    barToggle.click();
     await tick();
     expect(rightBar.hidden).toBe(true);
     expect(secondary.hidden).toBe(true);
-    barToggle().click();
+    expect(cornerToggle()).not.toBeNull();
+    cornerToggle()!.click();
     await tick();
 
     schedBtn.click();
@@ -273,6 +278,7 @@ describe('webui page: workbench activity bar and built-in views', () => {
     schedBtn.click();
     await tick();
     expect(secondary.hidden).toBe(true);
+    expect(rightBar.hidden).toBe(true);
     expect(sidebar.hidden).toBe(false);
     expect(schedBtn.classList.contains('is-active')).toBe(false);
   });
