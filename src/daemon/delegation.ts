@@ -2927,7 +2927,7 @@ function whereTheRestIs(q: CardQuote, topic: string): string {
  * The default 10 is "the newest 10 messages", so it applies only to an unfiltered read: a
  * `--turn`/`--turns` read is about those turns, and a `--role`/`--grep` read is a search over the
  * whole log — cutting either at ten rows would answer a question nobody asked. `--since` resumes
- * forward from a cursor and carries no limit at all (the CLI refuses the two together).
+ * forward from a cursor and carries no default limit; an explicit `--limit` makes it a page.
  */
 function taskReadOptions(
   a: Extract<TaskAction, { kind: 'task-read' }>,
@@ -2937,7 +2937,7 @@ function taskReadOptions(
     a.role !== undefined || a.turn !== undefined || a.turns !== undefined || a.grep !== undefined;
   const limit = a.limit ?? (filtered ? undefined : 10);
   return {
-    ...(a.since !== undefined ? { since: a.since } : limit !== undefined ? { limit } : {}),
+    ...(a.since !== undefined ? { since: a.since, ...(a.limit !== undefined ? { limit: a.limit } : {}) } : limit !== undefined ? { limit } : {}),
     ...(a.role !== undefined ? { role: a.role } : {}),
     ...(a.turn !== undefined ? { turn: a.turn } : {}),
     ...(a.turns !== undefined ? { turns: a.turns } : {}),

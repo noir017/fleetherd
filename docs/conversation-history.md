@@ -94,12 +94,13 @@ fleetherd sessions read '#12' --reply
 - `--since <message>` — rows after that message id (exclusive), from an earlier read. They come
   in the order they were written (by id, the same thing you resume with), so a transcript
   imported later can appear out of time order. When a bound cuts the answer, its note names the
-  id to pass back as the next `--since`. It cannot be combined with `--turn`, `--turns` or
-  `--tail`: those read from the newest end, and one cursor cannot serve both directions.
+  id to pass back as the next `--since`. With `--limit <n>` it reads a page: the first `n` rows
+  after that id, and when more follow, the note names the id the next page starts after. It cannot
+  be combined with `--turn`, `--turns` or `--tail`: those read from the newest end, and one cursor
+  cannot serve both directions.
 - `--grep <text>` — rows containing this text, in this conversation only.
 - `--tail <n>` — the newest `n` matching messages, oldest first (same as `--limit`; with `--role tool`, the newest `n` tool lines). Cannot be combined with `--since` or `--limit`.
-- `--limit <n>` — the newest `n` messages. It reads from the newest end, so it cannot be combined
-  with `--since`.
+- `--limit <n>` — the newest `n` messages; with `--since`, the first `n` after that id instead.
 - `--reply` — the last turn that ended normally and its reply: the same selection as
   `--turn done --role agent`, so one word means the same thing here and in `task-read`.
 - `--full` — accepted and changes nothing: a read is already whole.
@@ -123,7 +124,7 @@ folded anything.
 
 Every read is bounded: 500 rows (folded rows count as one) and 200,000 characters. A read that hits a bound says how many
 rows it left out and which end it cut — a tail read (`--turn`, `--turns`, `--tail`, `--limit`) keeps the
-newest rows, an ordinary or `--since` read keeps the oldest. A `--role tool` answer over 50 KB says so
+newest rows, an ordinary or `--since` read (with or without `--limit`) keeps the oldest. A `--role tool` answer over 50 KB says so
 and points at `--tail` and `--since`, because a harness may push an answer that size out of context.
 
 ## Searching it

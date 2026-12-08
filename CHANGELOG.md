@@ -22,6 +22,12 @@ All notable changes to this project are documented here. The format is based on
   for a --session new or daily task", and agents passed a wrong name on purpose to read the list in
   the refusal. Its help, the schedule page's note and the scheduled-tasks doc now point at
   `fleetherd task-agents <agent>`, which prints that agent's models.
+- **`sessions read` and `task-read` take `--since <id>` with `--limit <n>`: the first n rows after
+  that message.** The two were refused together, so following a long conversation forward meant
+  either reading everything after the cursor (up to 500 rows) or guessing a `--turns` window. A
+  `--since` read with `--limit` is now a page, oldest first; when more follow, its note says so and
+  names the id the next page continues from. `--since` with `--turn`, `--turns` or `--tail` is still
+  refused: those read from the newest end.
 
 ## [3.72.0] - 2026-12-08
 

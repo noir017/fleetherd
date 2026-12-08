@@ -202,7 +202,8 @@ describe('task commands', () => {
     expect(() => spec('task-read').build(['t'], { role: 'bot' })).toThrow(/--role must be user, agent or tool/);
     expect(() => spec('task-read').build(['t'], { turn: 'soon' })).toThrow(/--turn takes last, done/);
     expect(() => spec('task-read').build(['t'], { turn: 'last', turns: 2 })).toThrow(/use one/);
-    expect(() => spec('task-read').build(['t'], { since: 3, limit: 5 })).toThrow(/--since reads forward/);
+    // A page of a forward read: the first five after #3.
+    expect(spec('task-read').build(['t'], { since: 3, limit: 5 })).toMatchObject({ since: 3, limit: 5 });
     expect(() => spec('task-read').build(['t'], { tail: 0 })).toThrow(/--tail must be between 1 and 500/);
     expect(() => spec('task-read').build(['t'], { tail: 501 })).toThrow(/--tail must be between 1 and 500/);
     expect(spec('task-read').options.find((o) => o.flags.includes('--tail'))?.parse?.('20')).toBe(20);
@@ -550,7 +551,8 @@ describe('sessions <action> [arg]', () => {
     });
     expect(sessions(['read', '#12'], { reply: true, full: true })).toMatchObject({ role: 'agent', turn: 'done' });
     expect(() => sessions(['read', '#12'], { reply: true, limit: 5 })).toThrow(/--reply selects one turn's reply/);
-    expect(() => sessions(['read', '#12'], { limit: 5, since: 40 })).toThrow(/--since reads forward/);
+    expect(sessions(['read', '#12'], { limit: 5, since: 40 })).toMatchObject({ kind: 'sessions-read', since: 40, limit: 5 });
+    expect(() => sessions(['read', '#12'], { tail: 5, since: 40 })).toThrow(/--since resumes forward/);
     expect(() => sessions(['read', '#12'], { around: 3, limit: 5 })).toThrow(/--around reads a window of its own/);
   });
 

@@ -154,7 +154,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       'When the person says "yesterday", "last time" or asks you to look something up, search here first: your harness\'s own transcripts cover one agent on one machine, and may be a stale copy.',
       'This is the gateway\'s own library, not the chat you are in: it holds every prompt, reply and tool call that went through fleetherd, including topics you cannot see from here. Terminal sessions started directly in a harness are not in it.',
       'search "<words>" returns the conversation id, the message id, the title, the agent and a matching excerpt. Quote a multi-word query — it is one argument. Two-character Chinese words work; a single character falls back to a substring match. Scheduled-task output sorts after ordinary conversations. Tool calls are left out; --tools searches them too, arguments included.',
-      'read <session> prints the whole conversation (up to 500 messages), each run of tool calls folded into one line; --around <message> --window <n> shows n messages on each side of a hit, calls included. Adding --role, --turn (last | done | n), --turns (at most 100), --since (in write order; its note names the id to continue from; not with --turn/--turns/--tail/--limit), --grep, --tail or --limit selects rows instead, and each row then prints its turn number, that turn\'s outcome (done | stopped | failed | restart | running) and the agent. --tail <n> (like --limit <n>) keeps the newest n matching messages, oldest first (with --role tool, the newest n tool calls). --role tool lists the calls with their arguments. --full is accepted for task-read\'s sake and changes nothing. list [--days <n>] [--limit <n>] is the recent conversations; a full page says how to continue with --before <id>.',
+      'read <session> prints the whole conversation (up to 500 messages), each run of tool calls folded into one line; --around <message> --window <n> shows n messages on each side of a hit, calls included. Adding --role, --turn (last | done | n), --turns (at most 100), --since (in write order; its note names the id to continue from; not with --turn/--turns/--tail; with --limit <n>, the first n after it — a page), --grep, --tail or --limit selects rows instead, and each row then prints its turn number, that turn\'s outcome (done | stopped | failed | restart | running) and the agent. --tail <n> (like --limit <n>) keeps the newest n matching messages, oldest first (with --role tool, the newest n tool calls). --role tool lists the calls with their arguments. --full is accepted for task-read\'s sake and changes nothing. list [--days <n>] [--limit <n>] is the recent conversations; a full page says how to continue with --before <id>.',
       'read takes a session id (#12 or 12), the topic id other commands print (web:main/c962cd3f), or an unambiguous 8-char short topic id (c962cd3f). `sessions list` prints both id and key.',
       'send <session> <text> delivers a one-way message to another conversation\'s agent (starts a turn when idle, queues behind a running turn, never interrupts). Accepts web:main/xxxxxxxx, an 8-char short topic id, or #sessionId. Pass `-` for <text> to read from stdin. Subject to confirmation gating (`delegation.confirm`), private-agent isolation, and anti-loop limits.',
     ],
@@ -457,7 +457,7 @@ export const READ_FILTER_OPTIONS: ReverseOption[] = [
   },
   {
     flags: '--since <message>',
-    description: 'rows after this message id, oldest first (from an earlier read)',
+    description: 'rows after this message id, oldest first (from an earlier read); with --limit <n>, the first n of them',
     parse: idArg('--since'),
   },
   { flags: '--grep <text>', description: 'only rows of this conversation containing this text' },
@@ -859,9 +859,6 @@ function buildSessionsRead(args: string[], opts: Record<string, unknown>, num: (
   if (filters.tail !== undefined && limit !== undefined) {
     throw new Error('--tail and --limit both select the newest messages; use one');
   }
-  if (filters.since !== undefined && limit !== undefined) {
-    throw new Error('--since reads forward from a message id; --limit reads the newest messages — use one');
-  }
   if (around !== undefined && (anyReadFilter(filters) || limit !== undefined)) {
     throw new Error('--around reads a window of its own; drop it to use --role/--turn/--turns/--since/--grep/--tail/--limit');
   }
@@ -986,9 +983,6 @@ function buildTaskRead(positionals: string[], opts: Record<string, unknown>): Ip
     grep: opts.grep,
   });
   const limit = typeof opts.limit === 'number' ? opts.limit : undefined;
-  if (filters.since !== undefined && limit !== undefined) {
-    throw new Error('--since reads forward from a message id; --limit reads the newest messages — use one');
-  }
   const tail = typeof opts.tail === 'number' ? opts.tail : undefined;
   if (tail !== undefined && (tail < 1 || tail > 500)) {
     throw new Error(`--tail must be between 1 and 500, got ${tail}`);
@@ -1275,7 +1269,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       { flags: '-d, --days <n>', description: 'search/list: only the last n days', parse: intArg('--days') },
       {
         flags: '-l, --limit <n>',
-        description: 'search/list: how many rows (search default 10, list 30) | read: the newest n messages',
+        description: 'search/list: how many rows (search default 10, list 30) | read: the newest n messages (with --since: the first n after it)',
         parse: intArg('--limit'),
       },
       { flags: '--before <session>', description: 'list: continue after this conversation id (the last row of a full page)', parse: sessionArg('--before') },
