@@ -22,8 +22,9 @@ If you have `send_file`, `schedule` and `skills` tools, they are the `send-file`
 
 Common commands for `tasks`, `sessions`, and `skills` are summarized right below — use them
 directly without running `fleetherd help` first. For other topics or full rules, run
-`fleetherd help <topic>` (generated from the commands, always current). `fleetherd help` lists
-the topics.
+`fleetherd help <topic>` (generated from the commands, always current; it opens with a quick
+reference), or `fleetherd help <topic> <command>` for one command's options and notes
+(`help schedule add`, `help tasks task-read`). `fleetherd help` lists the topics.
 
 | topic | for |
 |---|---|

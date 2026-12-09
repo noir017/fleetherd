@@ -92,9 +92,19 @@ export interface HelpTopic {
   name: HelpTopicName;
   /** One line on the index page. */
   summary: string;
+  /**
+   * The top of the page: the commands used most, as typed, each with what it does — read before
+   * the full reference, which an agent used to cut off with `head -60`. With its heading at most
+   * HELP_QUICK_MAX lines; every example goes through the CLI's own parser in a test
+   * (commands/reverse-cli.test.ts), so it cannot drift from what the command accepts.
+   */
+  quick?: ReadonlyArray<readonly [example: string, what: string]>;
   /** What to know beyond each command's usage line: the rules, the traps, the defaults. */
   notes: string[];
 }
+
+/** The most lines a page's quick reference takes, its heading included. */
+export const HELP_QUICK_MAX = 10;
 
 export const HELP_TOPICS: HelpTopic[] = [
   {
@@ -109,6 +119,16 @@ export const HELP_TOPICS: HelpTopic[] = [
   {
     name: 'schedule',
     summary: 'Scheduled and recurring tasks that survive restarts — an agent prompt or a bash command, output to any chat',
+    quick: [
+      ['fleetherd schedule add --at +30m --prompt "Check the deploy and report"', 'once, as a turn in this conversation'],
+      ['fleetherd schedule add --cron "0 8 * * *" --session new --prompt - <<\'EOF\'', 'every day at 08:00, a fresh session each run; the prompt on stdin'],
+      ['fleetherd schedule add --cron "*/10 * * * *" --bash "./check.sh" --notify nonzero', 'a command every 10 minutes, posted only when it fails'],
+      ['fleetherd schedule list', 'every task, its next run and last result'],
+      ['fleetherd schedule show <id>', 'one task and its recent runs'],
+      ['fleetherd schedule run <id> --wait', 'run it once now and wait for the result'],
+      ['fleetherd schedule edit <id> --at 09:00', 'change a task in place, with any option add takes'],
+      ['fleetherd schedule rm <id>', 'delete it; pause <id> and resume <id> stop and restart it'],
+    ],
     notes: [
       'Use this rather than a scheduling tool built into your own harness: those live inside your process, which the gateway stops after an idle hour and on every restart. Tasks here are kept on disk by the gateway and run from it. A wait longer than this turn, or a check whose result should arrive later as a message, is a task here — a background process your shell starts dies with the session.',
       'When the time, the time zone, or where the output should go is not clear from what the user said, ask before adding. The gateway posts a card with the task\'s details when it is registered, changed or deleted — in this conversation and in the one the task posts to, with the prompt in full — and the user can list, pause and delete tasks with /setting schedule.',
@@ -150,6 +170,14 @@ export const HELP_TOPICS: HelpTopic[] = [
   {
     name: 'sessions',
     summary: 'Search every earlier conversation the gateway has carried — all agents, all platforms',
+    quick: [
+      ['fleetherd sessions search "deploy failed" -d 7', 'conversations that mention it, in the last 7 days'],
+      ['fleetherd sessions read <session> --around <message>', 'the messages around a search hit'],
+      ['fleetherd sessions read <session> --reply', 'its last finished reply, whole'],
+      ['fleetherd sessions read <session> --since <message> --limit 20', 'the next 20 rows after a message'],
+      ['fleetherd sessions list -d 3', 'the conversations of the last 3 days'],
+      ['fleetherd sessions send <session> "The build is green"', 'a one-way message to another conversation\'s agent'],
+    ],
     notes: [
       'When the person says "yesterday", "last time" or asks you to look something up, search here first: your harness\'s own transcripts cover one agent on one machine, and may be a stale copy.',
       'This is the gateway\'s own library, not the chat you are in: it holds every prompt, reply and tool call that went through fleetherd, including topics you cannot see from here. Terminal sessions started directly in a harness are not in it.',
@@ -205,6 +233,14 @@ export const HELP_TOPICS: HelpTopic[] = [
   {
     name: 'skills',
     summary: "The skills the gateway keeps for every agent: read, write, archive, restore, roll back",
+    quick: [
+      ['fleetherd skills search "deploy check"', 'up to 5 library skills that fit'],
+      ['fleetherd skills show <name>', 'SKILL.md whole, with its version and other files'],
+      ['fleetherd skills show <name> --raw > SKILL.md', 'the file alone, to save or diff'],
+      ["fleetherd skills patch <name> --version <v> --replace 'old text' 'new text'", 'change text that occurs exactly once'],
+      ['fleetherd skills patch <name> --version <v> --content - < SKILL.md', 'replace the whole SKILL.md'],
+      ['fleetherd skills create <name> --description "Use when …" --body - <<\'EOF\'', 'a new skill, its body on stdin'],
+    ],
     notes: [
       'These are the gateway\'s own skills, not the harness\'s installed ones. Each one is delivered to every agent on every host, so what you write here reaches all of them: keep it about a kind of task, not about one conversation. It acts on the whole gateway, so --channel does not apply.',
       'Most skills are in the library, not in your skill list: `search <what you need>` finds them (up to 5), and `show <name>` reads one — SKILL.md whole, with the list of its other files. A skill already in your list says so; use it from there. `show` of a version this conversation already read answers "unchanged"; add --again if it is no longer in your context. `show --raw` prints the file alone on stdout (the header goes to stderr), always whole, for redirecting into a file or a pipe; it does not count as this conversation having read it. Resident skills — the ones in every agent\'s list — carry `fleetherd-resident: "true"` in frontmatter metadata (kept to a short description).',
@@ -218,6 +254,16 @@ export const HELP_TOPICS: HelpTopic[] = [
   {
     name: 'tasks',
     summary: 'Hand parts of a job to other agents (sub-agents), in parallel, and follow them',
+    quick: [
+      ['fleetherd task-agents', 'who can take a sub-task: agents, their machines and directories'],
+      ['fleetherd task-agents <agent>', 'one agent in full: its models, settings and how busy it is'],
+      ['fleetherd task-new --agent <agent> --title "Fix the login test" - <<\'EOF\'', 'propose one sub-task, its whole brief on stdin'],
+      ['fleetherd tasks', 'this conversation\'s sub-agents and what each is doing now'],
+      ['fleetherd task-read <topic> --reply', 'a finished sub-agent\'s last reply, whole'],
+      ['fleetherd task-read <topic> --tail 20', 'the last 20 lines of each recent message'],
+      ['fleetherd task-send <topic> "Also update the docs"', 'a follow-up: into its running turn, or as its next one'],
+      ['fleetherd task-stop <topic>', 'stop what it is doing; its topic and context stay'],
+    ],
     notes: [
       'Web UI only: each sub-agent gets a topic of its own, nested under this one, where the person can also talk to it directly.',
       'task-new proposes ONE sub-task; call it once per sub-task. Everything proposed before the person answers goes on one card, however far apart the calls are. Nothing starts until the person confirms the card — unless confirmation is off, then task-new starts each one at once and a card lists what started, and its result says it is running. Confirmation off reaches only conversations the person talks to directly; in a sub-agent\'s own topic the card still waits. Once confirmed (or started), they all run in parallel. With confirmation on, if the person writes instead, they want changes: propose again, and the new card replaces the old one.',
@@ -258,7 +304,7 @@ export function renderHelpIndex(): string {
   const width = Math.max(...HELP_TOPICS.map((t) => t.name.length));
   return [
     'fleetherd commands, by topic.',
-    'Run `fleetherd help <topic>` for a topic\'s commands and rules.',
+    'Run `fleetherd help <topic>` for a topic\'s commands and rules, `fleetherd help <topic> <command>` for one of them.',
     '',
     ...HELP_TOPICS.flatMap((t) => {
       const commands = REVERSE_COMMANDS.filter((c) => c.topic === t.name).map((c) => c.usage.split(' ')[0]!);
@@ -270,20 +316,194 @@ export function renderHelpIndex(): string {
   ].join('\n');
 }
 
-/** `fleetherd help <topic>`: its commands, rendered from the specs, then its notes. */
+/** `fleetherd help <topic>`: its quick reference, its commands rendered from the specs, then its notes. */
 export function renderHelpTopic(name: string): string | undefined {
   const topic = HELP_TOPICS.find((t) => t.name === name.toLowerCase());
   if (!topic) return undefined;
+  const specs = specsOf(topic);
   const lines = [`${topic.name} — ${topic.summary}`, ''];
-  for (const spec of REVERSE_COMMANDS.filter((c) => c.topic === topic.name)) {
-    lines.push(`  fleetherd ${spec.usage}`, `    ${spec.description}`);
-    const channel = channelOptionOf(spec);
-    const options = channel ? [...spec.options, channel] : spec.options;
-    for (const opt of options) lines.push(`      ${opt.flags}${opt.description ? `  ${opt.description}` : ''}`);
-    lines.push('');
+  if (topic.quick?.length) {
+    const part = specs.length === 1 && actionsOf(specs[0]!) ? '<action>' : '<command>';
+    lines.push(`Quick reference (\`fleetherd help ${topic.name} ${part}\`: one ${part.slice(1, -1)} with its options and notes):`);
+    lines.push(...quickLines(topic.quick), '');
   }
+  for (const spec of specs) lines.push(...specLines([spec.usage], spec.description, pageOptions(spec)));
   if (topic.notes.length) lines.push('Notes:', ...topic.notes.map((n) => `  - ${n}`));
   return lines.join('\n');
+}
+
+/**
+ * `fleetherd help <topic> <command>`: one command of the page — or one action of a command typed
+ * `<command> <action>` (`help schedule add`) — with only its options, the page's examples of it and
+ * the notes that name it or one of its flags. Everything is taken from the page itself, so a note or
+ * an option added there reaches this view without a second list. Undefined when the topic has no
+ * such command or action.
+ */
+export function renderHelpCommand(topicName: string, word: string): string | undefined {
+  const topic = HELP_TOPICS.find((t) => t.name === topicName.toLowerCase());
+  if (!topic) return undefined;
+  const w = word.toLowerCase();
+  const specs = specsOf(topic);
+  const spec = specs.find((c) => commandName(c) === w);
+  if (spec) return commandPage(topic, spec, undefined);
+  for (const s of specs) {
+    const action = actionsOf(s)?.find((a) => a.name === w);
+    if (action) return commandPage(topic, s, action);
+  }
+  return undefined;
+}
+
+/** What `help <topic> <command>` accepts for a topic: its commands' names and their actions. */
+export function helpCommandWords(topicName: string): string[] {
+  const topic = HELP_TOPICS.find((t) => t.name === topicName.toLowerCase());
+  if (!topic) return [];
+  return specsOf(topic).flatMap((s) => {
+    const actions = actionsOf(s);
+    return actions ? actions.map((a) => a.name) : [commandName(s)];
+  });
+}
+
+/** One action of a command typed `<command> <action> …`, and how it is typed. */
+export interface HelpAction {
+  name: string;
+  /** From the command's description: `log <id> [--run <n>]`. `sessions read` has two. */
+  synopses: string[];
+}
+
+/**
+ * The actions of a command typed `<command> <action> …`, read off its description, whose part after
+ * the first ": " lists them as `synopsis | synopsis | …` — the line its page already prints, so the
+ * list cannot disagree with it. Undefined for a command with no `<action>` positional.
+ */
+export function actionsOf(spec: ReverseCommandSpec): HelpAction[] | undefined {
+  if (spec.usage.split(' ')[1] !== '<action>') return undefined;
+  const actions: HelpAction[] = [];
+  for (const synopsis of splitTopLevel(spec.description.slice(spec.description.indexOf(': ') + 2))) {
+    const name = /^[a-z][a-z-]*/.exec(synopsis)?.[0];
+    if (!name) continue;
+    const known = actions.find((a) => a.name === name);
+    if (known) known.synopses.push(synopsis);
+    else actions.push({ name, synopses: [synopsis] });
+  }
+  return actions;
+}
+
+/**
+ * The actions an option of such a command is for, read off the prefix its description opens with —
+ * `add/edit:`, `log only:`, `patch / write-file:`, and a later `| read:` part — the convention its
+ * page already follows. Undefined for an option that names none of them: it is for every action.
+ */
+export function optionActions(opt: ReverseOption, actions: readonly HelpAction[]): string[] | undefined {
+  const names = new Set(actions.map((a) => a.name));
+  const found: string[] = [];
+  for (const part of splitTopLevel(opt.description ?? '')) {
+    const named = /^([a-z][a-z-]*(?:\s*\/\s*[a-z][a-z-]*)*)(?: only)?:\s/.exec(part)?.[1]?.split('/').map((n) => n.trim());
+    if (named?.every((n) => names.has(n))) found.push(...named);
+  }
+  return found.length ? found : undefined;
+}
+
+const QUICK_COLUMN = 56;
+
+function quickLines(quick: NonNullable<HelpTopic['quick']>): string[] {
+  const width = Math.min(QUICK_COLUMN, Math.max(...quick.map(([example]) => example.length)));
+  return quick.map(([example, what]) => `  ${example.padEnd(width)}  # ${what}`);
+}
+
+function specsOf(topic: HelpTopic): ReverseCommandSpec[] {
+  return REVERSE_COMMANDS.filter((c) => c.topic === topic.name);
+}
+
+function commandName(spec: ReverseCommandSpec): string {
+  return spec.usage.split(' ')[0]!;
+}
+
+/** A command's options as its page lists them: its own, and --channel where it takes one. */
+function pageOptions(spec: ReverseCommandSpec): ReverseOption[] {
+  const channel = channelOptionOf(spec);
+  return channel ? [...spec.options, channel] : spec.options;
+}
+
+function specLines(usages: string[], description: string, options: readonly ReverseOption[]): string[] {
+  return [
+    ...usages.map((u) => `  fleetherd ${u}`),
+    `    ${description}`,
+    ...options.map((opt) => `      ${opt.flags}${opt.description ? `  ${opt.description}` : ''}`),
+    '',
+  ];
+}
+
+function commandPage(topic: HelpTopic, spec: ReverseCommandSpec, action: HelpAction | undefined): string {
+  const name = commandName(spec);
+  const typed = action ? `${name} ${action.name}` : name;
+  const all = pageOptions(spec);
+  const actions = actionsOf(spec) ?? [];
+  // An action's own options name it; the rest (--channel) are every action's.
+  const own = action ? spec.options.filter((o) => optionActions(o, actions)?.includes(action.name)) : spec.options;
+  const options = action ? all.filter((o) => own.includes(o) || !optionActions(o, actions)) : all;
+  const lines = [`${typed} — one part of \`fleetherd help ${topic.name}\``, ''];
+  if (action) {
+    const general = spec.description.slice(0, Math.max(0, spec.description.indexOf(': '))) || spec.description;
+    lines.push(...specLines(action.synopses.map((s) => `${name} ${s}`), general, options));
+  } else {
+    lines.push(...specLines([spec.usage], spec.description, options));
+  }
+  const examples = (topic.quick ?? []).filter(([example]) => new RegExp(`^fleetherd ${escapeRe(typed)}(?![\\w-])`).test(example));
+  if (examples.length) lines.push('Examples:', ...quickLines(examples), '');
+  const notes = relatedNotes(topic, spec, action, own);
+  if (notes.length) lines.push('Notes:', ...notes.map((n) => `  - ${n}`));
+  return lines.join('\n').trimEnd();
+}
+
+/**
+ * The page's notes about one command or action: those naming it or one of its own flags, and those
+ * naming no command, action or flag of the page at all — the topic's general rules ("use this rather
+ * than your harness's scheduler"). A topic with a single command and no action asked for is all of
+ * its notes.
+ */
+function relatedNotes(topic: HelpTopic, spec: ReverseCommandSpec, action: HelpAction | undefined, own: readonly ReverseOption[]): string[] {
+  const specs = specsOf(topic);
+  if (!action && specs.length === 1) return topic.notes;
+  const mine = termsOf(spec, action, own);
+  const every = specs.flatMap((s) => {
+    const actions = actionsOf(s);
+    if (!actions) return termsOf(s, undefined, s.options);
+    return actions.flatMap((a) => termsOf(s, a, s.options.filter((o) => optionActions(o, actions)?.includes(a.name))));
+  });
+  return topic.notes.filter((n) => mine.some((t) => t.test(n)) || !every.some((t) => t.test(n)));
+}
+
+/** What a note names one command or action by: its name, and its own options' long flags. */
+function termsOf(spec: ReverseCommandSpec, action: HelpAction | undefined, own: readonly ReverseOption[]): RegExp[] {
+  const name = escapeRe(commandName(spec));
+  const named = action
+    ? // `add …`, "`add` and `show` print", "fleetherd schedule add": an action is a common word, so only where it is code.
+      new RegExp(`(?:^|\`|\\b${name} )${escapeRe(action.name)}(?![\\w-])`)
+    : new RegExp(`(?<![\\w-])${name}(?![\\w-])`);
+  const flags = own.flatMap((o) => /--[a-z0-9-]+/i.exec(o.flags) ?? []).map((f) => new RegExp(`${escapeRe(f)}(?![\\w-])`));
+  return [named, ...flags];
+}
+
+/** `a | b (c | d) | e` → `a`, `b (c | d)`, `e`: a `|` inside brackets belongs to one part. */
+function splitTopLevel(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    else if (ch === '|' && depth === 0) {
+      parts.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+function escapeRe(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**
@@ -466,7 +686,7 @@ export const READ_FILTER_OPTIONS: ReverseOption[] = [
 /** `sessions read --tail`, which `task-read`'s differently-meant `--tail` keeps out of the list above. */
 const SESSIONS_READ_TAIL: ReverseOption = {
   flags: '--tail <n>',
-  description: 'the newest n matching messages, oldest first (same as --limit; with --role tool, the newest n tool lines)',
+  description: 'read: the newest n matching messages, oldest first (same as --limit; with --role tool, the newest n tool lines)',
   parse: intArg('--tail'),
 };
 
@@ -1356,7 +1576,8 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       { flags: '--window <n>', description: 'read: messages on each side of --around (default 10)', parse: intArg('--window') },
       { flags: '--full', description: 'read: accepted for task-read\'s sake; a read is already whole' },
       { flags: '--reply', description: 'read: the last turn that ended normally, and its reply — the same as --turn done --role agent' },
-      ...READ_FILTER_OPTIONS,
+      // Shared with task-read, which has no actions; here they are read's, and say so.
+      ...READ_FILTER_OPTIONS.map((o) => ({ ...o, description: `read: ${o.description ?? ''}` })),
       SESSIONS_READ_TAIL,
     ],
     build: buildSessions,

@@ -18,6 +18,14 @@ All notable changes to this project are documented here. The format is based on
   six-line header off with `tail -n +7` or `sed` before saving or diffing a skill. With `--raw` the
   header goes to stderr, the answer is always whole, and it does not count as this conversation
   having read that version, so a later plain `show` still prints it.
+- **`fleetherd help <topic> <command>` prints one command of a help page, and the long pages open
+  with a quick reference.** `help tasks` and `help schedule` were about 10 KB each; agents looked
+  something up there 17 times in a week, often through `head -60`, which cut off the options and
+  the rules they came for. `tasks`, `schedule`, `sessions` and `skills` now start with at most ten
+  lines of the commands used most, as typed; `help schedule add` or `help tasks task-read` prints
+  that command or action alone — its options, its examples, the notes that name it or its flags,
+  and the topic's general rules — and `help task-read` does the same by command name. All of it is
+  cut from the page itself, so nothing is written twice.
 
 ### Changed
 
