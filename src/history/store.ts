@@ -399,8 +399,8 @@ export interface HistoryReadOptions {
   tail?: number;
   /**
    * The newest n rows, oldest first — `task-read`'s `--limit`, about how much of a log to return
-   * rather than which rows match. Not combinable with `since`: that resumes forward from a cursor
-   * while this keeps the newest end (see assertSinceDirection).
+   * rather than which rows match. With `since` it is the first n rows after the cursor instead: a
+   * page of a forward read, whose note names the id the next page continues from.
    */
   limit?: number;
   /**
@@ -1273,8 +1273,8 @@ export class HistoryStore {
    * TAIL: when a bound cuts it, the newest rows are the ones worth keeping, so the cut is made from
    * the oldest end and the note says so. A `--since` read is a HEAD: it resumes from a watermark, so
    * the earliest rows after it are the ones the next read continues from, and the note names the
-   * id to pass back. A role/grep read of the whole conversation also keeps the oldest and drops
-   * later, like `readAll`.
+   * id to pass back — with `--limit`, it is a page of n rows, and the note says whether more follow.
+   * A role/grep read of the whole conversation also keeps the oldest and drops later, like `readAll`.
    *
    * A since read orders by `id`, not by time. The cursor IS an id, and rows are not guaranteed to
    * arrive in time order: a web UI transcript imported later has high ids and old timestamps, so
@@ -1291,24 +1291,24 @@ export class HistoryStore {
       return { session, messages: [], ...(scope.note ? { note: scope.note } : {}) };
     }
     const { where, params } = this.readWhere(session, opts, scope?.ids);
-    const tail = opts.tail !== undefined ? Math.max(1, Math.min(opts.tail, 500)) : undefined;
-    const limit = opts.limit !== undefined ? Math.max(1, Math.min(opts.limit, READ_ALL_LIMIT)) : undefined;
-    const newestFirst =
-      tail !== undefined || limit !== undefined || opts.turn !== undefined || opts.turns !== undefined;
+    const { tail, limit, head, newestFirst } = readDirection(opts);
     // A since read must be in the cursor's own coordinate system (see above); everything else
     // keeps the order it has always had.
-    const order = opts.since !== undefined ? BY_ID : newestFirst ? NEWEST_FIRST : OLDEST_FIRST;
+    const order = head ? BY_ID : newestFirst ? NEWEST_FIRST : OLDEST_FIRST;
     const fold = foldsTools(opts);
+    const cap = tail ?? limit;
     const { messages, more, dropped, resumeFrom: last, folded } = this.selectFiltered(where, params, {
-      cap: tail ?? limit,
+      cap,
       newestFirst,
       order,
       fold,
+      head,
     });
     // Where a since read continues from: the newest row it actually kept, after any cut — the
     // last call of a folded run, not its first, or the next page would repeat the run.
-    const resumeFrom = !newestFirst && opts.since !== undefined ? last : undefined;
-    const notes = [scope?.note, readNote(more, dropped, newestFirst, resumeFrom), folded ? FOLD_NOTE : undefined].filter(
+    const resumeFrom = head ? last : undefined;
+    const shown = cap ?? READ_ALL_LIMIT;
+    const notes = [scope?.note, readNote(more, dropped, newestFirst, shown, resumeFrom), folded ? FOLD_NOTE : undefined].filter(
       (n): n is string => n !== undefined
     );
     const cut = cutAt(more, firstCap([tail, limit]), dropped);
@@ -1321,14 +1321,18 @@ export class HistoryStore {
    * the end the filter is about (see readFiltered). A folding read cannot let SQL apply the row
    * bound — the bound counts folded rows — so it reads until it has enough folded rows (foldingScan)
    * and bounds after.
+   *
+   * A `head` read with a cap (`--since` with `--limit`) reads one row past it: reaching the cap is
+   * how many rows the caller asked for, but whether more follow is what tells it to read on.
    */
   private selectFiltered(
     where: string[],
     params: Array<string | number>,
-    how: { cap: number | undefined; newestFirst: boolean; order: ReadOrder; fold: boolean }
+    how: { cap: number | undefined; newestFirst: boolean; order: ReadOrder; fold: boolean; head: boolean }
   ): { messages: HistoryReadMessage[]; more: boolean; dropped: number; resumeFrom?: number; folded: boolean } {
-    const { cap, newestFirst, order, fold } = how;
-    const bound = cap ?? READ_ALL_LIMIT + 1;
+    const { cap, newestFirst, order, fold, head } = how;
+    const page = head && cap !== undefined;
+    const bound = cap === undefined ? READ_ALL_LIMIT + 1 : page ? cap + 1 : cap;
     const select = `
       SELECT m.id AS id, m.ts AS ts, m.role AS role, m.kind AS kind,
              ${fold ? foldTextColumn('m.') : 'm.text'} AS text,
@@ -1347,9 +1351,11 @@ export class HistoryStore {
         .all(...params, bound) as Array<Record<string, unknown>>;
     }
     // A cap the caller asked for (`--tail`, `--limit`) is exactly how many rows it wanted, so
-    // reaching it is not a cut worth a note. Only the default 500-row bound is reported.
-    const more = cap === undefined && (scanned || rows.length > READ_ALL_LIMIT);
-    let picked = more ? rows.slice(0, READ_ALL_LIMIT) : rows;
+    // reaching it is not a cut worth a note — except on a page of a forward read (see above).
+    // Otherwise only the default 500-row bound is reported.
+    const limit = cap ?? READ_ALL_LIMIT;
+    const more = (cap === undefined || page) && (scanned || rows.length > limit);
+    let picked = more ? rows.slice(0, limit) : rows;
     if (newestFirst) picked = picked.reverse();
     const selected = picked.map((row) => ({ row, message: readMessageRow(row) }));
     const cut = newestFirst ? capTail(selected.map((s) => s.message)) : capRead(selected.map((s) => s.message));
@@ -2070,16 +2076,31 @@ function hasReadFilter(opts: HistoryReadOptions): boolean {
 }
 
 /**
+ * A filtered read's bounds and the end it reads from (see readFiltered): a `--since` read is a head,
+ * whatever bounds it; the tail filters and a bare `--limit` read from the newest end.
+ */
+function readDirection(opts: HistoryReadOptions): {
+  tail: number | undefined;
+  limit: number | undefined;
+  head: boolean;
+  newestFirst: boolean;
+} {
+  const tail = opts.tail !== undefined ? Math.max(1, Math.min(opts.tail, 500)) : undefined;
+  const limit = opts.limit !== undefined ? Math.max(1, Math.min(opts.limit, READ_ALL_LIMIT)) : undefined;
+  const head = opts.since !== undefined;
+  const newestFirst =
+    !head && (tail !== undefined || limit !== undefined || opts.turn !== undefined || opts.turns !== undefined);
+  return { tail, limit, head, newestFirst };
+}
+
+/**
  * Refuse `--since` beside the newest-end filters. They read from the newest end while a since read
  * resumes forward from an id; answering one of the two would silently drop the other.
  */
 function assertSinceDirection(opts: HistoryReadOptions): void {
-  if (
-    opts.since !== undefined &&
-    (opts.turn !== undefined || opts.turns !== undefined || opts.tail !== undefined || opts.limit !== undefined)
-  ) {
+  if (opts.since !== undefined && (opts.turn !== undefined || opts.turns !== undefined || opts.tail !== undefined)) {
     throw new Error(
-      '--since resumes forward from a message id; it cannot be combined with --turn, --turns, --tail or --limit, which read from the newest end'
+      '--since resumes forward from a message id; it cannot be combined with --turn, --turns or --tail, which read from the newest end'
     );
   }
 }
@@ -2089,12 +2110,16 @@ function assertSinceDirection(opts: HistoryReadOptions): void {
  * gets the id to pass back: it resumes from a watermark, so its cut is only safe to make if the
  * next call can pick up exactly where this one stopped.
  */
-function readNote(more: boolean, dropped: number, newestFirst: boolean, resumeFrom?: number): string | undefined {
+function readNote(
+  more: boolean,
+  dropped: number,
+  newestFirst: boolean,
+  shown: number,
+  resumeFrom?: number
+): string | undefined {
   const notes: string[] = [];
   if (more) {
-    notes.push(
-      `More than ${READ_ALL_LIMIT} messages match; the ${newestFirst ? 'newest' : 'oldest'} ${READ_ALL_LIMIT} are shown.`
-    );
+    notes.push(`More than ${shown} messages match; the ${newestFirst ? 'newest' : 'oldest'} ${shown} are shown.`);
   }
   if (dropped > 0) {
     notes.push(

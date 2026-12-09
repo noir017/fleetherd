@@ -1556,6 +1556,22 @@ sidebar from before the tab was hidden would otherwise stay wrong until the next
 neither takes the focus nor re-asks the side panel for its lists — the tab coming back has
 already done that, and the focus is where the person left it.
 
+**Coming back must not wait on a connection that died while the page was away.** A phone's pooled
+connections are often dead by the time it is unlocked, and the first request after the return can
+land on one: it gets neither an open nor an error until the browser notices, and before 3.73.0 the
+only way out was the watchdog, 65 s after the attempt began. So `stream.ts` holds every attempt to
+an open within 4 s, doubling to 30 s (a slow network that needs longer still gets there), and the
+browser's own retry after a drop to the same wait; the daemon tells `EventSource` to retry after
+1 s instead of its default 3 (`retry:`, carried on the first event so the first chunk is still the
+sync or the replay); and the session check before a retry after a refused stream gives up after
+3 s, counting as signed in. Measured with a real Chromium behind a proxy that swallowed the first
+connection after the return: a message
+posted while away was on screen after 75.1 s before, 4.1 s after; a stream dropped while in front
+came back in 3.1 s before, 1.1 s after; a healthy return, 0.1 s both. How a real phone's returns
+go is otherwise invisible from either end, so a reconnect made because the page came back carries
+`back=<away ms>.<attempt>.<ms since it came back>.<page clock>` until a stream opens, and the
+daemon logs it as `page back after …` just before the attach line.
+
 **Everything is compressed**, the event stream included — which is the part with a trap in it.
 A gzip stream buffers until told otherwise, so each event is followed by an explicit
 `Z_SYNC_FLUSH`. Without it the page receives nothing until the connection closes, which is

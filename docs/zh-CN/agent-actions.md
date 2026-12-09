@@ -40,7 +40,8 @@ CLI 给你弹按钮，模型通过内置 skill 找到它；再不行就用纯文
   ——只给在这台机器上跑过的 harness。
   用到之前，它只占每个 skill 都占的那一行描述，描述末尾列着这个智能体能用的库内技能（[怎么做的](skills.md#怎么到达智能体)）；正文指向 `fleetherd help <主题>`——`files`、
   `schedule`、`channels`、`history`、`messages`、`threads`、`ask`、`voice`、`sessions`、`tasks`——打印该主题的命令
-  和规则。其中 `sessions` 除了检索历史对话，也支持向另一个会话的智能体单向投递消息（`sessions send <目标> <内容>`，见[以前的对话](conversation-history.md#向另一个会话投递消息)）。旁边还链着第二个 skill `super`：你发 `/super` 时，它告诉智能体怎样把活拆给[子代理](sub-agents.md)。
+  和规则，篇幅长的主题开头先给几行最常用命令的速查；`fleetherd help <主题> <命令>`（如 `help schedule add`、
+  `help tasks task-read`）只打印一个命令的选项和与它相关的说明。其中 `sessions` 除了检索历史对话，也支持向另一个会话的智能体单向投递消息（`sessions send <目标> <内容>`，见[以前的对话](conversation-history.md#向另一个会话投递消息)）。旁边还链着第二个 skill `super`：你发 `/super` 时，它告诉智能体怎样把活拆给[子代理](sub-agents.md)。
 
 Antigravity（`agy`）改用 `agy acp` 运行，所以也有这些工具。为什么正好是这几个工具、被它替换掉的提示词注入
 是怎么退场的，见 [`src/ipc/README.md`](../../src/ipc/README.md)。

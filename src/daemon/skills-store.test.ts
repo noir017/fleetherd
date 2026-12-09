@@ -6,6 +6,7 @@ import { conversationCommitPaths, gitSync } from './skills-git.js';
 import {
   MAX_SKILL_BYTES,
   activeSkillFiles,
+  applyReplacements,
   archiveSkill,
   archivedSkillNames,
   conversationSkillFiles,
@@ -16,6 +17,7 @@ import {
   patchSkill,
   pinSkill,
   removeSkillFile,
+  replaceInSkill,
   repoRoot,
   restoreSkill,
   setCategory,
@@ -148,6 +150,34 @@ describe('patch', () => {
     expect(showSkill(skill.name, undefined, dir).content).toBe(next);
     // The old version is now stale: a second write must read again.
     expect(() => patchSkill({ name: skill.name, version: skill.version, content: next, now: T0 + 2 }, dir)).toThrow(/version mismatch/);
+  });
+
+  it('replaces text that occurs once, behind the same version check, and refuses none or several', () => {
+    const skill = create('deploy-check', { body: '- step one\n- step two\n- step two\n' });
+    const md = showSkill(skill.name, undefined, dir).content;
+    const edit = (replace: Array<{ old: string; new: string }>, version = skill.version) =>
+      replaceInSkill({ name: skill.name, version, replace, now: T0 + 1 }, dir);
+    expect(() => edit([{ old: '- step one', new: '- first' }], '000000000000')).toThrow(/version mismatch/);
+    expect(() => edit([{ old: 'step three', new: 'x' }])).toThrow(/"step three" is not in SKILL\.md; nothing was written/);
+    expect(() => edit([{ old: '- step two', new: 'x' }])).toThrow(/occurs 2 times in SKILL\.md; include more/);
+    // An edit later in the list that fails leaves the earlier ones unwritten too.
+    expect(() => edit([{ old: '- step one', new: '- first' }, { old: 'nowhere', new: 'x' }])).toThrow(/edit 2/);
+    expect(showSkill(skill.name, undefined, dir).content).toBe(md);
+    const patched = edit([
+      { old: '- step one', new: '- first' },
+      { old: '- step two\n- step two', new: '- second' },
+    ]);
+    expect(patched.version).not.toBe(skill.version);
+    expect(showSkill(skill.name, undefined, dir).content).toBe(md.replace('- step one', '- first').replace('- step two\n- step two', '- second'));
+    // Patch's own rules still apply to the result: the name in the frontmatter cannot change.
+    expect(() =>
+      replaceInSkill({ name: skill.name, version: patched.version, replace: [{ old: 'name: deploy-check', new: 'name: other' }], now: T0 + 2 }, dir)
+    ).toThrow(/name/);
+  });
+
+  it('counts overlapping matches as ambiguous', () => {
+    expect(() => applyReplacements('aaa', [{ old: 'aa', new: 'b' }])).toThrow(/occurs 2 times/);
+    expect(applyReplacements('abc', [{ old: 'b', new: '' }])).toBe('ac');
   });
 
   it('rejects a patch to a skill that is archived', () => {

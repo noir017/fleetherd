@@ -1,5 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
 
+// A run started from inside an agent must not hand its turn token or socket to the test workers or
+// to anything they start; harness.ts builds the gateway's own environment on top of this.
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith('FLEETHERD_') || key.startsWith('TALKCODE_')) delete process.env[key];
+}
+
 const isCdp = Boolean(process.env.PW_CDP_URL);
 
 export default defineConfig({

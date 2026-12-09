@@ -1106,6 +1106,10 @@ describe('Delegation: acting on the topics it opened, and only those', () => {
     r.bound.set('web#main#bbbbbbbb', 'cx');
     await expect(r.d.handle(P, { kind: 'task-send', topic: 'bbbbbbbb', text: 'x' })).rejects.toThrow(/not a topic this conversation opened/);
     await expect(r.d.handle('web#main#c1000000', { kind: 'task-stop', topic: 'c1000000' })).rejects.toThrow(/not a topic/);
+    // Reading someone else's topic or a scheduled run is `sessions read`, and the refusal says so.
+    const refusal = r.d.handle(P, { kind: 'task-read', topic: 'bbbbbbbb' });
+    await expect(refusal).rejects.toThrow(/`fleetherd sessions read <id>`/);
+    await expect(refusal).rejects.toThrow(/`fleetherd schedule show <task id>`/);
   });
 
   /** A second child, so one topic has a reply the other can be sent. */
@@ -1355,6 +1359,15 @@ describe('Delegation: seeing what a sub-agent is doing', () => {
       since: lastTwo.messages[2]!.id,
     })) as TaskReadResult;
     expect(since.messages.map((m) => m.text)).toEqual(['second prompt', 'second answer about needles']);
+    // With --limit it is a page from that row: the first one after it, and where the next starts.
+    const page = (await r.d.handle(P, {
+      kind: 'task-read',
+      topic: 'c1000000',
+      since: lastTwo.messages[2]!.id,
+      limit: 1,
+    })) as TaskReadResult;
+    expect(page.messages.map((m) => m.text)).toEqual(['second prompt']);
+    expect(page.note).toMatch(/Continue with --since \d+\./);
   });
 
   it('does not cut a --turn read at the default ten messages', async () => {

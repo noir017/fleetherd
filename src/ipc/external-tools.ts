@@ -272,7 +272,9 @@ const TRUSTED_SKILLS_TOOL: NativeTool = {
       'revert',
     ],
   },
-  options: ['again', 'description', 'body', 'category', 'version', 'content'],
+  // `raw` is not here: a caller has no conversation (show always answers whole, remembered by
+  // nobody) and no stdout to keep apart from the header, so it would change nothing.
+  options: ['again', 'description', 'body', 'category', 'version', 'content', 'replace'],
 };
 
 interface ParamSpec {
@@ -318,7 +320,7 @@ const SESSIONS_PARAMS: Record<string, ParamSpec> = {
   role: { description: 'read: only user, agent, or tool rows.', enum: ['user', 'agent', 'tool'] },
   turn: { description: 'read: one turn — last, done (last normally-ended turn), or a 1-based turn number.' },
   turns: { description: 'read: the last n turns (at most 100).' },
-  since: { description: 'read: rows after this message #id, oldest first (not combinable with turn/turns/tail/limit).' },
+  since: { description: 'read: rows after this message #id, oldest first (not combinable with turn/turns/tail; with limit, the first n after it).' },
   grep: { description: 'read: only rows of this conversation containing this text.' },
   tail: { description: 'read: newest n matching messages, oldest first (max 500).' },
   full: { description: 'read: accepted for parity with task read; a session read is already whole.', type: 'boolean' },

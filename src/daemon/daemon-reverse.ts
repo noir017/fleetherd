@@ -32,12 +32,14 @@ import {
   patchSkill,
   pinSkill,
   removeSkillFile,
+  replaceInSkill,
   restoreSkill,
   revertSkill,
   setCategory,
   skillHistory,
   writeSkillFile,
   type SkillChangeBy,
+  type SkillRecord,
 } from './skills-store.js';
 
 const DEFAULT_VOICE_LOG_LIMIT = 10;
@@ -507,10 +509,10 @@ export class DaemonReverse {
       }
       case 'category':
         return write(() => setCategory(name(), action.category, undefined, Date.now(), by));
-      case 'patch':
-        return write(() =>
-          patchSkill({ name: name(), version: need(action.version, '--version'), content: need(action.content, '--content'), by })
-        );
+      case 'patch': {
+        const version = need(action.version, '--version');
+        return write(() => patchFrom(action, name(), version, by));
+      }
       case 'write-file': {
         const content = action.content;
         if (content === undefined) throw new Error('skills write-file needs --content');
@@ -556,7 +558,10 @@ export class DaemonReverse {
       case 'categories':
         return this.ctx.skillLibrary.categories(this.skillAsker(conversationId));
       case 'show':
-        return this.ctx.skillLibrary.show(name(), action.file, this.skillAsker(conversationId), action.again === true);
+        return this.ctx.skillLibrary.show(name(), action.file, this.skillAsker(conversationId), {
+          again: action.again === true,
+          raw: action.raw === true,
+        });
       case 'history':
         return { history: skillHistory(name()) };
       default: {
@@ -604,4 +609,14 @@ export class DaemonReverse {
     if (!this.ctx.history) throw new Error('the conversation history is not enabled in this daemon');
     return this.ctx.history;
   }
+}
+
+/** `skills patch`: the whole SKILL.md (`--content`) or edits to it (`--replace`), never both. */
+function patchFrom(action: Extract<IpcAction, { kind: 'skills' }>, name: string, version: string, by: SkillChangeBy): SkillRecord {
+  if (action.replace === undefined) {
+    if (!action.content) throw new Error('skills patch needs --content or --replace');
+    return patchSkill({ name, version, content: action.content, by });
+  }
+  if (action.content !== undefined) throw new Error('skills patch takes --content or --replace, not both');
+  return replaceInSkill({ name, version, replace: action.replace, by });
 }
