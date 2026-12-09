@@ -283,13 +283,16 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
       .toBe('rgb(31, 31, 31)');
     await page.locator('.wb-tab.is-active .wb-tab-close').click();
 
-    // Close drawer via backdrop and open Changes from its button at the end of the topic header
+    // Close drawer via backdrop and open the right side from its one toggle at the end of the topic header
     await expect(page.locator('.wb-sidebar')).toBeHidden();
 
     await expect(page.locator('.wb-topic-tools [data-tool-id="changes"]')).toHaveCount(0);
-    const changesBtn = page.locator('.wb-topic-side-btn[data-view-id="changes"]');
-    await expect(changesBtn).toBeVisible();
-    await changesBtn.click();
+    // The header keeps the tools and that toggle, as the desktop does: no button per view, no ⋯.
+    await expect(page.locator('.wb-topic-side button')).toHaveCount(1);
+    await expect(page.locator('.wb-topic-more')).toBeHidden();
+    const sideToggle = page.locator('.wb-topic-secondary-btn');
+    await expect(sideToggle).toBeVisible();
+    await sideToggle.click();
     await expect(page.locator('.wb-secondary')).toBeVisible();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
     // The right drawer has the left one's bottom bar, to move between its views.
@@ -303,16 +306,15 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     await page.locator('.wb-secondary .wb-part-close').click();
     await expect(page.locator('.wb-secondary')).toBeHidden();
 
-    // Scheduled slides in from the right, from the clock at the end of the topic header.
-    const clock = page.locator('.wb-topic-side-btn[data-view-id="schedules"]');
-    await expect(clock).toBeVisible();
-    await clock.click();
+    // Opened again, the right side slides in on the view it last showed.
+    await expect(sideToggle).toHaveAttribute('aria-pressed', 'false');
+    await sideToggle.click();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
     await expect(page.locator('.wb-secondary .fh-schedules-view')).toBeVisible();
-    await expect(clock).toHaveAttribute('aria-pressed', 'true');
+    await expect(sideToggle).toHaveAttribute('aria-pressed', 'true');
     await page.locator('.wb-secondary .wb-part-close').click();
     await expect(page.locator('.wb-secondary')).toBeHidden();
-    await expect(clock).toHaveAttribute('aria-pressed', 'false');
+    await expect(sideToggle).toHaveAttribute('aria-pressed', 'false');
   });
 
   test('mobile long topic opens at the bottom and second open paints immediately from cache with ?last= resume', async ({

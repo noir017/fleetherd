@@ -799,7 +799,7 @@
 }
 
 .wb-root[data-wb-mode="mobile"] .wb-group-bar-toggle {
-  display: none;
+  width: 40px;
 }
 
 /* Mobile slide-out drawer mode (< 640px) — reuses the workbench shell & drawers */
@@ -1084,7 +1084,8 @@
   height: 20px;
 }
 
-/* The phone's way into views outside the primary side bar (the activity bar is hidden there). */
+/* The phone's way into the right side (one toggle, as on the desktop) and into any view moved into the
+   panel (the activity bars are hidden there). */
 .wb-root[data-wb-mode="mobile"] .wb-topic-side:not([hidden]) {
   display: inline-flex;
   align-items: center;
@@ -1155,9 +1156,9 @@
   right: 6px;
 }
 
+/* A phone's header keeps only the tools and the right side's toggle; the topic's actions are on its row. */
 .wb-root[data-wb-mode="mobile"] .wb-topic-more {
-  min-width: 36px;
-  height: 40px;
+  display: none;
 }
 
 /* Workbench topic editor & built-in feature views */

@@ -156,11 +156,12 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     const histOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(histOverflow).toBe(false);
 
-    // Scheduled is the drawer on the right, opened from the clock at the end of the topic header.
+    // Scheduled is in the drawer on the right, opened from the toggle at the end of the topic header.
     await page.keyboard.press('Escape');
     await expect(page.locator('.wb-sidebar')).toBeHidden();
     await expect(page.locator('.wb-sidebar .wb-stack-tab[data-tab-id="schedules"]')).toHaveCount(0);
-    await page.locator('.wb-topic-side-btn[data-view-id="schedules"]').click();
+    await page.locator('.wb-topic-secondary-btn').click();
+    await page.locator('.wb-secondary .wb-stack-tab[data-tab-id="schedules"]').click();
     await expect(page.locator('.wb-shell')).toHaveClass(/is-secondary-open/);
     await expect(page.locator('.wb-secondary .fh-schedules-view .sched-row').first()).toBeVisible();
     await expect(page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.refresh"]')).toBeVisible();

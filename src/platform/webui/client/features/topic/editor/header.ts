@@ -18,6 +18,7 @@ import type {
   TopicEditorElements,
   TopicEditorMenuEntry,
   TopicEditorToolDescriptor,
+  TopicSecondaryToggle,
   TopicStreamState,
 } from './types.js';
 
@@ -34,6 +35,8 @@ export interface TopicHeaderDeps {
   readonly onToggleSidebar?: () => void;
   readonly getSideViews?: () => readonly TopicEditorToolDescriptor[];
   readonly onToggleSideView?: (viewId: string) => void;
+  readonly getSecondaryToggle?: () => TopicSecondaryToggle | undefined;
+  readonly onToggleSecondary?: () => void;
 }
 
 export interface TopicHeaderController extends Disposable {
@@ -98,6 +101,23 @@ function buildMenuEntries(
     }
   }
   return entries;
+}
+
+// The phone's one way to the right side, as the desktop's corner toggle (workbench/shell.ts) is.
+function renderSecondaryToggle(deps: TopicHeaderDeps, state: TopicSecondaryToggle) {
+  const label = tr(state.open ? 'wb.secondarySide.close' : 'wb.secondarySide.open');
+  const iconMarkup = deps.resolveIcon ? deps.resolveIcon('sideBarRight') : '';
+  return html`<button
+    type="button"
+    class=${`wb-icon-btn wb-topic-side-btn wb-topic-secondary-btn${state.open ? ' is-active' : ''}`}
+    title=${label}
+    aria-label=${label}
+    aria-pressed=${state.open ? 'true' : 'false'}
+    @click=${() => deps.onToggleSecondary?.()}
+  >
+    ${renderIcon(iconMarkup, 'wb-topic-side-icon')}
+    ${state.badge ? renderBadge({ dot: true }) : nothing}
+  </button>`;
 }
 
 export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderController {
@@ -166,7 +186,8 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
 
   const renderSideViews = (): void => {
     const views = deps.getSideViews?.() ?? [];
-    deps.els.sideHost.hidden = views.length === 0;
+    const toggle = deps.getSecondaryToggle?.();
+    deps.els.sideHost.hidden = views.length === 0 && !toggle;
     render(
       html`${views.map((view) => {
         const iconMarkup = deps.resolveIcon ? deps.resolveIcon(view.icon) : view.icon;
@@ -183,7 +204,7 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
           ${renderIcon(iconMarkup, 'wb-topic-side-icon')}
           ${badge === 'dot' ? renderBadge({ dot: true }) : badge != null && badge !== '' && badge !== 0 ? renderBadge({ count: badge }) : nothing}
         </button>`;
-      })}`,
+      })}${toggle ? renderSecondaryToggle(deps, toggle) : nothing}`,
       deps.els.sideHost,
     );
   };

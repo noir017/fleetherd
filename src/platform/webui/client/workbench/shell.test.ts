@@ -342,7 +342,8 @@ describe('workbench/shell', () => {
     expect(right.hidden).toBe(true);
     expect(right.classList.contains('wb-activity-bar--secondary')).toBe(true);
     expect(item(right, 'schedules').querySelector('.wb-badge-dot')).not.toBeNull();
-    expect(shell.sideActivities().map((a) => [a.item.id, a.open])).toEqual([['schedules', false]]);
+    expect(shell.secondaryToggleState()).toEqual({ open: false, badge: true });
+    expect(shell.panelActivities()).toEqual([]);
 
     shell.toggleSecondarySide();
     expect(right.hidden).toBe(false);
@@ -353,7 +354,7 @@ describe('workbench/shell', () => {
     expect(shell.dock.getActivePartPanel('sidebar')).toBe('topics');
     expect(item(left, 'topics').classList.contains('is-active')).toBe(true);
     expect(item(right, 'schedules').classList.contains('is-active')).toBe(true);
-    expect(shell.sideActivities().map((a) => [a.item.id, a.open])).toEqual([['schedules', true]]);
+    expect(shell.secondaryToggleState()).toEqual({ open: true, badge: true });
     // Only activities' views there: the part's header carries a title, not a tab strip.
     expect(root.querySelector<HTMLElement>('.wb-secondary .wb-part-tabs')!.hidden).toBe(true);
     expect(root.querySelector('.wb-secondary-head .wb-part-title')?.textContent).toBe('schedules');
@@ -446,9 +447,9 @@ describe('workbench/shell', () => {
     expect(shell.isPartVisible('secondary')).toBe(false);
     expect(root.querySelector('.wb-shell')?.classList.contains('is-secondary-open')).toBe(false);
 
-    // The editor's tab strip ends with the same way back in, kept in step with the drawer.
-    const sideBtn = (): HTMLButtonElement | null =>
-      root.querySelector<HTMLButtonElement>('.wb-group-head .wb-group-side > .wb-group-side-btn[data-side-view="schedules"]');
+    // The editor's tab strip ends with the desktop's one toggle for the right side, kept in step with the drawer.
+    expect(root.querySelector('.wb-group-head .wb-group-side')).toBeNull();
+    const sideBtn = (): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>('.wb-group-head .wb-group-bar-toggle');
     expect(sideBtn()).not.toBeNull();
     expect(sideBtn()!.getAttribute('aria-pressed')).toBe('false');
     sideBtn()!.click();
@@ -456,6 +457,25 @@ describe('workbench/shell', () => {
     expect(sideBtn()!.getAttribute('aria-pressed')).toBe('true');
     sideBtn()!.click();
     expect(shell.isPartVisible('secondary')).toBe(false);
+    shell.dispose();
+    root.remove();
+  });
+
+  it('keeps a button of its own on a phone for a view moved into the panel, where no bar leads to it', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), initialWidth: 390, initialHeight: 844 });
+    shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
+    shell.views.register({ id: 'notes', title: 'Notes', part: 'panel', component: () => makePanel('n') });
+    shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20 });
+    shell.activity.register({ id: 'notes', title: 'Notes', icon: 'list', view: 'notes', order: 30 });
+    shell.editors.register({ kind: 'task', title: () => 'Task', component: () => makePanel('task') });
+    shell.editors.open('task', {});
+
+    expect(shell.panelActivities().map((a) => [a.item.id, a.open])).toEqual([['notes', false]]);
+    const sideBtns = Array.from(root.querySelectorAll<HTMLElement>('.wb-group-head .wb-group-side-btn'));
+    expect(sideBtns.map((el) => el.dataset.sideView)).toEqual(['notes']);
+    expect(root.querySelector('.wb-group-head .wb-group-bar-toggle')).not.toBeNull();
     shell.dispose();
     root.remove();
   });

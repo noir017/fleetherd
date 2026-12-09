@@ -1306,6 +1306,10 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       onToggleSideView: (viewId) => {
         shell.toggleView(viewId);
       },
+      getSecondaryToggle: () => shell.secondaryToggleState(),
+      onToggleSecondary: () => {
+        shell.toggleSecondarySide();
+      },
       onForkTopic: (id) => void forkTopic(rt, id),
       onRewindTopic: (id, turn) => void rewindTopic(rt, id, turn),
       onPromoteTopic: (id) => {
@@ -2505,7 +2509,7 @@ function startBootstrapStream(
 }
 
 function sideViewDescriptors(shell: WorkbenchShell): TopicEditorToolDescriptor[] {
-  return shell.sideActivities().map(({ item, open }) => ({
+  return shell.panelActivities().map(({ item, open }) => ({
     id: item.view,
     title: item.title,
     icon: item.icon,
@@ -2514,12 +2518,12 @@ function sideViewDescriptors(shell: WorkbenchShell): TopicEditorToolDescriptor[]
   }));
 }
 
-// The phone's topic header carries the buttons for views outside the primary side bar; repaint it
-// only when one of them opened, closed or changed its badge, not on every layout tick.
+// The phone's topic header carries the right side's toggle and the buttons for views moved into the
+// panel; repaint it only when one of them opened, closed or changed its badge, not on every layout tick.
 function wireSideViewButtons(rt: AppRuntime): void {
   let last = '';
   const sync = (): void => {
-    const sig = JSON.stringify(sideViewDescriptors(rt.shell));
+    const sig = JSON.stringify([sideViewDescriptors(rt.shell), rt.shell.secondaryToggleState() ?? null]);
     if (sig === last) return;
     last = sig;
     for (const s of rt.state.sessions.values()) s.editor?.refreshHeader();

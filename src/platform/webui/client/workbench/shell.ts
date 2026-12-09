@@ -106,6 +106,11 @@ export interface SideActivity {
   readonly open: boolean;
 }
 
+export interface SecondaryToggleState {
+  readonly open: boolean;
+  readonly badge: boolean;
+}
+
 export interface MobileNavActivities {
   readonly primary: readonly ActivityBarItem[];
   readonly extra: readonly ActivityBarItem[];
@@ -547,12 +552,18 @@ export class WorkbenchShell implements Disposable {
     return this._revealView(viewId) !== undefined;
   }
 
-  /** Activities whose view lives outside the primary side bar: they open and close their own part. */
-  sideActivities(): readonly SideActivity[] {
+  /** Activities whose view was moved into the bottom panel: on a phone nothing else leads to them. */
+  panelActivities(): readonly SideActivity[] {
     return this.activityBar
       .getItems()
-      .filter((item) => this.viewPart(item.view) !== 'sidebar')
+      .filter((item) => this.viewPart(item.view) === 'panel')
       .map((item) => ({ item, open: this.isViewShowing(item.view) }));
+  }
+
+  /** What a phone's one way to the right side shows, as the desktop's corner toggle does; none when nothing lives there. */
+  secondaryToggleState(): SecondaryToggleState | undefined {
+    if (this.secondaryActivityBar.getShownItems().length === 0) return undefined;
+    return { open: this.dock.isPartVisible('secondary'), badge: this._secondaryBarHasBadge() };
   }
 
   /** The phone's bottom bar and More panel list only what opens in the primary side bar drawer. */
@@ -1241,7 +1252,7 @@ export class WorkbenchShell implements Disposable {
     });
   }
 
-  // Wider than a phone, while the right side is closed: the top-right corner of the editor area opens it.
+  // While the right side's bar is hidden (always, on a phone): the top-right corner of the editor area opens it.
   private _renderSecondaryBarToggle(head: HTMLElement): void {
     if (this.secondaryActivityBar.getShownItems().length === 0) return;
     const btn = this._createSecondaryToggle('wb-group-bar-toggle');
@@ -1275,7 +1286,7 @@ export class WorkbenchShell implements Disposable {
 
   // A phone has no activity bar: the editor group's tab strip ends with these, as its ☰ starts it.
   private _renderGroupSideButtons(head: HTMLElement): void {
-    const side = this.sideActivities();
+    const side = this.panelActivities();
     if (side.length === 0) return;
     // One sticky group, so several buttons stay side by side at the end of a strip that scrolls.
     const host = this._doc.createElement('span');
@@ -1306,8 +1317,8 @@ export class WorkbenchShell implements Disposable {
   private _refreshGroupSideButtons(): void {
     const bar = this.secondaryActivityBar.getShownItems().length > 0;
     this._paintSecondaryToggle(this._barToggle);
-    const toggle = `${bar}:${this.isSecondaryActivityBarShown()}:${this._cornerGroupId() ?? ''}:${bar && this._secondaryBarHasBadge()}`;
-    const sig = `${this._mode}|${getLocale()}|${toggle}|${this.sideActivities()
+    const toggle = `${bar}:${this.isSecondaryActivityBarShown()}:${this.dock.isPartVisible('secondary')}:${this._cornerGroupId() ?? ''}:${bar && this._secondaryBarHasBadge()}`;
+    const sig = `${this._mode}|${getLocale()}|${toggle}|${this.panelActivities()
       .map(({ item, open }) => `${item.view}:${open}:${item.badge?.() ?? ''}`)
       .join(',')}`;
     if (sig === this._sideButtonsSig) return;

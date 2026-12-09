@@ -20,6 +20,12 @@ export interface TopicEditorToolDescriptor {
   readonly badge?: number | string | null;
 }
 
+/** The right side's toggle as the phone's topic header shows it. */
+export interface TopicSecondaryToggle {
+  readonly open: boolean;
+  readonly badge: boolean;
+}
+
 export interface TopicEditorMenuEntry {
   readonly item: MenuItem;
   readonly disabled: boolean;
@@ -75,7 +81,7 @@ export interface TopicEditorElements {
   readonly connPillEl: HTMLElement;
   readonly toolsHost: HTMLElement;
   readonly moreBtn: HTMLButtonElement;
-  /** Buttons for views outside the primary side bar; shown only on a phone, where no activity bar is. */
+  /** The right side's toggle and any view moved into the panel; shown only on a phone, where no activity bar is. */
   readonly sideHost: HTMLElement;
   readonly forkNote: HTMLButtonElement;
   readonly log: HTMLElement;
@@ -155,6 +161,8 @@ export interface TopicEditorDeps {
   readonly onToggleSidebar?: () => void;
   readonly getSideViews?: () => readonly TopicEditorToolDescriptor[];
   readonly onToggleSideView?: (viewId: string) => void;
+  readonly getSecondaryToggle?: () => TopicSecondaryToggle | undefined;
+  readonly onToggleSecondary?: () => void;
   readonly onTopicChange?: (nextTopicId: string, prevTopicId: string) => void;
   readonly onMount?: (handle: TopicEditorHandle) => void;
   readonly onFocus?: (handle: TopicEditorHandle) => void;

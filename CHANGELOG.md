@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Web UI: a phone's topic header keeps two icons, as the desktop does.** It carried the Terminal,
+  the topic's **⋯**, and a button for every view of the right side (Changes, Scheduled, Sessions) —
+  five icons crowding the title. It now keeps the Terminal and the desktop's one right-side toggle,
+  which opens the drawer on the view it last showed, with its bottom tab bar to switch; the tab strip
+  shown when several tabs are open ends with the same toggle. The topic's actions were already on its
+  row in the topic drawer (**⋯** or a long press), so the header's **⋯** is gone on a phone.
+
 ## [3.77.1] - 2026-12-09
 
 ### Fixed
