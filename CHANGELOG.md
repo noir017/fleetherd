@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.77.0] - 2026-12-09
+
 ### Changed
 
 - **Web UI: scheduled tasks read in the page's language.** The task panel used to glue core's English
