@@ -115,7 +115,12 @@ export class ScheduleService {
      * externalOwner). Such a topic belongs to the caller and runs no turn (AGENTS.md security
      * invariant 11), so nothing a schedule does — a run or a notice — may be written into it.
      */
-    private readonly coordinationTopic: (platform: string, address: ConversationAddress) => boolean = () => false
+    private readonly coordinationTopic: (platform: string, address: ConversationAddress) => boolean = () => false,
+    /**
+     * The reply a conversation's last turn ended on, from the conversation library — what a prompt
+     * run keeps the end of (its record's `tail`), as a bash run keeps its output's. Absent = no library.
+     */
+    private readonly lastReplyOf?: (key: ConversationId) => string | undefined
   ) {
     // The daemon's own zone (TZ, else the host's) is what "8 o'clock" means to whoever set it up.
     this.defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -690,7 +695,8 @@ export class ScheduleService {
     runIndex: number
   ): ScheduleLogResult {
     if (task.run.kind === 'agent') {
-      const where = rec.conversation ? `check conversation ${rec.conversation}` : 'check its conversation transcript';
+      const where = rec.conversation ? `the whole run is conversation ${rec.conversation} (fleetherd sessions read ${rec.conversation})` : 'check its conversation transcript';
+      if (rec.tail) return { ...base, content: rec.tail, note: `#${task.id} is a prompt task, which keeps no log file: below is the end of this run's reply; ${where}` };
       return { ...base, note: `#${task.id} is an agent task (no bash log file); ${where}` };
     }
     if (rec.tail) {
@@ -776,6 +782,7 @@ export class ScheduleService {
     return {
       task: taskView(task, this.clock.now(), { here: caller }),
       ...(record !== undefined ? { run: runView(record, task.when.tz) } : {}),
+      ...(task.run.kind === 'agent' && record?.tail ? { reply: lastLines(record.tail) } : {}),
     };
   }
 
@@ -1056,7 +1063,9 @@ export class ScheduleService {
     queue.push(run);
     this.inFlight.set(opts.key, queue);
     try {
-      const result = toResult(await this.registry.runScheduledPrompt(opts));
+      const ended = toResult(await this.registry.runScheduledPrompt(opts));
+      const reply = this.lastReplyOf?.(opts.key);
+      const result = reply ? { ...ended, tail: truncateTailUtf8(reply) } : ended;
       return run.reported === undefined ? { result } : { result: withReport(result, run.reported), reported: run.reported };
     } finally {
       const left = (this.inFlight.get(opts.key) ?? []).filter((r) => r !== run);
@@ -1527,6 +1536,12 @@ function withReport(result: ScheduleRunResult, reported: string): ScheduleRunRes
   const said = `reported by the agent: ${reported}`;
   if (result.status === 'ok' || result.status === 'refused') return { ...result, status: 'failed', error: said };
   return { ...result, error: result.error ? `${result.error}; ${said}` : said };
+}
+
+/** The last lines of a reply, for `run --wait`: where a prompt run ended, not all of it. */
+function lastLines(text: string, lines = 8, chars = 1_000): string {
+  const end = text.trimEnd().split('\n').slice(-lines).join('\n');
+  return end.length > chars ? `…${end.slice(end.length - chars + 1)}` : end;
 }
 
 /** `{ [key]: value }` when value is defined, else `{}` — for optional fields under strict types. */

@@ -120,6 +120,17 @@ export function buildRegisteredSpecs(cfg: Pick<Config, 'agents' | 'routing'>, su
   return specs.filter((s) => (seen.has(s.name) ? false : (seen.add(s.name), true)));
 }
 
+/** The reply a conversation's last turn ended on, from the library; undefined when there is none. */
+function lastReplyIn(history: HistoryStore, key: string): string | undefined {
+  try {
+    if (!history.sessionOf(key)) return undefined;
+    return history.read(key, { turn: 'last', role: 'agent' }).messages.at(-1)?.text;
+  } catch (e) {
+    console.warn(`[schedule] could not read the reply of ${key}:`, e instanceof Error ? e.message : e);
+    return undefined;
+  }
+}
+
 /** Main daemon: wires platform, session registry, menus, reverse dispatch, and IPC server together. */
 export class Daemon {
   private registry: ConversationRegistry;
@@ -209,7 +220,8 @@ export class Daemon {
         clock,
         schedules.store,
         schedules.runsDir,
-        (platform, address) => this.externalTopics.get(platform, address) !== undefined
+        (platform, address) => this.externalTopics.get(platform, address) !== undefined,
+        history ? (key) => lastReplyIn(history, key) : undefined
       );
     }
     if (history) {

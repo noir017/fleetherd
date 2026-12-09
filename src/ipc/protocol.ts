@@ -698,6 +698,8 @@ export interface ScheduleLogResult {
 export interface ScheduleOpResult {
   task: ScheduleTaskView;
   run?: ScheduleRunView;
+  /** A prompt run's: the last lines of the reply it ended on (the whole run is `run.conversation`). */
+  reply?: string;
   note?: string;
 }
 

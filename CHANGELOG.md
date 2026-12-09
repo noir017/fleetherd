@@ -19,6 +19,13 @@ All notable changes to this project are documented here. The format is based on
   entrance names its topic. The help says to call it when a tool is missing or the data is not
   available.
 
+- **A prompt run can be read back without opening its topic.** `schedule run --wait` answered a
+  prompt task with its status and duration only, and `schedule log` said an agent task has no log.
+  A prompt run now keeps the last 2 KB of the reply it ended on, as a bash run keeps its output's:
+  `run --wait` shows the conversation it ran in and the reply's last lines, `schedule log` shows the
+  end of the reply with the conversation (`fleetherd sessions read <it>` for the whole run), and the
+  web UI's **Runs** open to it like a bash run's output.
+
 ### Changed
 
 - **A `--bash` task that wakes nobody now opens a topic per run, unless it is told where to post.**

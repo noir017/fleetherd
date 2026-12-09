@@ -38,7 +38,9 @@ day. Missed and skipped runs are in that list too. Every bash run — including 
 (`--notify never`, conditional `--notify`, or `--wake-on` runs that did not fire) — also keeps its
 log stamp and the last 2 KB of output, and `fleetherd schedule log <id> [--run <n>]` prints the
 full log of the `n`th most recent run (`1` by default, truncated to the tail if oversized, or
-explaining why a run has no log or was rotated out).
+explaining why a run has no log or was rotated out). A prompt run keeps the last 2 KB of the
+reply it ended on instead: `schedule log` prints that with the conversation the run happened in,
+which `fleetherd sessions read` opens whole.
 
 A daily task counts days in **its own time zone**, by each run's planned time: the first run of
 2026-11-04 opens `⏰ name · 2026-11-04`, the rest of that day's runs reply into it, and the first
@@ -85,7 +87,8 @@ already opened today — a topic keeps its agent and its directory — so the ne
 for the rest of the day, and the earlier one is left as it is.
 
 `fleetherd schedule run <id>` runs a task once, now, without touching its schedule. With
-`--wait` it answers when the run has ended, with the status, exit code and duration, instead of
+`--wait` it answers when the run has ended, with the status, exit code and duration — and for a
+prompt task the conversation it ran in and the last lines of its reply — instead of
 leaving you (or an agent) to poll: `--wait 30m` waits that long, and bare `--wait` ten minutes.
 When the wait runs out the answer says the run is still going; it finishes and posts its output as
 any other run does. A wait is at most an hour and at least a second.

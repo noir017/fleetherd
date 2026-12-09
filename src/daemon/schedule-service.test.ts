@@ -1203,3 +1203,56 @@ describe('ScheduleService.fail', () => {
     expect(() => service.fail('web#main#t1', 'x')).toThrow(/^no scheduled run is going on/);
   });
 });
+
+describe('ScheduleService: what a prompt run leaves to read', () => {
+  it('keeps the end of the reply: run --wait shows its last lines, log shows it with the conversation', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-sched-reply-'));
+    dirs.push(dir);
+    const store = new ScheduleStore(path.join(dir, 'schedules.json'));
+    const platform = {
+      capabilities: { thread: true, createThread: true },
+      topics: { hasThread: () => true },
+      sendMessage: async (address: { channel: string; thread?: string }) => ({ address, messageId: 'm1' }),
+    };
+    const reply = ['Checked 12 symbols.', ...Array.from({ length: 12 }, (_, i) => `line ${i + 1}`), 'No trade today.'].join('\n');
+    const registry = {
+      conversationAt: () => ({ key: 'web#main#t0', agent: 'cc' }),
+      boundAgentOf: () => 'cc',
+      laneFor: () => undefined,
+      platformFor: () => 'web',
+      workdirOf: () => dir,
+      openScheduledConversation: async () => ({ key: 'web#main#sched-1', address: { channel: 'main', thread: 'sched-1' }, ephemeral: false }),
+      releaseScheduled: () => {},
+      scheduledModelProblem: async () => undefined,
+      applyScheduledModel: async () => undefined,
+      runScheduledPrompt: async () => 'ok' as const,
+    };
+    const config = parseConfig({
+      platforms: { web: { type: 'webui', token: 'w' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    const service = new ScheduleService(
+      config,
+      new Map([['web', platform as never]]),
+      registry as never,
+      { now: () => NOW, schedule: () => () => {} },
+      store,
+      path.join(dir, 'runs'),
+      () => false,
+      (key) => (key === 'web#main#sched-1' ? reply : undefined)
+    );
+    const task = await service.addFromPanel(
+      { cron: '0 8 * * *', prompt: 'watch the market', agent: 'cc', session: 'new' },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+
+    const waited = await service.runTask(task.id, undefined, 5_000);
+    expect(waited.run).toMatchObject({ status: 'ok', conversation: 'web#main#sched-1' });
+    expect(waited.reply).toBe(['line 6', 'line 7', 'line 8', 'line 9', 'line 10', 'line 11', 'line 12', 'No trade today.'].join('\n'));
+
+    const log = service.readLog(task.id);
+    expect(log.content).toBe(reply);
+    expect(log.note).toMatch(/is a prompt task, which keeps no log file: below is the end of this run's reply; the whole run is conversation web#main#sched-1/);
+  });
+});
