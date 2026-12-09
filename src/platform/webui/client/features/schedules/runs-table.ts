@@ -121,11 +121,32 @@ export function scheduleLogHref(taskId: string, stamp: string): string {
   return `/api/schedules/log?id=${encodeURIComponent(taskId)}&log=${encodeURIComponent(stamp)}`;
 }
 
+/** The page's reader (reader/plugin.ts), registered under this id by the lazily loaded extras. */
+const READER_OPEN = 'reader.open';
+
+/**
+ * A plain click opens the log in the page's reader, as a tab beside the task, with the log itself
+ * behind its download link. A click that asks for a new tab or window (a modifier, the middle
+ * button) keeps the link's own behaviour; so does a reader that is not there.
+ */
+function openLogInReader(ev: MouseEvent, ctx: PluginContext, href: string, title: string): void {
+  if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+  ev.preventDefault();
+  const fallback = (): void => void (ev.view ?? window).open(href, '_blank', 'noopener');
+  ctx.commands
+    .execute(READER_OPEN, { viewUrl: `${href}&view=1`, title, downloadUrl: href })
+    .then((opened) => {
+      if (opened === false) fallback();
+    })
+    .catch(fallback);
+}
+
 function renderRunRow(opts: {
   readonly ctx: PluginContext;
   readonly run: SchedulePanelRun;
   readonly index: number;
   readonly taskId?: string;
+  readonly taskName?: string;
   readonly topics: readonly TopicInfo[];
   readonly expandedRuns?: ReadonlySet<string>;
   readonly onToggleRunOutput?: (key: string) => void;
@@ -141,8 +162,10 @@ function renderRunRow(opts: {
   const hasTail = Boolean(r.tail);
   const expanded = hasTail && Boolean(expandedRuns?.has(key));
   const logHref = taskId && r.log ? scheduleLogHref(taskId, r.log) : '';
+  const when = formatStamp(r.at, opts.nowMs, opts.tz);
+  const logTitle = opts.taskName ? `${opts.taskName} \u00b7 ${when}` : when;
   return html`<tr class="fh-run-row" data-run-status=${r.status}>
-    <td class="fh-run-time" title=${r.atText}>${formatStamp(r.at, opts.nowMs, opts.tz)}</td>
+    <td class="fh-run-time" title=${r.atText}>${when}</td>
     <td class="fh-run-status-cell">
       <span class=${`fh-run-badge fh-run-badge--${tone}`}>
         ${renderStatusDot({ status: tone })}
@@ -171,6 +194,7 @@ function renderRunRow(opts: {
                     href=${logHref}
                     target="_blank"
                     rel="noopener noreferrer"
+                    @click=${(ev: MouseEvent) => openLogInReader(ev, ctx, logHref, logTitle)}
                   >${ctx.i18n.t('wb.sched.fullLog')}</a>`
                 : nothing}
             </span>`
@@ -190,6 +214,8 @@ export function renderRunsTableSection(opts: {
   readonly runs: readonly SchedulePanelRun[];
   readonly filter: RunStatusFilter;
   readonly taskId?: string;
+  /** Names the reader's tab when a run's full log is opened. */
+  readonly taskName?: string;
   readonly topics: readonly TopicInfo[];
   readonly expandedRuns?: ReadonlySet<string>;
   readonly onFilterChange: (next: RunStatusFilter) => void;
@@ -257,6 +283,7 @@ export function renderRunsTableSection(opts: {
                     run,
                     index,
                     taskId,
+                    taskName: opts.taskName,
                     topics,
                     expandedRuns,
                     onToggleRunOutput,

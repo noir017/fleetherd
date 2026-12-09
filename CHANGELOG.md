@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A scheduled run's Full log opens inside the Web UI.** The link on a task page's run list went
+  straight to the raw log with `target="_blank"`, so the browser opened another tab — and the Web UI
+  installed as an app, another window. It now opens the log in the reader, as a tab beside the task,
+  the way a file an agent sent opens, with **Download** for the file itself. A click that asks for a
+  new tab (Ctrl/Cmd or the middle button) still gets one.
+
 ## [3.77.0] - 2026-12-09
 
 ### Changed

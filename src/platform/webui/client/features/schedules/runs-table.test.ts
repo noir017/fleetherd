@@ -325,6 +325,29 @@ describe('features/schedules run history table', () => {
     expect(rows[2]!.querySelector('[data-run-output-toggle]')).toBeNull();
     expect(rows[2]!.querySelector('[data-run-log-link]')).toBeNull();
 
+    // A plain click opens the log in the page's reader, not a new window; the link is its download.
+    const readerOpen = vi.fn(() => true);
+    const sub = registry.registerCommand('reader.open', readerOpen);
+    const windowOpen = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const link1 = editor.element.querySelector<HTMLAnchorElement>(`[data-run-log-link="${stamp2}"]`)!;
+    const plain = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+    link1.dispatchEvent(plain);
+    await flushMicrotasks();
+    expect(plain.defaultPrevented).toBe(true);
+    const href = `/api/schedules/log?id=task-1&log=${encodeURIComponent(stamp2)}`;
+    expect(readerOpen).toHaveBeenCalledWith({
+      viewUrl: `${href}&view=1`,
+      title: expect.stringMatching(/^nightly-ci · /),
+      downloadUrl: href,
+    });
+    expect(windowOpen).not.toHaveBeenCalled();
+    // Asking for a new tab is left to the browser.
+    const withCtrl = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
+    link1.dispatchEvent(withCtrl);
+    expect(withCtrl.defaultPrevented).toBe(false);
+    expect(readerOpen).toHaveBeenCalledTimes(1);
+    sub.dispose();
+
     editor.dispose();
     manager.dispose();
     events.dispose();

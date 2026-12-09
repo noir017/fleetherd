@@ -221,6 +221,7 @@ export function renderTaskView(o: TaskViewOptions): TemplateResult {
       runs: o.detail.runs,
       filter: o.runFilter,
       taskId: t.id,
+      taskName: t.name,
       tz: t.tz,
       nowMs: o.nowMs,
       topics: o.topics,
