@@ -30,3 +30,24 @@ describe('tools/list', () => {
     expect(wire.result.tools[0]).not.toHaveProperty('_meta');
   });
 });
+
+describe('tools/call', () => {
+  it('puts the blocks a call adds after its text, a file as an embedded resource', async () => {
+    const blob = Buffer.from([0, 1, 2]).toString('base64');
+    const s: McpServer = {
+      ...server([]),
+      callTool: () =>
+        Promise.resolve({
+          text: 'name: a.bin',
+          more: [{ type: 'resource', resource: { uri: 'fleetherd://f/x/a.bin', mimeType: 'application/octet-stream', blob } }],
+        }),
+    };
+    const r = await answerMcpMessage({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'fetch_file', arguments: {} } }, s);
+    expect(r?.result).toEqual({
+      content: [
+        { type: 'text', text: 'name: a.bin' },
+        { type: 'resource', resource: { uri: 'fleetherd://f/x/a.bin', mimeType: 'application/octet-stream', blob } },
+      ],
+    });
+  });
+});

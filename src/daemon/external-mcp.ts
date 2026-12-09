@@ -16,6 +16,7 @@ import {
   PARSE_ERROR,
   rpcError,
   type McpServer,
+  type McpToolText,
 } from '../ipc/mcp-rpc.js';
 
 /**
@@ -60,8 +61,8 @@ export interface ExternalMcpDeps {
   env(): NodeJS.ProcessEnv;
   /** Secrets a caller's token must not equal: the web UI's login secrets. */
   reserved(): string[];
-  /** Carry out one call; the answer is the text the model reads. Throws a message for the model. */
-  call(caller: ExternalCaller, action: ExternalAction): Promise<string>;
+  /** Carry out one call; the answer is the text the model reads (and a file's blocks). Throws a message for the model. */
+  call(caller: ExternalCaller, action: ExternalAction): Promise<string | McpToolText>;
   /** What the library holds, appended to the `skills` description (ipc/tools.ts libraryLine). */
   libraryLine?(caller: ExternalCaller): string;
   version: string;
@@ -262,7 +263,8 @@ export class ExternalMcp {
         try {
           const action = externalAction(name as ExternalToolName, args, { trusted: caller.trusted });
           console.log(`[external-mcp] ${caller.name}: ${name} ${describe(action)}`);
-          return { text: await this.deps.call(caller, action) };
+          const answer = await this.deps.call(caller, action);
+          return typeof answer === 'string' ? { text: answer } : answer;
         } catch (e) {
           return { text: encode({ error: e instanceof Error ? e.message : String(e) }), isError: true };
         }
@@ -286,6 +288,8 @@ function describe(a: ExternalAction): string {
       return a.in ? `${a.action.kind} in ${a.in}` : a.action.kind;
     case 'reverse':
       return a.topic ? `${a.action.kind} in ${a.topic}` : a.action.kind;
+    case 'file':
+      return `f/${a.file} in ${a.topic}`;
     default: {
       const _exhaustive: never = a;
       return String(_exhaustive);

@@ -1,4 +1,4 @@
-import type { IpcAction } from './protocol.js';
+import { publishedFileToken, type IpcAction } from './protocol.js';
 import type { McpTool, McpToolAnnotations } from './mcp-rpc.js';
 import { findNativeTool, SKILLS_TOOL_ACTIONS, toolAction, toolInputSchema, type NativeTool } from './tools.js';
 
@@ -14,6 +14,8 @@ import { findNativeTool, SKILLS_TOOL_ACTIONS, toolAction, toolInputSchema, type 
  *  - `sessions` — read-only conversation library queries (`list`, `search`, `read`) fronted by one
  *    tool with an `action`, reusing `sessions`'s own validation and HistoryStore lookup (including
  *    unambiguous 8-char short topic ids). Strictly read-only, opt-in per caller.
+ *  - `fetch_file` — a file the web UI shows in a topic the caller may act from (see `tasks`), read for
+ *    it: the web agent cannot pass the page's login any more than an agent's curl can.
  *  - `tasks` — the sub-agent commands (`task-agents`, `tasks`, `task-new`, `task-read`,
  *    `task-status`, `task-stop`) as one tool with an `action`, plus `open`, which a conversation never
  *    needs: an agent in one already has a topic to nest sub-tasks under, and a caller from outside
@@ -74,18 +76,24 @@ export type ExternalAction =
    */
   | { kind: 'task'; in?: string; action: TaskCommand }
   /** A reverse command run on behalf of a trusted external caller, optionally scoped to `topic`. */
-  | { kind: 'reverse'; topic?: string; action: ReverseExternalCommand };
+  | { kind: 'reverse'; topic?: string; action: ReverseExternalCommand }
+  /** A file the web UI shows (`file` is its token), read from `topic` — one the caller may act from. */
+  | { kind: 'file'; topic: string; file: string };
 
-export type ExternalToolName = 'skills' | 'tasks' | 'sessions' | 'schedule' | 'send_file' | 'messages' | 'gateway';
+export type ExternalToolName = 'skills' | 'tasks' | 'sessions' | 'fetch_file' | 'schedule' | 'send_file' | 'messages' | 'gateway';
 export const EXTERNAL_TOOL_NAMES: readonly ExternalToolName[] = [
   'skills',
   'tasks',
   'sessions',
+  'fetch_file',
   'schedule',
   'send_file',
   'messages',
   'gateway',
 ];
+
+/** The tools only a `trusted: true` caller may list (config/schema.ts checkMcp) or call. */
+const TRUSTED_ONLY_TOOLS: ReadonlySet<ExternalToolName> = new Set(['schedule', 'send_file', 'messages', 'gateway']);
 
 export interface ExternalToolOptions {
   trusted?: boolean;
@@ -241,6 +249,21 @@ const GATEWAY_PARAMS: Record<string, ParamSpec> = {
 };
 
 const GATEWAY_DESCRIPTION = 'Manage gateway remote hosts (pods) and hot-reload config.yaml without restarting.';
+
+const FETCH_FILE_DESCRIPTION =
+  'Read a file the web UI shows — one a sub-agent sent, a picture or link the person posted — by its f/<id> link ' +
+  '(or the page URL, or the bare id), from one of your topics, a sub-task under it, or the topic it sits under. ' +
+  'Text up to about 100 KB comes back as text; anything else as an embedded resource (binary as a base64 blob), up to 5 MB.';
+
+const FETCH_FILE_SCHEMA = {
+  type: 'object',
+  properties: {
+    topic: { type: 'string', description: 'the topic open returned, your hosted topic, or a sub-task\'s topic under one (web:main/3a9f0c12).' },
+    file: { type: 'string', description: 'the file: an f/<id> link as shown, the page URL ending in it, or the 32-character id.' },
+  },
+  required: ['topic', 'file'],
+  additionalProperties: false,
+};
 
 const TRUSTED_SKILLS_TOOL: NativeTool = {
   name: 'skills',
@@ -449,6 +472,8 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
         inputSchema: actionInputSchema('tasks', trusted ? TRUSTED_TASKS_ACTIONS : TASKS_ACTIONS, TASKS_PARAMS),
         annotations: TASKS_ANNOTATIONS,
       };
+    case 'fetch_file':
+      return { name, description: FETCH_FILE_DESCRIPTION, inputSchema: FETCH_FILE_SCHEMA, annotations: READ_ONLY_ANNOTATIONS };
     case 'schedule': {
       const tool = requireNativeTool('schedule');
       return {
@@ -498,6 +523,7 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
  */
 export function externalAction(name: ExternalToolName, args: unknown, opts?: ExternalToolOptions): ExternalAction {
   const trusted = opts?.trusted === true;
+  if (!trusted && TRUSTED_ONLY_TOOLS.has(name)) throw new Error(`${name}: requires a trusted caller`);
   switch (name) {
     case 'skills': {
       const action = toolAction(trusted ? TRUSTED_SKILLS_TOOL : skillsTool(), args);
@@ -512,17 +538,15 @@ export function externalAction(name: ExternalToolName, args: unknown, opts?: Ext
       return sessionsAction(args, trusted);
     case 'tasks':
       return tasksAction(args, trusted);
+    case 'fetch_file':
+      return fileAction(args);
     case 'schedule':
-      if (!trusted) throw new Error('schedule: requires a trusted caller');
       return nativeReverseAction('schedule', args);
     case 'send_file':
-      if (!trusted) throw new Error('send_file: requires a trusted caller');
       return nativeReverseAction('send_file', args);
     case 'messages':
-      if (!trusted) throw new Error('messages: requires a trusted caller');
       return messagesAction(args);
     case 'gateway':
-      if (!trusted) throw new Error('gateway: requires a trusted caller');
       return gatewayAction(args);
     default: {
       const _exhaustive: never = name;
@@ -625,6 +649,22 @@ function tasksAction(args: unknown, trusted: boolean): ExternalAction {
       throw new Error(`tasks: unknown action ${String(_exhaustive)}`);
     }
   }
+}
+
+/** `fetch_file`'s arguments: a topic as the caller names it, and the file's token in whatever it was given. */
+function fileAction(args: unknown): ExternalAction {
+  const raw = args ?? {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('fetch_file: arguments must be an object');
+  const { topic, file, ...rest } = raw as Record<string, unknown>;
+  const stray = Object.keys(rest).filter((k) => rest[k] !== undefined && rest[k] !== null && rest[k] !== '');
+  if (stray.length) throw new Error(`fetch_file: ${stray.join(', ')} ${stray.length === 1 ? 'does' : 'do'} not apply; it takes topic and file`);
+  if (typeof topic !== 'string' || !topic.trim()) {
+    throw new Error('fetch_file: topic is required — the topic open returned, your hosted topic, or a sub-task under one');
+  }
+  if (typeof file !== 'string' || !file.trim()) throw new Error('fetch_file: file is required — an f/<id> link, the page URL, or the id');
+  const token = publishedFileToken(file);
+  if (!token) throw new Error(`fetch_file: file takes a web UI file link (…/f/<32 hex characters>) or its id, got ${givenValue(file)}`);
+  return { kind: 'file', topic: topic.trim(), file: token };
 }
 
 function nativeReverseAction(name: 'schedule' | 'send_file', args: unknown): ExternalAction {

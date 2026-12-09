@@ -33,7 +33,7 @@ The caller then talks MCP (Streamable HTTP) to `http://<host>:<port>/mcp` with
 
 ## What a caller can do
 
-Three tools, and only the ones listed for it:
+Four tools, and only the ones listed for it:
 
 - **`skills`** — `search` and `show`. A caller reads the library; it cannot create, change or
   archive a skill. A skill limited to some hosts or harnesses (`fleetherd-hosts`,
@@ -44,6 +44,13 @@ Three tools, and only the ones listed for it:
   `web:main/2e233c24`), or an unambiguous 8-character short topic id, and supports the same read
   filters (`reply: true`, `around` / `window`, `role`, `turn`, `turns`, `since`, `grep`, `tail`,
   `limit`). It never writes or runs a turn.
+- **`fetch_file`** — a file the web UI shows, by its `f/<id>` link (or the page URL, or the bare
+  id), read from a topic the caller may act from: one it opened, its hosted topic (`agents:`), or a
+  sub-task under one — and what the topics above and below that one show. That is a file an agent
+  sent there, a picture you sent or a link you pasted, never a link an agent merely printed. Text up
+  to about 100 KB comes back as text; anything else as an MCP embedded resource (binary as a base64
+  `blob`), up to 5 MB. Like every tool it is listed per caller, and it needs no `trusted`: it only
+  reads, and only in topics the caller already follows. Links stop working when the gateway restarts.
 - **`tasks`** — sub-tasks, one `action` at a time:
 
   | action | what it does |

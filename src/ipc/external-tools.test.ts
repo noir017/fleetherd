@@ -175,6 +175,30 @@ describe('externalAction: sessions', () => {
   });
 });
 
+describe('externalAction: fetch_file', () => {
+  const token = '0123456789abcdef0123456789abcdef';
+
+  it('takes the topic and the file in whatever shape the caller was given it', () => {
+    for (const file of [token, `f/${token}`, `https://chat.example.org/f/${token}`]) {
+      expect(externalAction('fetch_file', { topic: ' web:main/e1000000 ', file })).toEqual({ kind: 'file', topic: 'web:main/e1000000', file: token });
+    }
+  });
+
+  it('refuses what it cannot use, saying what it takes', () => {
+    expect(() => externalAction('fetch_file', { file: token })).toThrow(/topic is required/);
+    expect(() => externalAction('fetch_file', { topic: 'web:main/e1000000' })).toThrow(/file is required/);
+    expect(() => externalAction('fetch_file', { topic: 'web:main/e1000000', file: '/etc/passwd' })).toThrow(/web UI file link/);
+    expect(() => externalAction('fetch_file', { topic: 'web:main/e1000000', file: token, path: '/x' })).toThrow(/path does not apply/);
+  });
+
+  it('is read-only, for any caller, and needs both parameters', () => {
+    const def = externalToolDefinition('fetch_file');
+    expect(def.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(def.inputSchema).toMatchObject({ required: ['topic', 'file'], additionalProperties: false });
+    expect(externalToolDefinition('fetch_file', { trusted: true })).toEqual(def);
+  });
+});
+
 describe('externalToolDefinition', () => {
   it('describes skills for a caller with no skill list, and leaves the native description word for word', () => {
     const def = externalToolDefinition('skills') as { description: string };

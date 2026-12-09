@@ -1,6 +1,10 @@
 import { mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { encode } from '@toon-format/toon';
 import type { Config } from '../config/schema.js';
+import { isReadableText } from '../core/attachment-ingest.js';
+import type { McpToolText } from '../ipc/mcp-rpc.js';
+import { inlineImageType } from '../platform/webui/room.js';
 import type { RemoteHost } from '../remote/host.js';
 import { createAttachmentIngestDeps, remoteAttachmentSave, sanitizeFilename } from './attachment-io.js';
 
@@ -62,4 +66,44 @@ export function hostFileTarget(host: RemoteHost): FileTarget {
     write: (p, bytes) => host.writeFile(p, bytes, 0o600),
     join: (dir, name) => path.posix.join(dir, name),
   };
+}
+
+/**
+ * The most the external MCP entrance hands a caller in one answer. Below the attachment cap: the
+ * answer is one JSON body through the caller's proxy, and base64 makes a binary file a third larger.
+ */
+export const MAX_EXTERNAL_FILE_BYTES = 5 * 1024 * 1024;
+
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+
+/** The file as text, when its name says text and its bytes agree. */
+function textOf(file: { name: string; bytes: Uint8Array }): string | undefined {
+  if (!isReadableText(undefined, file.name)) return undefined;
+  try {
+    return strictUtf8.decode(file.bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+function mimeOf(name: string, text: boolean): string {
+  if (text) return 'text/plain';
+  if (/\.pdf$/i.test(name)) return 'application/pdf';
+  return inlineImageType(name) ?? 'application/octet-stream';
+}
+
+/**
+ * A fetched file as an MCP tool answer (`fetch_file`): a header, then the text itself when it is
+ * text of at most `inlineMax` bytes; anything else embedded whole as a resource — its text, or the
+ * bytes in base64 (`blob`).
+ */
+export function fileAnswer(file: { name: string; bytes: Uint8Array }, token: string, inlineMax: number): McpToolText {
+  const text = textOf(file);
+  const mimeType = mimeOf(file.name, text !== undefined);
+  const head = { name: file.name, size: file.bytes.length, mimeType };
+  if (text !== undefined && file.bytes.length <= inlineMax) return { text: encode(head), more: [{ type: 'text', text }] };
+  const uri = `fleetherd://f/${token}/${encodeURIComponent(file.name)}`;
+  const resource =
+    text !== undefined ? { uri, mimeType, text } : { uri, mimeType, blob: Buffer.from(file.bytes).toString('base64') };
+  return { text: encode({ ...head, note: 'the file is the embedded resource after this' }), more: [{ type: 'resource', resource }] };
 }

@@ -408,7 +408,7 @@ export class Daemon {
       env: () => process.env,
       // A caller's token must not be a web UI login secret (security invariant 11).
       reserved: () => Object.values(this.config.platforms).flatMap((p) => (p.type === 'webui' ? [p.token] : [])),
-      call: (caller, action) => calls.call(caller, action),
+      call: (caller, action) => calls.answer(caller, action),
       libraryLine: () => calls.libraryLine(),
       version: packageVersion(),
     });

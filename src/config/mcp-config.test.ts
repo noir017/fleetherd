@@ -64,12 +64,17 @@ describe('mcp config', () => {
     );
   });
 
-  it('requires trusted: true for write/admin tools, and accepts all 7 tools when trusted', () => {
+  it('requires trusted: true for write/admin tools, and accepts every tool when trusted', () => {
     for (const tool of ['schedule', 'send_file', 'messages', 'gateway']) {
       expect(() => cfg({ callers: [{ name: 'g', tokenEnv: 'A', tools: [tool] }] })).toThrow(/requires trusted: true/);
     }
-    const all = ['skills', 'tasks', 'sessions', 'schedule', 'send_file', 'messages', 'gateway'];
+    const all = ['skills', 'tasks', 'sessions', 'fetch_file', 'schedule', 'send_file', 'messages', 'gateway'];
     const c = cfg({ callers: [{ name: 'gwt', tokenEnv: 'A', trusted: true, tools: all }] });
     expect(c.mcp?.callers[0]).toEqual({ name: 'gwt', tokenEnv: 'A', trusted: true, tools: all });
+  });
+
+  it('lets any caller read files with fetch_file: it only reads, and only in topics the caller may act from', () => {
+    const c = cfg({ callers: [{ name: 'g', tokenEnv: 'A', tools: ['tasks', 'fetch_file'] }] });
+    expect(c.mcp?.callers[0]?.tools).toEqual(['tasks', 'fetch_file']);
   });
 });

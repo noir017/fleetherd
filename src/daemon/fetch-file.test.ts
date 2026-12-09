@@ -5,7 +5,7 @@ import { parseConfig } from '../config/schema.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import { DaemonReverse, type ReverseDeps } from './daemon-reverse.js';
-import { localFileTarget, placeFetchedFile } from './fetch-file.js';
+import { fileAnswer, localFileTarget, placeFetchedFile } from './fetch-file.js';
 
 const makeTempDir = useTempDirs();
 const TOKEN = '0123456789abcdef0123456789abcdef';
@@ -85,5 +85,24 @@ describe('fetch-file through the reverse commands', () => {
       reverse(cache, { readPublishedFile: async () => undefined }).handleReverse({ kind: 'fetch-file', file: TOKEN }, address)
     ).rejects.toThrow(`no file f/${TOKEN} is shown in this conversation`);
     await expect(reverse(cache, {}).handleReverse({ kind: 'fetch-file', file: TOKEN }, address)).rejects.toThrow('not on the web UI');
+  });
+});
+
+describe('a fetched file as an MCP answer', () => {
+  const token = '0123456789abcdef0123456789abcdef';
+
+  it('carries text up to the inline size as text, longer text as a text resource', () => {
+    expect(fileAnswer({ name: 'a.csv', bytes: Buffer.from('a,b\n') }, token, 10).more).toEqual([{ type: 'text', text: 'a,b\n' }]);
+    expect(fileAnswer({ name: 'a.csv', bytes: Buffer.from('a,b\n'.repeat(5)) }, token, 10).more).toEqual([
+      { type: 'resource', resource: { uri: `fleetherd://f/${token}/a.csv`, mimeType: 'text/plain', text: 'a,b\n'.repeat(5) } },
+    ]);
+  });
+
+  it('carries anything else as base64, including a text-named file whose bytes are not UTF-8', () => {
+    const bytes = Buffer.from([0xff, 0xfe, 0x00]);
+    const [pdf] = fileAnswer({ name: 'r e.pdf', bytes }, token, 1000).more ?? [];
+    expect(pdf).toEqual({ type: 'resource', resource: { uri: `fleetherd://f/${token}/r%20e.pdf`, mimeType: 'application/pdf', blob: bytes.toString('base64') } });
+    const [bad] = fileAnswer({ name: 'log.txt', bytes }, token, 1000).more ?? [];
+    expect(bad).toMatchObject({ resource: { mimeType: 'application/octet-stream', blob: bytes.toString('base64') } });
   });
 });

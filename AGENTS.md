@@ -475,7 +475,9 @@ Do not weaken these without saying so explicitly in the PR:
      A token under 24 characters, or equal to a web UI login secret, is refused, never accepted on
      a weaker check. A request with an `Origin` header is refused (no browser has a reason to call).
    - **Opt-in trust per caller (`trusted: true`, default `false`).** By default (`trusted: false`),
-     callers get only read-only `skills` (`search`/`show`), read-only `sessions`, and `tasks` minus
+     callers get only read-only `skills` (`search`/`show`), read-only `sessions`, read-only
+     `fetch_file` (a file the web UI shows in a topic the caller may act from, never one only an
+     agent's own text names — `WebRoom.publishedIn`), and `tasks` minus
      `task-send` / automatic review loops, with every sub-task waiting on the Start card; write/admin
      tools (`schedule`, `send_file`, `messages`, `gateway`) are refused at config load and at call
      time. When the operator explicitly sets `trusted: true` on a caller (e.g. a hosted web agent
@@ -504,7 +506,7 @@ Do not weaken these without saying so explicitly in the PR:
      so a `/reload` that changes `session.scope` does not lose them, and an external call carries
      that address all the way down instead of deriving ownership from a conversation key.
    It runs no turn and writes nothing on a host: the entrance runs in the daemon and touches only the
-   skill library and the sub-agent commands. The one way it reaches an agent's machine is a read —
+   skill library, the sub-agent commands and the web UI's published files. The one way it reaches an agent's machine is a read —
    `agents` with an agent, and `new` with a model or settings, start a throwaway session of that agent
    to read its lists, run no prompt in it, and dispose of it (`ConversationDelegation.readLists`;
    for `agents`, one at a time per agent however often it is asked). Do not add a tool to it that

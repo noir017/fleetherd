@@ -18,6 +18,12 @@ All notable changes to this project are documented here. The format is based on
   the person sent, a link the person pasted; never a link an agent merely printed), up to the
   attachment size limit. `fetch-messages` now lists a web UI message's files as its attachments and
   points at `fetch-file` when it sees such a link; `help files` and `help history` say so.
+- **The external MCP entrance can hand a caller the same files: `fetch_file`.** A web agent behind
+  an MCP proxy meets the same login in front of `f/<id>` links. Listed for a caller, `fetch_file`
+  reads such a file from a topic that caller may act from — its own, its hosted one, or a sub-task
+  under one — with the same rule for which files count as shown. Text up to about 100 KB comes back
+  as text, anything else as an MCP embedded resource (binary as a base64 blob), up to 5 MB. It needs
+  no `trusted: true`: it only reads, and only where the caller already follows sub-tasks.
 
 ### Fixed
 

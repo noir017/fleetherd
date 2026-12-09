@@ -30,7 +30,7 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 
 ## 调用方能做什么
 
-三个工具，且只有给它列出的那几个：
+四个工具，且只有给它列出的那几个：
 
 - **`skills`** —— `search` 和 `show`。调用方只能读技能库，不能新建、修改或归档技能。限定了主机或
   harness 的技能（`fleetherd-hosts`、`fleetherd-harnesses`）对它不可见。它的搜索和智能体的一样记日志，
@@ -39,6 +39,11 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
   支持会话 `#id`、完整话题键（如 `web:main/2e233c24`）或无歧义的 8 位短话题 ID，并支持相同的过滤参数
   （`reply: true`、`around` / `window`、`role`、`turn`、`turns`、`since`、`grep`、`tail`、`limit`）。
   只读不写，也不触发任何轮次。
+- **`fetch_file`** —— 读网页端展示的文件，用它的 `f/<id>` 链接（或页面 URL、或裸 id），从调用方能操作的
+  话题里读：它开的话题、它的托管话题（`agents:`）、或其下的子任务——连同这个话题上下级展示过的。指的是智能体
+  在那里发的文件、你发的图片或你贴的链接；智能体自己打印出来的链接不算。约 100 KB 以内的文本直接返回文本；
+  其余作为 MCP 嵌入资源返回（二进制是 base64 的 `blob`），上限 5 MB。和其他工具一样按调用方单独列出，不需要
+  `trusted`：它只读，而且只在调用方本来就在跟进的话题里读。网关重启后链接失效。
 - **`tasks`** —— 子任务，每次一个 `action`：
 
   | action | 作用 |
