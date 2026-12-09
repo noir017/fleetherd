@@ -55,6 +55,7 @@ function makePanelInitContext(id: string): {
 function makeMockSubControllers() {
   const transcriptDispose = vi.fn();
   const resetForTopicSwitch = vi.fn();
+  const trayReset = vi.fn();
   const statusDispose = vi.fn();
   const closeModelPop = vi.fn();
   const composerDispose = vi.fn();
@@ -67,6 +68,7 @@ function makeMockSubControllers() {
 
   const transcript = {
     resetForTopicSwitch,
+    subagents: { reset: trayReset },
     dispose: transcriptDispose,
   } as unknown as TranscriptController;
 
@@ -92,6 +94,7 @@ function makeMockSubControllers() {
     spies: {
       transcriptDispose,
       resetForTopicSwitch,
+      trayReset,
       statusDispose,
       closeModelPop,
       composerDispose,
@@ -266,6 +269,8 @@ describe('features/topic/plugin', () => {
     const rootBefore = panel.element;
     expect(mocks.spies.loadDraft).toHaveBeenCalledWith('t-1');
     expect(panel.els.titleEl.textContent).toBe('First topic');
+    const trayResetFor: string[] = [];
+    mocks.spies.trayReset.mockImplementation(() => trayResetFor.push(panel.getTopicId()));
 
     panel.update!({ topicId: 't-2' });
 
@@ -275,6 +280,8 @@ describe('features/topic/plugin', () => {
     expect(mocks.spies.stashDraft).toHaveBeenCalledWith('t-1');
     expect(mocks.spies.closeModelPop).toHaveBeenCalledTimes(1);
     expect(mocks.spies.resetForTopicSwitch).toHaveBeenCalledWith('t-2');
+    // The background-task bar reads by the editor's topic, so it is reset once that is the new one.
+    expect(trayResetFor).toEqual(['t-2']);
     expect(mocks.spies.loadDraft).toHaveBeenCalledWith('t-2');
     expect(onTopicChange).toHaveBeenCalledWith('t-2', 't-1');
     expect(titles.at(-1)).toBe('Second topic');
@@ -284,6 +291,7 @@ describe('features/topic/plugin', () => {
     // Updating with the same topicId does not reset transcript
     panel.update!({ topicId: 't-2' });
     expect(mocks.spies.resetForTopicSwitch).toHaveBeenCalledTimes(1);
+    expect(mocks.spies.trayReset).toHaveBeenCalledTimes(1);
 
     panel.dispose();
     h.manager.dispose();

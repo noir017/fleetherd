@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { face, message, open, sync, tick, webMessageHtml, type Harness } from './page.dom.test-helpers.js';
+import { face, message, open, opens, sync, tick, webMessageHtml, within, type Harness } from './page.dom.test-helpers.js';
 
 /**
  * The harness's background tasks (claude's AIR asyncTasks — background commands, monitors,
@@ -124,5 +124,35 @@ describe('webui page: background tasks', () => {
     expect(dot?.getAttribute('title')).toBe('2 background tasks running');
     const other = Array.from(h.doc.querySelectorAll('.topic-dot')).find((d) => d !== dot && d.closest('[data-t="b2c3d4e5"], [data-topic="b2c3d4e5"], [data-id="b2c3d4e5"]'));
     expect(other?.classList.contains('monitoring')).toBe(false);
+  });
+
+  it("shows each topic's own tasks across a switch that resumes from cache, with no sync to repaint it", async () => {
+    // A resumed topic with no background tasks gets no `bgtasks` event (room.ts deliverResume), so
+    // the bar must be right from the switch itself, not from whatever the server sends next.
+    const U = 'b2c3d4e5';
+    const h = await open();
+    const emitId = async (ev: Record<string, unknown>, id: string): Promise<void> => {
+      await within('a stream to deliver to', 1000, () => h.streams.some((s) => !s.closed));
+      h.live().onmessage?.({ data: JSON.stringify(ev), lastEventId: id });
+      await tick();
+    };
+    await emitId(sync(T, [message('m1', '<p>in A</p>')], [T, U], { tv: 7 }), `${T}.1.5`);
+    expect(tray(h).hidden).toBe(true);
+
+    await h.click(`[data-topic="${U}"]`);
+    await opens(h, `api/events?t=${U}`);
+    await emitId(sync(U, [message('m2', '<p>in B</p>')], [T, U], { tv: 7, bgtasks: TASKS }), `${U}.1.2`);
+    expect(face(head(h))).toBe('2 running[chevronDown]');
+
+    await h.click(`[data-topic="${T}"]`);
+    await tick();
+    expect(h.live().url).toContain(`last=${T}.1.5`);
+    expect(tray(h).hidden).toBe(true);
+
+    await h.click(`[data-topic="${U}"]`);
+    await tick();
+    expect(h.live().url).toContain(`last=${U}.1.2`);
+    expect(tray(h).hidden).toBe(false);
+    expect(face(head(h))).toBe('2 running[chevronDown]');
   });
 });

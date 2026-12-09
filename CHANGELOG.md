@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A topic no longer shows another topic's background tasks in the Web UI.** Switching from a topic
+  whose agent had a command running in the background to one with none could leave the bar above
+  the status line saying "1 running" — the other topic's task — until the page was reloaded. The bar
+  was repainted while the editor still pointed at the topic being left, and a topic picked up again
+  from the browser's copy gets no background-task update from the gateway when it has none, so
+  nothing painted it again. It is now repainted once the editor is on the new topic.
+
 ## [3.76.0] - 2026-12-09
 
 ### Changed
