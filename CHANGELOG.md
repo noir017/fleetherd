@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.74.0] - 2026-12-09
+
 ### Added
 
 - **`fleetherd fetch-file <link>` gets an agent a file the web UI shows.** The page's file links
