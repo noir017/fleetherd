@@ -66,6 +66,28 @@ export const MAX_RUN_WAIT_MS = 60 * 60_000;
  */
 export const DEFAULT_CHANNEL_LIMIT = 30;
 
+/** A file the web UI published, by its token: what `f/<token>` names (webui/room.ts `publish`). */
+export const PUBLISHED_FILE_TOKEN_RE = /^[0-9a-f]{32}$/;
+
+/**
+ * The token in what an agent was given for a published file: the bare token, `f/<token>` (what
+ * `fetch-messages` prints), a page link `https://…/f/<token>` or its reader `…/view/<token>`.
+ * Undefined for anything else, so a typo is refused before it reaches the daemon.
+ */
+export function publishedFileToken(ref: string): string | undefined {
+  const s = ref.trim();
+  if (PUBLISHED_FILE_TOKEN_RE.test(s)) return s;
+  const m = /(?:^|\/)(?:f|view)\/([0-9a-f]{32})(?:[?#].*)?$/.exec(s);
+  return m?.[1];
+}
+
+/** Response body for fetch-file: where the file was written, on the agent's own machine. */
+export interface FetchFileResult {
+  path: string;
+  name: string;
+  size: number;
+}
+
 /**
  * Zod schema per action kind. Each arm maps one-to-one to the IpcAction union below;
  * a new action must be added in both, kept aligned at compile time via z.infer.
@@ -128,6 +150,14 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
   // Reads the calling conversation's own transcripts only — there is no channel override, because
   // the log is keyed by conversation, and another conversation's voice notes are not this agent's.
   z.object({ kind: z.literal('voice-log'), limit: z.number().int().positive().optional() }).strict(),
+  // No channelId for the same reason: what may be fetched is decided by the calling conversation.
+  z
+    .object({
+      kind: z.literal('fetch-file'),
+      file: z.string().regex(PUBLISHED_FILE_TOKEN_RE),
+      out: z.string().min(1).optional(),
+    })
+    .strict(),
   // Lists places, so it has no target of its own — no channelId, for the same reason voice-log has none.
   z
     .object({
@@ -415,6 +445,7 @@ export type IpcAction =
   | { kind: 'create-thread'; messageId: string; name: string; channelId?: string }
   | { kind: 'ask'; prompt: string; options: string[]; channelId?: string; timeoutMs?: number }
   | { kind: 'voice-log'; limit?: number }
+  | { kind: 'fetch-file'; file: string; out?: string }
   | { kind: 'list-channels'; platform?: string; query?: string; limit?: number }
   | {
       kind: 'schedule-add';

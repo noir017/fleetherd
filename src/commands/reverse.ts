@@ -4,7 +4,9 @@ import { encode } from '@toon-format/toon';
 import { loadConfig, resolveSocketPath } from '../config/load.js';
 import { callDaemon, clientTimeoutFor } from '../ipc/client.js';
 import { DEFAULT_FETCH_FIELDS } from '../ipc/commands.js';
+import { publishedFileToken } from '../ipc/protocol.js';
 import type {
+  FetchFileResult,
   IpcAction,
   ListChannelsResult,
   ScheduleListResult,
@@ -80,6 +82,9 @@ export function normalizeActionPaths(
 ): IpcAction {
   if (action.kind === 'send-file') {
     return { ...action, path: resolvePathArg(action.path, base, home) };
+  }
+  if (action.kind === 'fetch-file' && action.out !== undefined) {
+    return { ...action, out: resolvePathArg(action.out, base, home) };
   }
   // Same reason: a schedule's --cwd is read by the daemon, whose own CWD is not the agent's.
   if ((action.kind === 'schedule-add' || action.kind === 'schedule-edit') && action.cwd !== undefined) {
@@ -235,6 +240,7 @@ function renderFetchMessages(
     );
     out.attachments = atts.length ? atts : 'none'; // AXI §5: definitive empty state
   }
+  const fetchHint = fetchFileHint(messages, wantAttachments);
 
   const help: string[] = [];
   if (action.limit && rows.length >= action.limit) {
@@ -245,6 +251,7 @@ function renderFetchMessages(
   if (truncated > 0) {
     help.push(`${truncated} message(s) had content truncated to ${CONTENT_LIMIT} chars.`);
   }
+  if (fetchHint) help.push(fetchHint);
   if (!wantAttachments) {
     const withAtt = messages.filter((m) => (m.attachments?.length ?? 0) > 0).length;
     if (withAtt > 0) {
@@ -253,6 +260,25 @@ function renderFetchMessages(
   }
   if (help.length) out.help = help;
   return toon(out);
+}
+
+/**
+ * A web UI file among these messages — an attachment listed above, or a link someone pasted — and
+ * how to get it: the link sits behind the page's login, so curl gets a login page instead.
+ */
+function fetchFileHint(messages: InboundMessage[], wantAttachments: boolean): string | undefined {
+  const attached = wantAttachments
+    ? messages.flatMap((m) => m.attachments ?? []).find((a) => publishedFileToken(a.url) !== undefined)?.url
+    : undefined;
+  const linked = attached ?? messages.map((m) => /\bf\/[0-9a-f]{32}\b/.exec(m.content ?? '')?.[0]).find((l) => l !== undefined);
+  if (!linked) return undefined;
+  return `An f/<id> link is behind the web UI's login, so curl gets a login page: fetch it with \`fleetherd fetch-file ${linked}\`.`;
+}
+
+/** fetch-file: where the file now is, which is the one thing the agent does anything with. */
+function renderFetchFile(data: unknown): string {
+  const r = data as Partial<FetchFileResult> | undefined;
+  return toon({ path: r?.path ?? '', name: r?.name ?? '', size: r?.size ?? 0 });
 }
 
 /**
@@ -575,6 +601,7 @@ function renderSkillFile(data: unknown): string {
 
 const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: IpcAction) => string>> = {
   'voice-log': renderVoiceLog,
+  'fetch-file': renderFetchFile,
   'list-channels': renderChannels,
   'schedule-add': renderScheduleTask,
   'schedule-edit': renderScheduleTask,

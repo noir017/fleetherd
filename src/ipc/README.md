@@ -59,7 +59,8 @@ Do not add a command by hand-registering it in `cli.ts`. (`help` and `mcp` are t
 registered there by hand: `help` is local and never reaches the daemon, and `mcp` is the tools'
 front door rather than a command of its own.)
 
-The catalog: `send-message`, `reply`, `edit-message`, `send-file`, `react`, `delete`,
+The catalog: `send-message`, `reply`, `edit-message`, `send-file`, `fetch-file` (a web UI
+`f/<id>` file, written where the agent runs — `daemon/fetch-file.ts`), `react`, `delete`,
 `fetch-messages`, `create-thread`, `ask`, `voice-log`, `channels`, `sessions`, `schedule`, the
 sub-agent `task-*` commands, `reload`, `pods` / `pod-add` / `pod-remove` (the machines agents
 run on, `daemon/pod-admin.ts`), and `skills` (the gateway's own skills: list, show, create, patch,

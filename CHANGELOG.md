@@ -5,6 +5,20 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **`fleetherd fetch-file <link>` gets an agent a file the web UI shows.** The page's file links
+  (`…/f/<id>`) sit behind its login and, deployed, an access proxy, so an agent that ran `curl` on
+  one got a login page; `fetch-messages -f attachments` listed only that link, and an agent asked to
+  read a file the person shared spent fifteen calls before it gave up and copied it off the
+  gateway's disk over ssh. The gateway now hands the file over through the agent's own command
+  channel and writes it onto the agent's machine — on its host for a host's agent — in the
+  attachments directory or at `-o <path>`, and prints where. Only a file shown in that topic, the
+  one it sits under, or a sub-task it opened can be fetched (a file an agent sent there, a picture
+  the person sent, a link the person pasted; never a link an agent merely printed), up to the
+  attachment size limit. `fetch-messages` now lists a web UI message's files as its attachments and
+  points at `fetch-file` when it sees such a link; `help files` and `help history` say so.
+
 ### Fixed
 
 - **A `connect` agent is told about the gateway's tools only when it can call them.** Every connect

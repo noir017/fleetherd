@@ -27,6 +27,8 @@ describe('parseIpcRequest — valid requests round-trip', () => {
     { kind: 'ask', prompt: 'pick', options: [], timeoutMs: 5000 },
     { kind: 'voice-log' },
     { kind: 'voice-log', limit: 5 },
+    { kind: 'fetch-file', file: '0123456789abcdef0123456789abcdef' },
+    { kind: 'fetch-file', file: '0123456789abcdef0123456789abcdef', out: '/tmp/x.pdf' },
     { kind: 'send-message', text: 'hi', channelId: 'web:main/t1' },
     { kind: 'list-channels' },
     { kind: 'list-channels', platform: 'tg', query: '量化', limit: 10 },
@@ -106,6 +108,10 @@ describe('parseIpcRequest — rejects malformed / hostile input', () => {
     // voice-log reads the caller's own conversation only: there is no channel to point it at.
     ['voice-log with a channel', { token: TOKEN, action: { kind: 'voice-log', channelId: 'c2' } }],
     ['voice-log zero limit', { token: TOKEN, action: { kind: 'voice-log', limit: 0 } }],
+    // fetch-file: what may be fetched is decided by the calling conversation, never a channel.
+    ['fetch-file with a channel', { token: TOKEN, action: { kind: 'fetch-file', file: '0123456789abcdef0123456789abcdef', channelId: 'c2' } }],
+    ['fetch-file with a path for a token', { token: TOKEN, action: { kind: 'fetch-file', file: '../../etc/passwd' } }],
+    ['fetch-file empty out', { token: TOKEN, action: { kind: 'fetch-file', file: '0123456789abcdef0123456789abcdef', out: '' } }],
     // list-channels lists places; it has no target of its own.
     ['list-channels with a channel', { token: TOKEN, action: { kind: 'list-channels', channelId: 'c2' } }],
     ['list-channels empty query', { token: TOKEN, action: { kind: 'list-channels', query: '' } }],

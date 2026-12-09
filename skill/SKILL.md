@@ -27,7 +27,7 @@ the topics.
 
 | topic | for |
 |---|---|
-| `files` | sending a file or image to the user |
+| `files` | sending a file or image to the user; fetching a web UI file link (`…/f/<id>`), which curl cannot |
 | `schedule` | a prompt or a bash command that runs later or repeatedly, and survives restarts |
 | `channels` | posting to another chat or topic, on any platform |
 | `history` | reading earlier messages the user refers to ("the file I sent above") |

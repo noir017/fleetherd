@@ -56,6 +56,7 @@ const PACING = {
   stopTyping: 'unpaced',
   fetchHistory: 'unpaced',
   fetchAttachment: 'unpaced',
+  readPublishedFile: 'unpaced',
   measureRendered: 'unpaced',
   registerCommands: 'unpaced',
   onMessage: 'unpaced',
