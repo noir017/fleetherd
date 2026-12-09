@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Web UI pictures and files still open after the gateway restarts, and `fetch-file` still reaches
+  them.** The files were already on the gateway's disk, but the table that maps each `f/<id>` link
+  to its file lived in memory, so a restart — every update is one — turned every picture and file
+  in the restored transcripts into a 404, emptied the upload directory because nothing could find
+  its files again, and left `fetch-file` / the external `fetch_file` refusing a screenshot the
+  person had sent the day before with "links stop working when the gateway restarts". The table is
+  now kept beside the topic list (`webui-downloads-<id>.json`) and read back at start: a link lasts
+  30 days from when the file was sent, among the page's newest 200 files as before, and a file the
+  restored transcripts no longer show is deleted then. A Markdown or text file from before a restart
+  opens in the reader again instead of being only a download. Uploads and copies are now written
+  under a temporary name and renamed once whole, so a gateway killed mid-write never serves half a
+  file; the table file is read as untrusted input and a damaged one only costs the old links.
+
 ## [3.74.0] - 2026-12-09
 
 ### Added

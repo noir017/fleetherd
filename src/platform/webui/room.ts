@@ -143,6 +143,7 @@ import type {
   WebMessage,
   WebPendingItem,
 } from './protocol.js';
+import { readableKind } from './reading.js';
 import type { TerminalSessions } from './terminal-sessions.js';
 import { MAX_TOPICS, TopicStore, type Topic } from './topics.js';
 
@@ -404,6 +405,30 @@ export interface UploadStore {
   discard(path: string): void;
 }
 
+/** One file of the download table as it is kept across a restart: only a file this room wrote itself. */
+export interface KeptDownload {
+  token: string;
+  path: string;
+  name: string;
+  /** When it was published (ms), which is what the retention period counts from. */
+  at: number;
+}
+
+/**
+ * Where the download table is kept, so the files restored transcripts show still open after a restart
+ * (README "Files outlive a restart"). Injected (`useDownloads`) for the reason `UploadStore` is.
+ */
+export interface DownloadStore {
+  /**
+   * What an earlier run kept, oldest first — the order eviction depends on. The store has already
+   * dropped whatever it could judge on its own: a path outside its directory, a file gone or past
+   * the retention period. Never throws: a table it cannot read is an empty one.
+   */
+  load(): KeptDownload[];
+  /** Replace the kept table. Best-effort: a failure is logged by the store. */
+  save(entries: KeptDownload[]): void;
+}
+
 /**
  * Where every topic's transcript is kept, so a restart does not take it.
  *
@@ -450,13 +475,20 @@ export interface Kept {
  */
 const KEEP_MS = 3_000;
 
-/** One entry of the download table. `ready`/`owned` only on a file this room wrote itself. */
+/** How long a change to the download table is gathered before it is written (see `keepDownloads`). */
+const DOWNLOADS_KEEP_MS = 1_000;
+/** As long as a download token; see `shownTokens`. */
+const HEX_RUN = /[0-9a-f]{32}/;
+
+/** One entry of the download table. `ready`/`owned`/`at` only on a file this room wrote itself. */
 interface Download {
   path: string;
   name: string;
   ready?: Promise<void>;
   /** The file is ours to delete once nothing can reach it — never true of a path handed to `publish`. */
   owned?: boolean;
+  /** When it was published; only an owned entry is kept across a restart, and this goes with it. */
+  at?: number;
 }
 
 interface Client {
@@ -545,6 +577,9 @@ export class WebRoom {
   private uploads: UploadStore | null = null;
   /** See `TranscriptStore`; set once by `useTranscripts`. */
   private transcripts: TranscriptStore | null = null;
+  /** See `DownloadStore`; set once by `useDownloads`, with the timer of a write it has not had yet. */
+  private downloadStore: DownloadStore | null = null;
+  private downloadsTimer: NodeJS.Timeout | null = null;
   /** Topics changed since they were last handed to the store, and the timer that will hand them over. */
   private readonly unsaved = new Set<string>();
   private keepTimer: NodeJS.Timeout | null = null;
@@ -2728,20 +2763,26 @@ export class WebRoom {
    *
    * `upload` marks a file this room wrote itself (see `submit`, `publishCopy`): the download waits
    * for its write, and when the table lets it go nothing else can reach it, so it is deleted then.
-   * A path published without it is someone else's and is never touched.
+   * A path published without it is someone else's and is never touched. Only the first kind is kept
+   * across a restart (`useDownloads`).
    */
   publish(path: string, name: string, upload?: { ready: Promise<void> }): string {
-    if (this.downloads.size >= MAX_DOWNLOADS) {
-      const oldest = this.downloads.keys().next().value;
-      if (oldest !== undefined) {
-        const gone = this.downloads.get(oldest);
-        this.downloads.delete(oldest);
-        if (gone?.owned) void gone.ready?.then(() => this.uploads?.discard(gone.path));
-      }
-    }
+    if (this.downloads.size >= MAX_DOWNLOADS) this.evictOldest();
     const token = randomUUID().replace(/-/g, '');
-    this.downloads.set(token, { path, name, ...(upload ? { ready: upload.ready, owned: true } : {}) });
+    this.downloads.set(token, { path, name, ...(upload ? { ready: upload.ready, owned: true, at: Date.now() } : {}) });
+    if (upload) this.keepDownloads();
     return `f/${token}`;
+  }
+
+  /** Let the oldest entry go, deleting its file when it is ours. */
+  private evictOldest(): void {
+    const oldest = this.downloads.keys().next().value;
+    if (oldest === undefined) return;
+    const gone = this.downloads.get(oldest);
+    this.downloads.delete(oldest);
+    if (!gone?.owned) return;
+    void (gone.ready ?? Promise.resolve()).then(() => this.uploads?.discard(gone.path));
+    this.keepDownloads();
   }
 
   /**
@@ -2797,10 +2838,8 @@ export class WebRoom {
    * that printed a token it learned elsewhere would otherwise grant itself that file.
    */
   private shows(topicId: string, token: string): boolean {
-    const url = `f/${token}`;
     for (const s of this.rooms.get(topicId)?.stored.values() ?? []) {
-      if (s.msg.file?.url === url) return true;
-      if (s.msg.own && (s.msg.html.includes(token) || s.text.includes(token))) return true;
+      if (showsToken(s, token)) return true;
     }
     return false;
   }
@@ -2816,6 +2855,92 @@ export class WebRoom {
 
   useUploads(store: UploadStore): void {
     this.uploads = store;
+  }
+
+  /**
+   * Take the kept download table back, and keep it from here on.
+   *
+   * Called once, AFTER `useUploads` and `useTranscripts`: a kept file no restored message shows is
+   * deleted through the upload store, so called first it would delete every one. Survivors give their
+   * restored messages the reader back (`file.view`, which `parseKept` never restores).
+   */
+  useDownloads(store: DownloadStore): void {
+    this.downloadStore = store;
+    const kept = store.load();
+    const shown = this.shownTokens(kept.map((k) => k.token));
+    let unshown = 0;
+    let over = 0;
+    for (const k of kept) {
+      // The store never hands one over twice; a second entry is not a reason to delete a file.
+      if (this.downloads.has(k.token)) continue;
+      if (!shown.has(k.token)) {
+        this.uploads?.discard(k.path);
+        unshown += 1;
+        continue;
+      }
+      this.downloads.set(k.token, { path: k.path, name: k.name, owned: true, at: k.at });
+    }
+    while (this.downloads.size > MAX_DOWNLOADS) {
+      this.evictOldest();
+      over += 1;
+    }
+    this.restoreViews();
+    if (unshown + over > 0) {
+      console.log(
+        `[webui] "${this.instance.id}": kept ${this.downloads.size} file(s) from the last run; let go of ${unshown} no message shows` +
+          (over ? ` and ${over} past the ${MAX_DOWNLOADS}-file table` : '')
+      );
+    }
+    // Written back once whatever happened, so the file matches the table this run starts with.
+    this.writeDownloads();
+  }
+
+  /**
+   * Of `tokens`, those some message in some topic shows: `showsToken`'s rule, in one pass over every
+   * message rather than one per token — a restart can hold 200 topics of 1000 messages each.
+   */
+  private shownTokens(tokens: string[]): Set<string> {
+    const shown = new Set<string>();
+    if (tokens.length === 0) return shown;
+    const own: string[] = [];
+    for (const room of this.rooms.values()) {
+      for (const s of room.stored.values()) {
+        const url = s.msg.file?.url;
+        if (url?.startsWith('f/')) shown.add(url.slice(2));
+        // A token is 32 hex characters, so only a message with such a run can contain one.
+        if (s.msg.own && (HEX_RUN.test(s.msg.html) || HEX_RUN.test(s.text))) own.push(s.msg.html, s.text);
+      }
+    }
+    return new Set(tokens.filter((t) => shown.has(t) || own.some((o) => o.includes(t))));
+  }
+
+  /** Give the reader back to every restored message whose file the table still serves. */
+  private restoreViews(): void {
+    for (const room of this.rooms.values()) {
+      for (const s of room.stored.values()) {
+        const f = s.msg.file;
+        if (!f?.url.startsWith('f/') || f.view || readableKind(f.name) === undefined) continue;
+        if (!this.downloads.has(f.url.slice(2))) continue;
+        s.msg = { ...s.msg, file: { ...f, view: this.viewUrl(f.url) } };
+      }
+    }
+  }
+
+  /** Note that the owned part of the table changed; it is written within `DOWNLOADS_KEEP_MS`. */
+  private keepDownloads(): void {
+    if (!this.downloadStore || this.downloadsTimer) return;
+    this.downloadsTimer = setTimeout(() => this.writeDownloads(), DOWNLOADS_KEEP_MS);
+    this.downloadsTimer.unref();
+  }
+
+  private writeDownloads(): void {
+    if (this.downloadsTimer) clearTimeout(this.downloadsTimer);
+    this.downloadsTimer = null;
+    const entries: KeptDownload[] = [];
+    for (const [token, d] of this.downloads) {
+      if (d.owned && d.at !== undefined) entries.push({ token, path: d.path, name: d.name, at: d.at });
+    }
+    this.downloadStore?.save(entries);
   }
 
   /**
@@ -2905,6 +3030,7 @@ export class WebRoom {
   dispose(): void {
     for (const [topicId, room] of this.rooms) this.flush(room, topicId);
     this.writeKept(true);
+    if (this.downloadsTimer) this.writeDownloads();
     this.topics.save();
     if (this.liveTimer) clearInterval(this.liveTimer);
     this.liveTimer = null;
@@ -3325,6 +3451,17 @@ const UNESCAPES: Readonly<Record<string, string>> = { '&amp;': '&', '&lt;': '<',
 /** `escapeHtml` undone, for a name read back out of html this file wrote. */
 function unescapeHtml(text: string): string {
   return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNESCAPES[e] ?? e);
+}
+
+/**
+ * Whether one message shows a published file: the gateway posted it there, or the person's own
+ * message names it (a picture they sent, a link they pasted). Never an agent's own text. `publishedIn`
+ * reads it; `shownTokens` applies the same rule in one pass, and must change with it — a file it judged
+ * unshown is deleted at start.
+ */
+function showsToken(s: Stored, token: string): boolean {
+  if (s.msg.file?.url === `f/${token}`) return true;
+  return s.msg.own === true && (s.msg.html.includes(token) || s.text.includes(token));
 }
 
 /**

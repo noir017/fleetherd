@@ -220,6 +220,14 @@ describe('webui page: a picture the agent sent', () => {
     expect(img.style.display).toBe('none');
     expect(h.doc.querySelector('#log .files a')).not.toBeNull();
   });
+
+  it('draws a picture from before a restart like any other: the kept download table still serves it', async () => {
+    const h = await open();
+    await h.emit(sync('a1b2c3d4', [{ ...fileMessage('m1', 'shot.png', true), g: 1 }], ['a1b2c3d4'], { epoch: 2 }));
+    const img = h.doc.querySelector('#log .m.hist img.shot') as HTMLImageElement | null;
+    expect(img?.getAttribute('src')).toBe('f/abc123');
+    expect(img?.style.display).toBe('');
+  });
 });
 
 describe('webui page: reading a file the agent sent', () => {
@@ -251,16 +259,33 @@ describe('webui page: reading a file the agent sent', () => {
 
 
 
-  it('offers no preview on a message from before a restart, whose token is dead', async () => {
+  it('offers the reader on a message from before a restart when the server says its file survived', async () => {
+    // The server keeps the download table across a restart and hands a restored message its `view`
+    // back only while the file is still served (WebRoom.useDownloads); one without `view` is a file
+    // that did not survive, and stays the plain link it has always degraded to.
     const h = await open();
-    await h.emit(sync(T, [readable('m1', 'plan.md', 'aa', { g: 1 }), readable('m2', 'next.md', 'bb', { g: 2 })], [T], { epoch: 2 }));
+    await h.emit(
+      sync(
+        T,
+        [
+          readable('m1', 'plan.md', 'aa', { g: 1 }),
+          { ...message('m2', ''), g: 1, file: { name: 'gone.md', url: 'f/cc' } },
+          readable('m3', 'next.md', 'bb', { g: 2 }),
+        ],
+        [T],
+        { epoch: 2 }
+      )
+    );
     const rows = h.doc.querySelectorAll('#log .files');
-    // The link stays on the old one — it is what that message has always degraded to.
-    expect(rows[0]?.querySelector('a')).not.toBeNull();
-    expect(rows[0]?.querySelector('a[data-view]')).toBeNull();
-    expect(rows[0]?.querySelector('a.view')).toBeNull();
-    expect(rows[1]?.querySelector('a[data-view]')).not.toBeNull();
+    expect(h.doc.querySelectorAll('#log .m.hist')).toHaveLength(2);
+    expect(rows[0]?.querySelector('a[data-view]')?.getAttribute('data-view')).toBe('view/aa');
+    expect(rows[0]?.querySelector('a.view')?.getAttribute('href')).toBe('f/aa');
+    expect(rows[1]?.querySelector('a')?.getAttribute('href')).toBe('f/cc');
+    expect(rows[1]?.querySelector('a[data-view]')).toBeNull();
+    expect(rows[1]?.querySelector('a.view')).toBeNull();
+    expect(rows[2]?.querySelector('a[data-view]')).not.toBeNull();
   });
+
 
 });
 

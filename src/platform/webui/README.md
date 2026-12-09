@@ -235,9 +235,9 @@ renamed) and `useTranscripts` reads them back before anything can attach. Decisi
   are stripped on the server too, since the process that would answer them is gone.
 - **The id counter starts past every restored id.** `nextId` restarts at `w1` each run, and the
   ring is a map by id, so a new `w5` would overwrite a kept one.
-- **What is kept is what the ring had**: up to 1000 messages. A file the agent sent comes back as
-  its name. Its download token died with the old process, so the link answers 404 and a picture
-  hides itself, as it does from the browser's cache.
+- **What is kept is what the ring had**: up to 1000 messages. A file shown in one comes back
+  openable, because the download table is kept too ([below](#files-outlive-a-restart)); one the
+  table let go of answers 404, and a picture hides itself, as it does from the browser's cache.
 
 A transcript on disk is agent output, which carries the bytes of whatever the agent read. That is
 no wider than the agent's own session files, which hold all of it already, but it is the reason
@@ -2360,18 +2360,20 @@ inside a `.shots` row, which is what the page already opens full-screen and hide
 things about it:
 
 - **`index.ts` owns the disk**: `webui-uploads-<id>/` beside the topic file, one `0600` file per
-  picture named by a UUID — the browser's name is never part of a path, only its extension.
-- **Nothing outlives what can reach it.** The download table (200 entries, shared with the agent's
-  files) is in memory, so the directory is emptied when the adapter is built, and an upload the
-  table evicts is deleted then.
+  picture named by a UUID — the browser's name is never part of a path, only its extension. Each is
+  written as `.part-<uuid>` and renamed once whole, so a kill mid-write never leaves a short file
+  under a name the table could hold.
+- **Nothing outlives what can reach it.** An upload the table (200 entries, shared with the agent's
+  files) evicts is deleted then, and what the table names is kept across a restart only while a
+  message still shows it — see [below](#files-outlive-a-restart).
 - **The write is async and the download waits for it** (`Download.ready`). The echo naming the URL
   goes out as the write starts, and the page can ask before it finishes; `ready` never rejects, so
   a failed write is a logged 404 — a hidden frame and the name chip, not a crash.
 - **The local bubble draws names only; the echo brings the pictures.** Drawing them before the echo
   would put each file into that bubble as a `data:` URL, and a bubble restored after a reload is
   rebuilt from `aa_unsent`, which keeps the names and never the bytes — so it would show the picture
-  until the next reload and then not. After a restart the cached echo's pictures 404 and hide,
-  leaving the chips — the same degradation as an agent's evicted picture.
+  until the next reload and then not. A picture the table has let go of 404s and hides, leaving the
+  chips — the same degradation as an agent's evicted picture.
 
 **A file the agent sends is served from a copy taken when it was sent** (since 2.12.1). Every other
 platform uploads the bytes inside `sendFile`; this one reads them when someone clicks, and the path
@@ -2383,6 +2385,45 @@ was reported. So `room.ts` `publishCopy` has the `UploadStore` copy the file int
 before `sendFile` returns, and the copy is `owned` like an upload: `0600`, named by a UUID alone,
 deleted on eviction. A path that cannot be read now fails the agent's `send-file` instead of
 publishing a link to nothing. The agent's own file is only ever read.
+
+### Files outlive a restart
+
+Since 3.75.0 the download table is kept on disk, so a restored transcript's pictures and files open
+after a restart and `fetch-file` / the external `fetch_file` still reach them. Before, only the files
+were on disk; the table naming them died with the process, the upload directory was emptied at start
+because nothing could find its files again, and every `f/<token>` a restored message carried answered
+404 — a person asking an agent about yesterday's screenshot got "links stop working when the gateway
+restarts".
+
+`room.ts` holds the table and `index.ts` the disk, as with uploads and transcripts: a `DownloadStore`
+(`diskDownloadStore`: `webui-downloads-<id>.json` beside the topic file, `0600`, written to a
+temporary name and renamed) injected by `useDownloads`. Decisions in it:
+
+- **Only what this room wrote itself is kept**: the owned entries — the person's pictures and copies
+  of the agent's files — as token, file name inside the upload directory, display name and when it
+  was published, in insertion order, which eviction depends on. A path published as it is belongs to
+  someone else and dies with the process, as before. A change is written within a second
+  (`DOWNLOADS_KEEP_MS`, the first change arms it), and `dispose` writes one still pending.
+- **The file is untrusted input.** `load` keeps an entry only if its token, name and time have the
+  shapes this daemon makes, its file is a regular file (not a link) directly in the upload directory
+  once `realpath` has resolved everything, and it is younger than 30 days (`KEEP_DOWNLOADS_MS`,
+  counted from publication; an entry claiming to be from more than a day ahead is not one). A table
+  that cannot be read at all, or is not this build's shape, is an empty one, logged, and never a throw
+  that keeps the gateway from starting.
+- **The directory is swept at start, not emptied.** Everything in it no surviving entry names is
+  removed: an expired file, a `.part-` a killed write left, a link (never what it points at), a file
+  from before tables were kept. A part never matches the name pattern, so no table can name one.
+- **A file nothing shows is let go.** `useDownloads` runs after `useTranscripts` and drops every kept
+  token no restored message shows — `showsToken`, the rule `publishedIn` reads, so nothing dropped
+  here could ever have been granted — deleting its file through the `UploadStore`. A deleted or
+  evicted topic's files go this way at the next start, not at the delete. Then the 200 cap, oldest
+  first, as at runtime.
+- **The 30 days are counted at start only.** A gateway that runs longer serves a file past them until
+  the next restart or until the table evicts it; nothing promised more precision, and a timer per
+  file would be machinery for it.
+
+`fetch-file`'s rule is untouched: it still needs a message in that topic, the one above or one below
+that shows the file, and the restored transcript is where that message now comes from.
 
 ### Reading a file instead of downloading it
 
@@ -2414,9 +2455,12 @@ keeps the `<pre>`; both are the same cut of the same file. An `.html` or an `.sv
 - **A long file is cut, and says so.** At the last line break in the second half of the budget,
   else at a UTF-8 character boundary — never inside a character. The page writes "Showing the first
   512 KB of 2.0 MB" above it. In Chromium on 2026-10-31 a 2 MB log opened in under 200 ms.
-- **No preview on history.** Its token died with the run that minted it, so `parseKept` drops
-  `view` and the page leaves the name a plain download on a message from another generation, as it
-  does buttons.
+- **History keeps its preview while its file lasts.** `parseKept` drops `view`: whether the token is
+  still served is decided after the transcripts are read, and `WebRoom.useDownloads` puts `view`
+  back on each restored message whose file survived (by `readableKind`, as `sendFile` sets it). The
+  page offers the reader wherever `view` is set, history included — unlike buttons, which nothing
+  answers. A message only the browser's cache still holds keeps the `view` it was sent with, and if
+  that file is gone the reader says so (`reader.gone`).
 - **`readSeq`** discards an answer that arrives after its reader was closed — on a slow link, the
   first file would otherwise land under the second one's name. Closing empties the body, as the
   lightbox drops its picture.

@@ -205,7 +205,7 @@ export class DaemonReverse {
     const file = await platform.readPublishedFile(address, action.file, this.ctx.config.attachments.maxDownloadBytes);
     if (!file) {
       throw new Error(
-        `no file f/${action.file} is shown in this conversation, the one it sits under, or a sub-task it opened; links stop working when the gateway restarts`
+        `no file f/${action.file} is shown in this conversation, the one it sits under, or a sub-task it opened; a link lasts 30 days, among the page's newest 200 files`
       );
     }
     const host = this.hostOf(conversation);

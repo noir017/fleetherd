@@ -112,7 +112,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     summary: 'Send a file or image into the chat, or fetch one the web UI shows',
     notes: [
       'Relative paths and ~ resolve against your working directory. --name overrides the displayed filename.',
-      'A web UI file link (…/f/<id>) is behind the page\'s login: curl gets a login page, not the file. `fetch-file <link>` has the gateway hand it to you instead — only a file shown in this conversation, the one it sits under, or a sub-task it opened (sent by an agent there, or by the person), up to the attachment size limit — and prints the local path. Links stop working when the gateway restarts.',
+      'A web UI file link (…/f/<id>) is behind the page\'s login: curl gets a login page, not the file. `fetch-file <link>` has the gateway hand it to you instead — only a file shown in this conversation, the one it sits under, or a sub-task it opened (sent by an agent there, or by the person), up to the attachment size limit — and prints the local path. A link keeps working across gateway restarts for 30 days, among the page\'s newest 200 files.',
       'A report or plan you wrote for the user is a file to send, not a path to paste: a path on this machine, or a file:// link, points at the reader\'s own machine and reaches nobody. Send it here.',
       'Where you have a send_file tool, it is this same command.',
     ],
