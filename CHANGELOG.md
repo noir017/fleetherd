@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.75.0] - 2026-12-09
+
 ### Changed
 
 - **Web UI pictures and files still open after the gateway restarts, and `fetch-file` still reaches
