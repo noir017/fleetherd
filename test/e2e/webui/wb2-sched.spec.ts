@@ -71,7 +71,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     await page.locator('.fh-schedule-editor .tp-acts--head button').first().click();
     await expect(page.locator('.fh-schedule-editor .tp-view')).toBeVisible();
 
-    await page.locator('.fh-schedules-subnav button').nth(1).click();
+    await openRightView(page, 'schedule-sessions');
     await expect(page.locator('.fh-schedules-sess-search')).toBeVisible();
 
     // History: date groups + read-only editor footer
@@ -92,7 +92,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="reviews.refresh"]')).toBeVisible();
   });
 
-  test('marks every scheduled session read from the Sessions tab title bar', async ({ page }) => {
+  test('marks every scheduled session read from the Sessions view title bar', async ({ page }) => {
     // Log in before the run: a page opened afterwards makes the new session its active topic, which is never unread.
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginViaUi(page, gateway.baseUrl, gateway.secret);
@@ -109,8 +109,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     });
     expect(ran.ok).toBe(true);
 
-    await openRightView(page, 'schedules');
-    await page.locator('.fh-schedules-subnav button').nth(1).click();
+    await openRightView(page, 'schedule-sessions');
 
     const unread = page.locator('.fh-schedules-view .sess-group-flag.unread');
     const markAll = page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.markAllRead"]');

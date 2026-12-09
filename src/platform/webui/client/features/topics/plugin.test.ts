@@ -172,7 +172,50 @@ describe('topics built-in plugin', () => {
     h.cleanup();
   });
 
-  it('switches between All and Starred segments, folds subtopics, filters, and opens topics', async () => {
+  it('shows starred topics in a view and button of their own, beside all topics', async () => {
+    const plain = makeTopic({ id: 'p1', title: 'Parent task', live: true });
+    const starred = makeTopic({ id: 's1', title: 'Starred note', starred: true });
+    const h = setupHarness([plain, starred], 'p1');
+
+    await h.manager.activate('topics');
+    expect(h.registry.getView('starred')?.part).toBe('sidebar');
+    expect(h.registry.getActivity('starred')).toMatchObject({ view: 'starred', icon: 'star', order: 11 });
+
+    const all = h.registry.getView('topics')!.component();
+    const stars = h.registry.getView('starred')!.component();
+    h.doc.getElementById('mount')!.append(all.element, stars.element);
+    all.init(undefined, makePanelInitCtx('topics'));
+    stars.init(undefined, makePanelInitCtx('starred'));
+
+    expect(all.element.querySelector('.fh-seg')).toBeNull();
+    expect(all.element.querySelector('[data-topic="p1"]')).not.toBeNull();
+    expect(all.element.querySelector('[data-action-id="topics.clearUnstarred"]')).not.toBeNull();
+    expect(stars.element.querySelector('[data-topic="s1"]')).not.toBeNull();
+    expect(stars.element.querySelector('[data-topic="p1"]')).toBeNull();
+    expect(stars.element.querySelector('[data-action-id="topics.clearUnstarred"]')).toBeNull();
+    // The list ids the page and its tests look up belong to all topics, whichever view is built first.
+    expect(all.element.querySelector('#topics')).not.toBeNull();
+    expect(stars.element.querySelector('#topics')).toBeNull();
+
+    // Each keeps its own search.
+    const q = stars.element.querySelector<HTMLInputElement>('.fh-fb-q')!;
+    q.value = 'no-such-topic';
+    q.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(stars.element.querySelector('.topics-empty')).not.toBeNull();
+    expect(all.element.querySelector('[data-topic="p1"]')).not.toBeNull();
+
+    // A topic starred from the list moves into the starred view.
+    h.setTopics([{ ...plain, starred: true }, starred]);
+    q.value = '';
+    q.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(stars.element.querySelector('[data-topic="p1"]')).not.toBeNull();
+
+    all.dispose();
+    stars.dispose();
+    h.cleanup();
+  });
+
+  it('folds subtopics, filters, and opens topics', async () => {
     const parent = makeTopic({ id: 'p1', title: 'Parent task', live: true });
     const child = makeTopic({ id: 'c1', title: 'Subtask', parent: 'p1', live: true });
     const starred = makeTopic({ id: 's1', title: 'Starred note', starred: true });
@@ -191,19 +234,14 @@ describe('topics built-in plugin', () => {
     foldBtn.click();
     expect(view.element.querySelector('[data-topic="c1"]')).not.toBeNull();
 
-    // Switch to Starred segment
-    const starredSeg = view.element.querySelector<HTMLButtonElement>('[data-seg-value="starred"]')!;
-    starredSeg.click();
-    expect(view.element.querySelector('[data-topic="s1"]')).not.toBeNull();
-    expect(view.element.querySelector('[data-topic="p1"]')).toBeNull();
-    expect(view.element.querySelector('[data-action-id="topics.clearUnstarred"]')).toBeNull();
+    // An idle starred topic is the starred view's, not this one's.
+    expect(view.element.querySelector('[data-topic="s1"]')).toBeNull();
 
     // Click row to open topic
-    view.element.querySelector<HTMLElement>('[data-topic="s1"]')!.click();
-    expect(h.openTopic).toHaveBeenCalledWith('s1');
+    view.element.querySelector<HTMLElement>('[data-topic="c1"]')!.click();
+    expect(h.openTopic).toHaveBeenCalledWith('c1');
 
-    // Switch back to All segment and filter via filterbar
-    view.element.querySelector<HTMLButtonElement>('[data-seg-value="topics"]')!.click();
+    // Filter via filterbar
     const searchInput = view.element.querySelector<HTMLInputElement>('.fh-fb-q')!;
     searchInput.value = 'no-such-topic';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));

@@ -241,12 +241,12 @@ Each conversation is kept, and the next message in a topic starts its agent agai
 it left off. A topic that starts working in the meantime is left running, and starred topics are
 closed like the rest. **Clear all topics** is an icon button beside Topics in the sidebar header.
 Beside it, **Mark all read** clears every unread badge in the topic list and tells the daemon the
-finished replies it had not seen have been read, as the Sessions tab's button does for scheduled
+finished replies it had not seen have been read, as the Sessions view's button does for scheduled
 runs; it is greyed out while there is nothing to mark.
 
-**Scheduled tasks.** **Scheduled** opens in the secondary sidebar on the right — beside the topic
-list, not in its place — so it can stay open while you switch topics. Inside, two sub-tabs under the
-header separate **Tasks** (default) and **Sessions**. **Tasks** lists every task the gateway has registered — what
+**Scheduled tasks.** **Scheduled** and **Sessions** open in the secondary sidebar on the right — beside
+the topic list, not in its place — each from a button of its own on the right activity bar, so they can
+stay open while you switch topics. **Scheduled** lists every task the gateway has registered — what
 it runs, when it runs next, where its output goes, and how the last run ended. Above that list a
 search field, **Filter** and a sort narrow and order it: the search matches the task's name, its
 prompt or command, and its target; a row of four **Status** chips under the search — Running,
@@ -276,9 +276,9 @@ each with **Adopt** and **Dismiss**. Adopt opens a new topic with a draft that a
 the suggestion to your instructions; nothing is sent, so you can edit it, switch agent with
 `/agent` first, or throw it away. The suggestion leaves the list only once a message that still
 carries it goes out from that topic. Dismiss takes it off the list without doing anything else.
-A run — or a sub-agent under one — waiting on an answer puts an amber dot on the clock (in the
-right activity bar, on the button that opens it while it is hidden, and on a phone in the topic header) and on the Sessions sub-tab, since it has no row
-in the topic list to show it. Its list rows, header buttons and row menus are the topic sidebar's
+A run — or a sub-agent under one — waiting on an answer puts an amber dot on the Sessions button (in the
+right activity bar, on the button that opens it while it is hidden, and on a phone in the topic header), since it has no row
+in the topic list to show it; a task that is running puts one on the clock. Its list rows, header buttons and row menus are the topic sidebar's
 own. Below 1024px it is a drawer that slides in from the right edge and never shows together with
 the topic drawer on the left; the dimmed chat behind it is what closes it. It is closed by default;
 a column left open on a wide screen comes back after a reload, and on a narrow screen it opens from
@@ -774,4 +774,6 @@ up on its own. If what came back is a newer version, a line above the composer s
 (Before 2.13.0 only starred topics
 were kept this way; an unstarred topic from then shows what your browser had of it, or nothing.)
 A **starred** topic (a lit star at the end of its row) is never removed to make room for a new one, and "Clear
-unstarred topics" leaves it alone.
+unstarred topics" leaves it alone. Starred topics also have a list of their own, **Starred**, behind
+the star below **Topics** on the left activity bar (on a phone, a tab of the drawer's bottom bar); one
+whose agent is not running is listed only there.

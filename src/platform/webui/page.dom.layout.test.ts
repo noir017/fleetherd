@@ -76,7 +76,7 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
       el.getAttribute('data-tab-id'),
     );
     // Changes and scheduled tasks open in the right-hand drawer, so their way in is the topic header.
-    expect(tabIds).toEqual(['topics', 'skills', 'reviews', 'history', 'more']);
+    expect(tabIds).toEqual(['topics', 'starred', 'skills', 'reviews', 'more']);
     expect((h.doc.querySelector('.wb-activity-bar') as HTMLElement).inert).toBe(true);
     expect((h.doc.querySelector('.wb-activity-bar--secondary') as HTMLElement).inert).toBe(true);
 
@@ -91,8 +91,8 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
     const moreNav = Array.from(
       h.doc.querySelectorAll<HTMLElement>('.wb-stack-more .fh-mgroup:first-of-type [data-group-item]'),
     ).map((el) => el.dataset.groupItem);
-    // Reviews and history are tabs of the bar, so More does not list them a second time.
-    expect(moreNav).toEqual(['review-prefs', 'settings']);
+    // Reviews is a tab of the bar, so More does not list it a second time; history did not fit.
+    expect(moreNav).toEqual(['review-prefs', 'history', 'settings']);
     await h.click('.wb-stack-tab[data-tab-id="topics"]');
 
     await h.click('.wb-sidebar [data-topic="b2c3d4e5"]');
@@ -136,7 +136,7 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
     // One button per view of the right-hand drawer, in its activity order.
     expect(
       Array.from(h.doc.querySelectorAll<HTMLElement>('.wb-topic-side .wb-topic-side-btn')).map((el) => el.dataset.viewId),
-    ).toEqual(['changes', 'schedules']);
+    ).toEqual(['changes', 'schedules', 'schedule-sessions']);
     // The topic header's tools no longer repeat what those buttons reach.
     expect(h.doc.querySelector('.wb-topic-tools [data-tool-id="changes"]')).toBeNull();
 
@@ -154,6 +154,7 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
     expect(Array.from(rightBar.querySelectorAll<HTMLElement>('.wb-stack-tab')).map((el) => el.dataset.tabId)).toEqual([
       'changes',
       'schedules',
+      'schedule-sessions',
     ]);
     expect(rightBar.querySelector('.wb-stack-tab.is-active')?.getAttribute('data-tab-id')).toBe('schedules');
     await h.click('.wb-secondary .wb-stack-tab[data-tab-id="changes"]');
@@ -195,12 +196,13 @@ describe('webui page: workbench activity bar and built-in views', () => {
     // Each bar holds the activities of its own side bar: the left one's, and the right one's mirrored.
     expect(items('.wb-activity-bar:not(.wb-activity-bar--secondary)')).toEqual([
       'topics',
+      'starred',
       'skills',
       'reviews',
       'history',
       'settings',
     ]);
-    expect(items('.wb-activity-bar--secondary')).toEqual(['changes', 'schedules']);
+    expect(items('.wb-activity-bar--secondary')).toEqual(['changes', 'schedules', 'schedule-sessions']);
 
     const topicsBtn = h.doc.querySelector('.wb-activity-item[data-activity-id="topics"]') as HTMLElement;
     const historyBtn = h.doc.querySelector('.wb-activity-item[data-activity-id="history"]') as HTMLElement;
@@ -294,7 +296,7 @@ describe('webui page: workbench activity bar and built-in views', () => {
     const items = Array.from(on.doc.querySelectorAll('.wb-activity-bar:not(.wb-activity-bar--secondary) .wb-activity-item')).map(
       (el) => el.getAttribute('data-activity-id'),
     );
-    expect(items.slice(0, 2)).toEqual(['topics', 'files']);
+    expect(items.slice(0, 3)).toEqual(['topics', 'starred', 'files']);
     expect(on.doc.querySelector('.wb-topic-tools [data-tool-id="files"]')).toBeNull();
 
     await on.click('.wb-activity-item[data-activity-id="files"]');
@@ -310,7 +312,7 @@ describe('webui page: workbench activity bar and built-in views', () => {
     await phone.click('#expand-sidebar');
     expect(
       Array.from(phone.doc.querySelectorAll<HTMLElement>('.wb-sidebar .wb-stack-tab')).map((el) => el.dataset.tabId),
-    ).toEqual(['topics', 'files', 'skills', 'reviews', 'more']);
+    ).toEqual(['topics', 'starred', 'files', 'skills', 'more']);
   });
 });
 

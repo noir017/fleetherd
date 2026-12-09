@@ -218,6 +218,9 @@ describe('features/schedules plugin', () => {
     expect(registry.getActivity('schedules')?.icon).toBe('clock');
     expect(registry.getActivity('schedules')?.order).toBe(20);
     expect(registry.getView('schedules')?.part).toBe('secondary');
+    // The sessions scheduled runs opened: a view and a button of their own, below Scheduled.
+    expect(registry.getActivity('schedule-sessions')).toMatchObject({ view: 'schedule-sessions', icon: 'chats', order: 21 });
+    expect(registry.getView('schedule-sessions')?.part).toBe('secondary');
     expect(registry.getEditor('schedule')).toBeDefined();
     expect(registry.commands.has('schedules.new')).toBe(true);
     expect(registry.commands.has('schedules.refresh')).toBe(true);
@@ -235,6 +238,7 @@ describe('features/schedules plugin', () => {
     manager.deactivate('schedules');
     expect(registry.getActivity('schedules')).toBeUndefined();
     expect(registry.getView('schedules')).toBeUndefined();
+    expect(registry.getView('schedule-sessions')).toBeUndefined();
     expect(registry.getEditor('schedule')).toBeUndefined();
     expect(registry.listMenuItems('task.row', SAMPLE_TASK)).toEqual([]);
     expect(registry.commands.has('schedules.new')).toBe(false);
@@ -244,7 +248,7 @@ describe('features/schedules plugin', () => {
     registry.dispose();
   });
 
-  it('renders sidebar tasks/sessions segmented tabs, opens editor on row click, and supports task.row context menu + delete confirm', async () => {
+  it('renders tasks and sessions in views of their own, opens editor on row click, and supports task.row context menu + delete confirm', async () => {
     const { registry, events, manager, openEditor, openTopic, postJson } = makeHarness();
     manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
     await manager.activateAll();
@@ -255,13 +259,12 @@ describe('features/schedules plugin', () => {
     view.init(undefined, makePanelInitContext('schedules').ctx);
     await flushMicrotasks();
 
-    // Uses shared sidebar segmented tablist + FilterBar header containers
-    const segHost = view.element.querySelector<HTMLElement>('.fh-sidebar-seg');
+    // No tasks/sessions switch: just the shared FilterBar header container.
     const filterHost = view.element.querySelector<HTMLElement>('.fh-sidebar-filter');
-    expect(segHost?.querySelector('.fh-seg--nav[role="tablist"]')).not.toBeNull();
-    expect(segHost?.querySelector('[data-seg-value="tasks"] .fh-seg-count')?.textContent).toBe('1');
-    expect(segHost?.querySelector('[data-seg-value="sessions"] .fh-seg-count')?.textContent).toBe('1');
+    expect(view.element.querySelector('.fh-seg')).toBeNull();
     expect(filterHost?.querySelector('.fh-filterbar')).not.toBeNull();
+    expect(filterHost?.hidden).toBe(false);
+    expect(view.element.querySelector<HTMLElement>('.fh-schedules-sess-search')?.hidden).toBe(true);
 
     // Renders loaded task row and clicking it opens the schedule editor.
     const row = view.element.querySelector<HTMLElement>('.sched-row');
@@ -288,16 +291,22 @@ describe('features/schedules plugin', () => {
     await flushMicrotasks();
     expect(postJson).toHaveBeenCalledWith('/api/schedules/op', { id: 'task-1', action: 'remove' });
 
-    // Switches segmented tab to Sessions and opens scheduled session topic.
-    const sessionsSeg = view.element.querySelector<HTMLButtonElement>('[data-seg-value="sessions"]')!;
-    sessionsSeg.click();
-    const sessWrap = view.element.querySelector<HTMLElement>('.wb-topic-swipe-wrap[data-swipe-wrap="sess-1"]')!;
+    // The sessions view lists the scheduled session topic and opens it.
+    const sessions = registry.getView('schedule-sessions')!.component();
+    document.body.appendChild(sessions.element);
+    sessions.init(undefined, makePanelInitContext('schedule-sessions').ctx);
+    await flushMicrotasks();
+    expect(sessions.element.querySelector<HTMLElement>('.fh-sidebar-filter')?.hidden).toBe(true);
+    expect(sessions.element.querySelector<HTMLElement>('.fh-schedules-sess-search')?.hidden).toBe(false);
+    expect(view.element.querySelector('[data-swipe-wrap="sess-1"]')).toBeNull();
+    const sessWrap = sessions.element.querySelector<HTMLElement>('.wb-topic-swipe-wrap[data-swipe-wrap="sess-1"]')!;
     expect(sessWrap).not.toBeNull();
     const sessRow = sessWrap.querySelector<HTMLElement>('.wb-topic-row[data-topic="sess-1"]')!;
     expect(sessRow).not.toBeNull();
     sessRow.click();
     expect(openTopic).toHaveBeenCalledWith('sess-1');
 
+    sessions.dispose();
     view.dispose();
     manager.dispose();
     events.dispose();
@@ -366,14 +375,27 @@ describe('features/schedules plugin', () => {
     registry.dispose();
   });
 
-  it('computes activity badge dot when a scheduled session is awaiting user or a task is running', async () => {
-    const { registry, events, manager, topicsData } = makeHarness();
+  it('puts the dot for a running task on Scheduled, and for a session awaiting the user on Sessions', async () => {
+    let tasks: SchedulePanelTask[] = [SAMPLE_TASK];
+    const { registry, events, manager, topicsData } = makeHarness({
+      getJson: async (path) => (path === '/api/schedules' ? { enabled: true, tasks } : {}),
+    });
     manager.register(createSchedulesPlugin(), { builtin: true });
     await manager.activateAll();
+    await registry.executeCommand('schedules.refresh');
 
     expect(registry.getActivityBadge('schedules')).toBeNull();
+    expect(registry.getActivityBadge('schedule-sessions')).toBeNull();
     topicsData.push({ id: 'sess-ask', title: 'Needs reply', lastAt: 1700000000000, scheduled: true, asking: true });
+    expect(registry.getActivityBadge('schedule-sessions')).toBe('dot');
+    expect(registry.getActivityBadge('schedules')).toBeNull();
+
+    topicsData.pop();
+    tasks = [{ ...SAMPLE_TASK, running: true }];
+    await registry.executeCommand('schedules.refresh');
+    await flushMicrotasks();
     expect(registry.getActivityBadge('schedules')).toBe('dot');
+    expect(registry.getActivityBadge('schedule-sessions')).toBeNull();
 
     manager.dispose();
     events.dispose();
@@ -596,17 +618,16 @@ describe('features/schedules plugin', () => {
     );
     await manager.activateAll();
 
-    const view = registry.getView('schedules')!.component();
+    const view = registry.getView('schedule-sessions')!.component();
     const editor = registry.getEditor('schedule')!.component();
     document.body.appendChild(view.element);
     document.body.appendChild(editor.element);
-    view.init(undefined, makePanelInitContext('schedules').ctx);
+    view.init(undefined, makePanelInitContext('schedule-sessions').ctx);
     editor.init({ id: 'task-1', mode: 'view' }, makePanelInitContext('schedule:task-1').ctx);
     await flushMicrotasks();
 
     try {
-      // Sidebar Sessions tab uses shared wb-topic-swipe-wrap + sub-agent folding + swipe + context menu.
-      view.element.querySelector<HTMLButtonElement>('[data-seg-value="sessions"]')!.click();
+      // The sessions view uses shared wb-topic-swipe-wrap + sub-agent folding + swipe + context menu.
       const listEl = view.element.querySelector<HTMLElement>('.fh-schedules-session-list.wb-topics-list')!;
       expect(listEl).not.toBeNull();
       expect(listEl.querySelector('.wb-topic-swipe-wrap[data-swipe-wrap="sess-1"]')).not.toBeNull();

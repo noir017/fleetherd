@@ -7,7 +7,6 @@ import {
   createActionBar,
   createFilterBar,
   createMenu,
-  createSegmented,
   createSidebarActionBarHost,
   type ActionBarController,
   type ActionItem,
@@ -57,7 +56,6 @@ import type {
   ScheduleSubtab,
 } from './types.js';
 
-const SUBTAB_STORAGE_KEY = 'subtab';
 const SESS_GROUPS_STORAGE_KEY = 'sess_groups';
 const SESS_FOLDED_STORAGE_KEY = 'sess_folded';
 const TASK_GROUPS_STORAGE_KEY = 'task_groups';
@@ -276,7 +274,6 @@ class SchedulesView implements SchedulesViewController {
   private readonly _listHost: HTMLElement;
   private readonly _actionBar: ActionBarController;
   private readonly _menu: ReturnType<typeof createMenu>;
-  private readonly _segmented: ReturnType<typeof createSegmented>;
   private readonly _filterBar: ReturnType<typeof createFilterBar>;
   private readonly _topicRows: TopicRowInteractionController;
   private readonly _sessGroups: Record<string, boolean>;
@@ -285,7 +282,7 @@ class SchedulesView implements SchedulesViewController {
   private readonly _tempTaskGroups = new Map<string, boolean>();
   private _lastTempScope = '';
   private _actionBarHost: SidebarActionBarHost | null = null;
-  private _subtab: ScheduleSubtab;
+  private readonly _subtab: ScheduleSubtab;
   private _activeTaskId: string | null = null;
   private _menuTaskId: string | null = null;
   private _sessQuery = '';
@@ -297,8 +294,10 @@ class SchedulesView implements SchedulesViewController {
     store: SchedulesStore,
     deps: SchedulesPluginDeps,
     resolveTaskMenu: (task: SchedulePanelTask) => readonly MenuEntry[],
+    subtab: ScheduleSubtab,
   ) {
     this._ctx = ctx;
+    this._subtab = subtab;
     this._store = store;
     this._deps = deps;
     this._resolveTaskMenu = resolveTaskMenu;
@@ -308,8 +307,6 @@ class SchedulesView implements SchedulesViewController {
 
     this.element = this._doc.createElement('div');
     this.element.className = 'fh-schedules-view';
-    const subtabHost = this._doc.createElement('div');
-    subtabHost.className = 'fh-schedules-subnav fh-sidebar-seg';
     this._filterHost = this._doc.createElement('div');
     this._filterHost.className = 'fh-schedules-filter fh-sidebar-filter';
     this._sessSearchHost = this._doc.createElement('div');
@@ -328,8 +325,9 @@ class SchedulesView implements SchedulesViewController {
     this._noticeHost.className = 'fh-schedules-notice';
     this._listHost = this._doc.createElement('div');
     this._listHost.className = 'fh-schedules-body';
+    this._filterHost.hidden = subtab !== 'tasks';
+    this._sessSearchHost.hidden = subtab !== 'sessions';
     this.element.append(
-      subtabHost,
       this._filterHost,
       this._sessSearchHost,
       this._noticeHost,
@@ -337,12 +335,11 @@ class SchedulesView implements SchedulesViewController {
     );
 
     this._actionBar = createActionBar(
-      { items: [], compact: true, ariaLabel: tr('sideTasks.tabScheduled') },
+      { items: [], compact: true, ariaLabel: tr(subtab === 'sessions' ? 'sideTasks.sessionsTitle' : 'sideTasks.tabScheduled') },
       this._doc,
     );
     this._disposables.add(this._actionBar);
 
-    this._subtab = ctx.storage.get<string>(SUBTAB_STORAGE_KEY) === 'sessions' ? 'sessions' : 'tasks';
     this._sessGroups = { ...(ctx.storage.get<Record<string, boolean>>(SESS_GROUPS_STORAGE_KEY) ?? {}) };
     this._sessFolded = { ...(ctx.storage.get<Record<string, boolean>>(SESS_FOLDED_STORAGE_KEY) ?? {}) };
     this._taskGroups = { ...(ctx.storage.get<Record<string, boolean>>(TASK_GROUPS_STORAGE_KEY) ?? {}) };
@@ -358,26 +355,6 @@ class SchedulesView implements SchedulesViewController {
     this._topicRows = this._createTopicRows();
     this._disposables.add(this._topicRows);
 
-    this._segmented = createSegmented(
-      {
-        kind: 'nav',
-        value: this._subtab,
-        ariaLabel: tr('sideTasks.subnavAria'),
-        options: [
-          { value: 'tasks', label: tr('sideTasks.tabTasks') },
-          { value: 'sessions', label: tr('sideTasks.tabSessions') },
-        ],
-        onChange: (val) => {
-          this._menu.close(false);
-          this._subtab = val === 'sessions' ? 'sessions' : 'tasks';
-          this._ctx.storage.set(SUBTAB_STORAGE_KEY, this._subtab);
-          this._paint();
-        },
-      },
-      this._doc,
-    );
-    this._disposables.add(this._segmented);
-    subtabHost.appendChild(this._segmented.el);
 
     this._filterBar = createFilterBar(
       {
@@ -488,7 +465,6 @@ class SchedulesView implements SchedulesViewController {
 
   refreshTopics(): void {
     this._syncActionBar();
-    this._paintSegmented();
     this._paintBody();
   }
 
@@ -526,7 +502,6 @@ class SchedulesView implements SchedulesViewController {
     const snap = this._store.snapshot();
     if (snap.tasks !== null) this._filterBar.setGroups(buildFilterGroups(snap.tasks));
     this._syncActionBar();
-    this._paintSegmented();
     this._paintNotice();
     this._paintBody();
   }
@@ -578,20 +553,6 @@ class SchedulesView implements SchedulesViewController {
     }
     this._actionBar.update(items);
     this._actionBarHost?.sync();
-  }
-
-  private _paintSegmented(): void {
-    const snap = this._store.snapshot();
-    const sessions = scheduledSessions(this._ctx.topics.list());
-    this._segmented.update({
-      value: this._subtab,
-      options: [
-        { value: 'tasks', label: tr('sideTasks.tabTasks'), badge: snap.tasks?.length || null },
-        { value: 'sessions', label: tr('sideTasks.tabSessions'), badge: sessions.length || null },
-      ],
-    });
-    this._filterHost.hidden = this._subtab !== 'tasks';
-    this._sessSearchHost.hidden = this._subtab !== 'sessions';
   }
 
   private _paintNotice(): void {
@@ -855,6 +816,7 @@ export function createSchedulesViewComponent(
   store: SchedulesStore,
   deps: SchedulesPluginDeps,
   resolveTaskMenu: (task: SchedulePanelTask) => readonly MenuEntry[],
+  subtab: ScheduleSubtab = 'tasks',
 ): SchedulesViewController {
-  return new SchedulesView(ctx, store, deps, resolveTaskMenu);
+  return new SchedulesView(ctx, store, deps, resolveTaskMenu, subtab);
 }

@@ -45,11 +45,8 @@ export const zhCN = {
 
   // Update banner
   // Sidebar & navigation
-  'sidebar.tabsAria': '话题、收藏与历史',
   'sidebar.topics': '话题',
-  'sidebar.topicsTitle': '当前页面的话题',
   'sidebar.starred': '收藏',
-  'sidebar.starredTitle': '已收藏的话题',
   'sidebar.history': '历史',
   'sidebar.clearAllTopics': '清空所有话题',
   'sidebar.clearUnstarredTopics': '清空未星标话题',
@@ -392,6 +389,8 @@ export const zhCN = {
   // Side tasks panel & schedules
   'sideTasks.newTask': '新建任务',
   'sideTasks.tabScheduled': '定时',
+  'sideTasks.sessions': '会话',
+  'sideTasks.sessionsTitle': '定时会话',
   'sideTasks.tabReviews': '复盘',
 
   // Task page
@@ -449,7 +448,6 @@ export const zhCN = {
   'mobile.themeLight': '浅色',
 
   // Topics workbench view, menu, confirm, and mobile sheet
-  'topics.tabAll': '全部',
   'topics.groupNeeds': '需要处理',
   'topics.groupNew': '新建',
   'topics.groupRunning': '进行中',

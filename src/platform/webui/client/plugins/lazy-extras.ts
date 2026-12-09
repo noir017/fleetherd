@@ -5,7 +5,7 @@ import type { HistoryPluginDeps } from '../features/history/helpers.js';
 import type { PalettePluginDeps } from '../features/palette/types.js';
 import type { ReaderPluginDeps } from '../features/reader/plugin.js';
 import type { ReviewsPluginDeps } from '../features/reviews/types.js';
-import type { SchedulesPluginDeps } from '../features/schedules/types.js';
+import { SCHEDULE_SESSIONS_VIEW_ID, type SchedulesPluginDeps } from '../features/schedules/types.js';
 import type { SettingsPluginBridge, SettingsPluginDeps } from '../features/settings/workbench-types.js';
 import type { SkillsPluginDeps } from '../features/skills/types.js';
 import type { TerminalPluginDeps } from '../features/terminal/plugin.js';
@@ -445,8 +445,19 @@ export function createLazySchedulesPlugin(loader: ExtrasLoader, deps?: Schedules
     loadPlugin: async () => (await loader())?.createSchedulesPlugin(deps) ?? null,
     activities: [
       { id: 'schedules', title: tr('sideTasks.tabScheduled'), icon: 'clock', view: 'schedules', order: 20, hasBadge: true },
+      {
+        id: SCHEDULE_SESSIONS_VIEW_ID,
+        title: tr('sideTasks.sessions'),
+        icon: 'chats',
+        view: SCHEDULE_SESSIONS_VIEW_ID,
+        order: 21,
+        hasBadge: true,
+      },
     ],
-    views: [{ id: 'schedules', title: tr('sideTasks.tabScheduled'), icon: 'clock', part: 'secondary' }],
+    views: [
+      { id: 'schedules', title: tr('sideTasks.tabScheduled'), icon: 'clock', part: 'secondary' },
+      { id: SCHEDULE_SESSIONS_VIEW_ID, title: tr('sideTasks.sessionsTitle'), icon: 'chats', part: 'secondary' },
+    ],
     editors: [
       {
         kind: 'schedule',

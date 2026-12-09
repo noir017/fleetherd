@@ -5,7 +5,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
-### Fixed
+### Changed
+
+- **Starred topics and scheduled sessions each get a button of their own in the Web UI.** The topic
+  list's **All / Starred** switch and Scheduled's **Tasks / Sessions** switch are gone: **Starred**
+  is now a button below **Topics** on the left bar, and **Sessions** one below the clock on the
+  right, so either is one click from anywhere instead of a click into its panel and another on the
+  switch — and the two can be told apart at a glance in the bar. The amber dot for a scheduled
+  session waiting on you is now on **Sessions**; the clock keeps one for a task that is running. On
+  a phone, **Starred** is a tab of the left drawer's bottom bar (History moves into **More**, or
+  Reviews too when the file window is on) and **Sessions** a button at the end of the topic header.
+  Each list keeps its own search.
+
 
 - **A row of editor tabs too long for the screen scrolls on its own, without covering itself.** On a
   phone with two or three tabs open, the Changes and Scheduled buttons at the end of the row sat on
