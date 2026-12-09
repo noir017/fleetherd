@@ -202,6 +202,9 @@ export class TopicEditorPanel implements TopicEditorHandle {
 
     this._topicId = nextId;
     this.els.root.dataset.topicId = nextId;
+    // The bar reads its tasks by this editor's topic: reset before here (resetSessionView), it
+    // painted the topic being left, and a resumed topic with no tasks gets no event to repaint it.
+    this._transcript?.subagents.reset();
 
     if (nextId) {
       this._composer?.loadDraft(nextId);
