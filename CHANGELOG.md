@@ -24,6 +24,14 @@ All notable changes to this project are documented here. The format is based on
   under one — with the same rule for which files count as shown. Text up to about 100 KB comes back
   as text, anything else as an MCP embedded resource (binary as a base64 blob), up to 5 MB. It needs
   no `trusted: true`: it only reads, and only where the caller already follows sub-tasks.
+- **`fleetherd doctor` checks how each `connect` agent is wired up.** Adding a web agent takes up to
+  three places in as many files — `connect.tokenFile` in its definition (often a host's `pod.yaml`),
+  its id in an `mcp.callers[].agents` list, and `instructions/<id>.md` — and missing one fails
+  quietly: an agent added by copying another's entry without its `tokenFile` was refused by its
+  server on every connection, and nothing said why. Doctor now lists the three for every connect
+  agent and warns, naming the line to add, where they contradict the rest of the config: no
+  `tokenFile` while another agent dialling the same server sends one, a token file on this machine
+  that is missing or empty, or a caller's `agents` naming no agent.
 
 ### Fixed
 

@@ -149,6 +149,16 @@ when an `mcp.callers[]` entry lists the agent under `agents` and grants that too
 caller lists gets its token, its machine and its instructions, and nothing about tools it does not
 have.
 
+So adding one takes up to three places, often in three files: `tokenFile` in its definition (for a
+pod's agent, that host's `pod.yaml`), its id in a caller's `agents` (config.yaml) if it should have
+the gateway's tools, and `instructions/<id>.md` if it should have instructions of its own. Missing
+one fails quietly — the service refuses the connection, the agent is told of no tools, or it runs on
+common.md alone — so `fleetherd doctor` lists all three for every connect agent, and warns, naming
+the line to add, where they contradict the rest of the config: no `tokenFile` while another agent
+dialling the same server from the same machine sends one (that server checks tokens, so this agent
+is refused every time), a token file on this machine that is missing or empty, or a caller's
+`agents` naming no agent. Run it after adding one.
+
 When the connection drops — the service restarting, a network blip — the turn waits it out rather
 than failing: the address is dialled again for up to two minutes (after 1, 2, 4, 8, then every 15
 seconds), the session is loaded again, and the turn picks up where the service left it. Nothing is
