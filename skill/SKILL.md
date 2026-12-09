@@ -22,8 +22,9 @@ If you have `send_file`, `schedule` and `skills` tools, they are the `send-file`
 
 Common commands for `tasks`, `sessions`, and `skills` are summarized right below — use them
 directly without running `fleetherd help` first. For other topics or full rules, run
-`fleetherd help <topic>` (generated from the commands, always current). `fleetherd help` lists
-the topics.
+`fleetherd help <topic>` (generated from the commands, always current; it opens with a quick
+reference), or `fleetherd help <topic> <command>` for one command's options and notes
+(`help schedule add`, `help tasks task-read`). `fleetherd help` lists the topics.
 
 | topic | for |
 |---|---|
@@ -45,7 +46,7 @@ the topics.
 
 - **`tasks`**: `task-new [--agent <id>] [--cwd <dir>] [--title <t>] [--model <m>] [--option k=v] [--review-by <id> --review <text|->] <text|->` · `task-send <topic> [--interrupt] [--forward <other>] <text|->` · `task-read <topic> [--reply | --limit <n> --tail <n> --full --role <r> --turn <w> --turns <n> --since <id> --grep <t>]` · `tasks [-l <n>]` · `task-agents [id]`
 - **`sessions`**: `sessions search "<words>" [-a <agent>] [-d <days>] [-l <n>] [--tools]` · `sessions list [-d <days>] [-l <n>] [--before <id>]` · `sessions read <id|key|8hex> [--reply | --tail <n> --limit <n> --role <r> --turn <w> --turns <n> --since <id> --grep <t> | --around <msg> --window <n>]` · `sessions send <id|key|8hex> <text|->`
-- **`skills`**: `skills search <words>` · `skills show <name> [file] [--again]` · `skills patch <name> --version <v> --content <text|->`
+- **`skills`**: `skills search <words>` · `skills show <name> [file] [--again | --raw]` · `skills patch <name> --version <v> (--content <text|-> | --replace <old> <new> | --replace -)`
 
 Commands accepting long text (`task-new`, `task-send`, `sessions send`, `schedule add/edit --prompt`, `skills create --body` / `patch --content` / `write-file --content`, `send-message`, `reply`, `edit-message`) accept `-` to read from stdin (e.g. `fleetherd task-new --title "x" - <<'EOF'`).
 

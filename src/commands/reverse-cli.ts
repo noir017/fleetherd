@@ -1,5 +1,5 @@
-import type { Command } from 'commander';
-import { CHANNEL_OPTION, type ReverseCommandSpec, type StdinTarget } from '../ipc/commands.js';
+import { Option, type Command } from 'commander';
+import { CHANNEL_OPTION, channelOptionOf, type ReverseCommandSpec, type StdinTarget } from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { envOf } from '../legacy-name.js';
 
@@ -20,7 +20,9 @@ function matchStdinTargets(
   return targets.filter((t) => {
     if (t.actions && (!action || !t.actions.includes(action))) return false;
     if (t.kind === 'positional') return positionals[t.index] === '-';
-    return opts[t.key] === '-';
+    // A variadic option (`skills patch --replace -`) arrives from commander as a list.
+    const v = opts[t.key];
+    return v === '-' || (Array.isArray(v) && v.length === 1 && v[0] === '-');
   });
 }
 
@@ -87,10 +89,14 @@ export function registerReverseCommand(
   stdin?: StdinInput
 ): void {
   const cmd = program.command(spec.usage).description(spec.description);
-  for (const opt of [...spec.options, CHANNEL_OPTION]) {
+  for (const opt of spec.options) {
     if (opt.parse) cmd.option(opt.flags, opt.description ?? '', opt.parse);
     else cmd.option(opt.flags, opt.description ?? '');
   }
+  // A command that refuses --channel still registers it, so passing it gets build()'s sentence
+  // rather than commander's "unknown option" — but its --help does not advertise it.
+  const channel = channelOptionOf(spec);
+  cmd.addOption(channel ? new Option(channel.flags, channel.description) : new Option(CHANNEL_OPTION.flags).hideHelp());
   cmd.action((...args: unknown[]) => {
     args.pop(); // command object
     const opts = (args.pop() ?? {}) as Record<string, unknown>;

@@ -77,7 +77,7 @@ describe('skills show output', () => {
   const library = new SkillLibrary(() => dir);
   const asker = { agent: 'cc', host: 'local', harness: 'claude' };
   const show = (name: string, file?: string): string =>
-    renderResult({ kind: 'skills', action: 'show', name }, library.show(name, file, asker, true, 0)).stdout;
+    renderResult({ kind: 'skills', action: 'show', name }, library.show(name, file, asker, { again: true }, 0)).stdout;
 
   it('prints the skill\'s other files, which show --file reads one of', () => {
     const out = show('deploy-check');
@@ -90,6 +90,28 @@ describe('skills show output', () => {
     expect(one).toMatch(/^file: references\/more\.md$/m);
     expect(one).not.toMatch(/^files:/m);
     expect(show('bare')).not.toMatch(/^files:/m);
+  });
+
+  it('prints the note naming --again when this conversation already read that version', () => {
+    const reader = { ...asker, conversation: 'web#main#again' };
+    library.show('bare', undefined, reader, {}, 0);
+    const out = renderResult({ kind: 'skills', action: 'show', name: 'bare' }, library.show('bare', undefined, reader, {}, 1)).stdout;
+    expect(out).toMatch(/^unchanged: true$/m);
+    expect(out).toMatch(/^note: .*--again/m);
+    expect(out).toMatch(/^version: \S+$/m);
+    // No empty status line, no empty body.
+    expect(out).not.toMatch(/^status:/m);
+    expect(out.endsWith('\n')).toBe(false);
+  });
+
+  it('prints --raw as the file alone on stdout, the header on stderr', () => {
+    const data = library.show('deploy-check', undefined, asker, { raw: true }, 0) as { content: string; version: string };
+    const out = renderResult({ kind: 'skills', action: 'show', name: 'deploy-check', raw: true }, data);
+    // console.log adds the final newline back, so stdout + '\n' is the file byte for byte.
+    expect(`${out.stdout}\n`).toBe(data.content);
+    expect(out.stderr).toMatch(/^skill: deploy-check$/m);
+    expect(out.stderr).toContain(`version: ${data.version}`);
+    expect(out.stderr).toMatch(/^files: references\/more\.md$/m);
   });
 });
 
@@ -176,6 +198,26 @@ describe('task-agents output', () => {
     expect(out).not.toContain('error');
     const list = renderResult({ kind: 'task-agents' }, { agents: [detail.agent] }).stdout;
     expect(list).toContain('here=true: on the same machine as you');
+  });
+
+  it('lists each machine\'s directories once, not once per agent', () => {
+    const row = (id: string, where: string, root: string, dirs: string[]) => ({ id, harness: 'claude', where, here: where === 'box', model: '', root, dirs });
+    const out = renderResult(
+      { kind: 'task-agents' },
+      {
+        agents: [
+          row('cc@box', 'box', '/w', ['alpha', 'beta']),
+          row('oc@box', 'box', '/w', ['alpha', 'beta', 'gamma']),
+          row('cc@far', 'far', '/srv', ['delta']),
+          row('ag@far', 'far', '/other', []),
+        ],
+      }
+    ).stdout;
+    expect(out).toContain('agents[4]{id,harness,where,here,model,root}:');
+    expect(out).toContain('dirs[2]{where,root,dirs}:');
+    expect(out).toContain('box,/w,"alpha, beta, gamma"');
+    expect(out).toContain('far,/srv,delta');
+    expect(out.match(/alpha/g)).toHaveLength(1);
   });
 
   it('says why the lists are empty when the agent could not be asked', () => {

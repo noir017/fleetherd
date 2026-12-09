@@ -80,6 +80,8 @@ describe('parseIpcRequest — valid requests round-trip', () => {
     { kind: 'skills', action: 'list' },
     { kind: 'skills', action: 'show', name: 'deploy-check', file: 'references/api.md' },
     { kind: 'skills', action: 'patch', name: 'deploy-check', version: 'abc123', content: '---\nname: deploy-check\ndescription: x\n---\n' },
+    { kind: 'skills', action: 'patch', name: 'deploy-check', version: 'abc123', replace: [{ old: 'step one', new: '' }] },
+    { kind: 'skills', action: 'show', name: 'deploy-check', raw: true },
   ];
   it.each(valid)('accepts %j', (action) => {
     const r = parseIpcRequest({ token: TOKEN, action });
@@ -96,6 +98,9 @@ describe('parseIpcRequest — rejects malformed / hostile input', () => {
     ['unknown discriminator', { token: TOKEN, action: { kind: 'rm-rf' } }],
     ['unknown skills action', { token: TOKEN, action: { kind: 'skills', action: 'frobnicate', name: 'x' } }],
     ['skills extra field (strict)', { token: TOKEN, action: { kind: 'skills', action: 'list', evil: 1 } }],
+    ['skills replace with nothing to find', { token: TOKEN, action: { kind: 'skills', action: 'patch', name: 'x', version: 'v', replace: [{ old: '', new: 'y' }] } }],
+    ['skills replace with no edits', { token: TOKEN, action: { kind: 'skills', action: 'patch', name: 'x', version: 'v', replace: [] } }],
+    ['skills replace extra field (strict)', { token: TOKEN, action: { kind: 'skills', action: 'patch', name: 'x', version: 'v', replace: [{ old: 'a', new: 'b', evil: 1 }] } }],
     ['missing required field (reply.text)', { token: TOKEN, action: { kind: 'reply', messageId: 'm1' } }],
     ['wrong field type (text number)', { token: TOKEN, action: { kind: 'send-message', text: 5 } }],
     ['empty channelId string', { token: TOKEN, action: { kind: 'fetch-messages', channelId: '' } }],

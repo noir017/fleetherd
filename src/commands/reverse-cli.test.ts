@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
-import { REVERSE_COMMANDS } from '../ipc/commands.js';
+import { HELP_TOPICS, REVERSE_COMMANDS } from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { newProgram } from './program.js';
 import { registerReverseCommand, type StdinInput } from './reverse-cli.js';
@@ -184,6 +184,24 @@ describe('stdin `-` support for long-text commands', () => {
     });
   });
 
+  it('gives skills patch --replace its pairs from argv, repeated or not, and its blocks from stdin', async () => {
+    const patch = ['skills', 'patch', 'my-skill', '--version', 'v1'];
+    expect(parse([...patch, '--replace', 'old one', 'new one', '--replace', 'old two', 'new two'], skillsSpec)).toMatchObject({
+      replace: [
+        { old: 'old one', new: 'new one' },
+        { old: 'old two', new: 'new two' },
+      ],
+    });
+    const blocks = '<<<<<<< SEARCH\n- step one\n=======\n- first\n>>>>>>> REPLACE\n';
+    expect(await parseAsync([...patch, '--replace', '-'], skillsSpec, piped(blocks))).toMatchObject({
+      kind: 'skills',
+      action: 'patch',
+      replace: [{ old: '- step one', new: '- first' }],
+    });
+    // `-` as the new text of a pair is that text, not stdin.
+    expect(parse([...patch, '--replace', 'x', '-'], skillsSpec)).toMatchObject({ replace: [{ old: 'x', new: '-' }] });
+  });
+
   it('fails closed when stdin is a TTY, empty, or requested by multiple arguments', async () => {
     await expect(
       parseAsync(['task-new', '--title', 'x', '-'], taskNewSpec, { isTTY: true, read: async () => 'ignored' })
@@ -260,5 +278,63 @@ describe('global options beside a command\'s own', () => {
     const r = parseTop(['-c', '/tmp/x.yaml', 'fetch-messages'], fetchSpec);
     expect(r.config).toBe('/tmp/x.yaml');
     expect(r.action).toMatchObject({ kind: 'fetch-messages', channelId: undefined });
+  });
+});
+
+describe('--channel in a command\'s --help', () => {
+  function helpOf(spec: (typeof REVERSE_COMMANDS)[number]): string {
+    const program = new Command();
+    registerReverseCommand(program, spec, () => undefined);
+    return program.commands[0]!.helpInformation();
+  }
+
+  it('says what a reading command reads, not where it posts', () => {
+    const help = helpOf(fetchSpec);
+    expect(help).toMatch(/--channel <id>\s+which conversation to read/);
+    expect(help).not.toContain('where to post');
+    expect(helpOf(sendMessageSpec)).toMatch(/--channel <id>\s+where to post/);
+  });
+
+  it('leaves it out for a command that refuses it, and still gives that command its sentence', () => {
+    expect(helpOf(sessionsSpec)).not.toContain('--channel');
+    expect(() => parse(['sessions', 'list', '-c', 'main/abc'])).toThrow(/--channel does not apply/);
+  });
+});
+
+describe('the quick reference on the help pages', () => {
+  /** What each placeholder of an example stands for, as the command would be given it. */
+  const VALUES: Record<string, string> = {
+    '<agent>': 'cx',
+    '<id>': 's1',
+    '<message>': '40',
+    '<name>': 'deploy-check',
+    '<session>': '12',
+    '<topic>': 'web:main/c1000000',
+    '<v>': 'abc123',
+  };
+
+  /** A shell line's words, quotes removed, up to its redirection or heredoc. */
+  function argvOf(line: string): string[] {
+    const words = [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
+    const end = words.findIndex((w) => w === '<' || w === '>' || w.startsWith('<<'));
+    return (end < 0 ? words : words.slice(0, end)).map((w) => {
+      if (!/^<[a-z]+>$/.test(w)) return w;
+      const value = VALUES[w];
+      if (!value) throw new Error(`no value for the placeholder ${w}`);
+      return value;
+    });
+  }
+
+  it('parses every example as the command it shows', async () => {
+    const examples = HELP_TOPICS.flatMap((t) => (t.quick ?? []).map(([example]) => example));
+    expect(examples.length).toBeGreaterThan(20);
+    for (const example of examples) {
+      const [fleetherd, name, ...rest] = argvOf(example);
+      expect(fleetherd, example).toBe('fleetherd');
+      const spec = REVERSE_COMMANDS.find((c) => c.usage.split(' ')[0] === name);
+      expect(spec, example).toBeDefined();
+      const action = await parseAsync([name!, ...rest], spec!, { isTTY: false, read: async () => 'a long text\n' });
+      expect(action.kind, example).toBeTruthy();
+    }
   });
 });

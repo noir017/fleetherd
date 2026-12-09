@@ -24,6 +24,23 @@ describe('externalAction: skills', () => {
       expect(() => externalAction('skills', { action, name: 'x' })).toThrow(/action must be one of search, show/);
     }
     expect(() => externalAction('skills', { action: 'show', name: 'x', content: 'evil' })).toThrow(/unknown parameter\(s\) content/);
+    expect(() => externalAction('skills', { action: 'show', name: 'x', replace: 'evil' })).toThrow(/unknown parameter\(s\) replace/);
+  });
+
+  it('lets a trusted caller patch part of SKILL.md with SEARCH/REPLACE blocks in one string', () => {
+    const trusted = { trusted: true };
+    const def = externalToolDefinition('skills', trusted) as { inputSchema: { properties: Record<string, { type?: string; description?: string }> } };
+    expect(def.inputSchema.properties.replace).toMatchObject({ type: 'string', description: expect.stringContaining('SEARCH/REPLACE') });
+    // Nothing for raw to do without a conversation or a stdout of its own.
+    expect(def.inputSchema.properties).not.toHaveProperty('raw');
+    const replace = '<<<<<<< SEARCH\n- step one\n=======\n- first\n>>>>>>> REPLACE';
+    expect(externalAction('skills', { action: 'patch', name: 'my-skill', version: 'v1', replace }, trusted)).toEqual({
+      kind: 'skills',
+      action: { kind: 'skills', action: 'patch', name: 'my-skill', version: 'v1', replace: [{ old: '- step one', new: '- first' }] },
+    });
+    expect(() => externalAction('skills', { action: 'patch', name: 'my-skill', version: 'v1', replace: 'old text' }, trusted)).toThrow(
+      /SEARCH\/REPLACE blocks/
+    );
   });
 });
 

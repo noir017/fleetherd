@@ -185,4 +185,158 @@ describe('services/stream', () => {
     expect(sources[2]?.url).toBe('api/events?t=a1&last=a1.r.4&tv=12');
     client.dispose();
   });
+
+  describe('a stream that does not open', () => {
+    const page = (): { doc: Document; win: Window; setVisible: (v: boolean) => void } => {
+      const doc = new EventTarget() as EventTarget & { visibilityState: string };
+      doc.visibilityState = 'visible';
+      const setVisible = (v: boolean): void => {
+        doc.visibilityState = v ? 'visible' : 'hidden';
+        doc.dispatchEvent(new Event('visibilitychange'));
+      };
+      return { doc: doc as unknown as Document, win: new EventTarget() as unknown as Window, setVisible };
+    };
+
+    const setup = (extra: { fetchFn?: typeof fetch; signedInTimeoutMs?: number } = {}) => {
+      let now = 1_000_000;
+      const sources: FakeEventSource[] = [];
+      const onReconnecting = vi.fn();
+      const client = createStreamClient({
+        getTopic: () => 't1',
+        isLoggedOut: () => false,
+        getBuild: () => 'v1',
+        now: () => now,
+        onReconnecting,
+        createEventSource: (url) => {
+          const es = new FakeEventSource(url);
+          sources.push(es);
+          return es;
+        },
+        fetchFn: extra.fetchFn ?? vi.fn(async () => new Response('', { status: 200 })),
+        ...(extra.signedInTimeoutMs ? { signedInTimeoutMs: extra.signedInTimeoutMs } : {}),
+      });
+      const live = (): FakeEventSource => sources[sources.length - 1]!;
+      const tick = (ms: number): void => {
+        now += ms;
+        vi.advanceTimersByTime(ms);
+      };
+      return { client, sources, live, tick, onReconnecting, advanceClock: (ms: number) => (now += ms), nowAt: () => now };
+    };
+
+    it('gives up on an attempt that neither opens nor fails, and waits longer each time', () => {
+      vi.useFakeTimers();
+      const { client, sources, live, tick } = setup();
+      client.connect();
+      live().emitMessage({ t: 'sync' }, 't1.r.3');
+      tick(3999);
+      expect(sources).toHaveLength(1);
+      tick(1);
+      expect(sources[0]!.closed).toBe(true);
+      expect(sources).toHaveLength(2);
+      expect(live().url).toBe('api/events?t=t1&last=t1.r.3');
+      tick(7999);
+      expect(sources).toHaveLength(2);
+      tick(1);
+      expect(sources).toHaveLength(3);
+      tick(16000);
+      tick(30000);
+      tick(30000);
+      expect(sources).toHaveLength(6);
+
+      // Once one opens, the wait starts from the beginning again for the next drop.
+      live().emitOpen();
+      tick(60000);
+      expect(sources).toHaveLength(6);
+      live().emitError(0);
+      tick(4000);
+      expect(sources).toHaveLength(7);
+      client.dispose();
+    });
+
+    it('holds the browser\'s own retry after a drop to the same wait', () => {
+      vi.useFakeTimers();
+      const { client, sources, live, tick, onReconnecting } = setup();
+      client.connect();
+      live().emitOpen();
+      live().emitError(0);
+      expect(onReconnecting).toHaveBeenCalledTimes(1);
+      // The browser's retry reopens it in time: nothing to do.
+      tick(1000);
+      live().emitOpen();
+      tick(10000);
+      expect(sources).toHaveLength(1);
+      // This time it does not.
+      live().emitError(0);
+      live().emitError(0);
+      tick(4000);
+      expect(sources).toHaveLength(2);
+      client.dispose();
+    });
+
+    it('leaves an attempt that a refusal ended to the backoff, not to the open wait', async () => {
+      vi.useFakeTimers();
+      const { client, sources, live, tick } = setup();
+      client.connect();
+      live().emitError(2);
+      await vi.advanceTimersByTimeAsync(0);
+      tick(999);
+      expect(sources).toHaveLength(1);
+      tick(1);
+      expect(sources).toHaveLength(2);
+      client.dispose();
+    });
+
+    it('parks instead of retrying when the wait runs out behind a hidden page', () => {
+      vi.useFakeTimers();
+      const { client, sources, tick } = setup();
+      const p = page();
+      client.attachWindowEvents(p.doc, p.win);
+      client.connect();
+      p.setVisible(false);
+      tick(4000);
+      expect(sources).toHaveLength(1);
+      expect(sources[0]!.closed).toBe(true);
+      expect(client.isParked()).toBe(true);
+      p.setVisible(true);
+      expect(sources).toHaveLength(2);
+      client.dispose();
+    });
+
+    it('tells the daemon how a return to the page went, until a stream opens', () => {
+      vi.useFakeTimers();
+      const { client, live, tick, advanceClock, nowAt } = setup();
+      const p = page();
+      client.attachWindowEvents(p.doc, p.win);
+      client.connect();
+      live().emitOpen();
+      live().emitMessage({ t: 'msg' }, 't1.r.5');
+      p.setVisible(false);
+      // Frozen in the background: no timer ran, only the clock moved.
+      advanceClock(300_000);
+      p.setVisible(true);
+      expect(live().url).toBe(`api/events?t=t1&last=t1.r.5&back=300000.1.0.${nowAt()}`);
+      tick(4000);
+      expect(live().url).toBe(`api/events?t=t1&last=t1.r.5&back=300000.2.4000.${nowAt()}`);
+      live().emitOpen();
+      // A later reconnect that is not a return carries nothing.
+      client.connect(true, true);
+      expect(live().url).toBe('api/events?t=t1&last=t1.r.5');
+      client.dispose();
+    });
+
+    it('does not let a session check stuck on a dead connection hold the retry', async () => {
+      const fetchFn = vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      ) as unknown as typeof fetch;
+      const { client, sources, live } = setup({ fetchFn, signedInTimeoutMs: 20 });
+      client.connect();
+      live().emitError(2);
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(sources).toHaveLength(2);
+      client.dispose();
+    });
+  });
 });

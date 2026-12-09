@@ -5,7 +5,7 @@ import { runReverse } from './commands/reverse.js';
 import { registerReverseCommand } from './commands/reverse-cli.js';
 import { handOffRemoteCli } from './commands/remote-cli.js';
 import { newProgram } from './commands/program.js';
-import { REVERSE_COMMANDS, renderHelpIndex, renderHelpTopic } from './ipc/commands.js';
+import { REVERSE_COMMANDS, helpCommandWords, renderHelpCommand, renderHelpIndex, renderHelpTopic } from './ipc/commands.js';
 
 // Before commander sees anything: inside an agent on a host the gateway reaches over ssh, this
 // binary is not the CLI — it is a stand-in for the host's `fleetherd` shim, which carries the command
@@ -93,20 +93,45 @@ program
     import('./commands/api-agent.js').then((m) => m.runApiAgent(backend, opts)));
 
 // `help [topic]` replaces commander's implicit `help [command]`: it is where the bundled skill sends an
-// agent (see HELP_TOPICS), so it answers by TOPIC — `help schedule` — and still falls back to
-// a command's own flags for `help send-file`. `--help` keeps commander's full list for humans.
+// agent (see HELP_TOPICS), so it answers by TOPIC — `help schedule` — and `help schedule add` with
+// one part of that page. A reverse command's name alone (`help task-read`) is that part of its
+// topic's page; any other command falls back to its own flags. `--help` keeps commander's full list
+// for humans.
 program.helpCommand(false);
 program
-  .command('help [topic]')
-  .description('fleetherd commands by topic (schedule, channels, …); `help <command>` for one command')
-  .action((topic?: string) => {
+  .command('help [topic] [command]')
+  .description('fleetherd commands by topic (schedule, channels, …); `help <topic> <command>` for one command')
+  .action((topic?: string, command?: string) => {
     if (!topic) {
       console.log(renderHelpIndex());
+      return;
+    }
+    if (command !== undefined) {
+      const part = renderHelpCommand(topic, command);
+      if (part) {
+        console.log(part);
+        return;
+      }
+      const words = helpCommandWords(topic);
+      console.log(
+        encode(
+          words.length
+            ? { error: `no command or action "${command}" on help topic "${topic}"`, help: `It has: ${words.join(', ')}.` }
+            : { error: `no help topic "${topic}"`, help: 'Run `fleetherd help` for the topic list.' }
+        )
+      );
+      process.exitCode = 1;
       return;
     }
     const page = renderHelpTopic(topic);
     if (page) {
       console.log(page);
+      return;
+    }
+    const reverse = REVERSE_COMMANDS.find((c) => c.usage.split(' ')[0] === topic);
+    const part = reverse && renderHelpCommand(reverse.topic, topic);
+    if (part) {
+      console.log(part);
       return;
     }
     const cmd = program.commands.find((c) => c.name() === topic);

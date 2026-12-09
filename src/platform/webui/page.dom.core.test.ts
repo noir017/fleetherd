@@ -357,7 +357,8 @@ describe('webui page: a daemon that restarts under an open page', () => {
     const timers: number[] = [];
     const real = h.window.setTimeout.bind(h.window);
     (h.window as any).setTimeout = (fn: () => void, ms: number) => {
-      if (ms >= 1000) timers.push(ms);
+      // 3000 is the session check's own timeout (jsdom's AbortSignal.timeout), not a backoff step.
+      if (ms >= 1000 && ms !== 3000) timers.push(ms);
       return real(fn, 0);
     };
     for (let i = 0; i < 7; i++) {
@@ -463,6 +464,24 @@ describe('webui page: a tab in the background', () => {
       setVisible(h, true);
       expect(first.closed).toBe(true);
       expect(h.streams).toHaveLength(2);
+      await opens(h, 'api/events?t=a1b2c3d4&last=a1b2c3d4.run.7');
+    } finally {
+      h.window.Date.now = origNow;
+    }
+  });
+
+  it('says how long it was away and which attempt this is when it comes back', async () => {
+    const h = await open();
+    let now = 1_000_000;
+    const origNow = h.window.Date.now;
+    h.window.Date.now = () => now;
+    try {
+      await h.emit(sync('a1b2c3d4', [message('m1', '<p>hello</p>')], ['a1b2c3d4']));
+      await numbered(h, { t: 'msg', msg: message('m2', '<p>two</p>') }, 'a1b2c3d4.run.7');
+      setVisible(h, false);
+      now += 95_000;
+      setVisible(h, true);
+      expect(h.live().url).toBe(`api/events?t=a1b2c3d4&last=a1b2c3d4.run.7&back=95000.1.0.${now}`);
       await opens(h, 'api/events?t=a1b2c3d4&last=a1b2c3d4.run.7');
     } finally {
       h.window.Date.now = origNow;

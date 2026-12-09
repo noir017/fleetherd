@@ -44,7 +44,10 @@ One spec array drives four places, so they cannot drift:
 
 - `cli.ts` registers commander subcommands from it (usage string, options, `build`).
 - `fleetherd help <topic>` renders each spec's usage and options onto the page its
-  `topic` names (see below).
+  `topic` names (see below), and `fleetherd help <topic> <command>` one of them: a command, or one
+  action of a command typed `<command> <action>`. An action's synopsis is read off the command's
+  description (`…: add | list | show <id> | …`) and its options off their `add/edit:` prefixes, so a
+  multi-action command's new option needs that prefix (a test refuses one without).
 - `tools.ts` builds the native tools from the specs they name: a tool's parameters are the
   command's positionals and options, its parameter descriptions are the option descriptions, and
   its arguments go through the spec's own `build` — a tool call is validated exactly as the same
@@ -84,7 +87,10 @@ agent can do here reaches it through its harness's own mechanisms, in three laye
    whose description ends with the same library line as the `skills` tool
    (`daemon/bundled-skill.ts`, below).
 3. **`fleetherd help <topic>`**, the reference: each topic's commands rendered from the
-   specs, plus its `notes` — the rules, the traps, the defaults.
+   specs, plus its `notes` — the rules, the traps, the defaults. A long page opens with `quick`, at
+   most ten lines of the commands used most, each example parsed by the CLI in a test; `help <topic>
+   <command>` is one command's part of the page, with the notes that name it or its flags and the
+   ones that name nothing in particular.
 
 ### Why exactly these three tools
 

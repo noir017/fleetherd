@@ -1380,6 +1380,36 @@ describe('webui server: built for a weak link', () => {
     second.close();
   });
 
+  it('tells the browser to retry a dropped stream after a second, on the first frame only', async () => {
+    // Left to itself the browser waits 3 s before each retry, which a phone back from the
+    // background spends staring at "Reconnecting".
+    const { base, port, room, topic } = await boot();
+    const cookie = await signIn(base);
+    const stream = await openStream(port, topic, cookie);
+    const first = await stream.next();
+    expect(first.startsWith('retry: 1000\n')).toBe(true);
+    expect(JSON.parse(first.slice(first.indexOf('data: ') + 6)).t).toBe('sync');
+    room.post(topic, { own: false, html: '<p>later</p>' }, 'later');
+    expect(await stream.next()).not.toContain('retry:');
+    stream.close();
+  });
+
+  it('logs how a page that came back got its stream again, and ignores a malformed report', async () => {
+    const { base, port, topic } = await boot();
+    const cookie = await signIn(base);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const lines = (): string[] => log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('page back'));
+    const back = await openStream(port, topic, cookie, undefined, `&back=312000.2.4012.${Date.now() - 300}`);
+    await back.next();
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]).toMatch(/page back after 312s: attempt 2, sent 4\.0s after it came back, 0\.\ds on the way/);
+    back.close();
+    const bad = await openStream(port, topic, cookie, undefined, '&back=1.2.x.4');
+    await bad.next();
+    expect(lines()).toHaveLength(1);
+    bad.close();
+  });
+
   it('resumes a stream the page opened again on purpose, from the point it names in ?last=', async () => {
     // A tab back from the background opens a NEW EventSource, which cannot set Last-Event-ID; the
     // query is how it says where it got to. When EventSource later reconnects by itself, the header

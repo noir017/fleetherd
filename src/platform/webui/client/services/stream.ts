@@ -62,6 +62,7 @@ export function buildEventsUrl(params: {
   readonly last?: string;
   readonly lasts?: readonly string[];
   readonly tv?: number;
+  readonly back?: string;
 }): string {
   const qs: string[] = [];
   const topics =
@@ -79,6 +80,7 @@ export function buildEventsUrl(params: {
         : [];
   for (const l of lasts) qs.push(`last=${encodeURIComponent(l)}`);
   if (lasts.length > 0 && params.tv) qs.push(`tv=${params.tv}`);
+  if (params.back) qs.push(`back=${encodeURIComponent(params.back)}`);
   return `api/events${qs.length ? `?${qs.join('&')}` : ''}`;
 }
 
@@ -114,6 +116,8 @@ export interface StreamClientDeps {
   readonly parkMs?: number;
   readonly watchdogCheckMs?: number;
   readonly staleMs?: number;
+  readonly openTimeoutMs?: number;
+  readonly signedInTimeoutMs?: number;
 }
 
 export interface StreamClient extends Disposable {
@@ -137,12 +141,24 @@ export interface StreamClient extends Disposable {
 const DEFAULT_PARK_MS = 15000;
 const DEFAULT_WATCHDOG_CHECK_MS = 15000;
 const DEFAULT_STALE_MS = 65000;
+const DEFAULT_OPEN_TIMEOUT_MS = 4000;
+const MAX_OPEN_TIMEOUT_MS = 30000;
+const DEFAULT_SIGNED_IN_TIMEOUT_MS = 3000;
+
+/** A reconnect made because the page came back into view, until a stream opens. */
+interface PageReturn {
+  readonly awayMs: number;
+  readonly visibleAt: number;
+  attempt: number;
+}
 
 class StreamClientImpl implements StreamClient {
   private readonly _deps: StreamClientDeps;
   private readonly _parkMs: number;
   private readonly _watchdogCheckMs: number;
   private readonly _staleMs: number;
+  private readonly _openTimeoutMs: number;
+  private readonly _signedInTimeoutMs: number;
   private readonly _now: () => number;
   private readonly _fetchFn: typeof fetch;
   private readonly _createES: (url: string) => EventSourceLike;
@@ -155,6 +171,9 @@ class StreamClientImpl implements StreamClient {
   private _retryTimer: ReturnType<typeof setTimeout> | undefined;
   private _parkTimer: ReturnType<typeof setTimeout> | undefined;
   private _watchdogTimer: ReturnType<typeof setInterval> | undefined;
+  private _openTimer: ReturnType<typeof setTimeout> | undefined;
+  private _openWaitMs = 0;
+  private _return: PageReturn | null = null;
   private _parked = false;
   private _hiddenAt = 0;
   private _lastEv = '';
@@ -169,6 +188,8 @@ class StreamClientImpl implements StreamClient {
     this._parkMs = deps.parkMs ?? DEFAULT_PARK_MS;
     this._watchdogCheckMs = deps.watchdogCheckMs ?? DEFAULT_WATCHDOG_CHECK_MS;
     this._staleMs = deps.staleMs ?? DEFAULT_STALE_MS;
+    this._openTimeoutMs = deps.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS;
+    this._signedInTimeoutMs = deps.signedInTimeoutMs ?? DEFAULT_SIGNED_IN_TIMEOUT_MS;
     this._now = deps.now ?? (() => Date.now());
     this._fetchFn = deps.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
     this._createES =
@@ -193,6 +214,34 @@ class StreamClientImpl implements StreamClient {
     }
   }
 
+  private _clearOpenTimer(): void {
+    if (this._openTimer !== undefined) {
+      clearTimeout(this._openTimer);
+      this._openTimer = undefined;
+    }
+  }
+
+  // A request that lands on a connection the phone's network dropped while the page was away gets
+  // neither open nor error until the browser notices, which can take tens of seconds; a new request
+  // is not held to that. The wait doubles so a network too slow to open in time still gets there.
+  private _armOpenTimer(es: EventSourceLike, quiet: boolean): void {
+    this._clearOpenTimer();
+    if (es.readyState === 1) return;
+    const wait = this._openWaitMs || this._openTimeoutMs;
+    this._openTimer = setTimeout(() => {
+      this._openTimer = undefined;
+      if (es !== this._stream || es.readyState !== 0) return;
+      this._openWaitMs = Math.min(wait * 2, MAX_OPEN_TIMEOUT_MS);
+      if (this._isHidden()) {
+        es.close();
+        this._parked = true;
+        this._armWatchdog();
+        return;
+      }
+      this.connect(true, quiet);
+    }, wait);
+  }
+
   private _armWatchdog(): void {
     const want = !this._isHidden() && !this._parked && Boolean(this._stream) && this._stream?.readyState !== 2;
     if (want && this._watchdogTimer === undefined) {
@@ -212,6 +261,7 @@ class StreamClientImpl implements StreamClient {
     this._parkTimer = undefined;
     if (!this._isHidden() || !this._stream || this._stream.readyState === 2) return;
     this._parked = true;
+    this._clearOpenTimer();
     this._stream.close();
     this._armWatchdog();
   }
@@ -230,7 +280,13 @@ class StreamClientImpl implements StreamClient {
   }
 
   signedIn(): Promise<boolean> {
-    return this._fetchFn('api/push', { credentials: 'same-origin', cache: 'no-store' }).then(
+    // Asked before every retry after a refused stream, so a check stuck on a dead connection must
+    // not hold the retry with it: past the timeout it counts as signed in, like a network error.
+    const signal =
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(this._signedInTimeoutMs)
+        : undefined;
+    return this._fetchFn('api/push', { credentials: 'same-origin', cache: 'no-store', ...(signal ? { signal } : {}) }).then(
       (r) => r.status !== 401,
       () => true,
     );
@@ -249,6 +305,7 @@ class StreamClientImpl implements StreamClient {
   }
 
   close(): void {
+    this._clearOpenTimer();
     if (this._stream) {
       this._stream.close();
       this._stream = null;
@@ -284,24 +341,7 @@ class StreamClientImpl implements StreamClient {
     this._parked = false;
     this._lastActivityAt = this._now();
     this._deps.onBeforeConnect?.();
-    const topics = this._resolveTopics();
-    if (!resume) {
-      this._lastEv = '';
-      this._lastByTopic.clear();
-    }
-    let url: string;
-    if (topics.length <= 1) {
-      const only = topics[0] ?? '';
-      const from = resume ? (only ? this._lastByTopic.get(only) || this._lastEv : this._lastEv) : '';
-      this._lastEv = from;
-      url = buildEventsUrl({ topic: only, last: from, tv: this._topicsV });
-    } else {
-      const lasts = resume
-        ? topics.map((t) => this._lastByTopic.get(t) || '').filter(Boolean)
-        : [];
-      url = buildEventsUrl({ topics, lasts, tv: this._topicsV });
-    }
-    const es = this._createES(url);
+    const es = this._createES(this._eventsUrl(resume));
     this._stream = es;
 
     es.onmessage = (e: MessageEvent) => this._handleMessage(es, e);
@@ -312,12 +352,16 @@ class StreamClientImpl implements StreamClient {
       if (es !== this._stream) return;
       this._lastActivityAt = this._now();
       this._retryMs = 0;
+      this._openWaitMs = 0;
+      this._return = null;
+      this._clearOpenTimer();
       this._deps.onOpen?.({ quiet });
       this._armWatchdog();
     };
     es.onerror = () => {
       if (es !== this._stream) return;
       if (es.readyState === 2) {
+        this._clearOpenTimer();
         this._armWatchdog();
         this.signedIn().then((ok) => {
           if (es !== this._stream) return;
@@ -329,10 +373,40 @@ class StreamClientImpl implements StreamClient {
           }
         });
       } else {
+        // The browser retries this one by itself; its retry is held to the same wait for an open.
+        if (this._openTimer === undefined) this._armOpenTimer(es, quiet);
         this._deps.onReconnecting?.();
       }
     };
+    this._armOpenTimer(es, quiet);
     this._armWatchdog();
+  }
+
+  private _eventsUrl(resume: boolean): string {
+    const topics = this._resolveTopics();
+    if (!resume) {
+      this._lastEv = '';
+      this._lastByTopic.clear();
+    }
+    const back = this._backParam();
+    if (topics.length <= 1) {
+      const only = topics[0] ?? '';
+      const from = resume ? (only ? this._lastByTopic.get(only) || this._lastEv : this._lastEv) : '';
+      this._lastEv = from;
+      return buildEventsUrl({ topic: only, last: from, tv: this._topicsV, back });
+    }
+    const lasts = resume ? topics.map((t) => this._lastByTopic.get(t) || '').filter(Boolean) : [];
+    return buildEventsUrl({ topics, lasts, tv: this._topicsV, back });
+  }
+
+  // `<away ms>.<attempt>.<ms since the page came back>.<page clock>`, logged by the daemon: how a
+  // return to the page actually went is otherwise invisible from either end.
+  private _backParam(): string | undefined {
+    const r = this._return;
+    if (!r) return undefined;
+    r.attempt += 1;
+    const now = this._now();
+    return `${Math.max(0, Math.round(r.awayMs))}.${r.attempt}.${Math.max(0, Math.round(now - r.visibleAt))}.${Math.round(now)}`;
   }
 
   resumeStream(force = false): void {
@@ -345,6 +419,8 @@ class StreamClientImpl implements StreamClient {
     if (force || this._parked || awayMs >= this._parkMs || stale || broken) {
       this._parked = false;
       this._retryMs = 0;
+      this._openWaitMs = 0;
+      if (awayMs > 0) this._return = { awayMs, visibleAt: this._now(), attempt: 0 };
       this.connect(true, true);
     } else {
       this._armWatchdog();
@@ -435,6 +511,7 @@ class StreamClientImpl implements StreamClient {
   dispose(): void {
     this._clearRetryTimer();
     this._clearParkTimer();
+    this._clearOpenTimer();
     if (this._watchdogTimer !== undefined) {
       clearInterval(this._watchdogTimer);
       this._watchdogTimer = undefined;

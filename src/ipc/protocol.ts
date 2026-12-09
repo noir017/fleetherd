@@ -88,6 +88,15 @@ export interface FetchFileResult {
   size: number;
 }
 
+/** One `skills patch --replace` edit: `old` must occur exactly once in SKILL.md (skills-store.ts). */
+export interface SkillReplacement {
+  old: string;
+  new: string;
+}
+
+/** How many replacements one `skills patch --replace` may carry; the CLI refuses more in words. */
+export const SKILL_REPLACE_MAX = 50;
+
 /**
  * Zod schema per action kind. Each arm maps one-to-one to the IpcAction union below;
  * a new action must be added in both, kept aligned at compile time via z.infer.
@@ -276,6 +285,12 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       id: z.string().min(1).max(64).optional(),
       query: z.string().min(1).max(500).optional(),
       again: z.boolean().optional(),
+      raw: z.boolean().optional(),
+      replace: z
+        .array(z.object({ old: z.string().min(1).max(65_536), new: z.string().max(65_536) }).strict())
+        .min(1)
+        .max(SKILL_REPLACE_MAX)
+        .optional(),
     })
     .strict(),
   z
@@ -530,6 +545,10 @@ export type IpcAction =
       query?: string;
       /** show: read it whole even if this conversation already read this version. */
       again?: boolean;
+      /** show: the file alone, always whole, and not remembered as read by this conversation. */
+      raw?: boolean;
+      /** patch: replace each `old` (which must occur exactly once) with `new`, in order, instead of `content`. */
+      replace?: SkillReplacement[];
     }
   | { kind: 'schedule-op'; id: string; op: 'remove' | 'pause' | 'resume' | 'run'; waitMs?: number }
   | { kind: 'task-agents'; agent?: string }

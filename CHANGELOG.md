@@ -32,6 +32,59 @@ All notable changes to this project are documented here. The format is based on
   agent and warns, naming the line to add, where they contradict the rest of the config: no
   `tokenFile` while another agent dialling the same server sends one, a token file on this machine
   that is missing or empty, or a caller's `agents` naming no agent.
+- **`skills patch --replace <old> <new>` changes part of a skill instead of sending all of it.**
+  `patch` took only the whole SKILL.md, so a one-line fix meant reading the skill, rebuilding it in
+  the shell and sending it back. `--replace` (repeatable) changes text that occurs exactly once in
+  the version `--version` names: text found nowhere or more than once is refused and nothing is
+  written, and the version check is patch's own. For several lines, or a line starting with `-`,
+  `--replace -` reads SEARCH/REPLACE blocks from stdin; a trusted caller of the external MCP
+  entrance passes the same blocks as the `skills` tool's `replace`.
+- **`skills show --raw` prints the file alone on stdout.** Three sessions in a week cut the
+  six-line header off with `tail -n +7` or `sed` before saving or diffing a skill. With `--raw` the
+  header goes to stderr, the answer is always whole, and it does not count as this conversation
+  having read that version, so a later plain `show` still prints it.
+- **`fleetherd help <topic> <command>` prints one command of a help page, and the long pages open
+  with a quick reference.** `help tasks` and `help schedule` were about 10 KB each; agents looked
+  something up there 17 times in a week, often through `head -60`, which cut off the options and
+  the rules they came for. `tasks`, `schedule`, `sessions` and `skills` now start with at most ten
+  lines of the commands used most, as typed; `help schedule add` or `help tasks task-read` prints
+  that command or action alone — its options, its examples, the notes that name it or its flags,
+  and the topic's general rules — and `help task-read` does the same by command name. All of it is
+  cut from the page itself, so nothing is written twice.
+
+### Changed
+
+- **A second `skills show` of the same version prints why it is short.** The gateway answers a
+  version this conversation already read with "unchanged" and a note naming `--again`, but the CLI
+  printed only the header, an empty status and an empty body; one agent ran the same `show` four
+  times before finding `--again` in the help. The answer now prints `unchanged: true` and the note.
+
+- **`task-read` and the other task commands, refused for a topic this conversation did not open,
+  now say how to read it.** The refusal only pointed at `fleetherd tasks`, which lists this
+  conversation's own sub-agents — not what an agent reading another's topic, or a scheduled task's
+  run, was after; two sessions in a week spent two or three `help | grep` rounds finding `sessions
+  read`. It now names `fleetherd sessions read <id>`, and `schedule show <task id>`, whose history
+  holds the conversation of each run.
+- **`fetch-messages --channel` is described as the conversation it reads.** Every command's `-c,
+  --channel` said "where to post", including the one that only reads, and the commands that refuse
+  the flag (`sessions`, `skills`, the task commands …) still listed it in their `--help`. Now the
+  reading command says "which conversation to read", and a command that refuses the flag no longer
+  shows it — passing it still gets the sentence saying why it does not apply.
+- **`schedule --model` says where its accepted values are listed.** The option said only "model
+  for a --session new or daily task", and agents passed a wrong name on purpose to read the list in
+  the refusal. Its help, the schedule page's note and the scheduled-tasks doc now point at
+  `fleetherd task-agents <agent>`, which prints that agent's models.
+- **`sessions read` and `task-read` take `--since <id>` with `--limit <n>`: the first n rows after
+  that message.** The two were refused together, so following a long conversation forward meant
+  either reading everything after the cursor (up to 500 rows) or guessing a `--turns` window. A
+  `--since` read with `--limit` is now a page, oldest first; when more follow, its note says so and
+  names the id the next page continues from. `--since` with `--turn`, `--turns` or `--tail` is still
+  refused: those read from the newest end.
+- **`task-agents` lists each machine's project directories once, not once per agent.** Every row
+  carried its agent's `dirs`, and the agents of one machine share a root, so the same few dozen
+  names were repeated for each of them: 5.5 KB for 19 agents, most of it repeats. The agent table
+  no longer has the column; a `dirs` table after it gives each machine and root with its
+  directories, merged across that machine's agents.
 
 ### Fixed
 
@@ -44,6 +97,21 @@ All notable changes to this project are documented here. The format is based on
   prompt follows the same rule. `agents` was already what let such an agent act in its own topic, so
   it is now also the one record that it has those tools; an agent listed nowhere gets its token, its
   machine and its instructions, as before, and nothing else.
+
+## [3.73.0] - 2026-12-08
+
+### Fixed
+
+- **The Web UI on a phone no longer sits on "Reconnecting…" after coming back from the
+  background.** A phone's connections are often dead by the time it is unlocked, and the first
+  request after the return could land on one and get no answer at all; the page waited for its
+  65-second silence check before trying again, so quitting and reopening the app was faster. Each
+  attempt now has 4 seconds to open (doubling to 30 for a network that is just slow) before a new
+  one is made, the browser's own retry after a dropped stream comes after 1 second instead of 3,
+  and the session check before a retry gives up after 3 seconds. In a real browser with the first
+  connection after the return swallowed, a message sent while away appeared after 4.1 s instead of
+  75.1 s. The gateway log now notes each return (`page back after …`: how long away, which attempt
+  got through, how long after the return), so how it goes on a real phone can be read there.
 
 ## [3.72.0] - 2026-12-08
 

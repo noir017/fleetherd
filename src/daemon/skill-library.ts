@@ -71,6 +71,12 @@ export interface SearchAnswer {
   help?: string;
 }
 
+/** How `show` answers: `again` past the "unchanged" stub, `raw` for a read that is not the agent's context. */
+export interface ShowMode {
+  again?: boolean;
+  raw?: boolean;
+}
+
 /** The maximum a search returns. Each result is a description the agent reads, so a few. */
 export const SEARCH_LIMIT = 5;
 
@@ -185,8 +191,12 @@ export class SkillLibrary {
    * One file of a skill, for the agent to follow. SKILL.md comes with the skill's other files and
    * where they are on the agent's machine; a version this conversation already read comes back as
    * a stub unless `again`. Counts as using the skill.
+   *
+   * `raw` is a read for a file or a pipe (`show --raw`), not for the agent's context: always whole,
+   * and not remembered as read, so a later plain `show` still prints it.
    */
-  show(name: string, file: string | undefined, asker: LibraryAsker, again = false, now = Date.now()): unknown {
+  show(name: string, file: string | undefined, asker: LibraryAsker, mode: ShowMode = {}, now = Date.now()): unknown {
+    const again = mode.again === true || mode.raw === true;
     const dir = this.dir();
     const shown = showSkill(name, file, dir);
     const seenKey = asker.conversation ? `${asker.conversation}#${asker.generation ?? 0}` : undefined;
@@ -209,11 +219,7 @@ export class SkillLibrary {
         note: 'unchanged since this conversation read it; show it again with --again if it is no longer in your context',
       };
     }
-    if (seenKey) {
-      const map = seen ?? new Map<string, string>();
-      map.set(fileKey, shown.version);
-      this.shown.set(seenKey, map);
-    }
+    if (seenKey && mode.raw !== true) this.remember(seenKey, fileKey, shown.version);
     if (shown.file !== SKILL_FILE) return shown;
     const files = listSkillFiles(shown.name, dir)
       .map((f) => f.path)
@@ -224,6 +230,12 @@ export class SkillLibrary {
       ...(asker.external ? {} : { path: `${SKILLS_HOME}/${shown.name}` }),
       ...(files.length > 0 ? { files } : {}),
     };
+  }
+
+  private remember(seenKey: string, fileKey: string, version: string): void {
+    const map = this.shown.get(seenKey) ?? new Map<string, string>();
+    map.set(fileKey, version);
+    this.shown.set(seenKey, map);
   }
 
   /** The misses of one conversation since a time — what the review is shown as a hint. */

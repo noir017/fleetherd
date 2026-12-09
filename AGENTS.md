@@ -238,6 +238,8 @@ Every test file runs with a HOME of its own (`vitest.setup.ts`): code under test
 under the home it finds, and the suite runs on machines whose home is live. A test gateway or CLI
 started from inside an agent must drop both `FLEETHERD_*` and `TALKCODE_*` of that agent's
 environment — 3.0.0 reads either, and a `TALKCODE_REMOTE_SOCK` makes the CLI act as a host's agent.
+`vitest.global-setup.ts` and the Playwright config delete them before any worker starts, so
+`npx vitest run …` and `npm run test:e2e` need no `env -u`; anything else you start by hand still does.
 
 Building, releasing and `src/remote/remote.integration.test.ts` need the Go toolchain (`go.mod`
 names the version; CI installs it with `setup-go`). The integration test skips itself without one;

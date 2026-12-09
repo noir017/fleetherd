@@ -1,7 +1,20 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { HELP_TOPICS, READ_FILTER_OPTIONS, REVERSE_COMMANDS, commandHint, isBridgedCommand, renderHelpIndex, renderHelpTopic } from './commands.js';
+import {
+  HELP_QUICK_MAX,
+  HELP_TOPICS,
+  READ_FILTER_OPTIONS,
+  REVERSE_COMMANDS,
+  actionsOf,
+  commandHint,
+  helpCommandWords,
+  isBridgedCommand,
+  optionActions,
+  renderHelpCommand,
+  renderHelpIndex,
+  renderHelpTopic,
+} from './commands.js';
 import type { IpcAction } from './protocol.js';
 
 /**
@@ -80,6 +93,94 @@ describe('help topics', () => {
     // The rule that makes the whole feature worth having must be on the page the agent reads.
     expect(page).toMatch(/rather than a scheduling tool built into your own harness/);
     expect(page).toMatch(/lives 24h/);
+    // Where the accepted models are listed, so nobody passes a wrong one to read the refusal's list.
+    expect(page).toMatch(/--model <id>\s+add\/edit: .*`fleetherd task-agents <agent>`/);
+  });
+
+  it('opens the long pages with a quick reference of at most HELP_QUICK_MAX lines', () => {
+    // help tasks and help schedule are ~10 KB; agents cut them with `head -60` and missed the rest.
+    for (const name of ['tasks', 'schedule', 'sessions', 'skills']) {
+      expect(HELP_TOPICS.find((t) => t.name === name)!.quick?.length, name).toBeGreaterThan(0);
+    }
+    for (const t of HELP_TOPICS.filter((x) => x.quick)) {
+      const lines = renderHelpTopic(t.name)!.split('\n');
+      expect(lines[2], t.name).toMatch(/^Quick reference \(`fleetherd help \S+ <(command|action)>`/);
+      const block = lines.slice(2, lines.indexOf('', 2));
+      expect(block.length, t.name).toBeLessThanOrEqual(HELP_QUICK_MAX);
+      for (const line of block.slice(1)) expect(line, t.name).toMatch(/^ {2}fleetherd \S.*  # \S/);
+    }
+    expect(renderHelpTopic('schedule')).toMatch(/^Quick reference \(`fleetherd help schedule <action>`/m);
+    expect(renderHelpTopic('tasks')).toMatch(/^Quick reference \(`fleetherd help tasks <command>`/m);
+  });
+
+  it('shows one command of a page: its options, its examples and the notes about it', () => {
+    const part = renderHelpCommand('tasks', 'task-read')!;
+    expect(part).toMatch(/^task-read — one part of `fleetherd help tasks`/);
+    expect(part).toContain('  fleetherd task-read <topic>');
+    expect(part).toContain('--reply');
+    expect(part).toMatch(/^Examples:\n {2}fleetherd task-read <topic> --reply/m);
+    expect(part).toMatch(/`task-read <topic> --reply` is the last turn/);
+    // Not the other commands, their flags or the notes only about them.
+    expect(part).not.toContain('fleetherd task-new <text>');
+    expect(part).not.toContain('--worktree');
+    expect(part).not.toMatch(/task-new proposes ONE sub-task/);
+    // A rule about the whole topic, naming no command or flag, comes along.
+    expect(part).toMatch(/Web UI only: each sub-agent/);
+    expect(part.length).toBeLessThan(renderHelpTopic('tasks')!.length / 2);
+    expect(renderHelpCommand('TASKS', 'Task-Read')).toBe(part);
+  });
+
+  it('shows one action of a command typed `<command> <action>`, with that action\'s options only', () => {
+    const log = renderHelpCommand('schedule', 'log')!;
+    expect(log).toContain('  fleetherd schedule log <id> [--run <n>]');
+    expect(log).toContain('--run <n>');
+    expect(log).toContain('-c, --channel <id>');
+    expect(log).not.toContain('--cron');
+    expect(log).toMatch(/`log <id> \[--run <n>\]` prints the full log/);
+    expect(log).not.toMatch(/`run <id>` runs it once/);
+    expect(log).toMatch(/rather than a scheduling tool built into your own harness/);
+
+    const add = renderHelpCommand('schedule', 'add')!;
+    expect(add).toContain('--cron <expr>');
+    expect(add).not.toContain('--run <n>');
+    expect(add).not.toContain('--wait [duration]');
+    expect(add).toMatch(/lives 24h/);
+    expect(add).toMatch(/^Examples:\n {2}fleetherd schedule add /m);
+
+    // `sessions read` is typed two ways; the shared read filters are read's alone.
+    const read = renderHelpCommand('sessions', 'read')!;
+    expect(read).toContain('  fleetherd sessions read <session> [--around <message>] [--window]');
+    expect(read).toContain('  fleetherd sessions read <session> [filters]');
+    expect(read).toContain('--role <role>');
+    const search = renderHelpCommand('sessions', 'search')!;
+    expect(search).toContain('--tools');
+    expect(search).not.toMatch(/^ {6}--role/m);
+    expect(search).not.toMatch(/^ {6}--around/m);
+
+    // A `|` inside the brackets of a synopsis does not split it.
+    expect(renderHelpCommand('skills', 'patch')).toContain('  fleetherd skills patch <name> --version … (--content … | --replace <old> <new>)');
+    expect(renderHelpCommand('skills', 'replace')).toBeUndefined();
+  });
+
+  it('gives every option of a command typed `<command> <action>` the actions it is for', () => {
+    // The part views are cut by the `add/edit:` prefix of each option's description; an option
+    // without one would show on every action's part.
+    for (const spec of REVERSE_COMMANDS) {
+      const actions = actionsOf(spec);
+      if (!actions) continue;
+      expect(actions.length, spec.usage).toBeGreaterThan(1);
+      for (const a of actions) expect(renderHelpCommand(spec.topic, a.name), `${spec.usage}: ${a.name}`).toBeDefined();
+      for (const opt of spec.options) expect(optionActions(opt, actions), `${spec.usage}: ${opt.flags}`).toBeDefined();
+    }
+    expect(helpCommandWords('schedule')).toEqual(expect.arrayContaining(['add', 'list', 'show', 'log', 'edit', 'run', 'rm']));
+    expect(helpCommandWords('tasks')).toContain('task-read');
+    expect(helpCommandWords('nope')).toEqual([]);
+  });
+
+  it('gives a page with one command all of its notes, and nothing for a name it does not have', () => {
+    expect(renderHelpCommand('files', 'send-file')).toMatch(/Where you have a send_file tool/);
+    expect(renderHelpCommand('tasks', 'nope')).toBeUndefined();
+    expect(renderHelpCommand('nope', 'tasks')).toBeUndefined();
   });
 
   it('answers undefined for a page that does not exist (the CLI then tries a command name)', () => {
@@ -200,7 +301,8 @@ describe('task commands', () => {
     expect(() => spec('task-read').build(['t'], { role: 'bot' })).toThrow(/--role must be user, agent or tool/);
     expect(() => spec('task-read').build(['t'], { turn: 'soon' })).toThrow(/--turn takes last, done/);
     expect(() => spec('task-read').build(['t'], { turn: 'last', turns: 2 })).toThrow(/use one/);
-    expect(() => spec('task-read').build(['t'], { since: 3, limit: 5 })).toThrow(/--since reads forward/);
+    // A page of a forward read: the first five after #3.
+    expect(spec('task-read').build(['t'], { since: 3, limit: 5 })).toMatchObject({ since: 3, limit: 5 });
     expect(() => spec('task-read').build(['t'], { tail: 0 })).toThrow(/--tail must be between 1 and 500/);
     expect(() => spec('task-read').build(['t'], { tail: 501 })).toThrow(/--tail must be between 1 and 500/);
     expect(spec('task-read').options.find((o) => o.flags.includes('--tail'))?.parse?.('20')).toBe(20);
@@ -296,6 +398,58 @@ describe('skills <action>', () => {
     expect(() => skills(['patch', 'deploy-check'], { version: 'abc123' })).toThrow(/needs --content/);
     expect(() => skills(['create', 'deploy-check'])).toThrow(/needs --description/);
     expect(() => skills(['write-file', 'deploy-check', 'references/a.md'])).toThrow(/needs --content/);
+  });
+
+  it('passes show --raw through, beside --again', () => {
+    expect(skills(['show', 'deploy-check'], { raw: true })).toEqual({ kind: 'skills', action: 'show', name: 'deploy-check', raw: true });
+  });
+
+  it('builds patch --replace from <old> <new> pairs, and from SEARCH/REPLACE blocks', () => {
+    const v = { version: 'abc123' };
+    expect(skills(['patch', 'deploy-check'], { ...v, replace: ['old one', 'new one', 'old two', ''] })).toEqual({
+      kind: 'skills',
+      action: 'patch',
+      name: 'deploy-check',
+      version: 'abc123',
+      replace: [
+        { old: 'old one', new: 'new one' },
+        { old: 'old two', new: '' },
+      ],
+    });
+    // What `--replace -` reads from stdin, and what a tool call passes as its one string.
+    const blocks = [
+      '<<<<<<< SEARCH',
+      '- step one',
+      '- step two',
+      '=======',
+      '- the only step',
+      '>>>>>>> REPLACE',
+      '',
+      '<<<<<<< SEARCH',
+      'gone',
+      '=======',
+      '>>>>>>> REPLACE',
+      '',
+    ].join('\n');
+    expect(skills(['patch', 'deploy-check'], { ...v, replace: blocks })).toMatchObject({
+      replace: [
+        { old: '- step one\n- step two', new: '- the only step' },
+        { old: 'gone', new: '' },
+      ],
+    });
+    expect(skills(['patch', 'deploy-check'], { ...v, replace: [blocks] })).toMatchObject({ replace: [{ old: '- step one\n- step two' }, { old: 'gone' }] });
+  });
+
+  it('refuses --replace that is not pairs or blocks, has nothing to find, or comes with --content', () => {
+    const v = { version: 'abc123' };
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: ['a', 'b', 'c'] })).toThrow(/<old> <new> pairs; got 3/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: ['', 'b'] })).toThrow(/edit 1 has no text to find/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: 'just some text' })).toThrow(/line 1 is outside any block/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: '<<<<<<< SEARCH\nx\n=======\ny\n' })).toThrow(/not closed with >>>>>>> REPLACE/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: '<<<<<<< SEARCH\nx\n' })).toThrow(/not closed with =======/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, content: 'x', replace: ['a', 'b'] })).toThrow(/not both/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: Array.from({ length: 102 }, (_, i) => `t${i}`) })).toThrow(/at most 50 edits/);
+    expect(() => skills(['patch', 'deploy-check'], v)).toThrow(/--replace <old> <new>/);
   });
 
   it('refuses --channel, is gateway-wide, and names an unknown action', () => {
@@ -548,7 +702,8 @@ describe('sessions <action> [arg]', () => {
     });
     expect(sessions(['read', '#12'], { reply: true, full: true })).toMatchObject({ role: 'agent', turn: 'done' });
     expect(() => sessions(['read', '#12'], { reply: true, limit: 5 })).toThrow(/--reply selects one turn's reply/);
-    expect(() => sessions(['read', '#12'], { limit: 5, since: 40 })).toThrow(/--since reads forward/);
+    expect(sessions(['read', '#12'], { limit: 5, since: 40 })).toMatchObject({ kind: 'sessions-read', since: 40, limit: 5 });
+    expect(() => sessions(['read', '#12'], { tail: 5, since: 40 })).toThrow(/--since resumes forward/);
     expect(() => sessions(['read', '#12'], { around: 3, limit: 5 })).toThrow(/--around reads a window of its own/);
   });
 

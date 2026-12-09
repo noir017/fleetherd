@@ -133,7 +133,7 @@ export class ExternalCalls {
     if (a.action === 'search') return this.deps.skills.search(a.query ?? '', asker);
     if (a.action === 'show') {
       if (!a.name) throw new Error('skills show needs a <name>');
-      return this.deps.skills.show(a.name, a.file, asker, true);
+      return this.deps.skills.show(a.name, a.file, asker, { again: true });
     }
     // ipc/external-tools.ts builds nothing else; a third lock costs one line.
     throw new Error('skills: only search and show are offered here');
