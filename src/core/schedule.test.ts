@@ -26,6 +26,7 @@ import {
   shouldNotifyBash,
   shouldWake,
   taskCardText,
+  withAddDefaults,
   taskWakeCapText,
   taskView,
   truncateTailUtf8,
@@ -754,10 +755,37 @@ describe('taskCardText', () => {
     expect(card).toContain(`• Prompt:\n> first line\n> ${long}\n> last line\n`);
   });
 
+  it('says a new or daily task opens its topics from the target, and a plain one posts into it', () => {
+    expect(taskCardText(built({ cron: '0 8 * * *', prompt: 'x', session: 'new' }), 'registered', NOW)).toContain(
+      '• Posts to: a new topic each run, opened from `web:main/t1`'
+    );
+    // Where the platform cannot open one, a new run posts into the target itself.
+    expect(taskCardText(built({ cron: '0 8 * * *', prompt: 'x', session: 'new' }), 'registered', NOW, 'en', false)).toContain(
+      '• Posts to: `web:main/t1`'
+    );
+    expect(taskCardText(built({ cron: '0 8 * * *', prompt: 'x', session: 'daily' }), 'registered', NOW, 'zh-CN')).toContain(
+      '• 发送至：每天一个话题（从 `web:main/t1` 开出）'
+    );
+    expect(taskCardText(built({ at: '+2m', bash: 'date' }), 'registered', NOW)).toContain('• Posts to: `web:main/t1`');
+  });
+
   it('keeps a bash task\'s command on one line, since a command is read as one', () => {
     const card = taskCardText(built({ at: '+2m', bash: 'for i in 1 2; do\n  echo $i\ndone' }), 'registered', NOW);
     expect(card).toContain('• Command: for i in 1 2; do echo $i done');
     expect(card).not.toContain('• Prompt:');
+  });
+});
+
+describe('withAddDefaults', () => {
+  it('opens a topic per run for a --bash task given no --wake, --session or --channel', () => {
+    expect(withAddDefaults({ at: '+1h', bash: 'df -h' }, { channel: false })).toMatchObject({ session: 'new' });
+    // Anything the caller said about where it goes, or a conversation to wake, is left as given.
+    expect(withAddDefaults({ at: '+1h', bash: 'df -h' }, { channel: true }).session).toBeUndefined();
+    expect(withAddDefaults({ at: '+1h', bash: 'df -h', session: 'daily' }, { channel: false }).session).toBe('daily');
+    expect(withAddDefaults({ at: '+1h', bash: 'df -h', wake: true }, { channel: false }).session).toBeUndefined();
+    expect(withAddDefaults({ at: '+1h', bash: 'df -h', wakeOn: 'nonzero' }, { channel: false }).session).toBeUndefined();
+    // A prompt task keeps its own default, the fixed session.
+    expect(withAddDefaults({ at: '+1h', prompt: 'x' }, { channel: false }).session).toBeUndefined();
   });
 });
 

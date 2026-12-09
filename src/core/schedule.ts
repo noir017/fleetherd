@@ -590,6 +590,19 @@ export interface NewTaskInput {
   wakePrompt?: string;
 }
 
+/**
+ * `schedule add`'s default for where a --bash task's output goes, which depends on how it was asked
+ * rather than on the task: one that wakes nobody and was given neither --session nor --channel
+ * opens a topic per run (`new`). Posting into the conversation it happened to be registered in, for
+ * as long as the task lives, was the old default — five of one week's sixteen active tasks were
+ * bound to a topic that way, and the person moved each by hand (2026-12). A task added with
+ * --channel still posts straight there; tasks already registered keep what they have.
+ */
+export function withAddDefaults(input: NewTaskInput, asked: { channel: boolean }): NewTaskInput {
+  if (input.bash === undefined || input.session !== undefined || asked.channel || hasWakeFlags(input)) return input;
+  return { ...input, session: 'new' };
+}
+
 /** What the daemon knows that the input does not. */
 export interface NewTaskContext {
   now: number;
@@ -841,7 +854,9 @@ function resolveBashSession(
 ): { ok: true; session?: 'fixed' | 'new' | 'daily' } | { ok: false; error: string } {
   if (input.session === undefined) return { ok: true };
   if (input.session === 'fixed' && !waking) {
-    return fail('--session fixed on --bash is only for waking tasks; omit --session to post directly, or use --session new / --session daily to open a topic');
+    return fail(
+      '--session fixed on --bash is only for waking tasks; to post every run into one conversation, name it with --channel (`fleetherd channels` lists them, current: true is this one), or use --session new / --session daily to open a topic'
+    );
   }
   if (input.session === 'daily' && !ctx.canOpenTopic) {
     return fail(
@@ -1539,7 +1554,14 @@ function translateVerb(verb: string, locale: Locale): string {
  * The card posted when a task is registered, changed or removed — by the daemon itself, never left
  * to the agent's retelling, so what the user reads is what will actually run. `verb` is the change.
  */
-export function taskCardText(task: ScheduleTask, verb: string, now: number, locale: Locale = 'en'): string {
+export function taskCardText(
+  task: ScheduleTask,
+  verb: string,
+  now: number,
+  locale: Locale = 'en',
+  /** Whether the target's platform can open a topic with no message (where a `new` run goes). */
+  opensTopics = true
+): string {
   const tz = task.when.tz;
   const translatedVerb = translateVerb(verb, locale);
   const until =
@@ -1554,7 +1576,7 @@ export function taskCardText(task: ScheduleTask, verb: string, now: number, loca
     tWorkflows(locale, 'schedule.card.runs', {
       value: `${describeRun(task.run, locale)}${until}`,
     }),
-    tWorkflows(locale, 'schedule.card.postsTo', { target: targetId(task.target) }),
+    postsToLine(task, opensTopics, locale),
     ...(task.notifyChannels?.length
       ? [tWorkflows(locale, 'schedule.card.notifyChannels', { targets: task.notifyChannels.map((t) => `\`${targetId(t)}\``).join(', ') })]
       : []),
@@ -1564,6 +1586,18 @@ export function taskCardText(task: ScheduleTask, verb: string, now: number, loca
   if (task.state !== 'active') lines.push(tWorkflows(locale, 'schedule.card.state', { state: stateLabel(task.state, locale) }));
   lines.push(tWorkflows(locale, 'schedule.card.footer'));
   return lines.join('\n');
+}
+
+/**
+ * Where a task's output goes, as the card says it: a `new` or `daily` run opens a topic from its
+ * target rather than posting into it — on a platform that can open one; elsewhere `new` posts there.
+ */
+function postsToLine(task: ScheduleTask, opensTopics: boolean, locale: Locale): string {
+  const target = targetId(task.target);
+  const session = task.run.session;
+  if (session === 'daily') return tWorkflows(locale, 'schedule.card.postsToDaily', { target });
+  if (session === 'new' && opensTopics) return tWorkflows(locale, 'schedule.card.postsToNew', { target });
+  return tWorkflows(locale, 'schedule.card.postsTo', { target });
 }
 
 /** One line per task, for `/setting schedule` where there are no buttons. */

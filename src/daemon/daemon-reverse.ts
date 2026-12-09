@@ -333,8 +333,8 @@ export class DaemonReverse {
         if (!caller) throw noConversation(external);
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
-        const { kind: _kind, channelId: _channel, ...input } = action;
-        return { task: await schedules.add(input, caller, { platform, address }) };
+        const { kind: _kind, channelId, ...input } = action;
+        return { task: await schedules.add(input, caller, { platform, address }, { channel: channelId !== undefined }) };
       }
       case 'schedule-edit': {
         if (!caller) throw noConversation(external);

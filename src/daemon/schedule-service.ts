@@ -30,6 +30,7 @@ import {
   taskWakeCapText,
   taskView,
   truncateTailUtf8,
+  withAddDefaults,
   type EditTaskInput,
   type NewTaskContext,
   type NewTaskInput,
@@ -142,8 +143,8 @@ export class ScheduleService {
   // ─────────────────────────────── the agent's commands ───────────────────────────────
 
   /** `schedule add`. Throws a sentence the agent can act on when the task is refused. */
-  async add(given: NewTaskInput, caller: ConversationId, target: Destination): Promise<ScheduleTaskView> {
-    const input = this.withMachine(given);
+  async add(given: NewTaskInput, caller: ConversationId, target: Destination, asked: { channel: boolean } = { channel: true }): Promise<ScheduleTaskView> {
+    const input = withAddDefaults(this.withMachine(given), asked);
     const platform = this.runningPlatform(target.platform);
     const from = {
       key: caller,
@@ -1397,7 +1398,8 @@ export class ScheduleService {
    */
   card(conversation: ConversationId | undefined, task: ScheduleTask, verb: string, was?: ScheduleTarget): void {
     const locale = localeOf(this.config);
-    const text = taskCardText(task, verb, this.clock.now(), locale);
+    const platform = this.platforms.get(task.target.platform);
+    const text = taskCardText(task, verb, this.clock.now(), locale, platform === undefined || canOpenTopic(platform));
     const lane = conversation !== undefined ? this.registry.laneFor(conversation) : undefined;
     const posted: Destination[] = [];
     const postOnce = (to: Destination): void => {

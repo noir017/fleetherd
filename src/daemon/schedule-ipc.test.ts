@@ -428,6 +428,32 @@ describe('schedule over IPC', () => {
     ]);
   });
 
+  it('bash with no --wake, --session or --channel opens a topic per run, and the card says so', async () => {
+    // 2026-12: five of a week's sixteen active tasks posted into whatever topic they were added in.
+    const r = await rig();
+    await r.inbound(WEB, 'hello');
+    r.sent.length = 0;
+    const task = await added(r, { kind: 'schedule-add', at: '+1h', bash: 'echo own-topic', name: 'disk' });
+    expect(task.session).toBe('new');
+    expect(r.sent.find((m) => m.text.includes('Scheduled task registered'))!.text).toContain(
+      '• Posts to: a new topic each run, opened from `web:main/t1`'
+    );
+    r.sent.length = 0;
+    await r.call({ kind: 'schedule-op', id: task.id, op: 'run' });
+    await vi.waitFor(() => {
+      expect(r.sent.some((m) => m.text.includes('own-topic'))).toBe(true);
+    }, WAIT);
+    expect(r.web.threads).toEqual([expect.stringMatching(/⏰ disk · /)]);
+    expect(r.sent.find((m) => m.text.includes('own-topic'))!.address).toEqual({ channel: 'main', thread: 'new1' });
+
+    // Naming the conversation keeps the old way: straight into it, every run.
+    const here = await added(r, { kind: 'schedule-add', at: '+1h', bash: 'echo here', channelId: 'web:main/t1' });
+    expect(here.session).toBeUndefined();
+    // So does a waking task, which needs its conversation.
+    const woke = await added(r, { kind: 'schedule-add', at: '+1h', bash: 'echo woke', wake: true });
+    expect(saved(r).find((t) => t['id'] === woke.id)!['run']).not.toHaveProperty('session');
+  });
+
   it('bash: runs the command and posts exit code and output to the target', async () => {
     const r = await rig();
     await r.inbound(WEB, 'hello');
@@ -1292,7 +1318,7 @@ describe('schedule edit over IPC: kind, session, target, machine', () => {
     } as never);
     try {
       const task = await added(r, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'df -h' });
-      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: '/srv/gw' });
+      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: '/srv/gw', session: 'new' });
 
       // Its directory is the gateway's, so it cannot go to box without one there.
       const kept = await r.call({ kind: 'schedule-edit', id: task.id, host: 'box' });
@@ -1301,12 +1327,12 @@ describe('schedule edit over IPC: kind, session, target, machine', () => {
       expect((missing as { error: string }).error).toBe('--cwd /nope is not a directory on box; nothing was stored');
       const ok = await r.call({ kind: 'schedule-edit', id: task.id, host: 'box', cwd: '/srv/box' });
       expect(ok.ok).toBe(true);
-      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: '/srv/box', host: 'box' });
+      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: '/srv/box', host: 'box', session: 'new' });
       expect(seen).toEqual(['test -d /nope', 'test -d /srv/box']);
 
       const home = await r.call({ kind: 'schedule-edit', id: task.id, host: 'gateway', cwd: os.tmpdir() });
       expect(home.ok).toBe(true);
-      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: os.tmpdir() });
+      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: os.tmpdir(), session: 'new' });
     } finally {
       vi.restoreAllMocks();
     }
@@ -1403,7 +1429,8 @@ describe('schedule runs: what the chat hears', () => {
     const task = await added(r, { kind: 'schedule-add', at: '+1h', bash: 'echo waited-output' });
     r.sent.length = 0;
     const resp = (await r.call({ kind: 'schedule-op', id: task.id, op: 'run', waitMs: 20_000 })) as { data: ScheduleOpResult };
-    expect(resp.data.run).toMatchObject({ status: 'ok', error: '', conversation: '' });
+    // A bash task given no --channel opens a topic per run, and the run names it.
+    expect(resp.data.run).toMatchObject({ status: 'ok', error: '', conversation: 'web#main#new1' });
     expect(resp.data.run!.took).not.toBe('');
     expect(resp.data.note).toBeUndefined();
     // The output still reached the conversation, as any run's does.

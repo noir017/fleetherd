@@ -19,6 +19,18 @@ All notable changes to this project are documented here. The format is based on
   entrance names its topic. The help says to call it when a tool is missing or the data is not
   available.
 
+### Changed
+
+- **A `--bash` task that wakes nobody now opens a topic per run, unless it is told where to post.**
+  Given neither `--session` nor `--channel`, such a task posted every run into the conversation it
+  was registered in, for as long as it lived — five of one week's sixteen active tasks were bound to
+  a passing topic that way, and the person moved each by hand. It now defaults to `--session new`: a
+  new topic per run where the platform can open one (the web UI, Telegram forum groups), the chat
+  itself elsewhere. `--channel` still posts straight into the conversation it names, `--wake` tasks
+  still answer in theirs, and tasks already registered keep what they have. The card says where the
+  output goes — "a new topic each run, opened from …", "one topic a day, …" — instead of naming the
+  target a `new` or `daily` run only opens its topics from, and the help says the same.
+
 ### Fixed
 
 - **A failed turn says why in the conversation library, not only in its record.** `sessions read`
