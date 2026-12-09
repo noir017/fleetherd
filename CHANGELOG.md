@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.77.1] - 2026-12-09
+
 ### Fixed
 
 - **A scheduled run's Full log opens inside the Web UI.** The link on a task page's run list went
