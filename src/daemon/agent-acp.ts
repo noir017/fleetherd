@@ -1129,8 +1129,9 @@ class AcpSession implements AgentSession {
       throw new TurnFailure(describeSessionFailure(failure), failureReasonOf(failure));
     }
     await this.agyMeter.settleAgyTurn(state, response, this.aborting);
-    failIfRefused(response, sawOutput);
+    const refused = failIfRefused(response, sawOutput);
     flushPendingTools(state);
+    if (refused) state.handlers.onRefused?.(refused.message);
   }
 
   private async prepareTurnStart(input: RunTurnInput, closePromptWindow: () => void, redial: Redialer): Promise<boolean> {

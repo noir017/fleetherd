@@ -31,6 +31,7 @@ import { promptIdOf } from './failed-input.js';
 import { retryButtons } from '../core/turn-retry.js';
 import { undeliveredLine } from '../core/topic-stage.js';
 import { StreamBuffer } from '../core/stream-buffer.js';
+import type { TurnVerdict } from '../core/inbound-merger.js';
 import type { OpenFence } from '../core/code-fence.js';
 import { ToolRenderer, type ToolRendererOptions } from '../core/tool-renderer.js';
 import { describeOutboundError, MessageNotEditableError } from '../core/outbound-errors.js';
@@ -432,12 +433,15 @@ export interface TurnRunnerDeps {
  * turn" is a different turn by the time the parent reads it whenever the topic runs again — a
  * background burst is the usual case.
  *
+ * `refused` is set on a `done` that ended on a refusal the agent explained (AgentStreamHandlers
+ * .onRefused): the chat treats it as an ordinary end, the library files it as `refused`.
+ *
  * `undelivered` is set on a failure that came before the prompt was sent (TurnFailure.undelivered),
  * with how many of its messages are held for the next turn — what the card and the library say
  * about it (undeliveredLine).
  */
 export type TurnEnd =
-  | { kind: 'done'; text: string; turn?: number }
+  | { kind: 'done'; text: string; turn?: number; refused?: string }
   | { kind: 'failed'; error: unknown; turn?: number; undelivered?: { held: number } }
   | { kind: 'stopped'; turn?: number };
 
@@ -460,6 +464,16 @@ function turnSeqOf(turn: HistoryTurnRef | undefined): number | undefined {
   return turn?.seq;
 }
 
+/** A normal end, marked refused when the agent said it declined (kept out of runTurn's branch count). */
+function doneEnd(text: string, refused: string | undefined): TurnEnd {
+  return { kind: 'done', text, ...(refused !== undefined ? { refused } : {}) };
+}
+
+/** What the merger is told about a turn that ended (InboundMerger TurnVerdict). */
+function verdictOf(end: TurnEnd): TurnVerdict | undefined {
+  return end.kind === 'done' && end.refused !== undefined ? 'refused' : undefined;
+}
+
 /**
  * How a finished turn is filed. A stopped turn is still a turn that ran — its partial reply is
  * in the library — so it gets `stopped`, not a silent absence. A failure keeps the message the
@@ -469,7 +483,7 @@ function turnSeqOf(turn: HistoryTurnRef | undefined): number | undefined {
 function historyEndOf(end: TurnEnd, at: number): HistoryTurnEnd {
   switch (end.kind) {
     case 'done':
-      return { outcome: 'done', at };
+      return end.refused !== undefined ? { outcome: 'refused', at, detail: end.refused } : { outcome: 'done', at };
     case 'stopped':
       return { outcome: 'stopped', at };
     case 'failed': {
@@ -705,7 +719,7 @@ export class TurnRunner {
    * parallel, and here it switches the final flush to a clean finalize — finalize with no footer and
    * no command fallback, since the turn did not finish. Absent = never stopped (treat as a normal turn).
    */
-  async runTurn(conversationId: ConversationId, own: InboundMessage[], signal?: AbortSignal): Promise<void> {
+  async runTurn(conversationId: ConversationId, own: InboundMessage[], signal?: AbortSignal): Promise<TurnVerdict | undefined> {
     // The turn's platform is the batch's platform instance (all messages of one batch come from
     // one merger, i.e. one channel — same instance; a shared-scope session may hop instances
     // between turns, so this resolves per turn, not per session).
@@ -786,10 +800,14 @@ export class TurnRunner {
     // path (see followUpSink) so out-of-turn output renders exactly like in-turn output.
     const render = this.beginRender(conversationId, platform, address, historyKind, turnId);
     let turnAnchor: TurnAnchor | undefined;
+    let refused: string | undefined;
     const turnHandlers: AgentStreamHandlers = {
       ...render.handlers,
       onTurnAnchor: (anchor) => {
         turnAnchor = anchor;
+      },
+      onRefused: (message) => {
+        refused = message;
       },
     };
     const ref = render.ref;
@@ -868,7 +886,7 @@ export class TurnRunner {
         // stayed silent — see recordTurnComplete.
         this.deps.recordTurnComplete?.(conversationId);
         console.log(`[turn] ${conversationId} turn complete`);
-        end = { kind: 'done', text: finalText(ref) };
+        end = doneEnd(finalText(ref), refused);
       }
     } catch (err) {
       end = await this.turnFailed(conversationId, err, {
@@ -889,14 +907,12 @@ export class TurnRunner {
       this.reportEnd(conversationId, withTurn(end, historyTurn));
       // The permanent record, in every way out — including the failure path that rethrows above,
       // which is why this is in the finally rather than after the try.
-      this.endHistoryTurn(turnId, {
-        ...historyEndOf(end, this.clock.now()),
-        ...(end.kind === 'done' && turnAnchor ? { anchor: turnAnchor } : {}),
-      });
+      this.closeHistoryTurn(conversationId, turnId, historyKind, end, turnAnchor);
       // And what the turn changed on disk. Last, and not awaited: the reply has already been
       // flushed and reported, and a slow end snapshot must not hold any of that open.
       if (changes) this.endTurnChanges(changes, ref.lastRef);
     }
+    return verdictOf(end);
   }
 
   /** The before-snapshot, with the turn's own rule around it: any failure means "no entry". */
@@ -1003,6 +1019,25 @@ export class TurnRunner {
     } catch (e) {
       console.error('[history] could not close a turn:', e instanceof Error ? e.message : e);
     }
+  }
+
+  /**
+   * Close the turn's record. A failed turn's reason is also written as a row of the conversation:
+   * without it a read showed the prompt and nothing after it, and the reason lived only in the
+   * turn's record, which `sessions read` does not print.
+   */
+  private closeHistoryTurn(
+    conversationId: ConversationId,
+    turnId: number | undefined,
+    kind: HistoryKind,
+    end: TurnEnd,
+    anchor: TurnAnchor | undefined
+  ): void {
+    const closing = historyEndOf(end, this.clock.now());
+    if (closing.outcome === 'failed' && closing.detail) {
+      this.recordHistory(conversationId, { type: 'error', text: closing.detail, kind, at: closing.at, turn: turnId });
+    }
+    this.endHistoryTurn(turnId, { ...closing, ...(end.kind === 'done' && anchor ? { anchor } : {}) });
   }
 
   /** `own`, behind whatever a failed start left for this conversation (TurnRunnerDeps.takeUndelivered). */
@@ -1169,6 +1204,11 @@ export class TurnRunner {
    * Asked before saying so: a harness with no `steer` (agy) has the merger queue the message behind
    * the turn, so reporting it as joined would tell the agent something the sub-agent never saw.
    */
+  /** Whether the turn running in this conversation is a scheduled task's (what `schedule fail` reports on). */
+  runsScheduled(conversationId: ConversationId): boolean {
+    return this.running.get(conversationId)?.kind === 'schedule';
+  }
+
   canSteer(conversationId: ConversationId): boolean {
     const agent = this.running.get(conversationId)?.agent;
     if (!agent?.steer) return false;

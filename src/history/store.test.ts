@@ -623,6 +623,31 @@ describe('HistoryStore turns', () => {
     store.close();
   });
 
+  it('keeps a failed turn\'s error row: a whole read and a read of that turn show it, a review does not', () => {
+    const { store } = tempStore();
+    const at = Date.UTC(2026, 11, 4, 9, 0);
+    const session = store.session({ key: 'web#main#err', platform: 'web', agent: 'cc', at })!;
+    const turn = store.startTurn(session, { agent: 'cc', generation: 0, trigger: 'person', at })!;
+    store.message(session, { ts: at, role: 'user', kind: 'normal', text: '重做第 6 章', turn });
+    store.message(session, { ts: at + 10, role: 'error', kind: 'normal', text: 'upstream 503: service unavailable', turn });
+    store.endTurn(turn, { outcome: 'failed', at: at + 10, detail: 'upstream 503: service unavailable' });
+
+    expect(store.read('web#main#err').messages.map((m) => [m.role, m.text])).toEqual([
+      ['user', '重做第 6 章'],
+      ['error', 'upstream 503: service unavailable'],
+    ]);
+    expect(store.read('web#main#err', { turn: '1' }).messages.map((m) => [m.role, m.outcome])).toEqual([
+      ['user', 'failed'],
+      ['error', 'failed'],
+    ]);
+    // The gateway's words, not the person's or the agent's: a skill review is not shown them, and
+    // they are not counted as something it dropped.
+    const window = store.reviewWindow('web#main#err', 0, 10_000)!;
+    expect(window.messages.map((m) => m.role)).toEqual(['user']);
+    expect(window.dropped).toBe(0);
+    store.close();
+  });
+
   it('stores every trigger and every outcome, in one row per turn', () => {
     const { store, file } = tempStore();
     const at = Date.UTC(2026, 10, 2, 9, 0);

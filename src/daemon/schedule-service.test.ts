@@ -1085,3 +1085,174 @@ describe('ScheduleService waking bash tasks', () => {
     expect(service.readRunLogFile(bashTask.id, validStamp)).toMatchObject({ ok: false, reason: 'invalid' });
   });
 });
+
+describe('ScheduleService: a run the model refused', () => {
+  it('records the run as refused, says it can run again, and tells the chat', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-sched-refused-'));
+    dirs.push(dir);
+    const store = new ScheduleStore(path.join(dir, 'schedules.json'));
+    const posted: string[] = [];
+    const platform = {
+      capabilities: { thread: true, createThread: true },
+      topics: { hasThread: () => true },
+      sendMessage: async (address: { channel: string; thread?: string }, text: string) => {
+        posted.push(text);
+        return { address, messageId: 'm1' };
+      },
+    };
+    const registry = {
+      conversationAt: () => ({ key: 'web#main#t0', agent: 'cc' }),
+      boundAgentOf: () => 'cc',
+      laneFor: () => undefined,
+      platformFor: () => 'web',
+      workdirOf: () => dir,
+      openScheduledConversation: async () => ({ key: 'web#main#sched-1', address: { channel: 'main', thread: 'sched-1' }, ephemeral: false }),
+      releaseScheduled: () => {},
+      scheduledModelProblem: async () => undefined,
+      applyScheduledModel: async () => undefined,
+      runScheduledPrompt: async () => 'refused' as const,
+    };
+    const config = parseConfig({
+      platforms: { web: { type: 'webui', token: 'w' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    const service = new ScheduleService(
+      config,
+      new Map([['web', platform as never]]),
+      registry as never,
+      { now: () => NOW, schedule: () => () => {} },
+      store,
+      path.join(dir, 'runs')
+    );
+    const task = await service.addFromPanel(
+      { cron: '0 8 * * *', prompt: 'summarise the night', agent: 'cc', session: 'new' },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+
+    await service.runTask(task.id, undefined, 5_000);
+
+    const saved = store.get(task.id)!;
+    expect(saved.lastRun?.status).toBe('refused');
+    expect(saved.history?.[0]).toMatchObject({ status: 'refused', conversation: 'web#main#sched-1' });
+    expect(saved.history?.[0]?.error).toMatch(/refused this request.*run it again/);
+    expect(posted.some((m) => m.includes('was refused by the model'))).toBe(true);
+  });
+});
+
+describe('ScheduleService.fail', () => {
+  it('reports on the scheduled turn running in the conversation, and not on one still waiting behind a person', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-sched-fail-'));
+    dirs.push(dir);
+    const store = new ScheduleStore(path.join(dir, 'schedules.json'));
+    const platform = {
+      capabilities: { thread: true },
+      sendMessage: async (address: { channel: string; thread?: string }) => ({ address, messageId: 'm1' }),
+    };
+    let scheduledRunning = false;
+    let end!: (o: 'ok') => void;
+    const registry = {
+      conversationAt: () => ({ key: 'web#main#t1', agent: 'cc' }),
+      boundAgentOf: () => 'cc',
+      laneFor: () => undefined,
+      platformFor: () => 'web',
+      workdirOf: () => dir,
+      scheduledTurnRunning: () => scheduledRunning,
+      runScheduledPrompt: () => new Promise<'ok'>((res) => (end = res)),
+    };
+    const config = parseConfig({
+      platforms: { web: { type: 'webui', token: 'w' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    const service = new ScheduleService(
+      config,
+      new Map([['web', platform as never]]),
+      registry as never,
+      { now: () => NOW, schedule: () => () => {} },
+      store,
+      path.join(dir, 'runs')
+    );
+    const built = buildTask(
+      { name: 'watch', cron: '*/30 * * * *', prompt: 'watch the market' },
+      {
+        now: NOW,
+        id: 'f4a1ed',
+        defaultTz: 'UTC',
+        agents: ['cc'],
+        from: { key: 'web#main#t1', platform: 'web', agent: 'cc' },
+        target: { platform: 'web', address: { channel: 'main', thread: 't1' } },
+        targetConversation: { key: 'web#main#t1', agent: 'cc' },
+        canOpenTopic: true,
+      }
+    );
+    if (!built.ok) throw new Error(built.error);
+    store.put(built.task);
+
+    expect(() => service.fail('web#main#t1', 'x')).toThrow(/^no scheduled run is going on in this conversation/);
+    const done = service.runTask(built.task.id, undefined, 5_000);
+    await new Promise((r) => setImmediate(r));
+    // Queued behind a person's turn: that turn is not the run.
+    expect(() => service.fail('web#main#t1', 'x')).toThrow(new RegExp(`^the turn running here is not a scheduled run — #${built.task.id}'s run is waiting behind it`));
+    scheduledRunning = true;
+    expect(service.fail('web#main#t1', '  the data feed is down ')).toEqual({ task: built.task.id, name: built.task.name, recorded: 'failed', reason: 'the data feed is down' });
+    end('ok');
+    const result = await done;
+    expect(result.run).toMatchObject({ status: 'failed', error: 'reported by the agent: the data feed is down' });
+    // The run is over: nothing is left to report on.
+    expect(() => service.fail('web#main#t1', 'x')).toThrow(/^no scheduled run is going on/);
+  });
+});
+
+describe('ScheduleService: what a prompt run leaves to read', () => {
+  it('keeps the end of the reply: run --wait shows its last lines, log shows it with the conversation', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-sched-reply-'));
+    dirs.push(dir);
+    const store = new ScheduleStore(path.join(dir, 'schedules.json'));
+    const platform = {
+      capabilities: { thread: true, createThread: true },
+      topics: { hasThread: () => true },
+      sendMessage: async (address: { channel: string; thread?: string }) => ({ address, messageId: 'm1' }),
+    };
+    const reply = ['Checked 12 symbols.', ...Array.from({ length: 12 }, (_, i) => `line ${i + 1}`), 'No trade today.'].join('\n');
+    const registry = {
+      conversationAt: () => ({ key: 'web#main#t0', agent: 'cc' }),
+      boundAgentOf: () => 'cc',
+      laneFor: () => undefined,
+      platformFor: () => 'web',
+      workdirOf: () => dir,
+      openScheduledConversation: async () => ({ key: 'web#main#sched-1', address: { channel: 'main', thread: 'sched-1' }, ephemeral: false }),
+      releaseScheduled: () => {},
+      scheduledModelProblem: async () => undefined,
+      applyScheduledModel: async () => undefined,
+      runScheduledPrompt: async () => 'ok' as const,
+    };
+    const config = parseConfig({
+      platforms: { web: { type: 'webui', token: 'w' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    const service = new ScheduleService(
+      config,
+      new Map([['web', platform as never]]),
+      registry as never,
+      { now: () => NOW, schedule: () => () => {} },
+      store,
+      path.join(dir, 'runs'),
+      () => false,
+      (key) => (key === 'web#main#sched-1' ? reply : undefined)
+    );
+    const task = await service.addFromPanel(
+      { cron: '0 8 * * *', prompt: 'watch the market', agent: 'cc', session: 'new' },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+
+    const waited = await service.runTask(task.id, undefined, 5_000);
+    expect(waited.run).toMatchObject({ status: 'ok', conversation: 'web#main#sched-1' });
+    expect(waited.reply).toBe(['line 6', 'line 7', 'line 8', 'line 9', 'line 10', 'line 11', 'line 12', 'No trade today.'].join('\n'));
+
+    const log = service.readLog(task.id);
+    expect(log.content).toBe(reply);
+    expect(log.note).toMatch(/is a prompt task, which keeps no log file: below is the end of this run's reply; the whole run is conversation web#main#sched-1/);
+  });
+});

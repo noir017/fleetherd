@@ -27,7 +27,8 @@ export function countRunsByStatus(runs: readonly SchedulePanelRun[]): RunStatusC
   let missed = 0;
   for (const r of runs) {
     if (r.status === 'ok') ok++;
-    else if (r.status === 'failed') failed++;
+    // A refusal sits with the failures: the run did not do its job (its record says why).
+    else if (r.status === 'failed' || r.status === 'refused') failed++;
     else if (r.status === 'interrupted') interrupted++;
     else if (r.status === 'skipped') skipped++;
     else if (r.status === 'missed') missed++;
@@ -40,12 +41,13 @@ export function filterRunsByStatus(
   filter: RunStatusFilter,
 ): SchedulePanelRun[] {
   if (filter === 'all') return runs.slice();
+  if (filter === 'failed') return runs.filter((r) => r.status === 'failed' || r.status === 'refused');
   return runs.filter((r) => r.status === filter);
 }
 
 export function runBadgeTone(status: SchedulePanelRun['status']): 'ok' | 'err' | 'warn' | 'idle' {
   if (status === 'ok') return 'ok';
-  if (status === 'failed') return 'err';
+  if (status === 'failed' || status === 'refused') return 'err';
   if (status === 'interrupted') return 'warn';
   return 'idle';
 }
@@ -71,7 +73,7 @@ export function formatRunSummary(
   if (run.status === 'ok') {
     return { text: ctx.i18n.t('wb.sched.summaryOk'), isError: false };
   }
-  return { text: runStatusWord(run.status), isError: run.status === 'failed' };
+  return { text: runStatusWord(run.status), isError: run.status === 'failed' || run.status === 'refused' };
 }
 
 function buildFilterTabs(counts: RunStatusCounts, ctx: PluginContext): Array<{ value: RunStatusFilter; label: string; count: number }> {

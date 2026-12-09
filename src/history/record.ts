@@ -22,7 +22,9 @@ export type HistoryEvent =
    */
   | { type: 'tool'; title: string; call?: string; kind: HistoryKind; at: number; turn?: number }
   /** What the agent said, in full, when a render was sealed. */
-  | { type: 'reply'; text: string; kind: HistoryKind; at: number; turn?: number };
+  | { type: 'reply'; text: string; kind: HistoryKind; at: number; turn?: number }
+  /** Why the turn failed — the same words the turn's record keeps (HistoryTurnEnd.detail). */
+  | { type: 'error'; text: string; kind: HistoryKind; at: number; turn?: number };
 
 /**
  * The message `kind` a turn's trigger gives it. One mapping, because the two are the same fact

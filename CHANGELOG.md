@@ -27,6 +27,25 @@ All notable changes to this project are documented here. The format is based on
   and the topic's general rules — and `help task-read` does the same by command name. All of it is
   cut from the page itself, so nothing is written twice.
 
+- **A scheduled run can say it could not do its job: `fleetherd schedule fail "<why>"`.** A run was
+  recorded `ok` whenever its turn ended with a reply, whatever the reply said: a market-watch task
+  answered "the tools are unavailable, no trade this time" eight runs in a row over two days, and
+  its history read `ok` every time. Called from inside the run's own turn, `schedule fail` records
+  that run as `failed` with `reported by the agent: <why>`, which `schedule show`, `list`'s last
+  result and the line in the chat all carry. The run is found by the conversation the command comes
+  from, and only while the turn running there is the scheduled one — a person's turn in the same
+  topic, or no run at all, is refused with what to do instead. The native `schedule` tool and the
+  external MCP entrance's take it too (`action: fail`, the reason in `id`); a hosted agent over the
+  entrance names its topic. The help says to call it when a tool is missing or the data is not
+  available.
+
+- **A prompt run can be read back without opening its topic.** `schedule run --wait` answered a
+  prompt task with its status and duration only, and `schedule log` said an agent task has no log.
+  A prompt run now keeps the last 2 KB of the reply it ended on, as a bash run keeps its output's:
+  `run --wait` shows the conversation it ran in and the reply's last lines, `schedule log` shows the
+  end of the reply with the conversation (`fleetherd sessions read <it>` for the whole run), and the
+  web UI's **Runs** open to it like a bash run's output.
+
 ### Changed
 
 - **A second `skills show` of the same version prints why it is short.** The gateway answers a
@@ -60,6 +79,45 @@ All notable changes to this project are documented here. The format is based on
   names were repeated for each of them: 5.5 KB for 19 agents, most of it repeats. The agent table
   no longer has the column; a `dirs` table after it gives each machine and root with its
   directories, merged across that machine's agents.
+
+- **A `--bash` task that wakes nobody now opens a topic per run, unless it is told where to post.**
+  Given neither `--session` nor `--channel`, such a task posted every run into the conversation it
+  was registered in, for as long as it lived — five of one week's sixteen active tasks were bound to
+  a passing topic that way, and the person moved each by hand. It now defaults to `--session new`: a
+  new topic per run where the platform can open one (the web UI, Telegram forum groups), the chat
+  itself elsewhere. `--channel` still posts straight into the conversation it names, `--wake` tasks
+  still answer in theirs, and tasks already registered keep what they have. The card says where the
+  output goes — "a new topic each run, opened from …", "one topic a day, …" — instead of naming the
+  target a `new` or `daily` run only opens its topics from, and the help says the same.
+
+### Fixed
+
+- **A failed turn says why in the conversation library, not only in its record.** `sessions read`
+  showed a failed turn as the prompt and nothing after it — in one week about 25 turns read that
+  way, eight of them in a row in one sub-agent's topic — while the reason sat in the turn's record,
+  which only `task-read --turn <n>` printed. A failed turn now ends with a row of role `error`
+  carrying the same words, so a whole read and `--turn <n>` both show it under the prompt. The
+  skill review leaves these rows out, as it does tool calls. Turns that failed before this keep the
+  reason only in their record.
+
+- **A turn the model refused is filed as refused, and the agent that handed it out is told.** Claude
+  reports a classifier refusal as `stopReason: "refusal"` after streaming its one-line explanation,
+  and the gateway took that explanation for the reply: a sub-agent whose whole answer was
+  "…safeguards stopped the response…" was filed `done`, its parent read it as a result, and the
+  person found out sixteen minutes later. Such a turn still ends normally in its own chat — no ❌,
+  the explanation is what the person sees — but the library records it as `refused`, the
+  `[sub-agent updates]` card and `tasks` say `refused by the model` with a note that it can be handed
+  out again (and do not hold it back for the rest of its batch), `task-read --reply` says when the
+  newest turn was refused instead of offering an older reply as the last word, and a scheduled
+  prompt run records `refused` rather than `ok`, with a line in its chat saying it can simply run
+  again. Nothing is retried by itself.
+
+- **A web agent calling `schedule` through the external MCP entrance without a topic is told to pass
+  one.** The entrance has no conversation of its own, so `add` and `edit` without `topic` or
+  `channel` cannot be filed anywhere — and said only "cannot tell which conversation this came from
+  (conversation expired?)", which seven calls in a row could not act on before one added a topic.
+  The answer now says that a call from there needs `topic` (like `web:main/<id>`) or `channel`, and
+  the tool's `topic` parameter says so too.
 
 ## [3.73.0] - 2026-12-08
 

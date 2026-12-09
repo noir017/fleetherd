@@ -69,7 +69,7 @@ function seedTurn(
   store: HistoryStore,
   key: string,
   rows: Array<{ role: 'user' | 'agent' | 'tool'; text: string }>,
-  outcome: 'done' | 'failed' | 'stopped' | 'running' = 'done',
+  outcome: 'done' | 'refused' | 'failed' | 'stopped' | 'running' = 'done',
   detail = ''
 ): number {
   const at = seedClock;
@@ -1257,6 +1257,13 @@ describe('Delegation: seeing what a sub-agent is doing', () => {
     expect(list.tasks[0]).toMatchObject({ stage: 'review', line: 'Done: all green.', step: 0, elapsed: '' });
   });
 
+  it('lists a turn the model refused as refused, not as one more ended turn', async () => {
+    const r = await withChild();
+    r.activity.set(KEY, { outcome: { kind: 'done', at: 5, line: 'This request was blocked.', refused: true } });
+    const list = (await r.d.handle(P, { kind: 'task-list' })) as TaskListResult;
+    expect(list.tasks[0]).toMatchObject({ stage: 'refused', line: 'This request was blocked.' });
+  });
+
   it('gives one topic in detail: its row, the last three tool calls and its last reply', async () => {
     const r = await withChild();
     r.activity.set(KEY, { outcome: { kind: 'done', at: 5, line: 'Done.' } });
@@ -1402,6 +1409,22 @@ describe('Delegation: seeing what a sub-agent is doing', () => {
     // `--turn last` is not generation-scoped, so the note must not offer it as the answer.
     expect(reply.note).toMatch(/--turn last is not scoped to the generation/);
     expect(reply.note).toMatch(/after \/new/);
+  });
+
+  it('--reply says when the newest turn was refused, beside the older reply it still gives', async () => {
+    // Sub-agent #484016 (2026-12-08): the refusal was filed as the topic's answer.
+    const r = await withChild();
+    const key = 'web#main#c1000000';
+    seedTurn(r.history, key, [{ role: 'agent', text: 'first reply' }]);
+    seedTurn(r.history, key, [{ role: 'agent', text: 'This request was blocked.' }], 'refused', 'the agent refused this request (stopReason: refusal)');
+    const reply = (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', reply: true })) as TaskReadResult;
+    expect(reply.reply).toMatchObject({ turn: 1, text: 'first reply' });
+    expect(reply.note).toMatch(/^turn 2 was refused by the model — not a failure of the work; hand it out again/);
+
+    // The read of that turn says so too, row by row.
+    const read = (await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', turn: '2' })) as TaskReadResult;
+    expect(read.messages.map((m) => m.outcome)).toEqual(['refused']);
+    expect(read.turn).toMatchObject({ turn: 2, outcome: 'refused' });
   });
 
   it('--turn last carries a failed turn’s whole error, which the card could not', async () => {
@@ -2111,6 +2134,23 @@ describe('Delegation: one card per batch, none for what the agent already read',
     done(r, C1, 'Switched.');
     expect(prompts(r)).toHaveLength(1);
     expect(prompts(r)[0]).toContain('use the other API');
+  });
+
+  it('sends a refusal at once, saying it was refused and can be handed out again', async () => {
+    const r = rig();
+    await started(r, ['a', 'b']);
+    working(r, C1, C2);
+    r.busy.delete(C1);
+    r.replies.set(C1, 'This request was blocked.');
+    r.activity.set(C1, { outcome: { kind: 'done', at: 6, line: 'This request was blocked.', refused: true } });
+    r.d.childChanged(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain(
+      '· refused by the model — not a failure of the work; it can be handed out again (task-send, or task-new to another agent)'
+    );
+    expect(prompts(r)[0]).toContain('reply: This request was blocked.');
+    expect(r.posted.find((p) => p.kind === 'report')?.text).toMatch(/^🔔 .* — refused by the model/);
   });
 
   it('sends what it held once BATCH_HOLD_MS has passed, and the batch is over', async () => {

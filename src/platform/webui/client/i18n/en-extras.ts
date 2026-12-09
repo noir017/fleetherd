@@ -143,6 +143,7 @@ export const enExtras = {
   'sched.noMatchingTasks': 'No matching tasks',
   'sched.runOk': 'ok',
   'sched.runFailed': 'failed',
+  'sched.runRefused': 'refused',
   'sched.runInterrupted': 'interrupted',
   'sched.runSkipped': 'skipped',
   'sched.runMissed': 'missed',

@@ -83,17 +83,19 @@ export const NATIVE_TOOLS: readonly NativeTool[] = [
       'outside this session, so they survive restarts and idle shutdowns, unlike a session\'s own ' +
       'scheduler. A wait longer than this turn, or a result that should arrive later as a message, ' +
       'is a task here: a background process your shell starts dies with the session. Output goes to ' +
-      'this conversation unless channel names another. If the time, time ' +
+      'this conversation unless channel names another — except a bash task that wakes nobody, which ' +
+      'opens a new topic per run unless channel or session says otherwise. If the time, time ' +
       'zone or destination is unclear, ask first. add needs cron or at, and prompt or bash; tag ' +
       'labels a task for the web UI task list (comma-separated, max 5); edit changes fields of an ' +
       'existing task and keeps its id and history; show, pause, resume, run (now, once) and rm ' +
-      'take the id that add and list print.',
+      'take the id that add and list print. Inside a scheduled run, fail records that run as failed ' +
+      'when you cannot do what it asks (a tool missing, data unavailable), with id carrying why.',
     positionals: {
       action: 'what to do',
-      id: 'the task id, for show / edit / pause / resume / run / rm',
+      id: 'the task id, for show / edit / pause / resume / run / rm; for fail, why this run could not do its job',
     },
     enums: {
-      action: ['add', 'list', 'show', 'edit', 'pause', 'resume', 'run', 'rm'],
+      action: ['add', 'list', 'show', 'edit', 'pause', 'resume', 'run', 'rm', 'fail'],
       session: ['fixed', 'new', 'daily'],
     },
   },

@@ -127,6 +127,13 @@ describe('features/schedules run history table', () => {
     expect(runBadgeTone('skipped')).toBe('idle');
   });
 
+  it('counts a refused run with the failures and badges it as an error, under its own word', () => {
+    const runs = [...SAMPLE_RUNS, { at: 4, atText: 'x', status: 'refused' as const, error: 'the model refused this request' }];
+    expect(countRunsByStatus(runs)).toMatchObject({ all: 4, failed: 2 });
+    expect(filterRunsByStatus(runs, 'failed').map((r) => r.status)).toEqual(expect.arrayContaining(['failed', 'refused']));
+    expect(runBadgeTone('refused')).toBe('err');
+  });
+
   it('does not duplicate exit code in formatRunSummary when error already states it', () => {
     const fakeCtx = { i18n: { t: (k: string) => k } } as never;
     expect(

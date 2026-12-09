@@ -51,9 +51,11 @@ reply it ended with. Each turn also has one row of its own, carrying:
   continue after a failure (`continue`), a task handed to a sub-agent (`delegate`), a
   `[sub-agent updates]` card (`update`), or output the agent reported after its turn
   (`background`);
-- how it ended: `done`, `stopped` (`/stop`), `failed`, or `restart` — a turn the gateway never
-  finished, found at the next start from the row still marked running. Its end time is then a
-  lower bound: the newest message it managed to write.
+- how it ended: `done`, `refused`, `stopped` (`/stop`), `failed`, or `restart` — a turn the
+  gateway never finished, found at the next start from the row still marked running. Its end time
+  is then a lower bound: the newest message it managed to write. `refused` is a turn the model
+  declined (ACP `stopReason: "refusal"`) after explaining why: the explanation is its reply, but it
+  is not an answer, so `--turn done` and `--reply` pass over it.
 
 Who owns which row:
 
@@ -66,6 +68,10 @@ Who owns which row:
   by `/stop`, by a new turn taking the lane, or by the agent process exiting is `stopped`;
 - a scheduled run is a turn of its own (`schedule`), even when it speaks into a normal topic;
 - a stopped turn keeps what it had written. The turn ran, and its partial reply is real.
+- a failed turn ends with one row of role `error` carrying why it failed — the same words as the
+  turn's own record — so `sessions read`, and `sessions read --turn <n>` for that turn, show the
+  reason under the prompt that got no answer. Turns that failed before this row existed have the
+  reason only in their record (`task-read --turn <n>`).
 
 An existing `history.db` is migrated in place: the `turn` and `call` columns are added and left
 empty on old rows, which read as turn `?`, outcome `unknown`. No turn is invented for them. Rows folded in

@@ -77,7 +77,9 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 - **`tasks`**：开放 `send`（含 `interrupt` / `forward`）、`new` 支持 `reviewBy` / `review` / `rounds` 自动审核闭环、`read` 补齐 `role` / `turns` / `since` / `grep`；在 `agents:` 命中的真实话题下遵循网关的 `/setting delegation` 设置（不再强制每次弹 Start 卡）。
 - **`skills`**：在同一个工具里开放完整读写与管理（`create / patch / write-file / remove-file / list / categories / history / revert / archive / restore / pin / unpin`），可修改 `fleetherd-resident`。
 - **扩展工具**（仅 `trusted: true` 时允许在 `tools` 中配置）：
-  - `schedule`：定时/循环任务完整管理（`add / list / show / edit / pause / resume / run / rm`）；
+  - `schedule`：定时/循环任务完整管理（`add / list / show / edit / pause / resume / run / rm`），
+    以及托管 agent 在自己话题的一次定时运行里用的 `fail`。这个入口自己没有会话，所以 `add`、`edit`、`fail`
+    要传 `topic`（`web:main/<id>`）或 `channel`；
   - `send_file`：往指定 `topic` / `channel` 发送文件或图片附件；
   - `messages`：`channels / send / reply / edit / react / delete / fetch / thread / ask / voice_log`；
   - `gateway`：`pods / pod_add / pod_remove / reload`。

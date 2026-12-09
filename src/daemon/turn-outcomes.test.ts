@@ -102,6 +102,13 @@ describe('TurnOutcomes — what a turn leaves for the person', () => {
     expect(r.needs).toEqual([ID]);
   });
 
+  it('a refused turn is a finished one that says it was refused, its explanation kept as the reply', () => {
+    const r = rig(config());
+    r.outcomes.turnEnded(ID, { kind: 'done', text: 'This request was blocked.', turn: 3, refused: 'the agent refused this request (stopReason: refusal)' });
+    expect(r.last()).toEqual({ outcome: { kind: 'done', at: 1_000, line: 'This request was blocked.', refused: true } });
+    expect(r.outcomes.replyOf(ID)).toMatchObject({ text: 'This request was blocked.', turn: 3 });
+  });
+
   it('keeps a finished reply for the update card, bounded and with its whole length', () => {
     const r = rig(config());
     const text = `## Review\n\n${'x'.repeat(5_000)}`;

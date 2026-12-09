@@ -1095,8 +1095,15 @@ describe('a prompt the agent refused', () => {
     // prompt reports refusal. The person already has an answer, so no ❌ and no turnFailed.
     const { session } = rig();
     const turn = collector();
-    await session.runTurn({ prompt: 'REFUSE_EXPLAINED', sessionToken: 'tok' }, turn.handlers);
+    const refused: string[] = [];
+    await session.runTurn(
+      { prompt: 'REFUSE_EXPLAINED', sessionToken: 'tok' },
+      { ...turn.handlers, onRefused: (message) => void refused.push(message) }
+    );
     expect(turn.turn.join('')).toBe('I can’t help with that request.');
+    // Not a failure, but not an answer either: the turn is told, so a sub-agent's parent and a
+    // scheduled task's history can say it was refused (sub-agent #484016, 2026-12-08).
+    expect(refused).toEqual(['the agent refused this request (stopReason: refusal)']);
   });
 
   it('keeps a refusal after a picture a normal end, and hands the picture on', async () => {
@@ -1114,8 +1121,10 @@ describe('a prompt the agent refused', () => {
     // Control: reading the stop reason must not turn every successful turn into a failure.
     const { session } = rig();
     const turn = collector();
-    await session.runTurn({ prompt: 'META_ONLY', sessionToken: 'tok' }, turn.handlers);
+    const refused: string[] = [];
+    await session.runTurn({ prompt: 'META_ONLY', sessionToken: 'tok' }, { ...turn.handlers, onRefused: (m) => void refused.push(m) });
     expect(turn.turn.join('')).toBe('done');
+    expect(refused).toEqual([]);
   });
 });
 

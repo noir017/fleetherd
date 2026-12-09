@@ -175,6 +175,8 @@ async function rig(
     holdProbe?: boolean;
     /** A prompt whose turn throws, as a harness dying mid-turn does. */
     failPrompt?: string;
+    /** Runs inside each turn, with its prompt and token — an agent calling back mid-turn. */
+    onTurn?: (prompt: string, token: string) => Promise<void>;
     /** A config of its own, for a test that needs a host or an agent the shared one lacks. */
     config?: typeof cfg;
   } = {}
@@ -211,6 +213,7 @@ async function rig(
             // A harness that dies mid-turn: the merger reports the turn as failed, and nothing the
             // gateway posts on its own says so — which is what the run notice has to cover.
             if (over.failPrompt !== undefined && input.prompt === over.failPrompt) throw new Error('the harness exited mid-turn');
+            await over.onTurn?.(input.prompt, input.sessionToken);
           },
           ...(agentId === 'nosel'
             ? {}
@@ -321,7 +324,10 @@ async function rig(
     const i = daemons.indexOf(daemon);
     if (i >= 0) daemons.splice(i, 1);
   };
-  return { dir, sent, turns, models, ensured, disposed, tg, web, menus, inbound, call, callFrom, tap, targets, stop, openProbe };
+  /** A trusted external MCP caller's command, as ExternalCalls hands it over (daemon-reverse.ts). */
+  const external = (action: IpcAction, target: { conversationId?: string; platformId: string; address: { channel: string; thread?: string } }) =>
+    (daemon as unknown as { reverse: { handleExternalReverse(a: IpcAction, t: typeof target): Promise<unknown> } }).reverse.handleExternalReverse(action, target);
+  return { dir, sent, turns, models, ensured, disposed, tg, web, menus, inbound, call, callFrom, tap, targets, stop, openProbe, external };
 }
 
 const WAIT = { timeout: 5_000, interval: 10 };
@@ -420,6 +426,32 @@ describe('schedule over IPC', () => {
       expect.objectContaining({ agent: 'oc', cwd: '/srv/gw' }),
       expect.objectContaining({ kind: 'bash', host: 'box', cwd: '/srv/box' }),
     ]);
+  });
+
+  it('bash with no --wake, --session or --channel opens a topic per run, and the card says so', async () => {
+    // 2026-12: five of a week's sixteen active tasks posted into whatever topic they were added in.
+    const r = await rig();
+    await r.inbound(WEB, 'hello');
+    r.sent.length = 0;
+    const task = await added(r, { kind: 'schedule-add', at: '+1h', bash: 'echo own-topic', name: 'disk' });
+    expect(task.session).toBe('new');
+    expect(r.sent.find((m) => m.text.includes('Scheduled task registered'))!.text).toContain(
+      '• Posts to: a new topic each run, opened from `web:main/t1`'
+    );
+    r.sent.length = 0;
+    await r.call({ kind: 'schedule-op', id: task.id, op: 'run' });
+    await vi.waitFor(() => {
+      expect(r.sent.some((m) => m.text.includes('own-topic'))).toBe(true);
+    }, WAIT);
+    expect(r.web.threads).toEqual([expect.stringMatching(/⏰ disk · /)]);
+    expect(r.sent.find((m) => m.text.includes('own-topic'))!.address).toEqual({ channel: 'main', thread: 'new1' });
+
+    // Naming the conversation keeps the old way: straight into it, every run.
+    const here = await added(r, { kind: 'schedule-add', at: '+1h', bash: 'echo here', channelId: 'web:main/t1' });
+    expect(here.session).toBeUndefined();
+    // So does a waking task, which needs its conversation.
+    const woke = await added(r, { kind: 'schedule-add', at: '+1h', bash: 'echo woke', wake: true });
+    expect(saved(r).find((t) => t['id'] === woke.id)!['run']).not.toHaveProperty('session');
   });
 
   it('bash: runs the command and posts exit code and output to the target', async () => {
@@ -862,6 +894,63 @@ describe('schedule over IPC', () => {
  * `schedule edit`: the same task, some fields changed. What is asserted is what a delete-and-add
  * would have lost (the id and the history), and that a refusal writes nothing at all.
  */
+describe('schedule fail over IPC', () => {
+  it('records the run its agent says it could not do as failed, with the reason, and says so in the chat', async () => {
+    // A stock-watch task answered "tools unavailable, no trade" eight runs in a row and its history
+    // read ok every time (2026-12): a reply was all the run's record looked at.
+    let answer: Awaited<ReturnType<typeof callDaemon>> | undefined;
+    let socketPath = '';
+    const r = await rig(undefined, undefined, {
+      onTurn: async (prompt, token) => {
+        if (prompt === 'watch the market') answer = await callDaemon(socketPath, { kind: 'schedule-fail', reason: 'the quote tool is not available' }, token);
+      },
+    });
+    socketPath = path.join(r.dir, 'd.sock');
+    await r.inbound(WEB, 'hello');
+    const task = await added(r, { kind: 'schedule-add', cron: '*/30 * * * *', prompt: 'watch the market', name: 'watch' });
+    r.sent.length = 0;
+    const resp = await r.call({ kind: 'schedule-op', id: task.id, op: 'run', waitMs: 5_000 });
+    if (!resp.ok) throw new Error(resp.error);
+    expect(answer).toMatchObject({ ok: true, data: { task: task.id, name: 'watch', recorded: 'failed', reason: 'the quote tool is not available' } });
+    const run = (resp.data as ScheduleOpResult).run!;
+    expect(run).toMatchObject({ status: 'failed', error: 'reported by the agent: the quote tool is not available' });
+    expect((resp.data as ScheduleOpResult).task.last).toMatch(/^failed .*\(reported by the agent: the quote tool is not available\)$/);
+    expect(r.sent.map((m) => m.text)).toContainEqual(expect.stringMatching(/\*\*watch\*\* failed at .* — reported by the agent: the quote tool is not available/));
+  });
+
+  it('tells an external caller with no topic to pass one, for add, edit and fail alike', async () => {
+    // A web agent over the external MCP called add/edit without a topic seven times, each told only
+    // "cannot tell which conversation… (conversation expired?)" (2026-12).
+    const r = await rig();
+    const none = { platformId: 'web', address: { channel: '' } };
+    for (const action of [
+      { kind: 'schedule-add', cron: '0 8 * * *', prompt: 'x' },
+      { kind: 'schedule-edit', id: 'a1b2c3', name: 'y' },
+      { kind: 'schedule-fail', reason: 'z' },
+    ] as IpcAction[]) {
+      await expect(r.external(action, none)).rejects.toThrow(
+        /^a call through the external MCP entrance has no conversation of its own: pass topic \(like web:main\/<id>/
+      );
+    }
+  });
+
+  it('is refused outside a scheduled run, and in a person\'s turn', async () => {
+    let inPersonTurn: Awaited<ReturnType<typeof callDaemon>> | undefined;
+    let socketPath = '';
+    const r = await rig(undefined, undefined, {
+      onTurn: async (prompt, token) => {
+        if (prompt === 'and now?') inPersonTurn = await callDaemon(socketPath, { kind: 'schedule-fail', reason: 'nope' }, token);
+      },
+    });
+    socketPath = path.join(r.dir, 'd.sock');
+    await r.inbound(WEB, 'hello');
+    const after = await r.callFrom(WEB_KEY, { kind: 'schedule-fail', reason: 'nothing to report' });
+    expect(after).toMatchObject({ ok: false, error: expect.stringMatching(/^no scheduled run is going on in this conversation/) });
+    await r.inbound(WEB, 'and now?');
+    expect(inPersonTurn).toMatchObject({ ok: false, error: expect.stringMatching(/^no scheduled run is going on/) });
+  });
+});
+
 describe('schedule edit over IPC', () => {
   it('changes only the fields given, keeps the id and history, and posts the updated card', async () => {
     const r = await rig();
@@ -1229,7 +1318,7 @@ describe('schedule edit over IPC: kind, session, target, machine', () => {
     } as never);
     try {
       const task = await added(r, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'df -h' });
-      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: '/srv/gw' });
+      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: '/srv/gw', session: 'new' });
 
       // Its directory is the gateway's, so it cannot go to box without one there.
       const kept = await r.call({ kind: 'schedule-edit', id: task.id, host: 'box' });
@@ -1238,12 +1327,12 @@ describe('schedule edit over IPC: kind, session, target, machine', () => {
       expect((missing as { error: string }).error).toBe('--cwd /nope is not a directory on box; nothing was stored');
       const ok = await r.call({ kind: 'schedule-edit', id: task.id, host: 'box', cwd: '/srv/box' });
       expect(ok.ok).toBe(true);
-      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: '/srv/box', host: 'box' });
+      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: '/srv/box', host: 'box', session: 'new' });
       expect(seen).toEqual(['test -d /nope', 'test -d /srv/box']);
 
       const home = await r.call({ kind: 'schedule-edit', id: task.id, host: 'gateway', cwd: os.tmpdir() });
       expect(home.ok).toBe(true);
-      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: os.tmpdir() });
+      expect(saved(r)[0]!['run']).toEqual({ kind: 'bash', command: 'df -h', timeoutMs: 600_000, cwd: os.tmpdir(), session: 'new' });
     } finally {
       vi.restoreAllMocks();
     }
@@ -1340,7 +1429,8 @@ describe('schedule runs: what the chat hears', () => {
     const task = await added(r, { kind: 'schedule-add', at: '+1h', bash: 'echo waited-output' });
     r.sent.length = 0;
     const resp = (await r.call({ kind: 'schedule-op', id: task.id, op: 'run', waitMs: 20_000 })) as { data: ScheduleOpResult };
-    expect(resp.data.run).toMatchObject({ status: 'ok', error: '', conversation: '' });
+    // A bash task given no --channel opens a topic per run, and the run names it.
+    expect(resp.data.run).toMatchObject({ status: 'ok', error: '', conversation: 'web#main#new1' });
     expect(resp.data.run!.took).not.toBe('');
     expect(resp.data.note).toBeUndefined();
     // The output still reached the conversation, as any run's does.

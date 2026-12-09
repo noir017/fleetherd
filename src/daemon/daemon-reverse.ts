@@ -53,6 +53,7 @@ const GATEWAY_QUERY_KINDS = {
   'schedule-list': true,
   'schedule-log': true,
   'schedule-op': true,
+  'schedule-fail': true,
   'reload-config': true,
   'pod-list': true,
   'pod-add': true,
@@ -95,6 +96,19 @@ type SkillRead = (typeof SKILL_READS)[number];
 
 function isSkillRead(action: Extract<IpcAction, { kind: 'skills' }>['action']): action is SkillRead {
   return (SKILL_READS as readonly string[]).includes(action);
+}
+
+/**
+ * Why a command that acts from a conversation cannot tell which one. An external MCP caller has no
+ * conversation of its own — only the topic it names — and seven calls in a row failed on the old
+ * "conversation expired?" before one passed a topic (2026-12).
+ */
+function noConversation(external: boolean): Error {
+  return new Error(
+    external
+      ? 'a call through the external MCP entrance has no conversation of its own: pass topic (like web:main/<id>, the topic this is for) or channel'
+      : 'cannot tell which conversation this came from (conversation expired?)'
+  );
 }
 
 /** Subset of DaemonContext used by DaemonReverse (narrow consumer port). */
@@ -251,6 +265,7 @@ export class DaemonReverse {
 
   async handleGatewayQuery(action: GatewayQuery, address: ConversationAddress): Promise<unknown> {
     const id = this.lastResolvedConversationId;
+    const external = this.lastResolvedExternal;
     switch (action.kind) {
       case 'voice-log': {
         const result: VoiceLogResult = {
@@ -271,7 +286,8 @@ export class DaemonReverse {
       case 'schedule-list':
       case 'schedule-log':
       case 'schedule-op':
-        return this.handleScheduleQuery(action, address, id);
+      case 'schedule-fail':
+        return this.handleScheduleQuery(action, address, id, external);
       case 'reload-config':
         return this.ctx.reloadAll().then((reload) => {
           if (!reload.ok) throw new Error(reload.summary);
@@ -308,21 +324,22 @@ export class DaemonReverse {
   }
 
   private async handleScheduleQuery(
-    action: Extract<GatewayQuery, { kind: 'schedule-add' | 'schedule-edit' | 'schedule-list' | 'schedule-log' | 'schedule-op' }>,
+    action: Extract<GatewayQuery, { kind: `schedule-${string}` }>,
     address: ConversationAddress,
-    caller: ConversationId | undefined
+    caller: ConversationId | undefined,
+    external: boolean
   ): Promise<unknown> {
     const schedules = this.requireSchedules();
     switch (action.kind) {
       case 'schedule-add': {
-        if (!caller) throw new Error('cannot tell which conversation this came from (conversation expired?)');
+        if (!caller) throw noConversation(external);
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
-        const { kind: _kind, channelId: _channel, ...input } = action;
-        return { task: await schedules.add(input, caller, { platform, address }) };
+        const { kind: _kind, channelId, ...input } = action;
+        return { task: await schedules.add(input, caller, { platform, address }, { channel: channelId !== undefined }) };
       }
       case 'schedule-edit': {
-        if (!caller) throw new Error('cannot tell which conversation this came from (conversation expired?)');
+        if (!caller) throw noConversation(external);
         const { kind: _kind, id: taskId, channelId, ...input } = action;
         if (channelId === undefined) return { task: await schedules.edit(taskId, input, caller) };
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
@@ -336,6 +353,9 @@ export class DaemonReverse {
       case 'schedule-op':
         if (action.op === 'run' && action.waitMs !== undefined) return schedules.runTask(action.id, caller, action.waitMs);
         return { task: schedules.op(action.id, action.op, caller) };
+      case 'schedule-fail':
+        if (!caller) throw noConversation(external);
+        return schedules.fail(caller, action.reason);
       default: {
         const _exhaustive: never = action;
         throw new Error(`unknown schedule query: ${JSON.stringify(_exhaustive)}`);
