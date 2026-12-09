@@ -177,14 +177,17 @@ either way. The keyword, filters, grouping, sort and group fold states are kept 
 its ⋯ holds Pause or Resume, Run now, Edit and Delete. Only **Scheduled** has this bar —
 **Sessions** does not — and the **+** in the side bar's head, which adds a task.
 
-A tap on a task opens **its page**: the schedule and the next run, how it runs (agent, model,
-session), its directory, where it posts, the whole prompt or command, and the same actions as
-buttons. The tags are edited there — the × removes one, and typing in **+ tag** and pressing Enter
-adds one. Below are its **Sessions**, the topics its runs opened that the web UI still has, and its
+A tap on a task opens **its page**. Its head says when it runs next and how the last run went, beside
+the same actions as buttons. A summary below lists the schedule, the next run, the agent and model
+(for a command: its machine, timeout, wake and notify rules), the session, where it posts — a tap
+opens that topic — the directory, the tags and the id; a daily task's summary also links to the topic
+it is using today. The tags are edited there — the × removes one, and typing in **+ tag** and
+pressing Enter adds one. The prompt is shown the way a chat message is, Markdown and all, folded to
+about twelve lines with **Show all** when it is longer; a command is shown as typed. Below is
 **Runs**, the last twenty with how each ended, how long it took, and an **Open** for the topic it
-posted into. Bash runs can be expanded inline to inspect their saved output tail, with a **Full
-log** link beside each row that opens the complete log file. A tap on a session or an Open goes to
-that topic.
+posted into; a task that has not run yet says so in one line, with its first run. Bash runs can be
+expanded inline to inspect their saved output tail, with a **Full log** link beside each row that
+opens the complete log file. On a phone the summary is one column and each run two lines.
 
 **+** opens an empty form for a new task, and **Edit** — on the page, or in the row's ⋯ — the same
 form filled from the task. It holds everything `schedule add` takes: what it runs (an agent prompt

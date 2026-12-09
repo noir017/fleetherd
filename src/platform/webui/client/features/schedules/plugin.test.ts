@@ -410,7 +410,10 @@ describe('features/schedules plugin', () => {
     expect(editor.element.querySelector('.fh-schedule-editor-head .fh-pill')?.textContent).toBe('启用');
     const sub = editor.element.querySelector<HTMLElement>('.fh-schedule-editor-sub')!;
     expect(sub.textContent).toMatch(/^下次 \S+ \d\d:\d\d（58分钟后） · 上次 成功 18分钟前$/);
-    expect(editor.element.querySelector('.fh-psub')?.textContent).toBe('每天 02:00 · coder · 每次新建会话 · 发送至 Main Workspace');
+    const kv = (key: string) => editor.element.querySelector(`.tp-kv [data-kv="${key}"] dd`)?.textContent?.replace(/\s+/g, ' ').trim();
+    expect(kv('when')).toBe('每天 02:00');
+    expect(kv('agent')).toBe('coder');
+    expect(kv('session')).toBe('每次新建会话');
     expect(editor.element.querySelector('.tp-body')?.classList.contains('is-code')).toBe(false);
 
     editor.dispose();
@@ -647,7 +650,7 @@ describe('features/schedules plugin', () => {
     }
   });
 
-  it('renders scheduled sessions and task detail sessions with shared wb-topic-swipe-wrap component, menus, swipe actions, and sub-agent folding', async () => {
+  it('renders scheduled sessions with the shared wb-topic-swipe-wrap component, menus, swipe actions and sub-agent folding, and a task page reaches them from its runs', async () => {
     const onStarTopic = vi.fn();
     const onEndTopic = vi.fn();
     const menuAction = vi.fn();
@@ -723,16 +726,11 @@ describe('features/schedules plugin', () => {
       menuBtn.click();
       expect(menuAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'sess-1' }));
 
-      // Task detail editor Sessions card also uses shared wb-topic-swipe-wrap + menu + click open.
-      const cardList = editor.element.querySelector<HTMLElement>('.tp-topics.wb-topics-list')!;
-      expect(cardList).not.toBeNull();
-      const cardWrap = cardList.querySelector<HTMLElement>('.wb-topic-swipe-wrap[data-swipe-wrap="sess-1"]')!;
-      expect(cardWrap).not.toBeNull();
-      cardWrap.querySelector<HTMLElement>('.wb-topic-row[data-topic="sess-1"]')!.click();
+      // The task page has no Sessions box of its own any more: each run row opens the run's topic.
+      expect(editor.element.querySelector('.tp-topics')).toBeNull();
+      expect(editor.element.querySelector('.wb-topic-swipe-wrap')).toBeNull();
+      editor.element.querySelector<HTMLButtonElement>('.fh-runs-table .tp-run-open[data-tp-topic="sess-1"]')!.click();
       expect(openTopic).toHaveBeenCalledWith('sess-1');
-
-      cardList.querySelector<HTMLButtonElement>('[data-rm="tp:sess-1"]')!.click();
-      expect(document.body.querySelector('.wb-topic-row-menu [data-menu-id="topics.testAction"]')).not.toBeNull();
     } finally {
       editor.dispose();
       view.dispose();

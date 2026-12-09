@@ -1,9 +1,25 @@
+import type { Page } from '@playwright/test';
 import { expect, loginViaUi, openRightView, test } from './fixtures.js';
 import { startGateway, type GatewayHandle } from './harness.js';
 import { seedTopics } from './seed.js';
 
 let gateway: GatewayHandle;
 let cookie = '';
+
+/** A task's page on a phone: the summary is one column and nothing on the page scrolls sideways. */
+async function expectPhoneTaskPage(page: Page): Promise<void> {
+  await page.locator('.wb-secondary .fh-schedules-view .sched-row').first().click();
+  await expect(page.locator('.fh-schedule-editor:visible .tp-kv')).toBeVisible();
+  const pageFit = await page.locator('.fh-schedule-editor:visible').evaluate((ed) => {
+    const kv = ed.querySelector<HTMLElement>('.tp-kv')!;
+    const body = ed.querySelector<HTMLElement>('.fh-schedule-editor-body')!;
+    return {
+      columns: getComputedStyle(kv).gridTemplateColumns.split(' ').length,
+      overflow: body.scrollWidth > body.clientWidth + 1,
+    };
+  });
+  expect(pageFit).toEqual({ columns: 1, overflow: false });
+}
 
 test.describe('wb2-sched schedules, history, and reviews alignment', () => {
   test.beforeAll(async () => {
@@ -63,7 +79,13 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     await expect(taskRow).toBeVisible();
     await taskRow.click();
     await expect(page.locator('.fh-schedule-editor .tp-view')).toBeVisible();
-    await expect(page.locator('.fh-schedule-editor .fh-psub')).toBeVisible();
+    // The page's head says when it runs next; the summary is label/value pairs, two to a line here.
+    await expect(page.locator('.fh-schedule-editor .fh-schedule-editor-sub')).toBeVisible();
+    await expect(page.locator('.fh-schedule-editor .tp-kv [data-kv="when"]')).toBeVisible();
+    const kvColumns = await page
+      .locator('.fh-schedule-editor .tp-kv')
+      .evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    expect(kvColumns).toBe(2);
     await expect(page.locator('.fh-schedule-editor .tp-prompt-card')).toBeVisible();
 
     await page.locator('.fh-schedule-editor .tp-acts--head [data-tp-act="edit"]').click();
@@ -154,5 +176,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     expect(titleFit.inside).toBe(true);
     const schedOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(schedOverflow).toBe(false);
+
+    await expectPhoneTaskPage(page);
   });
 });

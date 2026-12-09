@@ -346,6 +346,11 @@ export interface SchedulePanelTaskDetail extends SchedulePanelFormContext {
   };
   locked?: string;
   runs: SchedulePanelRun[];
+  /**
+   * An agent task's prompt as the transcript renders a message (web-markdown.ts), added by the web UI
+   * room rather than the daemon: rendering for this page is the page's adapter's job.
+   */
+  promptHtml?: string;
 }
 
 export interface SchedulePanelEdit {

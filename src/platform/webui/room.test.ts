@@ -25,6 +25,7 @@ import {
   PAGE_MAX_LIMIT,
   SYNC_WINDOW_MESSAGES,
   WebRoom,
+  withPromptHtml,
   type DownloadStore,
   type Kept,
   type KeptDownload,
@@ -3195,6 +3196,21 @@ describe('WebRoom: the scheduled-task panel', () => {
     expect(await room.scheduleAdd({ prompt: 'x', target: { channel: 'tg:-100/7' } })).toEqual(off);
   });
 
+  it('renders an agent prompt as the transcript renders a message, escaped, and leaves a command alone', () => {
+    const base: SchedulePanelTaskDetail = {
+      ...FORM,
+      task,
+      fields: { name: 'n', cron: '0 8 * * *', tz: 'Asia/Shanghai', prompt: '<img src=x onerror=alert(1)> **now**', target: 'web:main/t1' },
+      runs: [],
+    };
+    const html = withPromptHtml(base).promptHtml ?? '';
+    expect(html).toContain('<strong>now</strong>');
+    expect(html).toContain('&lt;img');
+    expect(html).not.toContain('<img');
+    const bash: SchedulePanelTaskDetail = { ...base, task: { ...task, kind: 'bash' }, fields: { ...base.fields, prompt: undefined, command: '**ls**' } };
+    expect(withPromptHtml(bash).promptHtml).toBeUndefined();
+  });
+
   it("forwards a task's page and an edit, and names a task that is not there", async () => {
     const { room } = attached();
     const page: SchedulePanelTaskDetail = {
@@ -3220,10 +3236,12 @@ describe('WebRoom: the scheduled-task panel', () => {
       },
     });
 
-    expect(room.scheduleDetail('a1b2c3')).toEqual({ ok: true, detail: page });
+    // The page is handed the prompt rendered as the transcript renders a message, beside its source.
+    const shown = { ...page, promptHtml: '<p>p</p>' };
+    expect(room.scheduleDetail('a1b2c3')).toEqual({ ok: true, detail: shown });
     expect(room.scheduleDetail('ffff00')).toEqual({ ok: false, error: 'no scheduled task #ffff00' });
     expect(room.scheduleForm()).toEqual({ ok: true, form: FORM });
-    expect(await room.scheduleEdit('a1b2c3', { model: null })).toEqual({ ok: true, detail: page, tasks: [task] });
+    expect(await room.scheduleEdit('a1b2c3', { model: null })).toEqual({ ok: true, detail: shown, tasks: [task] });
     expect(edits).toEqual([['a1b2c3', { model: null }]]);
 
     // "Posts to": one of this page's topics becomes its lane, as --channel would name it; any other
