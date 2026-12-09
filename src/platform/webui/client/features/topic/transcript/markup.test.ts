@@ -145,7 +145,7 @@ describe('markup helpers', () => {
     expect(launchFolded).toContain('data-launch-unfold="workdir">');
   });
 
-  it('renders stuck failedActions and drops buttons/view links on history messages', () => {
+  it('renders stuck failedActions, drops buttons on history messages, and keeps a view the server restored', () => {
     const failed: TranscriptMessage = {
       id: 'p:n1',
       own: true,
@@ -186,7 +186,8 @@ describe('markup helpers', () => {
       btwLineMarkup: () => ({ cls: '', h: '' }),
     });
     expect(hist.cls).toContain('hist');
-    expect(hist.h).not.toContain('data-view=');
+    // `view` on an earlier run's message means its file survived the restart (WebRoom.useDownloads).
+    expect(hist.h).toContain('data-view="/v/a.png"');
     expect(hist.h).not.toContain('data-btn=');
   });
 });

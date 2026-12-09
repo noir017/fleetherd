@@ -425,8 +425,9 @@ marked **Side question** with a dashed rail.
 
 **Pictures.** Paste a screenshot (Ctrl-V) or attach one and it shows as a thumbnail in the
 composer, with an × to take it back off the message. Once sent, your message shows it too, and a
-tap fills the screen with it. The daemon keeps that copy only while it is running: after a
-restart, a message from before it keeps the picture's name but not the picture.
+tap fills the screen with it. The gateway keeps that copy on its disk, so the picture is still
+there after a restart — for 30 days, among the newest 200 files the page has shown. Past either, the
+message keeps the picture's name but not the picture.
 
 A picture over 300 KB is shrunk in the browser before it is sent: it is fitted to about 3.1
 megapixels — 2048×1536 at 4:3, which is what a model can use of a photo, with a 4096 px cap on
@@ -444,8 +445,8 @@ code blocks; anything else opens in a code view with syntax highlighting and lin
 on a phone — a browser that could not load the editor shows the same text plain. An `.html` or
 `.svg` file is shown as its source and is never run. A file over 512 KB shows its first 512 KB and says so, and the **Download** link
 in the window's bar fetches the whole file. PDFs, office documents and other binary files have no
-preview and stay downloads. Like the download link, preview works only until the daemon restarts;
-a message from before a restart keeps the plain download link.
+preview and stay downloads. Preview lasts as long as the download link does — through restarts,
+for 30 days; once the file is gone, the message keeps a plain link.
 
 **An agent reading a file the page shows.** The page's file links (`…/f/<id>`) sit behind its
 login — and, deployed, behind whatever access proxy guards the page — so an agent that runs `curl`
@@ -454,7 +455,8 @@ onto the agent's own machine (a host's agent gets it on that host), and prints w
 default the attachments directory, or `-o <path>`. It reaches only a file shown in that topic, a
 topic it sits under, or a sub-task it opened — one the agent sent there, a picture you sent, or a
 link you pasted into a message, never one an agent merely quoted — up to the attachment size limit
-(25 MB). Like the links themselves, it works until the daemon restarts.
+(25 MB). Like the links themselves, it keeps working across restarts, for 30 days after the file
+was sent and among the page's newest 200 files.
 
 **Built for a bad connection.** Replies are sent when they settle rather than on
 every keystroke of the stream, everything on the wire is compressed, and a dropped

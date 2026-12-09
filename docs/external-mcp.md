@@ -50,7 +50,8 @@ Four tools, and only the ones listed for it:
   sent there, a picture you sent or a link you pasted, never a link an agent merely printed. Text up
   to about 100 KB comes back as text; anything else as an MCP embedded resource (binary as a base64
   `blob`), up to 5 MB. Like every tool it is listed per caller, and it needs no `trusted`: it only
-  reads, and only in topics the caller already follows. Links stop working when the gateway restarts.
+  reads, and only in topics the caller already follows. A link keeps working across gateway restarts for
+  30 days, among the page's newest 200 files.
 - **`tasks`** — sub-tasks, one `action` at a time:
 
   | action | what it does |

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -6,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { MessageNotEditableError } from '../../core/outbound-errors.js';
 import { PAGE_SIZE, PAGE_SIZE_MAX, WORKDIR_PAGE_SIZE_MAX, resolvePageSize } from '../../core/paging.js';
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
-import { createWebuiAdapter, diskTranscriptStore, diskUploadStore } from './index.js';
+import { KEEP_DOWNLOADS_MS, createWebuiAdapter, diskDownloadStore, diskTranscriptStore, diskUploadStore } from './index.js';
 import { CHANNEL, WebRoom, type Kept } from './room.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import type { PlatformAdapter } from '../adapter.js';
@@ -321,7 +322,8 @@ describe('webui adapter: outbound', () => {
     expect(md?.view).toBe(md?.url.replace(/^f\//, 'view/'));
     expect(pdf?.name).toBe('report.pdf');
     expect(pdf?.view).toBeUndefined();
-    // And not carried across a restart, whose download table no longer knows the token.
+    // Not read back from the transcript file: whether the token is still served is the kept
+    // download table's to say, and the room puts `view` back once it has (WebRoom.useDownloads).
     const restored = diskTranscriptStore(path.dirname(at)).load().get(address.thread ?? '') ?? [];
     expect(restored[0]?.msg.file).toEqual({ name: 'plan.md', url: md?.url });
   });
@@ -362,14 +364,26 @@ describe('webui adapter: where the operator\'s pictures and the agent\'s files a
     expect(fs.existsSync(file)).toBe(false);
   });
 
-  it('starts empty: what an earlier run kept, no download table can reach any more', async () => {
+  it('no longer empties its directory when built: the kept download table decides what stays', async () => {
     const at = path.join(dir, 'uploads');
     const first = diskUploadStore(at);
     const { path: file, ready } = first.save('a.png', 'AAAA');
     await ready;
-    expect(fs.existsSync(file)).toBe(true);
     diskUploadStore(at);
-    expect(fs.existsSync(at)).toBe(false);
+    expect(fs.existsSync(file)).toBe(true);
+  });
+
+  it('writes under a part name and renames once whole, so a killed write never leaves a short file under a kept name', async () => {
+    const at = path.join(dir, 'uploads');
+    const store = diskUploadStore(at);
+    const { path: file, ready } = store.save('shot.png', Buffer.from('picture bytes').toString('base64'));
+    // The name the table holds does not exist until the bytes are all there.
+    expect(fs.existsSync(file)).toBe(false);
+    await ready;
+    const source = path.join(dir, 'report.md');
+    fs.writeFileSync(source, '# report');
+    const copy = await store.copy(source);
+    expect(fs.readdirSync(at).sort()).toEqual([path.basename(file), path.basename(copy)].sort());
   });
 
   it('settles `ready` even when the write fails, so a download waiting on it is answered', async () => {
@@ -401,6 +415,132 @@ describe('webui adapter: where the operator\'s pictures and the agent\'s files a
     await expect(store.copy(path.join(dir, 'gone.pdf'))).rejects.toThrow(/ENOENT/);
     await expect(store.copy(dir)).rejects.toThrow();
     expect(fs.readdirSync(at)).toEqual([]);
+  });
+});
+
+describe('webui adapter: the kept download table', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const NOW = 1_800_000_000_000;
+  const T1 = 'a'.repeat(32);
+  const T2 = 'b'.repeat(32);
+  const T3 = 'c'.repeat(32);
+  let uploads = '';
+  let table = '';
+  beforeEach(() => {
+    uploads = path.join(dir, 'uploads');
+    table = path.join(dir, 'downloads.json');
+    fs.mkdirSync(uploads, { mode: 0o700 });
+  });
+  /** A file in the upload directory under a name `diskUploadStore` would give it. */
+  const kept = (name: string, bytes = 'bytes'): string => {
+    fs.writeFileSync(path.join(uploads, name), bytes, { mode: 0o600 });
+    return name;
+  };
+  const uuid = (n: number, ext = ''): string => `${String(n).repeat(8)}-1111-2222-3333-444444444444${ext}`;
+  const writeTable = (files: unknown[]): void => fs.writeFileSync(table, JSON.stringify({ v: 1, files }));
+  const store = (): ReturnType<typeof diskDownloadStore> => diskDownloadStore(table, uploads, () => NOW);
+
+  it('writes only what names a file in its directory, owner-only, and reads it back in order', () => {
+    const a = kept(uuid(1, '.png'));
+    const b = kept(uuid(2));
+    store().save([
+      { token: T2, path: path.join(uploads, b), name: 'report.md', at: NOW - DAY },
+      { token: T1, path: path.join(uploads, a), name: 'shot.png', at: NOW },
+      // Not one of the upload store's: never written, so never read back as one.
+      { token: T3, path: path.join(dir, 'elsewhere.txt'), name: 'x.txt', at: NOW },
+    ]);
+    expect(fs.statSync(table).mode & 0o777).toBe(0o600);
+    expect(fs.existsSync(`${table}.tmp`)).toBe(false);
+    expect(store().load()).toEqual([
+      { token: T2, path: path.join(uploads, b), name: 'report.md', at: NOW - DAY },
+      { token: T1, path: path.join(uploads, a), name: 'shot.png', at: NOW },
+    ]);
+  });
+
+  it('drops a file past 30 days, and deletes it', () => {
+    const old = kept(uuid(1));
+    const young = kept(uuid(2));
+    writeTable([
+      { token: T1, file: old, name: 'old.md', at: NOW - KEEP_DOWNLOADS_MS - 1 },
+      { token: T2, file: young, name: 'young.md', at: NOW - KEEP_DOWNLOADS_MS + DAY },
+    ]);
+    expect(store().load().map((k) => k.token)).toEqual([T2]);
+    expect(fs.readdirSync(uploads)).toEqual([young]);
+  });
+
+  it('drops an entry whose file is gone', () => {
+    writeTable([{ token: T1, file: uuid(1), name: 'gone.md', at: NOW }]);
+    expect(store().load()).toEqual([]);
+  });
+
+  it('never follows an entry out of its directory, and never deletes what a link points at', () => {
+    const outside = path.join(dir, 'secret.txt');
+    fs.writeFileSync(outside, 'not the gateway\'s');
+    const link = uuid(1);
+    fs.symlinkSync(outside, path.join(uploads, link));
+    writeTable([
+      { token: T1, file: link, name: 'secret.txt', at: NOW },
+      { token: T2, file: '../secret.txt', name: 'secret.txt', at: NOW },
+      { token: T3, file: `/${uuid(3)}`, name: 'x', at: NOW },
+    ]);
+    expect(store().load()).toEqual([]);
+    // The link is removed as a stray; the file it named is untouched.
+    expect(fs.readdirSync(uploads)).toEqual([]);
+    expect(fs.readFileSync(outside, 'utf8')).toBe('not the gateway\'s');
+  });
+
+  it.each([
+    ['torn JSON', '{ "v": 1, "files": ['],
+    ['another shape', '[]'],
+    ['another version', JSON.stringify({ v: 2, files: [] })],
+  ])('starts empty from a table that is %s, and clears the directory, without throwing', (_label, text) => {
+    kept(uuid(1));
+    fs.writeFileSync(table, text);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(store().load()).toEqual([]);
+      expect(errors).toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+    expect(fs.readdirSync(uploads)).toEqual([]);
+  });
+
+  it('passes over a malformed entry and keeps the rest', () => {
+    const good = kept(uuid(1));
+    const other = kept(uuid(2));
+    writeTable([
+      'not an entry',
+      { token: 'short', file: other, name: 'x', at: NOW },
+      { token: T2, file: other, name: '', at: NOW },
+      { token: T3, file: other, name: 'x', at: 'yesterday' },
+      { token: T1, file: good, name: 'good.md', at: NOW },
+      // The same token or the same file twice: the first one stands.
+      { token: T1, file: other, name: 'again.md', at: NOW },
+      { token: T2, file: good, name: 'again.md', at: NOW },
+    ]);
+    expect(store().load()).toEqual([{ token: T1, path: path.join(uploads, good), name: 'good.md', at: NOW }]);
+    expect(fs.readdirSync(uploads)).toEqual([good]);
+  });
+
+  it('removes files no entry names, a killed write\'s part among them — and never takes a part for a file', () => {
+    const named = kept(uuid(1, '.png'));
+    kept(uuid(2));
+    // What a write killed before its rename leaves: the part, and an entry whose file never arrived.
+    fs.writeFileSync(path.join(uploads, '.part-5f0c9d3e-1111-2222-3333-444444444444'), 'half a pic');
+    writeTable([
+      { token: T1, file: named, name: 'shot.png', at: NOW },
+      { token: T2, file: uuid(3, '.png'), name: 'half.png', at: NOW },
+      { token: T3, file: '.part-5f0c9d3e-1111-2222-3333-444444444444', name: 'half.png', at: NOW },
+    ]);
+    expect(store().load().map((k) => k.token)).toEqual([T1]);
+    expect(fs.readdirSync(uploads)).toEqual([named]);
+  });
+
+  it('has nothing to serve and nothing to sweep when the directory was never made', () => {
+    fs.rmSync(uploads, { recursive: true });
+    writeTable([{ token: T1, file: uuid(1), name: 'x.md', at: NOW }]);
+    expect(store().load()).toEqual([]);
   });
 });
 
@@ -539,5 +679,93 @@ describe('webui adapter: where a topic keeps its transcript', () => {
     const third = adapter();
     const history = await third.fetchHistory!(where, { limit: 10 });
     expect(history.map((m) => m.content)).toEqual(['said in the second run']);
+  });
+});
+
+describe('webui adapter: files outlive a restart', () => {
+  const freePort = (): Promise<number> =>
+    new Promise((resolve, reject) => {
+      const probe = net.createServer();
+      probe.once('error', reject);
+      probe.listen(0, '127.0.0.1', () => {
+        const addr = probe.address();
+        probe.close(() => resolve(typeof addr === 'object' && addr ? addr.port : 0));
+      });
+    });
+  const served = (port: number): PlatformAdapter =>
+    createWebuiAdapter({ ...WebuiConfigSchema.parse({ type: 'webui', token: 'secret' }), id: 'webui', host: '127.0.0.1', port });
+  const signIn = async (base: string): Promise<string> => {
+    const res = await fetch(`${base}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: 'secret' }),
+    });
+    return (res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+  };
+
+  it('opens what the person and the agent sent before it, and hands it to fetch-file only where it is shown', async () => {
+    const port = await freePort();
+    const base = `http://127.0.0.1:${port}`;
+    const first = served(port);
+    await first.start();
+    const address = await somewhere(first);
+    const elsewhere = await somewhere(first);
+    let before: Array<{ name?: string; url: string }> = [];
+    try {
+      const cookie = await signIn(base);
+      const sent = await fetch(`${base}/api/send`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({
+          topic: address.thread,
+          text: 'look at this',
+          files: [{ name: 'shot.png', mime: 'image/png', data: Buffer.from('png bytes').toString('base64') }],
+        }),
+      });
+      expect(sent.status).toBe(202);
+      const source = path.join(dir, 'plan.md');
+      fs.writeFileSync(source, '# the plan');
+      await first.sendFile(address, { path: source, name: 'plan.md' });
+      fs.rmSync(source);
+      before = (await first.fetchHistory!(address, {})).flatMap((m) => m.attachments ?? []);
+      // Served once here too, which also waits out the picture's write.
+      for (const a of before) expect((await fetch(`${base}/${a.url}`, { headers: { cookie } })).status).toBe(200);
+    } finally {
+      await first.stop();
+    }
+    expect(before.map((a) => a.name)).toEqual(['shot.png', 'plan.md']);
+    expect(fs.statSync(path.join(dir, 'webui-downloads-webui.json')).mode & 0o777).toBe(0o600);
+
+    // Another port, so no pooled connection to the first server is picked up again.
+    const port2 = await freePort();
+    const base2 = `http://127.0.0.1:${port2}`;
+    const second = served(port2);
+    await second.start();
+    try {
+      const cookie = await signIn(base2);
+      const bodies: string[] = [];
+      for (const a of before) {
+        const res = await fetch(`${base2}/${a.url}`, { headers: { cookie } });
+        expect(res.status).toBe(200);
+        bodies.push(await res.text());
+      }
+      expect(bodies).toEqual(['png bytes', '# the plan']);
+      // The reader comes back with the file it reads.
+      const snap = (await (await fetch(`${base2}/api/topic?t=${address.thread}`, { headers: { cookie } })).json()) as {
+        messages: Array<{ file?: { name: string; url: string; view?: string } }>;
+      };
+      const plan = snap.messages.find((m) => m.file?.name === 'plan.md')?.file;
+      expect(plan?.view).toBe(plan?.url.replace(/^f\//, 'view/'));
+      expect((await fetch(`${base2}/${plan?.view}`, { headers: { cookie } })).status).toBe(200);
+      // What fetch-file and the external fetch_file both call: the topic that shows it gets it,
+      // a topic that does not is refused exactly as before.
+      for (const a of before) {
+        const token = a.url.slice(2);
+        await expect(second.readPublishedFile!(address, token, 1 << 20)).resolves.toMatchObject({ name: a.name });
+        await expect(second.readPublishedFile!(elsewhere, token, 1 << 20)).resolves.toBeUndefined();
+      }
+    } finally {
+      await second.stop();
+    }
   });
 });

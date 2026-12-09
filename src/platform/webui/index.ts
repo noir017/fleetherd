@@ -43,7 +43,9 @@ import {
   TopicStore,
   WebRoom,
   webMessageHtml,
+  type DownloadStore,
   type Kept,
+  type KeptDownload,
   type TranscriptStore,
   type UploadStore,
   type WebuiInstance,
@@ -175,9 +177,12 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
   // The page is never without a room to be in, including on a brand-new install.
   topics.current();
   const room = new WebRoom(instance, topics);
-  room.useUploads(diskUploadStore(path.join(configDir(), `webui-uploads-${instance.id}`)));
+  const uploads = path.join(configDir(), `webui-uploads-${instance.id}`);
+  room.useUploads(diskUploadStore(uploads));
   // Before anything can attach: a page that connects first would be handed an empty topic.
   room.useTranscripts(diskTranscriptStore(path.join(configDir(), `webui-transcripts-${instance.id}`)));
+  // After the transcripts: a kept file is served only while a restored message still shows it.
+  room.useDownloads(diskDownloadStore(path.join(configDir(), `webui-downloads-${instance.id}.json`), uploads));
   // Owned here because both ends of it are wired here: the server feeds it (a pane attaches on
   // every proxied handshake) and the room reads it (the switcher's terminal marker). Given the
   // command up front, since whether a session can be ended at all decides whether the page
@@ -242,49 +247,204 @@ function describe(instance: WebuiInstance): Pick<PlatformAdapter, 'platform' | '
 
 /**
  * The operator's own pictures and the agent's sent files, on disk, so the page can serve them from a
- * copy of its own (room.ts `UploadStore`).
+ * copy of its own (room.ts `UploadStore`). Per instance and beside its topic file, for the reason that
+ * file is per instance.
  *
- * Emptied when the adapter is built. The only thing that names these files is the download table,
- * which lives in memory, so after a restart nothing can reach them and they would only pile up.
- * Per instance and beside its topic file, for the reason that file is per instance.
+ * Not emptied at start any more: the download table naming these files is kept too
+ * (`diskDownloadStore`), and its `load` removes whatever in here it does not name.
  *
- * The browser's file name is never part of the path, only its extension — which `inlineImageType`
- * has already matched against its closed list before anything reaches here. A copy of the agent's
- * file takes no part of its name at all: the download is served under `Download.name`, not this.
+ * Every file is written under a temporary name (`PART_PREFIX`) and renamed once whole, so a daemon
+ * killed mid-write leaves a part the next start removes — never a file under a name the table could
+ * hold, served short. The browser's file name is never part of the path, only its extension — which
+ * `inlineImageType` has already matched against its closed list before anything reaches here. A copy
+ * of the agent's file takes no part of its name at all: the download is served under `Download.name`.
  */
 export function diskUploadStore(dir: string): UploadStore {
-  fs.rmSync(dir, { recursive: true, force: true });
-  const failed = (what: string) => (e: unknown) =>
+  const failed = (what: string, e: unknown): void =>
     console.error(`[webui] could not ${what}: ${e instanceof Error ? e.message : e}`);
+  const part = (): string => path.join(dir, `${PART_PREFIX}${randomUUID()}`);
   return {
     save(name, base64) {
       const file = path.join(dir, `${randomUUID()}${/\.[a-z0-9]+$/i.exec(name)?.[0]?.toLowerCase() ?? ''}`);
+      const tmp = part();
       // Decoded inside the chain, not before it, so a large screenshot is not turned back into bytes
       // on the request that is still waiting for its 202.
       const ready = fs.promises
         .mkdir(dir, { recursive: true, mode: 0o700 })
-        .then(() => fs.promises.writeFile(file, Buffer.from(base64, 'base64'), { mode: 0o600 }))
-        .catch(failed(`keep ${name} for the transcript`));
+        .then(() => fs.promises.writeFile(tmp, Buffer.from(base64, 'base64'), { mode: 0o600 }))
+        .then(() => fs.promises.rename(tmp, file))
+        .catch(async (e: unknown) => {
+          await fs.promises.rm(tmp, { force: true }).catch(() => {});
+          failed(`keep ${name} for the transcript`, e);
+        });
       return { path: file, ready };
     },
     async copy(source) {
       const file = path.join(dir, randomUUID());
+      const tmp = part();
       await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
       try {
-        await fs.promises.copyFile(source, file);
+        await fs.promises.copyFile(source, tmp);
         // copyFile gives the copy the source's mode, and the agent's file may well be 0644.
-        await fs.promises.chmod(file, 0o600);
+        await fs.promises.chmod(tmp, 0o600);
+        await fs.promises.rename(tmp, file);
       } catch (e) {
-        // Half a file is worse than none: nothing would ever name it to delete it.
-        await fs.promises.rm(file, { force: true });
+        await fs.promises.rm(tmp, { force: true });
         throw e;
       }
       return file;
     },
     discard(file) {
-      fs.promises.rm(file, { force: true }).catch(failed(`delete ${file}`));
+      fs.promises.rm(file, { force: true }).catch((e: unknown) => failed(`delete ${file}`, e));
     },
   };
+}
+
+/** The name a file is written under until it is whole. Never matches `KEPT_NAME`, so no table can hold it. */
+const PART_PREFIX = '.part-';
+/** A name `diskUploadStore` gives a finished file: a UUID, and the extension `save` keeps. */
+const KEPT_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.[a-z0-9]+)?$/;
+/** A download token as `WebRoom.publish` mints it. */
+const KEPT_TOKEN = /^[0-9a-f]{32}$/;
+/** How long a kept file outlives the run that published it, counted from when it was published. */
+export const KEEP_DOWNLOADS_MS = 30 * 24 * 60 * 60 * 1000;
+/** How far ahead of the clock a kept entry may claim to be from; past it the entry is not one. */
+const KEPT_SKEW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The download table, on disk (room.ts `DownloadStore`), naming files in `dir` — the upload store's
+ * directory — by name alone. `0600`, written to a temporary name and renamed.
+ *
+ * Its content is untrusted input (README "Files outlive a restart"): an entry survives `load` only as a
+ * regular file directly in `dir` after `realpath`, younger than `KEEP_DOWNLOADS_MS`; an unreadable table
+ * is an empty one, never a throw. Then everything in `dir` no surviving entry names is removed.
+ */
+export function diskDownloadStore(file: string, dir: string, now: () => number = Date.now): DownloadStore {
+  const failed = (what: string, e: unknown): void =>
+    console.error(`[webui] could not ${what}: ${e instanceof Error ? e.message : e}`);
+  return {
+    load() {
+      try {
+        return loadKeptDownloads(file, dir, now());
+      } catch (e) {
+        failed(`read the kept download table ${file}`, e);
+        return [];
+      }
+    },
+    save(entries) {
+      const files = [];
+      for (const e of entries) {
+        const name = path.relative(dir, e.path);
+        if (KEPT_NAME.test(name)) files.push({ token: e.token, file: name, name: e.name, at: e.at });
+      }
+      const tmp = `${file}.tmp`;
+      try {
+        fs.writeFileSync(tmp, JSON.stringify({ v: 1, files }), { mode: 0o600 });
+        fs.renameSync(tmp, file);
+      } catch (e) {
+        failed(`keep the download table ${file}`, e);
+      }
+    },
+  };
+}
+
+function loadKeptDownloads(file: string, dir: string, now: number): KeptDownload[] {
+  const rows = readKeptTable(file);
+  let real: string;
+  try {
+    real = fs.realpathSync(dir);
+  } catch {
+    // No directory: nothing to serve, and nothing to sweep.
+    return [];
+  }
+  const out: KeptDownload[] = [];
+  const names = new Set<string>();
+  const tokens = new Set<string>();
+  const dropped = { malformed: 0, missing: 0, expired: 0 };
+  for (const row of rows) {
+    const k = parseKeptDownload(row);
+    if (!k || names.has(k.file) || tokens.has(k.token)) {
+      dropped.malformed += 1;
+      continue;
+    }
+    const full = path.join(dir, k.file);
+    if (!isKeptFile(full, real)) {
+      dropped.missing += 1;
+      continue;
+    }
+    // Left out of `names`, so the sweep below deletes it.
+    if (now - k.at > KEEP_DOWNLOADS_MS || k.at - now > KEPT_SKEW_MS) {
+      dropped.expired += 1;
+      continue;
+    }
+    names.add(k.file);
+    tokens.add(k.token);
+    out.push({ token: k.token, path: full, name: k.name, at: k.at });
+  }
+  const swept = sweepUploads(dir, names);
+  if (dropped.malformed + dropped.missing + dropped.expired + swept > 0) {
+    console.log(
+      `[webui] kept ${out.length} file(s) from the last run; dropped ${dropped.expired} expired, ${dropped.missing} missing ` +
+        `and ${dropped.malformed} malformed entries; removed ${swept} file(s) no entry names`
+    );
+  }
+  return out;
+}
+
+/** The table's rows, or none — logged — when it is not a table this build wrote. A missing file is a first start. */
+function readKeptTable(file: string): unknown[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.error(`[webui] could not read the kept download table ${file}: ${e instanceof Error ? e.message : e}; starting empty`);
+    }
+    return [];
+  }
+  try {
+    const raw = JSON.parse(text) as { v?: unknown; files?: unknown } | null;
+    if (raw?.v === 1 && Array.isArray(raw.files)) return raw.files as unknown[];
+  } catch {
+    /* reported below */
+  }
+  console.error(`[webui] the kept download table ${file} is not one this build reads; starting empty`);
+  return [];
+}
+
+function parseKeptDownload(row: unknown): { token: string; file: string; name: string; at: number } | null {
+  const r = row as { token?: unknown; file?: unknown; name?: unknown; at?: unknown } | null;
+  if (!r || typeof r !== 'object') return null;
+  const { token, file, name, at } = r;
+  if (typeof token !== 'string' || !KEPT_TOKEN.test(token)) return null;
+  if (typeof file !== 'string' || !KEPT_NAME.test(file)) return null;
+  if (typeof name !== 'string' || name === '' || name.length > 1024) return null;
+  if (typeof at !== 'number' || !Number.isFinite(at)) return null;
+  return { token, file, name, at };
+}
+
+/** A regular file itself (not a link to one), directly in the directory `real` resolves to. */
+function isKeptFile(full: string, real: string): boolean {
+  try {
+    return fs.lstatSync(full).isFile() && path.dirname(fs.realpathSync(full)) === real;
+  } catch {
+    return false;
+  }
+}
+
+/** Remove everything in `dir` but `keep`; a link is removed, never what it points at. Returns how many. */
+function sweepUploads(dir: string, keep: ReadonlySet<string>): number {
+  let swept = 0;
+  for (const name of fs.readdirSync(dir)) {
+    if (keep.has(name)) continue;
+    try {
+      fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+      swept += 1;
+    } catch (e) {
+      console.error(`[webui] could not remove ${name} from ${dir}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  return swept;
 }
 
 /**
@@ -483,8 +643,8 @@ function parseKept(value: unknown): Kept | null {
       buttons: [],
       reactions: Array.isArray(reactions) ? reactions.filter((r): r is string => typeof r === 'string') : [],
       ...(q ? { quote: q } : {}),
-      // Not `view`, for the reason `buttons` is emptied: the reader is answered from the download
-      // table, which died with the run that minted the token, so it could only open onto a 404.
+      // Not `view`: the reader is answered from the download table, and whether this token is still in
+      // it is decided after the transcripts are read — `WebRoom.useDownloads` puts it back if it is.
       ...(f ? { file: f } : {}),
       ...(typeof nonce === 'string' ? { nonce } : {}),
       // The kinds the page draws differently, restored across a restart so the marking — and a

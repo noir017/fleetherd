@@ -157,7 +157,7 @@ export class ExternalCalls {
     const file = await adapter.readPublishedFile(place.at.address, action.file, Math.min(MAX_EXTERNAL_FILE_BYTES, maxDownloadBytes));
     if (!file) {
       throw new Error(
-        `no file f/${action.file} is shown in ${action.topic}, a topic it sits under, or a sub-task under it; links stop working when the gateway restarts`
+        `no file f/${action.file} is shown in ${action.topic}, a topic it sits under, or a sub-task under it; a link lasts 30 days, among the page's newest 200 files`
       );
     }
     console.log(`[external-mcp] ${caller.name}: fetched f/${action.file} (${file.bytes.length} bytes) from ${action.topic}`);

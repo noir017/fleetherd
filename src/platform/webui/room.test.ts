@@ -25,7 +25,9 @@ import {
   PAGE_MAX_LIMIT,
   SYNC_WINDOW_MESSAGES,
   WebRoom,
+  type DownloadStore,
   type Kept,
+  type KeptDownload,
   type TranscriptStore,
   type UploadStore,
   type WebuiInstance,
@@ -1386,6 +1388,167 @@ describe('WebRoom: a topic keeps its transcript across a restart', () => {
 
     expect([...disk.kept.keys()]).toEqual([topic]);
     expect(syncOf(room, topic).messages.map((m) => m.html)).toEqual(['<p>x</p>']);
+  });
+});
+
+describe('WebRoom: the files a transcript shows are kept across a restart', () => {
+  const memoryTranscripts = (): TranscriptStore & { kept: Map<string, Kept[]> } => {
+    const kept = new Map<string, Kept[]>();
+    return {
+      kept,
+      load: () => new Map([...kept].map(([k, v]) => [k, structuredClone(v)])),
+      save: (topicId, messages) => (kept.set(topicId, structuredClone(messages)), Promise.resolve()),
+      saveNow: (topicId, messages) => void kept.set(topicId, structuredClone(messages)),
+      drop: (topicId) => void kept.delete(topicId),
+    };
+  };
+  const memoryDownloads = (): DownloadStore & { kept: KeptDownload[]; saves: number } => {
+    const store = {
+      kept: [] as KeptDownload[],
+      saves: 0,
+      load: () => structuredClone(store.kept),
+      save: (entries: KeptDownload[]) => {
+        store.saves += 1;
+        store.kept = structuredClone(entries);
+      },
+    };
+    return store;
+  };
+  const memoryUploads = (): UploadStore & { discarded: string[] } => {
+    let n = 0;
+    const discarded: string[] = [];
+    return {
+      discarded,
+      save: (name) => ({ path: `/uploads/${++n}-${name}`, ready: Promise.resolve() }),
+      copy: async () => `/uploads/copy-${++n}`,
+      discard: (p) => void discarded.push(p),
+    };
+  };
+  interface Disks {
+    file: string;
+    transcripts: ReturnType<typeof memoryTranscripts>;
+    downloads: ReturnType<typeof memoryDownloads>;
+    uploads: ReturnType<typeof memoryUploads>;
+  }
+  const disks = (): Disks => ({
+    file: path.join(dir, `topics-${Math.random()}.json`),
+    transcripts: memoryTranscripts(),
+    downloads: memoryDownloads(),
+    uploads: memoryUploads(),
+  });
+  /** One run of the gateway over the same stores, wired in the order `index.ts` wires them. */
+  const run = (d: Disks): WebRoom => {
+    const room = new WebRoom(instance(), new TopicStore(d.file));
+    room.useUploads(d.uploads);
+    room.useTranscripts(d.transcripts);
+    room.useDownloads(d.downloads);
+    return room;
+  };
+  const syncOf = (room: WebRoom, topic: string): Extract<WebEvent, { t: 'sync' }> => {
+    const seen: Seen[] = [];
+    room.subscribe(topic, (id, ev) => seen.push({ id, ev }));
+    return seen[0]!.ev as Extract<WebEvent, { t: 'sync' }>;
+  };
+  const tokenOf = (url: string): string => url.slice(2);
+  const lastOwnHtml = (room: WebRoom, topic: string): string =>
+    [...syncOf(room, topic).messages].reverse().find((m) => m.own)?.html ?? '';
+
+  it('serves after a restart what a restored message shows, gives a readable file its reader back, and lets the rest go', async () => {
+    const d = disks();
+    const before = run(d);
+    const topic = before.topics.create('files').id;
+    const other = before.topics.create('another').id;
+    // A picture the person sent: shown by their own message's <img>.
+    before.submit({ topic, text: 'see', files: [{ name: 'shot.png', mime: 'image/png', data: 'iVBORw0K' }] });
+    const picture = /src="(f\/[0-9a-f]{32})"/.exec(lastOwnHtml(before, topic))?.[1] ?? '';
+    // Files the agent sent: a report the reader can open, and a PDF it cannot.
+    const plan = await before.publishCopy('/work/plan.md', 'plan.md');
+    before.post(topic, { own: false, html: '', file: { name: 'plan.md', url: plan, view: before.viewUrl(plan) } }, '');
+    const pdf = await before.publishCopy('/work/report.pdf', 'report.pdf');
+    before.post(topic, { own: false, html: '', file: { name: 'report.pdf', url: pdf } }, '');
+    // A link the person pasted, for a file posted nowhere else.
+    const pasted = await before.publishCopy('/work/log.txt', 'log.txt');
+    before.submit({ topic, text: `what about https://gw.example/f/${tokenOf(pasted)}` });
+    // Named only by an agent's own text, which never grants a file: nothing shows it.
+    const quoted = await before.publishCopy('/work/quoted.txt', 'quoted.txt');
+    before.post(topic, { own: false, html: `<p>${quoted}</p>` }, quoted);
+    before.dispose();
+
+    const after = run(d);
+    for (const url of [picture, plan, pdf, pasted]) expect(after.resolveDownload(tokenOf(url))).toMatchObject({ owned: true });
+    expect(after.resolveDownload(tokenOf(quoted))).toBeUndefined();
+    expect(d.uploads.discarded).toEqual(['/uploads/copy-5']);
+    expect(d.downloads.kept.map((k) => k.token)).toEqual([picture, plan, pdf, pasted].map(tokenOf));
+
+    const files = syncOf(after, topic).messages.flatMap((m) => (m.file ? [m.file] : []));
+    expect(files).toEqual([
+      { name: 'plan.md', url: plan, view: plan.replace(/^f\//, 'view/') },
+      { name: 'report.pdf', url: pdf },
+    ]);
+    // fetch-file's rule, unchanged: the topic that shows it, and no other.
+    expect(after.publishedIn(topic, tokenOf(plan))).toBeDefined();
+    expect(after.publishedIn(topic, tokenOf(pasted))).toBeDefined();
+    expect(after.publishedIn(other, tokenOf(plan))).toBeUndefined();
+  });
+
+  it('lets go of a file once the topic that showed it is gone', async () => {
+    const d = disks();
+    const before = run(d);
+    const topic = before.topics.create('soon gone').id;
+    const url = await before.publishCopy('/work/a.md', 'a.md');
+    before.post(topic, { own: false, html: '', file: { name: 'a.md', url } }, '');
+    before.deleteTopic(topic);
+    before.dispose();
+
+    const after = run(d);
+    expect(after.resolveDownload(tokenOf(url))).toBeUndefined();
+    expect(d.uploads.discarded).toEqual(['/uploads/copy-1']);
+    expect(d.downloads.kept).toEqual([]);
+  });
+
+  it('writes the table a second after a change, holding only the files it wrote itself, oldest first', async () => {
+    vi.useFakeTimers({ now: 5_000_000 });
+    const d = disks();
+    const room = run(d);
+    const topic = room.topics.create('t').id;
+    const saves = d.downloads.saves;
+    room.publish('/work/theirs.txt', 'theirs.txt');
+    const copy = await room.publishCopy('/work/a.md', 'a.md');
+    room.submit({ topic, text: '', files: [{ name: 'p.png', mime: 'image/png', data: 'AAAA' }] });
+    expect(d.downloads.saves).toBe(saves);
+    vi.advanceTimersByTime(1_000);
+    expect(d.downloads.saves).toBe(saves + 1);
+    expect(d.downloads.kept).toEqual([
+      { token: tokenOf(copy), path: '/uploads/copy-1', name: 'a.md', at: 5_000_000 },
+      { token: expect.stringMatching(/^[0-9a-f]{32}$/), path: '/uploads/2-p.png', name: 'p.png', at: 5_000_000 },
+    ]);
+    // Eviction is a change too: the oldest owned file goes from the table with its file.
+    for (let i = 0; i < 199; i++) room.publish(`/work/f${i}.txt`, `f${i}.txt`);
+    vi.advanceTimersByTime(1_000);
+    expect(d.downloads.kept.map((k) => k.name)).toEqual(['p.png']);
+    // And one still waiting when the gateway stops is written on the way out.
+    const last = await room.publishCopy('/work/b.md', 'b.md');
+    room.dispose();
+    expect(d.downloads.kept.map((k) => k.token)).toContain(tokenOf(last));
+  });
+
+  it('keeps no more than 200 files across a restart, letting the oldest go', () => {
+    const d = disks();
+    const before = run(d);
+    const topic = before.topics.create('many').id;
+    before.dispose();
+    const tokens = Array.from({ length: 201 }, (_, i) => i.toString(16).padStart(32, '0'));
+    d.transcripts.kept.set(
+      topic,
+      tokens.map((t, i) => ({ text: '', msg: { id: `w${i + 1}`, own: false, html: '', at: 1, g: 1, buttons: [], reactions: [], file: { name: `${i}.txt`, url: `f/${t}` } } }))
+    );
+    d.downloads.kept = tokens.map((t, i) => ({ token: t, path: `/uploads/${i}`, name: `${i}.txt`, at: 1 }));
+
+    const after = run(d);
+    expect(after.resolveDownload(tokens[0]!)).toBeUndefined();
+    expect(after.resolveDownload(tokens[1]!)).toBeDefined();
+    expect(d.downloads.kept).toHaveLength(200);
+    return Promise.resolve().then(() => expect(d.uploads.discarded).toEqual(['/uploads/0']));
   });
 });
 

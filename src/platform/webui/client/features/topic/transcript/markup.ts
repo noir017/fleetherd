@@ -394,7 +394,9 @@ export function handoffActionRow(key: string, m: TranscriptMessage, icons: Trans
   );
 }
 
-function renderFileAttachment(m: TranscriptMessage, hist: boolean): string {
+// `view` on a message from an earlier run is the server's word that its file survived the restart
+// (`WebRoom.useDownloads`), so history gets the reader too — unlike buttons, which nothing answers.
+function renderFileAttachment(m: TranscriptMessage): string {
   const f = m.file;
   if (!f) return '';
   let h = '';
@@ -403,9 +405,9 @@ function renderFileAttachment(m: TranscriptMessage, hist: boolean): string {
   }
   h +=
     `<div class="files"><a href="${text(f.url)}" download` +
-    (f.view && !hist ? ` data-view="${text(f.view)}"` : '') +
+    (f.view ? ` data-view="${text(f.view)}"` : '') +
     `>${text(f.name)}</a>`;
-  if (f.view && !hist) {
+  if (f.view) {
     h += `<a class="view" href="${text(f.url)}" download>${text(tr('common.download'))}</a>`;
   }
   return h + '</div>';
@@ -452,7 +454,7 @@ function msgBodyHtml(
   let body = folded ? foldLines(key, m.html, ctx.opened) : m.html;
   if (m.kind === 'subagent') body = subagentMarker(key, m.html, ctx.icons, ctx.subagentRow?.(key)?.p);
   let h = `<div class="b">${body}</div>`;
-  if (m.file) h += renderFileAttachment(m, hist);
+  if (m.file) h += renderFileAttachment(m);
   if (m.turnChanges) h += turnChangeRow(m, ctx.icons, ctx.canOpenGit, Boolean(ctx.canOpenSideDiff));
   if (!hist && m.buttons && m.buttons.length) h += renderMenu(m, ctx.icons);
   if (m.handoff) h += handoffActionRow(key, m, ctx.icons);
