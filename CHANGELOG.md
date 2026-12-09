@@ -5,6 +5,20 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **A scheduled run can say it could not do its job: `fleetherd schedule fail "<why>"`.** A run was
+  recorded `ok` whenever its turn ended with a reply, whatever the reply said: a market-watch task
+  answered "the tools are unavailable, no trade this time" eight runs in a row over two days, and
+  its history read `ok` every time. Called from inside the run's own turn, `schedule fail` records
+  that run as `failed` with `reported by the agent: <why>`, which `schedule show`, `list`'s last
+  result and the line in the chat all carry. The run is found by the conversation the command comes
+  from, and only while the turn running there is the scheduled one — a person's turn in the same
+  topic, or no run at all, is refused with what to do instead. The native `schedule` tool and the
+  external MCP entrance's take it too (`action: fail`, the reason in `id`); a hosted agent over the
+  entrance names its topic. The help says to call it when a tool is missing or the data is not
+  available.
+
 ### Fixed
 
 - **A failed turn says why in the conversation library, not only in its record.** `sessions read`

@@ -1204,6 +1204,11 @@ export class TurnRunner {
    * Asked before saying so: a harness with no `steer` (agy) has the merger queue the message behind
    * the turn, so reporting it as joined would tell the agent something the sub-agent never saw.
    */
+  /** Whether the turn running in this conversation is a scheduled task's (what `schedule fail` reports on). */
+  runsScheduled(conversationId: ConversationId): boolean {
+    return this.running.get(conversationId)?.kind === 'schedule';
+  }
+
   canSteer(conversationId: ConversationId): boolean {
     const agent = this.running.get(conversationId)?.agent;
     if (!agent?.steer) return false;

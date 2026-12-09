@@ -26,7 +26,11 @@ A run that does not deliver says so in the conversation it posts to, as one line
 the start notice as the only message), a run skipped because the previous one of the same task was
 still going, and one missed because the gateway was down. A prompt run the model declined
 (`stopReason: refusal`) is recorded as `refused`, not `ok`: nothing broke, and the line says it can
-simply run again or the prompt be reworded. The same reason twice in a row is
+simply run again or the prompt be reworded. A run whose agent could not do the job — a tool
+missing, the data not there — but answered anyway would read `ok`, so the agent says so with
+`fleetherd schedule fail "<why>"` from inside that run's turn: the run is recorded `failed` with
+`reported by the agent: <why>`, in `show`, in `list` and in the line above. Outside a scheduled
+run, or in a person's turn in the same topic, it is refused. The same reason twice in a row is
 reported once, so a task that keeps failing does not fill the chat. `schedule show <id>` prints the
 last 20 runs — when each ran, how it ended, how long it took, and the topic its output went to —
 so "how did the last few days go" is one command, not a reading of the conversation library per

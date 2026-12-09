@@ -75,11 +75,31 @@ type Registry = Pick<
   | 'laneFor'
   | 'platformFor'
   | 'workdirOf'
+  | 'scheduledTurnRunning'
 >;
+
+/** A scheduled run's turn on its way, and what its agent reported about it (`schedule fail`). */
+interface TurnInFlight {
+  task: ScheduleTask;
+  reported?: string;
+}
+
+/** What `schedule fail` answers with. */
+export interface ScheduleFailResult {
+  task: string;
+  name: string;
+  recorded: 'failed';
+  reason: string;
+}
 
 export class ScheduleService {
   readonly scheduler: Scheduler;
   private readonly defaultTz: string;
+  /**
+   * Scheduled turns handed to a conversation and not yet ended, oldest first. A conversation runs
+   * them one at a time in that order, so while a scheduled turn is running there the first is it.
+   */
+  private readonly inFlight = new Map<ConversationId, TurnInFlight[]>();
 
   constructor(
     private readonly config: Config,
@@ -759,6 +779,28 @@ export class ScheduleService {
   }
 
   /**
+   * `schedule fail "<why>"`: the agent of a scheduled run says the run could not do its job. A turn
+   * that ends with a reply is otherwise recorded ok, whatever the reply says — a stock-watch task
+   * answered "tools unavailable, no trade" eight runs in a row over two days and its history read
+   * ok every time (2026-12). The run is found by the conversation the command came from, and only
+   * while the turn running there is a scheduled one: a person's turn in the same topic is not it.
+   */
+  fail(caller: ConversationId, reason: string): ScheduleFailResult {
+    const queued = this.inFlight.get(caller);
+    const run = queued?.[0];
+    if (!run || !this.registry.scheduledTurnRunning(caller)) {
+      throw new Error(
+        queued?.length
+          ? `the turn running here is not a scheduled run — #${queued[0]!.task.id}'s run is waiting behind it; call schedule fail from inside that run's own turn`
+          : 'no scheduled run is going on in this conversation — schedule fail reports the run whose turn you are in, from inside it'
+      );
+    }
+    run.reported = reason.trim();
+    console.log(`[schedule] #${run.task.id}: its agent reported the run failed: ${run.reported}`);
+    return { task: run.task.id, name: run.task.name, recorded: 'failed', reason: run.reported };
+  }
+
+  /**
    * Replace a task's tags — the web UI's tag editor. No card is posted (the panel is the
    * acknowledgement, as with its other operations) and the scheduler is not re-armed: a label
    * does not change when the task runs. Expired and finished tasks can still be tagged, because
@@ -887,6 +929,9 @@ export class ScheduleService {
         if (wakeResult.modelError) {
           return { status: 'failed', error: wakeResult.modelError, conversation: dest.key, ...bashOutput };
         }
+        if (wakeResult.reported !== undefined) {
+          return { status: 'failed', error: wakeResult.reported, conversation: dest.key, woke: true, ...bashOutput };
+        }
         return {
           status,
           ...optional('error', error),
@@ -997,6 +1042,28 @@ export class ScheduleService {
     );
   }
 
+  /**
+   * One scheduled turn, with what its agent reported (`fail`) taken into the result: a reported
+   * failure turns a reply or a refusal into `failed`, with the agent's reason as the error.
+   */
+  private async runScheduledTurn(
+    task: ScheduleTask,
+    opts: Parameters<Registry['runScheduledPrompt']>[0]
+  ): Promise<{ result: ScheduleRunResult; reported?: string }> {
+    const run: TurnInFlight = { task };
+    const queue = this.inFlight.get(opts.key) ?? [];
+    queue.push(run);
+    this.inFlight.set(opts.key, queue);
+    try {
+      const result = toResult(await this.registry.runScheduledPrompt(opts));
+      return run.reported === undefined ? { result } : { result: withReport(result, run.reported), reported: run.reported };
+    } finally {
+      const left = (this.inFlight.get(opts.key) ?? []).filter((r) => r !== run);
+      if (left.length) this.inFlight.set(opts.key, left);
+      else this.inFlight.delete(opts.key);
+    }
+  }
+
   private async runBashWake(
     task: ScheduleTask,
     run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
@@ -1004,7 +1071,7 @@ export class ScheduleService {
     dest: { address: ConversationAddress; key?: string; reusedDay?: ScheduleDaySession },
     outcome: Parameters<typeof bashWakeText>[1],
     planned: number
-  ): Promise<{ modelError?: string }> {
+  ): Promise<{ modelError?: string; reported?: string }> {
     const key = dest.key!;
     const agentId = run.wake?.agent ?? this.registry.boundAgentOf(key) ?? this.config.routing.default;
     if (run.wake?.model && (run.session === 'new' || (run.session === 'daily' && !dest.reusedDay?.personModel))) {
@@ -1014,17 +1081,15 @@ export class ScheduleService {
         return { modelError: why };
       }
     }
-    const turnResult = toResult(
-      await this.registry.runScheduledPrompt({
-        key,
-        platform: task.target.platform,
-        address: dest.address,
-        agentId,
-        prompt: bashWakeText(task, outcome, run.timeoutMs),
-      })
-    );
+    const { result: turnResult, reported } = await this.runScheduledTurn(task, {
+      key,
+      platform: task.target.platform,
+      address: dest.address,
+      agentId,
+      prompt: bashWakeText(task, outcome, run.timeoutMs),
+    });
     await this.reportTurn(task, platform, dest.address, turnResult, planned);
-    return {};
+    return reported !== undefined ? { reported: turnResult.error ?? reported } : {};
   }
 
   private async runAgent(
@@ -1049,9 +1114,13 @@ export class ScheduleService {
       }
       const locale = localeOf(this.config);
       await platform.sendMessage(targetAddress(task), runNoticeText(task, planned, locale)).catch((e) => warn('run notice', e));
-      const result = toResult(
-        await this.registry.runScheduledPrompt({ key, platform: task.target.platform, address: targetAddress(task), agentId: run.agent, prompt })
-      );
+      const { result } = await this.runScheduledTurn(task, {
+        key,
+        platform: task.target.platform,
+        address: targetAddress(task),
+        agentId: run.agent,
+        prompt,
+      });
       await this.reportTurn(task, platform, targetAddress(task), result, planned);
       return { ...result, conversation: key };
     }
@@ -1082,9 +1151,13 @@ export class ScheduleService {
       }
       const locale = localeOf(this.config);
       await platform.sendMessage(opened.address, runNoticeText(task, planned, locale)).catch((e) => warn('run notice', e));
-      const result = toResult(
-        await this.registry.runScheduledPrompt({ key: opened.key, platform: task.target.platform, address: opened.address, agentId: run.agent, prompt })
-      );
+      const { result } = await this.runScheduledTurn(task, {
+        key: opened.key,
+        platform: task.target.platform,
+        address: opened.address,
+        agentId: run.agent,
+        prompt,
+      });
       await this.reportTurn(task, platform, opened.address, result, planned);
       return { ...result, conversation: opened.key };
     } finally {
@@ -1167,9 +1240,7 @@ export class ScheduleService {
       await this.reportFailure(task, platform, targetAddress(task), 'failed', why, planned);
       return { status: 'failed', error: why };
     }
-    const result = toResult(
-      await this.registry.runScheduledPrompt({ key, platform: task.target.platform, address, agentId: run.agent, prompt: run.prompt })
-    );
+    const { result } = await this.runScheduledTurn(task, { key, platform: task.target.platform, address, agentId: run.agent, prompt: run.prompt });
     await this.reportTurn(task, platform, address, result, planned);
     return { ...result, conversation: key };
   }
@@ -1443,6 +1514,17 @@ function toResult(r: SoloOutcome | { refused: string }): ScheduleRunResult {
       return { status: 'failed', error: String(_exhaustive) };
     }
   }
+}
+
+/**
+ * A run's result once its agent reported it failed (`schedule fail`): a turn that ended normally
+ * becomes `failed` with the agent's reason; a turn that failed or was stopped keeps its own cause,
+ * with the report beside it.
+ */
+function withReport(result: ScheduleRunResult, reported: string): ScheduleRunResult {
+  const said = `reported by the agent: ${reported}`;
+  if (result.status === 'ok' || result.status === 'refused') return { ...result, status: 'failed', error: said };
+  return { ...result, error: result.error ? `${result.error}; ${said}` : said };
 }
 
 /** `{ [key]: value }` when value is defined, else `{}` — for optional fields under strict types. */

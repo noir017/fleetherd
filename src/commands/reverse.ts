@@ -581,6 +581,8 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'schedule-op': renderScheduleTask,
   'schedule-list': renderScheduleList,
   'schedule-log': renderScheduleLog,
+  // The run it will be recorded as, and why — the agent's own words back, so a wrong run is caught.
+  'schedule-fail': (data) => toon(data ?? { ok: true }),
   // Already a sentence written for a person (it is also the reply to /reload in chat).
   'reload-config': (data) => (data as { summary?: string } | undefined)?.summary ?? '',
   'pod-add': (data) => (data as { summary?: string } | undefined)?.summary ?? '',

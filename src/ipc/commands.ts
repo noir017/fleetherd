@@ -122,6 +122,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`add` and `show` print the task id; `list` shows every task with its next run and last result; `show` also prints the last 20 runs with their time, result, duration and the topic each output went to; pause / resume / run / rm take the id.',
       '`log <id> [--run <n>]` prints the full log of a bash run (n=1 is the latest run, the default; large logs show the end with a truncation note; runs without a log explain why).',
       '`run <id>` runs it once, now, without touching its schedule; `--wait` waits for it to end and prints the result (status, exit code, duration) instead of making you poll. `--wait 30m` waits that long; it gives up after 10m by default and says the run is still going. A wait is at most 1h, and at least 1s.',
+      '`fail "<why>"`, from inside a scheduled run\'s own turn, records that run as failed with your reason. Call it when you cannot do what the task asks — a tool is missing, the data is not available, a service is down — as well as saying so in your reply: a run that ends with a reply is otherwise recorded as ok. The reason shows in `show`, in `list`\'s last result and in the line the chat gets. Anywhere else it is refused.',
       '--tag labels a task for the web UI\'s task list: one comma-separated list, at most 5 tags of up to 24 characters each. A tag is letters (Chinese included), digits and - _ . / — no spaces or commas; it is trimmed and lowercased. edit replaces the whole set; --tag "" clears it.',
       '`edit <id> [options]` changes a task in place, with any option add takes: --prompt on a --bash task makes it a prompt task (and --bash the reverse), --session changes the mode, --channel moves where it posts. What is not given stays, where the task\'s new shape still has a place for it: a task turned into a fixed session drops its own --cwd and --model (its topic\'s apply), and one turned into --bash drops its agent and model. The id, the tags, the run count, the history and the last result stay; the next run is recomputed from now under a new time rule. A task that becomes a fixed session, or moves to another conversation as one, gets 24h from the edit; one that stays in its conversation keeps its window. The gateway posts the updated card where it posts now, and where it posted before when --channel moved it. A daily task whose agent, directory or target changes opens a new topic for the rest of today; the day\'s earlier topic is left as it is.',
       'A task\'s --cwd is a path on one machine, and the task runs on its agent\'s machine. A --cwd you give without --host is read as a path on the machine this command runs on; for an agent on another host, either run the command from a conversation there, or give --host <that host> — which also checks the directory exists there, and with no --cwd lets the task start in that machine\'s own directory. `--host gateway` is the gateway\'s own machine. A fixed-session task has no directory of its own. A --bash task runs where the agent that registers it does, unless --host names another machine; edit --host moves it.',
@@ -783,8 +784,13 @@ function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
     case 'remove':
     case 'delete':
       return { kind: 'schedule-op', id: id(), op: 'remove' };
+    case 'fail': {
+      const reason = p[1]?.trim();
+      if (!reason) throw new Error('schedule fail needs the reason, quoted: fleetherd schedule fail "<why this run could not do its job>"');
+      return { kind: 'schedule-fail', reason };
+    }
     default:
-      throw new Error(`unknown schedule action "${action}"; use add | list | show | log | edit | pause | resume | run | rm`);
+      throw new Error(`unknown schedule action "${action}"; use add | list | show | log | edit | pause | resume | run | rm | fail`);
   }
 }
 
@@ -1276,7 +1282,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     usage: 'schedule <action> [id]',
     topic: 'schedule',
     description:
-      'Scheduled tasks kept by the gateway (they survive restarts): add | list | show <id> | log <id> [--run <n>] | edit <id> [options] | pause <id> | resume <id> | run <id> [--wait] | rm <id>',
+      'Scheduled tasks kept by the gateway (they survive restarts): add | list | show <id> | log <id> [--run <n>] | edit <id> [options] | pause <id> | resume <id> | run <id> [--wait] | rm <id> | fail "<why>" (inside a scheduled run)',
     stdin: [{ kind: 'option', key: 'prompt', flag: '--prompt', actions: ['add', 'edit'] }],
     options: [
       {

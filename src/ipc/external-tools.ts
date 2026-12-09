@@ -41,7 +41,7 @@ export type SessionsCommand = Extract<
 /** Reverse commands offered to `trusted: true` external callers through `schedule`, `send_file`, `messages`, `gateway`. */
 export type ReverseExternalCommand = Extract<
   IpcAction,
-  | { kind: 'schedule-add' | 'schedule-edit' | 'schedule-list' | 'schedule-log' | 'schedule-op' }
+  | { kind: 'schedule-add' | 'schedule-edit' | 'schedule-list' | 'schedule-log' | 'schedule-op' | 'schedule-fail' }
   | { kind: 'send-file' }
   | {
       kind:
@@ -456,7 +456,7 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
         description: tool.description,
         inputSchema: withTopicParam(
           toolInputSchema(tool),
-          'the topic this schedule belongs to (default conversation for add/edit when channel is omitted)'
+          'the topic this schedule belongs to (default conversation for add/edit when channel is omitted; fail reports the scheduled run going on there)'
         ),
         annotations: TASKS_ANNOTATIONS,
       };

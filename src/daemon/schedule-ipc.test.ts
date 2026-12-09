@@ -175,6 +175,8 @@ async function rig(
     holdProbe?: boolean;
     /** A prompt whose turn throws, as a harness dying mid-turn does. */
     failPrompt?: string;
+    /** Runs inside each turn, with its prompt and token — an agent calling back mid-turn. */
+    onTurn?: (prompt: string, token: string) => Promise<void>;
     /** A config of its own, for a test that needs a host or an agent the shared one lacks. */
     config?: typeof cfg;
   } = {}
@@ -211,6 +213,7 @@ async function rig(
             // A harness that dies mid-turn: the merger reports the turn as failed, and nothing the
             // gateway posts on its own says so — which is what the run notice has to cover.
             if (over.failPrompt !== undefined && input.prompt === over.failPrompt) throw new Error('the harness exited mid-turn');
+            await over.onTurn?.(input.prompt, input.sessionToken);
           },
           ...(agentId === 'nosel'
             ? {}
@@ -321,7 +324,10 @@ async function rig(
     const i = daemons.indexOf(daemon);
     if (i >= 0) daemons.splice(i, 1);
   };
-  return { dir, sent, turns, models, ensured, disposed, tg, web, menus, inbound, call, callFrom, tap, targets, stop, openProbe };
+  /** A trusted external MCP caller's command, as ExternalCalls hands it over (daemon-reverse.ts). */
+  const external = (action: IpcAction, target: { conversationId?: string; platformId: string; address: { channel: string; thread?: string } }) =>
+    (daemon as unknown as { reverse: { handleExternalReverse(a: IpcAction, t: typeof target): Promise<unknown> } }).reverse.handleExternalReverse(action, target);
+  return { dir, sent, turns, models, ensured, disposed, tg, web, menus, inbound, call, callFrom, tap, targets, stop, openProbe, external };
 }
 
 const WAIT = { timeout: 5_000, interval: 10 };
@@ -862,6 +868,47 @@ describe('schedule over IPC', () => {
  * `schedule edit`: the same task, some fields changed. What is asserted is what a delete-and-add
  * would have lost (the id and the history), and that a refusal writes nothing at all.
  */
+describe('schedule fail over IPC', () => {
+  it('records the run its agent says it could not do as failed, with the reason, and says so in the chat', async () => {
+    // A stock-watch task answered "tools unavailable, no trade" eight runs in a row and its history
+    // read ok every time (2026-12): a reply was all the run's record looked at.
+    let answer: Awaited<ReturnType<typeof callDaemon>> | undefined;
+    let socketPath = '';
+    const r = await rig(undefined, undefined, {
+      onTurn: async (prompt, token) => {
+        if (prompt === 'watch the market') answer = await callDaemon(socketPath, { kind: 'schedule-fail', reason: 'the quote tool is not available' }, token);
+      },
+    });
+    socketPath = path.join(r.dir, 'd.sock');
+    await r.inbound(WEB, 'hello');
+    const task = await added(r, { kind: 'schedule-add', cron: '*/30 * * * *', prompt: 'watch the market', name: 'watch' });
+    r.sent.length = 0;
+    const resp = await r.call({ kind: 'schedule-op', id: task.id, op: 'run', waitMs: 5_000 });
+    if (!resp.ok) throw new Error(resp.error);
+    expect(answer).toMatchObject({ ok: true, data: { task: task.id, name: 'watch', recorded: 'failed', reason: 'the quote tool is not available' } });
+    const run = (resp.data as ScheduleOpResult).run!;
+    expect(run).toMatchObject({ status: 'failed', error: 'reported by the agent: the quote tool is not available' });
+    expect((resp.data as ScheduleOpResult).task.last).toMatch(/^failed .*\(reported by the agent: the quote tool is not available\)$/);
+    expect(r.sent.map((m) => m.text)).toContainEqual(expect.stringMatching(/\*\*watch\*\* failed at .* — reported by the agent: the quote tool is not available/));
+  });
+
+  it('is refused outside a scheduled run, and in a person\'s turn', async () => {
+    let inPersonTurn: Awaited<ReturnType<typeof callDaemon>> | undefined;
+    let socketPath = '';
+    const r = await rig(undefined, undefined, {
+      onTurn: async (prompt, token) => {
+        if (prompt === 'and now?') inPersonTurn = await callDaemon(socketPath, { kind: 'schedule-fail', reason: 'nope' }, token);
+      },
+    });
+    socketPath = path.join(r.dir, 'd.sock');
+    await r.inbound(WEB, 'hello');
+    const after = await r.callFrom(WEB_KEY, { kind: 'schedule-fail', reason: 'nothing to report' });
+    expect(after).toMatchObject({ ok: false, error: expect.stringMatching(/^no scheduled run is going on in this conversation/) });
+    await r.inbound(WEB, 'and now?');
+    expect(inPersonTurn).toMatchObject({ ok: false, error: expect.stringMatching(/^no scheduled run is going on/) });
+  });
+});
+
 describe('schedule edit over IPC', () => {
   it('changes only the fields given, keeps the id and history, and posts the updated card', async () => {
     const r = await rig();

@@ -1139,3 +1139,67 @@ describe('ScheduleService: a run the model refused', () => {
     expect(posted.some((m) => m.includes('was refused by the model'))).toBe(true);
   });
 });
+
+describe('ScheduleService.fail', () => {
+  it('reports on the scheduled turn running in the conversation, and not on one still waiting behind a person', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-sched-fail-'));
+    dirs.push(dir);
+    const store = new ScheduleStore(path.join(dir, 'schedules.json'));
+    const platform = {
+      capabilities: { thread: true },
+      sendMessage: async (address: { channel: string; thread?: string }) => ({ address, messageId: 'm1' }),
+    };
+    let scheduledRunning = false;
+    let end!: (o: 'ok') => void;
+    const registry = {
+      conversationAt: () => ({ key: 'web#main#t1', agent: 'cc' }),
+      boundAgentOf: () => 'cc',
+      laneFor: () => undefined,
+      platformFor: () => 'web',
+      workdirOf: () => dir,
+      scheduledTurnRunning: () => scheduledRunning,
+      runScheduledPrompt: () => new Promise<'ok'>((res) => (end = res)),
+    };
+    const config = parseConfig({
+      platforms: { web: { type: 'webui', token: 'w' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    const service = new ScheduleService(
+      config,
+      new Map([['web', platform as never]]),
+      registry as never,
+      { now: () => NOW, schedule: () => () => {} },
+      store,
+      path.join(dir, 'runs')
+    );
+    const built = buildTask(
+      { name: 'watch', cron: '*/30 * * * *', prompt: 'watch the market' },
+      {
+        now: NOW,
+        id: 'f4a1ed',
+        defaultTz: 'UTC',
+        agents: ['cc'],
+        from: { key: 'web#main#t1', platform: 'web', agent: 'cc' },
+        target: { platform: 'web', address: { channel: 'main', thread: 't1' } },
+        targetConversation: { key: 'web#main#t1', agent: 'cc' },
+        canOpenTopic: true,
+      }
+    );
+    if (!built.ok) throw new Error(built.error);
+    store.put(built.task);
+
+    expect(() => service.fail('web#main#t1', 'x')).toThrow(/^no scheduled run is going on in this conversation/);
+    const done = service.runTask(built.task.id, undefined, 5_000);
+    await new Promise((r) => setImmediate(r));
+    // Queued behind a person's turn: that turn is not the run.
+    expect(() => service.fail('web#main#t1', 'x')).toThrow(new RegExp(`^the turn running here is not a scheduled run — #${built.task.id}'s run is waiting behind it`));
+    scheduledRunning = true;
+    expect(service.fail('web#main#t1', '  the data feed is down ')).toEqual({ task: built.task.id, name: built.task.name, recorded: 'failed', reason: 'the data feed is down' });
+    end('ok');
+    const result = await done;
+    expect(result.run).toMatchObject({ status: 'failed', error: 'reported by the agent: the data feed is down' });
+    // The run is over: nothing is left to report on.
+    expect(() => service.fail('web#main#t1', 'x')).toThrow(/^no scheduled run is going on/);
+  });
+});

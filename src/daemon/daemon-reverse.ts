@@ -51,6 +51,7 @@ const GATEWAY_QUERY_KINDS = {
   'schedule-list': true,
   'schedule-log': true,
   'schedule-op': true,
+  'schedule-fail': true,
   'reload-config': true,
   'pod-list': true,
   'pod-add': true,
@@ -93,6 +94,18 @@ type SkillRead = (typeof SKILL_READS)[number];
 
 function isSkillRead(action: Extract<IpcAction, { kind: 'skills' }>['action']): action is SkillRead {
   return (SKILL_READS as readonly string[]).includes(action);
+}
+
+/**
+ * Why a command that acts from a conversation cannot tell which one. An external MCP caller has no
+ * conversation of its own — only the topic it names.
+ */
+function noConversation(external: boolean): Error {
+  return new Error(
+    external
+      ? 'a call through the external MCP entrance has no conversation of its own: pass topic (like web:main/<id>, the topic this is for) or channel'
+      : 'cannot tell which conversation this came from (conversation expired?)'
+  );
 }
 
 /** Subset of DaemonContext used by DaemonReverse (narrow consumer port). */
@@ -249,6 +262,7 @@ export class DaemonReverse {
 
   async handleGatewayQuery(action: GatewayQuery, address: ConversationAddress): Promise<unknown> {
     const id = this.lastResolvedConversationId;
+    const external = this.lastResolvedExternal;
     switch (action.kind) {
       case 'voice-log': {
         const result: VoiceLogResult = {
@@ -269,7 +283,8 @@ export class DaemonReverse {
       case 'schedule-list':
       case 'schedule-log':
       case 'schedule-op':
-        return this.handleScheduleQuery(action, address, id);
+      case 'schedule-fail':
+        return this.handleScheduleQuery(action, address, id, external);
       case 'reload-config':
         return this.ctx.reloadAll().then((reload) => {
           if (!reload.ok) throw new Error(reload.summary);
@@ -306,9 +321,10 @@ export class DaemonReverse {
   }
 
   private async handleScheduleQuery(
-    action: Extract<GatewayQuery, { kind: 'schedule-add' | 'schedule-edit' | 'schedule-list' | 'schedule-log' | 'schedule-op' }>,
+    action: Extract<GatewayQuery, { kind: `schedule-${string}` }>,
     address: ConversationAddress,
-    caller: ConversationId | undefined
+    caller: ConversationId | undefined,
+    external: boolean
   ): Promise<unknown> {
     const schedules = this.requireSchedules();
     switch (action.kind) {
@@ -334,6 +350,9 @@ export class DaemonReverse {
       case 'schedule-op':
         if (action.op === 'run' && action.waitMs !== undefined) return schedules.runTask(action.id, caller, action.waitMs);
         return { task: schedules.op(action.id, action.op, caller) };
+      case 'schedule-fail':
+        if (!caller) throw noConversation(external);
+        return schedules.fail(caller, action.reason);
       default: {
         const _exhaustive: never = action;
         throw new Error(`unknown schedule query: ${JSON.stringify(_exhaustive)}`);
