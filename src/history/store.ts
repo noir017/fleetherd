@@ -63,9 +63,11 @@ export type HistoryTrigger = 'person' | 'schedule' | 'delegate' | 'update' | 'co
 /**
  * How a turn ended. `restart` is only written at startup, for a turn still marked running in the
  * file: the process that opened the library is new, so the previous one never finished it. A turn
- * that is running right now has no outcome at all.
+ * that is running right now has no outcome at all. `refused` is a turn that ended normally on the
+ * agent declining the request (its explanation is the reply): not `done`, so `--turn done` and
+ * `--reply` do not offer a refusal as the answer.
  */
-export type HistoryOutcome = 'done' | 'stopped' | 'failed' | 'restart';
+export type HistoryOutcome = 'done' | 'refused' | 'stopped' | 'failed' | 'restart';
 
 /** What the daemon knows when a turn starts. The library adds the row and its sequence number. */
 export interface HistoryTurnStart {
@@ -120,7 +122,7 @@ export type HistoryForkPointResult =
 export interface HistoryTurnEnd {
   outcome: HistoryOutcome;
   at: number;
-  /** Why it failed, whole (bounded at 200k characters); empty for every other outcome. */
+  /** Why it failed or was refused, whole (bounded at 200k characters); empty for every other outcome. */
   detail?: string;
   /** Main agent's last text message anchor for rewind / truncated fork. */
   anchor?: HistoryTurnAnchor;
@@ -369,10 +371,10 @@ export interface HistoryTurnRow {
   turn: number;
   /** When it ended; its start while it is still running. */
   at: string;
-  /** `done` | `stopped` | `failed` | `restart`, or `running` while it has no outcome yet. */
+  /** `done` | `refused` | `stopped` | `failed` | `restart`, or `running` while it has no outcome yet. */
   outcome: string;
   agent: string;
-  /** Why it failed, whole; empty for every other outcome. */
+  /** Why it failed or was refused, whole; empty for every other outcome. */
   detail: string;
 }
 

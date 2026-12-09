@@ -36,7 +36,10 @@ in parallel, and come back with one report — so you follow one topic instead o
 4. When a sub-agent finishes, fails or asks something, the agent that started it is told. A folded
    🔔 line in its topic shows exactly what it was told. A topic whose turn ended normally is marked
    `turn ended`, not finished: a sub-agent can end its turn while a command it started is still
-   running in the background, and its reply is where that is said. The notice quotes what the
+   running in the background, and its reply is where that is said. A turn the model declined
+   (`stopReason: refusal`, often after the classifier's one-line explanation) is marked `refused by
+   the model` instead, `refused` in `tasks` and in the turn's record, and the card says it can be
+   handed out again; in the topic itself it still ends like any other turn, with no ❌. The notice quotes what the
    sub-agent said in full when it fits the card's budget — the reply, the question or the error,
    line breaks kept —
    so the agent can act on the conclusion without opening the topic. A cut adds one line with the
@@ -53,7 +56,7 @@ Parts started within a minute of each other (the parts on one card, or parts pro
 with confirmation off) are one batch. A part whose turn ends normally is held until none of its
 batch is still at work, meaning running, asking a question, or in an automatic review. Then the
 whole batch reaches the agent on one card. A failure, a question, or a turn you wrote into goes at
-once, and carries whatever its batch was holding. A result held for 30 minutes goes anyway, and that
+once, and carries whatever its batch was holding; so does a refusal. A result held for 30 minutes goes anyway, and that
 batch is over. While the agent is busy with a turn of its own (talking with you, or reading the
 results itself), updates keep gathering and become one card when it is free. A turn it has already
 read with `task-read` is left off that card. Batches live in the gateway's memory, so after a

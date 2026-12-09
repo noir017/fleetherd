@@ -1085,3 +1085,57 @@ describe('ScheduleService waking bash tasks', () => {
     expect(service.readRunLogFile(bashTask.id, validStamp)).toMatchObject({ ok: false, reason: 'invalid' });
   });
 });
+
+describe('ScheduleService: a run the model refused', () => {
+  it('records the run as refused, says it can run again, and tells the chat', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-sched-refused-'));
+    dirs.push(dir);
+    const store = new ScheduleStore(path.join(dir, 'schedules.json'));
+    const posted: string[] = [];
+    const platform = {
+      capabilities: { thread: true, createThread: true },
+      topics: { hasThread: () => true },
+      sendMessage: async (address: { channel: string; thread?: string }, text: string) => {
+        posted.push(text);
+        return { address, messageId: 'm1' };
+      },
+    };
+    const registry = {
+      conversationAt: () => ({ key: 'web#main#t0', agent: 'cc' }),
+      boundAgentOf: () => 'cc',
+      laneFor: () => undefined,
+      platformFor: () => 'web',
+      workdirOf: () => dir,
+      openScheduledConversation: async () => ({ key: 'web#main#sched-1', address: { channel: 'main', thread: 'sched-1' }, ephemeral: false }),
+      releaseScheduled: () => {},
+      scheduledModelProblem: async () => undefined,
+      applyScheduledModel: async () => undefined,
+      runScheduledPrompt: async () => 'refused' as const,
+    };
+    const config = parseConfig({
+      platforms: { web: { type: 'webui', token: 'w' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc' },
+    });
+    const service = new ScheduleService(
+      config,
+      new Map([['web', platform as never]]),
+      registry as never,
+      { now: () => NOW, schedule: () => () => {} },
+      store,
+      path.join(dir, 'runs')
+    );
+    const task = await service.addFromPanel(
+      { cron: '0 8 * * *', prompt: 'summarise the night', agent: 'cc', session: 'new' },
+      { platform: 'web', address: { channel: 'main' } }
+    );
+
+    await service.runTask(task.id, undefined, 5_000);
+
+    const saved = store.get(task.id)!;
+    expect(saved.lastRun?.status).toBe('refused');
+    expect(saved.history?.[0]).toMatchObject({ status: 'refused', conversation: 'web#main#sched-1' });
+    expect(saved.history?.[0]?.error).toMatch(/refused this request.*run it again/);
+    expect(posted.some((m) => m.includes('was refused by the model'))).toBe(true);
+  });
+});

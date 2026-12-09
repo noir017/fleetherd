@@ -24,7 +24,9 @@ full rather than cut at the first 200 characters.
 A run that does not deliver says so in the conversation it posts to, as one line:
 `⏰ #id name failed at 09:26 — reason`. That covers a turn that ended failed (which used to leave
 the start notice as the only message), a run skipped because the previous one of the same task was
-still going, and one missed because the gateway was down. The same reason twice in a row is
+still going, and one missed because the gateway was down. A prompt run the model declined
+(`stopReason: refusal`) is recorded as `refused`, not `ok`: nothing broke, and the line says it can
+simply run again or the prompt be reworded. The same reason twice in a row is
 reported once, so a task that keeps failing does not fill the chat. `schedule show <id>` prints the
 last 20 runs — when each ran, how it ended, how long it took, and the topic its output went to —
 so "how did the last few days go" is one command, not a reading of the conversation library per

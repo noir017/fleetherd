@@ -72,7 +72,7 @@ const RunSchema = z.discriminatedUnion('kind', [
 const RunRecordSchema = z
   .object({
     at: z.number().finite(),
-    status: z.enum(['ok', 'failed', 'interrupted', 'skipped', 'missed']),
+    status: z.enum(['ok', 'failed', 'refused', 'interrupted', 'skipped', 'missed']),
     durationMs: z.number().finite().optional(),
     exitCode: z.number().int().optional(),
     error: z.string().optional(),
@@ -114,7 +114,7 @@ const TaskSchema = z
     lastRun: z
       .object({
         at: z.number().finite(),
-        status: z.enum(['ok', 'failed', 'interrupted', 'skipped', 'missed']),
+        status: z.enum(['ok', 'failed', 'refused', 'interrupted', 'skipped', 'missed']),
         durationMs: z.number().finite().optional(),
         exitCode: z.number().int().optional(),
         error: z.string().optional(),

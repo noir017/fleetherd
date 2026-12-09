@@ -56,7 +56,7 @@ export interface MergerDeps {
    * turn short — the runner reads it to finalize the partial reply cleanly (no footer) instead of
    * decorating it as a completed turn.
    */
-  runTurn(batch: InboundMessage[], signal?: AbortSignal): Promise<void>;
+  runTurn(batch: InboundMessage[], signal?: AbortSignal): Promise<TurnVerdict | void>;
   /**
    * Offer messages that arrived mid-turn to the turn that is running (see SteerOutcome). Anything but
    * `refused` means the agent has them, and they must not be sent again. Absent = no runtime here can
@@ -83,8 +83,15 @@ function refOf(msg: InboundMessage): MessageRef {
   return { address: addressOf(msg.conversation), messageId: msg.messageId };
 }
 
+/**
+ * What a turn that ended normally can still say about itself: `refused` when the agent declined
+ * the request and said so (ACP `stopReason: "refusal"` after visible output). The chat marks it
+ * done like any other end; a solo caller is told, because a refusal is not the run it asked for.
+ */
+export type TurnVerdict = 'refused';
+
 /** How a solo turn (enqueueSolo) ended. */
-export type SoloOutcome = 'ok' | 'failed' | 'interrupted';
+export type SoloOutcome = 'ok' | 'refused' | 'failed' | 'interrupted';
 
 /**
  * What `/stop` did (interrupt): what was running, and what became of the messages that had not
@@ -656,14 +663,14 @@ export class InboundMerger {
       return Promise.all(refs.map((ref) => this.safeReaction(ref, emoji))).then(() => undefined);
     };
     try {
-      await this.deps.runTurn(batch, abort.signal);
+      const verdict = await this.deps.runTurn(batch, abort.signal);
       // Skip ✅ for a stopped turn: it did not finish, it was stopped.
       if (this.interrupted) {
         this.joined = [];
         return 'interrupted';
       }
       await mark(this.opts.reactions.done);
-      return 'ok';
+      return verdict === 'refused' ? 'refused' : 'ok';
     } catch {
       await mark(this.opts.reactions.error);
       return 'failed';

@@ -41,9 +41,10 @@ agent 里说过的事，隔几天几周都行。这是网关自己的记录，�
 - 触发来源：人发的消息（`person`）、定时任务（`schedule`）、失败后的自动继续（`continue`）、
   交给子代理的任务（`delegate`）、`[sub-agent updates]` 卡片（`update`）、
   agent 在轮次结束后报回的输出（`background`）；
-- 结局：`done`、被停（`stopped`）、失败（`failed`），以及 `restart`——网关没跑完的那一轮，
-  下次启动时从仍然标着「进行中」的行认出来。这种轮的结束时间只是下界：它写下的最后一条消息
-  的时间。
+- 结局：`done`、被模型拒答（`refused`）、被停（`stopped`）、失败（`failed`），以及 `restart`——
+  网关没跑完的那一轮，下次启动时从仍然标着「进行中」的行认出来。这种轮的结束时间只是下界：它写下
+  的最后一条消息的时间。`refused` 是模型说明理由后拒绝回答的一轮（ACP `stopReason: "refusal"`）：
+  那段说明是它的回复，但不算答案，所以 `--turn done` 和 `--reply` 会跳过它。
 
 归属规则：
 

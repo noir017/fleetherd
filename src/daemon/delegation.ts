@@ -1458,20 +1458,18 @@ export class Delegation {
     external = false
   ): TaskReadResult {
     const record = history.turnRecord(c.key, 'done', this.deps.currentContext);
+    const refused = refusedAfter(history.turnRecord(c.key, 'last'), record);
     if (!record) {
-      return {
-        topic,
-        messages: [],
-        note: external
-          ? 'no turn in this topic has ended normally yet — nothing to reply with; status shows where it is, and read reply: true again once it has answered'
-          : 'no turn in this topic has ended normally in the current generation yet — nothing to reply with; ' +
-            '--turn last is not scoped to the generation, so after /new it may show the turn before the reset',
-      };
+      const none = external
+        ? 'no turn in this topic has ended normally yet — nothing to reply with; status shows where it is, and read reply: true again once it has answered'
+        : 'no turn in this topic has ended normally in the current generation yet — nothing to reply with; ' +
+          '--turn last is not scoped to the generation, so after /new it may show the turn before the reset';
+      return { topic, messages: [], note: refused ? `${refused} ${none}` : none };
     }
     const read = history.read(c.key, { turn: String(record.turn), role: 'agent' });
     const last = read.messages[read.messages.length - 1];
     if (!last) return { topic, messages: [], note: `turn ${record.turn} ended normally without a reply` };
-    return { topic, messages: [], reply: { turn: record.turn, at: last.at, text: last.text } };
+    return { topic, messages: [], reply: { turn: record.turn, at: last.at, text: last.text }, ...(refused ? { note: refused } : {}) };
   }
 
   /** One sub-agent topic in detail: its live row, its last tool calls, and its last reply. */
@@ -1785,7 +1783,7 @@ export class Delegation {
       title: subjectOf(this.titleOf(c.key, c)),
       agent: host ? `${agent} @ ${host}` : agent,
       cwd: shortenHome(this.deps.registry.workdirOf(c.key) ?? ''),
-      stage,
+      stage: refusedEnd(stage, activity) ? 'refused' : stage,
       line: this.lineOf(c.key, stage, activity, live),
       step: live?.steps ?? 0,
       elapsed: since !== undefined ? formatElapsed(this.deps.clock.now() - since) : '',
@@ -1913,6 +1911,8 @@ export class Delegation {
    */
   private urgent(id: ConversationId): boolean {
     if (this.said.has(id)) return true;
+    // A refusal is no result to wait for the rest of the batch with: it has to be handed out again.
+    if (this.deps.registry.activityOf(id)?.outcome?.refused) return true;
     const loop = this.loopOf(id);
     return loop !== undefined && (loop.note !== undefined || loop.outcome?.passed === false);
   }
@@ -2141,7 +2141,8 @@ export class Delegation {
       const row = this.row(c);
       const afterWrote = said ? tWorkflows(locale, 'delegation.report.afterWrote') : '';
       entries.push(this.entry(c, row, stage, said));
-      shown.push(`🔔 ${row.title || row.topic} (${row.agent}) — ${describeStage(stage, locale)}${afterWrote}${row.line ? `: ${row.line}` : ''}`);
+      const how = describeEnd(stage, this.deps.registry.activityOf(c.key), locale);
+      shown.push(`🔔 ${row.title || row.topic} (${row.agent}) — ${how}${afterWrote}${row.line ? `: ${row.line}` : ''}`);
     }
     return { entries, shown };
   }
@@ -2184,7 +2185,7 @@ export class Delegation {
     }
     return {
       topic: row.topic,
-      head: `- topic ${row.topic} · "${row.title}" · ${row.agent}${row.cwd ? ` in ${row.cwd}` : ''} · ${describeStage(stage)}${
+      head: `- topic ${row.topic} · "${row.title}" · ${row.agent}${row.cwd ? ` in ${row.cwd}` : ''} · ${describeEnd(stage, this.deps.registry.activityOf(c.key))}${
         row.review ? ` · ${row.review}` : ''
       }`,
       ...(said ? { said: saidQuote(said) } : {}),
@@ -3024,6 +3025,25 @@ function previewOf(text: string): string {
 function oneLine(text: string, max = LINE_MAX): string {
   const one = text.replace(/\s+/g, ' ').trim();
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+/**
+ * What `--reply` says when the newest turn was refused: that turn is not a reply (`--turn done` skips
+ * it), so without this the parent reads an older answer, or none, as the topic's last word.
+ */
+function refusedAfter(last: HistoryTurnRow | undefined, done: HistoryTurnRow | undefined): string | undefined {
+  if (last?.outcome !== 'refused' || (done && done.turn >= last.turn)) return undefined;
+  return `turn ${last.turn} was refused by the model — not a failure of the work; hand it out again (task-send, or task-new to another agent).`;
+}
+
+/** A turn that ended normally on the model declining (TurnOutcome.refused): `review` to the stage, `refused` to the parent. */
+function refusedEnd(stage: TopicStage, activity: TopicActivity | undefined): boolean {
+  return stage === 'review' && activity?.outcome?.refused === true;
+}
+
+/** A stage in a sentence, naming a refusal for what it is. */
+function describeEnd(stage: TopicStage, activity: TopicActivity | undefined, locale: Locale = 'en'): string {
+  return refusedEnd(stage, activity) ? tWorkflows(locale, 'delegation.stage.refused') : describeStage(stage, locale);
 }
 
 /** A stage in a sentence. */

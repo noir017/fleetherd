@@ -1216,7 +1216,7 @@ export class ScheduleService {
     task: ScheduleTask,
     platform: PlatformAdapter,
     address: ConversationAddress,
-    verb: 'failed' | 'skipped' | 'missed' | 'interrupted',
+    verb: 'failed' | 'refused' | 'skipped' | 'missed' | 'interrupted',
     why: string,
     at: number
   ): Promise<void> {
@@ -1234,6 +1234,8 @@ export class ScheduleService {
     const verbKey =
       verb === 'failed'
         ? 'schedule.status.failedVerb'
+        : verb === 'refused'
+        ? 'schedule.status.refusedVerb'
         : verb === 'skipped'
         ? 'schedule.status.skippedVerb'
         : 'schedule.status.missedVerb';
@@ -1421,10 +1423,26 @@ function settledWithin(done: Promise<ScheduleRunRecord | undefined>, waitMs: num
   });
 }
 
+/** What a run's record says when the model declined it: why, and that running it again is fine. */
+export const REFUSED_RUN_ERROR =
+  'the model refused this request (stopReason: refusal); nothing failed — run it again or reword the prompt';
+
 function toResult(r: SoloOutcome | { refused: string }): ScheduleRunResult {
   if (typeof r !== 'string') return { status: 'failed', error: r.refused };
-  if (r === 'ok') return { status: 'ok' };
-  return { status: r, error: r === 'interrupted' ? 'the turn was stopped' : 'the turn failed without a reply' };
+  switch (r) {
+    case 'ok':
+      return { status: 'ok' };
+    case 'refused':
+      return { status: 'refused', error: REFUSED_RUN_ERROR };
+    case 'interrupted':
+      return { status: r, error: 'the turn was stopped' };
+    case 'failed':
+      return { status: r, error: 'the turn failed without a reply' };
+    default: {
+      const _exhaustive: never = r;
+      return { status: 'failed', error: String(_exhaustive) };
+    }
+  }
 }
 
 /** `{ [key]: value }` when value is defined, else `{}` — for optional fields under strict types. */

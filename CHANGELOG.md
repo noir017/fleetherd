@@ -15,6 +15,18 @@ All notable changes to this project are documented here. The format is based on
   skill review leaves these rows out, as it does tool calls. Turns that failed before this keep the
   reason only in their record.
 
+- **A turn the model refused is filed as refused, and the agent that handed it out is told.** Claude
+  reports a classifier refusal as `stopReason: "refusal"` after streaming its one-line explanation,
+  and the gateway took that explanation for the reply: a sub-agent whose whole answer was
+  "…safeguards stopped the response…" was filed `done`, its parent read it as a result, and the
+  person found out sixteen minutes later. Such a turn still ends normally in its own chat — no ❌,
+  the explanation is what the person sees — but the library records it as `refused`, the
+  `[sub-agent updates]` card and `tasks` say `refused by the model` with a note that it can be handed
+  out again (and do not hold it back for the rest of its batch), `task-read --reply` says when the
+  newest turn was refused instead of offering an older reply as the last word, and a scheduled
+  prompt run records `refused` rather than `ok`, with a line in its chat saying it can simply run
+  again. Nothing is retried by itself.
+
 ## [3.72.0] - 2026-12-08
 
 ### Added

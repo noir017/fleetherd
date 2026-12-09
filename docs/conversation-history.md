@@ -51,9 +51,11 @@ reply it ended with. Each turn also has one row of its own, carrying:
   continue after a failure (`continue`), a task handed to a sub-agent (`delegate`), a
   `[sub-agent updates]` card (`update`), or output the agent reported after its turn
   (`background`);
-- how it ended: `done`, `stopped` (`/stop`), `failed`, or `restart` — a turn the gateway never
-  finished, found at the next start from the row still marked running. Its end time is then a
-  lower bound: the newest message it managed to write.
+- how it ended: `done`, `refused`, `stopped` (`/stop`), `failed`, or `restart` — a turn the
+  gateway never finished, found at the next start from the row still marked running. Its end time
+  is then a lower bound: the newest message it managed to write. `refused` is a turn the model
+  declined (ACP `stopReason: "refusal"`) after explaining why: the explanation is its reply, but it
+  is not an answer, so `--turn done` and `--reply` pass over it.
 
 Who owns which row:
 

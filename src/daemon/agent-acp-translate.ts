@@ -23,7 +23,7 @@ import type { AgentStreamHandlers } from './agent.js';
 import { TurnFailure } from './agent.js';
 import { buildInputPreview, isNonEmptyObject, stripCode, truncateToolName } from './agent-common.js';
 import { agyAcpToolLabel, agyMcpCall, agyMcpLabel, type AgyTurnWatch } from './agy-acp.js';
-import { readPromptRefusal, readSessionFailure, type SessionFailure } from './session-failure.js';
+import { readPromptRefusal, readSessionFailure, type PromptRefusal, type SessionFailure } from './session-failure.js';
 import { readSubagentStamp } from './acp-native-subagents.js';
 import { readGoal } from './claude-goal.js';
 import { claudeRateLimitPools } from './claude-rate-limit.js';
@@ -170,13 +170,14 @@ export function trackVisibleOutput(
  * Fail a turn whose prompt ended in `stopReason: "refusal"`. A cause CodeBuddy attached always
  * fails, however much the turn had already streamed — a 429 after a tool call is still a rejected
  * turn. Only an unnamed refusal is spared when something was already visible: that is the model
- * declining, and Claude sends its explanation as ordinary text first. Kept out of `runTurn` so its
- * own branch count stays where lint wants it.
+ * declining, and Claude sends its explanation as ordinary text first. The spared refusal is
+ * answered, so the turn can be filed as refused rather than done (AgentStreamHandlers.onRefused).
+ * Kept out of `runTurn` so its own branch count stays where lint wants it.
  */
-export function failIfRefused(response: PromptResponse, visibleOutput: boolean): void {
+export function failIfRefused(response: PromptResponse, visibleOutput: boolean): PromptRefusal | undefined {
   const refusal = readPromptRefusal(response);
-  if (!refusal) return;
-  if (!refusal.named && visibleOutput) return;
+  if (!refusal) return undefined;
+  if (!refusal.named && visibleOutput) return refusal;
   throw new TurnFailure(refusal.message, refusal.reason);
 }
 

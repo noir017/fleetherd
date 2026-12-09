@@ -239,7 +239,12 @@ export interface ScheduleTarget {
   thread?: string;
 }
 
-export type ScheduleRunStatus = 'ok' | 'failed' | 'interrupted' | 'skipped' | 'missed';
+/**
+ * `refused`: an agent run whose turn ended on the model declining the request (ACP `stopReason:
+ * "refusal"` after its explanation). The run did not do its job, but nothing broke — run it again
+ * or reword the prompt.
+ */
+export type ScheduleRunStatus = 'ok' | 'failed' | 'refused' | 'interrupted' | 'skipped' | 'missed';
 
 /**
  * - `active`  — will run.
@@ -1479,6 +1484,8 @@ export function statusLabel(status: ScheduleRunStatus, locale: Locale = 'en'): s
       ? 'schedule.status.ok'
       : status === 'failed'
       ? 'schedule.status.failed'
+      : status === 'refused'
+      ? 'schedule.status.refused'
       : status === 'interrupted'
       ? 'schedule.status.interrupted'
       : status === 'skipped'

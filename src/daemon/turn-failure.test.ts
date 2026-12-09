@@ -272,6 +272,67 @@ describe('a failed turn’s record', () => {
     await runner.runTurn('discord#c1', [inbound('again')]);
     expect(rows.filter((r) => r.type === 'error')).toEqual([]);
   });
+
+  it('files a turn the model refused as refused: a normal end in the chat, not done in the record', async () => {
+    // Sub-agent #484016 (2026-12-08): the reply was only the classifier's explanation, the turn was
+    // filed done, and the agent that started it read that as an answer.
+    const ended: Array<{ outcome: string; detail?: string }> = [];
+    const live: Array<{ kind: string; refused?: string }> = [];
+    const platform = {
+      capabilities: { thread: false, editMessage: true, maxMessageLength: 2_000 },
+      measureRendered: (s: string) => s.length,
+      sendMessage: async (address: { channel: string }) => ({ address, messageId: 'm' }),
+      editMessage: async () => {},
+      addReaction: async () => {},
+      startTyping: async () => {},
+      stopTyping: async () => {},
+    } as unknown as PlatformAdapter;
+    let refuse = true;
+    const factory: AgentFactory = {
+      getOrCreate: (conversationId): AgentSession => ({
+        conversationId,
+        runTurn: async (_input, handlers) => {
+          handlers.onText(refuse ? 'This request was blocked.' : 'done');
+          if (refuse) handlers.onRefused?.('the agent refused this request (stopReason: refusal)');
+        },
+        abort: () => {},
+        dispose: () => {},
+      }),
+      peek: () => undefined,
+      dispose: () => {},
+    };
+    const cfg = parseConfig({
+      platforms: { discord: { type: 'discord', token: 't' } },
+      agents: [{ id: 'cc', harness: 'claude' }],
+      routing: { default: 'cc', pipeline: [] },
+    });
+    const runner = new TurnRunner(
+      cfg,
+      new Map([['discord', platform]]),
+      factory,
+      { now: () => 1_000, schedule: () => () => {} },
+      {
+        tokenFor: () => 'tok',
+        agentIdOf: () => 'cc',
+        getModelOverride: () => undefined,
+        setLane: () => {},
+        beginHistoryTurn: () => ({ id: 5, seq: 2 }),
+        endHistoryTurn: (_id, end) => ended.push(end),
+        recordTurnEnd: (_id, end) => live.push(end),
+      }
+    );
+
+    await expect(runner.runTurn('discord#c1', [inbound('go')])).resolves.toBe('refused');
+    expect(ended).toEqual([{ outcome: 'refused', at: 1_000, detail: 'the agent refused this request (stopReason: refusal)' }]);
+    expect(live).toEqual([
+      { kind: 'done', text: 'This request was blocked.', turn: 2, refused: 'the agent refused this request (stopReason: refusal)' },
+    ]);
+
+    refuse = false;
+    ended.length = 0;
+    await expect(runner.runTurn('discord#c1', [inbound('again')])).resolves.toBeUndefined();
+    expect(ended).toEqual([{ outcome: 'done', at: 1_000 }]);
+  });
 });
 
 describe('a turn stopped before the agent was asked', () => {
