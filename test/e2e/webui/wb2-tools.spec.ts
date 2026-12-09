@@ -135,8 +135,8 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await page.locator(`.wb-sidebar .topic-item[data-topic="${topicId}"]`).click();
     await expect(page.locator('.wb-sidebar')).toBeHidden();
 
-    // Open Changes drawer from its button at the end of the topic header
-    await page.locator('.wb-topic-side-btn[data-view-id="changes"]').click();
+    // Open the right drawer from its toggle at the end of the topic header: it starts on Changes
+    await page.locator('.wb-topic-secondary-btn').click();
     await expect(page.locator('.wb-secondary')).toBeVisible();
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
     await expect(page.locator('.fh-changes-summary')).toBeVisible();
@@ -171,7 +171,7 @@ test.describe('wb2-tools: changes, files, terminal, reader', () => {
     await page.screenshot({ path: path.join(SHOTS_DIR, 'mobile-light-files.png') });
     await page.keyboard.press('Escape');
     await expect(page.locator('.wb-sidebar')).toBeHidden();
-    await page.locator('.wb-topic-side-btn[data-view-id="changes"]').click();
+    await page.locator('.wb-topic-secondary-btn').click();
     await expect(page.locator('.fh-changes-tool')).toBeVisible();
     await page.screenshot({ path: path.join(SHOTS_DIR, 'mobile-light-changes.png') });
   });

@@ -16,6 +16,7 @@ import {
   type TopicEditorMenuEntry,
   type TopicEditorQuickPickAdapter,
   type TopicEditorToolDescriptor,
+  type TopicSecondaryToggle,
   type TopicStreamState,
 } from './editor/index.js';
 import {
@@ -67,6 +68,8 @@ export interface TopicPluginDeps {
   readonly onToggleSidebar?: () => void;
   readonly getSideViews?: () => readonly TopicEditorToolDescriptor[];
   readonly onToggleSideView?: (viewId: string) => void;
+  readonly getSecondaryToggle?: () => TopicSecondaryToggle | undefined;
+  readonly onToggleSecondary?: () => void;
   readonly onTopicChange?: (nextTopicId: string, prevTopicId: string) => void;
   readonly onEditorCreated?: (handle: TopicEditorHandle) => void;
   readonly onEditorFocused?: (handle: TopicEditorHandle) => void;
@@ -513,6 +516,8 @@ function registerTopicEditor(
         onToggleSidebar: deps.onToggleSidebar,
         getSideViews: deps.getSideViews,
         onToggleSideView: deps.onToggleSideView,
+        getSecondaryToggle: deps.getSecondaryToggle,
+        onToggleSecondary: deps.onToggleSecondary,
         onTopicChange: deps.onTopicChange,
         onMount: (handle) => {
           state.mountedEditors.add(handle);

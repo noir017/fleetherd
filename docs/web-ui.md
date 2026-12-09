@@ -60,10 +60,12 @@ Reader, and Status):
   menu button or a swipe from the left edge, with a bottom tab bar of the left rail's first four
   (**Topics**, **Files** when it is on, **Skills**, **Reviews**, **History**) and **More** for the
   rest, **Settings**, device preferences, and gateway status. **Changes** and **Scheduled** slide in
-  from the right instead, from their buttons at the right end of the topic header — or of the tab
-  strip, when more than one tab is open — into a drawer with a bottom tab bar of its own to move
-  between them. Picking a topic or a task, tapping outside, swiping it back, or using the phone back
-  gesture closes the drawer; the Terminal stays in the topic header.
+  from the right instead, from the same toggle the desktop has at the right end of the topic header —
+  or of the tab strip, when more than one tab is open — into a drawer on the view it last showed,
+  with a bottom tab bar of its own to move between them. Picking a topic or a task, tapping outside,
+  swiping it back, or using the phone back gesture closes the drawer. The phone's topic header keeps
+  only the Terminal and that toggle; the topic's actions (copy reference, fork, end agent, delete)
+  are on its row in the topic drawer, behind **⋯** or a long press.
 - **Drag-and-drop splits, view movement, and layout persistence**: on desktop (`≥ 1024px`), drag
   any editor tab onto the left, right, top, or bottom edge of an editor group to split side by
   side, or drag tabs within the permanent editor tab strip to reorder them (press `Esc` to cancel a
@@ -277,7 +279,7 @@ the suggestion to your instructions; nothing is sent, so you can edit it, switch
 `/agent` first, or throw it away. The suggestion leaves the list only once a message that still
 carries it goes out from that topic. Dismiss takes it off the list without doing anything else.
 A run — or a sub-agent under one — waiting on an answer puts an amber dot on the Sessions button (in the
-right activity bar, on the button that opens it while it is hidden, and on a phone in the topic header), since it has no row
+right activity bar, and on the button that opens it while it is hidden — on a phone, in the topic header), since it has no row
 in the topic list to show it; a task that is running puts one on the clock. Its list rows, header buttons and row menus are the topic sidebar's
 own. Below 1024px it is a drawer that slides in from the right edge and never shows together with
 the topic drawer on the left; the dimmed chat behind it is what closes it. It is closed by default;
@@ -507,7 +509,7 @@ overwrites.
 ## Changes
 
 **Changes**, on the right activity bar (opened with the button at the top-right corner of the editor
-area; on a phone, the branch icon at the right end of the topic header), opens the repository the topic's working directory sits in, and follows you from topic to
+area; on a phone, the toggle at the right end of the topic header), opens the repository the topic's working directory sits in, and follows you from topic to
 topic. It
 is read-only: it lists what changed, shows a diff, and takes comments into the composer — nothing
 here stages, commits or discards, because an agent is usually working in that repository at the

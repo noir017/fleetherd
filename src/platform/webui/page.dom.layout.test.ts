@@ -122,30 +122,29 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
     expect(backdrop.hidden).toBe(true);
   });
 
-  it('opens scheduled tasks from the topic header into a right-hand drawer on a phone', async () => {
+  it('opens the right-hand drawer from the topic header on a phone, with the tools beside it and nothing else', async () => {
     const h = await open({ width: 390, height: 844, replies: { 'api/schedules': { enabled: true, tasks: [] } } });
     await h.emit(sync('a1b2c3d4', [message('m1', '<p>mobile</p>')], ['a1b2c3d4', 'b2c3d4e5']));
     const shellEl = h.doc.querySelector('.wb-shell') as HTMLElement;
     const backdrop = h.doc.querySelector('.wb-drawer-backdrop') as HTMLElement;
 
-    const clock = (): HTMLButtonElement =>
-      h.doc.querySelector<HTMLButtonElement>('.wb-topic-side .wb-topic-side-btn[data-view-id="schedules"]')!;
-    expect(clock()).not.toBeNull();
+    const toggle = (): HTMLButtonElement => h.doc.querySelector<HTMLButtonElement>('.wb-topic-side .wb-topic-secondary-btn')!;
+    expect(toggle()).not.toBeNull();
     expect((h.doc.querySelector('.wb-topic-side') as HTMLElement).hidden).toBe(false);
-    expect(clock().getAttribute('aria-pressed')).toBe('false');
-    // One button per view of the right-hand drawer, in its activity order.
-    expect(
-      Array.from(h.doc.querySelectorAll<HTMLElement>('.wb-topic-side .wb-topic-side-btn')).map((el) => el.dataset.viewId),
-    ).toEqual(['changes', 'schedules', 'schedule-sessions']);
-    // The topic header's tools no longer repeat what those buttons reach.
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    // One toggle for the whole right side, as the desktop's corner has, not a button per view.
+    expect(h.doc.querySelectorAll('.wb-topic-side button')).toHaveLength(1);
     expect(h.doc.querySelector('.wb-topic-tools [data-tool-id="changes"]')).toBeNull();
+    // The topic's actions are on its row in the drawer; the phone's header hides its ⋯ (jsdom does not
+    // apply the stylesheet, so this reads its text).
+    expect(STYLE_SOURCE).toMatch(/\.wb-root\[data-wb-mode="mobile"\] \.wb-topic-more\s*\{\s*display:\s*none;/);
 
-    await h.click('.wb-topic-side-btn[data-view-id="schedules"]');
+    await h.click('.wb-topic-secondary-btn');
     await tick();
     expect(shellEl.classList.contains('is-secondary-open')).toBe(true);
     expect(shellEl.classList.contains('is-sidebar-open')).toBe(false);
     expect(backdrop.hidden).toBe(false);
-    expect(clock().getAttribute('aria-pressed')).toBe('true');
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
 
     // The drawer has the left one's layout: a title, and a bottom bar to move between its views.
     const rightBar = h.doc.querySelector('.wb-secondary .wb-stack-tabbar') as HTMLElement;
@@ -156,24 +155,31 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
       'schedules',
       'schedule-sessions',
     ]);
-    expect(rightBar.querySelector('.wb-stack-tab.is-active')?.getAttribute('data-tab-id')).toBe('schedules');
-    await h.click('.wb-secondary .wb-stack-tab[data-tab-id="changes"]');
-    expect(shellEl.classList.contains('is-secondary-open')).toBe(true);
     expect(rightBar.querySelector('.wb-stack-tab.is-active')?.getAttribute('data-tab-id')).toBe('changes');
     await h.click('.wb-secondary .wb-stack-tab[data-tab-id="schedules"]');
+    expect(shellEl.classList.contains('is-secondary-open')).toBe(true);
+    expect(rightBar.querySelector('.wb-stack-tab.is-active')?.getAttribute('data-tab-id')).toBe('schedules');
 
     // The left drawer and the right one never show together.
     await h.click('#expand-sidebar');
     expect(shellEl.classList.contains('is-sidebar-open')).toBe(true);
     expect(shellEl.classList.contains('is-secondary-open')).toBe(false);
 
-    await h.click('.wb-topic-side-btn[data-view-id="schedules"]');
+    // Opened again, the right side comes back on the view it last showed.
+    await h.click('.wb-topic-secondary-btn');
     await tick();
     expect(shellEl.classList.contains('is-secondary-open')).toBe(true);
+    expect(rightBar.querySelector('.wb-stack-tab.is-active')?.getAttribute('data-tab-id')).toBe('schedules');
+    await h.click('.wb-topic-secondary-btn');
+    await tick();
+    expect(shellEl.classList.contains('is-secondary-open')).toBe(false);
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    await h.click('.wb-topic-secondary-btn');
+    await tick();
     backdrop.click();
     await tick();
     expect(shellEl.classList.contains('is-secondary-open')).toBe(false);
-    expect(clock().getAttribute('aria-pressed')).toBe('false');
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
   });
 });
 
