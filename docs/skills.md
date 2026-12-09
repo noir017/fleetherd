@@ -30,11 +30,12 @@ repository — a README, scripts of its own, `skills-alone/` — is left alone a
 | action | what it does |
 |---|---|
 | `search <what you need>` | up to five skills that fit, best first — how an agent finds a library skill |
-| `show <name> [file] [--again]` | one file (default `SKILL.md`, with the list of the skill's other files) and the version every `patch` must name |
+| `show <name> [file] [--again] [--raw]` | one file (default `SKILL.md`, with the list of the skill's other files) and the version every `patch` must name |
 | `list` | every skill, with tier, status, pin, uses, last use and the agents that used it |
 | `categories` | how many skills, per category |
 | `create <name> --description "<when to use it>" [--body <markdown>]` | a new skill |
 | `patch <name> --version <v> --content <full SKILL.md>` | replace `SKILL.md`, only from the version read |
+| `patch <name> --version <v> --replace <old> <new>` | change text that occurs exactly once in `SKILL.md`, only from the version read |
 | `write-file <name> <path> --content <text>` | add or replace a file under `references/`, `templates/`, `scripts/` |
 | `remove-file <name> <path>` | remove one of those files |
 | `archive <name>` / `restore <name>` | move to `.archive/` and back |
@@ -152,7 +153,15 @@ runs `fleetherd skills search` / `show`, which is the same thing):
 - **show** — one skill: `SKILL.md` whole, with the list of its other files, which `file` reads.
   Reading counts as a use. A version this conversation already read comes back as "unchanged"
   instead of the whole text again, until `/new` or a change; `--again` reads it anyway, for an
-  agent whose context was compacted since.
+  agent whose context was compacted since. `--raw` prints the file alone on stdout and the header
+  (name, version, files) on stderr, so `show <name> --raw > SKILL.md` saves it as it is; it always
+  answers whole and does not count as this conversation having read it.
+- **patch** — `--content` sends the whole `SKILL.md`; `--replace <old> <new>` (repeatable) changes
+  part of it. Each old text must occur exactly once in the version named by `--version`: found
+  nowhere, or more than once, the patch is refused and nothing is written. For text a shell argument
+  cannot carry — several lines, or a line starting with `-` — `--replace -` reads SEARCH/REPLACE
+  blocks from stdin (`<<<<<<< SEARCH`, the old text, `=======`, the new text, `>>>>>>> REPLACE`); a
+  trusted caller of the [external MCP entrance](external-mcp.md) passes the same blocks as `replace`.
 
 A skill created after an agent started is searchable and readable at once; its files reach that
 agent's machine at the agent's next start.

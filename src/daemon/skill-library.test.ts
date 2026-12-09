@@ -143,29 +143,39 @@ describe('categories', () => {
 
 describe('show', () => {
   it('gives SKILL.md whole with the other files, and counts a use', () => {
-    const shown = library.show('deploy-check', undefined, codex, false, T0) as Record<string, unknown>;
+    const shown = library.show('deploy-check', undefined, codex, {}, T0) as Record<string, unknown>;
     expect(shown).toMatchObject({ name: 'deploy-check', file: 'SKILL.md', path: '~/.fleetherd/skills/deploy-check', files: ['scripts/check.sh'] });
     expect(String(shown.content)).toContain('依次检查健康接口');
     expect(listSkills(dir).find((s) => s.name === 'deploy-check')).toMatchObject({ uses: 1, agents: ['cx'] });
   });
 
   it('gives an external caller the file but no path on a machine it cannot read', () => {
-    const shown = library.show('deploy-check', undefined, outside, true, T0) as Record<string, unknown>;
+    const shown = library.show('deploy-check', undefined, outside, { again: true }, T0) as Record<string, unknown>;
     expect(shown).toMatchObject({ name: 'deploy-check', file: 'SKILL.md', files: ['scripts/check.sh'] });
     expect(String(shown.content)).toContain('依次检查健康接口');
     expect(shown).not.toHaveProperty('path');
   });
 
   it('answers "unchanged" for a version this conversation read, until --again, /new or a change', () => {
-    library.show('deploy-check', undefined, codex, false, T0);
-    expect(library.show('deploy-check', undefined, codex, false, T0 + 1)).toMatchObject({ unchanged: true });
-    expect(library.show('deploy-check', undefined, codex, true, T0 + 2)).toMatchObject({ content: expect.any(String) });
+    library.show('deploy-check', undefined, codex, {}, T0);
+    expect(library.show('deploy-check', undefined, codex, {}, T0 + 1)).toMatchObject({ unchanged: true });
+    expect(library.show('deploy-check', undefined, codex, { again: true }, T0 + 2)).toMatchObject({ content: expect.any(String) });
     // Another conversation, or this one after /new, has not read it.
-    expect(library.show('deploy-check', undefined, { ...codex, conversation: 'web#main#b' }, false, T0 + 3)).toHaveProperty('content');
-    expect(library.show('deploy-check', undefined, { ...codex, generation: 1 }, false, T0 + 4)).toHaveProperty('content');
+    expect(library.show('deploy-check', undefined, { ...codex, conversation: 'web#main#b' }, {}, T0 + 3)).toHaveProperty('content');
+    expect(library.show('deploy-check', undefined, { ...codex, generation: 1 }, {}, T0 + 4)).toHaveProperty('content');
     // A new version is new to everyone.
     writeSkillFile({ name: 'deploy-check', file: 'references/more.md', content: 'more', now: T0 + 5 }, dir);
-    expect(library.show('deploy-check', undefined, codex, false, T0 + 6)).toHaveProperty('content');
+    expect(library.show('deploy-check', undefined, codex, {}, T0 + 6)).toHaveProperty('content');
+  });
+
+  it('answers --raw whole every time, without counting it as this conversation having read it', () => {
+    const fresh = { ...codex, conversation: 'web#main#raw' };
+    expect(library.show('deploy-check', undefined, fresh, { raw: true }, T0)).toHaveProperty('content');
+    expect(library.show('deploy-check', undefined, fresh, { raw: true }, T0 + 1)).toHaveProperty('content');
+    // The plain show after it is still the first read, and the one after that is the stub.
+    expect(library.show('deploy-check', undefined, fresh, {}, T0 + 2)).toHaveProperty('content');
+    expect(library.show('deploy-check', undefined, fresh, {}, T0 + 3)).toMatchObject({ unchanged: true });
+    expect(library.show('deploy-check', undefined, fresh, { raw: true }, T0 + 4)).toHaveProperty('content');
   });
 });
 

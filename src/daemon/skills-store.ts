@@ -1041,6 +1041,60 @@ export function patchSkill(input: PatchSkillInput, dir = configDir()): SkillReco
   return recordOf(name, readUsage(dir).skills[name] ?? defaultUsage(name, dir), next, false, now);
 }
 
+export interface ReplaceInSkillInput extends Omit<PatchSkillInput, 'content'> {
+  replace: ReadonlyArray<{ old: string; new: string }>;
+}
+
+/**
+ * `patch --replace`: SKILL.md as the caller's version reads, with each `old` replaced, then written
+ * through patchSkill — so the version check, the validation and the commit are patch's own. The
+ * version is checked BEFORE matching: text found once in a newer SKILL.md is not the edit the caller
+ * made against the one it read.
+ */
+export function replaceInSkill(input: ReplaceInSkillInput, dir = configDir()): SkillRecord {
+  const name = validateSkillName(input.name);
+  requireActive(name, dir);
+  const files = readSkillFiles(name, dir);
+  const current = skillVersionOf(files);
+  if (input.version !== current) {
+    throw new Error(
+      `version mismatch: "${name}" is at ${current}, not ${input.version}. Run \`fleetherd skills show ${name}\` and pass the version it prints.`
+    );
+  }
+  const content = applyReplacements(files.get(SKILL_FILE)?.toString('utf8') ?? '', input.replace);
+  const { replace: _replace, ...rest } = input;
+  return patchSkill({ ...rest, name, content }, dir);
+}
+
+/**
+ * Apply edits in order, each to the text the one before left. Each `old` must occur exactly once:
+ * none means the caller read something else, and several mean the edit is ambiguous — both refused,
+ * with nothing written, rather than guessed at.
+ */
+export function applyReplacements(text: string, replace: ReadonlyArray<{ old: string; new: string }>): string {
+  let out = text;
+  replace.forEach((edit, i) => {
+    const label = replace.length > 1 ? `--replace edit ${i + 1}` : '--replace';
+    const shown = JSON.stringify(edit.old.length > 80 ? `${edit.old.slice(0, 80)}…` : edit.old);
+    if (edit.old === '') throw new Error(`${label} has no text to find`);
+    const at = out.indexOf(edit.old);
+    if (at < 0) throw new Error(`${label}: ${shown} is not in SKILL.md; nothing was written`);
+    const count = countOccurrences(out, edit.old);
+    if (count > 1) {
+      throw new Error(`${label}: ${shown} occurs ${count} times in SKILL.md; include more of the text around it so it matches once. Nothing was written`);
+    }
+    out = out.slice(0, at) + edit.new + out.slice(at + edit.old.length);
+  });
+  return out;
+}
+
+/** Every place `needle` starts, overlapping ones included: `aa` in `aaa` is two places, so ambiguous. */
+function countOccurrences(text: string, needle: string): number {
+  let count = 0;
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) count++;
+  return count;
+}
+
 export interface WriteFileInput {
   name: string;
   file: string;

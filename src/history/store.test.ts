@@ -848,13 +848,29 @@ describe('HistoryStore turns', () => {
     expect(() => store.read(String(session), { since: 1, turns: 2 })).toThrow(/cannot be combined/);
     expect(() => store.read(String(session), { since: 1, role: 'tool', tail: 2 })).toThrow(/cannot be combined/);
     expect(() => store.read(String(session), { since: 1, tail: 2 })).toThrow(/cannot be combined/);
-    expect(() => store.read(String(session), { since: 1, limit: 2 })).toThrow(/cannot be combined/);
     const old = store.session({ key: 'tg#pre#', platform: 'tg', at: 5 })!;
     expect(() => store.read(String(old), { turn: 'last' })).toThrow(/no recorded turns/);
     // `done` / `--reply` on the same conversation is "it has not answered yet", not a bad request.
     const noReply = store.read(String(old), { turn: 'done', role: 'agent' });
     expect(noReply.messages).toEqual([]);
     expect(noReply.note).toMatch(/nothing to reply with/);
+    store.close();
+  });
+
+  it('pages a --since read with --limit: the first n after the cursor, and the id to go on from', () => {
+    const { store } = tempStore();
+    const { session } = seedThreeTurns(store);
+    const first = store.read(String(session), { role: 'user' }).messages[0]!.id;
+    const whole = store.read(String(session), { since: first });
+    const page = store.read(String(session), { since: first, limit: 2 });
+    expect(page.messages.map((m) => m.id)).toEqual(whole.messages.slice(0, 2).map((m) => m.id));
+    const next = /Continue with --since (\d+)\./.exec(page.note ?? '');
+    expect(page.note).toMatch(/^More than 2 messages match; the oldest 2 are shown\./);
+    expect(next).not.toBeNull();
+    const rest = store.read(String(session), { since: Number(next![1]), limit: 50 });
+    expect([...page.messages, ...rest.messages].map((m) => m.id)).toEqual(whole.messages.map((m) => m.id));
+    // The last page says nothing: there is nothing more to go on to.
+    expect(rest.note ?? '').not.toMatch(/More than|Continue with/);
     store.close();
   });
 

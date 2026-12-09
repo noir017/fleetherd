@@ -1,5 +1,5 @@
 import type { IpcAction } from './protocol.js';
-import { CHANNEL_OPTION, REVERSE_COMMANDS, type ReverseCommandSpec, type ReverseOption } from './commands.js';
+import { CHANNEL_OPTION, REVERSE_COMMANDS, channelOptionOf, type ReverseCommandSpec, type ReverseOption } from './commands.js';
 
 /**
  * The reverse commands an agent gets as native tools — served over MCP by `fleetherd mcp`
@@ -34,8 +34,9 @@ import { CHANNEL_OPTION, REVERSE_COMMANDS, type ReverseCommandSpec, type Reverse
  * written for a model, and the closed sets a few values are checked against anyway.
  *
  * Every parameter is a string. Values are passed to the option's `parse` exactly as commander would
- * pass them (a number the model sends is stringified first), which keeps one parser per option; none
- * of the options exposed here is repeatable, and a repeatable one would need more than this.
+ * pass them (a number the model sends is stringified first), which keeps one parser per option. A
+ * repeatable option arrives as that one string, so its `build` must accept one: `skills patch
+ * --replace` (the external entrance's trusted tool) reads it as SEARCH/REPLACE blocks.
  */
 export interface NativeTool {
   /** The name the model calls. snake_case, which every harness's tool namespace accepts. */
@@ -142,7 +143,7 @@ export function optionKey(opt: ReverseOption): string {
 }
 
 function optionsOf(spec: ReverseCommandSpec, tool?: NativeTool): ReverseOption[] {
-  const all = [...spec.options, CHANNEL_OPTION];
+  const all = [...spec.options, channelOptionOf(spec) ?? CHANNEL_OPTION];
   return tool?.options ? all.filter((o) => tool.options!.includes(optionKey(o))) : all;
 }
 
