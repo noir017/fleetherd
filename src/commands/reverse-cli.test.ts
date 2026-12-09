@@ -184,6 +184,24 @@ describe('stdin `-` support for long-text commands', () => {
     });
   });
 
+  it('gives skills patch --replace its pairs from argv, repeated or not, and its blocks from stdin', async () => {
+    const patch = ['skills', 'patch', 'my-skill', '--version', 'v1'];
+    expect(parse([...patch, '--replace', 'old one', 'new one', '--replace', 'old two', 'new two'], skillsSpec)).toMatchObject({
+      replace: [
+        { old: 'old one', new: 'new one' },
+        { old: 'old two', new: 'new two' },
+      ],
+    });
+    const blocks = '<<<<<<< SEARCH\n- step one\n=======\n- first\n>>>>>>> REPLACE\n';
+    expect(await parseAsync([...patch, '--replace', '-'], skillsSpec, piped(blocks))).toMatchObject({
+      kind: 'skills',
+      action: 'patch',
+      replace: [{ old: '- step one', new: '- first' }],
+    });
+    // `-` as the new text of a pair is that text, not stdin.
+    expect(parse([...patch, '--replace', 'x', '-'], skillsSpec)).toMatchObject({ replace: [{ old: 'x', new: '-' }] });
+  });
+
   it('fails closed when stdin is a TTY, empty, or requested by multiple arguments', async () => {
     await expect(
       parseAsync(['task-new', '--title', 'x', '-'], taskNewSpec, { isTTY: true, read: async () => 'ignored' })

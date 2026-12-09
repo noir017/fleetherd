@@ -34,8 +34,9 @@ import { CHANNEL_OPTION, REVERSE_COMMANDS, channelOptionOf, type ReverseCommandS
  * written for a model, and the closed sets a few values are checked against anyway.
  *
  * Every parameter is a string. Values are passed to the option's `parse` exactly as commander would
- * pass them (a number the model sends is stringified first), which keeps one parser per option; none
- * of the options exposed here is repeatable, and a repeatable one would need more than this.
+ * pass them (a number the model sends is stringified first), which keeps one parser per option. A
+ * repeatable option arrives as that one string, so its `build` must accept one: `skills patch
+ * --replace` (the external entrance's trusted tool) reads it as SEARCH/REPLACE blocks.
  */
 export interface NativeTool {
   /** The name the model calls. snake_case, which every harness's tool namespace accepts. */

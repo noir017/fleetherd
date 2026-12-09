@@ -133,7 +133,7 @@ export function renderResult(action: IpcAction, data: unknown): ReverseOutput {
   if (tabular) return { stdout: tabular(data, action) };
   switch (action.kind) {
     case 'skills':
-      return { stdout: renderSkills(action, data) };
+      return renderSkills(action, data);
     case 'ask': {
       const chosen = (data as { chosen?: string | null } | undefined)?.chosen ?? null;
       // An empty stdout line is a legitimate answer shape, which makes it a poor way to learn that
@@ -551,26 +551,46 @@ function renderPodList(data: unknown): string {
  * commands whose rendering also depends on what was asked (ask's timeout, fetch's columns).
  */
 /** `skills …`: a file read for `show`, TOON for every other action (a table or a record). */
-function renderSkills(action: Extract<IpcAction, { kind: 'skills' }>, data: unknown): string {
-  return action.action === 'show' ? renderSkillFile(data) : toon(data ?? {});
+function renderSkills(action: Extract<IpcAction, { kind: 'skills' }>, data: unknown): ReverseOutput {
+  if (action.action !== 'show') return { stdout: toon(data ?? {}) };
+  return renderSkillFile(data, action.raw === true);
 }
 
-/** `skills show`: metadata a `patch` needs, the skill's other files, then the file itself, verbatim. */
-function renderSkillFile(data: unknown): string {
-  const shown = data as
-    | { name?: string; file?: string; version?: string; status?: string; content?: string; files?: string[] }
-    | undefined;
-  if (!shown) return toon({ ok: true });
-  return [
+interface ShownSkillFile {
+  name?: string;
+  file?: string;
+  version?: string;
+  status?: string;
+  content?: string;
+  files?: string[];
+  unchanged?: boolean;
+  note?: string;
+}
+
+/**
+ * `skills show`: metadata a `patch` needs, the skill's other files, then the file itself, verbatim.
+ *
+ * A version this conversation already read comes back as a stub with a note (skill-library.ts);
+ * the note is the answer then, and naming --again is the point of it — printed without it, the
+ * stub was an empty status and an empty body, and an agent re-ran the same show four times.
+ *
+ * `raw` (`show --raw`): the file alone on stdout, so it can be redirected as it is; the header goes
+ * to stderr. A console.log adds the final newline back, so one is taken off here.
+ */
+function renderSkillFile(data: unknown, raw: boolean): ReverseOutput {
+  const shown = data as ShownSkillFile | undefined;
+  if (!shown) return { stdout: toon({ ok: true }) };
+  const header = [
     `skill: ${shown.name ?? ''}`,
     `file: ${shown.file ?? 'SKILL.md'}`,
     `version: ${shown.version ?? ''}`,
-    `status: ${shown.status ?? ''}`,
+    ...(shown.unchanged ? [] : [`status: ${shown.status ?? ''}`]),
     // The skill's other files, which `file` reads one of. Absent for a read of one of them.
     ...(shown.files?.length ? [`files: ${shown.files.join(', ')}`] : []),
-    '',
-    shown.content ?? '',
-  ].join('\n');
+  ];
+  if (shown.unchanged) return { stdout: [...header, 'unchanged: true', `note: ${shown.note ?? ''}`].join('\n') };
+  if (raw) return { stdout: (shown.content ?? '').replace(/\n$/, ''), stderr: header.join('\n') };
+  return { stdout: [...header, '', shown.content ?? ''].join('\n') };
 }
 
 const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: IpcAction) => string>> = {

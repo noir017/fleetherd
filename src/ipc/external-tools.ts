@@ -272,7 +272,9 @@ const TRUSTED_SKILLS_TOOL: NativeTool = {
       'revert',
     ],
   },
-  options: ['again', 'description', 'body', 'category', 'version', 'content'],
+  // `raw` is not here: a caller has no conversation (show always answers whole, remembered by
+  // nobody) and no stdout to keep apart from the header, so it would change nothing.
+  options: ['again', 'description', 'body', 'category', 'version', 'content', 'replace'],
 };
 
 interface ParamSpec {

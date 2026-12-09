@@ -301,6 +301,58 @@ describe('skills <action>', () => {
     expect(() => skills(['write-file', 'deploy-check', 'references/a.md'])).toThrow(/needs --content/);
   });
 
+  it('passes show --raw through, beside --again', () => {
+    expect(skills(['show', 'deploy-check'], { raw: true })).toEqual({ kind: 'skills', action: 'show', name: 'deploy-check', raw: true });
+  });
+
+  it('builds patch --replace from <old> <new> pairs, and from SEARCH/REPLACE blocks', () => {
+    const v = { version: 'abc123' };
+    expect(skills(['patch', 'deploy-check'], { ...v, replace: ['old one', 'new one', 'old two', ''] })).toEqual({
+      kind: 'skills',
+      action: 'patch',
+      name: 'deploy-check',
+      version: 'abc123',
+      replace: [
+        { old: 'old one', new: 'new one' },
+        { old: 'old two', new: '' },
+      ],
+    });
+    // What `--replace -` reads from stdin, and what a tool call passes as its one string.
+    const blocks = [
+      '<<<<<<< SEARCH',
+      '- step one',
+      '- step two',
+      '=======',
+      '- the only step',
+      '>>>>>>> REPLACE',
+      '',
+      '<<<<<<< SEARCH',
+      'gone',
+      '=======',
+      '>>>>>>> REPLACE',
+      '',
+    ].join('\n');
+    expect(skills(['patch', 'deploy-check'], { ...v, replace: blocks })).toMatchObject({
+      replace: [
+        { old: '- step one\n- step two', new: '- the only step' },
+        { old: 'gone', new: '' },
+      ],
+    });
+    expect(skills(['patch', 'deploy-check'], { ...v, replace: [blocks] })).toMatchObject({ replace: [{ old: '- step one\n- step two' }, { old: 'gone' }] });
+  });
+
+  it('refuses --replace that is not pairs or blocks, has nothing to find, or comes with --content', () => {
+    const v = { version: 'abc123' };
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: ['a', 'b', 'c'] })).toThrow(/<old> <new> pairs; got 3/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: ['', 'b'] })).toThrow(/edit 1 has no text to find/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: 'just some text' })).toThrow(/line 1 is outside any block/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: '<<<<<<< SEARCH\nx\n=======\ny\n' })).toThrow(/not closed with >>>>>>> REPLACE/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: '<<<<<<< SEARCH\nx\n' })).toThrow(/not closed with =======/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, content: 'x', replace: ['a', 'b'] })).toThrow(/not both/);
+    expect(() => skills(['patch', 'deploy-check'], { ...v, replace: Array.from({ length: 102 }, (_, i) => `t${i}`) })).toThrow(/at most 50 edits/);
+    expect(() => skills(['patch', 'deploy-check'], v)).toThrow(/--replace <old> <new>/);
+  });
+
   it('refuses --channel, is gateway-wide, and names an unknown action', () => {
     expect(() => skills(['list'], { channel: 'tg:1' })).toThrow(/--channel does not apply/);
     expect(() => skills(['frobnicate'])).toThrow(/unknown skills action/);

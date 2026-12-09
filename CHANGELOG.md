@@ -5,7 +5,26 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **`skills patch --replace <old> <new>` changes part of a skill instead of sending all of it.**
+  `patch` took only the whole SKILL.md, so a one-line fix meant reading the skill, rebuilding it in
+  the shell and sending it back. `--replace` (repeatable) changes text that occurs exactly once in
+  the version `--version` names: text found nowhere or more than once is refused and nothing is
+  written, and the version check is patch's own. For several lines, or a line starting with `-`,
+  `--replace -` reads SEARCH/REPLACE blocks from stdin; a trusted caller of the external MCP
+  entrance passes the same blocks as the `skills` tool's `replace`.
+- **`skills show --raw` prints the file alone on stdout.** Three sessions in a week cut the
+  six-line header off with `tail -n +7` or `sed` before saving or diffing a skill. With `--raw` the
+  header goes to stderr, the answer is always whole, and it does not count as this conversation
+  having read that version, so a later plain `show` still prints it.
+
 ### Changed
+
+- **A second `skills show` of the same version prints why it is short.** The gateway answers a
+  version this conversation already read with "unchanged" and a note naming `--again`, but the CLI
+  printed only the header, an empty status and an empty body; one agent ran the same `show` four
+  times before finding `--again` in the help. The answer now prints `unchanged: true` and the note.
 
 - **`task-read` and the other task commands, refused for a topic this conversation did not open,
   now say how to read it.** The refusal only pointed at `fleetherd tasks`, which lists this

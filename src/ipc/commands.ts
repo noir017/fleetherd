@@ -1,5 +1,5 @@
-import type { IpcAction } from './protocol.js';
-import { DEFAULT_ASK_TIMEOUT_MS, DEFAULT_CHANNEL_LIMIT, MAX_RUN_WAIT_MS } from './protocol.js';
+import type { IpcAction, SkillReplacement } from './protocol.js';
+import { DEFAULT_ASK_TIMEOUT_MS, DEFAULT_CHANNEL_LIMIT, MAX_RUN_WAIT_MS, SKILL_REPLACE_MAX } from './protocol.js';
 
 /**
  * Reverse-command catalog: single source of truth.
@@ -207,9 +207,9 @@ export const HELP_TOPICS: HelpTopic[] = [
     summary: "The skills the gateway keeps for every agent: read, write, archive, restore, roll back",
     notes: [
       'These are the gateway\'s own skills, not the harness\'s installed ones. Each one is delivered to every agent on every host, so what you write here reaches all of them: keep it about a kind of task, not about one conversation. It acts on the whole gateway, so --channel does not apply.',
-      'Most skills are in the library, not in your skill list: `search <what you need>` finds them (up to 5), and `show <name>` reads one — SKILL.md whole, with the list of its other files. A skill already in your list says so; use it from there. `show` of a version this conversation already read answers "unchanged"; add --again if it is no longer in your context. Resident skills — the ones in every agent\'s list — carry `fleetherd-resident: "true"` in frontmatter metadata (kept to a short description).',
+      'Most skills are in the library, not in your skill list: `search <what you need>` finds them (up to 5), and `show <name>` reads one — SKILL.md whole, with the list of its other files. A skill already in your list says so; use it from there. `show` of a version this conversation already read answers "unchanged"; add --again if it is no longer in your context. `show --raw` prints the file alone on stdout (the header goes to stderr), always whole, for redirecting into a file or a pipe; it does not count as this conversation having read it. Resident skills — the ones in every agent\'s list — carry `fleetherd-resident: "true"` in frontmatter metadata (kept to a short description).',
       'Names are lowercase words joined by hyphens (a-z, 0-9). `fleetherd` and `super` are the bundled skills and cannot be reused. `SKILL.md` is at most 64 KB and must begin with frontmatter naming the skill and a one-line description of when to use it; files beyond it go only in references/, templates/ or scripts/.',
-      'Read before you write: `show <name>` prints the content and a version. `patch <name> --version <that version> --content <full SKILL.md>` is refused if the skill has changed since — run show again, re-apply your edit, and patch with the new version.',
+      'Read before you write: `show <name>` prints the content and a version. `patch <name> --version <that version> --content <full SKILL.md>` is refused if the skill has changed since — run show again, re-apply your edit, and patch with the new version. To change part of it, `patch <name> --version <v> --replace \'<old>\' \'<new>\'` (repeat the flag for more) replaces text that occurs exactly once; text found nowhere or more than once is refused, nothing is written, and the version check is the same. For several lines, or text beginning with `-`, pass `--replace -` with SEARCH/REPLACE blocks on stdin: `<<<<<<< SEARCH`, the old text, `=======`, the new text, `>>>>>>> REPLACE`.',
       '`create <name> --description "<when to use it>" [--category <group>] [--body <markdown>]` starts a skill; `category <name> [group]` (or `--category <group>`, omit to clear) sets a custom category; `write-file` and `remove-file` add or remove a reference, template or script. Pass `-` to `--body` (create) or `--content` (patch / write-file) to read from stdin (`<<\'EOF\'` or `< file`). Every change is a commit in the skills repository, a person\'s included; `history <name>` lists them and `revert <name> <id>` puts back the files as they were before that one.',
       '14 days without a use marks a skill an agent created expired; 30 days moves it to the archive and takes it off every agent at its next start. A skill a person wrote is never expired. `pin` keeps a skill out of that check; `restore` brings an archived one back. Nothing is deleted.',
       'A skill counts as used when an agent calls it as a Skill tool, when a message starts with /<name>, or when a tool call touches a file under ~/.fleetherd/skills/<name>/. Running `fleetherd skills` itself does not count.',
@@ -1020,9 +1020,80 @@ function skillsCreate(name: string, opts: Record<string, unknown>): SkillsAction
 function skillsPatch(name: string, opts: Record<string, unknown>): SkillsAction {
   const version = str(opts.version);
   const content = str(opts.content);
+  const replace = replacementsOf(opts.replace);
   if (!version) throw new Error('skills patch needs --version: the version `skills show` printed');
-  if (content === undefined) throw new Error('skills patch needs --content: the full SKILL.md');
+  if (content !== undefined && replace !== undefined) {
+    throw new Error('skills patch takes --content (the whole SKILL.md) or --replace (edits to it), not both');
+  }
+  if (replace !== undefined) return { kind: 'skills', action: 'patch', name, version, replace };
+  if (content === undefined) {
+    throw new Error('skills patch needs --content <the full SKILL.md>, or --replace <old> <new> to change part of it');
+  }
   return { kind: 'skills', action: 'patch', name, version, content };
+}
+
+const BLOCK_SEARCH = /^<{7} SEARCH\s*$/;
+const BLOCK_DIVIDER = /^={7}\s*$/;
+const BLOCK_REPLACE = /^>{7} REPLACE\s*$/;
+
+/**
+ * `--replace` as the edits the daemon applies. The CLI gives commander's variadic list: pairs of
+ * `<old> <new>` (the flag repeatable), or one value holding SEARCH/REPLACE blocks — what `--replace -`
+ * reads from stdin, and what the external `skills` tool passes as its one string. Blocks are the way
+ * for text a shell argument cannot carry: commander takes an argument beginning with `-` (a markdown
+ * list item) for an option.
+ */
+export function replacementsOf(value: unknown): SkillReplacement[] | undefined {
+  if (value === undefined) return undefined;
+  const values = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : typeof value === 'string' ? [value] : [];
+  let pairs: SkillReplacement[];
+  if (values.length === 1) pairs = parseReplaceBlocks(values[0]!);
+  else if (values.length >= 2 && values.length % 2 === 0) {
+    pairs = [];
+    for (let i = 0; i < values.length; i += 2) pairs.push({ old: values[i]!, new: values[i + 1]! });
+  } else {
+    throw new Error(`--replace takes <old> <new> pairs; got ${values.length} value(s)`);
+  }
+  if (pairs.length > SKILL_REPLACE_MAX) throw new Error(`--replace takes at most ${SKILL_REPLACE_MAX} edits at once, got ${pairs.length}`);
+  const empty = pairs.findIndex((p) => p.old === '');
+  if (empty >= 0) throw new Error(`--replace edit ${empty + 1} has no text to find`);
+  return pairs;
+}
+
+/**
+ * SEARCH/REPLACE blocks, the shape coding agents already write edits in:
+ * `<<<<<<< SEARCH`, the text to find, `=======`, its replacement, `>>>>>>> REPLACE`. Anything but
+ * blank lines outside a block is refused rather than dropped: it is most likely an edit whose
+ * markers were mistyped.
+ */
+function parseReplaceBlocks(text: string): SkillReplacement[] {
+  const usage =
+    '--replace takes <old> <new>, or SEARCH/REPLACE blocks (`<<<<<<< SEARCH`, the text, `=======`, the new text, `>>>>>>> REPLACE`; `--replace -` reads them from stdin)';
+  const pairs: SkillReplacement[] = [];
+  let state: 'outside' | 'search' | 'replace' = 'outside';
+  let search: string[] = [];
+  let replace: string[] = [];
+  for (const [i, line] of text.split('\n').entries()) {
+    if (state === 'outside') {
+      if (BLOCK_SEARCH.test(line)) {
+        state = 'search';
+        search = [];
+      } else if (line.trim() !== '') {
+        throw new Error(`${usage}; line ${i + 1} is outside any block: ${JSON.stringify(line.slice(0, 60))}`);
+      }
+    } else if (state === 'search') {
+      if (BLOCK_DIVIDER.test(line)) {
+        state = 'replace';
+        replace = [];
+      } else search.push(line);
+    } else if (BLOCK_REPLACE.test(line)) {
+      pairs.push({ old: search.join('\n'), new: replace.join('\n') });
+      state = 'outside';
+    } else replace.push(line);
+  }
+  if (state !== 'outside') throw new Error(`${usage}; the last block is not closed with ${state === 'search' ? '=======' : '>>>>>>> REPLACE'}`);
+  if (pairs.length === 0) throw new Error(usage);
+  return pairs;
 }
 
 function skillsWriteFile(name: string, file: string, opts: Record<string, unknown>): SkillsAction {
@@ -1046,7 +1117,14 @@ function buildSkillsRead(action: string, p: string[], opts: Record<string, unkno
     }
     case 'show':
       if (!p[1]) throw new Error('skills show needs a <name>');
-      return { kind: 'skills', action, name: p[1], ...(p[2] ? { file: p[2] } : {}), ...(opts.again ? { again: true } : {}) };
+      return {
+        kind: 'skills',
+        action,
+        name: p[1],
+        ...(p[2] ? { file: p[2] } : {}),
+        ...(opts.again ? { again: true } : {}),
+        ...(opts.raw ? { raw: true } : {}),
+      };
     default:
       return undefined;
   }
@@ -1578,18 +1656,28 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     topic: 'skills',
     channel: false,
     description:
-      'The skills the gateway keeps for every agent: search <what you need> | show <name> [file] | list | categories | create <name> --description … [--category …] | category <name> [group] | patch <name> --version … --content … | write-file | remove-file | archive | restore | pin | unpin | history | revert <name> <id>',
+      'The skills the gateway keeps for every agent: search <what you need> | show <name> [file] | list | categories | create <name> --description … [--category …] | category <name> [group] | patch <name> --version … (--content … | --replace <old> <new>) | write-file | remove-file | archive | restore | pin | unpin | history | revert <name> <id>',
     stdin: [
       { kind: 'option', key: 'body', flag: '--body', actions: ['create'] },
       { kind: 'option', key: 'content', flag: '--content', actions: ['patch', 'write-file'] },
+      { kind: 'option', key: 'replace', flag: '--replace', actions: ['patch'] },
     ],
     options: [
       { flags: '--again', description: 'show: read it whole even if this conversation already read this version' },
+      {
+        flags: '--raw',
+        description: 'show: print only the file on stdout (the header goes to stderr), always whole, and not counted as read by this conversation',
+      },
       { flags: '--description <text>', description: 'create: one line on when to use the skill (required)' },
       { flags: '--body <markdown>', description: 'create: the SKILL.md body' },
       { flags: '--category <name>', description: 'create / category: custom group name (omit or empty on category to clear)' },
       { flags: '--version <version>', description: 'patch: the version `show` printed (required; the write is refused if it changed)' },
-      { flags: '--content <text>', description: 'patch / write-file: the file content (required)' },
+      { flags: '--content <text>', description: 'patch / write-file: the file content (patch: the whole SKILL.md, or use --replace)' },
+      {
+        flags: '--replace <old_new...>',
+        description:
+          'patch: change part of SKILL.md instead of sending it whole — SEARCH/REPLACE blocks (`<<<<<<< SEARCH`, the old text, `=======`, the new text, `>>>>>>> REPLACE`; `--replace -` reads them from stdin), or on a command line <old> <new> pairs (repeatable); each old text must occur exactly once',
+      },
     ],
     build: buildSkills,
   },

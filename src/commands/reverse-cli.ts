@@ -20,7 +20,9 @@ function matchStdinTargets(
   return targets.filter((t) => {
     if (t.actions && (!action || !t.actions.includes(action))) return false;
     if (t.kind === 'positional') return positionals[t.index] === '-';
-    return opts[t.key] === '-';
+    // A variadic option (`skills patch --replace -`) arrives from commander as a list.
+    const v = opts[t.key];
+    return v === '-' || (Array.isArray(v) && v.length === 1 && v[0] === '-');
   });
 }
 
