@@ -32,7 +32,7 @@ describe('taskCard: the card as data', () => {
     const task = built({ cron: '0 8 * * *', prompt: PROMPT, session: 'new', name: 'CI brief', tags: ['ops'], notifyChannels: ['tg:42'] }, TG);
     const card = taskCard(task, 'registered', NOW, 'zh-CN');
 
-    expect(card).toMatchObject({ verb: 'registered', title: '定时任务已注册', id: 'a1b2c3', name: 'CI brief', state: 'active', stateLabel: '运行中' });
+    expect(card).toMatchObject({ verb: 'registered', title: '定时任务已注册', id: 'a1b2c3', name: 'CI brief', state: 'active', stateLabel: '启用' });
     expect(card.rows.map((r) => [r.key, r.label, r.value])).toEqual([
       ['when', '执行时间', '`0 8 * * *` (Asia/Shanghai) · 下次执行 2026-10-01 08:00'],
       ['runs', '运行模式', 'cc · 每次新建会话'],

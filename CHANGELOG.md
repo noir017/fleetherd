@@ -5,6 +5,40 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Web UI: scheduled tasks read in the page's language.** The task panel used to glue core's English
+  chat sentences (`once at 2026-12-11 10:30 (Asia/Shanghai)`, `new session each run`) and raw states
+  (`paused`) onto a Chinese page, print times three different ways, and hide the "next run · last
+  result" line it had already worked out. The daemon now sends a task's schedule and run shape as
+  data, and the page says them itself: *Daily at 08:00*, *Weekdays at 09:30*, *Once, Fri Dec 11,
+  10:30*, the zone only when it differs from the browser's, localized states and countdowns, and one
+  stamp shape everywhere. Scheduled sessions are listed by task name and run time under their day
+  instead of `⏰ name · date`, a ⏰ elsewhere is drawn as the page's clock icon, and tag groups keep
+  the case they were written in.
+- **Web UI: a task's page is a summary, a rendered prompt and one run list.** The prompt used to
+  appear as raw Markdown in a monospace box, and "Sessions" and "Runs" listed the same topics twice
+  (or were two empty boxes before the first run). The page now opens with a key–value summary (two
+  columns on a desktop, one on a phone), renders the prompt the way the chat renders a message and
+  folds it past about twelve lines, and keeps a single Runs list whose rows open each run's topic. A
+  daily task links to today's session from the summary, and a task that has not run says when it first
+  will.
+- **A scheduled task's card is a card in the Web UI.** Its header carries the task's name, id and
+  state, the details sit in two columns, and the prompt or command is shown as written, folded to five
+  lines until opened — instead of a few bullet lines above pages of quoted prompt. Every other platform
+  gets the text it did.
+- **An edit's card says what changed.** In chat, a "Changed: Prompt, When" line goes under the
+  header, and the prompt is quoted in full only when the edit changed it ("Prompt: unchanged"
+  otherwise); an edit that changed nothing says only that, and pause, resume and delete cards no longer
+  repeat the prompt. In the Web UI each changed detail is marked old → new, the rest dimmed, and a
+  changed prompt shows as a line diff above the new text in full. A changed prompt is still never cut:
+  the card exists so the conversation a task runs in sees exactly what will run.
+
+### Fixed
+
+- **A deleted task's card said "定时任务deleted" in Chinese.** The delete path passed a verb the card
+  did not know; the verbs are now typed and translated in both languages.
+
 ## [3.76.1] - 2026-12-09
 
 ### Fixed

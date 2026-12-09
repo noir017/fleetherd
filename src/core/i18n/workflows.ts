@@ -217,7 +217,7 @@ const zhCN: DictOf<typeof en> = {
   'schedule.status.refusedVerb': '被模型拒答',
   'schedule.status.skippedVerb': '已跳过',
   'schedule.status.missedVerb': '已错过',
-  'schedule.state.active': '运行中',
+  'schedule.state.active': '启用',
   'schedule.state.paused': '已暂停',
   'schedule.state.expired': '已过期',
   'schedule.state.done': '已完成',

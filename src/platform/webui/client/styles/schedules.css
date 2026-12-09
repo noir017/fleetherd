@@ -311,7 +311,7 @@
 /* Folded to about twelve lines. The fade and the button appear only when the text really is cut
    (data-overflow, measured after paint), so a short prompt shows neither. */
 .tp-prompt-card:not(.is-open) .tp-body{max-height:calc(12 * 1.7em);overflow:hidden}
-.tp-prompt-card[data-overflow]:not(.is-open) .tp-body{-webkit-mask-image:linear-gradient(to bottom,#000 72%,transparent);mask-image:linear-gradient(to bottom,#000 72%,transparent)}
+.tp-prompt-card[data-overflow]:not(.is-open) .tp-body{-webkit-mask-image:linear-gradient(to bottom,black 72%,transparent);mask-image:linear-gradient(to bottom,black 72%,transparent)}
 .tp-fold-btn{display:none;align-items:center;gap:4px;margin-top:8px;padding:2px 0;border:0;background:none;color:var(--fh-accent,var(--accent));font:inherit;font-size:var(--fh-fs-sm);cursor:pointer}
 .tp-fold-btn .ic{width:14px;height:14px;transition:transform .15s}
 .tp-prompt-card[data-overflow] .tp-fold-btn,.tp-prompt-card.is-open .tp-fold-btn{display:inline-flex}
