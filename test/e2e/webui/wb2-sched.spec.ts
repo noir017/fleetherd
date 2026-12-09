@@ -72,7 +72,7 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
     await expect(page.locator('.fh-schedule-editor .tp-view')).toBeVisible();
 
     await openRightView(page, 'schedule-sessions');
-    await expect(page.locator('.fh-schedules-sess-search')).toBeVisible();
+    await expect(page.locator('.wb-secondary .fh-schedules-sess-search:visible')).toHaveCount(1);
 
     // History: date groups + read-only editor footer
     await page.locator('.wb-activity-item[data-activity-id="history"]').click();
