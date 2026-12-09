@@ -193,6 +193,17 @@ describe('ScheduleService.editFromPanel', () => {
     expect(posted[0]!.text).toContain('brief me on CI');
   });
 
+  it('tells an edit against the task it started from: what changed, and an untouched prompt in one line', async () => {
+    const { service, posted } = panelFixture();
+
+    await service.editFromPanel('b2c3d4', { name: 'Morning brief', cron: '30 7 * * *' });
+    await new Promise((r) => setImmediate(r));
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.text).toContain('\n**Changed:** When, Name\n');
+    expect(posted[0]!.text).toContain('\n• Prompt: unchanged\n');
+  });
+
   it('reads a typed directory as a path on the machine the task runs on, absolute and there', async () => {
     const { service, store, dir } = panelFixture();
 

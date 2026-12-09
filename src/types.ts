@@ -1045,18 +1045,28 @@ export interface ScheduleCard {
   state: 'active' | 'paused' | 'expired' | 'done';
   /** The state as a word, without the glyph the text card puts before it. */
   stateLabel: string;
+  /** An update's changed fields by name, in the card's order; empty when nothing changed. Absent on other verbs. */
+  changes?: string[];
   rows: ScheduleCardRow[];
   body: ScheduleCardBody;
+  /** The card's own words, in the same language. */
+  words: { changes: string; noChanges: string; changed: string; unchanged: string; newText: string };
   footer: string;
 }
 
 export interface ScheduleCardRow {
   key: ScheduleCardRowKey;
   label: string;
+  /** `—` for a setting an update took away. */
   value: string;
+  /** An update only: whether this row changed. */
+  changed?: boolean;
+  /** A changed row: its value before (`—` for a setting the update added). */
+  was?: string;
 }
 
 export type ScheduleCardRowKey =
+  | 'name'
   | 'when'
   | 'runs'
   | 'postsTo'
@@ -1073,6 +1083,15 @@ export interface ScheduleCardBody {
   text: string;
   /** A command, shown monospaced; a prompt is prose. */
   code: boolean;
+  /** An update only: whether the text changed. */
+  changed?: boolean;
+  /** A text an update changed, line by line against the old one; `skip` stands for unchanged lines left out. */
+  diff?: ScheduleCardDiffLine[];
+}
+
+export interface ScheduleCardDiffLine {
+  op: 'same' | 'add' | 'del' | 'skip';
+  text: string;
 }
 
 /**

@@ -733,9 +733,10 @@ What each piece is shaped by, one line each:
   conversation as well, because whoever will read the output is the one a change is news to
   (pause, resume and delete included: the target stops, starts or stops for good receiving the
   task). The prompt is quoted in full rather than cut at 200 characters, chunked by RENDERED length
-  (`splitByMeasure` over `measureRendered`: WeCom counts UTF-8 bytes, and rendering expands). A
-  platform declaring `scheduleCard` (the web UI) gets the card's data with its text instead, in one
-  message, and draws it (`core/schedule-card.ts`). A
+  (`splitByMeasure` over `measureRendered`: WeCom counts UTF-8 bytes, and rendering expands). An
+  edit's card is told against the task it started from (`before`): what changed, and the prompt
+  quoted only when the edit changed it. A platform declaring `scheduleCard` (the web UI) gets the
+  card's data with its text instead, in one message, and draws it (`core/schedule-card.ts`). A
   manual run posts no card — its own output is the record. `/setting` (below) answers in its own
   message instead of posting a second one.
 - **Trust.** Registering needs a reverse-command token — an agent the operator already runs with

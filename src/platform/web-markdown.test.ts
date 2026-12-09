@@ -8,6 +8,7 @@ import {
   escapeHtml,
   inline,
   withoutThoughts,
+  SCHEDULE_DIFF_LINES,
   SCHEDULE_FOLD_LINES,
 } from './web-markdown.js';
 import type { ScheduleCard } from '../types.js';
@@ -461,6 +462,7 @@ describe('web-markdown: a scheduled task\'s card', () => {
       { key: 'postsTo', label: 'Posts to', value: '`web:main/t1`' },
     ],
     body: { label: 'Prompt', text: 'read CI\nsummarise', code: false },
+    words: { changes: 'Changed', noChanges: 'Nothing changed — the task is as it was.', changed: 'changed', unchanged: 'unchanged', newText: 'New text' },
     footer: '`/setting schedule` lists, pauses and deletes tasks.',
     ...over,
   });
@@ -508,6 +510,67 @@ describe('web-markdown: a scheduled task\'s card', () => {
     expect(renderWebScheduleCard(card({ body: { label: 'Command', text: 'x'.repeat(400), code: true } }))).toContain(
       `<div class="sc-f"><div class="sc-x sc-code">${'x'.repeat(400)}</div>${fold}</div>`
     );
+  });
+
+  it('names an update\'s changes, shows each changed value old → new, and dims the rest', () => {
+    const html = renderWebScheduleCard(
+      card({
+        verb: 'updated',
+        title: 'Scheduled task updated',
+        changes: ['When', 'Tags'],
+        rows: [
+          { key: 'when', label: 'When', value: '`30 7 * * *`', changed: true, was: '`0 8 * * *`' },
+          { key: 'runs', label: 'Runs', value: 'cc', changed: false },
+          { key: 'tags', label: 'Tags', value: '—', changed: true, was: '`<ci>`' },
+        ],
+        body: { label: 'Prompt', text: 'read CI', code: false, changed: false },
+      })
+    );
+    expect(html).toContain('<div class="sc-chg"><span class="sc-chg-k">Changed</span><span class="sc-c">When</span><span class="sc-c">Tags</span></div>');
+    expect(html).toContain(
+      '<div class="sc-r chg" data-f="when"><div class="sc-k">When<span class="sc-tag">changed</span></div>' +
+        `<div class="sc-v"><span class="sc-was"><code>0 8 * * *</code></span><span class="sc-arr">${icon('arrowRight')}</span><span class="sc-now"><code>30 7 * * *</code></span></div></div>`
+    );
+    expect(html).toContain('<div class="sc-r same" data-f="runs"><div class="sc-k">Runs</div>');
+    expect(html).toContain('<span class="sc-was"><code>&lt;ci&gt;</code></span>');
+    // The prompt it left alone is there, folded shut, however short.
+    expect(html).toContain(
+      '<div class="sc-b same"><div class="sc-k">Prompt<span class="sc-un">unchanged</span></div>' +
+        '<div class="sc-f sc-shut"><div class="sc-x">read CI</div><div class="tl"><span class="sc-more"></span></div></div></div>'
+    );
+  });
+
+  it('shows a changed text as a diff above the new text, both escaped', () => {
+    const diff = [
+      { op: 'skip' as const, text: '⋯ 3 unchanged lines' },
+      { op: 'del' as const, text: 'old <b>line</b>' },
+      { op: 'add' as const, text: 'new line' },
+    ];
+    const html = renderWebScheduleCard(
+      card({ verb: 'updated', changes: ['Prompt'], body: { label: 'Prompt', text: 'new line', code: false, changed: true, diff } })
+    );
+    expect(html).toContain(
+      '<div class="sc-b"><div class="sc-k">Prompt<span class="sc-tag">changed</span></div>' +
+        '<div class="sc-x sc-diff"><div class="d-skip">⋯ 3 unchanged lines</div><div class="d-del">old &lt;b&gt;line&lt;/b&gt;</div><div class="d-add">new line</div></div>' +
+        '<div class="sc-k sc-k2">New text</div><div class="sc-x">new line</div></div>'
+    );
+    const long = Array.from({ length: SCHEDULE_DIFF_LINES + 1 }, (_, i) => ({ op: 'add' as const, text: `l${i}` }));
+    expect(renderWebScheduleCard(card({ verb: 'updated', changes: ['Prompt'], body: { label: 'Prompt', text: 'x', code: false, changed: true, diff: long } }))).toContain(
+      '<div class="sc-f sc-d"><div class="sc-x sc-diff">'
+    );
+  });
+
+  it('says an update that changed nothing, and nothing else', () => {
+    const html = renderWebScheduleCard(card({ verb: 'updated', changes: [] }));
+    expect(html).toMatch(/<\/div><div class="sc-chg sc-none">Nothing changed — the task is as it was\.<\/div><\/div>$/);
+    expect(html).not.toContain('sc-kv');
+    expect(html).not.toContain('sc-b');
+  });
+
+  it('folds a paused task\'s text shut: the card is about its state', () => {
+    const html = renderWebScheduleCard(card({ verb: 'paused', state: 'paused', stateLabel: 'paused' }));
+    expect(html).toContain('<div class="sc-f sc-shut"><div class="sc-x">read CI\nsummarise</div>');
+    expect(html).toContain('<span class="sc-st" data-st="paused">paused</span>');
   });
 
   it('keeps a value\'s line breaks', () => {

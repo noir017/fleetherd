@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTask, type NewTaskInput } from '../../core/schedule.js';
+import { buildTask, editTask, type EditTaskInput, type NewTaskInput, type ScheduleTask } from '../../core/schedule.js';
 import { taskCard, type TaskCardVerb } from '../../core/schedule-card.js';
 import { renderWebScheduleCard } from '../web-markdown.js';
 import { face, message, open, renderPage, saved, sync, tick, until, type Harness } from './page.dom.test-helpers.js';
@@ -14,18 +14,29 @@ describe('webui page: a scheduled task\'s card', () => {
   const NOW = Date.UTC(2026, 8, 30, 2, 0, 0);
   const LONG = ['# Brief', '', 'Read the overnight CI runs.', '1. failed jobs', '2. flaky tests', '3. blockers', '', 'Keep it short.'].join('\n');
 
-  function card(id: string, input: NewTaskInput, verb: TaskCardVerb = 'registered'): Record<string, unknown> {
-    const built = buildTask(input, {
-      now: NOW,
-      id: 'c4rd00',
-      defaultTz: 'Asia/Shanghai',
-      agents: ['cc'],
-      from: { key: 'web#main#t1', platform: 'web', agent: 'cc' },
-      target: { platform: 'web', address: { channel: 'main', thread: 't1' } },
-      canOpenTopic: true,
-    });
+  const CTX = {
+    now: NOW,
+    id: 'c4rd00',
+    defaultTz: 'Asia/Shanghai',
+    agents: ['cc'],
+    from: { key: 'web#main#t1', platform: 'web', agent: 'cc' },
+    target: { platform: 'web', address: { channel: 'main', thread: 't1' } },
+    canOpenTopic: true,
+  };
+  function task(input: NewTaskInput): ScheduleTask {
+    const built = buildTask(input, CTX);
     if (!built.ok) throw new Error(built.error);
-    return { ...message(id, renderWebScheduleCard(taskCard(built.task, verb, NOW))), kind: 'schedule' };
+    return built.task;
+  }
+  function card(id: string, input: NewTaskInput, verb: TaskCardVerb = 'registered'): Record<string, unknown> {
+    return { ...message(id, renderWebScheduleCard(taskCard(task(input), verb, NOW))), kind: 'schedule' };
+  }
+  /** The card an edit of `input` by `change` posts, told against the task before it. */
+  function update(id: string, input: NewTaskInput, change: EditTaskInput): Record<string, unknown> {
+    const before = task(input);
+    const after = editTask(before, change, CTX);
+    if (!after.ok) throw new Error(after.error);
+    return { ...message(id, renderWebScheduleCard(taskCard(after.task, 'updated', NOW, 'en', true, before))), kind: 'schedule' };
   }
   const prompt = (text: string): NewTaskInput => ({ cron: '0 8 * * *', prompt: text, session: 'new', name: 'CI brief' });
 
@@ -90,6 +101,45 @@ describe('webui page: a scheduled task\'s card', () => {
     await until('the cached transcript is painted', () => again.painted() === 1);
     expect(again.doc.querySelectorAll('#log .sc')).toHaveLength(1);
     expect(toggle(again)?.querySelector('.sc-o')?.textContent).toBe('Show full text');
+  });
+
+  it('says what an update changed, and keeps the prompt it left alone shut until asked', async () => {
+    const h = await open({ url: at });
+    await h.emit(sync(T, [update('m1', prompt(LONG), { cron: '30 7 * * *', tags: ['ops'] })], [T]));
+
+    expect(Array.from(h.doc.querySelectorAll('#log .sc-chg .sc-c')).map((c) => c.textContent)).toEqual(['When', 'Tags']);
+    expect(face(h.doc.querySelector('#log .sc-r.chg[data-f="when"] .sc-v'))).toMatch(/^`?0 8 \* \* \*`? \(Asia\/Shanghai\)\[arrowRight\]30 7 \* \* \* \(Asia\/Shanghai\) · next /);
+    expect(h.doc.querySelector('#log .sc-r.same[data-f="runs"]')).not.toBeNull();
+    expect(h.doc.querySelector('#log .sc-b.same .sc-un')?.textContent).toBe('unchanged');
+    expect(h.doc.querySelector('#log .sc-f')?.classList.contains('sc-shut')).toBe(true);
+    expect(shown(h)).toBe('Show full text');
+    toggle(h)!.click();
+    await tick();
+    expect(toggle(h)?.classList.contains('open')).toBe(true);
+  });
+
+  it('shows a changed prompt as a diff and the new text, each folding on its own', async () => {
+    const h = await open({ url: at });
+    const lines = Array.from({ length: 14 }, (_, i) => `step ${i + 1}`);
+    const changed = lines.map((l, i) => (i % 2 ? `${l}, carefully` : l));
+    await h.emit(sync(T, [update('m1', prompt(lines.join('\n')), { prompt: changed.join('\n') })], [T]));
+
+    expect(h.doc.querySelectorAll('#log .sc-diff .d-add')).toHaveLength(7);
+    expect(h.doc.querySelector('#log .sc-diff .d-del')?.textContent).toBe('step 2');
+    expect(h.doc.querySelector('#log .sc-k2')?.textContent).toBe('New text');
+    const rows = Array.from(h.doc.querySelectorAll<HTMLElement>('#log .sc-f > .tl'));
+    expect(rows.map((r) => r.closest('.sc-f')?.classList.contains('sc-d'))).toEqual([true, false]);
+    rows[1]!.click();
+    await tick();
+    const after = Array.from(h.doc.querySelectorAll<HTMLElement>('#log .sc-f > .tl'));
+    expect(after.map((r) => r.classList.contains('open'))).toEqual([false, true]);
+  });
+
+  it('says an update that changed nothing, and draws nothing else', async () => {
+    const h = await open({ url: at });
+    await h.emit(sync(T, [update('m1', prompt(LONG), { cron: '0 8 * * *' })], [T]));
+    expect(h.doc.querySelector('#log .sc-none')?.textContent).toBe('Nothing changed — the task is as it was.');
+    expect(h.doc.querySelector('#log .sc-kv')).toBeNull();
   });
 
   it('folds by the stylesheet: five lines of text, the open row reading as a link', () => {

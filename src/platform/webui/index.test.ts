@@ -255,6 +255,7 @@ describe('webui adapter: outbound', () => {
         stateLabel: 'active',
         rows: [{ key: 'postsTo', label: 'Posts to', value: '`web:main`' }],
         body: { label: 'Prompt', text: 'morning brief', code: false },
+        words: { changes: 'Changed', noChanges: 'Nothing changed — the task is as it was.', changed: 'changed', unchanged: 'unchanged', newText: 'New text' },
         footer: '',
       },
     });

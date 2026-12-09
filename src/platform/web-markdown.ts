@@ -205,20 +205,31 @@ export const SCHEDULE_FOLD_LINES = 5;
 /** Past this many characters a text folds even on few lines: one long line wraps to many on a phone. */
 const SCHEDULE_FOLD_CHARS = 360;
 
+/** How many lines of a diff a card shows before it folds the rest (`.sc-f.sc-d`). */
+export const SCHEDULE_DIFF_LINES = 10;
+
 /** Inline markdown on one value, its line breaks kept. */
 function inlineValue(src: string): string {
   return inline(escapeHtml(src)).replace(/\n/g, '<br>');
 }
+
+/** The row the page opens a folded part with: numbered and toggled like a tool line, labelled there. */
+const FOLD_ROW = '<div class="tl"><span class="sc-more"></span></div>';
 
 /**
  * A scheduled task's card (kind `schedule`, core/schedule-card.ts) drawn from its data: a header,
  * the facts as label/value rows, and the task's text, escaped and never markdown — what the agent
  * will be handed, line for line.
  *
- * A text longer than SCHEDULE_FOLD_LINES is wrapped in `.sc-f` with a `<div class="tl">` after it:
- * the page numbers and opens that row exactly as it does a tool line (client transcript/markup.ts
- * foldLines), and fills its empty `.sc-more` with the two labels in the reader's language. The
- * `.sc-*` names are that file's and transcript.css's to read; change them together.
+ * An update names what changed under the header, marks each changed row and shows its old value
+ * before the new one, dims the rows it left alone, and shows a changed text as a line diff above the
+ * new text whole. A text the reader has seen — one an update left alone, or a paused, resumed or
+ * removed task's — is folded shut; one that changed nothing says so and nothing else.
+ *
+ * A long part is wrapped in `.sc-f` with a `<div class="tl">` after it: the page numbers and opens
+ * that row exactly as it does a tool line (client transcript/markup.ts foldLines), and fills its
+ * empty `.sc-more` with the two labels in the reader's language. The `.sc-*` names are that file's
+ * and transcript.css's to read; change them together.
  */
 export function renderWebScheduleCard(card: ScheduleCard): string {
   const head =
@@ -227,19 +238,57 @@ export function renderWebScheduleCard(card: ScheduleCard): string {
     `<span class="sc-n">${escapeHtml(card.name)}</span>` +
     `<span class="sc-id">#${escapeHtml(card.id)}</span>` +
     `<span class="sc-st" data-st="${escapeHtml(card.state)}">${escapeHtml(card.stateLabel)}</span></div>`;
-  const rows = card.rows
-    .map((r) => `<div class="sc-r" data-f="${escapeHtml(r.key)}"><div class="sc-k">${escapeHtml(r.label)}</div><div class="sc-v">${inlineValue(r.value)}</div></div>`)
-    .join('');
-  const body = `<div class="sc-b"><div class="sc-k">${escapeHtml(card.body.label)}</div>${scheduleText(card.body.text, card.body.code)}</div>`;
+  const open = `<div class="sc" data-v="${escapeHtml(card.verb)}">${head}`;
+  if (card.changes?.length === 0) return `${open}<div class="sc-chg sc-none">${escapeHtml(card.words.noChanges)}</div></div>`;
+  const changes = card.changes
+    ? `<div class="sc-chg"><span class="sc-chg-k">${escapeHtml(card.words.changes)}</span>` +
+      card.changes.map((c) => `<span class="sc-c">${escapeHtml(c)}</span>`).join('') +
+      '</div>'
+    : '';
+  const rows = card.rows.map((r) => scheduleRow(r, card.words.changed)).join('');
   // No footer: it names `/setting schedule`, and this page has a task panel of its own.
-  return `<div class="sc" data-v="${escapeHtml(card.verb)}">${head}<div class="sc-kv">${rows}</div>${body}</div>`;
+  return `${open}${changes}<div class="sc-kv">${rows}</div>${scheduleBody(card)}</div>`;
 }
 
-/** A task's text, escaped, folded when long (see renderWebScheduleCard). */
-function scheduleText(text: string, code: boolean): string {
+function scheduleRow(r: ScheduleCard['rows'][number], changedWord: string): string {
+  const mark = r.changed === true ? ' chg' : r.changed === false ? ' same' : '';
+  const tag = r.changed ? `<span class="sc-tag">${escapeHtml(changedWord)}</span>` : '';
+  const value =
+    r.was !== undefined
+      ? `<span class="sc-was">${inlineValue(r.was)}</span><span class="sc-arr">${icon('arrowRight')}</span><span class="sc-now">${inlineValue(r.value)}</span>`
+      : inlineValue(r.value);
+  return `<div class="sc-r${mark}" data-f="${escapeHtml(r.key)}"><div class="sc-k">${escapeHtml(r.label)}${tag}</div><div class="sc-v">${value}</div></div>`;
+}
+
+function scheduleBody(card: ScheduleCard): string {
+  const b = card.body;
+  const tag =
+    b.changed === true
+      ? `<span class="sc-tag">${escapeHtml(card.words.changed)}</span>`
+      : b.changed === false
+        ? `<span class="sc-un">${escapeHtml(card.words.unchanged)}</span>`
+        : '';
+  const shut = card.verb !== 'registered' && b.changed !== true;
+  const text = scheduleText(b.text, b.code, shut);
+  const diff = b.diff
+    ? scheduleDiff(b.diff, b.code) + `<div class="sc-k sc-k2">${escapeHtml(card.words.newText)}</div>`
+    : '';
+  return `<div class="sc-b${b.changed === false ? ' same' : ''}"><div class="sc-k">${escapeHtml(b.label)}${tag}</div>${diff}${text}</div>`;
+}
+
+/** A task's text, escaped; folded when long, or shut when the card is not about it. */
+function scheduleText(text: string, code: boolean, shut: boolean): string {
   const box = `<div class="sc-x${code ? ' sc-code' : ''}">${escapeHtml(text)}</div>`;
+  if (shut) return `<div class="sc-f sc-shut">${box}${FOLD_ROW}</div>`;
   const long = text.split('\n').length > SCHEDULE_FOLD_LINES || text.length > SCHEDULE_FOLD_CHARS;
-  return long ? `<div class="sc-f">${box}<div class="tl"><span class="sc-more"></span></div></div>` : box;
+  return long ? `<div class="sc-f">${box}${FOLD_ROW}</div>` : box;
+}
+
+/** A changed text, line by line: removed, added, and what stayed around them. */
+function scheduleDiff(lines: NonNullable<ScheduleCard['body']['diff']>, code: boolean): string {
+  const rows = lines.map((l) => `<div class="d-${l.op}">${escapeHtml(l.text)}</div>`).join('');
+  const box = `<div class="sc-x sc-diff${code ? ' sc-code' : ''}">${rows}</div>`;
+  return lines.length > SCHEDULE_DIFF_LINES ? `<div class="sc-f sc-d">${box}${FOLD_ROW}</div>` : box;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -552,6 +552,32 @@
 .sc .sc-f>.tl.open{padding:0}
 .sc .sc-f>.tl:hover{background:none;color:var(--fh-link);text-decoration:underline}
 .sc-f>.tl:not(.open) .sc-c,.sc-f>.tl.open .sc-o{display:none}
+/* An update: what changed named under the header, each changed row tagged and old → new, the rest
+   dimmed; a changed text as a line diff (ten lines, then folded) over the new text; a text the card
+   is not about (an update that left it, a pause) folded shut. */
+.sc-chg{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:-1px 0 8px}
+.sc-chg-k{color:var(--fh-fg-dim);margin-right:2px}
+.sc-chg .sc-c{padding:0 7px;border-radius:3px;background:var(--warn-tint-2);color:var(--fh-warn);font-size:var(--fh-fs-xs);line-height:1.7}
+.sc-chg.sc-none{margin:0;color:var(--fh-fg-dim)}
+.sc-tag{margin-left:6px;padding:0 5px;border-radius:3px;background:var(--warn-tint-2);color:var(--fh-warn);font-size:var(--fh-fs-2xs);line-height:1.6;vertical-align:1px}
+.sc-un{margin-left:6px;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs)}
+.sc-r.same>*,.sc-b.same>.sc-k{opacity:.55}
+.sc-r.chg>.sc-k{color:var(--fh-fg)}
+.sc-was{color:var(--fh-fg-dim);text-decoration:line-through}
+.sc-arr{display:inline-flex;margin:0 6px;vertical-align:-2px;color:var(--fh-fg-dim)}
+.sc-arr .ic{width:13px;height:13px}
+.sc-diff{margin:0 0 6px;padding:3px 0;border:1px solid var(--fh-line);border-radius:var(--fh-radius-ctrl);background:var(--fh-bg)}
+.sc-diff>div{position:relative;min-height:1.5em;padding:0 8px 0 20px}
+.sc-diff>div::before{position:absolute;left:7px;color:var(--fh-fg-dim)}
+.sc-diff>.d-add{background:var(--fh-diff-add)}
+.sc-diff>.d-add::before{content:'+'}
+.sc-diff>.d-del{background:var(--fh-diff-del)}
+.sc-diff>.d-del::before{content:'-'}
+.sc-diff>.d-skip{color:var(--fh-fg-dim);font-style:italic}
+.sc-k2{margin:0 0 3px}
+.sc-f.sc-d:not(:has(>.tl.open))>.sc-x{max-height:calc(15em + 8px)}
+.sc-f.sc-shut:not(:has(>.tl.open))>.sc-x{display:none}
+.sc-f.sc-shut>.tl{margin-top:0}
 
 @media (max-width: 640px) {
   .wb-topic-editor .wb-topic-log,

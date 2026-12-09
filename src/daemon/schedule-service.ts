@@ -383,7 +383,7 @@ export class ScheduleService {
     if (!this.scheduler.update(rebased.task)) {
       throw new Error(`#${task.id} was removed while this edit was being checked; nothing was changed`);
     }
-    this.card(caller, rebased.task, 'updated', task.target);
+    this.card(caller, rebased.task, 'updated', task.target, task);
     return rebased.task;
   }
 
@@ -1403,12 +1403,13 @@ export class ScheduleService {
    * that notices. A manual run posts no card: its output is the run's own.
    *
    * `was` is where the task posted before an edit that moved it: that conversation stops receiving
-   * the task, and is told so by the same card, which names where it posts now.
+   * the task, and is told so by the same card, which names where it posts now. `before` is the task
+   * the edit started from, which the card is told against: what changed, and only that in full.
    */
-  card(conversation: ConversationId | undefined, task: ScheduleTask, verb: TaskCardVerb, was?: ScheduleTarget): void {
+  card(conversation: ConversationId | undefined, task: ScheduleTask, verb: TaskCardVerb, was?: ScheduleTarget, before?: ScheduleTask): void {
     const locale = localeOf(this.config);
     const platform = this.platforms.get(task.target.platform);
-    const card = taskCard(task, verb, this.clock.now(), locale, platform === undefined || canOpenTopic(platform));
+    const card = taskCard(task, verb, this.clock.now(), locale, platform === undefined || canOpenTopic(platform), before);
     const text = cardText(card, locale);
     const lane = conversation !== undefined ? this.registry.laneFor(conversation) : undefined;
     const posted: Destination[] = [];

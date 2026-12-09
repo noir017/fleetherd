@@ -1341,6 +1341,12 @@ prompt or command as escaped text, never markdown, so what is shown is what the 
   row's empty `.sc-more` with "Show full text" / "Collapse" in the reader's language. The stylesheet
   cuts the closed text at five lines and reads the row's state with `:has()`. The card has no
   "Show all" under it: each text folds on its own.
+- **An update shows its change.** The card carries what changed (`changes`) and each row's old value;
+  the page names the changes under the header, tags each changed row and shows `old → new` (the
+  `arrowRight` icon), and dims the rest. A changed text is a line diff (`.sc-diff`, folded past
+  `SCHEDULE_DIFF_LINES`) above the new text whole. A text the card is not about — one the update left
+  alone, or a paused, resumed or removed task's — is folded shut (`.sc-shut`) behind the same row;
+  an update that changed nothing is the header and one sentence.
 - **The gateway's language.** Labels and values come from core in the gateway's locale, as the text
   card's do; only the toggle follows the page's language.
 - **The History tab has no card.** The conversation library records turns, and a card is not one.
