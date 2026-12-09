@@ -25,7 +25,6 @@ import {
   shapeOf,
   shouldNotifyBash,
   shouldWake,
-  taskCardText,
   withAddDefaults,
   taskWakeCapText,
   taskView,
@@ -37,6 +36,7 @@ import {
   type TaskSetting,
   type TaskShape,
 } from './schedule.js';
+import { taskCardText } from './schedule-card.js';
 
 /**
  * The scheduling decisions, with the clock passed in. What is pinned hardest is what would be

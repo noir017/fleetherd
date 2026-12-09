@@ -25,7 +25,6 @@ import {
   shouldNotifyBash,
   shouldWake,
   targetId,
-  taskCardText,
   taskExpiredText,
   taskWakeCapText,
   taskView,
@@ -39,9 +38,10 @@ import {
   type ScheduleTarget,
   type ScheduleTask,
 } from '../core/schedule.js';
+import { cardText, taskCard, type TaskCardVerb } from '../core/schedule-card.js';
 import type { SoloOutcome } from '../core/inbound-merger.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
-import type { ConversationId } from '../types.js';
+import type { ConversationId, ScheduleCard } from '../types.js';
 import type { ScheduleListResult, ScheduleOpResult, ScheduleTaskView } from '../ipc/protocol.js';
 import type { ScheduleLogResult } from '../ipc/protocol.js';
 import type { ConversationRegistry } from './conversation.js';
@@ -383,7 +383,7 @@ export class ScheduleService {
     if (!this.scheduler.update(rebased.task)) {
       throw new Error(`#${task.id} was removed while this edit was being checked; nothing was changed`);
     }
-    this.card(caller, rebased.task, 'updated', task.target);
+    this.card(caller, rebased.task, 'updated', task.target, task);
     return rebased.task;
   }
 
@@ -733,13 +733,13 @@ export class ScheduleService {
     announce = true
   ): ScheduleTaskView {
     const now = this.clock.now();
-    const say = (task: ScheduleTask, verb: string): void => {
+    const say = (task: ScheduleTask, verb: TaskCardVerb): void => {
       if (caller && announce) this.card(caller, task, verb);
     };
     if (op === 'remove') {
       const removed = this.scheduler.remove(id);
       if (!removed) throw new Error(`no scheduled task #${id}`);
-      say(removed, 'deleted');
+      say(removed, 'removed');
       return taskView(removed, now, { here: caller });
     }
     if (op === 'run') {
@@ -1403,18 +1403,20 @@ export class ScheduleService {
    * that notices. A manual run posts no card: its output is the run's own.
    *
    * `was` is where the task posted before an edit that moved it: that conversation stops receiving
-   * the task, and is told so by the same card, which names where it posts now.
+   * the task, and is told so by the same card, which names where it posts now. `before` is the task
+   * the edit started from, which the card is told against: what changed, and only that in full.
    */
-  card(conversation: ConversationId | undefined, task: ScheduleTask, verb: string, was?: ScheduleTarget): void {
+  card(conversation: ConversationId | undefined, task: ScheduleTask, verb: TaskCardVerb, was?: ScheduleTarget, before?: ScheduleTask): void {
     const locale = localeOf(this.config);
     const platform = this.platforms.get(task.target.platform);
-    const text = taskCardText(task, verb, this.clock.now(), locale, platform === undefined || canOpenTopic(platform));
+    const card = taskCard(task, verb, this.clock.now(), locale, platform === undefined || canOpenTopic(platform), before);
+    const text = cardText(card, locale);
     const lane = conversation !== undefined ? this.registry.laneFor(conversation) : undefined;
     const posted: Destination[] = [];
     const postOnce = (to: Destination): void => {
       if (posted.some((p) => p.platform === to.platform && sameAddress(p.address, to.address))) return;
       posted.push(to);
-      this.post(to.platform, to.address, text, `${verb} card`);
+      this.post(to.platform, to.address, text, `${verb} card`, card);
     };
     if (lane) postOnce({ platform: lane.platformId, address: lane.address });
     postOnce({ platform: task.target.platform, address: targetAddress(task) });
@@ -1428,8 +1430,11 @@ export class ScheduleService {
    * Split by RENDERED length, not characters: the limit counts what the platform renders, and the
    * renderers do not agree with the raw string — a table becomes bullets (Telegram), and WeCom
    * counts UTF-8 bytes, where one Chinese character is three. Same rule the stream path uses.
+   *
+   * A task's `card` goes as data, in one message, to a platform that draws it (`scheduleCard`): the
+   * limit measures text that platform does not show, and a card cut in two would be two cards.
    */
-  private post(platformId: string, address: ConversationAddress, text: string, what: string): void {
+  private post(platformId: string, address: ConversationAddress, text: string, what: string, card?: ScheduleCard): void {
     const platform = this.platforms.get(platformId);
     if (!platform) return;
     // A coordination topic belongs to the external caller; its own messages and the gateway's
@@ -1439,6 +1444,10 @@ export class ScheduleService {
       console.warn(
         `[schedule] not posting ${what} into ${formatTarget(platformId, address)} — a coordination topic an external caller opened`
       );
+      return;
+    }
+    if (card && platform.capabilities.scheduleCard === true) {
+      void platform.sendMessage(address, text, { schedule: card }).catch((e) => warn(what, e));
       return;
     }
     const limit = platform.capabilities.maxMessageLength;

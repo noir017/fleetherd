@@ -1481,7 +1481,11 @@ export function targetId(t: ScheduleTarget): string {
   return formatTarget(t.platform, t.thread ? { channel: t.channel, thread: t.thread } : { channel: t.channel });
 }
 
-export function stateLabel(state: ScheduleState, locale: Locale = 'en'): string {
+/** The mark a chat line puts before a state's word; a page draws the state its own way. */
+const STATE_GLYPH: Readonly<Record<ScheduleState, string>> = { active: '', paused: '⏸', expired: '⌛', done: '✔' };
+
+/** `⏸ paused`; `glyph: false` gives the word alone. */
+export function stateLabel(state: ScheduleState, locale: Locale = 'en', glyph = true): string {
   const key: WorkflowMessageKey =
     state === 'active'
       ? 'schedule.state.active'
@@ -1490,7 +1494,8 @@ export function stateLabel(state: ScheduleState, locale: Locale = 'en'): string 
       : state === 'expired'
       ? 'schedule.state.expired'
       : 'schedule.state.done';
-  return tWorkflows(locale, key);
+  const word = tWorkflows(locale, key);
+  return glyph && STATE_GLYPH[state] ? `${STATE_GLYPH[state]} ${word}` : word;
 }
 
 export function statusLabel(status: ScheduleRunStatus, locale: Locale = 'en'): string {
@@ -1518,86 +1523,13 @@ export function describeLastRun(task: ScheduleTask, locale: Locale = 'en'): stri
 
 /** What the task does, in one quoted line. */
 function body(task: ScheduleTask): string {
-  const text = task.run.kind === 'bash' ? task.run.command : task.run.prompt;
+  return oneLine(task.run.kind === 'bash' ? task.run.command : task.run.prompt);
+}
+
+/** A task's text flattened to one line and cut at 200 characters, for a notice or a chat card's command. */
+export function oneLine(text: string): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length <= 200 ? flat : `${flat.slice(0, 199)}…`;
-}
-
-/**
- * The task's text on the card, whole.
- *
- * It used to be the one-line `body()` cut at 200 characters, and that was the wrong cut in the one
- * place it mattered: a sub-agent rewrote a task's prompt to an unverified prototype, the card said
- * "…" after 200 characters, and the conversation the task actually runs in was not told at all —
- * the person found out when 18:00 ran the wrong thing (2026-11-13). So the prompt is quoted in
- * full: a blockquote reads as folded under the card rather than competing with it, and the reader
- * can see exactly what will run. The card goes to the target conversation too (ScheduleService.card).
- */
-function bodyLines(task: ScheduleTask, locale: Locale = 'en'): string[] {
-  if (task.run.kind === 'bash') {
-    return [tWorkflows(locale, 'schedule.card.command', { command: body(task) })];
-  }
-  const lines = task.run.prompt.replace(/\r\n/g, '\n').split('\n');
-  return [tWorkflows(locale, 'schedule.card.prompt'), ...lines.map((line) => (line ? `> ${line}` : '>'))];
-}
-
-function translateVerb(verb: string, locale: Locale): string {
-  if (verb === 'registered') return tWorkflows(locale, 'schedule.verb.registered');
-  if (verb === 'updated') return tWorkflows(locale, 'schedule.verb.updated');
-  if (verb === 'removed') return tWorkflows(locale, 'schedule.verb.removed');
-  if (verb === 'paused') return tWorkflows(locale, 'schedule.verb.paused');
-  if (verb === 'resumed') return tWorkflows(locale, 'schedule.verb.resumed');
-  return verb;
-}
-
-/**
- * The card posted when a task is registered, changed or removed — by the daemon itself, never left
- * to the agent's retelling, so what the user reads is what will actually run. `verb` is the change.
- */
-export function taskCardText(
-  task: ScheduleTask,
-  verb: string,
-  now: number,
-  locale: Locale = 'en',
-  /** Whether the target's platform can open a topic with no message (where a `new` run goes). */
-  opensTopics = true
-): string {
-  const tz = task.when.tz;
-  const translatedVerb = translateVerb(verb, locale);
-  const until =
-    task.expiresAt !== undefined
-      ? tWorkflows(locale, 'schedule.card.until', { time: formatInZone(task.expiresAt, tz) })
-      : '';
-  const lines = [
-    tWorkflows(locale, 'schedule.card.header', { verb: translatedVerb, id: task.id, name: task.name }),
-    tWorkflows(locale, 'schedule.card.when', {
-      value: `${describeWhen(task.when, false, locale)}${nextSuffix(task, now, locale)}`,
-    }),
-    tWorkflows(locale, 'schedule.card.runs', {
-      value: `${describeRun(task.run, locale)}${until}`,
-    }),
-    postsToLine(task, opensTopics, locale),
-    ...(task.notifyChannels?.length
-      ? [tWorkflows(locale, 'schedule.card.notifyChannels', { targets: task.notifyChannels.map((t) => `\`${targetId(t)}\``).join(', ') })]
-      : []),
-    ...bodyLines(task, locale),
-  ];
-  if (task.tags?.length) lines.push(tWorkflows(locale, 'schedule.card.tags', { tags: task.tags.map((tag) => `\`${tag}\``).join(', ') }));
-  if (task.state !== 'active') lines.push(tWorkflows(locale, 'schedule.card.state', { state: stateLabel(task.state, locale) }));
-  lines.push(tWorkflows(locale, 'schedule.card.footer'));
-  return lines.join('\n');
-}
-
-/**
- * Where a task's output goes, as the card says it: a `new` or `daily` run opens a topic from its
- * target rather than posting into it — on a platform that can open one; elsewhere `new` posts there.
- */
-function postsToLine(task: ScheduleTask, opensTopics: boolean, locale: Locale): string {
-  const target = targetId(task.target);
-  const session = task.run.session;
-  if (session === 'daily') return tWorkflows(locale, 'schedule.card.postsToDaily', { target });
-  if (session === 'new' && opensTopics) return tWorkflows(locale, 'schedule.card.postsToNew', { target });
-  return tWorkflows(locale, 'schedule.card.postsTo', { target });
 }
 
 /** One line per task, for `/setting schedule` where there are no buttons. */

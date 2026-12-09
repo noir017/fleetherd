@@ -1031,6 +1031,70 @@ export interface AgentHandoffAction {
 }
 
 /**
+ * A scheduled task's card (core/schedule-card.ts `taskCard`) as data, for a platform declaring
+ * `capabilities.scheduleCard` (the web UI), which draws it instead of showing its text. Every string
+ * is already in the gateway's language; a row's `value` and `was` are the inline markdown the text
+ * card prints, and `body.text` is the task's prompt or command whole.
+ */
+export interface ScheduleCard {
+  verb: 'registered' | 'updated' | 'removed' | 'paused' | 'resumed';
+  /** The header: "Scheduled task updated". */
+  title: string;
+  id: string;
+  name: string;
+  state: 'active' | 'paused' | 'expired' | 'done';
+  /** The state as a word, without the glyph the text card puts before it. */
+  stateLabel: string;
+  /** An update's changed fields by name, in the card's order; empty when nothing changed. Absent on other verbs. */
+  changes?: string[];
+  rows: ScheduleCardRow[];
+  body: ScheduleCardBody;
+  /** The card's own words, in the same language. */
+  words: { changes: string; noChanges: string; changed: string; unchanged: string; newText: string };
+  footer: string;
+}
+
+export interface ScheduleCardRow {
+  key: ScheduleCardRowKey;
+  label: string;
+  /** `—` for a setting an update took away. */
+  value: string;
+  /** An update only: whether this row changed. */
+  changed?: boolean;
+  /** A changed row: its value before (`—` for a setting the update added). */
+  was?: string;
+}
+
+export type ScheduleCardRowKey =
+  | 'name'
+  | 'when'
+  | 'runs'
+  | 'postsTo'
+  | 'notifyChannels'
+  | 'tags'
+  | 'cwd'
+  | 'host'
+  | 'timeout'
+  | 'notify'
+  | 'wakePrompt';
+
+export interface ScheduleCardBody {
+  label: string;
+  text: string;
+  /** A command, shown monospaced; a prompt is prose. */
+  code: boolean;
+  /** An update only: whether the text changed. */
+  changed?: boolean;
+  /** A text an update changed, line by line against the old one; `skip` stands for unchanged lines left out. */
+  diff?: ScheduleCardDiffLine[];
+}
+
+export interface ScheduleCardDiffLine {
+  op: 'same' | 'add' | 'del' | 'skip';
+  text: string;
+}
+
+/**
  * One topic in an "end this topic and everything under it" answer, from
  * `WorkbenchHost.useTopicKill` (the web UI's row menu).
  *

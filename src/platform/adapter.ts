@@ -5,6 +5,7 @@ import type {
   CommandInteraction,
   InboundMessage,
   MessageRef,
+  ScheduleCard,
   SettingsScreen,
   SlashCommandSpec,
   WorkdirScreen,
@@ -237,18 +238,20 @@ export interface PlatformAdapter {
  *   messages around it are about — it often arrives in the middle of a reply still streaming.
  *   Sent as a reply to the `/btw` where the platform has replies (turn-runner.ts sendAside); the
  *   web UI then shows it in a card over the composer instead of in the transcript.
+ * - `schedule` — a scheduled task's card, drawn from `SendOptions.schedule`. Set by the adapter that
+ *   drew it, not by the sender: the kind is what tells a reload that the stored markup is that card.
  *
  * Every other platform ignores this: a chat app shows the text as sent, so the distinction is
  * the web UI's alone to draw.
  */
-export type MessageKind = 'tools' | 'subagent' | 'dispatch' | 'report' | 'aside';
+export type MessageKind = 'tools' | 'subagent' | 'dispatch' | 'report' | 'aside' | 'schedule';
 
 /**
  * `MessageKind`'s values at runtime, for code that has to recognise a kind it was handed as data —
  * a transcript file read back from disk. `satisfies` pins every entry to the type, so a typo or a
  * renamed kind fails to compile rather than silently matching nothing.
  */
-export const MESSAGE_KINDS = ['tools', 'subagent', 'dispatch', 'report', 'aside'] as const satisfies readonly MessageKind[];
+export const MESSAGE_KINDS = ['tools', 'subagent', 'dispatch', 'report', 'aside', 'schedule'] as const satisfies readonly MessageKind[];
 
 export interface SendOptions {
   kind?: MessageKind;
@@ -261,6 +264,11 @@ export interface SendOptions {
   series?: string;
   workdir?: WorkdirScreen;
   handoff?: AgentHandoffAction;
+  /**
+   * The scheduled-task card this text says, as data, for a platform declaring
+   * `capabilities.scheduleCard`; every other platform shows the text.
+   */
+  schedule?: ScheduleCard;
 }
 
 export interface PlatformCapabilities {
@@ -358,6 +366,12 @@ export interface PlatformCapabilities {
   workdirScreen?: boolean;
   /** Whether the platform can render a one-tap handoff action on a refused agent switch (opening a new topic with an unsent draft). */
   handoffAction?: boolean;
+  /**
+   * Whether a scheduled task's card is drawn from `SendOptions.schedule` instead of shown as its
+   * text. Such a card is sent as one message, never split by `maxMessageLength`: the limit measures
+   * text this platform does not show. Absent/undefined treated as false.
+   */
+  scheduleCard?: boolean;
   /**
    * How many items one page of a button menu may hold here (`/cd`, `/model`, `/setting`).
    *

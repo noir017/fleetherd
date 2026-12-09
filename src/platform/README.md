@@ -135,6 +135,13 @@ through `ScheduleService.op`, the same validation the agent's `schedule` command
 `/setting schedule` use, and a refusal comes back as a sentence rather than a throw because it is
 the page's to show.
 
+**`scheduleCard`** says a scheduled task's card is drawn from the data that rides with its text
+(`SendOptions.schedule`, `core/schedule-card.ts`) rather than shown as the text. Only the web UI
+declares it. The daemon sends such a card as ONE message with the data, never split at
+`maxMessageLength` — the limit measures text the platform does not show — and every other platform
+gets the text, split as before. The adapter, not the sender, marks the message kind `schedule`, so a
+kind is never claimed for markup that was not drawn from a card.
+
 `presence.setStatus` is the fourth, and runs the other way: the daemon *pushes* the agent's live status
 (model, context, cost, cache expiry, quota) for a conversation, and only the web UI shows it — in a
 strip above its composer. Push rather than pull, the reverse of the three lookups and for the
@@ -160,7 +167,7 @@ tell apart from the rest.
 of it and the operator's `tools.previewLimit`, so a platform declares one only if it can fold a long
 tool line itself — a chat app shows the text as sent, and there a short preview is the only thing
 keeping a run of tools one line each. It travels with the other half of that arrangement,
-`sendMessage`'s optional `SendOptions` (`MessageKind`: `tools`, `dispatch`, `report`, `aside`), which every
+`sendMessage`'s optional `SendOptions` (`MessageKind`: `tools`, `subagent`, `dispatch`, `report`, `aside`, `schedule`), which every
 adapter but the web UI ignores — `replyMessage` takes the same options, for a side answer sent as a
 reply to its `/btw`. See the web UI's [Tool bubbles](webui/README.md#tool-bubbles) and
 [Sub-agent bubbles](webui/README.md#sub-agent-bubbles).

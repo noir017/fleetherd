@@ -253,6 +253,7 @@ export const en = {
   'msg.notConfirmed': 'Not confirmed — the page closed before the daemon answered, so this may not have arrived.',
   'msg.notDelivered': 'Not delivered — the agent never saw this.',
   'msg.showAll': 'Show all',
+  'msg.showFull': 'Show full text',
   'msg.collapse': 'Collapse',
   'msg.thought': 'Thought',
   'msg.turnFilesOne': '1 file changed',

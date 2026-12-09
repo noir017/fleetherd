@@ -30,7 +30,7 @@ import { WORKDIR_PAGE_SIZE_MAX } from '../../core/paging.js';
 import type { AgentHandoffAction, MessageRef, SettingsScreen, SlashCommandSpec } from '../../types.js';
 import { MESSAGE_KINDS, type MessageKind, type PlatformAdapter, type SendOptions } from '../adapter.js';
 import type { TopicPresence, TopicTree, WorkbenchHost } from '../workbench.js';
-import { renderWebMarkdown } from '../web-markdown.js';
+import { renderWebMarkdown, renderWebScheduleCard } from '../web-markdown.js';
 import { WebAuth, fileSessionStore } from './auth.js';
 import { loadAssets } from './assets.js';
 import { loadPlugins } from './plugins/loader.js';
@@ -100,6 +100,8 @@ const CAPABILITIES: PlatformAdapter['capabilities'] = {
   settingsScreen: true,
   workdirScreen: true,
   handoffAction: true,
+  /** A scheduled task's card is drawn as a card (web-markdown.ts renderWebScheduleCard), not as its text. */
+  scheduleCard: true,
   /**
    * The most core allows, and twice what the chat platforms declare. It was their 12, so that
    * which client someone read from did not change how many models `/model` offered — until the
@@ -873,11 +875,13 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
   return {
     async sendMessage(address, text, opts) {
       const topic = topicOf(address, 'sendMessage');
-      const kind = opts?.kind;
+      const card = opts?.schedule;
+      // The card is drawn from its data; `text` is still what the message says to fetch-messages.
+      const kind = card ? 'schedule' : opts?.kind;
       const handoff = opts?.handoff;
       const part = {
         own: false,
-        html: webMessageHtml(kind, text),
+        html: card ? renderWebScheduleCard(card) : webMessageHtml(kind, text),
         ...(kind ? { kind } : {}),
         ...seriesOf(opts),
         ...(handoff ? { handoff } : {}),

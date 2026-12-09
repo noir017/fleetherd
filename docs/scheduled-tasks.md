@@ -18,8 +18,16 @@ Output can go to any chat the gateway has answered in, on any platform (`fleethe
 channels` lists them). A run the gateway missed by less than an hour — it was restarting — is
 made when it comes back; older is recorded as missed. Every change posts a card with the task's
 details, written by the gateway rather than the agent, so what you read is what will run — in the
-conversation the change was made in and in the one the task posts to, with the prompt quoted in
-full rather than cut at the first 200 characters.
+conversation the change was made in and in the one the task posts to. A new task's card quotes the
+prompt in full rather than cut at the first 200 characters. An edit's card says what changed —
+`Changed: Prompt, When` under its header — and quotes the prompt in full only when the edit changed
+it; one it left alone is a single `Prompt: unchanged` line, and an edit that changed nothing says
+only that. A pause, resume or delete card names the task and where it posts, without the prompt.
+The web UI draws the card as a card: the task's name, id and state in its header, the details in
+two columns, and the prompt or command as written, folded to its first five lines until you open
+it. On an edit's card each changed detail is marked and shown old → new, the rest dimmed, and a
+changed prompt is shown as a line diff above the new text in full; a prompt the edit left alone is
+folded away.
 
 A run that does not deliver says so in the conversation it posts to, as one line:
 `⏰ #id name failed at 09:26 — reason`. That covers a turn that ended failed (which used to leave
@@ -82,7 +90,7 @@ a command leaves its agent and model, and one turned into a prompt task leaves i
 fixed-session task keeps its 24-hour window while it stays in the same conversation; one that
 becomes a fixed session — from another mode, or moved to another conversation — gets 24 hours from
 the edit, as a new one would. A moved task's card is posted where it posted before as well as where
-it posts now. A daily task whose agent, directory or target changes cannot go on in the topic it
+it posts now, and names `Posts to` among what changed. A daily task whose agent, directory or target changes cannot go on in the topic it
 already opened today — a topic keeps its agent and its directory — so the next run opens a new topic
 for the rest of the day, and the earlier one is left as it is.
 

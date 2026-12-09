@@ -5,11 +5,11 @@ import {
   describeWhen,
   nextSuffix,
   runNoticeText,
-  taskCardText,
   taskExpiredText,
   taskListText,
   type ScheduleTask,
 } from '../schedule.js';
+import { taskCardText } from '../schedule-card.js';
 import {
   voiceButtons,
   voiceCardText,
@@ -126,14 +126,11 @@ describe('core/i18n/workflows', () => {
     const keys: WorkflowMessageKey[] = [
       'schedule.when.once',
       'schedule.nextSuffix',
-      'schedule.card.header',
-      'schedule.card.when',
-      'schedule.card.runs',
+      'schedule.card.title',
+      'schedule.card.row',
       'schedule.card.until',
-      'schedule.card.postsTo',
-      'schedule.card.command',
-      'schedule.card.tags',
-      'schedule.card.state',
+      'schedule.card.postsToNew',
+      'schedule.card.postsToDaily',
       'schedule.line.last',
       'schedule.runNotice',
       'schedule.expired',
