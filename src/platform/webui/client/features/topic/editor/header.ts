@@ -12,6 +12,7 @@ import {
 import { renderIcon } from '../../../components/shared.js';
 import { t as tr } from '../../../i18n/index.js';
 import type { TopicInfo } from '../../../plugins/api.js';
+import { topicTitleHtml } from '../../topics/title.js';
 import type { OverlayManager } from '../../../services/overlays.js';
 import type {
   TopicEditorElements,
@@ -189,7 +190,7 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
 
   const refresh = (topic: TopicInfo | undefined, streamState: TopicStreamState): void => {
     currentTopic = topic;
-    deps.els.titleEl.textContent = topic?.title || tr('common.untitled');
+    deps.els.titleEl.innerHTML = topicTitleHtml(topic?.title || tr('common.untitled'));
     deps.els.titleEl.title = topic?.title || '';
 
     const dot = resolveStatusDot(topic);

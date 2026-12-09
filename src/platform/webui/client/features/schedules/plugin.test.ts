@@ -9,6 +9,7 @@ import { PluginManager } from '../../plugins/host.js';
 import { ContributionRegistry, type PluginTopicsBridge, WebuiEventBus } from '../../plugins/registry.js';
 import type { ApiClient } from '../../services/api.js';
 import { StorageService, type StorageLike } from '../../services/storage.js';
+import { browserTimeZone } from './describe.js';
 import { createSchedulesPlugin } from './plugin.js';
 import type { SchedulePanelInitContext } from './types.js';
 
@@ -370,6 +371,79 @@ describe('features/schedules plugin', () => {
     expect(editor.element.querySelector('[data-tp-act="edit"]')?.textContent).toContain('编辑');
 
     editor.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
+  it('says a task in the page’s language: a plain schedule, a state word, a countdown, and the next run in the head', async () => {
+    const tz = browserTimeZone();
+    const active: SchedulePanelTask = { ...SAMPLE_TASK, cron: '0 2 * * *', tz, session: 'new', agent: 'coder' };
+    const paused: SchedulePanelTask = { ...SAMPLE_TASK, id: 'task-2', name: 'mirror-sync', state: 'paused', cron: '*/30 * * * *', tz };
+    const { registry, events, manager } = makeHarness({
+      getJson: async (path: string) => {
+        if (path === '/api/schedules') return { enabled: true, tasks: [active, paused] };
+        if (path.startsWith('/api/schedules/task?')) return { ok: true, detail: { ...structuredClone(SAMPLE_DETAIL), task: active } };
+        return {};
+      },
+    });
+    setLocale('zh-CN');
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+
+    const view = registry.getView('schedules')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedules').ctx);
+    await flushMicrotasks();
+    const rowOf = (id: string) => view.element.querySelector<HTMLElement>(`.sched-item[data-id="${id}"]`)!;
+    expect(rowOf('task-1').querySelector('.sched-when')?.textContent).toBe('每天 02:00');
+    // nextAt is 58m20s away: a countdown in minutes, in Chinese.
+    expect(rowOf('task-1').querySelector('.sched-row-age')?.textContent).toBe('58分钟后');
+    expect(rowOf('task-2').querySelector('.sched-when')?.textContent).toBe('每 30 分钟');
+    expect(rowOf('task-2').querySelector('.sched-row-age')?.textContent).toBe('已暂停');
+    expect(view.element.textContent).not.toMatch(/\bpaused\b|0 2 \* \* \*/);
+
+    const editor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(editor.element);
+    editor.init({ id: 'task-1', mode: 'view' }, makePanelInitContext('schedule:task-1').ctx);
+    await flushMicrotasks();
+    expect(editor.element.querySelector('.fh-schedule-editor-head .fh-pill')?.textContent).toBe('启用');
+    const sub = editor.element.querySelector<HTMLElement>('.fh-schedule-editor-sub')!;
+    expect(sub.textContent).toMatch(/^下次 \S+ \d\d:\d\d（58分钟后） · 上次 成功 18分钟前$/);
+    expect(editor.element.querySelector('.fh-psub')?.textContent).toBe('每天 02:00 · coder · 每次新建会话 · 发送至 Main Workspace');
+    expect(editor.element.querySelector('.tp-body')?.classList.contains('is-code')).toBe(false);
+
+    editor.dispose();
+    view.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
+  it('lists a scheduled run by its task name and time, without the clock glyph and the date its day group already says', async () => {
+    const { registry, events, manager } = makeHarness({
+      topicsList: [
+        { id: 'topic-main', title: 'Main Workspace', lastAt: 1700000000000 },
+        { id: 'sess-1', title: '[coder] ⏰ nightly-ci-report · 2023-11-14 22:13', lastAt: 1700000000000, scheduled: true, task: 'task-1', msgCount: 2 },
+        { id: 'sess-2', title: '[coder] ⏰ market-watch · 2023-11-14', lastAt: 1700000000000, scheduled: true, task: 'task-9', msgCount: 2 },
+      ],
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const sessions = registry.getView('schedule-sessions')!.component();
+    document.body.appendChild(sessions.element);
+    sessions.init(undefined, makePanelInitContext('schedule-sessions').ctx);
+    await flushMicrotasks();
+    const row = (id: string) => sessions.element.querySelector<HTMLElement>(`.wb-topic-row[data-topic="${id}"]`)!;
+    expect(row('sess-1').querySelector('.topic-title')?.textContent).toBe('nightly-ci-report');
+    expect(row('sess-1').querySelector('.topic-clock')?.textContent).toBe('22:13');
+    expect(row('sess-1').querySelector('.topic-run-name')?.getAttribute('title')).toBe('⏰ nightly-ci-report · 2023-11-14 22:13');
+    // A daily session's title has only the day: its time is when it was last active.
+    expect(row('sess-2').querySelector('.topic-title')?.textContent).toBe('market-watch');
+    expect(row('sess-2').querySelector('.topic-clock')?.textContent).toMatch(/^\d\d:\d\d$/);
+    expect(sessions.element.querySelector('.fh-schedules-session-list')?.textContent).not.toContain('⏰');
+
+    sessions.dispose();
     manager.dispose();
     events.dispose();
     registry.dispose();

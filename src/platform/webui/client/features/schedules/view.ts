@@ -20,6 +20,7 @@ import { escapeAttrValue } from '../../components/shared.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext, TopicInfo } from '../../plugins/api.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+import { describeRunner, describeSchedule, describeSession, formatStamp, taskStateWord } from './describe.js';
 import {
   buildFilterGroups,
   filterAndSortTasks,
@@ -81,14 +82,14 @@ function renderSparkbar(t: SchedulePanelTask): TemplateResult | typeof nothing {
 }
 
 function taskRowTooltip(t: SchedulePanelTask, topics: readonly TopicInfo[], nowMs: number): string {
-  const bits: string[] = [];
-  if (t.when) bits.push(t.when);
-  if (t.next) bits.push(tr('sched.nextPrefix', { next: t.next }));
+  const bits: string[] = [describeSchedule(t, nowMs)];
+  if (t.nextAt !== undefined && t.cron !== undefined) bits.push(tr('sched.nextPrefix', { next: formatStamp(t.nextAt, nowMs, t.tz) }));
   bits.push(tr('sched.postsTo', { target: resolveTargetShort(t, topics) }));
   const last = formatLastRun(t, nowMs);
   if (last) bits.push(last);
-  if (t.run) bits.push(t.run);
-  return bits.join(' \u00b7 ');
+  const runner = [describeRunner(t), describeSession(t)].filter(Boolean).join(' \u00b7 ');
+  if (runner) bits.push(runner);
+  return bits.filter(Boolean).join(' \u00b7 ');
 }
 
 function renderTaskRow(
@@ -109,8 +110,9 @@ function renderTaskRow(
     : taskState === 'active' && t.nextAt
       ? formatDueIn(t.nextAt, nowMs)
       : taskState !== 'active'
-        ? taskState
+        ? taskStateWord(t)
         : '';
+  const when = describeSchedule(t, nowMs);
 
   return html`<div class=${`sched-item ${taskState}${t.running ? ' running' : ''}`} data-id=${t.id}>
     <div
@@ -135,7 +137,7 @@ function renderTaskRow(
             : nothing}
           ${renderSparkbar(t)}
           <span class="topic-dir sched-line">
-            ${t.when ? html`<span class="sched-when">${t.when}</span>` : nothing}
+            ${when ? html`<span class="sched-when">${when}</span>` : nothing}
             <span class="sched-target">${` \u00b7 \u2192 ${resolveTargetShort(t, topics)}`}</span>
             ${lastShort
               ? html`<span class=${`sched-last${t.last && t.last.status !== 'ok' ? ' bad' : ''}`}>${` \u00b7 ${lastShort}`}</span>`
@@ -183,6 +185,7 @@ function renderSessionGroup(
           attr: 'data-topic',
           menu: 'sess',
           moreTitle: tr('topic.topicActions'),
+          runs: true,
         },
         renderCtx,
       ),

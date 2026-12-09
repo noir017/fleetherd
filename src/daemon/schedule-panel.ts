@@ -89,6 +89,34 @@ export function panelTask(task: ScheduleTask, now: number, running: boolean, ins
     ...(task.expiresAt !== undefined ? { expires: formatInZone(task.expiresAt, task.when.tz) } : {}),
     recent,
     failStreak: failStreakOf(recent),
+    ...rawShapeOf(task),
+  };
+}
+
+/** The fields the page phrases itself (see SchedulePanelTask): the schedule, the session, what runs it. */
+function rawShapeOf(task: ScheduleTask): Partial<SchedulePanelTask> {
+  const run = task.run;
+  const when = 'cron' in task.when ? { cron: task.when.cron } : { at: task.when.at };
+  const shape: Partial<SchedulePanelTask> =
+    run.kind === 'bash'
+      ? {
+          timeoutMs: run.timeoutMs,
+          ...(run.host ? { host: run.host } : {}),
+          ...(run.session ? { session: run.session } : {}),
+          ...(run.wake
+            ? {
+                wakeOn: formatWakeOn(run.wake.on),
+                wakes: task.wakes ?? 0,
+                ...(run.wake.max !== undefined ? { wakeMax: run.wake.max } : {}),
+              }
+            : {}),
+        }
+      : { session: run.session, ...(run.model ? { model: run.model } : {}) };
+  return {
+    ...when,
+    tz: task.when.tz,
+    ...shape,
+    ...(task.expiresAt !== undefined ? { expiresAt: task.expiresAt } : {}),
   };
 }
 

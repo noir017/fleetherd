@@ -58,6 +58,21 @@ export interface SchedulePanelTask {
   recent?: SchedulePanelRunStatus[];
   /** Consecutive `failed` runs from the most recent run; stops at any non-failed status. */
   failStreak?: number;
+  /**
+   * The schedule and run shape as data, so the page can say them in its own language: `when` and
+   * `run` above are core/schedule.ts's chat sentences, in English. `at` and `expiresAt` are epochs.
+   */
+  cron?: string;
+  at?: number;
+  tz?: string;
+  session?: 'fixed' | 'new' | 'daily';
+  model?: string;
+  host?: string;
+  timeoutMs?: number;
+  wakeOn?: string;
+  wakeMax?: number;
+  wakes?: number;
+  expiresAt?: number;
 }
 
 export type SchedulePanelAction = 'pause' | 'resume' | 'run' | 'remove' | 'tags';

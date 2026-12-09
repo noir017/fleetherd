@@ -168,7 +168,7 @@ command back from a remote host.
 On the web UI, the clock in the right activity bar (opened with the button at the top-right corner
 of the editor area) opens **Scheduled** in the side bar on the right,
 beside the topic list, and the same clock closes it; on a phone the clock is at the right end of the
-topic header. The sessions its runs opened are behind the button below it, **Sessions**. **Scheduled** shows collapsible task groups, plus "run now", a search field, filters and a sort. By default tasks are grouped by their first tag (with untagged tasks in **Uncategorized** at the end); **Filter** lets you switch **Group by** to **Type** (Agent vs Bash), **Agent**, or **None**, and each group header shows its task count and how many are failing. Expired and done tasks are folded into a single **Ended** group at the bottom (collapsed by default; temporarily expanded when searching or when **Status** is filtered to Ended only, without overwriting saved fold state). Each row shows a compact recent-run health bar (oldest to newest on desktop) and a consecutive failure badge when failing. The search matches the task's
+topic header. The sessions its runs opened are behind the button below it, **Sessions**. **Scheduled** shows collapsible task groups, plus "run now", a search field, filters and a sort. By default tasks are grouped by their first tag (with untagged tasks in **Uncategorized** at the end); **Filter** lets you switch **Group by** to **Type** (Agent vs Bash), **Agent**, or **None**, and each group header shows its task count and how many are failing. Expired and done tasks are folded into a single **Ended** group at the bottom (collapsed by default; temporarily expanded when searching or when **Status** is filtered to Ended only, without overwriting saved fold state). Each row shows a compact recent-run health bar (oldest to newest on desktop) and a consecutive failure badge when failing. Under its name a row says when it runs in plain words — *Daily at 08:00*, *Every 30 min*, *Weekdays at 09:30*, *Once, Fri Dec 11, 10:30* (a cron with no plainer form is shown as written, and the time zone only when it is not your browser's) — then where it posts, how the last run went and its tags; on the right, the time left to its next run, or its state (Paused, Expired, Done). Every time on these pages is the task's own zone, written one way: *Today 08:00*, *Tomorrow 08:00*, or *Fri Dec 11, 10:30*, with the year only when it is not this one. The search matches the task's
 name, its prompt or command, and its target. **Filter** narrows by **Status** — Running, Active,
 Failing, Paused, and Ended (expired and done together) — and by **Tags**, which offers every tag in use plus
 **Untagged**. The sort is Status (the default, the list's own order), Next run, Last run or Created,
@@ -205,8 +205,9 @@ task moved elsewhere also tells the conversation it left. A task that is running
 until the run ends, and one that has expired or had its one run cannot be edited at all. Closing a
 form with changes asks first. On a phone the same list is a drawer from the right, with the chat
 still visible behind it and a tap on the dimmed area to close it. A task that runs in a new or daily
-session opens topics; **Sessions**, the button below the clock, lists those topics, with any
-sub-agents a run opened nested under it, and none of them appear in the ordinary topic list.
+session opens topics; **Sessions**, the button below the clock, lists those topics by day, each by
+its task's name and the time it ran, with any sub-agents a run opened nested under it, and none of
+them appear in the ordinary topic list.
 `/setting` has a **⏰ Scheduled tasks** button everywhere: every task with its
 next and last run, and pause, resume and delete (delete asks twice). Where there are no buttons,
 `/setting schedule [pause|resume|delete|run <id>]` does the same by typing.

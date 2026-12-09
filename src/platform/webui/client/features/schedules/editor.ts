@@ -21,15 +21,24 @@ import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 
 function scheduleStateBadge(task: SchedulePanelTask | null | undefined): { readonly label: string; readonly cls: string } {
   const taskState = task?.state ?? 'active';
-  const label = task?.running ? tr('sched.statusRunning') : taskState;
+  const label = taskStateWord({ state: taskState, running: Boolean(task?.running) });
   const cls = task?.running || taskState === 'active' ? 'fh-pill fh-pill--ok' : 'fh-pill fh-pill--neutral';
   return { label, cls };
 }
 import {
+  describeRunner,
+  describeSchedule,
+  describeSession,
+  formatStamp,
+  parseQuickPreset,
+  type QuickPresetKind,
+  type QuickPresetState,
+  taskStateWord,
+} from './describe.js';
+import {
   buildTaskEditDiff,
-  formatClock,
   formatDueIn,
-  formatLastRun,
+  formatLastRunShort,
   initialFormValues,
   isFormDirty,
   listTimeZones,
@@ -64,52 +73,6 @@ import type {
 interface EditorNotice {
   readonly tone: NoticeTone;
   readonly message: string;
-}
-
-type QuickPresetKind = 'daily' | 'weekly' | 'interval' | 'cron';
-
-interface QuickPresetState {
-  readonly kind: QuickPresetKind;
-  readonly time: string;
-  readonly dow: string;
-  readonly every: number;
-  readonly unit: 'm' | 'h';
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-function parseQuickPreset(cron: string): QuickPresetState {
-  const base: QuickPresetState = { kind: 'cron', time: '09:00', dow: '1', every: 30, unit: 'm' };
-  const s = cron.trim();
-  const daily = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/.exec(s);
-  if (daily) {
-    const m = Number(daily[1]);
-    const h = Number(daily[2]);
-    if (m >= 0 && m <= 59 && h >= 0 && h <= 23) {
-      return { ...base, kind: 'daily', time: `${pad2(h)}:${pad2(m)}` };
-    }
-  }
-  const weekly = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+([0-6])$/.exec(s);
-  if (weekly) {
-    const m = Number(weekly[1]);
-    const h = Number(weekly[2]);
-    if (m >= 0 && m <= 59 && h >= 0 && h <= 23) {
-      return { ...base, kind: 'weekly', time: `${pad2(h)}:${pad2(m)}`, dow: weekly[3]! };
-    }
-  }
-  const minStep = /^\*\/(\d{1,2})\s+\*\s+\*\s+\*\s+\*$/.exec(s);
-  if (minStep) {
-    const every = Number(minStep[1]);
-    if (every >= 1 && every <= 59) return { ...base, kind: 'interval', every, unit: 'm' };
-  }
-  const hrStep = /^0\s+\*\/(\d{1,2})\s+\*\s+\*\s+\*$/.exec(s);
-  if (hrStep) {
-    const every = Number(hrStep[1]);
-    if (every >= 1 && every <= 23) return { ...base, kind: 'interval', every, unit: 'h' };
-  }
-  return base;
 }
 
 function buildCronFromPreset(p: QuickPresetState): string {
@@ -387,18 +350,23 @@ function renderViewContent(
 ): TemplateResult {
   const t = detail.task;
   const f = detail.fields;
+  const nowMs = renderCtx.now ?? Date.now();
   const subBits = [
-    t.when,
-    t.run,
+    describeSchedule(t, nowMs),
+    describeRunner(t),
+    describeSession(t),
     tr('sched.postsTo', { target: resolveTargetShort(t, topics) }),
     f.cwd ? f.cwd : '',
   ].filter(Boolean);
   const metaBits = [
     `#${t.id}`,
     tr(t.runs === 1 ? 'taskPage.runCountOne' : 'taskPage.runCountMany', { count: t.runs }),
-    t.next ? tr('sched.nextPrefix', { next: t.next }) : '',
-    t.createdAt ? tr('taskPage.created', { when: formatClock(t.createdAt) }) : '',
-    t.expires ? tr('taskPage.until', { when: t.expires }) : '',
+    t.createdAt ? tr('taskPage.created', { when: formatStamp(t.createdAt, nowMs, t.tz) }) : '',
+    t.expiresAt !== undefined
+      ? tr('taskPage.until', { when: formatStamp(t.expiresAt, nowMs, t.tz) })
+      : t.expires
+        ? tr('taskPage.until', { when: t.expires })
+        : '',
   ].filter(Boolean);
 
   return html`<div class="tp-view fh-pcol">
@@ -406,7 +374,7 @@ function renderViewContent(
     <div class="fh-psub">${subBits.join(' \u00b7 ')}</div>
     ${detail.locked ? html`<div class="tp-locked">${detail.locked}</div>` : nothing}
     <div class="tp-label">${t.kind === 'bash' ? tr('taskPage.command') : tr('taskPage.prompt')}</div>
-    <div class="fh-card tp-prompt-card"><div class="tp-body">${t.detail}</div></div>
+    <div class="fh-card tp-prompt-card"><div class=${t.kind === 'bash' ? 'tp-body is-code' : 'tp-body'}>${t.detail}</div></div>
     ${renderViewTags(ctx, t, onRemoveTag, onAddTags)}
     <div class="tp-meta">${metaBits.join(' \u00b7 ')}</div>
     ${renderViewSessions(detail, topics, renderCtx, folded)}
@@ -415,6 +383,8 @@ function renderViewContent(
       runs: detail.runs,
       filter: runFilter,
       taskId: t.id,
+      tz: t.tz,
+      nowMs,
       topics,
       expandedRuns,
       onFilterChange: onRunFilterChange,
@@ -872,18 +842,19 @@ function renderFormContent(
   </form>`;
 }
 
-function formatEditorSubline(task: SchedulePanelTask | null, nowMs: number): string {
+/** `next Thu Dec 11, 10:30 (in 1d 18h) · last ok 3h ago` — the state itself is the badge beside the name. */
+export function formatEditorSubline(task: SchedulePanelTask | null, nowMs: number): string {
   if (!task) return '';
   const taskState = task.state || 'active';
   const bits: string[] = [];
   if (task.running) {
     bits.push(tr('sched.runningNow'));
   } else if (taskState === 'active' && task.nextAt) {
-    bits.push(tr('sched.nextPrefix', { next: `${task.next || ''} (${formatDueIn(task.nextAt, nowMs)})` }));
-  } else {
-    bits.push(taskState);
+    bits.push(tr('sched.nextFull', { when: formatStamp(task.nextAt, nowMs, task.tz), left: formatDueIn(task.nextAt, nowMs) }));
+  } else if (taskState === 'expired' && task.expiresAt !== undefined) {
+    bits.push(tr('taskPage.until', { when: formatStamp(task.expiresAt, nowMs, task.tz) }));
   }
-  const last = formatLastRun(task, nowMs);
+  const last = formatLastRunShort(task, nowMs);
   if (last) bits.push(last);
   return bits.join(' \u00b7 ');
 }
@@ -1214,13 +1185,14 @@ class ScheduleEditor implements ScheduleEditorController {
     if (isNew || (this._mode === 'edit' && !this._detail?.locked)) return this._paintFormHeader(isNew, task);
     const { label: badgeLabel, cls: pillCls } = scheduleStateBadge(task);
     const subline = formatEditorSubline(task, nowMs);
-    return html`<div class="fh-schedule-editor-head">
-      <div class="fh-schedule-editor-title-row">
-        <span class="fh-schedule-editor-title">${task?.name || tr('taskPage.title')}</span>
-        ${task ? html`<span class=${pillCls}>${badgeLabel}</span>` : nothing}
+    return html`<div class="fh-schedule-editor-head has-sub">
+      <div class="fh-schedule-editor-heading">
+        <div class="fh-schedule-editor-title-row">
+          <span class="fh-schedule-editor-title">${task?.name || tr('taskPage.title')}</span>
+          ${task ? html`<span class=${pillCls}>${badgeLabel}</span>` : nothing}
+        </div>
+        ${subline ? html`<div class="fh-schedule-editor-sub" title=${subline}>${subline}</div>` : nothing}
       </div>
-      ${subline ? html`<span class="fh-schedule-editor-sub" title=${subline}></span>` : nothing}
-      <span class="fh-head-spacer"></span>
       ${this._detail?.task
         ? renderViewActions(
             this._detail as SchedulePanelTaskDetail,

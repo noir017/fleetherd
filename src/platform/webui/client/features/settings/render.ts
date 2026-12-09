@@ -9,6 +9,7 @@ import { icon } from '../../../icons.js';
 import '../../components/dropdown/index.js';
 import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
+import { clockTitleHtml } from '../topics/title.js';
 import type { SettingsWebMessage } from './types.js';
 
 export interface SettingsRenderContext {
@@ -52,9 +53,7 @@ export function settingsNoticeHtml(n: SettingsScreenNotice | null | undefined): 
 
 // Chat labels for scheduled tasks lead with ⏰; render our inline SVG clock so systems without emoji fonts never show tofu.
 export function settingsLabelHtml(label: string | null | undefined): string {
-  const s = String(label == null ? '' : label);
-  const m = /^\u23f0\uFE0F? */.exec(s);
-  return '<span>' + (m ? icon('clock') + ' ' + text(s.slice(m[0].length)) : text(s)) + '</span>';
+  return '<span>' + clockTitleHtml(String(label == null ? '' : label)) + '</span>';
 }
 
 function isShortChoice(opts: readonly SettingsScreenOption[], select: boolean): boolean {

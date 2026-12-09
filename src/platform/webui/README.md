@@ -847,8 +847,14 @@ fields, with a target). An edit is `ScheduleService.editFromPanel` and a new tas
 read as an absolute path on the machine the task runs on and checked there, and the card posted to
 the conversation the task posts to (and, for a move, to the one it left). The task list pulls when the panel opens, after every action, and on a
 timer while visible (5s while a run is in flight, 30s otherwise) — the daemon has no event for a
-run finishing. Countdowns ("in 3h 12m") are computed from `nextAt` on the client; every other time
-arrives formatted in the task's own zone.
+run finishing. The task carries its schedule and run shape as data (`cron` or `at`, `tz`, `session`,
+`model`, `host`, `timeoutMs`, the wake rule, `expiresAt`) beside core's English `when` / `run`
+sentences, and `client/features/schedules/describe.ts` says them in the page's language: *Daily at
+08:00* for a cron it recognises (the form's quick presets, weekdays, hourly; anything else stays the
+raw cron), every time as one stamp shape read in the task's zone, the zone named only when it is not
+the browser's, and countdowns from `nextAt`. A run's topic title (`⏰ <task> · <date>`) is shown as
+written everywhere but the run lists, with the clock drawn as `icons.ts`' clock; Sessions, already
+grouped by day, shows the task name and the run's time (`TreeRowOpts.runs`, `topics/title.ts`).
 
 Reviews travel the same way and on the same timer: `useReviewPanel` hands the room `list()`,
 `dismiss(text)`, and `revert(name, id)`, `daemon/review-panel.ts` builds them from `history.db`

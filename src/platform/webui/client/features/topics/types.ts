@@ -116,6 +116,11 @@ export interface TreeRowOpts {
   sub?: string;
   time?: string;
   moreTitle?: string;
+  /**
+   * A list of scheduled runs, already grouped by day: a run's title loses its clock and date, and its
+   * time slot shows the run's `HH:MM` instead of an age (a running run keeps its elapsed time).
+   */
+  runs?: boolean;
 }
 
 export interface FilterBarOption {

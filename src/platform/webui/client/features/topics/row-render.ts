@@ -1,6 +1,7 @@
 import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { ageHtml } from './age.js';
+import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, rowRunning, splitTitle, subtreeOf } from './tree.js';
 import type { RowHtmlOpts, Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
 
@@ -125,6 +126,27 @@ function foldButtonHtml(row: TreeRow, icons: TopicIcons): string {
   );
 }
 
+function clockOfLastAt(t: Topic): string {
+  if (!t.lastAt) return '';
+  const d = new Date(t.lastAt);
+  return `${d.getHours() < 10 ? '0' : ''}${d.getHours()}:${d.getMinutes() < 10 ? '0' : ''}${d.getMinutes()}`;
+}
+
+/** The title's markup and, in a run list, the run's time for the time slot (see TreeRowOpts.runs). */
+function rowTitleHtml(
+  t: Topic,
+  title: string,
+  o: TreeRowOpts,
+  running: boolean,
+): { readonly html: string; readonly time?: string } {
+  if (!o.runs) return { html: clockTitleHtml(title) };
+  const run = runTitleParts(title);
+  if (!run.scheduled) return { html: clockTitleHtml(title) };
+  const clock = running ? '' : run.clock ?? clockOfLastAt(t);
+  const html = `<span class="topic-run-name" title="${text(title)}">${text(run.name)}</span>`;
+  return clock ? { html, time: `<span class="topic-age topic-clock">${text(clock)}</span>` } : { html };
+}
+
 export function treeRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderContext): string {
   const t = row.t;
   const isCur = t.id === ctx.activeTopicId;
@@ -139,10 +161,8 @@ export function treeRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderCont
   const term = t.term ? `<span class="topic-term" title="${text(tr('topic.termAttached'))}">&gt;_</span>` : '';
   const line =
     o.sub !== undefined ? o.sub : topicDirHtml(t, ctx.offSince, ctx.offTitle, ctx.icons);
-  const title =
-    `<span class="topic-title">` +
-    `${forkMarkHtml(t, ctx.topicById, ctx.icons)}` +
-    `${text(splitTitle(t.title || tr('common.untitled')).rest)}</span>`;
+  const shown = rowTitleHtml(t, splitTitle(t.title || tr('common.untitled')).rest, o, isRunning);
+  const title = `<span class="topic-title">${forkMarkHtml(t, ctx.topicById, ctx.icons)}${shown.html}</span>`;
   const starMark = t.starred
     ? `<span class="topic-star-mark" title="${text(tr('topic.starredTitle'))}" aria-hidden="true">${ctx.icons.star}</span>`
     : '';
@@ -157,7 +177,7 @@ export function treeRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderCont
       ...dotOpts(t, isRunning, ctx.icons),
       title,
       sub: fold ? `<span class="topic-line">${fold}${line}</span>` : line,
-      time: o.time !== undefined ? o.time : ageHtml(t, ctx.topics, ctx.now),
+      time: o.time !== undefined ? o.time : shown.time ?? ageHtml(t, ctx.topics, ctx.now),
       badge: term + badge,
       mark: starMark,
       moreTitle: o.moreTitle,
@@ -247,16 +267,16 @@ export function wbTopicRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderC
     `<button type="button" class="btn-icon topic-more" data-rm="${text(key)}"` +
     ` aria-haspopup="menu" aria-expanded="${ctx.rowMenuKey === key ? 'true' : 'false'}"` +
     ` title="${text(moreTitle)}" aria-label="${text(moreTitle)}">${ctx.icons.more}</button>`;
-  const titleText = untitled
-    ? tr('topics.newPlaceholderTitle')
-    : splitTitle(t.title || tr('common.untitled')).rest;
-  const title = `<span class="topic-title">${forkMarkHtml(t, ctx.topicById, ctx.icons)}${text(titleText)}</span>`;
+  const shown = untitled
+    ? { html: text(tr('topics.newPlaceholderTitle')) }
+    : rowTitleHtml(t, splitTitle(t.title || tr('common.untitled')).rest, o, isRunning);
+  const title = `<span class="topic-title">${forkMarkHtml(t, ctx.topicById, ctx.icons)}${shown.html}</span>`;
   const starMark = t.starred
     ? `<span class="topic-star-mark" title="${text(tr('topic.starredTitle'))}" aria-hidden="true">${ctx.icons.star}</span>`
     : '';
   const badge = unread > 0 ? `<span class="topic-badge">${unread > 99 ? '99+' : unread}</span>` : '';
   const term = t.term ? `<span class="topic-term" title="${text(tr('topic.termAttached'))}">&gt;_</span>` : '';
-  const age = o.time !== undefined ? o.time : ageHtml(t, ctx.topics, ctx.now);
+  const age = o.time !== undefined ? o.time : shown.time ?? ageHtml(t, ctx.topics, ctx.now);
   const meta = wbMetaHtml(row, o, ctx, untitled);
   const rowMarkup =
     `<div class="topic-item wb-topic-row ${cls}" ${o.attr}="${text(t.id)}" role="button" tabindex="0"${o.attrs || ''}>` +

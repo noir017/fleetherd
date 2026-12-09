@@ -173,7 +173,7 @@
 .fh-runs-table td{padding:7px 10px;border-bottom:1px solid var(--fh-line,var(--line));vertical-align:middle}
 .fh-runs-table tbody tr:last-child td{border-bottom:0}
 .fh-runs-table tbody tr:hover{background:var(--fh-hover,var(--surface-pop))}
-.fh-run-time,.fh-run-dur{white-space:nowrap;font-family:"Cascadia Code","JetBrains Mono",Consolas,monospace;font-size:var(--fh-fs-xs);font-variant-numeric:tabular-nums;color:var(--fh-fg-dim,var(--dim))}
+.fh-run-time,.fh-run-dur{white-space:nowrap;font-size:var(--fh-fs-xs);font-variant-numeric:tabular-nums;color:var(--fh-fg-dim,var(--dim))}
 .fh-run-status-cell{white-space:nowrap}
 .fh-run-badge{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;font-size:var(--fh-fs-xs);font-weight:600;line-height:18px}
 .fh-run-badge--ok{color:var(--fh-ok,var(--ok));background:var(--fh-ok-bg,var(--ok-bg))}
@@ -245,7 +245,7 @@
   .fh-schedules-view .sched-row .topic-more{opacity:0}
   .fh-schedules-view .sched-row:hover .topic-more,.fh-schedules-view .sched-row:focus-within .topic-more,.fh-schedules-view .sched-row .topic-more[aria-expanded="true"]{opacity:1}
 }
-.fh-schedules-view .sess-group-head{padding:10px 14px 4px;border-radius:0;font-size:var(--fh-fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--fh-fg-dim)}
+.fh-schedules-view .sess-group-head{padding:10px 14px 4px;border-radius:0;font-size:var(--fh-fs-xs);font-weight:600;color:var(--fh-fg-dim)}
 .fh-schedules-view .sess-group-rows{padding:0;gap:0}
 
 .fh-hc{display:inline-block;font-size:var(--fh-fs-2xs);padding:0 5px;border-radius:2px;background:var(--fh-btn2);color:var(--fh-fg-dim);margin-right:4px;vertical-align:baseline}
@@ -261,7 +261,12 @@
 .fh-schedule-editor-head{flex:none;display:flex;align-items:center;gap:10px;height:48px;padding:0 10px 0 18px;border-bottom:1px solid var(--fh-line);background:var(--fh-bg)}
 .fh-schedule-editor-title-row{display:flex;align-items:center;gap:8px;min-width:0}
 .fh-schedule-editor-title{font-weight:600;font-size:var(--fh-fs-ui);color:var(--fh-fg-hi);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fh-schedule-editor-sub{display:none}
+/* The view's head is two lines: the name and its state, then when it runs next and how it last went —
+   the sentence a task page is opened for. It ellipsises beside the buttons; a phone, whose buttons are
+   in the body, lets it wrap. */
+.fh-schedule-editor-head.has-sub{height:auto;min-height:48px;padding-top:6px;padding-bottom:6px}
+.fh-schedule-editor-heading{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fh-schedule-editor-sub{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fh-head-spacer{flex:1}
 .fh-pill{font-size:var(--fh-fs-xs);padding:1px 7px;border-radius:3px;white-space:nowrap;flex:none}
 .fh-pill--ok{background:var(--fh-ok-bg);color:var(--fh-ok)}
@@ -278,7 +283,9 @@
 .fh-ci-l{font-weight:500;color:var(--fh-fg-hi);display:flex;align-items:center;gap:8px;min-width:0}
 .fh-ci-h{grid-column:1;color:var(--fh-fg-dim);font-size:var(--fh-fs-sm)}
 .tp-prompt-card{padding:12px 14px;margin-top:8px}
-.tp-prompt-card .tp-body{margin-top:0;background:none;border:0;padding:0;color:var(--fh-fg-hi);font-family:var(--fh-font-mono);font-size:var(--fh-fs-sm);line-height:1.6}
+.tp-prompt-card .tp-body{margin-top:0;background:none;border:0;padding:0;color:var(--fh-fg-hi);font-family:inherit;font-size:var(--fh-fs-ui);line-height:1.7}
+/* A prompt is prose and reads as prose; a command stays in the monospace it is typed in. */
+.tp-prompt-card .tp-body.is-code{font-family:var(--fh-font-mono);font-size:var(--fh-fs-sm);line-height:1.6}
 .tp-card-empty{padding:12px 14px}
 
 .fh-schedule-editor .tp-acts--head{display:flex;align-items:center;gap:6px;margin:0}
@@ -322,6 +329,7 @@
   .fh-hc{font-size:var(--fh-fs-xs);padding:0 6px;border-radius:4px}
 
   .fh-schedule-editor-head{padding:0 12px 0 16px;min-height:48px}
+  .fh-schedule-editor-sub{white-space:normal;overflow-wrap:anywhere}
   .fh-schedule-editor .tp-acts--head{display:none}
   .fh-schedule-editor .tp-acts--mobile{display:flex;gap:8px;margin-bottom:14px}
   .fh-schedule-editor .tp-acts--mobile .fh-btn{flex:1;height:44px;border-radius:10px;font-size:var(--fh-fs-body);font-weight:600}

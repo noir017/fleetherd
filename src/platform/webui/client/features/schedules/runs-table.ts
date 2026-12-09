@@ -6,6 +6,7 @@ import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { renderStatusDot } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext, TopicInfo } from '../../plugins/api.js';
+import { formatStamp } from './describe.js';
 import { formatDuration, runStatusWord } from './helpers.js';
 
 export type RunStatusFilter = 'all' | SchedulePanelRun['status'];
@@ -129,6 +130,8 @@ function renderRunRow(opts: {
   readonly expandedRuns?: ReadonlySet<string>;
   readonly onToggleRunOutput?: (key: string) => void;
   readonly onOpenTopic: (id: string) => void;
+  readonly tz?: string;
+  readonly nowMs: number;
 }): TemplateResult {
   const { ctx, run: r, index, taskId, topics, expandedRuns, onToggleRunOutput, onOpenTopic } = opts;
   const tone = runBadgeTone(r.status);
@@ -138,7 +141,7 @@ function renderRunRow(opts: {
   const expanded = hasTail && Boolean(expandedRuns?.has(key));
   const logHref = taskId && r.log ? scheduleLogHref(taskId, r.log) : '';
   return html`<tr class="fh-run-row" data-run-status=${r.status}>
-    <td class="fh-run-time">${r.atText}</td>
+    <td class="fh-run-time" title=${r.atText}>${formatStamp(r.at, opts.nowMs, opts.tz)}</td>
     <td class="fh-run-status-cell">
       <span class=${`fh-run-badge fh-run-badge--${tone}`}>
         ${renderStatusDot({ status: tone })}
@@ -191,8 +194,12 @@ export function renderRunsTableSection(opts: {
   readonly onFilterChange: (next: RunStatusFilter) => void;
   readonly onToggleRunOutput?: (key: string) => void;
   readonly onOpenTopic: (id: string) => void;
+  /** The task's zone, which its run times are read in; and the clock "today" is decided by. */
+  readonly tz?: string;
+  readonly nowMs?: number;
 }): TemplateResult {
   const { ctx, runs, filter, taskId, topics, expandedRuns, onFilterChange, onToggleRunOutput, onOpenTopic } = opts;
+  const nowMs = opts.nowMs ?? Date.now();
   const counts = countRunsByStatus(runs);
   const filtered = filterRunsByStatus(runs, filter);
   const tabs = buildFilterTabs(counts, ctx);
@@ -200,9 +207,9 @@ export function renderRunsTableSection(opts: {
 
   return html`<div class="fh-runs-section">
     <div class="fh-runs-head">
-      <div class="tp-label">${tr('taskPage.runs')}<span class="tp-n">${countText}</span></div>
+      <div class="tp-label">${tr('taskPage.runHistory')}<span class="tp-n">${countText}</span></div>
       ${runs.length > 0
-        ? html`<div class="fh-runs-filters" role="group" aria-label=${tr('taskPage.runs')}>
+        ? html`<div class="fh-runs-filters" role="group" aria-label=${tr('taskPage.runHistory')}>
             ${tabs.map(
               (tab) => html`<button
                 type="button"
@@ -249,6 +256,8 @@ export function renderRunsTableSection(opts: {
                     expandedRuns,
                     onToggleRunOutput,
                     onOpenTopic,
+                    tz: opts.tz,
+                    nowMs,
                   }),
                 )}
               </tbody>

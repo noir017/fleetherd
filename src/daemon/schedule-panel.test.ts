@@ -53,6 +53,30 @@ describe('the web UI task panel', () => {
     expect(view.failStreak).toBe(0);
   });
 
+  it('hands the page the schedule and the run shape as data, so it can say them in its own language', () => {
+    const cron = panelTask(task({ cron: '0 8 * * *', prompt: 'x', session: 'new', model: 'm1' }), NOW, false, 'web');
+    expect(cron).toMatchObject({ cron: '0 8 * * *', tz: 'Asia/Shanghai', session: 'new', model: 'm1' });
+    expect(cron.at).toBeUndefined();
+
+    const once = panelTask(task({ at: '2026-11-06 10:30', prompt: 'x', session: 'new' }), NOW, false, 'web');
+    expect(once.at).toBe(Date.UTC(2026, 10, 6, 2, 30, 0));
+    expect(once.cron).toBeUndefined();
+
+    const bash = panelTask(
+      task({ cron: '*/5 * * * *', bash: 'true', timeoutMs: 120_000, wake: true, wakeOn: 'nonzero', wakeMax: 3 }),
+      NOW,
+      false,
+      'web'
+    );
+    expect(bash).toMatchObject({ timeoutMs: 120_000, wakeOn: 'nonzero', wakeMax: 3, wakes: 0 });
+    expect(bash.session).toBeUndefined();
+    expect(bash.model).toBeUndefined();
+
+    const fixed = panelTask(task({ cron: '0 8 * * *', prompt: 'x' }), NOW, false, 'web');
+    // A fixed-session task's 24-hour window, as an epoch beside the old formatted `expires`.
+    expect(fixed).toMatchObject({ session: 'fixed', expiresAt: NOW + 24 * 3_600_000 });
+  });
+
   it('hands the page the tags and the registration time, for its Tags filter and Created sort', () => {
     const tagged = panelTask(task({ cron: '0 8 * * *', prompt: 'x', tags: ['ci', 'release'] }), NOW, false, 'web');
     expect(tagged.tags).toEqual(['ci', 'release']);
