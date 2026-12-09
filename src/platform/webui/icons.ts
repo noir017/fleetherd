@@ -60,6 +60,10 @@ const PATHS = {
   // page has (a speech bubble), and the conversation library (a clock with an arrow running back
   // round it).
   chat: '<path d="M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9a1.5 1.5 0 0 1-1.5 1.5h-8.5L6 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6A1.5 1.5 0 0 1 5 4.5z"/>',
+  // The sessions scheduled runs opened: one speech bubble in front of another.
+  chats:
+    '<path d="M4.5 3.5H14A1.5 1.5 0 0 1 15.5 5v6a1.5 1.5 0 0 1-1.5 1.5H8.5L5 15.5v-3h-.5A1.5 1.5 0 0 1 3 11V5a1.5 1.5 0 0 1 1.5-1.5z"/>' +
+    '<path d="M15.5 8h4A1.5 1.5 0 0 1 21 9.5V16a1.5 1.5 0 0 1-1.5 1.5H19V21l-4-3.5h-4.5A1.5 1.5 0 0 1 9 16v-3.5"/>',
   history:
     '<path d="M3.5 12a8.5 8.5 0 1 0 8.5-8.5 9.2 9.2 0 0 0-6.36 2.59L3.5 8"/>' +
     '<path d="M3.5 3.5V8h4.5"/><path d="M12 7.5V12l3 1.8"/>',

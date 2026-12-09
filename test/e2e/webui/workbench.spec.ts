@@ -95,7 +95,7 @@ test.describe('Web UI workbench cutover suite', () => {
   }) => {
     await loginViaUi(page, gateway.baseUrl, gateway.secret);
 
-    for (const id of ['history', 'reviews', 'skills', 'settings', 'topics']) {
+    for (const id of ['history', 'reviews', 'skills', 'settings', 'starred', 'topics']) {
       const btn = page.locator(`.wb-activity-item[data-activity-id="${id}"]`);
       await expect(btn).toBeVisible();
       await btn.click();

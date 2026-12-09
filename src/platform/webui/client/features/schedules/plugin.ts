@@ -12,7 +12,12 @@ import {
 import { createScheduleEditorComponent, type ScheduleEditorController } from './editor.js';
 import { scheduledSessions } from './helpers.js';
 import { SchedulesStore } from './store.js';
-import type { ScheduleEditorInput, SchedulesPluginDeps } from './types.js';
+import {
+  SCHEDULE_SESSIONS_VIEW_ID,
+  type ScheduleEditorInput,
+  type SchedulesPluginDeps,
+  type ScheduleSubtab,
+} from './types.js';
 import { createSchedulesViewComponent, type SchedulesViewController } from './view.js';
 
 const SCHEDULES_EN_STRINGS: Record<string, string> = {
@@ -230,28 +235,40 @@ export function createSchedulesPlugin(deps: SchedulesPluginDeps = {}): WebuiPlug
         icon: 'clock',
         view: 'schedules',
         order: 20,
-        badge: () => {
-          const sessions = scheduledSessions(ctx.topics.list());
-          const waiting = sessions.some((t) => t.asking || t.stage === 'answer');
-          return waiting || store.hasRunningTask() ? 'dot' : null;
-        },
+        badge: () => (store.hasRunningTask() ? 'dot' : null),
+      });
+      ctx.activity.register({
+        id: SCHEDULE_SESSIONS_VIEW_ID,
+        title: tr('sideTasks.sessions'),
+        icon: 'chats',
+        view: SCHEDULE_SESSIONS_VIEW_ID,
+        order: 21,
+        badge: () => (scheduledSessions(ctx.topics.list()).some((t) => t.asking || t.stage === 'answer') ? 'dot' : null),
       });
 
+      const viewOf = (subtab: ScheduleSubtab) => () => {
+        const view = createSchedulesViewComponent(ctx, store, deps, resolveTaskMenu, subtab);
+        views.add(view);
+        const origDispose = view.dispose.bind(view);
+        view.dispose = () => {
+          views.delete(view);
+          origDispose();
+        };
+        return view;
+      };
       ctx.views.register({
         id: 'schedules',
         title: tr('sideTasks.tabScheduled'),
         icon: 'clock',
         part: 'secondary',
-        component: () => {
-          const view = createSchedulesViewComponent(ctx, store, deps, resolveTaskMenu);
-          views.add(view);
-          const origDispose = view.dispose.bind(view);
-          view.dispose = () => {
-            views.delete(view);
-            origDispose();
-          };
-          return view;
-        },
+        component: viewOf('tasks'),
+      });
+      ctx.views.register({
+        id: SCHEDULE_SESSIONS_VIEW_ID,
+        title: tr('sideTasks.sessionsTitle'),
+        icon: 'chats',
+        part: 'secondary',
+        component: viewOf('sessions'),
       });
 
       ctx.editors.register({

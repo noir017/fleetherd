@@ -150,7 +150,7 @@ test.describe('Web UI mobile shell, palette, and login alignment', () => {
     await expect(page.locator('.wb-sidebar .wb-stack-tabbar')).toBeVisible();
     await expect(page.locator('.wb-drawer-backdrop')).toBeVisible();
 
-    for (const id of ['topics', 'skills', 'more']) {
+    for (const id of ['topics', 'starred', 'skills', 'more']) {
       await expect(page.locator(`.wb-stack-tab[data-tab-id="${id}"]`)).toBeVisible();
     }
     await expect(page.locator('.wb-sidebar .wb-stack-tab[data-tab-id="schedules"]')).toHaveCount(0);
@@ -236,20 +236,16 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     await page.locator('#expand-sidebar').click();
     await expect(page.locator('.wb-sidebar')).toBeVisible();
 
-    for (const id of ['skills', 'reviews']) {
+    for (const id of ['starred', 'skills']) {
       await page.locator(`.wb-stack-tab[data-tab-id="${id}"]`).click();
       await expect(page.locator(`.wb-stack-tab[data-tab-id="${id}"]`)).toHaveClass(/is-active/);
       await expect(page.locator('.wb-sidebar')).toBeVisible();
-      if (id === 'reviews') {
-        await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id]')).toHaveCount(1);
-        await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="reviews.refresh"]')).toBeVisible();
-      }
     }
 
-    // More tab reveals History and Settings inside the drawer; Reviews is a tab, so not listed again
+    // More tab reveals Reviews, History and Settings inside the drawer; Skills is a tab, so not listed again
     await page.locator('.wb-stack-tab[data-tab-id="more"]').click();
-    await expect(page.locator('.wb-stack-more [data-group-item="reviews"]')).toHaveCount(0);
-    for (const itemId of ['history', 'settings']) {
+    await expect(page.locator('.wb-stack-more [data-group-item="skills"]')).toHaveCount(0);
+    for (const itemId of ['reviews', 'history', 'settings']) {
       await page.locator('.wb-stack-tab[data-tab-id="more"]').click();
       await expect(page.locator('.wb-stack-tab[data-tab-id="more"]')).toHaveClass(/is-active/);
       const item = page.locator(`.wb-stack-more [data-group-item="${itemId}"]`);
@@ -257,9 +253,9 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
       await item.click();
       await expect(page.locator('.wb-stack-tab[data-tab-id="more"]')).toHaveClass(/is-active/);
       await expect(page.locator('.wb-sidebar')).toBeVisible();
-      if (itemId === 'history') {
+      if (itemId === 'reviews' || itemId === 'history') {
         await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id]')).toHaveCount(1);
-        await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id="history.refresh"]')).toBeVisible();
+        await expect(page.locator(`.wb-sidebar-head > .wb-part-actions [data-action-id="${itemId}.refresh"]`)).toBeVisible();
       } else if (itemId === 'settings') {
         await expect(page.locator('.wb-sidebar-head > .wb-part-actions [data-action-id]')).toHaveCount(0);
       }
@@ -299,7 +295,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     // The right drawer has the left one's bottom bar, to move between its views.
     const rightTabs = page.locator('.wb-secondary .wb-stack-tabbar');
     await expect(rightTabs).toBeVisible();
-    await expect(rightTabs.locator('.wb-stack-tab')).toHaveCount(2);
+    await expect(rightTabs.locator('.wb-stack-tab')).toHaveCount(3);
     await expect(rightTabs.locator('.wb-stack-tab[data-tab-id="changes"]')).toHaveClass(/\bis-active\b/);
     await rightTabs.locator('.wb-stack-tab[data-tab-id="schedules"]').click();
     await expect(page.locator('.wb-secondary .fh-schedules-view')).toBeVisible();

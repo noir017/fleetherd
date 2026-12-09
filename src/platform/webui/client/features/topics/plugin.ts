@@ -3,7 +3,6 @@ import { DisposableStore } from '../../base/lifecycle.js';
 import {
   createActionBar,
   createFilterBar,
-  createSegmented,
   createSidebarActionBarHost,
   openConfirmDialog,
   type ActionBarController,
@@ -11,7 +10,6 @@ import {
   type FilterBarController,
   type FilterBarGroup as ComponentFilterBarGroup,
   type FilterBarOption as ComponentFilterBarOption,
-  type SegmentedController,
   type SidebarActionBarHost,
   type SidebarActionBarVisibilityApi,
 } from '../../components/index.js';
@@ -54,6 +52,9 @@ import {
 import type { FilterBarGroup, Topic, TopicForest, TopicIcons, TreeRow } from './types.js';
 
 export type TopicsPluginTab = 'topics' | 'starred';
+
+/** Starred topics are a view of their own, with their own button beside Topics. */
+export const STARRED_VIEW_ID = 'starred';
 
 type TopicsPanelComponent = ReturnType<ViewContribution['component']>;
 
@@ -134,7 +135,6 @@ interface TopicsRuntime {
   readonly alertFn: (message: string) => void;
   topics: Topic[];
   activeTopicId: string;
-  tab: TopicsPluginTab;
   folded: Record<string, boolean>;
   readonly views: Set<TopicsViewInstance>;
   getIcons(): TopicIcons;
@@ -143,7 +143,6 @@ interface TopicsRuntime {
   topicById(id: string): Topic | null;
   getFullForest(): TopicForest;
   countNeedsYou(): number;
-  setTab(tab: TopicsPluginTab): void;
   toggleFold(topicId: string): void;
   paintAll(): void;
   refreshLocale(): void;
@@ -168,13 +167,10 @@ function readFoldedMap(ctx: PluginContext): Record<string, boolean> {
   return out;
 }
 
-function readInitialTab(ctx: PluginContext): TopicsPluginTab {
-  return ctx.storage.get<unknown>('tab') === 'starred' ? 'starred' : 'topics';
-}
-
 function buildToolbarActions(
   rt: TopicsRuntime,
   fullForest: TopicForest,
+  tab: TopicsPluginTab,
 ): ActionItem[] {
   const icons = rt.getIcons();
   let stars = 0;
@@ -212,7 +208,7 @@ function buildToolbarActions(
       },
     },
   ];
-  if (rt.tab !== 'starred') {
+  if (tab !== 'starred') {
     items.push({
       id: 'topics.clearUnstarred',
       icon: icons.trash,
@@ -285,6 +281,7 @@ interface RenderedTopicItem {
 
 function renderTopicRowsHtml(
   rt: TopicsRuntime,
+  tab: TopicsPluginTab,
   tabForest: TopicForest,
   topics: readonly Topic[],
   activeId: string,
@@ -317,7 +314,7 @@ function renderTopicRowsHtml(
     if (!row) continue;
     const t = row.t;
     if (row.depth === 0) {
-      const nextGroup = groupKeyForRow(row, topics, activeId, rt.tab);
+      const nextGroup = groupKeyForRow(row, topics, activeId, tab);
       if (nextGroup !== currentGroup) {
         currentGroup = nextGroup;
         const grpHtml = `<div class="wb-topics-grp" role="presentation">${text(tr(nextGroup))}</div>`;
@@ -344,7 +341,7 @@ function renderTopicRowsHtml(
     items.push({ key: `row:${t.id}`, html: rowHtml });
   }
   return {
-    html: h || renderEmptyTopicsHtml(painted.filtering, rt.tab),
+    html: h || renderEmptyTopicsHtml(painted.filtering, tab),
     items,
     matched: painted.matched,
     total: painted.total,
@@ -369,18 +366,6 @@ function actionItemsSig(items: readonly ActionItem[]): string {
     out += `${item.id}:${item.label ?? ''}:${item.title ?? ''}:${item.disabled ? 1 : 0}|`;
   }
   return out;
-}
-
-function countTabForests(fullForest: TopicForest): { readonly allCount: number; readonly starredCount: number } {
-  let allCount = 0;
-  let starredCount = 0;
-  for (const cid of fullForest.convOrder) {
-    const c = fullForest.convs[cid];
-    if (!c) continue;
-    if (c.starred) starredCount++;
-    if (!(c.starred && c.rank >= 3)) allCount++;
-  }
-  return { allCount, starredCount };
 }
 
 async function starTopicById(rt: TopicsRuntime, id: string, nextStarred: boolean): Promise<void> {
@@ -493,7 +478,6 @@ class TopicsViewPanel implements TopicsViewInstance {
   private readonly batchBarHost: HTMLElement;
   private readonly listEl: HTMLElement;
   private readonly listeners = new DisposableStore();
-  private readonly segmented: SegmentedController;
   private readonly actionBar: ActionBarController;
   private readonly filterBar: FilterBarController;
   private readonly topicRows: TopicRowInteractionController;
@@ -502,7 +486,6 @@ class TopicsViewPanel implements TopicsViewInstance {
   private panelVisible = true;
   private actionBarHost: SidebarActionBarHost | null = null;
   private dirty = false;
-  private lastSegSig = '';
   private lastActSig = '';
   private lastFilterSig = '';
   private lastListHtml = '';
@@ -510,8 +493,12 @@ class TopicsViewPanel implements TopicsViewInstance {
   private lastRowHtmls: string[] = [];
   private readonly patchTpl: HTMLTemplateElement;
 
-  constructor(private readonly rt: TopicsRuntime) {
+  constructor(
+    private readonly rt: TopicsRuntime,
+    private readonly tab: TopicsPluginTab,
+  ) {
     const { doc, win } = rt;
+    const all = tab === 'topics';
     this.element = doc.createElement('div');
     this.element.className = 'wb-topics-view';
     this.patchTpl = doc.createElement('template');
@@ -520,50 +507,33 @@ class TopicsViewPanel implements TopicsViewInstance {
     this.headerEl.className = 'wb-topics-head';
     this.mobileTitleEl = doc.createElement('div');
     this.mobileTitleEl.className = 'wb-topics-mobile-title';
-    this.mobileTitleEl.textContent = tr('sidebar.topics');
-    const segWrap = doc.createElement('div');
-    segWrap.className = 'wb-topics-seg fh-sidebar-seg';
+    this.mobileTitleEl.textContent = this.title();
     const filterHost = doc.createElement('div');
     filterHost.className = 'wb-topics-filter fh-sidebar-filter';
-    if (!doc.getElementById('topics-filter')) filterHost.id = 'topics-filter';
+    if (all && !doc.getElementById('topics-filter')) filterHost.id = 'topics-filter';
     this.batchBarHost = doc.createElement('div');
     this.batchBarHost.className = 'wb-topics-batch';
     this.batchBarHost.hidden = true;
     this.listEl = doc.createElement('div');
     this.listEl.className = 'wb-topics-list';
-    if (!doc.getElementById('topics')) this.listEl.id = 'topics';
+    if (all && !doc.getElementById('topics')) this.listEl.id = 'topics';
     this.listEl.setAttribute('role', 'list');
     this.listEl.setAttribute('aria-multiselectable', 'true');
 
     this.element.appendChild(this.headerEl);
     this.element.appendChild(this.mobileTitleEl);
-    this.element.appendChild(segWrap);
     this.element.appendChild(filterHost);
     this.element.appendChild(this.batchBarHost);
     this.element.appendChild(this.listEl);
 
     const icons = rt.getIcons();
-    this.segmented = createSegmented(
-      {
-        kind: 'nav',
-        value: rt.tab,
-        ariaLabel: tr('sidebar.tabsAria'),
-        options: [
-          { value: 'topics', label: tr('topics.tabAll'), title: tr('sidebar.topicsTitle') },
-          { value: 'starred', label: tr('sidebar.starred'), title: tr('sidebar.starredTitle') },
-        ],
-        onChange: (value) => rt.setTab(value === 'starred' ? 'starred' : 'topics'),
-      },
-      doc,
-    );
-    segWrap.appendChild(this.segmented.el);
 
-    this.actionBar = createActionBar({ items: [], compact: true, ariaLabel: tr('sidebar.topics') }, doc);
+    this.actionBar = createActionBar({ items: [], compact: true, ariaLabel: this.title() }, doc);
     this.headerEl.appendChild(this.actionBar.el);
 
     this.filterBar = createFilterBar(
       {
-        key: 'aa_topic_filter',
+        key: all ? 'aa_topic_filter' : 'aa_topic_filter_starred',
         placeholder: tr('sidebar.searchTopics'),
         groups: [],
         icons: {
@@ -627,6 +597,10 @@ class TopicsViewPanel implements TopicsViewInstance {
     );
   }
 
+  private title(): string {
+    return tr(this.tab === 'starred' ? 'sidebar.starred' : 'sidebar.topics');
+  }
+
   init(params?: unknown, panelCtx?: { readonly api?: SidebarActionBarVisibilityApi }): void {
     this.rt.views.add(this);
     const ctx =
@@ -674,19 +648,7 @@ class TopicsViewPanel implements TopicsViewInstance {
     const topics = this.rt.getTopics();
     const activeId = this.rt.getActiveTopicId();
     const fullForest = buildTopicForest(topics, activeId);
-    const { allCount, starredCount } = countTabForests(fullForest);
-    const segSig = `${this.rt.tab}|${allCount}|${starredCount}|${tr('topics.tabAll')}|${tr('sidebar.starred')}`;
-    if (segSig !== this.lastSegSig) {
-      this.lastSegSig = segSig;
-      this.segmented.update({
-        value: this.rt.tab,
-        options: [
-          { value: 'topics', label: tr('topics.tabAll'), badge: allCount || null, title: tr('sidebar.topicsTitle') },
-          { value: 'starred', label: tr('sidebar.starred'), badge: starredCount || null, title: tr('sidebar.starredTitle') },
-        ],
-      });
-    }
-    const toolbarItems = buildToolbarActions(this.rt, fullForest);
+    const toolbarItems = buildToolbarActions(this.rt, fullForest, this.tab);
     const actSig = actionItemsSig(toolbarItems);
     if (actSig !== this.lastActSig) {
       this.lastActSig = actSig;
@@ -694,9 +656,9 @@ class TopicsViewPanel implements TopicsViewInstance {
     }
     this.actionBarHost?.sync();
 
-    const tabForest = buildTabForest(fullForest, this.rt.tab);
+    const tabForest = buildTabForest(fullForest, this.tab);
     const currentIcons = this.rt.getIcons();
-    const fg = buildTopicFilterGroups(tabForest, this.rt.tab);
+    const fg = buildTopicFilterGroups(tabForest, this.tab);
     const fSig = filterGroupsSig(fg.groups);
     if (fSig !== this.lastFilterSig) {
       this.lastFilterSig = fSig;
@@ -706,6 +668,7 @@ class TopicsViewPanel implements TopicsViewInstance {
     const openKey = this.topicRows.getOpenMenuKey();
     const rendered = renderTopicRowsHtml(
       this.rt,
+      this.tab,
       tabForest,
       topics,
       activeId,
@@ -751,13 +714,12 @@ class TopicsViewPanel implements TopicsViewInstance {
 
   refreshLocale(): void {
     if (this.disposed) return;
-    this.lastSegSig = '';
     this.lastActSig = '';
     this.lastFilterSig = '';
     this.lastListHtml = '';
     this.lastRowKeys = [];
     this.lastRowHtmls = [];
-    this.mobileTitleEl.textContent = tr('sidebar.topics');
+    this.mobileTitleEl.textContent = this.title();
     this.filterBar.refreshI18n(tr('sidebar.searchTopics'));
     this.paint();
     this.topicRows.paintAges();
@@ -771,14 +733,13 @@ class TopicsViewPanel implements TopicsViewInstance {
     this.topicRows.dispose();
     this.filterBar.dispose();
     this.actionBar.dispose();
-    this.segmented.dispose();
     this.listeners.dispose();
     this.element.remove();
   }
 }
 
-function createTopicsView(rt: TopicsRuntime): TopicsViewInstance {
-  return new TopicsViewPanel(rt);
+function createTopicsView(rt: TopicsRuntime, tab: TopicsPluginTab): TopicsViewInstance {
+  return new TopicsViewPanel(rt, tab);
 }
 
 function createTopicMenuHandlers(rt: TopicsRuntime) {
@@ -959,7 +920,6 @@ function registerTopicCommands(rt: TopicsRuntime): void {
   rt.ctx.commands.register(
     'topics.new',
     async () => {
-      rt.setTab('topics');
       if (rt.deps.onCreateTopic) {
         return rt.deps.onCreateTopic();
       }
@@ -1021,9 +981,42 @@ function registerTopicCommands(rt: TopicsRuntime): void {
     { title: tr('sidebar.clearUnstarredTopics') },
   );
 
-  rt.ctx.commands.register('topics.switchTab', (tab: unknown) => {
-    const next: TopicsPluginTab = tab === 'starred' ? 'starred' : 'topics';
-    rt.setTab(next);
+}
+
+/** All topics and the starred ones: two views of one list, each with its own button. */
+function registerTopicsViews(rt: TopicsRuntime): void {
+  rt.ctx.views.register({
+    id: 'topics',
+    title: tr('sidebar.topics'),
+    icon: 'chat',
+    part: 'sidebar',
+    component: () => createTopicsView(rt, 'topics'),
+  });
+  rt.ctx.views.register({
+    id: STARRED_VIEW_ID,
+    title: tr('sidebar.starred'),
+    icon: 'star',
+    part: 'sidebar',
+    component: () => createTopicsView(rt, 'starred'),
+  });
+
+  rt.ctx.activity.register({
+    id: 'topics',
+    title: tr('sidebar.topics'),
+    icon: 'chat',
+    view: 'topics',
+    order: 10,
+    badge: () => {
+      const count = rt.countNeedsYou();
+      return count > 0 ? count : null;
+    },
+  });
+  rt.ctx.activity.register({
+    id: STARRED_VIEW_ID,
+    title: tr('sidebar.starred'),
+    icon: 'star',
+    view: STARRED_VIEW_ID,
+    order: 11,
   });
 }
 
@@ -1053,7 +1046,6 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
         alertFn: deps.alertFn ?? ((msg: string) => win.alert(msg)),
         topics: deps.getTopics ? [...deps.getTopics()] : ctx.topics.list().map(toTopic),
         activeTopicId: deps.getActiveTopicId ? deps.getActiveTopicId() : (ctx.topics.active()?.id ?? ''),
-        tab: readInitialTab(ctx),
         folded: readFoldedMap(ctx),
         views,
         getIcons: () => resolveIcons(deps),
@@ -1068,12 +1060,6 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
             if (needsYou(t, activeId)) count++;
           }
           return count;
-        },
-        setTab(tab) {
-          if (rt.tab === tab) return;
-          rt.tab = tab;
-          ctx.storage.set('tab', tab);
-          rt.paintAll();
         },
         toggleFold(topicId) {
           rt.folded[topicId] = rt.folded[topicId] === false;
@@ -1118,26 +1104,7 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
         ctx.subscriptions.add(prefetcher);
       }
 
-      ctx.views.register({
-        id: 'topics',
-        title: tr('sidebar.topics'),
-        icon: 'chat',
-        part: 'sidebar',
-        component: () => createTopicsView(rt),
-      });
-
-      ctx.activity.register({
-        id: 'topics',
-        title: tr('sidebar.topics'),
-        icon: 'chat',
-        view: 'topics',
-        order: 10,
-        badge: () => {
-          const count = rt.countNeedsYou();
-          return count > 0 ? count : null;
-        },
-      });
-
+      registerTopicsViews(rt);
       registerTopicMenus(rt, menuSubs);
       registerTopicCommands(rt);
 

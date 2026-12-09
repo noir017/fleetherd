@@ -5,6 +5,30 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Starred topics and scheduled sessions each get a button of their own in the Web UI.** The topic
+  list's **All / Starred** switch and Scheduled's **Tasks / Sessions** switch are gone: **Starred**
+  is now a button below **Topics** on the left bar, and **Sessions** one below the clock on the
+  right, so either is one click from anywhere instead of a click into its panel and another on the
+  switch — and the two can be told apart at a glance in the bar. The amber dot for a scheduled
+  session waiting on you is now on **Sessions**; the clock keeps one for a task that is running. On
+  a phone, **Starred** is a tab of the left drawer's bottom bar (History moves into **More**, or
+  Reviews too when the file window is on) and **Sessions** a button at the end of the topic header.
+  Each list keeps its own search.
+
+### Fixed
+
+- **A row of editor tabs too long for the screen scrolls on its own, without covering itself.** On a
+  phone with two or three tabs open, the Changes and Scheduled buttons at the end of the row sat on
+  top of the second tab, hiding its title and leaving its × sticking out beside them, and swiping
+  the row carried the ☰ off the screen; some phones also drew a grey scrollbar under it. The whole
+  header scrolled while those buttons tried to stay pinned to its end, and they could not. Now only
+  the tabs scroll, between the ☰ and the buttons, with no scrollbar; a tab just opened or switched
+  to is scrolled into view, as is the current one when the window gets narrower, and where you
+  scrolled the row is kept when a badge or title changes. The panel toggle at the end of the row on
+  a wider screen had the same problem and is fixed with it.
+
 ## [3.75.0] - 2026-12-09
 
 ### Changed

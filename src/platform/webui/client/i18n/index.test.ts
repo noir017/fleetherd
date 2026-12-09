@@ -155,7 +155,7 @@ describe('webui client i18n', () => {
   it('applies data-i18n* attributes and syncs <html lang>', () => {
     const dom = new JSDOM(
       '<!doctype html><html lang="en"><body>'
-      + '<button id="b" data-i18n="sidebar.topics" data-i18n-title="sidebar.topicsTitle" data-i18n-aria="sidebar.tabsAria">Topics</button>'
+      + '<button id="b" data-i18n="sidebar.topics" data-i18n-title="sidebar.newTopic" data-i18n-aria="sidebar.searchTopics">Topics</button>'
       + '<input id="q" data-i18n-placeholder="composer.placeholder" placeholder="Message">'
       + '</body></html>',
     );
@@ -174,8 +174,8 @@ describe('webui client i18n', () => {
     const btn = dom.window.document.getElementById('b')!;
     const inp = dom.window.document.getElementById('q') as HTMLInputElement;
     expect(btn.textContent).toBe(zhCN['sidebar.topics']);
-    expect(btn.getAttribute('title')).toBe(zhCN['sidebar.topicsTitle']);
-    expect(btn.getAttribute('aria-label')).toBe(zhCN['sidebar.tabsAria']);
+    expect(btn.getAttribute('title')).toBe(zhCN['sidebar.newTopic']);
+    expect(btn.getAttribute('aria-label')).toBe(zhCN['sidebar.searchTopics']);
     expect(inp.getAttribute('placeholder')).toBe(zhCN['composer.placeholder']);
   });
 });

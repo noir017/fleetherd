@@ -88,8 +88,6 @@ export const zhCNExtras = {
   'settings.reachChangeErr': '无法连接到守护进程，未作更改。请检查网络后重试。',
 
   // Side tasks panel & schedules
-  'sideTasks.subnavAria': '任务与会话',
-  'sideTasks.tabTasks': '任务',
   'sideTasks.tabSessions': '会话',
   'sched.searchTasks': '搜索任务',
   'sched.sortStatus': '状态',

@@ -24,6 +24,9 @@ export interface ScheduleEditorInput {
 
 export type ScheduleSubtab = 'tasks' | 'sessions';
 
+/** The sessions scheduled runs opened: a view of their own, with its own button below Scheduled. */
+export const SCHEDULE_SESSIONS_VIEW_ID = 'schedule-sessions';
+
 export type TaskPageDetail = Omit<SchedulePanelTaskDetail, 'task'> & {
   task: SchedulePanelTask | null;
 };

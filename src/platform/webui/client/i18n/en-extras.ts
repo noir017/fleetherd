@@ -88,8 +88,6 @@ export const enExtras = {
   'settings.reachChangeErr': 'Could not reach the daemon, so nothing was changed. Check the connection and try again.',
 
   // Side tasks panel & schedules
-  'sideTasks.subnavAria': 'Tasks and sessions',
-  'sideTasks.tabTasks': 'Tasks',
   'sideTasks.tabSessions': 'Sessions',
   'sched.searchTasks': 'Search tasks',
   'sched.sortStatus': 'Status',

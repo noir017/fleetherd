@@ -481,17 +481,28 @@
   background: var(--fh-bg-side);
   box-shadow: inset 0 -1px 0 var(--fh-line);
   flex: none;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
 }
 
+/* Only the tabs scroll: the ☰ before them and the buttons after them stay put. */
 .wb-tab-strip {
   display: flex;
   align-items: stretch;
+  flex: 0 1 auto;
   min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+/* A WebView older than Chrome 121 ignores scrollbar-width and draws base.css's 7px bar inside the strip. */
+.wb-tab-strip::-webkit-scrollbar {
+  display: none;
 }
 
 .wb-tab {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -763,10 +774,8 @@
   display: none;
 }
 
-/* Pinned to the strip's right end, so a row of tabs that scrolls never covers it. */
 .wb-group-bar-toggle {
-  position: sticky;
-  right: 0;
+  position: relative;
   flex: none;
   align-self: stretch;
   width: 38px;
@@ -827,10 +836,7 @@
   border-radius: 0;
 }
 
-/* Pinned to the strip's right end, so a row of tabs that scrolls never carries them out of reach. */
 .wb-root[data-wb-mode="mobile"] .wb-group-side {
-  position: sticky;
-  right: 0;
   display: inline-flex;
   flex: none;
   margin-left: auto;

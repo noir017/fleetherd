@@ -43,11 +43,8 @@ export const en = {
 
   // Update banner
   // Sidebar & navigation
-  'sidebar.tabsAria': 'Topics, starred and history',
   'sidebar.topics': 'Topics',
-  'sidebar.topicsTitle': 'Topics on this page',
   'sidebar.starred': 'Starred',
-  'sidebar.starredTitle': 'Starred topics',
   'sidebar.history': 'History',
   'sidebar.clearAllTopics': 'Clear all topics',
   'sidebar.clearUnstarredTopics': 'Clear unstarred topics',
@@ -390,6 +387,8 @@ export const en = {
   // Side tasks panel & schedules
   'sideTasks.newTask': 'New task',
   'sideTasks.tabScheduled': 'Scheduled',
+  'sideTasks.sessions': 'Sessions',
+  'sideTasks.sessionsTitle': 'Scheduled sessions',
   'sideTasks.tabReviews': 'Reviews',
 
   // Task page
@@ -447,7 +446,6 @@ export const en = {
   'mobile.themeLight': 'Light',
 
   // Topics workbench view, menu, confirm, and mobile sheet
-  'topics.tabAll': 'All',
   'topics.groupNeeds': 'Needs you',
   'topics.groupNew': 'New',
   'topics.groupRunning': 'Running',
