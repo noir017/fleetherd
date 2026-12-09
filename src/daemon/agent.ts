@@ -165,6 +165,12 @@ export interface AgentStreamHandlers {
   onThought?(delta: string): void;
   /** Main agent's last text message anchor for rewind / truncated fork, emitted at turn end. */
   onTurnAnchor?(anchor: TurnAnchor): void;
+  /**
+   * The turn ended on a refusal that explained itself (ACP `stopReason: "refusal"` after visible
+   * output — see session-failure.ts): not a failure in the chat, but not an answer either. What
+   * the turn is filed as, and what a sub-agent's parent and a scheduled task's history are told.
+   */
+  onRefused?(message: string): void;
 }
 
 /** One picture an agent sent back (AgentStreamHandlers.onImage). */

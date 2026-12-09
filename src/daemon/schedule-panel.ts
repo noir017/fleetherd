@@ -48,7 +48,8 @@ function recentStatusesOf(task: ScheduleTask): ScheduleRunStatus[] {
 function failStreakOf(recent: readonly ScheduleRunStatus[]): number {
   let streak = 0;
   for (const status of recent) {
-    if (status === 'failed') streak++;
+    // A refusal is not a breakage, but the task did not do its job either: it counts.
+    if (status === 'failed' || status === 'refused') streak++;
     else break;
   }
   return streak;

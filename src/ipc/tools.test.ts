@@ -61,7 +61,7 @@ describe('toolInputSchema', () => {
 
   it('gives schedule its closed sets and every add option', () => {
     const p = props('schedule');
-    expect(p.action!.enum).toEqual(['add', 'list', 'show', 'edit', 'pause', 'resume', 'run', 'rm']);
+    expect(p.action!.enum).toEqual(['add', 'list', 'show', 'edit', 'pause', 'resume', 'run', 'rm', 'fail']);
     expect(p.session!.enum).toEqual(['fixed', 'new', 'daily']);
     for (const key of ['cron', 'at', 'tz', 'prompt', 'bash', 'agent', 'model', 'name', 'tag', 'cwd', 'host', 'timeout', 'wait', 'channel']) {
       expect(p[key], key).toBeDefined();
@@ -149,6 +149,8 @@ describe('toolAction', () => {
   it('maps the positional id for the management actions', () => {
     expect(toolAction(tool('schedule'), { action: 'pause', id: 'k3x9' })).toEqual({ kind: 'schedule-op', id: 'k3x9', op: 'pause' });
     expect(toolAction(tool('schedule'), { action: 'list' })).toEqual({ kind: 'schedule-list' });
+    // fail takes its reason where the shell takes it: the one positional after the action.
+    expect(toolAction(tool('schedule'), { action: 'fail', id: 'data feed down' })).toEqual({ kind: 'schedule-fail', reason: 'data feed down' });
   });
 
   it('builds an edit with the task id and only the fields given', () => {

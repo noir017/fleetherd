@@ -311,6 +311,7 @@ describe('the quick reference on the help pages', () => {
     '<session>': '12',
     '<topic>': 'web:main/c1000000',
     '<v>': 'abc123',
+    '<why>': 'the data feed is down',
   };
 
   /** A shell line's words, quotes removed, up to its redirection or heredoc. */

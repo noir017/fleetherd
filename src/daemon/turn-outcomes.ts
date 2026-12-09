@@ -223,7 +223,7 @@ export class TurnOutcomes {
         if (text) this.replies.set(id, kept(text, end.turn));
         else this.replies.delete(id);
         const line = replyLine(end.text);
-        this.set(id, { outcome: { kind: 'done', at, ...(line ? { line } : {}) } });
+        this.set(id, { outcome: { kind: 'done', at, ...(line ? { line } : {}), ...(end.refused !== undefined ? { refused: true } : {}) } });
         this.deps.onNeedsPerson?.(id);
         // A turn on this agent got through: whatever limit it was under has lifted.
         this.liftCooldown(this.deps.agentIdOf(id), 'a turn on it ended normally');

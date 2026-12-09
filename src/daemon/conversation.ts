@@ -1039,6 +1039,10 @@ export class ConversationRegistry {
     return this.turns.runner.canSteer(id);
   }
 
+  scheduledTurnRunning(id: ConversationId): boolean {
+    return this.turns.runner.runsScheduled(id);
+  }
+
   turnsInProgress(): number {
     return this.turns.turnsInProgress();
   }

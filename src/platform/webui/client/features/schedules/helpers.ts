@@ -31,6 +31,7 @@ const MONTH_KEYS: readonly MessageKey[] = [
 const RUN_STATUS_KEYS: Record<string, MessageKey> = {
   ok: 'sched.runOk',
   failed: 'sched.runFailed',
+  refused: 'sched.runRefused',
   interrupted: 'sched.runInterrupted',
   skipped: 'sched.runSkipped',
   missed: 'sched.runMissed',
@@ -183,7 +184,7 @@ export function taskFailStreak(t: SchedulePanelTask): number {
   if (typeof t.failStreak === 'number') return t.failStreak;
   let streak = 0;
   for (const status of taskRecentRuns(t)) {
-    if (status === 'failed') streak++;
+    if (status === 'failed' || status === 'refused') streak++;
     else break;
   }
   return streak;

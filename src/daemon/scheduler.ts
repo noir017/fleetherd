@@ -21,7 +21,7 @@ import type { ScheduleStore } from './schedule-store.js';
 
 /** How a run ended, as the executor reports it. The scheduler adds timing. */
 export interface ScheduleRunResult {
-  status: Extract<ScheduleRunStatus, 'ok' | 'failed' | 'interrupted'>;
+  status: Extract<ScheduleRunStatus, 'ok' | 'failed' | 'refused' | 'interrupted'>;
   exitCode?: number;
   error?: string;
   /** The conversation the output went to, when it ran in one — a `new` or `daily` run opens one. */

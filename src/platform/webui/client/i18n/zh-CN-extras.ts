@@ -143,6 +143,7 @@ export const zhCNExtras = {
   'sched.noMatchingTasks': '没有匹配的任务',
   'sched.runOk': '成功',
   'sched.runFailed': '失败',
+  'sched.runRefused': '被拒答',
   'sched.runInterrupted': '中断',
   'sched.runSkipped': '跳过',
   'sched.runMissed': '错过',

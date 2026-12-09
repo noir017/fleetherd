@@ -12,7 +12,7 @@ which the harnesses' own schedulers do not.
 | prompt, **fixed session** (default) | a turn in this conversation, by its agent — context accumulates, you can follow up in place | here, for **24 h** from registration; then it is marked expired |
 | prompt, **new session** | a fresh session each run, by any agent | a new topic per run where the platform can open one without a message (the web UI, a Telegram forum group), else this chat; no time limit |
 | prompt, **daily session** | one session per day: the first run opens it, later runs that day join it | its own topic per day, named with the date; needs a platform that can open a topic without a message (the web UI, a Telegram forum group); no time limit |
-| **bash** | a command, run by the gateway itself — no agent (or wakes the conversation's agent with `--wake`) | exit code, duration and the end of the output, long output attached; with `--wake`, matching runs also wake the agent for up to 24 h |
+| **bash** | a command, run by the gateway itself — no agent (or wakes the conversation's agent with `--wake`) | exit code, duration and the end of the output, long output attached — in a new topic per run where the platform can open one, unless `--channel` names a conversation to post into (or `--session daily` asks for one topic a day); with `--wake`, matching runs post here and also wake the agent for up to 24 h |
 
 Output can go to any chat the gateway has answered in, on any platform (`fleetherd
 channels` lists them). A run the gateway missed by less than an hour — it was restarting — is
@@ -24,7 +24,13 @@ full rather than cut at the first 200 characters.
 A run that does not deliver says so in the conversation it posts to, as one line:
 `⏰ #id name failed at 09:26 — reason`. That covers a turn that ended failed (which used to leave
 the start notice as the only message), a run skipped because the previous one of the same task was
-still going, and one missed because the gateway was down. The same reason twice in a row is
+still going, and one missed because the gateway was down. A prompt run the model declined
+(`stopReason: refusal`) is recorded as `refused`, not `ok`: nothing broke, and the line says it can
+simply run again or the prompt be reworded. A run whose agent could not do the job — a tool
+missing, the data not there — but answered anyway would read `ok`, so the agent says so with
+`fleetherd schedule fail "<why>"` from inside that run's turn: the run is recorded `failed` with
+`reported by the agent: <why>`, in `show`, in `list` and in the line above. Outside a scheduled
+run, or in a person's turn in the same topic, it is refused. The same reason twice in a row is
 reported once, so a task that keeps failing does not fill the chat. `schedule show <id>` prints the
 last 20 runs — when each ran, how it ended, how long it took, and the topic its output went to —
 so "how did the last few days go" is one command, not a reading of the conversation library per
@@ -32,7 +38,9 @@ day. Missed and skipped runs are in that list too. Every bash run — including 
 (`--notify never`, conditional `--notify`, or `--wake-on` runs that did not fire) — also keeps its
 log stamp and the last 2 KB of output, and `fleetherd schedule log <id> [--run <n>]` prints the
 full log of the `n`th most recent run (`1` by default, truncated to the tail if oversized, or
-explaining why a run has no log or was rotated out).
+explaining why a run has no log or was rotated out). A prompt run keeps the last 2 KB of the
+reply it ended on instead: `schedule log` prints that with the conversation the run happened in,
+which `fleetherd sessions read` opens whole.
 
 A daily task counts days in **its own time zone**, by each run's planned time: the first run of
 2026-11-04 opens `⏰ name · 2026-11-04`, the rest of that day's runs reply into it, and the first
@@ -79,7 +87,8 @@ already opened today — a topic keeps its agent and its directory — so the ne
 for the rest of the day, and the earlier one is left as it is.
 
 `fleetherd schedule run <id>` runs a task once, now, without touching its schedule. With
-`--wait` it answers when the run has ended, with the status, exit code and duration, instead of
+`--wait` it answers when the run has ended, with the status, exit code and duration — and for a
+prompt task the conversation it ran in and the last lines of its reply — instead of
 leaving you (or an agent) to poll: `--wait 30m` waits that long, and bare `--wait` ten minutes.
 When the wait runs out the answer says the run is still going; it finishes and posts its output as
 any other run does. A wait is at most an hour and at least a second.

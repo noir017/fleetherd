@@ -238,6 +238,8 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
     .strict(),
   z.object({ kind: z.literal('schedule-list'), id: z.string().min(1).optional() }).strict(),
   z.object({ kind: z.literal('schedule-log'), id: z.string().min(1), run: z.number().int().positive().max(1000).optional() }).strict(),
+  // From inside a scheduled run: the conversation it is asked from is the run (ScheduleService.fail).
+  z.object({ kind: z.literal('schedule-fail'), reason: z.string().trim().min(1).max(2_000) }).strict(),
   // About the whole deployment: no target, so no channelId.
   z.object({ kind: z.literal('reload-config') }).strict(),
   // The hosts (pods) agents run on (daemon/pod-admin.ts). The daemon validates the values in full;
@@ -511,6 +513,7 @@ export type IpcAction =
     }
   | { kind: 'schedule-list'; id?: string }
   | { kind: 'schedule-log'; id: string; run?: number }
+  | { kind: 'schedule-fail'; reason: string }
   | { kind: 'reload-config' }
   | { kind: 'pod-list' }
   | { kind: 'pod-add'; name: string; ssh: string; hostKey: string }
@@ -745,6 +748,8 @@ export interface ScheduleLogResult {
 export interface ScheduleOpResult {
   task: ScheduleTaskView;
   run?: ScheduleRunView;
+  /** A prompt run's: the last lines of the reply it ended on (the whole run is `run.conversation`). */
+  reply?: string;
   note?: string;
 }
 
@@ -759,7 +764,7 @@ export interface TaskRow {
   agent: string;
   /** The directory it works in, short (`~/workspace/fleetherd`); empty when unknown. */
   cwd: string;
-  /** TopicStage: answer | failed | review | retrying | working | monitoring | idle. */
+  /** TopicStage: answer | failed | review | retrying | working | monitoring | idle; `refused` for a review the model declined. */
   stage: string;
   /**
    * The line beside it: the question, the failure, the reply's first line — or, while it works,
@@ -860,8 +865,8 @@ export interface TaskReadResult {
   messages: Array<{
     /** The library's message id, which `--since` resumes from. */
     id: number;
-    /** The library's role: a prompt, a reply, or a tool line. */
-    role: 'user' | 'agent' | 'tool';
+    /** The library's role: a prompt, a reply, a tool line, or why the turn failed. */
+    role: 'user' | 'agent' | 'tool' | 'error';
     at: string;
     text: string;
     /** The turn it belongs to (1 = the first) and how that turn ended; absent for a pre-turns row. */

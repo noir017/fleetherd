@@ -326,6 +326,22 @@ describe('InboundMerger enqueueSolo', () => {
     );
     expect(await merger.enqueueSolo(msg('sched'))).toBe('failed');
   });
+
+  it('reports a turn the model refused as refused, and marks the person\'s message done, not ❌', async () => {
+    const h = harness(() => Promise.resolve('joined'));
+    let end!: (verdict: 'refused') => void;
+    vi.mocked(h.deps.runTurn).mockImplementationOnce(() => new Promise((res) => (end = res)));
+    const done = h.merger.enqueueSolo(msg('sched'));
+    await tick();
+    await h.merger.ingest(msg('person'));
+    await tick();
+    end('refused');
+    expect(await done).toBe('refused');
+    expect(h.marks()).toEqual([
+      ['person', '👀'],
+      ['person', '✅'],
+    ]);
+  });
 });
 
 /**

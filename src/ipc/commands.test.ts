@@ -605,6 +605,12 @@ describe('schedule <action> [id]', () => {
     expect(untagged.tags).toBeUndefined();
   });
 
+  it('builds fail from the quoted reason, and refuses it without one or with a task\'s options', () => {
+    expect(schedule(['fail', ' the quote tool is not available '], {})).toEqual({ kind: 'schedule-fail', reason: 'the quote tool is not available' });
+    expect(() => schedule(['fail'], {})).toThrow(/schedule fail needs the reason, quoted/);
+    expect(() => schedule(['fail', 'x'], { cron: '0 8 * * *' })).toThrow(/--cron only applies to `schedule add` and `schedule edit`/);
+  });
+
   it.each([
     [['pause'], {}, /needs a task id/],
     [['list'], { tag: 'ci' }, /--tag only applies to `schedule add` and `schedule edit`/],

@@ -25,7 +25,7 @@ export interface ConversationWorkdir {
 }
 
 /** One scheduled task DTO for the web UI side panel (`daemon/schedule-panel.ts`). */
-export type SchedulePanelRunStatus = 'ok' | 'failed' | 'interrupted' | 'skipped' | 'missed';
+export type SchedulePanelRunStatus = 'ok' | 'failed' | 'refused' | 'interrupted' | 'skipped' | 'missed';
 
 export interface SchedulePanelTask {
   id: string;
@@ -282,7 +282,7 @@ export type SchedulePanelLogResult =
 export interface SchedulePanelRun {
   at: number;
   atText: string;
-  status: 'ok' | 'failed' | 'interrupted' | 'skipped' | 'missed';
+  status: SchedulePanelRunStatus;
   durationMs?: number;
   exitCode?: number;
   error?: string;

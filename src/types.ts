@@ -759,6 +759,11 @@ export interface TurnOutcome {
   line?: string;
   /** Only on `failed`. */
   reason?: TurnFailureReason;
+  /**
+   * Only on `done`: the model declined and its explanation is the reply. A chat shows it as any
+   * other end; a sub-agent's parent is told it was refused, and that it can be handed out again.
+   */
+  refused?: boolean;
 }
 
 /**

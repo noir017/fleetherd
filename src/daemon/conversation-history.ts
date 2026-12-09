@@ -155,7 +155,6 @@ function historyRow(event: HistoryEvent): HistoryMessage | undefined {
       ...(event.call !== undefined ? { call: event.call } : {}),
     };
   }
-  return event.text.trim()
-    ? { ts: event.at, role: 'agent', kind: event.kind, text: event.text, turn: event.turn }
-    : undefined;
+  if (!event.text.trim()) return undefined;
+  return { ts: event.at, role: event.type === 'error' ? 'error' : 'agent', kind: event.kind, text: event.text, turn: event.turn };
 }

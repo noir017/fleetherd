@@ -129,6 +129,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       ['fleetherd schedule run <id> --wait', 'run it once now and wait for the result'],
       ['fleetherd schedule edit <id> --at 09:00', 'change a task in place, with any option add takes'],
       ['fleetherd schedule rm <id>', 'delete it; pause <id> and resume <id> stop and restart it'],
+      ['fleetherd schedule fail "<why>"', 'inside a scheduled run that cannot do its job (a tool missing, no data): record it failed'],
     ],
     notes: [
       'Use this rather than a scheduling tool built into your own harness: those live inside your process, which the gateway stops after an idle hour and on every restart. Tasks here are kept on disk by the gateway and run from it. A wait longer than this turn, or a check whose result should arrive later as a message, is a task here — a background process your shell starts dies with the session.',
@@ -137,15 +138,16 @@ export const HELP_TOPICS: HelpTopic[] = [
       '--prompt with --session new: every run is a fresh session, in a new topic where the platform can open one without a message (web UI, Telegram forum groups), otherwise posted straight into the chat. --agent picks who answers; --cwd where it starts.',
       '--prompt with --session daily: the first run of each day opens a new topic, and later runs that day join it — one conversation per day, named with the date. The day is counted in --tz, by each run\'s planned time, so a catch-up after midnight joins the day it was meant for. Needs --cron and a platform that can open a topic with no message to reply to (web UI, Telegram forum groups); --agent and --cwd work as with new.',
       '--model names the model a --session new or daily task\'s conversations use. A fixed-session task runs in this conversation and keeps the model /model set here, so --model there is refused. The id must be in the agent\'s own /model list — `fleetherd task-agents <agent>` prints it, so read it there rather than guessing: a name it does not offer is refused when the task is added, with the list, and a run that cannot apply the model fails with the reason instead of quietly using another.',
-      '--bash: the gateway runs the command with `bash -lc` in --cwd (default: your working directory) and posts the exit code, duration and the end of the output; long output is attached as a file. --timeout defaults to 10m, at most 6h. --session new or --session daily opens/reuses a topic on platforms that support topics (e.g. web UI). --notify controls when output posts: always (default), never (silent), nonempty, zero, nonzero, or exit codes (e.g. 1,2). --notify-channel fans output out to extra channels (comma-separated ids from `fleetherd channels`).',
+      '--bash: the gateway runs the command with `bash -lc` in --cwd (default: your working directory) and posts the exit code, duration and the end of the output; long output is attached as a file. --timeout defaults to 10m, at most 6h. Without --wake, --session or --channel, each run\'s output opens a new topic (--session new) where the platform can open one (web UI, Telegram forum groups), not this conversation; to post every run into one conversation, name it with --channel. --session daily opens one topic a day and reuses it. --notify controls when output posts: always (default), never (silent), nonempty, zero, nonzero, or exit codes (e.g. 1,2). --notify-channel fans output out to extra channels (comma-separated ids from `fleetherd channels`).',
       '--wake (on --bash): wake an agent with the run\'s output tail under a one-line `↳ Scheduled task "<name>" · exit <code> · <duration>` label (plus optional --wake-prompt). --wake-on picks which runs wake it: any (default with --wake), zero, nonzero, nonempty, or comma-separated exit codes such as 1,2 (non-waking runs stay quiet in chat unless --notify says otherwise; pass --wake-on off on edit to disable waking). With --session fixed (default), lifetime is 24h and --wake-max defaults to 3 (max 100). With --session new or --session daily, there is no 24h limit, --wake-max is optional (unlimited when omitted), and --agent / --model pick who handles the wake.',
       '--at takes +30m / +2h / 08:00 (the next time the clock reads that) / "2026-10-01 08:00" / an ISO time with a zone. --cron takes 5 fields (minute hour day month weekday); several 5-field expressions separated by `;` are one schedule that runs at whichever comes next (`0 9 * * *; 0 15 * * *` is twice a day). Both are read in --tz, default the gateway\'s own zone.',
       'For a long prompt, pass `--prompt -` and pipe it or use a heredoc (`fleetherd schedule add ... --prompt - <<\'EOF\'` or `< prompt.md`). Works on both local and remote hosts.',
-      '--channel is where output goes (ids from `fleetherd channels`); default this conversation. On edit it moves the task there.',
+      '--channel is where output goes (ids from `fleetherd channels`); default this conversation — for a --bash task without --wake, a new topic per run instead. On edit it moves the task there.',
       'A run missed while the gateway was down is made once if it is less than an hour late, otherwise recorded as missed. A run that comes due while the previous one is still going is skipped. A run that is missed, skipped or fails says so in the conversation it posts to, once per reason — silence now means it ran.',
       '`add` and `show` print the task id; `list` shows every task with its next run and last result; `show` also prints the last 20 runs with their time, result, duration and the topic each output went to; pause / resume / run / rm take the id.',
-      '`log <id> [--run <n>]` prints the full log of a bash run (n=1 is the latest run, the default; large logs show the end with a truncation note; runs without a log explain why).',
-      '`run <id>` runs it once, now, without touching its schedule; `--wait` waits for it to end and prints the result (status, exit code, duration) instead of making you poll. `--wait 30m` waits that long; it gives up after 10m by default and says the run is still going. A wait is at most 1h, and at least 1s.',
+      '`log <id> [--run <n>]` prints the full log of a bash run (n=1 is the latest run, the default; large logs show the end with a truncation note; runs without a log explain why); for a prompt run, the end of its reply and the conversation it ran in.',
+      '`run <id>` runs it once, now, without touching its schedule; `--wait` waits for it to end and prints the result (status, exit code, duration; for a prompt task, the conversation it ran in and the last lines of its reply) instead of making you poll. `--wait 30m` waits that long; it gives up after 10m by default and says the run is still going. A wait is at most 1h, and at least 1s.',
+      '`fail "<why>"`, from inside a scheduled run\'s own turn, records that run as failed with your reason. Call it when you cannot do what the task asks — a tool is missing, the data is not available, a service is down — as well as saying so in your reply: a run that ends with a reply is otherwise recorded as ok. The reason shows in `show`, in `list`\'s last result and in the line the chat gets. Anywhere else it is refused.',
       '--tag labels a task for the web UI\'s task list: one comma-separated list, at most 5 tags of up to 24 characters each. A tag is letters (Chinese included), digits and - _ . / — no spaces or commas; it is trimmed and lowercased. edit replaces the whole set; --tag "" clears it.',
       '`edit <id> [options]` changes a task in place, with any option add takes: --prompt on a --bash task makes it a prompt task (and --bash the reverse), --session changes the mode, --channel moves where it posts. What is not given stays, where the task\'s new shape still has a place for it: a task turned into a fixed session drops its own --cwd and --model (its topic\'s apply), and one turned into --bash drops its agent and model. The id, the tags, the run count, the history and the last result stay; the next run is recomputed from now under a new time rule. A task that becomes a fixed session, or moves to another conversation as one, gets 24h from the edit; one that stays in its conversation keeps its window. The gateway posts the updated card where it posts now, and where it posted before when --channel moved it. A daily task whose agent, directory or target changes opens a new topic for the rest of today; the day\'s earlier topic is left as it is.',
       'A task\'s --cwd is a path on one machine, and the task runs on its agent\'s machine. A --cwd you give without --host is read as a path on the machine this command runs on; for an agent on another host, either run the command from a conversation there, or give --host <that host> — which also checks the directory exists there, and with no --cwd lets the task start in that machine\'s own directory. `--host gateway` is the gateway\'s own machine. A fixed-session task has no directory of its own. A --bash task runs where the agent that registers it does, unless --host names another machine; edit --host moves it.',
@@ -1020,8 +1022,13 @@ function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
     case 'remove':
     case 'delete':
       return { kind: 'schedule-op', id: id(), op: 'remove' };
+    case 'fail': {
+      const reason = p[1]?.trim();
+      if (!reason) throw new Error('schedule fail needs the reason, quoted: fleetherd schedule fail "<why this run could not do its job>"');
+      return { kind: 'schedule-fail', reason };
+    }
     default:
-      throw new Error(`unknown schedule action "${action}"; use add | list | show | log | edit | pause | resume | run | rm`);
+      throw new Error(`unknown schedule action "${action}"; use add | list | show | log | edit | pause | resume | run | rm | fail`);
   }
 }
 
@@ -1604,7 +1611,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     usage: 'schedule <action> [id]',
     topic: 'schedule',
     description:
-      'Scheduled tasks kept by the gateway (they survive restarts): add | list | show <id> | log <id> [--run <n>] | edit <id> [options] | pause <id> | resume <id> | run <id> [--wait] | rm <id>',
+      'Scheduled tasks kept by the gateway (they survive restarts): add | list | show <id> | log <id> [--run <n>] | edit <id> [options] | pause <id> | resume <id> | run <id> [--wait] | rm <id> | fail "<why>" (inside a scheduled run)',
     stdin: [{ kind: 'option', key: 'prompt', flag: '--prompt', actions: ['add', 'edit'] }],
     options: [
       {
@@ -1615,7 +1622,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       { flags: '--tz <zone>', description: "add/edit: IANA zone for --cron/--at (default: the gateway's; edit keeps the task's)" },
       { flags: '--prompt <text>', description: 'add/edit: the text an agent runs (on edit, turns a --bash task into a prompt task)' },
       { flags: '--bash <command>', description: 'add/edit: the gateway runs this with bash and posts the output (on edit, turns a prompt task into a bash task)' },
-      { flags: '--session <mode>', description: 'add/edit: fixed = a turn in this conversation, 24h max (add\'s default) | new = a fresh session each run | daily = one session a day: the first run opens a topic, later runs that day join it' },
+      { flags: '--session <mode>', description: 'add/edit: fixed = a turn in this conversation, 24h max (add\'s default for --prompt) | new = a fresh session each run (add\'s default for --bash without --wake or --channel) | daily = one session a day: the first run opens a topic, later runs that day join it' },
       { flags: '--agent <id>', description: "add/edit: who runs --prompt (default: this conversation's agent; edit keeps the task's)" },
       {
         flags: '--model <id>',
