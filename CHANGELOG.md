@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.78.0] - 2026-12-09
+
 ### Changed
 
 - **Web UI: a phone's topic header keeps two icons, as the desktop does.** It carried the Terminal,
