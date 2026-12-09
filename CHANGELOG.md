@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.76.0] - 2026-12-09
+
 ### Changed
 
 - **Starred topics and scheduled sessions each get a button of their own in the Web UI.** The topic
