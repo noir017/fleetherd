@@ -195,7 +195,7 @@ about twelve lines with **Show all** when it is longer; a command is shown as ty
 **Runs**, the last twenty with how each ended, how long it took, and an **Open** for the topic it
 posted into; a task that has not run yet says so in one line, with its first run. Bash runs can be
 expanded inline to inspect their saved output tail, with a **Full log** link beside each row that
-opens the complete log file. On a phone the summary is one column and each run two lines.
+opens the complete log file in a reader tab beside the task, with **Download** for the file itself. On a phone the summary is one column and each run two lines.
 
 **+** opens an empty form for a new task, and **Edit** — on the page, or in the row's ⋯ — the same
 form filled from the task. It holds everything `schedule add` takes: what it runs (an agent prompt

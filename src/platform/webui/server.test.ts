@@ -2392,6 +2392,22 @@ describe('webui server: traffic', () => {
         expect(bad.headers.get('x-content-type-options')).toBe('nosniff');
       }
       expect(calls).toHaveLength(3);
+
+      // The page's reader asks with view=1: the same log as JSON, escaped HTML beside the text, and
+      // refusals as JSON too, since the reader reads `error` off them.
+      const view = await fetch(`${base}/api/schedules/log?id=a1b2c3&log=${stamp}&view=1`, { headers: { cookie } });
+      expect(view.status).toBe(200);
+      expect(view.headers.get('content-type')).toContain('application/json');
+      const body = (await view.json()) as Record<string, unknown>;
+      expect(body).toMatchObject({ name: `a1b2c3-${stamp}.log`, text: 'probe failed: connection refused\n' });
+      expect(body.size).toBe(body.shown);
+      expect(body.html).toContain('probe failed');
+      const viewGone = await fetch(`${base}/api/schedules/log?id=a1b2c3&log=${rotated}&view=1`, { headers: { cookie } });
+      expect(viewGone.status).toBe(404);
+      expect(((await viewGone.json()) as { error?: string }).error).toContain('rotated out');
+      const viewBad = await fetch(`${base}/api/schedules/log?id=../x&log=${stamp}&view=1`, { headers: { cookie } });
+      expect(viewBad.status).toBe(400);
+      expect(((await viewBad.json()) as { error?: string }).error).toBe('not a task id');
     });
 
     it('carries an edit through as the fields the page sent, and hands back the refusal in the service words', async () => {

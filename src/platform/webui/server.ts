@@ -1352,36 +1352,30 @@ function scheduleDetail({ req, res, url }: Req, ctx: Ctx): void {
 }
 
 /** One bash run's full log file as plain text. Only stamps recorded in the task's history are served. */
-function scheduleLog({ res, url }: Req, ctx: Ctx): void {
+function scheduleLog({ req, res, url }: Req, ctx: Ctx): void {
+  // `view=1` is the page's reader asking (`{ name, size, shown, text, html }`, as `view` answers for
+  // a published file); without it the log itself, which the reader's download link points at.
+  const forReader = url.searchParams.get('view') === '1';
+  const refuse = (status: number, error: string): void => {
+    if (forReader) return send(req, res, status, { error });
+    res.writeHead(status, {
+      'content-type': 'text/plain; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+    });
+    res.end(`${error}\n`);
+  };
   const id = ScheduleTaskId.safeParse(url.searchParams.get('id') ?? '');
-  if (!id.success) {
-    res.writeHead(400, {
-      'content-type': 'text/plain; charset=utf-8',
-      'x-content-type-options': 'nosniff',
-      'cache-control': 'no-store',
-    });
-    res.end('not a task id\n');
-    return;
-  }
+  if (!id.success) return refuse(400, 'not a task id');
   const stamp = url.searchParams.get('log') ?? '';
-  if (!LOG_STAMP_RE.test(stamp)) {
-    res.writeHead(400, {
-      'content-type': 'text/plain; charset=utf-8',
-      'x-content-type-options': 'nosniff',
-      'cache-control': 'no-store',
-    });
-    res.end('invalid log stamp\n');
-    return;
-  }
+  if (!LOG_STAMP_RE.test(stamp)) return refuse(400, 'invalid log stamp');
   const result = ctx.room.scheduleLog(id.data, stamp);
-  if (!result.ok) {
-    res.writeHead(result.status, {
-      'content-type': 'text/plain; charset=utf-8',
-      'x-content-type-options': 'nosniff',
-      'cache-control': 'no-store',
-    });
-    res.end(`${result.error}\n`);
-    return;
+  if (!result.ok) return refuse(result.status, result.error);
+  if (forReader) {
+    const bytes = Buffer.from(result.content, 'utf8');
+    const reading = renderReading('text', bytes.subarray(0, MAX_READ_BYTES), bytes.length);
+    if (!reading) return refuse(415, 'that log is not text');
+    return send(req, res, 200, { name: `${id.data}-${stamp}.log`, size: bytes.length, ...reading });
   }
   res.writeHead(200, {
     'content-type': 'text/plain; charset=utf-8',
