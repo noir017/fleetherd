@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.76.1] - 2026-12-09
+
 ### Fixed
 
 - **A topic no longer shows another topic's background tasks in the Web UI.** Switching from a topic
