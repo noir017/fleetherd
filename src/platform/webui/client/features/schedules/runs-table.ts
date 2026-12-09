@@ -6,6 +6,7 @@ import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { renderStatusDot } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext, TopicInfo } from '../../plugins/api.js';
+import { formatStamp } from './describe.js';
 import { formatDuration, runStatusWord } from './helpers.js';
 
 export type RunStatusFilter = 'all' | SchedulePanelRun['status'];
@@ -129,6 +130,9 @@ function renderRunRow(opts: {
   readonly expandedRuns?: ReadonlySet<string>;
   readonly onToggleRunOutput?: (key: string) => void;
   readonly onOpenTopic: (id: string) => void;
+  readonly tz?: string;
+  readonly nowMs: number;
+  readonly showSession: boolean;
 }): TemplateResult {
   const { ctx, run: r, index, taskId, topics, expandedRuns, onToggleRunOutput, onOpenTopic } = opts;
   const tone = runBadgeTone(r.status);
@@ -138,7 +142,7 @@ function renderRunRow(opts: {
   const expanded = hasTail && Boolean(expandedRuns?.has(key));
   const logHref = taskId && r.log ? scheduleLogHref(taskId, r.log) : '';
   return html`<tr class="fh-run-row" data-run-status=${r.status}>
-    <td class="fh-run-time">${r.atText}</td>
+    <td class="fh-run-time" title=${r.atText}>${formatStamp(r.at, opts.nowMs, opts.tz)}</td>
     <td class="fh-run-status-cell">
       <span class=${`fh-run-badge fh-run-badge--${tone}`}>
         ${renderStatusDot({ status: tone })}
@@ -173,10 +177,10 @@ function renderRunRow(opts: {
           : nothing}
       </div>
     </td>
-    <td class="fh-run-session">${renderSessionCell(r, topics, onOpenTopic)}</td>
+    ${opts.showSession ? html`<td class="fh-run-session">${renderSessionCell(r, topics, onOpenTopic)}</td>` : nothing}
   </tr>${expanded
     ? html`<tr class="fh-run-output-row" data-run-output-for=${key}>
-        <td colspan="5"><pre class="fh-run-tail">${r.tail}</pre></td>
+        <td colspan=${opts.showSession ? '5' : '4'}><pre class="fh-run-tail">${r.tail}</pre></td>
       </tr>`
     : nothing}`;
 }
@@ -191,18 +195,26 @@ export function renderRunsTableSection(opts: {
   readonly onFilterChange: (next: RunStatusFilter) => void;
   readonly onToggleRunOutput?: (key: string) => void;
   readonly onOpenTopic: (id: string) => void;
+  /** The task's zone, which its run times are read in; and the clock "today" is decided by. */
+  readonly tz?: string;
+  readonly nowMs?: number;
+  /** What an empty history says instead of "No runs yet" (the task page names the first run). */
+  readonly emptyText?: string;
 }): TemplateResult {
   const { ctx, runs, filter, taskId, topics, expandedRuns, onFilterChange, onToggleRunOutput, onOpenTopic } = opts;
+  const nowMs = opts.nowMs ?? Date.now();
   const counts = countRunsByStatus(runs);
   const filtered = filterRunsByStatus(runs, filter);
   const tabs = buildFilterTabs(counts, ctx);
   const countText = filter === 'all' ? String(runs.length) : `${filtered.length} / ${runs.length}`;
+  // A bash task posting straight to its target has no conversation per run: no column of dashes.
+  const showSession = runs.some((r) => r.topic !== undefined || r.where !== undefined);
 
   return html`<div class="fh-runs-section">
     <div class="fh-runs-head">
-      <div class="tp-label">${tr('taskPage.runs')}<span class="tp-n">${countText}</span></div>
+      <div class="tp-label">${tr('taskPage.runHistory')}<span class="tp-n">${countText}</span></div>
       ${runs.length > 0
-        ? html`<div class="fh-runs-filters" role="group" aria-label=${tr('taskPage.runs')}>
+        ? html`<div class="fh-runs-filters" role="group" aria-label=${tr('taskPage.runHistory')}>
             ${tabs.map(
               (tab) => html`<button
                 type="button"
@@ -216,7 +228,7 @@ export function renderRunsTableSection(opts: {
         : ''}
     </div>
     ${runs.length === 0
-      ? html`<div class="tp-empty fh-runs-empty">${tr('taskPage.noRuns')}</div>`
+      ? html`<div class="tp-empty fh-runs-empty">${opts.emptyText ?? tr('taskPage.noRuns')}</div>`
       : filtered.length === 0
         ? html`<div class="tp-empty fh-runs-empty">
             <span>${ctx.i18n.t('wb.sched.noMatchingRuns')}</span>
@@ -235,7 +247,7 @@ export function renderRunsTableSection(opts: {
                   <th scope="col">${ctx.i18n.t('wb.sched.colStatus')}</th>
                   <th scope="col">${ctx.i18n.t('wb.sched.colDuration')}</th>
                   <th scope="col">${ctx.i18n.t('wb.sched.colSummary')}</th>
-                  <th scope="col">${ctx.i18n.t('wb.sched.colSession')}</th>
+                  ${showSession ? html`<th scope="col">${ctx.i18n.t('wb.sched.colSession')}</th>` : nothing}
                 </tr>
               </thead>
               <tbody>
@@ -249,6 +261,9 @@ export function renderRunsTableSection(opts: {
                     expandedRuns,
                     onToggleRunOutput,
                     onOpenTopic,
+                    tz: opts.tz,
+                    nowMs,
+                    showSession,
                   }),
                 )}
               </tbody>

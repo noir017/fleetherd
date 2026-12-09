@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { icon } from '../../../icons.js';
 import { setLocale } from '../../i18n/index.js';
 import { forkFromText, forkMarkHtml, rowHtml, topicDirHtml, treeRowHtml, wbTopicRowHtml } from './row-render.js';
 import type { Topic, TopicIcons } from './types.js';
@@ -144,6 +145,36 @@ describe('topics/row-render', () => {
     const agentOnlyHtml = wbTopicRowHtml({ t: agentOnly, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, baseCtx);
     expect(agentOnlyHtml).toContain('<span class="topic-hc h-claude" title="Agent: cc">cc</span>');
     expect(agentOnlyHtml).not.toContain('topic-sep');
+  });
+
+  it('draws a scheduled run’s ⏰ as the clock icon, and in a run list drops it with the date for the run’s time', () => {
+    const run = makeTopic({ id: 'r1', title: '[cc] ⏰ Nightly <check> · 2026-12-09 08:00', scheduled: true, msgCount: 2 });
+    const busy = makeTopic({ id: 'r2', title: '[cc] ⏰ Nightly · 2026-12-09 09:00', scheduled: true, running: true, runningSince: 1_700_000_000_000 });
+    const ctx = {
+      activeTopicId: '',
+      topics: [run, busy],
+      rowMenuKey: null,
+      icons: ICONS,
+      unreadOf: () => 0,
+      topicById: () => null,
+      offSince: () => 0,
+      offTitle: () => '',
+      now: 1_700_000_060_000,
+    };
+    const row = (t: Topic) => ({ t, depth: 0, kids: 0, shut: false, under: '' });
+    const plain = wbTopicRowHtml(row(run), { attr: 'data-topic', menu: 'topic' }, ctx);
+    expect(plain).toContain(`<span class="topic-title">${icon('clock')} Nightly &lt;check&gt; · 2026-12-09 08:00</span>`);
+    expect(plain).not.toContain('⏰');
+    expect(treeRowHtml(row(run), { attr: 'data-topic', menu: 'topic' }, ctx)).toContain(icon('clock'));
+
+    const listed = wbTopicRowHtml(row(run), { attr: 'data-topic', menu: 'sess', runs: true }, ctx);
+    expect(listed).toContain('<span class="topic-run-name" title="⏰ Nightly &lt;check&gt; · 2026-12-09 08:00">Nightly &lt;check&gt;</span>');
+    expect(listed).toContain('<span class="topic-age topic-clock">08:00</span>');
+    expect(listed).not.toContain('data-age=');
+    // A run still working keeps its ticking elapsed time instead of the planned clock.
+    const working = wbTopicRowHtml(row(busy), { attr: 'data-topic', menu: 'sess', runs: true }, ctx);
+    expect(working).not.toContain('topic-clock');
+    expect(working).toContain('data-age-run="1"');
   });
 
   it('renders mobile swipe actions in Star | Stop | More order without Delete, disabling Stop when no live process exists', () => {

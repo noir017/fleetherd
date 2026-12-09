@@ -759,13 +759,19 @@ the browser. Only the Tasks sub-tab shows it — Sessions and Reviews do not.
 **A task's page** (`#task-page`, `openTaskPage`) is a window like Skills', at z-index 21 because it
 is opened from the panel, which on a phone is a drawer at 20 later in the document. It replaced a
 fold under the row: the panel is 240–320px wide, room to show a prompt but not to edit one. The view
-has the row's actions as buttons, the schedule, how it runs, its directory, where it posts, the
-prompt or command, the tag editor, and two lists. **Sessions** are the topics its runs opened that
-this page still has: every topic marked with the task (`Topic.task`, recorded since 3.9.0 from
-`createThread`'s `task`) and every topic a recorded run names — the second is how an older topic, and
-a fixed session's own topic, are found; the run history alone holds only the last twenty runs, one
-day of an hourly daily task. **Runs** is that history, each with an Open for its topic, the name of a
-place elsewhere, or "topic gone". The page follows the list: every poll answer goes through
+has the row's actions as buttons, a head line with the next run and the last result, a key/value
+summary (`schedules/task-view.ts`: schedule, next run, agent and model or a command's machine,
+timeout, wake and notify rules, session, target, directory, tags, id), the prompt or command, and
+one run list. The prompt arrives rendered as `promptHtml` — `room.ts` `withPromptHtml` runs it
+through `renderWebMarkdown`, the transcript's own converter — and is put inside a `.b` like the file
+preview, so it takes the transcript's styles and its code blocks' Copy and Wrap; it folds to about
+twelve lines, and whether it is cut is measured after paint (`measurePromptFold`), so the toggle
+shows only when it is. **Runs** is the history, each with an Open for its topic, the name of a place
+elsewhere, or "topic gone"; with no run it is one line naming the first. There is no Sessions list
+any more: for a new-session task it repeated the runs' Open buttons. The one conversation a daily
+task keeps is a link in the summary — its newest topic among those marked with the task
+(`Topic.task`, recorded since 3.9.0 from `createThread`'s `task`) and those a recorded run names —
+and a fixed task's is its target, also a link. The page follows the list: every poll answer goes through
 `taskPageFollow`, which closes it when the task is gone, redraws the view unless a tag is being typed,
 and reads the detail again when a run started or ended.
 
@@ -847,8 +853,14 @@ fields, with a target). An edit is `ScheduleService.editFromPanel` and a new tas
 read as an absolute path on the machine the task runs on and checked there, and the card posted to
 the conversation the task posts to (and, for a move, to the one it left). The task list pulls when the panel opens, after every action, and on a
 timer while visible (5s while a run is in flight, 30s otherwise) — the daemon has no event for a
-run finishing. Countdowns ("in 3h 12m") are computed from `nextAt` on the client; every other time
-arrives formatted in the task's own zone.
+run finishing. The task carries its schedule and run shape as data (`cron` or `at`, `tz`, `session`,
+`model`, `host`, `timeoutMs`, the wake rule, `expiresAt`) beside core's English `when` / `run`
+sentences, and `client/features/schedules/describe.ts` says them in the page's language: *Daily at
+08:00* for a cron it recognises (the form's quick presets, weekdays, hourly; anything else stays the
+raw cron), every time as one stamp shape read in the task's zone, the zone named only when it is not
+the browser's, and countdowns from `nextAt`. A run's topic title (`⏰ <task> · <date>`) is shown as
+written everywhere but the run lists, with the clock drawn as `icons.ts`' clock; Sessions, already
+grouped by day, shows the task name and the run's time (`TreeRowOpts.runs`, `topics/title.ts`).
 
 Reviews travel the same way and on the same timer: `useReviewPanel` hands the room `list()`,
 `dismiss(text)`, and `revert(name, id)`, `daemon/review-panel.ts` builds them from `history.db`

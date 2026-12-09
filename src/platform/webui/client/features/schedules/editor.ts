@@ -21,37 +21,32 @@ import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 
 function scheduleStateBadge(task: SchedulePanelTask | null | undefined): { readonly label: string; readonly cls: string } {
   const taskState = task?.state ?? 'active';
-  const label = task?.running ? tr('sched.statusRunning') : taskState;
+  const label = taskStateWord({ state: taskState, running: Boolean(task?.running) });
   const cls = task?.running || taskState === 'active' ? 'fh-pill fh-pill--ok' : 'fh-pill fh-pill--neutral';
   return { label, cls };
 }
 import {
+  formatStamp,
+  parseQuickPreset,
+  type QuickPresetKind,
+  type QuickPresetState,
+  taskStateWord,
+} from './describe.js';
+import {
   buildTaskEditDiff,
-  formatClock,
   formatDueIn,
-  formatLastRun,
+  formatLastRunShort,
   initialFormValues,
   isFormDirty,
   listTimeZones,
   parseTagList,
   resolveFormShape,
-  resolveTargetShort,
-  taskAssociatedSessions,
   type TaskFormValues,
   taskTags,
 } from './helpers.js';
-import { renderRunsTableSection, type RunStatusFilter } from './runs-table.js';
+import type { RunStatusFilter } from './runs-table.js';
 import type { SchedulesStore } from './store.js';
-import {
-  buildTopicRowRenderContext,
-  createTopicRowInteraction,
-  resolveTopicIcons,
-  wbTopicRowHtml,
-  type TopicRowInteractionController,
-  type TreeRowRenderContext,
-} from '../topics/topic-row-list.js';
-import { createTreeWalker, subtreeOf, topicTree } from '../topics/tree.js';
-import type { Topic } from '../topics/types.js';
+import { measurePromptFold, renderTaskView } from './task-view.js';
 import type {
   ScheduleEditorInput,
   ScheduleEditorMode,
@@ -64,52 +59,6 @@ import type {
 interface EditorNotice {
   readonly tone: NoticeTone;
   readonly message: string;
-}
-
-type QuickPresetKind = 'daily' | 'weekly' | 'interval' | 'cron';
-
-interface QuickPresetState {
-  readonly kind: QuickPresetKind;
-  readonly time: string;
-  readonly dow: string;
-  readonly every: number;
-  readonly unit: 'm' | 'h';
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-function parseQuickPreset(cron: string): QuickPresetState {
-  const base: QuickPresetState = { kind: 'cron', time: '09:00', dow: '1', every: 30, unit: 'm' };
-  const s = cron.trim();
-  const daily = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/.exec(s);
-  if (daily) {
-    const m = Number(daily[1]);
-    const h = Number(daily[2]);
-    if (m >= 0 && m <= 59 && h >= 0 && h <= 23) {
-      return { ...base, kind: 'daily', time: `${pad2(h)}:${pad2(m)}` };
-    }
-  }
-  const weekly = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+([0-6])$/.exec(s);
-  if (weekly) {
-    const m = Number(weekly[1]);
-    const h = Number(weekly[2]);
-    if (m >= 0 && m <= 59 && h >= 0 && h <= 23) {
-      return { ...base, kind: 'weekly', time: `${pad2(h)}:${pad2(m)}`, dow: weekly[3]! };
-    }
-  }
-  const minStep = /^\*\/(\d{1,2})\s+\*\s+\*\s+\*\s+\*$/.exec(s);
-  if (minStep) {
-    const every = Number(minStep[1]);
-    if (every >= 1 && every <= 59) return { ...base, kind: 'interval', every, unit: 'm' };
-  }
-  const hrStep = /^0\s+\*\/(\d{1,2})\s+\*\s+\*\s+\*$/.exec(s);
-  if (hrStep) {
-    const every = Number(hrStep[1]);
-    if (every >= 1 && every <= 23) return { ...base, kind: 'interval', every, unit: 'h' };
-  }
-  return base;
 }
 
 function buildCronFromPreset(p: QuickPresetState): string {
@@ -283,144 +232,6 @@ function renderViewActions(
     >
       ${unsafeHTML(icon('trash'))}
     </button>
-  </div>`;
-}
-
-function renderViewTags(
-  ctx: PluginContext,
-  t: SchedulePanelTask,
-  onRemoveTag: (tag: string) => void,
-  onAddTags: (raw: string, input: HTMLInputElement) => void,
-): TemplateResult {
-  return html`<div class="tp-label">${tr('sched.tags')}</div>
-    <div class="sched-tag-edit">
-      ${taskTags(t).map((tag) => {
-        const removeLabel = tr('taskPage.removeTag', { tag });
-        return html`<span class="sched-tag fh-tagx">
-          <span>${tag}</span>
-          <button
-            type="button"
-            class="sched-tag-x"
-            data-tag-del=${tag}
-            title=${removeLabel}
-            aria-label=${removeLabel}
-            @click=${() => onRemoveTag(tag)}
-          >${unsafeHTML(icon('cross'))}</button>
-        </span>`;
-      })}
-      <span class="sched-tag-add">
-        <input
-          type="text"
-          data-tag-input="1"
-          placeholder=${ctx.i18n.t('wb.sched.addTagPlaceholder')}
-          aria-label=${tr('taskPage.addTagAria')}
-          autocomplete="off"
-          spellcheck="false"
-          @keydown=${(ev: KeyboardEvent) => {
-            if (ev.key === 'Enter' && !ev.isComposing) {
-              ev.preventDefault();
-              const input = ev.currentTarget as HTMLInputElement;
-              onAddTags(input.value, input);
-            }
-          }}
-        />
-      </span>
-    </div>`;
-}
-
-function renderViewSessions(
-  detail: SchedulePanelTaskDetail,
-  topics: readonly TopicInfo[],
-  renderCtx: TreeRowRenderContext,
-  folded: Readonly<Record<string, boolean>>,
-): TemplateResult {
-  const allTopics = topics as unknown as readonly Topic[];
-  const sessions = taskAssociatedSessions(detail, topics) as unknown as readonly Topic[];
-  const included = new Map<string, Topic>();
-  for (const s of sessions) {
-    for (const member of subtreeOf(s.id, allTopics)) {
-      included.set(member.id, member);
-    }
-  }
-  const tree = topicTree([...included.values()]);
-  for (const kids of Object.values(tree.kids)) {
-    kids.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
-  }
-  const walker = createTreeWalker(tree, renderCtx.activeTopicId, folded);
-  for (const s of sessions) walker.walk(s, 0);
-  const rowsHtml = walker.rows
-    .map((row) =>
-      wbTopicRowHtml(
-        row,
-        {
-          attr: 'data-topic',
-          menu: 'tp',
-          moreTitle: tr('topic.topicActions'),
-        },
-        renderCtx,
-      ),
-    )
-    .join('');
-  return html`<div class="tp-label">${tr('sideTasks.tabSessions')}<span class="tp-n">${sessions.length}</span></div>
-    <div class="fh-card tp-list tp-topics wb-topics-list">
-      ${sessions.length === 0
-        ? html`<div class="tp-empty tp-card-empty">${detail.task.kind === 'bash' ? tr('taskPage.noSessionsBash') : tr('taskPage.noSessionsAgent')}</div>`
-        : unsafeHTML(rowsHtml)}
-    </div>`;
-}
-
-function renderViewContent(
-  ctx: PluginContext,
-  detail: SchedulePanelTaskDetail,
-  topics: readonly TopicInfo[],
-  renderCtx: TreeRowRenderContext,
-  folded: Readonly<Record<string, boolean>>,
-  busy: boolean,
-  runFilter: RunStatusFilter,
-  onRunFilterChange: (next: RunStatusFilter) => void,
-  expandedRuns: ReadonlySet<string>,
-  onToggleRunOutput: (key: string) => void,
-  onAction: (action: 'edit' | 'pause' | 'resume' | 'run' | 'remove') => void,
-  onRemoveTag: (tag: string) => void,
-  onAddTags: (raw: string, input: HTMLInputElement) => void,
-  onOpenTopic: (id: string) => void,
-): TemplateResult {
-  const t = detail.task;
-  const f = detail.fields;
-  const subBits = [
-    t.when,
-    t.run,
-    tr('sched.postsTo', { target: resolveTargetShort(t, topics) }),
-    f.cwd ? f.cwd : '',
-  ].filter(Boolean);
-  const metaBits = [
-    `#${t.id}`,
-    tr(t.runs === 1 ? 'taskPage.runCountOne' : 'taskPage.runCountMany', { count: t.runs }),
-    t.next ? tr('sched.nextPrefix', { next: t.next }) : '',
-    t.createdAt ? tr('taskPage.created', { when: formatClock(t.createdAt) }) : '',
-    t.expires ? tr('taskPage.until', { when: t.expires }) : '',
-  ].filter(Boolean);
-
-  return html`<div class="tp-view fh-pcol">
-    ${renderViewActions(detail, busy, onAction, 'mobile')}
-    <div class="fh-psub">${subBits.join(' \u00b7 ')}</div>
-    ${detail.locked ? html`<div class="tp-locked">${detail.locked}</div>` : nothing}
-    <div class="tp-label">${t.kind === 'bash' ? tr('taskPage.command') : tr('taskPage.prompt')}</div>
-    <div class="fh-card tp-prompt-card"><div class="tp-body">${t.detail}</div></div>
-    ${renderViewTags(ctx, t, onRemoveTag, onAddTags)}
-    <div class="tp-meta">${metaBits.join(' \u00b7 ')}</div>
-    ${renderViewSessions(detail, topics, renderCtx, folded)}
-    ${renderRunsTableSection({
-      ctx,
-      runs: detail.runs,
-      filter: runFilter,
-      taskId: t.id,
-      topics,
-      expandedRuns,
-      onFilterChange: onRunFilterChange,
-      onToggleRunOutput,
-      onOpenTopic,
-    })}
   </div>`;
 }
 
@@ -872,18 +683,19 @@ function renderFormContent(
   </form>`;
 }
 
-function formatEditorSubline(task: SchedulePanelTask | null, nowMs: number): string {
+/** `next Thu Dec 11, 10:30 (in 1d 18h) · last ok 3h ago` — the state itself is the badge beside the name. */
+export function formatEditorSubline(task: SchedulePanelTask | null, nowMs: number): string {
   if (!task) return '';
   const taskState = task.state || 'active';
   const bits: string[] = [];
   if (task.running) {
     bits.push(tr('sched.runningNow'));
   } else if (taskState === 'active' && task.nextAt) {
-    bits.push(tr('sched.nextPrefix', { next: `${task.next || ''} (${formatDueIn(task.nextAt, nowMs)})` }));
-  } else {
-    bits.push(taskState);
+    bits.push(tr('sched.nextFull', { when: formatStamp(task.nextAt, nowMs, task.tz), left: formatDueIn(task.nextAt, nowMs) }));
+  } else if (taskState === 'expired' && task.expiresAt !== undefined) {
+    bits.push(tr('taskPage.until', { when: formatStamp(task.expiresAt, nowMs, task.tz) }));
   }
-  const last = formatLastRun(task, nowMs);
+  const last = formatLastRunShort(task, nowMs);
   if (last) bits.push(last);
   return bits.join(' \u00b7 ');
 }
@@ -914,8 +726,7 @@ class ScheduleEditor implements ScheduleEditorController {
   private _saving = false;
   private _seq = 0;
   private _disposed = false;
-  private readonly _topicRows: TopicRowInteractionController;
-  private readonly _folded: Record<string, boolean> = {};
+  private _promptOpen = false;
 
   constructor(ctx: PluginContext, store: SchedulesStore, deps: SchedulesPluginDeps) {
     this._ctx = ctx;
@@ -926,45 +737,6 @@ class ScheduleEditor implements ScheduleEditorController {
     this._timeZones = listTimeZones();
     this.element = this._doc.createElement('div');
     this.element.className = 'fh-schedule-editor';
-    this._topicRows = createTopicRowInteraction({
-      container: this.element,
-      menuPrefix: 'tp',
-      doc: this._doc,
-      win: deps.win ?? window,
-      overlays: deps.overlays,
-      nowFn: this._now,
-      getTopics: () => this._ctx.topics.list() as unknown as readonly Topic[],
-      getIcons: () => resolveTopicIcons(deps.getIcons?.()),
-      getMenuGroups: (where, target) =>
-        deps.getMenuGroups?.(where, target) ?? deps.registry?.listMenuGroups(where, target) ?? [],
-      activateOnClick: true,
-      onActivate: (id) => this._ctx.topics.open(id),
-      canOpenInNewTab: deps.canOpenInNewTab,
-      onOpenInNewTab: (id) => this._ctx.editors.open('topic', { topicId: id }, { preview: false }),
-      onToggleFold: (id) => {
-        this._folded[id] = this._folded[id] === false;
-        this._paint();
-      },
-      onStarTopic: async (id, nextStarred) => {
-        if (deps.onStarTopic) {
-          await deps.onStarTopic(id, nextStarred);
-          return;
-        }
-        await this._ctx.api.post('/api/topics/star', { topic: id, starred: nextStarred });
-      },
-      onEndTopic: async (id) => {
-        if (deps.onEndTopic) {
-          await deps.onEndTopic(id);
-          return;
-        }
-        const ids = subtreeOf(id, this._ctx.topics.list() as unknown as readonly Topic[])
-          .filter((t) => Boolean(t.live))
-          .map((t) => t.id);
-        if (ids.length === 0) return;
-        await this._ctx.api.post('/api/topics/kill', { topic: id, topics: ids });
-      },
-    });
-    this._disposables.add(this._topicRows);
     this._disposables.add(this._store.onDidChange(() => this._followStore()));
   }
 
@@ -983,7 +755,6 @@ class ScheduleEditor implements ScheduleEditorController {
 
   refreshLocale(): void {
     this._paint();
-    this._topicRows.paintAges();
   }
 
   refreshTopics(): void {
@@ -1019,6 +790,7 @@ class ScheduleEditor implements ScheduleEditorController {
       this._formValues = null;
       this._runFilter = 'all';
       this._expandedRuns.clear();
+      this._promptOpen = false;
     }
     this._paint();
     if (this._mode === 'new') void this._loadNewForm();
@@ -1214,13 +986,14 @@ class ScheduleEditor implements ScheduleEditorController {
     if (isNew || (this._mode === 'edit' && !this._detail?.locked)) return this._paintFormHeader(isNew, task);
     const { label: badgeLabel, cls: pillCls } = scheduleStateBadge(task);
     const subline = formatEditorSubline(task, nowMs);
-    return html`<div class="fh-schedule-editor-head">
-      <div class="fh-schedule-editor-title-row">
-        <span class="fh-schedule-editor-title">${task?.name || tr('taskPage.title')}</span>
-        ${task ? html`<span class=${pillCls}>${badgeLabel}</span>` : nothing}
+    return html`<div class="fh-schedule-editor-head has-sub">
+      <div class="fh-schedule-editor-heading">
+        <div class="fh-schedule-editor-title-row">
+          <span class="fh-schedule-editor-title">${task?.name || tr('taskPage.title')}</span>
+          ${task ? html`<span class=${pillCls}>${badgeLabel}</span>` : nothing}
+        </div>
+        ${subline ? html`<div class="fh-schedule-editor-sub" title=${subline}>${subline}</div>` : nothing}
       </div>
-      ${subline ? html`<span class="fh-schedule-editor-sub" title=${subline}></span>` : nothing}
-      <span class="fh-head-spacer"></span>
       ${this._detail?.task
         ? renderViewActions(
             this._detail as SchedulePanelTaskDetail,
@@ -1270,49 +1043,42 @@ class ScheduleEditor implements ScheduleEditorController {
       );
     }
     if (!this._detail.task) return nothing;
-    const allTopics = topics as unknown as readonly Topic[];
-    const renderCtx = buildTopicRowRenderContext({
-      activeTopicId: this._ctx.topics.active()?.id ?? '',
-      topics: allTopics,
-      rowMenuKey: this._topicRows.getOpenMenuKey(),
-      icons: resolveTopicIcons(this._deps.getIcons?.()),
-      unreadOf: (t) => this._deps.unreadOf?.(t as unknown as TopicInfo) ?? 0,
-      offSince: this._deps.offSince,
-      offTitle: this._deps.offTitle,
-      now: nowMs,
-    });
-    return renderViewContent(
-      this._ctx,
-      this._detail as SchedulePanelTaskDetail,
+    const detail = this._detail as SchedulePanelTaskDetail;
+    return renderTaskView({
+      ctx: this._ctx,
+      detail,
       topics,
-      renderCtx,
-      this._folded,
-      this._store.snapshot().busy,
-      this._runFilter,
-      (next) => {
+      nowMs,
+      actions: renderViewActions(detail, this._store.snapshot().busy, (act) => this._handleViewAction(act), 'mobile'),
+      runFilter: this._runFilter,
+      expandedRuns: this._expandedRuns,
+      promptOpen: this._promptOpen,
+      onRunFilterChange: (next) => {
         this._runFilter = next;
         this._paint();
       },
-      this._expandedRuns,
-      (key) => {
+      onToggleRunOutput: (key) => {
         if (this._expandedRuns.has(key)) this._expandedRuns.delete(key);
         else this._expandedRuns.add(key);
         this._paint();
       },
-      (act) => this._handleViewAction(act),
-      (tag) => {
+      onRemoveTag: (tag) => {
         const task = this._detail?.task;
         if (task) void this._handleOp('tags', taskTags(task).filter((x) => x !== tag));
       },
-      (raw, input) => {
+      onAddTags: (raw, input) => {
         const task = this._detail?.task;
         const added = parseTagList(raw);
         if (!task || added.length === 0) return;
         input.value = '';
         void this._handleOp('tags', taskTags(task).concat(added));
       },
-      (tid) => this._ctx.topics.open(tid),
-    );
+      onOpenTopic: (tid) => this._ctx.topics.open(tid),
+      onTogglePrompt: () => {
+        this._promptOpen = !this._promptOpen;
+        this._paint();
+      },
+    });
   }
 
   private _paint(): void {
@@ -1338,8 +1104,7 @@ class ScheduleEditor implements ScheduleEditorController {
         </div>`,
       this.element,
     );
-    this._topicRows.syncOpenMenu();
-    this._topicRows.armAgeTick();
+    measurePromptFold(this.element);
   }
 }
 

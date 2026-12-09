@@ -11,7 +11,11 @@ import type { ScheduleTargetRequest } from '../../../protocol.js';
 import type { FilterBarGroup, FilterBarOption, FilterBarState } from '../../components/index.js';
 import { type MessageKey, t as tr } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
+import { splitTitle } from '../topics/tree.js';
+import { formatDayLabel, formatDuration, formatTimeLeft } from './describe.js';
 import type { TaskEditPayload, TaskPageDetail } from './types.js';
+
+export { formatDuration, formatTimeLeft } from './describe.js';
 
 const MONTH_KEYS: readonly MessageKey[] = [
   'age.month0',
@@ -106,13 +110,6 @@ export function runStatusWord(status: string): string {
   return key ? tr(key) : status;
 }
 
-export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-  if (ms < 3600000) return `${Math.round(ms / 60000)}m`;
-  return `${(ms / 3600000).toFixed(1)}h`;
-}
-
 export function formatDurationInput(ms: number): string {
   if (ms % 3600000 === 0) return `${ms / 3600000}h`;
   if (ms % 60000 === 0) return `${ms / 60000}m`;
@@ -136,27 +133,6 @@ export function formatRelativeAge(at: number, nowMs: number): string {
   if (diff < 3600000) return tr('age.minAgo', { n: Math.floor(diff / 60000) });
   if (diff < 86400000) return tr('age.hourAgo', { n: Math.floor(diff / 3600000) });
   return tr('age.dayAgo', { n: Math.floor(diff / 86400000) });
-}
-
-export function formatTimeLeft(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  const remM = m % 60;
-  if (h < 24) return remM > 0 ? `${h}h ${remM}m` : `${h}h`;
-  const d = Math.floor(h / 24);
-  const remH = h % 24;
-  return remH > 0 ? `${d}d ${remH}h` : `${d}d`;
-}
-
-export function formatClock(at: number): string {
-  try {
-    return new Date(at).toLocaleString();
-  } catch {
-    return new Date(at).toISOString();
-  }
 }
 
 export function formatDueIn(at: number, nowMs: number): string {
@@ -211,7 +187,7 @@ export function parseTagList(raw: string): string[] {
 export function resolveTargetShort(t: SchedulePanelTask, topics: readonly TopicInfo[]): string {
   if (t.targetTopic) {
     const found = topics.find((item) => item.id === t.targetTopic);
-    if (found) return found.title || t.targetTopic;
+    if (found) return (found.title && splitTitle(found.title).rest) || found.title || t.targetTopic;
   }
   return t.target;
 }
@@ -451,26 +427,18 @@ export function harnessClass(harness: string | undefined): string {
   return 'fh-hc';
 }
 
-function sessionGroupMeta(at: Date | null, now: Date, yesterday: Date): { key: string; label: string } {
+function sessionGroupMeta(at: Date | null, now: Date): { key: string; label: string } {
   if (!at) return { key: 'x:earlier', label: tr('sched.earlier') };
   const sameMonth = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth();
   const month = String(at.getMonth() + 1).padStart(2, '0');
   if (!sameMonth) {
     return {
       key: `m:${at.getFullYear()}-${month}`,
-      label: `${monthName(at.getMonth())} ${at.getFullYear()}`,
+      label: tr('sched.monthLabel', { month: monthName(at.getMonth()), y: at.getFullYear() }),
     };
   }
   const key = `d:${at.getFullYear()}-${month}-${String(at.getDate()).padStart(2, '0')}`;
-  if (at.getDate() === now.getDate()) return { key, label: tr('sched.today') };
-  if (
-    at.getFullYear() === yesterday.getFullYear() &&
-    at.getMonth() === yesterday.getMonth() &&
-    at.getDate() === yesterday.getDate()
-  ) {
-    return { key, label: tr('sched.yesterday') };
-  }
-  return { key, label: `${monthName(at.getMonth()).slice(0, 3)} ${at.getDate()}` };
+  return { key, label: formatDayLabel(at.getTime(), now.getTime()) };
 }
 
 export function groupScheduledSessions(
@@ -480,13 +448,12 @@ export function groupScheduledSessions(
   nowMs: number,
 ): SessionGroup[] {
   const now = new Date(nowMs);
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
   const out: SessionGroup[] = [];
   const byKey = new Map<string, SessionGroup>();
 
   for (const t of list) {
     const at = t.lastAt ? new Date(t.lastAt) : null;
-    const { key, label } = sessionGroupMeta(at, now, yesterday);
+    const { key, label } = sessionGroupMeta(at, now);
     let g = byKey.get(key);
     if (!g) {
       g = { key, label, items: [], unread: 0, running: 0, asking: 0, current: false };

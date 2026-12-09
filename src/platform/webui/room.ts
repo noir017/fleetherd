@@ -303,6 +303,19 @@ export function webMessageHtml(kind: MessageKind | undefined, text: string): str
   return kind === 'report' ? renderWebToolLines(text) : renderWebMarkdown(text);
 }
 
+/**
+ * A task's page with its prompt rendered the way the transcript renders a message, so the page shows
+ * a long Markdown prompt as text rather than as source. A command is shown as typed, so it gets none.
+ */
+export function withPromptHtml(detail: SchedulePanelTaskDetail): SchedulePanelTaskDetail {
+  const prompt = detail.fields.prompt;
+  return prompt === undefined || detail.task.kind === 'bash' ? detail : { ...detail, promptHtml: renderWebMarkdown(prompt) };
+}
+
+function withPromptHtmlResult(result: SchedulePanelDetailResult): SchedulePanelDetailResult {
+  return result.ok ? { ...result, detail: withPromptHtml(result.detail) } : result;
+}
+
 /** One conversation from the library, as the page opens it in the transcript's place. */
 export interface WebHistoryRead {
   session: HistoryPanelSession;
@@ -1358,7 +1371,7 @@ export class WebRoom {
   scheduleDetail(id: string): { ok: true; detail: SchedulePanelTaskDetail } | { ok: false; error: string } {
     if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
     const detail = this.schedulePanel.detail(id);
-    return detail ? { ok: true, detail } : { ok: false, error: `no scheduled task #${id}` };
+    return detail ? { ok: true, detail: withPromptHtml(detail) } : { ok: false, error: `no scheduled task #${id}` };
   }
 
   /** One bash run's full log file, looked up by task id and recorded log stamp. */
@@ -1379,10 +1392,10 @@ export class WebRoom {
   ): Promise<SchedulePanelDetailResult> {
     if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
     const { target, ...rest } = edit;
-    if (target === undefined) return this.schedulePanel.edit(id, rest);
+    if (target === undefined) return withPromptHtmlResult(await this.schedulePanel.edit(id, rest));
     const to = this.scheduleTarget(target);
     if (!to.ok) return to;
-    return this.schedulePanel.edit(id, { ...rest, target: to.target });
+    return withPromptHtmlResult(await this.schedulePanel.edit(id, { ...rest, target: to.target }));
   }
 
   /** What the task form offers: the daemon's agents, machines, places and defaults. */
@@ -1396,7 +1409,7 @@ export class WebRoom {
     if (!this.schedulePanel) return { ok: false, error: 'scheduled tasks are not enabled in this daemon' };
     const to = this.scheduleTarget(task.target);
     if (!to.ok) return to;
-    return this.schedulePanel.add({ ...task, target: to.target });
+    return withPromptHtmlResult(await this.schedulePanel.add({ ...task, target: to.target }));
   }
 
   /**
