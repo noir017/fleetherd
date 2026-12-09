@@ -17,8 +17,14 @@ const SUB_K: Readonly<Record<string, 'msg.dispatch' | 'msg.report' | 'msg.aside'
   aside: 'msg.aside',
 };
 
-/** Kinds drawn a row per line, each row folded until opened: how each folds as a whole differs. */
-const LINE_KINDS: ReadonlySet<string> = new Set(['tools', 'report', 'subagent']);
+/**
+ * Kinds whose markup carries `<div class="tl">` rows that fold until opened: a row per line, or a
+ * scheduled task's long text (web-markdown.ts renderWebScheduleCard). How each folds as a whole differs.
+ */
+const LINE_KINDS: ReadonlySet<string> = new Set(['tools', 'report', 'subagent', 'schedule']);
+
+/** The line kinds with a "Show all" under them: a subagent is one line here, a task card folds per text. */
+const ALL_KINDS: ReadonlySet<string> = new Set(['tools', 'report']);
 
 const MARK = /^([●☑☐⌂]) /;
 const NAV = /^[◀‹]|[▶›]$/;
@@ -72,7 +78,13 @@ export function foldLines(
       const n = i++;
       return `<div class="tl${lineOpen(st, n) ? ' open' : ''}" data-i="${n}">`;
     })
-    .replace(/<span class="tl-k"><\/span>/g, () => `<span class="tl-k">${text(tr('msg.thought'))}</span>`);
+    .replace(/<span class="tl-k"><\/span>/g, () => `<span class="tl-k">${text(tr('msg.thought'))}</span>`)
+    .replace(
+      /<span class="sc-more"><\/span>/g,
+      () =>
+        `<span class="sc-more"><span class="sc-o">${text(tr('msg.showFull'))}</span>` +
+        `<span class="sc-c">${text(tr('msg.collapse'))}</span></span>`,
+    );
 }
 
 export function allToggle(
@@ -146,9 +158,9 @@ export function subagentMarker(key: string, html: string, icons: TranscriptIcons
   );
 }
 
-/** "Show all" under a line-based message — except a subagent's, which is one line here. */
+/** "Show all" under a line-based message whose rows are its lines. */
 function linesToggle(key: string, kind: string | undefined, opened: Readonly<Record<string, ToolOpenState | undefined>>): string {
-  return kind !== undefined && kind !== 'subagent' && LINE_KINDS.has(kind) ? allToggle(key, opened) : '';
+  return kind !== undefined && ALL_KINDS.has(kind) ? allToggle(key, opened) : '';
 }
 
 export function stuck(m: TranscriptMessage | null | undefined): boolean {

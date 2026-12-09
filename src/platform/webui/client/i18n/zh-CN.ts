@@ -255,6 +255,7 @@ export const zhCN = {
   'msg.notConfirmed': '未确认 — 页面在守护进程响应前已关闭，消息可能未送达。',
   'msg.notDelivered': '未送达 — Agent 未收到此消息。',
   'msg.showAll': '展开全部',
+  'msg.showFull': '展开全文',
   'msg.collapse': '收起',
   'msg.thought': '思考',
   'msg.turnFilesOne': '更改了 1 个文件',

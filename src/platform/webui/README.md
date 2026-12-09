@@ -1319,6 +1319,32 @@ a tool bubble. The kind is stored on the message
 (`WebMessage.kind`), in the transcript file (`parseKept`), and on the page's cached copy — a reload
 and a restart redraw the same bubble. Every other platform ignores the field.
 
+## Scheduled-task cards
+
+A task's register, edit, pause, resume or delete posts a card (`core/schedule-card.ts`). In a chat
+app it is text: a few `• label: value` lines and the prompt quoted in full, which here read as a
+page of blockquote with a heading and a numbered list in it, the facts lost above it. So the
+daemon hands the card's data along with the text (`SendOptions.schedule`, declared by
+`scheduleCard`), and `sendMessage` draws it instead (`web-markdown.ts` `renderWebScheduleCard`):
+the clock icon, the verb, the name, the id and the state in a header; the facts as two columns; the
+prompt or command as escaped text, never markdown, so what is shown is what the agent will be handed.
+
+- **The kind is the adapter's.** `sendMessage` sets `kind: 'schedule'` when it drew from the data;
+  the kind and the markup are kept like any message's (`parseKept`), so a reload, a restart and the
+  page's own cache draw the same card. A card stored before this is markdown with no kind and is
+  shown as it was. The text is still stored with it: it is what `fetch-messages` hands back.
+- **One message.** The daemon does not split a card it sends as data (see the platform README's
+  `scheduleCard`); the page has no length to keep to.
+- **Folding is the transcript's.** A text over `SCHEDULE_FOLD_LINES` (5) lines or 360 characters is
+  wrapped in `.sc-f` with a `<div class="tl">` after it. `foldLines` numbers and opens that row like
+  a tool line's, in `ToolOpenState`, so an open card stays open across a repaint; it also fills the
+  row's empty `.sc-more` with "Show full text" / "Collapse" in the reader's language. The stylesheet
+  cuts the closed text at five lines and reads the row's state with `:has()`. The card has no
+  "Show all" under it: each text folds on its own.
+- **The gateway's language.** Labels and values come from core in the gateway's locale, as the text
+  card's do; only the toggle follows the page's language.
+- **The History tab has no card.** The conversation library records turns, and a card is not one.
+
 ## Side questions
 
 A `/btw` and its answer are not drawn as messages. The question stays where it was asked as one line

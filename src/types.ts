@@ -1031,6 +1031,51 @@ export interface AgentHandoffAction {
 }
 
 /**
+ * A scheduled task's card (core/schedule-card.ts `taskCard`) as data, for a platform declaring
+ * `capabilities.scheduleCard` (the web UI), which draws it instead of showing its text. Every string
+ * is already in the gateway's language; a row's `value` and `was` are the inline markdown the text
+ * card prints, and `body.text` is the task's prompt or command whole.
+ */
+export interface ScheduleCard {
+  verb: 'registered' | 'updated' | 'removed' | 'paused' | 'resumed';
+  /** The header: "Scheduled task updated". */
+  title: string;
+  id: string;
+  name: string;
+  state: 'active' | 'paused' | 'expired' | 'done';
+  /** The state as a word, without the glyph the text card puts before it. */
+  stateLabel: string;
+  rows: ScheduleCardRow[];
+  body: ScheduleCardBody;
+  footer: string;
+}
+
+export interface ScheduleCardRow {
+  key: ScheduleCardRowKey;
+  label: string;
+  value: string;
+}
+
+export type ScheduleCardRowKey =
+  | 'when'
+  | 'runs'
+  | 'postsTo'
+  | 'notifyChannels'
+  | 'tags'
+  | 'cwd'
+  | 'host'
+  | 'timeout'
+  | 'notify'
+  | 'wakePrompt';
+
+export interface ScheduleCardBody {
+  label: string;
+  text: string;
+  /** A command, shown monospaced; a prompt is prose. */
+  code: boolean;
+}
+
+/**
  * One topic in an "end this topic and everything under it" answer, from
  * `WorkbenchHost.useTopicKill` (the web UI's row menu).
  *

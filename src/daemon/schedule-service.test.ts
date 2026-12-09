@@ -1256,3 +1256,66 @@ describe('ScheduleService: what a prompt run leaves to read', () => {
     expect(log.note).toMatch(/is a prompt task, which keeps no log file: below is the end of this run's reply; the whole run is conversation web#main#sched-1/);
   });
 });
+
+/**
+ * Where the card goes is the same for every platform; what goes is not. A platform that draws the
+ * card (`scheduleCard`, the web UI) gets its data in one message, however long the prompt; a chat
+ * app gets the text, cut to its own limit.
+ */
+describe('ScheduleService.card: data for a platform that draws it, text for the rest', () => {
+  it('sends the card whole to the page and in parts to a chat app', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-schedule-card-'));
+    dirs.push(dir);
+    const prompt = Array.from({ length: 40 }, (_, i) => `step ${i + 1}: do the thing carefully`).join('\n');
+    const built = buildTask(
+      { cron: '0 8 * * *', prompt, session: 'new', name: 'long one' },
+      {
+        now: NOW,
+        id: 'c4rd00',
+        defaultTz: 'Asia/Shanghai',
+        agents: ['cc'],
+        from: { key: 'web#main#t0', platform: 'web', agent: 'cc' },
+        target: { platform: 'tg', address: { channel: '42' } },
+        canOpenTopic: false,
+      }
+    );
+    if (!built.ok) throw new Error(built.error);
+    const sent: Array<{ platform: string; text: string; opts?: { schedule?: unknown } }> = [];
+    const platform = (id: string, draws: boolean) => ({
+      capabilities: { maxMessageLength: 300, thread: draws, standaloneThread: draws, ...(draws ? { scheduleCard: true } : {}) },
+      measureRendered: (t: string) => t.length,
+      sendMessage: async (address: unknown, text: string, opts?: { schedule?: unknown }) => {
+        sent.push({ platform: id, text, ...(opts ? { opts } : {}) });
+        return { address, messageId: 'm' };
+      },
+    });
+    const service = new ScheduleService(
+      parseConfig({
+        platforms: { web: { type: 'webui', token: 'w' }, tg: { type: 'telegram', token: 't' } },
+        agents: [{ id: 'cc', harness: 'claude' }],
+        routing: { default: 'cc' },
+      }),
+      new Map([
+        ['web', platform('web', true)],
+        ['tg', platform('tg', false)],
+      ]) as unknown as ConstructorParameters<typeof ScheduleService>[1],
+      { laneFor: () => ({ platformId: 'web', address: { channel: 'main', thread: 't0' } }) } as unknown as ConstructorParameters<typeof ScheduleService>[2],
+      { now: () => NOW, schedule: () => () => {} },
+      new ScheduleStore(path.join(dir, 'schedules.json')),
+      path.join(dir, 'runs')
+    );
+
+    service.card('web#main#t0', built.task, 'registered');
+    await new Promise((r) => setImmediate(r));
+
+    const web = sent.filter((s) => s.platform === 'web');
+    const tg = sent.filter((s) => s.platform === 'tg');
+    expect(web).toHaveLength(1);
+    expect(web[0]?.opts?.schedule).toMatchObject({ verb: 'registered', id: 'c4rd00', body: { text: prompt, code: false } });
+    // The page's copy still carries the text: it is what a reader of the topic is handed back.
+    expect(web[0]?.text).toContain('> step 40: do the thing carefully');
+    expect(tg.length).toBeGreaterThan(1);
+    expect(tg.every((s) => s.opts === undefined && s.text.length <= 300)).toBe(true);
+    expect(tg.map((s) => s.text).join('\n')).toContain('> step 40: do the thing carefully');
+  });
+});

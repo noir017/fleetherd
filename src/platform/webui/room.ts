@@ -300,6 +300,8 @@ export function webMessageHtml(kind: MessageKind | undefined, text: string): str
   // Only a tool bubble's glyphs become icons: a report's lines are sub-agent updates, not tools.
   if (kind === 'tools') return renderWebToolLines(text, toolGlyph);
   if (kind === 'subagent') return renderWebSubagent(text, toolGlyph);
+  // A `schedule` card is drawn from its data when sent (index.ts) and never edited; its text alone
+  // can only be shown as the markdown it is.
   return kind === 'report' ? renderWebToolLines(text) : renderWebMarkdown(text);
 }
 

@@ -1,6 +1,16 @@
 import { describe, it, expect } from 'vitest';
 
-import { renderWebMarkdown, renderWebSubagent, renderWebToolLines, escapeHtml, inline, withoutThoughts } from './web-markdown.js';
+import {
+  renderWebMarkdown,
+  renderWebScheduleCard,
+  renderWebSubagent,
+  renderWebToolLines,
+  escapeHtml,
+  inline,
+  withoutThoughts,
+  SCHEDULE_FOLD_LINES,
+} from './web-markdown.js';
+import type { ScheduleCard } from '../types.js';
 import { thoughtBlock } from '../core/tool-renderer.js';
 import { formatDuration, subagentHeader } from '../core/tool-renderer.js';
 import { icon } from './webui/icons.js';
@@ -435,6 +445,74 @@ describe('web-markdown: a subagent card', () => {
     const html = renderWebSubagent(subagentHeader('<img src=x onerror=alert(1)> "q"'));
     expect(html).not.toContain('<img');
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt; &quot;q&quot;</div>');
+  });
+});
+
+describe('web-markdown: a scheduled task\'s card', () => {
+  const card = (over: Partial<ScheduleCard> = {}): ScheduleCard => ({
+    verb: 'registered',
+    title: 'Scheduled task registered',
+    id: 'a1b2c3',
+    name: 'CI brief',
+    state: 'active',
+    stateLabel: 'active',
+    rows: [
+      { key: 'when', label: 'When', value: '`0 8 * * *` (Asia/Shanghai) · next 2026-10-01 08:00' },
+      { key: 'postsTo', label: 'Posts to', value: '`web:main/t1`' },
+    ],
+    body: { label: 'Prompt', text: 'read CI\nsummarise', code: false },
+    footer: '`/setting schedule` lists, pauses and deletes tasks.',
+    ...over,
+  });
+
+  it('draws a header, label/value rows and the text, with the clock as an icon', () => {
+    const html = renderWebScheduleCard(card());
+    expect(html).toBe(
+      '<div class="sc" data-v="registered">' +
+        `<div class="sc-h"><span class="sc-ic">${icon('clock')}</span><span class="sc-t">Scheduled task registered</span>` +
+        '<span class="sc-n">CI brief</span><span class="sc-id">#a1b2c3</span><span class="sc-st" data-st="active">active</span></div>' +
+        '<div class="sc-kv">' +
+        '<div class="sc-r" data-f="when"><div class="sc-k">When</div><div class="sc-v"><code>0 8 * * *</code> (Asia/Shanghai) · next 2026-10-01 08:00</div></div>' +
+        '<div class="sc-r" data-f="postsTo"><div class="sc-k">Posts to</div><div class="sc-v"><code>web:main/t1</code></div></div>' +
+        '</div>' +
+        '<div class="sc-b"><div class="sc-k">Prompt</div><div class="sc-x">read CI\nsummarise</div></div>' +
+        '</div>'
+    );
+    // No emoji: the chat card's ⏰ is the icon here, and the footer's /setting is the panel's job.
+    expect(html).not.toContain('⏰');
+    expect(html).not.toContain('/setting');
+  });
+
+  it('escapes every string it was given, and reads no markdown in the text', () => {
+    const html = renderWebScheduleCard(
+      card({
+        name: '<img src=x onerror=alert(1)>',
+        id: '"><script>',
+        rows: [{ key: 'cwd', label: '<b>', value: '`/srv/<x>` <svg onload=alert(1)>' }],
+        body: { label: 'Prompt', text: '# not a heading\n**not bold** <script>alert(1)</script>', code: false },
+      })
+    );
+    expect(html).not.toMatch(/<(img|script|svg onload|b>)/);
+    expect(html).toContain('<span class="sc-n">&lt;img src=x onerror=alert(1)&gt;</span>');
+    expect(html).toContain('<code>/srv/&lt;x&gt;</code> &lt;svg onload=alert(1)&gt;');
+    expect(html).toContain('<div class="sc-x"># not a heading\n**not bold** &lt;script&gt;alert(1)&lt;/script&gt;</div>');
+  });
+
+  it('folds a text past five lines, or one long line, behind a row the page opens', () => {
+    const lines = (n: number): string => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n');
+    const fold = '<div class="tl"><span class="sc-more"></span></div>';
+    expect(renderWebScheduleCard(card({ body: { label: 'Prompt', text: lines(SCHEDULE_FOLD_LINES), code: false } }))).not.toContain(fold);
+    expect(renderWebScheduleCard(card({ body: { label: 'Prompt', text: lines(SCHEDULE_FOLD_LINES + 1), code: false } }))).toContain(
+      `<div class="sc-f"><div class="sc-x">${lines(SCHEDULE_FOLD_LINES + 1)}</div>${fold}</div>`
+    );
+    expect(renderWebScheduleCard(card({ body: { label: 'Command', text: 'x'.repeat(400), code: true } }))).toContain(
+      `<div class="sc-f"><div class="sc-x sc-code">${'x'.repeat(400)}</div>${fold}</div>`
+    );
+  });
+
+  it('keeps a value\'s line breaks', () => {
+    const html = renderWebScheduleCard(card({ rows: [{ key: 'wakePrompt', label: 'Wake prompt', value: 'look\nfix' }] }));
+    expect(html).toContain('<div class="sc-v">look<br>fix</div>');
   });
 });
 

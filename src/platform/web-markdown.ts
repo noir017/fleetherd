@@ -38,6 +38,7 @@
  * alternative makes every streamed code block flicker through a paragraph first.
  */
 
+import type { ScheduleCard } from '../types.js';
 import { icon } from './webui/icons.js';
 
 const HTML_ESCAPES: Readonly<Record<string, string>> = {
@@ -196,6 +197,49 @@ export function renderWebSubagent(src: string, glyph?: ToolGlyph): string {
   const state = !status ? 'run' : status[1] === '✓' ? 'ok' : 'err';
   const lines = renderWebToolLines(nl < 0 ? '' : src.slice(nl + 1), glyph);
   return `<div class="sa-h" data-st="${state}" data-d="${escapeHtml(status?.[2] ?? '')}">${escapeHtml(name)}</div>${lines}`;
+}
+
+/** How many lines of a task's text a card shows before it folds the rest (`.sc-f`, transcript.css). */
+export const SCHEDULE_FOLD_LINES = 5;
+
+/** Past this many characters a text folds even on few lines: one long line wraps to many on a phone. */
+const SCHEDULE_FOLD_CHARS = 360;
+
+/** Inline markdown on one value, its line breaks kept. */
+function inlineValue(src: string): string {
+  return inline(escapeHtml(src)).replace(/\n/g, '<br>');
+}
+
+/**
+ * A scheduled task's card (kind `schedule`, core/schedule-card.ts) drawn from its data: a header,
+ * the facts as label/value rows, and the task's text, escaped and never markdown — what the agent
+ * will be handed, line for line.
+ *
+ * A text longer than SCHEDULE_FOLD_LINES is wrapped in `.sc-f` with a `<div class="tl">` after it:
+ * the page numbers and opens that row exactly as it does a tool line (client transcript/markup.ts
+ * foldLines), and fills its empty `.sc-more` with the two labels in the reader's language. The
+ * `.sc-*` names are that file's and transcript.css's to read; change them together.
+ */
+export function renderWebScheduleCard(card: ScheduleCard): string {
+  const head =
+    `<div class="sc-h"><span class="sc-ic">${icon('clock')}</span>` +
+    `<span class="sc-t">${escapeHtml(card.title)}</span>` +
+    `<span class="sc-n">${escapeHtml(card.name)}</span>` +
+    `<span class="sc-id">#${escapeHtml(card.id)}</span>` +
+    `<span class="sc-st" data-st="${escapeHtml(card.state)}">${escapeHtml(card.stateLabel)}</span></div>`;
+  const rows = card.rows
+    .map((r) => `<div class="sc-r" data-f="${escapeHtml(r.key)}"><div class="sc-k">${escapeHtml(r.label)}</div><div class="sc-v">${inlineValue(r.value)}</div></div>`)
+    .join('');
+  const body = `<div class="sc-b"><div class="sc-k">${escapeHtml(card.body.label)}</div>${scheduleText(card.body.text, card.body.code)}</div>`;
+  // No footer: it names `/setting schedule`, and this page has a task panel of its own.
+  return `<div class="sc" data-v="${escapeHtml(card.verb)}">${head}<div class="sc-kv">${rows}</div>${body}</div>`;
+}
+
+/** A task's text, escaped, folded when long (see renderWebScheduleCard). */
+function scheduleText(text: string, code: boolean): string {
+  const box = `<div class="sc-x${code ? ' sc-code' : ''}">${escapeHtml(text)}</div>`;
+  const long = text.split('\n').length > SCHEDULE_FOLD_LINES || text.length > SCHEDULE_FOLD_CHARS;
+  return long ? `<div class="sc-f">${box}<div class="tl"><span class="sc-more"></span></div></div>` : box;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -240,6 +240,36 @@ describe('webui adapter: outbound', () => {
     expect(restored.map((k) => k.msg.series)).toEqual([undefined, undefined, undefined, undefined, 'toolu_A']);
   });
 
+  it('draws a scheduled task\'s card from its data, keeps its text for a reader, and keeps both across a restart', async () => {
+    const a = adapter();
+    expect(a.capabilities.scheduleCard).toBe(true);
+    const address = await somewhere(a);
+    const text = '⏰ Scheduled task registered — `#a1b2c3` **brief**\n• Prompt:\n> morning brief';
+    await a.sendMessage(address, text, {
+      schedule: {
+        verb: 'registered',
+        title: 'Scheduled task registered',
+        id: 'a1b2c3',
+        name: 'brief',
+        state: 'active',
+        stateLabel: 'active',
+        rows: [{ key: 'postsTo', label: 'Posts to', value: '`web:main`' }],
+        body: { label: 'Prompt', text: 'morning brief', code: false },
+        footer: '',
+      },
+    });
+    await a.stop();
+
+    const at = path.join(dir, 'webui-transcripts-webui', `${address.thread ?? ''}.json`);
+    const written = JSON.parse(fs.readFileSync(at, 'utf8')) as Kept[];
+    expect(written[0]?.msg.kind).toBe('schedule');
+    expect(written[0]?.msg.html).toMatch(/^<div class="sc" data-v="registered">/);
+    // What fetch-messages hands an agent reading the topic back is the card as a chat would say it.
+    expect(written[0]?.text).toBe(text);
+    const restored = diskTranscriptStore(path.dirname(at)).load().get(address.thread ?? '') ?? [];
+    expect(restored[0]?.msg).toMatchObject({ kind: 'schedule', html: written[0]?.msg.html });
+  });
+
   it('quotes the message a reply answers', async () => {
     const a = adapter();
     const address = await somewhere(a);

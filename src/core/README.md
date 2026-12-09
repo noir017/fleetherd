@@ -41,6 +41,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `conversation.ts` | Conversation identity: `ConversationRef` / `ConversationAddress`, the key function, the address parser, and the platform-qualified target (`tg:586/8068`) `--channel` accepts |
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
+| `schedule-card.ts` | The card a task's change posts: built once as data (`taskCard`), said as chat text (`cardText`) or handed whole to a platform that draws it |
 | `schedule-menu.ts` | `/setting` → ⏰ Scheduled tasks: the list, one task, the delete confirmation, their button ids |
 | `inbound-gate.ts` | "Should we respond to this message?" — a pure decision tree |
 | `inbound-merger.ts` | Per-conversation state machine: coalesce bursts, hand mid-turn messages to the turn or queue them, `/stop` |
@@ -191,6 +192,13 @@ machine it runs on (by default the registering agent's); `null` — `--host gate
 own machine. `describeRun` and
 `taskView` carry it, so the card, the list, the panel and `schedule show` say what the run will
 use.
+
+`schedule-card.ts` is the card a register, edit, pause, resume or delete posts. `taskCard` builds it
+as data — a header, the facts as label/value rows (inline markdown, in the gateway's language), the
+prompt or command whole — and `cardText` says it as the chat message every platform got before:
+the rows a line each and the prompt quoted in full. Rows only a page shows (directory, machine,
+timeout, output rule, wake prompt) are in the data and left out of the text, which stays what it was.
+`ScheduleCard` lives in `types.ts` because it crosses to the platform (`SendOptions.schedule`).
 
 `schedule-menu.ts` is the `/setting` → ⏰ task menu: list, one task, the delete confirmation,
 and the append-only `sca:` action indices (a posted menu's buttons carry them).

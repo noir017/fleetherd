@@ -522,6 +522,37 @@
 .wb-topic-editor .wb-topic-fork-note{display:flex;align-items:center;gap:6px;width:100%;padding:6px max(24px,calc((100% - 760px)/2));border:0;border-bottom:1px solid var(--fh-line);border-radius:0;background:var(--fh-bg-side);color:var(--fh-fg-dim);font-size:var(--fh-fs-sm);text-align:left;cursor:pointer}
 .wb-topic-editor .wb-topic-fork-note:hover{background:var(--fh-hover);color:var(--fh-fg-hi)}
 
+/* A scheduled task's card (web-markdown.ts renderWebScheduleCard): a header, the facts as label and
+   value, then the task's text. A long text shows five lines (SCHEDULE_FOLD_LINES) until the row
+   after it is opened — the .tl and open state of a tool line (markup.ts foldLines), restyled here as
+   a link; :has() lets the row above it read that state. The selectors on .tl outrank the topic
+   editor's tool-line rules above. */
+.sc{border:1px solid var(--fh-line);border-left:3px solid var(--fh-accent);border-radius:var(--fh-radius-card);background:var(--fh-bg-side);padding:8px 12px 10px;font-size:var(--fh-fs-sm);line-height:1.5}
+.sc[data-v="removed"]{border-left-color:var(--fh-fg-dim)}
+.sc-h{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin-bottom:6px}
+.sc-ic{display:inline-flex;color:var(--fh-accent)}
+.sc-ic .ic{width:15px;height:15px}
+.sc-t{color:var(--fh-fg-dim)}
+.sc-n{min-width:0;font-weight:600;color:var(--fh-fg-hi);overflow-wrap:anywhere}
+.sc-id{font-family:var(--fh-font-mono,ui-monospace,monospace);font-size:var(--fh-fs-xs);color:var(--fh-fg-dim)}
+.sc-st{margin-left:auto;padding:1px 7px;border-radius:3px;font-size:var(--fh-fs-xs);white-space:nowrap;background:var(--fh-ok-bg);color:var(--fh-ok)}
+.sc-st[data-st="paused"]{background:var(--warn-tint-2);color:var(--fh-warn)}
+.sc-st[data-st="expired"],.sc-st[data-st="done"],.sc[data-v="removed"] .sc-st{background:var(--fh-hover);color:var(--fh-fg-dim)}
+.sc-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 14px;margin:0 0 8px}
+.sc-r{display:contents}
+.sc-k{color:var(--fh-fg-dim);white-space:nowrap}
+.sc-v{min-width:0;color:var(--fh-fg);overflow-wrap:anywhere}
+.sc-b{padding-top:7px;border-top:1px solid var(--fh-line)}
+.sc-b>.sc-k{margin-bottom:3px}
+.sc-x{color:var(--fh-fg);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.sc-code{padding:6px 8px;border-radius:var(--fh-radius-ctrl);background:var(--fh-bg-code);font-family:var(--fh-font-mono,ui-monospace,monospace);font-size:var(--fh-fs-xs)}
+.sc-f:not(:has(>.tl.open))>.sc-x{max-height:7.5em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)}
+.sc-f:not(:has(>.tl.open))>.sc-code{max-height:calc(7.5em + 12px)}
+.sc .sc-f>.tl{display:block;margin:3px 0 0;padding:0;border:0;background:none;color:var(--fh-link);font-size:var(--fh-fs-xs);line-height:1.6}
+.sc .sc-f>.tl.open{padding:0}
+.sc .sc-f>.tl:hover{background:none;color:var(--fh-link);text-decoration:underline}
+.sc-f>.tl:not(.open) .sc-c,.sc-f>.tl.open .sc-o{display:none}
+
 @media (max-width: 640px) {
   .wb-topic-editor .wb-topic-log,
   .wb-topic-editor #log{padding:14px 16px 18px}

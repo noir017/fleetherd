@@ -19,7 +19,9 @@ channels` lists them). A run the gateway missed by less than an hour — it was 
 made when it comes back; older is recorded as missed. Every change posts a card with the task's
 details, written by the gateway rather than the agent, so what you read is what will run — in the
 conversation the change was made in and in the one the task posts to, with the prompt quoted in
-full rather than cut at the first 200 characters.
+full rather than cut at the first 200 characters. The web UI draws the card as a card: the task's
+name, id and state in its header, the details in two columns, and the prompt or command as written,
+folded to its first five lines until you open it.
 
 A run that does not deliver says so in the conversation it posts to, as one line:
 `⏰ #id name failed at 09:26 — reason`. That covers a turn that ended failed (which used to leave
