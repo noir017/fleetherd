@@ -456,7 +456,8 @@ export function externalToolDefinition(name: ExternalToolName, opts?: ExternalTo
         description: tool.description,
         inputSchema: withTopicParam(
           toolInputSchema(tool),
-          'the topic this schedule belongs to (default conversation for add/edit when channel is omitted; fail reports the scheduled run going on there)'
+          'the topic this is for (web:main/<id>): add and edit file the task under it, fail reports the scheduled run going on there. ' +
+            'A call from here has no conversation of its own, so add, edit and fail need topic (or channel)'
         ),
         annotations: TASKS_ANNOTATIONS,
       };

@@ -98,7 +98,8 @@ function isSkillRead(action: Extract<IpcAction, { kind: 'skills' }>['action']): 
 
 /**
  * Why a command that acts from a conversation cannot tell which one. An external MCP caller has no
- * conversation of its own — only the topic it names.
+ * conversation of its own — only the topic it names — and seven calls in a row failed on the old
+ * "conversation expired?" before one passed a topic (2026-12).
  */
 function noConversation(external: boolean): Error {
   return new Error(
@@ -329,14 +330,14 @@ export class DaemonReverse {
     const schedules = this.requireSchedules();
     switch (action.kind) {
       case 'schedule-add': {
-        if (!caller) throw new Error('cannot tell which conversation this came from (conversation expired?)');
+        if (!caller) throw noConversation(external);
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
         const { kind: _kind, channelId: _channel, ...input } = action;
         return { task: await schedules.add(input, caller, { platform, address }) };
       }
       case 'schedule-edit': {
-        if (!caller) throw new Error('cannot tell which conversation this came from (conversation expired?)');
+        if (!caller) throw noConversation(external);
         const { kind: _kind, id: taskId, channelId, ...input } = action;
         if (channelId === undefined) return { task: await schedules.edit(taskId, input, caller) };
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);

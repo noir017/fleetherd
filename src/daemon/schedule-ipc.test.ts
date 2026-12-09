@@ -892,6 +892,22 @@ describe('schedule fail over IPC', () => {
     expect(r.sent.map((m) => m.text)).toContainEqual(expect.stringMatching(/\*\*watch\*\* failed at .* — reported by the agent: the quote tool is not available/));
   });
 
+  it('tells an external caller with no topic to pass one, for add, edit and fail alike', async () => {
+    // A web agent over the external MCP called add/edit without a topic seven times, each told only
+    // "cannot tell which conversation… (conversation expired?)" (2026-12).
+    const r = await rig();
+    const none = { platformId: 'web', address: { channel: '' } };
+    for (const action of [
+      { kind: 'schedule-add', cron: '0 8 * * *', prompt: 'x' },
+      { kind: 'schedule-edit', id: 'a1b2c3', name: 'y' },
+      { kind: 'schedule-fail', reason: 'z' },
+    ] as IpcAction[]) {
+      await expect(r.external(action, none)).rejects.toThrow(
+        /^a call through the external MCP entrance has no conversation of its own: pass topic \(like web:main\/<id>/
+      );
+    }
+  });
+
   it('is refused outside a scheduled run, and in a person\'s turn', async () => {
     let inPersonTurn: Awaited<ReturnType<typeof callDaemon>> | undefined;
     let socketPath = '';

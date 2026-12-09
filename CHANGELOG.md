@@ -41,6 +41,13 @@ All notable changes to this project are documented here. The format is based on
   prompt run records `refused` rather than `ok`, with a line in its chat saying it can simply run
   again. Nothing is retried by itself.
 
+- **A web agent calling `schedule` through the external MCP entrance without a topic is told to pass
+  one.** The entrance has no conversation of its own, so `add` and `edit` without `topic` or
+  `channel` cannot be filed anywhere — and said only "cannot tell which conversation this came from
+  (conversation expired?)", which seven calls in a row could not act on before one added a topic.
+  The answer now says that a call from there needs `topic` (like `web:main/<id>`) or `channel`, and
+  the tool's `topic` parameter says so too.
+
 ## [3.72.0] - 2026-12-08
 
 ### Added
