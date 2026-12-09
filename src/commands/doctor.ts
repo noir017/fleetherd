@@ -16,6 +16,8 @@ import type { DoctorCheck } from '../daemon/harness/profile.js';
 import { remoteAgentEnv } from '../daemon/agent-common.js';
 import { hostProbeScript, readHostProbe, type HostProbe } from '../daemon/host-probe.js';
 import { checkWebui } from '../platform/webui/doctor.js';
+import { checkConnectAgents } from '../daemon/connect-doctor.js';
+import { instructionsDir } from '../daemon/instructions.js';
 import { detectEnvLocale, type Locale } from '../core/i18n/index.js';
 import { tCli } from '../core/i18n/cli.js';
 
@@ -329,6 +331,28 @@ function buildRuntimeChecks(ctx: DoctorContext): Check[] {
         return anyMissing
           ? { ok: false, detail: tCli(locale, 'doctor.detail.harnessNotOnPath', { lines: lines.join('; ') }) }
           : { ok: true, detail: lines.join('; ') };
+      },
+    },
+    {
+      name: tCli(locale, 'doctor.check.connectAgents'),
+      run: async () => {
+        if (!cfg) return { ok: false, detail: tCli(locale, 'doctor.detail.configUnavailableAgents') };
+        return checkConnectAgents(
+          cfg,
+          {
+            instructionsDir: instructionsDir(),
+            exists: (p) => fs.existsSync(p),
+            read: (p) => {
+              try {
+                return fs.readFileSync(p, 'utf8');
+              } catch {
+                return undefined;
+              }
+            },
+            home: os.homedir(),
+          },
+          locale
+        );
       },
     },
   ];

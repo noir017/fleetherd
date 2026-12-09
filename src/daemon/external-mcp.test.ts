@@ -40,6 +40,9 @@ async function start(opts: { env?: NodeJS.ProcessEnv; mcp?: NonNullable<Config['
     reserved: () => [WEB_SECRET],
     call: async (caller, action) => {
       calls.push({ caller, action });
+      if (action.kind === 'file') {
+        return { text: 'name: a.bin', more: [{ type: 'resource', resource: { uri: 'fleetherd://f/x/a.bin', mimeType: 'application/octet-stream', blob: 'AAE=' } }] };
+      }
       return `done: ${action.kind}`;
     },
     libraryLine: () => 'In the library: ops: deploy-check.',
@@ -180,6 +183,20 @@ describe('ExternalMcp: the protocol', () => {
     expect(r.result.isError).toBe(true);
     expect(r.result.content[0].text).toMatch(/action must be one of search, show/);
     expect(s.calls).toEqual([]);
+  });
+
+  it('hands a fetched file over as the blocks after the text, to a caller granted fetch_file', async () => {
+    const s = await start({ mcp: settings({ callers: [{ name: 'gem', tokenEnv: 'TOK_A', tools: ['tasks', 'fetch_file'] }] }) });
+    const r = await (
+      await s.post(rpc('tools/call', { name: 'fetch_file', arguments: { topic: 'web:main/e1000000', file: 'f/0123456789abcdef0123456789abcdef' } }))
+    ).json();
+    expect(r.result).toEqual({
+      content: [
+        { type: 'text', text: 'name: a.bin' },
+        { type: 'resource', resource: { uri: 'fleetherd://f/x/a.bin', mimeType: 'application/octet-stream', blob: 'AAE=' } },
+      ],
+    });
+    expect(s.calls[0]?.action).toEqual({ kind: 'file', topic: 'web:main/e1000000', file: '0123456789abcdef0123456789abcdef' });
   });
 
   it('preserves caller.agents across HTTP bearer authentication', async () => {

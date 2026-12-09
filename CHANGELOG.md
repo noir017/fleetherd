@@ -7,6 +7,31 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **`fleetherd fetch-file <link>` gets an agent a file the web UI shows.** The page's file links
+  (`…/f/<id>`) sit behind its login and, deployed, an access proxy, so an agent that ran `curl` on
+  one got a login page; `fetch-messages -f attachments` listed only that link, and an agent asked to
+  read a file the person shared spent fifteen calls before it gave up and copied it off the
+  gateway's disk over ssh. The gateway now hands the file over through the agent's own command
+  channel and writes it onto the agent's machine — on its host for a host's agent — in the
+  attachments directory or at `-o <path>`, and prints where. Only a file shown in that topic, the
+  one it sits under, or a sub-task it opened can be fetched (a file an agent sent there, a picture
+  the person sent, a link the person pasted; never a link an agent merely printed), up to the
+  attachment size limit. `fetch-messages` now lists a web UI message's files as its attachments and
+  points at `fetch-file` when it sees such a link; `help files` and `help history` say so.
+- **The external MCP entrance can hand a caller the same files: `fetch_file`.** A web agent behind
+  an MCP proxy meets the same login in front of `f/<id>` links. Listed for a caller, `fetch_file`
+  reads such a file from a topic that caller may act from — its own, its hosted one, or a sub-task
+  under one — with the same rule for which files count as shown. Text up to about 100 KB comes back
+  as text, anything else as an MCP embedded resource (binary as a base64 blob), up to 5 MB. It needs
+  no `trusted: true`: it only reads, and only where the caller already follows sub-tasks.
+- **`fleetherd doctor` checks how each `connect` agent is wired up.** Adding a web agent takes up to
+  three places in as many files — `connect.tokenFile` in its definition (often a host's `pod.yaml`),
+  its id in an `mcp.callers[].agents` list, and `instructions/<id>.md` — and missing one fails
+  quietly: an agent added by copying another's entry without its `tokenFile` was refused by its
+  server on every connection, and nothing said why. Doctor now lists the three for every connect
+  agent and warns, naming the line to add, where they contradict the rest of the config: no
+  `tokenFile` while another agent dialling the same server sends one, a token file on this machine
+  that is missing or empty, or a caller's `agents` naming no agent.
 - **`skills patch --replace <old> <new>` changes part of a skill instead of sending all of it.**
   `patch` took only the whole SKILL.md, so a one-line fix meant reading the skill, rebuilding it in
   the shell and sending it back. `--replace` (repeatable) changes text that occurs exactly once in
@@ -92,6 +117,15 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- **A `connect` agent is told about the gateway's tools only when it can call them.** Every connect
+  agent was sent its topic and the resident skills in `initialize`, and a web agent's driver turns
+  those into "delegate with `fleetherd_tasks`" and "read skills with `fleetherd_skills`" — so a web
+  agent with no MCP proxy behind it, such as a Muse agent, opened its answers with "I have no
+  `fleetherd_tasks` tool". Both are now sent only to an agent that an `mcp.callers[]` entry lists
+  under `agents` and grants `tasks` (the topic) or `skills` (the resident skills); the topic on each
+  prompt follows the same rule. `agents` was already what let such an agent act in its own topic, so
+  it is now also the one record that it has those tools; an agent listed nowhere gets its token, its
+  machine and its instructions, as before, and nothing else.
 - **A failed turn says why in the conversation library, not only in its record.** `sessions read`
   showed a failed turn as the prompt and nothing after it — in one week about 25 turns read that
   way, eight of them in a row in one sub-agent's topic — while the reason sat in the turn's record,

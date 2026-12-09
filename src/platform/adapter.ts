@@ -92,6 +92,14 @@ export interface PlatformAdapter {
    */
   fetchAttachment?(url: string): Promise<{ bytes: Uint8Array; mime?: string; name?: string } | undefined>;
 
+  /**
+   * A file this platform serves behind its own login (the web UI's `f/<token>`), read for whoever
+   * acts from `address`: undefined unless that topic, one it sits under, or one opened under it shows it —
+   * the same answer for a token that does not exist, so a caller cannot probe for others' files.
+   * Throws past `maxBytes`. Absent on platforms whose files are public URLs.
+   */
+  readPublishedFile?(address: ConversationAddress, token: string, maxBytes: number): Promise<{ name: string; bytes: Buffer } | undefined>;
+
   /** Register the inbound callback, attached when daemon starts. */
   onMessage(handler: (msg: InboundMessage) => void): void;
 

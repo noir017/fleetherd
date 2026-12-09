@@ -978,9 +978,13 @@ export const ConfigSchema = z
                 name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/i, 'a caller name is 1-32 chars of letters/digits/_/- and starts alphanumeric'),
                 /** The environment variable (process env or the config's `.env`) holding its bearer token. */
                 tokenEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'tokenEnv is the NAME of an environment variable, not the token'),
-                /** What it may call. `skills` is search and show only; `sessions` is read-only conversation history; `tasks` proposes and follows sub-tasks. */
+                /**
+                 * What it may call. `skills` is search and show only; `sessions` is read-only conversation
+                 * history; `tasks` proposes and follows sub-tasks; `fetch_file` reads a file the web UI
+                 * shows in a topic it may act from.
+                 */
                 tools: z
-                  .array(z.enum(['skills', 'tasks', 'sessions', 'schedule', 'send_file', 'messages', 'gateway']))
+                  .array(z.enum(['skills', 'tasks', 'sessions', 'fetch_file', 'schedule', 'send_file', 'messages', 'gateway']))
                   .min(1),
                 /**
                  * Opt-in full trust for callers operated by the user (e.g. a hosted web agent behind
@@ -993,6 +997,8 @@ export const ConfigSchema = z
                  * Agents whose own topics this caller may propose sub-tasks in directly (no `open`
                  * coordination topic needed). A base id like `gemini-task` also matches pod-qualified
                  * `gemini-task@<host>`. Proposals still wait on a Start card and cannot `task-send`.
+                 * Also the only record that such an agent has this caller's tools: a `connect` agent is
+                 * told about `skills` and `tasks` only when a caller lists it (config/mcp-callers.ts).
                  */
                 agents: z.array(z.string().min(1)).optional(),
               })

@@ -227,6 +227,10 @@ describe('reverse paths from a remote agent', () => {
     process.env.FLEETHERD_REMOTE_HOME = '/home/me';
     expect(normalizeActionPaths({ kind: 'send-file', path: '~/out.png' }, '/home/me/work')).toMatchObject({ path: '/home/me/out.png' });
     expect(normalizeActionPaths({ kind: 'send-file', path: 'out.png' }, '/home/me/work')).toMatchObject({ path: '/home/me/work/out.png' });
+    const file = '0123456789abcdef0123456789abcdef';
+    expect(normalizeActionPaths({ kind: 'fetch-file', file, out: '~/in.pdf' }, '/home/me/work')).toMatchObject({ out: '/home/me/in.pdf' });
+    expect(normalizeActionPaths({ kind: 'fetch-file', file, out: 'in' }, '/home/me/work')).toMatchObject({ out: '/home/me/work/in' });
+    expect(normalizeActionPaths({ kind: 'fetch-file', file }, '/home/me/work')).toEqual({ kind: 'fetch-file', file });
   });
 });
 

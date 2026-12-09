@@ -1,5 +1,5 @@
 import type { IpcAction, SkillReplacement } from './protocol.js';
-import { DEFAULT_ASK_TIMEOUT_MS, DEFAULT_CHANNEL_LIMIT, MAX_RUN_WAIT_MS, SKILL_REPLACE_MAX } from './protocol.js';
+import { DEFAULT_ASK_TIMEOUT_MS, DEFAULT_CHANNEL_LIMIT, MAX_RUN_WAIT_MS, publishedFileToken, SKILL_REPLACE_MAX } from './protocol.js';
 
 /**
  * Reverse-command catalog: single source of truth.
@@ -109,9 +109,10 @@ export const HELP_QUICK_MAX = 10;
 export const HELP_TOPICS: HelpTopic[] = [
   {
     name: 'files',
-    summary: 'Send a file or image into the chat',
+    summary: 'Send a file or image into the chat, or fetch one the web UI shows',
     notes: [
       'Relative paths and ~ resolve against your working directory. --name overrides the displayed filename.',
+      'A web UI file link (…/f/<id>) is behind the page\'s login: curl gets a login page, not the file. `fetch-file <link>` has the gateway hand it to you instead — only a file shown in this conversation, the one it sits under, or a sub-task it opened (sent by an agent there, or by the person), up to the attachment size limit — and prints the local path. Links stop working when the gateway restarts.',
       'A report or plan you wrote for the user is a file to send, not a path to paste: a path on this machine, or a file:// link, points at the reader\'s own machine and reaches nobody. Send it here.',
       'Where you have a send_file tool, it is this same command.',
     ],
@@ -165,7 +166,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     name: 'history',
     summary: 'Read earlier messages in the chat',
     notes: [
-      'Use it when the user refers to something outside your context ("the file I sent above"). Content is cut at 500 characters per message; `--fields attachments` adds the attachment URLs.',
+      'Use it when the user refers to something outside your context ("the file I sent above"). Content is cut at 500 characters per message; `--fields attachments` adds the attachment URLs. A web UI one (f/<id>) is fetched with `fleetherd fetch-file <url>`, not curl.',
       'Page further back with --before <the oldest messageId you have>. count: 0 means the channel really is empty.',
     ],
   },
@@ -1443,6 +1444,23 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       caption: str(opts.caption),
       channelId: str(opts.channel),
     }),
+  },
+  {
+    usage: 'fetch-file <link>',
+    topic: 'files',
+    channel: false,
+    description:
+      'Fetch a file the web UI shows in this conversation (an f/<id> link, the page URL, or the bare id) onto your machine, and print where it went',
+    options: [{ flags: '-o, --out <path>', description: 'where to write it: a new file, or an existing directory (default: the attachments directory)' }],
+    build: (p, opts) => {
+      if (str(opts.channel) !== undefined) {
+        throw new Error('fetch-file reads files shown in this conversation (or a sub-task it opened); --channel does not apply');
+      }
+      const raw = pos(p, 0, 'link');
+      const file = publishedFileToken(raw);
+      if (!file) throw new Error(`fetch-file takes a web UI file link (…/f/<32 hex characters>) or its id, got ${JSON.stringify(raw)}`);
+      return { kind: 'fetch-file', file, out: str(opts.out) };
+    },
   },
   {
     usage: 'react <messageId> <emoji>',

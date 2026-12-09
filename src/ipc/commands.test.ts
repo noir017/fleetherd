@@ -806,6 +806,23 @@ describe('sessions <action> [arg]', () => {
   });
 });
 
+describe('fetch-file <link>', () => {
+  const token = '0123456789abcdef0123456789abcdef';
+
+  it('takes the link in every shape an agent is given it, down to the bare id', () => {
+    for (const link of [token, `f/${token}`, `https://chat.example.org/f/${token}`, `https://chat.example.org/base/view/${token}?x=1`]) {
+      expect(spec('fetch-file').build([link], {})).toEqual({ kind: 'fetch-file', file: token, out: undefined });
+    }
+    expect(spec('fetch-file').build([token], { out: 'got.pdf' })).toEqual({ kind: 'fetch-file', file: token, out: 'got.pdf' });
+  });
+
+  it('refuses what is not a web UI file link, and --channel', () => {
+    expect(() => spec('fetch-file').build(['https://example.org/report.pdf'], {})).toThrow(/web UI file link/);
+    expect(() => spec('fetch-file').build([`f/${token}0`], {})).toThrow(/web UI file link/);
+    expect(() => spec('fetch-file').build([token], { channel: 'web:main/t2' })).toThrow(/--channel does not apply/);
+  });
+});
+
 describe('isBridgedCommand', () => {
   it('lets a remote agent run reverse commands, the tools server and help — nothing else', () => {
     for (const ok of [['send-message', 'hi'], ['send-file', 'x'], ['schedule', 'list'], ['schedule', 'edit', 'a1b2c3', '--name', 'x'], ['mcp'], ['help'], ['--help']]) {

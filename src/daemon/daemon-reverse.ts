@@ -8,7 +8,7 @@ import {
   type ConversationAddress,
 } from '../core/conversation.js';
 import { DEFAULT_LIST_LIMIT, DEFAULT_SEARCH_LIMIT, type HistoryStore } from '../history/store.js';
-import type { IpcAction, VoiceLogResult } from '../ipc/protocol.js';
+import type { FetchFileResult, IpcAction, VoiceLogResult } from '../ipc/protocol.js';
 import { PRIVATE_NO_SKILLS } from '../ipc/tools.js';
 import {
   DEFAULT_ASK_TIMEOUT_MS as PROTOCOL_DEFAULT_ASK_TIMEOUT_MS,
@@ -18,6 +18,7 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId } from '../types.js';
 import { sendBytesAsFile } from './agent-files.js';
 import { deliverCrossSession } from './cross-session.js';
+import { hostFileTarget, localFileTarget, placeFetchedFile } from './fetch-file.js';
 import { RELOAD_POD_TIMEOUT_MS, type DaemonContext } from './daemon-context.js';
 import { skillHarnessOf } from './managed-skills.js';
 import { addPod, gatewayKeyLine, removePod } from './pod-admin.js';
@@ -178,16 +179,48 @@ export class DaemonReverse {
     }
   }
 
+  /** The machine the conversation's agent runs on: a host, or undefined for this one. */
+  private hostOf(conversation: ConversationId | undefined): ReturnType<typeof remoteHosts.hostFor> {
+    const agentId = conversation
+      ? (this.ctx.registry.boundAgentOf(conversation) ?? this.ctx.config.routing.default)
+      : undefined;
+    return remoteHosts.hostFor(agentId ? findAgent(this.ctx.config, agentId) : undefined);
+  }
+
+  /**
+   * fetch-file: a file this conversation's topic tree shows (the platform checks), written where its
+   * agent runs. The same cap as a file `send-file` brings from a host.
+   */
+  private async fetchFile(
+    conversation: ConversationId | undefined,
+    platform: PlatformAdapter,
+    address: ConversationAddress,
+    action: Extract<IpcAction, { kind: 'fetch-file' }>
+  ): Promise<FetchFileResult> {
+    if (!platform.readPublishedFile) {
+      throw new Error(
+        'fetch-file reads the files a web UI topic shows (its f/<id> links); this conversation is not on the web UI, where an attachment arrives with its message'
+      );
+    }
+    const file = await platform.readPublishedFile(address, action.file, this.ctx.config.attachments.maxDownloadBytes);
+    if (!file) {
+      throw new Error(
+        `no file f/${action.file} is shown in this conversation, the one it sits under, or a sub-task it opened; links stop working when the gateway restarts`
+      );
+    }
+    const host = this.hostOf(conversation);
+    const where = await placeFetchedFile(host ? hostFileTarget(host) : localFileTarget(this.ctx.config), file, action.out);
+    console.log(`[fetch-file] ${conversation ?? '-'}: f/${action.file} (${file.bytes.length} bytes) → ${host ? `${host.id}:` : ''}${where}`);
+    return { path: where, name: file.name, size: file.bytes.length };
+  }
+
   private async sendAgentFile(
     conversation: ConversationId | undefined,
     platform: PlatformAdapter,
     address: ConversationAddress,
     action: Extract<IpcAction, { kind: 'send-file' }>
   ): Promise<unknown> {
-    const agentId = conversation
-      ? (this.ctx.registry.boundAgentOf(conversation) ?? this.ctx.config.routing.default)
-      : undefined;
-    const host = remoteHosts.hostFor(agentId ? findAgent(this.ctx.config, agentId) : undefined);
+    const host = this.hostOf(conversation);
     if (!host) return platform.sendFile(address, { path: action.path, name: action.name, caption: action.caption });
     const base = path.posix.basename(action.path) || 'file';
     const data = await host.readFile(action.path, this.ctx.config.attachments.maxDownloadBytes);
@@ -223,6 +256,8 @@ export class DaemonReverse {
         return platform.editMessage({ address, messageId: action.messageId }, action.text);
       case 'send-file':
         return this.sendAgentFile(conversation, platform, address, action);
+      case 'fetch-file':
+        return this.fetchFile(conversation, platform, address, action);
       case 'react':
         return platform.addReaction({ address, messageId: action.messageId }, action.emoji);
       case 'delete':
@@ -235,14 +270,7 @@ export class DaemonReverse {
           }),
         };
       case 'create-thread':
-        if (!platform.capabilities.thread) {
-          throw new Error('unsupported operation: this platform does not support creating threads');
-        }
-        return {
-          threadId: formatAddress(
-            (await platform.createThread({ address, messageId: action.messageId }, action.name)).address
-          ),
-        };
+        return this.createThread(platform, address, action);
       case 'ask':
         if (!platform.capabilities.buttons) {
           throw new Error('unsupported operation: this platform does not support interactive buttons (ask)');
@@ -253,6 +281,17 @@ export class DaemonReverse {
         throw new Error(`unknown reverse command: ${JSON.stringify(_exhaustive)}`);
       }
     }
+  }
+
+  private async createThread(
+    platform: PlatformAdapter,
+    address: ConversationAddress,
+    action: Extract<IpcAction, { kind: 'create-thread' }>
+  ): Promise<{ threadId: string }> {
+    if (!platform.capabilities.thread) {
+      throw new Error('unsupported operation: this platform does not support creating threads');
+    }
+    return { threadId: formatAddress((await platform.createThread({ address, messageId: action.messageId }, action.name)).address) };
   }
 
   private dispatchSessions(

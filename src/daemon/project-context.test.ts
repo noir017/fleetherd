@@ -143,7 +143,7 @@ describe('loadProjectContext', () => {
     mkdirSync(join(root, '.agents'), { recursive: true });
     writeFileSync(join(root, '.agents', 'AGENTS.md'), 'Hello from local file.', 'utf8');
 
-    const meta = await connectMeta(baseDef(), { url: 'tcp://127.0.0.1:7790' }, undefined, [], undefined, root);
+    const meta = await connectMeta(baseDef(), { url: 'tcp://127.0.0.1:7790' }, undefined, [], { cwd: root });
     expect((meta['fleetherd'] as Record<string, unknown>)['projectContext']).toContain('Hello from local file.');
 
     const baseCfg = {

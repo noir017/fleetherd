@@ -589,6 +589,7 @@ type Outbound = Pick<
   | 'renameThread'
   | 'measureRendered'
   | 'fetchHistory'
+  | 'readPublishedFile'
 >;
 
 /**
@@ -842,6 +843,18 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
     },
     async fetchHistory(address, opts) {
       return room.history(topicOf(address, 'fetchHistory'), opts);
+    },
+    async readPublishedFile(address, token, maxBytes) {
+      const entry = room.publishedIn(topicOf(address, 'readPublishedFile'), token);
+      if (!entry) return undefined;
+      if (entry.ready) await entry.ready;
+      const size = await fs.promises.stat(entry.path).then(
+        (s) => s.size,
+        () => undefined
+      );
+      if (size === undefined) throw new Error(`${entry.name} is no longer on the gateway's disk`);
+      if (size > maxBytes) throw new Error(`${entry.name} is ${size} bytes, over the ${maxBytes}-byte limit for a fetched file`);
+      return { name: entry.name, bytes: await fs.promises.readFile(entry.path) };
     },
   };
 }

@@ -1,9 +1,11 @@
 import { encode } from '@toon-format/toon';
 import type { Config } from '../config/schema.js';
+import { matchesCallerAgent } from '../config/mcp-callers.js';
 import { addressOf, formatAddress, parseTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tMenus } from '../core/i18n/menus.js';
 import type { ExternalAction, SessionsCommand } from '../ipc/external-tools.js';
+import type { McpToolText } from '../ipc/mcp-rpc.js';
 import type { IpcAction, TaskAgentDetail, TaskAgentsResult, TaskListResult } from '../ipc/protocol.js';
 import { libraryLine } from '../ipc/tools.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
@@ -12,6 +14,7 @@ import { formatLaneTitle } from '../core/lane-title.js';
 import type { Delegation, TopicAt } from './delegation.js';
 import type { ExternalCaller } from './external-mcp.js';
 import type { ExternalTopic, ExternalTopics } from './external-topics.js';
+import { fileAnswer, MAX_EXTERNAL_FILE_BYTES } from './fetch-file.js';
 import type { LibraryAsker, SkillLibrary } from './skill-library.js';
 
 /**
@@ -66,8 +69,13 @@ export interface ExternalCallsDeps {
 export class ExternalCalls {
   constructor(private readonly deps: ExternalCallsDeps) {}
 
+  /** One call as the MCP answer: a file's own content blocks for `fetch_file`, else `call`'s text. */
+  answer(caller: ExternalCaller, action: ExternalAction): Promise<string | McpToolText> {
+    return action.kind === 'file' ? this.fetchFile(caller, action) : this.call(caller, action);
+  }
+
   /** One call, answered with the text the model reads. Throws a message for the model. */
-  async call(caller: ExternalCaller, action: ExternalAction): Promise<string> {
+  async call(caller: ExternalCaller, action: Exclude<ExternalAction, { kind: 'file' }>): Promise<string> {
     switch (action.kind) {
       case 'skills': {
         if (action.action.action === 'search' || action.action.action === 'show') {
@@ -129,6 +137,31 @@ export class ExternalCalls {
     }
     // ipc/external-tools.ts builds nothing else; a third lock costs one line.
     throw new Error('skills: only search and show are offered here');
+  }
+
+  /**
+   * `fetch_file`: a file the web UI shows, read from a topic this caller may act from — its own, its
+   * hosted one, or a sub-task under one (whose tree the platform walks up and down from there). The
+   * same refusal for a file shown nowhere it can see as for a token that does not exist.
+   */
+  private async fetchFile(caller: ExternalCaller, action: Extract<ExternalAction, { kind: 'file' }>): Promise<McpToolText> {
+    let place: { at: TopicAt };
+    try {
+      place = this.owned(caller, action.topic);
+    } catch {
+      place = this.parentOwned(caller, action.topic);
+    }
+    const adapter = this.deps.platforms.get(place.at.platform);
+    if (!adapter?.readPublishedFile) throw new Error(`platform instance "${place.at.platform}" shows no files to fetch`);
+    const { maxDownloadBytes, maxInjectBytes } = this.deps.config.attachments;
+    const file = await adapter.readPublishedFile(place.at.address, action.file, Math.min(MAX_EXTERNAL_FILE_BYTES, maxDownloadBytes));
+    if (!file) {
+      throw new Error(
+        `no file f/${action.file} is shown in ${action.topic}, a topic it sits under, or a sub-task under it; links stop working when the gateway restarts`
+      );
+    }
+    console.log(`[external-mcp] ${caller.name}: fetched f/${action.file} (${file.bytes.length} bytes) from ${action.topic}`);
+    return fileAnswer(file, action.file, maxInjectBytes);
   }
 
   /** The web UI instance coordination topics open on. */
@@ -397,9 +430,4 @@ function subTopicOf(a: Exclude<IpcAction, { kind: 'task-agents' }>): string {
 
 function notYours(topic: string): Error {
   return new Error(`"${topic}" is not a topic you opened, or a sub-task under one; list without a topic shows yours`);
-}
-
-/** Exact match or pod-qualified `<name>@<host>` match against `caller.agents`. */
-function matchesCallerAgent(bound: string, allowed: readonly string[]): boolean {
-  return allowed.some((name) => bound === name || bound.startsWith(`${name}@`));
 }

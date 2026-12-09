@@ -39,6 +39,8 @@ function rig(
     taskList?: TaskListResult;
     sharedKey?: boolean;
     boundAgents?: Record<string, string>;
+    /** Published files by token: the thread that shows each, as the web UI's tree walk would find it. */
+    files?: Record<string, { thread: string; name: string; bytes: Buffer }>;
   } = {}
 ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-external-'));
@@ -72,6 +74,14 @@ function rig(
     },
   } as unknown as PlatformAdapter;
   const stopped: string[] = [];
+  const fetched: Array<{ thread?: string; token: string; max: number }> = [];
+  (adapter as { readPublishedFile?: PlatformAdapter['readPublishedFile'] }).readPublishedFile = async (a, token, max) => {
+    fetched.push({ thread: a.thread, token, max });
+    const f = opts.files?.[token];
+    if (!f || f.thread !== a.thread) return undefined;
+    if (f.bytes.length > max) throw new Error(`${f.name} is ${f.bytes.length} bytes, over the ${max}-byte limit for a fetched file`);
+    return { name: f.name, bytes: f.bytes };
+  };
   const deps: ExternalCallsDeps = {
     config: parseConfig({
       platforms: { web: { type: 'webui', token: 't' } },
@@ -117,7 +127,7 @@ function rig(
     render: (action, data) => JSON.stringify({ kind: action.kind, data }),
     now: () => Date.UTC(2026, 10, 19),
   };
-  return { calls: new ExternalCalls(deps), topics, file, threads, parents, posted, handled, stopped, searched, setScope: (s: string) => (scope = s) };
+  return { calls: new ExternalCalls(deps), topics, file, threads, parents, posted, handled, stopped, searched, fetched, setScope: (s: string) => (scope = s) };
 }
 
 const open = async (r: ReturnType<typeof rig>, caller = GEM, title?: string): Promise<string> => {
@@ -256,6 +266,44 @@ describe('ExternalCalls: ownership', () => {
     await expect(
       r.calls.call(GEM, { kind: 'task', in: 'web:main/aaaaaaaa', action: { kind: 'task-list' } })
     ).rejects.toThrow(/is not a topic you opened, or a sub-task under one/);
+  });
+});
+
+describe('ExternalCalls: fetch_file', () => {
+  const T1 = '0123456789abcdef0123456789abcdef';
+  const T2 = 'fedcba9876543210fedcba9876543210';
+
+  it('answers a small text file with its text, and anything else as an embedded resource', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1]);
+    const r = rig({ files: { [T1]: { thread: 'e1000000', name: 'notes.md', bytes: Buffer.from('# hi\n') }, [T2]: { thread: 'e1000000', name: 'shot.png', bytes: png } } });
+    const topic = await open(r);
+
+    const text = await r.calls.answer(GEM, { kind: 'file', topic, file: T1 });
+    expect(text).toMatchObject({ more: [{ type: 'text', text: '# hi\n' }] });
+    expect(decode((text as { text: string }).text)).toEqual({ name: 'notes.md', size: 5, mimeType: 'text/plain' });
+
+    const image = await r.calls.answer(GEM, { kind: 'file', topic, file: T2 });
+    expect(image).toMatchObject({
+      more: [{ type: 'resource', resource: { uri: `fleetherd://f/${T2}/shot.png`, mimeType: 'image/png', blob: png.toString('base64') } }],
+    });
+    // Asked with the entrance's own cap, below the attachment cap.
+    expect(r.fetched[0]).toEqual({ thread: 'e1000000', token: T1, max: 5 * 1024 * 1024 });
+  });
+
+  it('reads from a sub-task under its topic, from the topic itself', async () => {
+    const r = rig({ files: { [T1]: { thread: 'e1000000', name: 'a.txt', bytes: Buffer.from('x') } } });
+    await open(r);
+    r.threads.add('c1000000');
+    r.parents.set('c1000000', 'e1000000');
+    await expect(r.calls.answer(GEM, { kind: 'file', topic: 'web:main/c1000000', file: T1 })).resolves.toMatchObject({ more: [{ text: 'x' }] });
+  });
+
+  it('refuses a topic that is not the caller\'s, and a file its topics do not show, in the same words for any token', async () => {
+    const r = rig({ files: { [T1]: { thread: 'e1000000', name: 'a.txt', bytes: Buffer.from('x') } } });
+    const topic = await open(r);
+    await expect(r.calls.answer(OTHER, { kind: 'file', topic, file: T1 })).rejects.toThrow(/is not a topic you opened/);
+    expect(r.fetched).toEqual([]);
+    await expect(r.calls.answer(GEM, { kind: 'file', topic, file: T2 })).rejects.toThrow(`no file f/${T2} is shown in ${topic}`);
   });
 });
 

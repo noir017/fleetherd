@@ -384,6 +384,43 @@ describe('schedule run --wait output', () => {
   });
 });
 
+describe('fetch-file and the links fetch-messages lists', () => {
+  const token = '0123456789abcdef0123456789abcdef';
+  const message = (over: Record<string, unknown>) => ({
+    conversation: { platform: 'web', chatType: 'group', channelId: 'main', threadId: 't1' },
+    platformType: 'webui',
+    messageId: 'm1',
+    content: 'see',
+    timestamp: 0,
+    authorIsBot: false,
+    ...over,
+  });
+
+  it('points a web UI attachment at fetch-file, since curl only gets the login page', () => {
+    const out = renderResult(
+      { kind: 'fetch-messages', fields: ['messageId', 'attachments'] },
+      { messages: [message({ attachments: [{ type: 'image', url: `f/${token}`, name: 'shot.png' }] })] }
+    ).stdout;
+    expect(out).toContain(`fleetherd fetch-file f/${token}`);
+  });
+
+  it('points a pasted link at it too, and says nothing where there is none', () => {
+    const pasted = renderResult({ kind: 'fetch-messages' }, { messages: [message({ content: `https://chat.example.org/f/${token}` })] }).stdout;
+    expect(pasted).toContain(`fleetherd fetch-file f/${token}`);
+    const plain = renderResult(
+      { kind: 'fetch-messages', fields: ['messageId', 'attachments'] },
+      { messages: [message({ attachments: [{ type: 'file', url: 'https://cdn.example.org/a.pdf' }] })] }
+    ).stdout;
+    expect(plain).not.toContain('fetch-file');
+  });
+
+  it('prints where the fetched file went', () => {
+    const out = renderResult({ kind: 'fetch-file', file: token }, { path: '/home/u/.fleetherd/attachments/ab12cd34-r.pdf', name: 'r.pdf', size: 3 }).stdout;
+    expect(out).toContain('path: /home/u/.fleetherd/attachments/ab12cd34-r.pdf');
+    expect(out).toContain('size: 3');
+  });
+});
+
 describe('runReverse', () => {
   it("dials the socket it was handed, with no gateway config under the agent's HOME", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-reverse-'));

@@ -3719,3 +3719,46 @@ describe('WebRoom: windowed sync, older message paging, and multiplexed topic li
     off();
   });
 });
+
+describe('a published file, for whoever acts from a topic', () => {
+  it('is found from the topic that shows it, the topics above it and below it, never from another', () => {
+    const { room, topic } = attached();
+    const child = room.topics.create('sub-task', topic).id;
+    const grandchild = room.topics.create('sub-sub-task', child).id;
+    const other = room.topics.create('elsewhere').id;
+    const url = room.publish('/work/report.pdf', 'report.pdf');
+    const token = url.slice('f/'.length);
+    room.post(child, { own: false, html: '', file: { name: 'report.pdf', url } }, '');
+
+    expect(room.publishedIn(child, token)).toMatchObject({ path: '/work/report.pdf', name: 'report.pdf' });
+    expect(room.publishedIn(topic, token)).toMatchObject({ path: '/work/report.pdf' });
+    expect(room.publishedIn(grandchild, token)).toMatchObject({ path: '/work/report.pdf' });
+    // Tokens are page-wide: holding one is not enough where nothing showed it.
+    expect(room.publishedIn(other, token)).toBeUndefined();
+    expect(room.publishedIn(child, 'a'.repeat(32))).toBeUndefined();
+    // An agent printing a token it learned elsewhere does not grant itself the file.
+    room.post(other, { own: false, html: `<p>f/${token}</p>` }, `f/${token}`);
+    expect(room.publishedIn(other, token)).toBeUndefined();
+    // A link the person pasted counts as shown there.
+    room.post(other, { own: true, html: '' }, `look at https://example.org/f/${token}`);
+    expect(room.publishedIn(other, token)).toMatchObject({ name: 'report.pdf' });
+  });
+
+  it('lists the files a message shows as its attachments, by their page links', () => {
+    const { room, topic } = attached();
+    room.useUploads({
+      save: (name) => ({ path: `/uploads/${name}`, ready: Promise.resolve() }),
+      copy: async (source) => source,
+      discard: () => {},
+    });
+    room.submit({ topic, text: 'see', files: [{ name: 'a&b.png', mime: 'image/png', data: 'AAAA' }] });
+    const url = room.publish('/work/out.csv', 'out.csv');
+    room.post(topic, { own: false, html: '', file: { name: 'out.csv', url } }, '');
+    room.post(topic, { own: false, html: '<p>no files</p>' }, 'no files');
+
+    const [mine, sent, plain] = room.history(topic, {});
+    expect(mine?.attachments).toEqual([{ type: 'image', url: expect.stringMatching(/^f\/[0-9a-f]{32}$/), name: 'a&b.png' }]);
+    expect(sent?.attachments).toEqual([{ type: 'file', url, name: 'out.csv' }]);
+    expect(plain?.attachments).toBeUndefined();
+  });
+});

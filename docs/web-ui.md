@@ -447,6 +447,15 @@ in the window's bar fetches the whole file. PDFs, office documents and other bin
 preview and stay downloads. Like the download link, preview works only until the daemon restarts;
 a message from before a restart keeps the plain download link.
 
+**An agent reading a file the page shows.** The page's file links (`…/f/<id>`) sit behind its
+login — and, deployed, behind whatever access proxy guards the page — so an agent that runs `curl`
+on one gets a login page. `fleetherd fetch-file <link>` has the gateway hand the file over instead,
+onto the agent's own machine (a host's agent gets it on that host), and prints where it went: by
+default the attachments directory, or `-o <path>`. It reaches only a file shown in that topic, a
+topic it sits under, or a sub-task it opened — one the agent sent there, a picture you sent, or a
+link you pasted into a message, never one an agent merely quoted — up to the attachment size limit
+(25 MB). Like the links themselves, it works until the daemon restarts.
+
 **Built for a bad connection.** Replies are sent when they settle rather than on
 every keystroke of the stream, everything on the wire is compressed, and a dropped
 connection resumes from where it left off instead of re-downloading the

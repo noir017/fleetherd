@@ -2768,6 +2768,44 @@ export class WebRoom {
   }
 
   /**
+   * The published file `token` names, for whoever acts from `topicId`: only when that topic, a
+   * topic it sits under, or one opened under it shows the file. Tokens are global to this page, so
+   * without this an agent holding any link (another topic's, a log line's) could read a file no
+   * conversation of its own showed.
+   */
+  publishedIn(topicId: string, token: string): Download | undefined {
+    const entry = this.downloads.get(token);
+    if (!entry) return undefined;
+    const seen = new Set<string>();
+    for (let t = this.parentOf(topicId); t !== undefined && !seen.has(t); t = this.parentOf(t)) {
+      seen.add(t);
+      if (this.shows(t, token)) return entry;
+    }
+    const queue = [topicId];
+    for (let t = queue.shift(); t !== undefined; t = queue.shift()) {
+      if (seen.has(t)) continue;
+      seen.add(t);
+      if (this.shows(t, token)) return entry;
+      queue.push(...this.childrenOf(t));
+    }
+    return undefined;
+  }
+
+  /**
+   * Whether a topic shows a published file: as a file the gateway posted there, or in a message the
+   * person wrote (a picture they sent, a link they pasted). Never by an agent's own text — an agent
+   * that printed a token it learned elsewhere would otherwise grant itself that file.
+   */
+  private shows(topicId: string, token: string): boolean {
+    const url = `f/${token}`;
+    for (const s of this.rooms.get(topicId)?.stored.values() ?? []) {
+      if (s.msg.file?.url === url) return true;
+      if (s.msg.own && (s.msg.html.includes(token) || s.text.includes(token))) return true;
+    }
+    return false;
+  }
+
+  /**
    * Where the page fetches a published file rendered for reading: the same token, under the route
    * that renders it (`server.ts` `view`) instead of the one that hands over the bytes. Here because
    * this is where `f/<token>` is minted.
@@ -3013,14 +3051,18 @@ export class WebRoom {
     const cut = opts.before ? all.findIndex((s) => s.msg.id === opts.before) : -1;
     const upto = cut >= 0 ? all.slice(0, cut) : all;
     const limited = opts.limit !== undefined ? upto.slice(-opts.limit) : upto;
-    return limited.map((s) => ({
-      conversation: this.conversation(topicId),
-      platformType: 'webui',
-      messageId: s.msg.id,
-      content: s.msg.kind === 'tools' ? withoutThoughts(s.text) : s.text,
-      timestamp: s.msg.at,
-      authorIsBot: !s.msg.own,
-    }));
+    return limited.map((s) => {
+      const attachments = publishedFiles(s.msg);
+      return {
+        conversation: this.conversation(topicId),
+        platformType: 'webui',
+        messageId: s.msg.id,
+        content: s.msg.kind === 'tools' ? withoutThoughts(s.text) : s.text,
+        timestamp: s.msg.at,
+        authorIsBot: !s.msg.own,
+        ...(attachments.length ? { attachments } : {}),
+      };
+    });
   }
 
   // ── Internals ──────────────────────────────────────────────────────────────
@@ -3276,6 +3318,28 @@ export function inlineImageType(name: string): string | undefined {
     default:
       return undefined;
   }
+}
+
+const UNESCAPES: Readonly<Record<string, string>> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
+
+/** `escapeHtml` undone, for a name read back out of html this file wrote. */
+function unescapeHtml(text: string): string {
+  return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNESCAPES[e] ?? e);
+}
+
+/**
+ * The files a message shows, as `fetch-messages` lists attachments: the one an agent sent, and the
+ * pictures the person sent (`keepPictures`, drawn by `renderBody` as `img.shot`). Their URLs are the
+ * page-relative `f/<token>` the page itself uses — reachable only through the page's login, which is
+ * why `fetch-file` exists.
+ */
+function publishedFiles(msg: WebMessage): NonNullable<InboundMessage['attachments']> {
+  const out: NonNullable<InboundMessage['attachments']> = [];
+  if (msg.file) out.push({ type: msg.file.image ? 'image' : 'file', url: msg.file.url, name: msg.file.name });
+  for (const m of msg.html.matchAll(/<img class="shot" src="(f\/[0-9a-f]{32})" alt="([^"]*)"/g)) {
+    out.push({ type: 'image', url: m[1]!, name: unescapeHtml(m[2]!) });
+  }
+  return out;
 }
 
 /** A browser upload, as the attachment pipeline wants it. */

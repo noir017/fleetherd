@@ -41,10 +41,20 @@ export interface McpTool {
   _meta?: Record<string, unknown>;
 }
 
+/**
+ * A content block after a call's text: more text, or a file embedded whole — its contents as text,
+ * or base64 in `blob` (the spec's EmbeddedResource).
+ */
+export type McpContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'resource'; resource: { uri: string; mimeType: string } & ({ text: string } | { blob: string }) };
+
 /** A tool call's answer: text for the model, flagged when the call did not happen. */
 export interface McpToolText {
   text: string;
   isError?: boolean;
+  /** Blocks after `text`, in order. */
+  more?: McpContentBlock[];
 }
 
 /** What one server offers. */
@@ -121,7 +131,8 @@ async function dispatch(method: string, params: unknown, server: McpServer): Pro
       const p = (params ?? {}) as { name?: unknown; arguments?: unknown };
       const answer = typeof p.name === 'string' ? await server.callTool(p.name, p.arguments) : undefined;
       if (!answer) return { error: { code: INVALID_PARAMS, message: `Unknown tool: ${String(p.name)}` } };
-      return { ok: { content: [{ type: 'text', text: answer.text }], ...(answer.isError ? { isError: true } : {}) } };
+      const content = [{ type: 'text', text: answer.text }, ...(answer.more ?? [])];
+      return { ok: { content, ...(answer.isError ? { isError: true } : {}) } };
     }
     default:
       return { error: { code: METHOD_NOT_FOUND, message: `Method not found: ${method}` } };

@@ -18,6 +18,7 @@ import type { BackgroundTaskOutput, BackgroundTasksView, PermissionAnswer, Sessi
 import type { AgentDef, Config } from '../config/schema.js';
 import type { HarnessQuota } from './harness/profile.js';
 import { findAgent } from '../config/schema.js';
+import { callerToolsFor } from '../config/mcp-callers.js';
 import { localeOf, type Locale } from '../core/i18n/index.js';
 import { tRuntime } from '../core/i18n/runtime.js';
 import { asksPerson } from '../core/permission-levels.js';
@@ -267,7 +268,8 @@ export function createAcpAgentFactory(
           opts.redial,
           locale,
           opts.clock,
-          () => cfg.projectInstructions
+          () => cfg.projectInstructions,
+          () => callerToolsFor(def.id, cfg.mcp)
         );
         sessions.set(sessionId, s);
       }
@@ -300,7 +302,8 @@ export function createAcpAgentFactory(
         opts.redial,
         locale,
         opts.clock,
-        () => cfg.projectInstructions
+        () => cfg.projectInstructions,
+        () => callerToolsFor(def.id, cfg.mcp)
       );
       try {
         await candidate.forkFrom(input);
@@ -409,7 +412,8 @@ class AcpSession implements AgentSession {
     private readonly redialTiming?: RedialTiming,
     private readonly locale: Locale = 'en',
     private readonly clock: AcpClock = REAL_CLOCK,
-    private readonly projectInstructions?: () => readonly string[] | undefined
+    private readonly projectInstructions?: () => readonly string[] | undefined,
+    private readonly externalTools: () => ReadonlySet<string> = () => new Set()
   ) {
     this.conversationId = conversationId;
     this.cwd = resolveConversationCwd(def, conversationId, store);
@@ -746,6 +750,7 @@ class AcpSession implements AgentSession {
       topic,
       projectInstructions: this.projectInstructions?.(),
       provisions,
+      tools: this.externalTools(),
       onRelayHeaders: this.def.quotaAccountHeader ? (h) => this.agyMeter.observeRelayHeaders(h) : undefined,
     });
     this.proc = child;
@@ -1257,7 +1262,7 @@ class AcpSession implements AgentSession {
     watchdog.rearm();
 
     const promptId = this.resume.promptId ? input.promptId : undefined;
-    const original = buildTurnPromptInput(this.def, input, (i) => this.blocksOf(i), promptId);
+    const original = buildTurnPromptInput(this.def, input, (i) => this.blocksOf(i), promptId, this.externalTools());
     let next = { blocks: original, pickingUp: false };
     try {
       for (;;) {

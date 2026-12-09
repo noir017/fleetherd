@@ -115,10 +115,16 @@ describe('what a connect agent is told in initialize', () => {
       agents: [{ id: 'web', harness: 'custom', connect }],
       routing: { default: 'web', pipeline: [] },
     }).agents[0]!;
-    const meta = await connectMeta(def, connect, undefined, allProvisions);
+    const meta = await connectMeta(def, connect, undefined, allProvisions, { tools: new Set(['skills']) });
     expect((meta['fleetherd'] as Record<string, unknown>)['skills']).toEqual([
       { name: 'server-ops', description: 'Use when operating servers over SSH' },
     ]);
+    // No caller gives it `skills`: it is not told of skills it could only read through that tool.
+    const bare = await connectMeta(def, connect, undefined, allProvisions, { topic: 'web:main/0123abcd', tools: new Set(['tasks']) });
+    expect((bare['fleetherd'] as Record<string, unknown>)['skills']).toBeUndefined();
+    expect((bare['fleetherd'] as Record<string, unknown>)['topic']).toBe('web:main/0123abcd');
+    const none = await connectMeta(def, connect, undefined, allProvisions, { topic: 'web:main/0123abcd' });
+    expect(Object.keys(none['fleetherd'] as Record<string, unknown>)).toEqual(['host']);
   });
 
   it('matches the pre-provision connectMeta output verbatim across token/instructions/skills/topic combinations and over-limit instructions', async () => {
@@ -204,7 +210,7 @@ describe('what a connect agent is told in initialize', () => {
       process.env.FLEETHERD_CONFIG_DIR = configDir;
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       try {
-        const actual = await connectMeta(def, connect, place, allProvisions, opts.topic);
+        const actual = await connectMeta(def, connect, place, allProvisions, { topic: opts.topic, tools: new Set(['skills', 'tasks']) });
         const expected = await legacyConnectMeta(def, connect, place, opts.topic, opts.withToken ? 'tok-123' : undefined);
         expect(actual).toEqual(expected);
         expect(Object.keys(actual['fleetherd'] as Record<string, unknown>)).toEqual(
@@ -256,8 +262,9 @@ describe('the config of a connect agent', () => {
 });
 
 /** An ACP agent on a port: answers initialize, session/new and prompts; a prompt saying `slow` waits for a cancel. */
-async function fakeAgent(): Promise<{ port: number; heard: string[]; meta: () => unknown; closed: Promise<void> }> {
+async function fakeAgent(): Promise<{ port: number; heard: string[]; prompts: string[]; meta: () => unknown; closed: Promise<void> }> {
   const heard: string[] = [];
+  const prompts: string[] = [];
   let meta: unknown;
   let closed!: () => void;
   const done = new Promise<void>((r) => (closed = r));
@@ -278,6 +285,7 @@ async function fakeAgent(): Promise<{ port: number; heard: string[]; meta: () =>
           send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1' } });
         } else if (msg.method === 'session/prompt') {
           const words = JSON.stringify(msg.params?.['prompt']);
+          prompts.push(words);
           if (words.includes('slow')) pending.set('s1', msg.id!);
           else send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
         } else if (msg.method === 'session/cancel') {
@@ -292,7 +300,7 @@ async function fakeAgent(): Promise<{ port: number; heard: string[]; meta: () =>
       closed();
     });
   });
-  return { port, heard, meta: () => meta, closed: done };
+  return { port, heard, prompts, meta: () => meta, closed: done };
 }
 
 const quiet: AgentStreamHandlers = { onText: () => {}, onToolStart: () => {}, onToolFinish: () => {}, onSegmentBreak: () => {} };
@@ -305,9 +313,10 @@ describe('a connect agent as a conversation', () => {
     const agent = await fakeAgent();
     const dir = makeTempDir('fh-connect-');
     const cfg: Config = parseConfig({
-      platforms: { discord: { type: 'discord', token: 't' } },
+      platforms: { web: { type: 'webui', token: 'a'.repeat(32) } },
       agents: [{ id: 'web', harness: 'custom', cwd: dir, connect: { url: `tcp://127.0.0.1:${agent.port}`, meta: { wad: { site: 'x', profile: 'p' } } } }],
       routing: { default: 'web', pipeline: [] },
+      mcp: { callers: [{ name: 'proxy', tokenEnv: 'PROXY_TOKEN', tools: ['tasks'], agents: ['web'] }] },
     });
     const store = { agentSession: () => undefined, setAgentSession: () => {}, conversationCwd: () => undefined } as unknown as Parameters<
       typeof createAcpAgentFactory
@@ -326,6 +335,7 @@ describe('a connect agent as a conversation', () => {
       wad: { site: 'x', profile: 'p' },
       fleetherd: { host: hostname(), instructions: 'x', topic: 'web:main/3a9f0c12' },
     });
+    expect(agent.prompts[0]).toContain('"topic":"web:main/3a9f0c12"');
 
     // End agent: the turn is interrupted (a session/cancel), and the session disposed at once.
     const turn = session.runTurn({ prompt: 'slow work', sessionToken: 'tok' }, quiet);
@@ -336,5 +346,25 @@ describe('a connect agent as a conversation', () => {
     await turn.catch(() => {});
     await agent.closed;
     expect(agent.heard).toEqual(['initialize', 'session/new', 'session/prompt', 'session/prompt', 'session/cancel', 'EOF']);
+  });
+
+  it('tells an agent no caller lists nothing of the tasks tool: no topic in initialize or on the prompt', async () => {
+    const agent = await fakeAgent();
+    const dir = makeTempDir('fh-connect-');
+    const cfg: Config = parseConfig({
+      platforms: { web: { type: 'webui', token: 'a'.repeat(32) } },
+      agents: [{ id: 'muse', harness: 'custom', cwd: dir, connect: { url: `tcp://127.0.0.1:${agent.port}` } }],
+      routing: { default: 'muse', pipeline: [] },
+      mcp: { callers: [{ name: 'proxy', tokenEnv: 'PROXY_TOKEN', tools: ['tasks', 'skills'], agents: ['gwt'] }] },
+    });
+    const store = { agentSession: () => undefined, setAgentSession: () => {}, conversationCwd: () => undefined } as unknown as Parameters<
+      typeof createAcpAgentFactory
+    >[2];
+    const session = createAcpAgentFactory(cfg, join(dir, 'ipc.sock'), store, { provisions: [] }).getOrCreate('conv#2', 'muse');
+    live = session;
+    await session.runTurn({ prompt: 'hi', sessionToken: 'tok', topic: 'web:main/3a9f0c12' }, quiet);
+    expect(agent.meta()).toEqual({ fleetherd: { host: hostname() } });
+    expect(agent.prompts).toHaveLength(1);
+    expect(agent.prompts[0]).not.toContain('3a9f0c12');
   });
 });
