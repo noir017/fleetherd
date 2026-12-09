@@ -213,6 +213,60 @@ describe('workbench/dock/group (EditorGroup)', () => {
 
     group.dispose();
   });
+
+  it('keeps the tab strip scrolled across header rebuilds and reveals a newly active tab once', () => {
+    // jsdom lays nothing out: a 100px strip holding 80px tabs side by side, shifted by its scrollLeft.
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const strip = this.closest<HTMLElement>('.wb-tab-strip');
+      if (this === strip) return { left: 0, right: 100 } as DOMRect;
+      const index = Number((this as HTMLElement).dataset.tabIndex ?? 0);
+      const left = index * 80 - (strip?.scrollLeft ?? 0);
+      return { left, right: left + 80 } as DOMRect;
+    });
+    const group = new EditorGroup({ id: 'g1', doc: document });
+    document.body.appendChild(group.element);
+    const strip = () => group.headerElement.querySelector<HTMLElement>('.wb-tab-strip')!;
+    try {
+      for (const id of ['a', 'b', 'c']) {
+        group.addPanel({ id, componentName: 'editor:file', component: createStubComponent(id).component, title: id });
+      }
+      // The tab just opened lies past the strip's right edge.
+      expect(strip().scrollLeft).toBe(140);
+
+      // A badge rebuilds the strip; where the person scrolled it stays, the active tab is not pulled back.
+      strip().scrollLeft = 0;
+      group.setBadge('c', 1);
+      expect(strip().scrollLeft).toBe(0);
+      strip().scrollLeft = 30;
+      group.setBadge('c', 2);
+      expect(strip().scrollLeft).toBe(30);
+
+      // Switching to a tab cut off on the left brings its start into view.
+      group.setActivePanel('a');
+      expect(strip().scrollLeft).toBe(0);
+
+      // A new width (a window narrowed, a phone turned) can cut the active tab off again; a new height cannot.
+      group.setActivePanel('c');
+      group.layout(400, 300);
+      strip().scrollLeft = 0;
+      group.layout(400, 200);
+      expect(strip().scrollLeft).toBe(0);
+      group.layout(300, 200);
+      expect(strip().scrollLeft).toBe(140);
+
+      // A phone's drawer lays the editor out at width 0 and back: the width never changed.
+      strip().scrollLeft = 0;
+      group.layout(0, 200);
+      group.layout(300, 200);
+      expect(strip().scrollLeft).toBe(0);
+    } finally {
+      group.dispose();
+      group.element.remove();
+      width.mockRestore();
+      rect.mockRestore();
+    }
+  });
 });
 
 describe('workbench/dock/gridview (GridView DOM controller)', () => {

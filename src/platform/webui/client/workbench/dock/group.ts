@@ -155,6 +155,7 @@ export class EditorGroup implements Disposable {
 
   private _panels: ManagedPanel[] = [];
   private _activePanelId: string | undefined;
+  private _revealedPanelId: string | undefined;
   private _active = false;
   private _visible = true;
   private _width = 0;
@@ -308,9 +309,12 @@ export class EditorGroup implements Disposable {
   layout(width: number, height: number): void {
     const nextW = Math.max(0, Math.round(width));
     const nextH = Math.max(0, Math.round(height));
+    // A phone lays the editor out at width 0 while a drawer covers it; that is no new width.
+    if (nextW > 0 && this._width > 0 && nextW !== this._width) this._revealedPanelId = undefined;
     this._width = nextW;
     this._height = nextH;
     this._notifyDimensions();
+    this._revealActiveTab();
   }
 
   addPanel(options: EditorGroupAddPanelOptions): PanelRef {
@@ -618,6 +622,8 @@ export class EditorGroup implements Disposable {
 
   private _renderHeader(): void {
     this._headerDisposables.clear();
+    // The strip is rebuilt on every change (a badge, a title), and it is what scrolls.
+    const scrolled = this.headerElement.querySelector<HTMLElement>('.wb-tab-strip')?.scrollLeft ?? 0;
     const multi = this._panels.length >= 2;
     const showTabBar = multi || (this._alwaysShowTabs && this._panels.length >= 1);
     this.headerElement.classList.toggle('wb-single-tab', !multi);
@@ -644,7 +650,7 @@ export class EditorGroup implements Disposable {
       return;
     }
 
-    this._renderMultiTabStrip();
+    this._renderMultiTabStrip(scrolled);
   }
 
   private _renderDefaultSingleHeader(panel: ManagedPanel | undefined): void {
@@ -662,7 +668,7 @@ export class EditorGroup implements Disposable {
     }
   }
 
-  private _renderMultiTabStrip(): void {
+  private _renderMultiTabStrip(scrollLeft: number): void {
     const menuBtn = this._doc.createElement('button');
     menuBtn.type = 'button';
     menuBtn.className = 'wb-icon-btn wb-group-mobile-menu';
@@ -683,6 +689,25 @@ export class EditorGroup implements Disposable {
     }
     this.headerElement.appendChild(strip);
     this._renderHeaderEnd?.(this.headerElement, this.id);
+    if (scrollLeft) strip.scrollLeft = scrollLeft;
+    this._revealActiveTab();
+  }
+
+  /** Scrolls a newly active tab into the strip's view once, so the person's own scrolling is left alone. */
+  private _revealActiveTab(): void {
+    if (this._revealedPanelId === this._activePanelId) return;
+    const strip = this.headerElement.querySelector<HTMLElement>('.wb-tab-strip');
+    // Not laid out yet (hidden, or still being built): layout() tries again.
+    if (!strip || strip.clientWidth === 0) return;
+    const tab = Array.from(strip.querySelectorAll<HTMLElement>('.wb-tab[data-panel-id]')).find(
+      (el) => el.dataset.panelId === this._activePanelId,
+    );
+    if (!tab) return;
+    this._revealedPanelId = this._activePanelId;
+    const s = strip.getBoundingClientRect();
+    const t = tab.getBoundingClientRect();
+    if (t.left < s.left) strip.scrollLeft -= s.left - t.left;
+    else if (t.right > s.right) strip.scrollLeft += Math.min(t.right - s.right, t.left - s.left);
   }
 
   private _createTabElement(panel: ManagedPanel, index: number, strip: HTMLElement): HTMLButtonElement {
