@@ -219,4 +219,33 @@ describe('loadProjectContext', () => {
     expect(remoteCtx).toContain('`/srv/repo/AGENTS.md` is 40.0 KiB (exceeds 32 KiB inline limit)');
     expect(readFile).not.toHaveBeenCalled();
   });
+
+  it('summarizes .mcp.json servers without leaking credentials', async () => {
+    const root = makeTempDir('proj-mcp-');
+    writeFileSync(
+      join(root, '.mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          alpha: { type: 'http', url: 'https://example.invalid/mcp', headers: { Authorization: 'Bearer top-secret-token' } },
+          beta: { command: 'node', args: ['server.js'], env: { API_KEY: 'super-secret-key' } },
+        },
+      }),
+      'utf8',
+    );
+
+    const ctx = await loadProjectContext({ def: baseDef(), cwd: root, place: undefined });
+    expect(ctx).toContain('# Project MCP Servers');
+    expect(ctx).toContain('`alpha` (http), `beta` (stdio)');
+    expect(ctx).toContain('project_mcp');
+    expect(ctx).not.toContain('top-secret-token');
+    expect(ctx).not.toContain('super-secret-key');
+    expect(ctx).not.toContain('example.invalid');
+  });
+
+  it('ignores malformed or empty .mcp.json silently', async () => {
+    const root = makeTempDir('proj-mcp-bad-');
+    writeFileSync(join(root, '.mcp.json'), '{not valid json', 'utf8');
+    const ctx = await loadProjectContext({ def: baseDef(), cwd: root, place: undefined });
+    expect(ctx).toBeUndefined();
+  });
 });

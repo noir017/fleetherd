@@ -170,6 +170,59 @@ function formatOversizeNote(label: string, fullPath: string, size: number): stri
   return `## ${label}\n\nNote: \`${fullPath}\` is ${kib} KiB (exceeds 32 KiB inline limit); read it in full with your remote tools before acting.`;
 }
 
+interface ProjectMCPEntry {
+  name: string;
+  transport: string;
+}
+
+function parseProjectMCPServers(raw: string): ProjectMCPEntry[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+  const servers = (parsed as Record<string, unknown>)['mcpServers'];
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return [];
+  const out: ProjectMCPEntry[] = [];
+  for (const [name, cfg] of Object.entries(servers as Record<string, unknown>)) {
+    if (!name.trim() || !cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+    const rec = cfg as Record<string, unknown>;
+    const rawType = typeof rec['type'] === 'string' ? rec['type'].trim().toLowerCase() : '';
+    let transport = rawType;
+    if (!transport) {
+      if (typeof rec['url'] === 'string' && rec['url'].trim()) transport = 'http';
+      else if (typeof rec['command'] === 'string' && rec['command'].trim()) transport = 'stdio';
+      else transport = 'unknown';
+    } else if (transport === 'streamable-http' || transport === 'streamable_http') {
+      transport = 'http';
+    }
+    out.push({ name, transport });
+  }
+  return out;
+}
+
+async function loadProjectMCPSection(
+  dirs: readonly string[],
+  place: ProjectFileReader | undefined,
+): Promise<string | undefined> {
+  // Walk from closest directory (cwd) outward so a nested .mcp.json takes precedence.
+  for (let i = dirs.length - 1; i >= 0; i--) {
+    const res = await readProjectFile(dirs[i]!, '.mcp.json', place);
+    if (res.kind !== 'ok') continue;
+    const entries = parseProjectMCPServers(res.text);
+    if (entries.length === 0) return undefined;
+    const list = entries.map((e) => `\`${e.name}\` (${e.transport})`).join(', ');
+    return (
+      `# Project MCP Servers\n\n` +
+      `\`.mcp.json\` defines: ${list}.\n` +
+      `If these tools are not natively mounted, use \`project_mcp\` (\`action\`: \`list\` / \`schema\` / \`call\`, with \`workdir\`).`
+    );
+  }
+  return undefined;
+}
+
 export async function loadProjectContext(opts: {
   def: AgentDef;
   cwd: string;
@@ -214,6 +267,8 @@ export async function loadProjectContext(opts: {
 
   const parts: string[] = [];
   if (bodies.length > 0) parts.push(`# Project Local Instructions\n\n${bodies.join('\n\n')}`);
+  const mcpSection = await loadProjectMCPSection(dirs, opts.place);
+  if (mcpSection) parts.push(mcpSection);
   const skillSections = resolvePreloadedSkills(opts.def, skillNames, opts.skillsDir);
   if (skillSections.length > 0) parts.push(`# Preloaded Skills\n\n${skillSections.join('\n\n')}`);
   if (parts.length === 0) return undefined;
