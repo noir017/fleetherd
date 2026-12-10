@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.79.0] - 2026-12-10
+
 ### Added
 
 - **Web UI: an index of initials beside the Scheduled list.** With tasks grouped by tag, a long list
