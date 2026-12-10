@@ -654,7 +654,8 @@ export interface FilesPanelConflict {
 
 export type FilesPanelError = { ok: false; error: string };
 
-export type FilesPanelListResult = ({ ok: true } & FilesPanelListing) | FilesPanelError;
+/** `isFile`: the path is a file, so the page opens it instead of failing a jump to it. */
+export type FilesPanelListResult = ({ ok: true } & FilesPanelListing) | (FilesPanelError & { isFile?: true });
 export type FilesPanelReadResult = ({ ok: true } & FilesPanelFile) | FilesPanelError;
 export type FilesPanelWriteResult =
   | { ok: true; mtimeMs: number; size: number; sha256: string }
