@@ -19,6 +19,8 @@ export const en = {
   'common.copyFailed': 'Could not copy',
   'common.download': 'Download',
   'common.loading': 'Loading…',
+  'common.indexBar': 'Jump by initial',
+  'common.indexJump': 'Jump to {key}',
   'common.on': 'on',
   'common.off': 'off',
   'common.onCap': 'On',

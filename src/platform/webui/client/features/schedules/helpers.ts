@@ -8,7 +8,14 @@ import type {
 } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import type { ScheduleTargetRequest } from '../../../protocol.js';
-import type { FilterBarGroup, FilterBarOption, FilterBarState } from '../../components/index.js';
+import {
+  compareIndexLabels,
+  type FilterBarGroup,
+  type FilterBarOption,
+  type FilterBarState,
+  INDEX_OTHER_KEY,
+  indexKeyOf,
+} from '../../components/index.js';
 import { type MessageKey, t as tr } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
 import { splitTitle } from '../topics/tree.js';
@@ -56,6 +63,8 @@ export type TaskGroupBy = 'tag' | 'kind' | 'agent' | 'none';
 export interface TaskGroup {
   readonly key: string;
   readonly label: string;
+  /** The group's letter on the index bar; tail groups (uncategorized, ended) sit under '#'. */
+  readonly indexKey: string;
   readonly items: SchedulePanelTask[];
   failing: number;
   readonly ended: boolean;
@@ -350,7 +359,14 @@ export function groupTasks(tasks: readonly SchedulePanelTask[], groupBy: TaskGro
   }
   const ended: TaskGroup | null =
     endedItems.length > 0
-      ? { key: 'ended', label: tr('sched.groupEnded'), items: endedItems, failing: endedFailing, ended: true }
+      ? {
+          key: 'ended',
+          label: tr('sched.groupEnded'),
+          indexKey: INDEX_OTHER_KEY,
+          items: endedItems,
+          failing: endedFailing,
+          ended: true,
+        }
       : null;
   if (groupBy === 'none') {
     return { flat: live, groups: [], ended };
@@ -361,14 +377,21 @@ export function groupTasks(tasks: readonly SchedulePanelTask[], groupBy: TaskGro
     const meta = taskGroupMeta(t, groupBy);
     let group: TaskGroup | null | undefined = meta.tail ? tail : named.get(meta.key);
     if (!group) {
-      group = { key: meta.key, label: meta.label, items: [], failing: 0, ended: false };
+      group = {
+        key: meta.key,
+        label: meta.label,
+        indexKey: meta.tail ? INDEX_OTHER_KEY : indexKeyOf(meta.label),
+        items: [],
+        failing: 0,
+        ended: false,
+      };
       if (meta.tail) tail = group;
       else named.set(meta.key, group);
     }
     group.items.push(t);
     if (taskFailStreak(t) >= 1) group.failing++;
   }
-  const groups = Array.from(named.values()).sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  const groups = Array.from(named.values()).sort((a, b) => compareIndexLabels(a.label, b.label));
   if (tail) groups.push(tail);
   return { flat: [], groups, ended };
 }

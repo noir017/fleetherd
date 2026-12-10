@@ -21,6 +21,8 @@ export const zhCN = {
   'common.copyFailed': '复制失败',
   'common.download': '下载',
   'common.loading': '加载中…',
+  'common.indexBar': '按首字母定位',
+  'common.indexJump': '跳到 {key}',
   'common.on': '开',
   'common.off': '关',
   'common.onCap': '开',

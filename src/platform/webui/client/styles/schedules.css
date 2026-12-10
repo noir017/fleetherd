@@ -208,7 +208,8 @@
 .fh-search-input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--fh-fg-hi);font:inherit;font-size:var(--fh-fs-ui);padding:0}
 .fh-search-input::placeholder{color:var(--fh-placeholder)}
 .fh-schedules-notice{padding:6px 10px 0;flex:none}
-.fh-schedules-body{flex:1;min-height:0;overflow-y:auto;padding:2px 0 8px}
+.fh-schedules-main{flex:1;min-height:0;display:flex}
+.fh-schedules-body{flex:1;min-width:0;min-height:0;overflow-y:auto;padding:2px 0 8px}
 .fh-schedules-task-list,.fh-schedules-session-list{display:flex;flex-direction:column}
 .fh-schedules-session-list.wb-topics-list{flex:none;overflow-y:visible;padding:0;contain:none}
 .wb-root[data-wb-mode="mobile"] .fh-schedules-session-list.wb-topics-list{padding:0}
@@ -233,12 +234,12 @@
 .fh-schedules-view .sched-row .topic-sub{display:flex;align-items:center;gap:6px;min-width:0;color:var(--fh-fg-dim);font-size:var(--fh-fs-xs)}
 .fh-schedules-view .sched-row .sched-line{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sched-fail-badge{flex:none;font-size:var(--fh-fs-2xs);font-weight:600;line-height:1.4;padding:0 5px;border-radius:3px;background:var(--fh-diff-del,var(--err-bg));color:var(--fh-err,var(--err));white-space:nowrap}
-.sched-spark{flex:none;display:inline-flex;align-items:center;gap:2px;height:10px}
-.sched-spark-bar{display:inline-block;width:4px;height:10px;border-radius:1.5px;background:var(--fh-fg-dim,var(--dim))}
-.sched-spark-bar.is-ok{background:var(--fh-ok,var(--ok))}
-.sched-spark-bar.is-failed{background:var(--fh-err,var(--err))}
-.sched-spark-bar.is-interrupted,.sched-spark-bar.is-missed{background:var(--fh-warn,var(--warn))}
-.sched-spark-bar.is-skipped{background:var(--fh-fg-dim,var(--dim));opacity:.65}
+/* Healthy runs stay grey so a row of them reads as background; only a run that went wrong takes colour. */
+.sched-spark{flex:none;display:inline-flex;align-items:flex-end;gap:1px;height:8px}
+.sched-spark-bar{display:inline-block;width:3px;height:8px;border-radius:1px;background:var(--fh-fg-dim,var(--dim));opacity:.4}
+.sched-spark-bar.is-failed{background:var(--fh-err,var(--err));opacity:1}
+.sched-spark-bar.is-interrupted,.sched-spark-bar.is-missed{background:var(--fh-warn,var(--warn));opacity:1}
+.sched-spark-bar.is-skipped{height:4px}
 .fh-schedules-view .sched-row-age{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);white-space:nowrap;flex:none}
 .fh-schedules-view .sched-row-age.is-running{color:var(--fh-running);font-weight:500}
 .fh-schedules-view .sched-row .topic-more{width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:3px;background:transparent;color:var(--fh-fg-dim);cursor:pointer;padding:0}

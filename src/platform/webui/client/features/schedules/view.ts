@@ -6,10 +6,12 @@ import { DisposableStore } from '../../base/lifecycle.js';
 import {
   createActionBar,
   createFilterBar,
+  createIndexBar,
   createMenu,
   createSidebarActionBarHost,
   type ActionBarController,
   type ActionItem,
+  type IndexBarController,
   type MenuEntry,
   renderNotice,
   renderStatusDot,
@@ -233,7 +235,11 @@ function renderTaskGroup(
   renderRow: (task: SchedulePanelTask) => TemplateResult,
 ): TemplateResult {
   const id = `task-g-${g.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-  return html`<div class=${`sess-group task-group${g.ended ? ' is-ended' : ''}`} data-task-group=${g.key}>
+  return html`<div
+    class=${`sess-group task-group${g.ended ? ' is-ended' : ''}`}
+    data-task-group=${g.key}
+    data-index-key=${g.indexKey}
+  >
     <button
       type="button"
       class="sess-group-head"
@@ -275,6 +281,7 @@ class SchedulesView implements SchedulesViewController {
   private readonly _sessSearchInput: HTMLInputElement;
   private readonly _noticeHost: HTMLElement;
   private readonly _listHost: HTMLElement;
+  private readonly _indexBar: IndexBarController | null;
   private readonly _actionBar: ActionBarController;
   private readonly _menu: ReturnType<typeof createMenu>;
   private readonly _filterBar: ReturnType<typeof createFilterBar>;
@@ -330,11 +337,16 @@ class SchedulesView implements SchedulesViewController {
     this._listHost.className = 'fh-schedules-body';
     this._filterHost.hidden = subtab !== 'tasks';
     this._sessSearchHost.hidden = subtab !== 'sessions';
+    const main = this._doc.createElement('div');
+    main.className = 'fh-schedules-main';
+    main.appendChild(this._listHost);
+    this._indexBar = subtab === 'tasks' ? this._createIndexBar() : null;
+    if (this._indexBar) main.appendChild(this._indexBar.el);
     this.element.append(
       this._filterHost,
       this._sessSearchHost,
       this._noticeHost,
-      this._listHost,
+      main,
     );
 
     this._actionBar = createActionBar(
@@ -463,6 +475,7 @@ class SchedulesView implements SchedulesViewController {
       },
     );
     this._paint();
+    this._indexBar?.refresh();
     this._topicRows.paintAges();
   }
 
@@ -588,6 +601,7 @@ class SchedulesView implements SchedulesViewController {
     if (snap.tasks === null) {
       this._filterBar.setCounts(0, 0);
       render(html`<div class="sched-empty">${tr('common.loading')}</div>`, this._listHost);
+      this._indexBar?.setKeys([]);
       this._syncOpenMenu();
       return;
     }
@@ -601,6 +615,7 @@ class SchedulesView implements SchedulesViewController {
         html`<div class="sched-empty">${snap.enabled ? tr('sched.noTasksEnabled') : tr('sched.noTasksDisabled')}</div>`,
         this._listHost,
       );
+      this._indexBar?.setKeys([]);
       this._syncOpenMenu();
       return;
     }
@@ -614,6 +629,7 @@ class SchedulesView implements SchedulesViewController {
         </div>`,
         this._listHost,
       );
+      this._indexBar?.setKeys([]);
       this._syncOpenMenu();
       return;
     }
@@ -676,7 +692,21 @@ class SchedulesView implements SchedulesViewController {
       </div>`,
       this._listHost,
     );
+    this._indexBar?.setKeys([...grouped.groups, ...(grouped.ended ? [grouped.ended] : [])].map((g) => g.indexKey));
     this._syncOpenMenu();
+  }
+
+  private _createIndexBar(): IndexBarController {
+    const bar = createIndexBar(
+      {
+        scroller: this._listHost,
+        resolveTarget: (key) =>
+          this._listHost.querySelector<HTMLElement>(`.task-group[data-index-key="${escapeAttrValue(key)}"]`),
+      },
+      this._doc,
+    );
+    this._disposables.add(bar);
+    return bar;
   }
 
   private _syncOpenMenu(): void {

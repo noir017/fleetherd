@@ -84,6 +84,16 @@ export {
 } from './form/index.js';
 
 export {
+  compareIndexLabels,
+  createIndexBar,
+  INDEX_OTHER_KEY,
+  indexKeyOf,
+  scrollToIndexTarget,
+  type IndexBarController,
+  type IndexBarOptions,
+} from './indexbar/index.js';
+
+export {
   createList,
   type ListController,
   type ListGroup,
