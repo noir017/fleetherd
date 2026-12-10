@@ -87,11 +87,12 @@
 .fh-files-header{flex:none;display:flex;flex-direction:column;gap:6px;padding:8px 12px;border-bottom:1px solid var(--fh-line);background:var(--fh-bg-side)}
 .fh-files-search-host{display:flex;flex-direction:column;gap:6px}
 .fh-files-search-host:empty{display:none}
-/* The top row is the machine's: its actions go up to the part's title bar (or, where there is none,
-   the fallback beside it), so a real host id is read whole rather than cut to a letter. */
+/* The top row: the machine (room for a real host id, ~16 characters), then pin and places. New,
+   terminal and refresh go up to the part's title bar (or, where there is none, the row's end). */
 .fh-files-head-top{display:flex;align-items:center;gap:6px;min-width:0}
 .fh-files-head-top[hidden],.fh-files-head-fallback[hidden]{display:none}
-.fh-files-machine-host{flex:1 1 auto;min-width:0;display:flex}
+.fh-files-machine-host{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:4px}
+.fh-files-row-acts{flex:none}
 .fh-files-head-fallback{flex:none;display:flex}
 .fh-files-machine-wrap{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}
 .fh-files-machine{flex:1 1 auto;min-width:min(16ch,100%);max-width:100%;padding:2px 6px;border:1px solid transparent;border-radius:var(--fh-radius-ctrl);font-size:var(--fh-fs-sm);font-weight:600;color:var(--fh-fg-hi)}
@@ -99,7 +100,7 @@
 .fh-files-machine[disabled]{opacity:1;cursor:default}
 .fh-files-machine-dot{flex:none}
 .fh-files-head-acts{flex:none}
-.fh-files-head-acts [data-action-id="pin"].is-active{color:var(--fh-accent)}
+.fh-files-row-acts [data-action-id="pin"].is-active{color:var(--fh-accent)}
 /* A place on another machine says which, as a small tag at the end of its row. */
 .fh-files-menu .fh-menu-kbd{margin-left:auto;padding:0 5px;border:1px solid var(--fh-line);border-radius:3px;background:none;font:inherit;font-size:var(--fh-fs-2xs);color:var(--fh-fg-dim);max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* The path bar: a breadcrumb that turns, in place, into a field with directory completion. */
@@ -177,7 +178,7 @@
 @media (max-width:640px){
   .fh-files-header{padding:12px 16px 8px;background:var(--fh-bg);border-bottom:0}
   .fh-files-machine{font-size:var(--fh-fs-body);padding:6px 8px;border-color:var(--fh-line);border-radius:999px}
-  .fh-files-head-fallback .fh-btn--icon,.fh-files-path-acts .fh-btn--icon{width:34px;height:34px}
+  .fh-files-head-fallback .fh-btn--icon,.fh-files-row-acts .fh-btn--icon,.fh-files-path-acts .fh-btn--icon{width:34px;height:34px}
   .fh-files-search-input{height:38px;border-radius:10px;font-size:var(--fh-fs-body)}
   .fh-files-path-input{height:38px;font-size:var(--fh-fs-body)}
   .fh-files-mpath{padding-top:4px;font-size:var(--fh-fs-sm)}

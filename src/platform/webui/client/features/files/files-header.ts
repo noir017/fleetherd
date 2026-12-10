@@ -1,7 +1,13 @@
 import type { FilesPanelHost } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
-import { renderStatusDot, type ActionItem, type FhDropdownElement, type MenuEntry } from '../../components/index.js';
+import {
+  renderActionBar,
+  renderStatusDot,
+  type ActionItem,
+  type FhDropdownElement,
+  type MenuEntry,
+} from '../../components/index.js';
 import '../../components/dropdown/index.js';
 import type { FilesMode } from './location-store.js';
 
@@ -66,17 +72,11 @@ function renderMachine(m: FilesHeadModel, cb: FilesHeadCallbacks): TemplateResul
   </span>`;
 }
 
-/** The machine selector: the view's first row, all of it, so a real host id is readable. */
-export function renderFilesMachine(m: FilesHeadModel, cb: FilesHeadCallbacks): TemplateResult {
-  return m.host || m.hosts.length > 0 ? renderMachine(m, cb) : html`<span class="fh-files-machine-wrap"></span>`;
-}
-
 /**
- * What the view puts in its part's title bar (or, without one, beside the machine): pin, places,
- * a "+" for new file / new folder, the terminal when there is one, refresh. Not a ⋯: the part's own
- * ⋯ (move view) sits right beside it, and a view cannot add to that menu.
+ * The view's first row: the machine selector and, to its right, what moves the location — pin and
+ * places. Kept out of the part's title bar, where with the part's own ⋯ and × they cut the title.
  */
-export function buildFilesHeadActions(m: FilesHeadModel, cb: FilesHeadCallbacks): ActionItem[] {
+export function renderFilesMachine(m: FilesHeadModel, cb: FilesHeadCallbacks): TemplateResult {
   const t = cb.t;
   const pinned = m.mode === 'pinned';
   const items: ActionItem[] = [
@@ -94,6 +94,19 @@ export function buildFilesHeadActions(m: FilesHeadModel, cb: FilesHeadCallbacks)
       title: t('files.places'),
       onClick: (ev) => cb.openPlaces(ev.currentTarget as HTMLElement),
     },
+  ];
+  return html`${m.host || m.hosts.length > 0 ? renderMachine(m, cb) : html`<span class="fh-files-machine-wrap"></span>`}
+    ${renderActionBar({ compact: true, items, className: 'fh-files-row-acts' })}`;
+}
+
+/**
+ * What the view puts in its part's title bar (or, without one, at the end of the machine row): a
+ * "+" for new file / new folder, the terminal when there is one, refresh. Not a ⋯: the part's own
+ * ⋯ (move view) sits right beside it, and a view cannot add to that menu.
+ */
+export function buildFilesHeadActions(m: FilesHeadModel, cb: FilesHeadCallbacks): ActionItem[] {
+  const t = cb.t;
+  const items: ActionItem[] = [
     {
       id: 'new',
       icon: icon('plus'),
