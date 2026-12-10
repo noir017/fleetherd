@@ -1,8 +1,10 @@
-import { t as tr } from '../../../i18n/index.js';
+import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
 import { btwAsked } from './btw.js';
 import { messageActionsMarkup, polishLabel } from './message-actions.js';
 import type {
+  AskCard,
+  AskCardOption,
   MsgMarkupResult,
   ToolOpenState,
   TranscriptIcons,
@@ -238,6 +240,116 @@ export function renderMenu(m: TranscriptMessage, icons: TranscriptIcons): string
   );
 }
 
+/** What a question card says it is: its state, or `stale` for one left open by a process that is gone. */
+type AskFace = AskCard['state'] | 'stale';
+
+const ASK_STATE: Readonly<Record<AskFace, MessageKey>> = {
+  open: 'msg.askWaiting',
+  answered: 'msg.askAnswered',
+  timeout: 'msg.askTimedOut',
+  replaced: 'msg.askReplaced',
+  cancelled: 'msg.askCancelled',
+  stale: 'msg.askUnanswered',
+};
+
+function askOptionText(o: AskCardOption): string {
+  return (
+    `<span class="ask-ot"><span class="ask-l">${text(o.label)}</span>` +
+    (o.description ? `<span class="ask-d">${text(o.description)}</span>` : '') +
+    '</span>'
+  );
+}
+
+function askTone(o: AskCardOption): string {
+  return o.allows === true ? ' allow' : o.allows === false ? ' deny' : '';
+}
+
+/** The options a person can still tap, each the button the daemon posted at its index. */
+function askLiveOptions(m: TranscriptMessage, ask: AskCard, icons: TranscriptIcons): string | null {
+  const buttons = m.buttons ?? [];
+  const picked = new Set(ask.picked ?? []);
+  const msg = text(m.id);
+  let rows = '';
+  for (let i = 0; i < ask.options.length; i++) {
+    const o = ask.options[i];
+    const b = buttons[i];
+    if (!o || !b) return null;
+    const on = picked.has(i);
+    const mark = ask.multi ? `<span class="ask-mk">${icons.icon[on ? 'boxOn' : 'boxOff'] ?? ''}</span>` : '';
+    rows +=
+      `<button type="button" class="ask-o${on ? ' on' : ''}${askTone(o)}" data-msg="${msg}" data-btn="${text(b.id)}"` +
+      (ask.multi ? ` aria-pressed="${on}"` : '') +
+      `>${mark}${askOptionText(o)}</button>`;
+  }
+  return `<div class="ask-os${ask.variant === 'permission' ? ' row' : ''}">${rows}</div>`;
+}
+
+function askSettledOptions(ask: AskCard, face: AskFace, icons: TranscriptIcons): string {
+  if (face === 'answered') {
+    if (ask.typed !== undefined) return `<div class="ask-typed">${text(ask.typed)}</div>`;
+    const picked = new Set(ask.picked ?? []);
+    const rows = ask.options
+      .map((o, i) =>
+        picked.has(i)
+          ? `<div class="ask-o on${askTone(o)}"><span class="ask-mk">${icons.icon[o.allows === false ? 'cross' : 'check'] ?? ''}</span>${askOptionText(o)}</div>`
+          : '',
+      )
+      .join('');
+    return rows ? `<div class="ask-os">${rows}</div>` : '';
+  }
+  // Nobody chose: what was offered stays readable, dimmed, with nothing to tap.
+  const rows = ask.options.map((o) => `<div class="ask-o">${askOptionText(o)}</div>`).join('');
+  return `<div class="ask-os${ask.variant === 'permission' ? ' row' : ''}">${rows}</div>`;
+}
+
+function askNotes(ask: AskCard, face: AskFace): string[] {
+  if (face === 'open') {
+    const notes: string[] = [];
+    if (ask.emptyDone) notes.push(`<span class="ask-warn">${text(tr('msg.askPickFirst'))}</span>`);
+    else if (ask.multi) notes.push(text(tr('msg.askPickMany')));
+    if (ask.acceptsText) notes.push(text(tr('msg.askOrType')));
+    if (ask.timeoutMin) notes.push(text(tr('msg.askAutoDecline', { minutes: ask.timeoutMin })));
+    return notes;
+  }
+  if (face === 'timeout' && ask.variant === 'permission') return [text(tr('msg.askDeclined'))];
+  if (face === 'cancelled' && ask.reason) return [text(ask.reason)];
+  return [];
+}
+
+function askFoot(m: TranscriptMessage, ask: AskCard, face: AskFace): string {
+  const notes = askNotes(ask, face);
+  const doneBtn = face === 'open' && ask.multi ? m.buttons?.[ask.options.length] : undefined;
+  if (!notes.length && !doneBtn) return '';
+  const count = ask.picked?.length ?? 0;
+  const done = doneBtn
+    ? `<button type="button" class="ask-done${count ? '' : ' empty'}" data-msg="${text(m.id)}" data-btn="${text(doneBtn.id)}">` +
+      text(count ? tr('msg.askDoneCount', { count }) : tr('msg.askDone')) +
+      '</button>'
+    : '';
+  return `<div class="ask-f"><span class="ask-n">${notes.join('<span class="ask-sep"> · </span>')}</span>${done}</div>`;
+}
+
+/**
+ * A question or permission request drawn from its data (protocol.ts WebMessage.ask) around the
+ * question the server rendered. Null when the posted buttons do not line up with its options, and
+ * the message is drawn as a plain menu rather than as a card that could send the wrong answer.
+ */
+export function askCard(m: TranscriptMessage, ask: AskCard, live: boolean, icons: TranscriptIcons): string | null {
+  const face: AskFace = ask.state === 'open' && !live ? 'stale' : ask.state;
+  const options = face === 'open' ? askLiveOptions(m, ask, icons) : askSettledOptions(ask, face, icons);
+  if (options === null) return null;
+  const perm = ask.variant === 'permission';
+  const head =
+    `<div class="ask-h"><span class="ask-ic">${icons.icon[perm ? 'shield' : 'question'] ?? ''}</span>` +
+    `<span class="ask-t">${text(tr(perm ? 'msg.askPermission' : 'msg.askQuestion'))}</span>` +
+    (ask.step ? `<span class="ask-step">${ask.step.n}/${ask.step.of}</span>` : '') +
+    `<span class="ask-st">${text(tr(ASK_STATE[face]))}</span></div>`;
+  return (
+    `<div class="ask${perm ? ' perm' : ''}" data-st="${face}">${head}` +
+    `<div class="b ask-q">${m.html}</div>${options}${askFoot(m, ask, face)}</div>`
+  );
+}
+
 export type WorkdirPickerMode =
   | { readonly kind: 'msg'; readonly msg: string }
   | { readonly kind: 'launch'; readonly folded?: boolean; readonly selectedPath?: string };
@@ -463,6 +575,8 @@ function msgBodyHtml(
   ctx: MsgMarkupContext,
 ): string {
   if (!hist && m.workdir) return workdirPicker(m, ctx.icons);
+  const card = m.ask ? askCard(m, m.ask, !hist && Boolean(m.buttons?.length), ctx.icons) : null;
+  if (card !== null) return card;
   let body = folded ? foldLines(key, m.html, ctx.opened) : m.html;
   if (m.kind === 'subagent') body = subagentMarker(key, m.html, ctx.icons, ctx.subagentRow?.(key)?.p);
   let h = `<div class="b">${body}</div>`;

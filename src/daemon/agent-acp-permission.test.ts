@@ -34,8 +34,8 @@ describe('permissionRequestOf', () => {
     expect(permissionRequestOf(REQUEST)).toEqual({
       title: 'touch probe-file.txt',
       options: [
-        { optionId: 'allow-once', label: 'Allow' },
-        { optionId: 'reject', label: 'Reject' },
+        { optionId: 'allow-once', label: 'Allow', allows: true },
+        { optionId: 'reject', label: 'Reject', allows: false },
       ],
     });
   });
@@ -113,8 +113,8 @@ describe('permissionRequestOf', () => {
     expect(permissionRequestOf(req)).toEqual({
       title: '/w/a.txt',
       options: [
-        { optionId: 'allow-once', label: 'Allow' },
-        { optionId: 'reject', label: 'Reject' },
+        { optionId: 'allow-once', label: 'Allow', allows: true },
+        { optionId: 'reject', label: 'Reject', allows: false },
       ],
     });
   });
@@ -213,8 +213,8 @@ describe('permissionRequestOf', () => {
     expect(permissionRequestOf(req)).toEqual({
       title: 'npm test',
       options: [
-        { optionId: 'allow-once', label: 'Allow' },
-        { optionId: 'reject', label: 'Reject' },
+        { optionId: 'allow-once', label: 'Allow', allows: true },
+        { optionId: 'reject', label: 'Reject', allows: false },
       ],
     });
   });
@@ -267,10 +267,11 @@ describe('permissionResponse', () => {
     expect(permissionResponse(req, { kind: 'selected', optionId: 'acceptForSession' })).toEqual({
       outcome: { outcome: 'selected', optionId: 'acceptForSession' },
     });
+    // The kind, not the id, is also what colours the card's buttons.
     expect(permissionRequestOf(req).options).toEqual([
-      { optionId: 'accept', label: 'Allow' },
-      { optionId: 'acceptForSession', label: 'Allow for this session' },
-      { optionId: 'cancel', label: 'Reject' },
+      { optionId: 'accept', label: 'Allow', allows: true },
+      { optionId: 'acceptForSession', label: 'Allow for this session', allows: true },
+      { optionId: 'cancel', label: 'Reject', allows: false },
     ]);
   });
 

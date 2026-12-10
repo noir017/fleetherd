@@ -38,7 +38,7 @@
  * alternative makes every streamed code block flicker through a paragraph first.
  */
 
-import type { ScheduleCard } from '../types.js';
+import type { AskCard, ScheduleCard } from '../types.js';
 import { icon } from './webui/icons.js';
 
 const HTML_ESCAPES: Readonly<Record<string, string>> = {
@@ -231,6 +231,16 @@ const FOLD_ROW = '<div class="tl"><span class="sc-more"></span></div>';
  * empty `.sc-more` with the two labels in the reader's language. The `.sc-*` names are that file's
  * and transcript.css's to read; change them together.
  */
+/**
+ * The body of a question's card (AskCard): the question alone, or a permission request's tool and
+ * change as the code they are. The page draws the card around it from the same data.
+ */
+export function renderWebAsk(card: AskCard): string {
+  if (card.variant === 'question') return renderWebMarkdown(card.prompt);
+  const detail = card.detail ? `\n\n\`\`\`\n${card.detail}\n\`\`\`` : '';
+  return renderWebMarkdown(`\`\`\`\n${card.prompt}\n\`\`\`${detail}`);
+}
+
 export function renderWebScheduleCard(card: ScheduleCard): string {
   const head =
     `<div class="sc-h"><span class="sc-ic">${icon('clock')}</span>` +

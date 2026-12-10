@@ -25,6 +25,7 @@ import {
   PAGE_MAX_LIMIT,
   SYNC_WINDOW_MESSAGES,
   WebRoom,
+  webMessageHtml,
   withPromptHtml,
   type DownloadStore,
   type Kept,
@@ -36,7 +37,7 @@ import {
 import { MAX_TOPICS, TopicStore, type Topic } from './topics.js';
 import { icon } from './icons.js';
 import { hasTopic } from './index.js';
-import type { BackgroundTask, BackgroundTasksView, InboundMessage } from '../../types.js';
+import type { AskCard, BackgroundTask, BackgroundTasksView, InboundMessage } from '../../types.js';
 import type { WebEvent, WebMessage } from './protocol.js';
 import { WORKDIR_PICK_PREFIX, WORKDIR_PAGE_PREFIX } from '../../core/workdir-menu.js';
 import { MODEL_PICK_PREFIX, MODEL_PAGE_PREFIX } from '../../core/model-menu.js';
@@ -1228,6 +1229,26 @@ describe('WebRoom: a topic keeps its transcript across a restart', () => {
     expect(sync).not.toHaveProperty('stale');
     // And the agent can read it back.
     expect(after.history(topic, {}).map((m) => m.content)).toEqual(['a question', 'pick one']);
+  });
+
+  it('keeps a question\'s card through a restart, with its buttons gone', () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const file = path.join(dir, 'ask.json');
+    const disk = memory();
+    const before = new WebRoom(instance(), new TopicStore(file));
+    before.useTranscripts(disk);
+    const topic = before.topics.create('asked').id;
+    const card: AskCard = { variant: 'question', prompt: 'Go?', options: [{ label: 'Yes' }], multi: false, acceptsText: true, state: 'open' };
+    before.post(topic, { own: false, html: webMessageHtml(undefined, 'Go?', card), buttons: [{ id: 'ask:r:0', label: 'Yes' }], ask: card }, 'Go?');
+    before.dispose();
+
+    vi.setSystemTime(2_000_000);
+    const after = new WebRoom(instance(), new TopicStore(file));
+    after.useTranscripts(disk);
+    const [kept] = syncOf(after, topic).messages;
+    // Still open as far as the card knows; no buttons is what tells the page nothing will answer it.
+    expect(kept?.ask).toEqual(card);
+    expect(kept?.buttons).toEqual([]);
   });
 
   it('starts its ids past the kept ones, so a new message cannot overwrite one', () => {
@@ -3777,12 +3798,14 @@ describe('WebRoom: agent handoff action', () => {
       { own: false, html: '<p>pick</p>', buttons: [{ id: 'ag:1:0', label: 'oc' }] },
       'pick'
     );
-    room.revise(topic, menuMsg.id, 'refused', [], undefined, undefined, {
-      agentId: 'oc',
-      agentName: 'opencode',
-      fromAgent: 'claude',
-      sessionId: 'ses_456',
-      sameHost: true,
+    room.revise(topic, menuMsg.id, 'refused', [], undefined, {
+      handoff: {
+        agentId: 'oc',
+        agentName: 'opencode',
+        fromAgent: 'claude',
+        sessionId: 'ses_456',
+        sameHost: true,
+      },
     });
     const lastMsg = [...seen].reverse().find((s) => s.ev.t === 'msg' && s.ev.msg.id === menuMsg.id);
     expect(lastMsg?.ev.t === 'msg' && lastMsg.ev.msg.handoff).toEqual({
@@ -3941,5 +3964,40 @@ describe('a published file, for whoever acts from a topic', () => {
     expect(mine?.attachments).toEqual([{ type: 'image', url: expect.stringMatching(/^f\/[0-9a-f]{32}$/), name: 'a&b.png' }]);
     expect(sent?.attachments).toEqual([{ type: 'file', url, name: 'out.csv' }]);
     expect(plain?.attachments).toBeUndefined();
+  });
+});
+
+describe('WebRoom: a question\'s card', () => {
+  const card: AskCard = {
+    variant: 'question',
+    prompt: 'Which **one**?',
+    options: [{ label: 'A' }, { label: 'B' }],
+    multi: false,
+    acceptsText: false,
+    state: 'open',
+  };
+
+  it('is drawn from the card, not the text, and an edit carries the card it now is', () => {
+    vi.useFakeTimers();
+    const { room, topic, seen } = attached();
+    const msg = room.post(
+      topic,
+      { own: false, html: webMessageHtml(undefined, 'Which **one**?', card), buttons: [{ id: 'ask:r:0', label: 'A' }], ask: card },
+      'Which **one**?'
+    );
+    expect(msg.html).toBe('<p>Which <strong>one</strong>?</p>');
+
+    const answered: AskCard = { ...card, state: 'answered', picked: [1] };
+    room.revise(topic, msg.id, 'Which **one**?\n\n→ Selected: B', [], undefined, { ask: answered });
+    vi.advanceTimersByTime(2_000);
+    const edited = [...seen].reverse().find((s) => s.ev.t === 'msg' && s.ev.msg.id === msg.id)?.ev;
+    expect(edited?.t === 'msg' && edited.msg).toMatchObject({ html: '<p>Which <strong>one</strong>?</p>', ask: answered, buttons: [] });
+
+    // An edit without one is a message that is no longer a question.
+    room.revise(topic, msg.id, 'gone', []);
+    vi.advanceTimersByTime(2_000);
+    const plain = [...seen].reverse().find((s) => s.ev.t === 'msg' && s.ev.msg.id === msg.id)?.ev;
+    expect(plain?.t === 'msg' && plain.msg.html).toBe('<p>gone</p>');
+    expect(plain?.t === 'msg' && plain.msg).not.toHaveProperty('ask');
   });
 });

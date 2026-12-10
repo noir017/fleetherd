@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- **Web UI: an agent's question and a permission request are drawn as a card.** They were a message
+  like any reply with a row of grey buttons under it: the `(1/2)` step and each option's reason were
+  written into the text, a multi-select's hint was a line of italics, and an answered question went
+  back to being text with `→ Selected: …` under it — so a question waiting on you read like the agent
+  talking. The gateway now sends the question as data beside its text (`SendOptions.ask`), kept in
+  step as options are ticked and when it is answered, times out or is called off, and the web UI
+  draws a card from it: amber while it waits, its step, one option per row with its reason, Done for
+  a multi-select, whether typing answers it — and once answered, only the choice. A permission
+  request is the same card with the options that let the call run in the accent colour, which is why
+  a request's options now carry ACP's allow/reject kind. Every other platform gets the same text as
+  before.
+
 - **Project context: the `.mcp.json` summary states facts only.** It names the file it found and the
   servers in it, and says they are not among the agent's own tools. It no longer points at one MCP
   gateway's tool (`project_mcp`): whether and how a connect agent can reach those servers depends on

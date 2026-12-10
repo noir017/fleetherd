@@ -20,6 +20,7 @@ import { sendBytesAsFile } from './agent-files.js';
 import { deliverCrossSession } from './cross-session.js';
 import { hostFileTarget, localFileTarget, placeFetchedFile } from './fetch-file.js';
 import { RELOAD_POD_TIMEOUT_MS, type DaemonContext } from './daemon-context.js';
+import { questionCard } from './daemon-menus.js';
 import { skillHarnessOf } from './managed-skills.js';
 import { addPod, gatewayKeyLine, removePod } from './pod-admin.js';
 import { leaveMesh } from './pod-peers.js';
@@ -627,7 +628,8 @@ export class DaemonReverse {
       action.prompt,
       labels,
       action.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS,
-      conversationId
+      conversationId,
+      { card: questionCard(action.prompt, labels) }
     );
     return {
       chosen:

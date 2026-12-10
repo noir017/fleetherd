@@ -99,6 +99,7 @@ import type {
   AgentCommand,
   AgentElicitation,
   AgentPermissionRequest,
+  AskCard,
   ButtonInteraction,
   ConversationId,
   EffortSelector,
@@ -163,18 +164,79 @@ export function composeElicitPrompt(
   return note ? `${body}\n\n${note}` : body;
 }
 
+// Neutralize runs of 3+ backticks so a tool preview cannot break out of the fenced block.
+function fenceSafe(s: string): string {
+  return s.replace(/`{3,}/g, '``');
+}
+
+function permissionTitle(title: string): string {
+  return fenceSafe(title.length > PERMISSION_TITLE_MAX ? `${title.slice(0, PERMISSION_TITLE_MAX)}…` : title);
+}
+
 export function composePermissionPrompt(
   title: string,
   timeoutMs: number,
   detail?: string,
   locale: Locale = 'en'
 ): string {
-  // Neutralize runs of 3+ backticks so a tool preview cannot break out of the fenced block.
-  const shown = (title.length > PERMISSION_TITLE_MAX ? `${title.slice(0, PERMISSION_TITLE_MAX)}…` : title)
-    .replace(/`{3,}/g, '``');
-  const change = detail ? `\n\n\`\`\`\n${detail.replace(/`{3,}/g, '``')}\n\`\`\`` : '';
+  const shown = permissionTitle(title);
+  const change = detail ? `\n\n\`\`\`\n${fenceSafe(detail)}\n\`\`\`` : '';
   const minutes = Math.round(timeoutMs / 60_000);
   return tMenus(locale, 'permission_prompt', { shown, change, minutes });
+}
+
+export function permissionCard(request: AgentPermissionRequest, timeoutMs: number): AskCard {
+  return {
+    variant: 'permission',
+    prompt: permissionTitle(request.title),
+    ...(request.detail ? { detail: fenceSafe(request.detail) } : {}),
+    options: request.options.map((o) => (o.allows === undefined ? { label: o.label } : { label: o.label, allows: o.allows })),
+    multi: false,
+    acceptsText: false,
+    timeoutMin: Math.round(timeoutMs / 60_000),
+    state: 'open',
+  };
+}
+
+export function elicitCard(q: ElicitQuestion, index: number, total: number, multi: boolean): AskCard {
+  return {
+    variant: 'question',
+    prompt: q.prompt,
+    ...(total > 1 ? { step: { n: index + 1, of: total } } : {}),
+    options: q.options.map((o) => (o.description ? { label: o.label, description: o.description } : { label: o.label })),
+    multi,
+    acceptsText: q.customKey !== undefined,
+    state: 'open',
+    ...(multi ? { picked: [] } : {}),
+  };
+}
+
+export function questionCard(prompt: string, labels: string[]): AskCard {
+  return { variant: 'question', prompt, options: labels.map((label) => ({ label })), multi: false, acceptsText: true, state: 'open' };
+}
+
+/** How a question that got no answer ended, for its card. */
+export type AskClose = { state: 'replaced' } | { state: 'cancelled'; reason?: string };
+
+export function settledCard(card: AskCard, outcome: AskOutcome | null, labels: string[], close: AskClose): AskCard {
+  const { picked: _picked, emptyDone: _empty, ...base } = card;
+  if (outcome === null) return { ...base, ...close };
+  switch (outcome.kind) {
+    case 'option':
+      return { ...base, state: 'answered', picked: outcome.labels.map((l) => labels.indexOf(l)).filter((i) => i >= 0) };
+    case 'text':
+      return { ...base, state: 'answered', typed: echoOf(outcome.text) };
+    case 'timeout':
+      return { ...base, state: 'timeout' };
+    default: {
+      const _exhaustive: never = outcome;
+      return _exhaustive;
+    }
+  }
+}
+
+function echoOf(text: string): string {
+  return text.length > ASK_ECHO_MAX ? `${text.slice(0, ASK_ECHO_MAX)}…` : text;
 }
 
 function canMultiSelect(platform: PlatformAdapter, q: ElicitQuestion): boolean {
@@ -221,6 +283,7 @@ interface PendingAsk {
   acceptsText: boolean;
   conversationId?: ConversationId;
   selected?: Set<number>;
+  card?: AskCard;
 }
 
 // Stores command names by index: Telegram caps callback_data at 64 bytes and hashes longer ids lossily.
@@ -393,12 +456,15 @@ export class DaemonMenus {
     const buttons = buildAskButtons(reqId, labels, selected, locale);
     // Append elicit_multi_hint here rather than in `prompt`, because retireAsk reprints `prompt` under the final outcome.
     const hint = tMenus(locale, 'elicit_multi_hint');
+    const card = opts.card;
+    const sendOpts: SendOptions | undefined =
+      opts.kind || card ? { ...(opts.kind ? { kind: opts.kind } : {}), ...(card ? { ask: card } : {}) } : undefined;
     return platform.sendButtons(
       address,
       selected ? `${prompt}\n\n${hint}` : prompt,
       buttons,
       undefined,
-      opts.kind ? { kind: opts.kind } : undefined
+      sendOpts
     ).then(
       (ref) =>
         new Promise<AskOutcome | null>((resolve) => {
@@ -435,9 +501,11 @@ export class DaemonMenus {
             acceptsText,
             conversationId,
             ...(selected ? { selected } : {}),
+            ...(card ? { card } : {}),
           });
-          opts.signal?.addEventListener('abort', () => this.settleAsk(reqId, null, replacedNote), { once: true });
-          if (opts.signal?.aborted) this.settleAsk(reqId, null, replacedNote);
+          const replaced: AskClose = { state: 'replaced' };
+          opts.signal?.addEventListener('abort', () => this.settleAsk(reqId, null, replacedNote, replaced), { once: true });
+          if (opts.signal?.aborted) this.settleAsk(reqId, null, replacedNote, replaced);
           if (conversationId !== undefined) {
             this.settleFromGap(reqId, conversationId, acceptsText);
             if (this.pendingAsks.has(reqId)) this.ctx.delegation.childChanged(conversationId);
@@ -446,14 +514,19 @@ export class DaemonMenus {
     );
   }
 
-  private settleAsk(reqId: string, outcome: AskOutcome | null, shown: string): boolean {
+  private settleAsk(
+    reqId: string,
+    outcome: AskOutcome | null,
+    shown: string,
+    close: AskClose = { state: 'cancelled' }
+  ): boolean {
     const pending = this.pendingAsks.get(reqId);
     if (!pending) return false;
     clearTimeout(pending.timer);
     if (pending.reminderTimer) clearTimeout(pending.reminderTimer);
     this.pendingAsks.delete(reqId);
     pending.resolve(outcome);
-    this.retireAsk(pending, shown);
+    this.retireAsk(pending, shown, pending.card && settledCard(pending.card, outcome, pending.labels, close));
     return true;
   }
 
@@ -462,7 +535,7 @@ export class DaemonMenus {
     const gap = this.elicitGaps.get(conversationId);
     if (!gap) return;
     if (gap.cancelled !== undefined) {
-      this.settleAsk(reqId, null, `(${gap.cancelled})`);
+      this.settleAsk(reqId, null, `(${gap.cancelled})`, { state: 'cancelled', reason: gap.cancelled });
       return;
     }
     if (acceptsText && gap.parked !== undefined) {
@@ -472,11 +545,11 @@ export class DaemonMenus {
     }
   }
 
-  private retireAsk(pending: PendingAsk, outcome: string): void {
+  private retireAsk(pending: PendingAsk, outcome: string, card?: AskCard): void {
     const text = `${pending.prompt}\n\n${outcome}`;
     // Use editButtons([]) where supported; text-only editMessage leaves buttons live on Slack/Lark.
     const edit = pending.adapter.capabilities.editButtons
-      ? pending.adapter.editButtons(pending.ref, text, [])
+      ? pending.adapter.editButtons(pending.ref, text, [], undefined, card ? { ask: card } : undefined)
       : pending.adapter.editMessage(pending.ref, text);
     void edit.catch(() => undefined);
   }
@@ -494,9 +567,8 @@ export class DaemonMenus {
       console.log(`[ask] ${conversationId}: answer parked for the question being posted`);
       return true;
     }
-    const echo = text.length > ASK_ECHO_MAX ? `${text.slice(0, ASK_ECHO_MAX)}…` : text;
     const locale = localeOf(this.ctx.config);
-    this.settleAsk(match, { kind: 'text', text }, tMenus(locale, 'ask_outcome_answered', { echo }));
+    this.settleAsk(match, { kind: 'text', text }, tMenus(locale, 'ask_outcome_answered', { echo: echoOf(text) }));
     console.log(`[ask] ${conversationId}: question answered by a typed reply`);
     return true;
   }
@@ -510,7 +582,7 @@ export class DaemonMenus {
     let cancelled = 0;
     for (const [reqId, pending] of [...this.pendingAsks]) {
       if (pending.conversationId !== conversationId) continue;
-      if (this.settleAsk(reqId, null, `(${reason})`)) cancelled++;
+      if (this.settleAsk(reqId, null, `(${reason})`, { state: 'cancelled', reason })) cancelled++;
     }
     if (cancelled > 0) console.log(`[ask] ${conversationId}: ${cancelled} question(s) called off (${reason})`);
     return cancelled;
@@ -537,6 +609,7 @@ export class DaemonMenus {
       {
         acceptsText: false,
         timeoutNote: tMenus(locale, 'permission_timeout_note'),
+        card: permissionCard(request, DEFAULT_ASK_TIMEOUT_MS),
       }
     );
     if (answer === null) return { kind: 'cancelled' };
@@ -588,7 +661,7 @@ export class DaemonMenus {
         q.options.map((o) => o.label),
         DEFAULT_ASK_TIMEOUT_MS,
         conversationId,
-        { acceptsText: q.customKey !== undefined, multi }
+        { acceptsText: q.customKey !== undefined, multi, card: elicitCard(q, i, request.questions.length, multi) }
       );
       if (answer === null || answer.kind === 'timeout') {
         console.log(`[elicit] ${conversationId}: question ${i + 1} went unanswered; cancelling`);
@@ -689,18 +762,24 @@ export class DaemonMenus {
       return;
     }
     if (selected.size === 0) {
-      this.redrawAsk(reqId, pending, tMenus(locale, 'elicit_multi_empty'));
+      this.redrawAsk(reqId, pending, true);
       return;
     }
     const chosen = [...selected].sort((a, b) => a - b).map((i) => labels[i]!);
     this.settleAsk(reqId, { kind: 'option', labels: chosen }, tMenus(locale, 'ask_outcome_selected', { selection: chosen.join(', ') }));
   }
 
-  private redrawAsk(reqId: string, pending: PendingAsk, note?: string): void {
+  private redrawAsk(reqId: string, pending: PendingAsk, empty = false): void {
     const locale = localeOf(this.ctx.config);
-    const body = `${pending.prompt}\n\n${tMenus(locale, 'elicit_multi_hint')}${note ? `\n${note}` : ''}`;
+    const note = empty ? `\n${tMenus(locale, 'elicit_multi_empty')}` : '';
+    const body = `${pending.prompt}\n\n${tMenus(locale, 'elicit_multi_hint')}${note}`;
+    const card = pending.card && {
+      ...pending.card,
+      picked: [...(pending.selected ?? [])].sort((a, b) => a - b),
+      ...(empty ? { emptyDone: true } : {}),
+    };
     void pending.adapter
-      .editButtons(pending.ref, body, buildAskButtons(reqId, pending.labels, pending.selected, locale))
+      .editButtons(pending.ref, body, buildAskButtons(reqId, pending.labels, pending.selected, locale), undefined, card ? { ask: card } : undefined)
       .catch((err) =>
         console.warn(
           `[ask] ${pending.conversationId ?? reqId}: failed to repaint the selection:`,

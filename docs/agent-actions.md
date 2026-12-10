@@ -24,6 +24,11 @@ asks three things still asks all three, even if you answer the second one in you
 way the question is edited in place: the buttons come off and what you answered is written onto it.
 `/stop` (or `/new`) calls the question off if you would rather not answer it at all.
 
+In the web UI a question is a card: which question of how many, each option on a row of its own
+with the model's reason under it — a multi-select is ticked and then sent with **Done** — and
+whether typing an answer works. Once answered, the card keeps only what you chose. A permission
+request is the same card, with the options that let the call run in the accent colour.
+
 Harnesses that do not implement elicitation — `opencode` and `dsh`, as of 1.18.27 and
 0.1.2-rc.1 — can still put buttons in front of you with the `ask` CLI, which their models find
 through the bundled skill. Failing that, the model asks in plain text and ends its turn, and

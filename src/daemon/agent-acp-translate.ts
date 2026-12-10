@@ -370,7 +370,7 @@ export function permissionRequestOf(req: RequestPermissionRequest): AgentPermiss
   return {
     title,
     ...(detail ? { detail } : {}),
-    options: req.options.map((o) => ({ optionId: o.optionId, label: o.name || o.optionId })),
+    options: req.options.map((o) => ({ optionId: o.optionId, label: o.name || o.optionId, allows: o.kind.startsWith('allow') })),
   };
 }
 

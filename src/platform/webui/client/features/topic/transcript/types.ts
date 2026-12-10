@@ -41,6 +41,29 @@ export interface WorkdirScreen {
   readonly truncated: number;
 }
 
+/** protocol.ts WebMessage.ask — mirrors src/types.ts AskCard. */
+export interface AskCard {
+  readonly variant: 'question' | 'permission';
+  readonly prompt: string;
+  readonly detail?: string;
+  readonly step?: { readonly n: number; readonly of: number };
+  readonly options: readonly AskCardOption[];
+  readonly multi: boolean;
+  readonly acceptsText: boolean;
+  readonly timeoutMin?: number;
+  readonly state: 'open' | 'answered' | 'timeout' | 'replaced' | 'cancelled';
+  readonly picked?: readonly number[];
+  readonly typed?: string;
+  readonly reason?: string;
+  readonly emptyDone?: boolean;
+}
+
+export interface AskCardOption {
+  readonly label: string;
+  readonly description?: string;
+  readonly allows?: boolean;
+}
+
 export interface TurnChangeEntry {
   readonly turn: number;
   readonly files: number;
@@ -82,6 +105,7 @@ export interface TranscriptMessage {
   readonly wasSettings?: boolean;
   readonly workdir?: WorkdirScreen;
   readonly handoff?: HandoffAction;
+  readonly ask?: AskCard;
   reactions?: string[];
   readonly quote?: MessageQuote;
   readonly file?: MessageFile;

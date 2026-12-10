@@ -944,6 +944,7 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
       const kind = opts?.kind;
       const workdir = opts?.workdir;
       const handoff = opts?.handoff;
+      const ask = opts?.ask;
       return ref(
         topic,
         room.post(
@@ -952,10 +953,11 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
             own: false,
             // The same rule as a plain send: a report sent with buttons is still line-based, and
             // rendering it as markdown would leave the page a "Show all" with nothing to open.
-            html: webMessageHtml(kind, text),
+            html: webMessageHtml(kind, text, ask),
             buttons,
             ...(screen ? { settings: screen } : {}),
             ...(workdir ? { workdir } : {}),
+            ...(ask ? { ask } : {}),
             ...(kind ? { kind } : {}),
             ...seriesOf(opts),
             ...(handoff ? { handoff } : {}),
@@ -965,7 +967,11 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
       );
     },
     async editButtons(r, text, buttons, screen?: SettingsScreen, opts?: SendOptions) {
-      room.revise(topicOf(r.address, 'editButtons'), r.messageId, text, buttons, screen, opts?.workdir, opts?.handoff);
+      room.revise(topicOf(r.address, 'editButtons'), r.messageId, text, buttons, screen, {
+        ...(opts?.workdir ? { workdir: opts.workdir } : {}),
+        ...(opts?.handoff ? { handoff: opts.handoff } : {}),
+        ...(opts?.ask ? { ask: opts.ask } : {}),
+      });
     },
     async addReaction(r, emoji) {
       room.react(topicOf(r.address, 'addReaction'), r.messageId, emoji, true);
