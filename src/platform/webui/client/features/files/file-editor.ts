@@ -14,18 +14,20 @@ import {
 import type { PluginContext } from '../../plugins/api.js';
 import {
   baseName,
-  canonicalFileKey,
   createFilesHttpClient,
-  dirOf,
   eolWarningText,
   fileEditorTitle,
   fileErrorMessage,
+  fileTabKey,
   fromEditorDoc,
   isFileEditorInput,
   isFilesFeatureEnabled,
   isMarkdownFilename,
-  relativePath,
+  keyOfInput,
+  LOCAL_HOST,
   resolveFilesApi,
+  resolveTopicInput,
+  selectorParams,
   toEditorDoc,
   type FilesHttpClient,
 } from './helpers.js';
@@ -36,6 +38,7 @@ import type {
   FeaturePanelRef,
   FileEditorInput,
   FilesPluginDeps,
+  FilesSelector,
   FileVersionBase,
   PartialFilesPanelFile,
 } from './types.js';
@@ -43,6 +46,8 @@ import type {
 interface EditorState {
   input: FileEditorInput | null;
   tabKey: string;
+  /** The machine the file is on, once known: the input's, or the read's answer to a topic-only one. */
+  host: string;
   path: string;
   rel: string;
   name: string;
@@ -86,11 +91,20 @@ interface EditorContext {
   confirmReloadIfDirty: () => Promise<void>;
 }
 
+/** A known machine is addressed directly; until then the topic the input came from. */
+function selectorOf(state: EditorState): FilesSelector {
+  if (state.host) return { host: state.host };
+  return { topic: state.input?.topicId ?? '' };
+}
+
+function requestPath(state: EditorState): string {
+  return state.host && state.path ? state.path : (state.input?.path ?? state.path);
+}
+
 function buildSaveBody(state: EditorState, docText: string, force: boolean): Record<string, unknown> {
-  const topic = state.input?.topicId ?? '';
   const body: Record<string, unknown> = {
-    topic,
-    path: state.path,
+    ...selectorParams(selectorOf(state)),
+    path: requestPath(state),
     text: fromEditorDoc(docText, state.eol),
   };
   // Security invariant 9: send version metadata unless user explicitly chose force overwrite.
@@ -131,12 +145,10 @@ function paintEditorHeader(ec: EditorContext): void {
       id: 'reveal-in-tree',
       icon: icon('folder'),
       title: ctx.i18n.t('files.revealInTree'),
+      disabled: !state.host || !state.path,
       onClick: () => {
-        if (!state.input) return;
-        void ctx.commands.execute('files.revealInTree', {
-          topicId: state.input.topicId,
-          path: state.path || state.input.path,
-        });
+        if (!state.host || !state.path) return;
+        void ctx.commands.execute('files.revealInTree', { host: state.host, path: state.path });
       },
     });
     items.push({
@@ -164,7 +176,12 @@ function paintEditorHeader(ec: EditorContext): void {
         ${state.dirty
           ? html`<span class="fh-file-dirty-dot" data-file-dirty-dot aria-label=${ctx.i18n.t('files.unsavedDotAria')}></span>`
           : nothing}
-        <span class="fh-file-editor-path" title=${state.rel || state.path}>${state.rel || state.path}</span>
+        ${state.host && state.host !== LOCAL_HOST
+          ? html`<span class="fh-file-editor-host" data-file-host=${state.host}>${state.host}</span>`
+          : nothing}
+        <span class="fh-file-editor-path" title=${state.host ? `${state.host}:${state.path}` : state.path}
+          >${state.rel || state.path}</span
+        >
         ${state.dirty ? html`<span class="fh-file-dirty" data-file-dirty>${ctx.i18n.t('files.unsavedChanges')}</span>` : nothing}
       </div>
       <div class="fh-file-editor-controls">
@@ -419,9 +436,29 @@ async function saveEditorFile(ec: EditorContext, force: boolean): Promise<boolea
   }
 }
 
-async function applyLoadedFile(ec: EditorContext, data: PartialFilesPanelFile, seq: number): Promise<void> {
-  const { state, emptyEl, editorEl, previewEl, ctx, doc } = ec;
-  state.path = data.path || state.input?.path || '';
+/**
+ * After a read: the tab moves to its (machine, absolute path) key. When another tab already holds
+ * that file, this one gives way to it — the same file opened from two topics is one tab.
+ */
+function adoptResolvedKey(ec: EditorContext): boolean {
+  const { state, tabStore } = ec;
+  if (!state.host || !state.path) return true;
+  const key = fileTabKey(state.host, state.path);
+  if (key === state.tabKey) return true;
+  const holder = tabStore?.rekey(state.tabKey, key);
+  if (holder && !state.dirty) {
+    holder.focus();
+    ec.panelApi?.close();
+    return false;
+  }
+  state.tabKey = key;
+  const rec = tabStore?.get(key);
+  if (rec) rec.input = { ...rec.input, host: state.host, path: state.path };
+  return true;
+}
+
+function adoptFileData(ec: EditorContext, data: PartialFilesPanelFile): void {
+  const { state, ctx } = ec;
   state.rel = data.rel || state.input?.rel || '';
   state.name = data.name || baseName(state.path);
   state.kind = data.kind || '';
@@ -435,6 +472,14 @@ async function applyLoadedFile(ec: EditorContext, data: PartialFilesPanelFile, s
   state.previewHtml = '';
   state.conflict = null;
   state.notice = data.note ? { text: data.note, tone: 'info' } : null;
+}
+
+async function applyLoadedFile(ec: EditorContext, data: PartialFilesPanelFile, seq: number): Promise<void> {
+  const { state, emptyEl, editorEl, previewEl, ctx, doc } = ec;
+  if (data.host) state.host = data.host;
+  state.path = data.path || state.input?.path || '';
+  if (!adoptResolvedKey(ec)) return;
+  adoptFileData(ec, data);
   previewEl.hidden = true;
   updatePanelTitle(ec);
   ec.paintAll();
@@ -466,6 +511,10 @@ async function applyLoadedFile(ec: EditorContext, data: PartialFilesPanelFile, s
 async function runLoadEditorFile(ec: EditorContext, input: FileEditorInput): Promise<void> {
   const { state, deps, http, ctx, emptyEl, editorEl } = ec;
   const seq = ++state.seq;
+  if (state.input !== input) {
+    state.host = input.host ?? '';
+    state.path = input.host ? input.path : '';
+  }
   state.input = input;
   state.conflict = null;
   state.notice = null;
@@ -482,7 +531,7 @@ async function runLoadEditorFile(ec: EditorContext, input: FileEditorInput): Pro
   render(renderEmptyState({ title: ctx.i18n.t('common.loading') }), emptyEl);
   ec.paintAll();
   try {
-    const res = await http.get('read', { topic: input.topicId, path: input.path });
+    const res = await http.get('read', { ...selectorParams(selectorOf(state)), path: requestPath(state) });
     if (state.disposed || seq !== state.seq) return;
     if (!res.ok) {
       state.notice = { text: fileErrorMessage(ctx, res, res.body), tone: 'err' };
@@ -510,7 +559,7 @@ async function runToggleMarkdownPreview(ec: EditorContext): Promise<void> {
   }
   const seq = ++state.seq;
   try {
-    const res = await http.get('read', { topic: state.input.topicId, path: state.path, preview: '1' });
+    const res = await http.get('read', { ...selectorParams(selectorOf(state)), path: requestPath(state), preview: '1' });
     if (state.disposed || seq !== state.seq) return;
     if (!res.ok) {
       state.notice = { text: fileErrorMessage(ctx, res, res.body), tone: 'err' };
@@ -539,6 +588,7 @@ function createInitialEditorState(): EditorState {
   return {
     input: null,
     tabKey: '',
+    host: '',
     path: '',
     rel: '',
     name: '',
@@ -678,6 +728,13 @@ export function createFileEditorPanel(
       }
     }),
   );
+  store.add(
+    ctx.events.on('topic.list', ({ topics }) => {
+      const input = state.input;
+      if (!input || state.host || !input.topicId || state.dirty) return;
+      if (!topics.some((t) => t.id === input.topicId)) ec.panelApi?.close();
+    }),
+  );
 
   const applyParams = (params: unknown): void => {
     if (!isFileEditorInput(params)) {
@@ -693,13 +750,17 @@ export function createFileEditorPanel(
       ec.paintAll();
       return;
     }
-    const rel = params.rel ?? (params.root ? relativePath(params.root, params.path) : undefined) ?? (dirOf(params.path) ? params.path : params.path);
-    const cleanInput: FileEditorInput = {
-      ...params,
-      name: params.name ?? baseName(params.path),
-      rel,
-    };
-    const nextKey = canonicalFileKey(cleanInput);
+    // A tab saved before machines existed, or opened by a caller that knows only a topic: the topic
+    // list says where it is. A topic that is gone takes such a tab with it.
+    const topics = ctx.topics.list();
+    const resolved = resolveTopicInput(params, topics);
+    if (resolved === null && topics.length > 0) {
+      ec.panelApi?.close();
+      return;
+    }
+    const base = resolved ?? params;
+    const cleanInput: FileEditorInput = { ...base, name: base.name ?? baseName(base.path) };
+    const nextKey = keyOfInput(cleanInput);
     if (state.tabKey === nextKey && state.dirty) {
       tabStore?.setActive(nextKey);
       state.view?.focus();

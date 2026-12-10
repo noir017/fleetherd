@@ -480,4 +480,42 @@ describe('features/terminal/plugin', () => {
     comp.dispose();
     h.manager.dispose();
   });
+
+  it('opens a tab carrying extra url-args for the wrapper, showing the panel when it is shut', async () => {
+    let comp: ReturnType<TopicToolContribution['component']> | undefined;
+    // The shell opening the tool: the panel is created and initialised, visible.
+    const toggleTool = vi.fn((topicId: string) => {
+      comp = h.registry.getTopicTool(TERMINAL_TOOL_ID)!.component();
+      comp.init({ topicId }, makePanelContext('tool:terminal', 'panel', true).ctx);
+      return true;
+    });
+    const h = makeHarness({ toggleTool });
+    await h.manager.activate(TERMINAL_PLUGIN_ID);
+
+    const tab = (await h.registry.executeCommand(TERMINAL_NEW_TAB_COMMAND, {
+      topicId: 't1',
+      args: ['myhost', '/srv/my dir'],
+      title: 'my dir · myhost',
+    })) as { id: string; primary: boolean; args?: string[] };
+    expect(tab.primary).toBe(false);
+    expect(tab.args).toEqual(['myhost', '/srv/my dir']);
+    expect(toggleTool).toHaveBeenCalledWith('t1');
+
+    // One tab — the one asked for; opening the panel added no default tab beside it.
+    const frames = comp!.element.querySelectorAll('iframe');
+    expect(frames).toHaveLength(1);
+    expect(frames[0]!.getAttribute('src')).toBe('term/?arg=t1&arg=myhost&arg=%2Fsrv%2Fmy%20dir&tab=t1%3A1');
+    expect(frames[0]!.classList.contains('on')).toBe(true);
+    expect(comp!.element.querySelector('[role="tab"]')?.textContent).toContain('my dir · myhost');
+
+    // Shown already, a second one does not toggle the panel shut.
+    await h.registry.executeCommand(TERMINAL_NEW_TAB_COMMAND, { topicId: 't1', args: ['local', '/home/me'] });
+    expect(toggleTool).toHaveBeenCalledTimes(1);
+    expect(comp!.element.querySelectorAll('iframe')[1]!.getAttribute('src')).toBe(
+      'term/?arg=t1&arg=local&arg=%2Fhome%2Fme&tab=t1%3A2',
+    );
+
+    comp!.dispose();
+    h.manager.dispose();
+  });
 });

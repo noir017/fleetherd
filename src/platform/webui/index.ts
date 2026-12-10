@@ -33,6 +33,7 @@ import type { TopicPresence, TopicTree, WorkbenchHost } from '../workbench.js';
 import { renderWebMarkdown, renderWebScheduleCard } from '../web-markdown.js';
 import { WebAuth, fileSessionStore } from './auth.js';
 import { loadAssets } from './assets.js';
+import { BookmarkStore } from './bookmarks.js';
 import { loadPlugins } from './plugins/loader.js';
 import { PluginHostManager } from './plugins/host.js';
 import type { WebMessage } from './protocol.js';
@@ -185,6 +186,8 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
   room.useTranscripts(diskTranscriptStore(path.join(configDir(), `webui-transcripts-${instance.id}`)));
   // After the transcripts: a kept file is served only while a restored message still shows it.
   room.useDownloads(diskDownloadStore(path.join(configDir(), `webui-downloads-${instance.id}.json`), uploads));
+  // The file window's bookmarks, per instance like the topic list: kept here so every device shows the same ones.
+  room.useBookmarks(new BookmarkStore(path.join(configDir(), `webui-bookmarks-${instance.id}.json`)));
   // Owned here because both ends of it are wired here: the server feeds it (a pane attaches on
   // every proxied handshake) and the room reads it (the switcher's terminal marker). Given the
   // command up front, since whether a session can be ended at all decides whether the page

@@ -15,6 +15,15 @@ const dict = (file: string): Record<string, string> => {
   return Object.fromEntries([...src.matchAll(/^\s*'([^']+)':\s*'([^']*)',$/gm)].map((m) => [m[1]!, m[2]!]));
 };
 const EXTRAS = { en: dict('en-extras.ts'), 'zh-CN': dict('zh-CN-extras.ts') } as const;
+// The file window's own strings: its plugin, in the same chunk, adds them through ctx.i18n.
+const FILES_I18N = fs.readFileSync(path.resolve(I18N_DIR, '../features/files/i18n.ts'), 'utf8');
+const pluginDict = (name: string): Record<string, string> => {
+  const body = FILES_I18N.slice(FILES_I18N.indexOf(`export const ${name}`));
+  const block = body.slice(0, body.indexOf('\n};'));
+  return Object.fromEntries([...block.matchAll(/^\s*'([^']+)':\s*'([^']*)',$/gm)].map((m) => [m[1]!, m[2]!]));
+};
+const FILES = { en: pluginDict('FILES_I18N_EN'), 'zh-CN': pluginDict('FILES_I18N_ZH') } as const;
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const TOPIC_TITLE = 'Extras strings topic';
 
 let gateway: GatewayHandle;
@@ -33,7 +42,7 @@ async function rawKeys(page: Page): Promise<string[]> {
       for (const attr of ['title', 'aria-label', 'placeholder']) scan(el.getAttribute(attr));
     }
     return [...found];
-  }, Object.keys(EXTRAS.en));
+  }, [...Object.keys(EXTRAS.en), ...Object.keys(FILES.en)]);
 }
 
 test.describe('extras chunk strings', () => {
@@ -98,8 +107,12 @@ test.describe('extras chunk strings', () => {
       await expect(page.locator('.fh-changes-tool')).toBeVisible();
       await check();
       await page.locator('.wb-activity-item[data-activity-id="files"]').click();
-      // Resolved through ctx.i18n, i.e. the page's own dictionaries, which the chunk extended.
-      await expect(page.getByPlaceholder(EXTRAS[locale]['files.searchPlaceholder']!)).toBeVisible();
+      // Resolved through ctx.i18n: the page's dictionaries the chunk extended, or the plugin's own.
+      // With a location the field names it ("Search in <dir>"), without one it is generic.
+      const generic = escapeRe(EXTRAS[locale]['files.searchPlaceholder']!);
+      const here = escapeRe(FILES[locale]['files.searchHere']!).replace(escapeRe('{name}'), '.+');
+      await expect(page.locator('.fh-files-search-input')).toHaveAttribute('placeholder', new RegExp(`^(?:${generic}|${here})$`));
+      await expect(page.locator('.fh-files-tool .fh-files-crumb.is-current')).toBeVisible();
       await check();
 
       expect([...seen]).toEqual([]);

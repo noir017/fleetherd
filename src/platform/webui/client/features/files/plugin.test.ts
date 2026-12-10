@@ -63,8 +63,13 @@ async function flushMicrotasks(): Promise<void> {
   await new Promise((r) => setTimeout(r, 0));
 }
 
-function makeHarness(activeTopic: TopicInfo | undefined) {
-  const currentTopic = activeTopic;
+/** Several requests in a row each take a few turns of the loop to answer. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 6; i++) await flushMicrotasks();
+}
+
+function makeHarness(activeTopic: TopicInfo | undefined, others: readonly TopicInfo[] = []) {
+  let currentTopic = activeTopic;
   const openEditor = vi.fn();
   const registry = new ContributionRegistry({ openEditor });
   const events = new WebuiEventBus();
@@ -75,15 +80,70 @@ function makeHarness(activeTopic: TopicInfo | undefined) {
     getJson: vi.fn(async () => ({}) as never),
     postJson: vi.fn(async () => ({}) as never),
   };
+  const list = (): TopicInfo[] => [...(currentTopic ? [currentTopic] : []), ...others.filter((t) => t.id !== currentTopic?.id)];
   const topics: PluginTopicsBridge = {
-    list: () => (currentTopic ? [currentTopic] : []),
+    list,
     active: () => currentTopic,
     open: vi.fn(),
     insertIntoComposer: vi.fn(),
   };
   const manager = new PluginManager({ registry, events, storage, api, topics });
-  return { registry, events, manager, openEditor };
+  const activate = (topic: TopicInfo | undefined): void => {
+    currentTopic = topic;
+    events.emit('topic.active', { id: topic?.id, topic });
+  };
+  return { registry, events, manager, openEditor, activate };
 }
+
+type Route = Record<string, unknown> | ((body: Record<string, unknown>) => Record<string, unknown>);
+
+/**
+ * The daemon's files routes as a table: `GET list host=local path=/x` (query in the order sent) or
+ * `POST write`. Anything else answers 404, like a route that does not exist.
+ */
+function fakeDaemon(table: Record<string, Route>) {
+  const seen: string[] = [];
+  const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input), 'http://gw.test/');
+    const route = url.pathname.replace(/^\/api\/files\//, '');
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    const key =
+      method === 'POST'
+        ? `POST ${route}`
+        : [`GET ${route}`, ...[...url.searchParams].map(([k, v]) => `${k}=${v}`)].join(' ');
+    seen.push(key);
+    const hit = table[key];
+    if (!hit) return jsonResponse({ ok: false, error: `no route ${key}` }, 404);
+    const answer = typeof hit === 'function' ? hit(body) : hit;
+    return jsonResponse(answer, answer.ok === false ? Number(answer.status ?? 400) : 200);
+  });
+  return { fetchFn, seen };
+}
+
+const HOSTS = {
+  'GET hosts': {
+    ok: true,
+    hosts: [
+      { id: 'local', label: 'gateway', up: true, roots: [{ path: '/workspace/demo-repo', kind: 'topic', label: 'Edit docs' }] },
+      { id: 'myhost', label: 'myhost', up: true, roots: [{ path: '/srv', kind: 'config' }] },
+      { id: 'idle', label: 'idle', up: false, roots: [] },
+    ],
+  },
+  'GET bookmarks': { ok: true, bookmarks: [] },
+};
+
+const REPO_LIST = {
+  ok: true,
+  host: 'local',
+  path: '/workspace/demo-repo',
+  root: '/workspace/demo-repo',
+  parent: '/workspace',
+  entries: [
+    { name: 'src', dir: true },
+    { name: 'README.md', dir: false },
+  ],
+};
 
 const TOPIC_WITH_DIR: TopicInfo = {
   id: 'topic-beta',
@@ -130,42 +190,19 @@ describe('features/files plugin', () => {
     registry.dispose();
   });
 
-  it('renders file tree using components/tree, lazy-loads directories, previews files, and opens them in editor', async () => {
+  it('lists the topic\'s working directory with a .. row, lazy-loads folders by machine, and opens files by machine + path', async () => {
     const { registry, events, manager, openEditor } = makeHarness(TOPIC_WITH_DIR);
-    const fetchFn = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
-      const url = String(input);
-      if (url.includes('/api/files/list') && !url.includes('path=')) {
-        return jsonResponse({
-          ok: true,
-          path: '/workspace/demo-repo',
-          entries: [
-            { name: 'src', dir: true },
-            { name: 'README.md', dir: false },
-          ],
-        });
-      }
-      if (url.includes('/api/files/list') && url.includes('src')) {
-        return jsonResponse({
-          ok: true,
-          path: '/workspace/demo-repo/src',
-          entries: [{ name: 'index.ts', dir: false }],
-        });
-      }
-      if (url.includes('/api/files/read')) {
-        return jsonResponse({
-          ok: true,
-          path: '/workspace/demo-repo/README.md',
-          rel: 'README.md',
-          name: 'README.md',
-          kind: 'text',
-          text: '# Demo\nHello world',
-          mtimeMs: 1000,
-          size: 18,
-          sha256: 'abc123',
-          eol: 'lf',
-        });
-      }
-      return jsonResponse({ ok: false }, 404);
+    const { fetchFn, seen } = fakeDaemon({
+      ...HOSTS,
+      'GET list topic=topic-beta path=': REPO_LIST,
+      'GET list host=local path=/workspace/demo-repo/src': {
+        ok: true,
+        host: 'local',
+        path: '/workspace/demo-repo/src',
+        root: '/workspace/demo-repo',
+        parent: '/workspace/demo-repo',
+        entries: [{ name: 'index.ts', dir: false }],
+      },
     });
 
     manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
@@ -184,34 +221,28 @@ describe('features/files plugin', () => {
     const panel = view.component();
     document.body.appendChild(panel.element);
     panel.init(undefined, makePanelInitCtx('files').ctx);
-    await flushMicrotasks();
+    await settle();
 
+    // The first load names the topic; after that the machine is addressed.
+    expect(seen).toContain('GET list topic=topic-beta path=');
     expect(panel.element.querySelector('[role="tree"]')).not.toBeNull();
-    expect(panel.element.querySelectorAll('[role="treeitem"]').length).toBe(2);
+    const rows = [...panel.element.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    expect(rows.map((r) => r.querySelector('.fh-tree-label')?.textContent?.trim())).toEqual(['..', 'src', 'README.md']);
+    expect(panel.element.querySelector('.fh-files-crumb.is-current')?.textContent).toBe('demo-repo');
 
-    // Expand directory -> lazy loads children
     const srcRow = panel.element.querySelector<HTMLElement>('[data-tree-id="/workspace/demo-repo/src"]')!;
     srcRow.click();
-    await flushMicrotasks();
+    await settle();
+    expect(seen).toContain('GET list host=local path=/workspace/demo-repo/src');
     expect(panel.element.querySelector('[data-tree-id="/workspace/demo-repo/src/index.ts"]')).not.toBeNull();
-
-    // Clicking a directory opens nothing in the editor area.
     expect(openEditor).not.toHaveBeenCalled();
 
-    // Clicking a file opens it in the editor area at once: no preview under the tree, no second click.
-    const readmeRow = panel.element.querySelector<HTMLElement>('[data-tree-id="/workspace/demo-repo/README.md"]')!;
-    readmeRow.click();
-    expect(panel.element.querySelector('.fh-files-preview')).toBeNull();
+    // Clicking a file opens it in the editor area at once, keyed by machine and absolute path.
+    panel.element.querySelector<HTMLElement>('[data-tree-id="/workspace/demo-repo/README.md"]')!.click();
     expect(openEditor).toHaveBeenCalledTimes(1);
     expect(openEditor).toHaveBeenCalledWith(
       'file',
-      {
-        topicId: 'topic-beta',
-        root: '/workspace/demo-repo',
-        path: '/workspace/demo-repo/README.md',
-        rel: 'README.md',
-        name: 'README.md',
-      },
+      { host: 'local', path: '/workspace/demo-repo/README.md', name: 'README.md' },
       undefined,
     );
 
@@ -220,7 +251,6 @@ describe('features/files plugin', () => {
     events.dispose();
     registry.dispose();
   });
-
   it('saves via version check (mtimeMs/size/sha256) and requires explicit force confirmation on 409 conflict', async () => {
     const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
     let editorDoc = '';
@@ -299,8 +329,9 @@ describe('features/files plugin', () => {
     await flushMicrotasks();
 
     expect(writeBodies).toHaveLength(1);
+    // A tab opened by topic is addressed by its machine once the topic list says which.
     expect(writeBodies[0]).toEqual({
-      topic: 'topic-beta',
+      host: 'local',
       path: '/workspace/demo-repo/notes.txt',
       text: 'hello\r\nupdated',
       mtimeMs: 5000,
@@ -323,7 +354,7 @@ describe('features/files plugin', () => {
 
     expect(writeBodies).toHaveLength(2);
     expect(writeBodies[1]).toEqual({
-      topic: 'topic-beta',
+      host: 'local',
       path: '/workspace/demo-repo/notes.txt',
       text: 'hello\r\nupdated',
       force: true,
@@ -535,44 +566,34 @@ describe('features/files plugin', () => {
 
   it('reveals current file in tree by expanding ancestors, highlighting, and scrolling to the node', async () => {
     const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
-    const fetchFn = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
-      const url = String(input);
-      if (url.includes('/api/files/list') && !url.includes('path=')) {
-        return jsonResponse({
-          ok: true,
-          path: '/workspace/demo-repo',
-          entries: [{ name: 'src', dir: true }],
-        });
-      }
-      if (url.includes('/api/files/list') && url.includes(encodeURIComponent('/workspace/demo-repo/src/nested'))) {
-        return jsonResponse({
-          ok: true,
-          path: '/workspace/demo-repo/src/nested',
-          entries: [{ name: 'deep.ts', dir: false }],
-        });
-      }
-      if (url.includes('/api/files/list') && url.includes(encodeURIComponent('/workspace/demo-repo/src'))) {
-        return jsonResponse({
-          ok: true,
-          path: '/workspace/demo-repo/src',
-          entries: [{ name: 'nested', dir: true }],
-        });
-      }
-      if (url.includes('/api/files/read')) {
-        return jsonResponse({
-          ok: true,
-          path: '/workspace/demo-repo/src/nested/deep.ts',
-          rel: 'src/nested/deep.ts',
-          name: 'deep.ts',
-          kind: 'text',
-          text: 'export const deep = true;',
-          mtimeMs: 100,
-          size: 25,
-          sha256: 'deephash',
-          eol: 'lf',
-        });
-      }
-      return jsonResponse({ ok: false }, 404);
+    const dirList = (path: string, entries: Array<{ name: string; dir: boolean }>) => ({
+      ok: true,
+      host: 'local',
+      path,
+      root: '/workspace/demo-repo',
+      parent: path.slice(0, path.lastIndexOf('/')),
+      entries,
+    });
+    const { fetchFn } = fakeDaemon({
+      ...HOSTS,
+      'GET list topic=topic-beta path=': { ...REPO_LIST, entries: [{ name: 'src', dir: true }] },
+      'GET list host=local path=/workspace/demo-repo/src': dirList('/workspace/demo-repo/src', [{ name: 'nested', dir: true }]),
+      'GET list host=local path=/workspace/demo-repo/src/nested': dirList('/workspace/demo-repo/src/nested', [
+        { name: 'deep.ts', dir: false },
+      ]),
+      'GET read host=local path=/workspace/demo-repo/src/nested/deep.ts': {
+        ok: true,
+        host: 'local',
+        path: '/workspace/demo-repo/src/nested/deep.ts',
+        rel: 'src/nested/deep.ts',
+        name: 'deep.ts',
+        kind: 'text',
+        text: 'export const deep = true;',
+        mtimeMs: 100,
+        size: 25,
+        sha256: 'deephash',
+        eol: 'lf',
+      },
     });
 
     manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
@@ -599,9 +620,8 @@ describe('features/files plugin', () => {
     const scrollSpy = vi.fn();
     HTMLElement.prototype.scrollIntoView = scrollSpy;
 
-    // Click Reveal in file tree button in editor header
     const revealBtn = editorPanel.element.querySelector<HTMLButtonElement>('[data-action-id="reveal-in-tree"]')!;
-    expect(revealBtn).not.toBeNull();
+    expect(revealBtn.disabled).toBe(false);
     revealBtn.click();
     await flushMicrotasks();
     await flushMicrotasks();
@@ -623,7 +643,6 @@ describe('features/files plugin', () => {
     events.dispose();
     registry.dispose();
   });
-
   it('preserves UTF-8 BOM + CRLF on save and displays mixed-EOL notice banner', async () => {
     const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
     const writeBodies: Array<Record<string, unknown>> = [];

@@ -578,9 +578,54 @@ export interface FilesPanelListing {
   path: string;
   rel?: string;
   entries: FilesPanelEntry[];
+  /** The machine the listing is on: `local` or a configured host id. */
+  host?: string;
+  /** The reachable root this directory sits under. */
+  root?: string;
+  /** The parent directory when it is still reachable; absent at the boundary. */
+  parent?: string;
 }
 
+/**
+ * Where a file-window request is aimed (security invariant 9). A topic: its agent's machine, a
+ * relative path resolved against its working directory. A machine: absolute paths, reach is that
+ * machine's — every agent's working directory there, each listed topic's working directory, the
+ * git repositories those sit in, and `files.roots`. Reach is decided in the daemon, never the page.
+ */
+export type FilesTarget =
+  | { kind: 'topic'; ref: ConversationRef }
+  | { kind: 'host'; host: string; topics: readonly ConversationRef[] };
+
+export type FilesPanelRootKind = 'agent' | 'topic' | 'repo' | 'config';
+
+export interface FilesPanelRoot {
+  path: string;
+  kind: FilesPanelRootKind;
+  /** What the page names it by: the agents working there, a topic's title. */
+  label?: string;
+}
+
+export interface FilesPanelHost {
+  /** `local` for the gateway's own machine, else a configured host id. */
+  id: string;
+  label: string;
+  up: boolean;
+  roots: FilesPanelRoot[];
+}
+
+export type FilesPanelHostsResult = { ok: true; hosts: FilesPanelHost[] } | FilesPanelError;
+
+export interface FilesPanelBookmark {
+  host: string;
+  path: string;
+  name?: string;
+}
+
+export type FilesPanelBookmarksResult = { ok: true; bookmarks: FilesPanelBookmark[] } | FilesPanelError;
+
 export interface FilesPanelFile {
+  /** The machine the file is on: `local` or a configured host id. */
+  host?: string;
   path: string;
   dir: string;
   rel?: string;
@@ -609,7 +654,8 @@ export interface FilesPanelConflict {
 
 export type FilesPanelError = { ok: false; error: string };
 
-export type FilesPanelListResult = ({ ok: true } & FilesPanelListing) | FilesPanelError;
+/** `isFile`: the path is a file, so the page opens it instead of failing a jump to it. */
+export type FilesPanelListResult = ({ ok: true } & FilesPanelListing) | (FilesPanelError & { isFile?: true });
 export type FilesPanelReadResult = ({ ok: true } & FilesPanelFile) | FilesPanelError;
 export type FilesPanelWriteResult =
   | { ok: true; mtimeMs: number; size: number; sha256: string }
@@ -640,14 +686,23 @@ export interface FilesPanelExpect {
   force?: boolean;
 }
 
+/** One topic a page has, for `FilesPanel.hosts`: where it works, and the title its root is labelled with. */
+export interface FilesPanelTopic {
+  ref: ConversationRef;
+  title: string;
+}
+
 export interface FilesPanel {
-  list(ref: ConversationRef, path: string): Promise<FilesPanelListResult>;
-  read(ref: ConversationRef, path: string, opts?: { preview?: boolean }): Promise<FilesPanelReadResult>;
-  write(ref: ConversationRef, path: string, text: string, expect: FilesPanelExpect): Promise<FilesPanelWriteResult>;
-  create(ref: ConversationRef, path: string, dir: boolean): Promise<FilesPanelCreateResult>;
-  rename(ref: ConversationRef, from: string, to: string): Promise<FilesPanelRenameResult>;
-  remove(ref: ConversationRef, path: string): Promise<FilesPanelRemoveResult>;
-  search(ref: ConversationRef, query: string): Promise<FilesPanelSearchResult | FilesPanelError>;
+  /** Every machine with something reachable on it, and its roots; `topics` are every topic the page has. */
+  hosts(topics: readonly FilesPanelTopic[]): Promise<FilesPanelHostsResult>;
+  list(target: FilesTarget, path: string): Promise<FilesPanelListResult>;
+  read(target: FilesTarget, path: string, opts?: { preview?: boolean }): Promise<FilesPanelReadResult>;
+  write(target: FilesTarget, path: string, text: string, expect: FilesPanelExpect): Promise<FilesPanelWriteResult>;
+  create(target: FilesTarget, path: string, dir: boolean): Promise<FilesPanelCreateResult>;
+  rename(target: FilesTarget, from: string, to: string): Promise<FilesPanelRenameResult>;
+  remove(target: FilesTarget, path: string): Promise<FilesPanelRemoveResult>;
+  /** File names under `under` (a topic's working directory when absent; required for a machine). */
+  search(target: FilesTarget, query: string, under?: string): Promise<FilesPanelSearchResult | FilesPanelError>;
 }
 
 /** Closed target for instruction files (never a free path — security invariant 10). */

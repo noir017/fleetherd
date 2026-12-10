@@ -349,25 +349,28 @@ export const WebuiConfigSchema = z.object({
     })
     .default({}),
   /**
-   * The file window: browse and edit the files of whichever machine a topic's agent runs on.
+   * The file window: browse and edit the files of the machines agents run on — this one and every
+   * configured host — following the active topic or pinned to a directory.
    *
    * Off by default, and this is the fourth security decision here rather than a convenience. The
    * page already puts the login secret in front of talking to an agent; opening this puts it in
-   * front of WRITING files on the agent's machine — which is running commands by another route, so
+   * front of WRITING files on the agents' machines — which is running commands by another route, so
    * the distance from a leaked token to arbitrary code becomes a save button. Keep it off unless
    * you would also turn the terminal on.
    *
-   * Reach: each topic's working directory, plus `roots`. A path is normalized and must land under
-   * one of those; a `..` that climbs out is refused. Symlinks inside a root are followed, so what a
-   * link points at is writable through it — a workspace laid out as links into mounted volumes is
-   * a normal arrangement, and resolving them would refuse the files this exists for.
+   * Reach (security invariant 9, daemon/file-reach.ts): on each machine, every agent's working
+   * directory there, every web UI topic's working directory there, the git repository each of those
+   * sits in, plus `roots`. A path is normalized and must land under one of those; a `..` that climbs
+   * out is refused. Symlinks inside a root are followed, so what a link points at is writable
+   * through it — a workspace laid out as links into mounted volumes is a normal arrangement, and
+   * resolving them would refuse the files this exists for.
    */
   files: z
     .object({
       enabled: z.boolean().default(false),
       /**
-       * Directories reachable from every topic besides its own working directory. Absolute, or
-       * `~/…` (expanded on the machine the agent runs on — a remote agent's home, not this one).
+       * Directories reachable on every machine besides the agents' and topics' working directories.
+       * Absolute, or `~/…` (expanded on each machine — a remote host's home, not this one's).
        *
        * Checked for shape at load, because a relative entry would be silently inert: containment
        * is decided against absolute paths, so nothing under a relative root could ever match it.

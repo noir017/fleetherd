@@ -102,6 +102,18 @@ const PATHS = {
   folderPlus:
     '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>' +
     '<path d="M12 11v5M9.5 13.5h5"/>',
+  // The file window's `..` row: a folder with an arrow out of its top.
+  folderUp:
+    '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>' +
+    '<path d="M12 17v-5.5M9.5 14l2.5-2.5 2.5 2.5"/>',
+  // The file window keeps its place instead of following the topic: a push pin.
+  pin: '<path d="M9 3.5h6M10 3.5V9l-3.5 4h11L14 9V3.5M12 13v7.5"/>',
+  // A machine the file window can show: two rack units.
+  server:
+    '<rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/>' +
+    '<path d="M7 7.5h.01M7 16.5h.01"/>',
+  // The file window's places: a map marker.
+  mapPin: '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
   // The status line's permission switch, in place of the word "Permissions".
   shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.9 7.5-9.5V6z"/>',
   // The status line's reasoning-effort switch, in place of the word "Effort": a dial and its needle.

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
 import type {
   FilesPanel,
+  FilesTarget,
   InstructionsPanel,
   ReviewPanelEntry,
   SchedulePanel,
@@ -25,6 +26,7 @@ import { diskUploadStore } from './index.js';
 import { PluginHostManager } from './plugins/host.js';
 import { loadPlugins, type LoadedPluginEntry } from './plugins/loader.js';
 import { MAX_READ_BYTES } from './reading.js';
+import { BookmarkStore } from './bookmarks.js';
 import { WebRoom, type WebuiInstance } from './room.js';
 import { createWebServer, type PluginRouteDispatcher, type WebServer } from './server.js';
 import { WebSso, type SsoOptions } from './sso.js';
@@ -3319,13 +3321,60 @@ describe('webui server: terminal', () => {
     // checked against the topic store before ttyd ever sees it.
     const socketPath = path.join(dir, 'ttyd.sock');
     const ttyd = await fakeTtyd(socketPath);
-    const { base, port, topic } = await boot({}, { enabled: true, socket: socketPath });
+    const { base, topic } = await boot({}, { enabled: true, socket: socketPath });
     const cookie = await signIn(base);
 
     expect((await fetch(`${base}/term/?arg=deadbeef`, { headers: { cookie } })).status).toBe(400);
     expect((await fetch(`${base}/term/?arg=${topic}`, { headers: { cookie } })).status).toBe(200);
     // Two args is nobody's legitimate request and would hand the wrapper a second parameter.
     expect((await fetch(`${base}/term/?arg=${topic}&arg=${topic}`, { headers: { cookie } })).status).toBe(400);
+    await ttyd.close();
+  });
+
+  it("takes the file window's Open in terminal args: a topic, a machine and an absolute directory", async () => {
+    const socketPath = path.join(dir, 'ttyd.sock');
+    const ttyd = await fakeTtyd(socketPath);
+    const { base, port, topic } = await boot({}, { enabled: true, socket: socketPath });
+    const cookie = await signIn(base);
+    const status = async (...args: string[]) => {
+      const q = args.map((a) => `arg=${encodeURIComponent(a)}`).join('&');
+      return (await fetch(`${base}/term/?${q}&tab=${topic}%3A2`, { headers: { cookie } })).status;
+    };
+
+    expect(await status(topic)).toBe(200);
+    expect(await status(topic, 'local', '/home/me/projects/app')).toBe(200);
+    expect(await status(topic, 'myhost', '/home/me/my app')).toBe(200);
+    for (const [why, args] of [
+      ['two', [topic, 'local']],
+      ['four', [topic, 'local', '/home/me', 'x']],
+      ['unknown topic', ['deadbeef', 'local', '/home/me']],
+      ['relative dir', [topic, 'local', 'projects/app']],
+      ['dir with a newline', [topic, 'local', '/home/me\nrm -rf /']],
+      ['dir with a NUL', [topic, 'local', '/home/me\u0000x']],
+      ['dir too long', [topic, 'local', `/${'d'.repeat(4096)}`]],
+      ['machine by shape', [topic, '-oProxyCommand=x', '/home/me']],
+    ] as const) {
+      expect(await status(...args), why).toBe(400);
+    }
+
+    const up = await handshake(port, `/term/ws?arg=${topic}&arg=local&arg=${encodeURIComponent('/home/me')}`, {
+      cookie,
+      origin: `http://127.0.0.1:${port}`,
+    });
+    expect(up.status).toBe(101);
+    const bad = await handshake(port, `/term/ws?arg=${topic}&arg=local&arg=relative`, {
+      cookie,
+      origin: `http://127.0.0.1:${port}`,
+    });
+    expect(bad.status).not.toBe(101);
+    await ttyd.close();
+  });
+
+  it('still refuses a handshake whose arg is not a topic', async () => {
+    const socketPath = path.join(dir, 'ttyd.sock');
+    const ttyd = await fakeTtyd(socketPath);
+    const { base, port } = await boot({}, { enabled: true, socket: socketPath });
+    const cookie = await signIn(base);
 
     const bad = await handshake(port, '/term/ws?arg=deadbeef', {
       cookie,
@@ -3479,13 +3528,19 @@ describe('webui server: the file window', () => {
     fetch(`${base}${route}`, { method: 'POST', headers: { ...JSON_HEADERS, cookie }, body: JSON.stringify(body) });
 
   /** The smallest panel the routes can reach: the daemon's own is tested in daemon/file-panel.test.ts. */
-  function fakePanel(): { panel: FilesPanel; seen: string[] } {
+  function fakePanel(): { panel: FilesPanel; seen: string[]; targets: FilesTarget[] } {
     const seen: string[] = [];
+    const targets: FilesTarget[] = [];
     const ok = <T extends object>(v: T) => ({ ok: true as const, ...v });
     const panel: FilesPanel = {
-      async list(_ref, p) {
+      async hosts(topics) {
+        seen.push(`hosts ${topics.map((t) => `${t.ref.thread}=${t.title}`).join(',')}`);
+        return ok({ hosts: [{ id: 'local', label: 'local', up: true, roots: [{ path: '/w', kind: 'agent' as const, label: 'cc' }] }] });
+      },
+      async list(target, p) {
+        targets.push(target);
         seen.push(`list ${p}`);
-        return ok({ path: '/w', rel: '', entries: [{ name: 'a.txt', dir: false }] });
+        return ok({ host: 'local', path: '/w', rel: '', root: '/w', entries: [{ name: 'a.txt', dir: false }] });
       },
       async read(_ref, p) {
         seen.push(`read ${p}`);
@@ -3520,28 +3575,134 @@ describe('webui server: the file window', () => {
         seen.push(`remove ${p}`);
         return { ok: true as const, removed: true };
       },
-      async search(_ref, q) {
-        seen.push(`search ${q}`);
+      async search(target, q, under) {
+        targets.push(target);
+        seen.push(`search ${q}${under !== undefined ? ` under ${under}` : ''}`);
         return { ok: true as const, hits: [{ path: '/w/a.txt', rel: 'a.txt', name: 'a.txt', dir: false }], truncated: false };
       },
     };
-    return { panel, seen };
+    return { panel, seen, targets };
   }
 
   it('answers 404 on every route when the feature is off', async () => {
-    const { base, topic } = await boot();
+    const { base, room, topic } = await boot();
+    // Even with a panel handed over: the switch is the config's, not the daemon's wiring.
+    room.useFilesPanel(fakePanel().panel);
     const cookie = await signIn(base);
-    const q = `topic=${topic}&path=a.txt&q=x`;
-    for (const route of ['/api/files/list', '/api/files/read', '/api/files/search']) {
-      expect((await fetch(`${base}${route}?${q}`, { headers: { cookie } })).status, route).toBe(404);
+    for (const q of [`topic=${topic}&path=a.txt&q=x`, 'host=local&path=/w&q=x&under=/w']) {
+      for (const route of ['/api/files/list', '/api/files/read', '/api/files/search', '/api/files/hosts', '/api/files/bookmarks']) {
+        expect((await fetch(`${base}${route}?${q}`, { headers: { cookie } })).status, route).toBe(404);
+      }
     }
     for (const [route, body] of [
       ['/api/files/write', { topic, path: 'a.txt', text: 'x' }],
-      ['/api/files/create', { topic, path: 'a.txt', dir: false }],
+      ['/api/files/create', { host: 'local', path: '/w/a.txt', dir: false }],
       ['/api/files/rename', { topic, from: 'a.txt', to: 'b.txt' }],
       ['/api/files/remove', { topic, path: 'a.txt' }],
+      ['/api/files/bookmarks', { op: 'add', host: 'local', path: '/w' }],
     ] as const) {
       expect((await post(base, cookie, route, body)).status, route).toBe(404);
+    }
+  });
+
+  it('takes exactly one of a topic and a machine on every route, and passes it through', async () => {
+    const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
+    const files = fakePanel();
+    room.useFilesPanel(files.panel);
+    const cookie = await signIn(base);
+    const get = (q: string) => fetch(`${base}/api/files/list?${q}`, { headers: { cookie } });
+
+    expect((await get(`topic=${topic}&host=local&path=/w`)).status).toBe(400);
+    expect(await (await get('path=/w')).json()).toEqual({ error: 'name exactly one of topic and host' });
+    expect((await get('host=../etc&path=/w')).status).toBe(400);
+    expect(await (await get('topic=ffffffff&path=')).json()).toEqual({ ok: false, error: 'no such topic: ffffffff' });
+    expect((await get(`host=${'h'.repeat(65)}&path=/w`)).status).toBe(400);
+    for (const route of ['/api/files/read', '/api/files/search']) {
+      expect((await fetch(`${base}${route}?path=/w&q=a`, { headers: { cookie } })).status, route).toBe(400);
+    }
+    for (const body of [
+      { topic, host: 'local', path: '/w/a', text: 'x', force: true },
+      { path: '/w/a', text: 'x', force: true },
+      { host: 'not a host', path: '/w/a', text: 'x', force: true },
+    ]) {
+      expect((await post(base, cookie, '/api/files/write', body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(files.seen).toEqual([]);
+
+    // A machine reaches the panel with every topic the room has; a topic, as a conversation.
+    const listed = await get('host=devbox&path=/srv/app');
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toMatchObject({ ok: true, host: 'local', root: '/w' });
+    expect(files.targets.at(-1)).toMatchObject({ kind: 'host', host: 'devbox', topics: [{ thread: topic }] });
+    await get(`topic=${topic}&path=`);
+    expect(files.targets.at(-1)).toMatchObject({ kind: 'topic', ref: { thread: topic } });
+    for (const [route, body] of [
+      ['/api/files/write', { host: 'local', path: '/w/a', text: 'x', force: true }],
+      ['/api/files/create', { host: 'local', path: '/w/n', dir: true }],
+      ['/api/files/rename', { host: 'local', from: '/w/a', to: '/w/b' }],
+      ['/api/files/remove', { host: 'local', path: '/w/b' }],
+    ] as const) {
+      expect((await post(base, cookie, route, body)).status, route).toBe(200);
+    }
+    expect(files.seen.slice(-4)).toEqual(['write /w/a x {"force":true}', 'create /w/n true', 'rename /w/a /w/b', 'remove /w/b']);
+
+    // A search names the directory it is under; a machine's is required by the daemon, not here.
+    await fetch(`${base}/api/files/search?host=local&q=a&under=/w/src`, { headers: { cookie } });
+    expect(files.seen.at(-1)).toBe('search a under /w/src');
+    expect(files.targets.at(-1)).toMatchObject({ kind: 'host', host: 'local' });
+  });
+
+  it('lists the machines with the titles of the topics that work on them', async () => {
+    const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
+    const files = fakePanel();
+    room.useFilesPanel(files.panel);
+    room.topics.rename(topic, 'Fix the app');
+    const cookie = await signIn(base);
+    const r = await fetch(`${base}/api/files/hosts`, { headers: { cookie } });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({
+      ok: true,
+      hosts: [{ id: 'local', label: 'local', up: true, roots: [{ path: '/w', kind: 'agent', label: 'cc' }] }],
+    });
+    expect(files.seen).toEqual([`hosts ${topic}=Fix the app`]);
+  });
+
+  it('keeps bookmarks by operation, for every device, across a restart', async () => {
+    const file = path.join(dir, `bookmarks-${Date.now()}.json`);
+    const { base, room } = await boot({ files: { enabled: true, roots: [] } });
+    room.useBookmarks(new BookmarkStore(file));
+    const cookie = await signIn(base);
+    const mark = (body: unknown) => post(base, cookie, '/api/files/bookmarks', body);
+
+    expect(await (await fetch(`${base}/api/files/bookmarks`, { headers: { cookie } })).json()).toEqual({ ok: true, bookmarks: [] });
+    expect(await (await mark({ op: 'add', host: 'local', path: '/srv/app/' })).json()).toEqual({
+      ok: true,
+      bookmarks: [{ host: 'local', path: '/srv/app' }],
+    });
+    // The same place again renames it; another machine's same path is another bookmark.
+    await mark({ op: 'add', host: 'local', path: '/srv/app', name: 'App' });
+    const both = await (await mark({ op: 'add', host: 'devbox', path: '/srv/app' })).json();
+    expect(both).toEqual({
+      ok: true,
+      bookmarks: [
+        { host: 'local', path: '/srv/app', name: 'App' },
+        { host: 'devbox', path: '/srv/app' },
+      ],
+    });
+    // Removing one that is not there is the list as it is.
+    expect(await (await mark({ op: 'remove', host: 'devbox', path: '/nowhere' })).json()).toMatchObject({ ok: true });
+    await mark({ op: 'remove', host: 'devbox', path: '/srv/app' });
+    expect(new BookmarkStore(file).list()).toEqual({ ok: true, bookmarks: [{ host: 'local', path: '/srv/app', name: 'App' }] });
+
+    for (const bad of [
+      { op: 'add', host: 'local', path: 'relative/dir' },
+      { op: 'add', host: 'local', path: `/${'p'.repeat(4096)}` },
+      { op: 'add', host: 'h'.repeat(65), path: '/srv' },
+      { op: 'add', host: 'local', path: '/srv', name: 'n'.repeat(81) },
+      { op: 'rename', host: 'local', path: '/srv' },
+      { op: 'add', host: 'local', path: '/srv', extra: true },
+    ]) {
+      expect((await mark(bad)).status, JSON.stringify(bad)).toBe(400);
     }
   });
 

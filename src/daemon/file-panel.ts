@@ -1,16 +1,22 @@
 /**
- * The web UI's file window: the files of whichever machine a topic's agent runs on, and the
- * writes an editor needs.
+ * The web UI's file window: the files of the machines agents run on, and the writes an editor needs.
  *
- * ── One window, two machines ─────────────────────────────────────────────────
- * A topic's files are wherever its agent is — this machine on a default install, a remote host
- * when the agent was moved there. `ConversationRegistry.workspaceForRef` already answers that with
- * the same interface on both (workspace.ts), so nothing here knows which one it is talking to.
+ * ── Aimed at a topic or at a machine ─────────────────────────────────────────
+ * Every request names one (`FilesTarget`). A topic means its agent's machine, with a relative path
+ * resolved against its working directory — what the changes tool, the diff editor and a chat's file
+ * links know. A machine means absolute paths there: what the window browses by once the person has
+ * left the topic's directory, or switched machine. `ConversationRegistry.workspaceForRef` and
+ * workspace.ts `workspaceOn` give the same interface on both kinds of machine, so nothing here knows
+ * which one it is talking to.
  *
- * ── What may be touched ─────────────────────────────────────────────────────
- * The topic's working directory, plus `platforms.<id>.files.roots` for directories the operator
- * wants reachable from every topic. Containment is decided on the PATH ITSELF: normalize it, then
- * require it to sit under one of those roots. A `..` that climbs out is refused, not clamped.
+ * ── What may be touched (security invariant 9) ─────────────────────────────
+ * Decided in file-reach.ts, never by the page. A topic reaches its working directory, the git
+ * repository that sits in, and `platforms.<id>.files.roots`. A machine reaches every configured
+ * agent's working directory there, the working directory of every web UI topic whose agent runs
+ * there, the repository each of those sits in, and `files.roots`. That is no wider than the topic
+ * rule: whoever holds the login secret can open a topic with any agent and `/cd` to its root; a
+ * machine target only skips opening one. Containment is decided on the PATH ITSELF: normalize it,
+ * then require it to sit under one of those roots. A `..` that climbs out is refused, not clamped.
  *
  * Symlinks are followed, and deliberately not resolved for that check. A workspace laid out as
  * links into mounted volumes is a normal arrangement (workdir-scan.ts says so too), and a rule
@@ -31,9 +37,6 @@
  * sending. The version a save carries is the size, mtime and SHA-256 the page read.
  */
 import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 
 import type { ConversationRef } from '../core/conversation.js';
 import type {
@@ -44,15 +47,33 @@ import type {
   FilesPanelEntry,
   FilesPanelFile,
   FilesPanelHit,
+  FilesPanelHostsResult,
   FilesPanelListResult,
   FilesPanelReadResult,
   FilesPanelRemoveResult,
   FilesPanelRenameResult,
   FilesPanelSearchResult,
+  FilesPanelTopic,
   FilesPanelWriteResult,
+  FilesTarget,
 } from '../platform/workbench.js';
 import { renderWebMarkdown } from '../platform/web-markdown.js';
+import {
+  FileReach,
+  FilesRefusal,
+  inside,
+  isRoot,
+  locate,
+  parentOf,
+  relTo,
+  sep,
+  type FilesMachine,
+  type Located,
+  type Reach,
+} from './file-reach.js';
 import { WorkspaceConflictError, type Workspace } from './workspace.js';
+
+export type { FilesMachine } from './file-reach.js';
 
 /** A file larger than this is shown with its details and no editor. */
 export const MAX_EDIT_BYTES = 1 << 20;
@@ -83,6 +104,9 @@ const WALK_SKIP = new Set([
   '.cache',
   '.tox',
 ]);
+/** How long a listed directory's place in a repository is remembered: `git init` shows within it. */
+const GIT_PREFIX_TTL_MS = 30_000;
+const GIT_PREFIX_MAX = 1_000;
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = {
   png: 'image/png',
@@ -93,181 +117,58 @@ const IMAGE_TYPES: Readonly<Record<string, string>> = {
 };
 
 const MARKDOWN = /\.(md|markdown)$/i;
-const BOM = '\uFEFF';
+const BOM = '﻿';
 
 export interface FilesPanelOptions {
   /** The `platforms:` key this panel belongs to; named in the write log. */
   instance: string;
-  /** Directories reachable besides each topic's working directory. */
+  /** `files.roots`: directories reachable on every machine besides the working directories. */
   roots: readonly string[];
   /** The daemon's answer to "where does this conversation's agent run", or undefined when unknown. */
   workspaceForRef: (ref: ConversationRef) => Workspace | undefined;
+  /** The machines a request may name, `local` first; none when absent (topic targets only). */
+  machines?: () => readonly FilesMachine[];
+  /** A workspace on that machine; undefined for one that is not configured. */
+  machine?: (host: string) => Workspace | undefined;
   /** Where a write is recorded. The daemon's console by default. */
   log?: (line: string) => void;
-}
-
-/** One resolved path: where it is, which root allows it, and how the page should name it. */
-interface Located {
-  abs: string;
-  /** Relative to the workspace root; undefined for a path inside an extra root. */
-  rel?: string;
-  /** The root that contains it — what rename/remove are fenced by. */
-  root: string;
-}
-
-/** The roots one workspace may touch, the working directory first, and the machine's home. */
-interface Roots {
-  roots: string[];
-  home: string;
-  repo?: string;
+  now?: () => number;
 }
 
 /** Everything the panel's operations share; built once per `buildFilesPanel`. */
 interface PanelEnv {
   instance: string;
   log: (line: string) => void;
-  extraRoots: readonly string[];
-  /** Resolved roots per workspace. A rejected promise is removed again — see `rootsOf`. */
-  resolved: Map<string, Promise<Roots>>;
-  workspaceForRef: (ref: ConversationRef) => Workspace | undefined;
+  reach: FileReach;
+  /** Which repository each listed directory is in (its `--show-prefix`, or null for none), briefly. */
+  prefixes: Map<string, { at: number; prefix: string | null }>;
+  now: () => number;
 }
-
-/** A refusal the page shows as a sentence, rather than a stack from inside the daemon. */
-class FilesRefusal extends Error {}
 
 export function buildFilesPanel(opts: FilesPanelOptions): FilesPanel {
   const env: PanelEnv = {
     instance: opts.instance,
     log: opts.log ?? ((line: string) => console.log(line)),
-    extraRoots: opts.roots,
-    resolved: new Map(),
-    workspaceForRef: opts.workspaceForRef,
+    reach: new FileReach({
+      roots: opts.roots,
+      workspaceForRef: opts.workspaceForRef,
+      machines: opts.machines ?? (() => []),
+      machine: opts.machine ?? (() => undefined),
+      ...(opts.now ? { now: opts.now } : {}),
+    }),
+    prefixes: new Map(),
+    now: opts.now ?? Date.now,
   };
   return {
-    list: (ref, p) => panelList(env, ref, p),
-    read: (ref, p, o) => panelRead(env, ref, p, o),
-    write: (ref, p, text, expect) => panelWrite(env, ref, p, text, expect),
-    create: (ref, p, dir) => panelCreate(env, ref, p, dir),
-    rename: (ref, from, to) => panelRename(env, ref, from, to),
-    remove: (ref, p) => panelRemove(env, ref, p),
-    search: (ref, q) => panelSearch(env, ref, q),
+    hosts: (topics) => panelHosts(env, topics),
+    list: (t, p) => panelList(env, t, p),
+    read: (t, p, o) => panelRead(env, t, p, o),
+    write: (t, p, text, expect) => panelWrite(env, t, p, text, expect),
+    create: (t, p, dir) => panelCreate(env, t, p, dir),
+    rename: (t, from, to) => panelRename(env, t, from, to),
+    remove: (t, p) => panelRemove(env, t, p),
+    search: (t, q, under) => panelSearch(env, t, q, under),
   };
-}
-
-function need(env: PanelEnv, ref: ConversationRef): Workspace {
-  const ws = env.workspaceForRef(ref);
-  if (!ws) throw new FilesRefusal('this topic has no workspace: its agent is not in the config any more');
-  return ws;
-}
-
-function key(ws: Workspace): string {
-  return `${ws.host}\u0000${ws.root}`;
-}
-
-/**
- * The roots this workspace may touch, absolute and normalized, the working directory first.
- *
- * The working directory is asked of the machine rather than assumed to be absolute: a remote
- * agent's `cwd` may be written `~/work`, and the host expands that only when it reads a path.
- * `pwd` gives the answer once per workspace and is cached with it.
- */
-function rootsOf(env: PanelEnv, ws: Workspace): Promise<Roots> {
-  const k = key(ws);
-  const known = env.resolved.get(k);
-  if (known) return known;
-  const made = resolveRoots(env, ws);
-  env.resolved.set(k, made);
-  // A failure is not a fact about the machine. Caching a rejected promise would close this
-  // host-and-root combination until a restart after one dropped `pwd`; forget it and let the next
-  // open ask again.
-  made.catch(() => {
-    if (env.resolved.get(k) === made) env.resolved.delete(k);
-  });
-  return made;
-}
-
-async function resolveRoots(env: PanelEnv, ws: Workspace): Promise<Roots> {
-  const P = sep(ws);
-  let base: string;
-  let home: string;
-  if (ws.host === 'local') {
-    home = os.homedir();
-    base = await fs.promises.realpath(ws.root).catch(() => P.resolve(ws.root));
-  } else {
-    const r = await ws.run(['pwd']);
-    const h = await ws.run(['printenv', 'HOME']);
-    // Checked, not best-effort: an unread HOME would silently leave every `~/…` root unresolved
-    // (containment compares absolute paths), and the window would look empty for no stated reason.
-    home = h.code === 0 && !h.spawnError ? h.output.toString('utf8').trim() : '';
-    base = r.output.toString('utf8').trim();
-    if (r.spawnError || r.code !== 0 || !base) {
-      throw new FilesRefusal(`could not find this topic's working directory on ${ws.host}`);
-    }
-  }
-  base = P.normalize(base);
-  const roots = [base];
-  // The repository the working directory sits in. A git panel names a file from the REPO root, so
-  // a topic working in a subdirectory (`repo/apps/web`) has to reach `repo/packages/…` too. Not a
-  // configured scope: it is the project the person is already in, and it is only as wide as the
-  // checkout. A lookup that did not answer (timeout) is not cached as "no repository here".
-  const repo = await repoRoot(ws, base);
-  if (repo && !roots.includes(repo)) roots.push(repo);
-  for (const raw of env.extraRoots) {
-    const wantsHome = raw === '~' || raw.startsWith('~/');
-    if (wantsHome && !home) {
-      throw new FilesRefusal(`cannot resolve ${raw}: the home directory is not readable on ${ws.host}`);
-    }
-    const abs = P.normalize(expandHome(raw, home, P));
-    if (!roots.includes(abs)) roots.push(abs);
-  }
-  return { roots, home, ...(repo ? { repo } : {}) };
-}
-
-/**
- * The root of the git repository `base` is in, asked of the machine that has the files.
- *
- * Undefined for a directory that is not a repository, and for a machine where git is not installed
- * (`spawnError`): neither is a reason to refuse the window. A timeout IS a failure to answer, and
- * throws so `rootsOf` does not keep a rootless answer — the next open asks again.
- */
-async function repoRoot(ws: Workspace, base: string): Promise<string | undefined> {
-  const r = await ws.run(['git', '-C', base, 'rev-parse', '--show-toplevel']);
-  if (r.spawnError || r.code !== 0) {
-    if (r.timedOut) throw new FilesRefusal(`git did not answer on ${ws.host}; try opening the file again`);
-    return undefined;
-  }
-  const P = sep(ws);
-  const top = P.normalize(r.output.toString('utf8').trim());
-  return top && P.isAbsolute(top) ? top : undefined;
-}
-
-/**
- * One path from the page, resolved against the roots.
- *
- * Absolute or relative, it is normalized and then tested for containment — never clamped: a path
- * that normalizes outside every root is refused with the sentence the page shows. A relative path
- * resolves against the topic's working directory, which is what `openFileEditor(path)` means.
- */
-async function locate(env: PanelEnv, ws: Workspace, input: string): Promise<Located> {
-  const P = sep(ws);
-  const { roots, home } = await rootsOf(env, ws);
-  const fromRoot = roots[0] as string;
-  const raw = (input ?? '').trim() || '.';
-  // `~` is not absolute to a path library; expanding it here is what makes a root or a link the
-  // operator wrote in config.yaml usable. Anything else starting with `~` is refused below by
-  // containment, since it lands under the working directory as a literal name.
-  const expanded = raw === '~' || raw.startsWith('~/') ? expandHome(raw, home, P) : raw;
-  const normalized = P.normalize(expanded);
-  if (normalized === '..' || normalized.startsWith(`..${P.sep}`)) {
-    throw new FilesRefusal(`${raw} climbs out of the workspace`);
-  }
-  const abs = P.normalize(
-    P.isAbsolute(normalized) ? normalized : P.join(fromRoot, normalized === '.' ? '' : normalized)
-  );
-  const root = roots.find((r) => abs === r || abs.startsWith(r + P.sep));
-  if (!root) throw new FilesRefusal(`${raw} is outside this topic's workspace`);
-  const rel = abs === fromRoot ? '' : abs.startsWith(fromRoot + P.sep) ? abs.slice(fromRoot.length + 1) : undefined;
-  return { abs, rel, root };
 }
 
 function where(at: Located): string {
@@ -276,7 +177,7 @@ function where(at: Located): string {
 
 function logWrite(env: PanelEnv, ws: Workspace, what: string, at: Located, extra = ''): void {
   // Who: the web UI has one identity, the operator the session cookie belongs to. Which machine:
-  // the workspace's host, because the same relative path means different files on two of them.
+  // the workspace's host, because the same path means different files on two of them.
   env.log(`[webui] files: owner@${env.instance} ${what} ${ws.host}:${at.abs}${extra}`);
 }
 
@@ -285,15 +186,35 @@ function fail(e: unknown): { ok: false; error: string } {
   return { ok: false, error: e instanceof Error ? e.message : String(e) };
 }
 
-
+/** The reach of a target and one path located in it. */
+async function aim(env: PanelEnv, target: FilesTarget, input: string): Promise<{ reach: Reach; ws: Workspace; at: Located }> {
+  const reach = await env.reach.of(target);
+  return { reach, ws: reach.ws, at: locate(reach, input) };
+}
 
 // ── the operations ───────────────────────────────────────────────────────────────────────────
 
-async function panelList(env: PanelEnv, ref: ConversationRef, input: string): Promise<FilesPanelListResult> {
+async function panelHosts(env: PanelEnv, topics: readonly FilesPanelTopic[]): Promise<FilesPanelHostsResult> {
   try {
-    const ws = need(env, ref);
-    const at = await locate(env, ws, input);
-    const entries = await ws.listDir(at.abs);
+    return { ok: true, hosts: await env.reach.hosts(topics) };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+async function panelList(env: PanelEnv, target: FilesTarget, input: string): Promise<FilesPanelListResult> {
+  try {
+    const { reach, ws, at } = await aim(env, target, input);
+    let entries: Array<{ name: string; dir: boolean }>;
+    try {
+      entries = await ws.listDir(at.abs);
+    } catch (e) {
+      // Asked only once a listing failed, so a directory costs no extra round trip: a path that is
+      // a file is the page's cue to open it rather than a failed jump.
+      const st = await ws.stat(at.abs).catch(() => undefined);
+      if (st?.exists && !st.dir) return { ok: false, error: `${where(at)} is a file`, isFile: true };
+      throw e;
+    }
     const sorted = [...entries].sort((a, b) => {
       if (a.dir !== b.dir) return a.dir ? -1 : 1;
       return a.name.localeCompare(b.name);
@@ -306,7 +227,16 @@ async function panelList(env: PanelEnv, ref: ConversationRef, input: string): Pr
             return gitStatus ? { ...e, gitStatus } : e;
           })
         : sorted;
-    return { ok: true, path: at.abs, ...(at.rel !== undefined ? { rel: at.rel } : {}), entries: annotated };
+    const parent = parentOf(reach, at.abs);
+    return {
+      ok: true,
+      host: ws.host,
+      path: at.abs,
+      ...(at.rel !== undefined ? { rel: at.rel } : {}),
+      root: at.root,
+      ...(parent !== undefined ? { parent } : {}),
+      entries: annotated,
+    };
   } catch (e) {
     return fail(e);
   }
@@ -353,16 +283,32 @@ export function parseDirGitStatus(text: string, prefix: string): Map<string, Fil
   return out;
 }
 
+/**
+ * Where a listed directory sits in its repository (`--show-prefix`), or null outside one — for the
+ * repository THAT directory is in, which on a machine target is rarely the topic's. Remembered
+ * briefly so a tree being expanded costs one git call per directory, not two; a timeout is not kept.
+ */
+async function gitPrefix(env: PanelEnv, ws: Workspace, dir: string): Promise<string | null> {
+  const key = `${ws.host}\u0000${dir}`;
+  const hit = env.prefixes.get(key);
+  if (hit && env.now() - hit.at < GIT_PREFIX_TTL_MS) return hit.prefix;
+  const r = await ws.run(['git', '-C', dir, 'rev-parse', '--show-prefix'], { env: { GIT_OPTIONAL_LOCKS: '0' } });
+  if (r.timedOut) return null;
+  const prefix = r.code === 0 && !r.spawnError ? r.output.toString('utf8').replace(/\r?\n$/, '') : null;
+  if (env.prefixes.size >= GIT_PREFIX_MAX) env.prefixes.clear();
+  env.prefixes.set(key, { at: env.now(), prefix });
+  return prefix;
+}
+
 /** Best-effort read-only git status for one already-located directory (invariant 9). */
 async function gitStatusForDir(env: PanelEnv, ws: Workspace, dir: string): Promise<Map<string, FileGitStatus>> {
   try {
-    const { repo } = await rootsOf(env, ws);
-    if (!repo) return new Map();
-    const P = sep(ws);
-    if (dir !== repo && !dir.startsWith(repo + P.sep)) return new Map();
-    const prefix = dir === repo ? '' : `${dir.slice(repo.length + 1).replace(/\\/g, '/')}/`;
+    const prefix = await gitPrefix(env, ws, dir);
+    if (prefix === null) return new Map();
+    // `-- .` is the listed directory itself; porcelain names every path from the repository root,
+    // which is what the prefix strips.
     const r = await ws.run(
-      ['git', '-C', repo, '--literal-pathspecs', '-c', 'core.quotepath=off', 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--', prefix || '.'],
+      ['git', '-C', dir, '--literal-pathspecs', '-c', 'core.quotepath=off', 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--', '.'],
       { env: { GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' }, maxBytes: 2 << 20 }
     );
     if (r.spawnError || r.timedOut || r.code !== 0 || r.truncated) return new Map();
@@ -374,14 +320,15 @@ async function gitStatusForDir(env: PanelEnv, ws: Workspace, dir: string): Promi
 
 async function panelRead(
   env: PanelEnv,
-  ref: ConversationRef,
+  target: FilesTarget,
   input: string,
   o: { preview?: boolean } = {}
 ): Promise<FilesPanelReadResult> {
   try {
-    const ws = need(env, ref);
-    const at = await locate(env, ws, input);
-    return await readForEditor(ws, at.abs, { rel: at.rel, preview: o.preview, shown: where(at) });
+    const { ws, at } = await aim(env, target, input);
+    const r = await readForEditor(ws, at.abs, { rel: at.rel, preview: o.preview, shown: where(at) });
+    // The machine with the absolute path is what an editor tab is keyed by, whichever way it was asked.
+    return r.ok ? { ...r, host: ws.host } : r;
   } catch (e) {
     return fail(e);
   }
@@ -519,14 +466,13 @@ function countEndings(text: string): { crlf: number; lf: number; cr: number; fir
 
 async function panelWrite(
   env: PanelEnv,
-  ref: ConversationRef,
+  target: FilesTarget,
   input: string,
   text: string,
   expect: { mtimeMs?: number; size?: number; sha256?: string; missing?: boolean; force?: boolean }
 ): Promise<FilesPanelWriteResult> {
   try {
-    const ws = need(env, ref);
-    const at = await locate(env, ws, input);
+    const { ws, at } = await aim(env, target, input);
     const data = Buffer.from(text, 'utf8');
     if (data.length > MAX_EDIT_BYTES) {
       throw new FilesRefusal(`that is ${byteText(data.length)}; the editor writes at most ${byteText(MAX_EDIT_BYTES)}`);
@@ -553,13 +499,12 @@ async function panelWrite(
 
 async function panelCreate(
   env: PanelEnv,
-  ref: ConversationRef,
+  target: FilesTarget,
   input: string,
   dir: boolean
 ): Promise<FilesPanelCreateResult> {
   try {
-    const ws = need(env, ref);
-    const at = await locate(env, ws, input);
+    const { ws, at } = await aim(env, target, input);
     if (dir) {
       const exists = await ws.stat(at.abs);
       if (exists.exists) throw new FilesRefusal(`${where(at)} already exists`);
@@ -577,14 +522,15 @@ async function panelCreate(
 
 async function panelRename(
   env: PanelEnv,
-  ref: ConversationRef,
+  target: FilesTarget,
   fromInput: string,
   toInput: string
 ): Promise<FilesPanelRenameResult> {
   try {
-    const ws = need(env, ref);
-    const from = await locate(env, ws, fromInput);
-    const to = await locate(env, ws, toInput);
+    const { reach, ws, at: from } = await aim(env, target, fromInput);
+    const to = locate(reach, toInput);
+    // Any root, not only the outermost: a topic's directory inside its agent's stays where it is.
+    if (isRoot(reach, from.abs)) throw new FilesRefusal('a root itself cannot be moved');
     if (from.root !== to.root) throw new FilesRefusal('a file cannot be moved between two different roots');
     await ws.rename(from.abs, to.abs, from.root);
     logWrite(env, ws, 'renamed', from, ` to ${to.abs}`);
@@ -594,11 +540,10 @@ async function panelRename(
   }
 }
 
-async function panelRemove(env: PanelEnv, ref: ConversationRef, input: string): Promise<FilesPanelRemoveResult> {
+async function panelRemove(env: PanelEnv, target: FilesTarget, input: string): Promise<FilesPanelRemoveResult> {
   try {
-    const ws = need(env, ref);
-    const at = await locate(env, ws, input);
-    if (at.abs === at.root) throw new FilesRefusal('a root itself cannot be deleted');
+    const { reach, ws, at } = await aim(env, target, input);
+    if (isRoot(reach, at.abs)) throw new FilesRefusal('a root itself cannot be deleted');
     const r = await ws.remove(at.abs, at.root);
     // A directory that still holds something is the one refusal a person can act on. Both machines
     // report it as a flag — recognised by errno, never by the message — and the sentence is written
@@ -615,16 +560,20 @@ async function panelRemove(env: PanelEnv, ref: ConversationRef, input: string): 
 
 async function panelSearch(
   env: PanelEnv,
-  ref: ConversationRef,
-  query: string
+  target: FilesTarget,
+  query: string,
+  under?: string
 ): Promise<FilesPanelSearchResult | { ok: false; error: string }> {
   try {
-    const ws = need(env, ref);
     const q = query.trim();
     if (!q) throw new FilesRefusal('a search needs a word to look for');
     if (q.length > 200) throw new FilesRefusal('that search is too long');
-    const at = await locate(env, ws, '');
-    const { hits, truncated } = await searchIn(env, ws, at.abs, q);
+    const reach = await env.reach.of(target);
+    if (under === undefined && reach.cwd === undefined) {
+      throw new FilesRefusal('a search on a machine needs the directory to search under');
+    }
+    const at = locate(reach, under ?? '');
+    const { hits, truncated } = await searchIn(reach.ws, at.abs, q);
     return { ok: true, hits, truncated };
   } catch (e) {
     return fail(e);
@@ -636,41 +585,24 @@ async function panelSearch(
 /**
  * Filename matches under `root`, by whatever the machine can do cheapest.
  *
- * A git repository answers with `git ls-files -co --exclude-standard`: tracked and untracked files
- * that git does not ignore, which is exactly the set a person means by "the files of this
- * project" — and it is one process instead of a walk. Git prints paths relative to the REPOSITORY
- * root, so that root is asked for too, and hits outside this topic's workspace are dropped.
- *
- * Anything else is walked, bounded on every axis: depth, directories, entries and hits. The walk
- * skips the trees nobody means (`node_modules`, build output, VCS metadata) rather than trying to
- * enumerate them and filter afterwards.
+ * Inside a git repository, `git ls-files -co --exclude-standard` run IN `root`: tracked and
+ * untracked files that git does not ignore, under that directory only, named relative to it —
+ * exactly the set a person means by "the files here", in one process instead of a walk. Outside one
+ * that fails, and the directory is walked, bounded on every axis: depth, directories, entries and
+ * hits. The walk skips the trees nobody means (`node_modules`, build output, VCS metadata) rather
+ * than enumerating them and filtering afterwards.
  */
-async function searchIn(
-  env: PanelEnv,
-  ws: Workspace,
-  root: string,
-  query: string
-): Promise<{ hits: FilesPanelHit[]; truncated: boolean }> {
-  const top = await ws.run(['git', '-C', root, 'rev-parse', '--show-toplevel']);
-  const repo = top.code === 0 && !top.spawnError ? top.output.toString('utf8').trim() : '';
-  if (repo) {
-    const fromGit = await searchGit(env, ws, root, repo, query);
-    if (fromGit) return fromGit;
-  }
-  return searchWalk(ws, root, query);
+async function searchIn(ws: Workspace, root: string, query: string): Promise<{ hits: FilesPanelHit[]; truncated: boolean }> {
+  return (await searchGit(ws, root, query)) ?? searchWalk(ws, root, query);
 }
 
-/** `git ls-files`, or undefined when git itself failed (no git, an unreadable repository). */
+/** `git ls-files`, or undefined when git did not answer (not a repository, no git, unreadable). */
 async function searchGit(
-  env: PanelEnv,
   ws: Workspace,
   root: string,
-  repo: string,
   query: string
 ): Promise<{ hits: FilesPanelHit[]; truncated: boolean } | undefined> {
   const P = sep(ws);
-  const { roots } = await rootsOf(env, ws);
-  const inside = (abs: string): boolean => roots.some((r) => abs === r || abs.startsWith(r + P.sep));
   // `-z`: a file name may contain a newline, and splitting on those would invent two files.
   const ls = await ws.run(['git', '-C', root, 'ls-files', '-co', '--exclude-standard', '-z'], { maxBytes: 8 << 20 });
   if (ls.code !== 0 || ls.spawnError) return undefined;
@@ -678,16 +610,13 @@ async function searchGit(
   const matched = ls.output
     .toString('utf8')
     .split('\0')
-    .filter(Boolean)
-    .map((rel) => P.normalize(P.join(repo, rel)))
-    .filter((abs) => inside(abs))
-    .filter((abs) => abs.toLowerCase().includes(needle));
-  const hits: FilesPanelHit[] = [];
-  for (const abs of matched.slice(0, SEARCH_MAX)) {
-    const at = await locate(env, ws, abs).catch(() => undefined);
-    if (!at) continue;
-    hits.push({ path: abs, ...(at.rel !== undefined ? { rel: at.rel } : {}), name: P.basename(abs), dir: false });
-  }
+    .filter((rel) => rel && rel.toLowerCase().includes(needle))
+    .map((rel) => P.normalize(P.join(root, rel)))
+    .filter((abs) => inside(abs, root, P));
+  const hits: FilesPanelHit[] = matched.slice(0, SEARCH_MAX).map((abs) => {
+    const rel = relTo(abs, root, P);
+    return { path: abs, ...(rel !== undefined ? { rel } : {}), name: P.basename(abs), dir: false };
+  });
   return { hits, truncated: matched.length > SEARCH_MAX || ls.truncated };
 }
 
@@ -706,7 +635,7 @@ async function searchWalk(
   while (stack.length > 0) {
     const { dir, depth } = stack.pop() as { dir: string; depth: number };
     if (++dirs > WALK_MAX_DIRS) return { hits, truncated: true };
-    let entries: FilesPanelEntry[];
+    let entries: Array<{ name: string; dir: boolean }>;
     try {
       entries = await ws.listDir(dir);
     } catch {
@@ -715,9 +644,9 @@ async function searchWalk(
     for (const e of entries) {
       if (++seen > WALK_MAX_ENTRIES) return { hits, truncated: true };
       const abs = P.join(dir, e.name);
-      // The walk starts at the workspace root, so every hit is under it; rel is what the page
+      // The walk starts at the searched directory, so every hit is under it; rel is what the page
       // shows in place of an absolute path that would be noise on every row.
-      const rel = abs.startsWith(root + P.sep) ? abs.slice(root.length + 1) : undefined;
+      const rel = relTo(abs, root, P);
       if (e.name.toLowerCase().includes(needle)) {
         if (hits.length >= SEARCH_MAX) return { hits, truncated: true };
         hits.push({ path: abs, name: e.name, dir: e.dir, ...(rel !== undefined ? { rel } : {}) });
@@ -731,18 +660,6 @@ async function searchWalk(
 }
 
 // ── small helpers ───────────────────────────────────────────────────────────────────────────
-
-/** Which path library a workspace's paths are written in. A remote host is POSIX whatever we are. */
-function sep(ws: Workspace): typeof path.posix {
-  return (ws.host === 'local' ? path : path.posix) as typeof path.posix;
-}
-
-function expandHome(p: string, home: string, P: typeof path.posix): string {
-  if (!home) return p;
-  if (p === '~') return home;
-  if (p.startsWith('~/')) return P.join(home, p.slice(2));
-  return p;
-}
 
 function extOf(name: string): string {
   const dot = name.lastIndexOf('.');

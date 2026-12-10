@@ -161,6 +161,16 @@ export function workspaceFor(def: AgentDef, root: string): Workspace {
   return host ? remoteWorkspace(host, root) : localWorkspace(root);
 }
 
+/**
+ * A machine's files, by the machine rather than by an agent: `local` for this one, else a
+ * configured host id. Undefined for a host that is not configured — never a guess at one.
+ */
+export function workspaceOn(host: string, root: string): Workspace | undefined {
+  if (host === 'local') return localWorkspace(root);
+  const remote = remoteHosts.get(host);
+  return remote ? remoteWorkspace(remote, root) : undefined;
+}
+
 type HostOps = Pick<
   RemoteHost,
   'id' | 'run' | 'stat' | 'listDir' | 'readFile' | 'editWrite' | 'mkdirp' | 'renameEntry' | 'removeEntry'

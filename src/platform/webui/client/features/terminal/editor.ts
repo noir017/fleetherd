@@ -16,6 +16,7 @@ export interface TerminalEditorInput {
   readonly tabId?: string;
   readonly title?: string;
   readonly primary?: boolean;
+  readonly args?: readonly string[];
 }
 
 export interface TerminalEditorOptions {
@@ -34,7 +35,8 @@ export function normalizeTerminalEditorInput(input: unknown): TerminalEditorInpu
   const tabId = typeof raw.tabId === 'string' && raw.tabId.trim() ? raw.tabId.trim() : undefined;
   const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined;
   const primary = typeof raw.primary === 'boolean' ? raw.primary : undefined;
-  return { topicId, tabId, title, primary };
+  const args = Array.isArray(raw.args) ? raw.args.filter((a): a is string => typeof a === 'string') : [];
+  return { topicId, tabId, title, primary, ...(args.length > 0 ? { args } : {}) };
 }
 
 export function formatTerminalEditorTitle(
@@ -151,7 +153,7 @@ export function createTerminalEditorComponent(opts: TerminalEditorOptions): Pane
   const mountFrame = (next: TerminalEditorInput): void => {
     const tabId = next.tabId ?? `${next.topicId}:editor`;
     const primary = next.primary ?? false;
-    const src = buildTerminalIframeSrc(next.topicId, tabId, primary);
+    const src = buildTerminalIframeSrc(next.topicId, tabId, primary, next.args);
     if (iframe && iframe.getAttribute('src') === src) return;
     if (iframe) iframe.remove();
     iframe = doc.createElement('iframe');

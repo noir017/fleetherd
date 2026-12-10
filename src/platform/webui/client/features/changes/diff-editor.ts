@@ -9,6 +9,7 @@ import {
   diffEditorTitle,
   isDiffEditorInput,
   isFilesEnabled,
+  openFileInEditor,
   resolveChangesApi,
 } from './diff-helpers.js';
 import { createDiffViewer } from './diff-view.js';
@@ -86,7 +87,7 @@ function buildHeaderActions(
       label: ctx.i18n.t('common.edit'),
       title: ctx.i18n.t('git.editFileTitle'),
       onClick: () => {
-        ctx.editors.open('file', { topicId: currentInput.topicId, path: currentInput.path });
+        openFileInEditor(ctx, { topicId: currentInput.topicId, path: currentInput.path });
       },
     });
   }
