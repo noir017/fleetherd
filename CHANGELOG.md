@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.82.1] - 2026-12-10
+
 ### Fixed
 
 - **What the agent wrote before a question or permission request now shows before it.** Replies go
