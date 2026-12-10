@@ -329,7 +329,7 @@ describe('files view: a location of its own', () => {
     h.dispose();
   });
 
-  it('gives the machine its own row and puts the actions in the part\'s title bar', async () => {
+  it('puts pin and places beside the machine, and new, terminal and refresh in the part\'s title bar', async () => {
     const part = document.createElement('aside');
     part.className = 'wb-sidebar';
     part.innerHTML = '<div class="wb-part-head"><span class="wb-part-title">Files</span><div class="wb-part-actions"></div></div>';
@@ -339,17 +339,15 @@ describe('files view: a location of its own', () => {
     const h = setup();
     const panel = await h.openView(body);
     const titleBar = part.querySelector('.wb-part-actions')!;
+    // Three buttons beside the part's own ⋯ and ×, so its title keeps its room; none is a second ⋯.
     expect([...titleBar.querySelectorAll<HTMLElement>('[data-action-id]')].map((b) => b.dataset.actionId)).toEqual([
-      'pin',
-      'places',
       'new',
       'refresh',
     ]);
-    // None of them is a second ⋯ beside the part's own (move view).
     expect(titleBar.querySelector('.ic-more')).toBeNull();
     const row = h.q(panel.element, '.fh-files-head-top');
-    expect(row.querySelector('[data-action-id]')).toBeNull();
-    expect(row.querySelector('.fh-files-machine')).not.toBeNull();
+    expect([...row.querySelectorAll<HTMLElement>('[data-action-id]')].map((b) => b.dataset.actionId)).toEqual(['pin', 'places']);
+    expect(row.querySelector('.fh-files-machine + .fh-files-row-acts, .fh-files-machine-wrap + .fh-files-row-acts')).not.toBeNull();
     expect(h.q(panel.element, '.fh-files-head-fallback').hidden).toBe(true);
     panel.dispose();
     expect(titleBar.querySelector('[data-action-id]')).toBeNull();
