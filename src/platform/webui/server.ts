@@ -98,7 +98,7 @@ import {
   type SendRequest,
   type WebEvent,
 } from './protocol.js';
-import { BOOKMARK_HOST } from './bookmarks.js';
+import { ABSOLUTE_PATH, BOOKMARK_HOST } from './bookmarks.js';
 import { MAX_READ_BYTES, readableKind, renderReading } from './reading.js';
 import { inlineImageType, PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, type FilesSelector, type WebRoom, type WebuiInstance } from './room.js';
 import type { SsoRefusal, WebSso } from './sso.js';
@@ -2166,19 +2166,24 @@ function upgrade(req: IncomingMessage, socket: Socket, head: Buffer, ctx: Ctx): 
 }
 
 /**
- * Every `?arg=` must name a topic this room actually has.
- *
- * ttyd is run with `--url-arg`, which hands whatever the URL carries to the command it
- * spawns. That is the feature that lets one ttyd serve a per-topic terminal, and it is also a
- * string from the browser arriving at an exec — so it is checked against the topic store
- * here, before ttyd ever sees it, and again by a pattern in the wrapper script on the far
- * side. Anything else, including a second arg nobody asked for, is refused.
+ * The `?arg=`s ttyd will hand its command (`--url-arg`): strings from the browser arriving at an
+ * exec, so checked here before ttyd sees them. None (ttyd's own assets), a topic this room has, or
+ * that topic plus a machine id and an absolute directory — the file window's "Open in terminal".
+ * They reach the wrapper as argv; quoting `$3` for a remote shell is the wrapper's (docs/web-ui.md).
  */
 function topicArgsOk(url: URL, ctx: Ctx): boolean {
   const args = url.searchParams.getAll('arg');
-  if (args.length > 1) return false;
-  return args.every((arg) => ctx.room.topics.has(arg));
+  if (args.length === 0) return true;
+  const [topic, machine, dir] = args;
+  if (topic === undefined || !ctx.room.topics.has(topic)) return false;
+  if (args.length === 1) return true;
+  if (args.length !== 3 || machine === undefined || dir === undefined) return false;
+  return TERM_MACHINE.test(machine) && dir.length <= 4096 && ABSOLUTE_PATH.test(dir) && !CONTROL_CHAR.test(dir);
 }
+
+/** A machine id by shape: the page names `local` or a configured host, and the wrapper maps it. */
+const TERM_MACHINE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
+const CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
 
 /** Whether the shared secret is still a way in. False only when SSO was told to be the only one. */
 function passwordLogin(instance: WebuiInstance): boolean {
