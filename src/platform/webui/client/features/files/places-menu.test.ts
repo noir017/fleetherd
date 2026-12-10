@@ -43,6 +43,8 @@ describe('files places menu', () => {
     ]);
     const labels = items(entries).map((i) => i.label);
     expect(labels).toEqual(['app', 'Notes', 'api', 'src', 'app · claude', 'notes']);
+    // A bookmark is a star wherever it is; the tag, not the icon, names another machine.
+    expect(items(entries).slice(1, 3).map((i) => String(i.icon).includes('ic-star'))).toEqual([true, true]);
     // The machine is tagged only where it is not the one on screen; the full path is the title.
     expect(items(entries).map((i) => i.shortcut)).toEqual([undefined, undefined, 'build box', undefined, undefined, undefined]);
     expect(items(entries).map((i) => i.title)).toEqual([

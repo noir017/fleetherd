@@ -19,7 +19,7 @@ import { escapeAttrValue, renderIcon } from '../../components/shared.js';
 import type { PluginContext } from '../../plugins/api.js';
 import {
   buildFilesHeadActions,
-  buildFilesMoreEntries,
+  buildFilesNewEntries,
   renderFilesMachine,
   type FilesHeadCallbacks,
   type FilesHeadModel,
@@ -483,7 +483,7 @@ class FilesTool {
       switchHost: (h) => void store.switchHost(h),
       togglePin: () => this._togglePin(),
       openPlaces: (anchor) => this._openPlaces(anchor),
-      openMore: (anchor) => this._menu.open(anchor, buildFilesMoreEntries(model, cb)),
+      openNew: (anchor) => this._menu.open(anchor, buildFilesNewEntries(model, cb)),
       newEntry: (dir) => {
         this._creating = { dir, name: '' };
         this.paint();
