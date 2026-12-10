@@ -240,6 +240,10 @@ started from inside an agent must drop both `FLEETHERD_*` and `TALKCODE_*` of th
 environment — 3.0.0 reads either, and a `TALKCODE_REMOTE_SOCK` makes the CLI act as a host's agent.
 `vitest.global-setup.ts` and the Playwright config delete them before any worker starts, so
 `npx vitest run …` and `npm run test:e2e` need no `env -u`; anything else you start by hand still does.
+That includes `npm run release`: its `test:remote` gate runs the Go tests with the agent's
+environment, and `TestLegacyEnvIsReadWhenTheNewOneIsUnset` fails on an inherited
+`FLEETHERD_TURN_TOKEN` (2026-12-10, 3.82.1). Run it as
+`env $(env | grep -oE '^(FLEETHERD|TALKCODE)_[A-Z_]+' | sed 's/^/-u /') npm run release -- X.Y.Z --push`.
 
 Building, releasing and `src/remote/remote.integration.test.ts` need the Go toolchain (`go.mod`
 names the version; CI installs it with `setup-go`). The integration test skips itself without one;
