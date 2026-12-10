@@ -84,8 +84,9 @@ export function agyCompactionPoint(model: string | undefined): number | undefine
  * `3p-5h`, … — because the web UI's labels and markActivePools both key on that shape, and a pool
  * is the same pool whichever channel reported it. Sorted by id, which is also the order the status
  * line sent them in. Any other family is named after itself (poolFamily: `Claude` → `claude-5h`,
- * the shape claude's own rate-limit events take, claude-rate-limit.ts); a row whose window is not
- * one of these is dropped and logged, because the window is what the reset countdown means.
+ * the shape claude's own rate-limit events take, claude-rate-limit.ts). A window that is none of
+ * these is named after its own words (poolWindow): `Agent Hours Remaining` → `agent-hours`. A row
+ * is left out only when it has no family, no window words or no percentage.
  *
  * Coarser than the status line was — whole percentages, where it sent `0.7486224` — because that is
  * all this command prints.
@@ -144,13 +145,23 @@ function poolFamily(name: string): string | undefined {
   return slug || undefined;
 }
 
-/** `Weekly Limit Remaining` → weekly, `Five Hour Limit Remaining` → 5h. */
+/**
+ * `Weekly Limit Remaining` → weekly, `Five Hour Limit Remaining` → 5h, `Monthly Limit Remaining` →
+ * monthly. Any other window is its own words without `remaining`, so a pool with a window the
+ * status line has no short name for is still shown: `Agent Hours Remaining` → agent-hours.
+ */
 function poolWindow(metric: string): string | undefined {
   if (/week|seven day|\b7 ?d/i.test(metric)) return 'weekly';
   if (/five hour|\b5 ?h/i.test(metric)) return '5h';
   if (/one hour|\b1 ?h/i.test(metric)) return '1h';
+  if (/month/i.test(metric)) return 'monthly';
   if (/day/i.test(metric)) return 'daily';
-  return undefined;
+  const slug = metric
+    .toLowerCase()
+    .replace(/\bremaining\b/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || undefined;
 }
 
 /** The model families agy's third-party pool serves. */

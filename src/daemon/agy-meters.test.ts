@@ -62,9 +62,25 @@ describe('parseAgyUsagePools', () => {
     ]);
   });
 
-  it('drops a row whose window it cannot name rather than inventing one', () => {
+  it('names a monthly window, and any other window after its own words', () => {
+    // `wad quota --site aws-quick` (2026-12-10): a monthly allowance whose metric names no window.
+    const pools = parseAgyUsagePools(
+      [
+        'Mystery Pool\tMonthly Limit Remaining\t50%\t2026-11-01T00:00:00Z',
+        'AWS Quick\tAgent Hours Remaining\t90%\t2027-01-01T00:00:00.000Z',
+        'AWS Quick\tRate Limit\t0%\t2026-12-10T13:30:00.000Z',
+      ].join('\n')
+    );
+    expect(pools).toEqual([
+      { id: 'aws-quick-agent-hours', remaining: 0.9, resetsAt: Date.parse('2027-01-01T00:00:00.000Z') },
+      { id: 'aws-quick-rate-limit', remaining: 0, resetsAt: Date.parse('2026-12-10T13:30:00.000Z') },
+      { id: 'mystery-pool-monthly', remaining: 0.5, resetsAt: Date.parse('2026-11-01T00:00:00Z') },
+    ]);
+  });
+
+  it('leaves out only a row with no window words or no percentage', () => {
     vi.spyOn(console, 'debug').mockImplementation(() => {});
-    const pools = parseAgyUsagePools(`${raw}\nMystery Pool\tMonthly Limit Remaining\t50%\t2026-11-01T00:00:00Z`);
+    const pools = parseAgyUsagePools(`${raw}\nMystery Pool\tRemaining\t50%\t\nMystery Pool\tWeekly Limit Remaining\t-\t`);
     expect(pools?.map((p) => p.id)).toEqual(['3p-5h', '3p-weekly', 'gemini-5h', 'gemini-weekly']);
     vi.restoreAllMocks();
   });

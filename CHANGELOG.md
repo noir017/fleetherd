@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A `quotaCommand` row whose window the status line has no name for is shown, not dropped.** Only
+  weekly, five-hour, one-hour and daily windows were understood, and any other row was left out of
+  the quota — so a pool billed by the month, like the agent hours `wad quota --site aws-quick`
+  prints as `Agent Hours Remaining`, vanished from the status line with only a debug log to say so.
+  A monthly window is now `mo`, and any other is named in its own words (`aws quick agent hours`).
+
 ## [3.82.1] - 2026-12-10
 
 ### Fixed

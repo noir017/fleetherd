@@ -59,6 +59,8 @@ describe('features/topic/status/format', () => {
     expect(poolLabel('3p-daily')).toBe('3P day');
     expect(poolLabel('custom-pool-2h')).toBe('custom-pool 2h');
     expect(poolLabel('solo')).toBe('solo');
+    expect(poolLabel('quick-monthly')).toBe('quick mo');
+    expect(poolLabel('aws-quick-agent-hours')).toBe('aws quick agent hours');
     expect(poolLabel('claude-5h')).toBe('Claude 5h');
     expect(poolLabel('claude-weekly')).toBe('Claude wk');
     expect(poolLabel('claude-opus-weekly')).toBe('Claude Opus wk');
