@@ -420,10 +420,20 @@ Do not weaken these without saying so explicitly in the PR:
    reason the terminal is the third: with it on, the login secret stops guarding *talking to an agent* and
    starts guarding *writing files where the agent runs*, which is running commands by another route.
    With it off there is no button and every route answers 404 — the terminal's arrangement, not a
-   hidden control over live endpoints. Reach is each topic's working directory, the git repository it sits in (so the git panel's
-   Edit works from a subdirectory), and `files.roots`;
-   a path is normalized and must land under one of them, and a `..` that climbs out is refused
-   (`daemon/file-panel.ts` `locate`). Symlinks are followed and NOT resolved for that check, so
+   hidden control over live endpoints. Every request is aimed at a topic or a machine
+   (`FilesTarget`), and reach is decided by the daemon from that (`daemon/file-reach.ts`). A topic
+   reaches its working directory, the git repository it sits in (so the git panel's Edit works from a
+   subdirectory), and `files.roots`, with a relative path resolved against the working directory. A
+   machine — `local` or a configured host id, anything else refused — takes absolute paths (or
+   `~/…`, expanded there) only, and reaches every configured agent's working directory on it, the
+   working directory of every web UI topic whose agent runs there, the git repository each of those
+   sits in, and `files.roots`. The machine target, decided with the operator on 2026-12-10, is not a
+   widening: whoever holds the login secret can already open a topic with any agent, `/cd` to its
+   root and browse that whole subtree; it removes the step of opening the topic, nothing more. Either
+   way a path is normalized and must land under one of the roots, and a `..` that climbs out is
+   refused, never clamped (`file-reach.ts` `locate`); a root itself is never renamed or deleted. The
+   window's bookmarks (`webui/bookmarks.ts`) are labels and grant nothing: opening one is a request
+   like any other. Symlinks are followed and NOT resolved for that check, so
    whatever a link inside a root points at is writable through it — deliberate, because a workspace
    laid out as links into mounted volumes is the normal arrangement on these machines
    (`workdir-scan.ts`), and the operator is told so where they configure it. Every write goes

@@ -5,6 +5,30 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Web UI: the file window goes where you work, not only where the open topic is.** It was bound
+  to the active topic — its machine, its working directory — and forgot everything on every topic
+  switch, which is not how anyone works across several projects on several machines. Its location is
+  now a machine and a directory. It follows the active topic by default and pins itself once you
+  switch machine or leave that topic's directory, with a pin button to go back. It has a machine
+  menu with an online dot, a `..` row (and `Alt+↑`) up to the edge of what it may reach, a path bar
+  you can type into with completion, a places menu (the topic's directory, bookmarks, recent
+  directories, the machine's roots), bookmarks kept by the gateway so a phone and a desktop share
+  them, search under the current location, and **Open in terminal**, which opens a terminal tab
+  handed the machine and the directory for your ttyd wrapper to use. On a phone it is a one-level
+  list. Editor tabs are one per machine and path, so a file opened from two topics is one tab.
+
+  What it may reach is wider in reach but not in power (security invariant 9): on each machine,
+  every agent's working directory there and every web UI topic's whose agent runs there, the git
+  repository each sits in, and `files.roots`. Anyone who can sign in could already open a topic with
+  any agent and `/cd` to its root; this removes the step of opening one. Containment is still decided
+  on the normalized path, every write is still version-checked and logged, and with `files.enabled`
+  off every route still answers 404. A search inside a git repository from a topic working in a
+  subdirectory of it no longer names files at the repository's root as if they were in that
+  subdirectory. The terminal docs' `endCommand` example now targets `=aa-{topic}`, so ending a
+  topic's session cannot end a directory tab's by prefix.
+
 ## [3.78.0] - 2026-12-09
 
 ### Changed

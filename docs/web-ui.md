@@ -649,7 +649,7 @@ platforms:
       # Optional: how to END a session. Without it the window has no close button,
       # only minimize — because what holds a session open on the far side is your
       # arrangement, not this daemon's. argv, never a shell string.
-      endCommand: ["tmux", "-L", "aa-web", "kill-session", "-t", "aa-{topic}"]
+      endCommand: ["tmux", "-L", "aa-web", "kill-session", "-t", "=aa-{topic}"]
 ```
 
 ```bash
@@ -661,26 +661,95 @@ ttyd -i ~/.config/fleetherd/webui-term-web.sock -b /term -W -a -O \
      -T xterm-256color /usr/local/bin/aa-terminal.sh
 ```
 
+**What the wrapper is handed.** `-a` makes ttyd pass every `arg` in the terminal's URL to the
+wrapper as an argument, in order. A topic's terminal is `term/?arg=<topic id>`, so `$1` is the topic.
+The [file window](#files)'s **Open in terminal** opens a new tab in the active topic's terminal
+panel at `term/?arg=<topic id>&arg=<machine>&arg=<directory>&tab=<tab id>`: `$2` is the machine
+(`local`, the gateway's own, or a host id from `hosts:`) and `$3` the directory, absolute on that
+machine. The gateway does not know what runs behind the terminal, so doing something with `$2` and
+`$3` is the wrapper's job. The one above ignores them and attaches to the topic's session. This one
+opens the directory — on the terminal's own machine with tmux's `-c`, on another over `ssh -t`
+(here assuming an ssh alias named like each host id) — in a session of its own, so a directory tab
+never attaches to the topic's main one:
+
+```sh
+#!/bin/sh
+# $1 topic id; $2 machine and $3 directory only for "Open in terminal".
+topic=$1 host=$2 dir=$3
+[ -n "$dir" ] || exec tmux -L aa-web new -A -s "aa-$topic"
+# One session per machine and directory, never the topic's own.
+name="aa-$topic-$(printf '%s:%s' "$host" "$dir" | cksum | cut -d' ' -f1)"
+# `local` is the gateway's machine: the terminal's too when ttyd runs beside the gateway.
+if [ "$host" = local ]; then
+  exec tmux -L aa-web new -A -s "$name" -c "$dir"
+fi
+# The remote shell parses the command again, so the directory is quoted for it: ' becomes '\''.
+q=$(printf '%s' "$dir" | sed "s/'/'\\\\''/g")
+exec tmux -L aa-web new -A -s "$name" ssh -t "$host" "cd '$q' && exec \"\$SHELL\" -l"
+```
+
+With sessions named this way, write `endCommand`'s target as `=aa-{topic}`: the `=` makes tmux
+match the name exactly, where a bare `aa-{topic}` also matches a directory session by its prefix
+once the topic's own is gone.
+
 ## Files
 
 Turned on, the left activity bar grows **Files** (on a phone, a tab of the left drawer's bottom
-bar): a file browser and editor for the machine the topic's agent runs on — this one, or a remote
-host, whichever the topic uses — that follows you from topic to topic. The side bar holds a filename
-search over the project and a directory tree that expands as you open it; a file you click opens
-in the editor area at once, or comes to the front if it is already open there. Inside a git repository,
-changed files and directories in the tree carry git status badges (`M`, `A`, `?`, etc.) so modified
-and untracked entries stand out while browsing. Files up to 1 MiB of
-UTF-8 text are editable; images (PNG, JPEG, GIF, WebP, up to 5 MiB) are shown, and anything else
-(binary, not UTF-8, or over the limit) is named with a sentence saying why it cannot be edited
-here. Markdown has a Preview tab.
+bar): a file browser and editor for the machines your agents run on — this one, and every host under
+`hosts:`. A file you click opens in the editor area at once, or comes to the front if it is already
+open there; a file is one tab however many topics open it, because a tab is the machine and the
+path. Inside a git repository, changed files and directories carry git status badges (`M`, `A`, `?`,
+etc.), from the repository the listed directory is in. Files up to 1 MiB of UTF-8 text are
+editable; images (PNG, JPEG, GIF, WebP, up to 5 MiB) are shown, and anything else (binary, not
+UTF-8, or over the limit) is named with a sentence saying why it cannot be edited here. Markdown has
+a Preview tab.
+
+**Where it is: following, or pinned.** The window's location is a machine and a directory, not a
+topic. By default it follows: switching topic moves it to that topic's machine and working
+directory, and opening folders inside that directory keeps it following. It pins itself — and then
+stays put when you switch topic — once you switch machine, or go to a directory outside the active
+topic's working directory (through the path bar, a bookmark, or `..` above it). The pin button says
+which it is: while pinned, a click unpins and goes back to the active topic's directory; while
+following, a click pins it where it is. Each machine remembers its last location, the folders you
+had open, and the directories you visited lately, in the browser.
+
+- **Machine.** A menu of the machines that have something reachable — `local` is the gateway's own
+  — each with a dot that is lit while it can be reached.
+- **`..`** A `..` row at the top of the list, `Alt+↑`, and `Backspace` while the tree has focus go
+  up one directory. At the edge of what the window may reach the row is disabled and says why: to go
+  further, add the directory to `roots`.
+- **Path bar.** A breadcrumb you can click; the middle folds to `…` when it is narrow, and
+  ancestors out of reach are disabled. Clicking its empty part or the pencil, or `Ctrl+L`, turns it
+  into a box with directory completion: Enter goes there (a file opens in the editor, and its folder
+  becomes the location), Esc puts the breadcrumb back. A pasted absolute path or `~/…` works. Beside
+  it, a button copies the path and a star bookmarks it.
+- **Places.** One menu with the active topic's directory, your bookmarks (every machine's — one on
+  another machine switches to it), this machine's recent directories, and its roots: the agents' and
+  topics' directories there, the repositories they are in, and `roots`.
+- **Bookmarks** are kept by the gateway (`webui-bookmarks-<instance>.json` beside the topic list), so
+  a phone and a desktop show the same ones; recent directories stay in each browser. A bookmark is a
+  label, not a permission: opening one is checked like any other path.
+- **Search** finds file names under the current location — with `git ls-files` inside a
+  repository, by a bounded walk elsewhere.
+- **Open in terminal**, with the [terminal](#terminal) on as well and a topic open, opens a new tab
+  in that topic's terminal panel handed the machine and the directory; what the terminal does with
+  them is your wrapper's to decide (see [Terminal](#terminal)).
+
+On a desktop the side bar holds a tree rooted at the location; going `..` re-roots it and keeps the
+old root open as a folder in it. On a phone it is a one-level list — tap a folder to go in, the
+`..` row or the breadcrumb to come back — under a header with the machine and a breadcrumb that
+scrolls sideways.
 
 Off unless you ask for it, and the reason is the same as the terminal's: a save is a write on that
-machine, which is running commands by another route. What it can reach is each topic's working
-directory, the git repository that directory is in, plus `roots` — nothing else. Paths are normalized and must land under one of those; a
-`..` that tries to climb out is refused. **Symlinks inside those directories are followed**, so
-whatever a link points at can be edited through it; that is deliberate, because a workspace laid
-out as links into mounted volumes is normal, but it also means `roots` is as far as this is a
-boundary. The ceiling is the agent's own tool access, which is why it is opt-in like the terminal.
+machine, which is running commands by another route. What it can reach, on each machine, is the
+working directory of every agent there and of every topic whose agent runs there, the git repository
+each of those is in, plus `roots` — nothing else. That gives no more than the page already did:
+anyone who can sign in could open a topic with any agent and `/cd` to its directory. Paths are
+normalized and must land under one of those; a `..` that tries to climb out is refused.
+**Symlinks inside those directories are followed**, so whatever a link points at can be edited
+through it; that is deliberate, because a workspace laid out as links into mounted volumes is
+normal, but it also means `roots` is as far as this is a boundary. The ceiling is the agent's own
+tool access, which is why it is opt-in like the terminal.
 
 Every save is checked: if the file changed on the machine since you opened it — its size, its
 timestamp, or the SHA-256 of its bytes — the editor offers reload, overwrite or cancel instead of
@@ -694,7 +763,7 @@ write instead of changing it quietly. Each write is logged with who, which machi
 New file, new folder, rename and delete act on the file the editor has open; a folder row also
 carries its own rename and delete buttons. A folder is deleted only when it is empty — otherwise
 the window says so and leaves it alone — and deleting the folder the open file lives in asks about
-unsaved changes first.
+unsaved changes first. An agent's or a topic's own directory is never renamed or deleted from here.
 
 ```yaml
 platforms:
@@ -703,8 +772,8 @@ platforms:
     token: ${WEB_TOKEN}
     files:
       enabled: true
-      # Optional: directories reachable from every topic besides its own working
-      # directory. Absolute, or ~/… on the machine the agent runs on.
+      # Optional: directories reachable on every machine besides the agents' and
+      # topics' working directories. Absolute, or ~/… in that machine's home.
       roots:
         - /srv/shared
 ```

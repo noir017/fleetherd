@@ -45,6 +45,7 @@ naming it, and they are all of them:
 | `index.ts` | The `PlatformAdapter`: capability declaration + the outbound methods |
 | `room.ts` | The conversations — per-topic message rings, subscribers, the hold queue, both directions of traffic. No HTTP. |
 | `topics.ts` | The topic list and its file. Shaped like `daemon/workdir-usage.ts`. |
+| `bookmarks.ts` | The file window's bookmarks and their file: changed by operation, at most 200, labels that grant nothing |
 | `server.ts` | `node:http`: routes, auth gate, SSE, upload, download, the upgrade gate, shutdown |
 | `auth.ts` | Shared-secret login, session cookies, brute-force throttle |
 | `sso.ts` | The other door: an RS256 assertion from the proxy in front, verified against its JWKS |
@@ -78,7 +79,7 @@ naming it, and they are all of them:
 | `client/features/skills/` | Built-in `skills` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `filtering.ts`, `new-dialog.ts`, `types.ts`): managed skills sidebar view and `SKILL.md` / file / history editor |
 | `client/features/settings/` | Built-in `settings` plugin (`plugin.ts`, `controller.ts`, `render.ts`, `workbench-catalog.ts`, `workbench-editor.ts`, `workbench-instructions.ts`, `workbench-types.ts`, `types.ts`): gateway `/setting` editor, device-only settings, and instructions editor |
 | `client/features/changes/` | Built-in `changes` plugin (`plugin.ts`, `changes-tool.ts`, `diff-editor.ts`, `diff-view.ts`, `diff-helpers.ts`, `types.ts`): secondary sidebar view (with its activity, following the active topic) of the git/commits changes list, and the diff editor with line comments |
-| `client/features/files/` | Built-in `files` plugin (`plugin.ts`, `files-tool.ts`, `file-editor.ts`, `helpers.ts`, `types.ts`): primary sidebar file tree view (with its activity, both only when `files.enabled`, following the active topic) and CodeMirror/Markdown file editor |
+| `client/features/files/` | Built-in `files` plugin (`plugin.ts`, `files-tool.ts`, `file-editor.ts`, `helpers.ts`, `types.ts`): primary sidebar file tree view (with its activity, both only when `files.enabled`; its location a machine and a directory that follows the active topic or is pinned) and CodeMirror/Markdown file editor |
 | `client/features/terminal/` | Built-in `terminal` plugin (`plugin.ts`, `index.ts`): per-topic embedded ttyd terminal in the workbench bottom panel |
 | `client/features/reader/` | Built-in `reader` plugin (`plugin.ts`, `index.ts`): on-demand CodeMirror loader (`createCodeViewLoader`), image lightbox, and document reader editor |
 | `client/features/status/` | Built-in `status` plugin (`plugin.ts`, `device-settings.ts`, `idle-dialog.ts`, `notify-bridge.ts`, `topics-stats.ts`, `i18n.ts`, `icons.ts`, `types.ts`): status bar items (connection, running/idle agents, plugin errors, notifications, low attention, language, theme, version) |
@@ -2168,22 +2169,29 @@ commands is not.
 
 ## The file window
 
-Off by default. Turned on, the chat header grows a folder button that opens a window over the
-transcript: a directory tree on the left (a drawer on a phone), breadcrumbs and a filename search
-above, and an editor on the right. It shows the files of **whichever machine the topic's agent runs
-on** — this one, or a remote host — because `ConversationRegistry.workspaceForRef` answers that
-with one interface on both (`daemon/workspace.ts`).
+Off by default. Turned on, the left activity bar grows **Files**: a side-bar tree (a one-level
+list on a phone) with a machine menu, a path bar, places and bookmarks, and files opening in the
+editor area (`client/features/files/`; what the person sees is in `docs/web-ui.md#files`). Its
+location is a machine and a directory, not a topic: it follows the active topic until the person
+switches machine or leaves that topic's directory, then stays pinned. Every machine is reached
+through the same `Workspace` interface (`daemon/workspace.ts`: `workspaceForRef` for a topic,
+`workspaceOn` for a machine), so nothing above it knows which one it talks to.
 
-The work is in `daemon/file-panel.ts`; this directory owns the page and the routes. Three
-decisions shape it:
+The work is in `daemon/file-panel.ts` (operations) and `daemon/file-reach.ts` (reach); this
+directory owns the page, the routes and the bookmarks (`bookmarks.ts`). The decisions that shape it:
 
-- **Reach is a path rule, not a sandbox.** Each topic's working directory, the git
-  repository it sits in (the git panel names files from the repository root), plus
-  `platforms.<id>.files.roots`. A path from the page is normalized and must sit under one of them;
-  a `..` that climbs out is refused, never clamped. Symlinks are followed and not resolved for
-  that check — a workspace of links into mounted volumes is normal here — so what a link inside a
-  root points at is writable through it. The ceiling is the agent's own tool access, which is why
-  this is opt-in like the terminal.
+- **Reach is a path rule, not a sandbox, and the daemon's.** A request is aimed at a topic or a
+  machine (`FilesTarget`). A topic reaches its working directory, the git repository it sits in
+  (the git panel names files from the repository root) and `platforms.<id>.files.roots`, and a
+  relative path resolves against the working directory — what the changes tool, the diff editor and
+  chat file links send. A machine (`local` or a configured host id) takes absolute paths and `~/…`
+  only, and reaches every agent's working directory there, the working directory of every topic of
+  this room whose agent runs there (the room passes all of them), the repository each of those sits
+  in, and `files.roots`. A path is normalized and must sit under one of the roots; a `..` that
+  climbs out is refused, never clamped. Symlinks are followed and not resolved for that check — a
+  workspace of links into mounted volumes is normal here — so what a link inside a root points at
+  is writable through it. The ceiling is the agent's own tool access, which is why this is opt-in
+  like the terminal. Bookmarks are labels; opening one is a request like any other.
 - **A save is checked, and the file stays the file it was.** The write follows a symlink to its
   target, keeps the existing file's permission bits (a new file gets the umask default), writes a
   temporary beside it, fsyncs and renames. It carries the size, mtime and SHA-256 the page read.
@@ -2208,15 +2216,34 @@ decisions shape it:
   details and no editor. Markdown gets a rendered preview tab, built by `web-markdown.ts` on the
   server, so the preview cannot be more permissive than a message.
 
-A file can be opened from elsewhere: `window.openFileEditor(path)` takes a path relative to the
-topic's working directory or absolute on that machine, and the git panel uses it.
+A file can be opened from elsewhere by a topic and a path relative to its working directory (or
+absolute on its machine): the git panel, the changes tool and chat file links do. The read answers
+with the machine and the absolute path, which is what an editor tab is keyed by.
 
-Routes are `GET /api/files/list|read|search` and `POST /api/files/write|create|rename|remove`.
-When the listed directory sits inside a git repository, `GET /api/files/list` attaches a `gitStatus`
-code (e.g. `M`, `A`, `?`) to modified/untracked file and directory entries.
-Every one answers 404 when the feature is off, and the page is told at render time (`FILES_OK`),
-so a page older than the config has no button to press. A successful write is a log line naming
-the operator, the machine and the file.
+Routes, each answering 404 while the feature is off (the page is told at render time, `FILES_OK`,
+so a page older than the config has no button to press):
+
+- Every route below but `hosts` and `bookmarks` takes exactly one of `topic=<id>` or `host=<id>`
+  (query string for a GET, body field for a POST); both or neither is a 400.
+- `GET /api/files/hosts` — the machines with something reachable, each `{id, label, up, roots}`,
+  roots deduplicated by path and labelled with the agents or topic titles working there. A host the
+  gateway's probe has marked offline is listed with its directories as configured, and not asked;
+  one that does not answer within a few seconds likewise.
+- `GET /api/files/list?(topic|host)=&path=` — entries, plus `host`, `root` (the outermost root it
+  sits under) and `parent` while that is still reachable **for the same selector**: a topic's
+  listing ends at the topic's reach, so going above a topic's directory means asking by `host`. A
+  path that is a file answers `{ok: false, isFile: true}`. Entries inside a git repository carry a
+  `gitStatus` from the repository the listed directory is in.
+- `GET /api/files/read?…&path=&preview=1`, `GET /api/files/search?…&q=&under=` (the topic's
+  directory when absent; required for a machine).
+- `POST /api/files/write|create|rename|remove` with the selector in the body; a write's version
+  conflict is a 409. A root itself is never renamed or deleted, even one inside another.
+- `GET /api/files/bookmarks`, and `POST` the same path with `{op: 'add' | 'remove', host, path,
+  name?}`, answered with the whole list — by operation so two devices do not undo each other. At
+  most 200, kept in `<configDir>/webui-bookmarks-<instance>.json`, written whole through a
+  temporary.
+
+A successful write is a log line naming the operator, the machine and the file.
 
 ## The instruction editor
 
@@ -2334,8 +2361,10 @@ is behind it is an agent with full tool access.
    `platforms.<id>.files.enabled` puts the login secret in front of *writing files where the agent
    runs*; that is running commands by another route, so it is opt-in like the terminal, and with
    it off every `/api/files/…` route is 404 rather than a hidden button over live endpoints. The
-   reach rule is the daemon's, not the page's: a normalized path under the topic's working
-   directory, its git repository or a configured `files.roots`, with `..` refused (`daemon/file-panel.ts` `locate`).
+   reach rule is the daemon's, not the page's: a normalized path under a topic's working directory,
+   its git repository or a configured `files.roots` — or, aimed at a machine, under any agent's or
+   listed topic's working directory there or the repository it sits in — with `..` refused
+   (`daemon/file-reach.ts` `locate`).
    Symlinks are followed, so a link inside a root carries the write to its target — the same
    statement `docs/web-ui.md` makes to the operator, and the reason this is not sold as a sandbox.
    Every save is version-checked and every write is logged. Do not add a write route that skips
