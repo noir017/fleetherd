@@ -2233,6 +2233,8 @@ describe('webui server: traffic', () => {
       fields: { name: 'Morning CI', cron: '0 8 * * *', tz: 'Asia/Shanghai', prompt: 'summarise the failures', agent: 'cc', session: 'fixed', target: 'webui:main/a1b2c3d4' },
       runs: [{ at: 1, atText: '2026-11-04 08:00', status: 'ok', topic: 'a1b2c3d4' }],
     };
+    // What the page receives: the room renders an agent task's prompt as the transcript would.
+    const shown = { ...page, promptHtml: '<p>summarise the failures</p>' };
 
     it('lists what the daemon handed the room, and says when it offered none', async () => {
       const { base, room } = await boot();
@@ -2340,7 +2342,7 @@ describe('webui server: traffic', () => {
 
       const res = await fetch(`${base}/api/schedules/task?id=a1b2c3`, { headers: { cookie } });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ ok: true, detail: page });
+      expect(await res.json()).toEqual({ ok: true, detail: shown });
       const gone = await fetch(`${base}/api/schedules/task?id=ffff00`, { headers: { cookie } });
       expect(gone.status).toBe(404);
       expect(await gone.json()).toEqual({ ok: false, error: 'no scheduled task #ffff00' });
@@ -2431,7 +2433,7 @@ describe('webui server: traffic', () => {
 
       const res = await post({ id: 'a1b2c3', edit: { prompt: 'new text', cwd: null } });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ ok: true, detail: page, tasks: [task] });
+      expect(await res.json()).toEqual({ ok: true, detail: shown, tasks: [task] });
       expect(calls).toEqual([{ id: 'a1b2c3', edit: { prompt: 'new text', cwd: null } }]);
 
       refuse = true;
@@ -2485,7 +2487,7 @@ describe('webui server: traffic', () => {
         fetch(`${base}/api/schedules/add`, { method: 'POST', headers: { ...JSON_HEADERS, cookie }, body: JSON.stringify(body) });
       const ok = await post({ task: { cron: '0 8 * * *', prompt: 'brief me', session: 'new', target: { channel: 'tg:-100/7' } } });
       expect(ok.status).toBe(200);
-      expect(await ok.json()).toEqual({ ok: true, detail: page, tasks: [task] });
+      expect(await ok.json()).toEqual({ ok: true, detail: shown, tasks: [task] });
       expect(adds).toEqual([{ cron: '0 8 * * *', prompt: 'brief me', session: 'new', target: 'tg:-100/7' }]);
 
       refuse = true;
