@@ -19,16 +19,26 @@ export interface FilesHttpResult {
   readonly body: Record<string, unknown>;
 }
 
+/** Which machine a request is aimed at: a topic (its agent's machine, relative paths against its cwd) or a machine. */
+export type FilesSelector = { readonly topic: string } | { readonly host: string };
+
+/**
+ * What a file tab holds. A tab opened from the file window knows its machine and absolute path;
+ * a caller that only knows a topic (the changes tool, a chat link, a tab saved before machines
+ * existed) gives `topicId` and a path, and the read's answer supplies the machine.
+ */
 export interface FileEditorInput {
-  readonly topicId: string;
+  /** `local` or a configured host id. */
+  readonly host?: string;
   readonly path: string;
-  readonly root?: string;
+  readonly topicId?: string;
   readonly name?: string;
+  readonly root?: string;
   readonly rel?: string;
 }
 
 export interface RevealInTreeRequest {
-  readonly topicId: string;
+  readonly host: string;
   readonly path: string;
 }
 
@@ -37,22 +47,40 @@ export interface FileTreeItemData {
   readonly name: string;
   readonly dir: boolean;
   readonly gitStatus?: FileGitStatus;
+  /** The `..` row. */
+  readonly up?: boolean;
 }
 
-export interface FilesTreeCacheEntry {
+/** One directory as the daemon listed it, keyed by machine + absolute path. */
+export interface FilesDirListing {
+  readonly host: string;
   readonly path: string;
+  readonly root: string;
+  /** Absent at the edge of reach. */
+  readonly parent?: string;
   readonly entries: readonly FilesPanelEntry[];
+}
+
+export interface FilesNotice {
+  readonly text: string;
+  readonly tone: 'info' | 'ok' | 'warn' | 'err';
 }
 
 export interface FilesPluginDeps {
   /** Security invariant 9: off by default; must mirror platforms.<id>.files.enabled. */
   readonly filesEnabled?: boolean | (() => boolean);
+  /** Whether the terminal pane exists (platforms.<id>.terminal.enabled); read from the boot config when absent. */
+  readonly terminalEnabled?: boolean | (() => boolean);
+  /** Phone layout; the shell's `data-wb-mode="mobile"` around the view when absent. */
+  readonly narrow?: () => boolean;
   readonly api?: Pick<ApiClient, 'get' | 'post'>;
   readonly fetchFn?: typeof fetch;
   readonly codeView?: () => Promise<CodeViewApi | null>;
   readonly codeBlocks?: (root: Element) => void;
   readonly overlays?: OverlayManager;
   readonly doc?: Document;
+  readonly copyText?: (text: string) => Promise<boolean>;
+  readonly now?: () => number;
 }
 
 export interface FileVersionBase {
@@ -60,20 +88,5 @@ export interface FileVersionBase {
   readonly size: number;
 }
 
-export interface LoadedFileState {
-  readonly topicId: string;
-  readonly path: string;
-  readonly rel: string;
-  readonly name: string;
-  readonly dir: string;
-  readonly kind: FilesPanelKind | '';
-  readonly base: FileVersionBase | null;
-  readonly sha256: string;
-  readonly eol: 'crlf' | 'lf';
-  readonly eolWarning: string;
-  readonly savedDoc: string;
-  readonly dataUrl: string;
-  readonly note: string;
-}
-
 export type PartialFilesPanelFile = Partial<FilesPanelFile>;
+export type { FilesPanelKind };

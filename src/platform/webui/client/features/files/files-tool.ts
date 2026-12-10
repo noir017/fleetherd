@@ -1,490 +1,610 @@
-import type { FileGitStatus, FilesPanelEntry, FilesPanelHit } from '../../../../workbench.js';
+import type { FilesPanelHit } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
-import { html, nothing, render } from '../../base/html.js';
+import { addDisposableListener, isEditableTarget } from '../../base/dom.js';
+import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore } from '../../base/lifecycle.js';
 import {
-  createTree,
+  createMenu,
   openConfirmDialog,
-  renderActionBar,
   renderEmptyState,
   renderNotice,
-  type TreeController,
-  type TreeNode,
+  type MenuController,
 } from '../../components/index.js';
 import { escapeAttrValue, renderIcon } from '../../components/shared.js';
-import type { PluginContext, TopicInfo } from '../../plugins/api.js';
+import type { PluginContext } from '../../plugins/api.js';
+import { renderFilesHeadTop } from './files-header.js';
+import { buildLocationNodes, createFilesTree, unlistedExpanded, type FilesTree, type FilesViewModel } from './files-view.js';
 import {
   ancestorDirs,
   baseName,
-  buildTreeNodes,
+  copyToClipboard,
   createFilesHttpClient,
   dirOf,
   fileErrorMessage,
+  isAbsolutePath,
   isFilesFeatureEnabled,
+  isInsideDir,
+  isTerminalEnabled,
   isValidSegment,
   joinPath,
-  relativePath,
+  LOCAL_HOST,
   resolveFilesApi,
+  samePath,
   sepOf,
   type FilesHttpClient,
 } from './helpers.js';
+import { FilesLocationStore } from './location-store.js';
+import { PathBar } from './path-bar.js';
+import { buildPlacesEntries, type PlaceTarget } from './places-menu.js';
 import type { FileTabStore } from './tab-store.js';
 import type {
   FeaturePanelComponent,
   FeaturePanelInitContext,
   FileEditorInput,
   FilesPluginDeps,
-  FilesTreeCacheEntry,
-  FileTreeItemData,
   RevealInTreeRequest,
 } from './types.js';
 
-interface FilesToolState {
-  topicId: string;
-  root: string;
-  sep: '/' | '\\';
-  currentDir: string;
-  selectedPath: string;
-  revealedPath: string;
-  cache: Record<string, FilesTreeCacheEntry>;
-  searchQuery: string;
-  searchHits: readonly FilesPanelHit[] | null;
-  searchTruncated: boolean;
-  creating: { dir: boolean; name: string } | null;
-  notice: { text: string; tone: 'info' | 'ok' | 'warn' | 'err' } | null;
-  loading: boolean;
-  seq: number;
-  disposed: boolean;
+export const TERMINAL_NEW_TAB_COMMAND = 'terminal.newTab';
+
+interface SearchState {
+  query: string;
+  hits: readonly FilesPanelHit[] | null;
+  truncated: boolean;
 }
 
-interface FilesToolContext {
-  readonly ctx: PluginContext;
-  readonly deps: FilesPluginDeps;
-  readonly tabStore?: FileTabStore;
-  readonly http: FilesHttpClient;
-  readonly doc: Document;
-  readonly state: FilesToolState;
-  readonly tree: TreeController<FileTreeItemData>;
-  readonly headerHost: HTMLElement;
+interface FilesToolDom {
+  readonly element: HTMLElement;
+  readonly headTop: HTMLElement;
+  readonly searchHost: HTMLElement;
   readonly noticeHost: HTMLElement;
   readonly hitsHost: HTMLElement;
-  readonly treeEmptyHost: HTMLElement;
+  readonly emptyHost: HTMLElement;
   readonly treeWrap: HTMLElement;
-  paintAll: () => void;
-  refreshRoot: () => Promise<void>;
-  loadDir: (dirPath: string) => Promise<void>;
-  openInEditor: (filePath: string) => void;
-  runSearch: () => Promise<void>;
-  submitCreate: () => Promise<void>;
-  revealFile: (req: RevealInTreeRequest) => Promise<boolean>;
 }
 
-function paintToolHeader(tc: FilesToolContext): void {
-  const { ctx, state, headerHost } = tc;
-  render(
-    html`<div class="fh-files-head-top">
-        <span class="fh-files-root" title=${state.root}>${state.root ? baseName(state.root) || state.root : ctx.i18n.t('files.title')}</span>
-        ${renderActionBar({
-          compact: true,
-          items: [
+function createDom(doc: Document): FilesToolDom {
+  const el = (cls: string): HTMLDivElement => {
+    const d = doc.createElement('div');
+    d.className = cls;
+    return d;
+  };
+  const element = el('fh-files-tool');
+  const header = el('fh-files-header');
+  const headTop = el('fh-files-head-host');
+  const searchHost = el('fh-files-search-host');
+  const noticeHost = el('fh-files-notice');
+  const hitsHost = el('fh-files-hits');
+  hitsHost.hidden = true;
+  const emptyHost = el('fh-files-tree-empty');
+  const treeWrap = el('fh-files-tree-wrap');
+  header.append(headTop, searchHost);
+  element.append(header, noticeHost, hitsHost, treeWrap, emptyHost);
+  return { element, headTop, searchHost, noticeHost, hitsHost, emptyHost, treeWrap };
+}
+
+/** The file window's side view: a location (machine + directory) and what is there. */
+class FilesTool {
+  readonly dom: FilesToolDom;
+  readonly store: FilesLocationStore;
+  private readonly _subs = new DisposableStore();
+  private readonly _http: FilesHttpClient;
+  private readonly _doc: Document;
+  private readonly _pathBar: PathBar;
+  private readonly _tree: FilesTree;
+  private readonly _menu: MenuController;
+  private readonly _loadingDirs = new Set<string>();
+  private _search: SearchState = { query: '', hits: null, truncated: false };
+  private _creating: { dir: boolean; name: string } | null = null;
+  private _selectedDir = '';
+  private _revealed = '';
+  private _phone = false;
+  private _disposed = false;
+
+  constructor(
+    private readonly ctx: PluginContext,
+    private readonly deps: FilesPluginDeps,
+    private readonly tabStore?: FileTabStore,
+  ) {
+    this._doc = deps.doc ?? document;
+    this._http = createFilesHttpClient(resolveFilesApi(deps));
+    this.dom = createDom(this._doc);
+    const t = (key: string, vars?: Record<string, unknown>): string => ctx.i18n.t(key, vars);
+    this.store = this._subs.add(
+      new FilesLocationStore({
+        http: this._http,
+        storage: ctx.storage,
+        errorText: (res) => fileErrorMessage(ctx, res, res.body),
+        reachError: () => t('common.reachDaemonError'),
+        now: deps.now,
+      }),
+    );
+    this._pathBar = this._subs.add(
+      new PathBar(this._doc, {
+        t,
+        go: (path) => void this.store.navigate(this.store.host, path),
+        submit: (typed) => this.jump(typed),
+        complete: (typed) => this.store.completions(this.store.host, this._absolute(typed)),
+        copy: () => void this._copyPath(),
+        toggleBookmark: () => void this.store.toggleBookmark(this.store.host, this.store.dir),
+      }),
+    );
+    this.dom.headTop.after(this._pathBar.el);
+    this._tree = createFilesTree(this._doc, {
+      t,
+      phone: () => this._phone,
+      onUp: () => void this.up(),
+      onToggleDir: (path, open) => this._toggleDir(path, open),
+      onActivateDir: (path) => this._activateDir(path),
+      onOpenFile: (path) => this.openInEditor(path),
+    });
+    this._subs.add(this._tree.tree);
+    this.dom.treeWrap.appendChild(this._tree.tree.el);
+    this._menu = this._subs.add(createMenu({ doc: this._doc, win: this._doc.defaultView ?? undefined, overlays: deps.overlays }));
+    this._subs.add(this.store.onDidChange(() => this.paint()));
+    this._bindKeys();
+  }
+
+  get enabled(): boolean {
+    return isFilesFeatureEnabled(this.deps);
+  }
+
+  start(): void {
+    this._subs.add(this.ctx.events.on('topic.active', ({ topic }) => this.store.setActiveTopic(topic)));
+    const win = this._doc.defaultView;
+    if (win) {
+      this._subs.add(
+        addDisposableListener(win, 'resize', () => {
+          if (this._isPhone() !== this._phone) this.paint();
+        }),
+      );
+    }
+    this.paint();
+    if (!this.enabled) return;
+    void this.store.init(this.ctx.topics.active()).then(() => {
+      const pending = this.tabStore?.consumePendingReveal();
+      if (pending && !this._disposed) void this.reveal(pending);
+    });
+  }
+
+  private _isPhone(): boolean {
+    if (this.deps.narrow) return this.deps.narrow();
+    return Boolean(this.dom.element.closest('[data-wb-mode="mobile"]'));
+  }
+
+  private _absolute(typed: string): string {
+    if (!typed || isAbsolutePath(typed) || typed.startsWith('~') || !this.store.dir) return typed;
+    return joinPath(this.store.dir, typed, sepOf(this.store.dir));
+  }
+
+  /** The path bar's Enter: a directory becomes the location, a file opens and its folder does. */
+  async jump(typed: string): Promise<boolean> {
+    const host = this.store.host;
+    if (!host) return false;
+    const target = this._absolute(typed);
+    const out = await this.store.navigate(host, target);
+    if (out.ok) return true;
+    if (!out.isFile) return false;
+    const dir = dirOf(target);
+    if (dir) await this.store.navigate(host, dir);
+    this.openInEditor(target, host);
+    return true;
+  }
+
+  async up(): Promise<void> {
+    if (!this.store.parent) return;
+    await this.store.up();
+  }
+
+  openInEditor(path: string, host = this.store.host): void {
+    if (!host || !this.enabled) return;
+    const input: FileEditorInput = { host, path, name: baseName(path) };
+    if (this.tabStore) this.tabStore.openOrFocus(input, (next) => this.ctx.editors.open('file', next));
+    else this.ctx.editors.open('file', input);
+  }
+
+  private _toggleDir(path: string, open: boolean): void {
+    this.store.setExpanded(path, open);
+    if (open) {
+      this._selectedDir = path;
+      if (!this.store.listing(this.store.host, path)) this._loadOnce(path);
+    }
+  }
+
+  private _activateDir(path: string): void {
+    if (this._phone) {
+      void this.store.navigate(this.store.host, path);
+      return;
+    }
+    this._selectedDir = path;
+  }
+
+  private _loadOnce(path: string): void {
+    const key = `${this.store.host}\0${path}`;
+    if (this._loadingDirs.has(key)) return;
+    this._loadingDirs.add(key);
+    void this.store.loadDir(path).finally(() => this._loadingDirs.delete(key));
+  }
+
+  async reveal(req: RevealInTreeRequest): Promise<boolean> {
+    if (this._disposed || !this.enabled || !req.host || !req.path) return false;
+    this._search = { query: '', hits: null, truncated: false };
+    const dir = dirOf(req.path);
+    const store = this.store;
+    if (!(await this._locateFor(req, dir))) return false;
+    for (const anc of ancestorDirs(store.dir, req.path, sepOf(store.dir))) {
+      store.setExpanded(anc, true);
+      if (!store.listing(store.host, anc)) await store.loadDir(anc);
+      if (this._disposed) return false;
+    }
+    this._revealed = req.path;
+    this._selectedDir = dir;
+    this.paint();
+    this._tree.tree.setSelected(req.path);
+    const row = this._tree.tree.el.querySelector<HTMLElement>(`[data-tree-id="${escapeAttrValue(req.path)}"]`);
+    if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    this.tabStore?.clearPendingReveal(req);
+    return row !== null;
+  }
+
+  /** Moves the location to the file's folder when the file is not under it (or, on a phone, not in it). */
+  private async _locateFor(req: RevealInTreeRequest, dir: string): Promise<boolean> {
+    const store = this.store;
+    const outside = store.host !== req.host || !isInsideDir(store.dir, req.path) || samePath(store.dir, req.path);
+    if (!dir || !(outside || (this._phone && !samePath(store.dir, dir)))) return true;
+    const out = await store.navigate(req.host, dir);
+    return out.ok && !this._disposed;
+  }
+
+  private async _copyPath(): Promise<void> {
+    const dir = this.store.dir;
+    if (!dir) return;
+    const ok = await copyToClipboard(this.deps, dir);
+    this.store.setNotice(
+      ok
+        ? { text: this.ctx.i18n.t('files.copiedPath', { path: dir }), tone: 'ok' }
+        : { text: this.ctx.i18n.t('files.copyFailed'), tone: 'err' },
+    );
+  }
+
+  private _togglePin(): void {
+    if (this.store.mode === 'pinned') void this.store.unpin();
+    else this.store.pin();
+  }
+
+  private _openPlaces(anchor: HTMLElement): void {
+    const store = this.store;
+    const cwd = store.topicCwd();
+    const topic = store.topic;
+    const entries = buildPlacesEntries(
+      {
+        host: store.host,
+        hosts: store.hosts,
+        ...(topic && cwd ? { topic: { title: topic.title, host: cwd.host, path: cwd.path } } : {}),
+        bookmarks: store.bookmarks,
+        recent: store.recent().filter((d) => !samePath(d, store.dir)),
+      },
+      (key, vars) => this.ctx.i18n.t(key, vars),
+      (target) => this._goPlace(target),
+    );
+    this._menu.open(anchor, entries);
+  }
+
+  private _goPlace(target: PlaceTarget): void {
+    if (target.kind === 'topic') {
+      void this.store.unpin();
+      return;
+    }
+    const other = target.host !== this.store.host;
+    void this.store.navigate(target.host, target.path, other ? { pin: true } : {});
+  }
+
+  private _openTerminal(): void {
+    const topic = this.ctx.topics.active();
+    if (!topic || !this.store.host || !this.store.dir) return;
+    const { host, dir } = this.store;
+    const name = baseName(dir) || dir;
+    // The wrapper behind ttyd gets them as $2 and $3; the daemon never learns what it does with them.
+    void this.ctx.commands
+      .execute(TERMINAL_NEW_TAB_COMMAND, {
+        topicId: topic.id,
+        args: [host, dir],
+        title: host === LOCAL_HOST ? name : `${name} · ${host}`,
+      })
+      .catch(() => undefined);
+  }
+
+  async runSearch(): Promise<void> {
+    const q = this._search.query.trim();
+    const { host, dir } = this.store;
+    if (!q || !host || !dir) {
+      this._search = { ...this._search, hits: null };
+      this.paint();
+      return;
+    }
+    try {
+      const res = await this._http.get('search', { host, q, under: dir });
+      if (this._disposed) return;
+      if (!res.ok) {
+        this.store.setNotice({ text: fileErrorMessage(this.ctx, res, res.body), tone: 'err' });
+        return;
+      }
+      const hits = Array.isArray(res.body.hits) ? (res.body.hits as FilesPanelHit[]) : [];
+      this._search = { ...this._search, hits, truncated: Boolean(res.body.truncated) };
+      this.paint();
+    } catch {
+      if (!this._disposed) this.store.setNotice({ text: this.ctx.i18n.t('common.reachDaemonError'), tone: 'err' });
+    }
+  }
+
+  async submitCreate(): Promise<void> {
+    const creating = this._creating;
+    const { host, dir: location } = this.store;
+    if (!creating || !host || !location) return;
+    const t = (key: string, vars?: Record<string, unknown>): string => this.ctx.i18n.t(key, vars);
+    const name = creating.name.trim();
+    if (!isValidSegment(name)) {
+      this.store.setNotice({ text: t('files.invalidSegment'), tone: 'err' });
+      return;
+    }
+    const dir = this._selectedDir && isInsideDir(location, this._selectedDir) ? this._selectedDir : location;
+    const abs = joinPath(dir, name, sepOf(dir));
+    const confirmed = await openConfirmDialog({
+      title: creating.dir ? t('files.newFolder') : t('files.newFile'),
+      body: t(creating.dir ? 'files.confirmCreateFolder' : 'files.confirmCreateFile', { path: name }),
+      overlays: this.deps.overlays,
+      doc: this._doc,
+    });
+    if (!confirmed || this._disposed) return;
+    try {
+      const res = await this._http.post('create', { host, path: abs, dir: creating.dir });
+      if (this._disposed) return;
+      if (!res.ok) {
+        this.store.setNotice({ text: fileErrorMessage(this.ctx, res, res.body), tone: 'err' });
+        return;
+      }
+      this._creating = null;
+      await this.store.loadDir(dir, host);
+      if (!creating.dir) this.openInEditor(abs, host);
+      this.paint();
+    } catch {
+      if (!this._disposed) this.store.setNotice({ text: t('common.reachDaemonError'), tone: 'err' });
+    }
+  }
+
+  private _bindKeys(): void {
+    this._subs.add(
+      addDisposableListener(this.dom.element, 'keydown', (ev: KeyboardEvent) => {
+        if (ev.isComposing) return;
+        const ctrl = ev.ctrlKey || ev.metaKey;
+        if (ev.altKey && ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          void this.up();
+        } else if (ctrl && (ev.key === 'l' || ev.key === 'L') && !ev.altKey && !ev.shiftKey) {
+          ev.preventDefault();
+          this._pathBar.edit();
+        } else if (ev.key === 'Backspace' && !ctrl && !ev.altKey) {
+          const target = ev.target as Node | null;
+          if (target && this._tree.tree.el.contains(target) && !isEditableTarget(target)) {
+            ev.preventDefault();
+            void this.up();
+          }
+        }
+      }),
+    );
+  }
+
+  paint(): void {
+    if (this._disposed) return;
+    this._phone = this._isPhone();
+    this.dom.element.classList.toggle('is-phone', this._phone);
+    this._paintHead();
+    render(
+      this.store.notice
+        ? renderNotice({
+            tone: this.store.notice.tone,
+            message: this.store.notice.text,
+            dismissible: true,
+            onDismiss: () => this.store.setNotice(null),
+          })
+        : nothing,
+      this.dom.noticeHost,
+    );
+    this._paintHits();
+    this._paintTree();
+  }
+
+  private _paintHead(): void {
+    const store = this.store;
+    const t = (key: string, vars?: Record<string, unknown>): string => this.ctx.i18n.t(key, vars);
+    const enabled = this.enabled;
+    render(
+      enabled
+        ? renderFilesHeadTop(
             {
-              id: 'new-file',
-              icon: icon('note'),
-              title: ctx.i18n.t('files.newFile'),
-              disabled: !state.root,
-              onClick: () => {
-                state.creating = { dir: false, name: '' };
-                tc.paintAll();
+              host: store.host,
+              dir: store.dir,
+              hosts: store.hosts,
+              mode: store.mode,
+              loading: store.loading,
+              canTerminal: Boolean(this.ctx.topics.active()) && isTerminalEnabled(this.deps),
+            },
+            {
+              t,
+              switchHost: (h) => void store.switchHost(h),
+              togglePin: () => this._togglePin(),
+              openPlaces: (anchor) => this._openPlaces(anchor),
+              newEntry: (dir) => {
+                this._creating = { dir, name: '' };
+                this.paint();
               },
+              openTerminal: () => this._openTerminal(),
+              refresh: () => void store.refresh(),
             },
-            {
-              id: 'new-dir',
-              icon: icon('folder'),
-              title: ctx.i18n.t('files.newFolder'),
-              disabled: !state.root,
-              onClick: () => {
-                state.creating = { dir: true, name: '' };
-                tc.paintAll();
-              },
-            },
-            {
-              id: 'refresh',
-              icon: icon('refresh'),
-              title: ctx.i18n.t('common.refresh'),
-              disabled: !state.topicId || state.loading,
-              onClick: () => void tc.refreshRoot(),
-            },
-          ],
-        })}
-      </div>
-      <div class="fh-files-search">
+          )
+        : nothing,
+      this.dom.headTop,
+    );
+    this._pathBar.el.hidden = !enabled || !store.dir;
+    if (enabled && store.dir) {
+      this._pathBar.update({
+        host: store.host,
+        dir: store.dir,
+        root: store.root,
+        hostRoots: (store.hostInfo()?.roots ?? []).map((r) => r.path),
+        bookmarked: store.isBookmarked(store.host, store.dir),
+        phone: this._phone,
+      });
+    }
+    render(enabled ? this._renderSearch(t) : nothing, this.dom.searchHost);
+  }
+
+  private _renderSearch(t: (key: string, vars?: Record<string, unknown>) => string): TemplateResult {
+    const s = this._search;
+    const where = this.store.dir ? baseName(this.store.dir) || this.store.dir : '';
+    return html`<div class="fh-files-search">
         ${renderIcon(icon('search'), 'fh-files-search-icon')}
         <input
           type="search"
           class="fh-input fh-files-search-input"
-          placeholder=${ctx.i18n.t('files.searchPlaceholder')}
-          .value=${state.searchQuery}
+          placeholder=${where ? t('files.searchHere', { name: where }) : t('files.searchPlaceholder')}
+          ?disabled=${!this.store.dir}
+          .value=${s.query}
           @input=${(ev: Event) => {
-            state.searchQuery = (ev.target as HTMLInputElement).value;
-            if (!state.searchQuery.trim()) {
-              state.searchHits = null;
-              tc.paintAll();
-            }
+            const query = (ev.target as HTMLInputElement).value;
+            this._search = query.trim() ? { ...s, query } : { query, hits: null, truncated: false };
+            if (!query.trim()) this.paint();
           }}
           @keydown=${(ev: KeyboardEvent) => {
-            if (ev.key === 'Enter') {
+            if (ev.key === 'Enter' && !ev.isComposing) {
               ev.preventDefault();
-              void tc.runSearch();
+              void this.runSearch();
             }
           }}
         />
       </div>
-      ${state.root
-        ? html`<div class="fh-files-mpath" title=${state.currentDir || state.root}>
-            ${state.currentDir || state.root}
-          </div>`
-        : nothing}
-      ${state.creating
-        ? html`<div class="fh-files-create-row">
-            <input
-              type="text"
-              class="fh-input fh-files-create-input"
-              aria-label=${ctx.i18n.t('files.nameAria')}
-              placeholder=${ctx.i18n.t('files.namePlaceholder')}
-              .value=${state.creating.name}
-              @input=${(ev: Event) => {
-                if (state.creating) state.creating.name = (ev.target as HTMLInputElement).value;
-              }}
-              @keydown=${(ev: KeyboardEvent) => {
-                if (ev.key === 'Enter') {
-                  ev.preventDefault();
-                  void tc.submitCreate();
-                } else if (ev.key === 'Escape') {
-                  state.creating = null;
-                  tc.paintAll();
-                }
-              }}
-            />
-            <button type="button" class="fh-btn fh-btn--primary" data-files-create-go @click=${() => void tc.submitCreate()}>
-              ${ctx.i18n.t('common.done')}
-            </button>
-            <button
-              type="button"
-              class="fh-btn fh-btn--ghost"
-              @click=${() => {
-                state.creating = null;
-                tc.paintAll();
-              }}
-            >${ctx.i18n.t('common.cancel')}</button>
-          </div>`
-        : nothing}`,
-    headerHost,
-  );
-}
+      ${this._creating ? this._renderCreate(t) : nothing}`;
+  }
 
-function paintSearchHits(tc: FilesToolContext): void {
-  const { ctx, state, hitsHost, treeWrap } = tc;
-  if (!state.searchHits) {
-    hitsHost.hidden = true;
-    treeWrap.hidden = false;
-    render(nothing, hitsHost);
-    return;
-  }
-  hitsHost.hidden = false;
-  treeWrap.hidden = true;
-  const heading =
-    state.searchHits.length === 0
-      ? ctx.i18n.t('files.noMatches')
-      : state.searchTruncated
-        ? ctx.i18n.t('files.firstMatches', { count: state.searchHits.length })
-        : ctx.i18n.t('files.matchesCount', { count: state.searchHits.length });
-  render(
-    html`<div class="fh-files-hits-head">${heading}</div>
-      ${state.searchHits.map(
-        (hit) => html`<button
-          type="button"
-          class="fh-files-hit-row"
-          data-files-hit=${hit.path}
-          @click=${() => {
-            if (!hit.dir) tc.openInEditor(hit.path);
-          }}
-        >
-          ${renderIcon(hit.dir ? icon('folder') : icon('note'), 'fh-icon')}
-          <span>${hit.rel || hit.path}</span>
-        </button>`,
-      )}`,
-    hitsHost,
-  );
-}
-
-function syncTree(tc: FilesToolContext): void {
-  const { ctx, state, tree, treeEmptyHost, treeWrap } = tc;
-  if (!isFilesFeatureEnabled(tc.deps)) {
-    tree.setNodes([]);
-    treeWrap.hidden = true;
-    treeEmptyHost.hidden = false;
-    render(renderEmptyState({ title: ctx.i18n.t('files.notEnabled') }), treeEmptyHost);
-    return;
-  }
-  if (!state.topicId) {
-    tree.setNodes([]);
-    treeWrap.hidden = true;
-    treeEmptyHost.hidden = false;
-    render(renderEmptyState({ title: ctx.i18n.t('files.noActiveTopic') }), treeEmptyHost);
-    return;
-  }
-  const nodes = buildTreeNodes(state.cache, '', state.sep, state.revealedPath || undefined);
-  if (nodes.length === 0 && !state.loading) {
-    tree.setNodes([]);
-    treeWrap.hidden = true;
-    treeEmptyHost.hidden = false;
-    render(renderEmptyState({ title: ctx.i18n.t('files.emptyDir') }), treeEmptyHost);
-    return;
-  }
-  render(nothing, treeEmptyHost);
-  treeEmptyHost.hidden = true;
-  treeWrap.hidden = Boolean(state.searchHits);
-  tree.setNodes(nodes);
-}
-
-async function submitCreateEntry(tc: FilesToolContext): Promise<void> {
-  const { ctx, deps, state, http, doc } = tc;
-  const creating = state.creating;
-  if (!creating || !state.root) return;
-  const name = creating.name.trim();
-  if (!isValidSegment(name)) {
-    state.notice = { text: ctx.i18n.t('files.invalidSegment'), tone: 'err' };
-    tc.paintAll();
-    return;
-  }
-  const dir = state.currentDir || state.root;
-  const abs = joinPath(dir, name, state.sep);
-  const confirmed = await openConfirmDialog({
-    title: creating.dir ? ctx.i18n.t('files.newFolder') : ctx.i18n.t('files.newFile'),
-    body: ctx.i18n.t(creating.dir ? 'files.confirmCreateFolder' : 'files.confirmCreateFile', { path: name }),
-    overlays: deps.overlays,
-    doc,
-  });
-  if (!confirmed || state.disposed) return;
-
-  try {
-    const res = await http.post('create', { topic: state.topicId, path: abs, dir: creating.dir });
-    if (state.disposed) return;
-    if (!res.ok) {
-      state.notice = { text: fileErrorMessage(ctx, res, res.body), tone: 'err' };
-      tc.paintAll();
-      return;
-    }
-    state.creating = null;
-    await tc.loadDir(dir === state.root ? '' : dir);
-    if (!creating.dir) tc.openInEditor(abs);
-  } catch {
-    if (state.disposed) return;
-    state.notice = { text: ctx.i18n.t('common.reachDaemonError'), tone: 'err' };
-    tc.paintAll();
-  }
-}
-
-async function loadFilesDir(tc: FilesToolContext, dirPath: string): Promise<void> {
-  const { state, deps, http, ctx } = tc;
-  const topicId = state.topicId;
-  if (!topicId || !isFilesFeatureEnabled(deps)) return;
-  const mine = state.seq;
-  try {
-    const res = await http.get('list', { topic: topicId, path: dirPath });
-    if (state.disposed || mine !== state.seq || state.topicId !== topicId) return;
-    if (!res.ok) {
-      state.notice = { text: fileErrorMessage(ctx, res, res.body), tone: 'err' };
-      tc.paintAll();
-      return;
-    }
-    const resolvedPath = typeof res.body.path === 'string' && res.body.path ? res.body.path : dirPath;
-    if (dirPath === '') {
-      state.root = resolvedPath;
-      state.sep = sepOf(resolvedPath);
-      state.currentDir = resolvedPath;
-    }
-    state.cache[dirPath] = {
-      path: resolvedPath,
-      entries: (res.body.entries as FilesPanelEntry[] | undefined) ?? [],
+  private _renderCreate(t: (key: string) => string): TemplateResult {
+    const creating = this._creating!;
+    const close = (): void => {
+      this._creating = null;
+      this.paint();
     };
-    state.loading = false;
-    state.notice = null;
-    tc.paintAll();
-  } catch {
-    if (state.disposed || mine !== state.seq) return;
-    state.loading = false;
-    state.notice = { text: ctx.i18n.t('common.reachDaemonError'), tone: 'err' };
-    tc.paintAll();
+    return html`<div class="fh-files-create-row">
+      <input
+        type="text"
+        class="fh-input fh-files-create-input"
+        aria-label=${t('files.nameAria')}
+        placeholder=${t('files.namePlaceholder')}
+        .value=${creating.name}
+        @input=${(ev: Event) => {
+          creating.name = (ev.target as HTMLInputElement).value;
+        }}
+        @keydown=${(ev: KeyboardEvent) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            void this.submitCreate();
+          } else if (ev.key === 'Escape') close();
+        }}
+      />
+      <button type="button" class="fh-btn fh-btn--primary" data-files-create-go @click=${() => void this.submitCreate()}>
+        ${t('common.done')}
+      </button>
+      <button type="button" class="fh-btn fh-btn--ghost" @click=${close}>${t('common.cancel')}</button>
+    </div>`;
   }
-}
 
-async function runFilesSearch(tc: FilesToolContext): Promise<void> {
-  const { state, http, ctx } = tc;
-  const q = state.searchQuery.trim();
-  if (!q || !state.topicId) {
-    state.searchHits = null;
-    tc.paintAll();
-    return;
-  }
-  try {
-    const res = await http.get('search', { topic: state.topicId, q });
-    if (state.disposed) return;
-    if (!res.ok) {
-      state.notice = { text: fileErrorMessage(ctx, res, res.body), tone: 'err' };
-      tc.paintAll();
+  private _paintHits(): void {
+    const { hitsHost } = this.dom;
+    const hits = this._search.hits;
+    if (!hits) {
+      hitsHost.hidden = true;
+      render(nothing, hitsHost);
       return;
     }
-    state.searchHits = (res.body.hits as FilesPanelHit[] | undefined) ?? [];
-    state.searchTruncated = Boolean(res.body.truncated);
-    tc.paintAll();
-  } catch {
-    if (state.disposed) return;
-    state.notice = { text: ctx.i18n.t('common.reachDaemonError'), tone: 'err' };
-    tc.paintAll();
+    const t = (key: string, vars?: Record<string, unknown>): string => this.ctx.i18n.t(key, vars);
+    hitsHost.hidden = false;
+    const heading =
+      hits.length === 0
+        ? t('files.noMatches')
+        : this._search.truncated
+          ? t('files.firstMatches', { count: hits.length })
+          : t('files.matchesCount', { count: hits.length });
+    const host = this.store.host;
+    render(
+      html`<div class="fh-files-hits-head">${heading}</div>
+        ${hits.map(
+          (hit) => html`<button
+            type="button"
+            class="fh-files-hit-row"
+            data-files-hit=${hit.path}
+            title=${hit.path}
+            @click=${() => {
+              if (hit.dir) void this.store.navigate(host, hit.path);
+              else this.openInEditor(hit.path, host);
+            }}
+          >
+            ${renderIcon(hit.dir ? icon('folder') : icon('note'), 'fh-icon')}
+            <span>${hit.rel || hit.path}</span>
+          </button>`,
+        )}`,
+      hitsHost,
+    );
   }
-}
 
-function bindFilesTopic(tc: FilesToolContext, topic: TopicInfo | undefined): void {
-  const { state, deps } = tc;
-  const nextId = topic?.dir?.path ? topic.id : '';
-  if (nextId === state.topicId && state.topicId !== '') return;
-  state.topicId = nextId;
-  state.root = '';
-  state.currentDir = '';
-  state.selectedPath = '';
-  state.revealedPath = '';
-  state.cache = {};
-  state.searchQuery = '';
-  state.searchHits = null;
-  state.creating = null;
-  state.notice = null;
-  state.seq += 1;
-  if (!nextId || !isFilesFeatureEnabled(deps)) {
-    state.loading = false;
-    tc.paintAll();
-    return;
+  private _viewModel(): FilesViewModel {
+    const store = this.store;
+    return {
+      host: store.host,
+      dir: store.dir,
+      ...(store.parent ? { parent: store.parent } : {}),
+      phone: this._phone,
+      expanded: store.expanded(),
+      ...(this._revealed ? { revealed: this._revealed } : {}),
+      listing: (h, d) => store.listing(h, d),
+    };
   }
-  void tc.refreshRoot();
-}
 
-async function revealFileInTree(tc: FilesToolContext, req: RevealInTreeRequest): Promise<boolean> {
-  const { state, deps, tree, tabStore } = tc;
-  if (state.disposed || !isFilesFeatureEnabled(deps)) return false;
-  if (!req.topicId || !req.path) return false;
-
-  state.searchQuery = '';
-  state.searchHits = null;
-
-  if (state.topicId !== req.topicId) {
-    state.topicId = req.topicId;
-    state.root = '';
-    state.currentDir = '';
-    state.selectedPath = '';
-    state.revealedPath = '';
-    state.cache = {};
-    state.seq += 1;
-    await tc.loadDir('');
-  } else if (!state.cache['']) {
-    await tc.loadDir('');
+  private _empty(title: string): void {
+    this._tree.tree.setNodes([]);
+    this.dom.treeWrap.hidden = true;
+    this.dom.emptyHost.hidden = false;
+    render(renderEmptyState({ title }), this.dom.emptyHost);
   }
-  if (state.disposed || !state.root) return false;
 
-  const ancestors = ancestorDirs(state.root, req.path, state.sep);
-  for (const dir of ancestors) {
-    if (!state.cache[dir]) {
-      await tc.loadDir(dir);
+  private _paintTree(): void {
+    const t = (key: string): string => this.ctx.i18n.t(key);
+    const store = this.store;
+    if (!this.enabled) {
+      this._empty(t('files.notEnabled'));
+      return;
     }
-    if (state.disposed) return false;
-    syncTree(tc);
-    tree.setExpanded(dir, true);
+    const vm = this._viewModel();
+    const nodes = buildLocationNodes(vm);
+    if (nodes.length === 0) {
+      this._empty(store.loading ? t('common.loading') : t('files.noLocation'));
+      return;
+    }
+    this.dom.treeWrap.hidden = Boolean(this._search.hits);
+    this._tree.tree.setNodes(nodes);
+    this._tree.syncExpanded(this._phone ? new Set() : vm.expanded);
+    const empty = nodes.length === 1 && !store.loading;
+    this.dom.emptyHost.hidden = !empty || Boolean(this._search.hits);
+    render(empty ? renderEmptyState({ title: t('files.emptyDir') }) : nothing, this.dom.emptyHost);
+    for (const dir of unlistedExpanded(vm, nodes)) this._loadOnce(dir);
   }
 
-  state.revealedPath = req.path;
-  state.selectedPath = req.path;
-  state.currentDir = dirOf(req.path) || state.root;
-  tc.paintAll();
-  tree.setSelected(req.path);
-
-  const rowEl = tree.el.querySelector<HTMLElement>(`[data-tree-id="${escapeAttrValue(req.path)}"]`);
-  if (rowEl && typeof rowEl.scrollIntoView === 'function') {
-    rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  dispose(): void {
+    if (this._disposed) return;
+    this._disposed = true;
+    this._subs.dispose();
+    for (const host of [this.dom.headTop, this.dom.searchHost, this.dom.noticeHost, this.dom.hitsHost, this.dom.emptyHost]) {
+      render(nothing, host);
+    }
+    this.dom.element.remove();
   }
-  tabStore?.clearPendingReveal(req);
-  return rowEl !== null;
-}
-
-function gitBadgeClass(status: FileGitStatus): string {
-  if (status === 'A') return 'add';
-  if (status === '?') return 'new';
-  if (status === 'D' || status === 'U') return 'del';
-  return 'mod';
-}
-
-function createFilesTreeController(
-  ctx: PluginContext,
-  doc: Document,
-  state: FilesToolState,
-  callbacks: {
-    openInEditor: (filePath: string) => void;
-    loadDir: (dirPath: string) => void;
-  },
-): TreeController<FileTreeItemData> {
-  return createTree<FileTreeItemData>(
-    {
-      nodes: [],
-      ariaLabel: ctx.i18n.t('files.title'),
-      chevronRightIcon: icon('chevronRight'),
-      chevronDownIcon: icon('chevronDown'),
-      renderNode: (node: TreeNode<FileTreeItemData>) => html`
-        ${renderIcon(node.icon, 'fh-tree-icon')}
-        <span class="fh-tree-label">${node.label}</span>
-        ${node.data?.gitStatus
-          ? html`<span
-              class=${`fh-files-git fh-files-git--${gitBadgeClass(node.data.gitStatus)}`}
-              data-git-status=${node.data.gitStatus}
-              aria-label=${node.data.gitStatus}
-            >${node.data.gitStatus}</span>`
-          : nothing}
-      `,
-      onToggle: (node, expanded) => {
-        if (!expanded || !node.data?.dir) return;
-        state.currentDir = node.data.path;
-        if (!state.cache[node.data.path]) callbacks.loadDir(node.data.path);
-      },
-      onActivate: (node) => {
-        if (!node.data) return;
-        if (node.data.dir) {
-          state.currentDir = node.data.path;
-          return;
-        }
-        state.selectedPath = node.data.path;
-        state.currentDir = dirOf(node.data.path) || state.root;
-        callbacks.openInEditor(node.data.path);
-      },
-    },
-    doc,
-  );
-}
-
-function createInitialToolState(): FilesToolState {
-  return {
-    topicId: '',
-    root: '',
-    sep: '/',
-    currentDir: '',
-    selectedPath: '',
-    revealedPath: '',
-    cache: {},
-    searchQuery: '',
-    searchHits: null,
-    searchTruncated: false,
-    creating: null,
-    notice: null,
-    loading: false,
-    seq: 0,
-    disposed: false,
-  };
 }
 
 export function createFilesToolPanel(
@@ -492,125 +612,25 @@ export function createFilesToolPanel(
   deps: FilesPluginDeps,
   tabStore?: FileTabStore,
 ): FeaturePanelComponent {
-  const doc = deps.doc ?? document;
-  const http = createFilesHttpClient(resolveFilesApi(deps));
-  const store = new DisposableStore();
-
-  const element = doc.createElement('div');
-  element.className = 'fh-files-tool';
-  const headerHost = doc.createElement('div');
-  headerHost.className = 'fh-files-header';
-  const noticeHost = doc.createElement('div');
-  noticeHost.className = 'fh-files-notice';
-  const hitsHost = doc.createElement('div');
-  hitsHost.className = 'fh-files-hits';
-  hitsHost.hidden = true;
-  const treeEmptyHost = doc.createElement('div');
-  treeEmptyHost.className = 'fh-files-tree-empty';
-  const treeWrap = doc.createElement('div');
-  treeWrap.className = 'fh-files-tree-wrap';
-  element.append(headerHost, noticeHost, hitsHost, treeEmptyHost, treeWrap);
-
-  const state = createInitialToolState();
-
-  const openInEditor = (filePath: string): void => {
-    if (!state.topicId || !isFilesFeatureEnabled(deps)) return;
-    const rel = relativePath(state.root, filePath);
-    const input: FileEditorInput = {
-      topicId: state.topicId,
-      path: filePath,
-      name: baseName(filePath),
-      ...(state.root ? { root: state.root } : {}),
-      ...(rel ? { rel } : {}),
-    };
-    if (tabStore) {
-      tabStore.openOrFocus(input, (next) => ctx.editors.open('file', next));
-    } else {
-      ctx.editors.open('file', input);
-    }
-  };
-
-  const tree = store.add(
-    createFilesTreeController(ctx, doc, state, {
-      openInEditor,
-      loadDir: (dirPath) => void loadFilesDir(tc, dirPath),
-    }),
-  );
-  treeWrap.appendChild(tree.el);
-
-  const tc: FilesToolContext = {
-    ctx,
-    deps,
-    tabStore,
-    http,
-    doc,
-    state,
-    tree,
-    headerHost,
-    noticeHost,
-    hitsHost,
-    treeEmptyHost,
-    treeWrap,
-    paintAll: () => {
-      if (state.disposed) return;
-      paintToolHeader(tc);
-      render(
-        state.notice ? renderNotice({ tone: state.notice.tone, message: state.notice.text }) : nothing,
-        noticeHost,
-      );
-      paintSearchHits(tc);
-      syncTree(tc);
-    },
-    loadDir: (dirPath: string) => loadFilesDir(tc, dirPath),
-    refreshRoot: async (): Promise<void> => {
-      if (!state.topicId || !isFilesFeatureEnabled(deps)) return;
-      state.seq += 1;
-      state.cache = {};
-      state.loading = true;
-      state.notice = null;
-      tc.paintAll();
-      await loadFilesDir(tc, '');
-      const pending = tabStore?.consumePendingReveal(state.topicId);
-      if (pending && !state.disposed) {
-        await revealFileInTree(tc, pending);
-      }
-    },
-    openInEditor,
-    runSearch: () => runFilesSearch(tc),
-    submitCreate: () => submitCreateEntry(tc),
-    revealFile: (req: RevealInTreeRequest) => revealFileInTree(tc, req),
-  };
-
+  const tool = new FilesTool(ctx, deps, tabStore);
+  const subs = new DisposableStore();
   return {
-    element,
-    init(_params: unknown, _initCtx: FeaturePanelInitContext): void {
-      store.add(
-        ctx.events.on('topic.active', ({ topic }) => {
-          bindFilesTopic(tc, topic);
+    element: tool.dom.element,
+    init(_params: unknown, initCtx: FeaturePanelInitContext): void {
+      if (tabStore) subs.add(tabStore.onReveal((req) => void tool.reveal(req)));
+      subs.add(
+        initCtx.api.onDidVisibilityChange((visible) => {
+          if (visible) tool.paint();
         }),
       );
-      if (tabStore) {
-        store.add(
-          tabStore.onReveal((req) => {
-            void tc.revealFile(req);
-          }),
-        );
-      }
-      bindFilesTopic(tc, ctx.topics.active());
+      tool.start();
     },
     focus(): void {
-      element.focus?.();
+      tool.dom.element.focus?.();
     },
     dispose(): void {
-      if (state.disposed) return;
-      state.disposed = true;
-      state.seq += 1;
-      store.dispose();
-      render(nothing, headerHost);
-      render(nothing, noticeHost);
-      render(nothing, hitsHost);
-      render(nothing, treeEmptyHost);
-      element.remove();
+      subs.dispose();
+      tool.dispose();
     },
   };
 }

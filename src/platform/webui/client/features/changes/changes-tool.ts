@@ -26,6 +26,7 @@ import {
   isNoRepoError,
   joinRepoPath,
   openDiffEditor,
+  openFileInEditor,
   resolveChangesApi,
 } from './diff-helpers.js';
 import type { CommentDraftStore } from './comment-queue.js';
@@ -367,7 +368,7 @@ function renderFileRow(ct: ChangesToolCtx, file: GitStatusFile, allowEdit: boole
             aria-label=${ctx.i18n.t('git.editFileTitle')}
             @click=${(ev: MouseEvent) => {
               ev.stopPropagation();
-              ctx.editors.open('file', { topicId: state.topicId, path: absPath });
+              openFileInEditor(ctx, { topicId: state.topicId, path: absPath });
             }}
           >${renderIcon(icon('pencil'), 'fh-icon')}</button>`
         : nothing}
