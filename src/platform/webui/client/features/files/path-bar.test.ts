@@ -155,10 +155,38 @@ describe('files path bar', () => {
     }
   });
 
-  it('on a phone keeps the folder you are in on screen: the crumb row is scrolled to its end', () => {
-    const { bar } = makeBar();
+  it('on a phone keeps the folder you are in on screen: the row is scrolled to its end once it is laid out', async () => {
     const proto = HTMLElement.prototype;
     const scrolled: number[] = [];
+    let width = 0;
+    let resized: (() => void) | undefined;
+    let fontsLoaded: (() => void) | undefined;
+    const g = globalThis as unknown as Record<string, unknown>;
+    const realRO = g.ResizeObserver;
+    g.ResizeObserver = class {
+      constructor(cb: (entries: Array<{ target: Element; contentRect: { width: number; height: number } }>) => void) {
+        resized = () => cb([{ target: document.querySelector('.fh-files-pathbar')!, contentRect: { width, height: 30 } }]);
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: {
+        ready: new Promise<void>((r) => {
+          fontsLoaded = r;
+        }),
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      },
+    });
+    Object.defineProperty(proto, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('fh-files-crumbs') ? width : 0;
+      },
+    });
     Object.defineProperty(proto, 'scrollWidth', {
       configurable: true,
       get(this: HTMLElement) {
@@ -172,16 +200,31 @@ describe('files path bar', () => {
         if (this.classList.contains('fh-files-crumbs')) scrolled.push(v);
       },
     });
+    const { bar } = makeBar();
     try {
+      // Restored into a drawer that is still shut: nothing to scroll yet, and not taken as done.
+      bar.update({ ...MODEL, phone: true });
+      expect(scrolled).toEqual([]);
+      width = 200;
       bar.update({ ...MODEL, phone: true });
       expect(scrolled).toEqual([486]);
+      // A repaint at the same place leaves a row the person scrolled alone.
       bar.update({ ...MODEL, phone: true, bookmarked: true });
       expect(scrolled).toEqual([486]);
+      // A move, a resize, and a font arriving each put the end back on screen.
       bar.update({ ...MODEL, phone: true, dir: '/home/me/projects/app' });
       expect(scrolled).toEqual([486, 485]);
+      width = 180;
+      resized!();
+      expect(scrolled).toEqual([486, 485, 485]);
+      fontsLoaded!();
+      await flush();
+      expect(scrolled).toEqual([486, 485, 485, 485]);
     } finally {
-      delete (proto as unknown as Record<string, unknown>).scrollWidth;
-      delete (proto as unknown as Record<string, unknown>).scrollLeft;
+      for (const k of ['clientWidth', 'scrollWidth', 'scrollLeft']) delete (proto as unknown as Record<string, unknown>)[k];
+      delete (document as unknown as Record<string, unknown>).fonts;
+      if (realRO === undefined) delete g.ResizeObserver;
+      else g.ResizeObserver = realRO;
       bar.dispose();
     }
   });

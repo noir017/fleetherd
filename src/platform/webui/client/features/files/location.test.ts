@@ -298,11 +298,12 @@ describe('files view: a location of its own', () => {
     h.registry.registerCommand('terminal.newTab', newTab);
     const panel = await h.openView();
 
-    // New file, new folder and the terminal are behind ⋯.
-    h.q<HTMLButtonElement>(panel.element, '[data-action-id="more"]').click();
-    const more = [...document.querySelectorAll<HTMLElement>('.fh-files-menu [role="menuitem"]')];
-    expect(more.map((i) => i.dataset.menuId)).toEqual(['new-file', 'new-dir', 'open-terminal']);
-    more[2]!.click();
+    // New file and new folder are behind "+"; the terminal is a button of its own.
+    h.q<HTMLButtonElement>(panel.element, '[data-action-id="new"]').click();
+    const made = [...document.querySelectorAll<HTMLElement>('.fh-files-menu [role="menuitem"]')];
+    expect(made.map((i) => i.dataset.menuId)).toEqual(['new-file', 'new-dir']);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    h.q<HTMLButtonElement>(panel.element, '[data-action-id="open-terminal"]').click();
     await settle();
     expect(newTab).toHaveBeenCalledWith({ topicId: 'topic-beta', args: ['local', '/workspace/demo-repo'], title: 'demo-repo' });
 
@@ -341,9 +342,11 @@ describe('files view: a location of its own', () => {
     expect([...titleBar.querySelectorAll<HTMLElement>('[data-action-id]')].map((b) => b.dataset.actionId)).toEqual([
       'pin',
       'places',
+      'new',
       'refresh',
-      'more',
     ]);
+    // None of them is a second ⋯ beside the part's own (move view).
+    expect(titleBar.querySelector('.ic-more')).toBeNull();
     const row = h.q(panel.element, '.fh-files-head-top');
     expect(row.querySelector('[data-action-id]')).toBeNull();
     expect(row.querySelector('.fh-files-machine')).not.toBeNull();
@@ -356,14 +359,14 @@ describe('files view: a location of its own', () => {
   it('has no terminal entry without the terminal or without an active topic', async () => {
     const off = setup({ terminalEnabled: false });
     const a = await off.openView();
-    off.q<HTMLButtonElement>(a.element, '[data-action-id="more"]').click();
-    expect(document.querySelectorAll('.fh-files-menu [role="menuitem"]')).toHaveLength(2);
-    expect(document.querySelector('.fh-files-menu [data-menu-id="open-terminal"]')).toBeNull();
+    expect(a.element.querySelector('[data-action-id="open-terminal"]')).toBeNull();
+    expect(off.q<HTMLButtonElement>(a.element, '[data-action-id="new"]').disabled).toBe(false);
     a.dispose();
     off.dispose();
     const none = setup({ terminalEnabled: true }, TABLE, null);
     const b = await none.openView();
-    expect(none.q<HTMLButtonElement>(b.element, '[data-action-id="more"]').disabled).toBe(true);
+    expect(b.element.querySelector('[data-action-id="open-terminal"]')).toBeNull();
+    expect(none.q<HTMLButtonElement>(b.element, '[data-action-id="new"]').disabled).toBe(true);
     expect(b.element.querySelector('.fh-files-tree-empty')?.textContent).toContain('Pick a machine');
     b.dispose();
     none.dispose();

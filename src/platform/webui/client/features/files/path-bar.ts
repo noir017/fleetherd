@@ -67,11 +67,25 @@ export class PathBar {
       observeResize(this.el, (size) => {
         if (size.width === width) return;
         width = size.width;
-        if (this._editing || !this._model || this._model.phone) return;
+        if (this._editing || !this._model) return;
+        if (this._model.phone) {
+          this._scrollToEnd();
+          return;
+        }
         this._collapse = 0;
         this._paint();
       }),
     );
+    // A web font arriving widens the crumbs after they were scrolled: scroll again.
+    const fonts = (doc as Document & { fonts?: FontFaceSet }).fonts;
+    if (fonts) {
+      const again = (): void => {
+        if (!this._disposed && this._model?.phone && !this._editing) this._scrollToEnd();
+      };
+      void fonts.ready?.then(again);
+      fonts.addEventListener?.('loadingdone', again);
+      this._store.add({ dispose: () => fonts.removeEventListener?.('loadingdone', again) });
+    }
   }
 
   get editing(): boolean {
@@ -150,10 +164,17 @@ export class PathBar {
   /** A phone's row scrolls instead of folding: the folder you are in is its end, so show the end. */
   private _showCurrent(m: PathBarModel): void {
     const key = `${m.host}\0${m.dir}`;
+    if (key === this._scrolledFor) return;
+    // Until the row is laid out (a drawer still shut, a restore before the first layout) there is no
+    // end to scroll to: it is not counted as done, and the next paint, resize or font load does it.
+    if (this._scrollToEnd()) this._scrolledFor = key;
+  }
+
+  private _scrollToEnd(): boolean {
     const nav = this.el.querySelector<HTMLElement>('.fh-files-crumbs');
-    if (!nav || key === this._scrolledFor) return;
-    this._scrolledFor = key;
+    if (!nav || nav.clientWidth <= 0) return false;
     nav.scrollLeft = nav.scrollWidth;
+    return true;
   }
 
   private _renderField(): TemplateResult {

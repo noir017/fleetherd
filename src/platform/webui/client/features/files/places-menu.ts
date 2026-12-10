@@ -69,7 +69,7 @@ export function buildPlacesEntries(
       id: `bm:${i}`,
       label: b.name || baseName(b.path) || b.path,
       ...where(b.host, b.path),
-      icon: icon(b.host !== model.host ? 'server' : 'star'),
+      icon: icon('star'),
       onSelect: dir(b.host, b.path),
     })),
   );

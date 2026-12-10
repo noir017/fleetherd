@@ -19,7 +19,7 @@ export interface FilesHeadCallbacks {
   switchHost(host: string): void;
   togglePin(): void;
   openPlaces(anchor: HTMLElement): void;
-  openMore(anchor: HTMLElement): void;
+  openNew(anchor: HTMLElement): void;
   newEntry(dir: boolean): void;
   openTerminal(): void;
   refresh(): void;
@@ -72,13 +72,14 @@ export function renderFilesMachine(m: FilesHeadModel, cb: FilesHeadCallbacks): T
 }
 
 /**
- * What the view puts in its part's title bar (or, without one, beside the machine): pin, places
- * and refresh always; new file, new folder and the terminal behind ⋯.
+ * What the view puts in its part's title bar (or, without one, beside the machine): pin, places,
+ * a "+" for new file / new folder, the terminal when there is one, refresh. Not a ⋯: the part's own
+ * ⋯ (move view) sits right beside it, and a view cannot add to that menu.
  */
 export function buildFilesHeadActions(m: FilesHeadModel, cb: FilesHeadCallbacks): ActionItem[] {
   const t = cb.t;
   const pinned = m.mode === 'pinned';
-  return [
+  const items: ActionItem[] = [
     {
       id: 'pin',
       icon: icon('pin'),
@@ -93,32 +94,32 @@ export function buildFilesHeadActions(m: FilesHeadModel, cb: FilesHeadCallbacks)
       title: t('files.places'),
       onClick: (ev) => cb.openPlaces(ev.currentTarget as HTMLElement),
     },
-    { id: 'refresh', icon: icon('refresh'), title: t('common.refresh'), disabled: m.loading, onClick: () => cb.refresh() },
     {
-      id: 'more',
-      icon: icon('more'),
-      title: t('files.moreActions'),
+      id: 'new',
+      icon: icon('plus'),
+      title: t('files.newMenu'),
       disabled: !m.dir,
-      onClick: (ev) => cb.openMore(ev.currentTarget as HTMLElement),
+      onClick: (ev) => cb.openNew(ev.currentTarget as HTMLElement),
     },
   ];
+  if (m.canTerminal) {
+    items.push({
+      id: 'open-terminal',
+      icon: icon('terminal'),
+      title: t('files.openInTerminal'),
+      disabled: !m.dir,
+      onClick: () => cb.openTerminal(),
+    });
+  }
+  items.push({ id: 'refresh', icon: icon('refresh'), title: t('common.refresh'), disabled: m.loading, onClick: () => cb.refresh() });
+  return items;
 }
 
-/** The ⋯ menu: what is done at the location, less often than moving it. */
-export function buildFilesMoreEntries(m: FilesHeadModel, cb: FilesHeadCallbacks): MenuEntry[] {
+/** The "+" menu: what can be made at the location. */
+export function buildFilesNewEntries(m: FilesHeadModel, cb: FilesHeadCallbacks): MenuEntry[] {
   const t = cb.t;
-  const entries: MenuEntry[] = [
+  return [
     { id: 'new-file', label: t('files.newFile'), icon: icon('note'), disabled: !m.dir, onSelect: () => cb.newEntry(false) },
     { id: 'new-dir', label: t('files.newFolder'), icon: icon('folderPlus'), disabled: !m.dir, onSelect: () => cb.newEntry(true) },
   ];
-  if (m.canTerminal) {
-    entries.push({
-      id: 'open-terminal',
-      label: t('files.openInTerminal'),
-      icon: icon('terminal'),
-      disabled: !m.dir,
-      onSelect: () => cb.openTerminal(),
-    });
-  }
-  return entries;
 }
