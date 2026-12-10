@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.82.2] - 2026-12-10
+
 ### Fixed
 
 - **A `quotaCommand` row whose window the status line has no name for is shown, not dropped.** Only
