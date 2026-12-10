@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.80.0] - 2026-12-10
+
 ### Changed
 
 - **Web UI: the file window goes where you work, not only where the open topic is.** It was bound
