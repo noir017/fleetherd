@@ -2,6 +2,7 @@ import { combineDisposables, type Disposable } from '../base/lifecycle.js';
 import type { ChangesPluginDeps } from '../features/changes/types.js';
 import type { FilesPluginDeps } from '../features/files/types.js';
 import type { HistoryPluginDeps } from '../features/history/helpers.js';
+import { createNotificationsPlugin, type NotificationsPluginDeps } from '../features/notifications/index.js';
 import type { PalettePluginDeps } from '../features/palette/types.js';
 import type { ReaderPluginDeps } from '../features/reader/plugin.js';
 import type { ReviewsPluginDeps } from '../features/reviews/types.js';
@@ -36,6 +37,7 @@ export const BUILTIN_PLUGIN_IDS = [
   'schedules',
   'reviews',
   'skills',
+  'notifications',
   'settings',
   'changes',
   'files',
@@ -62,6 +64,7 @@ export interface BuiltinPluginsDeps {
   readonly schedules?: SchedulesPluginDeps;
   readonly reviews?: ReviewsPluginDeps;
   readonly skills?: SkillsPluginDeps;
+  readonly notifications?: NotificationsPluginDeps;
   readonly settings: SettingsPluginDeps;
   readonly changes?: ChangesPluginDeps;
   readonly files?: FilesPluginDeps;
@@ -83,6 +86,7 @@ export function createDefaultBuiltinPluginFactories(
     schedules: () => createLazySchedulesPlugin(loader, deps.schedules),
     reviews: () => createLazyReviewsPlugin(loader, deps.reviews),
     skills: () => createLazySkillsPlugin(loader, deps.skills),
+    notifications: () => createNotificationsPlugin(deps.notifications),
     settings: () => createLazySettingsPlugin(loader, deps.settings),
     changes: () => createLazyChangesPlugin(loader, deps.changes),
     files: () => createLazyFilesPlugin(loader, deps.files),

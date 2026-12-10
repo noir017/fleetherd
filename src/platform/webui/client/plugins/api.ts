@@ -85,6 +85,8 @@ export interface ActivityContribution {
   readonly icon: string;
   readonly view: string;
   badge?(): number | 'dot' | null;
+  /** The badge shows on this button only, never on the toggle of a hidden bar or on More. */
+  readonly quietBadge?: boolean;
   readonly order?: number;
 }
 

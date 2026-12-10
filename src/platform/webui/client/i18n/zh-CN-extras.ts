@@ -394,8 +394,6 @@ export const zhCNExtras = {
   'skills.tierLibraryTitle': '通过搜索技能库发现',
   'skills.noDesc': '无描述',
   'skills.notDelivered': '未下发：',
-  'skills.searchesEmpty': '无结果的搜索',
-  'skills.searchesUnread': '已搜到但未打开',
   'skills.offSection': '已关闭 · {count}',
   'skills.newSkill': '新建技能',
   'skills.newNamePlaceholder': '名称 — 小写字母与连字符',

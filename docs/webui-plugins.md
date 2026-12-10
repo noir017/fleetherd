@@ -66,7 +66,7 @@ Key capabilities on `ctx: PluginContext`:
 - `ctx.views.register({ id, title, icon?, part, component, when? })`: Register a view in `'sidebar'`, `'secondary'`, or `'panel'`.
 - `ctx.editors.register({ kind, component, title })` / `ctx.editors.open(kind, input, opts?)`: Register and open custom editors in the center editor area.
 - `ctx.topicTools.register({ id, title, icon, defaultPart, available, component })`: Register a topic-scoped tool that follows the focused topic.
-- `ctx.activity.register({ id, title, icon, view, badge?, order? })`: Add an icon to the activity bar to reveal a view.
+- `ctx.activity.register({ id, title, icon, view, badge?, quietBadge?, order? })`: Add an icon to the activity bar to reveal a view. With `quietBadge: true` its badge shows on that icon only, never on the button that opens a hidden right bar or on the phone's **More** tab.
 - `ctx.statusBar.register({ id, align, order?, render, onClick? })`: Add a left- or right-aligned status bar item.
 - `ctx.commands.register(id, run, meta?)` / `ctx.commands.execute(id, ...args)`: Register and invoke workbench commands (optionally with `keybinding`).
 - `ctx.menus.register(where, item)`: Append items to `'topic.row'`, `'topic.title'`, `'task.row'`, or `'message'` menus, or to `'message.selection'` — the bar over text selected inside one message, whose target carries `selectedText`.

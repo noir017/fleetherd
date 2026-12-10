@@ -123,6 +123,7 @@ describe('PluginManifestSchema', () => {
       'schedules',
       'reviews',
       'skills',
+      'notifications',
       'settings',
       'changes',
       'files',

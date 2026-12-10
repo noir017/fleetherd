@@ -2,7 +2,6 @@ import type {
   SkillPanelDetail,
   SkillPanelEntry,
   SkillPanelHistoryEntry,
-  SkillPanelSearches,
 } from '../../../../workbench.js';
 import type { CodeViewApi } from '../../../codeview/app.js';
 import type { ViewContribution } from '../../plugins/api.js';
@@ -19,7 +18,6 @@ export interface SkillEditorInput {
 export interface SkillListResponse {
   readonly enabled?: boolean;
   readonly skills?: SkillPanelEntry[];
-  readonly searches?: SkillPanelSearches | null;
   readonly agents?: string[];
 }
 

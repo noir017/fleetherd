@@ -394,8 +394,6 @@ export const enExtras = {
   'skills.tierLibraryTitle': 'Found through a search of the library',
   'skills.noDesc': 'No description',
   'skills.notDelivered': 'Not delivered: ',
-  'skills.searchesEmpty': 'Searches that found nothing',
-  'skills.searchesUnread': 'Found, but not opened',
   'skills.offSection': 'Off · {count}',
   'skills.newSkill': 'New skill',
   'skills.newNamePlaceholder': 'name — lowercase-words-with-hyphens',

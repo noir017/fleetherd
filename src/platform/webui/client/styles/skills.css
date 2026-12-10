@@ -116,8 +116,6 @@
 .fh-skills-view-notice:empty{display:none}
 .fh-skills-view-notice{flex:none;padding:6px 10px 0}
 .fh-skills-view-body{flex:1;min-height:0;overflow:auto;padding:2px 0 8px}
-.fh-skills-view-searches:empty{display:none}
-.fh-skills-view-searches{flex:none;max-height:30%;overflow:auto;border-top:1px solid var(--fh-line,var(--line));padding:4px 0 8px}
 .fh-skill-row{display:flex;flex-direction:column;gap:2px;width:100%;min-width:0}
 .fh-skill-row.is-archived{opacity:.55}
 .fh-skill-row-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
@@ -138,11 +136,6 @@
 .fh-skill-row-tier-seg .fh-seg-item{padding:1px 7px;font-size:var(--fh-fs-2xs);line-height:1.4}
 .fh-skill-row-warn{font-size:var(--fh-fs-xs);color:var(--fh-warn,var(--warn));overflow-wrap:anywhere}
 .fh-skill-row-problem{font-size:var(--fh-fs-xs);color:var(--fh-err,var(--err));overflow-wrap:anywhere}
-.fh-skill-searches-group{padding-bottom:4px}
-.fh-skill-searches-title{font-size:var(--fh-fs-xs);font-weight:600;color:var(--fh-fg-dim,var(--dim));padding:8px 14px 4px;text-transform:uppercase;letter-spacing:.05em}
-.fh-skill-search-item{display:flex;flex-direction:column;gap:2px;padding:6px 14px}
-.fh-skill-search-q{font-size:var(--fh-fs-sm);font-weight:500;color:var(--fh-fg,var(--fg));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fh-skill-search-meta{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim,var(--dim));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* ── Workbench skill editor ───────────────────────────────────────────────── */
 .fh-skill-editor{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--fh-bg,var(--bg))}

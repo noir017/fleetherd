@@ -1,5 +1,5 @@
-import type { SkillPanelEntry, SkillPanelSearch, SkillPanelSearches } from '../../../../workbench.js';
-import { html, nothing, render, type TemplateResult } from '../../base/html.js';
+import type { SkillPanelEntry } from '../../../../workbench.js';
+import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { DisposableStore } from '../../base/lifecycle.js';
 import {
   createActionBar,
@@ -153,45 +153,6 @@ function renderSvgUnsafe(markup: string): TemplateResult {
   return html`${tpl.content}`;
 }
 
-function renderSearchSection(
-  title: string,
-  entries: readonly SkillPanelSearch[] | undefined,
-  withHits: boolean,
-  formatAgo: (at: number) => string,
-): TemplateResult | typeof nothing {
-  if (!entries || entries.length === 0) return nothing;
-  return html`
-    <div class="fh-skill-searches-group">
-      <div class="fh-skill-searches-title">${title}</div>
-      ${entries.map((entry) => {
-        const metaParts = [formatIsoAgo(entry.at, formatAgo)];
-        if (entry.agent) metaParts.push(entry.agent);
-        if (withHits && entry.hits.length > 0) metaParts.push(entry.hits.join(', '));
-        return html`<div class="fh-skill-search-item">
-          <span class="fh-skill-search-q">${entry.query}</span>
-          <small class="fh-skill-search-meta">${metaParts.filter(Boolean).join(' \u00b7 ')}</small>
-        </div>`;
-      })}
-    </div>
-  `;
-}
-
-function renderSearchesFooter(
-  searches: SkillPanelSearches | null,
-  formatAgo: (at: number) => string,
-): TemplateResult | typeof nothing {
-  if (!searches) return nothing;
-  const hasMisses = searches.misses.length > 0;
-  const hasUnread = searches.unread.length > 0;
-  if (!hasMisses && !hasUnread) return nothing;
-  return html`
-    <div class="fh-skill-searches">
-      ${renderSearchSection(tr('skills.searchesEmpty'), searches.misses, false, formatAgo)}
-      ${renderSearchSection(tr('skills.searchesUnread'), searches.unread, true, formatAgo)}
-    </div>
-  `;
-}
-
 export function createSkillsViewPanel(
   ctx: PluginContext,
   store: SkillsStore,
@@ -205,7 +166,6 @@ class SkillsViewPanel implements SkillPanelComponent {
   private readonly _ctx: PluginContext;
   private readonly _store: SkillsStore;
   private readonly _deps: ResolvedSkillsDeps;
-  private readonly _searchesHost: HTMLElement;
   private readonly _actionBar: ActionBarController;
   private _actionBarHost: SidebarActionBarHost | null = null;
   private readonly _segmented: SegmentedController;
@@ -237,9 +197,7 @@ class SkillsViewPanel implements SkillPanelComponent {
     filterHost.className = 'fh-skills-view-filter fh-sidebar-filter';
     const bodyHost = doc.createElement('div');
     bodyHost.className = 'fh-skills-view-body';
-    this._searchesHost = doc.createElement('div');
-    this._searchesHost.className = 'fh-skills-view-searches';
-    this.element.append(segHost, noticeHost, filterHost, bodyHost, this._searchesHost);
+    this.element.append(segHost, noticeHost, filterHost, bodyHost);
 
     this._actionBar = createActionBar(
       { compact: true, ariaLabel: tr('skills.title'), items: this._buildActionItems(false) },
@@ -305,7 +263,6 @@ class SkillsViewPanel implements SkillPanelComponent {
     for (const timer of this._copyTimers.values()) clearTimeout(timer);
     this._copyTimers.clear();
     this._disposables.dispose();
-    render(nothing, this._searchesHost);
     this.element.remove();
   }
 
@@ -478,7 +435,6 @@ class SkillsViewPanel implements SkillPanelComponent {
       ),
     }));
     this._list.setGroups(groups);
-    render(renderSearchesFooter(snap.searches, this._deps.formatAgo), this._searchesHost);
   }
 
   private _paintNotice(error: string | null, enabled: boolean): void {

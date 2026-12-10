@@ -2,7 +2,6 @@ import type {
   SkillPanelDetail,
   SkillPanelEntry,
   SkillPanelOp,
-  SkillPanelSearches,
 } from '../../../../workbench.js';
 import { Emitter, type Event } from '../../base/event.js';
 import type { Disposable } from '../../base/lifecycle.js';
@@ -29,7 +28,6 @@ interface SkillQueueEntry {
 export interface SkillsSnapshot {
   readonly enabled: boolean;
   readonly list: readonly SkillPanelEntry[];
-  readonly searches: SkillPanelSearches | null;
   readonly agents: readonly string[];
   readonly loading: boolean;
   readonly fetchedAt: number;
@@ -77,7 +75,6 @@ export class SkillsStore implements Disposable {
   private readonly _onDidMutateSkill = new Emitter<SkillMutationEvent>();
   private _enabled = true;
   private _list: SkillPanelEntry[] = [];
-  private _searches: SkillPanelSearches | null = null;
   private _agents: string[] = [];
   private _loading = false;
   private _fetchedAt = 0;
@@ -103,7 +100,6 @@ export class SkillsStore implements Disposable {
     return {
       enabled: this._enabled,
       list: this._list,
-      searches: this._searches,
       agents: this._agents,
       loading: this._loading,
       fetchedAt: this._fetchedAt,
@@ -171,7 +167,6 @@ export class SkillsStore implements Disposable {
         }
         this._enabled = res.enabled !== false;
         this._list = Array.isArray(res.skills) ? res.skills.filter(isValidSkillEntry) : [];
-        this._searches = res.searches ?? null;
         this._agents = Array.isArray(res.agents) ? res.agents.filter((a): a is string => typeof a === 'string' && a.length > 0) : [];
         this._fetchedAt = Date.now();
         this._error = null;

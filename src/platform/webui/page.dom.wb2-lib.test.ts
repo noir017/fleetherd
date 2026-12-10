@@ -109,7 +109,9 @@ describe('wb2-lib: skills, settings, instructions, and device alignment', () => 
       post: vi.fn(async () => new Response('{}')),
       get: vi.fn(async () => new Response('{}')),
       async getJson<T>(): Promise<T> {
-        return { enabled: true, skills, searches: null } as T;
+        // An older gateway still sends the searches here; the page shows them under Notifications only.
+        const searches = { misses: [{ at: '2026-11-24T10:00:00.000Z', query: 'payments-api', hits: [] }], unread: [] };
+        return { enabled: true, skills, searches } as T;
       },
       async postJson<T>(): Promise<T> {
         return { ok: true, skills, detail } as T;
@@ -136,6 +138,7 @@ describe('wb2-lib: skills, settings, instructions, and device alignment', () => 
     await flush();
 
     expect(view.element.querySelector('.fh-skill-pin-icon')).not.toBeNull();
+    expect(view.element.textContent).not.toContain('payments-api');
     expect(view.element.querySelector('.fh-skill-row.is-archived')).not.toBeNull();
 
     const editor = registry.getEditor(SKILL_EDITOR_KIND)!.component();

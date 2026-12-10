@@ -301,6 +301,34 @@ describe('workbench/shell', () => {
     root.remove();
   });
 
+  it('keeps a quiet badge on its own button: not on the corner toggle, not in the toggle state', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const shell = new WorkbenchShell({ root, storage: makeMemoryStorage(), initialWidth: 1440, initialHeight: 900 });
+    let waiting: 'dot' | null = null;
+    shell.views.register({ id: 'notifications', title: 'Notifications', part: 'secondary', component: () => makePanel('n') });
+    shell.activity.register({ id: 'notifications', title: 'Notifications', icon: 'bell', view: 'notifications', order: 25, quietBadge: true, badge: () => 4 });
+    shell.views.register({ id: 'schedules', title: 'Scheduled', part: 'secondary', component: () => makePanel('s') });
+    shell.activity.register({ id: 'schedules', title: 'Scheduled', icon: 'clock', view: 'schedules', order: 20, badge: () => waiting });
+    shell.editors.register({ kind: 'doc', title: () => 'Doc', component: () => makePanel('doc') });
+    shell.editors.open('doc', {}, { id: 'doc:1' });
+    const corner = (): HTMLButtonElement => root.querySelector<HTMLButtonElement>('.wb-group-head .wb-group-bar-toggle')!;
+    const bell = shell.secondaryActivityBar.element.querySelector<HTMLElement>('[data-activity-id="notifications"]')!;
+
+    expect(bell.querySelector('.wb-badge')?.textContent).toBe('4');
+    expect(corner().querySelector('.wb-badge-dot')).toBeNull();
+    expect(shell.secondaryToggleState()).toEqual({ open: false, badge: false });
+
+    // A loud one beside it still lights the toggle.
+    waiting = 'dot';
+    shell.activity.refreshBadges();
+    expect(corner().querySelector('.wb-badge-dot')).not.toBeNull();
+    expect(shell.secondaryToggleState()).toEqual({ open: false, badge: true });
+
+    shell.dispose();
+    root.remove();
+  });
+
   it('takes a narrower window out of the editor, not the side bars', () => {
     const root = document.createElement('div');
     document.body.appendChild(root);

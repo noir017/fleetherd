@@ -523,6 +523,7 @@ const GUARDED: Route[] = [
   { method: 'GET', path: '/api/turn-changes/status', run: turnChangesStatus },
   { method: 'GET', path: '/api/turn-changes/file', run: turnChangesFile },
   { method: 'GET', path: '/api/skills', run: skillsList },
+  { method: 'GET', path: '/api/skills/searches', run: skillSearches },
   { method: 'POST', path: '/api/skills/op', run: skillsOp },
   { method: 'GET', path: '/api/reviews', run: reviewsList },
   // Dismissing a preference suggestion — the Reviews tab's only write, to reviews.json alone.
@@ -1501,6 +1502,10 @@ async function turnChangesFile({ req, res, url }: Req, ctx: Ctx): Promise<void> 
  */
 function skillsList({ req, res }: Req, ctx: Ctx): void {
   send(req, res, 200, ctx.room.skills());
+}
+
+function skillSearches({ req, res }: Req, ctx: Ctx): void {
+  send(req, res, 200, ctx.room.skillSearches());
 }
 
 /**

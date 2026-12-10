@@ -426,6 +426,14 @@ export const zhCN = {
   'skills.title': '技能',
   'skills.refreshTitle': '刷新技能',
   'skills.newTitle': '创建技能',
+  'skills.searchesEmpty': '无结果的搜索',
+  'skills.searchesUnread': '已搜到但未打开',
+
+  // Notifications
+  'notifications.title': '通知',
+  'notifications.refresh': '刷新通知',
+  'notifications.empty': '暂无通知',
+  'notifications.loadFailed': '无法加载通知：{err}',
 
   // Git panel
   'git.title': '更改',
