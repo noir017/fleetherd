@@ -1455,20 +1455,25 @@ export class WebRoom {
     this.skillsPanel = panel;
   }
 
-  /**
-   * Every managed skill, for the page, and the searches of the library worth a look. `enabled:
-   * false` when the daemon offered none.
-   */
-  skills(): { enabled: boolean; skills: SkillPanelEntry[]; searches?: SkillPanelSearches; agents?: string[] } {
+  /** Every managed skill, for the page. `enabled: false` when the daemon offered none. */
+  skills(): { enabled: boolean; skills: SkillPanelEntry[]; agents?: string[] } {
     if (!this.skillsPanel) return { enabled: false, skills: [] };
-    const searches = this.skillsPanel.searches?.();
     const agents = this.skillsPanel.agents?.();
     return {
       enabled: true,
       skills: this.skillsPanel.list(),
-      ...(searches ? { searches } : {}),
       ...(agents ? { agents } : {}),
     };
+  }
+
+  /**
+   * The searches of the library worth a look, for the notifications view. A route of its own so
+   * the page can poll it without reading every skill.
+   */
+  skillSearches(): { enabled: boolean; searches?: SkillPanelSearches } {
+    if (!this.skillsPanel) return { enabled: false };
+    const searches = this.skillsPanel.searches?.();
+    return { enabled: true, ...(searches ? { searches } : {}) };
   }
 
   /** Carry out one skills operation, with the fresh list (and detail, for `show`). */

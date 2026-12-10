@@ -426,6 +426,7 @@ export class WorkbenchShell implements Disposable {
             icon: item.icon,
             view: item.view,
             badge: item.badge,
+            quietBadge: item.quietBadge,
             order: item.order,
             section: (item.order ?? 0) >= 100 ? 'bottom' : 'top',
           }),
@@ -787,6 +788,7 @@ export class WorkbenchShell implements Disposable {
       let sum = 0;
       let hasDot = false;
       for (const item of extra) {
+        if (item.quietBadge) continue;
         const b = item.badge?.() ?? null;
         if (typeof b === 'number' && b > 0) sum += b;
         else if (b === 'dot') hasDot = true;
@@ -1247,6 +1249,7 @@ export class WorkbenchShell implements Disposable {
   /** While the bar is hidden its badges have nowhere to show, so the corner toggle carries a dot for them. */
   private _secondaryBarHasBadge(): boolean {
     return this.secondaryActivityBar.getShownItems().some((item) => {
+      if (item.quietBadge) return false;
       const badge = item.badge?.() ?? null;
       return badge !== null && badge !== 0;
     });

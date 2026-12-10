@@ -154,6 +154,7 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
       'changes',
       'schedules',
       'schedule-sessions',
+      'notifications',
     ]);
     expect(rightBar.querySelector('.wb-stack-tab.is-active')?.getAttribute('data-tab-id')).toBe('changes');
     await h.click('.wb-secondary .wb-stack-tab[data-tab-id="schedules"]');
@@ -208,7 +209,7 @@ describe('webui page: workbench activity bar and built-in views', () => {
       'history',
       'settings',
     ]);
-    expect(items('.wb-activity-bar--secondary')).toEqual(['changes', 'schedules', 'schedule-sessions']);
+    expect(items('.wb-activity-bar--secondary')).toEqual(['changes', 'schedules', 'schedule-sessions', 'notifications']);
 
     const topicsBtn = h.doc.querySelector('.wb-activity-item[data-activity-id="topics"]') as HTMLElement;
     const historyBtn = h.doc.querySelector('.wb-activity-item[data-activity-id="history"]') as HTMLElement;
@@ -289,6 +290,44 @@ describe('webui page: workbench activity bar and built-in views', () => {
     expect(rightBar.hidden).toBe(true);
     expect(sidebar.hidden).toBe(false);
     expect(schedBtn.classList.contains('is-active')).toBe(false);
+  });
+
+  it('lists the skill searches under Notifications on the right, counting new ones on the bell alone', async () => {
+    const at = new Date(Date.now() - 5 * 60_000).toISOString();
+    const h = await open({
+      width: 1280,
+      height: 800,
+      replies: {
+        '/api/skills': { enabled: true, skills: [] },
+        '/api/skills/searches': {
+          enabled: true,
+          searches: { misses: [{ at, query: 'payments-api', agent: 'ag', hits: [] }], unread: [] },
+        },
+      },
+      // This browser has been here before and seen nothing yet, so the miss is new to it.
+      storage: { 'plugin:notifications:notifications_seen_v1': '[]' },
+    });
+    await h.emit(sync('a1b2c3d4', [], ['a1b2c3d4']));
+    const rightBar = h.doc.querySelector('.wb-activity-bar--secondary') as HTMLElement;
+    const bell = (): HTMLElement => rightBar.querySelector('[data-activity-id="notifications"]') as HTMLElement;
+    const cornerToggle = (): HTMLButtonElement | null => h.doc.querySelector('.wb-group-head .wb-group-bar-toggle');
+    await until('the bell counts the miss', () => bell()?.querySelector('.wb-badge')?.textContent === '1');
+    // A hint for a skill worth writing is not something waiting on the person: the corner stays dark.
+    expect(cornerToggle()).not.toBeNull();
+    expect(cornerToggle()!.querySelector('.wb-badge-dot')).toBeNull();
+
+    cornerToggle()!.click();
+    await tick();
+    bell().click();
+    await tick();
+    const secondary = h.doc.querySelector('.wb-secondary') as HTMLElement;
+    expect(secondary.querySelector('.wb-secondary-head .wb-part-title')?.textContent).toBe('Notifications');
+    await until('the miss is listed', () => secondary.querySelector('.fh-notif-title')?.textContent === 'payments-api');
+    expect(secondary.querySelector('.fh-notif-group-title')?.textContent).toBe('Searches that found nothing');
+    expect(secondary.querySelector('.fh-notif-meta')?.textContent).toBe('5m · ag');
+    expect(secondary.querySelector('.fh-notif-item')?.classList.contains('is-new')).toBe(true);
+    await until('seen once shown', () => !bell().querySelector('.wb-badge'));
+    expect(JSON.parse(h.window.localStorage.getItem('plugin:notifications:notifications_seen_v1') ?? 'null')).toHaveLength(1);
   });
 
   it('puts the file tree on the left bar when the file window is on, and nowhere when it is off', async () => {

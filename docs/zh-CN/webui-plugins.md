@@ -66,7 +66,7 @@ platforms:
 - `ctx.views.register({ id, title, icon?, part, component, when? })`：在 `'sidebar'`、`'secondary'` 或 `'panel'` 注册视图。
 - `ctx.editors.register({ kind, component, title })` / `ctx.editors.open(kind, input, opts?)`：在中间编辑区注册和打开自定义编辑器。
 - `ctx.topicTools.register({ id, title, icon, defaultPart, available, component })`：注册跟随当前聚焦话题的话题工具视图。
-- `ctx.activity.register({ id, title, icon, view, badge?, order? })`：在左侧导航条注册图标并绑定目标视图。
+- `ctx.activity.register({ id, title, icon, view, badge?, quietBadge?, order? })`：在导航条注册图标并绑定目标视图。`quietBadge: true` 时角标只显示在这个图标上，不会带到打开隐藏右侧栏的那个按钮或手机的 **More** 标签上。
 - `ctx.statusBar.register({ id, align, order?, render, onClick? })`：在底部状态栏左侧或右侧注册状态项。
 - `ctx.commands.register(id, run, meta?)` / `ctx.commands.execute(id, ...args)`：注册和执行工作台命令（可附带 `keybinding`）。
 - `ctx.menus.register(where, item)`：向 `'topic.row'`、`'topic.title'`、`'task.row'` 或 `'message'` 菜单追加项；`'message.selection'` 是在一条消息里选中文字时浮出的小条，它的目标对象带 `selectedText`。

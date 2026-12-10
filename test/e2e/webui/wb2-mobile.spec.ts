@@ -298,7 +298,8 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     // The right drawer has the left one's bottom bar, to move between its views.
     const rightTabs = page.locator('.wb-secondary .wb-stack-tabbar');
     await expect(rightTabs).toBeVisible();
-    await expect(rightTabs.locator('.wb-stack-tab')).toHaveCount(3);
+    await expect(rightTabs.locator('.wb-stack-tab')).toHaveCount(4);
+    await expect(rightTabs.locator('.wb-stack-tab[data-tab-id="notifications"]')).toBeVisible();
     await expect(rightTabs.locator('.wb-stack-tab[data-tab-id="changes"]')).toHaveClass(/\bis-active\b/);
     await rightTabs.locator('.wb-stack-tab[data-tab-id="schedules"]').click();
     await expect(page.locator('.wb-secondary .fh-schedules-view')).toBeVisible();

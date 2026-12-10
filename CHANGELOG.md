@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Notifications, a bell on the web UI's right side, now holds the skill searches worth a look.**
+  The searches that found nothing and the ones whose hits nobody opened sat in a strip pinned to the
+  bottom of the skills page, taking a quarter of its height on a phone from the list it is for. They
+  are hints, not tasks, so they moved to a view of their own beside Changes and Scheduled. The bell
+  counts what this browser has not shown yet on its own button only — the toggle that opens the right
+  side keeps its dot for a run waiting on an answer — and opening the view counts everything in it as
+  seen, with what was new marked until it is closed. A browser's first load takes what is already
+  there as seen, so no one meets a badge for the whole backlog. The view takes its entries from
+  sources the features hand it, so other hints of this kind can join without a page of their own;
+  the searches come from a route of their own, `/api/skills/searches`, read every five minutes while
+  the page is in front, instead of riding on the skill list. Web UI plugins get the same choice with
+  `quietBadge` on `ctx.activity.register`, and `notifications` is now a reserved plugin id.
+
 ## [3.82.2] - 2026-12-10
 
 ### Fixed

@@ -26,14 +26,14 @@ every other platform gets: streaming replies, tool bubbles, the `/model`, `/effo
 and `/cd` button menus, `ask` questions, file upload and download. Menus are
 laid out as a grid with the current choice lit, and hold 24 to a page where chat apps hold 12.
 
-**Workbench layout.** The page is assembled as a plugin-driven workbench (12 built-in plugins:
-Topics, Topic editor, History, Scheduled, Reviews, Skills, Settings, Changes, Files, Terminal,
-Reader, and Status):
+**Workbench layout.** The page is assembled as a plugin-driven workbench (13 built-in plugins:
+Topics, Topic editor, History, Scheduled, Reviews, Skills, Notifications, Settings, Changes, Files,
+Terminal, Reader, and Status):
 
 - **Activity bars** (a rail at each edge, mirror images of each other): the left one switches the
   primary sidebar between **Topics**, **Files** (when the [file window](#files) is on), **Skills**,
-  **Reviews**, **History**, and **Settings** (pinned at the bottom); the right one holds **Changes**
-  and **Scheduled**, each opening and closing the secondary sidebar, so the topic list stays beside
+  **Reviews**, **History**, and **Settings** (pinned at the bottom); the right one holds **Changes**,
+  **Scheduled** and **Notifications**, each opening and closing the secondary sidebar, so the topic list stays beside
   them. The right rail and the secondary sidebar show and hide together, never one without the
   other. They start closed; the button at the top-right corner of the editor area, at the end of the
   tab row, opens both on the view you had last (Changes the first time), and then sits at the top of
@@ -44,8 +44,9 @@ Reader, and Status):
   the other side bar and its button moves with it.
 - **Primary sidebar, editor area, secondary sidebar, and bottom panel**: lists and the file tree
   live in the primary sidebar, conversations and editors (settings, skills, history, files, diffs,
-  document reader) open in the center editor area, **Changes** and **Scheduled** open in the
-  secondary sidebar on the right — both follow the topic you are in — and per-topic **Terminal**
+  document reader) open in the center editor area, **Changes**, **Scheduled** and
+  **Notifications** open in the secondary sidebar on the right — Changes and Scheduled follow the
+  topic you are in — and per-topic **Terminal**
   docks in the resizable bottom panel, opened from the topic header.
 - **Status bar** (bottom strip): shows connection state, running/idle agent counts (**Close idle**),
   plugin errors, **Notifications**, **Low attention**, **Language** (`English` / `简体中文`),
@@ -59,8 +60,8 @@ Reader, and Status):
   keeps the topic view as the main screen and slides the sidebar drawer in over it via the header
   menu button or a swipe from the left edge, with a bottom tab bar of the left rail's first four
   (**Topics**, **Files** when it is on, **Skills**, **Reviews**, **History**) and **More** for the
-  rest, **Settings**, device preferences, and gateway status. **Changes** and **Scheduled** slide in
-  from the right instead, from the same toggle the desktop has at the right end of the topic header —
+  rest, **Settings**, device preferences, and gateway status. **Changes**, **Scheduled** and
+  **Notifications** slide in from the right instead, from the same toggle the desktop has at the right end of the topic header —
   or of the tab strip, when more than one tab is open — into a drawer on the view it last showed,
   with a bottom tab bar of its own to move between them. Picking a topic or a task, tapping outside,
   swiping it back, or using the phone back gesture closes the drawer. The phone's topic header keeps
@@ -297,6 +298,15 @@ the topic it posted into; its **Edit** changes the task in place — see
 **Edit** (both greyed while a run is in flight, with the reason) and **Delete**, which asks once,
 like deleting a topic. The **+** in the panel's head adds a task on the same form **Edit** uses —
 or ask an agent in a topic, which registers one the same way.
+
+**Notifications**, the bell on the right activity bar, collects what is worth a look but waits on
+no one: for now the skill library's searches that found nothing and the searches whose hits nobody
+opened (see [skills](skills.md#finding-a-skill-the-skills-tool)). The bell counts what this browser has not
+shown yet, on its own button only: the toggle that opens the right side, and the phone's header
+button, keep their dot for what is waiting on you. Opening the view counts everything in it as
+seen, and what was new keeps a dot until you close it; the first time a browser loads the page,
+what is already listed counts as seen. The list is read again every five minutes while the page is
+in front, when you come back to the tab, and with the refresh button in its title.
 
 **What needs you.** Every topic waiting on you moves to the top of the list, its title in green,
 with a line under the group: a question to answer first (amber dot), then a turn that failed (red

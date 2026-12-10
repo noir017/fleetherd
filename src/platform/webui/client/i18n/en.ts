@@ -424,6 +424,14 @@ export const en = {
   'skills.title': 'Skills',
   'skills.refreshTitle': 'Refresh skills',
   'skills.newTitle': 'Create a skill',
+  'skills.searchesEmpty': 'Searches that found nothing',
+  'skills.searchesUnread': 'Found, but not opened',
+
+  // Notifications
+  'notifications.title': 'Notifications',
+  'notifications.refresh': 'Refresh notifications',
+  'notifications.empty': 'No notifications',
+  'notifications.loadFailed': 'Could not load notifications: {err}',
 
   // Git panel
   'git.title': 'Changes',

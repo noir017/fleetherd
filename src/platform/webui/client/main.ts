@@ -27,6 +27,7 @@ import type {
 } from './features/topic/transcript/index.js';
 import { isRowCurrent, type TopicSnapshotPayload } from './features/topics/index.js';
 import { subtreeOf } from './features/topics/tree.js';
+import { createSkillSearchesSource } from './features/skills/searches-source.js';
 import { applyDomI18n, getLocale, initLocale, onLocaleChange, setLocale, t as tr } from './i18n/index.js';
 import { getTheme, setTheme } from './theme.js';
 import type { TopicInfo } from './plugins/api.js';
@@ -1382,6 +1383,10 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       icons: () => icons.icon,
       codeView,
       overlays,
+    },
+    notifications: {
+      sources: [createSkillSearchesSource()],
+      onBadgeChange: () => registry.refreshActivityBadges(),
     },
     settings: {
       instrOk: Boolean(boot.instructions),

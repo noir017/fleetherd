@@ -8,6 +8,7 @@ export const RESERVED_PLUGIN_IDS: ReadonlySet<string> = new Set([
   'schedules',
   'reviews',
   'skills',
+  'notifications',
   'settings',
   'changes',
   'files',

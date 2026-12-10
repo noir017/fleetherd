@@ -8,6 +8,7 @@ export interface ActivityBarItem {
   readonly icon: string;
   readonly view: string;
   readonly badge?: () => number | 'dot' | null;
+  readonly quietBadge?: boolean;
   readonly order?: number;
   readonly section?: 'top' | 'bottom';
 }

@@ -2557,6 +2557,34 @@ describe('webui server: traffic', () => {
       expect(await res.json()).toEqual({ enabled: true, skills: [skill] });
     });
 
+    it('answers the searches on a route of their own, without the list', async () => {
+      const { base, room } = await boot();
+      const cookie = await signIn(base);
+      const searches = (): Promise<unknown> =>
+        fetch(`${base}/api/skills/searches`, { headers: { cookie } }).then((r) => r.json());
+      expect(await searches()).toEqual({ enabled: false });
+
+      let listed = 0;
+      const found = {
+        misses: [{ at: '2026-12-10T01:00:00.000Z', query: 'payments-api', agent: 'cc', hits: [] }],
+        unread: [],
+      };
+      room.useSkillsPanel({
+        list: () => {
+          listed += 1;
+          return [skill];
+        },
+        searches: () => found,
+        op: async () => ({ ok: true, skills: [skill] }),
+      });
+      expect(await searches()).toEqual({ enabled: true, searches: found });
+      expect(listed).toBe(0);
+      expect(await (await fetch(`${base}/api/skills`, { headers: { cookie } })).json()).toEqual({
+        enabled: true,
+        skills: [skill],
+      });
+    });
+
     it('carries out one operation and answers with the fresh list', async () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
@@ -2645,6 +2673,7 @@ describe('webui server: traffic', () => {
     it('is behind the session like every other route', async () => {
       const { base } = await boot();
       expect((await fetch(`${base}/api/skills`)).status).toBe(401);
+      expect((await fetch(`${base}/api/skills/searches`)).status).toBe(401);
       const res = await fetch(`${base}/api/skills/op`, {
         method: 'POST',
         headers: JSON_HEADERS,

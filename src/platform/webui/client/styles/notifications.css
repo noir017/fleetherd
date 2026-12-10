@@ -1,0 +1,17 @@
+/* ── Workbench notifications view (right side) ───────────────────────────── */
+.fh-notifications-view{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--fh-bg-side)}
+.fh-notifications-view>.fh-notice-host{flex:none;padding:6px 10px 0}
+.fh-notifications-body{flex:1;min-height:0;overflow:auto;padding:2px 0 8px;outline:none}
+.fh-notif-group{padding-bottom:4px}
+.fh-notif-group-title{font-size:var(--fh-fs-xs);font-weight:600;color:var(--fh-fg-dim);padding:8px 14px 4px;text-transform:uppercase;letter-spacing:.05em}
+.fh-notif-item{position:relative;display:flex;flex-direction:column;gap:2px;padding:6px 14px}
+.fh-notif-item.is-new::before{content:"";position:absolute;left:5px;top:13px;width:5px;height:5px;border-radius:50%;background:var(--fh-accent)}
+.fh-notif-title{font-size:var(--fh-fs-sm);font-weight:500;color:var(--fh-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fh-notif-meta{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+@media(max-width:639px){
+  .fh-notifications-view{background:var(--fh-bg)}
+  .fh-notif-item{padding:8px 16px}
+  .fh-notif-item.is-new::before{left:6px;top:16px}
+  .fh-notif-title{font-size:var(--fh-fs-body)}
+}
