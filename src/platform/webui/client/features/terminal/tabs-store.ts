@@ -4,6 +4,11 @@ export interface TerminalTab {
   readonly title: string;
   readonly customName: boolean;
   readonly primary: boolean;
+  /**
+   * Extra url-args after the topic id, handed by ttyd (`-a`) to the operator's wrapper as `$2 $3…`
+   * — the file window passes its machine and directory. What the wrapper does with them is its own.
+   */
+  readonly args?: readonly string[];
 }
 
 export interface CloseTabResult {
@@ -11,9 +16,21 @@ export interface CloseTabResult {
   readonly nextActive: TerminalTab | undefined;
 }
 
-export function buildTerminalIframeSrc(topicId: string, tabId: string, primary: boolean): string {
-  const base = `term/?arg=${encodeURIComponent(topicId)}`;
-  return primary ? base : `${base}&tab=${encodeURIComponent(tabId)}`;
+export function buildTerminalIframeSrc(
+  topicId: string,
+  tabId: string,
+  primary: boolean,
+  args: readonly string[] = [],
+): string {
+  const extra = args.map((a) => `&arg=${encodeURIComponent(a)}`).join('');
+  const base = `term/?arg=${encodeURIComponent(topicId)}${extra}`;
+  return primary && args.length === 0 ? base : `${base}&tab=${encodeURIComponent(tabId)}`;
+}
+
+export interface CreateTabOptions {
+  readonly args?: readonly string[];
+  /** Used as the tab's name instead of the numbered topic title. */
+  readonly title?: string;
 }
 
 export class TerminalTabStore {
@@ -55,20 +72,23 @@ export class TerminalTabStore {
     return this.createTab(topicId, defaultTitle);
   }
 
-  createTab(topicId: string, baseTitle: string): TerminalTab {
+  createTab(topicId: string, baseTitle: string, opts: CreateTabOptions = {}): TerminalTab {
     const list = this._tabsByTopic.get(topicId) ?? [];
     const nextSeq = (this._seqByTopic.get(topicId) ?? 0) + 1;
     this._seqByTopic.set(topicId, nextSeq);
 
+    const args = opts.args?.filter((a) => typeof a === 'string') ?? [];
     const isFirst = list.length === 0;
-    const primary = isFirst && nextSeq === 1;
-    const title = isFirst ? baseTitle : `${baseTitle} #${nextSeq}`;
+    // A tab carrying args is a session of its own, never the topic's main one.
+    const primary = isFirst && nextSeq === 1 && args.length === 0;
+    const title = opts.title?.trim() || (isFirst ? baseTitle : `${baseTitle} #${nextSeq}`);
     const tab: TerminalTab = {
       id: `${topicId}:${nextSeq}`,
       topicId,
       title,
-      customName: false,
+      customName: Boolean(opts.title?.trim()),
       primary,
+      ...(args.length > 0 ? { args } : {}),
     };
 
     const nextList = [...list, tab];

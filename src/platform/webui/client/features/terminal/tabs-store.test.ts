@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { normalizeTerminalEditorInput } from './editor.js';
 import { buildTerminalIframeSrc, TerminalTabStore } from './tabs-store.js';
 
 describe('features/terminal/tabs-store', () => {
@@ -7,6 +8,21 @@ describe('features/terminal/tabs-store', () => {
     expect(buildTerminalIframeSrc('t1', 't1:1', true)).toBe('term/?arg=t1');
     expect(buildTerminalIframeSrc('t1', 't1:2', false)).toBe('term/?arg=t1&tab=t1%3A2');
     expect(buildTerminalIframeSrc('a/b', 'a/b:2', false)).toBe('term/?arg=a%2Fb&tab=a%2Fb%3A2');
+  });
+
+  it('puts extra args after the topic id, and never treats such a tab as the main one', () => {
+    expect(buildTerminalIframeSrc('t1', 't1:1', true, ['myhost', '/srv/a b'])).toBe(
+      'term/?arg=t1&arg=myhost&arg=%2Fsrv%2Fa%20b&tab=t1%3A1',
+    );
+    const store = new TerminalTabStore();
+    const tab = store.createTab('t1', 'Alpha', { args: ['local', '/home/me'], title: 'me' });
+    expect(tab).toMatchObject({ primary: false, args: ['local', '/home/me'], title: 'me', customName: true });
+    // The topic's own tab, opened after, is numbered on and is not primary either.
+    expect(store.createTab('t1', 'Alpha').primary).toBe(false);
+    // Moved into the editor area, the tab keeps them.
+    expect(normalizeTerminalEditorInput({ topicId: 't1', tabId: 't1:1', args: ['local', '/home/me', 3] })).toMatchObject({
+      args: ['local', '/home/me'],
+    });
   });
 
   it('creates, switches, renames, closes, and prunes tabs per topic', () => {
