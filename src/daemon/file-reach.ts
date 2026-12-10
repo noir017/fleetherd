@@ -110,8 +110,15 @@ export class FileReach {
         if (!ws) return undefined;
         // A host that is down is not asked (every request would wait out the link's timeout), and
         // one that is slow is not waited for: both are named by their directories as configured.
-        const resolved = m.up ? await within(this.resolveMachine(m, ws, topics).catch(() => undefined), HOSTS_WAIT_MS) : undefined;
-        const roots = resolved?.roots ?? this.unresolved(m, ws, topics);
+        const resolved = m.up
+          ? await within(
+              this.resolveMachine(m, ws, topics)
+                .then((r) => withoutMissingConfig(ws, r.roots))
+                .catch(() => undefined),
+              HOSTS_WAIT_MS
+            )
+          : undefined;
+        const roots = resolved ?? this.unresolved(m, ws, topics);
         if (roots.length === 0) return undefined;
         return {
           id: m.id,
@@ -415,6 +422,17 @@ function labelOf(labels: readonly string[]): string | undefined {
   const named = [...new Set(labels.filter(Boolean))];
   if (named.length === 0) return undefined;
   return named.length <= 3 ? named.join(', ') : `${named.slice(0, 3).join(', ')} +${named.length - 3}`;
+}
+
+/**
+ * The roots without a `files.roots` entry that is not a directory on this machine: the list applies
+ * to every machine, and offering a place that only errors when picked helps nobody. Reach keeps it.
+ */
+async function withoutMissingConfig(ws: Workspace, roots: ReachRoot[]): Promise<ReachRoot[]> {
+  const usable = await Promise.all(
+    roots.map(async (r) => r.kind !== 'config' || (await ws.stat(r.path).then((st) => st.exists && st.dir === true, () => false)))
+  );
+  return roots.filter((_, i) => usable[i]);
 }
 
 /** `p`'s answer if it comes within `ms`, else undefined; `p` keeps running (and filling caches). */
