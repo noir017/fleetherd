@@ -29,6 +29,7 @@ import type {
   SlashCommandSpec,
   WorkdirScreen,
 } from '../../types.js';
+import { ABSOLUTE_PATH, BOOKMARK_HOST, MAX_BOOKMARK_NAME, MAX_BOOKMARK_PATH } from './bookmarks.js';
 import { MAX_TOPICS, type Topic } from './topics.js';
 
 /**
@@ -531,18 +532,29 @@ export type ReviewOpRequest = z.infer<typeof ReviewOpRequestSchema>;
 /**
  * The file window's writes.
  *
- * Every one names its topic, because the files are that conversation's — on that conversation's
- * machine. `path` is a path, not free text: the daemon normalizes it against the topic's workspace
- * and refuses anything outside, so the check that matters is there, not here; what this bounds is
- * only the buffer a body can be.
+ * Every one names exactly one of a topic (its agent's machine; a relative path is against its
+ * working directory) or a machine (`host`: `local` or a configured host id; absolute paths only).
+ * `path` is a path, not free text: the daemon normalizes it against what that target may reach and
+ * refuses anything outside, so the check that matters is there, not here; what this bounds is only
+ * the buffer a body can be.
  *
  * `mtimeMs` and `size` are the version check: the file as the page last read it. `missing: true`
  * is the create case. A missing expectation would be a write with no check at all, so the schema
  * asks for both, and the page sends what it read.
  */
+const FilesHost = z.string().regex(BOOKMARK_HOST, 'not a machine id');
+const FilesSelector = { topic: TopicId.optional(), host: FilesHost.optional() };
+
+/** Both or neither is a request that does not say where it is aimed. */
+function oneSelector(v: { topic?: string; host?: string }, ctx: z.RefinementCtx): void {
+  if ((v.topic === undefined) === (v.host === undefined)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['topic'], message: 'name exactly one of topic and host' });
+  }
+}
+
 export const FilesWriteRequestSchema = z
   .object({
-    topic: TopicId,
+    ...FilesSelector,
     path: z.string().min(1).max(4096),
     /** Characters, not bytes; the daemon refuses one over 1 MiB of UTF-8. */
     text: z.string().max(1_100_000),
@@ -557,32 +569,54 @@ export const FilesWriteRequestSchema = z
     /** The person chose "overwrite" after a conflict: skip the version check, nothing else. */
     force: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(oneSelector);
 export type FilesWriteRequest = z.infer<typeof FilesWriteRequestSchema>;
 
 export const FilesCreateRequestSchema = z
   .object({
-    topic: TopicId,
+    ...FilesSelector,
     path: z.string().min(1).max(4096),
     /** A directory, rather than an empty file. */
     dir: z.boolean().default(false),
   })
-  .strict();
+  .strict()
+  .superRefine(oneSelector);
 export type FilesCreateRequest = z.infer<typeof FilesCreateRequestSchema>;
 
 export const FilesRenameRequestSchema = z
   .object({
-    topic: TopicId,
+    ...FilesSelector,
     from: z.string().min(1).max(4096),
     to: z.string().min(1).max(4096),
   })
-  .strict();
+  .strict()
+  .superRefine(oneSelector);
 export type FilesRenameRequest = z.infer<typeof FilesRenameRequestSchema>;
 
 export const FilesRemoveRequestSchema = z
-  .object({ topic: TopicId, path: z.string().min(1).max(4096) })
-  .strict();
+  .object({ ...FilesSelector, path: z.string().min(1).max(4096) })
+  .strict()
+  .superRefine(oneSelector);
 export type FilesRemoveRequest = z.infer<typeof FilesRemoveRequestSchema>;
+
+/**
+ * One change to the file window's bookmarks (bookmarks.ts): by operation, so two devices do not
+ * clobber each other. A bookmark is a label — opening it is checked like any path.
+ */
+export const FilesBookmarkRequestSchema = z
+  .object({
+    op: z.enum(['add', 'remove']),
+    host: FilesHost,
+    path: z
+      .string()
+      .min(1)
+      .max(MAX_BOOKMARK_PATH)
+      .refine((p) => ABSOLUTE_PATH.test(p) && !p.includes('\0'), 'not an absolute path'),
+    name: z.string().max(MAX_BOOKMARK_NAME).optional(),
+  })
+  .strict();
+export type FilesBookmarkRequest = z.infer<typeof FilesBookmarkRequestSchema>;
 
 /**
  * One save of an instruction file (daemon/instructions-panel.ts). The target is a closed union —

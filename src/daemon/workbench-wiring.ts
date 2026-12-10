@@ -1,4 +1,7 @@
-import type { Config } from '../config/schema.js';
+import os from 'node:os';
+import path from 'node:path';
+
+import type { AgentDef, Config } from '../config/schema.js';
 import type { ConversationRef } from '../core/conversation.js';
 import type { HistoryStore } from '../history/store.js';
 import type {
@@ -12,14 +15,16 @@ import type {
   WorkbenchHost,
 } from '../platform/workbench.js';
 import type { TopicKillResult } from '../types.js';
+import { expandHome, remoteAgentRoot } from './agent-common.js';
 import { buildBackgroundTasksPanel } from './background-tasks-panel.js';
 import type { ConversationRegistry } from './conversation.js';
-import { buildFilesPanel } from './file-panel.js';
+import { buildFilesPanel, type FilesMachine } from './file-panel.js';
 import { buildGitPanel } from './git-panel.js';
 import { buildHistoryPanel } from './history-panel.js';
 import { standingInstructions } from './instructions.js';
 import { buildInstructionsPanel } from './instructions-panel.js';
 import type { ReviewService } from './review.js';
+import { remoteHosts } from './remote-hosts.js';
 import { buildReviewPanel } from './review-panel.js';
 import type { ReviewStateStore } from './review-state.js';
 import { panelEditInput, panelForm, panelNewInput, panelTarget, panelTaskDetail, panelTasks } from './schedule-panel.js';
@@ -28,6 +33,7 @@ import { buildSkillsPanel } from './skills-panel.js';
 import type { SkillsRepo } from './skills-repo.js';
 import { activeSkillNames, type SkillRecord } from './skills-store.js';
 import type { VoiceIntake } from './voice.js';
+import { workspaceOn } from './workspace.js';
 
 const PANEL_CHANNEL_LIMIT = 50;
 
@@ -44,6 +50,11 @@ export interface WorkbenchWiringDeps {
   readonly killTopicTree: (ref: ConversationRef, confirmed: ReadonlySet<string>) => TopicKillResult[];
   readonly promoteTopic: (ref: ConversationRef) => void;
   readonly notifySkillArchived: (skill: SkillRecord) => void;
+  /**
+   * Whether a configured host can be reached now (host-availability.ts, not the connection: an idle
+   * connection is closed, which says nothing about the host). Every host counts as reachable when absent.
+   */
+  readonly hostUp?: (id: string) => boolean;
 }
 
 /** Wire all workbench lookup/panel hooks for one platform instance. */
@@ -105,12 +116,41 @@ function wireWritingPanels(wb: WorkbenchHost, deps: WorkbenchWiringDeps): void {
         instance: deps.instance,
         roots: platform.files.roots,
         workspaceForRef: (ref) => deps.registry.workspaceForRef(ref),
+        // From the live config on every request: the panel forgets what it resolved when these change.
+        machines: () => filesMachines(deps.config(), deps.hostUp ?? (() => true)),
+        machine: (host) => workspaceOn(host, host === 'local' ? os.homedir() : '~'),
       })
     );
   }
   if (platform.instructions.enabled) {
     wb.useInstructionsPanel(buildInstructionsPanel({ instance: deps.instance, agents: () => deps.config().agents }));
   }
+}
+
+/**
+ * The machines the file window can name: this one as `local`, then every configured host, each with
+ * the agents that work there. A host id `local` would be ambiguous with this machine and is left out.
+ */
+export function filesMachines(cfg: Pick<Config, 'agents' | 'hosts'>, hostUp: (id: string) => boolean): FilesMachine[] {
+  const ids = ['local', ...Object.keys(cfg.hosts ?? {}).filter((id) => id !== 'local')];
+  return ids.map((id) => {
+    const agents = cfg.agents.filter((a) => (a.host ?? 'local') === id);
+    const groups = new Set(agents.map((a) => a.group));
+    const group = groups.size === 1 ? [...groups][0] : undefined;
+    return {
+      id,
+      // The name the topic list gives the machine (core/agent-menu.ts agentPlaceOf) when its agents agree on one.
+      label: group ?? id,
+      up: id === 'local' || hostUp(id),
+      agents: agents.map((a) => ({ id: a.id, dir: agentDir(a) })),
+    };
+  });
+}
+
+/** An agent's own directory as `resolveAgentCwd` names it, without making it: a listing writes nothing. */
+function agentDir(def: AgentDef): string {
+  if (def.host) return remoteAgentRoot(def, remoteHosts.get(def.host)?.conn.welcome?.home);
+  return def.cwd ? path.resolve(expandHome(def.cwd)) : path.join(os.homedir(), '.fleetherd', 'agents', def.id);
 }
 
 function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefined {

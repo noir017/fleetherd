@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../config/schema.js';
 import type { WorkbenchHost } from '../platform/workbench.js';
-import { attachWorkbench, type WorkbenchWiringDeps } from './workbench-wiring.js';
+import { attachWorkbench, filesMachines, type WorkbenchWiringDeps } from './workbench-wiring.js';
 
 function makeWorkbench() {
   const wb = {
@@ -128,5 +128,34 @@ describe('attachWorkbench — opt-in write panels (security invariants 9 & 10)',
     );
     expect(wb.useFilesPanel).not.toHaveBeenCalled();
     expect(wb.useInstructionsPanel).not.toHaveBeenCalled();
+  });
+});
+
+describe('filesMachines — what the file window can name (security invariant 9)', () => {
+  it('names this machine and every configured host, with the agents working on each and whether it is up', () => {
+    const cfg = parseConfig({
+      platforms: { web: { type: 'webui', token: 'secret-token-for-test', files: { enabled: true } } },
+      agents: [
+        { id: 'cc', harness: 'claude', cwd: '/home/me/projects' },
+        { id: 'oc', harness: 'opencode', host: 'myhost', cwd: '~/work', group: 'gpu' },
+        { id: 'cx', harness: 'codex', host: 'myhost', group: 'gpu' },
+      ],
+      hosts: { myhost: { ssh: 'me@myhost.example' }, spare: { ssh: 'me@spare.example' } },
+      routing: { default: 'cc' },
+    });
+    expect(filesMachines(cfg, (id) => id !== 'myhost')).toEqual([
+      { id: 'local', label: 'local', up: true, agents: [{ id: 'cc', dir: '/home/me/projects' }] },
+      {
+        id: 'myhost',
+        // The name the topic list gives the machine, when its agents agree on one.
+        label: 'gpu',
+        up: false,
+        agents: [
+          { id: 'oc', dir: '~/work' },
+          { id: 'cx', dir: '~/.fleetherd/agents/cx' },
+        ],
+      },
+      { id: 'spare', label: 'spare', up: true, agents: [] },
+    ]);
   });
 });

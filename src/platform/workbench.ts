@@ -686,14 +686,23 @@ export interface FilesPanelExpect {
   force?: boolean;
 }
 
+/** One topic a page has, for `FilesPanel.hosts`: where it works, and the title its root is labelled with. */
+export interface FilesPanelTopic {
+  ref: ConversationRef;
+  title: string;
+}
+
 export interface FilesPanel {
-  list(ref: ConversationRef, path: string): Promise<FilesPanelListResult>;
-  read(ref: ConversationRef, path: string, opts?: { preview?: boolean }): Promise<FilesPanelReadResult>;
-  write(ref: ConversationRef, path: string, text: string, expect: FilesPanelExpect): Promise<FilesPanelWriteResult>;
-  create(ref: ConversationRef, path: string, dir: boolean): Promise<FilesPanelCreateResult>;
-  rename(ref: ConversationRef, from: string, to: string): Promise<FilesPanelRenameResult>;
-  remove(ref: ConversationRef, path: string): Promise<FilesPanelRemoveResult>;
-  search(ref: ConversationRef, query: string): Promise<FilesPanelSearchResult | FilesPanelError>;
+  /** Every machine with something reachable on it, and its roots; `topics` are every topic the page has. */
+  hosts(topics: readonly FilesPanelTopic[]): Promise<FilesPanelHostsResult>;
+  list(target: FilesTarget, path: string): Promise<FilesPanelListResult>;
+  read(target: FilesTarget, path: string, opts?: { preview?: boolean }): Promise<FilesPanelReadResult>;
+  write(target: FilesTarget, path: string, text: string, expect: FilesPanelExpect): Promise<FilesPanelWriteResult>;
+  create(target: FilesTarget, path: string, dir: boolean): Promise<FilesPanelCreateResult>;
+  rename(target: FilesTarget, from: string, to: string): Promise<FilesPanelRenameResult>;
+  remove(target: FilesTarget, path: string): Promise<FilesPanelRemoveResult>;
+  /** File names under `under` (a topic's working directory when absent; required for a machine). */
+  search(target: FilesTarget, query: string, under?: string): Promise<FilesPanelSearchResult | FilesPanelError>;
 }
 
 /** Closed target for instruction files (never a free path — security invariant 10). */

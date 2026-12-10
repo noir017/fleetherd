@@ -1,0 +1,108 @@
+/**
+ * The file window's bookmarks: a machine and a directory, with an optional name, kept here rather
+ * than in a browser so a phone and a desktop show the same ones. Changed by operation (add, remove),
+ * never by replacing the list, so two devices editing at once do not undo each other.
+ *
+ * A bookmark is only a label. Opening one is an ordinary request to that machine and goes through
+ * the daemon's reach check like a typed path (security invariant 9); nothing here grants anything.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+import type { FilesPanelBookmark, FilesPanelBookmarksResult } from '../workbench.js';
+
+export const MAX_BOOKMARKS = 200;
+export const MAX_BOOKMARK_HOST = 64;
+export const MAX_BOOKMARK_PATH = 4096;
+export const MAX_BOOKMARK_NAME = 80;
+
+/** A machine id as the window names one: `local` or a configured host id. */
+export const BOOKMARK_HOST = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** Absolute on a POSIX machine, or on this one if it is Windows. */
+export const ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/])/;
+
+export interface BookmarkOp {
+  op: 'add' | 'remove';
+  host: string;
+  path: string;
+  name?: string;
+}
+
+export class BookmarkStore {
+  private bookmarks: FilesPanelBookmark[] = [];
+
+  /** `file` absent: kept in memory only (a room nobody gave a directory, as in a test). */
+  constructor(private readonly file?: string) {
+    if (!file) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { v?: unknown; bookmarks?: unknown };
+      if (raw.v !== 1 || !Array.isArray(raw.bookmarks)) return;
+      for (const entry of raw.bookmarks) {
+        const b = toBookmark(entry);
+        if (b && !this.find(b.host, b.path) && this.bookmarks.length < MAX_BOOKMARKS) this.bookmarks.push(b);
+      }
+    } catch {
+      /* first run, or a file that is not ours to trust: start empty */
+    }
+  }
+
+  list(): FilesPanelBookmarksResult {
+    return { ok: true, bookmarks: this.bookmarks.map((b) => ({ ...b })) };
+  }
+
+  /** One change, answered with the whole list after it — what the page redraws from. */
+  apply(op: BookmarkOp): FilesPanelBookmarksResult {
+    const b = toBookmark({ host: op.host, path: op.path, ...(op.name !== undefined ? { name: op.name } : {}) });
+    if (!b) return { ok: false, error: 'that is not a bookmark: a machine id and an absolute path' };
+    const have = this.find(b.host, b.path);
+    if (op.op === 'remove') {
+      if (!have) return this.list();
+      this.bookmarks = this.bookmarks.filter((x) => x !== have);
+    } else if (have) {
+      // The same place again renames it rather than adding a second row.
+      if (b.name === have.name) return this.list();
+      if (b.name !== undefined) have.name = b.name;
+      else delete have.name;
+    } else {
+      if (this.bookmarks.length >= MAX_BOOKMARKS) {
+        return { ok: false, error: `there are already ${MAX_BOOKMARKS} bookmarks; remove one first` };
+      }
+      this.bookmarks.push(b);
+    }
+    this.save();
+    return this.list();
+  }
+
+  private find(host: string, p: string): FilesPanelBookmark | undefined {
+    return this.bookmarks.find((x) => x.host === host && x.path === p);
+  }
+
+  /** Whole-file replace through a temporary, so a daemon killed mid-write leaves the old list. */
+  private save(): void {
+    if (!this.file) return;
+    const tmp = `${this.file}.tmp-${process.pid}`;
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      fs.writeFileSync(tmp, JSON.stringify({ v: 1, bookmarks: this.bookmarks }, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, this.file);
+    } catch (e) {
+      fs.rmSync(tmp, { force: true });
+      console.warn('[webui] could not save the file bookmarks:', e instanceof Error ? e.message : e);
+    }
+  }
+}
+
+/** One entry checked field by field; anything malformed is dropped rather than trusted. */
+function toBookmark(value: unknown): FilesPanelBookmark | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { host, path: p, name } = value as Record<string, unknown>;
+  if (typeof host !== 'string' || !BOOKMARK_HOST.test(host)) return undefined;
+  if (typeof p !== 'string' || p.length > MAX_BOOKMARK_PATH || !ABSOLUTE_PATH.test(p) || p.includes('\0')) return undefined;
+  // `/a/b/` and `/a/b` are one place; a root (`/`, `C:\`) keeps its separator.
+  const stripped = p.replace(/[\\/]+$/, '');
+  const at = ABSOLUTE_PATH.test(stripped) ? stripped : p;
+  if (name !== undefined && typeof name !== 'string') return undefined;
+  const label = typeof name === 'string' ? name.trim() : '';
+  if (label.length > MAX_BOOKMARK_NAME) return undefined;
+  return { host, path: at, ...(label ? { name: label } : {}) };
+}

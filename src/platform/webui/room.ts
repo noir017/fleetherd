@@ -82,13 +82,16 @@ import type {
   GitStatusResult,
   PendingQueueActions,
   FilesPanel,
+  FilesPanelBookmarksResult,
   FilesPanelCreateResult,
+  FilesPanelHostsResult,
   FilesPanelListResult,
   FilesPanelReadResult,
   FilesPanelRemoveResult,
   FilesPanelRenameResult,
   FilesPanelSearchResult,
   FilesPanelWriteResult,
+  FilesTarget,
   HistoryPanel,
   InstructionsPanel,
   HistoryPanelHit,
@@ -131,6 +134,7 @@ import type {
 } from '../workbench.js';
 import type { WebuiPlatformConfig } from '../../config/platform-schemas.js';
 import { escapeHtml, renderWebMarkdown, renderWebSubagent, renderWebToolLines, withoutThoughts } from '../web-markdown.js';
+import { BookmarkStore, type BookmarkOp } from './bookmarks.js';
 import { toolGlyph } from './icons.js';
 import type {
   ClickRequest,
@@ -149,6 +153,9 @@ import { MAX_TOPICS, TopicStore, type Topic } from './topics.js';
 
 /** A `platforms.<id>` entry of type `webui`, plus its map key. */
 export type WebuiInstance = WebuiPlatformConfig & { id: string };
+
+/** Where a file-window request is aimed: one of the room's topics, or a machine by id. */
+export type FilesSelector = { topic: string } | { host: string };
 
 /**
  * The one channel, and the one operator.
@@ -637,6 +644,8 @@ export class WebRoom {
   private historyPanel: HistoryPanel | null = null;
   /** The files of each topic's machine, for the file window — see `useFilesPanel`. */
   private filesPanel: FilesPanel | null = null;
+  /** The file window's bookmarks; in memory until `useBookmarks` hands over the one on disk. */
+  private bookmarks = new BookmarkStore();
   /** The operator's instructions, for the settings page — see `useInstructionsPanel`. */
   private instructionsPanel: InstructionsPanel | null = null;
   /** Likewise, but it acts: ends an idle topic's agent process. See `closeIdle`. */
@@ -1526,61 +1535,93 @@ export class WebRoom {
   }
 
   /**
-   * Accept the daemon's file window: list, read, write, create, rename, delete and search, on
-   * whichever machine a topic's agent runs on (`daemon/file-panel.ts`).
+   * Accept the daemon's file window: the machines and their roots, and list, read, write, create,
+   * rename, delete and search on one of them (`daemon/file-panel.ts`).
    *
-   * A facade, and the one panel here that writes: every path is resolved and fenced by the daemon
-   * against the topic's workspace, so the page cannot name a file outside it however it spells the
-   * path. The page never learns which machine it is talking to either — the daemon's Workspace
-   * answers the same way on both (`daemon/workspace.ts`).
+   * A facade, and the one panel here that writes: every request is aimed at a topic or a machine,
+   * and every path is resolved and fenced by the daemon against what that target may reach, so the
+   * page cannot name a file outside it however it spells the path. A machine target carries every
+   * topic this room has: their working directories are part of that machine's reach.
    */
   useFilesPanel(panel: FilesPanel): void {
     this.filesPanel = panel;
   }
 
-  /** The files off, or no topic — the same sentence for both, because the page can do nothing about either. */
-  private noFiles(topic: string): { ok: false; error: string } {
-    return { ok: false, error: this.filesPanel ? `no such topic: ${topic}` : 'the file window is turned off in this daemon' };
+  /** The file window's bookmarks, kept beside the topic list (index.ts). */
+  useBookmarks(store: BookmarkStore): void {
+    this.bookmarks = store;
   }
 
-  async filesList(topic: string, path: string): Promise<FilesPanelListResult> {
-    if (!this.filesPanel || !this.topics.has(topic)) return this.noFiles(topic);
-    return this.filesPanel.list(this.conversation(topic), path);
+  /**
+   * The panel and the target a selector names, or the sentence for why there is none: the files
+   * off, or no such topic — the same shape for both, because the page can do nothing about either.
+   */
+  private filesAim(sel: FilesSelector): { panel: FilesPanel; target: FilesTarget } | { ok: false; error: string } {
+    const panel = this.filesPanel;
+    if (!panel) return { ok: false, error: 'the file window is turned off in this daemon' };
+    if ('host' in sel) {
+      return { panel, target: { kind: 'host', host: sel.host, topics: this.topics.list().map((t) => this.conversation(t.id)) } };
+    }
+    if (!this.topics.has(sel.topic)) return { ok: false, error: `no such topic: ${sel.topic}` };
+    return { panel, target: { kind: 'topic', ref: this.conversation(sel.topic) } };
   }
 
-  async filesRead(topic: string, path: string, preview = false): Promise<FilesPanelReadResult> {
-    if (!this.filesPanel || !this.topics.has(topic)) return this.noFiles(topic);
-    return this.filesPanel.read(this.conversation(topic), path, { preview });
+  /** Every machine with something reachable, its topic roots labelled with those topics' titles. */
+  async filesHosts(): Promise<FilesPanelHostsResult> {
+    if (!this.filesPanel) return { ok: false, error: 'the file window is turned off in this daemon' };
+    return this.filesPanel.hosts(this.topics.list().map((t) => ({ ref: this.conversation(t.id), title: t.title })));
+  }
+
+  async filesList(sel: FilesSelector, path: string): Promise<FilesPanelListResult> {
+    const aim = this.filesAim(sel);
+    return 'target' in aim ? aim.panel.list(aim.target, path) : aim;
+  }
+
+  async filesRead(sel: FilesSelector, path: string, preview = false): Promise<FilesPanelReadResult> {
+    const aim = this.filesAim(sel);
+    return 'target' in aim ? aim.panel.read(aim.target, path, { preview }) : aim;
   }
 
   async filesWrite(
-    topic: string,
+    sel: FilesSelector,
     path: string,
     text: string,
     expect: { mtimeMs?: number; size?: number; sha256?: string; missing?: boolean; force?: boolean }
   ): Promise<FilesPanelWriteResult> {
-    if (!this.filesPanel || !this.topics.has(topic)) return this.noFiles(topic);
-    return this.filesPanel.write(this.conversation(topic), path, text, expect);
+    const aim = this.filesAim(sel);
+    return 'target' in aim ? aim.panel.write(aim.target, path, text, expect) : aim;
   }
 
-  async filesCreate(topic: string, path: string, dir: boolean): Promise<FilesPanelCreateResult> {
-    if (!this.filesPanel || !this.topics.has(topic)) return this.noFiles(topic);
-    return this.filesPanel.create(this.conversation(topic), path, dir);
+  async filesCreate(sel: FilesSelector, path: string, dir: boolean): Promise<FilesPanelCreateResult> {
+    const aim = this.filesAim(sel);
+    return 'target' in aim ? aim.panel.create(aim.target, path, dir) : aim;
   }
 
-  async filesRename(topic: string, from: string, to: string): Promise<FilesPanelRenameResult> {
-    if (!this.filesPanel || !this.topics.has(topic)) return this.noFiles(topic);
-    return this.filesPanel.rename(this.conversation(topic), from, to);
+  async filesRename(sel: FilesSelector, from: string, to: string): Promise<FilesPanelRenameResult> {
+    const aim = this.filesAim(sel);
+    return 'target' in aim ? aim.panel.rename(aim.target, from, to) : aim;
   }
 
-  async filesRemove(topic: string, path: string): Promise<FilesPanelRemoveResult> {
-    if (!this.filesPanel || !this.topics.has(topic)) return this.noFiles(topic);
-    return this.filesPanel.remove(this.conversation(topic), path);
+  async filesRemove(sel: FilesSelector, path: string): Promise<FilesPanelRemoveResult> {
+    const aim = this.filesAim(sel);
+    return 'target' in aim ? aim.panel.remove(aim.target, path) : aim;
   }
 
-  async filesSearch(topic: string, query: string): Promise<FilesPanelSearchResult | { ok: false; error: string }> {
-    if (!this.filesPanel || !this.topics.has(topic)) return this.noFiles(topic);
-    return this.filesPanel.search(this.conversation(topic), query);
+  async filesSearch(
+    sel: FilesSelector,
+    query: string,
+    under?: string
+  ): Promise<FilesPanelSearchResult | { ok: false; error: string }> {
+    const aim = this.filesAim(sel);
+    return 'target' in aim ? aim.panel.search(aim.target, query, under) : aim;
+  }
+
+  filesBookmarks(): FilesPanelBookmarksResult {
+    return this.bookmarks.list();
+  }
+
+  filesBookmark(op: BookmarkOp): FilesPanelBookmarksResult {
+    return this.bookmarks.apply(op);
   }
 
   /**
