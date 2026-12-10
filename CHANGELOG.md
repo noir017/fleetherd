@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.82.0] - 2026-12-10
+
 ### Changed
 
 - **Web UI: an agent's question and a permission request are drawn as a card.** They were a message
