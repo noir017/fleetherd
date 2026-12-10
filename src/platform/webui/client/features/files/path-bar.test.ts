@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanTypedPath, PathBar, type PathBarCallbacks, type PathBarModel } from './path-bar.js';
 
@@ -143,10 +146,49 @@ describe('files path bar', () => {
       expect([...bar.el.querySelectorAll('.fh-files-crumb')]).toHaveLength(6);
       expect(bar.el.querySelector('.fh-files-mpath')).not.toBeNull();
     } finally {
+      // jsdom keeps these on Element.prototype: the stubs above are own properties to remove.
       if (origClient) Object.defineProperty(proto, 'clientWidth', origClient);
+      else delete (proto as unknown as Record<string, unknown>).clientWidth;
       if (origScroll) Object.defineProperty(proto, 'scrollWidth', origScroll);
+      else delete (proto as unknown as Record<string, unknown>).scrollWidth;
       bar.dispose();
     }
+  });
+
+  it('on a phone keeps the folder you are in on screen: the crumb row is scrolled to its end', () => {
+    const { bar } = makeBar();
+    const proto = HTMLElement.prototype;
+    const scrolled: number[] = [];
+    Object.defineProperty(proto, 'scrollWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains('fh-files-crumbs') ? 480 + this.querySelectorAll('.fh-files-crumb').length : 0;
+      },
+    });
+    Object.defineProperty(proto, 'scrollLeft', {
+      configurable: true,
+      get: () => 0,
+      set(this: HTMLElement, v: number) {
+        if (this.classList.contains('fh-files-crumbs')) scrolled.push(v);
+      },
+    });
+    try {
+      bar.update({ ...MODEL, phone: true });
+      expect(scrolled).toEqual([486]);
+      bar.update({ ...MODEL, phone: true, bookmarked: true });
+      expect(scrolled).toEqual([486]);
+      bar.update({ ...MODEL, phone: true, dir: '/home/me/projects/app' });
+      expect(scrolled).toEqual([486, 485]);
+    } finally {
+      delete (proto as unknown as Record<string, unknown>).scrollWidth;
+      delete (proto as unknown as Record<string, unknown>).scrollLeft;
+      bar.dispose();
+    }
+  });
+
+  it('never lets a phone\'s crumbs shrink, so the row scrolls rather than cutting the last one', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../styles/files.css'), 'utf8');
+    expect(css).toContain('.fh-files-mpath .fh-files-crumb,.fh-files-mpath .fh-files-crumb.is-current{flex:none;');
   });
 
   it('strips what a pasted path carries', () => {

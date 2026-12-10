@@ -4,7 +4,12 @@ import { addDisposableListener, isEditableTarget } from '../../base/dom.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore } from '../../base/lifecycle.js';
 import {
+  createActionBar,
   createMenu,
+  createSidebarActionBarHost,
+  type ActionBarController,
+  type SidebarActionBarHost,
+  type SidebarActionBarVisibilityApi,
   openConfirmDialog,
   renderEmptyState,
   renderNotice,
@@ -12,7 +17,13 @@ import {
 } from '../../components/index.js';
 import { escapeAttrValue, renderIcon } from '../../components/shared.js';
 import type { PluginContext } from '../../plugins/api.js';
-import { renderFilesHeadTop } from './files-header.js';
+import {
+  buildFilesHeadActions,
+  buildFilesMoreEntries,
+  renderFilesMachine,
+  type FilesHeadCallbacks,
+  type FilesHeadModel,
+} from './files-header.js';
 import { buildLocationNodes, createFilesTree, unlistedExpanded, type FilesTree, type FilesViewModel } from './files-view.js';
 import {
   ancestorDirs,
@@ -56,6 +67,9 @@ interface SearchState {
 interface FilesToolDom {
   readonly element: HTMLElement;
   readonly headTop: HTMLElement;
+  readonly machineHost: HTMLElement;
+  /** Where the actions sit when the part has no title bar to take them. */
+  readonly actsFallback: HTMLElement;
   readonly searchHost: HTMLElement;
   readonly noticeHost: HTMLElement;
   readonly hitsHost: HTMLElement;
@@ -71,7 +85,10 @@ function createDom(doc: Document): FilesToolDom {
   };
   const element = el('fh-files-tool');
   const header = el('fh-files-header');
-  const headTop = el('fh-files-head-host');
+  const headTop = el('fh-files-head-top');
+  const machineHost = el('fh-files-machine-host');
+  const actsFallback = el('fh-files-head-fallback');
+  headTop.append(machineHost, actsFallback);
   const searchHost = el('fh-files-search-host');
   const noticeHost = el('fh-files-notice');
   const hitsHost = el('fh-files-hits');
@@ -80,7 +97,7 @@ function createDom(doc: Document): FilesToolDom {
   const treeWrap = el('fh-files-tree-wrap');
   header.append(headTop, searchHost);
   element.append(header, noticeHost, hitsHost, treeWrap, emptyHost);
-  return { element, headTop, searchHost, noticeHost, hitsHost, emptyHost, treeWrap };
+  return { element, headTop, machineHost, actsFallback, searchHost, noticeHost, hitsHost, emptyHost, treeWrap };
 }
 
 /** The file window's side view: a location (machine + directory) and what is there. */
@@ -93,6 +110,8 @@ class FilesTool {
   private readonly _pathBar: PathBar;
   private readonly _tree: FilesTree;
   private readonly _menu: MenuController;
+  private readonly _actions: ActionBarController;
+  private _actionsHost: SidebarActionBarHost | null = null;
   private readonly _loadingDirs = new Set<string>();
   private _search: SearchState = { query: '', hits: null, truncated: false };
   private _searchedAt = '';
@@ -141,7 +160,12 @@ class FilesTool {
     });
     this._subs.add(this._tree.tree);
     this.dom.treeWrap.appendChild(this._tree.tree.el);
-    this._menu = this._subs.add(createMenu({ doc: this._doc, win: this._doc.defaultView ?? undefined, overlays: deps.overlays }));
+    this._menu = this._subs.add(
+      createMenu({ doc: this._doc, win: this._doc.defaultView ?? undefined, overlays: deps.overlays, className: 'fh-files-menu' }),
+    );
+    this._actions = this._subs.add(
+      createActionBar({ items: [], compact: true, ariaLabel: t('files.title'), className: 'fh-files-head-acts' }, this._doc),
+    );
     this._subs.add(this.store.onDidChange(() => this.paint()));
     this._bindKeys();
   }
@@ -174,6 +198,19 @@ class FilesTool {
       const pending = this.tabStore?.consumePendingReveal();
       if (pending && !this._disposed) void this.reveal(pending);
     });
+  }
+
+  /** Like the other side views, the actions go to the part's title bar while the view is shown there. */
+  hostActions(api: SidebarActionBarVisibilityApi): void {
+    this._actionsHost?.dispose();
+    this._actionsHost = this._subs.add(
+      createSidebarActionBarHost({
+        viewEl: this.dom.element,
+        actionBarEl: this._actions.el,
+        fallbackHost: this.dom.actsFallback,
+        api,
+      }),
+    );
   }
 
   private _isPhone(): boolean {
@@ -433,33 +470,31 @@ class FilesTool {
     const store = this.store;
     const t = (key: string, vars?: Record<string, unknown>): string => this.ctx.i18n.t(key, vars);
     const enabled = this.enabled;
-    render(
-      enabled
-        ? renderFilesHeadTop(
-            {
-              host: store.host,
-              dir: store.dir,
-              hosts: store.hosts,
-              mode: store.mode,
-              loading: store.loading,
-              canTerminal: Boolean(this.ctx.topics.active()) && isTerminalEnabled(this.deps),
-            },
-            {
-              t,
-              switchHost: (h) => void store.switchHost(h),
-              togglePin: () => this._togglePin(),
-              openPlaces: (anchor) => this._openPlaces(anchor),
-              newEntry: (dir) => {
-                this._creating = { dir, name: '' };
-                this.paint();
-              },
-              openTerminal: () => this._openTerminal(),
-              refresh: () => void store.refresh(),
-            },
-          )
-        : nothing,
-      this.dom.headTop,
-    );
+    const model: FilesHeadModel = {
+      host: store.host,
+      dir: store.dir,
+      hosts: store.hosts,
+      mode: store.mode,
+      loading: store.loading,
+      canTerminal: Boolean(this.ctx.topics.active()) && isTerminalEnabled(this.deps),
+    };
+    const cb: FilesHeadCallbacks = {
+      t,
+      switchHost: (h) => void store.switchHost(h),
+      togglePin: () => this._togglePin(),
+      openPlaces: (anchor) => this._openPlaces(anchor),
+      openMore: (anchor) => this._menu.open(anchor, buildFilesMoreEntries(model, cb)),
+      newEntry: (dir) => {
+        this._creating = { dir, name: '' };
+        this.paint();
+      },
+      openTerminal: () => this._openTerminal(),
+      refresh: () => void store.refresh(),
+    };
+    this.dom.headTop.hidden = !enabled;
+    render(enabled ? renderFilesMachine(model, cb) : nothing, this.dom.machineHost);
+    this._actions.update(enabled ? buildFilesHeadActions(model, cb) : []);
+    this._actionsHost?.sync();
     this._pathBar.el.hidden = !enabled || !store.dir;
     if (enabled && store.dir) {
       this._pathBar.update({
@@ -615,7 +650,7 @@ class FilesTool {
     if (this._disposed) return;
     this._disposed = true;
     this._subs.dispose();
-    for (const host of [this.dom.headTop, this.dom.searchHost, this.dom.noticeHost, this.dom.hitsHost, this.dom.emptyHost]) {
+    for (const host of [this.dom.machineHost, this.dom.searchHost, this.dom.noticeHost, this.dom.hitsHost, this.dom.emptyHost]) {
       render(nothing, host);
     }
     this.dom.element.remove();
@@ -638,6 +673,7 @@ export function createFilesToolPanel(
           if (visible) tool.paint();
         }),
       );
+      tool.hostActions(initCtx.api);
       tool.start();
     },
     focus(): void {

@@ -256,16 +256,29 @@ export class FilesLocationStore implements Disposable {
     this._fire();
     const res = await this._list({ topic: topic.id }, '');
     if (this._disposed || seq !== this._seq) return { ok: false, superseded: true };
-    this._loading = false;
-    if (!res) return this._fail(this.deps.reachError());
-    if (!res.ok) return this._fail(this.deps.errorText(res));
+    if (!res || !res.ok) {
+      this._loading = false;
+      return this._fail(res ? this.deps.errorText(res) : this.deps.reachError());
+    }
     const host = str(res.body.host) || topic.dir.host || LOCAL_HOST;
-    const listing = toListing(host, res.body, topic.dir.path);
-    this._topicCwds.set(topic.id, { host, path: listing.path, from: topic.dir.path });
+    const cwd = str(res.body.path) || topic.dir.path;
+    this._topicCwds.set(topic.id, { host, path: cwd, from: topic.dir.path });
+    const listing = await this._byMachine(host, cwd, toListing(host, res.body, topic.dir.path));
+    if (this._disposed || seq !== this._seq) return { ok: false, superseded: true };
+    this._loading = false;
     this._apply(listing, { follow: true });
     this._notice = null;
     this._fire();
     return { ok: true };
+  }
+
+  /**
+   * A listing by topic stops at that topic's own reach (no `parent` at its cwd); the window shows
+   * the machine's, so the directory is listed again by machine for `parent` and `root`.
+   */
+  private async _byMachine(host: string, cwd: string, byTopic: FilesDirListing): Promise<FilesDirListing> {
+    const res = await this._list({ host }, cwd);
+    return res?.ok ? toListing(str(res.body.host) || host, res.body, cwd) : byTopic;
   }
 
   /** Go to a directory on a machine (absolute, or `~/…` for the machine to expand). */

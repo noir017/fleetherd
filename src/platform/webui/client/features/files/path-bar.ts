@@ -51,6 +51,8 @@ export class PathBar {
   private _options: string[] = [];
   private _completeSeq = 0;
   private _collapse = 0;
+  /** The location a phone's crumb row was last scrolled to the end for. */
+  private _scrolledFor = '';
   private _disposed = false;
 
   constructor(
@@ -140,7 +142,18 @@ export class PathBar {
     }
     this.el.classList.toggle('is-editing', this._editing);
     render(this._editing ? this._renderField() : this._renderCrumbs(m), this.el);
-    if (!this._editing && !m.phone) this._fit();
+    if (this._editing) this._scrolledFor = '';
+    else if (m.phone) this._showCurrent(m);
+    else this._fit();
+  }
+
+  /** A phone's row scrolls instead of folding: the folder you are in is its end, so show the end. */
+  private _showCurrent(m: PathBarModel): void {
+    const key = `${m.host}\0${m.dir}`;
+    const nav = this.el.querySelector<HTMLElement>('.fh-files-crumbs');
+    if (!nav || key === this._scrolledFor) return;
+    this._scrolledFor = key;
+    nav.scrollLeft = nav.scrollWidth;
   }
 
   private _renderField(): TemplateResult {

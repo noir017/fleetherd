@@ -92,11 +92,15 @@ const TABLE: Record<string, Route> = {
     ],
   },
   'GET bookmarks': { ok: true, bookmarks: [] },
-  'GET list topic=topic-beta path=': dir('local', '/workspace/demo-repo', [['src', true], ['README.md', false]], { root: '/workspace' }),
+  // By topic, a listing stops at the topic's own reach; by machine it says what is above.
+  'GET list topic=topic-beta path=': dir('local', '/workspace/demo-repo', [['src', true], ['README.md', false]], {
+    root: '/workspace/demo-repo',
+    parent: undefined,
+  }),
   'GET list host=local path=/workspace/demo-repo': dir('local', '/workspace/demo-repo', [['src', true], ['README.md', false]], { root: '/workspace' }),
   'GET list host=local path=/workspace/demo-repo/src': dir('local', '/workspace/demo-repo/src', [['a.ts', false]], { root: '/workspace' }),
   'GET list host=local path=/workspace': dir('local', '/workspace', [['demo-repo', true]], { root: '/workspace', parent: undefined }),
-  'GET list topic=topic-remote path=': dir('myhost', '/srv/api', [['main.go', false]], { root: '/srv' }),
+  'GET list topic=topic-remote path=': dir('myhost', '/srv/api', [['main.go', false]], { root: '/srv/api', parent: undefined }),
   'GET list host=myhost path=/srv': { ok: true, host: 'myhost', path: '/srv', root: '/srv', entries: [{ name: 'api', dir: true }] },
   'GET list host=myhost path=/srv/api': dir('myhost', '/srv/api', [['main.go', false]], { root: '/srv' }),
 };
@@ -148,6 +152,10 @@ describe('files view: a location of its own', () => {
   it('switches machine from the dropdown, pins, stops at the edge of reach, and unpins back to the topic', async () => {
     const h = setup();
     const panel = await h.openView();
+    // Following, at the topic's cwd: `..` goes where the machine's reach allows, not the topic's.
+    expect(h.daemon.seen).toContain('GET list host=local path=/workspace/demo-repo');
+    expect(h.q(panel.element, '.fh-files-up').getAttribute('aria-disabled')).toBeNull();
+    expect(h.q(panel.element, '.fh-files-crumb[data-files-crumb="/workspace"]')).not.toBeNull();
     const dd = h.q<FhDropdownElement>(panel.element, '.fh-files-machine');
     // A machine with nothing in reach is not offered.
     expect([...dd.querySelectorAll('option')].map((o) => o.value)).toEqual(['local', 'myhost']);
@@ -290,7 +298,11 @@ describe('files view: a location of its own', () => {
     h.registry.registerCommand('terminal.newTab', newTab);
     const panel = await h.openView();
 
-    h.q<HTMLButtonElement>(panel.element, '[data-action-id="open-terminal"]').click();
+    // New file, new folder and the terminal are behind ⋯.
+    h.q<HTMLButtonElement>(panel.element, '[data-action-id="more"]').click();
+    const more = [...document.querySelectorAll<HTMLElement>('.fh-files-menu [role="menuitem"]')];
+    expect(more.map((i) => i.dataset.menuId)).toEqual(['new-file', 'new-dir', 'open-terminal']);
+    more[2]!.click();
     await settle();
     expect(newTab).toHaveBeenCalledWith({ topicId: 'topic-beta', args: ['local', '/workspace/demo-repo'], title: 'demo-repo' });
 
@@ -316,15 +328,42 @@ describe('files view: a location of its own', () => {
     h.dispose();
   });
 
-  it('has no terminal button without the terminal or without an active topic', async () => {
+  it('gives the machine its own row and puts the actions in the part\'s title bar', async () => {
+    const part = document.createElement('aside');
+    part.className = 'wb-sidebar';
+    part.innerHTML = '<div class="wb-part-head"><span class="wb-part-title">Files</span><div class="wb-part-actions"></div></div>';
+    const body = document.createElement('div');
+    part.appendChild(body);
+    document.body.appendChild(part);
+    const h = setup();
+    const panel = await h.openView(body);
+    const titleBar = part.querySelector('.wb-part-actions')!;
+    expect([...titleBar.querySelectorAll<HTMLElement>('[data-action-id]')].map((b) => b.dataset.actionId)).toEqual([
+      'pin',
+      'places',
+      'refresh',
+      'more',
+    ]);
+    const row = h.q(panel.element, '.fh-files-head-top');
+    expect(row.querySelector('[data-action-id]')).toBeNull();
+    expect(row.querySelector('.fh-files-machine')).not.toBeNull();
+    expect(h.q(panel.element, '.fh-files-head-fallback').hidden).toBe(true);
+    panel.dispose();
+    expect(titleBar.querySelector('[data-action-id]')).toBeNull();
+    h.dispose();
+  });
+
+  it('has no terminal entry without the terminal or without an active topic', async () => {
     const off = setup({ terminalEnabled: false });
     const a = await off.openView();
-    expect(a.element.querySelector('[data-action-id="open-terminal"]')).toBeNull();
+    off.q<HTMLButtonElement>(a.element, '[data-action-id="more"]').click();
+    expect(document.querySelectorAll('.fh-files-menu [role="menuitem"]')).toHaveLength(2);
+    expect(document.querySelector('.fh-files-menu [data-menu-id="open-terminal"]')).toBeNull();
     a.dispose();
     off.dispose();
     const none = setup({ terminalEnabled: true }, TABLE, null);
     const b = await none.openView();
-    expect(b.element.querySelector('[data-action-id="open-terminal"]')).toBeNull();
+    expect(none.q<HTMLButtonElement>(b.element, '[data-action-id="more"]').disabled).toBe(true);
     expect(b.element.querySelector('.fh-files-tree-empty')?.textContent).toContain('Pick a machine');
     b.dispose();
     none.dispose();
