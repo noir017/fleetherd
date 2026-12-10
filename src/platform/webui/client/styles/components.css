@@ -1478,6 +1478,83 @@ fh-dropdown[aria-expanded="true"] {
   outline: 0;
 }
 
+/* Index bar: a quiet A–Z column beside a grouped list; press or drag along it to jump. */
+.fh-indexbar {
+  flex: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 18px;
+  padding: 6px 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fh-indexbar[hidden] {
+  display: none;
+}
+
+.fh-indexbar-key {
+  flex: 0 1 16px;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--fh-fg-dim);
+  font: inherit;
+  font-size: var(--fh-fs-2xs);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.fh-indexbar-key:hover,
+.fh-indexbar-key.is-active {
+  background: var(--fh-act-hover);
+  color: var(--fh-fg-hi);
+}
+
+.fh-indexbar-key:focus-visible {
+  outline: 1px solid var(--fh-accent);
+  outline-offset: -1px;
+}
+
+/* Above the list's sticky group heads (z-index 1 on a phone), which it would otherwise slide under. */
+.fh-indexbar-bubble {
+  position: absolute;
+  z-index: 3;
+  right: calc(100% + 12px);
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: var(--fh-accent);
+  box-shadow: 0 4px 14px var(--shadow);
+  color: var(--fh-on-accent);
+  font-size: var(--fh-fs-xl);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+@media (max-width: 639px) {
+  .fh-indexbar {
+    width: 22px;
+  }
+
+  .fh-indexbar-key {
+    flex-basis: 18px;
+    font-size: var(--fh-fs-xs);
+  }
+}
+
 /* Bottom Sheet (mobile modal sheet, mockup ?m#sheet-row / ?m#sheet-model) */
 .fh-sheet-backdrop {
   position: fixed;

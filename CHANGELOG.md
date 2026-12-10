@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Web UI: an index of initials beside the Scheduled list.** With tasks grouped by tag, a long list
+  meant scrolling past every group to reach the one you wanted. When the list scrolls, a column of
+  the groups' initials now runs down its right edge — click one, or drag along it, and that group
+  comes to the top; on a phone the letter under your finger shows beside it. A Chinese tag is filed
+  under the initial of its pinyin, and the groups are now ordered the way the column reads (before,
+  they sorted by code point, which put capitalised and Chinese tags after every lowercase one). The
+  column is a shared component, so other grouped lists can take it up.
+
+### Changed
+
+- **Web UI: a scheduled task's health bar stays grey while runs go fine.** Every run was a bright
+  green tick, so a list of healthy tasks was a wall of green that drew the eye from the one row that
+  mattered. Runs that went fine are now grey and thinner; only a failed (red), interrupted or missed
+  (amber) run has a colour.
+
 ## [3.78.0] - 2026-12-09
 
 ### Changed

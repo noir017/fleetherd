@@ -86,6 +86,28 @@ describe('features/schedules helpers', () => {
     expect(flat.ended?.items.map((x) => x.id)).toEqual(['e1']);
   });
 
+  it('orders tag groups the way the index bar reads them, Han tags under their pinyin initial and tail groups under #', () => {
+    const tasks = [
+      makeTask({ id: 'z', tags: ['zeta'] }),
+      makeTask({ id: 'j', tags: ['交易'] }),
+      makeTask({ id: 'o', tags: ['Ops'] }),
+      makeTask({ id: 'a', tags: ['alpha'] }),
+      makeTask({ id: 'n', tags: ['2026'] }),
+      makeTask({ id: 'u', tags: [] }),
+      makeTask({ id: 'e', tags: ['alpha'], state: 'done' }),
+    ];
+    const res = groupTasks(tasks, 'tag');
+    expect(res.groups.map((g) => [g.label, g.indexKey])).toEqual([
+      ['alpha', 'A'],
+      ['交易', 'J'],
+      ['Ops', 'O'],
+      ['zeta', 'Z'],
+      ['2026', '#'],
+      ['Uncategorized', '#'],
+    ]);
+    expect(res.ended?.indexKey).toBe('#');
+  });
+
   it('preserves intra-group sort order from filterAndSortTasks', () => {
     const tasks = [
       makeTask({ id: 'later', name: 'later', tags: ['ci'], nextAt: 2000 }),

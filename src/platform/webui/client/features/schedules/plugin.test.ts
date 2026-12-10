@@ -814,6 +814,22 @@ describe('features/schedules plugin', () => {
       ]);
       expect(view.element.querySelectorAll('.sched-item[data-id="t-untagged"] .sched-spark-bar')).toHaveLength(10);
 
+      // Index bar: one key per group initial (tail groups under #), shown only once the list scrolls.
+      const bar = view.element.querySelector<HTMLElement>('.fh-schedules-main > .fh-indexbar')!;
+      expect(Array.from(bar.querySelectorAll<HTMLElement>('.fh-indexbar-key')).map((b) => b.dataset.key)).toEqual(['O', '#']);
+      expect(bar.hidden).toBe(true);
+      const body = view.element.querySelector<HTMLElement>('.fh-schedules-body')!;
+      Object.defineProperty(body, 'clientHeight', { configurable: true, value: 200 });
+      Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 800 });
+      body.getBoundingClientRect = () => ({ top: 50 }) as DOMRect;
+      view.element.querySelector<HTMLElement>('[data-task-group="tag:__untagged__"]')!.getBoundingClientRect = () =>
+        ({ top: 330 }) as DOMRect;
+      view.element.querySelector<HTMLButtonElement>('[data-tgroup="tag:ops"]')!.click();
+      view.element.querySelector<HTMLButtonElement>('[data-tgroup="tag:ops"]')!.click();
+      expect(bar.hidden).toBe(false);
+      bar.querySelector<HTMLButtonElement>('[data-key="#"]')!.click();
+      expect(body.scrollTop).toBe(280);
+
       // Collapsing ops persists to storage.
       groupHeads[0]!.click();
       expect(view.element.querySelector<HTMLButtonElement>('[data-tgroup="tag:ops"]')?.getAttribute('aria-expanded')).toBe('false');
