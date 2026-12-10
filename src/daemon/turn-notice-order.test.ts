@@ -3,7 +3,7 @@ import { ConversationRegistry } from './conversation.js';
 import { parseConfig, type Config } from '../config/schema.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession, AgentStreamHandlers } from './agent.js';
-import type { InboundMessage, MessageRef } from '../types.js';
+import type { ElicitAnswer, InboundMessage, MessageRef } from '../types.js';
 
 interface RecordedOp {
   op: 'send' | 'edit';
@@ -31,6 +31,7 @@ function rig(
       platform: PlatformAdapter,
       address: { channel: string }
     ) => Promise<{ kind: 'selected'; optionId: string }>;
+    onElicitRequest?: (platform: PlatformAdapter, address: { channel: string }) => Promise<ElicitAnswer>;
   } = {}
 ) {
   const parsed = parseConfig({
@@ -99,11 +100,12 @@ function rig(
     new Map([['discord', platform]]),
     factory,
     clock,
-    opts.onPermissionRequest
-      ? {
-          onPermissionRequest: async (_convId, p, addr) => opts.onPermissionRequest!(p, addr),
-        }
-      : undefined
+    {
+      ...(opts.onPermissionRequest
+        ? { onPermissionRequest: async (_convId, p, addr) => opts.onPermissionRequest!(p, addr) }
+        : {}),
+      ...(opts.onElicitRequest ? { onElicitRequest: async (_convId, p, addr) => opts.onElicitRequest!(p, addr) } : {}),
+    }
   );
   return { reg, ops, messages };
 }
@@ -215,5 +217,53 @@ describe('mid-turn notices and interactive cards preserve chronological message 
     expect(h.messages[2]!.kind).toBe('tools');
     expect(h.messages[2]!.text).toContain('Bash: "deploy" ✓ 400ms');
     expect(h.messages[3]!.text).toBe('Deployed.');
+  });
+
+  it('sends the text before a permission card ahead of the card when replies go out whole', async () => {
+    const h = rig(
+      async (t) => {
+        t.onText('I need to write the file.');
+        await t.onPermission?.({
+          title: 'Allow shell?',
+          options: [{ optionId: 'allow', label: 'Allow' }],
+        });
+        t.onText('Written.');
+      },
+      {
+        onPermissionRequest: async (platform, address) => {
+          await platform.sendMessage(address, '🔐 Permission card');
+          return { kind: 'selected', optionId: 'allow' };
+        },
+      }
+    );
+
+    h.reg.route(inbound('write it'));
+    await sleep(200);
+
+    expect(h.messages.map((m) => m.text)).toEqual(['I need to write the file.', '🔐 Permission card', 'Written.']);
+  });
+
+  it('sends the text before a question ahead of the question when replies go out whole', async () => {
+    const h = rig(
+      async (t) => {
+        t.onText('Two ways to go:\n1. A\n2. B');
+        await t.onElicit?.({
+          message: 'Which?',
+          questions: [{ key: 'q', prompt: 'Which?', options: [{ value: '0', label: 'A' }], multi: false }],
+        });
+        t.onText('Going with A.');
+      },
+      {
+        onElicitRequest: async (platform, address) => {
+          await platform.sendMessage(address, '❓ Question card');
+          return { action: 'accept', content: { q: '0' } };
+        },
+      }
+    );
+
+    h.reg.route(inbound('pick'));
+    await sleep(200);
+
+    expect(h.messages.map((m) => m.text)).toEqual(['Two ways to go:\n1. A\n2. B', '❓ Question card', 'Going with A.']);
   });
 });
