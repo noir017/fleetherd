@@ -524,6 +524,25 @@ interface Render {
 }
 
 /**
+ * Seal the open segment and resolve once the text before it has gone out. A question or permission
+ * card waits on this: in `once` mode that text is otherwise held until the card is answered.
+ */
+function deliverSegment(render: Pick<Render, 'sealSegment' | 'enqueue'>): Promise<void> {
+  render.sealSegment();
+  return new Promise<void>((resolve) => render.enqueue(resolve));
+}
+
+/** Ask below the text before the card (deliverSegment); what the agent says next lands below the card. */
+async function askBelowText<T>(render: Pick<Render, 'sealSegment' | 'enqueue'>, ask: () => Promise<T>): Promise<T> {
+  try {
+    await deliverSegment(render);
+    return await ask();
+  } finally {
+    render.sealSegment();
+  }
+}
+
+/**
  * Turn-level mutable state shared between the runTurn body and the extracted stream callbacks
  * (see the comment at its construction for why this is an object rather than bare locals).
  */
@@ -1393,14 +1412,11 @@ export class TurnRunner {
         sealSegment(sent);
       },
       /**
-       * The agent stopped to ask the user something. Post it as buttons and block this ACP request
-       * until they answer.
+       * The agent stopped to ask the user something. Post it as buttons below the text before it
+       * (deliverSegment), and block this ACP request until they answer.
        *
-       * NOT enqueued onto the effects chain, unlike every other handler here: that chain is what
-       * serializes rendering, and parking a minutes-long wait in it would freeze the reply text
-       * behind the question — including the sentence that explains why the question is being
-       * asked. The question is its own message in the same lane, so nothing it does can interleave
-       * with the body stream.
+       * NOT enqueued onto the effects chain, unlike every other handler here: parking a
+       * minutes-long wait in the chain that serializes rendering would freeze the reply behind it.
        *
        * With no hook wired (tests, a daemon built without one) the answer is `cancel`: the agent
        * learns nobody answered, rather than waiting on a promise that never settles.
@@ -1408,23 +1424,16 @@ export class TurnRunner {
       onElicit: async (request) => {
         const ask = this.hooks?.onElicitRequest;
         if (!ask) return { action: 'cancel' };
-        try {
-          return await ask(conversationId, platform, address, request);
-        } catch (e) {
-          console.error('[turn] onElicitRequest hook failed:', e instanceof Error ? e.message : e);
-          return { action: 'cancel' };
-        } finally {
-          sealSegment();
-        }
+        return askBelowText({ sealSegment, enqueue }, () =>
+          ask(conversationId, platform, address, request).catch((e: unknown) => {
+            console.error('[turn] onElicitRequest hook failed:', e instanceof Error ? e.message : e);
+            return { action: 'cancel' as const };
+          })
+        );
       },
       // Off the effects chain for the reason onElicit is: the wait can be an hour.
-      onPermission: async (request) => {
-        try {
-          return await this.askPermission(conversationId, platform, address, request);
-        } finally {
-          sealSegment();
-        }
-      },
+      onPermission: (request) =>
+        askBelowText({ sealSegment, enqueue }, () => this.askPermission(conversationId, platform, address, request)),
       onImage: (image) => this.sendImage(conversationId, image, ++pictures, { ref, makeStream, tools, enqueue, platform, address }),
       onFile: (file) => this.sendAgentFile(conversationId, file, ++files, { ref, makeStream, tools, enqueue, platform, address }),
     };
@@ -2038,6 +2047,8 @@ export class TurnRunner {
           return { kind: 'unavailable', why: 'no chat is known for this conversation' };
         }
         try {
+          const live = peek();
+          if (live) await deliverSegment(live);
           return await this.askPermission(conversationId, platform, target.address, request);
         } finally {
           peek()?.sealSegment();

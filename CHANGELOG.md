@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **What the agent wrote before a question or permission request now shows before it.** Replies go
+  out whole at each segment's end (`stream.enabled: false`, the default), and a question or a
+  permission request ended the segment only once it was answered. An agent that asks right after
+  explaining why — with no tool call in between to end the segment, as web agents driven through
+  `wad` do — had its card shown alone, and the explanation appeared only after the person had
+  answered. The text before the card is now sent first, and the card waits for it.
+
 ## [3.82.0] - 2026-12-10
 
 ### Changed
