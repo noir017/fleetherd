@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Project context: auto-summarize `.mcp.json` servers for remote agents.** When a project
+  directory (or its git root) contains `.mcp.json`, `loadProjectContext` appends a `# Project MCP Servers`
+  summary listing server names and transport types (without credentials) and pointing to `project_mcp`.
+
 ## [3.80.0] - 2026-12-10
 
 ### Changed
