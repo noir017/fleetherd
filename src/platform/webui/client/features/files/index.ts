@@ -6,12 +6,14 @@ export {
 } from './plugin.js';
 export {
   ancestorDirs,
-  buildTreeNodes,
-  canonicalFileKey,
   fileEditorTitle,
+  fileTabKey,
   fromEditorDoc,
+  keyOfInput,
+  LOCAL_HOST,
   normalizePathSlashes,
   relativePath,
+  resolveTopicInput,
   toEditorDoc,
 } from './helpers.js';
 export { FileTabStore, type FileTabRecord, type OpenOrFocusResult } from './tab-store.js';

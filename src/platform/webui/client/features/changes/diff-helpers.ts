@@ -157,6 +157,15 @@ export function openDiffEditor(ctx: PluginContext, input: unknown, opts?: OpenEd
   ctx.editors.open('diff', input, opts);
 }
 
+/**
+ * A changed file in the file editor, through the files feature's command (the one that owns the
+ * `file` editor): tabs are per machine + absolute path, and the command resolves a topic's path to
+ * one, so this is the same tab the file window opens for that file.
+ */
+export function openFileInEditor(ctx: PluginContext, input: { topicId: string; path: string }): void {
+  void ctx.commands.execute('files.openFile', input);
+}
+
 export function isDiffEditorInput(value: unknown): value is DiffEditorInput {
   if (!value || typeof value !== 'object') return false;
   const obj = value as Record<string, unknown>;

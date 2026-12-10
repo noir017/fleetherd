@@ -2,51 +2,28 @@ import { addDisposableListener } from '../../base/dom.js';
 import { definePlugin, type PluginContext, type WebuiPlugin } from '../../plugins/api.js';
 import { createFileEditorPanel } from './file-editor.js';
 import { createFilesToolPanel } from './files-tool.js';
-import { canonicalFileKey, fileEditorTitle, isFileEditorInput, isFilesFeatureEnabled } from './helpers.js';
+import { fileEditorTitle, isFileEditorInput, isFilesFeatureEnabled, keyOfInput, resolveTopicInput } from './helpers.js';
+import { FILES_I18N_EN, FILES_I18N_ZH } from './i18n.js';
 import { FileTabStore } from './tab-store.js';
-import type { FilesPluginDeps } from './types.js';
+import type { FileEditorInput, FilesPluginDeps, RevealInTreeRequest } from './types.js';
 
 export const FILES_PLUGIN_ID = 'files';
 export const FILES_VIEW_ID = 'files';
 export const FILES_ACTIVITY_ORDER = 15;
 export const FILE_EDITOR_KIND = 'file';
 
-const EN_DICT: Record<string, string> = {
-  'files.noActiveTopic': 'Select a topic with a working directory to browse files.',
-  'files.confirmOverwrite': 'Overwrite "{name}" on disk with your version? Newer changes on disk will be lost.',
-  'files.revealInTree': 'Reveal in file tree',
-  'files.closeTab': 'Close file',
-  'files.discardAndClose': 'Discard & close',
-  'files.keepLocalOverwrite': 'Keep local & overwrite',
-  'files.conflictTitle': 'File write conflict',
-  'files.unsavedDotAria': 'Unsaved changes',
-  'files.sourceMode': 'Source',
-  'files.previewMode': 'Preview',
-  'files.revert': 'Revert',
-  'files.versionCheckHint': 'UTF-8 · {eol} · version checked on save',
-};
-
-const ZH_DICT: Record<string, string> = {
-  'files.noActiveTopic': '选择一个带工作目录的话题以浏览文件。',
-  'files.confirmOverwrite': '确定要用当前内容覆盖磁盘上的 "{name}"？磁盘上的较新改动将丢失。',
-  'files.revealInTree': '在文件树中定位',
-  'files.closeTab': '关闭文件',
-  'files.discardAndClose': '放弃并关闭',
-  'files.keepLocalOverwrite': '保留本地修改并覆盖',
-  'files.conflictTitle': '文件写入冲突',
-  'files.unsavedDotAria': '有未保存的更改',
-  'files.sourceMode': '源码',
-  'files.previewMode': '预览',
-  'files.revert': '撤销',
-  'files.versionCheckHint': 'UTF-8 · {eol} · 保存前核对版本',
-};
+function isRevealRequest(value: unknown): value is RevealInTreeRequest {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  return typeof v.host === 'string' && v.host.length > 0 && typeof v.path === 'string' && v.path.length > 0;
+}
 
 export function createFilesPlugin(deps: FilesPluginDeps = {}): WebuiPlugin {
   return definePlugin({
     id: FILES_PLUGIN_ID,
     activate(ctx: PluginContext): void {
-      ctx.i18n.add('en', EN_DICT);
-      ctx.i18n.add('zh-CN', ZH_DICT);
+      ctx.i18n.add('en', FILES_I18N_EN);
+      ctx.i18n.add('zh-CN', FILES_I18N_ZH);
       const tabStore = ctx.subscriptions.add(new FileTabStore());
       const win = deps.doc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
       if (win) {
@@ -85,22 +62,22 @@ export function createFilesPlugin(deps: FilesPluginDeps = {}): WebuiPlugin {
         component: () => createFileEditorPanel(ctx, deps, tabStore),
       });
 
+      // Callers that know only a topic and a path (the changes tool, a chat link) open through
+      // here: the topic list turns that into a machine + absolute path when it can, so the tab is
+      // the same one the file window opens for that file.
       ctx.commands.register('files.openFile', (input: unknown) => {
-        if (!isFilesFeatureEnabled(deps)) return;
-        if (isFileEditorInput(input)) {
-          tabStore.openOrFocus(input, (next) => ctx.editors.open(FILE_EDITOR_KIND, next));
-          return;
-        }
-        ctx.editors.open(FILE_EDITOR_KIND, input);
+        if (!enabled() || !isFileEditorInput(input)) return;
+        const resolved: FileEditorInput = resolveTopicInput(input, ctx.topics.list()) ?? input;
+        tabStore.openOrFocus(resolved, (next) => ctx.editors.open(FILE_EDITOR_KIND, next));
       });
 
       ctx.commands.register(
         'files.revealInTree',
         (input?: unknown) => {
-          if (!isFilesFeatureEnabled(deps)) return;
-          const target = isFileEditorInput(input) ? input : tabStore.getActive()?.input;
-          if (!target) return;
-          tabStore.requestReveal({ topicId: target.topicId, path: target.path });
+          if (!enabled()) return;
+          const active = tabStore.getActive()?.input;
+          const target = isRevealRequest(input) ? input : active?.host ? { host: active.host, path: active.path } : null;
+          if (target) tabStore.requestReveal({ host: target.host, path: target.path });
         },
         { title: ctx.i18n.t('files.revealInTree') },
       );
@@ -108,9 +85,9 @@ export function createFilesPlugin(deps: FilesPluginDeps = {}): WebuiPlugin {
       ctx.commands.register(
         'files.closeFile',
         async (input?: unknown) => {
-          if (!isFilesFeatureEnabled(deps)) return false;
+          if (!enabled()) return false;
           const key = isFileEditorInput(input)
-            ? canonicalFileKey(input)
+            ? keyOfInput(input)
             : typeof input === 'string' && input
               ? input
               : tabStore.getActive()?.key;

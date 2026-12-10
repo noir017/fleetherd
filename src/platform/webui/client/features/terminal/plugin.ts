@@ -21,7 +21,7 @@ import {
   TERMINAL_EDITOR_KIND,
   type TerminalEditorInput,
 } from './editor.js';
-import { buildTerminalIframeSrc, type TerminalTab, TerminalTabStore } from './tabs-store.js';
+import { buildTerminalIframeSrc, type CreateTabOptions, type TerminalTab, TerminalTabStore } from './tabs-store.js';
 
 type PanelComponent = ReturnType<TopicToolContribution['component']>;
 type PanelInitContext = Parameters<PanelComponent['init']>[1];
@@ -356,7 +356,7 @@ interface TerminalSessionState {
   showTopic(topicId?: string): void;
   minimizeTopic(topicId?: string): void;
   minimizeView(): void;
-  createTab(topicId?: string): TerminalTab | undefined;
+  createTab(topicId?: string, opts?: CreateTabOptions): TerminalTab | undefined;
   selectTab(tabId: string): void;
   closeTab(tabId?: string): boolean;
   renameTab(tabId: string, nextTitle: string): boolean;
@@ -375,7 +375,7 @@ function mountTabIframe(state: TerminalSessionState, tab: TerminalTab): HTMLIFra
   if (existing) return existing;
   const frame = state.doc.createElement('iframe');
   frame.setAttribute('title', tab.title);
-  frame.setAttribute('src', buildTerminalIframeSrc(tab.topicId, tab.id, tab.primary));
+  frame.setAttribute('src', buildTerminalIframeSrc(tab.topicId, tab.id, tab.primary, tab.args));
   frame.setAttribute('data-tab-id', tab.id);
   frame.setAttribute('data-topic-id', tab.topicId);
   state.frames.set(tab.id, frame);
@@ -450,7 +450,7 @@ function buildTabMenuEntries(state: TerminalSessionState, tab: TerminalTab | und
       icon: resolveSvg(state.deps.resolveIcon, 'diff'),
       disabled: !state.activeTopicId,
       onSelect: () => {
-        state.openInEditor(tab ? { topicId: tab.topicId, tabId: tab.id, title: tab.title, primary: tab.primary } : undefined);
+        state.openInEditor(tab ? editorInputOf(tab) : undefined);
       },
     },
   ];
@@ -623,7 +623,7 @@ function registerTerminalCommands(state: TerminalSessionState): void {
 
   state.ctx.commands.register(
     TERMINAL_NEW_TAB_COMMAND,
-    (arg?: unknown): TerminalTab | undefined => state.createTab(extractTopicId(arg)),
+    (arg?: unknown): TerminalTab | undefined => state.createTab(extractTopicId(arg), extractNewTabOptions(arg)),
     { title: state.ctx.i18n.t('term.newTab') },
   );
 
@@ -820,16 +820,22 @@ class TerminalSession implements TerminalSessionState {
     }
   }
 
-  createTab(topicId?: string): TerminalTab | undefined {
+  createTab(topicId?: string, opts: CreateTabOptions = {}): TerminalTab | undefined {
     const target = topicId ?? this.activeTopicId ?? this.ctx.topics.active()?.id ?? '';
     if (!this.boot.terminal || !target) return undefined;
     this.cancelInlineRename();
     this.activeTopicId = target;
     this.openTopics.set(target, 'open');
     const baseTitle = this.getTopicTitle(target) || tr('common.untitled');
-    const tab = this.store.createTab(target, baseTitle);
+    const tab = this.store.createTab(target, baseTitle, opts);
     mountTabIframe(this, tab);
     this.paint();
+    // Asked for from elsewhere (the palette, the file window) the panel may be shut: show it. The
+    // new tab is already the topic's active one, so opening the panel adds no default tab.
+    if (!this.panelVisible && this.deps.toggleTool?.(target) === true) {
+      this.panelVisible = true;
+      this.showTopic(target);
+    }
     return tab;
   }
 
@@ -1028,11 +1034,33 @@ export function createTerminalPlugin(deps: TerminalPluginDeps = {}): WebuiPlugin
   });
 }
 
+function editorInputOf(tab: TerminalTab): TerminalEditorInput {
+  return {
+    topicId: tab.topicId,
+    tabId: tab.id,
+    title: tab.title,
+    primary: tab.primary,
+    ...(tab.args ? { args: tab.args } : {}),
+  };
+}
+
+/**
+ * `terminal.newTab`'s argument: a topic id, or `{ topicId, args?, title? }` — the extra url-args
+ * another feature (the file window) wants handed to the wrapper after the topic id.
+ */
+function extractNewTabOptions(arg: unknown): CreateTabOptions {
+  if (!arg || typeof arg !== 'object') return {};
+  const raw = arg as { args?: unknown; title?: unknown };
+  const args = Array.isArray(raw.args) ? raw.args.filter((a): a is string => typeof a === 'string') : [];
+  const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : undefined;
+  return { ...(args.length > 0 ? { args } : {}), ...(title ? { title } : {}) };
+}
+
 function resolveEditorOpenInput(state: TerminalSessionState, arg: unknown): TerminalEditorInput | undefined {
   if (typeof arg === 'string' && arg.trim()) {
     const byTab = state.store.getTab(arg.trim());
     if (byTab) {
-      return { topicId: byTab.topicId, tabId: byTab.id, title: byTab.title, primary: byTab.primary };
+      return editorInputOf(byTab);
     }
     return { topicId: arg.trim(), title: state.getTopicTitle(arg.trim()) };
   }
@@ -1050,14 +1078,7 @@ function resolveEditorOpenInput(state: TerminalSessionState, arg: unknown): Term
   const topicId = state.activeTopicId || state.ctx.topics.active()?.id || '';
   if (!topicId) return undefined;
   const activeTab = state.store.getActiveTab(topicId);
-  if (activeTab) {
-    return {
-      topicId: activeTab.topicId,
-      tabId: activeTab.id,
-      title: activeTab.title,
-      primary: activeTab.primary,
-    };
-  }
+  if (activeTab) return editorInputOf(activeTab);
   return { topicId, title: state.getTopicTitle(topicId) ?? tr('term.title'), primary: true };
 }
 
