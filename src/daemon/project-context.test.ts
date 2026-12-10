@@ -235,8 +235,9 @@ describe('loadProjectContext', () => {
 
     const ctx = await loadProjectContext({ def: baseDef(), cwd: root, place: undefined });
     expect(ctx).toContain('# Project MCP Servers');
-    expect(ctx).toContain('`alpha` (http), `beta` (stdio)');
-    expect(ctx).toContain('project_mcp');
+    expect(ctx).toContain(`\`${join(root, '.mcp.json')}\` defines these MCP servers: \`alpha\` (http), \`beta\` (stdio).`);
+    // How to reach them is the operator's call (the agent's instructions), not a tool name baked in here.
+    expect(ctx).not.toContain('project_mcp');
     expect(ctx).not.toContain('top-secret-token');
     expect(ctx).not.toContain('super-secret-key');
     expect(ctx).not.toContain('example.invalid');

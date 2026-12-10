@@ -188,19 +188,20 @@ function parseProjectMCPServers(raw: string): ProjectMCPEntry[] {
   const out: ProjectMCPEntry[] = [];
   for (const [name, cfg] of Object.entries(servers as Record<string, unknown>)) {
     if (!name.trim() || !cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
-    const rec = cfg as Record<string, unknown>;
-    const rawType = typeof rec['type'] === 'string' ? rec['type'].trim().toLowerCase() : '';
-    let transport = rawType;
-    if (!transport) {
-      if (typeof rec['url'] === 'string' && rec['url'].trim()) transport = 'http';
-      else if (typeof rec['command'] === 'string' && rec['command'].trim()) transport = 'stdio';
-      else transport = 'unknown';
-    } else if (transport === 'streamable-http' || transport === 'streamable_http') {
-      transport = 'http';
-    }
-    out.push({ name, transport });
+    out.push({ name, transport: mcpTransport(cfg as Record<string, unknown>) });
   }
   return out;
+}
+
+/** A `.mcp.json` server's transport: its `type`, else inferred from `url` / `command`. */
+function mcpTransport(rec: Record<string, unknown>): string {
+  const type = typeof rec['type'] === 'string' ? rec['type'].trim().toLowerCase() : '';
+  if (type === 'streamable-http' || type === 'streamable_http') return 'http';
+  if (type) return type;
+  const nonEmpty = (v: unknown): boolean => typeof v === 'string' && v.trim() !== '';
+  if (nonEmpty(rec['url'])) return 'http';
+  if (nonEmpty(rec['command'])) return 'stdio';
+  return 'unknown';
 }
 
 async function loadProjectMCPSection(
@@ -209,15 +210,19 @@ async function loadProjectMCPSection(
 ): Promise<string | undefined> {
   // Walk from closest directory (cwd) outward so a nested .mcp.json takes precedence.
   for (let i = dirs.length - 1; i >= 0; i--) {
-    const res = await readProjectFile(dirs[i]!, '.mcp.json', place);
+    const dir = dirs[i]!;
+    const res = await readProjectFile(dir, '.mcp.json', place);
     if (res.kind !== 'ok') continue;
     const entries = parseProjectMCPServers(res.text);
     if (entries.length === 0) return undefined;
     const list = entries.map((e) => `\`${e.name}\` (${e.transport})`).join(', ');
+    const file = place ? path.posix.join(dir, '.mcp.json') : path.join(dir, '.mcp.json');
+    // Only the facts: how (and whether) such an agent can reach these servers depends on the MCP
+    // tools its operator gave it, so that belongs in the agent's instructions, not here.
     return (
       `# Project MCP Servers\n\n` +
-      `\`.mcp.json\` defines: ${list}.\n` +
-      `If these tools are not natively mounted, use \`project_mcp\` (\`action\`: \`list\` / \`schema\` / \`call\`, with \`workdir\`).`
+      `\`${file}\` defines these MCP servers: ${list}. ` +
+      `They are not among your own tools; if your instructions name a way to reach them, use that.`
     );
   }
   return undefined;

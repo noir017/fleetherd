@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Project context: the `.mcp.json` summary states facts only.** It names the file it found and the
+  servers in it, and says they are not among the agent's own tools. It no longer points at one MCP
+  gateway's tool (`project_mcp`): whether and how a connect agent can reach those servers depends on
+  the tools its operator gave it, so that now goes in the agent's instructions (`<id>.md`). Before,
+  every connect agent was sent to that tool, including ones whose gateway cannot read their machine.
+
 ## [3.81.0] - 2026-12-10
 
 ### Added
