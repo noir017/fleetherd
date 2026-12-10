@@ -15,16 +15,18 @@ function flush(): Promise<void> {
   return new Promise((r) => setTimeout(r, 0));
 }
 
-function makeBar(over: Partial<PathBarCallbacks> = {}) {
+function makeBar() {
   const cb = {
     t: (key: string) => key,
-    go: vi.fn(),
-    submit: vi.fn(async () => true),
-    complete: vi.fn(async () => ['/home/me/projects/app/src/', '/home/me/projects/app/scripts/']),
-    copy: vi.fn(),
-    toggleBookmark: vi.fn(),
-    ...over,
-  };
+    go: vi.fn<(path: string) => void>(),
+    submit: vi.fn<(typed: string) => Promise<boolean>>(async () => true),
+    complete: vi.fn<(typed: string) => Promise<string[]>>(async () => [
+      '/home/me/projects/app/src/',
+      '/home/me/projects/app/scripts/',
+    ]),
+    copy: vi.fn<() => void>(),
+    toggleBookmark: vi.fn<() => void>(),
+  } satisfies PathBarCallbacks;
   const bar = new PathBar(document, cb);
   document.body.appendChild(bar.el);
   return { bar, cb };

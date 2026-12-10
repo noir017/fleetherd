@@ -158,12 +158,12 @@ export function openDiffEditor(ctx: PluginContext, input: unknown, opts?: OpenEd
 }
 
 /**
- * A changed file in the file editor. Through the files feature's command, so it is the same tab the
- * file window opens for that file (tabs are per machine + absolute path, and the command resolves
- * a topic's path to one); straight into the editor area if that feature is not there.
+ * A changed file in the file editor, through the files feature's command (the one that owns the
+ * `file` editor): tabs are per machine + absolute path, and the command resolves a topic's path to
+ * one, so this is the same tab the file window opens for that file.
  */
 export function openFileInEditor(ctx: PluginContext, input: { topicId: string; path: string }): void {
-  void ctx.commands.execute('files.openFile', input).catch(() => ctx.editors.open('file', input));
+  void ctx.commands.execute('files.openFile', input);
 }
 
 export function isDiffEditorInput(value: unknown): value is DiffEditorInput {

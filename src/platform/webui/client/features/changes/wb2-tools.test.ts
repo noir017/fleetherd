@@ -141,6 +141,41 @@ describe('wb2-tools mockup alignment checks', () => {
     registry.dispose();
   });
 
+  it('opens a changed file through the file window, as the tab for that machine and path', async () => {
+    const topic: TopicInfo = { id: 't1', title: 'Demo', lastAt: 1700000000000, dir: { name: 'repo', path: '/repo', host: 'myhost' } };
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('api/git/branches')) return jsonResponse({ ok: true, branches: ['main'], base: 'main' });
+      if (url.includes('api/git/status')) {
+        return jsonResponse({
+          ok: true,
+          repo: { branch: 'main', root: '/repo' },
+          files: [{ path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1 }],
+        });
+      }
+      if (url.includes('api/git/file')) return jsonResponse({ ok: true, path: 'src/a.ts', original: 'a', modified: 'b', patch: '' });
+      return jsonResponse({ ok: false }, 404);
+    });
+    const { registry, events, manager, openEditor } = makeManager(topic);
+    manager.register(createChangesPlugin({ fetchFn, filesEnabled: true }), { builtin: true });
+    manager.register(createFilesPlugin({ filesEnabled: true, fetchFn }), { builtin: true });
+    await manager.activate(CHANGES_PLUGIN_ID);
+    await manager.activate(FILES_PLUGIN_ID);
+    const panel = registry.getView(CHANGES_VIEW_ID)!.component();
+    document.body.appendChild(panel.element);
+    panel.init(undefined, makePanelInitCtx(CHANGES_VIEW_ID));
+    await flushMicrotasks();
+    panel.element.querySelector<HTMLButtonElement>('[data-open-file-editor]')!.click();
+    await flushMicrotasks();
+    expect(openEditor.mock.calls).toEqual([
+      [FILE_EDITOR_KIND, { host: 'myhost', path: '/repo/src/a.ts', topicId: 't1', name: 'a.ts' }, undefined],
+    ]);
+    panel.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
   it('file editor renders Source/Preview segmented control for Markdown and footer with revert action', async () => {
     const { registry, events, manager } = makeManager();
 

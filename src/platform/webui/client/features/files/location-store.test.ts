@@ -112,6 +112,21 @@ describe('FilesLocationStore: following and pinning', () => {
     expect(store.listing('myhost', '/srv/api')?.entries).toHaveLength(1);
   });
 
+  it('follows the topic to a new working directory after a /cd', async () => {
+    let cwd = '/home/me/projects';
+    const { store, daemon } = makeStore({
+      ...BASE_TABLE,
+      'list topic=a1b2c3d4 path=': () => listing(cwd, { host: 'local' }, [['app', true]]),
+    });
+    await store.init({ ...APP, dir: { name: 'projects', path: cwd } });
+    expect(store.dir).toBe('/home/me/projects');
+    cwd = '/home/me/projects/app';
+    store.setActiveTopic(APP);
+    await vi.waitFor(() => expect(daemon.lists().filter((c) => c.params.topic).length).toBe(2));
+    await vi.waitFor(() => expect(store.dir).toBe('/home/me/projects/app'));
+    expect(store.mode).toBe('follow');
+  });
+
   it('keeps following inside the working directory and pins anywhere else', async () => {
     const { store } = makeStore(BASE_TABLE);
     await store.init(APP);

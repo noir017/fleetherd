@@ -95,6 +95,7 @@ class FilesTool {
   private readonly _menu: MenuController;
   private readonly _loadingDirs = new Set<string>();
   private _search: SearchState = { query: '', hits: null, truncated: false };
+  private _searchedAt = '';
   private _creating: { dir: boolean; name: string } | null = null;
   private _selectedDir = '';
   private _revealed = '';
@@ -151,6 +152,14 @@ class FilesTool {
 
   start(): void {
     this._subs.add(this.ctx.events.on('topic.active', ({ topic }) => this.store.setActiveTopic(topic)));
+    // A `/cd` changes the active topic's directory without changing the active topic.
+    this._subs.add(
+      this.ctx.events.on('topic.list', ({ topics }) => {
+        const id = this.store.topic?.id;
+        const fresh = id ? topics.find((t) => t.id === id) : undefined;
+        if (fresh && fresh.dir?.path !== this.store.topic?.dir?.path) this.store.setActiveTopic(fresh);
+      }),
+    );
     const win = this._doc.defaultView;
     if (win) {
       this._subs.add(
@@ -382,7 +391,7 @@ class FilesTool {
           void this.up();
         } else if (ctrl && (ev.key === 'l' || ev.key === 'L') && !ev.altKey && !ev.shiftKey) {
           ev.preventDefault();
-          this._pathBar.edit();
+          if (!this._pathBar.editing) this._pathBar.edit();
         } else if (ev.key === 'Backspace' && !ctrl && !ev.altKey) {
           const target = ev.target as Node | null;
           if (target && this._tree.tree.el.contains(target) && !isEditableTarget(target)) {
@@ -396,6 +405,12 @@ class FilesTool {
 
   paint(): void {
     if (this._disposed) return;
+    // Search is scoped to the location: hits from somewhere else are not shown here.
+    const where = `${this.store.host}\0${this.store.dir}`;
+    if (where !== this._searchedAt) {
+      this._searchedAt = where;
+      this._search = { query: '', hits: null, truncated: false };
+    }
     this._phone = this._isPhone();
     this.dom.element.classList.toggle('is-phone', this._phone);
     this._paintHead();

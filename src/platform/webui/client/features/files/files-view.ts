@@ -6,8 +6,8 @@ import { renderIcon } from '../../components/shared.js';
 import { joinPath, normalizePathSlashes, samePath, sepOf } from './helpers.js';
 import type { FilesDirListing, FileTreeItemData } from './types.js';
 
-/** The `..` row's id: no path can be it, so it never collides with an entry. */
-export const UP_NODE_ID = '\0..';
+/** The `..` row's id: every entry's id is an absolute path, so it never collides with one. */
+export const UP_NODE_ID = '..';
 
 export interface FilesViewModel {
   readonly host: string;
