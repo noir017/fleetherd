@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.83.0] - 2026-12-10
+
 ### Added
 
 - **Notifications, a bell on the web UI's right side, now holds the skill searches worth a look.**
