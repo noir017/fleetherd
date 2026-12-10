@@ -928,6 +928,41 @@ describe('buildFilesPanel aimed at a machine', () => {
   });
 });
 
+describe('buildFilesPanel listing machines: files.roots', () => {
+  let base: string;
+  beforeEach(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fp-config-')));
+    fs.mkdirSync(path.join(base, 'agent'));
+    fs.mkdirSync(path.join(base, 'shared'));
+    fs.writeFileSync(path.join(base, 'a-file'), 'x');
+  });
+  afterEach(() => {
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  it('leaves out a files.roots entry that is not a directory on that machine, and keeps it in reach', async () => {
+    const missing = path.join(base, 'notes');
+    const p = buildFilesPanel({
+      instance: 'webui',
+      roots: [path.join(base, 'shared'), missing, path.join(base, 'a-file'), '~/fp-no-such-notes'],
+      workspaceForRef: () => undefined,
+      machines: () => [{ id: 'local', label: 'local', up: true, agents: [{ id: 'cc', dir: path.join(base, 'gone-agent') }] }],
+      machine: (host) => (host === 'local' ? localWorkspace(base) : undefined),
+    });
+    const r = await p.hosts([]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // An agent's root stays, even one not made yet; only config roots are checked.
+    expect(r.hosts[0]?.roots).toEqual([
+      { path: path.join(base, 'gone-agent'), kind: 'agent', label: 'cc' },
+      { path: path.join(base, 'shared'), kind: 'config' },
+    ]);
+    // Reach is unchanged: the missing one is still inside it, and fails as a missing directory.
+    fs.mkdirSync(missing);
+    expect((await p.list({ kind: 'host', host: 'local', topics: [] }, missing)).ok).toBe(true);
+  });
+});
+
 describe('buildFilesPanel aimed at a remote machine (a fake workspace)', () => {
   function host(o: { failPwd?: () => boolean } = {}): Workspace & { pwds: string[] } {
     const pwds: string[] = [];
