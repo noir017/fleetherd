@@ -399,7 +399,9 @@ Claude	Weekly Limit Remaining	24%	2026-12-02T12:00:00Z
 A pool is named by its first column: `Gemini …` is Gemini and agy's `Claude and GPT models` is 3P,
 as agy names them; any other name is shown as written, so `Claude` and `Claude Opus` are the pools
 claude reports by itself. A trailing `(…)` is a note, or with a single word in it the account. A
-window is weekly, five-hour, one-hour or daily; a row with another is left out and logged. On agy
+window that is weekly, five-hour, one-hour, daily or monthly gets a short name; any other is shown in its own
+words (`Agent Hours Remaining` → `agent hours`). Only a row with no window or no percentage is left
+out and logged. On agy
 the command also answers `/usage`. One that fails or prints nothing leaves the last reading in
 place.
 

@@ -336,7 +336,8 @@ Claude	Weekly Limit Remaining	24%	2026-12-02T12:00:00Z
 
 池按第一列命名：`Gemini …` 是 Gemini，agy 的 `Claude and GPT models` 是 3P，沿用 agy 的叫法；其他名字
 照原样显示，所以 `Claude`、`Claude Opus` 和 claude 自己报的是同一批池。末尾的 `(…)` 是备注，括号里只有
-一个词时表示账号。窗口是每周、5 小时、1 小时或每天，对不上的行会被跳过并写进日志。agy 的 `/usage` 也改由
+一个词时表示账号。每周、5 小时、1 小时、每天、每月这几种窗口显示成简称，别的窗口照原词显示（`Agent Hours
+Remaining` → `agent hours`）；只有没写窗口或没有百分比的行会被跳过并写进日志。agy 的 `/usage` 也改由
 这条命令回答。命令失败或没有输出时，保留上一次的读数。
 
 ```yaml

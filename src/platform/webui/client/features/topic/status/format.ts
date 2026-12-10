@@ -64,15 +64,22 @@ export function stClock(at: number): string {
 
 const POOL_FAMILIES: Readonly<Record<string, string>> = { '3p': '3P', gemini: 'Gemini', claude: 'Claude' };
 
+const WINDOW_SHORT: Readonly<Record<string, string>> = { weekly: 'wk', daily: 'day', monthly: 'mo' };
+
+/** `5h`, `weekly`, `monthly`: a last segment that names a window, not a word of the pool's name. */
+const isWindow = (w: string): boolean => w in WINDOW_SHORT || /^\d+[a-z]+$/.test(w);
+
 // `claude-opus` → `Claude Opus`: a known family's sub-pool is title-cased; any other family stays as sent.
+// An id that does not end in a window (`aws-quick-agent-hours`) is shown whole, its words spaced.
 export function poolLabel(id: string): string {
   const cut = id.lastIndexOf('-');
+  const tail = cut > 0 ? id.slice(cut + 1) : '';
+  if (tail && !isWindow(tail)) return id.replace(/-/g, ' ');
   let fam = cut > 0 ? id.slice(0, cut) : id;
-  let win = cut > 0 ? id.slice(cut + 1) : '';
   const [head = '', ...rest] = fam.split('-');
   const known = POOL_FAMILIES[head];
   if (known) fam = [known, ...rest.map((w) => w.charAt(0).toUpperCase() + w.slice(1))].join(' ');
-  win = win === 'weekly' ? 'wk' : win === 'daily' ? 'day' : win;
+  const win = WINDOW_SHORT[tail] ?? tail;
   return win ? `${fam} ${win}` : fam;
 }
 
