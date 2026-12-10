@@ -1,7 +1,7 @@
 import type { FilesPanelHost } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
-import { renderActionBar, renderStatusDot, type ActionItem, type FhDropdownElement } from '../../components/index.js';
+import { renderStatusDot, type ActionItem, type FhDropdownElement, type MenuEntry } from '../../components/index.js';
 import '../../components/dropdown/index.js';
 import type { FilesMode } from './location-store.js';
 
@@ -19,6 +19,7 @@ export interface FilesHeadCallbacks {
   switchHost(host: string): void;
   togglePin(): void;
   openPlaces(anchor: HTMLElement): void;
+  openMore(anchor: HTMLElement): void;
   newEntry(dir: boolean): void;
   openTerminal(): void;
   refresh(): void;
@@ -65,11 +66,19 @@ function renderMachine(m: FilesHeadModel, cb: FilesHeadCallbacks): TemplateResul
   </span>`;
 }
 
-/** The window's top row: the machine, the pin, and what can be done here. */
-export function renderFilesHeadTop(m: FilesHeadModel, cb: FilesHeadCallbacks): TemplateResult {
+/** The machine selector: the view's first row, all of it, so a real host id is readable. */
+export function renderFilesMachine(m: FilesHeadModel, cb: FilesHeadCallbacks): TemplateResult {
+  return m.host || m.hosts.length > 0 ? renderMachine(m, cb) : html`<span class="fh-files-machine-wrap"></span>`;
+}
+
+/**
+ * What the view puts in its part's title bar (or, without one, beside the machine): pin, places
+ * and refresh always; new file, new folder and the terminal behind ⋯.
+ */
+export function buildFilesHeadActions(m: FilesHeadModel, cb: FilesHeadCallbacks): ActionItem[] {
   const t = cb.t;
   const pinned = m.mode === 'pinned';
-  const items: ActionItem[] = [
+  return [
     {
       id: 'pin',
       icon: icon('pin'),
@@ -84,21 +93,32 @@ export function renderFilesHeadTop(m: FilesHeadModel, cb: FilesHeadCallbacks): T
       title: t('files.places'),
       onClick: (ev) => cb.openPlaces(ev.currentTarget as HTMLElement),
     },
-    { id: 'new-file', icon: icon('note'), title: t('files.newFile'), disabled: !m.dir, onClick: () => cb.newEntry(false) },
-    { id: 'new-dir', icon: icon('folderPlus'), title: t('files.newFolder'), disabled: !m.dir, onClick: () => cb.newEntry(true) },
+    { id: 'refresh', icon: icon('refresh'), title: t('common.refresh'), disabled: m.loading, onClick: () => cb.refresh() },
+    {
+      id: 'more',
+      icon: icon('more'),
+      title: t('files.moreActions'),
+      disabled: !m.dir,
+      onClick: (ev) => cb.openMore(ev.currentTarget as HTMLElement),
+    },
+  ];
+}
+
+/** The ⋯ menu: what is done at the location, less often than moving it. */
+export function buildFilesMoreEntries(m: FilesHeadModel, cb: FilesHeadCallbacks): MenuEntry[] {
+  const t = cb.t;
+  const entries: MenuEntry[] = [
+    { id: 'new-file', label: t('files.newFile'), icon: icon('note'), disabled: !m.dir, onSelect: () => cb.newEntry(false) },
+    { id: 'new-dir', label: t('files.newFolder'), icon: icon('folderPlus'), disabled: !m.dir, onSelect: () => cb.newEntry(true) },
   ];
   if (m.canTerminal) {
-    items.push({
+    entries.push({
       id: 'open-terminal',
+      label: t('files.openInTerminal'),
       icon: icon('terminal'),
-      title: t('files.openInTerminal'),
       disabled: !m.dir,
-      onClick: () => cb.openTerminal(),
+      onSelect: () => cb.openTerminal(),
     });
   }
-  items.push({ id: 'refresh', icon: icon('refresh'), title: t('common.refresh'), disabled: m.loading, onClick: () => cb.refresh() });
-  return html`<div class="fh-files-head-top">
-    ${m.host || m.hosts.length > 0 ? renderMachine(m, cb) : html`<span class="fh-files-machine-wrap"></span>`}
-    ${renderActionBar({ compact: true, items, className: 'fh-files-head-acts' })}
-  </div>`;
+  return entries;
 }

@@ -38,6 +38,7 @@ export const FILES_I18N_EN: Record<string, string> = {
   'files.placesRoots': 'On {machine}',
   'files.placesEmpty': 'No places yet',
   'files.openInTerminal': 'Open in terminal',
+  'files.moreActions': 'More actions',
   'files.searchHere': 'Search in {name}',
 };
 
@@ -80,5 +81,6 @@ export const FILES_I18N_ZH: Record<string, string> = {
   'files.placesRoots': '{machine} 上',
   'files.placesEmpty': '还没有常用位置',
   'files.openInTerminal': '在终端中打开',
+  'files.moreActions': '更多操作',
   'files.searchHere': '在 {name} 中搜索',
 };

@@ -82,11 +82,12 @@ const BASE_TABLE: Record<string, Answer> = {
     ],
   },
   'bookmarks': { ok: true, bookmarks: [] },
-  'list topic=a1b2c3d4 path=': listing('/home/me/projects/app', { host: 'local', parent: '/home/me/projects' }, [['src', true]]),
+  // A listing by topic reports the topic's own boundary: no parent at its cwd, its cwd as root.
+  'list topic=a1b2c3d4 path=': listing('/home/me/projects/app', { host: 'local', root: '/home/me/projects/app' }, [['src', true]]),
   'list host=local path=/home/me/projects/app': listing('/home/me/projects/app', { host: 'local', parent: '/home/me/projects' }, [['src', true]]),
   'list host=local path=/home/me/projects/app/src': listing('/home/me/projects/app/src', { host: 'local', parent: '/home/me/projects/app' }, [['a.ts', false]]),
   'list host=local path=/home/me/projects': listing('/home/me/projects', { host: 'local', root: '/home/me/projects' }, [['app', true]]),
-  'list topic=b2c3d4e5 path=': listing('/srv/api', { host: 'myhost', root: '/srv', parent: '/srv' }, [['main.go', false]]),
+  'list topic=b2c3d4e5 path=': listing('/srv/api', { host: 'myhost', root: '/srv/api' }, [['main.go', false]]),
   'list host=myhost path=/srv/api': listing('/srv/api', { host: 'myhost', root: '/srv', parent: '/srv' }, [['main.go', false]]),
   'list host=myhost path=/srv': listing('/srv', { host: 'myhost', root: '/srv' }, [['api', true], ['web', true]]),
 };
@@ -96,12 +97,19 @@ describe('FilesLocationStore: following and pinning', () => {
     const { store, daemon } = makeStore(BASE_TABLE);
     await store.init(APP);
     expect(daemon.lists()[0]!.params).toEqual({ topic: 'a1b2c3d4', path: '' });
-    expect([store.host, store.dir, store.mode, store.parent]).toEqual(['local', '/home/me/projects/app', 'follow', '/home/me/projects']);
+    // The machine's reach, not the topic's: `..` and the crumbs go above the cwd where it allows.
+    expect(daemon.lists()[1]!.params).toEqual({ host: 'local', path: '/home/me/projects/app' });
+    expect([store.host, store.dir, store.mode, store.parent, store.root]).toEqual([
+      'local',
+      '/home/me/projects/app',
+      'follow',
+      '/home/me/projects',
+      '/home/me/projects/app',
+    ]);
 
     store.setActiveTopic(API);
     await vi.waitFor(() => expect(store.dir).toBe('/srv/api'));
-    expect(store.host).toBe('myhost');
-    expect(store.mode).toBe('follow');
+    expect([store.host, store.mode, store.parent, store.root]).toEqual(['myhost', 'follow', '/srv', '/srv']);
 
     // Back to the first topic: its machine is known now, so the machine is addressed, and the
     // cached listing is on screen before the answer comes.

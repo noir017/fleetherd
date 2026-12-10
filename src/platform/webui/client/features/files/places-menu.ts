@@ -43,6 +43,12 @@ export function buildPlacesEntries(
     out.push({ kind: 'header', label }, ...items);
   };
   const dir = (host: string, path: string): (() => void) => () => pick({ kind: 'dir', host, path });
+  // Every entry names its machine when it is not the one on screen (the item's right-hand tag), and
+  // carries its full path as its title.
+  const where = (host: string, path: string): { shortcut?: string; title: string } => ({
+    ...(host !== model.host ? { shortcut: hostLabel(model.hosts, host) } : {}),
+    title: `${hostLabel(model.hosts, host)}:${path}`,
+  });
 
   if (model.topic) {
     const tp = model.topic;
@@ -50,7 +56,7 @@ export function buildPlacesEntries(
       {
         id: 'topic',
         label: baseName(tp.path) || tp.path,
-        title: `${tp.title} · ${hostLabel(model.hosts, tp.host)}:${tp.path}`,
+        ...where(tp.host, tp.path),
         icon: icon('chat'),
         onSelect: () => pick({ kind: 'topic' }),
       },
@@ -59,17 +65,13 @@ export function buildPlacesEntries(
 
   section(
     t('files.placesBookmarks'),
-    model.bookmarks.map((b, i) => {
-      const name = b.name || baseName(b.path) || b.path;
-      const elsewhere = b.host !== model.host;
-      return {
-        id: `bm:${i}`,
-        label: elsewhere ? `${name} · ${hostLabel(model.hosts, b.host)}` : name,
-        title: `${hostLabel(model.hosts, b.host)}:${b.path}`,
-        icon: icon(elsewhere ? 'server' : 'star'),
-        onSelect: dir(b.host, b.path),
-      };
-    }),
+    model.bookmarks.map((b, i) => ({
+      id: `bm:${i}`,
+      label: b.name || baseName(b.path) || b.path,
+      ...where(b.host, b.path),
+      icon: icon(b.host !== model.host ? 'server' : 'star'),
+      onSelect: dir(b.host, b.path),
+    })),
   );
 
   section(
@@ -77,7 +79,7 @@ export function buildPlacesEntries(
     model.recent.map((p, i) => ({
       id: `recent:${i}`,
       label: baseName(p) || p,
-      title: p,
+      ...where(model.host, p),
       icon: icon('history'),
       onSelect: dir(model.host, p),
     })),
@@ -92,7 +94,7 @@ export function buildPlacesEntries(
     rootItems.push({
       id: `root:${rootItems.length}`,
       label: r.label ? `${baseName(r.path) || r.path} · ${r.label}` : baseName(r.path) || r.path,
-      title: r.path,
+      ...where(model.host, r.path),
       icon: icon(ROOT_ICONS[r.kind] ?? 'folder'),
       onSelect: dir(model.host, r.path),
     });
