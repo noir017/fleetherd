@@ -578,9 +578,54 @@ export interface FilesPanelListing {
   path: string;
   rel?: string;
   entries: FilesPanelEntry[];
+  /** The machine the listing is on: `local` or a configured host id. */
+  host?: string;
+  /** The reachable root this directory sits under. */
+  root?: string;
+  /** The parent directory when it is still reachable; absent at the boundary. */
+  parent?: string;
 }
 
+/**
+ * Where a file-window request is aimed (security invariant 9). A topic: its agent's machine, a
+ * relative path resolved against its working directory. A machine: absolute paths, reach is that
+ * machine's — every agent's working directory there, each listed topic's working directory, the
+ * git repositories those sit in, and `files.roots`. Reach is decided in the daemon, never the page.
+ */
+export type FilesTarget =
+  | { kind: 'topic'; ref: ConversationRef }
+  | { kind: 'host'; host: string; topics: readonly ConversationRef[] };
+
+export type FilesPanelRootKind = 'agent' | 'topic' | 'repo' | 'config';
+
+export interface FilesPanelRoot {
+  path: string;
+  kind: FilesPanelRootKind;
+  /** What the page names it by: the agents working there, a topic's title. */
+  label?: string;
+}
+
+export interface FilesPanelHost {
+  /** `local` for the gateway's own machine, else a configured host id. */
+  id: string;
+  label: string;
+  up: boolean;
+  roots: FilesPanelRoot[];
+}
+
+export type FilesPanelHostsResult = { ok: true; hosts: FilesPanelHost[] } | FilesPanelError;
+
+export interface FilesPanelBookmark {
+  host: string;
+  path: string;
+  name?: string;
+}
+
+export type FilesPanelBookmarksResult = { ok: true; bookmarks: FilesPanelBookmark[] } | FilesPanelError;
+
 export interface FilesPanelFile {
+  /** The machine the file is on: `local` or a configured host id. */
+  host?: string;
   path: string;
   dir: string;
   rel?: string;
