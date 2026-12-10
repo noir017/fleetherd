@@ -87,6 +87,7 @@ import {
   FilesCreateRequestSchema,
   FilesRenameRequestSchema,
   FilesRemoveRequestSchema,
+  FilesBookmarkRequestSchema,
   InstructionsWriteRequestSchema,
   StarTopicRequestSchema,
   TopicSetupRequestSchema,
@@ -97,8 +98,9 @@ import {
   type SendRequest,
   type WebEvent,
 } from './protocol.js';
+import { BOOKMARK_HOST } from './bookmarks.js';
 import { MAX_READ_BYTES, readableKind, renderReading } from './reading.js';
-import { inlineImageType, PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, type WebRoom, type WebuiInstance } from './room.js';
+import { inlineImageType, PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, type FilesSelector, type WebRoom, type WebuiInstance } from './room.js';
 import type { SsoRefusal, WebSso } from './sso.js';
 import { proxyRequest, proxyUpgrade, type UpstreamSet } from './terminal-proxy.js';
 import type { TerminalSessions } from './terminal-sessions.js';
@@ -567,6 +569,8 @@ const GUARDED: Route[] = [
   // (`filesOn`) — the table stays the complete list of what exists, the answer says whether this
   // deployment has it. Reads are GET with every parameter in the query string; writes are POST
   // with a `.strict()` body in protocol.ts.
+  // Every one but the machine list and the bookmarks is aimed at exactly one of `topic` or `host`.
+  { method: 'GET', path: '/api/files/hosts', run: filesHosts },
   { method: 'GET', path: '/api/files/list', run: filesList },
   { method: 'GET', path: '/api/files/read', run: filesRead },
   { method: 'GET', path: '/api/files/search', run: filesSearch },
@@ -574,6 +578,8 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/files/create', run: filesCreate },
   { method: 'POST', path: '/api/files/rename', run: filesRename },
   { method: 'POST', path: '/api/files/remove', run: filesRemove },
+  { method: 'GET', path: '/api/files/bookmarks', run: filesBookmarks },
+  { method: 'POST', path: '/api/files/bookmarks', run: filesBookmark },
   // ── The instruction editor (platforms.<id>.instructions) ─────────────────
   // The settings page's list of instruction files, one agent's referenced files, and a read and a
   // write of one of them. 404 while the feature is off, like the file window. No route takes a free
@@ -1878,21 +1884,43 @@ function filesOn(ctx: Ctx): boolean {
   return ctx.instance.files?.enabled === true;
 }
 
-/** `topic` and `path` from a query string, checked by shape. Returns the pair or a reason. */
-function filesQuery(url: URL): { topic: string; path: string } | { error: string } {
-  const topic = url.searchParams.get('topic') ?? '';
-  if (!TOPIC_ID.test(topic)) return { error: 'not a topic id' };
-  const path = url.searchParams.get('path') ?? '';
-  if (path.length > 4096) return { error: 'that path is too long' };
-  return { topic, path };
+/**
+ * Where a request is aimed: exactly one of `topic` (a topic id) or `host` (`local` or a configured
+ * host id), checked by shape. Whether that topic or machine exists is the room's and the daemon's.
+ */
+function filesSelector(topic: string | null | undefined, host: string | null | undefined): FilesSelector | { error: string } {
+  if ((topic == null) === (host == null)) return { error: 'name exactly one of topic and host' };
+  if (topic != null) return TOPIC_ID.test(topic) ? { topic } : { error: 'not a topic id' };
+  return BOOKMARK_HOST.test(host ?? '') ? { host: host as string } : { error: 'not a machine id' };
 }
 
-/** One directory of a topic's machine. */
+/** The selector and `path` from a query string, checked by shape. */
+function filesQuery(url: URL): { sel: FilesSelector; path: string } | { error: string } {
+  const sel = filesSelector(url.searchParams.get('topic'), url.searchParams.get('host'));
+  if ('error' in sel) return sel;
+  const path = url.searchParams.get('path') ?? '';
+  if (path.length > 4096) return { error: 'that path is too long' };
+  return { sel, path };
+}
+
+/** A POST body's selector; the schema already holds it to exactly one. */
+function bodySelector(body: { topic?: string; host?: string }): FilesSelector {
+  return body.topic !== undefined ? { topic: body.topic } : { host: body.host as string };
+}
+
+/** The machines the window can switch between, each with what it reaches there. */
+async function filesHosts({ req, res }: Req, ctx: Ctx): Promise<void> {
+  if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
+  const r = await ctx.room.filesHosts();
+  send(req, res, r.ok ? 200 : 400, r);
+}
+
+/** One directory of a topic's machine, or of a machine. */
 async function filesList({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const q = filesQuery(url);
   if ('error' in q) return send(req, res, 400, q);
-  const r = await ctx.room.filesList(q.topic, q.path);
+  const r = await ctx.room.filesList(q.sel, q.path);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -1902,19 +1930,24 @@ async function filesRead({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   const q = filesQuery(url);
   if ('error' in q) return send(req, res, 400, q);
   const preview = url.searchParams.get('preview') === '1';
-  const r = await ctx.room.filesRead(q.topic, q.path, preview);
+  const r = await ctx.room.filesRead(q.sel, q.path, preview);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
-/** Filename matches, from git where there is a repository and a bounded walk where there is not. */
+/**
+ * Filename matches under `under` (a topic's working directory when absent), from git where there is
+ * a repository and a bounded walk where there is not.
+ */
 async function filesSearch({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
-  const topic = url.searchParams.get('topic') ?? '';
-  if (!TOPIC_ID.test(topic)) return send(req, res, 400, { error: 'not a topic id' });
+  const sel = filesSelector(url.searchParams.get('topic'), url.searchParams.get('host'));
+  if ('error' in sel) return send(req, res, 400, sel);
   const q = (url.searchParams.get('q') ?? '').trim();
   if (!q) return send(req, res, 400, { error: 'a search needs a word to look for' });
   if (q.length > 200) return send(req, res, 400, { error: 'that search is too long' });
-  const r = await ctx.room.filesSearch(topic, q);
+  const under = url.searchParams.get('under') ?? undefined;
+  if (under !== undefined && under.length > 4096) return send(req, res, 400, { error: 'that path is too long' });
+  const r = await ctx.room.filesSearch(sel, q, under);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -1928,7 +1961,7 @@ async function filesWrite({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, FilesWriteRequestSchema);
   if (!parsed) return;
   const r = await ctx.room.filesWrite(
-    parsed.topic,
+    bodySelector(parsed),
     parsed.path,
     parsed.text,
     parsed.force
@@ -1949,7 +1982,7 @@ async function filesCreate({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const parsed = await readBody(req, res, FilesCreateRequestSchema);
   if (!parsed) return;
-  const r = await ctx.room.filesCreate(parsed.topic, parsed.path, parsed.dir === true);
+  const r = await ctx.room.filesCreate(bodySelector(parsed), parsed.path, parsed.dir === true);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -1958,7 +1991,7 @@ async function filesRename({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const parsed = await readBody(req, res, FilesRenameRequestSchema);
   if (!parsed) return;
-  const r = await ctx.room.filesRename(parsed.topic, parsed.from, parsed.to);
+  const r = await ctx.room.filesRename(bodySelector(parsed), parsed.from, parsed.to);
   send(req, res, r.ok ? 200 : 400, r);
 }
 
@@ -1967,7 +2000,27 @@ async function filesRemove({ req, res }: Req, ctx: Ctx): Promise<void> {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
   const parsed = await readBody(req, res, FilesRemoveRequestSchema);
   if (!parsed) return;
-  const r = await ctx.room.filesRemove(parsed.topic, parsed.path);
+  const r = await ctx.room.filesRemove(bodySelector(parsed), parsed.path);
+  send(req, res, r.ok ? 200 : 400, r);
+}
+
+/** The bookmarks, every machine's, as the server keeps them for every device. */
+function filesBookmarks({ req, res }: Req, ctx: Ctx): void {
+  if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
+  send(req, res, 200, ctx.room.filesBookmarks());
+}
+
+/** Add or remove one bookmark; the answer is the whole list after the change. */
+async function filesBookmark({ req, res }: Req, ctx: Ctx): Promise<void> {
+  if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
+  const parsed = await readBody(req, res, FilesBookmarkRequestSchema);
+  if (!parsed) return;
+  const r = ctx.room.filesBookmark({
+    op: parsed.op,
+    host: parsed.host,
+    path: parsed.path,
+    ...(parsed.name !== undefined ? { name: parsed.name } : {}),
+  });
   send(req, res, r.ok ? 200 : 400, r);
 }
 

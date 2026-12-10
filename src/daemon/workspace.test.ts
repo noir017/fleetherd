@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LINK_GRACE_MS, WorkspaceConflictError, localWorkspace, remoteWorkspace, sameContent } from './workspace.js';
+import { LINK_GRACE_MS, WorkspaceConflictError, localWorkspace, remoteWorkspace, sameContent, workspaceOn } from './workspace.js';
 
 describe('localWorkspace', () => {
   let dir: string;
@@ -290,5 +290,14 @@ describe('remoteWorkspace', () => {
     // An extra root is passed through as the fence.
     expect(await ws.remove('/mnt/other/x', '/mnt/other')).toEqual({ removed: true });
     expect(calls.at(-1)).toEqual({ remove: ['/mnt/other/x', '/mnt/other'] });
+  });
+});
+
+describe('workspaceOn', () => {
+  it('names this machine as local, and no machine that is not configured', () => {
+    const here = workspaceOn('local', os.tmpdir());
+    expect(here?.host).toBe('local');
+    expect(here?.root).toBe(os.tmpdir());
+    expect(workspaceOn('not-a-configured-host', '~')).toBeUndefined();
   });
 });

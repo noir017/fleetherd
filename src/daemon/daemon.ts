@@ -461,6 +461,7 @@ export class Daemon {
           killTopicTree: (ref, confirmed) => this.killTopicTree(ref, confirmed),
           promoteTopic: (ref) => this.promoteTopic(ref),
           notifySkillArchived: (skill) => this.notifySkillArchived(skill, 'manual'),
+          hostUp: (hostId) => !this.availability.offline().has(hostId),
         });
       }
       await adapter.start();
