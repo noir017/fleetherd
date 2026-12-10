@@ -3321,13 +3321,60 @@ describe('webui server: terminal', () => {
     // checked against the topic store before ttyd ever sees it.
     const socketPath = path.join(dir, 'ttyd.sock');
     const ttyd = await fakeTtyd(socketPath);
-    const { base, port, topic } = await boot({}, { enabled: true, socket: socketPath });
+    const { base, topic } = await boot({}, { enabled: true, socket: socketPath });
     const cookie = await signIn(base);
 
     expect((await fetch(`${base}/term/?arg=deadbeef`, { headers: { cookie } })).status).toBe(400);
     expect((await fetch(`${base}/term/?arg=${topic}`, { headers: { cookie } })).status).toBe(200);
     // Two args is nobody's legitimate request and would hand the wrapper a second parameter.
     expect((await fetch(`${base}/term/?arg=${topic}&arg=${topic}`, { headers: { cookie } })).status).toBe(400);
+    await ttyd.close();
+  });
+
+  it("takes the file window's Open in terminal args: a topic, a machine and an absolute directory", async () => {
+    const socketPath = path.join(dir, 'ttyd.sock');
+    const ttyd = await fakeTtyd(socketPath);
+    const { base, port, topic } = await boot({}, { enabled: true, socket: socketPath });
+    const cookie = await signIn(base);
+    const status = async (...args: string[]) => {
+      const q = args.map((a) => `arg=${encodeURIComponent(a)}`).join('&');
+      return (await fetch(`${base}/term/?${q}&tab=${topic}%3A2`, { headers: { cookie } })).status;
+    };
+
+    expect(await status(topic)).toBe(200);
+    expect(await status(topic, 'local', '/home/me/projects/app')).toBe(200);
+    expect(await status(topic, 'myhost', '/home/me/my app')).toBe(200);
+    for (const [why, args] of [
+      ['two', [topic, 'local']],
+      ['four', [topic, 'local', '/home/me', 'x']],
+      ['unknown topic', ['deadbeef', 'local', '/home/me']],
+      ['relative dir', [topic, 'local', 'projects/app']],
+      ['dir with a newline', [topic, 'local', '/home/me\nrm -rf /']],
+      ['dir with a NUL', [topic, 'local', '/home/me\u0000x']],
+      ['dir too long', [topic, 'local', `/${'d'.repeat(4096)}`]],
+      ['machine by shape', [topic, '-oProxyCommand=x', '/home/me']],
+    ] as const) {
+      expect(await status(...args), why).toBe(400);
+    }
+
+    const up = await handshake(port, `/term/ws?arg=${topic}&arg=local&arg=${encodeURIComponent('/home/me')}`, {
+      cookie,
+      origin: `http://127.0.0.1:${port}`,
+    });
+    expect(up.status).toBe(101);
+    const bad = await handshake(port, `/term/ws?arg=${topic}&arg=local&arg=relative`, {
+      cookie,
+      origin: `http://127.0.0.1:${port}`,
+    });
+    expect(bad.status).not.toBe(101);
+    await ttyd.close();
+  });
+
+  it('still refuses a handshake whose arg is not a topic', async () => {
+    const socketPath = path.join(dir, 'ttyd.sock');
+    const ttyd = await fakeTtyd(socketPath);
+    const { base, port } = await boot({}, { enabled: true, socket: socketPath });
+    const cookie = await signIn(base);
 
     const bad = await handshake(port, '/term/ws?arg=deadbeef', {
       cookie,
