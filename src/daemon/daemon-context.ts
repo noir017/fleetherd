@@ -2,7 +2,7 @@ import type { Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import type { HistoryStore } from '../history/store.js';
 import type { MessageKind, PlatformAdapter } from '../platform/adapter.js';
-import type { ConversationId } from '../types.js';
+import type { AskCard, ConversationId } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import type { ConversationStore } from './conversation-store.js';
 import type { CrossSessionGuard } from './cross-session.js';
@@ -25,6 +25,8 @@ export interface AskButtonsOptions {
   timeoutNote?: string;
   signal?: AbortSignal;
   kind?: MessageKind;
+  /** The question as data (SendOptions.ask), kept in step with the message until it is settled. */
+  card?: AskCard;
 }
 
 export const RELOAD_POD_TIMEOUT_MS = 20_000;

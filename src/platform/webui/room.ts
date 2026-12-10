@@ -56,6 +56,7 @@ import type {
   AgentCatalog,
   AgentHandoffAction,
   AgentStatus,
+  AskCard,
   BackgroundTasksView,
   ButtonInteraction,
   InboundMessage,
@@ -133,7 +134,14 @@ import type {
   VoiceTranscriber,
 } from '../workbench.js';
 import type { WebuiPlatformConfig } from '../../config/platform-schemas.js';
-import { escapeHtml, renderWebMarkdown, renderWebSubagent, renderWebToolLines, withoutThoughts } from '../web-markdown.js';
+import {
+  escapeHtml,
+  renderWebAsk,
+  renderWebMarkdown,
+  renderWebSubagent,
+  renderWebToolLines,
+  withoutThoughts,
+} from '../web-markdown.js';
 import { BookmarkStore, type BookmarkOp } from './bookmarks.js';
 import { toolGlyph } from './icons.js';
 import type {
@@ -303,7 +311,8 @@ interface Stored {
  * paragraph. Shared by the send path (`index.ts`) and every later edit (`revise`) because a
  * bubble's kind is given once and both ends must render the same way.
  */
-export function webMessageHtml(kind: MessageKind | undefined, text: string): string {
+export function webMessageHtml(kind: MessageKind | undefined, text: string, ask?: AskCard): string {
+  if (ask) return renderWebAsk(ask);
   // Only a tool bubble's glyphs become icons: a report's lines are sub-agent updates, not tools.
   if (kind === 'tools') return renderWebToolLines(text, toolGlyph);
   if (kind === 'subagent') return renderWebSubagent(text, toolGlyph);
@@ -2526,15 +2535,15 @@ export class WebRoom {
     text: string,
     buttons?: ButtonSpec[],
     screen?: SettingsScreen,
-    workdir?: WorkdirScreen,
-    handoff?: AgentHandoffAction
+    more: { workdir?: WorkdirScreen; handoff?: AgentHandoffAction; ask?: AskCard } = {}
   ): void {
+    const { workdir, handoff, ask } = more;
     const room = this.roomOf(topicId);
     const rec = this.mustFind(room, id, 'edit');
     rec.text = text;
     // A tool or report bubble stays one: its kind was given on the send, and every edit after it
     // is the same bubble with another line or another ✓ (see SendOptions in adapter.ts).
-    const html = webMessageHtml(rec.msg.kind, text);
+    const html = webMessageHtml(rec.msg.kind, text, ask);
     rec.msg = { ...rec.msg, html, ...(buttons ? { buttons } : {}) };
     if (screen) {
       rec.msg.settings = screen;
@@ -2557,6 +2566,8 @@ export class WebRoom {
     } else {
       delete rec.msg.handoff;
     }
+    if (ask) rec.msg.ask = ask;
+    else delete rec.msg.ask;
     room.stored.set(id, rec);
     this.enqueue(room, topicId, id);
     this.keep(topicId);

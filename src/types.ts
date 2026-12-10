@@ -285,8 +285,11 @@ export interface AgentPermissionRequest {
    * a decision, so this rides under the title rather than being left in the ACP frame.
    */
   detail?: string;
-  /** The choices the agent offered, in its order. `label` is the button; `optionId` goes back. */
-  options: Array<{ optionId: string; label: string }>;
+  /**
+   * The choices the agent offered, in its order. `label` is the button; `optionId` goes back.
+   * `allows` is ACP's option kind as far as a card's colour needs it (allow_* or reject_*).
+   */
+  options: Array<{ optionId: string; label: string; allows?: boolean }>;
 }
 
 /**
@@ -1093,6 +1096,47 @@ export interface ScheduleCardDiffLine {
   op: 'same' | 'add' | 'del' | 'skip';
   text: string;
 }
+
+/**
+ * A question put to the person — an elicitation round, `fleetherd ask`, or a permission request —
+ * as data, sent beside its text (SendOptions.ask) on its post and on every edit after it. A
+ * platform that draws it (the web UI) shows a card from it; every other platform shows the text.
+ * `options[i]` is the posted button `i`; a multi-select's Done button is the one after the last.
+ * Words are the page's own: the card carries facts, not sentences.
+ */
+export interface AskCard {
+  variant: 'question' | 'permission';
+  /** A question's markdown; a permission request's tool title, already kept from closing a code fence. */
+  prompt: string;
+  /** A permission request's change (diff or command), fenced the same way. */
+  detail?: string;
+  /** Where this round sits in a form of several questions, 1-based. */
+  step?: { n: number; of: number };
+  options: AskCardOption[];
+  multi: boolean;
+  /** A typed reply answers it. */
+  acceptsText: boolean;
+  /** Minutes until a permission request nobody answered is declined. */
+  timeoutMin?: number;
+  state: AskCardState;
+  /** Ticked so far (an open multi-select) or chosen (answered), by option index. */
+  picked?: number[];
+  /** The typed reply that answered it. */
+  typed?: string;
+  /** Why it was called off (`cancelled`), as the gateway said it. */
+  reason?: string;
+  /** Done was tapped with nothing ticked. */
+  emptyDone?: boolean;
+}
+
+export interface AskCardOption {
+  label: string;
+  description?: string;
+  /** A permission request's option: whether picking it lets the call run. */
+  allows?: boolean;
+}
+
+export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'cancelled';
 
 /**
  * One topic in an "end this topic and everything under it" answer, from

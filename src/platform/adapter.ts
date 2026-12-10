@@ -1,6 +1,7 @@
 import type { ConversationAddress } from '../core/conversation.js';
 import type {
   AgentHandoffAction,
+  AskCard,
   ButtonInteraction,
   CommandInteraction,
   InboundMessage,
@@ -269,6 +270,8 @@ export interface SendOptions {
    * `capabilities.scheduleCard`; every other platform shows the text.
    */
   schedule?: ScheduleCard;
+  /** The question this message is, as data (AskCard); a platform that does not draw it shows the text. */
+  ask?: AskCard;
 }
 
 export interface PlatformCapabilities {

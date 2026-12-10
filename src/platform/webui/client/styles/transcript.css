@@ -316,6 +316,60 @@
 /* A finger, not a pointer: the cells keep roughly the height they had as loose buttons, and the
    gap between two choices is what a near miss lands in. */
 @media(hover:none){.btns{--gap:6px}.btns button{padding:8px 10px}.btns .nav button{padding:7px 14px}}
+/* A question put to the person (markup.ts askCard), an elicitation, `fleetherd ask` or a permission
+   request. Amber while it waits — the colour the topic list gives a topic that is waiting on you —
+   and quiet once settled: what was chosen stays, what was not goes. */
+.ask{max-width:640px;border:1px solid var(--fh-line);border-left:3px solid var(--fh-warn);border-radius:var(--fh-radius-card);background:var(--fh-bg-side);padding:9px 12px 10px;font-size:var(--fh-fs-sm);line-height:1.5}
+.ask:not([data-st="open"]){border-left-color:var(--fh-input-line)}
+.ask-h{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:var(--fh-fs-xs);color:var(--fh-fg-dim)}
+.ask-ic{display:inline-flex;color:var(--fh-warn)}
+.ask:not([data-st="open"]) .ask-ic{color:var(--fh-fg-dim)}
+.ask-ic .ic{width:15px;height:15px}
+.ask-t{font-weight:600;color:var(--fh-fg)}
+.ask-step{padding:0 6px;border-radius:var(--fh-radius-pill);background:var(--fh-btn2);color:var(--fh-fg);font-variant-numeric:tabular-nums;line-height:1.6}
+.ask-st{margin-left:auto;padding:1px 7px;border-radius:3px;white-space:nowrap;background:var(--warn-tint-2);color:var(--fh-warn)}
+.ask[data-st="answered"] .ask-st{background:var(--fh-ok-bg);color:var(--fh-ok)}
+.ask:not([data-st="open"]):not([data-st="answered"]) .ask-st{background:var(--fh-hover);color:var(--fh-fg-dim)}
+.ask-q{font-size:var(--fh-fs-body);color:var(--fh-fg-hi)}
+.ask:not([data-st="open"]):not([data-st="answered"]) .ask-q{color:var(--fh-fg)}
+.ask-q>:first-child{margin-top:0}
+.ask-q>:last-child{margin-bottom:0}
+.ask-os{display:flex;flex-direction:column;gap:4px;margin-top:10px}
+.ask-os.row{flex-direction:row;flex-wrap:wrap;gap:6px}
+.ask-o{display:flex;align-items:flex-start;gap:8px;width:100%;min-width:0;padding:7px 10px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-card);background:var(--fh-bg);color:var(--fh-fg);text-align:left;font:inherit;line-height:1.45;transition:border-color .12s,background .12s}
+.ask-os.row .ask-o{width:auto;padding:5px 14px}
+button.ask-o{cursor:pointer}
+button.ask-o:not(.on):hover:not(:disabled){border-color:var(--fh-accent);background:var(--fh-hover)}
+button.ask-o.on{border-color:var(--fh-accent);background:var(--fh-own-m)}
+button.ask-o.allow{border-color:var(--fh-accent);background:var(--fh-accent);color:var(--fh-on-accent)}
+button.ask-o.allow:hover:not(:disabled){border-color:var(--fh-accent-hover);background:var(--fh-accent-hover)}
+button.ask-o.deny:hover:not(:disabled){border-color:var(--fh-err)}
+.ask .busy,.ask button:disabled.busy{opacity:1;border-color:var(--fh-accent)}
+.ask-mk{display:inline-flex;flex:none;margin-top:1px;color:var(--fh-fg-dim)}
+.ask-mk .ic{width:16px;height:16px}
+.ask-o.on .ask-mk{color:var(--fh-accent)}
+.ask-ot{display:flex;flex-direction:column;gap:1px;min-width:0}
+.ask-l{font-weight:600;color:var(--fh-fg-hi);overflow-wrap:anywhere}
+.ask-o.allow .ask-l{color:inherit}
+.ask-d{font-size:var(--fh-fs-xs);font-weight:400;color:var(--fh-fg-dim);overflow-wrap:anywhere}
+/* Settled: the choice as a line under the question, not a button that looks like it still takes a tap. */
+.ask:not([data-st="open"]) .ask-o{padding:2px 0;border:0;background:none}
+.ask:not([data-st="open"]) .ask-os{margin-top:8px}
+.ask:not([data-st="open"]) .ask-os.row{gap:2px 16px}
+.ask[data-st="answered"] .ask-mk{color:var(--fh-ok)}
+.ask[data-st="answered"] .ask-o.deny .ask-mk{color:var(--fh-err)}
+.ask:not([data-st="open"]):not([data-st="answered"]) .ask-os{opacity:.6}
+.ask:not([data-st="open"]):not([data-st="answered"]) .ask-l{font-weight:400}
+.ask-typed{margin-top:8px;padding:2px 0 2px 10px;border-left:2px solid var(--fh-accent);color:var(--fh-fg-hi);white-space:pre-wrap;overflow-wrap:anywhere}
+.ask-f{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:8px;font-size:var(--fh-fs-xs);color:var(--fh-fg-dim)}
+.ask-n{flex:1 1 12em;min-width:0}
+.ask-n:empty{display:none}
+.ask-warn{color:var(--fh-warn)}
+.ask-done{margin-left:auto;padding:4px 16px;border:1px solid var(--fh-accent);border-radius:var(--fh-radius-ctrl);background:var(--fh-accent);color:var(--fh-on-accent);font:inherit;font-size:var(--fh-fs-sm);cursor:pointer}
+.ask-done:hover:not(:disabled){border-color:var(--fh-accent-hover);background:var(--fh-accent-hover)}
+.ask-done.empty{border-color:var(--fh-input-line);background:var(--fh-btn2);color:var(--fh-fg)}
+.ask-done.empty:hover:not(:disabled){background:var(--fh-btn2-hover)}
+@media(hover:none){.ask-o{padding:10px 12px}.ask-os.row .ask-o{padding:8px 18px}.ask-done{padding:8px 18px}}
 /* Interactive directory browser for `/cd` and post-`/agent` placement (`WorkdirScreen`). */
 .wd-picker{margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden;font-size:var(--fh-fs-ui)}
 .wd-head{padding:11px 14px 9px;border-bottom:1px solid var(--line)}

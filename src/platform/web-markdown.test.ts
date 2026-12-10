@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import {
+  renderWebAsk,
   renderWebMarkdown,
   renderWebScheduleCard,
   renderWebSubagent,
@@ -11,7 +12,7 @@ import {
   SCHEDULE_DIFF_LINES,
   SCHEDULE_FOLD_LINES,
 } from './web-markdown.js';
-import type { ScheduleCard } from '../types.js';
+import type { AskCard, ScheduleCard } from '../types.js';
 import { thoughtBlock } from '../core/tool-renderer.js';
 import { formatDuration, subagentHeader } from '../core/tool-renderer.js';
 import { icon } from './webui/icons.js';
@@ -446,6 +447,20 @@ describe('web-markdown: a subagent card', () => {
     const html = renderWebSubagent(subagentHeader('<img src=x onerror=alert(1)> "q"'));
     expect(html).not.toContain('<img');
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt; &quot;q&quot;</div>');
+  });
+});
+
+describe('web-markdown: a question\'s card', () => {
+  const base: AskCard = { variant: 'question', prompt: '', options: [], multi: false, acceptsText: false, state: 'open' };
+
+  it('is the question alone, as markdown', () => {
+    expect(renderWebAsk({ ...base, prompt: 'Use **pgvector**?' })).toBe('<p>Use <strong>pgvector</strong>?</p>');
+  });
+
+  it('shows a permission request\'s tool and change as code, escaped', () => {
+    const html = renderWebAsk({ ...base, variant: 'permission', prompt: 'Bash: echo <b>', detail: '- a\n+ b' });
+    expect(html).toBe(`${cb('', 'Bash: echo &lt;b&gt;')}${cb('', '- a\n+ b')}`);
+    expect(renderWebAsk({ ...base, variant: 'permission', prompt: 'npm test' })).toBe(cb('', 'npm test'));
   });
 });
 

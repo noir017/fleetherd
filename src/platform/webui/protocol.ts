@@ -22,6 +22,7 @@ import type {
   AgentCatalog,
   AgentHandoffAction,
   AgentStatus,
+  AskCard,
   BackgroundTasksView,
   OfflineMachine,
   PendingQueueItem,
@@ -915,6 +916,12 @@ export interface WebMessage {
   workdir?: WorkdirScreen;
   /** Structured handoff action attached to a refused agent switch so the page can open a new topic with an unsent draft. */
   handoff?: AgentHandoffAction;
+  /**
+   * The question this message is (SendOptions.ask), drawn as a card around `html` — which is then
+   * the question alone (web-markdown.ts renderWebAsk), not the text other platforms get. Kept
+   * after it is settled and across a restart: an answered question is still read as one.
+   */
+  ask?: AskCard;
   /** Lifecycle reactions currently on this message (👀 / ✅ / ❌). Empty, never absent, for the same reason. */
   reactions: string[];
   /**

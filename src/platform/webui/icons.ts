@@ -114,6 +114,9 @@ const PATHS = {
     '<path d="M7 7.5h.01M7 16.5h.01"/>',
   // The file window's places: a map marker.
   mapPin: '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
+  // An agent's question card (transcript markup.ts askCard).
+  question:
+    '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><circle cx="12" cy="16.9" r="1" fill="currentColor" stroke="none"/>',
   // The status line's permission switch, in place of the word "Permissions".
   shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.9 7.5-9.5V6z"/>',
   // The status line's reasoning-effort switch, in place of the word "Effort": a dial and its needle.
