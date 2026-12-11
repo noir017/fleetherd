@@ -75,6 +75,8 @@ export interface TopicsPluginDeps {
   readonly offTitle?: (host: string) => string;
   readonly onSelectTopic?: (id: string) => void;
   readonly canOpenInNewTab?: () => boolean;
+  readonly canOpenInNewWindow?: () => boolean;
+  readonly onOpenInNewWindow?: (id: string) => void;
   readonly onCreateTopic?: () => void | Promise<unknown>;
   readonly onStarTopic?: (id: string, nextStarred: boolean) => void | Promise<void>;
   readonly onCopyTopicRef?: (id: string) => void | Promise<void>;
@@ -886,6 +888,19 @@ function registerTopicMenus(rt: TopicsRuntime, bucket: DisposableStore): void {
       run: (target) => {
         if (!isTopicTarget(target)) return;
         rt.ctx.editors.open('topic', { topicId: target.id }, { preview: false });
+      },
+    },
+    {
+      id: 'topics.openInNewWindow',
+      label: tr('topics.openInNewWindow'),
+      icon: 'popOut',
+      title: tr('topics.openInNewWindowTitle'),
+      group: '1_primary',
+      order: 45,
+      when: (target) =>
+        isTopicTarget(target) && Boolean(rt.deps.onOpenInNewWindow) && (rt.deps.canOpenInNewWindow?.() ?? true),
+      run: (target) => {
+        if (isTopicTarget(target)) rt.deps.onOpenInNewWindow?.(target.id);
       },
     },
     {

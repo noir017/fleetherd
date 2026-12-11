@@ -55,6 +55,8 @@ export interface TopicPluginDeps {
   readonly getMessageMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly onCopyRef?: (topicId: string) => void;
   readonly onForkTopic?: (topicId: string) => void;
+  readonly canOpenInNewWindow?: () => boolean;
+  readonly onOpenInNewWindow?: (topicId: string) => void;
   readonly onRewindTopic?: (topicId: string, turn: number) => void;
   readonly onPromoteTopic?: (topicId: string) => void | Promise<void>;
   readonly onKillAgent?: (topicId: string) => void;
@@ -147,6 +149,20 @@ function registerTopicMenus(ctx: PluginContext, deps: TopicPluginDeps, instanceI
       const topic = asTopicInfo(target);
       if (!topic) return;
       void ctx.commands.execute(TOPIC_COMMANDS.copyRef, topic.id);
+    },
+  });
+
+  ctx.menus.register('topic.title', {
+    id: 'topic.title.openInNewWindow',
+    label: tr('topics.openInNewWindow'),
+    icon: 'popOut',
+    title: tr('topics.openInNewWindowTitle'),
+    group: '1_info',
+    order: 20,
+    when: (target) => Boolean(asTopicInfo(target) && deps.onOpenInNewWindow && (deps.canOpenInNewWindow?.() ?? true)),
+    run: (target) => {
+      const topic = asTopicInfo(target);
+      if (topic) deps.onOpenInNewWindow?.(topic.id);
     },
   });
 

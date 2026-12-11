@@ -12,7 +12,7 @@ import type { ContributionRegistry } from '../plugins/registry.js';
 import type { CommandRegistry } from '../services/commands.js';
 import type { KeybindingService } from '../services/keybindings.js';
 import type { OverlayManager } from '../services/overlays.js';
-import { StorageService } from '../services/storage.js';
+import { memoryStorageBackend, StorageService } from '../services/storage.js';
 import type { DockEngine, LayoutState, PanelRef, PartId } from './contracts.js';
 import { DynamicDockEngine, MAIN_GROUP_ID } from './dock/engine.js';
 import {
@@ -69,6 +69,12 @@ function isPartId(value: string): value is PartId {
   return value === 'sidebar' || value === 'secondary' || value === 'panel';
 }
 
+// The shell's storage holds only its layout; a topic's own window keeps that in memory.
+function layoutStorage(options: WorkbenchShellOptions): StorageService {
+  if (options.solo) return new StorageService('', memoryStorageBackend());
+  return options.storage ?? new StorageService();
+}
+
 function createRegistryCommandAdapter(registry: ContributionRegistry): CommandRegistry {
   return {
     register: (id, run, meta) => registry.registerCommand(id, run, meta),
@@ -95,6 +101,11 @@ export interface WorkbenchShellOptions {
   readonly resolveIcon?: (name: string) => string;
   readonly initialWidth?: number;
   readonly initialHeight?: number;
+  /**
+   * A topic's own window (solo-window.ts): the editor area alone — no activity bars, primary side
+   * bar or status bar — and a layout kept in memory, because the saved one is the main window's.
+   */
+  readonly solo?: boolean;
 }
 
 export interface OpenEditorRequest extends OpenEditorOptions {
@@ -143,6 +154,7 @@ export class WorkbenchShell implements Disposable {
   private readonly _notifyCallback?: (message: string) => void;
   private readonly _autoSaveLayout: boolean;
   private readonly _resolveIcon?: (name: string) => string;
+  private readonly _solo: boolean;
   private readonly _desktopShell: HTMLElement;
   private readonly _workspaceEl: HTMLElement;
   private readonly _centerEl: HTMLElement;
@@ -248,7 +260,8 @@ export class WorkbenchShell implements Disposable {
     this.root = options.root;
     this._doc = options.doc ?? options.root.ownerDocument;
     this._win = options.win ?? this._doc.defaultView;
-    this._storage = options.storage ?? new StorageService();
+    this._solo = options.solo ?? false;
+    this._storage = layoutStorage(options);
     this._overlays = options.overlays;
     this._notifyCallback = options.notify;
     this._autoSaveLayout = options.autoSaveLayout ?? true;
@@ -352,7 +365,7 @@ export class WorkbenchShell implements Disposable {
       allowSplit: this._mode === 'desktop',
       alwaysShowTabs: true,
       initialVisible: {
-        sidebar: this._mode === 'desktop',
+        sidebar: !this._solo && this._mode === 'desktop',
       },
       resolveIcon: this._resolveIcon,
       renderGroupHeaderEnd: (head, groupId) => this._renderGroupHeaderEnd(head, groupId),
@@ -387,6 +400,7 @@ export class WorkbenchShell implements Disposable {
       this._backdrop,
     );
     this.root.classList.add('wb-root');
+    this.root.classList.toggle('wb-solo', this._solo);
     this.root.replaceChildren(this._desktopShell);
 
     this._loadInitialSavedLayout();
@@ -510,6 +524,15 @@ export class WorkbenchShell implements Disposable {
     return this._mode;
   }
 
+  isSolo(): boolean {
+    return this._solo;
+  }
+
+  /** A short line at the bottom of the window, or the host's own notifier when it gave one. */
+  notify(message: string): void {
+    this._notify(message);
+  }
+
   setMobileMoreState(next: MobileMoreState): void {
     this._morePanel.setState(next);
   }
@@ -555,6 +578,7 @@ export class WorkbenchShell implements Disposable {
 
   /** Activities whose view was moved into the bottom panel: on a phone nothing else leads to them. */
   panelActivities(): readonly SideActivity[] {
+    if (this._solo) return [];
     return this.activityBar
       .getItems()
       .filter((item) => this.viewPart(item.view) === 'panel')
@@ -563,7 +587,7 @@ export class WorkbenchShell implements Disposable {
 
   /** What a phone's one way to the right side shows, as the desktop's corner toggle does; none when nothing lives there. */
   secondaryToggleState(): SecondaryToggleState | undefined {
-    if (this.secondaryActivityBar.getShownItems().length === 0) return undefined;
+    if (this._solo || this.secondaryActivityBar.getShownItems().length === 0) return undefined;
     return { open: this.dock.isPartVisible('secondary'), badge: this._secondaryBarHasBadge() };
   }
 
@@ -575,7 +599,7 @@ export class WorkbenchShell implements Disposable {
 
   /** The right activity bar shows only with the secondary side bar, never alone; a phone never shows it. */
   isSecondaryActivityBarShown(): boolean {
-    return this._mode !== 'mobile' && this.dock.isPartVisible('secondary') && this.secondaryActivityBar.getShownItems().length > 0;
+    return !this._solo && this._mode !== 'mobile' && this.dock.isPartVisible('secondary') && this.secondaryActivityBar.getShownItems().length > 0;
   }
 
   /** Opens the right side on the view it last showed (else its bar's first), or closes it. */
@@ -591,6 +615,7 @@ export class WorkbenchShell implements Disposable {
 
   setPartVisible(part: PartId, visible: boolean): void {
     if (part === 'sidebar') {
+      if (this._solo && visible) return;
       this._sidebarAutoCollapsed = false;
       this.dock.setPartVisible('sidebar', visible);
       if (isDrawerMode(this._mode) && visible) {
@@ -689,7 +714,7 @@ export class WorkbenchShell implements Disposable {
       this.dock.exitMaximized();
       this._collapseExtraGroups();
       this._restoreDefaultViewParts();
-      this.dock.setPartVisible('sidebar', true);
+      this.dock.setPartVisible('sidebar', !this._solo);
       this.dock.setPartVisible('secondary', false);
       this.dock.setPartVisible('panel', false);
       this._syncLayout();
@@ -1125,7 +1150,7 @@ export class WorkbenchShell implements Disposable {
   }
 
   private _activityBarsWidth(): number {
-    if (this._mode === 'mobile') return 0;
+    if (this._solo || this._mode === 'mobile') return 0;
     return this.isSecondaryActivityBarShown() ? 2 * ACTIVITY_BAR_WIDTH : ACTIVITY_BAR_WIDTH;
   }
 
@@ -1172,7 +1197,7 @@ export class WorkbenchShell implements Disposable {
       const drawer = isDrawerMode(this._mode);
       const rightBar = this.isSecondaryActivityBarShown();
       const workW = Math.max(0, this._width - this._activityBarsWidth());
-      const workH = mobile ? this._height : Math.max(0, this._height - STATUS_BAR_HEIGHT);
+      const workH = mobile || this._solo ? this._height : Math.max(0, this._height - STATUS_BAR_HEIGHT);
 
       if (drawer) {
         this._splitView.setPaneVisible('sidebar', false, false);
@@ -1195,17 +1220,12 @@ export class WorkbenchShell implements Disposable {
 
       this._desktopShell.classList.toggle('is-sidebar-open', drawer && sbVisible);
       this._desktopShell.classList.toggle('is-secondary-open', drawer && secVisible);
-      const groups = this.dock.getGroups();
-      const singleTopic =
-        mobile &&
-        groups.length === 1 &&
-        groups[0]!.size === 1 &&
-        this.dock.getActiveGroupPanel() === 'topic:active';
-      this._desktopShell.classList.toggle('is-single-topic', singleTopic);
+      this._desktopShell.classList.toggle('is-single-topic', this._isSingleTopic());
       this.mobileTabBar.element.hidden = !mobile;
       this.secondaryTabBar.element.hidden = !mobile || this.secondaryTabBar.getTabs().length < 2;
       this._desktopShell.classList.toggle('has-secondary-bar', rightBar);
       this.secondaryActivityBar.element.hidden = !rightBar;
+      this.activityBar.element.hidden = this._solo;
       this.activityBar.element.inert = mobile;
       this.secondaryActivityBar.element.inert = mobile;
       this.sidebar.element.inert = mobile && !sbVisible;
@@ -1216,6 +1236,13 @@ export class WorkbenchShell implements Disposable {
     } finally {
       this._syncingLayout = false;
     }
+  }
+
+  /** The main topic editor alone in the editor area: a phone and a topic's own window drop its tab strip. */
+  private _isSingleTopic(): boolean {
+    if (this._mode !== 'mobile' && !this._solo) return false;
+    const groups = this.dock.getGroups();
+    return groups.length === 1 && groups[0]!.size === 1 && this.dock.getActiveGroupPanel() === 'topic:active';
   }
 
   private _syncActivityBars(secVisible: boolean): void {
@@ -1236,7 +1263,7 @@ export class WorkbenchShell implements Disposable {
 
   private _renderGroupHeaderEnd(head: HTMLElement, groupId: string): void {
     // Groups draw their first header while the dock is still being built.
-    if (!this._dockReady) return;
+    if (!this._dockReady || this._solo) return;
     this._renderGroupSideButtons(head);
     if (groupId === this._cornerGroupId() && !this.isSecondaryActivityBarShown()) this._renderSecondaryBarToggle(head);
   }

@@ -1,31 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { type StorageLike, StorageService } from './storage.js';
-
-function makeMemoryStorage(): StorageLike {
-  const map = new Map<string, string>();
-  return {
-    get length() {
-      return map.size;
-    },
-    key(index: number) {
-      return [...map.keys()][index] ?? null;
-    },
-    getItem(k: string) {
-      return map.has(k) ? map.get(k)! : null;
-    },
-    setItem(k: string, v: string) {
-      map.set(k, v);
-    },
-    removeItem(k: string) {
-      map.delete(k);
-    },
-  };
-}
+import { memoryStorageBackend, type StorageLike, StorageService } from './storage.js';
 
 describe('services/storage', () => {
   it('stores raw and JSON values with prefix isolation', () => {
-    const backend = makeMemoryStorage();
+    const backend = memoryStorageBackend();
     const root = new StorageService('fh:', backend);
     const pluginA = root.scope('plugin-a');
     const pluginB = root.scope('plugin-b');
@@ -43,7 +22,7 @@ describe('services/storage', () => {
   });
 
   it('handles corrupt JSON and throwing storage safely', () => {
-    const backend = makeMemoryStorage();
+    const backend = memoryStorageBackend();
     backend.setItem('k:bad', '{not-json');
     const store = new StorageService('k:', backend);
     expect(store.getJson('bad')).toBeUndefined();
