@@ -6,6 +6,24 @@ export interface StorageLike {
   readonly length?: number;
 }
 
+/** A backend that lives as long as the page: what is written is read back, and nothing reaches localStorage. */
+export function memoryStorageBackend(): StorageLike {
+  const items = new Map<string, string>();
+  return {
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => {
+      items.set(key, String(value));
+    },
+    removeItem: (key) => {
+      items.delete(key);
+    },
+    key: (index) => [...items.keys()][index] ?? null,
+    get length() {
+      return items.size;
+    },
+  };
+}
+
 function defaultStorage(): StorageLike | null {
   try {
     return typeof localStorage !== 'undefined' ? localStorage : null;

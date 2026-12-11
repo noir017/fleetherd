@@ -148,6 +148,8 @@ const PATHS = {
   bulb:
     '<path d="M9 17.5h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2v1.5h5V16c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>',
   expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',
+  // A topic opened in a window of its own: a window with an arrow leaving its corner.
+  popOut: '<path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   send: '<path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/>',
 } as const;
 

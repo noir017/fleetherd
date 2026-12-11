@@ -724,6 +724,72 @@ describe('workbench/shell', () => {
     commands.dispose();
   });
 
+  it("shows a topic's own window as the editor area alone, and never reads or writes the main window's layout", async () => {
+    const storage = makeMemoryStorage();
+    const register = (shell: WorkbenchShell): void => {
+      shell.views.register({ id: 'topics', title: 'Topics', part: 'sidebar', component: () => makePanel('topics') });
+      shell.activity.register({ id: 'topics', title: 'Topics', icon: 'chat', view: 'topics', order: 10 });
+      shell.views.register({ id: 'notes', title: 'Notes', part: 'secondary', component: () => makePanel('notes') });
+      shell.activity.register({ id: 'notes', title: 'Notes', icon: 'note', view: 'notes', order: 20 });
+      shell.editors.register({ kind: 'topic', title: () => 'Topic', component: () => makePanel('topic-editor') });
+      shell.tools.register({
+        id: 'changes',
+        title: 'Changes',
+        icon: 'diff',
+        defaultPart: 'secondary',
+        available: () => true,
+        component: () => makePanel('changes'),
+      });
+    };
+
+    const main = new WorkbenchShell({ root: document.createElement('div'), storage, initialWidth: 1440, initialHeight: 900 });
+    register(main);
+    main.views.reveal('topics');
+    main.editors.open('topic', { topicId: 't1' }, { id: 'topic:active' });
+    main.editors.open('topic', { topicId: 't2' }, { id: 'ed:t2', position: { group: main.dock.getActiveGroupId()!, direction: 'right' } });
+    expect(main.dock.getGroups().length).toBe(2);
+    const saved = storage.getRaw(LAYOUT_STORAGE_KEY);
+    expect(saved).not.toBeNull();
+    main.dispose();
+
+    const commands = new CommandRegistry();
+    const root = document.createElement('div');
+    const solo = new WorkbenchShell({ root, storage, commands, solo: true, initialWidth: 1440, initialHeight: 900 });
+    register(solo);
+    expect(solo.restoreLayout()).toBe(false);
+    solo.views.reveal('topics');
+    solo.editors.open('topic', { topicId: 't1' }, { id: 'topic:active' });
+
+    expect(solo.isSolo()).toBe(true);
+    expect(root.classList.contains('wb-solo')).toBe(true);
+    expect(solo.dock.getGroups().length).toBe(1);
+    expect(solo.isPartVisible('sidebar')).toBe(false);
+    expect(solo.activityBar.element.hidden).toBe(true);
+    expect(solo.secondaryActivityBar.element.hidden).toBe(true);
+    expect(solo.secondaryToggleState()).toBeUndefined();
+    expect(root.querySelector('.wb-group-bar-toggle')).toBeNull();
+    expect(root.querySelector('.wb-shell')!.classList.contains('is-single-topic')).toBe(true);
+
+    solo.setPartVisible('sidebar', true);
+    await commands.execute(LAYOUT_COMMAND_IDS.toggleSidebar);
+    expect(solo.isPartVisible('sidebar')).toBe(false);
+
+    // The topic's own tools still open beside it.
+    solo.tools.open('changes', { topicId: 't1' });
+    expect(solo.isPartVisible('secondary')).toBe(true);
+    expect(solo.secondaryActivityBar.element.hidden).toBe(true);
+
+    solo.editors.open('topic', { topicId: 't1' }, { id: 'ed:t1b', position: { group: solo.dock.getActiveGroupId()!, direction: 'right' } });
+    expect(solo.dock.getGroups().length).toBe(2);
+    expect(root.querySelector('.wb-shell')!.classList.contains('is-single-topic')).toBe(false);
+    solo.resetLayout();
+    expect(solo.isPartVisible('sidebar')).toBe(false);
+    expect(storage.getRaw(LAYOUT_STORAGE_KEY)).toBe(saved);
+
+    solo.dispose();
+    commands.dispose();
+  });
+
   it('enforces tablet mode (<1024px) by disabling splits, collapsing split groups, and keeping tab ordering', async () => {
     const notices: string[] = [];
     const commands = new CommandRegistry();

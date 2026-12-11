@@ -61,6 +61,7 @@ import {
   type StreamEventPayload,
 } from './services/stream.js';
 import { mountWorkbench, type WorkbenchShell } from './workbench/shell.js';
+import { isSoloWindow, openSoloWindow, soloWindowTitle } from './workbench/solo-window.js';
 
 const READER_OPEN_COMMAND = 'reader.open';
 const READER_OPEN_IMAGE_COMMAND = 'reader.openImage';
@@ -1246,6 +1247,8 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       unreadOf: (t) => rt.readsService.unreadOf(t),
       needsRead: (t) => rt.readsService.needsRead(t),
       canOpenInNewTab: () => shell.getMode() === 'desktop',
+      canOpenInNewWindow: () => canOpenTopicWindow(shell),
+      onOpenInNewWindow: (id) => openTopicWindow(rt, id),
       onCreateTopic: () => createTopic(rt),
       prefetchDeps: {
         isDbAvailable: () => rt.cacheService.isDbAvailable(),
@@ -1312,6 +1315,8 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
         shell.toggleSecondarySide();
       },
       onForkTopic: (id) => void forkTopic(rt, id),
+      canOpenInNewWindow: () => canOpenTopicWindow(shell),
+      onOpenInNewWindow: (id) => openTopicWindow(rt, id),
       onRewindTopic: (id, turn) => void rewindTopic(rt, id, turn),
       onPromoteTopic: (id) => {
         void post('api/topics/promote', { topic: id }, 0);
@@ -2239,6 +2244,24 @@ function wireMobileMore(rt: AppRuntime): void {
   sync();
 }
 
+function openTopicWindow(rt: AppRuntime, topicId: string): void {
+  if (!openSoloWindow(window, topicId)) rt.shell.notify(tr('topics.windowBlocked'));
+}
+
+function canOpenTopicWindow(shell: WorkbenchShell): boolean {
+  return !shell.isSolo() && shell.getMode() === 'desktop';
+}
+
+function wireSoloTitle(rt: AppRuntime): void {
+  if (!rt.shell.isSolo()) return;
+  const pageTitle = document.title;
+  const sync = (): void => {
+    document.title = soloWindowTitle(topicById(rt.state, rt.state.topic)?.title ?? '', pageTitle);
+  };
+  rt.events.on('topic.list', sync);
+  rt.events.on('topic.active', sync);
+}
+
 function wireLoginGate(rt: AppRuntime): void {
   rt.gateForm?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -2321,6 +2344,7 @@ function bootstrap(): void {
     storage,
     registry,
     resolveIcon: (name) => icons.icon[name] ?? '',
+    solo: isSoloWindow(location.search),
   });
   if (!shell) throw new Error('Failed to mount WorkbenchShell');
 
@@ -2396,6 +2420,7 @@ function bootstrap(): void {
   void pluginManager.activateAll().then(() => finishBootstrap(rt));
   wireShellEventsAndLocale(rt);
   wireSideViewButtons(rt);
+  wireSoloTitle(rt);
 
   commands.register('workbench.resetLayout', () => shell.resetLayout(), { title: 'Reset Layout' });
   commands.register('workbench.toggleTerminal', () => void commands.execute(TERMINAL_TOGGLE_COMMAND));

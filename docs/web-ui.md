@@ -83,6 +83,15 @@ Terminal, Reader, and Status):
   status, pending queue, unsent/outbox retries, and scroll position stay independent per editor,
   focus chooses where keyboard shortcuts and global commands apply, every visible topic counts as
   seen, and pinned tabs restore after a reload. Tablet and mobile remain single-topic.
+- **A topic in a window of its own**: on desktop, **Open in new window** — on a topic's row menu,
+  or on the open topic's own **⋯** menu — opens that topic in a separate browser window (a second
+  monitor, or beside your editor under a tiling window manager). The window shows the topic and
+  nothing else: no activity bars, topic list or status bar, its own tools (changes, files,
+  terminal) still opening beside it. Its title starts with the topic's, so the task bar names it.
+  Asking again for the same topic brings that window forward instead of opening another. It keeps
+  its layout to itself, so the main window's saved layout is never changed by it. The address is
+  the page's own with `&solo=1` added (`?t=<topic>&solo=1`), so it can be bookmarked or reopened by
+  hand. A browser that blocks pop-ups says so at the bottom of the window; allow them for this site.
 - **Layout keyboard shortcuts**: `Ctrl/Cmd+\` splits the active editor right; `Ctrl/Cmd+1`,
   `Ctrl/Cmd+2`, and `Ctrl/Cmd+3` focus editor groups 1–3; `Ctrl/Cmd+B` toggles the primary sidebar;
   `Ctrl/Cmd+Alt+B` toggles the secondary sidebar; `Ctrl/Cmd+J` toggles the bottom panel. The

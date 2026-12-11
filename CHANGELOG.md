@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **A web UI topic can open in a browser window of its own.** Side-by-side topics already fit in one
+  window through tabs and splits, but a second monitor, or a tiling window manager putting a topic
+  beside an editor, needs a separate window, and opening the page's address in one gave a second
+  whole workbench whose saved layout then overwrote the main window's. **Open in new window**, on a
+  topic's row menu and on the open topic's own **⋯** menu (desktop widths, like **Open in new
+  tab**), opens `?t=<topic>&solo=1`: the topic alone — no activity bars, topic list or status bar,
+  its own tools still opening beside it — under a window title that starts with the topic's, and
+  with a layout kept in memory, so the main window's is never read or written. Asking again for the
+  same topic brings that window forward rather than opening or reloading another. There is no
+  modifier-click for it: `Shift`-click in the topic list already selects a range.
+
 ## [3.83.0] - 2026-12-10
 
 ### Added

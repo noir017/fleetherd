@@ -40,6 +40,7 @@ export const DEFAULT_TOPIC_ICONS: TopicIcons = {
   dot: icon('dot'),
   globe: icon('globe'),
   expand: icon('expand'),
+  popOut: icon('popOut'),
   activity: icon('activity'),
 };
 

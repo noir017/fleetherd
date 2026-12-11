@@ -1344,3 +1344,39 @@
   background: var(--fh-btn2);
   color: var(--fh-fg-dim);
 }
+
+/* A topic's own window (workbench/solo-window.ts): the editor area alone, at every width. */
+.wb-root.wb-solo .wb-shell {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.wb-root.wb-solo .wb-workspace {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.wb-root.wb-solo .wb-drawer-backdrop {
+  inset: 0;
+}
+
+.wb-root.wb-solo .wb-activity-bar,
+.wb-root.wb-solo .wb-status-bar,
+.wb-root.wb-solo .wb-sidebar,
+.wb-root.wb-solo .wb-topic-menu,
+.wb-root.wb-solo .wb-group-mobile-menu,
+.wb-root.wb-solo .wb-shell.is-single-topic .wb-group-head {
+  display: none !important;
+}
+
+/* At a phone's width there is no ☰ to start the header, and no topic row whose menu holds the
+   topic's actions, so the header keeps its ⋯ and the title keeps the transcript's edge. */
+.wb-root.wb-solo[data-wb-mode="mobile"] .wb-topic-header {
+  padding-left: 16px;
+}
+
+.wb-root.wb-solo[data-wb-mode="mobile"] .wb-topic-more:not([hidden]) {
+  display: grid;
+  width: 44px;
+  height: 44px;
+}
