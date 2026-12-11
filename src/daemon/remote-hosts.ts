@@ -7,7 +7,8 @@ import type { AgentDef, Config, HostDef } from '../config/schema.js';
 import { configDir } from '../config/load.js';
 import { commandHint, isBridgedCommand } from '../ipc/commands.js';
 import { packageVersion, remoteBinary, sshTransport } from '../remote/binaries.js';
-import { RemoteHost, type CliBridge, type CliSession } from '../remote/host.js';
+import type { RemoteArch, RemoteBinary, Transport } from '../remote/connection.js';
+import { RemoteHost, type CliBridge, type CliSession, type HostHandover } from '../remote/host.js';
 import { selfInvocation } from './reverse-cli-shim.js';
 import { defaultIdentityFile, defaultKnownHostsFile, expandLocalHome } from './ssh-identity.js';
 import { envOf } from '../legacy-name.js';
@@ -51,16 +52,43 @@ export type InProcessMcp = (
   io: Parameters<CliBridge>[1]
 ) => CliSession;
 
+export interface HostReach {
+  transport(def: HostDef): Transport;
+  binary(arch: RemoteArch): RemoteBinary | undefined;
+}
+
+/** One host as a restart leaves it (daemon/handover.ts): the entry it was reached by, and its state. */
+export interface HandedOverHost {
+  /** hostKey of the entry: a host whose address or key changed meanwhile starts fresh. */
+  key: string;
+  state: HostHandover;
+}
+
 export class RemoteHosts {
   private readonly hosts = new Map<string, { key: string; host: RemoteHost }>();
-  /** One per gateway process: a host that sees a new one knows the old gateway is gone. */
-  private readonly epoch = randomBytes(8).toString('hex');
+  /** What the previous gateway process left on each host, until configure() builds that host. */
+  private handedOver = new Map<string, HandedOverHost>();
   private socketPath = '';
   private ns: string | undefined;
   /** Told each time a host's connection comes up or drops (host-availability.ts listens). */
   private connectionListener: ((id: string, up: boolean) => void) | undefined;
   /** Serves a host's `fleetherd mcp` in this process; unset, it is spawned like any command. */
   private mcp: InProcessMcp | undefined;
+  /** How a host is reached and what is installed there: ssh and this package's builds, but in tests. */
+  private reach: HostReach = {
+    transport: (def) =>
+      sshTransport({
+        destination: def.ssh,
+        identityFile: expandLocalHome(def.identityFile ?? defaultIdentityFile()),
+        knownHostsFile: expandLocalHome(def.knownHostsFile ?? defaultKnownHostsFile()),
+      }),
+    binary: (arch) => remoteBinary(arch),
+  };
+
+  /** For tests: reach hosts some other way (a local shell standing in for ssh, a build of their own). */
+  reachWith(reach: HostReach): void {
+    this.reach = reach;
+  }
 
   /**
    * Serve the native-tools server of every agent on a host in this process (commands/mcp.ts
@@ -90,17 +118,20 @@ export class RemoteHosts {
     for (const [id, def] of Object.entries(wanted)) {
       if (this.hosts.has(id)) continue;
       this.ns ??= gatewayNamespace();
-      const version = packageVersion();
+      const handed = this.handedOver.get(id);
+      this.handedOver.delete(id);
+      const handover = handed && handed.key === hostKey(def) ? handed.state : undefined;
+      if (handed && !handover) console.log(`[handover] ${id}: its entry changed during the restart; starting it fresh`);
       const host = new RemoteHost({
         id,
         ns: this.ns,
-        epoch: this.epoch,
-        transport: sshTransport({
-          destination: def.ssh,
-          identityFile: expandLocalHome(def.identityFile ?? defaultIdentityFile()),
-          knownHostsFile: expandLocalHome(def.knownHostsFile ?? defaultKnownHostsFile()),
-        }),
-        binary: (arch) => remoteBinary(arch, version),
+        // One per connection built here, never reused: a host that sees a new one knows whatever
+        // it ran for the previous one has nobody left to answer — after a restart, and after a
+        // /reload that rebuilt this entry, whose old link (and its numbering) is gone with it.
+        epoch: randomBytes(8).toString('hex'),
+        ...(handover ? { handover } : {}),
+        transport: this.reach.transport(def),
+        binary: (arch) => this.reach.binary(arch),
         cli: (req, io) => this.runCli(req, io),
       });
       this.hosts.set(id, { key: hostKey(def), host });
@@ -139,6 +170,51 @@ export class RemoteHosts {
   closeAll(): void {
     for (const { host } of this.hosts.values()) host.close();
     this.hosts.clear();
+  }
+
+  /** Before configure(): what the previous gateway process left on each host (handOverAll). */
+  expectHandover(hosts: Record<string, HandedOverHost>): void {
+    this.handedOver = new Map(Object.entries(hosts));
+  }
+
+  /**
+   * A restart: every host is closed, and those running a process `keep` names are handed over —
+   * the host told to wait `waitMs` for the next gateway process — rather than having what they run
+   * stopped. Returns what the next process passes to expectHandover.
+   */
+  async handOverAll(
+    keep: (hostId: string) => { child(id: string): boolean; cli(token: string): boolean },
+    waitMs: number
+  ): Promise<Record<string, HandedOverHost>> {
+    const out: Record<string, HandedOverHost> = {};
+    await Promise.all(
+      [...this.hosts].map(async ([id, { key, host }]) => {
+        const state = await host.handOver(keep(id), waitMs).catch((e: Error) => {
+          console.warn(`[handover] ${id}: ${e.message}`);
+          host.close();
+          return undefined;
+        });
+        if (state) out[id] = { key, state };
+      })
+    );
+    this.hosts.clear();
+    return out;
+  }
+
+  /**
+   * The first step of a restart's handover, before any session is let go: take in nothing more from
+   * any host, and let what was taken in be read and put on screen (RemoteHost.holdIncoming).
+   */
+  async holdIncoming(): Promise<void> {
+    await Promise.all([...this.hosts.values()].map(({ host }) => host.holdIncoming()));
+  }
+
+  /** After the sessions took theirs back: stop what nobody did (RemoteHost.endUntaken). */
+  endUntaken(): void {
+    for (const [id, { host }] of this.hosts) {
+      const n = host.endUntaken();
+      if (n > 0) console.log(`[handover] ${id}: stopped ${n} process(es) no session took back`);
+    }
   }
 
   /**

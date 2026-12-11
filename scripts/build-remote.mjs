@@ -2,9 +2,10 @@
 // dist/remote-bin/ — part of `npm run build`, so the release tarball always carries both.
 //
 // Static (CGO_ENABLED=0) and stripped: a host needs nothing but the binary, which is the point of
-// writing this half in Go. -trimpath keeps this machine's paths out of it, and the build is
-// reproducible enough that the same source gives the same hash — which matters, because the hash
-// is part of the directory name a host installs it under (src/remote/binaries.ts).
+// writing this half in Go. Nothing that changes from one commit to the next goes into it — no
+// package version, no VCS stamp (-buildvcs=false), no paths of this machine (-trimpath) — because the
+// hash IS the version a host installs it under (src/remote/binaries.ts): a release that left remote/
+// alone builds the same bytes, and a host keeps its daemon and the agents under it.
 //
 //   node scripts/build-remote.mjs              both architectures
 //   node scripts/build-remote.mjs --native     only this machine's (a quick dev loop)
@@ -17,7 +18,6 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root, 'remote');
 const out = path.join(root, 'dist', 'remote-bin');
-const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 
 const go = (args, env = {}) =>
   execFileSync('go', args, { cwd: src, stdio: 'inherit', env: { ...process.env, CGO_ENABLED: '0', ...env } });
@@ -40,7 +40,7 @@ const arches = process.argv.includes('--native') ? [native] : ['amd64', 'arm64']
 fs.mkdirSync(out, { recursive: true });
 for (const arch of arches) {
   const target = path.join(out, `fleetherd-remote-linux-${arch}`);
-  go(['build', '-trimpath', '-ldflags', `-s -w -X main.buildVersion=${version}`, '-o', target, '.'], {
+  go(['build', '-trimpath', '-buildvcs=false', '-ldflags', '-s -w', '-o', target, '.'], {
     GOOS: 'linux',
     GOARCH: arch,
   });

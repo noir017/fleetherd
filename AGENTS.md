@@ -304,7 +304,12 @@ Do not weaken these without saying so explicitly in the PR:
 2. **The IPC socket is the trust boundary.** Peer JSON is untrusted — it is validated
    with the zod schema in `ipc/protocol.ts` (`.strict()`, never `as IpcRequest`). The
    socket is created under umask `0o077` and chmod'd `0600`. Tokens are compared with
-   `timingSafeEqual`.
+   `timingSafeEqual`. A token lives in memory and in its agent's environment, with one exception
+   (since the restart handover, `daemon/handover.ts`): a gateway stopping with agents on hosts
+   between turns writes their tokens to `<configDir>/handover.json`, owner-only beside
+   conversations.json, and the next process reads it once and deletes it — those agents still hold
+   their tokens, and are accepted on them again. Do not keep that file, or tokens anywhere else on
+   disk, past that one read.
 3. **Inbound attachment URLs are user-controlled.** `daemon/attachment-io.ts` blocks
    SSRF: scheme check, loopback/internal/cloud-metadata rejection, and re-validation of
    *every* redirect hop (`redirect: 'manual'`). Size caps are enforced before download.
@@ -652,9 +657,11 @@ beside it as a [remote host](docs/remote-hosts.md). The operator's notes for tha
 | 3 | on the gateway host: `fleetherd update` | **the operator, by hand** |
 
 **Step 3 is not yours, and not because of caution.** The gateway in that container serves the
-conversation that asked for the change, and a restarting gateway stops the agents it started on
-its hosts. It waits for the turns in progress first, so an update lands only once the turn that
-asked for it is over: the session issuing the update never sees it happen. You cannot verify your
+conversation that asked for the change, and a restarting gateway cuts off any turn still in
+progress — only the agents between turns are handed over to the next process
+([docs/remote-hosts.md](docs/remote-hosts.md#when-the-gateway-restarts)). It waits for the turns in
+progress first, so an update lands only once the turn that asked for it is over: the session issuing
+the update never sees it happen. You cannot verify your
 own deploy; you can only report that it is ready. The operator may hand you a run of it explicitly;
 that covers that run only. A go-ahead for one update is not one for the next — on 2026-11-18 an agent
 took it so, ran the next update itself from a session the restart then stopped, and the gateway was

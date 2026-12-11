@@ -10,6 +10,8 @@ const ISOLATED_TESTS = [
   'src/daemon/attachment-io.test.ts',
   'src/daemon/skill-library.test.ts',
   'src/remote/remote.integration.test.ts',
+  // Configures the module-level host table (remoteHosts) with a local stand-in for ssh.
+  'src/daemon/handover.integration.test.ts',
 ];
 
 const withCoverage = process.argv.some(

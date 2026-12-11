@@ -46,8 +46,9 @@
 #   4. fleetherd update.
 #
 # Why update is a command and not just `docker compose pull && up -d`: recreating the container
-# restarts the gateway, and a restarting gateway stops the agents it started on its hosts (see
-# docs/remote-hosts.md). The gateway waits for the turns in progress when it is stopped with
+# restarts the gateway, and a restarting gateway cuts off the turns still in progress — only the
+# agents between turns are handed over to the next one (see docs/remote-hosts.md, "When the gateway
+# restarts"). The gateway waits for the turns in progress when it is stopped with
 # SIGTERM — but docker gives it 10 seconds before killing it, so this passes a stop timeout long
 # enough for the wait, says what is running before it does anything, and never runs on a timer.
 set -euo pipefail

@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { HostConnection, type RemoteArch, type RemoteBinary, type Transport, type Welcome } from './connection.js';
 import type { FrameHeader } from './frame.js';
+import type { LinkState } from './link.js';
 
 /**
  * A remote host as the daemon sees it: start processes there, read and write its files, run
@@ -102,6 +103,34 @@ export interface RemoteHostOptions {
   transport: Transport;
   binary(arch: RemoteArch): RemoteBinary | undefined;
   cli?: CliBridge;
+  /** What the previous gateway process left running here (handOver); its epoch replaces `epoch`. */
+  handover?: HostHandover;
+}
+
+/** The fields of a `cli-open` a session is started from — and restarted from after a handover. */
+export type CliOpen = Pick<CliRequest, 'argv' | 'cwd' | 'token' | 'env'>;
+
+/**
+ * What one gateway process leaves for the next on a host it is not stopping (handOver): the link to
+ * resume, the process ids still in use, and the processes and reverse-command sessions to carry on.
+ * `tail` is what came in after the last newline — half a line the next reader has to start with.
+ * Plain JSON, base64 for bytes: it is written to a file between the two processes.
+ */
+export interface HostHandover {
+  epoch: string;
+  link: LinkState;
+  seq: number;
+  children: Array<{ id: string; pid?: number; tail?: string }>;
+  clis: Array<CliOpen & { cid: string; tail?: string }>;
+}
+
+interface OpenCli {
+  session: CliSession;
+  open: CliOpen;
+  /** Bytes after the last newline written to the session (see HostHandover). */
+  tail: Buffer;
+  /** Stop answering for it: it is being handed over, and its next process answers instead. */
+  hush(): void;
 }
 
 interface PendingRpc {
@@ -115,7 +144,9 @@ export class RemoteHost extends EventEmitter {
   readonly conn: HostConnection;
   private readonly children = new Map<string, RemoteChild>();
   private readonly rpcs = new Map<string, PendingRpc>();
-  private readonly clis = new Map<string, CliSession>();
+  private readonly clis = new Map<string, OpenCli>();
+  /** Processes the previous gateway process handed over, until the session that ran them takes one. */
+  private readonly handedOver = new Map<string, RemoteChild>();
   /** The transform each relay id answers its `relay-req` frames with (see relay()). */
   private readonly relayTransforms = new Map<string, RelayTransform>();
   /** Header observers per relay id for `relay-hdr` notifications. */
@@ -126,9 +157,11 @@ export class RemoteHost extends EventEmitter {
 
   constructor(private readonly opts: RemoteHostOptions) {
     super();
+    const handover = opts.handover;
     this.conn = new HostConnection(
       { hostId: opts.id, ns: opts.ns, transport: opts.transport, binary: (a) => opts.binary(a) },
-      opts.epoch
+      handover?.epoch ?? opts.epoch,
+      handover?.link
     );
     this.conn.on('frame', (h: FrameHeader, body: Buffer) => this.onFrame(h, body));
     this.conn.on('reset', () => this.onReset());
@@ -137,6 +170,12 @@ export class RemoteHost extends EventEmitter {
       for (const send of this.unsent.splice(0)) send();
       this.emit('up', resumed);
     });
+    if (handover) this.takeOver(handover);
+  }
+
+  /** The epoch this host's daemon knows this gateway by — the previous process's, after a handover. */
+  get epoch(): string {
+    return this.conn.epoch;
   }
 
   /**
@@ -226,6 +265,7 @@ export class RemoteHost extends EventEmitter {
     const child = this.children.get(id);
     if (!child) return;
     this.children.delete(id);
+    this.handedOver.delete(id);
     this.conn.release();
     child.exited(code, signal, error);
   }
@@ -514,15 +554,16 @@ export class RemoteHost extends EventEmitter {
     exit: (h) => this.finishChild(h.id ?? '', h.code ?? null, h.signal ?? null, h.error),
     'rpc-ok': (h, body) => this.settleRpc(h, body),
     'rpc-err': (h, body) => this.settleRpc(h, body),
-    'cli-open': (h) => this.openCli(h),
-    'cli-in': (h, body) => this.clis.get(h.cid ?? '')?.write(body),
-    'cli-in-end': (h) => this.clis.get(h.cid ?? '')?.end(),
+    'cli-open': (h) =>
+      this.serveCli(h.cid ?? '', { argv: h.argv ?? [], cwd: h.cwd ?? '', token: h.token ?? '', env: h.env ?? {} }),
+    'cli-in': (h, body) => this.cliIn(h.cid ?? '', body),
+    'cli-in-end': (h) => this.clis.get(h.cid ?? '')?.session.end(),
     'cli-gone': (h) => {
-      const s = this.clis.get(h.cid ?? '');
-      if (!s) return;
+      const c = this.clis.get(h.cid ?? '');
+      if (!c) return;
       this.clis.delete(h.cid ?? '');
       this.conn.release();
-      s.kill();
+      c.session.kill();
     },
     'relay-req': (h, body) => void this.answerRelay(h, body),
     'relay-hdr': (h) => this.handleRelayHeaders(h),
@@ -543,8 +584,14 @@ export class RemoteHost extends EventEmitter {
     else p.reject(new Error(h.error ?? 'operation failed'));
   }
 
-  private openCli(h: FrameHeader): void {
-    const cid = h.cid ?? '';
+  private cliIn(cid: string, body: Buffer): void {
+    const c = this.clis.get(cid);
+    if (!c) return;
+    c.tail = tailAfterNewline(c.tail, body);
+    c.session.write(body);
+  }
+
+  private serveCli(cid: string, req: CliOpen, tail?: Buffer): void {
     let open = true;
     const io: CliIO = {
       out: (fd, data) => {
@@ -566,11 +613,10 @@ export class RemoteHost extends EventEmitter {
       return;
     }
     this.conn.hold();
-    const session = this.opts.cli(
-      { argv: h.argv ?? [], cwd: h.cwd ?? '', token: h.token ?? '', env: h.env ?? {}, host: this },
-      io
-    );
-    if (open) this.clis.set(cid, session);
+    const session = this.opts.cli({ ...req, host: this }, io);
+    if (!open) return;
+    this.clis.set(cid, { session, open: req, tail: Buffer.alloc(0), hush: () => (open = false) });
+    if (tail && tail.length > 0) this.cliIn(cid, tail);
   }
 
   /**
@@ -589,10 +635,107 @@ export class RemoteHost extends EventEmitter {
       this.conn.release();
       p.reject(new Error(`fleetherd-remote on host "${this.id}" restarted`));
     }
-    for (const [cid, s] of [...this.clis]) {
+    for (const [cid, c] of [...this.clis]) {
       this.clis.delete(cid);
       this.conn.release();
-      s.kill();
+      c.session.kill();
+    }
+  }
+
+  // ── a gateway restart ───────────────────────────────────────────────────────────────────────
+
+  /**
+   * Leave this host to the next gateway process instead of stopping what runs on it: the processes
+   * `keep` names go on running, and so do the reverse-command sessions whose token it names (an
+   * agent's native-tools server); everything else this process had going here is ended. Nothing is
+   * taken in from the host any more (holdIncoming), the host's daemon is told to wait `waitMs` for
+   * the next process to resume the link (remote/README.md, `handover`), and the connection is closed
+   * once all of that is out — so what is returned is exactly where the next process picks up. Undefined when nothing is kept, or the
+   * host was never reached: there is then nothing to resume, and the connection is just closed.
+   */
+  async handOver(
+    keep: { child(id: string): boolean; cli(token: string): boolean },
+    waitMs: number,
+    closeMs = 2_000
+  ): Promise<HostHandover | undefined> {
+    await this.holdIncoming();
+    const kept = [...this.children].filter(([id, c]) => c.isOpen && keep.child(id));
+    if (kept.length === 0 || !this.conn.welcome) {
+      // What was stopped here still has to reach the host, as at any other shutdown.
+      await this.conn.closeAfterSending(closeMs);
+      return undefined;
+    }
+    // Unsequenced: about this connection only (remote/daemon.go expectGateway). A host that cannot be
+    // reached now is not told, and keeps what it runs for the usual day instead.
+    this.conn.link.control({ t: 'handover', timeoutMs: waitMs });
+    for (const [rid, p] of [...this.rpcs]) {
+      this.rpcs.delete(rid);
+      this.conn.release();
+      if (p.sent) this.conn.send({ t: 'rpc-cancel', rid });
+      p.reject(new Error(`the gateway is restarting; host "${this.id}" was handed over`));
+    }
+    this.unsent.length = 0;
+    const clis: HostHandover['clis'] = [];
+    for (const [cid, c] of [...this.clis]) {
+      if (keep.cli(c.open.token)) {
+        c.hush();
+        clis.push({ cid, ...c.open, ...(c.tail.length > 0 ? { tail: c.tail.toString('base64') } : {}) });
+      } else {
+        this.conn.send({ t: 'cli-out', cid, fd: 2 }, Buffer.from('fleetherd: the gateway is restarting; run this again in a moment\n'));
+        this.conn.send({ t: 'cli-exit', cid, code: 1 });
+        c.hush();
+      }
+      c.session.kill();
+      this.clis.delete(cid);
+    }
+    for (const [id, child] of this.children) if (!kept.some(([k]) => k === id)) child.kill('SIGTERM');
+    // Ending the transport's input is what makes sure all of the above, and the handover, arrive.
+    await this.conn.closeAfterSending(closeMs);
+    // One that exited before the connection closed told this process so; the next must not wait on it.
+    const children = kept.filter(([id]) => this.children.has(id)).map(([id, child]) => child.handOff(id));
+    return { epoch: this.conn.epoch, link: this.conn.link.snapshot(), seq: this.seq, children, clis };
+  }
+
+  /**
+   * Take in nothing more from the host (HostConnection.holdIncoming), and let what was taken in be
+   * read: the lines in a process's output are its reader's to finish — a restart's stopping process
+   * puts them on screen — and what is not taken in is the next process's. First in handOver, and
+   * earlier still in a restart (RemoteHosts.holdIncoming), before the sessions are let go.
+   */
+  async holdIncoming(): Promise<void> {
+    this.conn.holdIncoming();
+    for (let i = 0; i < 20 && [...this.children.values()].some((c) => c.stdout.readableLength > 0); i++) await sleep(25);
+    await new Promise<void>((r) => setImmediate(r));
+    await new Promise<void>((r) => setImmediate(r));
+  }
+
+  /** A process the previous gateway process handed over, for the session that ran it; once. */
+  takeBack(id: string): RemoteChild | undefined {
+    const child = this.handedOver.get(id);
+    this.handedOver.delete(id);
+    return child;
+  }
+
+  /** Stop the handed-over processes no session took back: nothing here knows what they are for. */
+  endUntaken(): number {
+    const left = [...this.handedOver.values()];
+    this.handedOver.clear();
+    for (const child of left) child.kill('SIGTERM');
+    return left.length;
+  }
+
+  private takeOver(h: HostHandover): void {
+    this.seq = Math.max(this.seq, h.seq);
+    for (const c of h.children) {
+      const child = new RemoteChild(this, c.id);
+      this.children.set(c.id, child);
+      this.handedOver.set(c.id, child);
+      this.conn.hold();
+      child.resumeAt(c.pid, c.tail ? Buffer.from(c.tail, 'base64') : undefined);
+    }
+    for (const c of h.clis) {
+      const { cid, tail, ...open } = c;
+      this.serveCli(cid, open, tail ? Buffer.from(tail, 'base64') : undefined);
     }
   }
 }
@@ -612,6 +755,8 @@ export class RemoteChild extends EventEmitter {
   private done = false;
   /** Frames written before the spawn itself was sent (first contact, or a connection, still to come). */
   private early: Array<{ h: FrameHeader; body?: Buffer }> = [];
+  /** Stdout after its last newline: half a line, which a handover passes to the next reader. */
+  private lineTail: Buffer = Buffer.alloc(0);
 
   constructor(private readonly host: RemoteHost, readonly id: string) {
     super();
@@ -665,8 +810,26 @@ export class RemoteChild extends EventEmitter {
   /** @internal */
   output(fd: number, body: Buffer): void {
     if (this.done) return;
+    if (fd !== 2) this.lineTail = tailAfterNewline(this.lineTail, body);
     const stream = fd === 2 ? this.stderr : this.stdout;
     (stream as PassThrough | null)?.write(body);
+  }
+
+  /**
+   * @internal — this process is the next gateway process's now (RemoteHost.handOver): stop
+   * delivering or sending anything for it, and say where its output stands.
+   */
+  handOff(id: string): { id: string; pid?: number; tail?: string } {
+    this.done = true;
+    this.early = [];
+    return { id, ...(this.pid !== undefined ? { pid: this.pid } : {}), ...(this.lineTail.length > 0 ? { tail: this.lineTail.toString('base64') } : {}) };
+  }
+
+  /** @internal — the process a previous gateway process handed over: already running, mid-stream. */
+  resumeAt(pid: number | undefined, tail: Buffer | undefined): void {
+    this.opened = true;
+    this.pid = pid;
+    if (tail && tail.length > 0) this.output(1, tail);
   }
 
   /** @internal */
@@ -685,6 +848,16 @@ export class RemoteChild extends EventEmitter {
     this.emit('exit', this.exitCode, this.signalCode);
     this.emit('close', this.exitCode, this.signalCode);
   }
+}
+
+/** What follows the last newline once `body` is appended to `tail`. */
+function tailAfterNewline(tail: Buffer, body: Buffer): Buffer {
+  const nl = body.lastIndexOf(0x0a);
+  return nl < 0 ? Buffer.concat([tail, body]) : Buffer.from(body.subarray(nl + 1));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
 }
 
 function definedOnly(env?: Record<string, string | undefined>): Record<string, string> | undefined {

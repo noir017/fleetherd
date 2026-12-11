@@ -28,6 +28,15 @@ skill); the runtimes reach a host through `daemon/agent-common.ts`.
   for a connection instead (`whenUp`), so the one that sets off a reconnect to a restarted daemon —
   the next request after any quiet spell, since an idle connection closes and the host's daemon
   then exits — goes to the new daemon rather than being failed as "restarted" with the rest.
+- **A restart is a reconnect.** `RemoteHost.handOver` freezes what this process knows of a host —
+  the link (epoch, sequence numbers, unacknowledged frames), the process ids, and each kept process's
+  and native-tools session's half-received line — after closing the connection, so nothing arrives
+  that the snapshot misses; a `RemoteHost` built with it says `hello` as the same gateway, and
+  `takeBack` hands each process to the session that ran it. A process that exited before the
+  connection closed is not handed over. What is not kept is ended first: processes signalled,
+  operations cancelled, other reverse commands told to run again. Every host connection built
+  afresh gets an epoch of its own (daemon/remote-hosts.ts), so a daemon never mistakes a new link
+  for an old one.
 - **A first contact fails fast.** Before a host has ever answered, a request waits for the first
   connection and rejects with its reason; after that, requests queue through outages. A wrong key or
   address should be said, not retried silently forever.
@@ -49,6 +58,8 @@ skill); the runtimes reach a host through `daemon/agent-common.ts`.
 runs the host script under a local `sh` with its own HOME — everything but ssh itself: the install,
 agents over stdio, a connection killed mid-run and resumed with input typed during the outage, a
 daemon that restarted during an outage (what it ran is gone, what was asked for meanwhile runs on
-the new one), the operations, the shim bridge, a new epoch stopping the old agents, and a new
-version retiring the old daemon and its directory. Skipped where there is no Go toolchain (CI has
+the new one), the operations, the shim bridge, a new epoch stopping the old agents, a new
+version retiring the old daemon and its directory, and a handover: a process and its half line,
+a native-tools session, what was not kept, and a daemon replaced in between. The fixture they share
+with the daemon's handover test is `local-host.test-helpers.ts`. Skipped where there is no Go toolchain (CI has
 one).

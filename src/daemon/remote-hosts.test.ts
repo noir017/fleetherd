@@ -265,6 +265,12 @@ describe('bundledSkillProvision.remote', () => {
       this.swept.push(dir);
       return [];
     }
+    async listFiles(dir: string): Promise<string[]> {
+      return [...this.writes.keys()].filter((p) => p.startsWith(`${dir}/`)).map((p) => p.slice(dir.length + 1));
+    }
+    async removePath(p: string): Promise<{ removed: boolean; path: string }> {
+      return { removed: this.writes.delete(p), path: p };
+    }
     async ensureLink(target: string, link: string): Promise<{ outcome: string; link: string }> {
       this.links.set(link, target);
       return { outcome: 'linked', link };
@@ -288,6 +294,14 @@ describe('bundledSkillProvision.remote', () => {
       log.mockRestore();
     }
   };
+
+  it('takes away a file an earlier release left in the version directory', async () => {
+    const [provision, host] = [createBundledSkillProvision(), new FakeHost()];
+    host.writes.set(`${base}/skill-super/references/dropped.md`, 'from a release that had it');
+    await place(provision, host, claude);
+    expect(host.writes.has(`${base}/skill-super/SKILL.md`)).toBe(true);
+    expect(host.writes.has(`${base}/skill-super/references/dropped.md`)).toBe(false);
+  });
 
   it('still writes skill-super files when the first agent on the host has no skill directory', async () => {
     const [provision, host] = [createBundledSkillProvision(), new FakeHost()];

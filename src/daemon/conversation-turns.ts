@@ -565,11 +565,13 @@ export class ConversationTurns {
   /**
    * Background tasks count only when the agent is waiting on them (BackgroundTask.holds, T3 Code's
    * rule): a subagent, a workflow, a `sleep` timer. A dev server or a watcher the agent left running
-   * would otherwise hold every restart for the whole drain limit.
+   * would otherwise hold every restart for the whole drain limit. And none count for an agent the
+   * restart hands over (survivesRestart): its tasks run on under the next gateway process.
    */
   private atWork(id: ConversationId, state: ConversationState): boolean {
     const session = this.ctx.agents.peek(id);
     if (!state.merger.isIdle() || session?.backgroundActive?.() === true) return true;
+    if (session?.survivesRestart?.() === true) return false;
     return (session?.backgroundTasks?.()?.tasks ?? []).some((t) => t.holds);
   }
 
@@ -581,6 +583,18 @@ export class ConversationTurns {
   // ───────────────────────────── background tasks ─────────────────────────────
 
   /** The agent's background tasks changed: show the lane, and finish a respawn they were holding up. */
+  /**
+   * Give a session that is running with no turn — one taken back after a restart — somewhere to send
+   * its background output and tasks, which a turn's start does for every other.
+   */
+  watchSession(id: ConversationId): void {
+    const agent = this.ctx.agents.peek(id);
+    if (!agent) return;
+    this.runner.watchSession(agent, id);
+    const view = agent.backgroundTasks?.();
+    if (view && (view.tasks.length > 0 || view.settled.length > 0)) this.backgroundTasksChanged(id, view);
+  }
+
   private backgroundTasksChanged(id: ConversationId, view: BackgroundTasksView): void {
     const lane = this.ctx.laneOf(id);
     if (lane) {

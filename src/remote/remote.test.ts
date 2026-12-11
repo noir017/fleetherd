@@ -72,6 +72,23 @@ describe('ReliableLink', () => {
     expect(types(t.bufs)).toEqual(['ack']);
   });
 
+  it('picks up in another process where it left off: numbering, receipt, and what the host has not seen', () => {
+    const link = new ReliableLink();
+    link.send({ t: 'stdin', id: 'p1' }, Buffer.from('a'));
+    link.send({ t: 'signal', id: 'p1', sig: 'SIGTERM' });
+    link.receive({ t: 'out', s: 1 }, 0);
+    link.receive({ t: 'out', s: 2 }, 0);
+    link.receive({ t: 'ack', a: 1 }, 0);
+    const next = new ReliableLink();
+    next.restore(JSON.parse(JSON.stringify(link.snapshot())) as ReturnType<ReliableLink['snapshot']>);
+    expect(next.recvSeq).toBe(2);
+    expect(next.receive({ t: 'out', s: 2 }, 0)).toBe(false);
+    next.send({ t: 'spawn', id: 'p2' });
+    const t = written();
+    next.attach(t, 1);
+    expect(types(t.bufs)).toEqual(['signal#2', 'spawn#3']);
+  });
+
   it('remembers whether anything was ever exchanged, and forgets on reset', () => {
     const link = new ReliableLink();
     expect(link.hasState).toBe(false);

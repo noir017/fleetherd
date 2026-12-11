@@ -203,11 +203,32 @@ refused there.
 - A lost connection is noticed within about 30 seconds and retried with a growing pause (1 second
   up to 30). If it lasts longer than 10 seconds the conversation says so, and says so again when it
   is back. The turn is not failed for the silence.
-- Restarting the gateway stops the agents it had started on the hosts. Stopped with SIGTERM, as a
-  container is, it first waits for the turns in progress to finish (see
-  [Updating](docker.md#updating)). A gateway that died without stopping them stops them the moment
-  it starts again.
 - A host that hears nothing from its gateway for 24 hours stops that gateway's agents.
+
+## When the gateway restarts
+
+An update or a restart does not stop the agents on hosts. The stopping gateway leaves every agent
+that is between turns running, and the one that starts next carries on with it: the same process,
+its background tasks and the tools it started still running, nothing it said in between lost, and
+no restart of its session. The person in the conversation sees nothing of it.
+
+- It covers agents on hosts only. One on the gateway's own machine ends with the gateway, and the
+  next message resumes its session as before.
+- A turn still running when the gateway is stopped is cut off. Stopped with SIGTERM, as a container
+  is, the gateway first waits for the turns in progress to finish (see
+  [Updating](docker.md#updating)); `update --force` does not wait.
+- The gateway that starts must be the same one: the same config directory, the host entry
+  (`ssh`, key, known_hosts) unchanged, and the agent's definition unchanged. An agent whose
+  definition changed meanwhile is stopped, and its next message starts it again on the new one.
+- A release that changed the helper on the host (below) replaces it, and that does stop its
+  agents; their next message resumes their session, as every restart did before.
+- A host waits 15 minutes for the gateway to come back, then stops what it left. A gateway that
+  died without stopping (a crash, a `kill -9`) left nothing to carry on with: its agents are
+  stopped the moment it starts again.
+
+What passes from one gateway process to the next is written to `handover.json` in the config
+directory, owner-only, and deleted by the process that reads it. It holds each agent's token —
+what its reverse commands are accepted on.
 
 ## When a host is offline
 
@@ -225,10 +246,11 @@ there (`group`, else `host`) runs on a host that is down.
 
 ## Versions
 
-Each gateway version installs its own helper on a host, under `~/.fleetherd/remote/<version>/`.
-When an upgraded gateway connects, the previous version's helper is stopped, and its directory is
-removed once no gateway uses it. The helper is about 4 MiB; a gateway brings both builds with it
-and downloads nothing.
+A gateway installs its helper on a host under `~/.fleetherd/remote/<version>/`, where the version
+is the build's own hash: most releases do not change the helper, and leave it — and the agents it
+runs — as they are. A release that does change it stops the previous helper when it connects, and
+removes its directory once no gateway uses it. The helper is about 4 MiB; a gateway brings both
+builds with it and downloads nothing.
 
 The `fleetherd` on the machine's own `PATH` (in the uniagent image, for one) is a separate install
 from the helper the gateway puts on the host. The login-shell handoff needs both halves to come

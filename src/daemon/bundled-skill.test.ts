@@ -272,6 +272,12 @@ describe('the rendered copy on a host (bundledSkillProvision.remote)', () => {
     async sweepSkillLinks(): Promise<string[]> {
       return [];
     }
+    async listFiles(dir: string): Promise<string[]> {
+      return [...this.writes.keys()].filter((p) => p.startsWith(`${dir}/`)).map((p) => p.slice(dir.length + 1));
+    }
+    async removePath(p: string): Promise<{ removed: boolean; path: string }> {
+      return { removed: this.writes.delete(p), path: p };
+    }
     async ensureLink(target: string, link: string): Promise<{ outcome: string; link: string }> {
       this.links.set(link, target);
       return { outcome: 'linked', link };

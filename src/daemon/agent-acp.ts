@@ -12,6 +12,8 @@ import type {
   PromptResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
+  SessionConfigOption,
+  SessionModeState,
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
 import type { BackgroundTaskOutput, BackgroundTasksView, PermissionAnswer, SessionOption, SteerOutcome } from '../types.js';
@@ -28,6 +30,7 @@ import type {
   AgentStreamHandlers,
   EffortSelector,
   FollowUpSink,
+  HandedOverAgent,
   ModelSelector,
   ReclaimState,
   RunTurnInput,
@@ -44,7 +47,9 @@ import {
   readAsyncTaskStamp,
   relayAsyncTasks,
 } from './acp-async-tasks.js';
-import { BackgroundTaskBoard, type AsyncTaskEvent } from '../core/background-tasks.js';
+import { BackgroundTaskBoard, type AsyncTaskEvent, type BackgroundTaskBoardSnapshot } from '../core/background-tasks.js';
+import { RemoteChild, type RemoteHost } from '../remote/host.js';
+import { openAgentRelay } from './relay.js';
 import { readOutputTail } from './background-task-output.js';
 import { workspaceFor } from './workspace.js';
 import {
@@ -284,6 +289,40 @@ export function createAcpAgentFactory(
       s.dispose();
       sessions.delete(sessionId);
     },
+    handOver(sessionId: string): HandedOverAgent | undefined {
+      const s = sessions.get(sessionId);
+      const handed = s instanceof AcpSession ? s.handOver() : undefined;
+      if (handed) sessions.delete(sessionId);
+      return handed;
+    },
+    takeBack(sessionId: string, agentId: string, handed: HandedOverAgent): boolean {
+      const def = findAgent(cfg, agentId);
+      if (!def || sessions.has(sessionId)) return false;
+      if (agentFingerprint(def) !== handed.def) {
+        console.log(`[handover] ${sessionId}: "${agentId}" was redefined during the restart; its process is not taken back`);
+        return false;
+      }
+      const host = remoteHosts.get(handed.hostId);
+      const child = host?.takeBack(handed.childId);
+      if (!host || !child || child.exitCode !== null || child.signalCode !== null) return false;
+      const s = new AcpSession(
+        def,
+        socketPath,
+        sessionId,
+        turnTimeoutMs,
+        opts.provisions,
+        store,
+        hasQuotaSource(def) ? quota : undefined,
+        opts.redial,
+        locale,
+        opts.clock,
+        () => cfg.projectInstructions,
+        () => callerToolsFor(def.id, cfg.mcp)
+      );
+      s.takeBack(handed.state as unknown as HandedOverAcp, child, host);
+      sessions.set(sessionId, s);
+      return true;
+    },
     async rewindInPlace(
       conversationId: string,
       agentId: string,
@@ -400,6 +439,8 @@ class AcpSession implements AgentSession {
   private readonly options: AcpOptionState;
   private readonly agyMeter: AgyMeterHelper;
   private disposeRelay: (() => void) | undefined;
+  /** Its relay's header-watcher tag, which the agent's environment names (relay.ts openAgentRelay). */
+  private relayTag: string | undefined;
 
   constructor(
     private readonly def: AgentDef,
@@ -741,7 +782,7 @@ class AcpSession implements AgentSession {
 
     await this.runPreLaunchIfConfigured();
 
-    const { command, args, initExtra, child, mcpServers, disposeRelay } = await launchAcpChild({
+    const { command, args, initExtra, child, mcpServers, disposeRelay, relayTag } = await launchAcpChild({
       def: this.def,
       cwd: this.cwd,
       socketPath: this.socketPath,
@@ -753,28 +794,9 @@ class AcpSession implements AgentSession {
       tools: this.externalTools(),
       onRelayHeaders: this.def.quotaAccountHeader ? (h) => this.agyMeter.observeRelayHeaders(h) : undefined,
     });
-    this.proc = child;
     this.disposeRelay = disposeRelay;
-    const { spawnError, stderrTail } = adoptAcpChild(
-      this.def,
-      child,
-      () => this.proc === child,
-      () => this.resetHandles()
-    );
-
-    const stream = relayAsyncTasks(
-      relayNativeSubagents(
-        ndJsonStream(
-          Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
-          Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
-        )
-      )
-    );
-    const app = client()
-      .onRequest('session/request_permission', ({ params }): Promise<RequestPermissionResponse> => this.answerPermission(params))
-      .onRequest('elicitation/create', ({ params }): Promise<CreateElicitationResponse> => this.answerElicitation(params));
-    const connection = app.connect(stream);
-    this.conn = connection;
+    this.relayTag = relayTag;
+    const { connection, spawnError, stderrTail } = this.connectChild(child);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const progress: StartupProgress = { answered: false, step: 'initialize' };
@@ -804,6 +826,115 @@ class AcpSession implements AgentSession {
       if (timer) clearTimeout(timer);
     }
 
+    this.beginPump();
+  }
+
+  /** Make `child` this session's process and open the ACP connection over its stdio. */
+  private connectChild(child: AgentChild): {
+    connection: ClientConnection;
+    spawnError: () => Error | undefined;
+    stderrTail: () => string;
+  } {
+    this.proc = child;
+    const { spawnError, stderrTail } = adoptAcpChild(
+      this.def,
+      child,
+      () => this.proc === child,
+      () => this.resetHandles()
+    );
+    const stream = relayAsyncTasks(
+      relayNativeSubagents(
+        ndJsonStream(
+          Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
+          Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
+        )
+      )
+    );
+    const app = client()
+      .onRequest('session/request_permission', ({ params }): Promise<RequestPermissionResponse> => this.answerPermission(params))
+      .onRequest('elicitation/create', ({ params }): Promise<CreateElicitationResponse> => this.answerElicitation(params));
+    const connection = app.connect(stream);
+    this.conn = connection;
+    return { connection, spawnError, stderrTail };
+  }
+
+  // ───────────────────────── A gateway restart ─────────────────────────
+
+  /**
+   * Let go of this session for the next gateway process, leaving its agent running: only between
+   * turns, with nothing waiting on anyone, and only an agent whose process lives on a host — a
+   * process here ends with this one. What it returns is everything takeBack needs that the agent
+   * will not say again: it answered `initialize` and opened its session once, and is not asked twice.
+   *
+   * Nothing is closed on the way out: closing the connection would end the agent's stdin, and with
+   * it the agent.
+   */
+  handOver(): HandedOverAgent | undefined {
+    const [child, active, hostId] = [this.proc, this.active, this.def.host];
+    if (!hostId || !active || !this.canHandOver(child)) return undefined;
+    const state: HandedOverAcp = {
+      sessionId: active.sessionId,
+      cwd: this.cwd,
+      loadSession: this.loadSessionSupported,
+      resume: this.resume,
+      steering: this.steeringMode,
+      image: this.imagePrompts,
+      embeddedContext: this.embeddedContext,
+      fork: this.forkSupport,
+      ...(this.options.liveConfigOptions ? { configOptions: this.options.liveConfigOptions } : {}),
+      ...(this.options.liveModes ? { modes: this.options.liveModes } : {}),
+      tasks: this.tasks.snapshot(),
+      subagents: [...this.subagentNames],
+      ...(this.relayTag ? { relayTag: this.relayTag } : {}),
+    };
+    this.disposed = true;
+    this.cancelFollowUpQuiet?.();
+    this.disposeRelay?.();
+    [this.proc, this.conn, this.active, this.pump, this.disposeRelay] = [undefined, undefined, undefined, undefined, undefined];
+    return { hostId, childId: child.id, def: agentFingerprint(this.def), state: state as unknown as Record<string, unknown> };
+  }
+
+  survivesRestart(): boolean {
+    const child = this.proc;
+    return !this.disposed && !this.def.connect && child instanceof RemoteChild && child.exitCode === null && child.signalCode === null;
+  }
+
+  private canHandOver(child: AgentChild | undefined): child is RemoteChild {
+    if (this.disposed || this.def.connect || !this.conn || !(child instanceof RemoteChild)) return false;
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    const waiting = this.awaitingUser > 0 || this.sideAsks.size > 0 || this.queuedAsks.size > 0;
+    return !this.turnState && !this.starting && !waiting;
+  }
+
+  /** Carry on with an agent a previous gateway process handed over (handOver): no `initialize`, no load. */
+  takeBack(state: HandedOverAcp, child: RemoteChild, host: RemoteHost): void {
+    this.cwd = state.cwd;
+    this.loadSessionSupported = state.loadSession;
+    this.resume = state.resume;
+    this.steeringMode = state.steering;
+    this.imagePrompts = state.image;
+    this.embeddedContext = state.embeddedContext;
+    [this.forkSupport, this.forkKnown] = [state.fork, true];
+    this.options.captureOpened(state.configOptions, state.modes);
+    this.tasks.restore(state.tasks);
+    for (const [id, name] of state.subagents) this.subagentNames.set(id, name);
+    // Its relay, if its harness has one, answered by this process now: the same id and spec give
+    // the same relay on the host, and the transform is registered at once (host.ts relay). A
+    // response shown to this process before that — it starts before any platform does — is served
+    // as it came. A header watcher goes back under the tag the agent's URL names.
+    const onHeaders = this.def.quotaAccountHeader ? (h: Record<string, string>) => this.agyMeter.observeRelayHeaders(h) : undefined;
+    void openAgentRelay(this.def, host, onHeaders, state.relayTag).then((r) => {
+      if (this.disposed) r.dispose();
+      else [this.disposeRelay, this.relayTag] = [r.dispose, r.tag];
+    });
+    const { connection } = this.connectChild(child);
+    const attach = (connection.agent as unknown as { attachSession(r: { sessionId: string }): ActiveSession }).attachSession.bind(
+      connection.agent
+    );
+    this.active = attach({ sessionId: state.sessionId });
+    // It has been prompted before: what it says now is live, not a session/load replay.
+    this.promptedYet = true;
+    console.log(`[handover] ${this.conversationId}: took back "${this.def.id}" (${state.sessionId}) on host "${host.id}", pid ${child.pid ?? '?'}`);
     this.beginPump();
   }
 
@@ -1570,6 +1701,28 @@ class AcpSession implements AgentSession {
     this.stopRedial?.abort();
     this.disposeChild();
   }
+}
+
+/** What an AcpSession hands over (handOver / takeBack): JSON, read only by this file. */
+interface HandedOverAcp {
+  sessionId: string;
+  cwd: string;
+  loadSession: boolean;
+  resume: ResumeSupport;
+  steering: SteeringMode;
+  image: boolean;
+  embeddedContext: boolean;
+  fork: ForkSupport;
+  configOptions?: SessionConfigOption[];
+  modes?: SessionModeState;
+  tasks: BackgroundTaskBoardSnapshot;
+  subagents: Array<[string, string]>;
+  relayTag?: string;
+}
+
+/** An agent's definition as a fingerprint: a handed-over process is taken back only by the same one. */
+export function agentFingerprint(def: AgentDef): string {
+  return createHash('sha256').update(JSON.stringify(def)).digest('hex').slice(0, 16);
 }
 
 function emitTurnAnchor(state: TurnState, handlers: AgentStreamHandlers): void {

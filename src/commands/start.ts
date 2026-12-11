@@ -14,7 +14,8 @@ import { ConversationStore, migrateLegacySessions } from '../daemon/conversation
 import { WorkdirUsageStore } from '../daemon/workdir-usage.js';
 import { ScheduleStore } from '../daemon/schedule-store.js';
 import { ensureReverseCliShim } from '../daemon/reverse-cli-shim.js';
-import { remoteHosts } from '../daemon/remote-hosts.js';
+import { gatewayNamespace, remoteHosts } from '../daemon/remote-hosts.js';
+import { takeHandover } from '../daemon/handover.js';
 import { conversationKey } from '../core/conversation.js';
 import { hostsWithConfiguredAgents, refreshPods } from '../daemon/pods.js';
 import { backUpForRenames, readAgentRenames, renameAgentsInConfig, setRenamesAside } from '../daemon/agent-renames.js';
@@ -56,6 +57,13 @@ export async function runStart(): Promise<void> {
   const legacyConfig = legacyConfigDirNote(configDir(), os.homedir());
   if (legacyConfig) console.warn(legacyConfig);
 
+  // Before any host is configured (loadConfigReadingPods may already reach one): what the previous
+  // process left running is resumed on the connection the host is first reached by. Native-tools
+  // sessions are among it, so the server they run on is set first.
+  remoteHosts.serveMcpWith(mcpSession);
+  const handover = takeHandover(configDir(), gatewayNamespace());
+  if (handover) remoteHosts.expectHandover(handover.hosts);
+
   // Agent renames first (daemon/agent-renames.ts): config.yaml has to carry the new ids before it is
   // validated, and the stores before anything reads them.
   const renames = readAgentRenames(configDir());
@@ -89,7 +97,6 @@ export async function runStart(): Promise<void> {
   // The host table every agent's spawn resolves against, before the factory exists. The Daemon
   // configures them again; that keeps every live connection (RemoteHosts.configure).
   remoteHosts.configure(cfg, socket);
-  remoteHosts.serveMcpWith(mcpSession);
   // Order sets the key order in connect agents' `_meta.fleetherd` (`instructions` before `skills`).
   const provisions = [bundledSkillProvision, agyPluginProvision, instructionsProvision, managedSkillsProvision];
   const agents = createAcpAgentFactory(cfg, socket, store, { provisions });
@@ -113,6 +120,7 @@ export async function runStart(): Promise<void> {
     );
   }
   const daemon = new Daemon(cfg, platforms, agents, socket, store, workdirUsage, schedules, openHistory(locale));
+  if (handover) daemon.expectHandover(handover.conversations);
   daemon.renderToolsWith((action, data) => {
     const out = renderResult(action, data);
     return [out.stdout, out.stderr].filter(Boolean).join('\n');

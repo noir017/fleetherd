@@ -1,13 +1,12 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { remoteBinary } from './binaries.js';
-import type { RemoteArch, Transport } from './connection.js';
-import { RemoteHost, type CliBridge, type RemoteChild } from './host.js';
+import { hasGo, localHosts, type LocalHosts } from './local-host.test-helpers.js';
+import { RemoteHost, type CliBridge, type HostHandover, type RemoteChild } from './host.js';
 
 /**
  * The gateway side against the real fleetherd-remote binary, end to end — the contract test for the
@@ -16,81 +15,35 @@ import { RemoteHost, type CliBridge, type RemoteChild } from './host.js';
  * stubbed. Builds the binary with the Go toolchain once; skipped where there is none.
  */
 
-const hasGo = (() => {
-  try {
-    execFileSync('go', ['version'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-})();
-
-const nativeArch: RemoteArch = process.arch === 'arm64' ? 'arm64' : 'amd64';
-let work = '';
-let binDir = '';
-let homeSeq = 0;
+let local: LocalHosts;
 
 beforeAll(() => {
-  if (!hasGo) return;
-  // Short prefix so `$HOME/.fleetherd/remote/run/gw1/daemon.sock` stays under the 108-byte sun_path limit.
-  work = mkdtempSync(join(tmpdir(), 'r-'));
-  binDir = join(work, 'bin');
-  mkdirSync(binDir);
-  execFileSync('go', ['build', '-o', join(binDir, `fleetherd-remote-linux-${nativeArch}`), '.'], {
-    cwd: new URL('../../remote', import.meta.url).pathname,
-    env: { ...process.env, CGO_ENABLED: '0' },
-    stdio: 'inherit',
-  });
+  if (hasGo) local = localHosts();
 }, 120_000);
 
-afterAll(() => {
-  if (!work) return;
-  // The daemons outlive their connections by design; stop the ones these tests started.
-  const pidFiles = execFileSync('sh', ['-c', `ls ${work}/h*/.fleetherd/remote/run/*/daemon.pid 2>/dev/null || true`]);
-  for (const file of pidFiles.toString().split('\n').filter(Boolean)) {
-    try {
-      process.kill(Number(readFileSync(file, 'utf8').trim()), 'SIGTERM');
-    } catch {
-      // already gone
-    }
-  }
-  rmSync(work, { recursive: true, force: true });
-});
+afterAll(() => local?.cleanUp());
 
-const transports: ChildProcess[] = [];
 const hosts: RemoteHost[] = [];
 
 afterEach(() => {
   for (const h of hosts.splice(0)) h.close();
-  for (const p of transports.splice(0)) if (p.exitCode === null) p.kill('SIGKILL');
+  local?.killTransports();
 });
 
-function newHome(): string {
-  const home = join(work, `h${++homeSeq}`);
-  mkdirSync(home);
-  return home;
-}
+const newHome = (): string => local.newHome();
 
-/** A transport that runs the host-side script locally, as ssh would remotely. */
-function localTransport(home: string): Transport {
-  return (script) => {
-    const p = spawn('sh', ['-c', script], {
-      env: { ...process.env, HOME: home, SHELL: '/bin/sh' },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    transports.push(p);
-    return p;
-  };
-}
-
-function makeHost(home: string, opts: { epoch?: string; version?: string; cli?: CliBridge; ns?: string } = {}): RemoteHost {
+function makeHost(
+  home: string,
+  opts: { epoch?: string; version?: string; cli?: CliBridge; ns?: string; handover?: HostHandover } = {}
+): RemoteHost {
   const host = new RemoteHost({
     id: 'testhost',
     ns: opts.ns ?? 'gw1',
     epoch: opts.epoch ?? 'E1',
-    transport: localTransport(home),
+    ...(opts.handover ? { handover: opts.handover } : {}),
+    transport: local.transport(home),
     binary: (arch) => {
-      const b = remoteBinary(arch, 'test', binDir);
+      const b = remoteBinary(arch, local.binDir);
       return b && opts.version ? { ...b, version: opts.version } : b;
     },
     cli: opts.cli,
@@ -195,7 +148,7 @@ describe.skipIf(!hasGo)('fleetherd-remote, end to end', () => {
       epoch: 'E1',
       transport: () => {
         const p = spawn('sh', ['-c', 'echo "ssh: connect to host nowhere port 22: Connection refused" >&2; exit 255']);
-        transports.push(p);
+        local.transports.push(p);
         return p;
       },
       binary: () => undefined,
@@ -218,7 +171,7 @@ describe.skipIf(!hasGo)('fleetherd-remote, end to end', () => {
     await waitFor(() => out === 'early\n');
 
     // The network goes away: the ssh process dies under the link.
-    for (const p of transports) p.kill('SIGKILL');
+    for (const p of local.transports) p.kill('SIGKILL');
     await waitFor(() => events.includes('down'));
     // Typed while disconnected: queued in the link, delivered after the reconnect.
     child.stdin.write('typed-offline\n');
@@ -252,7 +205,7 @@ describe.skipIf(!hasGo)('fleetherd-remote, end to end', () => {
         resolve();
       });
     });
-    const prevTransports = [...transports];
+    const prevTransports = [...local.transports];
     const daemonPid = Number(readFileSync(join(home, '.fleetherd/remote/run/gw1/daemon.pid'), 'utf8').trim());
     process.kill(daemonPid, 'SIGTERM');
     await waitFor(() => !pidAlive(daemonPid));
@@ -349,6 +302,131 @@ describe.skipIf(!hasGo)('fleetherd-remote, end to end', () => {
     const second = makeHost(home, { epoch: 'E2' });
     expect((await second.ready()).resumed).toBe(false);
     await waitFor(() => !pidAlive(pid));
+  }, 30_000);
+
+  it('a restarting gateway hands a process over to the next one, half a line included', async () => {
+    const home = newHome();
+    const first = makeHost(home, { epoch: 'E1' });
+    const child = first.spawn('sh', ['-c', 'printf "one\\npar"; sleep 1; printf "t\\n"; while read l; do echo "got $l"; done']);
+    let before = '';
+    child.stdout.on('data', (d: Buffer) => (before += d.toString()));
+    await waitFor(() => before === 'one\npar');
+    const pid = child.pid!;
+
+    const handover = await first.handOver({ child: () => true, cli: () => false }, 60_000);
+    expect(handover).toMatchObject({ epoch: 'E1', seq: 1, children: [{ id: child.id, pid, tail: Buffer.from('par').toString('base64') }] });
+    // The daemon was told before the connection closed, so it waits a minute rather than a day.
+    expect(readFileSync(join(home, '.fleetherd/remote/run/gw1/daemon.log'), 'utf8')).toContain('keeping what it runs for 1m0s');
+    // Between the two processes it is a file.
+    const second = makeHost(home, { epoch: 'E2', handover: JSON.parse(JSON.stringify(handover)) as HostHandover });
+    const next = second.takeBack(child.id)!;
+    expect(next.pid).toBe(pid);
+    expect(second.takeBack(child.id)).toBeUndefined();
+    let after = '';
+    next.stdout.on('data', (d: Buffer) => (after += d.toString()));
+    expect((await second.ready()).resumed).toBe(true);
+    await waitFor(() => after === 'part\n');
+    next.stdin.write('x\n');
+    await waitFor(() => after === 'part\ngot x\n');
+
+    // Ids go on from where the first process left them: a new process must not reuse this one's.
+    const fresh = collect(second.spawn('echo', ['fresh']));
+    expect(await fresh).toMatchObject({ out: 'fresh\n', code: 0 });
+    const exit = new Promise<number | null>((resolve) => next.on('exit', (code) => resolve(code)));
+    next.stdin.end();
+    expect(await exit).toBe(0);
+    expect(before).toBe('one\npar');
+  }, 30_000);
+
+  it('stops what is not handed over, and fails what was still under way', async () => {
+    const home = newHome();
+    const first = makeHost(home, { epoch: 'E1' });
+    const kept = first.spawn('sleep', ['30']);
+    const dropped = first.spawn('sleep', ['30']);
+    await Promise.all([new Promise((r) => kept.on('spawn', r)), new Promise((r) => dropped.on('spawn', r))]);
+    const slow = first.run({ bash: 'sleep 20' }).then(
+      () => 'finished',
+      (e: Error) => e.message
+    );
+    await new Promise((r) => setTimeout(r, 300));
+
+    const handover = await first.handOver({ child: (id) => id === kept.id, cli: () => false }, 60_000);
+    expect(await slow).toMatch(/restarting/);
+    expect(handover?.children.map((c) => c.id)).toEqual([kept.id]);
+    await waitFor(() => !pidAlive(dropped.pid!));
+    expect(pidAlive(kept.pid!)).toBe(true);
+
+    const second = makeHost(home, { handover: handover! });
+    expect((await second.ready()).resumed).toBe(true);
+    // Nobody took it back: the next process stops it rather than leave it running for no one.
+    expect(second.endUntaken()).toBe(1);
+    await waitFor(() => !pidAlive(kept.pid!));
+  }, 30_000);
+
+  it('hands over an agent\'s native-tools session with its agent, and ends its other commands', async () => {
+    const opened: string[] = [];
+    const bridge = (label: string): CliBridge => (req, io) => {
+      opened.push(`${label}:${req.argv.join(' ')}:${req.token}`);
+      let buf = '';
+      return {
+        write: (d) => {
+          buf += d.toString();
+          for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+            io.out(1, Buffer.from(`${label} ${buf.slice(0, nl)}\n`));
+            buf = buf.slice(nl + 1);
+          }
+        },
+        end: () => io.exit(0),
+        kill: () => io.exit(9),
+      };
+    };
+    const home = newHome();
+    const first = makeHost(home, { epoch: 'E1', cli: bridge('old') });
+    // A long-lived `fleetherd mcp`, as a harness keeps one: half a request is in when the gateway
+    // restarts, and the rest comes after.
+    const agent = first.spawn('sh', ['-c', '(printf "ping\\nhal"; sleep 2; printf "f\\n"; sleep 30) | fleetherd mcp'], {
+      env: { FLEETHERD_TURN_TOKEN: 'tok-agent' },
+    });
+    let out = '';
+    agent.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    // And a reverse command of another session's that is under way when the gateway goes.
+    // Its stdin is a fifo the shell also holds open for writing, so it never ends on its own.
+    const other = first.spawn('sh', ['-c', 'cd ~ && mkfifo in && exec 3<>in && fleetherd send-message x <&3 2>&1; echo "rc=$?"'], {
+      env: { FLEETHERD_TURN_TOKEN: 'tok-other' },
+    });
+    // What it says reaches whichever gateway process takes it in: the first stops taking in when it
+    // starts handing over.
+    let told = '';
+    other.stdout.on('data', (d: Buffer) => (told += d.toString()));
+    await waitFor(() => out === 'old ping\n' && opened.length === 2);
+
+    const handover = await first.handOver({ child: () => true, cli: (token) => token === 'tok-agent' }, 60_000);
+    expect(handover?.clis).toEqual([
+      expect.objectContaining({ argv: ['mcp'], token: 'tok-agent', tail: Buffer.from('hal').toString('base64') }),
+    ]);
+    const second = makeHost(home, { handover: handover!, cli: bridge('new') });
+    const next = second.takeBack(agent.id)!;
+    next.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    second.takeBack(other.id)?.stdout.on('data', (d: Buffer) => (told += d.toString()));
+    await waitFor(() => out === 'old ping\nnew half\n');
+    expect(opened.slice(0, 2).sort()).toEqual(['old:mcp:tok-agent', 'old:send-message x:tok-other']);
+    expect(opened.slice(2)).toEqual(['new:mcp:tok-agent']);
+    await waitFor(() => told === 'fleetherd: the gateway is restarting; run this again in a moment\nrc=1\n');
+  }, 30_000);
+
+  it('a handed-over process is gone if the host\'s daemon was replaced meanwhile', async () => {
+    const home = newHome();
+    const first = makeHost(home, { epoch: 'E1', version: 'test-v1' });
+    const child = first.spawn('sleep', ['30']);
+    await new Promise((r) => child.on('spawn', r));
+    const handover = await first.handOver({ child: () => true, cli: () => false }, 60_000);
+
+    const second = makeHost(home, { version: 'test-v2', handover: handover! });
+    const next = second.takeBack(child.id)!;
+    const exit = new Promise<string | null>((resolve) => next.on('exit', (_code, signal) => resolve(signal)));
+    expect((await second.ready()).resumed).toBe(false);
+    expect(await exit).toBe('SIGKILL');
+    await waitFor(() => !pidAlive(child.pid!));
   }, 30_000);
 
   it('a new gateway version retires the old daemon, its agents, and its directory', async () => {

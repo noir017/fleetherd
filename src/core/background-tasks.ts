@@ -181,6 +181,18 @@ function isTerminal(state: BackgroundTaskState): boolean {
   return state === 'completed' || state === 'failed' || state === 'stopped';
 }
 
+/** A board in plain data (BackgroundTaskBoard.snapshot); oldest first in both lists. */
+export interface BackgroundTaskBoardSnapshot {
+  live: BackgroundTaskEntry[];
+  ended: BackgroundTaskEntry[];
+}
+
+export type BackgroundTaskEntry = Entry;
+
+function copyEntry(e: Entry): Entry {
+  return { ...e, task: { ...e.task } };
+}
+
 interface Entry {
   task: Omit<BackgroundTask, 'hasOutput' | 'holds' | 'stoppable'>;
   canStop: boolean;
@@ -300,6 +312,19 @@ export class BackgroundTaskBoard {
       if (oldest === undefined) break;
       this.ended.delete(oldest);
     }
+  }
+
+  /** The board as data, for a gateway restart that leaves the child — and its tasks — running. */
+  snapshot(): BackgroundTaskBoardSnapshot {
+    return { live: [...this.live.values()].map(copyEntry), ended: [...this.ended.values()].map(copyEntry) };
+  }
+
+  /** Take over a board a previous gateway process kept (snapshot), replacing this one's. */
+  restore(snap: BackgroundTaskBoardSnapshot): void {
+    this.live.clear();
+    this.ended.clear();
+    for (const e of snap.live.slice(-MAX_LIVE_TASKS)) this.live.set(e.task.id, copyEntry(e));
+    for (const e of snap.ended.slice(-MAX_SETTLED_TASKS)) this.ended.set(e.task.id, copyEntry(e));
   }
 
   /**

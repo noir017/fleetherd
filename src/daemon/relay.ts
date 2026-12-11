@@ -79,12 +79,19 @@ export function harnessRelay(def: AgentDef): HarnessRelay | undefined {
 export interface OpenedRelay {
   env: Record<string, string>;
   dispose: () => void;
+  /** The path tag its header watcher is reached by, when it has one — part of the agent's URL. */
+  tag?: string;
 }
 
+/**
+ * `tag`: the one an agent already running was given, by the gateway process before a restart — its
+ * environment still names it, so the watcher is registered under it again rather than a new one.
+ */
 export async function openAgentRelay(
   def: AgentDef,
   host?: RemoteHost,
-  onHeaders?: (headers: Record<string, string>) => void
+  onHeaders?: (headers: Record<string, string>) => void,
+  reuseTag?: string
 ): Promise<OpenedRelay> {
   const r = harnessRelay(def);
   if (!r) return { env: {}, dispose: () => {} };
@@ -95,13 +102,14 @@ export async function openAgentRelay(
       ? await host.relay(id, upstream, paths, transform, observer ? { observeHeaders, onHeaders: observer } : undefined)
       : await openLocalRelay(observer ? { ...r.spec, onHeaders: observer } : r.spec);
     if (observeHeaders?.length && onHeaders) {
-      const tag = randomBytes(8).toString('hex');
+      const tag = reuseTag ?? randomBytes(8).toString('hex');
       headerWatchers.set(tag, onHeaders);
       return {
         env: { [r.envVar]: `${url}/__s/${tag}` },
         dispose: () => {
           headerWatchers.delete(tag);
         },
+        tag,
       };
     }
     return { env: { [r.envVar]: url }, dispose: () => {} };

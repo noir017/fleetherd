@@ -5,7 +5,7 @@ English | [简体中文](zh-CN/settings.md)
 `/setting` edits **config.yaml itself**, so a change outlives the conversation and
 the daemon — the counterpart to `/model`, which overrides one conversation until
 it is reset. The alternative it replaces is reaching the machine, editing YAML,
-and restarting, which stops every resident agent.
+and restarting the gateway.
 
 | what | in config.yaml | accepts | takes effect |
 |---|---|---|---|

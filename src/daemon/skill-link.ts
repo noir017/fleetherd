@@ -50,8 +50,8 @@ import { LEGACY_SKILL_LINK, envOf, isUnderEitherName } from '../legacy-name.js';
  * `.agents/skills` is the cross-vendor location, so one link serves codex and opencode.
  *
  * CodeBuddy used to be left out entirely, and the operator linked it by hand into
- * `~/.fleetherd/remote/<version>/skill` — a path this daemon deletes on upgrade. Nothing repointed
- * it, so the link died at the next upgrade and stayed dead (`~/.codebuddy/skills/fleetherd` on both
+ * `~/.fleetherd/remote/<version>/skill` — a path this daemon deletes when the helper changes. Nothing
+ * repointed it, so the link died at the next upgrade and stayed dead (`~/.codebuddy/skills/fleetherd` on both
  * hosts, 2026-11-03). It is mapped here now, which is also what makes the next spawn repoint it.
  *
  * Only for a harness that has been run here: the link is made when the harness's own config
@@ -283,10 +283,31 @@ export function listFiles(dir: string, prefix = ''): string[] {
 async function placeSkillFiles(host: HostFiles, base: string): Promise<void> {
   for (const skill of BUNDLED_SKILLS) {
     if (skill.library) continue; // rendered per skill directory (placeRemoteRendered)
-    const source = bundledSkillDir(skill.dir);
-    for (const rel of listFiles(source)) {
-      await host.writeFile(`${base}/${skill.dir}/${rel}`, fs.readFileSync(path.join(source, ...rel.split('/'))), 0o644);
-    }
+    await placeTree(host, `${base}/${skill.dir}`, filesOf(bundledSkillDir(skill.dir)), 0o644);
+  }
+}
+
+/** Every file under a local directory, by its slash-separated relative path. */
+export function filesOf(source: string): Map<string, Buffer> {
+  return new Map(listFiles(source).map((rel) => [rel, fs.readFileSync(path.join(source, ...rel.split('/')))]));
+}
+
+/**
+ * Make `target` on a host hold exactly `files`: each written, and anything else under it removed.
+ * The directory is the helper's version directory, which a gateway release no longer replaces when
+ * it leaves the helper alone (remote/binaries.ts) — so a file a release dropped would otherwise
+ * stay there for agents to read.
+ */
+export async function placeTree(
+  host: HostFiles,
+  target: string,
+  files: ReadonlyMap<string, Uint8Array>,
+  mode: number,
+  opts: { atomic?: boolean } = {}
+): Promise<void> {
+  for (const [rel, data] of files) await host.writeFile(`${target}/${rel}`, data, mode, opts);
+  for (const rel of await host.listFiles(target)) {
+    if (!files.has(rel)) await host.removePath(`${target}/${rel}`, target);
   }
 }
 
@@ -305,8 +326,9 @@ async function removeRemoteLegacySkillLinks(host: HostFiles, homes: SkillHome[],
 }
 
 /**
- * Bundled skills provision (local + remote). Remote files live under `<w.home>/.fleetherd/remote/<version>`
- * so upgrades retire them with the build; caches are keyed per `host@version@instance`.
+ * Bundled skills provision (local + remote). Remote files live under `<w.home>/.fleetherd/remote/<version>`,
+ * retired with the helper's build, and are written again by every gateway process (placeTree): the
+ * build outlives most releases. Caches are keyed per `host@version@instance`.
  */
 export function createBundledSkillProvision(): AgentProvision<SkillLinkResult[], void> {
   const skillPlaced = new Set<string>();
@@ -325,7 +347,7 @@ export function createBundledSkillProvision(): AgentProvision<SkillLinkResult[],
     const target = `${base}/bundled/${rendered.key}`;
     const placedKey = `${key}@${rendered.key}`;
     if (renderedPlaced.get(placedKey) !== rendered.digest) {
-      for (const [rel, data] of rendered.files) await host.writeFile(`${target}/${rel}`, data, 0o444, { atomic: true });
+      await placeTree(host, target, rendered.files, 0o444, { atomic: true });
       renderedPlaced.set(placedKey, rendered.digest);
       console.log(`[skill] ${host.id}: wrote ${target} for ${where.dir}`);
     }

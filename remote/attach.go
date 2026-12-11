@@ -173,7 +173,12 @@ func ensureDaemon(self, ns, version string) (string, error) {
 }
 
 // retire asks the running daemon of another version to stop — it stops its agents with it — and
-// waits for its socket to go away, killing it as a last resort.
+// waits for it to be gone, killing it as a last resort.
+//
+// Gone means the process, not only its socket: it stops listening first and then waits for its
+// agents, and an older daemon ends by removing the socket and pid file unconditionally —
+// a successor started in between lost both, and every shim on the host said "cannot reach daemon"
+// (2026-11-23, and at the 3.39.0 update). daemon.go no longer does that; this is for the ones that do.
 func retire(sock, ns, version string, st *Header) error {
 	c, err := net.DialTimeout("unix", sock, time.Second)
 	if err == nil {
@@ -181,14 +186,17 @@ func retire(sock, ns, version string, st *Header) error {
 		_, _, _ = readFrame(bufio.NewReader(c))
 		c.Close()
 	}
+	running := func() bool { return st.Pid > 0 && isOurDaemon(st.Pid) }
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		if !alive(sock) {
+		if !alive(sock) && !running() {
 			return nil
 		}
 	}
-	if st.Pid > 0 && isOurDaemon(st.Pid) {
+	if running() {
 		_ = syscall.Kill(st.Pid, syscall.SIGKILL)
-		time.Sleep(200 * time.Millisecond)
+		for i := 0; i < 20 && running(); i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 	if alive(sock) {
 		return fmt.Errorf("the daemon of version %s in %s would not stop", st.Version, runDirFor(ns))

@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -40,6 +41,8 @@ const (
 	// No gateway for this long, even with agents running: stop them and exit. A day covers any
 	// outage worth waiting out; past it the gateway is gone, and the agents have nobody to answer.
 	orphanTTL = 24 * time.Hour
+	// A gateway that left saying it would be back (`handover`) without naming how soon.
+	defaultHandover = 15 * time.Minute
 )
 
 type cliConn struct {
@@ -69,6 +72,9 @@ type daemon struct {
 	nextXid    uint64
 	linkConn   net.Conn
 	detachedAt time.Time
+	// Set by `handover`: the gateway is restarting and will resume this epoch by then; past it, what
+	// it left running is stopped rather than kept for the whole orphanTTL.
+	handoverUntil time.Time
 
 	quit     chan struct{}
 	quitOnce sync.Once
@@ -226,6 +232,7 @@ func (d *daemon) serveLink(conn net.Conn, r *bufio.Reader, hello *Header) {
 		d.linkConn.Close() // the newest connection wins: the old one is a dead route not yet noticed
 	}
 	d.linkConn = conn
+	d.handoverUntil = time.Time{}
 	d.mu.Unlock()
 
 	resumed := hello.Epoch != "" && hello.Epoch == d.currentEpoch()
@@ -278,6 +285,9 @@ func (d *daemon) readLink(r *bufio.Reader) error {
 			d.link.control(&Header{T: "pong", N: h.N})
 			continue
 		case "ack":
+			continue
+		case "handover":
+			d.expectGateway(time.Duration(h.TimeoutMs) * time.Millisecond)
 			continue
 		}
 		if h.S == 0 {
@@ -478,6 +488,7 @@ func (d *daemon) idleLoop() {
 			return
 		case <-t.C:
 		}
+		d.expireHandover(time.Now())
 		d.mu.Lock()
 		connected := d.linkConn != nil
 		busy := len(d.procs) + len(d.clis) + len(d.rpcs)
@@ -493,6 +504,34 @@ func (d *daemon) idleLoop() {
 			return
 		}
 	}
+}
+
+// expectGateway is a `handover`: the gateway is restarting, and its next process resumes this
+// epoch within `wait`. A control frame, so it is about the connection it came on and never resent:
+// one queued while the host was unreachable would arrive after that next process is already here.
+func (d *daemon) expectGateway(wait time.Duration) {
+	if wait <= 0 || wait > orphanTTL {
+		wait = defaultHandover
+	}
+	d.mu.Lock()
+	d.handoverUntil = time.Now().Add(wait)
+	d.mu.Unlock()
+	logf("the gateway is restarting; keeping what it runs for %s", wait)
+}
+
+// expireHandover stops what a restarting gateway left running once it is later than it said it
+// would be. The epoch goes with it, so a gateway that turns up after all starts fresh.
+func (d *daemon) expireHandover(now time.Time) bool {
+	d.mu.Lock()
+	late := d.linkConn == nil && !d.handoverUntil.IsZero() && now.After(d.handoverUntil)
+	if late {
+		d.handoverUntil = time.Time{}
+	}
+	d.mu.Unlock()
+	if late {
+		d.resetAll("", "the gateway did not come back from its restart in time")
+	}
+	return late
 }
 
 func (d *daemon) shutdown(why string) {
@@ -518,8 +557,14 @@ func (d *daemon) shutdown(why string) {
 				break wait
 			}
 		}
-		_ = os.Remove(d.sockPath)
-		_ = os.Remove(filepath.Join(filepath.Dir(d.sockPath), "daemon.pid"))
+		// The socket is not removed here: closing the listener unlinked it, first thing. A daemon
+		// retired for a new version waits for its agents (above) while its successor binds the same
+		// path and writes its own pid; removing them then left every shim with "cannot reach
+		// daemon" (2026-11-23). Not by inode either — the successor's socket can get the freed one.
+		pidFile := filepath.Join(filepath.Dir(d.sockPath), "daemon.pid")
+		if b, err := os.ReadFile(pidFile); err == nil && strings.TrimSpace(string(b)) == itoa(uint64(os.Getpid())) {
+			_ = os.Remove(pidFile)
+		}
 		close(d.quit)
 	})
 }

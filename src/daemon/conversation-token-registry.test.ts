@@ -21,6 +21,16 @@ describe('SessionTokenRegistry', () => {
     expect(reg.conversationFor('')).toBeUndefined();
   });
 
+  it('adopts a token a previous gateway process made, which the agent still holds', () => {
+    const reg = new SessionTokenRegistry();
+    reg.tokenFor('s1');
+    reg.adopt('s1', 'sess_from_before');
+    expect(reg.tokenOf('s1')).toBe('sess_from_before');
+    expect(reg.tokenFor('s1')).toBe('sess_from_before');
+    expect(reg.conversationFor('sess_from_before')).toBe('s1');
+    expect(reg.tokenOf('s2')).toBeUndefined();
+  });
+
   it('release clears both lookup directions', () => {
     const reg = new SessionTokenRegistry();
     const t = reg.tokenFor('s1');

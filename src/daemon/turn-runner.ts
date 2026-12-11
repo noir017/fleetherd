@@ -1727,6 +1727,10 @@ export class TurnRunner {
    * object outlives its child (crash, `/cd`, idle reclaim all rebuild one underneath it), and a sink
    * installed on a dead child would leave background output with nowhere to go.
    */
+  watchSession(agent: AgentSession, conversationId: ConversationId): void {
+    this.installSessionSinks(agent, conversationId);
+  }
+
   private installSessionSinks(agent: AgentSession, conversationId: ConversationId): void {
     agent.setFollowUpSink?.(this.followUpSink(conversationId));
     agent.watchBackgroundTasks?.((view) => this.deps.recordBackgroundTasks?.(conversationId, view));
