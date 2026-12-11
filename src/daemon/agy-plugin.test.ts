@@ -85,6 +85,8 @@ describe('agyPluginProvision.remote', () => {
     return {
       id: 'box',
       writeFile: vi.fn(async () => {}),
+      listFiles: vi.fn(async () => ['plugin.json', 'old-hook.sh']),
+      removePath: vi.fn(async (p: string) => ({ removed: true, path: p })),
       sweepSkillLinks: vi.fn(async () => [] as string[]),
       ensureLink: vi.fn(async (_t: string, link: string) => ({ outcome: 'linked', link })),
     };
@@ -102,6 +104,10 @@ describe('agyPluginProvision.remote', () => {
     expect(written.sort()).toEqual(
       ['hooks.json', 'plugin.json', 'wait-background.sh'].map((f) => `/home/u/.fleetherd/remote/9.9.9/agy-plugin/${f}`)
     );
+    // A file an earlier release placed there and this one does not carry is taken away.
+    expect(host.removePath.mock.calls).toEqual([
+      ['/home/u/.fleetherd/remote/9.9.9/agy-plugin/old-hook.sh', '/home/u/.fleetherd/remote/9.9.9/agy-plugin'],
+    ]);
     expect(host.sweepSkillLinks).toHaveBeenCalledTimes(1);
     expect(host.sweepSkillLinks).toHaveBeenCalledWith('/home/u/.gemini/config/plugins');
     expect(host.ensureLink).toHaveBeenCalledTimes(2);

@@ -21,21 +21,21 @@ const cache = new Map<string, RemoteBinary | null>();
 
 /**
  * The build for `arch`, or undefined when this gateway carries none (a development build made for
- * one architecture only). Its version — the directory it is installed under on a host — is the
- * package version plus a prefix of its hash, so a rebuild under an unchanged version number still
- * lands in a new directory, and still retires the daemon of the old one.
+ * one architecture only). Its version — the directory it is installed under on a host — is a prefix
+ * of its hash and nothing else: the build is the same bytes for the same source
+ * (scripts/build-remote.mjs), so a gateway release that left remote/ alone finds its daemon still
+ * running at this version, and the agents under it carry on; any change to the binary retires it.
  */
-export function remoteBinary(arch: RemoteArch, packageVersion: string, dir = remoteBinDir()): RemoteBinary | undefined {
+export function remoteBinary(arch: RemoteArch, dir = remoteBinDir()): RemoteBinary | undefined {
   const path = `${dir}/fleetherd-remote-linux-${arch}`;
-  const key = `${path}@${packageVersion}`;
-  if (!cache.has(key)) {
-    if (!existsSync(path)) cache.set(key, null);
+  if (!cache.has(path)) {
+    if (!existsSync(path)) cache.set(path, null);
     else {
       const sha256 = createHash('sha256').update(readFileSync(path)).digest('hex');
-      cache.set(key, { path, sha256, version: `${packageVersion}-${sha256.slice(0, 12)}` });
+      cache.set(path, { path, sha256, version: `r${sha256.slice(0, 12)}` });
     }
   }
-  return cache.get(key) ?? undefined;
+  return cache.get(path) ?? undefined;
 }
 
 export interface SshTarget {

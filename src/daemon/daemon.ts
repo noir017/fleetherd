@@ -22,7 +22,8 @@ import { OutboundPacer } from '../core/outbound-pacer.js';
 import { splitIntoChunks } from '../core/stream-buffer.js';
 import { formatEmptyCatalog, formatSkillCatalog } from '../core/skills-catalog.js';
 import { expandRemoteHome, remoteAgentEnv, remoteAgentHome, resolveConversationCwd } from './agent-common.js';
-import { remoteHosts } from './remote-hosts.js';
+import { gatewayNamespace, remoteHosts } from './remote-hosts.js';
+import { HANDOVER_WAIT_MS, writeHandover, type HandedOverConversation } from './handover.js';
 import { knownHostsFileOf } from './ssh-identity.js';
 import { hostsWithConfiguredAgents, refreshPods } from './pods.js';
 import { peerName, readKnownHosts, syncPeers } from './pod-peers.js';
@@ -152,6 +153,14 @@ export class Daemon {
   private readonly skillLibrary = new SkillLibrary();
   private signalCleanup: (() => void) | null = null;
   private drainCancel: (() => void) | null = null;
+  /**
+   * Set by SIGTERM or SIGINT — an update, a restart, `update --force`: stop() hands the agents on
+   * hosts that are between turns over to the next process (handover.ts) instead of stopping them.
+   * "Stop now" cuts off the turns in progress; it has no reason to cost the idle ones their process.
+   */
+  private handOverOnStop = false;
+  /** What the previous process handed over, for run() to take back (expectHandover). */
+  private handedOver: readonly HandedOverConversation[] = [];
   private readonly clock: { now(): number; schedule(fn: () => void, ms: number): () => void };
   private readonly platforms: Map<string, PlatformAdapter>;
   private readonly pacer: OutboundPacer;
@@ -439,6 +448,9 @@ export class Daemon {
 
   async run(): Promise<void> {
     this.startSkillsRepo();
+    // Before any platform starts: a message that waited out the restart must reach the agent the
+    // previous process left running, not start a second one beside it.
+    this.takeBackHandedOver();
     for (const [id, adapter] of this.platforms) {
       adapter.onMessage((msg) => this.onInbound(msg));
       adapter.onButton((ev) => this.onButton(ev));
@@ -531,6 +543,7 @@ export class Daemon {
 
   private installSignalHandlers(): void {
     const onSignal = (signal: NodeJS.Signals): void => {
+      this.handOverOnStop = true;
       if (signal === 'SIGTERM' && !this.drainCancel && this.beginDrain()) return;
       console.log(`[daemon] received ${signal}, shutting down gracefully…`);
       this.exitAfterStop(signal === 'SIGINT' ? 130 : 143);
@@ -588,6 +601,20 @@ export class Daemon {
     return true;
   }
 
+  private takeBackHandedOver(): void {
+    if (this.handedOver.length > 0) {
+      const taken = this.registry.takeBack(this.handedOver);
+      console.log(`[handover] took back ${taken} of the ${this.handedOver.length} agent(s) the previous process left running`);
+      this.handedOver = [];
+    }
+    remoteHosts.endUntaken();
+  }
+
+  /** Before run(): the conversations the previous gateway process left running (handover.ts). */
+  expectHandover(conversations: readonly HandedOverConversation[]): void {
+    this.handedOver = conversations;
+  }
+
   async stop(): Promise<void> {
     if (this.stopping) return;
     this.stopping = true;
@@ -603,6 +630,9 @@ export class Daemon {
     this.schedules?.scheduler.stop();
     await this.externalMcp.stop();
     await this.ipc.stop();
+    // While the platforms are still up: from here on, what an agent on a host says is the next
+    // process's to receive, and what it already said is put on screen by this one.
+    const handed = this.handOverOnStop ? await this.letGoOfAgents() : [];
     // Drain queued outbound writes before stopping adapters so pending replies are not lost; bounded by outbound.drainMs.
     const drained = await this.pacer
       .drain(this.config.outbound.drainMs)
@@ -625,10 +655,39 @@ export class Daemon {
     this.registry.dispose();
     // Close history after registry.dispose() so unwinding turns flush their last row and SQLite WAL closes cleanly.
     this.history?.close();
+    // Every host was told to hold its frames: closed by handing over, which sees them out, even
+    // with nothing to keep.
+    if (this.handOverOnStop) await this.handOver(handed);
     // Give stop signals sent to remote agents a short window to flush before closing SSH connections.
     await remoteHosts.flushAll(2_000);
     remoteHosts.closeAll();
     this.availability.stop();
+  }
+
+  private async letGoOfAgents(): Promise<HandedOverConversation[]> {
+    await remoteHosts.holdIncoming();
+    return this.registry.handOver();
+  }
+
+  /** Leave `handed` running on their hosts for the next gateway process (handover.ts). */
+  private async handOver(handed: HandedOverConversation[]): Promise<void> {
+    const tokens = new Set(handed.map((h) => h.token));
+    const hosts = await remoteHosts.handOverAll(
+      (hostId) => ({
+        child: (id) => handed.some((h) => h.agent.hostId === hostId && h.agent.childId === id),
+        cli: (token) => tokens.has(token),
+      }),
+      HANDOVER_WAIT_MS
+    );
+    const conversations = handed.filter((h) => hosts[h.agent.hostId]?.state.children.some((c) => c.id === h.agent.childId));
+    if (conversations.length === 0) return;
+    try {
+      writeHandover(configDir(), { v: 1, at: Date.now(), ns: gatewayNamespace(), hosts, conversations });
+      console.log(`[handover] left ${conversations.length} agent(s) running for the next gateway process`);
+    } catch (e) {
+      // Nobody will resume them; each host stops them once the handover runs out.
+      console.error(`[handover] could not be written: ${(e as Error).message}`);
+    }
   }
 
   // Thin forwarding accessors kept for internal callers and unit tests.

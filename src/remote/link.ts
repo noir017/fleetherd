@@ -24,6 +24,17 @@ export interface LinkTransport {
 
 export class SequenceGapError extends Error {}
 
+/**
+ * Everything one side needs to pick a link up in another process: what it has sent and received,
+ * and the frames the host has not acknowledged yet (base64, each with its sequence number). The
+ * host resends from `recv`; these are resent from wherever its welcome says it got to.
+ */
+export interface LinkState {
+  sendSeq: number;
+  recv: number;
+  unacked: Array<{ seq: number; frame: string }>;
+}
+
 export class ReliableLink {
   private sendSeq = 0;
   private unacked: Array<{ seq: number; buf: Buffer }> = [];
@@ -112,6 +123,22 @@ export class ReliableLink {
 
   detach(): void {
     this.transport = undefined;
+  }
+
+  snapshot(): LinkState {
+    return {
+      sendSeq: this.sendSeq,
+      recv: this.recv,
+      unacked: this.unacked.map((f) => ({ seq: f.seq, frame: f.buf.toString('base64') })),
+    };
+  }
+
+  /** Take up where a link in another process left off (see LinkState); before any connection. */
+  restore(state: LinkState): void {
+    this.sendSeq = state.sendSeq;
+    this.recv = state.recv;
+    this.unacked = state.unacked.map((f) => ({ seq: f.seq, buf: Buffer.from(f.frame, 'base64') }));
+    this.unackedBytes = this.unacked.reduce((n, f) => n + f.buf.length, 0);
   }
 
   /** Forget everything: the host on the other side has no memory of this link any more. */

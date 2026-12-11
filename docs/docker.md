@@ -66,9 +66,10 @@ docker compose up -d
   `config/logs/daemon.log`, rotated at 10 MB with five files kept, so a container recreated by an
   update does not take the account of what happened around the restart with it. `docker logs` is
   still the live view; the file is the one that outlives the container.
-- **Restarting the container stops the agents it started on the hosts.** An update is a restart.
+- **Restarting the container leaves the agents on the hosts running.** An update is a restart.
   The gateway first lets the turns in progress finish, as described under
-  [Updating](#updating). See also [When the connection drops](remote-hosts.md#when-the-connection-drops).
+  [Updating](#updating), and the agents between turns carry on under the new one. See
+  [When the gateway restarts](remote-hosts.md#when-the-gateway-restarts).
 - **The terminal pane** in the [web UI](web-ui.md#terminal) proxies to a ttyd over a unix socket.
   With ttyd on a host, mount a directory both containers share and point `terminal.socket` at the
   socket in it. The ttyd must run as the same uid as the gateway. `terminal.endCommand` runs in this
@@ -92,7 +93,10 @@ docker compose pull && docker compose up -d
 
 Stopping the container sends the gateway SIGTERM. If a turn or a scheduled run is in progress, or
 an agent is still working after its turn ended (reporting on a background task it started), the
-gateway waits for it to finish, for at most 30 minutes, and then stops. Meanwhile:
+gateway waits for it to finish, for at most 30 minutes, and then stops. An agent on a host that is
+only waiting for a background task — a sub-agent, a timer — is not waited for: it carries on under
+the restarted gateway ([When the gateway restarts](remote-hosts.md#when-the-gateway-restarts)).
+Meanwhile:
 
 - each conversation with a turn running is told that the restart is waiting for it;
 - a message that would start a new turn is not sent to the agent, and gets a reply saying to send
@@ -118,8 +122,8 @@ fleetherd doctor        # anything else runs the fleetherd CLI inside the contai
 ```
 
 `update` and `restart` run the switch detached from the terminal and write it to `update.log` in
-the compose directory, so it finishes even if the command's own session ends — as an agent's does
-when it updates the gateway it runs under, since the restart stops it. If anything is in progress,
+the compose directory, so it finishes even if the command's own session ends — as an agent's turn
+does when it updates the gateway it runs under: the restart waits for that turn to end. If anything is in progress,
 they list it, let the gateway finish it first, and return at once, so an agent asked to update the
 gateway can end its own turn; otherwise they follow the log until the gateway is back. `update` also
 starts a container that is not running even when the image has not changed. `--force` stops the

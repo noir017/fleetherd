@@ -103,6 +103,8 @@ function rig(steer?: SteerOutcome) {
   const background = new Set<string>();
   /** Each conversation's background tasks, by a substring of its id (AgentSession.backgroundTasks). */
   const tasks = new Map<string, BackgroundTaskBoard>();
+  /** Conversations whose agent a restart would hand over (AgentSession.survivesRestart). */
+  const survivors = new Set<string>();
   const sessions = new Map<string, AgentSession>();
   const factory: AgentFactory = {
     getOrCreate(conversationId) {
@@ -125,6 +127,7 @@ function rig(steer?: SteerOutcome) {
           abort: () => release.get(conversationId)?.(),
           backgroundActive: () => [...background].some((c) => conversationId.includes(c)),
           backgroundTasks: () => [...tasks].find(([c]) => conversationId.includes(c))?.[1].view(),
+          survivesRestart: () => [...survivors].some((c) => conversationId.includes(c)),
           dispose: () => {},
         } as AgentSession;
         sessions.set(conversationId, s);
@@ -170,7 +173,7 @@ function rig(steer?: SteerOutcome) {
     await settle();
   };
   const said = (channel: string): string[] => sent.filter((s) => s.channel === channel).map((s) => s.text);
-  return { reg, send, finish, prompts, steered, said, background, tasks };
+  return { reg, send, finish, prompts, steered, said, background, tasks, survivors };
 }
 
 describe('while the gateway waits to restart', () => {
@@ -239,6 +242,21 @@ describe('while the gateway waits to restart', () => {
     expect(r.reg.turnsInProgress()).toBe(1);
     board.apply({ kind: 'state', id: 'flow', state: 'stopped' }, 2);
     expect(r.reg.turnsInProgress()).toBe(0);
+  });
+
+  it('does not wait on the tasks of an agent the restart hands over, only on what it shows', async () => {
+    // Its tasks run on under the next gateway process (handover.ts); output on screen is a turn.
+    const r = rig();
+    await r.send('kept', 'start things');
+    await r.finish('kept');
+    const board = new BackgroundTaskBoard();
+    r.tasks.set('kept', board);
+    board.apply({ kind: 'spawned', id: 'timer', name: 'timer', taskType: 'shell', description: 'timer', canStop: true }, 0, 'sleep 40 && echo done');
+    expect(r.reg.turnsInProgress()).toBe(1);
+    r.survivors.add('kept');
+    expect(r.reg.turnsInProgress()).toBe(0);
+    r.background.add('kept');
+    expect(r.reg.turnsInProgress()).toBe(1);
   });
 
   it('still hands a message to the turn it is waiting for', async () => {

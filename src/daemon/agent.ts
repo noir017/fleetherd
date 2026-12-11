@@ -384,6 +384,12 @@ export interface AgentSession {
    */
   backgroundActive?(): boolean;
   /**
+   * Whether a restart would hand this session's agent to the next gateway process instead of
+   * stopping it (handover.ts): its background tasks then go on running, and a restart need not wait
+   * for the ones it is waiting on. A turn, or output being put on screen, is still waited for.
+   */
+  survivesRestart?(): boolean;
+  /**
    * The background tasks the harness reports on its own (claude's AIR `asyncTasks`: background Bash,
    * Monitor, workflows): the ones still going and the last few that ended. Kept per session, not per
    * turn — a background task outlives the turn that started it — and ended as `stopped` when the
@@ -583,6 +589,19 @@ export interface AgentSession {
 export type ReclaimState = 'no-child' | 'resumable' | 'unresumable';
 
 /**
+ * A session's agent left running across a gateway restart (daemon/handover.ts): where its process
+ * runs, and the runtime's own state, which only the runtime that wrote it reads. Plain JSON — it
+ * crosses from one gateway process to the next in a file.
+ */
+export interface HandedOverAgent {
+  hostId: string;
+  childId: string;
+  /** The agent's definition when it was handed over (agentFingerprint): a changed one is not taken back. */
+  def: string;
+  state: Record<string, unknown>;
+}
+
+/**
  * A turn failure the runtime could put a reason to (see TurnFailureReason for the vocabulary).
  *
  * Thrown by the runtimes in place of a plain Error wherever they know WHY, so that
@@ -691,6 +710,14 @@ export interface AgentFactory {
   peek(sessionId: string): AgentSession | undefined;
   /** Release and remove a session (called on shutdown / `/new`); no-op if absent. */
   dispose(sessionId: string): void;
+  /**
+   * A restart: remove the session WITHOUT stopping its agent, and say how to pick it up again — or
+   * undefined, leaving it in place for `dispose`, when it cannot be: it is mid-turn or waiting on
+   * someone, or its process would not outlive this one (an agent on this machine).
+   */
+  handOver?(sessionId: string): HandedOverAgent | undefined;
+  /** The other half of handOver, in the next gateway process: true when the agent was taken back. */
+  takeBack?(sessionId: string, agentId: string, handed: HandedOverAgent): boolean;
   /**
    * Rewind an existing conversation in place by forking `input.sessionId` at `input.forkPoint` in a
    * fresh child process, swapping the live session on success and disposing the old child.

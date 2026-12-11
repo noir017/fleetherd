@@ -6,7 +6,7 @@ import { HARNESS_PROFILES } from './harness/index.js';
 import type { SkillHome } from './harness/profile.js';
 import type { AgentProvision } from './provision.js';
 import { selfInvocation } from './reverse-cli-shim.js';
-import { bundledSkillDir, linkSkill, listFiles, type SkillLinkResult } from './skill-link.js';
+import { bundledSkillDir, filesOf, linkSkill, placeTree, type SkillLinkResult } from './skill-link.js';
 
 /**
  * The agy plugin the package ships (`agy-plugin/` at its root): one Stop hook that keeps an agy turn
@@ -130,10 +130,7 @@ export function createAgyPluginProvision(): AgentProvision<SkillLinkResult | und
       const key = `${host.id}@${w.version}@${w.instance}`;
       try {
         if (!placed.has(key)) {
-          const source = agyPluginSource();
-          for (const rel of listFiles(source)) {
-            await host.writeFile(`${target}/${rel}`, fs.readFileSync(path.join(source, ...rel.split('/'))), 0o644);
-          }
+          await placeTree(host, target, filesOf(agyPluginSource()), 0o644);
           for (const link of await host.sweepSkillLinks(where.dir)) console.log(`[agy] ${host.id}: removed dead link ${link}`);
           placed.add(key);
         }

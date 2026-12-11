@@ -1,0 +1,125 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import type { HandedOverAgent } from './agent.js';
+import type { HandedOverHost } from './remote-hosts.js';
+
+/**
+ * A gateway restart that leaves its agents running (docs/remote-hosts.md, "Restarts").
+ *
+ * On SIGTERM — an update, a container restart — the stopping process hands every idle agent on a
+ * host over instead of stopping it, and writes here what the next process needs to carry on: each
+ * host's link (remote/host.ts HostHandover) and each conversation's agent (agent.ts HandedOverAgent)
+ * with its token, which the agent's environment still holds. The next process reads the file once
+ * at start and deletes it; whatever in it no longer fits — a host whose entry changed, an agent that
+ * was redefined, a host whose daemon was replaced — starts fresh instead, the way every restart did
+ * before. The host's daemon waits HANDOVER_WAIT_MS for it and then stops what was left.
+ *
+ * Owner-only, like conversations.json beside it: the tokens are what an agent's reverse commands are
+ * accepted on.
+ */
+
+export const HANDOVER_FILE = 'handover.json';
+
+/** How long a host keeps a restarting gateway's agents for it (remote/daemon.go `handover`). */
+export const HANDOVER_WAIT_MS = 15 * 60_000;
+
+export interface HandedOverConversation {
+  conversationId: string;
+  agentId: string;
+  token: string;
+  agent: HandedOverAgent;
+}
+
+export interface Handover {
+  v: 1;
+  /** When it was written (epoch ms): older than HANDOVER_WAIT_MS, every host has stopped it all. */
+  at: number;
+  /** The gateway's namespace on its hosts (remote-hosts.ts gatewayNamespace). */
+  ns: string;
+  hosts: Record<string, HandedOverHost>;
+  conversations: HandedOverConversation[];
+}
+
+const HandoverSchema = z.object({
+  v: z.literal(1),
+  at: z.number(),
+  ns: z.string(),
+  hosts: z.record(
+    z.object({
+      key: z.string(),
+      state: z.object({
+        epoch: z.string(),
+        link: z.object({
+          sendSeq: z.number().int().nonnegative(),
+          recv: z.number().int().nonnegative(),
+          unacked: z.array(z.object({ seq: z.number().int().positive(), frame: z.string() })),
+        }),
+        seq: z.number().int().nonnegative(),
+        children: z.array(z.object({ id: z.string(), pid: z.number().optional(), tail: z.string().optional() })),
+        clis: z.array(
+          z.object({
+            cid: z.string(),
+            argv: z.array(z.string()),
+            cwd: z.string(),
+            token: z.string(),
+            env: z.record(z.string()),
+            tail: z.string().optional(),
+          })
+        ),
+      }),
+    })
+  ),
+  conversations: z.array(
+    z.object({
+      conversationId: z.string(),
+      agentId: z.string(),
+      token: z.string().min(1),
+      agent: z.object({ hostId: z.string(), childId: z.string(), def: z.string(), state: z.record(z.unknown()) }),
+    })
+  ),
+});
+
+export function writeHandover(dir: string, handover: Handover): void {
+  const file = path.join(dir, HANDOVER_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(tmp, JSON.stringify(handover), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+/**
+ * The handover the previous gateway process left, if there is a usable one — read once: the file is
+ * gone afterwards whatever it held, so a later start never acts on it a second time.
+ */
+export function takeHandover(dir: string, ns: string, now = Date.now()): Handover | undefined {
+  const file = path.join(dir, HANDOVER_FILE);
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+  fs.rmSync(file, { force: true });
+  let parsed: z.SafeParseReturnType<unknown, Handover>;
+  try {
+    parsed = HandoverSchema.safeParse(JSON.parse(raw)) as z.SafeParseReturnType<unknown, Handover>;
+  } catch (e) {
+    console.warn(`[handover] ${file} is not JSON (${(e as Error).message}); every agent starts fresh`);
+    return undefined;
+  }
+  if (!parsed.success) {
+    console.warn(`[handover] ${file} does not read as a handover (${parsed.error.issues[0]?.message ?? 'invalid'}); every agent starts fresh`);
+    return undefined;
+  }
+  const h = parsed.data;
+  if (h.ns !== ns) {
+    console.warn(`[handover] ${file} was written by another gateway (namespace ${h.ns}); ignored`);
+    return undefined;
+  }
+  if (now - h.at > HANDOVER_WAIT_MS) {
+    console.log(`[handover] the previous process stopped ${Math.round((now - h.at) / 60_000)} min ago; its hosts have stopped what it left`);
+    return undefined;
+  }
+  return h;
+}

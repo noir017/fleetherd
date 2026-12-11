@@ -5,6 +5,40 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An update or a restart no longer stops the agents on hosts.** Every restart used to stop them:
+  the next message started each one again and reloaded its session, which cost a cold start, and
+  whatever was running inside the process — a background command, a sub-agent of Claude Code's, the
+  tools it had started — was gone. Most of the time nothing about the host side needed to change for
+  it: the helper on a host kept the agents through a dropped connection already, and a restart only
+  looked to it like a new gateway, which it answered by stopping everything. Now the stopping gateway
+  hands every agent between turns over to the next one, which carries on with the same process as a
+  reconnect: no second `initialize`, no session reload, nothing the agent said in between lost, and
+  its native tools and reverse commands working on the token it already holds. So an update no
+  longer waits for such an agent's background tasks either — a sub-agent, a workflow, a timer it
+  is waiting on goes on under the next gateway — only for its turns. A turn still running is cut
+  off as before (the drain on SIGTERM still lets it finish first), an agent on the gateway's own
+  machine still ends with it, and anything that no longer fits — the agent redefined, the host
+  entry changed, the helper replaced — starts fresh the way every restart did. The helper waits 15
+  minutes for the gateway to come back, then stops what was left. Details in
+  [When the gateway restarts](docs/remote-hosts.md#when-the-gateway-restarts).
+- **The helper on a host is replaced only when it changed.** Its version directory was the package
+  version plus its hash, and the build stamped in the version and the commit, so every release
+  retired the helper — and with it every agent it ran — even though five of the 122 releases since
+  3.0.0 changed it. The directory is now the hash of the build alone, and the build is the same bytes
+  for the same source. This release still replaces the helper once, as the naming changes.
+
+### Fixed
+
+- **Replacing the helper on a host with agents running no longer cuts the host off.** The old helper
+  stops listening at once but waits for its agents to exit, and then removed the socket and pid
+  file — by which time the new one had made its own at the same path, so every `fleetherd` an agent
+  ran there answered "cannot reach the fleetherd-remote daemon" (seen at the 3.39.0 update). The new
+  helper now waits for the old process itself before it starts, which also covers the old helper
+  this release replaces; and a helper stopping no longer removes either file, which closing its
+  socket had already done for its own.
+
 ## [3.84.0] - 2026-12-11
 
 ### Added

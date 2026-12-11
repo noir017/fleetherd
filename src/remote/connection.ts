@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { FrameDecoder, encodeFrame, type Frame, type FrameHeader } from './frame.js';
-import { ReliableLink, type LinkTransport } from './link.js';
+import { ReliableLink, type LinkState, type LinkTransport } from './link.js';
 
 /**
  * One gateway's connection to one remote host: the ssh process, the install of fleetherd-remote,
@@ -120,13 +120,17 @@ export class HostConnection extends EventEmitter {
   private attempt = 0;
   private users = 0;
   private closed = false;
+  /** Off while a handover closes the connection: what arrives then is the next process's to receive. */
+  private receiving = true;
   private lastError: string | undefined;
   private waiters: Array<{ resolve: (w: Welcome) => void; reject: (e: Error) => void }> = [];
   private pingN = 0;
 
-  constructor(private readonly opts: ConnectionOptions, epoch: string) {
+  /** `resume`: the link of a gateway process that handed this host over (RemoteHost.handOver). */
+  constructor(private readonly opts: ConnectionOptions, epoch: string, resume?: LinkState) {
     super();
     this.epoch = epoch;
+    if (resume) this.link.restore(resume);
   }
 
   get hostId(): string {
@@ -191,6 +195,31 @@ export class HostConnection extends EventEmitter {
       this.waiters.push({ resolve, reject });
       if (this.state === 'idle' || this.state === 'down') this.connectSoon(0);
     });
+  }
+
+  /**
+   * Take in nothing more from the host: a frame not taken in is not acknowledged, so the host keeps
+   * it for whoever resumes the link — the next gateway process, after a handover. Sending goes on.
+   */
+  holdIncoming(): void {
+    this.receiving = false;
+  }
+
+  /**
+   * Close for good once everything written has reached the host — the transport's input ended and
+   * the transport left to exit, at most `ms` — taking in nothing more meanwhile: a frame not taken
+   * in is not acknowledged, so the host resends it to whoever resumes the link (a handover).
+   */
+  async closeAfterSending(ms: number): Promise<void> {
+    this.holdIncoming();
+    this.closed = true; // the transport's own exit is not a drop to reconnect after
+    const proc = this.proc;
+    if (proc && proc.exitCode === null && proc.signalCode === null) {
+      const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()));
+      proc.stdin?.end();
+      await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.())]);
+    }
+    this.close();
   }
 
   /** Close for good (daemon shutdown). The host's daemon is left running; its idle timer ends it. */
@@ -443,7 +472,7 @@ export class HostConnection extends EventEmitter {
   }
 
   private onFrame(proc: ChildProcess, f: Frame): void {
-    if (this.proc !== proc) return;
+    if (this.proc !== proc || !this.receiving) return;
     this.lastHeard = Date.now();
     let deliver: boolean;
     try {

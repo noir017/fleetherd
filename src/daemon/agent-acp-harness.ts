@@ -311,6 +311,7 @@ export async function launchAcpChild(opts: {
   child: AgentChild;
   mcpServers: () => McpServer[];
   disposeRelay: () => void;
+  relayTag?: string;
 }> {
   const { def, cwd, socketPath, sessionToken, place, topic, projectInstructions, provisions, tools, onRelayHeaders } = opts;
   const initExtra = def.connect
@@ -325,6 +326,7 @@ export async function launchAcpChild(opts: {
     args,
     initExtra,
     disposeRelay: relay.dispose,
+    ...(relay.tag ? { relayTag: relay.tag } : {}),
     ...spawnChild(def, command, args, cwd, socketPath, sessionToken, place, relay.env, provisions),
   };
 }

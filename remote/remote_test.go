@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -358,6 +359,159 @@ func TestANewGatewayStopsTheOldOnesAgents(t *testing.T) {
 	}
 	if !waitFor(5*time.Second, func() bool { return gone(pid) }) {
 		t.Fatal("the old gateway's agent is still running")
+	}
+}
+
+// A gateway restarting with `handover` comes back under the same epoch: its agent is still there.
+func TestAGatewayBackFromAHandoverResumesItsAgents(t *testing.T) {
+	d := testDaemon(t, "handover")
+	g := dialGateway(t, d.sockPath, "E1", 0, 0)
+	g.send(&Header{T: "spawn", ID: "p1", Cmd: "cat"}, nil)
+	h, _ := g.next(5 * time.Second)
+	if h.T != "spawned" {
+		t.Fatalf("expected spawned, got %+v", h)
+	}
+	pid := h.Pid
+	_ = writeFrame(g.conn, &Header{T: "handover", TimeoutMs: 60_000}, nil)
+	g.ack()
+	time.Sleep(50 * time.Millisecond)
+	g.conn.Close()
+	if !waitFor(2*time.Second, func() bool { return !d.link.connected() }) {
+		t.Fatal("the connection did not end")
+	}
+	if d.expireHandover(time.Now()) {
+		t.Fatal("a handover inside its time must not stop anything")
+	}
+	g2 := dialGateway(t, d.sockPath, "E1", g.seq, g.recv)
+	if !g2.hello.Resumed || gone(pid) {
+		t.Fatalf("resumed %v, agent gone %v", g2.hello.Resumed, gone(pid))
+	}
+	g2.send(&Header{T: "stdin", ID: "p1"}, []byte("still here\n"))
+	h, body := g2.next(5 * time.Second)
+	if h.T != "out" || string(body) != "still here\n" {
+		t.Fatalf("after the handover: %+v %q", h, body)
+	}
+	if !d.handoverUntil.IsZero() {
+		t.Fatal("a gateway that came back must clear the handover")
+	}
+}
+
+// One that does not come back in time has its agents stopped, and its epoch is forgotten.
+func TestALateHandoverStopsWhatTheGatewayLeft(t *testing.T) {
+	d := testDaemon(t, "late")
+	g := dialGateway(t, d.sockPath, "E1", 0, 0)
+	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sleep", Args: []string{"30"}}, nil)
+	h, _ := g.next(5 * time.Second)
+	pid := h.Pid
+	_ = writeFrame(g.conn, &Header{T: "handover", TimeoutMs: 1_000}, nil)
+	g.ack()
+	time.Sleep(50 * time.Millisecond)
+	g.conn.Close()
+	if !waitFor(2*time.Second, func() bool { return !d.link.connected() }) {
+		t.Fatal("the connection did not end")
+	}
+	if !d.expireHandover(time.Now().Add(2 * time.Second)) {
+		t.Fatal("a late handover must stop what was left")
+	}
+	if !waitFor(5*time.Second, func() bool { return gone(pid) }) {
+		t.Fatal("the agent is still running")
+	}
+	if g2 := dialGateway(t, d.sockPath, "E1", g.seq, g.recv); g2.hello.Resumed {
+		t.Fatal("the late gateway's epoch must not resume")
+	}
+}
+
+// A daemon retired with an agent still running stops listening at once, and its successor binds the
+// same path while it waits for the agent to go. Its last step must not remove the successor's
+// socket and pid file: that left every shim on the host with "cannot reach daemon" (2026-11-23).
+func TestARetiredDaemonLeavesItsSuccessorsSocket(t *testing.T) {
+	d := testDaemon(t, "succ")
+	g := dialGateway(t, d.sockPath, "E1", 0, 0)
+	// It outlives the SIGTERM, so the retired daemon waits killGrace for it before its last step.
+	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sh", Args: []string{"-c", "trap '' TERM; echo ready; while :; do sleep 0.1 || :; done"}}, nil)
+	if _, _, out := g.until("out", "p1", 5*time.Second); out != "ready\n" {
+		t.Fatalf("expected ready, got %q", out)
+	}
+	go d.shutdown("a new version")
+	if !waitFor(2*time.Second, func() bool { return !alive(d.sockPath) }) {
+		t.Fatal("the retired daemon still listens")
+	}
+	ln, err := net.Listen("unix", d.sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	pidFile := filepath.Join(filepath.Dir(d.sockPath), "daemon.pid")
+	if err := os.WriteFile(pidFile, []byte("424242\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-d.quit:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the retired daemon did not finish")
+	}
+	if !alive(d.sockPath) {
+		t.Fatal("the retired daemon removed its successor's socket")
+	}
+	if b, _ := os.ReadFile(pidFile); string(b) != "424242\n" {
+		t.Fatalf("the retired daemon removed its successor's pid file: %q", b)
+	}
+}
+
+// The daemon being retired may still be finishing — waiting for its agents, and (an older one) then
+// removing the socket path — after it stopped listening: its successor waits for the process.
+func TestRetireWaitsForTheOldDaemonProcess(t *testing.T) {
+	dir := t.TempDir()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	b, err := os.ReadFile(sh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A process isOurDaemon takes for one: `<dir>/fleetherd-remote daemon`, here a shell running the
+	// script named `daemon` — not listening anywhere, and busy for a second.
+	fake := filepath.Join(dir, "fleetherd-remote")
+	if err := os.WriteFile(fake, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "daemon"), []byte("sleep 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(fake, "daemon")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	if !waitFor(2*time.Second, func() bool { return isOurDaemon(cmd.Process.Pid) }) {
+		t.Fatal("the stand-in does not look like a daemon")
+	}
+	start := time.Now()
+	if err := retire(filepath.Join(dir, "none.sock"), "ns", "new", &Header{Pid: cmd.Process.Pid}); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) < 800*time.Millisecond {
+		t.Fatalf("retire returned after %s, with the old daemon still running", time.Since(start))
+	}
+	select {
+	case <-exited:
+	case <-time.After(time.Second):
+		t.Fatal("the old daemon is still running")
+	}
+}
+
+// With no successor, a daemon that stops leaves neither its socket nor its pid file behind.
+func TestAStoppedDaemonLeavesNothingBehind(t *testing.T) {
+	d := testDaemon(t, "gone")
+	d.shutdown("test")
+	<-d.quit
+	for _, p := range []string{d.sockPath, filepath.Join(filepath.Dir(d.sockPath), "daemon.pid")} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s is still there (%v)", p, err)
+		}
 	}
 }
 

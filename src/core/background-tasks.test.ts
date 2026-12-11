@@ -98,6 +98,20 @@ describe('BackgroundTaskBoard', () => {
     expect(b.outputPathOf('t1')).toBe('/tmp/t1.output');
   });
 
+  it('survives a gateway restart as data: live tasks stay live, ended ones stay apart', () => {
+    const b = new BackgroundTaskBoard();
+    b.apply(spawned('t1', { outputFilePath: '/tmp/t1.output' }), 1_000);
+    b.apply(spawned('t2'), 1_100);
+    b.apply({ kind: 'state', id: 't2', state: 'completed' }, 2_000);
+    const next = new BackgroundTaskBoard();
+    next.restore(JSON.parse(JSON.stringify(b.snapshot())) as ReturnType<BackgroundTaskBoard['snapshot']>);
+    expect(next.view()).toEqual(b.view());
+    expect(next.outputPathOf('t1')).toBe('/tmp/t1.output');
+    // And it goes on from there: the task the agent finishes after the restart ends here.
+    expect(next.apply({ kind: 'state', id: 't1', state: 'completed' }, 3_000)).toBe(true);
+    expect(next.running()).toBe(0);
+  });
+
   it('never hands the output path out in a view', () => {
     const b = new BackgroundTaskBoard();
     b.apply(spawned('t1', { outputFilePath: '/secret/path.output' }), 0);

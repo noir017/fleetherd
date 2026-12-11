@@ -25,6 +25,22 @@ export class SessionTokenRegistry {
     return token;
   }
 
+  /** The session's token if it has one, without making one. */
+  tokenOf(conversationId: ConversationId): string | undefined {
+    return this.bySession.get(conversationId);
+  }
+
+  /**
+   * Register a token a previous gateway process made (daemon/handover.ts): the agent it was handed
+   * over with still holds it in its environment, and keeps using it.
+   */
+  adopt(conversationId: ConversationId, token: string): void {
+    this.release(conversationId);
+    this.byToken.delete(token);
+    this.bySession.set(conversationId, token);
+    this.byToken.set(token, conversationId);
+  }
+
   /**
    * Reverse-lookup conversationId by token (reverse-command entry); undefined if unregistered.
    *

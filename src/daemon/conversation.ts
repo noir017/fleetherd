@@ -64,6 +64,7 @@ import {
 import { ConversationHistory } from './conversation-history.js';
 import type { ConversationStore } from './conversation-store.js';
 import { SessionTokenRegistry } from './conversation-token-registry.js';
+import type { HandedOverConversation } from './handover.js';
 import { ConversationTurns, type KillOutcome, type StopOutcome, type StopResult } from './conversation-turns.js';
 import { ModelCatalog } from './model-catalog.js';
 import type { ReviewFacts } from './review.js';
@@ -1240,6 +1241,43 @@ export class ConversationRegistry {
       if (model) store.setConversationChoice?.(id, agentId, 'model', model);
       if (effort) store.setConversationChoice?.(id, agentId, 'effort', effort);
     };
+  }
+
+  /**
+   * A restart (daemon/handover.ts): let go of every idle conversation's agent that can outlive this
+   * process, instead of stopping it with the rest in dispose(). Before dispose(), after the drain.
+   */
+  handOver(): HandedOverConversation[] {
+    const out: HandedOverConversation[] = [];
+    for (const [key, state] of this.conversations) {
+      const token = this.tokens.tokenOf(key);
+      if (!token || this.isBusy(key)) continue;
+      const agent = this.agents.handOver?.(key);
+      if (agent) out.push({ conversationId: key, agentId: state.agentId, token, agent });
+    }
+    return out;
+  }
+
+  /**
+   * The next process's half: carry on with the agents the previous one handed over, each in the
+   * conversation it served, writing its background output where its last turn wrote. One whose
+   * conversation is bound to another agent now, or has no lane on record, is not taken back.
+   */
+  takeBack(handed: readonly HandedOverConversation[]): number {
+    let n = 0;
+    for (const h of handed) {
+      const id = h.conversationId as ConversationId;
+      const lane = this.laneFor(id);
+      if (!lane || this.boundAgentOf(id) !== h.agentId) continue;
+      if (!this.agents.takeBack?.(id, h.agentId, h.agent)) continue;
+      const state = this.conversations.get(id) ?? this.createState(id, h.agentId, lane.platformId, ' (taken back after a restart)');
+      state.lane ??= lane.address;
+      state.lanePlatform ??= lane.platformId;
+      this.tokens.adopt(id, h.token);
+      this.turns.watchSession(id);
+      n++;
+    }
+    return n;
   }
 
   /** Shutdown: stop the sweeper, release all mergers and agent sessions. */

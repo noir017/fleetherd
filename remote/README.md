@@ -43,7 +43,9 @@ ssh ──► sh -c '<bootstrap>' ──► fleetherd-remote attach ──unix s
 - **daemon** (`daemon.go`) is started detached (its own session; sshd's SIGHUP does not reach it).
   It holds the reliable link state, the agents (`proc.go`), the one-shot operations (`ops.go`) and
   the shims' connections. Idle with no gateway for 10 minutes: exits. No gateway for 24 hours:
-  stops its agents and exits.
+  stops its agents and exits. A gateway that left with `handover` gets that frame's time instead
+  (15 minutes by default): back under the same epoch by then, it carries on; later, what it left is
+  stopped and its epoch forgotten.
 - **Agents** get the user's LOGIN environment (`shellenv.go`: `$SHELL -i -l -c '<self> dumpenv'`,
   parsed between markers, re-read after a minute), the gateway's per-agent overlay, the shim's
   directory first on PATH, `FLEETHERD_REMOTE_SOCK`, and `FLEETHERD_REMOTE_CLI` (each also under its
@@ -55,9 +57,11 @@ ssh ──► sh -c '<bootstrap>' ──► fleetherd-remote attach ──unix s
 
 Layout, all owner-only: `~/.fleetherd/remote/<version>/{fleetherd-remote,bin/fleetherd,bin/talkcode,skill/}`,
 `~/.fleetherd/remote/run/<ns>/daemon.{sock,pid,lock,log}`. `<ns>` is the gateway's id
-(`<configDir>/remote-id`), so two gateways on one account never share a daemon. `<version>` is the
-package version plus 12 hex of the binary's sha256 — a rebuild under an unchanged version number is
-still a new version.
+(`<configDir>/remote-id`), so two gateways on one account never share a daemon. `<version>` is `r` and
+12 hex of the binary's sha256, and nothing else: the build stamps in no package version and no VCS
+state (`scripts/build-remote.mjs`), so a gateway release that left this directory's source alone
+ships the same bytes, finds its daemon at the same version, and leaves it — and its agents —
+running. Any change to the binary is a new version, which retires the old daemon (`attach`).
 
 Before 3.0.0 all of this was `~/.talkcode/remote/…/talkcode-remote`. The gateway's bootstrap moves
 `~/.talkcode` to `~/.fleetherd` before anything runs (src/remote/connection.ts) and leaves a link
@@ -89,7 +93,7 @@ Header ≤ 1 MiB, body ≤ 16 MiB. One flat header type (`Header` in `frame.go`,
 
 Frames that carry state are **sequenced**: `s` is the sender's next number, and the frame is kept
 until the peer acknowledges it. `a` on any frame acknowledges the peer's frames up to that number.
-**Control** frames (`hello`, `welcome`, `ping`, `pong`, `ack`) are unnumbered and never kept.
+**Control** frames (`hello`, `welcome`, `ping`, `pong`, `ack`, `handover`) are unnumbered and never kept.
 
 - `hello {proto, epoch, recv}` — gateway → daemon, first frame of a link connection. `epoch` is
   random per gateway process; `recv` is the highest sequence it has from the daemon.
@@ -99,6 +103,9 @@ until the peer acknowledges it. `a` on any frame acknowledges the peer's frames 
   gateway started and starts numbering from zero: `resumed: false`. A gateway that had state and
   gets `resumed: false` knows the daemon lost it (restarted) and fails everything it had in flight
   — what it had sent; a new process or request waiting for that connection goes to the new daemon.
+  The same epoch need not come from the same gateway PROCESS: a restarting gateway hands its link
+  over (`handover`, src/remote/host.ts handOver) — epoch, both sequence numbers, the frames not yet
+  acknowledged — and the next process says `hello` with all of it, so a restart is a reconnect.
 - Duplicates (`s` ≤ received) are dropped; a gap is a corrupt stream and the connection is closed.
 - Acks go out after 64 KiB received or 100 ms, whichever first, or ride on any frame sent meanwhile.
 - The newest link connection wins: a daemon that gets a `hello` while it has a link closes the old
@@ -107,6 +114,10 @@ until the peer acknowledges it. `a` on any frame acknowledges the peer's frames 
   block on a full pipe rather than anything being dropped. Only process output waits; the reader
   that processes acks never does.
 - The gateway pings every 5 s and drops a connection silent for 30 s.
+- `handover {timeoutMs}` — gateway → daemon, as it closes the connection for a restart: keep what it
+  started for this long (15 min when absent) for its next process to resume under the same epoch,
+  then stop it. Any `hello` ends the wait. A control frame, so a host that cannot be reached at that
+  moment is not told, and is not told late either: it keeps the usual day.
 
 ## Sequenced frames
 

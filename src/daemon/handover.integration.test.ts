@@ -1,0 +1,153 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { parseConfig, type Config } from '../config/schema.js';
+import { remoteBinary } from '../remote/binaries.js';
+import { hasGo, localHosts, type LocalHosts } from '../remote/local-host.test-helpers.js';
+import { createAcpAgentFactory } from './agent-acp.js';
+import type { AgentFactory, AgentSession, AgentStreamHandlers, HandedOverAgent } from './agent.js';
+import { remoteHosts, type HandedOverHost } from './remote-hosts.js';
+
+/**
+ * A gateway restart that leaves an agent on a host running (handover.ts), from the runtime's side:
+ * one gateway process runs a turn with a real ACP child on a "host" (a local shell running the real
+ * fleetherd-remote, local-host.test-helpers.ts), hands it over, and the next process — a fresh
+ * factory and host table, as after a restart — carries on with the same process: no second
+ * `initialize`, no `session/load`, and what the agent said in between is not lost.
+ */
+
+const FAKE_AGENT = /* js */ `
+const readline = require('node:readline');
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+const notify = (sessionId, update) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } });
+const text = (sessionId, t) => notify(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } });
+const seen = { initialize: 0, 'session/new': 0, 'session/load': 0, 'session/prompt': 0 };
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method in seen) seen[msg.method]++;
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'S1' } });
+  } else if (msg.method === 'session/prompt') {
+    const sid = msg.params.sessionId;
+    const words = msg.params.prompt.map((b) => b.text || '').join(' ');
+    text(sid, 'pid=' + process.pid + ' ' + JSON.stringify(seen) + (words === 'LATER' ? ' later' : ''));
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+    // Something it finishes after its turn — while no gateway is there to hear it.
+    if (words === 'LATER') setTimeout(() => text(sid, 'background done'), 1500);
+  }
+});
+`;
+
+let local: LocalHosts;
+let home = '';
+let script = '';
+
+beforeAll(() => {
+  if (!hasGo) return;
+  local = localHosts();
+  home = local.newHome();
+  script = join(home, 'fake-agent.cjs');
+  writeFileSync(script, FAKE_AGENT);
+  remoteHosts.reachWith({ transport: () => local.transport(home), binary: (arch) => remoteBinary(arch, local.binDir) });
+}, 120_000);
+
+afterAll(() => {
+  remoteHosts.closeAll();
+  local?.cleanUp();
+});
+
+const sessions: AgentSession[] = [];
+afterEach(() => {
+  for (const s of sessions.splice(0)) s.dispose();
+  remoteHosts.closeAll();
+  local?.killTransports();
+});
+
+function config(env: Record<string, string> = {}): Config {
+  return parseConfig({
+    platforms: { discord: { type: 'discord', token: 't' } },
+    agents: [{ id: 'rfake', harness: 'custom', command: process.execPath, args: [script], host: 'h', cwd: home, env }],
+    hosts: { h: { ssh: 'me@127.0.0.1' } },
+    routing: { default: 'rfake', pipeline: [] },
+  });
+}
+
+const store = {
+  agentSession: () => undefined,
+  setAgentSession: () => {},
+  conversationCwd: () => undefined,
+} as unknown as Parameters<typeof createAcpAgentFactory>[2];
+
+/** One gateway process's runtime: the host table configured, a factory over it. */
+function gateway(cfg: Config, handover?: Record<string, HandedOverHost>): AgentFactory {
+  if (handover) remoteHosts.expectHandover(JSON.parse(JSON.stringify(handover)) as Record<string, HandedOverHost>);
+  remoteHosts.configure(cfg, join(home, 'ipc.sock'));
+  return createAcpAgentFactory(cfg, join(home, 'ipc.sock'), store, { provisions: [] });
+}
+
+function collector(): { handlers: AgentStreamHandlers; text: () => string } {
+  const chunks: string[] = [];
+  return {
+    text: () => chunks.join(''),
+    handlers: { onText: (d) => void chunks.push(d), onToolStart: () => {}, onToolFinish: () => {}, onSegmentBreak: () => {} },
+  };
+}
+
+async function turn(session: AgentSession, prompt: string): Promise<string> {
+  const c = collector();
+  await session.runTurn({ sessionToken: 'tok', prompt }, c.handlers);
+  return c.text();
+}
+
+/** Run two turns in a first process and hand the agent over; returns what the next process gets. */
+async function firstProcess(cfg: Config): Promise<{ pid: string; agent: HandedOverAgent; hosts: Record<string, HandedOverHost> }> {
+  const first = gateway(cfg);
+  const s1 = first.getOrCreate('conv#1', 'rfake');
+  sessions.push(s1);
+  const said = await turn(s1, 'hello');
+  expect(said).toMatch(/"initialize":1,"session\/new":1,"session\/load":0,"session\/prompt":1/);
+  expect(await turn(s1, 'LATER')).toMatch(/later$/);
+  const agent = first.handOver!('conv#1')!;
+  expect(agent).toMatchObject({ hostId: 'h' });
+  expect(first.peek('conv#1')).toBeUndefined();
+  const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
+  return { pid: /pid=(\d+)/.exec(said)![1]!, agent: JSON.parse(JSON.stringify(agent)) as HandedOverAgent, hosts };
+}
+
+describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
+  it('carries on with the same process: no second initialize, no load, and nothing it said is lost', async () => {
+    const cfg = config();
+    const { pid, agent, hosts } = await firstProcess(cfg);
+
+    const next = gateway(cfg, hosts);
+    expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(true);
+    const s2 = next.peek('conv#1')!;
+    sessions.push(s2);
+    const background: string[] = [];
+    s2.setFollowUpSink?.({ handlers: () => ({ ...collector().handlers, onText: (d) => void background.push(d) }), close: () => {} });
+    for (let i = 0; i < 100 && !background.join('').includes('background done'); i++) await new Promise((r) => setTimeout(r, 50));
+    expect(background.join('')).toBe('background done');
+
+    const said = await turn(s2, 'hello again');
+    expect(said).toContain(`pid=${pid} `);
+    expect(said).toMatch(/"initialize":1,"session\/new":1,"session\/load":0,"session\/prompt":3/);
+    remoteHosts.endUntaken();
+    expect(await turn(s2, 'still')).toContain(`pid=${pid} `);
+  }, 60_000);
+
+  it('does not take back an agent redefined in between; the next message starts it again', async () => {
+    const { pid, agent, hosts } = await firstProcess(config());
+
+    const cfg = config({ CHANGED: '1' });
+    const next = gateway(cfg, hosts);
+    expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(false);
+    remoteHosts.endUntaken();
+    const s2 = next.getOrCreate('conv#1', 'rfake');
+    sessions.push(s2);
+    const said = await turn(s2, 'hello');
+    expect(said).not.toContain(`pid=${pid} `);
+    expect(said).toMatch(/"initialize":1,"session\/new":1,"session\/load":0,"session\/prompt":1/);
+  }, 60_000);
+});

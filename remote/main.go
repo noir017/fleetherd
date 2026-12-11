@@ -9,10 +9,6 @@ import (
 	"slices"
 )
 
-// buildVersion is stamped by the build (-ldflags "-X main.buildVersion=…"); informational only —
-// which version a host runs is decided by the directory the gateway put it in.
-var buildVersion = "dev"
-
 func main() {
 	// Invoked through the `fleetherd` link (or `talkcode`, legacy.go): be the reverse CLI.
 	if slices.Contains(cliNames, filepath.Base(os.Args[0])) {
@@ -33,11 +29,22 @@ func main() {
 	case "dumpenv":
 		os.Exit(runDumpEnvCommand())
 	case "version", "--version":
-		fmt.Printf("fleetherd-remote %s (protocol %d)\n", buildVersion, protoVersion)
+		fmt.Printf("fleetherd-remote %s (protocol %d)\n", installedVersion(), protoVersion)
 	default:
 		usage()
 		os.Exit(2)
 	}
+}
+
+// installedVersion is the directory the gateway installed this binary under. Nothing is stamped into
+// the build: the same source must give the same bytes from one release to the next, so a host keeps
+// its daemon — and the agents under it — across every release that left remote/ alone.
+func installedVersion() string {
+	self, err := os.Executable()
+	if err != nil {
+		return "unknown"
+	}
+	return filepath.Base(filepath.Dir(self))
 }
 
 func usage() {
