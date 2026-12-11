@@ -3,9 +3,26 @@ import type { UserConfig } from './schema.js';
 /** The `mcp:` block as config holds it. */
 type McpSettings = UserConfig['mcp'];
 
-/** Whether `agentId` is one of `names`: exactly, or a pod's `<name>@<host>` for a base `name`. */
+/** Whether `agentId` matches one positive pattern: `*`, exact id, or `<name>@<host>` for a base `name`. */
+export function matchesCallerAgentEntry(agentId: string, pattern: string): boolean {
+  return pattern === '*' || agentId === pattern || agentId.startsWith(`${pattern}@`);
+}
+
+/**
+ * Whether `agentId` is allowed by a caller's `agents` list: `*` matches every agent, a bare `<name>`
+ * matches `<name>` and `<name>@<host>`, and `!<pattern>` excludes any match (exclusions win regardless
+ * of order; a list of exclusions alone matches nothing).
+ */
 export function matchesCallerAgent(agentId: string, names: readonly string[]): boolean {
-  return names.some((name) => agentId === name || agentId.startsWith(`${name}@`));
+  let matched = false;
+  for (const raw of names) {
+    if (raw.startsWith('!')) {
+      if (matchesCallerAgentEntry(agentId, raw.slice(1))) return false;
+    } else if (matchesCallerAgentEntry(agentId, raw)) {
+      matched = true;
+    }
+  }
+  return matched;
 }
 
 /**

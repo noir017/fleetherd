@@ -77,4 +77,10 @@ describe('mcp config', () => {
     const c = cfg({ callers: [{ name: 'g', tokenEnv: 'A', tools: ['tasks', 'fetch_file'] }] });
     expect(c.mcp?.callers[0]?.tools).toEqual(['tasks', 'fetch_file']);
   });
+
+  it('accepts wildcard and exclusions in caller.agents, and refuses a bare "!"', () => {
+    const c = cfg({ callers: [{ name: 'g', tokenEnv: 'A', tools: ['tasks'], agents: ['*', '!muse'] }] });
+    expect(c.mcp?.callers[0]?.agents).toEqual(['*', '!muse']);
+    expect(() => cfg({ callers: [{ name: 'g', tokenEnv: 'A', tools: ['tasks'], agents: ['!'] }] })).toThrow(/must name an agent after/);
+  });
 });

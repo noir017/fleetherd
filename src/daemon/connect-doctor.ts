@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { instructionsLayer } from '../config/instructions.js';
-import { matchesCallerAgent } from '../config/mcp-callers.js';
+import { matchesCallerAgent, matchesCallerAgentEntry } from '../config/mcp-callers.js';
 import type { AgentDef, Config } from '../config/schema.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tCli } from '../core/i18n/cli.js';
@@ -125,6 +125,11 @@ function instructionsPart(def: AgentDef, deps: ConnectDoctorDeps, locale: Locale
 function staleCallerNames(cfg: Config): Array<{ caller: string; name: string }> {
   const ids = cfg.agents.map((a) => a.id);
   return (cfg.mcp?.callers ?? []).flatMap((c) =>
-    (c.agents ?? []).filter((name) => !ids.some((id) => matchesCallerAgent(id, [name]))).map((name) => ({ caller: c.name, name }))
+    (c.agents ?? [])
+      .filter((name) => {
+        const target = name.startsWith('!') ? name.slice(1) : name;
+        return !ids.some((id) => matchesCallerAgentEntry(id, target));
+      })
+      .map((name) => ({ caller: c.name, name }))
   );
 }

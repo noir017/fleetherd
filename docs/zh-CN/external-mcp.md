@@ -72,7 +72,8 @@ FLEETHERD_MCP_GEMINI_TOKEN=<至少 24 个随机字符，比如 openssl rand -hex
 没加星的话题，不能让调用方把你的话题挤掉。删掉它的一个话题就空出一个名额。
 
 如果调用方额外配置了 `agents:`（例如 `agents: [gemini-task]`，同时匹配 `gemini-task` 与
-`gemini-task@<host>`），跑在真实话题里的 `connect` 智能体可以直接把当前话题 id 传给 `tasks new` / `list`，
+`gemini-task@<host>`；也支持通配 `*` 与排除 `!<名称>`，如 `agents: ["*", "!muse"]`，排除项无论顺序如何都优先），
+跑在真实话题里的 `connect` 智能体可以直接把当前话题 id 传给 `tasks new` / `list`，
 无需先调 `open` 新建空协调话题。子任务提议仍必弹 Start 确认卡、仍禁用 `task-send`，但子任务会直接挂在当前对话下，
 完成后也会自动唤醒该智能体汇报结果。
 

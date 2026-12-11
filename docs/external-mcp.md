@@ -83,7 +83,8 @@ at a time — the web UI makes room for a new topic by dropping your oldest unst
 caller must not be able to push yours out. Deleting one of its topics frees a place.
 
 When a caller also lists `agents:` (e.g. `agents: [gemini-task]`, matching both `gemini-task` and
-`gemini-task@<host>`), a hosted `connect` agent running in a live topic can pass that topic's id
+`gemini-task@<host>`, or `agents: ["*", "!muse"]` to match every agent except `muse` — exclusions
+win regardless of order), a hosted `connect` agent running in a live topic can pass that topic's id
 directly to `tasks new` / `list` instead of calling `open`. Proposals still wait on a Start card
 and `task-send` remains disabled, while sub-tasks attach under that conversation and notify the
 bound agent there when they finish.

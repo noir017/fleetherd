@@ -67,6 +67,26 @@ describe('doctor: connect agents', () => {
     expect(r.detail).not.toContain('names "main"');
   });
 
+  it('handles wildcard * and ! exclusions without false stale warnings, while still flagging typos', () => {
+    const ok = checkConnectAgents(
+      config([pod('gwt', {}), pod('muse', {})], [{ name: 'proxy', tools: ['skills', 'tasks'], agents: ['*', '!muse'] }]),
+      deps(),
+      'en'
+    );
+    expect(ok.level).toBeUndefined();
+    const [gwt, muse] = ok.detail.split('; ');
+    expect(gwt).toContain('MCP tools skills, tasks (via proxy)');
+    expect(muse).toContain('no MCP tools: no mcp.callers[].agents lists it');
+
+    const typo = checkConnectAgents(
+      config([pod('gwt', {}), pod('muse', {})], [{ name: 'proxy', tools: ['tasks'], agents: ['*', '!msue'] }]),
+      deps(),
+      'en'
+    );
+    expect(typo.level).toBe('warn');
+    expect(typo.detail).toContain('mcp.callers[proxy].agents names "!msue", which is no agent here');
+  });
+
   it('says when instructions are off, and what a private agent gets', () => {
     const off = checkConnectAgents(config([pod('main', {})]), deps({}, []), 'en');
     expect(off.detail).toContain('instructions off (no /cfg/instructions)');
