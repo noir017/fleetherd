@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.84.0] - 2026-12-11
+
 ### Added
 
 - **A web UI topic can open in a browser window of its own.** Side-by-side topics already fit in one
