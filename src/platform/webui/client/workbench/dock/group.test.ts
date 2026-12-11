@@ -267,6 +267,57 @@ describe('workbench/dock/group (EditorGroup)', () => {
       rect.mockRestore();
     }
   });
+
+  it("shows the active panel's actions after the tabs, before what the workbench adds, and runs the newest one", () => {
+    const group = new EditorGroup({
+      id: 'g1',
+      doc: document,
+      alwaysShowTabs: true,
+      renderHeaderEnd: (end) => {
+        const toggle = document.createElement('button');
+        toggle.className = 'wb-group-bar-toggle';
+        end.appendChild(toggle);
+      },
+    });
+    const chat = group.addPanel({ id: 'chat', componentName: 'topic', component: createStubComponent('chat').component, title: 'A' });
+    const first = vi.fn();
+    const second = vi.fn();
+    chat.setActions?.([{ id: 'terminal', title: 'Terminal', icon: '<svg></svg>', active: false, run: first }]);
+
+    const end = (): HTMLElement => group.headerElement.querySelector<HTMLElement>('.wb-group-end')!;
+    const action = (): HTMLButtonElement | null => group.headerElement.querySelector('.wb-group-action[data-action-id="terminal"]');
+    expect(end().previousElementSibling?.classList.contains('wb-tab-strip')).toBe(true);
+    expect(Array.from(end().children).map((el) => el.className)).toEqual(['wb-group-actions', 'wb-group-bar-toggle']);
+    expect(action()?.getAttribute('aria-label')).toBe('Terminal');
+    expect(action()?.getAttribute('aria-pressed')).toBe('false');
+
+    // The same buttons with a new closure (the editor moved to another topic): the click reaches the new one.
+    chat.setActions?.([{ id: 'terminal', title: 'Terminal', icon: '<svg></svg>', active: false, run: second }]);
+    action()!.click();
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+
+    chat.setActions?.([{ id: 'terminal', title: 'Terminal', icon: '<svg></svg>', active: true, run: second }]);
+    expect(action()?.classList.contains('is-active')).toBe(true);
+    expect(action()?.getAttribute('aria-pressed')).toBe('true');
+
+    // Another tab in front: its own (none) show, not the topic's.
+    group.addPanel({ id: 'file', componentName: 'file', component: createStubComponent('file').component, title: 'a.ts' });
+    expect(action()).toBeNull();
+    group.setActivePanel('chat');
+    expect(action()).not.toBeNull();
+    group.dispose();
+  });
+
+  it('keeps the tab bar, and the phone menu at its start, once the last tab is closed', () => {
+    const group = new EditorGroup({ id: 'g1', doc: document, alwaysShowTabs: true });
+    group.addPanel({ id: 'chat', componentName: 'topic', component: createStubComponent('chat').component, title: 'A' });
+    group.removePanel('chat');
+    expect(group.isEmpty).toBe(true);
+    expect(group.headerElement.classList.contains('wb-tab-bar')).toBe(true);
+    expect(group.headerElement.querySelector('.wb-group-mobile-menu')).not.toBeNull();
+    group.dispose();
+  });
 });
 
 describe('workbench/dock/gridview (GridView DOM controller)', () => {

@@ -47,7 +47,9 @@ Terminal, Reader, and Status):
   document reader) open in the center editor area, **Changes**, **Scheduled** and
   **Notifications** open in the secondary sidebar on the right — Changes and Scheduled follow the
   topic you are in — and per-topic **Terminal**
-  docks in the resizable bottom panel, opened from the topic header.
+  docks in the resizable bottom panel, opened from its button at the right end of the editor's tab
+  strip. The tab names the topic, so the editor has no title row of its own except where the strip
+  is hidden: on a phone, and in a topic's own window.
 - **Status bar** (bottom strip): shows connection state, running/idle agent counts (**Close idle**),
   plugin errors, **Notifications**, **Low attention**, **Language** (`English` / `简体中文`),
   **Theme** (`System` / `Dark` / `Light`, VS Code Dark Modern `#1f1f1f` / Light Modern `#ffffff`),
@@ -83,8 +85,8 @@ Terminal, Reader, and Status):
   status, pending queue, unsent/outbox retries, and scroll position stay independent per editor,
   focus chooses where keyboard shortcuts and global commands apply, every visible topic counts as
   seen, and pinned tabs restore after a reload. Tablet and mobile remain single-topic.
-- **A topic in a window of its own**: on desktop, **Open in new window** — on a topic's row menu,
-  or on the open topic's own **⋯** menu — opens that topic in a separate browser window (a second
+- **A topic in a window of its own**: on desktop, **Open in new window** on a topic's row menu
+  opens that topic in a separate browser window (a second
   monitor, or beside your editor under a tiling window manager). The window shows the topic and
   nothing else: no activity bars, topic list or status bar, its own tools (changes, files,
   terminal) still opening beside it. Its title starts with the topic's, so the task bar names it.

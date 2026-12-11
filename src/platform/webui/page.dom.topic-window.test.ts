@@ -30,7 +30,7 @@ function menuItem(h: Harness, menu: string, id: string): HTMLButtonElement | nul
 }
 
 describe('webui page: a topic in a window of its own', () => {
-  it("opens one from a topic row's menu and from the topic's own menu", async () => {
+  it("opens one from a topic row's menu", async () => {
     const h = await open({ width: 1440 });
     await delivered(h, sync(A, [message('w1', '<p>hello</p>')], [A, B]), `${A}.r.1`);
     const opened = stubPopups(h);
@@ -44,12 +44,6 @@ describe('webui page: a topic in a window of its own', () => {
     expect(opened[0]!.name).toBe(`fh-topic-${B}`);
     expect(opened[0]!.features).toMatch(/^popup,width=\d+,height=\d+$/);
     expect(opened[0]!.sentTo).toEqual([`http://localhost:8787/?t=${B}&solo=1`]);
-
-    await h.click('.wb-topic-more');
-    menuItem(h, '.wb-topic-title-menu', 'topic.title.openInNewWindow')!.click();
-    await tick();
-    expect(opened.map((o) => o.name)).toEqual([`fh-topic-${B}`, `fh-topic-${A}`]);
-    expect(opened[1]!.sentTo).toEqual([`http://localhost:8787/?t=${A}&solo=1`]);
   });
 
   it('says so when the browser blocks the window', async () => {
@@ -99,7 +93,6 @@ describe('webui page: a topic in a window of its own', () => {
 
     await h.click('.wb-topic-more');
     expect(h.doc.querySelector('.wb-topic-title-menu [data-menu-id="topic.title.fork"]')).not.toBeNull();
-    expect(menuItem(h, '.wb-topic-title-menu', 'topic.title.openInNewWindow')).toBeNull();
 
     // A renamed topic renames the window.
     await h.emit({ t: 'topics', topics: [{ id: A, title: 'Renamed', lastAt: 1000, running: false }], tv: 2 });

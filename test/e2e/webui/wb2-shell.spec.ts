@@ -61,7 +61,6 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
       ),
       sidebarHeadH: Math.round(document.querySelector('.wb-sidebar-head')!.getBoundingClientRect().height),
       tabBarH: Math.round(document.querySelector('.wb-group-head.wb-tab-bar')!.getBoundingClientRect().height),
-      topicHeadH: Math.round(document.querySelector('.wb-topic-header')!.getBoundingClientRect().height),
       statusBarH: Math.round(document.querySelector('.wb-status-bar')!.getBoundingClientRect().height),
     }));
     expect(metrics).toEqual({
@@ -71,9 +70,10 @@ test.describe('Web UI wb2-shell desktop and tablet alignment', () => {
       firstItemTopDelta: 0,
       sidebarHeadH: 48,
       tabBarH: 38,
-      topicHeadH: 48,
       statusBarH: 26,
     });
+    // The tab strip names the topic; the editor's own title row would repeat it.
+    await expect(page.locator('.wb-topic-header')).toBeHidden();
 
     // A second click closes both, and the toggle is back in the corner.
     await railToggle.click();
