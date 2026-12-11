@@ -5,6 +5,24 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The web UI names an open topic once.** On a desktop the editor showed the topic's title twice:
+  on its tab, and again on a row of its own below with a status dot, the Terminal button and a **⋯**
+  menu. That row is gone wherever the tab strip shows. Terminal moved to the right end of the strip,
+  beside the toggle for the right side; the **⋯** went with the row, since everything on it is also
+  on the topic's row menu in the list, and the status it showed is on that row and in the status
+  bar. An editor can now put buttons of its own on the strip while its tab is in front, which is how
+  the Terminal gets there. A phone showing one topic, and a topic in its own window, hide the strip
+  instead, so they keep the row as it was.
+
+### Fixed
+
+- **Closing the last tab on a phone no longer strands the page.** The ☰ that opens the topic list
+  lived on the tab strip, and with no tab left the strip was replaced by an empty title with no ☰, so
+  the only way back was through a scheduled task's session in the right-hand drawer. An empty editor
+  area now keeps the strip, and the ☰ on it.
+
 ## [3.84.0] - 2026-12-11
 
 ### Added

@@ -23,6 +23,18 @@ export interface PanelComponent {
   dispose(): void;
 }
 
+/** A button at the end of an editor group's tab strip, shown while its panel is the active tab. */
+export interface PanelHeaderAction {
+  readonly id: string;
+  readonly title: string;
+  /** SVG markup. */
+  readonly icon: string;
+  /** A toggle's state; omitted for a plain button. */
+  readonly active?: boolean;
+  readonly badge?: number | string | null;
+  run(): void;
+}
+
 export interface PanelRef {
   readonly id: string;
   readonly group: string | PartId;
@@ -32,6 +44,8 @@ export interface PanelRef {
   readonly onDidDimensionsChange: Event<{ readonly width: number; readonly height: number }>;
   setTitle(title: string): void;
   setBadge(n: number | null): void;
+  /** Editor groups only: a part's header has no room for them, so a panel there keeps its own. */
+  setActions?(actions: readonly PanelHeaderAction[]): void;
   focus(): void;
   close(): void;
 }

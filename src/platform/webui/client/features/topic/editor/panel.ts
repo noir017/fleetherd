@@ -9,6 +9,7 @@ import {
   type QuickPickItem,
 } from '../../../components/index.js';
 import { t as tr } from '../../../i18n/index.js';
+import type { TopicInfo } from '../../../plugins/api.js';
 import type { ComposerController } from '../composer/index.js';
 import { createComposerController } from '../composer/index.js';
 import type { TopicStatusController } from '../status/index.js';
@@ -223,10 +224,29 @@ export class TopicEditorPanel implements TopicEditorHandle {
     const title = topic?.title || tr('common.untitled');
     this._panelCtx?.api.setTitle(title);
     this._header?.refresh(topic, this._streamState);
+    this._syncTabActions(topic);
     this.els.stopBtn.hidden = !topic?.running;
     this.els.composerForm.classList.toggle('is-running', Boolean(topic?.running));
     this._transcript?.syncRewindButtons?.(Boolean(topic?.running || topic?.asking));
     this._syncStatusRow(topic?.dir, topic?.live, topic?.agent?.harness);
+  }
+
+  // The tab strip carries the topic's tools wherever it shows; the header row is hidden there (workbench.css).
+  private _syncTabActions(topic: TopicInfo | undefined): void {
+    const api = this._panelCtx?.api;
+    if (!api?.setActions) return;
+    const tools = topic && this._deps.getTopicTools ? this._deps.getTopicTools(topic) : [];
+    const topicId = topic?.id ?? '';
+    api.setActions(
+      tools.map((tool) => ({
+        id: tool.id,
+        title: tool.title,
+        icon: this._resolveIcon(tool.icon),
+        active: Boolean(tool.active),
+        badge: tool.badge ?? null,
+        run: () => this._deps.onToggleTopicTool?.(tool.id, topicId),
+      })),
+    );
   }
 
   private _syncStatusRow(

@@ -145,7 +145,8 @@ by a restart is handled as any cut-off turn is today.
   that is the topic that started it, once the agent's answer is waiting for you.
 - Deleting a topic keeps the topics it opened, as ordinary topics.
 - To promote a sub-agent topic to a main topic on its own, choose **Promote to main topic** from
-  its row menu (`...` / right-click / mobile action sheet) or the topic header's `...` menu. It
+  its row menu (`...` / right-click / mobile action sheet), or from the header's `...` menu in a
+  topic's own window. It
   moves to the top level, keeps any sub-topics of its own, and stops reporting updates back to
   its former parent (any pending update or automatic review loop for it is dropped).
 

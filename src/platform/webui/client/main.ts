@@ -1315,8 +1315,6 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
         shell.toggleSecondarySide();
       },
       onForkTopic: (id) => void forkTopic(rt, id),
-      canOpenInNewWindow: () => canOpenTopicWindow(shell),
-      onOpenInNewWindow: (id) => openTopicWindow(rt, id),
       onRewindTopic: (id, turn) => void rewindTopic(rt, id, turn),
       onPromoteTopic: (id) => {
         void post('api/topics/promote', { topic: id }, 0);

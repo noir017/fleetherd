@@ -122,6 +122,22 @@ describe('webui page: workbench responsive layout (desktop, tablet, mobile)', ()
     expect(backdrop.hidden).toBe(true);
   });
 
+  it('keeps the way back to the topic list on a phone after the last tab is closed', async () => {
+    const h = await open({ width: 390, height: 844 });
+    await h.emit(sync('a1b2c3d4', [message('m1', '<p>mobile</p>')], ['a1b2c3d4', 'b2c3d4e5']));
+    const shellEl = h.doc.querySelector('.wb-shell') as HTMLElement;
+    expect(shellEl.classList.contains('is-single-topic')).toBe(true);
+
+    await h.click('.wb-group-head .wb-tab-close');
+    expect(h.doc.querySelector('.wb-topic-editor')).toBeNull();
+    expect(shellEl.classList.contains('is-single-topic')).toBe(false);
+
+    await h.click('.wb-group-head .wb-group-mobile-menu');
+    expect(shellEl.classList.contains('is-sidebar-open')).toBe(true);
+    await h.click('.wb-sidebar [data-topic="b2c3d4e5"]');
+    expect(h.doc.querySelector('.wb-topic-editor')).not.toBeNull();
+  });
+
   it('opens the right-hand drawer from the topic header on a phone, with the tools beside it and nothing else', async () => {
     const h = await open({ width: 390, height: 844, replies: { 'api/schedules': { enabled: true, tasks: [] } } });
     await h.emit(sync('a1b2c3d4', [message('m1', '<p>mobile</p>')], ['a1b2c3d4', 'b2c3d4e5']));
@@ -397,23 +413,32 @@ describe('webui page: topic row menu via ContributionRegistry', () => {
 });
 
 describe('webui page: terminal topic tool in bottom panel', () => {
-  it('hides the terminal tool when terminal is disabled and toggles bottom panel when enabled', async () => {
+  it('puts the terminal beside the right side toggle on the tab strip, and toggles the bottom panel from there', async () => {
+    const termBtn = (doc: Document): HTMLButtonElement | null =>
+      doc.querySelector<HTMLButtonElement>('.wb-group-head .wb-group-action[data-action-id="terminal"]');
     const off = await open({ width: 1280, height: 800, terminal: false });
     await off.emit(sync('a1b2c3d4', [], ['a1b2c3d4']));
+    expect(termBtn(off.doc)).toBeNull();
     expect(off.doc.querySelector('.wb-topic-tools [data-tool-id="terminal"]')).toBeNull();
 
     const on = await open({ width: 1280, height: 800, terminal: true });
     await on.emit(sync('a1b2c3d4', [], ['a1b2c3d4']));
-    const termBtn = on.doc.querySelector<HTMLButtonElement>('.wb-topic-tools [data-tool-id="terminal"]');
-    expect(termBtn).not.toBeNull();
+    expect(termBtn(on.doc)?.nextElementSibling).toBeNull();
+    expect(termBtn(on.doc)?.closest('.wb-group-actions')?.nextElementSibling?.classList.contains('wb-group-bar-toggle')).toBe(true);
+    expect(termBtn(on.doc)?.getAttribute('aria-pressed')).toBe('false');
     expect((on.doc.querySelector('.wb-panel') as HTMLElement).hidden).toBe(true);
+    // The strip names the topic, so the editor's own title row is hidden wherever the strip shows (jsdom
+    // does not apply the stylesheet, so this reads its text).
+    expect(STYLE_SOURCE).toMatch(/\.wb-editor-group \.wb-topic-header\s*\{\s*display:\s*none;/);
+    expect(STYLE_SOURCE).toMatch(/\.wb-shell\.is-single-topic \.wb-editor-group \.wb-topic-header\s*\{\s*display:\s*flex;/);
 
-    termBtn!.click();
+    termBtn(on.doc)!.click();
     await tick();
     expect((on.doc.querySelector('.wb-panel') as HTMLElement).hidden).toBe(false);
     expect(on.doc.querySelector('.wb-terminal-panel, .wb-panel .wb-lazy-host')).not.toBeNull();
+    expect(termBtn(on.doc)?.getAttribute('aria-pressed')).toBe('true');
 
-    termBtn!.click();
+    termBtn(on.doc)!.click();
     await tick();
     expect((on.doc.querySelector('.wb-panel') as HTMLElement).hidden).toBe(true);
   });

@@ -2,7 +2,7 @@ import { addDisposableListener, focusSafely } from '../../base/dom.js';
 import { Emitter, type Event } from '../../base/event.js';
 import { icon } from '../../../icons.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
-import type { GridNodeState, PanelComponent, PanelRef } from '../contracts.js';
+import type { GridNodeState, PanelComponent, PanelHeaderAction, PanelRef } from '../contracts.js';
 
 export type GridLeafState = Extract<GridNodeState, { readonly type: 'leaf' }>;
 
@@ -47,8 +47,8 @@ export interface EditorGroupOptions {
     actions: EditorGroupHeaderActions,
   ) => void;
   readonly onTabPointerDown?: (info: EditorGroupTabDragStartEvent) => void;
-  /** Appends controls after the tab strip (the right activity bar's toggle, the phone's side buttons). */
-  readonly renderHeaderEnd?: (head: HTMLElement, groupId: string) => void;
+  /** Appends controls after the tab strip and the active panel's actions (the right activity bar's toggle, the phone's side buttons). */
+  readonly renderHeaderEnd?: (end: HTMLElement, groupId: string) => void;
 }
 
 export interface EditorGroupAddPanelOptions {
@@ -73,6 +73,7 @@ interface ManagedPanel {
   dirty: boolean;
   closable: boolean;
   params: unknown;
+  actions: readonly PanelHeaderAction[];
   groupId: string;
   visible: boolean;
   lastWidth: number;
@@ -108,6 +109,10 @@ export function pickAdjacentTabId(panels: readonly string[], removedIndex: numbe
   if (panels.length === 0) return undefined;
   const clamped = Math.max(0, Math.min(removedIndex, panels.length - 1));
   return panels[clamped];
+}
+
+function actionsKey(actions: readonly PanelHeaderAction[]): string {
+  return JSON.stringify(actions.map((a) => [a.id, a.title, a.icon, a.active ?? null, a.badge ?? null]));
 }
 
 function defaultResolveIcon(name: string): string {
@@ -290,6 +295,15 @@ export class EditorGroup implements Disposable {
     panel.badge = badge;
     this._renderHeader();
     this._onDidChange.fire();
+  }
+
+  setActions(panelId: string, actions: readonly PanelHeaderAction[]): void {
+    const panel = this._findPanel(panelId);
+    if (!panel) return;
+    const changed = actionsKey(panel.actions) !== actionsKey(actions);
+    // Kept even when nothing shown changed: a click runs the newest closure (the topic it acts on).
+    panel.actions = actions;
+    if (changed && panelId === this._activePanelId) this._renderHeader();
   }
 
   setActive(active: boolean): void {
@@ -513,6 +527,7 @@ export class EditorGroup implements Disposable {
       dirty: options.dirty ?? false,
       closable: options.closable ?? true,
       params: options.params,
+      actions: [],
       groupId: this.id,
       visible: false,
       lastWidth: -1,
@@ -543,6 +558,9 @@ export class EditorGroup implements Disposable {
       },
       setBadge: (n: number | null) => {
         managed.owner?.setBadge(managed.id, n);
+      },
+      setActions: (actions: readonly PanelHeaderAction[]) => {
+        managed.owner?.setActions(managed.id, actions);
       },
       focus: () => {
         managed.owner?.setActivePanel(managed.id, true);
@@ -625,7 +643,8 @@ export class EditorGroup implements Disposable {
     // The strip is rebuilt on every change (a badge, a title), and it is what scrolls.
     const scrolled = this.headerElement.querySelector<HTMLElement>('.wb-tab-strip')?.scrollLeft ?? 0;
     const multi = this._panels.length >= 2;
-    const showTabBar = multi || (this._alwaysShowTabs && this._panels.length >= 1);
+    // Empty too: on a phone the strip's ☰ is the only way back to the topic list.
+    const showTabBar = multi || this._alwaysShowTabs;
     this.headerElement.classList.toggle('wb-single-tab', !multi);
     this.headerElement.classList.toggle('wb-multi-tab', multi);
     this.headerElement.classList.toggle('wb-tab-bar', showTabBar);
@@ -646,7 +665,7 @@ export class EditorGroup implements Disposable {
         return;
       }
       this._renderDefaultSingleHeader(only);
-      this._renderHeaderEnd?.(this.headerElement, this.id);
+      this._renderHeaderTail();
       return;
     }
 
@@ -688,9 +707,47 @@ export class EditorGroup implements Disposable {
       strip.appendChild(this._createTabElement(panel, i, strip));
     }
     this.headerElement.appendChild(strip);
-    this._renderHeaderEnd?.(this.headerElement, this.id);
+    this._renderHeaderTail();
     if (scrollLeft) strip.scrollLeft = scrollLeft;
     this._revealActiveTab();
+  }
+
+  /** One box at the head's right end: the active panel's actions, then whatever the workbench adds. */
+  private _renderHeaderTail(): void {
+    const end = this._doc.createElement('div');
+    end.className = 'wb-group-end';
+    this._renderPanelActions(end);
+    this._renderHeaderEnd?.(end, this.id);
+    if (end.childElementCount > 0) this.headerElement.appendChild(end);
+  }
+
+  private _renderPanelActions(parent: HTMLElement): void {
+    const panel = this._findPanel(this._activePanelId);
+    if (!panel || panel.actions.length === 0) return;
+    const host = this._doc.createElement('span');
+    host.className = 'wb-group-actions';
+    host.dataset.dndIgnore = '1';
+    for (const action of panel.actions) {
+      const btn = this._doc.createElement('button');
+      btn.type = 'button';
+      btn.className = `wb-icon-btn wb-group-action${action.active ? ' is-active' : ''}`;
+      btn.dataset.actionId = action.id;
+      btn.dataset.dndIgnore = '1';
+      btn.title = action.title;
+      btn.setAttribute('aria-label', action.title);
+      if (action.active !== undefined) btn.setAttribute('aria-pressed', String(action.active));
+      btn.innerHTML = action.icon;
+      if (action.badge != null && action.badge !== '' && action.badge !== 0) {
+        btn.appendChild(this._createBadge(action.badge));
+      }
+      this._headerDisposables.add(
+        addDisposableListener(btn, 'click', () => {
+          panel.actions.find((a) => a.id === action.id)?.run();
+        }),
+      );
+      host.appendChild(btn);
+    }
+    parent.appendChild(host);
   }
 
   /** Scrolls a newly active tab into the strip's view once, so the person's own scrolling is left alone. */
@@ -832,7 +889,7 @@ export class EditorGroup implements Disposable {
     return dot;
   }
 
-  private _createBadge(count: number): HTMLSpanElement {
+  private _createBadge(count: number | string): HTMLSpanElement {
     const badge = this._doc.createElement('span');
     badge.className = 'wb-badge';
     badge.textContent = String(count);
