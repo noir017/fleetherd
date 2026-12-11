@@ -643,7 +643,8 @@ done and verified, carry it to the last step you are able to reach, and say wher
 stopped. Half-delivered work is the expensive state: the operator has to reconstruct what
 you did before they can finish it.
 
-Deployment spans two repositories and three steps. **Do steps 1 and 2. Never do step 3.**
+Deployment spans two repositories and three steps. **Do all three**, in order, each once the one
+before it is green.
 
 Since 2026-10-29 the gateway runs in a container of its own (`fleetherd`, from
 `ghcr.io/noir017/fleetherd`) on the gateway host, and every agent runs in the `uniagent` container
@@ -654,18 +655,37 @@ beside it as a [remote host](docs/remote-hosts.md). The operator's notes for tha
 |---|---|---|
 | 1 | `npm run release -- X.Y.Z --push` → pushes `main` + the tag → `release.yml` publishes a GitHub Release (tarball + `SHA256SUMS`) and calls `image.yml`, which publishes `ghcr.io/noir017/fleetherd:X.Y.Z` and `:latest` | **you** |
 | 2 | in the `uniagent` repo: `gh workflow run bump-fleetherd.yml -f version=X.Y.Z` → multi-arch image to GHCR. The gateway no longer runs there, but the `claude-agent-acp` on that host's `PATH` is the one bundled in this package, so the bump keeps the adapter in step with the gateway's contract tests | **you** |
-| 3 | on the gateway host: `fleetherd update` | **the operator, by hand** |
+| 3 | on the gateway host: `fleetherd update` | **you** (since 2026-12-11) |
 
-**Step 3 is not yours, and not because of caution.** The gateway in that container serves the
-conversation that asked for the change, and a restarting gateway cuts off any turn still in
-progress — only the agents between turns are handed over to the next process
-([docs/remote-hosts.md](docs/remote-hosts.md#when-the-gateway-restarts)). It waits for the turns in
-progress first, so an update lands only once the turn that asked for it is over: the session issuing
-the update never sees it happen. You cannot verify your
-own deploy; you can only report that it is ready. The operator may hand you a run of it explicitly;
-that covers that run only. A go-ahead for one update is not one for the next — on 2026-11-18 an agent
-took it so, ran the next update itself from a session the restart then stopped, and the gateway was
-down for nine hours.
+**Step 3 restarts the gateway that serves your own conversation**, so it is done this way:
+
+- **Plain `fleetherd update`, run on the gateway host** — the host-side wrapper in
+  `docker/fleetherd-host`, installed as `/usr/local/bin/fleetherd` (with `talkcode` linked to it).
+  How to reach that host is in the operator's notes and your own memory, not here. Never `--force`
+  unless the operator asks for it: it cuts off every turn in progress, other people's included.
+- **It does not happen in your turn.** Your turn is work in progress, so the wrapper lists what is
+  running, leaves the gateway to finish it, and returns at once; the switch runs detached and
+  survives the session that started it. End the turn. The gateway restarts once nothing is in
+  progress (at most 30 minutes), and your agent, between turns by then, is handed over to the next
+  process ([docs/remote-hosts.md](docs/remote-hosts.md#when-the-gateway-restarts)).
+- **Verify it afterwards, in a turn of its own**: a scheduled prompt survives the restart
+  (`fleetherd schedule add --at +10m --prompt '…'`), or do it when you are next asked. On the host,
+  `fleetherd status` names the version running, and `fleetherd logs` the line
+  `[handover] took back N of M` — every agent the old process left, taken back.
+- **A release that changed `remote/` replaces the helper on every host**, and that stops every agent
+  there once, mid-background-work included (`git diff --stat vPREV vX.Y.Z -- remote/` says whether
+  it did). Say so in the report; the operator's notes may also keep such a release out of certain
+  hours.
+- **`docker/fleetherd-host` is not in the image.** When a release changed it, install it on the host
+  as well: diff the installed copy against the repository's first (a host may carry its own edit),
+  keep the old one as a backup, and install to a new file and `mv` it into place — never overwrite
+  the script in place, which a running switch is still reading.
+
+Until 2026-12-11 this step was the operator's alone. On 2026-11-18 an agent ran an update from
+out-of-turn work, the gateway — which did not count that as work — stopped at once with the agent
+and its ssh session, the switch died with them, and the gateway was down for nine hours. What made
+it safe to hand over since: the switch runs detached and the drain counts out-of-turn work (3.13.2),
+and a restart hands the agents on hosts over instead of stopping them (3.86.0).
 
 Notes that decide whether steps 1–2 are even correct:
 
@@ -682,19 +702,18 @@ Notes that decide whether steps 1–2 are even correct:
   reach the running daemon, and burning a version number on it only adds noise between the
   releases that mean something.
 - **Verify before releasing, not after.** `npm run release` runs the gates, but gates are
-  not verification — exercise the changed behaviour first. The one thing you genuinely
-  cannot exercise is a running daemon (see step 3); say so plainly instead of implying it
+  not verification — exercise the changed behaviour first. The running daemon you can check
+  only after step 3, in a later turn; until you have, say so plainly instead of implying it
   was checked.
 
-Report what you did in the order it happened, with the version, and end with the exact
-command the operator needs for step 3 — which is `fleetherd update`, run on the gateway
-host, verbatim. It is the host-side wrapper in `docker/fleetherd-host`, installed as
-`/usr/local/bin/fleetherd` (with `talkcode` linked to it); do not expand it into the `docker compose pull && up -d` it runs,
-and do not reconstruct some other invocation from memory. `uniagent update` is a separate
-command for the agents' container, which the operator runs on their own schedule; a release
-needs it only when it changed the `@agentclientprotocol/claude-agent-acp` dependency (step 2's
-note) — say so in the report when it did. If this line ever stops being true, fix it here
-rather than guessing at the call site.
+Report what you did in the order it happened, with the version: that step 3 is under way (what
+the wrapper said was in progress), and how and when it will be checked — or, from the later turn,
+what `status` and the `[handover]` line showed. Run `fleetherd update` as it is; do not expand it into
+the `docker compose pull && up -d` it runs, and do not reconstruct some other invocation from memory.
+`uniagent update` is a separate command for the agents' container, and stays the operator's: it
+recreates the container your own agent runs in. A release needs it only when it changed the
+`@agentclientprotocol/claude-agent-acp` dependency (step 2's note) — say so in the report when it
+did. If any of this stops being true, fix it here rather than guessing at the call site.
 
 **The first release under this name, 3.0.0, needs the operator once more**, before step 3 works:
 the image and the container's home moved, so the compose file written for talkcode has to change.
