@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **`fleetherd update` on a gateway set to Chinese no longer ends with "the gateway has not reported
+  running after 60s".** The host wrapper knew the gateway was up by its start line in English only,
+  and a `locale: zh-CN` gateway prints it in Chinese, so every update ended on that message while
+  the gateway was running fine. It now reads the line in either language, and a test holds the
+  wrapper to every language the gateway has. Only the wrapper changed: install it on the host again
+  (`docker/fleetherd-host`).
+
 ## [3.86.0] - 2026-12-11
 
 ### Changed

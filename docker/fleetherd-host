@@ -230,7 +230,9 @@ settle() {
         for h in ${hosts}; do
             grep -q "^\[remote\] ${h}: connected" <<<"${log}" || missing="${missing} ${h}"
         done
-        if grep -qE '(fleetherd|talkcode) daemon is running' <<<"${log}"; then up=1; fi
+        # The line is in the gateway's locale (start.daemonRunning, src/core/i18n/cli.ts); every
+        # language's wording goes here, which src/commands/host-wrapper.test.ts holds it to.
+        if grep -qE '(fleetherd|talkcode) (daemon is running|守护进程已启动)' <<<"${log}"; then up=1; fi
         if [ "${up}" -eq 1 ] && [ -z "${missing}" ]; then break; fi
         sleep 1
     done
