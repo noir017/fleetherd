@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.86.0] - 2026-12-11
+
 ### Changed
 
 - **An update or a restart no longer stops the agents on hosts.** Every restart used to stop them:
