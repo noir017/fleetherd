@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The web UI's folder list has the Scheduled list's A–Z column.** Choosing a working directory —
+  on a new topic or under `/cd` — in a workspace of forty projects meant scrolling a 320-pixel list
+  or typing into the filter. When the list scrolls, a column of initials now runs down its right
+  edge: click one or drag along it to bring the first folder under that letter to the top, and the
+  filter narrows the column to the initials still listed. For the column to mean anything the list
+  is now sorted the way it reads — a Chinese name under the initial of its pinyin, where it used to
+  come after every Latin one, and names starting with a digit or a symbol after Z — in the web UI
+  only; the chat platforms' button menus keep their order. With `workdir.sort: frecency` the list
+  keeps its most-used order and has no column. See
+  [Working directory](docs/working-directory.md).
+
 ### Fixed
 
 - **`fleetherd update` on a gateway set to Chinese no longer ends with "the gateway has not reported

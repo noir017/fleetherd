@@ -1,3 +1,4 @@
+import { compareIndexLabels, indexKeyOf } from '../../../components/indexbar/index.js';
 import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
 import { btwAsked } from './btw.js';
@@ -391,7 +392,7 @@ function workdirEntryRow(e: WorkdirEntry, mode: WorkdirPickerMode, icons: Transc
       ? `<span class="wd-tag">${text(tr('workdir.rootTag'))}</span>`
       : '';
   return (
-    `<div class="wd-row${e.current ? ' on' : ''}" data-wd-name="${text(String(e.name).toLowerCase())}">` +
+    `<div class="wd-row${e.current ? ' on' : ''}" data-wd-name="${text(String(e.name).toLowerCase())}" data-index-key="${text(indexKeyOf(e.name))}">` +
     `<button type="button" class="wd-open" ${wdBrowseAttr(mode, e.enterId, e.path)} title="${text(tr('workdir.openTitle', { name: e.name }))}">` +
     `<span class="wd-ic">${e.root ? (icons.icon.home ?? '') : (icons.icon.folder ?? '')}</span>` +
     `<span class="wd-name">${text(e.name)}</span>` +
@@ -453,21 +454,21 @@ function workdirEntriesBody(
   entries: readonly WorkdirEntry[],
   mode: WorkdirPickerMode,
   icons: TranscriptIcons,
+  byUse: boolean,
 ): string {
   const filterHtml =
     entries.length >= 6
       ? `<div class="wd-filter">${icons.icon.search ?? ''}<input type="search" class="wd-q" placeholder="${text(tr('workdir.filterPlaceholder'))}" aria-label="${text(tr('workdir.filterPlaceholder'))}" autocomplete="off" spellcheck="false"></div>`
       : '';
   if (!entries.length) return filterHtml + `<div class="wd-empty">${text(tr('workdir.empty'))}</div>`;
+  // By name, re-sorted here rather than by the daemon (whose order IM menus keep): the index bar
+  // (workdir-index.ts, mounted on .wd-list-wrap) files a Han name under its pinyin initial, and its
+  // keys follow list order. A most-used order is kept as ranked, and gets no bar.
+  const ordered = byUse ? entries : [...entries].sort((a, b) => compareIndexLabels(a.name, b.name));
   let rows = '';
-  for (let j = 0; j < entries.length; j++) {
-    const entry = entries[j];
-    if (entry) rows += workdirEntryRow(entry, mode, icons);
-  }
-  return (
-    filterHtml +
-    `<div class="wd-list">${rows}<div class="wd-empty wd-filter-empty" hidden>${text(tr('workdir.noMatch'))}</div></div>`
-  );
+  for (const entry of ordered) rows += workdirEntryRow(entry, mode, icons);
+  const list = `<div class="wd-list">${rows}<div class="wd-empty wd-filter-empty" hidden>${text(tr('workdir.noMatch'))}</div></div>`;
+  return filterHtml + (byUse ? list : `<div class="wd-list-wrap">${list}</div>`);
 }
 
 export function workdirPickerHtml(
@@ -494,7 +495,7 @@ export function workdirPickerHtml(
     workdirActionsBar(w, mode, icons) +
     workdirMkdirBar(icons) +
     (w.error ? `<div class="wd-err" role="alert">${text(w.error)}</div>` : '') +
-    workdirEntriesBody(w.entries ?? [], mode, icons) +
+    workdirEntriesBody(w.entries ?? [], mode, icons, w.order === 'frecency') +
     (w.truncated > 0 ? `<div class="wd-more">${text(tr('workdir.truncated', { count: w.truncated }))}</div>` : '') +
     '</div></div>'
   );

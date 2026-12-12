@@ -1254,6 +1254,7 @@ export class DaemonMenus {
           truncated: menu.truncated,
           posixPaths: menu.posixPaths,
           ...(error ? { error } : {}),
+          ...(this.ctx.config.workdir?.sort === 'frecency' ? { order: 'frecency' as const } : {}),
         })
       : undefined;
     return { text, buttons: view.buttons, ...(screen ? { screen } : {}) };

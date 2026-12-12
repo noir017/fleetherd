@@ -246,6 +246,7 @@ export function buildWorkdirScreen(input: {
   truncated: number;
   posixPaths?: boolean;
   error?: string;
+  order?: 'frecency';
 }): WorkdirScreen {
   const posixPaths = Boolean(input.posixPaths);
   const rawCrumbs = workdirBreadcrumbs(input.browsing, posixPaths);
@@ -290,6 +291,7 @@ export function buildWorkdirScreen(input: {
     entries,
     truncated: input.truncated,
     ...(input.error ? { error: input.error } : {}),
+    ...(input.order ? { order: input.order } : {}),
   };
 }
 

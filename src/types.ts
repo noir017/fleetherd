@@ -1015,6 +1015,8 @@ export interface WorkdirScreen {
   entries: WorkdirScreenEntry[];
   truncated: number;
   error?: string;
+  /** Set when `entries` are in most-used order (`workdir.sort: frecency`) rather than by name. */
+  order?: 'frecency';
 }
 
 /**

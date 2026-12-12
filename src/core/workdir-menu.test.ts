@@ -291,5 +291,25 @@ describe('directory browser helpers and WorkdirScreen', () => {
         enterId: 'wde:ab12cd34:1',
       },
     ]);
+    expect(screen.order).toBeUndefined();
+  });
+
+  it('says when the entries are in most-used order, so the web UI keeps them as ranked', () => {
+    const screen = buildWorkdirScreen({
+      reqId: 'r1',
+      agentId: 'cc',
+      root: '/w',
+      current: '/w',
+      browsing: '/w',
+      options: [
+        { path: '/w', name: 'w' },
+        { path: '/w/zeta', name: 'zeta' },
+        { path: '/w/alpha', name: 'alpha' },
+      ],
+      truncated: 0,
+      order: 'frecency',
+    });
+    expect(screen.order).toBe('frecency');
+    expect(screen.entries.map((e) => e.name)).toEqual(['zeta', 'alpha']);
   });
 });
