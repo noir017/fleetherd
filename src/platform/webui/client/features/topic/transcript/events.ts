@@ -4,6 +4,7 @@ import { t as tr } from '../../../i18n/index.js';
 import { post } from '../../../services/api.js';
 import { handleToolbarKeydown } from './message-actions.js';
 import type { TranscriptTopicLike } from './types.js';
+import { syncWorkdirIndex } from './workdir-index.js';
 
 export type PostClickFn = (
   url: string,
@@ -53,6 +54,7 @@ export function filterWorkdirPicker(inputEl: HTMLInputElement): void {
   }
   const empty = box.querySelector<HTMLElement>('.wd-filter-empty');
   if (empty) empty.hidden = shown > 0;
+  syncWorkdirIndex(box);
 }
 
 export interface WorkdirMkdirRequest {

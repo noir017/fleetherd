@@ -3,6 +3,7 @@ import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import { t as tr } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
 import { workdirPickerHtml } from './markup.js';
+import { setWorkdirMarkup, unmountWorkdirIndexes } from './workdir-index.js';
 import type {
   LaunchChoice,
   OfflineMachine,
@@ -331,6 +332,7 @@ class BannersControllerImpl implements BannersController {
   }
 
   private _teardownLaunchEl(): void {
+    if (this._launchEl) unmountWorkdirIndexes(this._launchEl);
     if (this._launchEl?.parentNode) {
       this._launchEl.parentNode.removeChild(this._launchEl);
     }
@@ -422,15 +424,18 @@ class BannersControllerImpl implements BannersController {
       this._launchWorkdir = screen;
       const cwd = screen.current || screen.browsing;
       if (cwd) this._launchCwd = cwd;
-      host.innerHTML = workdirPickerHtml(screen, this._deps.getIcons(), {
-        kind: 'launch',
-        folded: this._wdFolded,
-        selectedPath: this._launchCwd || cwd,
-      });
+      setWorkdirMarkup(
+        host,
+        workdirPickerHtml(screen, this._deps.getIcons(), {
+          kind: 'launch',
+          folded: this._wdFolded,
+          selectedPath: this._launchCwd || cwd,
+        }),
+      );
       this._syncLaunchFoldDom();
     } else if (!loading) {
       this._launchWorkdir = null;
-      host.innerHTML = '';
+      setWorkdirMarkup(host, '');
       this._syncLaunchFoldDom();
     }
   }
@@ -445,11 +450,14 @@ class BannersControllerImpl implements BannersController {
       this._launchWorkdir = withCurrentWorkdir(this._launchWorkdir, cwd);
       const host = this._launchEl.querySelector<HTMLElement>('.launch-wd');
       if (host) {
-        host.innerHTML = workdirPickerHtml(this._launchWorkdir, this._deps.getIcons(), {
-          kind: 'launch',
-          folded: this._wdFolded,
-          selectedPath: cwd,
-        });
+        setWorkdirMarkup(
+          host,
+          workdirPickerHtml(this._launchWorkdir, this._deps.getIcons(), {
+            kind: 'launch',
+            folded: this._wdFolded,
+            selectedPath: cwd,
+          }),
+        );
       }
     }
     this._syncLaunchFoldDom();

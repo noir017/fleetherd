@@ -7,6 +7,7 @@ import { btwAsked, createBtwController, seqOf, type BtwController } from './btw.
 import { text } from '../../../services/api.js';
 import { createCodeBlocksController, type CodeBlocksController } from './code-blocks.js';
 import { attachLogEvents, postButton, type WorkdirMkdirRequest } from './events.js';
+import { setWorkdirMarkup, unmountWorkdirIndexes } from './workdir-index.js';
 export type { WorkdirMkdirRequest };
 import { clock, failedActions, renderMsgMarkup, stuck } from './markup.js';
 import {
@@ -297,7 +298,7 @@ class TranscriptControllerImpl implements TranscriptController {
     const cls = key === this._actionsOpenKey ? `${out.cls} actions-open` : out.cls;
     if (this._sig[key] !== out.h || el.className !== cls) {
       el.className = cls;
-      el.innerHTML = out.h;
+      setWorkdirMarkup(el, out.h);
       this._sig[key] = out.h;
       this.codeBlocks.enhance(
         el,
@@ -810,6 +811,7 @@ class TranscriptControllerImpl implements TranscriptController {
       this._deps.getEls()[this._actionsOpenKey]?.classList.remove('actions-open');
       this._actionsOpenKey = null;
     }
+    unmountWorkdirIndexes(this._deps.log);
     this._deps.log.innerHTML = '';
     this._sig = {};
     this.banners.resetForTopicSwitch();

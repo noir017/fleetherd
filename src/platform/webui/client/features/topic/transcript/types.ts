@@ -39,6 +39,7 @@ export interface WorkdirScreen {
   readonly entries?: readonly WorkdirEntry[];
   readonly error?: string;
   readonly truncated: number;
+  readonly order?: 'frecency';
 }
 
 /** protocol.ts WebMessage.ask — mirrors src/types.ts AskCard. */

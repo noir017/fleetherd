@@ -907,6 +907,52 @@ describe('webui page: choosing an agent for a new topic', () => {
     expect(launch(hErr)!.querySelector<HTMLElement>('.wd-mkdir')!.hidden).toBe(false);
     expect(launch(hErr)!.querySelector<HTMLElement>('.wd-mkdir-err')!.textContent).toBe('Directory already exists: sub-a');
   });
+
+  it('puts an A–Z index beside the launch workdir list, in the order it reads, narrowed by the filter', async () => {
+    const names = ['zeta', '交易', 'Alpha', '2026', 'beta', 'jobs'];
+    const wdScreen = (list: string[]) => ({
+      agentId: 'cc',
+      root: '/work',
+      current: '/work',
+      browsing: '/work',
+      breadcrumbs: [{ name: '/', path: '/', buttonId: 'wdb:launch:0' }, { name: 'work', path: '/work', buttonId: 'wdb:launch:1' }],
+      selectCurrent: { path: '/work', buttonId: 'wdr:launch:0', current: true, root: true },
+      entries: list.map((n, i) => ({ name: n, path: `/work/${n}`, enterId: `wde:launch:${i + 1}`, pickId: `wdr:launch:${i + 1}` })),
+      truncated: 0,
+    });
+    const h = await open({
+      url: 'http://localhost:8787/?t=a1b2c3d4',
+      replies: {
+        'api/topics/workdirs?t=a1b2c3d4&agent=cc': wdScreen(names),
+        'api/topics/workdirs?t=a1b2c3d4&agent=cc&dir=%2Fwork&refresh=1': wdScreen([...names, 'golf']),
+      },
+    });
+    await h.emit(sync('a1b2c3d4', [], ['a1b2c3d4'], { agents }));
+    await tick();
+
+    const keys = () =>
+      Array.from(launch(h)!.querySelectorAll<HTMLElement>('.wd-list-wrap > .fh-indexbar .fh-indexbar-key')).map((b) => b.dataset.key);
+    expect(Array.from(launch(h)!.querySelectorAll('.wd-name')).map((el) => el.textContent)).toEqual([
+      'Alpha',
+      'beta',
+      '交易',
+      'jobs',
+      'zeta',
+      '2026',
+    ]);
+    expect(keys()).toEqual(['A', 'B', 'J', 'Z', '#']);
+
+    const q = launch(h)!.querySelector<HTMLInputElement>('.wd-q')!;
+    q.value = 'e';
+    q.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+    expect(keys()).toEqual(['B', 'Z']);
+
+    await h.click('.launch-wd button.wd-refresh');
+    await tick();
+    await tick();
+    expect(launch(h)!.querySelectorAll('.fh-indexbar')).toHaveLength(1);
+    expect(keys()).toEqual(['A', 'B', 'G', 'J', 'Z', '#']);
+  });
 });
 
 describe('webui page: a machine the gateway cannot reach', () => {

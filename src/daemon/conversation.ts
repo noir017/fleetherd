@@ -803,6 +803,7 @@ export class ConversationRegistry {
       truncated: scan.ok ? scan.truncated : 0,
       posixPaths,
       ...(scan.ok ? {} : { error: scan.reason }),
+      ...(this.config.workdir?.sort === 'frecency' ? { order: 'frecency' as const } : {}),
     });
     return { ok: true, screen };
   }

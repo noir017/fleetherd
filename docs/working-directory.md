@@ -30,6 +30,15 @@ Discord and Slack, which is one page for a typical workspace, and 24 in the web 
 which lays the menu out as a grid — so choosing is usually a tap rather than a page
 turn.
 
+The web UI's folder list — on a new topic, and under `/cd` — sorts by name the way
+an index reads: a Chinese name under the initial of its pinyin, and a name that
+starts with neither a letter nor a Chinese character after Z. When the list is long
+enough to scroll, a column of those initials runs down its right edge: click one, or
+drag along it, to bring the first folder under it to the top — on a phone the letter
+under your finger shows beside it — and typing in the filter leaves only the initials
+still listed. With `workdir.sort: frecency` the list keeps its most-used order and
+has no such column.
+
 You are asked the question at the two moments it is free: a bare agent command
 (`/cc`, `/oc`, `/agy`) in a conversation that has never run, and right after
 `/new`. An **ongoing** conversation is never interrupted with it — including one
