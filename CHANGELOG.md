@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.87.0] - 2026-12-12
+
 ### Added
 
 - **The web UI's folder list has the Scheduled list's A–Z column.** Choosing a working directory —
