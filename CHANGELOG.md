@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.88.0] - 2026-12-13
+
 ### Changed
 
 - **An update or a restart no longer waits for the turns of agents on hosts, nor cuts them off.**
