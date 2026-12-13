@@ -212,6 +212,9 @@ text-only affordances like the terminal's `>_` stay text.
 
 ## Testing
 
+How to verify a change — prerequisites, commands by tier, what counts as evidence, which tests
+cover which module, cleanup — is in [docs/verification.md](docs/verification.md).
+
 Vitest, colocated: `foo.ts` is tested by `foo.test.ts` in the same directory. ~5540
 tests across ~242 files. Most tests run with `isolate: false` (`vitest.workspace.ts`); add any new
 test that uses `vi.mock()` to `ISOLATED_TESTS` there. Coverage runs (`--coverage`) switch `unit`
