@@ -5,6 +5,24 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An update or a restart no longer waits for the turns of agents on hosts, nor cuts them off.**
+  3.86.0 handed over only the agents between turns, so a restart still waited for every turn in
+  progress — up to 30 minutes, and longer in practice when a sub-agent's report started a new turn
+  in the meantime. The one thing that kept a turn from crossing was its end: a turn ends on the
+  answer to its `session/prompt`, matched by request id, and the next process's connection numbered
+  its requests from 0 again, so that answer was dropped as one to a request it never sent. Each
+  connection now numbers its requests on the wire from where the previous process stopped, and the
+  prompt still unanswered is handed over with the agent: the next process runs a turn that sends
+  nothing and ends on that answer. The person sees the reply so far stay where it was, a line saying
+  the gateway is restarting, and the rest of it below once it is back. Still waited for: a turn
+  waiting on the person or with a message of theirs queued behind it, an agent on the gateway's own
+  machine, and a scheduled bash command. A `connect` agent's turn interrupted by a restart is now
+  picked up again by itself instead of offering a Reconnect button. The first restart onto this
+  version still runs the old process's rules, and waits as before. See
+  [When the gateway restarts](docs/remote-hosts.md#when-the-gateway-restarts).
+
 ## [3.87.1] - 2026-12-13
 
 ### Changed

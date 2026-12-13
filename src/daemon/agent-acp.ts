@@ -50,6 +50,7 @@ import {
 import { BackgroundTaskBoard, type AsyncTaskEvent, type BackgroundTaskBoardSnapshot } from '../core/background-tasks.js';
 import { RemoteChild, type RemoteHost } from '../remote/host.js';
 import { openAgentRelay } from './relay.js';
+import { RpcLedger, type RpcLedgerState } from './acp-rpc-ledger.js';
 import { readOutputTail } from './background-task-output.js';
 import { workspaceFor } from './workspace.js';
 import {
@@ -441,6 +442,12 @@ class AcpSession implements AgentSession {
   private disposeRelay: (() => void) | undefined;
   /** Its relay's header-watcher tag, which the agent's environment names (relay.ts openAgentRelay). */
   private relayTag: string | undefined;
+  /** Request ids on the wire (acp-rpc-ledger.ts): what lets a turn cross a gateway restart. */
+  private ledger = new RpcLedger();
+  /** Let go of mid-turn by a restart: the turn is the next process's now, so this one's never ends. */
+  private handedOff = false;
+  /** A turn taken back from the previous process that has not started here yet: asks wait for it. */
+  private takeover: { ready: Promise<void>; release: () => void } | undefined;
 
   constructor(
     private readonly def: AgentDef,
@@ -477,6 +484,7 @@ class AcpSession implements AgentSession {
    * pick. Anything unrenderable (no turn open, url mode, no options) is cancelled honestly.
    */
   private async answerElicitation(params: CreateElicitationRequest): Promise<CreateElicitationResponse> {
+    if (this.takeover) await this.takeover.ready;
     const side = this.sideAsks.get((params as { sessionId?: string }).sessionId ?? '');
     const ask = side ? side.state.handlers.onElicit : this.turnState?.handlers.onElicit;
     if (!ask) {
@@ -509,6 +517,8 @@ class AcpSession implements AgentSession {
    */
   private async answerPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     if (!asksPerson(this.def.permissions)) return decidePermission(params);
+    // Asked between a restart and the turn it belongs to starting here: there is nobody to ask yet.
+    if (this.takeover) await this.takeover.ready;
     const ask = (this.sideAsks.get(params.sessionId)?.state ?? this.turnState ?? this.followUp(false))?.handlers.onPermission;
     const request = permissionRequestOf(params);
     let answer: PermissionAnswer;
@@ -830,12 +840,16 @@ class AcpSession implements AgentSession {
   }
 
   /** Make `child` this session's process and open the ACP connection over its stdio. */
-  private connectChild(child: AgentChild): {
+  private connectChild(
+    child: AgentChild,
+    ledger = new RpcLedger()
+  ): {
     connection: ClientConnection;
     spawnError: () => Error | undefined;
     stderrTail: () => string;
   } {
     this.proc = child;
+    this.ledger = ledger;
     const { spawnError, stderrTail } = adoptAcpChild(
       this.def,
       child,
@@ -844,9 +858,11 @@ class AcpSession implements AgentSession {
     );
     const stream = relayAsyncTasks(
       relayNativeSubagents(
-        ndJsonStream(
-          Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
-          Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
+        ledger.wrap(
+          ndJsonStream(
+            Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
+            Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
+          )
         )
       )
     );
@@ -861,17 +877,23 @@ class AcpSession implements AgentSession {
   // ───────────────────────── A gateway restart ─────────────────────────
 
   /**
-   * Let go of this session for the next gateway process, leaving its agent running: only between
-   * turns, with nothing waiting on anyone, and only an agent whose process lives on a host — a
-   * process here ends with this one. What it returns is everything takeBack needs that the agent
-   * will not say again: it answered `initialize` and opened its session once, and is not asked twice.
+   * Let go of this session for the next gateway process, leaving its agent running: between turns,
+   * or in a turn whose prompt the agent is working on, with nothing waiting on anyone, and only an
+   * agent whose process lives on a host — a process here ends with this one. What it returns is
+   * everything takeBack needs that the agent will not say again: it answered `initialize` and
+   * opened its session once, and is not asked twice; and, in a turn, the prompt still unanswered
+   * (acp-rpc-ledger.ts), whose answer ends that turn under the next process.
    *
    * Nothing is closed on the way out: closing the connection would end the agent's stdin, and with
-   * it the agent.
+   * it the agent. A connect agent's turn is not handed over but let go of the same way: the service
+   * keeps it, and the next process reconnects to it (TurnOutcomes.recoverInterrupted).
    */
   handOver(): HandedOverAgent | undefined {
     const [child, active, hostId] = [this.proc, this.active, this.def.host];
+    if (this.def.connect && this.turnSurvivesRestart()) this.handedOff = true;
     if (!hostId || !active || !this.canHandOver(child)) return undefined;
+    const turn = this.turnState;
+    const rpc = this.ledger.snapshot();
     const state: HandedOverAcp = {
       sessionId: active.sessionId,
       cwd: this.cwd,
@@ -886,12 +908,26 @@ class AcpSession implements AgentSession {
       tasks: this.tasks.snapshot(),
       subagents: [...this.subagentNames],
       ...(this.relayTag ? { relayTag: this.relayTag } : {}),
+      rpc,
+      ...(turn ? { inTurn: true } : {}),
     };
+    const flushed = turn?.handlers.onHandedOver?.();
+    if (turn) {
+      this.handedOff = true;
+      console.log(`[handover] ${this.conversationId}: handing "${this.def.id}" over mid-turn (prompt ${rpc.prompts.join(', ')})`);
+    }
     this.disposed = true;
     this.cancelFollowUpQuiet?.();
     this.disposeRelay?.();
     [this.proc, this.conn, this.active, this.pump, this.disposeRelay] = [undefined, undefined, undefined, undefined, undefined];
-    return { hostId, childId: child.id, def: agentFingerprint(this.def), state: state as unknown as Record<string, unknown> };
+    return {
+      hostId,
+      childId: child.id,
+      def: agentFingerprint(this.def),
+      state: state as unknown as Record<string, unknown>,
+      ...(turn ? { inTurn: true } : {}),
+      ...(flushed ? { flushed } : {}),
+    };
   }
 
   survivesRestart(): boolean {
@@ -899,11 +935,26 @@ class AcpSession implements AgentSession {
     return !this.disposed && !this.def.connect && child instanceof RemoteChild && child.exitCode === null && child.signalCode === null;
   }
 
+  /**
+   * Whether a restart now would leave the turn running for the next process: its prompt is with the
+   * agent, nothing waits on the person, and the agent outlives this process — on a host, or a
+   * connect agent whose service takes a reconnect by prompt id (agent-reconnect.ts).
+   */
+  turnSurvivesRestart(): boolean {
+    if (!this.turnState || this.aborting || !this.ledger.promptPending) return false;
+    if (this.def.connect) return this.resume.promptId && !this.disposed && this.conn !== undefined && !this.waitingOnPerson();
+    return this.canHandOver(this.proc);
+  }
+
+  private waitingOnPerson(): boolean {
+    return this.awaitingUser > 0 || this.sideAsks.size > 0 || this.queuedAsks.size > 0;
+  }
+
   private canHandOver(child: AgentChild | undefined): child is RemoteChild {
     if (this.disposed || this.def.connect || !this.conn || !(child instanceof RemoteChild)) return false;
     if (child.exitCode !== null || child.signalCode !== null) return false;
-    const waiting = this.awaitingUser > 0 || this.sideAsks.size > 0 || this.queuedAsks.size > 0;
-    return !this.turnState && !this.starting && !waiting;
+    if (this.starting || this.waitingOnPerson()) return false;
+    return !this.turnState || (this.ledger.promptPending && !this.aborting);
   }
 
   /** Carry on with an agent a previous gateway process handed over (handOver): no `initialize`, no load. */
@@ -918,6 +969,12 @@ class AcpSession implements AgentSession {
     this.options.captureOpened(state.configOptions, state.modes);
     this.tasks.restore(state.tasks);
     for (const [id, name] of state.subagents) this.subagentNames.set(id, name);
+    const ledger = new RpcLedger(state.rpc);
+    if (state.inTurn && ledger.inheritsTurn) {
+      let release: () => void = () => {};
+      const ready = new Promise<void>((r) => (release = r));
+      this.takeover = { ready, release };
+    }
     // Its relay, if its harness has one, answered by this process now: the same id and spec give
     // the same relay on the host, and the transform is registered at once (host.ts relay). A
     // response shown to this process before that — it starts before any platform does — is served
@@ -927,15 +984,44 @@ class AcpSession implements AgentSession {
       if (this.disposed) r.dispose();
       else [this.disposeRelay, this.relayTag] = [r.dispose, r.tag];
     });
-    const { connection } = this.connectChild(child);
+    const { connection } = this.connectChild(child, ledger);
     const attach = (connection.agent as unknown as { attachSession(r: { sessionId: string }): ActiveSession }).attachSession.bind(
       connection.agent
     );
     this.active = attach({ sessionId: state.sessionId });
     // It has been prompted before: what it says now is live, not a session/load replay.
     this.promptedYet = true;
-    console.log(`[handover] ${this.conversationId}: took back "${this.def.id}" (${state.sessionId}) on host "${host.id}", pid ${child.pid ?? '?'}`);
+    console.log(
+      `[handover] ${this.conversationId}: took back "${this.def.id}" (${state.sessionId}) on host "${host.id}", pid ${child.pid ?? '?'}` +
+        (this.takeover ? ', mid-turn' : '')
+    );
+    // Mid-turn, what it says now belongs to the turn taken over: read once that turn runs here.
+    if (!this.takeover) this.beginPump();
+  }
+
+  /** A turn handed over is the next process's to end (neverEnds); any other goes on. */
+  private async holdIfHandedOff(): Promise<void> {
+    if (this.handedOff) await neverEnds();
+  }
+
+  /** Taken back mid-turn, and that turn has not run here yet (ConversationRegistry.takeBack). */
+  takesOverTurn(): boolean {
+    return this.takeover !== undefined;
+  }
+
+  /** Begin the turn taken over, or give it up for one of the person's: either way asks go to a turn now. */
+  private startTakeover(input: RunTurnInput): boolean {
+    const t = this.takeover;
+    if (!t) return false;
+    this.takeover = undefined;
+    const adopting = input.reconnect === true && this.ledger.armAdopt();
+    if (!adopting) {
+      this.ledger.abandon();
+      console.log(`[handover] ${this.conversationId}: the turn taken over was not picked up; its answer is dropped`);
+    }
     this.beginPump();
+    queueMicrotask(t.release);
+    return adopting;
   }
 
   // ───────────────────────── Translation state, follow-up & update pump ─────────────────────────
@@ -1350,6 +1436,7 @@ class AcpSession implements AgentSession {
   // ───────────────────────── Public AgentSession methods ─────────────────────────
 
   async runTurn(input: RunTurnInput, incomingHandlers: AgentStreamHandlers): Promise<void> {
+    this.startTakeover(input);
     this.aborting = false;
     this.stoppedWhileStarting = false;
     const stop = new AbortController();
@@ -1420,6 +1507,7 @@ class AcpSession implements AgentSession {
           closePromptWindow();
 
           const outcome = await Promise.race([driver.settled, watchdog.timedOut, driver.promptFailed, fold.folded]);
+          await this.holdIfHandedOff();
           if (outcome === 'folded') {
             flushPendingTools(state);
             return;
@@ -1428,6 +1516,7 @@ class AcpSession implements AgentSession {
           await this.settleTurnResponse(state, response, output.sawOutput());
           return;
         } catch (err) {
+          await this.holdIfHandedOff();
           if (err instanceof TurnTimeoutError) throw err;
           const after = await this.pickUpAfter(err, { conn, ...next, original, promptId, sawText: output.sawText(), input, redial });
           if (!after) throw err;
@@ -1437,6 +1526,7 @@ class AcpSession implements AgentSession {
         }
       }
     } catch (err) {
+      await this.holdIfHandedOff();
       if (this.aborting) return;
       if (err instanceof TurnTimeoutError) {
         const reason = await logWatch.lastReason();
@@ -1703,6 +1793,14 @@ class AcpSession implements AgentSession {
   }
 }
 
+/**
+ * A turn handed over mid-way (AcpSession.handOver) is the next process's to end: this one's must
+ * not report it failed, stopped or done, nor clear the conversation's in-flight mark.
+ */
+function neverEnds(): Promise<never> {
+  return new Promise<never>(() => {});
+}
+
 /** What an AcpSession hands over (handOver / takeBack): JSON, read only by this file. */
 interface HandedOverAcp {
   sessionId: string;
@@ -1718,6 +1816,9 @@ interface HandedOverAcp {
   tasks: BackgroundTaskBoardSnapshot;
   subagents: Array<[string, string]>;
   relayTag?: string;
+  /** Absent in a handover from before 3.88.0: that process's connection numbered from 0. */
+  rpc?: RpcLedgerState;
+  inTurn?: boolean;
 }
 
 /** An agent's definition as a fingerprint: a handed-over process is taken back only by the same one. */

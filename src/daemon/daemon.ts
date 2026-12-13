@@ -113,6 +113,8 @@ export {
 // messageId; dedup within this window so one `/cmd` routes once.
 const DEDUP_TTL_MS = 15_000;
 const STARTUP_POD_TIMEOUT_MS = 60_000;
+/** How long a restart waits for the turns it hands over to put their output so far on screen. */
+const HANDOVER_FLUSH_MS = 3_000;
 
 export function buildRegisteredSpecs(cfg: Pick<Config, 'agents' | 'routing'>, surface?: CommandSurface): SlashCommandSpec[] {
   const specs = [...DAEMON_COMMANDS, ...genericCommandSpecs(surface), ...agentCommandSpecs(cfg), ...routeCommandSpecs(cfg)];
@@ -488,6 +490,8 @@ export class Daemon {
     // After platforms and IPC are up: notices need adapters, and scheduled continues need working reverse commands.
     const interrupted = this.registry.recoverInterruptedTurns();
     if (interrupted > 0) console.log(`[daemon] ${interrupted} turn(s) were cut off by the last shutdown`);
+    const carried = this.registry.resumeTakenOverTurns();
+    if (carried > 0) console.log(`[handover] carrying on with ${carried} turn(s) the previous process left running`);
     this.delegation.startSweep();
     // After platforms and IPC are up: catch-up runs need somewhere to post and working reverse commands.
     this.schedules?.scheduler.start();
@@ -578,7 +582,8 @@ export class Daemon {
   }
 
   private inProgress(): InProgress {
-    return { turns: this.registry.turnsInProgress(), runs: this.schedules?.scheduler.inFlight ?? 0 };
+    // A scheduled agent run is a turn, counted there; only a bash run is cut off with this process.
+    return { turns: this.registry.turnsInProgress(), runs: this.schedules?.scheduler.inFlightBash ?? 0 };
   }
 
   private beginDrain(): boolean {
@@ -666,7 +671,10 @@ export class Daemon {
 
   private async letGoOfAgents(): Promise<HandedOverConversation[]> {
     await remoteHosts.holdIncoming();
-    return this.registry.handOver();
+    const { handed, flushed } = this.registry.handOver();
+    // Bounded: a platform that does not answer must not hold the restart (outbound.drainMs follows).
+    await Promise.race([flushed, new Promise((r) => setTimeout(r, HANDOVER_FLUSH_MS).unref())]);
+    return handed;
   }
 
   /** Leave `handed` running on their hosts for the next gateway process (handover.ts). */

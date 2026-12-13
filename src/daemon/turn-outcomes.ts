@@ -296,7 +296,8 @@ export class TurnOutcomes {
    */
   recoverInterrupted(
     ensure: (id: ConversationId, platform: string, agentId: string) => boolean,
-    reconnectFor?: (id: ConversationId, agentId: string) => { retryId: string; onSent: (platformId: string, ref: MessageRef, text: string) => void } | undefined
+    reconnectFor?: (id: ConversationId, agentId: string) => { retryId: string; onSent: (platformId: string, ref: MessageRef, text: string) => void } | undefined,
+    resume?: (id: ConversationId, agentId: string) => boolean
   ): number {
     const store = this.deps.store;
     if (!store) return 0;
@@ -312,6 +313,10 @@ export class TurnOutcomes {
       const since = new Date(startedAt).toISOString();
       console.warn(`[outcomes] ${id}: a turn started at ${since} was still running when the gateway last stopped`);
       if (!lane || !ensure(id, lane.platform, agent)) continue;
+      if (resume?.(id, agent)) {
+        console.log(`[outcomes] ${id}: picking the turn up again on "${agent}"`);
+        continue;
+      }
       const where = this.deps.laneOf(id);
       if (where) {
         const platform = this.deps.platforms.get(where.platformId);

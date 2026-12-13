@@ -29,6 +29,8 @@ export interface HandedOverConversation {
   agentId: string;
   token: string;
   agent: HandedOverAgent;
+  /** Handed over mid-turn: the next process carries the turn on (ConversationRegistry.resumeTakenOverTurns). */
+  inTurn?: true;
 }
 
 export interface Handover {
@@ -76,6 +78,7 @@ const HandoverSchema = z.object({
       agentId: z.string(),
       token: z.string().min(1),
       agent: z.object({ hostId: z.string(), childId: z.string(), def: z.string(), state: z.record(z.unknown()) }),
+      inTurn: z.literal(true).optional(),
     })
   ),
 });

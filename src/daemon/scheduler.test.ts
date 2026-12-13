@@ -139,6 +139,8 @@ describe('Scheduler', () => {
     e.holdRuns();
     await clock.advance(10 * MIN); // 10:10 starts, and is still going
     expect(s.inFlight).toBe(1);
+    // A bash run is cut off with the gateway, so a restart waits for it (daemon.ts inProgress).
+    expect(s.inFlightBash).toBe(1);
 
     s.hold();
     await e.release(); // finishes, and is recorded as usual
