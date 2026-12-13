@@ -452,7 +452,7 @@ describe('features/schedules plugin', () => {
     registry.dispose();
   });
 
-  it('puts the dot for a running task on Scheduled, and for a session awaiting the user on Sessions', async () => {
+  it('puts a dot on Sessions for a session awaiting the user, and none on Scheduled for a running task', async () => {
     let tasks: SchedulePanelTask[] = [SAMPLE_TASK];
     const { registry, events, manager, topicsData } = makeHarness({
       getJson: async (path) => (path === '/api/schedules' ? { enabled: true, tasks } : {}),
@@ -471,7 +471,7 @@ describe('features/schedules plugin', () => {
     tasks = [{ ...SAMPLE_TASK, running: true }];
     await registry.executeCommand('schedules.refresh');
     await flushMicrotasks();
-    expect(registry.getActivityBadge('schedules')).toBe('dot');
+    expect(registry.getActivityBadge('schedules')).toBeNull();
     expect(registry.getActivityBadge('schedule-sessions')).toBeNull();
 
     manager.dispose();

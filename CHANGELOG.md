@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **A running scheduled task no longer puts a dot on the clock.** The dot is the amber one that
+  means something is waiting on you, and a run needs nothing from you; on a task that runs for a
+  while it sat there the whole time, pulling the eye for no reason. The task's row already pulses
+  and says it is running, and the status bar counts it. A run waiting on an answer still puts its
+  dot on the Sessions button.
+
 ## [3.88.0] - 2026-12-13
 
 ### Changed

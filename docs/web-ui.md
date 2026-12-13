@@ -39,8 +39,8 @@ Terminal, Reader, and Status):
   tab row, opens both on the view you had last (Changes the first time), and then sits at the top of
   the right rail, above Changes, to close both again. Closing the sidebar any other way — its ×, or
   clicking the open view's own button — takes the rail with it. The browser remembers it, **Reset
-  Layout** closes it, and while it is closed that button carries the dot a waiting scheduled run
-  would put on the clock. A button sits on the bar of the side bar its view is in: move a view to
+  Layout** closes it, and while it is closed that button carries the dot a scheduled run waiting
+  on you would put on the Sessions button. A button sits on the bar of the side bar its view is in: move a view to
   the other side bar and its button moves with it.
 - **Primary sidebar, editor area, secondary sidebar, and bottom panel**: lists and the file tree
   live in the primary sidebar, conversations and editors (settings, skills, history, files, diffs,
@@ -292,7 +292,8 @@ the suggestion to your instructions; nothing is sent, so you can edit it, switch
 carries it goes out from that topic. Dismiss takes it off the list without doing anything else.
 A run — or a sub-agent under one — waiting on an answer puts an amber dot on the Sessions button (in the
 right activity bar, and on the button that opens it while it is hidden — on a phone, in the topic header), since it has no row
-in the topic list to show it; a task that is running puts one on the clock. Its list rows, header buttons and row menus are the topic sidebar's
+in the topic list to show it. A running task puts no dot anywhere: its row already pulses and says
+so. Its list rows, header buttons and row menus are the topic sidebar's
 own. Below 1024px it is a drawer that slides in from the right edge and never shows together with
 the topic drawer on the left; the dimmed chat behind it is what closes it. It is closed by default;
 a column left open on a wide screen comes back after a reload, and on a narrow screen it opens from

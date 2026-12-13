@@ -235,7 +235,6 @@ export function createSchedulesPlugin(deps: SchedulesPluginDeps = {}): WebuiPlug
         icon: 'clock',
         view: 'schedules',
         order: 20,
-        badge: () => (store.hasRunningTask() ? 'dot' : null),
       });
       ctx.activity.register({
         id: SCHEDULE_SESSIONS_VIEW_ID,
