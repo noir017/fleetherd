@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The web UI now encodes compressed images as JPEG instead of WebP.** Images over 300 KB used to
+  prefer WebP on browsers that support it, which downstream backends with stricter attachment
+  allowlists (such as AWS Quick, accepting only PNG and JPEG) rejected with HTTP 400. The composer's
+  client-side shrinker now encodes directly to JPEG (flattening transparency onto white) so
+  compressed uploads work across all backends without per-agent conversion.
+
 ## [3.87.0] - 2026-12-12
 
 ### Added
