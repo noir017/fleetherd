@@ -937,27 +937,26 @@ describe('webui page: shrinking a picture before it goes', () => {
     expect(Buffer.from(sent(h)[0]!.data!, 'base64')).toHaveLength(100 * 1024);
   });
 
-  it('re-encodes a large JPEG as WebP under 300 KB, renaming it to match', async () => {
+  it('re-encodes a large JPEG as JPEG under 300 KB, renaming it to match', async () => {
     const h = await open({ photos: { sizes: { 'IMG_1.JPG': [4000, 3000] } } });
     await h.emit(sync(A, [], [A]));
 
     attach(h, photo(h, 'IMG_1.JPG', 'image/jpeg', 600 * 1024));
     await until('the chip', () => chipNames(h).length === 1);
-    expect(chipNames(h)).toEqual(['IMG_1.webp']);
+    expect(chipNames(h)).toEqual(['IMG_1.jpg']);
     await sendIt(h);
 
     const file = sent(h)[0]!;
-    expect(file.name).toBe('IMG_1.webp');
-    expect(file.mime).toBe('image/webp');
+    expect(file.name).toBe('IMG_1.jpg');
+    expect(file.mime).toBe('image/jpeg');
     const bytes = Buffer.from(file.data!, 'base64');
     expect(bytes.length).toBeLessThanOrEqual(300 * 1024);
     expect(bytes.length).toBeLessThan(600 * 1024);
     // The search ran: the top quality was too big, so a lower one had to be found.
     expect(h.photos.encoded).toBeGreaterThan(2);
     expect(h.photos.closed).toBe(1);
-    // 4000×3000 is 12 MP, so the area budget lands it on 2048×1536. (The 1×1 WebP probe is the
-    // first encode of the page's life, which is why this looks for the first real one.)
-    expect(h.photos.encodedSizes.find(([w]) => w > 1)).toEqual([2048, 1536]);
+    // 4000×3000 is 12 MP, so the area budget lands it on 2048×1536.
+    expect(h.photos.encodedSizes[0]).toEqual([2048, 1536]);
   });
 
   it('keeps a phone screenshot at its own size and only lowers the quality', async () => {
@@ -971,7 +970,7 @@ describe('webui page: shrinking a picture before it goes', () => {
     await sendIt(h);
 
     const file = sent(h)[0]!;
-    expect(file).toMatchObject({ name: 'shot.webp', mime: 'image/webp' });
+    expect(file).toMatchObject({ name: 'shot.jpg', mime: 'image/jpeg' });
     expect(Buffer.from(file.data!, 'base64').length).toBeLessThanOrEqual(300 * 1024);
     // Every encode was at the screenshot's own size: not one pixel was resampled.
     const real = h.photos.encodedSizes.filter(([w]) => w > 1);
@@ -992,21 +991,6 @@ describe('webui page: shrinking a picture before it goes', () => {
     expect(real.length).toBeGreaterThan(0);
     expect(real[0]).toEqual([4096, 341]);
     expect(Math.max(...real.map(([w]) => w))).toBe(4096);
-  });
-
-  it('falls back to JPEG when the browser answers a WebP request with a PNG', async () => {
-    // iOS Safari's canvas does exactly this, silently — which is why the encoder checks the blob's
-    // own type and not the one it asked for.
-    const h = await open({ photos: { sizes: { 'IMG_1.JPG': [4000, 3000] }, noWebp: true } });
-    await h.emit(sync(A, [], [A]));
-
-    attach(h, photo(h, 'IMG_1.JPG', 'image/jpeg', 600 * 1024));
-    await until('the chip', () => chipNames(h).length === 1);
-    expect(chipNames(h)).toEqual(['IMG_1.jpg']);
-    await sendIt(h);
-
-    expect(sent(h)[0]).toMatchObject({ name: 'IMG_1.jpg', mime: 'image/jpeg' });
-    expect(Buffer.from(sent(h)[0]!.data!, 'base64').length).toBeLessThanOrEqual(300 * 1024);
   });
 
   it('never touches a GIF, however big', async () => {
@@ -1060,7 +1044,7 @@ describe('webui page: shrinking a picture before it goes', () => {
 
     const files = sent(h);
     expect(files).toHaveLength(1);
-    expect(files[0]).toMatchObject({ name: 'IMG_3.webp', mime: 'image/webp' });
+    expect(files[0]).toMatchObject({ name: 'IMG_3.jpg', mime: 'image/jpeg' });
     expect(h.el('note').textContent).toBe('');
   });
 
@@ -1090,7 +1074,7 @@ describe('webui page: shrinking a picture before it goes', () => {
     expect(h.calls.some((c) => c.path === 'api/send')).toBe(false);
 
     await h.click(`[data-topic="${A}"]`);
-    await until('the picture is back with the draft', () => chipNames(h).join() === 'IMG_4.webp');
+    await until('the picture is back with the draft', () => chipNames(h).join() === 'IMG_4.jpg');
     expect((h.el('input') as HTMLTextAreaElement).value).toBe('for A only');
     expect(h.calls.some((c) => c.path === 'api/send')).toBe(false);
 
@@ -1145,7 +1129,7 @@ describe('webui page: shrinking a picture before it goes', () => {
 
     h.photos.release('two.jpg');
     await until('the send goes out', () => h.calls.some((c) => c.path === 'api/send'));
-    expect(sent(h).map((f) => f.name).sort()).toEqual(['one.webp', 'two.webp']);
+    expect(sent(h).map((f) => f.name).sort()).toEqual(['one.jpg', 'two.jpg']);
   });
 
   it('decodes through an <img> when the browser has no createImageBitmap', async () => {
@@ -1154,25 +1138,12 @@ describe('webui page: shrinking a picture before it goes', () => {
 
     attach(h, photo(h, 'IMG_6.HEIC', 'image/heic', 600 * 1024));
     await until('the chip', () => chipNames(h).length === 1);
-    expect(chipNames(h)).toEqual(['IMG_6.webp']);
+    expect(chipNames(h)).toEqual(['IMG_6.jpg']);
     // No bitmap was ever asked for; the data: URL and the <img> did the decode.
     expect(h.photos.decoded).toEqual([]);
     await sendIt(h);
 
-    expect(sent(h)[0]).toMatchObject({ name: 'IMG_6.webp', mime: 'image/webp' });
-    expect(Buffer.from(sent(h)[0]!.data!, 'base64').length).toBeLessThanOrEqual(300 * 1024);
-  });
-
-  it('falls back to JPEG when the probe promises WebP but a real encode returns PNG', async () => {
-    const h = await open({ photos: { sizes: { 'IMG_7.JPG': [4000, 3000] }, webpLies: true } });
-    await h.emit(sync(A, [], [A]));
-
-    attach(h, photo(h, 'IMG_7.JPG', 'image/jpeg', 600 * 1024));
-    await until('the chip', () => chipNames(h).length === 1);
-    expect(chipNames(h)).toEqual(['IMG_7.jpg']);
-    await sendIt(h);
-
-    expect(sent(h)[0]).toMatchObject({ name: 'IMG_7.jpg', mime: 'image/jpeg' });
+    expect(sent(h)[0]).toMatchObject({ name: 'IMG_6.jpg', mime: 'image/jpeg' });
     expect(Buffer.from(sent(h)[0]!.data!, 'base64').length).toBeLessThanOrEqual(300 * 1024);
   });
 
@@ -1182,7 +1153,7 @@ describe('webui page: shrinking a picture before it goes', () => {
 
     attach(h, photo(h, '2026.11 photo', 'image/jpeg', 600 * 1024));
     await until('the chip', () => chipNames(h).length === 1);
-    expect(chipNames(h)).toEqual(['2026.11 photo.webp']);
+    expect(chipNames(h)).toEqual(['2026.11 photo.jpg']);
   });
 
   it('names the file it could not read instead of dropping it without a word', async () => {

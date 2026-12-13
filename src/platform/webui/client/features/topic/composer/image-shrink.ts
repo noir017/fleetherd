@@ -165,23 +165,6 @@ function encodeAs(doc: Document, canvas: HTMLCanvasElement, mime: string, qualit
   });
 }
 
-let webpProbe: Promise<boolean> | null = null;
-
-function canEncodeWebp(doc: Document): Promise<boolean> {
-  if (webpProbe) return webpProbe;
-  webpProbe = new Promise((resolve) => {
-    try {
-      const c = doc.createElement('canvas');
-      c.width = 1;
-      c.height = 1;
-      c.toBlob((b) => resolve(Boolean(b && b.type === 'image/webp')), 'image/webp', 0.8);
-    } catch {
-      resolve(false);
-    }
-  });
-  return webpProbe;
-}
-
 function findQuality(
   doc: Document,
   canvas: HTMLCanvasElement,
@@ -261,16 +244,7 @@ export function shrinkPhoto(file: File, doc: Document = document): Promise<{ blo
   return decodePhoto(file)
     .then((img) => {
       photo = img;
-      return canEncodeWebp(doc);
-    })
-    .then((webp) => {
-      if (!photo) return null;
-      const active = photo;
-      if (!webp) return attemptFormat(doc, active, 'image/jpeg').then((r) => r.blob);
-      return attemptFormat(doc, active, 'image/webp').then((r) => {
-        if (r.any) return r.blob;
-        return attemptFormat(doc, active, 'image/jpeg').then((j) => j.blob);
-      });
+      return attemptFormat(doc, img, 'image/jpeg').then((r) => r.blob);
     })
     .then(
       (blob) => {
