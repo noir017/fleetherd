@@ -106,6 +106,13 @@ export class Scheduler {
     return this.running.size;
   }
 
+  /** Bash runs in flight: an agent run is a turn, which a restart may hand over (restart-drain.ts). */
+  get inFlightBash(): number {
+    let n = 0;
+    for (const id of this.running.keys()) if (this.store.get(id)?.run.kind !== 'agent') n++;
+    return n;
+  }
+
   list(): ScheduleTask[] {
     return this.store.list();
   }

@@ -105,6 +105,8 @@ export function agentSwitchRefusalText(p: {
  */
 export class ConversationRegistry {
   private conversations = new Map<ConversationId, ConversationState>();
+  /** Conversations taken back mid-turn, whose turn runs once the platforms are up (resumeTakenOverTurns). */
+  private readonly takenOverTurns: ConversationId[] = [];
   /** Auto-created thread → the conversation that opened it (in memory only: a restart degrades gracefully). */
   private threadAliases = new Map<ConversationId, ConversationId>();
   private tokens = new SessionTokenRegistry();
@@ -1245,18 +1247,24 @@ export class ConversationRegistry {
   }
 
   /**
-   * A restart (daemon/handover.ts): let go of every idle conversation's agent that can outlive this
-   * process, instead of stopping it with the rest in dispose(). Before dispose(), after the drain.
+   * A restart (daemon/handover.ts): let go of every conversation's agent that can outlive this
+   * process, instead of stopping it with the rest in dispose() — idle, or in a turn the agent can go
+   * on with under the next process (ConversationTurns.turnSurvivesRestart). Before dispose(), after
+   * the drain. `flushed` settles once the turns handed over have put their output so far on screen.
    */
-  handOver(): HandedOverConversation[] {
-    const out: HandedOverConversation[] = [];
+  handOver(): { handed: HandedOverConversation[]; flushed: Promise<unknown> } {
+    const handed: HandedOverConversation[] = [];
+    const flushes: Promise<void>[] = [];
     for (const [key, state] of this.conversations) {
       const token = this.tokens.tokenOf(key);
-      if (!token || this.isBusy(key)) continue;
-      const agent = this.agents.handOver?.(key);
-      if (agent) out.push({ conversationId: key, agentId: state.agentId, token, agent });
+      if (!token || (this.isBusy(key) && !this.turns.turnSurvivesRestart(key, state))) continue;
+      const out = this.agents.handOver?.(key);
+      if (!out) continue;
+      const { flushed, inTurn, ...agent } = out;
+      if (flushed) flushes.push(flushed);
+      handed.push({ conversationId: key, agentId: state.agentId, token, agent, ...(inTurn ? { inTurn: true } : {}) });
     }
-    return out;
+    return { handed, flushed: Promise.allSettled(flushes) };
   }
 
   /**
@@ -1276,6 +1284,29 @@ export class ConversationRegistry {
       state.lanePlatform ??= lane.platformId;
       this.tokens.adopt(id, h.token);
       this.turns.watchSession(id);
+      if (h.inTurn && this.agents.peek(id)?.takesOverTurn?.() === true) {
+        // Not a turn the last process never finished (recoverInterruptedTurns): this one goes on.
+        this.store?.setInFlight(id, undefined);
+        this.takenOverTurns.push(id);
+      }
+      n++;
+    }
+    return n;
+  }
+
+  /**
+   * Once the platforms are up: run, in each conversation taken back mid-turn, the turn that waits
+   * for the answer to the prompt the previous process sent — a reconnect turn, which sends nothing
+   * of its own (AcpSession.startTakeover). After recoverInterruptedTurns.
+   */
+  resumeTakenOverTurns(): number {
+    let n = 0;
+    for (const id of this.takenOverTurns.splice(0)) {
+      const lane = this.laneFor(id);
+      const agentId = this.boundAgentOf(id);
+      if (!lane || !agentId) continue;
+      console.log(`[handover] ${id}: carrying on with the turn "${agentId}" was in`);
+      this.turns.enqueueReconnect(id, lane.platformId, lane.address, agentId);
       n++;
     }
     return n;

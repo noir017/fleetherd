@@ -139,6 +139,11 @@ export interface AgentStreamHandlers {
    */
   onNotice?(text: string): void;
   /**
+   * The gateway is restarting and this turn goes on under its next process (handover.ts): put what
+   * the turn has said so far on screen, say that it carries on, and resolve once that is out.
+   */
+  onHandedOver?(): Promise<void>;
+  /**
    * A picture in the agent's reply (an ACP `image` block in `agent_message_chunk`), to be shown in
    * the chat between the text around it. As the wire carries it: `mimeType` is the agent's claim,
    * not yet checked against the bytes — the consumer sniffs them (see agent-image.ts).
@@ -390,6 +395,13 @@ export interface AgentSession {
    */
   survivesRestart?(): boolean;
   /**
+   * Whether a restart now would leave the turn in progress running for the next gateway process
+   * instead of cutting it off, so a restart need not wait for it (AcpSession.turnSurvivesRestart).
+   */
+  turnSurvivesRestart?(): boolean;
+  /** Taken back mid-turn from the previous gateway process, and that turn has not run here yet. */
+  takesOverTurn?(): boolean;
+  /**
    * The background tasks the harness reports on its own (claude's AIR `asyncTasks`: background Bash,
    * Monitor, workflows): the ones still going and the last few that ended. Kept per session, not per
    * turn — a background task outlives the turn that started it — and ended as `stopped` when the
@@ -599,6 +611,10 @@ export interface HandedOverAgent {
   /** The agent's definition when it was handed over (agentFingerprint): a changed one is not taken back. */
   def: string;
   state: Record<string, unknown>;
+  /** Handed over mid-turn: the next process runs a turn that only waits for that one's answer. */
+  inTurn?: boolean;
+  /** Not written to the file: resolves once the turn's output so far is on screen (onHandedOver). */
+  flushed?: Promise<void>;
 }
 
 /**

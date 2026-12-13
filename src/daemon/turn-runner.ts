@@ -1411,6 +1411,13 @@ export class TurnRunner {
           .catch((e) => console.warn('[turn] failed to deliver a notice:', e instanceof Error ? e.message : e));
         sealSegment(sent);
       },
+      // The turn goes on under the next gateway process, in a message of its own: this one is done.
+      onHandedOver: () => {
+        const sent = platform
+          .sendMessage(address, tRuntime(this.locale, 'gatewayRestartCarriesTurnOn'))
+          .catch((e) => console.warn('[turn] failed to say the turn carries on:', e instanceof Error ? e.message : e));
+        return deliverSegment({ sealSegment: () => sealSegment(sent), enqueue });
+      },
       /**
        * The agent stopped to ask the user something. Post it as buttons below the text before it
        * (deliverSegment), and block this ACP request until they answer.

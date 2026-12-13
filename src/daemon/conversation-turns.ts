@@ -570,9 +570,20 @@ export class ConversationTurns {
    */
   private atWork(id: ConversationId, state: ConversationState): boolean {
     const session = this.ctx.agents.peek(id);
-    if (!state.merger.isIdle() || session?.backgroundActive?.() === true) return true;
+    if (!state.merger.isIdle()) return !this.turnSurvivesRestart(id, state);
+    if (session?.backgroundActive?.() === true) return true;
     if (session?.survivesRestart?.() === true) return false;
     return (session?.backgroundTasks?.()?.tasks ?? []).some((t) => t.holds);
+  }
+
+  /**
+   * A turn running that a restart would leave running for the next process (AgentSession
+   * turnSurvivesRestart), with nothing of the person's held behind it: a message queued here would
+   * be lost with this process, so such a turn is waited for as before.
+   */
+  turnSurvivesRestart(id: ConversationId, state: ConversationState): boolean {
+    if (state.merger.runningSince() === undefined || state.merger.pendingItems().length > 0) return false;
+    return this.ctx.agents.peek(id)?.turnSurvivesRestart?.() === true;
   }
 
   /** Live background tasks of any kind: none of them is ended by a reclaim or a respawn. */
@@ -953,7 +964,7 @@ export class ConversationTurns {
     void state.merger.enqueueSolo(batch);
   }
 
-  private enqueueReconnect(
+  enqueueReconnect(
     key: ConversationId,
     platformId: string,
     address: ConversationAddress,
@@ -994,6 +1005,13 @@ export class ConversationTurns {
           retryId,
           onSent: (platformId, ref, text) => this.failedInputs.noticeSent(retryId, { platformId, ref, text }),
         };
+      },
+      // A connect agent's service kept the turn through the restart: pick it up rather than ask.
+      (id, agentId) => {
+        const lane = this.ctx.laneOf(id);
+        if (!findAgent(this.ctx.config, agentId)?.connect || !lane) return false;
+        this.enqueueReconnect(id, lane.platformId, lane.address, agentId);
+        return true;
       }
     );
   }

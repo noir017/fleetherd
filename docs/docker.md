@@ -91,12 +91,13 @@ docker compose up -d
 docker compose pull && docker compose up -d
 ```
 
-Stopping the container sends the gateway SIGTERM. If a turn or a scheduled run is in progress, or
-an agent is still working after its turn ended (reporting on a background task it started), the
-gateway waits for it to finish, for at most 30 minutes, and then stops. An agent on a host that is
-only waiting for a background task — a sub-agent, a timer — is not waited for: it carries on under
-the restarted gateway ([When the gateway restarts](remote-hosts.md#when-the-gateway-restarts)).
-Meanwhile:
+Stopping the container sends the gateway SIGTERM. A turn of an agent on a host is not waited for:
+it carries on under the restarted gateway, and so does an agent only waiting for a background task
+— a sub-agent, a timer ([When the gateway restarts](remote-hosts.md#when-the-gateway-restarts)).
+What cannot carry on is waited for, for at most 30 minutes, before the gateway stops: a turn waiting
+for the person or with a message of theirs queued behind it, a turn of an agent on the gateway's own
+machine, a scheduled bash command, and an agent still putting a report on a background task on
+screen after its turn ended. Meanwhile:
 
 - each conversation with a turn running is told that the restart is waiting for it;
 - a message that would start a new turn is not sent to the agent, and gets a reply saying to send

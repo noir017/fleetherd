@@ -207,16 +207,24 @@ refused there.
 
 ## When the gateway restarts
 
-An update or a restart does not stop the agents on hosts. The stopping gateway leaves every agent
-that is between turns running, and the one that starts next carries on with it: the same process,
-its background tasks and the tools it started still running, nothing it said in between lost, and
-no restart of its session. The person in the conversation sees nothing of it.
+An update or a restart does not stop the agents on hosts, nor the turns they are in. The stopping
+gateway leaves every agent on a host running, and the one that starts next carries on with it: the
+same process, its background tasks and the tools it started still running, nothing it said in
+between lost, and no restart of its session. A turn in progress goes on too: its reply so far stays
+where it is, under a line saying the gateway is restarting, and the rest of it comes in a message
+below once the next gateway is up — with the footer, Stop and everything else of a turn. Between
+turns the person in the conversation sees nothing of it.
 
 - It covers agents on hosts only. One on the gateway's own machine ends with the gateway, and the
   next message resumes its session as before.
-- A turn still running when the gateway is stopped is cut off. Stopped with SIGTERM, as a container
-  is, the gateway first waits for the turns in progress to finish (see
-  [Updating](docker.md#updating)); `update --force` does not wait.
+- What cannot go on without this process is still waited for when the gateway is stopped with
+  SIGTERM, as a container is ([Updating](docker.md#updating)): a turn waiting for the person (a
+  question or permission card), a turn with a message of the person's queued behind it, an agent on
+  the gateway's own machine, a scheduled bash command. `update --force` does not wait, and cuts them
+  off.
+- A `connect` agent's turn is not handed over but left with its service, which keeps it; the next
+  gateway reconnects to it by itself and shows the rest (for a service that declares
+  `_meta.fleetherd.promptId`, see [agents](agents.md)).
 - The gateway that starts must be the same one: the same config directory, the host entry
   (`ssh`, key, known_hosts) unchanged, and the agent's definition unchanged. An agent whose
   definition changed meanwhile is stopped, and its next message starts it again on the new one.

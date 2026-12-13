@@ -32,6 +32,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (msg.method === 'session/prompt') {
     const sid = msg.params.sessionId;
     const words = msg.params.prompt.map((b) => b.text || '').join(' ');
+    const slow = /^SLOW:(\\d+)$/.exec(words);
+    if (slow) {
+      // A turn still running when the gateway restarts: the rest of it, and its answer, come later.
+      text(sid, 'part1 ');
+      setTimeout(() => {
+        text(sid, 'part2');
+        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      }, Number(slow[1]));
+      return;
+    }
     text(sid, 'pid=' + process.pid + ' ' + JSON.stringify(seen) + (words === 'LATER' ? ' later' : ''));
     send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
     // Something it finishes after its turn — while no gateway is there to hear it.
@@ -91,7 +101,16 @@ function collector(): { handlers: AgentStreamHandlers; text: () => string } {
   const chunks: string[] = [];
   return {
     text: () => chunks.join(''),
-    handlers: { onText: (d) => void chunks.push(d), onToolStart: () => {}, onToolFinish: () => {}, onSegmentBreak: () => {} },
+    handlers: {
+      onText: (d) => void chunks.push(d),
+      onToolStart: () => {},
+      onToolFinish: () => {},
+      onSegmentBreak: () => {},
+      onHandedOver: () => {
+        chunks.push('[handed over]');
+        return Promise.resolve();
+      },
+    },
   };
 }
 
@@ -149,5 +168,71 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     const said = await turn(s2, 'hello');
     expect(said).not.toContain(`pid=${pid} `);
     expect(said).toMatch(/"initialize":1,"session\/new":1,"session\/load":0,"session\/prompt":1/);
+  }, 60_000);
+
+  /** Start a slow turn in a first process and hand it over mid-way; returns what the next process gets. */
+  async function midTurn(cfg: Config, delayMs: number) {
+    const first = gateway(cfg);
+    const s1 = first.getOrCreate('conv#1', 'rfake');
+    sessions.push(s1);
+    const said = await turn(s1, 'hello');
+    const c1 = collector();
+    let ended = false;
+    void s1.runTurn({ sessionToken: 'tok', prompt: `SLOW:${delayMs}` }, c1.handlers).finally(() => (ended = true));
+    for (let i = 0; i < 100 && !c1.text().includes('part1'); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(s1.turnSurvivesRestart?.()).toBe(true);
+    const agent = first.handOver!('conv#1')!;
+    expect(agent).toMatchObject({ hostId: 'h', inTurn: true });
+    const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
+    const { flushed: _f, ...plain } = agent;
+    return { pid: /pid=(\d+)/.exec(said)![1]!, c1, ended: () => ended, agent: JSON.parse(JSON.stringify(plain)) as HandedOverAgent, hosts };
+  }
+
+  async function takeOver(cfg: Config, agent: HandedOverAgent, hosts: Record<string, HandedOverHost>) {
+    const next = gateway(cfg, hosts);
+    expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(true);
+    const s2 = next.peek('conv#1')!;
+    sessions.push(s2);
+    expect(s2.takesOverTurn?.()).toBe(true);
+    remoteHosts.endUntaken();
+    const c2 = collector();
+    await s2.runTurn({ sessionToken: 'tok', prompt: '', reconnect: true }, c2.handlers);
+    return { s2, text: c2.text() };
+  }
+
+  it('hands a turn in progress over: the next process shows the rest and ends it on its answer', async () => {
+    const cfg = config();
+    const { pid, c1, ended, agent, hosts } = await midTurn(cfg, 1500);
+    expect(c1.text()).toBe('part1 [handed over]');
+
+    const { s2, text } = await takeOver(cfg, agent, hosts);
+    expect(text).toBe('part2');
+    // The first process's turn is the next one's now: it never ends there.
+    expect(ended()).toBe(false);
+    // The stand-in prompt was never sent: the agent saw hello, SLOW and this one.
+    const said = await turn(s2, 'after');
+    expect(said).toContain(`pid=${pid} `);
+    expect(said).toMatch(/"initialize":1,"session\/new":1,"session\/load":0,"session\/prompt":3/);
+  }, 60_000);
+
+  it('ends a turn handed over whose answer came while no gateway was there', async () => {
+    const cfg = config();
+    const { agent, hosts } = await midTurn(cfg, 200);
+    await new Promise((r) => setTimeout(r, 800));
+    const { s2, text } = await takeOver(cfg, agent, hosts);
+    expect(text).toBe('part2');
+    expect(await turn(s2, 'after')).toMatch(/"session\/prompt":3/);
+  }, 60_000);
+
+  it('a message of the person\'s before the turn is taken over goes to the agent as it is', async () => {
+    const cfg = config();
+    const { agent, hosts } = await midTurn(cfg, 200);
+    const next = gateway(cfg, hosts);
+    expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(true);
+    const s2 = next.peek('conv#1')!;
+    sessions.push(s2);
+    remoteHosts.endUntaken();
+    expect(await turn(s2, 'person')).toMatch(/"session\/prompt":3/);
+    expect(s2.takesOverTurn?.()).toBe(false);
   }, 60_000);
 });

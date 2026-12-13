@@ -475,4 +475,21 @@ describe('TurnOutcomes — turns the last daemon never finished', () => {
     r.clock.advance(1_000);
     expect(r.continued).toEqual(['continue']);
   });
+  it('picks a turn its agent kept through the restart up again, without a notice or a failure', () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'outcomes-'));
+    const file = path.join(dir, 'conversations.json');
+    const before = new ConversationStore(file);
+    before.bind(ID, 'cc');
+    before.recordLane(ID, 'cc', 'web', LANE.address, 500);
+    before.setInFlight(ID, 600);
+
+    const store = new ConversationStore(file);
+    const r = rig(config({ on: ['restart'], backoffMs: 1_000 }), store);
+    const resumed: string[] = [];
+    expect(r.outcomes.recoverInterrupted(() => true, undefined, (id, agent) => (resumed.push(`${id}:${agent}`), true))).toBe(1);
+    expect(resumed).toEqual([`${ID}:cc`]);
+    expect(r.said).toEqual([]);
+    expect(r.last()?.outcome).toBeUndefined();
+    expect(new ConversationStore(file).entries()[0]?.[1].inFlight).toBeUndefined();
+  });
 });

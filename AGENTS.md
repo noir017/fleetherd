@@ -665,9 +665,10 @@ beside it as a [remote host](docs/remote-hosts.md). The operator's notes for tha
   unless the operator asks for it: it cuts off every turn in progress, other people's included.
 - **It does not happen in your turn.** Your turn is work in progress, so the wrapper lists what is
   running, leaves the gateway to finish it, and returns at once; the switch runs detached and
-  survives the session that started it. End the turn. The gateway restarts once nothing is in
-  progress (at most 30 minutes), and your agent, between turns by then, is handed over to the next
-  process ([docs/remote-hosts.md](docs/remote-hosts.md#when-the-gateway-restarts)).
+  survives the session that started it. End the turn. The gateway restarts once nothing that cannot
+  be handed over is in progress (at most 30 minutes; since 3.88.0 a turn of an agent on a host is
+  handed over as it is), and your agent is handed over to the next process
+  ([docs/remote-hosts.md](docs/remote-hosts.md#when-the-gateway-restarts)).
 - **Verify it afterwards, in a turn of its own**: a scheduled prompt survives the restart
   (`fleetherd schedule add --at +10m --prompt '…'`), or do it when you are next asked. On the host,
   `fleetherd status` names the version running, and `fleetherd logs` the line
@@ -685,7 +686,8 @@ Until 2026-12-11 this step was the operator's alone. On 2026-11-18 an agent ran 
 out-of-turn work, the gateway — which did not count that as work — stopped at once with the agent
 and its ssh session, the switch died with them, and the gateway was down for nine hours. What made
 it safe to hand over since: the switch runs detached and the drain counts out-of-turn work (3.13.2),
-and a restart hands the agents on hosts over instead of stopping them (3.86.0).
+and a restart hands the agents on hosts over instead of stopping them (3.86.0), mid-turn too
+(3.88.0).
 
 Notes that decide whether steps 1–2 are even correct:
 

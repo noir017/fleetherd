@@ -6,6 +6,10 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession } from './agent.js';
 import type { InboundMessage, SteerOutcome } from '../types.js';
 import { BackgroundTaskBoard } from '../core/background-tasks.js';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ConversationStore } from './conversation-store.js';
 
 /**
  * A SIGTERM with work in progress (an update recreating the container): the gateway waits for the
@@ -94,7 +98,7 @@ function config(): Config {
 const settle = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** Turns run until released; `steer` undefined = an agent that cannot take input mid-turn. */
-function rig(steer?: SteerOutcome) {
+function rig(steer?: SteerOutcome, store?: ConversationStore) {
   const prompts: string[] = [];
   const steered: string[] = [];
   const sent: Array<{ channel: string; text: string }> = [];
@@ -105,6 +109,10 @@ function rig(steer?: SteerOutcome) {
   const tasks = new Map<string, BackgroundTaskBoard>();
   /** Conversations whose agent a restart would hand over (AgentSession.survivesRestart). */
   const survivors = new Set<string>();
+  /** Conversations whose running turn a restart would hand over (AgentSession.turnSurvivesRestart). */
+  const midTurn = new Set<string>();
+  /** Conversations taken back mid-turn whose turn has not run here yet. */
+  const takenOver = new Set<string>();
   const sessions = new Map<string, AgentSession>();
   const factory: AgentFactory = {
     getOrCreate(conversationId) {
@@ -113,7 +121,8 @@ function rig(steer?: SteerOutcome) {
         s = {
           conversationId,
           runTurn: async (input) => {
-            prompts.push(input.prompt);
+            prompts.push(input.reconnect ? '<carried on>' : input.prompt);
+            takenOver.delete(conversationId);
             await new Promise<void>((r) => release.set(conversationId, r));
           },
           ...(steer
@@ -128,6 +137,8 @@ function rig(steer?: SteerOutcome) {
           backgroundActive: () => [...background].some((c) => conversationId.includes(c)),
           backgroundTasks: () => [...tasks].find(([c]) => conversationId.includes(c))?.[1].view(),
           survivesRestart: () => [...survivors].some((c) => conversationId.includes(c)),
+          turnSurvivesRestart: () => [...midTurn].some((c) => conversationId.includes(c)),
+          takesOverTurn: () => takenOver.has(conversationId),
           dispose: () => {},
         } as AgentSession;
         sessions.set(conversationId, s);
@@ -136,6 +147,15 @@ function rig(steer?: SteerOutcome) {
     },
     peek: (id) => sessions.get(id),
     dispose: (id) => void sessions.delete(id),
+    handOver: (id) => {
+      const inTurn = [...midTurn].some((c) => id.includes(c));
+      return { hostId: 'h', childId: 'c', def: 'd', state: {}, ...(inTurn ? { inTurn: true, flushed: Promise.resolve() } : {}) };
+    },
+    takeBack: (id) => {
+      factory.getOrCreate(id, 'cc');
+      takenOver.add(id);
+      return true;
+    },
   };
   const platform = {
     capabilities: { thread: false, editMessage: true },
@@ -156,7 +176,7 @@ function rig(steer?: SteerOutcome) {
       return () => clearTimeout(t);
     },
   };
-  const reg = new ConversationRegistry(config(), new Map([['discord', platform]]), factory, clock);
+  const reg = new ConversationRegistry(config(), new Map([['discord', platform]]), factory, clock, undefined, store);
 
   let n = 0;
   const send = async (channel: string, content: string): Promise<void> => {
@@ -173,7 +193,7 @@ function rig(steer?: SteerOutcome) {
     await settle();
   };
   const said = (channel: string): string[] => sent.filter((s) => s.channel === channel).map((s) => s.text);
-  return { reg, send, finish, prompts, steered, said, background, tasks, survivors };
+  return { reg, send, finish, prompts, steered, said, background, tasks, survivors, midTurn };
 }
 
 describe('while the gateway waits to restart', () => {
@@ -257,6 +277,39 @@ describe('while the gateway waits to restart', () => {
     expect(r.reg.turnsInProgress()).toBe(0);
     r.background.add('kept');
     expect(r.reg.turnsInProgress()).toBe(1);
+  });
+
+  it('does not wait for a turn the restart hands over, unless a message of the person\'s waits behind it', async () => {
+    const r = rig();
+    await r.send('kept', 'a long job');
+    expect(r.reg.turnsInProgress()).toBe(1);
+    r.midTurn.add('kept');
+    expect(r.reg.turnsInProgress()).toBe(0);
+    // Queued behind the turn (this agent takes nothing mid-turn): lost with the process, so waited for.
+    await r.send('kept', 'and then this');
+    expect(r.reg.turnsInProgress()).toBe(1);
+  });
+
+  it('hands a turn in progress over, and the next process carries it on once the platforms are up', async () => {
+    const store = new ConversationStore(join(mkdtempSync(join(tmpdir(), 'drain-')), 'conversations.json'));
+    const r = rig(undefined, store);
+    await r.send('kept', 'a long job');
+    await r.send('idle', 'hello');
+    await r.finish('idle');
+    r.midTurn.add('kept');
+    const { handed, flushed } = r.reg.handOver();
+    await flushed;
+    const kept = handed.find((h) => h.conversationId.includes('kept'))!;
+    expect(kept).toMatchObject({ inTurn: true, agentId: 'cc', agent: { hostId: 'h', childId: 'c', def: 'd', state: {} } });
+    expect(kept.agent).not.toHaveProperty('flushed');
+    expect(handed.find((h) => h.conversationId.includes('idle'))).not.toHaveProperty('inTurn');
+
+    const next = rig(undefined, store);
+    expect(next.reg.takeBack(JSON.parse(JSON.stringify(handed)) as typeof handed)).toBe(2);
+    expect(next.reg.recoverInterruptedTurns()).toBe(0);
+    expect(next.reg.resumeTakenOverTurns()).toBe(1);
+    await settle();
+    expect(next.prompts).toEqual(['<carried on>']);
   });
 
   it('still hands a message to the turn it is waiting for', async () => {
