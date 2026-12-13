@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.87.1] - 2026-12-13
+
 ### Changed
 
 - **The web UI now encodes compressed images as JPEG instead of WebP.** Images over 300 KB used to
