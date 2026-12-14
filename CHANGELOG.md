@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.89.0] - 2026-12-14
+
 ### Changed
 
 - **An update restarts the gateway at once: nothing an agent on a host is doing makes it wait.**
