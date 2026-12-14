@@ -12,11 +12,14 @@
 #                     and remove the image it replaced. A container that is not running is
 #                     started even when the image has not changed. The switch runs detached and
 #                     writes update.log in the compose directory, so it finishes even if this
-#                     command's session ends. With a turn, a scheduled run or an agent's
-#                     background work in progress, the gateway finishes it first (at most
-#                     30 min) and this returns at once: `fleetherd status` shows it. --force
-#                     restarts at once, cutting them off (including an update/restart already
-#                     waiting in the background); --dry-run only reports.
+#                     command's session ends. Nothing in progress holds it: the turns of agents
+#                     on hosts are handed over to the restarted gateway and go on, and what was
+#                     sent and not yet delivered goes with them. Only what cannot cross — an
+#                     agent on the gateway's own machine, a scheduled bash command running there
+#                     — is waited for (at most 30 min); then this returns at once and
+#                     `fleetherd status` shows it. --force restarts at once, cutting those off
+#                     (including an update/restart already waiting in the background);
+#                     --dry-run only reports.
 #   fleetherd restart [--force]   the same, without pulling
 #   fleetherd reload              hot-reload config.yaml, .env and pods via SIGHUP (no restart)
 #   fleetherd logs [args]         docker logs -t (default: --tail 200)
@@ -46,11 +49,11 @@
 #   4. fleetherd update.
 #
 # Why update is a command and not just `docker compose pull && up -d`: recreating the container
-# restarts the gateway, and a restarting gateway cuts off the turns still in progress — only the
-# agents between turns are handed over to the next one (see docs/remote-hosts.md, "When the gateway
-# restarts"). The gateway waits for the turns in progress when it is stopped with
-# SIGTERM — but docker gives it 10 seconds before killing it, so this passes a stop timeout long
-# enough for the wait, says what is running before it does anything, and never runs on a timer.
+# restarts the gateway, which hands what it is doing over to the next process (see
+# docs/remote-hosts.md, "When the gateway restarts") — but what cannot be handed over it waits for
+# when it is stopped with SIGTERM, and docker gives it 10 seconds before killing it. So this passes
+# a stop timeout long enough for that wait, says what the gateway waits for when it does, and never
+# runs on a timer.
 set -euo pipefail
 
 APP_DIR="${FLEETHERD_APP_DIR:-${TALKCODE_APP_DIR:-}}"
@@ -105,16 +108,6 @@ in_progress() {
         END { for (k in open) print k }'
 }
 
-# Say what is in progress, if anything; succeeds only when something is.
-report_busy() {
-    local busy
-    running || return 1
-    busy="$(in_progress)"
-    [ -n "${busy}" ] || return 1
-    say "in progress now:"
-    printf '%s\n' "${busy}" | sed 's/^/    /' >&2
-}
-
 # When the gateway began waiting for its work in progress to stop (it logs that on the SIGTERM),
 # as local time; nothing when it is not waiting.
 draining_since() {
@@ -123,6 +116,14 @@ draining_since() {
     ts="$(docker logs -t --since "$(docker inspect -f '{{.State.StartedAt}}' "${CONTAINER}")" "${CONTAINER}" 2>&1 \
         | sed -n 's/^\([^ ]*\) \[daemon\] received SIGTERM with .*/\1/p' | tail -1)"
     [ -z "${ts}" ] || date -d "${ts}" '+%F %T'
+}
+
+# What the gateway said it waits for, when a SIGTERM found something it cannot hand over: the part
+# of its line after "received SIGTERM with" ("1 turn in progress: …"); nothing when it is not waiting.
+draining_what() {
+    running || return 0
+    docker logs --since "$(docker inspect -f '{{.State.StartedAt}}' "${CONTAINER}")" "${CONTAINER}" 2>&1 \
+        | sed -n 's/^\[daemon\] received SIGTERM with \(.*\)/\1/p' | tail -1
 }
 
 # One update or restart at a time: a second one while the first waits would stop the container
@@ -144,7 +145,7 @@ take_lock() {
     : >>"${UPDATE_LOG}"
     from=$(( $(stat -c %s "${UPDATE_LOG}") + 1 ))
     if [ -n "$(draining_since)" ]; then
-        report_busy || true
+        say "the gateway is waiting: $(draining_what)"
         say "--force: cutting short the waiting $([ "${active}" = restart ] && echo restart || echo update) (the conversations are kept)"
         docker kill --signal SIGINT "${CONTAINER}" >/dev/null 2>&1 || true
         ( exec 9>>"${APP_DIR}/.update.lock"; flock 9 ) &
@@ -173,33 +174,38 @@ take_lock() {
     LOCK_HANDLED=1
 }
 
-# Run the switch (__switch) in a session of its own, writing to update.log — always, not only when
-# it will wait. Whoever runs this may not outlive the restart: an agent that runs `fleetherd update`
-# over ssh is stopped with the gateway it works under, and its ssh with it. On 2026-11-18 compose
-# died with that ssh between creating the new container and starting it, and the gateway stayed
-# down for nine hours. setsid, and nothing written to the caller's terminal or pipe, so its end
-# cannot take the switch along.
+# Run the switch (__switch) in a session of its own, writing to update.log. Whoever runs this may
+# not outlive the restart: on 2026-11-18 compose died with an agent's ssh between creating the new
+# container and starting it, and the gateway stayed down for nine hours. setsid, and nothing written
+# to the caller's terminal or pipe, so its end cannot take the switch along.
 #
-# With work in progress ($1 = 1) this returns at once: the gateway may wait up to 30 minutes, and
-# what it waits for may be the agent that ran this, which has to be able to finish or each would
-# wait for the other. Otherwise it follows the log until the switch is done and exits with its
-# status; ending it early (Ctrl-C, a dropped session) stops only the following.
+# This follows the log until the switch is done and exits with its status — a restart hands the
+# caller's own turn over, so an agent running this sees it through — unless the gateway says it is
+# waiting for something it cannot hand over: then this says what, and returns at once, because what
+# it waits for may be the caller itself. Ending it early (Ctrl-C, a dropped session) stops only the
+# following.
 detach() {
-    local busy="$1" from pid
-    shift
+    local from pid follower what
     # Created first: tail must not race the redirect below to a log that does not exist yet.
     : >>"${UPDATE_LOG}"
     from=$(( $(stat -c %s "${UPDATE_LOG}") + 1 ))
     # -w: should setsid have to fork, $! still ends when the switch does.
     setsid -w "$(readlink -f "$0")" __switch "$@" >>"${UPDATE_LOG}" 2>&1 </dev/null &
     pid=$!
-    if [ "${busy}" -eq 1 ]; then
-        say "the gateway finishes these first (at most 30 min), then restarts; this goes on in the background."
-        say "fleetherd status shows it; the log is ${UPDATE_LOG}"
-        return 0
-    fi
     say "switching over; it carries on if this session ends (log: ${UPDATE_LOG})"
-    tail -c +"${from}" --pid="${pid}" -f "${UPDATE_LOG}" >&2 || true
+    tail -c +"${from}" --pid="${pid}" -f "${UPDATE_LOG}" >&2 &
+    follower=$!
+    while kill -0 "${pid}" 2>/dev/null; do
+        what="$(draining_what)"
+        if [ -n "${what}" ]; then
+            kill "${follower}" 2>/dev/null || true
+            say "the gateway is waiting for what it cannot hand over: ${what}"
+            say "it restarts once that is done; this goes on in the background — fleetherd status shows it"
+            return 0
+        fi
+        sleep 1
+    done
+    wait "${follower}" 2>/dev/null || true
     wait "${pid}"
 }
 
@@ -208,7 +214,7 @@ detach() {
 # restarted by its restart policy, one stopped through docker is not.
 stop_now() {
     running || return 0
-    report_busy && say "--force: stopping now and cutting these off (the conversations are kept)"
+    say "--force: stopping now; what cannot be handed over is cut off (the conversations are kept)"
     docker stop --signal SIGINT -t 60 "${CONTAINER}" >/dev/null || die "stop failed: fleetherd logs"
 }
 
@@ -308,27 +314,22 @@ do_update() {
     if [ "${before}" = "${after}" ]; then
         say "already up to date ($(short "${after}")), but the container is $(state)"
         if [ "${dry}" -eq 1 ]; then say "--dry-run: an update now would start it"; return 0; fi
-        detach 0 up 0 "" "${ref}"
+        detach up 0 "" "${ref}"
         return 0
     fi
     say "image $(short "${before:-none}") → $(short "${after}")"
     if [ "${dry}" -eq 1 ]; then
-        report_busy && say "--dry-run: an update now would wait for these first (at most 30 min)"
         say "--dry-run: stopping here (the new image is pulled; the next update switches to it)"
         return 0
     fi
     hosts="$(previous_hosts)"
-    if [ "${force}" -eq 0 ] && report_busy; then
-        detach 1 up 0 "${hosts}" "${ref}"
-    else
-        detach 0 up "${force}" "${hosts}" "${ref}"
-    fi
+    detach up "${force}" "${hosts}" "${ref}"
 }
 
 # Stop the gateway and start it on the current compose file (`up`, recreating it on a new image) or
 # as it is (`restart`), then wait for it and say how it came back. The stop is a SIGTERM with
-# STOP_WAIT to spare, so a gateway with work in progress finishes it first — unless $2 (--force)
-# stopped it already. Runs detached (detach), as __switch.
+# STOP_WAIT to spare, so a gateway with work it cannot hand over finishes it first — unless $2
+# (--force) stopped it already. Runs detached (detach), as __switch.
 switch_over() {
     local how="$1" force="$2" hosts="$3" ref="${4:-}"
     [ "${force}" -eq 0 ] || stop_now
@@ -353,11 +354,7 @@ do_restart() {
     take_lock restart "${force}"
     [ "${LOCK_HANDLED}" -eq 0 ] || return 0
     hosts="$(previous_hosts)"
-    if [ "${force}" -eq 0 ] && report_busy; then
-        detach 1 restart 0 "${hosts}"
-    else
-        detach 0 restart "${force}" "${hosts}"
-    fi
+    detach restart "${force}" "${hosts}"
 }
 
 do_reload() {
@@ -399,7 +396,7 @@ case "${1:-}" in
             else printf 'in progress: nothing\n'; fi
             since="$(draining_since)"
             if [ -n "${since}" ]; then
-                printf 'restarting: waiting since %s for what is in progress (at most 30 min; log: %s)\n' "${since}" "${UPDATE_LOG}"
+                printf 'restarting: waiting since %s for what it cannot hand over: %s (log: %s)\n' "${since}" "$(draining_what)" "${UPDATE_LOG}"
             fi
         elif [ "$(state)" = missing ]; then
             printf 'no container named %s: fleetherd update creates it\n' "${CONTAINER}"

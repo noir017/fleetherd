@@ -5,6 +5,38 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An update restarts the gateway at once: nothing an agent on a host is doing makes it wait.**
+  3.88.0 handed a turn in progress over, but a restart still waited whenever anything around that
+  turn could not cross — and on 2026-12-14 it waited eight minutes for two such things, until it was
+  cut short by hand: a message the person had typed behind a running turn, and a turn whose agent
+  had never come up because its host was offline (which would have held it the full 30 minutes).
+  Now what a conversation was sent and no agent has yet goes to the next process with the agents —
+  messages queued behind a turn, a turn whose agent was still starting or whose host could not be
+  reached, a scheduled prompt or a sub-agent's report waiting its turn, what a `/stop` kept, and a
+  message that arrives while the gateway is stopping — and the next gateway sends each where it
+  would have gone, behind the turn it carries on. A permission or question card the agent is waiting
+  on goes too: the next gateway puts it up again, and only the answer given there reaches the agent;
+  the old card answers nothing. A `/btw` side question in progress is ended, and says so. What a
+  restart still waits for is what cannot go on without the process: an agent on the gateway's own
+  machine, a scheduled bash command running there, and the second or two a reply takes to reach the
+  screen.
+- **`fleetherd update` on the gateway host follows the switch through instead of listing turns and
+  leaving.** It used to list every turn in progress — including the ones the restart hands over —
+  and say the gateway would finish them first, which read as a restart waiting for every
+  conversation. Now it follows the switch until the gateway is back, since the restart hands over
+  the turn of whoever ran it; only when the gateway says it is waiting for something it cannot hand
+  over does it quote that and return. `fleetherd status` names what a waiting restart waits for.
+  The script is not in the image: install it on the host again.
+
+### Fixed
+
+- **`/stop` ends a turn whose agent is still starting.** A turn for an agent whose host had gone
+  offline waited for the host to come back, and `/stop` could not end it: it answered "stopped" and
+  the turn went on running (twice on 2026-12-14, for 25 minutes). The turn now ends at once; the
+  start goes on by itself, and the next message uses the agent if it has come up.
+
 ## [3.88.1] - 2026-12-14
 
 ### Changed

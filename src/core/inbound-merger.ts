@@ -106,6 +106,19 @@ export interface StopReport {
   dropped: InboundMessage[];
 }
 
+/**
+ * What a gateway restart carries over from one merger to the next process's (handOff / restore):
+ * everything sent here that the agent does not have yet, so the restart need not wait for it.
+ */
+export interface CarriedInput {
+  /** What a `/stop` kept for the person's next message. */
+  held: InboundMessage[];
+  /** Messages for the next turn, oldest first — a running batch that never reached the agent first. */
+  queued: InboundMessage[];
+  /** Solo turns not yet run (enqueueSolo): scheduled prompts, sub-agent updates, a Retry. */
+  solo: InboundMessage[][];
+}
+
 /** Longest a message is quoted in a stop's note (stopInputNote); the person wrote it, so a glance is enough. */
 const STOP_QUOTE_CHARS = 120;
 /** Most messages a stop's note quotes; the rest are counted. */
@@ -216,6 +229,10 @@ export class InboundMerger {
    * changed.
    */
   private stops = 0;
+  /** The batch now running, and whether it is a solo one (handOff carries it if it never reached the agent). */
+  private running: { batch: InboundMessage[]; solo: boolean } | undefined;
+  /** Set by handOff: from then on nothing runs here, and input is kept for the next process instead. */
+  private carrying: CarriedInput | undefined;
 
   constructor(
     private readonly opts: InboundMergerOptions,
@@ -238,6 +255,64 @@ export class InboundMerger {
    */
   runningSince(): number | undefined {
     return this.phase === 'running' ? this.runStartedAt : undefined;
+  }
+
+  /** A message is being offered to the running turn: whether the agent took it is not known yet. */
+  offeringNow(): boolean {
+    return this.offering > 0;
+  }
+
+  /**
+   * A gateway restart (daemon/handover.ts): from now on nothing more starts here, and everything the
+   * agent does not have yet is kept for the next process (carried) — the running batch as well when
+   * it never reached the agent (`withRunning`). What arrives after this is kept the same way, and so
+   * is a message still being offered to the turn if the agent does not take it (decideOffer).
+   */
+  handOff(withRunning: boolean): void {
+    if (this.carrying) return;
+    this.clearSteerTimer();
+    this.collectTimer?.();
+    this.collectTimer = null;
+    // A batch still in its merge window never reached anyone: the conversation is between turns.
+    if (this.phase === 'collecting') this.phase = 'idle';
+    const first = withRunning ? this.running : undefined;
+    this.carrying = {
+      held: this.held.splice(0),
+      queued: [
+        ...(first && !first.solo ? first.batch : []),
+        ...this.pendingSteer.splice(0),
+        ...this.queued.splice(0),
+        ...this.buffer.splice(0),
+      ],
+      solo: [...(first?.solo ? [first.batch] : []), ...this.solo.splice(0).map((s) => s.batch)],
+    };
+  }
+
+  /** What handOff kept; undefined when that was nothing, or handOff was never called. */
+  carried(): CarriedInput | undefined {
+    const c = this.carrying;
+    if (!c || (c.held.length === 0 && c.queued.length === 0 && c.solo.length === 0)) return undefined;
+    return c;
+  }
+
+  /**
+   * The next process's half of handOff. Solo turns go behind whatever is already queued here — the
+   * turn a restart handed over runs first — and the person's messages wait for the running turn, or
+   * start one after the merge window, as they would have.
+   */
+  restore(c: CarriedInput): void {
+    this.held.push(...c.held);
+    for (const batch of c.solo) if (batch.length > 0) this.solo.push({ batch, settle: () => {} });
+    if (c.queued.length > 0) {
+      if (this.phase === 'running') {
+        this.queued.push(...c.queued);
+        this.emitPending();
+      } else {
+        for (const m of c.queued) this.collect(m);
+      }
+      return;
+    }
+    if (this.phase === 'idle' && this.solo.length > 0) void this.drainQueue();
   }
 
   /**
@@ -337,6 +412,11 @@ export class InboundMerger {
   enqueueSolo(msg: InboundMessage | InboundMessage[]): Promise<SoloOutcome> {
     const batch = Array.isArray(msg) ? msg : [msg];
     if (batch.length === 0) return Promise.resolve('ok');
+    if (this.carrying) {
+      // The next process runs it; nothing here will know how it ended.
+      this.carrying.solo.push(batch);
+      return new Promise(() => {});
+    }
     return new Promise((settle) => {
       this.solo.push({ batch, settle });
       if (this.phase === 'idle') void this.drainQueue();
@@ -349,6 +429,10 @@ export class InboundMerger {
     // awaiting it would let a flaky platform REST / broken pool stall dispatch.
     void this.safeReaction(refOf(msg), this.opts.reactions.received);
 
+    if (this.carrying) {
+      this.carrying.queued.push(msg);
+      return;
+    }
     if (this.phase === 'running') {
       this.ingestMidTurn(msg);
       return;
@@ -518,6 +602,10 @@ export class InboundMerger {
    * of ingest, also where an offer lands when the turn it was made to ended before it was decided.
    */
   private collect(msg: InboundMessage): void {
+    if (this.carrying) {
+      this.carrying.queued.push(msg);
+      return;
+    }
     if (this.phase === 'idle') this.collectStartedAt = this.deps.now();
     this.buffer.push(msg);
     this.phase = 'collecting';
@@ -588,7 +676,9 @@ export class InboundMerger {
         return;
       }
     }
-    if (this.phase === 'running') {
+    if (this.carrying) {
+      this.carrying.queued.push(...batch);
+    } else if (this.phase === 'running') {
       this.queued.push(...batch);
       this.emitPending();
     } else {
@@ -608,7 +698,9 @@ export class InboundMerger {
    */
   queueBehind(msg: InboundMessage): void {
     void this.safeReaction(refOf(msg), this.opts.reactions.received);
-    if (this.phase === 'running' || this.phase === 'collecting') {
+    if (this.carrying) {
+      this.carrying.queued.push(msg);
+    } else if (this.phase === 'running' || this.phase === 'collecting') {
       this.queued.push(msg);
       if (this.phase === 'running') this.emitPending();
     } else {
@@ -648,6 +740,7 @@ export class InboundMerger {
     this.interrupted = false;
     this.activeTools = 0;
     this.runStartedAt = this.deps.now();
+    this.running = { batch, solo: opts.solo === true };
     // Fresh per-turn abort: `/stop` trips it so the runner finalizes the partial reply cleanly.
     // Cleared in finally so a late abort can never bleed into the next turn.
     const abort = new AbortController();
@@ -664,17 +757,20 @@ export class InboundMerger {
     };
     try {
       const verdict = await this.deps.runTurn(batch, abort.signal);
-      // Skip ✅ for a stopped turn: it did not finish, it was stopped.
-      if (this.interrupted) {
+      // Skip ✅ for a stopped turn: it did not finish, it was stopped. Nor on one the restart cut:
+      // what it carried runs again under the next process, which marks it.
+      if (this.interrupted || this.carrying) {
         this.joined = [];
         return 'interrupted';
       }
       await mark(this.opts.reactions.done);
       return verdict === 'refused' ? 'refused' : 'ok';
     } catch {
+      if (this.carrying) return 'interrupted';
       await mark(this.opts.reactions.error);
       return 'failed';
     } finally {
+      this.running = undefined;
       this.activeAbort = null;
       this.stopping = false;
       this.activeTools = 0;

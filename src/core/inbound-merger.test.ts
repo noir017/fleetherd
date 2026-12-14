@@ -849,3 +849,65 @@ describe('InboundMerger: gateway pending-steer queue, recall, and immediate send
     expect(h.merger.pendingItems()).toEqual([]);
   });
 });
+
+describe('InboundMerger: a gateway restart (handOff / restore)', () => {
+  it('keeps what the agent does not have, and from then on runs nothing — what arrives later is kept too', async () => {
+    const h = harness();
+    await startTurn(h);
+    await h.merger.ingest(msg('m2'));
+    h.merger.handOff(false);
+    await h.merger.ingest(msg('m3'));
+    void h.merger.enqueueSolo(msg('s1'));
+    h.resolveFirst();
+    await tick();
+    expect(h.batches).toEqual([['m1']]);
+    const c = h.merger.carried()!;
+    expect(c.queued.map((m) => m.messageId)).toEqual(['m2', 'm3']);
+    expect(c.solo.map((b) => b.map((m) => m.messageId))).toEqual([['s1']]);
+  });
+
+  it('carries the running batch first when it never reached the agent', async () => {
+    const h = harness();
+    await startTurn(h);
+    await h.merger.ingest(msg('m2'));
+    h.merger.handOff(true);
+    expect(h.merger.carried()!.queued.map((m) => m.messageId)).toEqual(['m1', 'm2']);
+  });
+
+  it('a batch still in its merge window is carried, and the conversation reads as between turns', async () => {
+    const h = harness();
+    await h.merger.ingest(msg('m1'));
+    expect(h.merger.isIdle()).toBe(false);
+    h.merger.handOff(false);
+    expect(h.merger.isIdle()).toBe(true);
+    h.clock.advance(5000);
+    expect(h.deps.runTurn).not.toHaveBeenCalled();
+    expect(h.merger.carried()!.queued.map((m) => m.messageId)).toEqual(['m1']);
+  });
+
+  it('has nothing to carry when nothing waited', async () => {
+    const h = harness();
+    await startTurn(h);
+    h.merger.handOff(false);
+    expect(h.merger.carried()).toBeUndefined();
+  });
+
+  it('restores behind the turn carried on: the person\'s messages next, then the solo turns', async () => {
+    const h = harness();
+    void h.merger.enqueueSolo(msg('reconnect'));
+    await tick();
+    h.merger.restore({ held: [], queued: [msg('m2'), msg('m3')], solo: [[msg('s1')]] });
+    expect(h.merger.pendingItems().map((p) => p.content)).toEqual(['m2', 'm3']);
+    h.resolveFirst();
+    await tick();
+    await tick();
+    expect(h.batches).toEqual([['reconnect'], ['m2', 'm3'], ['s1']]);
+  });
+
+  it('restores into an idle conversation as the person\'s next batch, with what a stop kept in front', async () => {
+    const h = harness();
+    h.merger.restore({ held: [msg('k')], queued: [msg('m2')], solo: [] });
+    h.clock.advance(1500);
+    expect(h.batches).toEqual([['k', 'm2']]);
+  });
+});

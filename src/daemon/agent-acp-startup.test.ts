@@ -128,3 +128,43 @@ describe('a startup that fails, end to end', () => {
     expect(err.message).toContain('fatal: unknown subcommand acp');
   });
 });
+
+/** Answers initialize, then never answers session/new: a start that does not finish. */
+const HANGING_START = /* js */ `
+const readline = require('node:readline');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } }) + '\\n');
+  }
+});
+`;
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+describe('a start that does not finish', () => {
+  it('/stop ends the turn at once instead of waiting on it (a host that is gone, 2026-12-14)', async () => {
+    const s = sessionFor(HANGING_START);
+    const ran = s.runTurn({ prompt: 'hello', sessionToken: 't' }, handlers);
+    await sleep(300);
+    expect(s.turnNotStarted?.()).toBe(true);
+    s.abort();
+    await expect(Promise.race([ran.then(() => 'ended'), sleep(2000).then(() => 'still running')])).resolves.toBe('ended');
+  });
+
+  it('a restart lets go of the turn: the chat is told it carries on, and it never ends in this process', async () => {
+    const s = sessionFor(HANGING_START);
+    let told = 0;
+    let ended = false;
+    void s
+      .runTurn({ prompt: 'hello', sessionToken: 't' }, { ...handlers, onHandedOver: () => Promise.resolve(void told++) })
+      .finally(() => (ended = true));
+    await sleep(300);
+    await s.letGoOfTurnStart?.();
+    expect(told).toBe(1);
+    expect(s.turnNotStarted?.()).toBe(false);
+    s.dispose();
+    await sleep(300);
+    expect(ended).toBe(false);
+  });
+});

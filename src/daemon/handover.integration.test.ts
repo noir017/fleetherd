@@ -6,6 +6,7 @@ import { remoteBinary } from '../remote/binaries.js';
 import { hasGo, localHosts, type LocalHosts } from '../remote/local-host.test-helpers.js';
 import { createAcpAgentFactory } from './agent-acp.js';
 import type { AgentFactory, AgentSession, AgentStreamHandlers, HandedOverAgent } from './agent.js';
+import type { PermissionAnswer } from '../types.js';
 import { remoteHosts, type HandedOverHost } from './remote-hosts.js';
 
 /**
@@ -22,9 +23,21 @@ const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
 const notify = (sessionId, update) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } });
 const text = (sessionId, t) => notify(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } });
 const seen = { initialize: 0, 'session/new': 0, 'session/load': 0, 'session/prompt': 0 };
+// A permission it asked for and the prompt waiting on it, and every answer it got.
+let asking;
+const answers = [];
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.method in seen) seen[msg.method]++;
+  if (msg.id === 'ask-1' && msg.method === undefined) {
+    answers.push(msg.result ? msg.result.outcome.optionId || msg.result.outcome.outcome : 'error');
+    if (asking) {
+      text(asking.sid, 'answers=' + JSON.stringify(answers));
+      send({ jsonrpc: '2.0', id: asking.id, result: { stopReason: 'end_turn' } });
+      asking = undefined;
+    }
+    return;
+  }
   if (msg.method === 'initialize') {
     send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] } });
   } else if (msg.method === 'session/new') {
@@ -32,6 +45,15 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (msg.method === 'session/prompt') {
     const sid = msg.params.sessionId;
     const words = msg.params.prompt.map((b) => b.text || '').join(' ');
+    if (words === 'ASK') {
+      asking = { sid, id: msg.id };
+      send({ jsonrpc: '2.0', id: 'ask-1', method: 'session/request_permission', params: {
+        sessionId: sid,
+        toolCall: { toolCallId: 't1', title: 'rm -rf build', kind: 'execute', status: 'pending' },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }],
+      } });
+      return;
+    }
     const slow = /^SLOW:(\\d+)$/.exec(words);
     if (slow) {
       // A turn still running when the gateway restarts: the rest of it, and its answer, come later.
@@ -75,10 +97,12 @@ afterEach(() => {
   local?.killTransports();
 });
 
-function config(env: Record<string, string> = {}): Config {
+function config(env: Record<string, string> = {}, permissions?: 'ask'): Config {
   return parseConfig({
     platforms: { discord: { type: 'discord', token: 't' } },
-    agents: [{ id: 'rfake', harness: 'custom', command: process.execPath, args: [script], host: 'h', cwd: home, env }],
+    agents: [
+      { id: 'rfake', harness: 'custom', command: process.execPath, args: [script], host: 'h', cwd: home, env, ...(permissions ? { permissions } : {}) },
+    ],
     hosts: { h: { ssh: 'me@127.0.0.1' } },
     routing: { default: 'rfake', pipeline: [] },
   });
@@ -234,5 +258,43 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     remoteHosts.endUntaken();
     expect(await turn(s2, 'person')).toMatch(/"session\/prompt":3/);
     expect(s2.takesOverTurn?.()).toBe(false);
+  }, 60_000);
+  it('a permission the agent waits on is asked again by the next process, and only its answer reaches the agent', async () => {
+    const cfg = config({}, 'ask');
+    const first = gateway(cfg);
+    const s1 = first.getOrCreate('conv#1', 'rfake');
+    sessions.push(s1);
+    await turn(s1, 'hello');
+    let answerFirst: ((a: PermissionAnswer) => void) | undefined;
+    void s1.runTurn({ sessionToken: 'tok', prompt: 'ASK' }, { ...collector().handlers, onPermission: () => new Promise((r) => (answerFirst = r)) });
+    for (let i = 0; i < 100 && !answerFirst; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(answerFirst).toBeDefined();
+    expect(s1.turnSurvivesRestart?.()).toBe(true);
+    const agent = first.handOver!('conv#1')!;
+    expect(agent).toMatchObject({ inTurn: true });
+    // Too late: the card this process put up goes with it, and whatever it says reaches no one.
+    answerFirst!({ kind: 'selected', optionId: 'reject' });
+    const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
+    const { flushed: _f, ...plain } = agent;
+
+    const next = gateway(cfg, hosts);
+    expect(next.takeBack!('conv#1', 'rfake', JSON.parse(JSON.stringify(plain)) as HandedOverAgent)).toBe(true);
+    const s2 = next.peek('conv#1')!;
+    sessions.push(s2);
+    remoteHosts.endUntaken();
+    const asked: string[] = [];
+    const c2 = collector();
+    await s2.runTurn(
+      { sessionToken: 'tok', prompt: '', reconnect: true },
+      {
+        ...c2.handlers,
+        onPermission: async (req) => {
+          asked.push(req.title);
+          return { kind: 'selected', optionId: 'allow' };
+        },
+      }
+    );
+    expect(asked).toEqual(['rm -rf build']);
+    expect(c2.text()).toBe('answers=["allow"]');
   }, 60_000);
 });
