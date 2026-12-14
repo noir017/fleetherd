@@ -13,6 +13,14 @@ All notable changes to this project are documented here. The format is based on
   and says it is running, and the status bar counts it. A run waiting on an answer still puts its
   dot on the Sessions button.
 
+### Fixed
+
+- **The web UI's CodeMirror editor now uses the theme's selection colour when focused.** CodeMirror
+  6's built-in `&light.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground` rule
+  had higher selector specificity than the theme's `&.cm-focused .cm-selectionBackground`, so focused
+  selections fell back to `#d7d4f0` and became nearly unreadable against light text in dark mode.
+  Matching the full selector path restores `var(--cm-selection)` in both dark and light themes.
+
 ## [3.88.0] - 2026-12-13
 
 ### Changed

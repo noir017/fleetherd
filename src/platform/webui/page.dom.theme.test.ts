@@ -300,6 +300,7 @@ describe('webui page: theme system', () => {
     );
     expect(themeBlock).toContain('var(--cm-active-line)');
     expect(themeBlock).toContain('var(--cm-selection)');
+    expect(themeBlock).toContain('&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground');
     expect(themeBlock).toContain('var(--syn-keyword)');
     expect(themeBlock.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
     expect(themeBlock.match(/rgba?\([^)]+\)/gi)).toBeNull();
