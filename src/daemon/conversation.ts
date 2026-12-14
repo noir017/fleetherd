@@ -64,7 +64,7 @@ import {
 import { ConversationHistory } from './conversation-history.js';
 import type { ConversationStore } from './conversation-store.js';
 import { SessionTokenRegistry } from './conversation-token-registry.js';
-import type { HandedOverConversation } from './handover.js';
+import type { CarriedConversation, HandedOverConversation } from './handover.js';
 import { ConversationTurns, type KillOutcome, type StopOutcome, type StopResult } from './conversation-turns.js';
 import { ModelCatalog } from './model-catalog.js';
 import type { ReviewFacts } from './review.js';
@@ -107,6 +107,8 @@ export class ConversationRegistry {
   private conversations = new Map<ConversationId, ConversationState>();
   /** Conversations taken back mid-turn, whose turn runs once the platforms are up (resumeTakenOverTurns). */
   private readonly takenOverTurns: ConversationId[] = [];
+  /** Set by handOver: a conversation that starts after it keeps its input for the next process too. */
+  private handingOff = false;
   /** Auto-created thread → the conversation that opened it (in memory only: a restart degrades gracefully). */
   private threadAliases = new Map<ConversationId, ConversationId>();
   private tokens = new SessionTokenRegistry();
@@ -517,6 +519,7 @@ export class ConversationRegistry {
       ...this.restoredModel(key, agentId),
     };
     this.conversations.set(key, state);
+    if (this.handingOff) state.merger.handOff(false);
     this.store?.bind(key, agentId);
     console.log(`[conversation] ${key} bound to agent "${agentId}"${note}`);
     return state;
@@ -1249,15 +1252,27 @@ export class ConversationRegistry {
   /**
    * A restart (daemon/handover.ts): let go of every conversation's agent that can outlive this
    * process, instead of stopping it with the rest in dispose() — idle, or in a turn the agent can go
-   * on with under the next process (ConversationTurns.turnSurvivesRestart). Before dispose(), after
-   * the drain. `flushed` settles once the turns handed over have put their output so far on screen.
+   * on with under the next process (ConversationTurns.turnSurvivesRestart) — and keep, for that
+   * process, everything sent here that no agent has yet (carriedInbox): a turn whose prompt never
+   * reached its agent goes with it. Before dispose(), after the drain. `flushed` settles once the
+   * turns handed over have put their output so far on screen.
    */
   handOver(): { handed: HandedOverConversation[]; flushed: Promise<unknown> } {
+    this.handingOff = true;
     const handed: HandedOverConversation[] = [];
     const flushes: Promise<void>[] = [];
     for (const [key, state] of this.conversations) {
+      const session = this.agents.peek(key);
+      const unsent = state.merger.runningSince() !== undefined && session?.turnNotStarted?.() === true;
+      if (unsent) {
+        const told = session?.letGoOfTurnStart?.();
+        if (told) flushes.push(told);
+        // Not cut off: it runs again under the next process (restoreInbox), so no "interrupted" notice.
+        this.store?.setInFlight(key, undefined);
+      }
+      state.merger.handOff(unsent);
       const token = this.tokens.tokenOf(key);
-      if (!token || (this.isBusy(key) && !this.turns.turnSurvivesRestart(key, state))) continue;
+      if (!token || (this.isBusy(key) && !this.turns.turnSurvivesRestart(key))) continue;
       const out = this.agents.handOver?.(key);
       if (!out) continue;
       const { flushed, inTurn, ...agent } = out;
@@ -1265,6 +1280,51 @@ export class ConversationRegistry {
       handed.push({ conversationId: key, agentId: state.agentId, token, agent, ...(inTurn ? { inTurn: true } : {}) });
     }
     return { handed, flushed: Promise.allSettled(flushes) };
+  }
+
+  /**
+   * What every conversation was sent that no agent has yet, for the next process (handover.ts
+   * `inbox`): read after the platforms stop, so a message that came in while this process was
+   * letting go is in it too.
+   */
+  carriedInbox(): CarriedConversation[] {
+    const out: CarriedConversation[] = [];
+    for (const [key, state] of this.conversations) {
+      const input = state.merger.carried();
+      if (input) out.push({ conversationId: key, agentId: state.agentId, input });
+    }
+    return out;
+  }
+
+  /**
+   * The next process's half of carriedInbox, once the platforms are up and after the turns taken
+   * over have been queued (resumeTakenOverTurns), which go first. Delivered to whoever answers the
+   * conversation now, where its lane says — or, for one first seen while that process let go, where
+   * its messages say.
+   */
+  restoreInbox(inbox: readonly CarriedConversation[]): number {
+    let n = 0;
+    for (const c of inbox) {
+      const id = c.conversationId as ConversationId;
+      // A conversation first seen while the last process let go has no lane on record: its messages name it.
+      const first = c.input.queued[0] ?? c.input.held[0] ?? c.input.solo[0]?.[0];
+      const lane = this.laneFor(id) ?? (first ? { platformId: first.conversation.platform, address: addressOf(first.conversation) } : undefined);
+      const count = c.input.held.length + c.input.queued.length + c.input.solo.length;
+      if (!lane) {
+        console.warn(`[handover] ${id}: ${count} message(s) carried over, but the conversation has no lane on record; dropped`);
+        continue;
+      }
+      const agentId = this.boundAgentOf(id) ?? c.agentId;
+      const state = this.ensureState(id, lane.platformId, agentId, { opener: 'carried over a restart' });
+      state.lane ??= lane.address;
+      state.lanePlatform ??= lane.platformId;
+      state.reclaimOnIdle = false;
+      this.touch(id);
+      console.log(`[handover] ${id}: ${count} carried over to "${state.agentId}" (${c.input.queued.length} message(s), ${c.input.solo.length} solo turn(s), ${c.input.held.length} kept)`);
+      state.merger.restore(c.input);
+      n++;
+    }
+    return n;
   }
 
   /**

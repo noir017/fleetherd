@@ -217,11 +217,18 @@ turns the person in the conversation sees nothing of it.
 
 - It covers agents on hosts only. One on the gateway's own machine ends with the gateway, and the
   next message resumes its session as before.
-- What cannot go on without this process is still waited for when the gateway is stopped with
-  SIGTERM, as a container is ([Updating](docker.md#updating)): a turn waiting for the person (a
-  question or permission card), a turn with a message of the person's queued behind it, an agent on
-  the gateway's own machine, a scheduled bash command. `update --force` does not wait, and cuts them
-  off.
+- What a conversation was sent and no agent has yet goes along too: messages queued behind a turn,
+  a turn whose agent was still starting (or whose host could not be reached), a scheduled prompt or
+  a sub-agent's report waiting its turn, what a `/stop` kept. The next gateway sends each where it
+  would have gone — behind the turn it carries on — and a message that comes in while the gateway is
+  stopping is kept the same way. A permission or question card the agent is waiting on is put up
+  again by the next gateway, and only the answer given there reaches the agent. A `/btw` side
+  question in progress is ended, and says so.
+- So the gateway does not wait for any of that when it is stopped with SIGTERM, as a container is
+  ([Updating](docker.md#updating)): it restarts at once. What it still waits for is what cannot go
+  on without this process — an agent on the gateway's own machine, a scheduled bash command running
+  there — and, for a second or two, a reply that is being put on screen. `update --force` does not
+  wait, and cuts those off.
 - A `connect` agent's turn is not handed over but left with its service, which keeps it; the next
   gateway reconnects to it by itself and shows the rest (for a service that declares
   `_meta.fleetherd.promptId`, see [agents](agents.md)).
@@ -236,7 +243,7 @@ turns the person in the conversation sees nothing of it.
 
 What passes from one gateway process to the next is written to `handover.json` in the config
 directory, owner-only, and deleted by the process that reads it. It holds each agent's token —
-what its reverse commands are accepted on.
+what its reverse commands are accepted on — and the messages carried over.
 
 ## When a host is offline
 

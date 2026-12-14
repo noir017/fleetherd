@@ -402,6 +402,16 @@ export interface AgentSession {
   /** Taken back mid-turn from the previous gateway process, and that turn has not run here yet. */
   takesOverTurn?(): boolean;
   /**
+   * A turn is running whose prompt has not reached the agent yet (it is starting, or its host cannot
+   * be reached): a restart carries that turn's input to the next process instead of waiting.
+   */
+  turnNotStarted?(): boolean;
+  /**
+   * The restart's half of turnNotStarted: the turn never ends in this process, and the chat is told
+   * it carries on; resolves once that is out.
+   */
+  letGoOfTurnStart?(): Promise<void> | undefined;
+  /**
    * The background tasks the harness reports on its own (claude's AIR `asyncTasks`: background Bash,
    * Monitor, workflows): the ones still going and the last few that ended. Kept per session, not per
    * turn — a background task outlives the turn that started it — and ended as `stopped` when the

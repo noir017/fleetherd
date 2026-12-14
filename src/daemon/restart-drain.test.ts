@@ -12,10 +12,10 @@ import { join } from 'node:path';
 import { ConversationStore } from './conversation-store.js';
 
 /**
- * A SIGTERM with work in progress (an update recreating the container): the gateway waits for the
- * turns already running, and starts nothing new meanwhile. The daemon's signal handler is wiring
- * around these two halves — the bounded wait, and what the registry does with messages while it
- * lasts — so these are what is pinned.
+ * A SIGTERM (an update recreating the container): what the gateway still waits for, what it hands
+ * over or carries to the next process instead, and what the registry does with messages while it
+ * waits. The daemon's signal handler is wiring around these halves — the bounded wait, the count,
+ * the handover — so these are what is pinned.
  */
 
 function manualClock(start = 0) {
@@ -113,6 +113,10 @@ function rig(steer?: SteerOutcome, store?: ConversationStore) {
   const midTurn = new Set<string>();
   /** Conversations taken back mid-turn whose turn has not run here yet. */
   const takenOver = new Set<string>();
+  /** Conversations whose running turn has not reached its agent (AgentSession.turnNotStarted). */
+  const unprompted = new Set<string>();
+  /** Conversations whose unprompted turn a restart let go of (letGoOfTurnStart). */
+  const letGo: string[] = [];
   const sessions = new Map<string, AgentSession>();
   const factory: AgentFactory = {
     getOrCreate(conversationId) {
@@ -139,6 +143,11 @@ function rig(steer?: SteerOutcome, store?: ConversationStore) {
           survivesRestart: () => [...survivors].some((c) => conversationId.includes(c)),
           turnSurvivesRestart: () => [...midTurn].some((c) => conversationId.includes(c)),
           takesOverTurn: () => takenOver.has(conversationId),
+          turnNotStarted: () => [...unprompted].some((c) => conversationId.includes(c)),
+          letGoOfTurnStart: () => {
+            letGo.push(conversationId);
+            return Promise.resolve();
+          },
           dispose: () => {},
         } as AgentSession;
         sessions.set(conversationId, s);
@@ -193,7 +202,7 @@ function rig(steer?: SteerOutcome, store?: ConversationStore) {
     await settle();
   };
   const said = (channel: string): string[] => sent.filter((s) => s.channel === channel).map((s) => s.text);
-  return { reg, send, finish, prompts, steered, said, background, tasks, survivors, midTurn };
+  return { reg, send, finish, prompts, steered, said, background, tasks, survivors, midTurn, unprompted, letGo };
 }
 
 describe('while the gateway waits to restart', () => {
@@ -279,15 +288,75 @@ describe('while the gateway waits to restart', () => {
     expect(r.reg.turnsInProgress()).toBe(1);
   });
 
-  it('does not wait for a turn the restart hands over, unless a message of the person\'s waits behind it', async () => {
+  it('does not wait for a turn the restart hands over, nor for a message of the person\'s behind it', async () => {
     const r = rig();
     await r.send('kept', 'a long job');
     expect(r.reg.turnsInProgress()).toBe(1);
     r.midTurn.add('kept');
     expect(r.reg.turnsInProgress()).toBe(0);
-    // Queued behind the turn (this agent takes nothing mid-turn): lost with the process, so waited for.
+    // Queued behind the turn (this agent takes nothing mid-turn): carried to the next process.
     await r.send('kept', 'and then this');
+    expect(r.reg.turnsInProgress()).toBe(0);
+  });
+
+  it('does not wait for a turn whose agent was never prompted — still starting, or on a host that is gone', async () => {
+    const r = rig();
+    await r.send('down', 'hello?');
     expect(r.reg.turnsInProgress()).toBe(1);
+    r.unprompted.add('down');
+    expect(r.reg.turnsInProgress()).toBe(0);
+  });
+
+  it('carries what no agent has yet to the next process, which sends it after the turn it carries on', async () => {
+    const store = new ConversationStore(join(mkdtempSync(join(tmpdir(), 'drain-')), 'conversations.json'));
+    const r = rig(undefined, store);
+    await r.send('kept', 'a long job');
+    await r.send('kept', 'and then this');
+    await r.send('down', 'hello?');
+    r.midTurn.add('kept');
+    r.unprompted.add('down');
+    const { handed, flushed } = r.reg.handOver();
+    await flushed;
+    expect(r.letGo).toEqual([expect.stringContaining('down')]);
+    // Sent while this process lets go — and to a conversation it never saw: both go along.
+    await r.send('kept', 'one more');
+    await r.send('fresh', 'first words');
+    expect(r.prompts).toEqual(['a long job', 'hello?']);
+    const inbox = JSON.parse(JSON.stringify(r.reg.carriedInbox())) as ReturnType<typeof r.reg.carriedInbox>;
+    const of = (c: string) => inbox.find((i) => i.conversationId.includes(c))?.input.queued.map((m) => m.content);
+    expect(of('kept')).toEqual(['and then this', 'one more']);
+    expect(of('down')).toEqual(['hello?']);
+    expect(of('fresh')).toEqual(['first words']);
+
+    const next = rig(undefined, store);
+    next.reg.takeBack(JSON.parse(JSON.stringify(handed)) as typeof handed);
+    // Not cut off: the turn that never reached its agent runs again, with no "interrupted" notice.
+    expect(next.reg.recoverInterruptedTurns()).toBe(0);
+    expect(next.reg.resumeTakenOverTurns()).toBe(1);
+    expect(next.reg.restoreInbox(inbox)).toBe(3);
+    await settle();
+    expect(next.prompts.slice(0, 1)).toEqual(['<carried on>']);
+    expect(next.prompts.slice(1).sort()).toEqual(['first words', 'hello?']);
+    await next.finish('kept');
+    expect(next.prompts.at(-1)).toBe('and then this\none more');
+  });
+
+  it('carries a scheduled prompt waiting behind a turn, and runs it under the next process', async () => {
+    const r = rig();
+    await r.send('kept', 'a long job');
+    r.midTurn.add('kept');
+    const at = r.reg.conversationAt('discord', { channel: 'kept' })!;
+    void r.reg.runScheduledPrompt({ key: at.key, platform: 'discord', address: { channel: 'kept' }, agentId: 'cc', prompt: 'the morning brief' });
+    await settle();
+    expect(r.reg.turnsInProgress()).toBe(0);
+    r.reg.handOver();
+    const inbox = r.reg.carriedInbox();
+    expect(inbox[0]?.input.solo.map((b) => b.map((m) => m.content))).toEqual([['the morning brief']]);
+
+    const next = rig();
+    next.reg.restoreInbox(JSON.parse(JSON.stringify(inbox)) as typeof inbox);
+    await settle();
+    expect(next.prompts).toEqual(['the morning brief']);
   });
 
   it('hands a turn in progress over, and the next process carries it on once the platforms are up', async () => {

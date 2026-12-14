@@ -100,4 +100,43 @@ describe('RpcLedger', () => {
     expect(inb(b, res(8))).toBeUndefined();
     expect(inb(b, res(6))).toMatchObject({ id: 0 });
   });
+  it('keeps the agent\'s unanswered asks for the next connection, which reads them before anything else', async () => {
+    const a = new RpcLedger();
+    const ask = { jsonrpc: '2.0', id: 'p1', method: 'session/request_permission', params: { sessionId: 's' } };
+    const done = { jsonrpc: '2.0', id: 'p0', method: 'session/request_permission', params: { sessionId: 's' } };
+    inb(a, done);
+    inb(a, ask);
+    out(a, { jsonrpc: '2.0', id: 'p0', result: {} });
+    expect(a.askPending).toBe(true);
+    const state = JSON.parse(JSON.stringify(a.snapshot())) as ReturnType<RpcLedger['snapshot']>;
+    expect(state.asks).toEqual([ask]);
+
+    const b = new RpcLedger(state);
+    const src = new TransformStream();
+    const s = b.wrap({ readable: src.readable as any, writable: new WritableStream() as any });
+    const reader = s.readable.getReader();
+    void src.writable.getWriter().write({ jsonrpc: '2.0', method: 'session/update', params: {} });
+    expect((await reader.read()).value).toEqual(ask);
+    expect((await reader.read()).value).toMatchObject({ method: 'session/update' });
+    // Answered under the next process: nothing is left to hand on.
+    out(b, { jsonrpc: '2.0', id: 'p1', result: {} });
+    expect(b.snapshot()).not.toHaveProperty('asks');
+  });
+
+  it('sealed, it sends the agent nothing more — not even an answer', () => {
+    const l = new RpcLedger();
+    inb(l, { jsonrpc: '2.0', id: 3, method: 'session/request_permission', params: {} });
+    l.seal();
+    expect(out(l, { jsonrpc: '2.0', id: 3, result: {} })).toBeUndefined();
+    expect(out(l, req(0))).toBeUndefined();
+    expect(l.snapshot().asks).toHaveLength(1);
+  });
+
+  it('hands on only the turn\'s prompts, not a side question\'s on a fork', () => {
+    const l = new RpcLedger();
+    out(l, { jsonrpc: '2.0', id: 0, method: 'session/prompt', params: { sessionId: 'main' } });
+    out(l, { jsonrpc: '2.0', id: 1, method: 'session/prompt', params: { sessionId: 'fork' } });
+    expect(l.snapshot('main').prompts).toEqual([0]);
+    expect(l.snapshot().prompts).toEqual([0, 1]);
+  });
 });

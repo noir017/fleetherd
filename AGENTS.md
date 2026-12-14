@@ -309,7 +309,7 @@ Do not weaken these without saying so explicitly in the PR:
    socket is created under umask `0o077` and chmod'd `0600`. Tokens are compared with
    `timingSafeEqual`. A token lives in memory and in its agent's environment, with one exception
    (since the restart handover, `daemon/handover.ts`): a gateway stopping with agents on hosts
-   between turns writes their tokens to `<configDir>/handover.json`, owner-only beside
+   writes their tokens to `<configDir>/handover.json`, owner-only beside
    conversations.json, and the next process reads it once and deletes it — those agents still hold
    their tokens, and are accepted on them again. Do not keep that file, or tokens anywhere else on
    disk, past that one read.
@@ -665,17 +665,20 @@ beside it as a [remote host](docs/remote-hosts.md). The operator's notes for tha
 - **Plain `fleetherd update`, run on the gateway host** — the host-side wrapper in
   `docker/fleetherd-host`, installed as `/usr/local/bin/fleetherd` (with `talkcode` linked to it).
   How to reach that host is in the operator's notes and your own memory, not here. Never `--force`
-  unless the operator asks for it: it cuts off every turn in progress, other people's included.
-- **It does not happen in your turn.** Your turn is work in progress, so the wrapper lists what is
-  running, leaves the gateway to finish it, and returns at once; the switch runs detached and
-  survives the session that started it. End the turn. The gateway restarts once nothing that cannot
-  be handed over is in progress (at most 30 minutes; since 3.88.0 a turn of an agent on a host is
-  handed over as it is), and your agent is handed over to the next process
-  ([docs/remote-hosts.md](docs/remote-hosts.md#when-the-gateway-restarts)).
-- **Verify it afterwards, in a turn of its own**: a scheduled prompt survives the restart
-  (`fleetherd schedule add --at +10m --prompt '…'`), or do it when you are next asked. On the host,
-  `fleetherd status` names the version running, and `fleetherd logs` the line
-  `[handover] took back N of M` — every agent the old process left, taken back.
+  unless the operator asks for it: it cuts off what cannot be handed over, other people's included.
+- **It restarts at once, under your turn.** Since 3.89.0 nothing an agent on a host is doing holds a
+  restart: its turn is handed over to the next process, and what was sent and not yet delivered is
+  carried with it ([docs/remote-hosts.md](docs/remote-hosts.md#when-the-gateway-restarts)). So the
+  wrapper follows the switch until the gateway is back — your own turn, and the command you ran it
+  from, go on through the restart — and the switch runs detached anyway, so it survives the session
+  that started it. If the gateway is waiting for something it cannot hand over (an agent on its own
+  machine, a scheduled bash command running there), the wrapper says what and returns at once: then
+  end the turn, and the gateway restarts once that is done (at most 30 minutes).
+- **Verify it once the wrapper is back** — in the same turn when it followed the switch through,
+  otherwise in a turn of its own (a scheduled prompt survives the restart:
+  `fleetherd schedule add --at +10m --prompt '…'`). On the host, `fleetherd status` names the version
+  running, and `fleetherd logs` the lines `[handover] took back N of M` — every agent the old process
+  left, taken back — and `[handover] delivered what …`, what it carried over.
 - **A release that changed `remote/` replaces the helper on every host**, and that stops every agent
   there once, mid-background-work included (`git diff --stat vPREV vX.Y.Z -- remote/` says whether
   it did). Say so in the report; the operator's notes may also keep such a release out of certain
@@ -690,7 +693,7 @@ out-of-turn work, the gateway — which did not count that as work — stopped a
 and its ssh session, the switch died with them, and the gateway was down for nine hours. What made
 it safe to hand over since: the switch runs detached and the drain counts out-of-turn work (3.13.2),
 and a restart hands the agents on hosts over instead of stopping them (3.86.0), mid-turn too
-(3.88.0).
+(3.88.0), with what no agent had yet carried along instead of waited for (3.89.0).
 
 Notes that decide whether steps 1–2 are even correct:
 

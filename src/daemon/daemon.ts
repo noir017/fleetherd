@@ -23,7 +23,7 @@ import { splitIntoChunks } from '../core/stream-buffer.js';
 import { formatEmptyCatalog, formatSkillCatalog } from '../core/skills-catalog.js';
 import { expandRemoteHome, remoteAgentEnv, remoteAgentHome, resolveConversationCwd } from './agent-common.js';
 import { gatewayNamespace, remoteHosts } from './remote-hosts.js';
-import { HANDOVER_WAIT_MS, writeHandover, type HandedOverConversation } from './handover.js';
+import { HANDOVER_WAIT_MS, writeHandover, type CarriedConversation, type HandedOverConversation } from './handover.js';
 import { knownHostsFileOf } from './ssh-identity.js';
 import { hostsWithConfiguredAgents, refreshPods } from './pods.js';
 import { peerName, readKnownHosts, syncPeers } from './pod-peers.js';
@@ -163,6 +163,8 @@ export class Daemon {
   private handOverOnStop = false;
   /** What the previous process handed over, for run() to take back (expectHandover). */
   private handedOver: readonly HandedOverConversation[] = [];
+  /** What it was sent that no agent had yet, for run() to deliver (expectHandover). */
+  private inbox: readonly CarriedConversation[] = [];
   private readonly clock: { now(): number; schedule(fn: () => void, ms: number): () => void };
   private readonly platforms: Map<string, PlatformAdapter>;
   private readonly pacer: OutboundPacer;
@@ -492,6 +494,12 @@ export class Daemon {
     if (interrupted > 0) console.log(`[daemon] ${interrupted} turn(s) were cut off by the last shutdown`);
     const carried = this.registry.resumeTakenOverTurns();
     if (carried > 0) console.log(`[handover] carrying on with ${carried} turn(s) the previous process left running`);
+    // After the turns taken over are queued: what was sent behind them goes after them.
+    if (this.inbox.length > 0) {
+      const delivered = this.registry.restoreInbox(this.inbox);
+      console.log(`[handover] delivered what ${delivered} of ${this.inbox.length} conversation(s) were sent before the restart`);
+      this.inbox = [];
+    }
     this.delegation.startSweep();
     // After platforms and IPC are up: catch-up runs need somewhere to post and working reverse commands.
     this.schedules?.scheduler.start();
@@ -616,8 +624,9 @@ export class Daemon {
   }
 
   /** Before run(): the conversations the previous gateway process left running (handover.ts). */
-  expectHandover(conversations: readonly HandedOverConversation[]): void {
+  expectHandover(conversations: readonly HandedOverConversation[], inbox: readonly CarriedConversation[] = []): void {
     this.handedOver = conversations;
+    this.inbox = inbox;
   }
 
   async stop(): Promise<void> {
@@ -652,6 +661,8 @@ export class Daemon {
         console.error(`[daemon] failed to stop platform instance "${id}":`, e instanceof Error ? e.message : e)
       );
     }
+    // After the platforms stop, so a message that came in while this process let go is carried too.
+    const inbox = this.handOverOnStop ? this.registry.carriedInbox() : [];
     this.menus.clearMenus();
     this.voice.dispose();
     // Clear pending asks after IPC/platforms stop and resolve null so blocked CLI callers do not hang forever.
@@ -662,7 +673,7 @@ export class Daemon {
     this.history?.close();
     // Every host was told to hold its frames: closed by handing over, which sees them out, even
     // with nothing to keep.
-    if (this.handOverOnStop) await this.handOver(handed);
+    if (this.handOverOnStop) await this.handOver(handed, inbox);
     // Give stop signals sent to remote agents a short window to flush before closing SSH connections.
     await remoteHosts.flushAll(2_000);
     remoteHosts.closeAll();
@@ -678,7 +689,7 @@ export class Daemon {
   }
 
   /** Leave `handed` running on their hosts for the next gateway process (handover.ts). */
-  private async handOver(handed: HandedOverConversation[]): Promise<void> {
+  private async handOver(handed: HandedOverConversation[], inbox: CarriedConversation[]): Promise<void> {
     const tokens = new Set(handed.map((h) => h.token));
     const hosts = await remoteHosts.handOverAll(
       (hostId) => ({
@@ -688,10 +699,11 @@ export class Daemon {
       HANDOVER_WAIT_MS
     );
     const conversations = handed.filter((h) => hosts[h.agent.hostId]?.state.children.some((c) => c.id === h.agent.childId));
-    if (conversations.length === 0) return;
+    if (conversations.length === 0 && inbox.length === 0) return;
     try {
-      writeHandover(configDir(), { v: 1, at: Date.now(), ns: gatewayNamespace(), hosts, conversations });
+      writeHandover(configDir(), { v: 1, at: Date.now(), ns: gatewayNamespace(), hosts, conversations, ...(inbox.length > 0 ? { inbox } : {}) });
       console.log(`[handover] left ${conversations.length} agent(s) running for the next gateway process`);
+      if (inbox.length > 0) console.log(`[handover] carried over what ${inbox.length} conversation(s) were sent and no agent had yet`);
     } catch (e) {
       // Nobody will resume them; each host stops them once the handover runs out.
       console.error(`[handover] could not be written: ${(e as Error).message}`);

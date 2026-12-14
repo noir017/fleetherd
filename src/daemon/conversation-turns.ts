@@ -563,26 +563,33 @@ export class ConversationTurns {
   }
 
   /**
-   * Background tasks count only when the agent is waiting on them (BackgroundTask.holds, T3 Code's
-   * rule): a subagent, a workflow, a `sleep` timer. A dev server or a watcher the agent left running
-   * would otherwise hold every restart for the whole drain limit. And none count for an agent the
-   * restart hands over (survivesRestart): its tasks run on under the next gateway process.
+   * What a restart still waits for (restart-drain.ts). Not a turn whose agent goes on under the next
+   * process, nor one whose prompt has not reached its agent, nor anything the agent does not have yet:
+   * those cross the restart (ConversationRegistry.handOver). What is left is an agent on this machine,
+   * which ends with the process; a message being offered to a turn right now; and the moments a turn
+   * is neither — its answer in, its reply still going out. Background tasks count only when the agent
+   * is waiting on them (BackgroundTask.holds, T3 Code's rule): a subagent, a workflow, a `sleep`
+   * timer. A dev server or a watcher the agent left running would otherwise hold every restart for
+   * the whole drain limit. And none count for an agent the restart hands over (survivesRestart).
    */
   private atWork(id: ConversationId, state: ConversationState): boolean {
     const session = this.ctx.agents.peek(id);
-    if (!state.merger.isIdle()) return !this.turnSurvivesRestart(id, state);
+    if (!state.merger.isIdle()) return !this.restartCarriesOn(id, state);
     if (session?.backgroundActive?.() === true) return true;
     if (session?.survivesRestart?.() === true) return false;
     return (session?.backgroundTasks?.()?.tasks ?? []).some((t) => t.holds);
   }
 
-  /**
-   * A turn running that a restart would leave running for the next process (AgentSession
-   * turnSurvivesRestart), with nothing of the person's held behind it: a message queued here would
-   * be lost with this process, so such a turn is waited for as before.
-   */
-  turnSurvivesRestart(id: ConversationId, state: ConversationState): boolean {
-    if (state.merger.runningSince() === undefined || state.merger.pendingItems().length > 0) return false;
+  /** Whether what a busy conversation is doing crosses a restart, handed over or carried. */
+  restartCarriesOn(id: ConversationId, state: ConversationState): boolean {
+    if (state.merger.offeringNow()) return false;
+    // Collecting: the batch has not gone anywhere, so it is carried.
+    if (state.merger.runningSince() === undefined) return true;
+    return this.turnSurvivesRestart(id) || this.ctx.agents.peek(id)?.turnNotStarted?.() === true;
+  }
+
+  /** A turn running that a restart leaves running for the next process (AgentSession turnSurvivesRestart). */
+  turnSurvivesRestart(id: ConversationId): boolean {
     return this.ctx.agents.peek(id)?.turnSurvivesRestart?.() === true;
   }
 
