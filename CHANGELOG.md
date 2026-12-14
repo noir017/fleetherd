@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.88.1] - 2026-12-14
+
 ### Changed
 
 - **A running scheduled task no longer puts a dot on the clock.** The dot is the amber one that
