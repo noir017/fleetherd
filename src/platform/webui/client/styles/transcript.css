@@ -565,6 +565,7 @@ button.ask-o.deny:hover:not(:disabled){border-color:var(--fh-err)}
 .wb-topic-editor .ac-hc.h-dsh{background:var(--fh-hc-dsh-bg);color:var(--fh-hc-dsh)}
 .wb-topic-editor .ac-check{display:none}
 .wb-topic-editor .ac-kind{font-size:var(--fh-fs-sm);color:var(--fh-fg-dim);gap:0}
+.wb-topic-editor .ac-k,
 .wb-topic-editor .ac-sep{flex:none}
 .wb-topic-editor .ac-model{font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
 .wb-topic-editor .launch-host .off{color:var(--fh-err)}
@@ -659,17 +660,22 @@ button.ask-o.deny:hover:not(:disabled){border-color:var(--fh-err)}
   .wb-topic-editor .tc{border-radius:10px;padding:11px 12px;font-size:var(--fh-fs-ui)}
   .wb-topic-editor .tc button,
   .wb-topic-editor .tc .tc-summary{font-size:var(--fh-fs-ui)}
-  .wb-topic-editor .launch-grid{grid-template-columns:1fr;gap:0;border:1px solid var(--fh-line);border-radius:12px;overflow:hidden;background:var(--fh-card)}
-  .wb-topic-editor .agent-card{border:0;border-bottom:1px solid var(--fh-line);border-radius:0;min-height:50px;padding:10px 14px}
-  .wb-topic-editor .agent-card:last-child{border-bottom:0}
-  .wb-topic-editor .agent-card.def{background:var(--fh-card);border-color:var(--fh-line)}
-  .wb-topic-editor .ac-id{font-size:var(--fh-fs-body)}
-  .wb-topic-editor .ac-hc{font-size:var(--fh-fs-xs);padding:0 6px;border-radius:4px}
-  .wb-topic-editor .ac-tag{font-size:var(--fh-fs-xs);padding:1px 7px;border-radius:4px}
-  .wb-topic-editor .ac-check{display:inline-flex;align-items:center;justify-content:center;color:var(--fh-link);flex:none}
-  .wb-topic-editor .ac-check svg{width:19px;height:19px}
-  .wb-topic-editor .ac-kind,
-  .wb-topic-editor .ac-model{font-size:var(--fh-fs-sm)}
+  /* Chips that wrap, one line each: a card per row made eighteen agents a list a screen and a half
+     long. The harness is the dot's colour (no dot for custom), who answers is the line above, so
+     the kind and the default tag go; the model stays, dim beside the id. */
+  .wb-topic-editor .launch-grid{display:flex;flex-wrap:wrap;gap:8px}
+  .wb-topic-editor .agent-card{flex:0 1 auto;max-width:100%;flex-direction:row;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:18px}
+  .wb-topic-editor .ac-top,
+  .wb-topic-editor .ac-kind{display:contents}
+  .wb-topic-editor .ac-k,
+  .wb-topic-editor .ac-sep,
+  .wb-topic-editor .ac-tag{display:none}
+  .wb-topic-editor .ac-id{flex:0 1 auto;font-size:var(--fh-fs-ui)}
+  /* Three classes so it outlasts .ac-hc.h-<harness>'s badge colours above; currentColor is the harness's. */
+  .wb-topic-editor .agent-card .ac-hc{width:8px;height:8px;padding:0;border-radius:50%;font-size:0;background:currentColor}
+  .wb-topic-editor .ac-model{flex:0 1 auto;min-width:0;max-width:160px;font-size:var(--fh-fs-xs)}
+  .wb-topic-editor .ac-check{display:inline-flex;order:1;color:var(--fh-link);flex:none}
+  .wb-topic-editor .ac-check svg{width:16px;height:16px}
   .wb-topic-editor .wd-picker{border-radius:12px}
   .wb-topic-editor .launch-choice{padding:8px 10px;border-radius:10px;gap:5px 10px}
   .wb-topic-editor .launch-choice-change{min-height:30px;padding:4px 11px;font-size:var(--fh-fs-sm)}

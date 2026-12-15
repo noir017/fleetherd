@@ -4,6 +4,7 @@ import {
   createBannersController,
   forkNoteMarkup,
   forkNoteSignature,
+  launchAgentLabel,
   launchHtml,
   offWhen,
 } from './banners.js';
@@ -51,6 +52,28 @@ describe('banners pure helpers', () => {
     expect(offlineHtml).toContain('launch-host');
     expect(offlineHtml).toContain('<OFF>');
     expect(offlineHtml).toContain('launch-group off');
+  });
+
+  it('drops the machine from an id only when it is the group name and leaves no collision', () => {
+    const group = (name: string, ...ids: string[]) => ({
+      name,
+      agents: ids.map((id) => ({ id, harness: 'custom', kind: id })),
+    });
+    expect(launchAgentLabel('cc@uniagent', group('uniagent', 'cc@uniagent'))).toBe('cc');
+    expect(launchAgentLabel('cc@uniagent', group('lab', 'cc@uniagent'))).toBe('cc@uniagent');
+    expect(launchAgentLabel('cc@uniagent', group('uniagent', 'cc', 'cc@uniagent'))).toBe('cc@uniagent');
+    expect(launchAgentLabel('@uniagent', group('uniagent', '@uniagent'))).toBe('@uniagent');
+    expect(launchAgentLabel('cc', group('', 'cc'))).toBe('cc');
+  });
+
+  it('keeps the machine on a lone heading-less group and shortens it under a heading', () => {
+    const one: LaunchChoice = {
+      current: 'cc@box',
+      groups: [{ name: 'box', agents: [{ id: 'cc@box', harness: 'claude', kind: 'Claude Code' }] }],
+    };
+    const view = (since: number) => ({ offSince: () => since, offWhen: () => '', offTitle: () => '' });
+    expect(launchHtml(one, ICONS, view(0))).toContain('<span class="ac-id">cc@box</span>');
+    expect(launchHtml(one, ICONS, view(1))).toContain('<span class="ac-id">cc</span>');
   });
 
   it('builds forkNoteSignature and forkNoteMarkup', () => {
