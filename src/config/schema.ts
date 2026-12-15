@@ -926,14 +926,15 @@ export const ConfigSchema = z
          * - `true` (the default) — every sub-task waits, every time.
          * - `'first'` — an agent's first sub-task in a conversation waits; once the person has
          *   tapped Start on a card that included it, later sub-tasks for that agent in that
-         *   conversation start at once and post the record card. Kept in memory only: a restart,
-         *   another conversation, or a change of tier (in either direction) asks again.
+         *   conversation or under it start at once and post the record card. Kept in memory only: a
+         *   restart, another conversation, or a change of tier (in either direction) asks again.
          * - `false` — every sub-task starts as it is proposed; the card is posted afterwards as a
          *   record, without buttons.
          *
-         * `'first'` and `false` apply only in a conversation the person talks to directly: in a
-         * sub-agent's own topic (one with a parent), `task-new` still puts up the card, so an agent
-         * cannot chain more agents without a tap.
+         * `'first'` and `false` apply in a conversation the person talks to directly and in the
+         * sub-agents it opens (`SWITCH_DEPTH` in daemon/delegation.ts); under `'first'` a
+         * confirmation holds for that whole tree. A sub-agent of a sub-agent still puts up the card
+         * for anything it proposes, so a chain of agents cannot grow without a tap.
          *
          * `true` is the default because spawning an agent spends the operator's machines and
          * quota, and the person is the only one who knows whether that part of the job is worth

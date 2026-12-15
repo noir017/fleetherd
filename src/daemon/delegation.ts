@@ -78,7 +78,9 @@ import { ReviewLoopStore, type ReviewLoop, type ReviewPlan } from './review-loop
  * `delegation.confirm: 'first'`, only an agent's first sub-task in a conversation goes on that
  * card; once the person has confirmed it there, later ones start at once. With
  * `delegation.confirm: false`, `task-new` opens each sub-task at once and a card — the same list,
- * without buttons — is posted for the record. A conversation acts only on topics it opened; a
+ * without buttons — is posted for the record. Both relaxed tiers reach the person's own conversation
+ * and the parts it opened, not further (SWITCH_DEPTH), and under `'first'` a confirmation holds for
+ * the whole tree. A conversation acts only on topics it opened; a
  * sub-agent's topic is an ordinary topic the person can walk into; and the relation is the
  * platform's own record (`TopicTree.parentOf`), so deleting a topic ends it. The switch is a
  * person's decision only: `/setting delegation` writes it, and no reverse command reaches it.
@@ -97,6 +99,12 @@ import { ReviewLoopStore, type ReviewLoop, type ReviewPlan } from './review-loop
  * a turn the person started there was theirs alone, and the parent went on from a picture of its
  * sub-agent that the person had already changed — it would report, review or redo work on the
  * strength of a reply the person had since corrected.
+ *
+ * Since 2026-12-15 it also covers the turns a card wakes in a sub-agent's own topic: a part that
+ * opened parts of its own goes on with its parent's job in the turns their news wakes it into, so
+ * those turns' ends are its parent's news. Before, the parent heard of its part's first turn only,
+ * and a three-level tree (chapter coordinators handing writing and review to parts of their own)
+ * finished every chapter without the top ever being told.
  *
  * ── A caller from outside ───────────────────────────────────────────────────────────────────────
  * The external MCP entrance (daemon/external-calls.ts) runs the same commands from a coordination
@@ -160,6 +168,13 @@ export const BATCH_WINDOW_MS = 60_000;
 
 /** How long an end held for the rest of its batch waits before it is sent anyway, ending the batch. */
 export const BATCH_HOLD_MS = 30 * 60_000;
+
+/**
+ * How far below the person's own conversation `delegation.confirm` reaches: proposals made there and
+ * in the parts it opened follow the tier; a part deeper down proposes on a card whatever the tier, so
+ * a chain of agents still stops at a tap (AGENTS.md invariant 6, decided with the operator 2026-12-15).
+ */
+export const SWITCH_DEPTH = 2;
 
 /**
  * How much of what the person wrote in a sub-agent's topic one card entry carries, above the result.
@@ -511,10 +526,10 @@ export class Delegation {
    */
   private readonly started = new Map<ConversationId, { opened: OpenedTask[]; failed: string[]; cancel: () => void; at: TopicAt }>();
   /**
-   * Agents this conversation has confirmed at least once, for `delegation.confirm: 'first'`. In
-   * memory only, and per proposing conversation: a restart asks again, and another conversation
-   * asks for itself. A change of tier clears it (see syncConfirmMode). A sub-agent's topic never
-   * reads or writes it — it asks every time.
+   * Agents the person has confirmed at least once in a tree of topics, for `delegation.confirm:
+   * 'first'`, keyed by the conversation at its top (`rootOf`). In memory only: a restart asks again,
+   * and another tree asks for itself. A change of tier clears it (see syncConfirmMode). A topic at
+   * SWITCH_DEPTH or deeper never reads it — it asks every time.
    */
   private readonly confirmedOnce = new Map<ConversationId, Set<string>>();
   /** The tier `confirmedOnce` was gathered under. Kept so a change made behind our back — /reload — is noticed. */
@@ -1008,46 +1023,56 @@ export class Delegation {
   }
 
   /**
-   * Whether this conversation is a sub-agent's own topic (it has a parent).
-   *
-   * The switch is the person's: it removes the tap in the conversation the person talks to the
-   * agent in, never one an agent opened. Otherwise a sub-agent could open more sub-agents — and
-   * those more — with nobody asked, which is the spend the default exists to bound.
+   * The topics above this one, nearest first, as the platform records them. Bounded: SWITCH_DEPTH is
+   * all any caller reads past, and a record that loops must not hang a proposal.
    */
-  private nested(here: Place): boolean {
-    return here.adapter.topics?.parentOf(here.address) !== undefined;
+  private ancestors(here: Place, limit = 64): ConversationAddress[] {
+    const out: ConversationAddress[] = [];
+    let at = here.adapter.topics?.parentOf(here.address);
+    while (at !== undefined && out.length < limit) {
+      out.push(at);
+      at = here.adapter.topics?.parentOf(at);
+    }
+    return out;
+  }
+
+  /** The conversation at the top of this one's tree: itself, for the person's own. */
+  private rootOf(here: Place): ConversationId {
+    const top = this.ancestors(here).at(-1);
+    return (top && this.deps.registry.conversationAt(here.platformId, top)?.key) ?? here.key;
   }
 
   /**
-   * Whether this proposal starts without a card: the switch is `false`, or it is `'first'` and this
-   * conversation has already confirmed that agent once.
+   * Whether this proposal starts without a card: the switch is `false`, or it is `'first'` and the
+   * person has already confirmed that agent somewhere in this tree.
    *
-   * A sub-agent's own topic never starts at once, whatever the switch says (AGENTS.md invariant 6):
-   * it asks every time, so a chain of agents cannot spend the operator's machines without a tap.
-   * Nor does an external caller's topic (invariant 11): the switch is about agents the person
-   * already talks to, and a caller outside the gateway reads pages and mail nobody vetted.
+   * Never at SWITCH_DEPTH or deeper, whatever the switch says (AGENTS.md invariant 6): a chain of
+   * agents cannot spend the operator's machines without a tap. Nor in an external caller's topic
+   * (invariant 11): the switch is about agents the person already talks to, and a caller outside the
+   * gateway reads pages and mail nobody vetted.
    */
   private startsAtOnce(here: Place, agent: string): boolean {
-    if (this.nested(here) || this.externalOf(here)) return false;
+    if (this.externalOf(here) || this.ancestors(here, SWITCH_DEPTH).length >= SWITCH_DEPTH) return false;
     const confirm = this.deps.config.delegation.confirm;
     if (confirm === false) return true;
-    return confirm === 'first' && this.confirmedOnce.get(here.key)?.has(agent) === true;
+    return confirm === 'first' && this.confirmedOnce.get(this.rootOf(here))?.has(agent) === true;
   }
 
   /**
-   * The person tapped Start on a card that included these agents: under `'first'`, this conversation
-   * will not ask about them again. Recorded only in this tier — switching back to `on` restores the
-   * tap for everything, and the set is consulted only while the tier is `'first'`.
+   * The person tapped Start on a card that included these agents: under `'first'`, this tree will not
+   * ask about them again. Recorded only in this tier — switching back to `on` restores the tap for
+   * everything, and the set is consulted only while the tier is `'first'`.
    */
   private rememberConfirmed(here: Place, items: Item[]): void {
     if (this.deps.config.delegation.confirm !== 'first' || this.externalOf(here)) return;
-    const known = this.confirmedOnce.get(here.key) ?? new Set<string>();
+    const root = this.rootOf(here);
+    const known = this.confirmedOnce.get(root) ?? new Set<string>();
     // The reviewer was on the card too, text and all: the tap started it as much as the work.
     for (const item of items) {
       known.add(item.agent);
       if (item.review) known.add(item.review.agent);
     }
-    this.confirmedOnce.set(here.key, known);
+    this.confirmedOnce.set(root, known);
   }
 
   /**
@@ -2370,6 +2395,9 @@ export class Delegation {
     }
     const agentId = this.deps.registry.boundAgentOf(here.key);
     if (!agentId || !findAgent(this.deps.config, agentId)) return;
+    // A part with parts of its own carries on with its parent's job in the turn this wakes, so that
+    // turn's end is its parent's news (childChanged): without it a nested tree never reports its end.
+    if (this.parentOf(here.key)) this.owed.add(here.key);
     if (shown.length) {
       void here.adapter
         .sendMessage(here.address, shown.join('\n'), { kind: 'report' })

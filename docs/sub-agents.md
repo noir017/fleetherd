@@ -21,10 +21,10 @@ in parallel, and come back with one report — so you follow one topic instead o
    **Nothing starts until you tap Start** — unless confirmation is off (`/setting delegation off`),
    in which case each part starts as it is proposed and the card is posted after it, listing what
    started and where, with no Start button. The middle tier (`/setting delegation first`) asks once
-   per agent in a conversation: after you have confirmed that agent once here, its later parts
-   start at once. Both relaxed tiers apply only where you talk to the agent directly:
-   in a sub-agent's own topic, `task-new` still puts up the card, so agents cannot open more agents
-   without you. With confirmation on, to change something, write what instead of tapping, and it
+   per agent in a conversation: after you have confirmed that agent once here — or in any sub-agent
+   topic under it — its later parts start at once. Both relaxed tiers apply where you talk to the
+   agent directly and in the sub-agents it opens; a sub-agent of a sub-agent still puts up the card
+   for anything it proposes, so a chain of agents cannot grow without you. With confirmation on, to change something, write what instead of tapping, and it
    proposes again; the new card replaces the old one. A part that changes code carries its review
    on the same card: the reviewing agent and the whole of what it will be told, run without the
    agent in between (see [Automatic review](#automatic-review)). The whole suite runs once, before
@@ -50,7 +50,9 @@ in parallel, and come back with one report — so you follow one topic instead o
    burst longer than 20 sub-agents is one card with the rest folded into a line pointing at
    `fleetherd tasks`. The agent reads each reply's conclusion and each review's verdict, and
    sends fixes where needed; it does not read the diff itself. When every part is done, it writes
-   one summary with a link to each topic.
+   one summary with a link to each topic. A sub-agent that opened sub-agents of its own reports the
+   same way: each turn their news wakes it into ends with its own parent told, so the top hears when
+   the part underneath is done, not only that it started.
 
 Parts started within a minute of each other (the parts on one card, or parts proposed back to back
 with confirmation off) are one batch. A part whose turn ends normally is held until none of its
@@ -162,13 +164,13 @@ by a restart is handled as any cut-off turn is today.
   configured agent can be one. The card waits for your tap by default.
 - `/setting delegation` has three tiers. `on` (the default) asks before every sub-task. `first`
   asks once per agent in a conversation: after you tap Start on a card that included that agent,
-  later sub-tasks for it there start at once — a batch mixing confirmed and new agents starts the
-  former and puts only the latter on the card. That memory lives in the gateway's process and per
-  conversation, so a restart or another conversation asks again; changing the setting, in either
-  direction, forgets it too. `off` (or
+  later sub-tasks for it there, or in the sub-agent topics under it, start at once — a batch mixing
+  confirmed and new agents starts the former and puts only the latter on the card. That memory
+  lives in the gateway's process and per conversation, so a restart or another conversation asks
+  again; changing the setting, in either direction, forgets it too. `off` (or
   `delegation.confirm: false`) starts every sub-task as the agent proposes it and posts the card
-  afterwards as a record. All three reach only conversations you talk to directly — a sub-agent's
-  own topic still confirms every time. Only you can change it — no agent command reaches it.
+  afterwards as a record. Both relaxed tiers reach the conversations you talk to directly and the
+  sub-agents they open — a sub-agent of a sub-agent still confirms every time. Only you can change it — no agent command reaches it.
 - A caller outside the gateway can propose sub-tasks too, from a topic of its own, through the
   [MCP entrance](external-mcp.md). Its cards always wait for Start, whatever this setting says.
 - A part can run on another model from the agent's `/model` list, when you ask for one or the

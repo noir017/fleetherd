@@ -1152,13 +1152,13 @@ describe('the sub-agent confirmation setting', () => {
     expect(parseConfig(base).delegation.confirm).toBe(true);
   });
 
-  it('says what first and off mean, and that a sub-agent topic still asks', () => {
+  it('says what first and off mean, and that a sub-agent of a sub-agent still asks', () => {
     const text = settingDescription(row('delegation'));
-    expect(text).toContain('once per agent in each conversation (`first`)');
+    expect(text).toContain('once per agent in each conversation and the sub-agents under it (`first`)');
     expect(text).toContain('starts each one at once');
     expect(text).toContain('posts a card showing what started');
     expect(text).toContain('a restart or another conversation asks again');
-    expect(text).toContain("a sub-agent's own topic still asks");
+    expect(text).toContain('a sub-agent of a sub-agent still asks');
     expect(text).toContain('Only you can change this');
   });
 });

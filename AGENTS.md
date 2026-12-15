@@ -168,8 +168,10 @@ Six things reach an agent that the person did not type in that conversation. Two
 2026-11-02, each kept to the one place it is for. An agent that started **sub-agents**
 (`daemon/delegation.ts`) is told what they did in a `[sub-agent updates]` card, because no harness
 can carry another conversation's state; it goes only to the conversation that opened those topics,
-only about turns it handed them or that the person started or joined by writing in one, and is
-shown folded there before it is sent. The person's turns were added on 2026-11-06, quoting what
+only about turns it handed them, that the person started or joined by writing in one, or that an
+update card about their own sub-agents woke in them (since 2026-12-15: a part carrying its parent's
+job through parts of its own otherwise finished without the parent hearing), and is shown folded
+there before it is sent. The person's turns were added on 2026-11-06, quoting what
 they wrote above the result: until then such a turn was theirs alone, and the agent that opened the
 topic went on summarising, reviewing or redoing work from a reply the person had already corrected
 there. And
@@ -348,14 +350,16 @@ Do not weaken these without saying so explicitly in the PR:
    `delegation.confirm` has three tiers. `true` (the default): `task-new` only proposes, and every
    sub-task waits on a card that shows it in full until the person taps Start (`Delegation.putUp`,
    buttons only — a typed reply is the person's next message, never a yes), and nothing an agent
-   says can start one. `'first'`: only an agent's first sub-task in a conversation waits on that
+   says can start one. `'first'`: only an agent's first sub-task in a tree of topics waits on that
    card; once the person has tapped Start on a card containing it, later `task-new` calls for that
-   agent in that conversation start at once and post the record card. That memory is in-process and
-   per conversation — a restart or another conversation asks again, and changing the tier clears the
-   record. `false`: every sub-task starts at once, and a card listing every one and its topic is
+   agent anywhere in that tree start at once and post the record card. That memory is in-process and
+   per tree (keyed by its top conversation) — a restart or another conversation asks again, and
+   changing the tier clears the record. `false`: every sub-task starts at once, and a card listing every one and its topic is
    still posted afterwards, without buttons — but the agent may now spend the operator's machines
-   and money without being asked. All three reach only conversations the person talks to directly: a sub-agent's own topic (one with a
-   parent) still puts up the card, so an agent cannot chain more agents without a tap. Only a person
+   and money without being asked. The relaxed tiers reach the conversation the person talks to and
+   the sub-agents it opens, no deeper (`SWITCH_DEPTH` = 2, decided with the operator on 2026-12-15,
+   for coordinators that hand out their own parts): a topic two levels down still puts up the card
+   for anything it proposes, so a chain of agents cannot grow without a tap. Only a person
    can change it: `/setting delegation` or `delegation.confirm: true | 'first' | false` in
    config.yaml; no reverse command reaches it. That is an interface boundary, not code enforcement:
    an agent on the gateway's own machine as the same user can edit config.yaml, which is invariant

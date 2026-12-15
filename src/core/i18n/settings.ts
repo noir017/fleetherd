@@ -57,11 +57,12 @@ export const en = {
     'session is switched to the new mode, and its next request is answered the new way.',
   'desc.delegation':
     'When `task-new` waits for you to tap Start on a card listing every sub-task: always ' +
-    '(`on`, the default), once per agent in each conversation (`first`), or never (`off`, ' +
-    'which starts each one at once and posts a card showing what started). `first` remembers ' +
-    'only in memory, so a restart or another conversation asks again. `first` and `off` reach ' +
-    'only conversations you talk to directly; a sub-agent\'s own topic still asks. Only you ' +
-    'can change this; no agent command reaches it.',
+    '(`on`, the default), once per agent in each conversation and the sub-agents under it ' +
+    '(`first`), or never (`off`, which starts each one at once and posts a card showing what ' +
+    'started). `first` remembers only in memory, so a restart or another conversation asks ' +
+    'again. `first` and `off` reach the conversations you talk to directly and the sub-agents ' +
+    'they open; a sub-agent of a sub-agent still asks. Only you can change this; no agent ' +
+    'command reaches it.',
   'desc.idle':
     'How long a conversation may sit quiet before its agent child is stopped. It resumes on the next message.',
   'desc.scope':
@@ -92,7 +93,7 @@ export const en = {
   // Setting hints
   'hint.agent': 'Answers a new conversation that no routing rule claims.',
   'hint.delegation':
-    'Wait for your Start before an agent’s sub-tasks run. `first` asks once per agent in each conversation; `off` starts them at once. A sub-agent’s own topic still asks.',
+    'Wait for your Start before an agent’s sub-tasks run. `first` asks once per agent in each conversation; `off` starts them at once. Two levels down, a sub-agent still asks.',
   'hint.idle': 'Stop an agent that has been quiet this long. Its conversation resumes on the next message.',
   'hint.scope': 'What counts as one conversation: a topic, a channel, a person, or the whole gateway.',
   'hint.stream': 'Type each reply out as it arrives, instead of sending each part once it is finished.',
@@ -235,7 +236,7 @@ export const zhCN: DictOf<typeof en> = {
   'desc.permissions':
     '`{target}` 可以在无需人工确认的情况下执行哪些操作。每个档位决定了宿主运行时模式以及操作是否需要等待你批准：`plan`、`ask` 与 `edits` 会以按钮形式向你请示——无人应答时拒绝，绝不默认批准；`auto` 与 `full` 直接批准。仅提供宿主支持的档位。修改立即生效：运行中的会话切换到新模式，其后续请求按新规则响应。',
   'desc.delegation':
-    '在 `task-new` 派发子任务时何时等待你在卡片上点击“启动”：始终等待（`on`，默认）、每个会话中每个代理首次询问（`first`）或从不等待（`off`，立即启动各任务并发送卡片记录）。`first` 仅保存在内存中，重启或切换新会话后会重新确认。`first` 与 `off` 仅对你直接对话的会话生效；子代理自身的话题始终会询问。此项仅人工可修改，代理命令无法变更。',
+    '在 `task-new` 派发子任务时何时等待你在卡片上点击“启动”：始终等待（`on`，默认）、每个会话中每个代理首次询问（`first`）或从不等待（`off`，立即启动各任务并发送卡片记录）。`first` 仅保存在内存中，重启或切换新会话后会重新确认，同一会话下的子代理共用这份记录。`first` 与 `off` 对你直接对话的会话及其开出的子代理生效；子代理的子代理再派任务时始终会询问。此项仅人工可修改，代理命令无法变更。',
   'desc.idle': '会话静默多久后回收其子代理进程。收到新消息时自动恢复。',
   'desc.scope': '划分独立会话的维度——话题/线程、频道、人员或整个网关共享。',
   'desc.stream':
@@ -253,7 +254,7 @@ export const zhCN: DictOf<typeof en> = {
   // Setting hints
   'hint.agent': '未匹配到路由规则的新会话将由此代理响应。',
   'hint.delegation':
-    '在代理的子任务运行前等待你点击启动。`first` 在每个会话中每位代理仅询问一次；`off` 立即启动。子代理自身的话题仍会询问。',
+    '在代理的子任务运行前等待你点击启动。`first` 在每个会话中每位代理仅询问一次；`off` 立即启动。往下第二层的子代理仍会询问。',
   'hint.idle': '停止静默达到此时间的代理。收到新消息时自动恢复。',
   'hint.scope': '划分独立会话的维度：话题、频道、个人或整个网关。',
   'hint.stream': '消息逐字流式打印，而不是每段生成完毕后再整段发送。',
