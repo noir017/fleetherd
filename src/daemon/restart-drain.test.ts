@@ -86,11 +86,14 @@ describe('whenIdle', () => {
   });
 });
 
-function config(): Config {
+function config(defaultAgent = 'cc'): Config {
   const parsed = parseConfig({
     platforms: { discord: { type: 'discord', token: 't' } },
-    agents: [{ id: 'cc', harness: 'claude' }],
-    routing: { default: 'cc' },
+    agents: [
+      { id: 'cc', harness: 'claude' },
+      { id: 'svc', harness: 'custom', connect: { url: 'tcp://127.0.0.1:7790' } },
+    ],
+    routing: { default: defaultAgent },
   });
   return { ...parsed, inbound: { ...parsed.inbound, mergeWindowMs: 1, maxMergeWindowMs: 1 } };
 }
@@ -98,7 +101,7 @@ function config(): Config {
 const settle = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** Turns run until released; `steer` undefined = an agent that cannot take input mid-turn. */
-function rig(steer?: SteerOutcome, store?: ConversationStore) {
+function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: string) {
   const prompts: string[] = [];
   const steered: string[] = [];
   const sent: Array<{ channel: string; text: string }> = [];
@@ -185,7 +188,7 @@ function rig(steer?: SteerOutcome, store?: ConversationStore) {
       return () => clearTimeout(t);
     },
   };
-  const reg = new ConversationRegistry(config(), new Map([['discord', platform]]), factory, clock, undefined, store);
+  const reg = new ConversationRegistry(config(defaultAgent), new Map([['discord', platform]]), factory, clock, undefined, store);
 
   let n = 0;
   const send = async (channel: string, content: string): Promise<void> => {
@@ -379,6 +382,20 @@ describe('while the gateway waits to restart', () => {
     expect(next.reg.resumeTakenOverTurns()).toBe(1);
     await settle();
     expect(next.prompts).toEqual(['<carried on>']);
+  });
+
+  it('picks a connect agent\'s cut-off turn up again by itself in a fresh process, with no Reconnect notice', async () => {
+    // The fresh process has no lane in memory until a turn runs: looking only there fell back to the button.
+    const store = new ConversationStore(join(mkdtempSync(join(tmpdir(), 'drain-')), 'conversations.json'));
+    const r = rig(undefined, store, 'svc');
+    await r.send('svc', 'a long job');
+    expect(r.prompts).toEqual(['a long job']);
+
+    const next = rig(undefined, store, 'svc');
+    expect(next.reg.recoverInterruptedTurns()).toBe(1);
+    await settle();
+    expect(next.prompts).toEqual(['<carried on>']);
+    expect(next.said('svc').join('\n')).not.toMatch(/restarted before this turn finished/);
   });
 
   it('still hands a message to the turn it is waiting for', async () => {

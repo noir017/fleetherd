@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A connect agent's turn cut off by a restart is picked up again by itself, as 3.88.0 said it
+  would be.** After every update the gateway posted "the gateway restarted before this turn finished"
+  with a Reconnect button in each such conversation instead, and the turn waited there until someone
+  opened the topic and tapped it — on 2026-12-15, five at once. The new process looked for where to
+  pick the turn up only among the conversations it had already run a turn in, which right after a
+  start is none of them; it now also reads where the conversation last wrote, as the notice beside it
+  already did.
+
 ## [3.89.1] - 2026-12-15
 
 ### Changed
