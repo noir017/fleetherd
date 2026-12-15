@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.89.2] - 2026-12-15
+
 ### Fixed
 
 - **A connect agent's turn cut off by a restart is picked up again by itself, as 3.88.0 said it
