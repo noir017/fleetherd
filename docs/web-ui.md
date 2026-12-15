@@ -227,8 +227,10 @@ width, and the same × closes the task panel on the right: the two are one compo
 same header and footer rows, the same slide and the same dimmed backdrop.
 
 **Choosing an agent.** With more than one agent configured, a new topic opens on all of them,
-grouped by machine: each card shows the agent's id, what it is (Claude Code, Codex, OpenCode,
-Antigravity, or a custom agent's command) and its model if one is set. On the same page sits an
+grouped by machine: each card shows the agent's id (without the `@machine` its heading already
+names), what it is (Claude Code, Codex, OpenCode, Antigravity, or a custom agent's command) and its
+model if one is set. On a phone the cards are chips that wrap, one line each: a dot in the harness's
+colour, the id and the model, with what it is in the card's tooltip. On the same page sits an
 inline folder browser for the selected agent (with `/cd`'s breadcrumbs, parent navigation, and
 filtering, showing only the current level's subfolders), plus a summary of the current agent and
 folder choice. You can pick the agent and folder in any order without leaving the page or echoing
@@ -236,8 +238,8 @@ commands into the transcript (leaving any draft in the composer intact). Picking
 agent cards away and picking a folder folds the folder browser away, leaving the summary bar with a
 **Change** button to expand both again; switching the agent moves the folder browser to that agent's
 root, and the status strip immediately offers that agent's model
-and settings (such as account) switches. Or just type — the card marked **default** is the agent
-that answers. The launcher goes away as soon as anything is said in the topic.
+and settings (such as account) switches. Or just type — the card marked **default** (on a phone, the
+chip with the tick) is the agent that answers. The launcher goes away as soon as anything is said in the topic.
 
 **Stopping it.** While a reply is streaming, **Stop** beside Send ends the turn
 (`/stop`) — and the same goes for an agent reporting back on background work after

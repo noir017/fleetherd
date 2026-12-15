@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **A new topic's agent list on a phone is chips that wrap, not a card per line.** Each agent took
+  two lines across the whole screen, so eighteen agents on four machines made a list 1255px long —
+  a screen and a half to scroll past before the folder or the first message. Each is now one chip:
+  a dot in the harness's colour, the id and the model, with the tick on the one that answers; the
+  same eighteen take 440px. What it is (Claude Code, a custom agent's command) moves to the
+  tooltip. On every width, an id no longer repeats the `@machine` its heading already names, and a
+  custom agent with no command no longer has its id printed a second time where its kind would be.
+
 ## [3.89.0] - 2026-12-14
 
 ### Changed

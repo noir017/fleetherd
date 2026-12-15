@@ -374,6 +374,34 @@ describe('webui page: choosing an agent for a new topic', () => {
     expect(launch(h)!.querySelector('.launch-host')).toBeNull();
   });
 
+  it('says neither the machine under its own heading nor an id twice', async () => {
+    const h = await open({ url: 'http://localhost:8787/?t=a1b2c3d4' });
+    const hosted = {
+      current: 'web@laptop',
+      groups: [
+        agents.groups[0]!,
+        {
+          name: 'laptop',
+          agents: [
+            { id: 'cc@laptop', harness: 'claude', kind: 'Claude Code' },
+            { id: 'web@laptop', harness: 'custom', kind: 'web@laptop', model: 'fast-1' },
+            { id: 'helper@laptop', harness: 'custom', kind: 'helper@laptop' },
+          ],
+        },
+      ],
+    };
+    await h.emit(sync('a1b2c3d4', [], ['a1b2c3d4'], { agents: hosted }));
+    const laptop = cards(h).slice(3);
+    expect(laptop.map((c) => c.querySelector('.ac-id')?.textContent)).toEqual(['cc', 'web', 'helper']);
+    // Still the whole id where it is what a person would type or read back.
+    expect(laptop.map((c) => c.getAttribute('data-agent'))).toEqual(['cc@laptop', 'web@laptop', 'helper@laptop']);
+    expect(laptop[0]!.title).toBe('/agent cc@laptop · Claude Code');
+    expect(launch(h)!.querySelector('.launch-sub b')?.textContent).toBe('web@laptop');
+    expect(laptop[1]!.querySelector('.ac-k')).toBeNull();
+    expect(laptop[1]!.querySelector('.ac-model')?.textContent).toBe('fast-1');
+    expect(laptop[2]!.querySelector('.ac-kind')).toBeNull();
+  });
+
   it('a tap switches agent in place via api/topics/setup, loads its folder root, and preserves the composer draft', async () => {
     const wdScreen = (agentId: string, root: string, browsing = root, current = root) => ({
       agentId,

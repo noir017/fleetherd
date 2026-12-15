@@ -63,8 +63,18 @@ export interface LaunchFoldState {
 
 export type LaunchFoldPart = 'agents' | 'workdir';
 
+/** An agent's id under its machine's heading: `cc@uniagent` reads `cc` beneath "uniagent". Only
+ *  where that heading is drawn; a lone machine has none, and the suffix is all that names it. */
+export function launchAgentLabel(id: string, group: LaunchChoice['groups'][number]): string {
+  const suffix = `@${group.name}`;
+  if (!group.name || !id.endsWith(suffix) || id.length === suffix.length) return id;
+  const short = id.slice(0, -suffix.length);
+  return group.agents.some((a) => a.id === short) ? id : short;
+}
+
 function launchCardHtml(
   a: LaunchChoice['groups'][number]['agents'][number],
+  label: string,
   on: boolean,
   offSuffix: string,
   icons: TranscriptIcons,
@@ -75,13 +85,21 @@ function launchCardHtml(
       : '';
   const checkMark =
     on && icons.icon.check ? `<span class="ac-check" aria-hidden="true">${icons.icon.check}</span>` : '';
-  const modelPart = a.model
-    ? `<span class="ac-sep" aria-hidden="true"> \u00b7 </span><span class="ac-model" title="${text(a.model)}">${text(a.model)}</span>`
-    : '';
+  // A custom agent with no command has its id for a kind (agentKindOf); saying it twice says nothing.
+  const kind = a.kind && a.kind !== a.id ? a.kind : '';
+  const model = a.model ? `<span class="ac-model" title="${text(a.model)}">${text(a.model)}</span>` : '';
+  const kindLine =
+    kind || model
+      ? '<span class="ac-kind">' +
+        (kind ? `<span class="ac-k">${text(kind)}</span>` : '') +
+        (kind && model ? '<span class="ac-sep" aria-hidden="true"> \u00b7 </span>' : '') +
+        model +
+        '</span>'
+      : '';
   return (
-    `<button type="button" class="agent-card${on ? ' def' : ''}" data-agent="${text(a.id)}" title="/agent ${text(a.id)}${offSuffix}">` +
-    `<span class="ac-top">${harnessBadge}<span class="ac-id">${text(a.id)}</span>${on ? `<span class="ac-tag">${text(tr('chat.defaultTag'))}</span>` : ''}${checkMark}</span>` +
-    `<span class="ac-kind"><span>${text(a.kind)}</span>${modelPart}</span>` +
+    `<button type="button" class="agent-card${on ? ' def' : ''}" data-agent="${text(a.id)}" title="/agent ${text(a.id)}${kind ? ` \u00b7 ${text(kind)}` : ''}${offSuffix}">` +
+    `<span class="ac-top">${harnessBadge}<span class="ac-id">${text(label)}</span>${on ? `<span class="ac-tag">${text(tr('chat.defaultTag'))}</span>` : ''}${checkMark}</span>` +
+    kindLine +
     '</button>'
   );
 }
@@ -106,8 +124,9 @@ export function launchHtml(
     const g = choice.groups[i];
     if (!g) continue;
     const off = offline.offSince(g.name);
+    const headed = many || Boolean(off);
     h += `<section class="launch-group${off ? ' off' : ''}">`;
-    if (many || off) {
+    if (headed) {
       h +=
         `<h3 class="launch-host">${text(g.name)} <span class="n">${g.agents.length}</span>` +
         (off
@@ -120,7 +139,8 @@ export function launchHtml(
     for (let j = 0; j < g.agents.length; j++) {
       const a = g.agents[j];
       if (!a) continue;
-      h += launchCardHtml(a, a.id === choice.current, offSuffix, icons);
+      const label = headed ? launchAgentLabel(a.id, g) : a.id;
+      h += launchCardHtml(a, label, a.id === choice.current, offSuffix, icons);
     }
     h += '</div></section>';
   }
