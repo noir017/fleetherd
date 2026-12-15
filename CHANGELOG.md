@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.89.4] - 2026-12-15
+
 ### Fixed
 
 - **A sub-agent that hands work to sub-agents of its own reports the result upward.** Its parent
