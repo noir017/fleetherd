@@ -224,6 +224,10 @@ turns the person in the conversation sees nothing of it.
   stopping is kept the same way. A permission or question card the agent is waiting on is put up
   again by the next gateway, and only the answer given there reaches the agent. A `/btw` side
   question in progress is ended, and says so.
+- An agent that started [sub-agents](sub-agents.md) is still told about them: a sub-agent whose turn
+  the restart carried on reports to it when that turn ends, a batch started together still reports
+  together, and an update that was waiting to be sent — for the agent to finish its own turn, or for
+  its usage limit to lift — is sent by the next gateway.
 - So the gateway does not wait for any of that when it is stopped with SIGTERM, as a container is
   ([Updating](docker.md#updating)): it restarts at once. What it still waits for is what cannot go
   on without this process — an agent on the gateway's own machine, a scheduled bash command running
@@ -243,7 +247,8 @@ turns the person in the conversation sees nothing of it.
 
 What passes from one gateway process to the next is written to `handover.json` in the config
 directory, owner-only, and deleted by the process that reads it. It holds each agent's token —
-what its reverse commands are accepted on — and the messages carried over.
+what its reverse commands are accepted on — the messages carried over, and what the agents that
+started sub-agents are still to be told.
 
 ## When a host is offline
 

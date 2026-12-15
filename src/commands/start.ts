@@ -120,7 +120,7 @@ export async function runStart(): Promise<void> {
     );
   }
   const daemon = new Daemon(cfg, platforms, agents, socket, store, workdirUsage, schedules, openHistory(locale));
-  if (handover) daemon.expectHandover(handover.conversations, handover.inbox);
+  if (handover) daemon.expectHandover(handover.conversations, handover.inbox, handover.delegation);
   daemon.renderToolsWith((action, data) => {
     const out = renderResult(action, data);
     return [out.stdout, out.stderr].filter(Boolean).join('\n');

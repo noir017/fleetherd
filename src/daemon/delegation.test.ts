@@ -25,6 +25,7 @@ import {
   CARD_SAID_CHARS,
   Delegation,
   PROPOSAL_GATHER_MS,
+  type CarriedDelegation,
   type DelegationDeps,
   type TopicAt,
 } from './delegation.js';
@@ -3375,5 +3376,145 @@ describe('Delegation: persisted review loops across restarts', () => {
     const persisted = JSON.parse(fs.readFileSync(loopsFile, 'utf8')) as { loops: unknown[] };
     expect(persisted.loops).toEqual([]);
     d.dispose();
+  });
+});
+
+describe('Delegation: across a restart that hands the agents over', () => {
+  const C1 = 'web#main#c1000000';
+  const C2 = 'web#main#c2000000';
+  const C3 = 'web#main#c3000000';
+
+  const started = async (r: ReturnType<typeof rig>, texts: string[]): Promise<void> => {
+    for (const text of texts) await r.d.handle(P, task('cc', text));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+  };
+  const working = (r: ReturnType<typeof rig>, ...keys: string[]) => keys.forEach((k) => r.busy.add(k));
+  const done = (r: ReturnType<typeof rig>, key: string, reply: string): void => {
+    r.busy.delete(key);
+    r.replies.set(key, reply);
+    r.activity.set(key, { outcome: { kind: 'done', at: 5, line: reply } });
+    r.d.childChanged(key);
+    r.clock.advance(CARD_DELAY_MS);
+  };
+  const prompts = (r: ReturnType<typeof rig>) => r.calls.filter(([c]) => c === 'prompt').map(([, v]) => (v as { prompt: string }).prompt);
+  /** The old process carries, through JSON as handover.json does; the next one, over the same platform and registry, restores. */
+  const restart = (r: ReturnType<typeof rig>, carry = true): void => {
+    const carried = r.d.carry();
+    r.d.dispose();
+    r.d = new Delegation(r.deps);
+    if (carry && carried) r.d.restore(JSON.parse(JSON.stringify(carried)) as CarriedDelegation);
+  };
+
+  it('tells the parent when a turn it handed out ends in the next process — which a crash still loses', async () => {
+    // 2026-12-15: four sub-agents finished after an update, and no parent heard of it.
+    const r = rig();
+    await started(r, ['a']);
+    working(r, C1);
+    restart(r);
+    done(r, C1, 'Finished after the restart.');
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('reply: Finished after the restart.');
+
+    const crashed = rig();
+    await started(crashed, ['a']);
+    working(crashed, C1);
+    restart(crashed, false);
+    done(crashed, C1, 'Nobody hears this.');
+    expect(prompts(crashed)).toEqual([]);
+  });
+
+  it('keeps a batch: a part that ended before the restart goes on one card with the rest', async () => {
+    const r = rig();
+    await started(r, ['a', 'b', 'c']);
+    working(r, C1, C2, C3);
+    done(r, C1, 'A done.');
+    restart(r);
+    done(r, C2, 'B done.');
+    expect(prompts(r)).toEqual([]);
+    done(r, C3, 'C done.');
+    expect(prompts(r)).toHaveLength(1);
+    for (const reply of ['A done.', 'B done.', 'C done.']) expect(prompts(r)[0]).toContain(`reply: ${reply}`);
+  });
+
+  it('waits out only what was left of BATCH_HOLD_MS', async () => {
+    const r = rig();
+    await started(r, ['a', 'b']);
+    working(r, C1, C2);
+    done(r, C1, 'A done.');
+    r.clock.advance(BATCH_HOLD_MS / 2);
+    restart(r);
+    r.clock.advance(BATCH_HOLD_MS / 2 - 1);
+    expect(prompts(r)).toEqual([]);
+    r.clock.advance(1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('reply: A done.');
+  });
+
+  it('sends a card that was gathering while the parent was busy, and leaves off what the parent had read', async () => {
+    const r = rig();
+    await started(r, ['a', 'b']);
+    working(r, C1, C2, P);
+    const turns = new Map<string, number>();
+    for (const [key, reply] of [[C1, 'A done.'], [C2, 'B done.']] as const) {
+      turns.set(key, seedTurn(r.history, key, [{ role: 'user', text: 'go' }, { role: 'agent', text: reply }]));
+      done(r, key, reply);
+    }
+    const replyOf = r.registry.replyOf;
+    r.registry.replyOf = (k: string) => {
+      const got = replyOf(k);
+      return got && turns.has(k) ? { ...got, turn: turns.get(k) } : got;
+    };
+    await r.d.handle(P, { kind: 'task-read', topic: 'c1000000', reply: true });
+    restart(r);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toEqual([]);
+    r.busy.delete(P);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('reply: B done.');
+    expect(prompts(r)[0]).not.toContain('A done.');
+  });
+
+  it('sends a card held for a usage limit, which the next process does not know of', async () => {
+    const r = rig();
+    await started(r, ['a']);
+    r.cooling.add('cc');
+    r.failures.set(C1, 'All credentials for model opus are cooling down');
+    r.activity.set(C1, { outcome: { kind: 'failed', at: 5, line: 'All credentials…', reason: 'limit' } });
+    r.d.childChanged(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toEqual([]);
+    r.cooling.delete('cc');
+    restart(r);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('failure: All credentials for model opus are cooling down');
+  });
+
+  it('keeps what the person wrote in the topic for the card from that topic', async () => {
+    const r = rig();
+    await started(r, ['a', 'b']);
+    working(r, C1, C2);
+    r.d.personWrote(C1, { text: 'use the other API', attachments: [], turn: 2 });
+    restart(r);
+    done(r, C1, 'Switched.');
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('use the other API');
+  });
+
+  it('carries nothing when nothing is owed, and never which agents the person confirmed', async () => {
+    expect(rig().d.carry()).toBeUndefined();
+    const r = rig();
+    r.deps.config.delegation.confirm = 'first';
+    await started(r, ['first']);
+    expect(r.cards).toHaveLength(1);
+    restart(r);
+    await r.d.handle(P, task('cc', 'after restart'));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    expect(r.cards).toHaveLength(2);
   });
 });
