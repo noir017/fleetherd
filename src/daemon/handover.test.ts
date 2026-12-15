@@ -38,6 +38,24 @@ describe('handover.json', () => {
     expect(takeHandover(dir, 'g0123456789ab', 1_000_500)).toBeUndefined();
   });
 
+  it('carries what the parents are owed, and keeps it when the hosts have stopped waiting', () => {
+    const at = { platform: 'web', address: { channel: 'main', thread: 'p1' } };
+    const delegation = {
+      owed: ['web#main#c1'],
+      said: [{ id: 'web#main#c1', said: { text: 'use the other API', total: 17, attachments: [], moreAttachments: 0, turns: [2], unnumbered: false } }],
+      readTurn: [{ id: 'web#main#c2', turn: 4 }],
+      updates: [{ key: 'web#main#p1', at, children: ['web#main#c2'], fromLoop: [] }],
+      batches: [{ key: 'web#main#p1', at, startedAt: 5, members: ['web#main#c1', 'web#main#c2'], held: ['web#main#c2'], heldSince: 9 }],
+    };
+    const dir = makeTempDir('fh-handover-');
+    writeHandover(dir, handover({ delegation }));
+    expect(takeHandover(dir, 'g0123456789ab', 1_000_500)?.delegation).toEqual(delegation);
+    writeHandover(dir, handover({ delegation }));
+    expect(takeHandover(dir, 'g0123456789ab', 1_000_000 + HANDOVER_WAIT_MS + 1)).toMatchObject({ hosts: {}, conversations: [], delegation });
+    writeHandover(dir, handover({ delegation: { ...delegation, owed: [1] } as unknown as Handover['delegation'] }));
+    expect(takeHandover(dir, 'g0123456789ab', 1_000_500)).toBeUndefined();
+  });
+
   it('is ignored — and still removed — when it is another gateway\'s, too old, or not a handover', () => {
     const dir = makeTempDir('fh-handover-');
     writeHandover(dir, handover());

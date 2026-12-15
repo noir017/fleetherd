@@ -72,7 +72,7 @@ import { attachWorkbench } from './workbench-wiring.js';
 import { SkillsRepo, prepareSkillsRepo, skillsRemoteOf } from './skills-repo.js';
 import { SkillLibrary } from './skill-library.js';
 import { CrossSessionGuard } from './cross-session.js';
-import { Delegation, type ExternalOwner } from './delegation.js';
+import { Delegation, type CarriedDelegation, type ExternalOwner } from './delegation.js';
 import { commandSurface } from './delegation-surface.js';
 import { ExternalCalls } from './external-calls.js';
 import { ExternalMcp } from './external-mcp.js';
@@ -165,6 +165,8 @@ export class Daemon {
   private handedOver: readonly HandedOverConversation[] = [];
   /** What it was sent that no agent had yet, for run() to deliver (expectHandover). */
   private inbox: readonly CarriedConversation[] = [];
+  /** What the parents were still owed about their sub-agents, for run() to restore (expectHandover). */
+  private carriedDelegation: CarriedDelegation | undefined;
   private readonly clock: { now(): number; schedule(fn: () => void, ms: number): () => void };
   private readonly platforms: Map<string, PlatformAdapter>;
   private readonly pacer: OutboundPacer;
@@ -489,6 +491,11 @@ export class Daemon {
     await this.externalMcp
       .configure()
       .catch((e: Error) => console.error(`[external-mcp] ⚠️  not listening: ${e.message}`));
+    // Before the turns cut off or carried on are dealt with: how they end is what the parents are owed.
+    if (this.carriedDelegation) {
+      this.delegation.restore(this.carriedDelegation);
+      this.carriedDelegation = undefined;
+    }
     // After platforms and IPC are up: notices need adapters, and scheduled continues need working reverse commands.
     const interrupted = this.registry.recoverInterruptedTurns();
     if (interrupted > 0) console.log(`[daemon] ${interrupted} turn(s) were cut off by the last shutdown`);
@@ -624,9 +631,14 @@ export class Daemon {
   }
 
   /** Before run(): the conversations the previous gateway process left running (handover.ts). */
-  expectHandover(conversations: readonly HandedOverConversation[], inbox: readonly CarriedConversation[] = []): void {
+  expectHandover(
+    conversations: readonly HandedOverConversation[],
+    inbox: readonly CarriedConversation[] = [],
+    delegation?: CarriedDelegation
+  ): void {
     this.handedOver = conversations;
     this.inbox = inbox;
+    this.carriedDelegation = delegation;
   }
 
   async stop(): Promise<void> {
@@ -667,13 +679,14 @@ export class Daemon {
     this.voice.dispose();
     // Clear pending asks after IPC/platforms stop and resolve null so blocked CLI callers do not hang forever.
     this.menus.clearAsks();
+    const owed = this.handOverOnStop ? this.delegation.carry() : undefined;
     this.delegation.dispose();
     this.registry.dispose();
     // Close history after registry.dispose() so unwinding turns flush their last row and SQLite WAL closes cleanly.
     this.history?.close();
     // Every host was told to hold its frames: closed by handing over, which sees them out, even
     // with nothing to keep.
-    if (this.handOverOnStop) await this.handOver(handed, inbox);
+    if (this.handOverOnStop) await this.handOver(handed, inbox, owed);
     // Give stop signals sent to remote agents a short window to flush before closing SSH connections.
     await remoteHosts.flushAll(2_000);
     remoteHosts.closeAll();
@@ -689,7 +702,7 @@ export class Daemon {
   }
 
   /** Leave `handed` running on their hosts for the next gateway process (handover.ts). */
-  private async handOver(handed: HandedOverConversation[], inbox: CarriedConversation[]): Promise<void> {
+  private async handOver(handed: HandedOverConversation[], inbox: CarriedConversation[], delegation?: CarriedDelegation): Promise<void> {
     const tokens = new Set(handed.map((h) => h.token));
     const hosts = await remoteHosts.handOverAll(
       (hostId) => ({
@@ -699,11 +712,20 @@ export class Daemon {
       HANDOVER_WAIT_MS
     );
     const conversations = handed.filter((h) => hosts[h.agent.hostId]?.state.children.some((c) => c.id === h.agent.childId));
-    if (conversations.length === 0 && inbox.length === 0) return;
+    if (conversations.length === 0 && inbox.length === 0 && !delegation) return;
     try {
-      writeHandover(configDir(), { v: 1, at: Date.now(), ns: gatewayNamespace(), hosts, conversations, ...(inbox.length > 0 ? { inbox } : {}) });
+      writeHandover(configDir(), {
+        v: 1,
+        at: Date.now(),
+        ns: gatewayNamespace(),
+        hosts,
+        conversations,
+        ...(inbox.length > 0 ? { inbox } : {}),
+        ...(delegation ? { delegation } : {}),
+      });
       console.log(`[handover] left ${conversations.length} agent(s) running for the next gateway process`);
       if (inbox.length > 0) console.log(`[handover] carried over what ${inbox.length} conversation(s) were sent and no agent had yet`);
+      if (delegation) console.log(`[handover] carried over what ${delegation.owed.length} sub-agent turn(s) are owed to a parent`);
     } catch (e) {
       // Nobody will resume them; each host stops them once the handover runs out.
       console.error(`[handover] could not be written: ${(e as Error).message}`);

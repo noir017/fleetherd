@@ -442,7 +442,7 @@ interface CardEntry {
  * message, in order, as the agent read them. Bounded like a kept reply — the head the card can show
  * and the whole length — because nothing else bounds what a person may paste.
  */
-interface Said {
+export interface Said {
   text: string;
   total: number;
   /** Attachment names, the first SAID_ATTACHMENTS_SHOWN of them; `moreAttachments` counts the rest. */
@@ -464,8 +464,32 @@ interface Batch {
   /** Members (or their reviewers) whose turn ended normally, waiting for the rest. */
   held: Set<ConversationId>;
   cancelHold?: () => void;
+  /** When `cancelHold` was armed: a restart re-arms it for what is left of BATCH_HOLD_MS. */
+  heldSince?: number;
   /** BATCH_HOLD_MS ran out with members still at work: what is held goes, and the batch is over. */
   expired?: boolean;
+}
+
+/**
+ * What the parents are still owed when the gateway restarts, carried to the next process in its
+ * handover (handover.ts): the turns a restart hands over end there, and without this their ends were
+ * nobody's news. Cards held for a usage limit travel as cards to send, since the limit is this
+ * process's to know. `confirmedOnce` is never in it: a restart asks again (security invariant 6).
+ */
+export interface CarriedDelegation {
+  owed: ConversationId[];
+  said: Array<{ id: ConversationId; said: Said }>;
+  readTurn: Array<{ id: ConversationId; turn: number }>;
+  updates: Array<{ key: ConversationId; at: TopicAt; children: ConversationId[]; fromLoop: ConversationId[] }>;
+  batches: Array<{
+    key: ConversationId;
+    at: TopicAt;
+    startedAt: number;
+    members: ConversationId[];
+    held: ConversationId[];
+    heldSince?: number;
+    expired?: true;
+  }>;
 }
 
 type TaskAction = Extract<IpcAction, { kind: `task-${string}` }>;
@@ -526,9 +550,9 @@ export class Delegation {
    * a parent that never hears the person redirect its sub-agent goes on to summarise, review or redo
    * work from a reply the person already corrected.
    *
-   * In memory only — a turn a restart cuts off is reported as failed in its own topic (TurnOutcomes),
-   * not to the parent. What the person writes after a restart is reported as before: the relation
-   * is the platform's record, not this set.
+   * A restart carries it to the next process (`carry`), where a turn handed over ends and a turn cut
+   * off fails; a crash loses it. What the person writes after a restart is reported either way: the
+   * relation is the platform's record, not this set.
    */
   private readonly owed = new Set<ConversationId>();
   /**
@@ -541,8 +565,8 @@ export class Delegation {
   private readonly said = new Map<ConversationId, Said>();
   /**
    * Batches still open, per conversation that started them, oldest first; the last one is what a
-   * part started within BATCH_WINDOW_MS joins. In memory only: after a restart every end goes as it
-   * comes, which is what it did before batches.
+   * part started within BATCH_WINDOW_MS joins. Carried by a restart like `owed`; after a crash every
+   * end goes as it comes, which is what it did before batches.
    */
   private readonly batches = new Map<ConversationId, Batch[]>();
   /** The open batch each sub-agent topic belongs to. */
@@ -588,6 +612,52 @@ export class Delegation {
       this.worktreeSweepCancel = undefined;
       void this.sweepWorktrees().finally(() => this.scheduleWorktreeSweep());
     }, WORKTREE_SWEEP_MS);
+  }
+
+  /** A restart, before `dispose`: what the next process is to keep telling the parents. */
+  carry(): CarriedDelegation | undefined {
+    const updates = [...this.updates].map(([key, u]) => ({ key, at: u.at, children: [...u.children], fromLoop: [...u.fromLoop] }));
+    for (const [key, h] of this.held) updates.push({ key, at: h.at, children: [...h.children], fromLoop: [] });
+    const batches = [...this.batches.values()].flat().map((b) => ({
+      key: b.key,
+      at: b.at,
+      startedAt: b.startedAt,
+      members: [...b.members],
+      held: [...b.held],
+      ...(b.cancelHold && b.heldSince !== undefined ? { heldSince: b.heldSince } : {}),
+      ...(b.expired ? { expired: true as const } : {}),
+    }));
+    const carried: CarriedDelegation = {
+      owed: [...this.owed],
+      said: [...this.said].map(([id, said]) => ({ id, said })),
+      readTurn: [...this.readTurn].map(([id, turn]) => ({ id, turn })),
+      updates,
+      batches,
+    };
+    return Object.values(carried).some((list) => list.length > 0) ? carried : undefined;
+  }
+
+  /** The next process, once the platforms are up and before any carried turn can end: `carry`'s state back. */
+  restore(c: CarriedDelegation): void {
+    for (const id of c.owed) this.owed.add(id);
+    for (const { id, said } of c.said) this.said.set(id, said);
+    for (const { id, turn } of c.readTurn) this.markRead(id, [turn]);
+    const now = this.deps.clock.now();
+    for (const cb of c.batches) {
+      const b: Batch = { key: cb.key, at: cb.at, startedAt: cb.startedAt, members: new Set(), held: new Set(cb.held), ...(cb.expired ? { expired: true } : {}) };
+      for (const m of cb.members) this.joinBatch(b, m);
+      if (b.held.size === 0) continue;
+      if (!b.expired) this.armHold(b, cb.heldSince ?? now);
+      // Its last members may have ended in the meantime: looked at again like any end.
+      this.queueUpdates(b.key, [], b.at);
+    }
+    for (const u of c.updates) {
+      this.queueUpdates(u.key, u.children.filter((id) => !u.fromLoop.includes(id)), u.at);
+      if (u.fromLoop.length > 0) this.queueUpdates(u.key, u.fromLoop, u.at, true);
+    }
+    console.log(
+      `[handover] sub-agent reports: ${c.owed.length} turn(s) owed to a parent, ${c.updates.length} card(s) to send, ${c.batches.length} batch(es) kept`
+    );
   }
 
   /** Shutdown: drop what is gathering, and take every card off the screen. */
@@ -1921,12 +1991,18 @@ export class Delegation {
 
   private holdInBatch(b: Batch, id: ConversationId): void {
     b.held.add(id);
-    b.cancelHold ??= this.deps.clock.schedule(() => {
+    if (!b.cancelHold) this.armHold(b, this.deps.clock.now());
+  }
+
+  /** BATCH_HOLD_MS from `since`, which is earlier than now only for a hold a restart carried. */
+  private armHold(b: Batch, since: number): void {
+    b.heldSince = since;
+    b.cancelHold = this.deps.clock.schedule(() => {
       b.cancelHold = undefined;
       b.expired = true;
       console.log(`[delegation] ${b.key}: ${b.held.size} update(s) waited ${BATCH_HOLD_MS / 60_000} min for the rest of their batch; sending them`);
       this.queueUpdates(b.key, [], b.at);
-    }, BATCH_HOLD_MS);
+    }, Math.max(0, since + BATCH_HOLD_MS - this.deps.clock.now()));
   }
 
   private dissolve(b: Batch): void {

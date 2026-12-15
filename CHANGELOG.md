@@ -5,6 +5,20 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **An agent that started sub-agents is told about them across a restart.** Since 3.88.0 a
+  sub-agent's turn goes on through an update, but what its parent was owed did not: which turns it
+  was waiting to hear about lived only in the stopping process, so the turn ended in the next one
+  and nobody was told — on 2026-12-15, five sub-agents finished after two updates and their parents
+  sat waiting until the person asked them. The stopping gateway now hands that over with its agents:
+  which sub-agent turns a parent is owed, a batch started together (which still reports together,
+  with what is left of its wait), an update waiting for the parent to finish its own turn or for its
+  usage limit to lift (sent by the next gateway), what the person wrote in a sub-agent's topic and
+  no update has carried yet, and which results the parent already read. A crash still loses it.
+  Which agents the person confirmed under `delegation.confirm: first` is not carried: a restart asks
+  again, as before.
+
 ## [3.89.2] - 2026-12-15
 
 ### Fixed
