@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.89.3] - 2026-12-15
+
 ### Fixed
 
 - **An agent that started sub-agents is told about them across a restart.** Since 3.88.0 a
