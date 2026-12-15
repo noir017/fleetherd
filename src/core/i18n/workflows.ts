@@ -169,7 +169,7 @@ const en = {
   'delegation.started.failedDirect':
     '**{asker} could not start the sub-agent** — no confirmation is asked here, so it was tried at once:',
   'delegation.started.confirmFooterFirst':
-    'Here confirmation is asked once per agent in each conversation; `/setting delegation on` asks every time.',
+    'Here confirmation is asked once per agent in each conversation and the sub-agents under it; `/setting delegation on` asks every time.',
   'delegation.started.confirmFooterOther': '`/setting delegation on` makes new sub-tasks wait for Start again.',
   'delegation.stop.by': '⏹ Stopped by {by} in [{title}](?t={thread}).',
   'delegation.stop.withSlash': '⏹ Stopped with /stop in [{title}](?t={thread}).',
@@ -361,7 +361,7 @@ const zhCN: DictOf<typeof en> = {
   'delegation.started.failedDirect':
     '**{asker} 未能启动子 Agent** — 当前无需确认，已直接尝试启动：',
   'delegation.started.confirmFooterFirst':
-    '当前设置下每个会话中每个 Agent 仅首次询问确认；`/setting delegation on` 可设为每次均询问。',
+    '当前设置下每个会话（连同其下的子代理）中每个 Agent 仅首次询问确认；`/setting delegation on` 可设为每次均询问。',
   'delegation.started.confirmFooterOther': '`/setting delegation on` 可让新的子任务再次等待点击“启动”。',
   'delegation.stop.by': '⏹ 已由 {by} 在 [{title}](?t={thread}) 中停止。',
   'delegation.stop.withSlash': '⏹ 已通过 /stop 在 [{title}](?t={thread}) 中停止。',

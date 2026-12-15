@@ -5,6 +5,25 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A sub-agent that hands work to sub-agents of its own reports the result upward.** Its parent
+  heard only of the turns it handed out, so a part that went on in the turns its own parts' news
+  woke it into finished without anyone above being told: on 2026-12-15 a novel's chapter
+  coordinators each ran writing, two reviews and a rewrite through sub-agents of their own, and the
+  conversation above heard only that the writer had been proposed — the person had to tell it every
+  chapter was done. A turn an update card wakes in a sub-agent's topic is now its parent's news too.
+
+### Changed
+
+- **`/setting delegation first` and `off` reach the sub-agents a conversation opens.** Until now a
+  sub-agent's own topic asked every time whatever the tier, so a three-level tree (a coordinator per
+  part, handing out its own writing and reviews) put a card in every coordinator's topic even with
+  confirmation off. The relaxed tiers now apply in the person's conversation and the sub-agents it
+  opens; a sub-agent of a sub-agent still asks every time, so a chain of agents still stops at a
+  tap. Under `first`, a confirmation now holds for the whole tree: an agent confirmed at the top, or
+  in any sub-agent topic under it, starts at once anywhere in that tree.
+
 ## [3.89.3] - 2026-12-15
 
 ### Fixed

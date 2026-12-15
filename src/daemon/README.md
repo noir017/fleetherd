@@ -982,14 +982,16 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
   re-proposal that follows starts a fresh card rather than appending to the one it means to replace.
   A newer card aborts the one on screen (`signal`). With `delegation.confirm: 'first'`, only an
   agent's first sub-task in a conversation goes on that card; a confirmed Start records the agents
-  it covered (`confirmedOnce`, in memory and per proposing conversation), and later `task-new` calls
-  for them open at once and queue the record card. A change of tier clears that record — the
+  it covered (`confirmedOnce`, in memory and per tree of topics, keyed by its top conversation —
+  `rootOf`), and later `task-new` calls for them anywhere in that tree open at once and queue the
+  record card. A change of tier clears that record — the
   settings store calls `forgetConfirmations` on a `/setting` write, and `propose` compares the tier
   so a `/reload` is noticed too. With `delegation.confirm: false`, `task-new` opens
   every part at once (so its answer can say it is running) and queues the same list as a card without
   buttons, gathered the same way and never dropped by a message from the person. The `'first'` and
-  `false` tiers apply only in a conversation with no parent: a sub-agent's own topic still puts up
-  the confirmation card, so an agent cannot chain more agents without a tap. `task-new` without `--agent` uses the asking
+  `false` tiers apply in a conversation with no parent and in the topics it opened (`SWITCH_DEPTH`
+  = 2): a topic two levels down or deeper still puts up the confirmation card, so a chain of agents
+  cannot grow without a tap. `task-new` without `--agent` uses the asking
   conversation's own agent, and `task-agents` lists that agent first.
   `task-new --model` is checked against the agent's list when proposed (`scheduledModelProblem`,
   the check `schedule add --model` uses), and applied by `openTask` before the first turn
@@ -1027,8 +1029,10 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
   active loops so post-restart turns still advance the loop).
 - A conversation acts only on topics it opened (`Delegation.child` checks `parentOf`).
 - Updates come back through `childChanged` — TurnOutcomes' `onNeedsPerson`, and a sub-agent's ask —
-  for turns the parent is owed (`owed`, in memory): one it handed out (task-new, task-send), or one
-  the person started or joined by writing in the sub-agent's topic. The second kind was added on
+  for turns the parent is owed (`owed`, in memory): one it handed out (task-new, task-send), one
+  the person started or joined by writing in the sub-agent's topic, or one an update card about the
+  sub-agent's own sub-agents woke in it (`tell` marks it; since 2026-12-15 — without it a part
+  carrying its parent's job through parts of its own ended without the parent hearing). The second kind was added on
   2026-11-06; before that a person's turn there was theirs alone, and the parent kept acting on a
   reply the person had since corrected. TurnRunner reports the person's own messages of a batch —
   never a gateway sender's — through `recordPersonWords` at turn start, and again when `steer`

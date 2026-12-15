@@ -809,20 +809,28 @@ describe('Delegation: with confirmation off', () => {
     expect(card.text).toContain('no directory nowhere');
   });
 
-  it("still asks the person inside a sub-agent's own topic, so agents cannot chain without a tap", async () => {
+  it('starts at once in a sub-agent\'s own topic too, and asks two levels down, so a chain stops at a tap', async () => {
     const r = rig();
     r.deps.config.delegation.confirm = false;
     const child = 'web#main#d0000000';
     r.parents.set(child, P); // the platform says this topic was opened under the person's topic
     r.bound.set(child, 'cc');
-    const res = (await r.d.handle(child, task('cx', 'dig deeper'))) as TaskNewResult;
-    // The switch is the person's, not an agent's: a conversation with a parent still asks.
-    expect(r.calls.filter(([c]) => c === 'openTask')).toEqual([]);
-    expect(res.result).toContain('Nothing starts until they confirm');
+    const started = (await r.d.handle(child, task('cx', 'write it'))) as TaskNewResult;
+    expect(started.result).toContain('running now');
+    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
+
+    // A part of a part: the switch does not reach it.
+    const grandchild = 'web#main#e0000000';
+    r.parents.set(grandchild, child);
+    r.bound.set(grandchild, 'cx');
+    const asked = (await r.d.handle(grandchild, task('cc', 'dig deeper'))) as TaskNewResult;
+    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
+    expect(asked.result).toContain('Nothing starts until they confirm');
     r.clock.advance(PROPOSAL_GATHER_MS);
     await settle();
     expect(r.cards).toHaveLength(1);
     expect(r.cards[0]!.labels).toEqual(['Start it', 'Cancel']);
+    expect(r.cards[0]!.conversation).toBe(grandchild);
   });
 });
 
@@ -913,7 +921,7 @@ describe('Delegation: confirming each agent only the first time', () => {
     expect(r.calls.filter(([c]) => c === 'openTask')).toEqual([]);
   });
 
-  it("asks every time in a sub-agent's own topic, even for an agent confirmed in its parent", async () => {
+  it('shares a confirmation across the tree, and asks every time two levels down', async () => {
     const r = rig();
     r.deps.config.delegation.confirm = 'first';
     await r.d.handle(P, task('cc', 'first'));
@@ -922,16 +930,37 @@ describe('Delegation: confirming each agent only the first time', () => {
     await settle();
     expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
 
+    // cc was confirmed at the top: a part under it starts cc at once.
     const child = 'web#main#d0000000';
     r.parents.set(child, P);
     r.bound.set(child, 'cc');
-    const res = (await r.d.handle(child, task('cc', 'dig deeper'))) as TaskNewResult;
-    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(1);
-    expect(res.result).toContain('Nothing starts until they confirm');
+    const res = (await r.d.handle(child, task('cc', 'write it'))) as TaskNewResult;
+    expect(res.result).toContain('running now');
+    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(2);
+
+    // cx is new to the tree: asked in the part, and once tapped there, the top starts it at once.
+    await r.d.handle(child, task('cx', 'review it'));
     r.clock.advance(PROPOSAL_GATHER_MS);
     await settle();
+    await settle();
     expect(r.cards).toHaveLength(2);
-    expect(r.cards[1]!.text).toContain('dig deeper');
+    expect(r.cards[1]!.conversation).toBe(child);
+    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(3);
+    const top = (await r.d.handle(P, task('cx', 'review the rest'))) as TaskNewResult;
+    expect(top.result).toContain('running now');
+    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(4);
+
+    // Two levels down, confirmed or not, it asks.
+    const grandchild = 'web#main#e0000000';
+    r.parents.set(grandchild, child);
+    r.bound.set(grandchild, 'cc');
+    const asked = (await r.d.handle(grandchild, task('cc', 'dig deeper'))) as TaskNewResult;
+    expect(asked.result).toContain('Nothing starts until they confirm');
+    expect(r.calls.filter(([c]) => c === 'openTask')).toHaveLength(4);
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    expect(r.cards).toHaveLength(3);
+    expect(r.cards[2]!.text).toContain('dig deeper');
   });
 
   it('forgets every confirmation when the tier changes, even if it changes back', async () => {
@@ -2046,6 +2075,52 @@ describe('Delegation: [sub-agent updates]', () => {
     r.busy.add('web#main#c1000000');
     r.clock.advance(CARD_DELAY_MS);
     expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);
+  });
+});
+
+describe('Delegation: a sub-agent with sub-agents of its own', () => {
+  const C = 'web#main#c1000000';
+  const G = 'web#main#c2000000';
+  const prompts = (r: ReturnType<typeof rig>) =>
+    r.calls.filter(([c]) => c === 'prompt').map(([, o]) => o as { key: string; prompt: string });
+  const ends = (r: ReturnType<typeof rig>, key: string, reply: string): void => {
+    r.activity.set(key, { outcome: { kind: 'done', at: 9, line: reply } });
+    r.replies.set(key, reply);
+    r.d.childChanged(key);
+  };
+
+  it('tells the top about every turn its part ends after news from the part\'s own parts', async () => {
+    // 2026-12-15: chapter coordinators handed writing and reviews to parts of their own, and the
+    // conversation above heard of each coordinator's first turn only — never that the chapter was done.
+    const r = rig();
+    await r.d.handle(P, task('cc', 'run chapter 14'));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+    ends(r, C, 'Writer proposed.');
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r).map((p) => p.key)).toEqual([P]);
+
+    await r.d.handle(C, task('cx', 'write chapter 14'));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+    expect(r.parents.get(G)).toBe(C);
+    ends(r, G, 'Chapter written.');
+    r.clock.advance(CARD_DELAY_MS);
+    // The writer's end goes to the coordinator only, never past it.
+    expect(prompts(r).map((p) => p.key)).toEqual([P, C]);
+
+    // The turn that card woke in the coordinator ends: the top hears of it.
+    ends(r, C, 'Chapter 14 done.');
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r).map((p) => p.key)).toEqual([P, C, P]);
+    expect(prompts(r)[2]!.prompt).toContain('reply: Chapter 14 done.');
+
+    // And a turn of the coordinator nothing woke it into is still nobody's news.
+    ends(r, C, 'Tidied up on my own.');
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(3);
   });
 });
 
