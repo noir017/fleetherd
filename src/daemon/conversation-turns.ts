@@ -1014,8 +1014,9 @@ export class ConversationTurns {
         };
       },
       // A connect agent's service kept the turn through the restart: pick it up rather than ask.
+      // laneFor, not laneOf: a fresh process has no lane in memory before the conversation's first turn.
       (id, agentId) => {
-        const lane = this.ctx.laneOf(id);
+        const lane = this.ctx.laneFor(id);
         if (!findAgent(this.ctx.config, agentId)?.connect || !lane) return false;
         this.enqueueReconnect(id, lane.platformId, lane.address, agentId);
         return true;
