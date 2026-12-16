@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.90.0] - 2026-12-16
+
 ### Added
 
 - **Configurable Web UI topic ceiling (`platforms.<id>.maxTopics`).** The topic limit was
