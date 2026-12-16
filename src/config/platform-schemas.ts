@@ -192,6 +192,10 @@ export const DingtalkConfigSchema = z.object({
  * platform's webhook, so four of its fields are security decisions rather than connection
  * details, and all four are documented where the operator will read them.
  */
+export const DEFAULT_WEBUI_MAX_TOPICS = 200;
+export const MIN_WEBUI_MAX_TOPICS = 10;
+export const MAX_WEBUI_MAX_TOPICS = 2000;
+
 export const WebuiConfigSchema = z.object({
   type: z.literal('webui'),
   /**
@@ -222,6 +226,12 @@ export const WebuiConfigSchema = z.object({
    * someone glances past and one they ask about. The default says nothing.
    */
   title: z.string().default('Chat'),
+  maxTopics: z
+    .number()
+    .int()
+    .min(MIN_WEBUI_MAX_TOPICS)
+    .max(MAX_WEBUI_MAX_TOPICS)
+    .default(DEFAULT_WEBUI_MAX_TOPICS),
   /**
    * Single sign-on: let an identity-aware proxy in front decide who gets in.
    *

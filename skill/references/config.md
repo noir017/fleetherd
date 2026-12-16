@@ -129,6 +129,7 @@ token: <shared secret the login page asks for>   # required
 host: 0.0.0.0             # default; 127.0.0.1 keeps it to an SSH tunnel
 port: 8787                # default
 title: Chat               # default; the browser tab's title
+maxTopics: 200            # default (10–2000); oldest unstarred topic is evicted past this
 sso:                      # optional: identity-aware proxy JWT auth (Cloudflare Access / Teleport)
   header: Cf-Access-Jwt-Assertion   # default (Teleport: Teleport-Jwt-Assertion)
   cookie: CF_Authorization          # optional fallback cookie (recommended for WS terminal)

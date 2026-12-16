@@ -157,7 +157,7 @@ import type {
 } from './protocol.js';
 import { readableKind } from './reading.js';
 import type { TerminalSessions } from './terminal-sessions.js';
-import { MAX_TOPICS, TopicStore, type Topic } from './topics.js';
+import { TopicStore, type Topic } from './topics.js';
 
 /** A `platforms.<id>` entry of type `webui`, plus its map key. */
 export type WebuiInstance = WebuiPlatformConfig & { id: string };
@@ -787,7 +787,7 @@ export class WebRoom {
       // No `[webui]` prefix, unlike the store's own refusal: this sentence is shown to the operator
       // as it is (server.ts → the page's alert), and the server's log line adds the prefix.
       throw new Error(
-        `every one of the ${MAX_TOPICS} topics is starred or in use; unstar or delete one before opening another`
+        `every one of the ${this.topics.maxTopics} topics is starred or in use; unstar or delete one before opening another`
       );
     }
     this.disposeRoom(victim.id);
@@ -798,7 +798,7 @@ export class WebRoom {
     // stays in conversations.json (as it does for a ×), so this line is how its session id can
     // still be found by hand.
     console.log(
-      `[webui] topic limit (${MAX_TOPICS}) reached: evicted ${victim.id} "${victim.title}", last active ${new Date(victim.lastAt).toISOString()}`
+      `[webui] topic limit (${this.topics.maxTopics}) reached: evicted ${victim.id} "${victim.title}", last active ${new Date(victim.lastAt).toISOString()}`
     );
   }
 

@@ -15,6 +15,7 @@ platforms:
     host: 0.0.0.0             # 默认；想只走 SSH 隧道就填 127.0.0.1
     port: 8787                # 默认
     title: Chat               # 默认；浏览器标签页标题
+    maxTopics: 200            # 默认（10–2000）；超出后自动淘汰最久未活跃的非星标话题
 
 access:
   allowFrom: ["web:owner"]    # 身份恒为 <实例 id>:owner

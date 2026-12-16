@@ -25,6 +25,7 @@
  */
 import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { DEFAULT_WEBUI_MAX_TOPICS } from '../../config/platform-schemas.js';
 import type { TopicStage, TurnOutcome } from '../../types.js';
 
 /** One topic, as the page lists it. */
@@ -191,7 +192,7 @@ export interface Topic {
  * The switcher finds topics by pin, star and "needs you" ordering rather than raw glance scan,
  * so the ceiling only exists to prevent unbounded growth. Raised to 200 (2026-11-05).
  */
-export const MAX_TOPICS = 200;
+export const MAX_TOPICS = DEFAULT_WEBUI_MAX_TOPICS;
 
 /** How much of a first message becomes the placeholder name before the harness names it. */
 const SEED_CHARS = 32;
@@ -213,8 +214,13 @@ export class TopicStore {
   private readonly topics = new Map<string, Topic>();
   /** A touch waiting to be written; see `TOUCH_WRITE_MS`. */
   private touched: NodeJS.Timeout | null = null;
+  readonly maxTopics: number;
 
-  constructor(private readonly file: string) {
+  constructor(
+    private readonly file: string,
+    maxTopics = MAX_TOPICS
+  ) {
+    this.maxTopics = maxTopics;
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Record<string, unknown>;
       for (const [id, value] of Object.entries(raw)) {
@@ -271,7 +277,7 @@ export class TopicStore {
 
   /** Whether `create` would refuse, i.e. whether the caller has to make room first. */
   full(): boolean {
-    return this.topics.size >= MAX_TOPICS;
+    return this.topics.size >= this.maxTopics;
   }
 
   /**
@@ -299,7 +305,7 @@ export class TopicStore {
     opts: { scheduled?: boolean; task?: string; forkOf?: string; forkTurn?: number } = {}
   ): Topic {
     if (this.full()) {
-      throw new Error(`[webui] this instance already has ${MAX_TOPICS} topics; close one before opening another`);
+      throw new Error(`[webui] this instance already has ${this.maxTopics} topics; close one before opening another`);
     }
     // Hex, and never a character `formatAddress` gives meaning to: the id travels as the lane
     // half of `main/<id>`, which `parseAddress` splits on `/` and refuses to see twice.

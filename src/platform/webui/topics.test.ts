@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { MAX_TOPICS, TopicStore } from './topics.js';
+import { WebuiConfigSchema } from '../../config/platform-schemas.js';
 
 let dir = '';
 let file = '';
@@ -174,6 +175,18 @@ describe('TopicStore', () => {
     for (let i = 0; i < MAX_TOPICS; i += 1) store.create();
     expect(store.full()).toBe(true);
     expect(() => store.create()).toThrow(/already has 200 topics/);
+  });
+
+  it('honours a custom maxTopics ceiling and validates config bounds', () => {
+    const store = new TopicStore(file, 12);
+    for (let i = 0; i < 12; i += 1) store.create(`t${i}`);
+    expect(store.full()).toBe(true);
+    expect(() => store.create()).toThrow(/already has 12 topics/);
+
+    expect(WebuiConfigSchema.parse({ type: 'webui', token: 'secret' }).maxTopics).toBe(200);
+    expect(WebuiConfigSchema.parse({ type: 'webui', token: 'secret', maxTopics: 1000 }).maxTopics).toBe(1000);
+    expect(() => WebuiConfigSchema.parse({ type: 'webui', token: 'secret', maxTopics: 9 })).toThrow();
+    expect(() => WebuiConfigSchema.parse({ type: 'webui', token: 'secret', maxTopics: 2001 })).toThrow();
   });
 
   it('remembers a star across a restart, and writes nothing for a topic without one', () => {

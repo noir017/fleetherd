@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Configurable Web UI topic ceiling (`platforms.<id>.maxTopics`).** The topic limit was
+  hardcoded at 200, which busy gateways with sub-agents and scheduled sessions filled in a few
+  days. Operators can now raise or lower it per Web UI instance (10–2000, default 200); batch
+  close/kill request validation follows the configurable upper bound.
+
 ## [3.89.4] - 2026-12-15
 
 ### Fixed

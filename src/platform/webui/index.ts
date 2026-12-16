@@ -176,7 +176,7 @@ export interface WebuiAdapterOptions {
 export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterOptions): PlatformAdapter {
   // Per instance rather than one shared file: two web UIs on two ports are two deployments,
   // and merging their topic lists would put one's rooms in the other's switcher.
-  const topics = new TopicStore(path.join(configDir(), `webui-topics-${instance.id}.json`));
+  const topics = new TopicStore(path.join(configDir(), `webui-topics-${instance.id}.json`), instance.maxTopics);
   // The page is never without a room to be in, including on a brand-new install.
   topics.current();
   const room = new WebRoom(instance, topics);

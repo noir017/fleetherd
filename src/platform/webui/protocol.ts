@@ -31,7 +31,8 @@ import type {
   WorkdirScreen,
 } from '../../types.js';
 import { ABSOLUTE_PATH, BOOKMARK_HOST, MAX_BOOKMARK_NAME, MAX_BOOKMARK_PATH } from './bookmarks.js';
-import { MAX_TOPICS, type Topic } from './topics.js';
+import { MAX_WEBUI_MAX_TOPICS } from '../../config/platform-schemas.js';
+import type { Topic } from './topics.js';
 
 /**
  * Hard ceiling on one request body.
@@ -228,7 +229,7 @@ export const ClearTopicsRequestSchema = z.object({}).strict();
  * operator was shown and confirmed, so the server acts on exactly those and never on a scan of its
  * own — bounded by the store's cap, since a topic cannot be listed that the store does not hold.
  */
-export const CloseIdleRequestSchema = z.object({ topics: z.array(TopicId).min(1).max(MAX_TOPICS) }).strict();
+export const CloseIdleRequestSchema = z.object({ topics: z.array(TopicId).min(1).max(MAX_WEBUI_MAX_TOPICS) }).strict();
 /**
  * One background task of one topic: stop it, or read the end of its output. The task id is the
  * harness's own (claude-agent-acp's `asyncTaskId`, a short token); the page sends nothing else —
@@ -247,7 +248,7 @@ export type BackgroundTaskRequest = z.infer<typeof BackgroundTaskRequestSchema>;
  * the page. Bounded by the store's cap, as a topic cannot be listed that the store does not hold.
  */
 export const KillTopicRequestSchema = z
-  .object({ topic: TopicId, topics: z.array(TopicId).min(1).max(MAX_TOPICS) })
+  .object({ topic: TopicId, topics: z.array(TopicId).min(1).max(MAX_WEBUI_MAX_TOPICS) })
   .strict();
 
 /**

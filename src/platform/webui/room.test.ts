@@ -2878,6 +2878,25 @@ describe('WebRoom: a full topic list makes room instead of refusing', () => {
     expect(store.list()).toHaveLength(MAX_TOPICS);
   });
 
+  it('evicts and reports against a custom maxTopics ceiling', () => {
+    const customStore = new TopicStore(path.join(dir, 'custom-topics.json'), 10);
+    const customRoom = new WebRoom(instance(), customStore);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const ids: string[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const t = customStore.create(`t${i}`);
+      customStore.touch(t.id, 100 + i);
+      ids.push(t.id);
+    }
+    customRoom.createTopic('extra');
+    expect(customStore.list()).toHaveLength(10);
+    expect(customStore.has(ids[0]!)).toBe(false);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('topic limit (10) reached'));
+
+    for (const t of customStore.list()) customRoom.starTopic(t.id, true);
+    expect(() => customRoom.createTopic()).toThrow(/every one of the 10 topics is starred or in use/);
+  });
+
   it('announces a star, and refuses one for a topic that does not exist', () => {
     const { room, topic, seen, list } = attached();
     seen.length = 0;
