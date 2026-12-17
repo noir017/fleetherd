@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A new topic's agent chips on a phone are square-cornered again.** 3.89.1 drew them as pills
+  (18px radius), the one control on the page rounded that way; they now take the card radius the
+  desktop's agent cards and the buttons beside them already use.
+
 ## [3.93.0] - 2026-12-17
 
 ### Added

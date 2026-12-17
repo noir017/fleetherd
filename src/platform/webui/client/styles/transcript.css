@@ -657,7 +657,7 @@ button.ask-o.deny:hover:not(:disabled){border-color:var(--fh-err)}
      long. The harness is the dot's colour (no dot for custom), who answers is the line above, so
      the kind and the default tag go; the model stays, dim beside the id. */
   .wb-topic-editor .launch-grid{display:flex;flex-wrap:wrap;gap:8px}
-  .wb-topic-editor .agent-card{flex:0 1 auto;max-width:100%;flex-direction:row;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:18px}
+  .wb-topic-editor .agent-card{flex:0 1 auto;max-width:100%;flex-direction:row;align-items:center;gap:6px;min-height:36px;padding:6px 12px}
   .wb-topic-editor .ac-top,
   .wb-topic-editor .ac-kind{display:contents}
   .wb-topic-editor .ac-k,
