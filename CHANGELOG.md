@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.92.0] - 2026-12-17
+
 ### Changed
 
 - **+ in the web UI asks the gateway for nothing.** 3.91.0 drew the launcher from what the page had,
