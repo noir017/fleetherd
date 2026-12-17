@@ -227,20 +227,28 @@ whole list back. The keyword and the filters are kept in this browser. The × in
 width, and the same × closes the task panel on the right: the two are one component, with the
 same header and footer rows, the same slide and the same dimmed backdrop.
 
-**Choosing an agent.** With more than one agent configured, a new topic opens on all of them,
-grouped by machine: each card shows the agent's id (without the `@machine` its heading already
+**Choosing an agent.** With more than one agent configured, a new topic opens on two cards: the
+agents, and the folders of the one selected. The agent card lists all of them, grouped by machine:
+each card shows the agent's id (without the `@machine` its heading already
 names), what it is (Claude Code, Codex, OpenCode, Antigravity, or a custom agent's command) and its
 model if one is set. On a phone the cards are chips that wrap, one line each: a dot in the harness's
-colour, the id and the model, with what it is in the card's tooltip. On the same page sits an
-inline folder browser for the selected agent (with `/cd`'s breadcrumbs, parent navigation, and
-filtering, showing only the current level's subfolders), plus a summary of the current agent and
-folder choice. You can pick the agent and folder in any order without leaving the page or echoing
+colour, the id and the model, with what it is in the card's tooltip. Below it, the folder card is
+an inline folder browser for the selected agent (with `/cd`'s breadcrumbs, parent navigation, and
+filtering, showing only the current level's subfolders). Each card's header names its current
+choice. You can pick the agent and folder in any order without leaving the page or echoing
 commands into the transcript (leaving any draft in the composer intact). Picking an agent folds the
-agent cards away and picking a folder folds the folder browser away, leaving the summary bar with a
-**Change** button to expand both again; switching the agent moves the folder browser to that agent's
+agent cards away and picking a folder folds the folder browser away, each leaving its header with a
+**Change** button to expand it again; switching the agent moves the folder browser to that agent's
 root, and the status strip immediately offers that agent's model
 and settings (such as account) switches. Or just type — the card marked **default** (on a phone, the
 chip with the tick) is the agent that answers. The launcher goes away as soon as anything is said in the topic.
+
+The page keeps what the launcher shows — the agent list, and each folder it has listed — so **+**
+draws a new topic's launcher at once, before the gateway has finished opening the topic, and only an
+agent or folder not seen before is fetched; the agent list and each agent's starting folder outlive
+a reload. What you pick or type in that moment is carried into the topic once it exists. Nothing is
+fetched again on its own: the refresh button on the agent card fetches the agent list again and
+forgets every folder listing, and the one on the folder card lists that folder again.
 
 **Stopping it.** While a reply is streaming, **Stop** beside Send ends the turn
 (`/stop`) — and the same goes for an agent reporting back on background work after

@@ -991,6 +991,36 @@ describe('webui server: topics', () => {
     expect(coldBody.workdir).toBeUndefined();
   });
 
+  it('answers GET /api/topics/agents with what a new topic would offer, behind the session, opening nothing', async () => {
+    const { base, room } = await boot();
+    const cookie = await signIn(base);
+    const asked: string[] = [];
+    room.useAgentCatalog((ref) => {
+      asked.push(ref.thread ?? '');
+      return {
+        current: 'cc',
+        groups: [{ name: 'box', agents: [{ id: 'cc', harness: 'claude', kind: 'Claude' }, { id: 'oc', harness: 'opencode', kind: 'OpenCode' }] }],
+      };
+    });
+    const before = room.topicList().length;
+
+    const res = await fetch(`${base}/api/topics/agents`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      agents: {
+        current: 'cc',
+        groups: [{ name: 'box', agents: [{ id: 'cc', harness: 'claude', kind: 'Claude' }, { id: 'oc', harness: 'opencode', kind: 'OpenCode' }] }],
+      },
+    });
+    expect(asked).toEqual(['00000000']);
+    expect(room.topicList().length).toBe(before);
+    expect((await fetch(`${base}/api/topics/agents`)).status).toBe(401);
+
+    // One agent: no choice to offer, so nothing to keep.
+    room.useAgentCatalog(() => undefined);
+    expect(await (await fetch(`${base}/api/topics/agents`, { headers: { cookie } })).json()).toEqual({});
+  });
+
   it('creates a subdirectory through POST /api/topics/workdirs/mkdir with auth and schema checks', async () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);

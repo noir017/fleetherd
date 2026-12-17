@@ -5,6 +5,20 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **A new web UI topic opens at once.** **+** waited for the gateway to open the topic behind
+  placeholder blocks, and every launcher then listed its agent's folders again, so a new topic
+  never appeared instantly — worse on a phone over a tunnel. The page now keeps the agent list and
+  the folders it has listed (the agents and each agent's starting folder across a reload too), draws
+  the launcher from them the moment **+** is pressed, and carries what is picked or typed in that
+  moment into the topic once the gateway has opened it. Nothing is listed again on its own: the
+  agent card's new refresh button fetches the agent list again (`GET /api/topics/agents`) and forgets
+  every folder, and the folder card's refreshes its folder as before.
+- **The agent list is a card, like the folder browser below it.** It has the same header — a
+  title, the current agent, refresh, and **Change** once folded — in place of the centred heading
+  and the separate summary bar.
+
 ## [3.90.0] - 2026-12-16
 
 ### Added

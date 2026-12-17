@@ -133,6 +133,8 @@ export interface ComposerDeps {
   readonly win?: Window;
   readonly storage?: Storage;
   readonly getTopic: () => string;
+  /** True when there is no topic to send to yet and the caller will call `send()` once there is. */
+  readonly holdSend?: () => boolean;
   readonly getTopics: () => readonly ComposerTopic[];
   readonly topicById: (id: string) => ComposerTopic | undefined;
   readonly getEpoch: () => number;

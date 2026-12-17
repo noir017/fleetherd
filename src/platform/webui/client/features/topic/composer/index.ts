@@ -258,6 +258,7 @@ class ComposerControllerImpl implements ComposerController {
 
   send(): void {
     const curTopic = this.deps.getTopic();
+    if (!curTopic && this.deps.holdSend?.()) return;
     if (this.attachments.hasPending(curTopic)) {
       this.attachments.queueSend(curTopic);
       return;

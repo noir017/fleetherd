@@ -104,6 +104,22 @@ function launchCardHtml(
   );
 }
 
+function launchHeadHtml(choice: LaunchChoice, icons: TranscriptIcons, folded: boolean): string {
+  const refreshLabel = tr('chat.launchRefresh');
+  return (
+    '<div class="ap-head"><div class="ap-title-row">' +
+    `<span class="ap-title">${icons.icon.bot ?? ''}<span>${text(tr('chat.launchTitle'))}</span></span>` +
+    '<span class="ap-head-right">' +
+    `<span class="ap-meta launch-choice-agent" title="${text(tr('chat.launchAgentLabel'))}">${text(choice.current)}</span>` +
+    `<button type="button" class="ap-act launch-refresh" data-launch-refresh="1" title="${text(refreshLabel)}" aria-label="${text(refreshLabel)}"${folded ? ' hidden' : ''}>${icons.icon.refresh ?? ''}</button>` +
+    `<span class="launch-choice"${folded ? '' : ' hidden'}>` +
+    `<button type="button" class="launch-choice-change" data-launch-unfold="agents">${text(tr('chat.launchChange'))}</button></span>` +
+    '</span></div>' +
+    `<div class="ap-hint launch-sub"${folded ? ' hidden' : ''}>${text(tr('chat.launchSubPrefix'))}<b>${text(choice.current)}</b>${text(tr('chat.launchSubSuffix'))}</div>` +
+    '</div>'
+  );
+}
+
 export function launchHtml(
   choice: LaunchChoice,
   icons: TranscriptIcons,
@@ -111,13 +127,7 @@ export function launchHtml(
   _cwd = '',
   fold: LaunchFoldState = {},
 ): string {
-  let h =
-    `<div class="launch-head"><div class="launch-title">${text(tr('chat.launchTitle'))}</div>` +
-    `<div class="launch-sub">${text(tr('chat.launchSubPrefix'))}<b>${text(choice.current)}</b>${text(tr('chat.launchSubSuffix'))}</div>` +
-    `<div class="launch-choice"${fold.agents ? '' : ' hidden'}>` +
-    `<span class="launch-choice-item"><span class="launch-choice-k">${text(tr('chat.launchAgentLabel'))}</span><span class="launch-choice-agent">${text(choice.current)}</span></span>` +
-    `<button type="button" class="launch-choice-change" data-launch-unfold="agents">${text(tr('chat.launchChange'))}</button>` +
-    '</div></div>';
+  let h = `<div class="agent-picker${fold.agents ? ' folded' : ''}">` + launchHeadHtml(choice, icons, Boolean(fold.agents));
   h += `<div class="launch-agents"${fold.agents ? ' hidden' : ''}>`;
   const many = choice.groups.length > 1;
   for (let i = 0; i < choice.groups.length; i++) {
@@ -144,7 +154,7 @@ export function launchHtml(
     }
     h += '</div></section>';
   }
-  h += '</div>';
+  h += '</div></div>';
   h += '<div class="launch-wd" hidden></div>';
   return h;
 }
@@ -189,6 +199,7 @@ export interface BannersController extends Disposable {
   syncLaunch(want: boolean): void;
   hasLaunch(): boolean;
   getLaunchWorkdir(): WorkdirScreen | null;
+  setLaunchAgentsBusy(busy: boolean): void;
   setLaunchAgent(agentId: string, opts?: { readonly fold?: boolean }): void;
   setLaunchWorkdir(screen: WorkdirScreen | null, loading?: boolean): void;
   clearLaunchWorkdirLoading(): void;
@@ -279,6 +290,13 @@ class BannersControllerImpl implements BannersController {
 
   getLaunchWorkdir(): WorkdirScreen | null {
     return this._launchWorkdir;
+  }
+
+  setLaunchAgentsBusy(busy: boolean): void {
+    const btn = this._launchEl?.querySelector<HTMLButtonElement>('.launch-refresh');
+    if (!btn) return;
+    btn.disabled = busy;
+    btn.classList.toggle('busy', busy);
   }
 
   clearLaunchWorkdirLoading(): void {
@@ -490,12 +508,19 @@ class BannersControllerImpl implements BannersController {
     this._syncLaunchFoldDom();
   }
 
+  private _syncAgentsFoldDom(root: HTMLElement): void {
+    const folded = this._agentsFolded;
+    const parts = [['.launch-choice', !folded], ['.launch-agents', folded], ['.launch-sub', folded], ['.launch-refresh', folded]] as const;
+    for (const [sel, hidden] of parts) {
+      const el = root.querySelector<HTMLElement>(sel);
+      if (el) el.hidden = hidden;
+    }
+    root.querySelector('.agent-picker')?.classList.toggle('folded', folded);
+  }
+
   private _syncLaunchFoldDom(): void {
     if (!this._launchEl) return;
-    const choiceEl = this._launchEl.querySelector<HTMLElement>('.launch-choice');
-    if (choiceEl) choiceEl.hidden = !this._agentsFolded;
-    const agentsEl = this._launchEl.querySelector<HTMLElement>('.launch-agents');
-    if (agentsEl) agentsEl.hidden = this._agentsFolded;
+    this._syncAgentsFoldDom(this._launchEl);
     const wdEl = this._launchEl.querySelector<HTMLElement>('.launch-wd');
     if (wdEl) {
       wdEl.hidden = !this._launchWorkdir;

@@ -478,6 +478,7 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/click', run: click },
   { method: 'POST', path: '/api/topics', run: createTopic },
   { method: 'POST', path: '/api/topics/setup', run: setupTopic },
+  { method: 'GET', path: '/api/topics/agents', run: launchAgents },
   { method: 'GET', path: '/api/topics/workdirs', run: browseTopicWorkdirs },
   { method: 'POST', path: '/api/topics/workdirs/mkdir', run: createTopicWorkdir },
   { method: 'POST', path: '/api/topics/clear', run: clearTopics },
@@ -1160,6 +1161,11 @@ async function setupTopic({ req, res }: Req, ctx: Ctx): Promise<void> {
     ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
   });
   send(req, res, result.ok ? 200 : 409, result);
+}
+
+function launchAgents({ req, res }: Req, ctx: Ctx): void {
+  const agents = ctx.room.launchAgents();
+  send(req, res, 200, agents ? { agents } : {});
 }
 
 async function browseTopicWorkdirs({ req, res, url }: Req, ctx: Ctx): Promise<void> {

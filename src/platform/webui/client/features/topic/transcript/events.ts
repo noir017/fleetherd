@@ -120,6 +120,7 @@ export interface LogEventsDeps {
   readonly pickLaunchWorkdir?: (cwd: string) => void;
   readonly createWorkdir?: (req: WorkdirMkdirRequest) => void;
   readonly unfoldLaunch?: (part?: 'agents' | 'workdir') => void;
+  readonly refreshLaunchAgents?: () => void;
   readonly toggleBtw: (qk: string) => void;
   readonly openReader: (link: HTMLAnchorElement) => void;
   readonly deliverLocal: (nonce: string) => void;
@@ -153,13 +154,22 @@ function handleLocalAction(act: HTMLElement, deps: LogEventsDeps): void {
   if (discard) deps.discardLocal(discard);
 }
 
-function handleLaunchClick(target: Element, deps: LogEventsDeps): boolean {
+function handleLaunchCardClick(target: Element, deps: LogEventsDeps): boolean {
   const unfold = target.closest('button[data-launch-unfold]');
   if (unfold) {
     const part = unfold.getAttribute('data-launch-unfold');
     deps.unfoldLaunch?.(part === 'agents' || part === 'workdir' ? part : undefined);
     return true;
   }
+  if (target.closest('button[data-launch-refresh]')) {
+    deps.refreshLaunchAgents?.();
+    return true;
+  }
+  return false;
+}
+
+function handleLaunchClick(target: Element, deps: LogEventsDeps): boolean {
+  if (handleLaunchCardClick(target, deps)) return true;
   const card = target.closest('button[data-agent]');
   if (card) {
     const agentId = card.getAttribute('data-agent');
