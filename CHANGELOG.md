@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.91.0] - 2026-12-17
+
 ### Changed
 
 - **A new web UI topic opens at once.** **+** waited for the gateway to open the topic behind
