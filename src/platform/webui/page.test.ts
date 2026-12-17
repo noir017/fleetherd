@@ -347,11 +347,12 @@ describe('webui page', () => {
     // for the client — so a bare `ev.topic !== topic` drops the only sync that visit will ever
     // get and the page stays an empty shell with a healthy event stream behind it. The guard
     // lives in resolveSyncTargets: adopt the server-picked topic when the main session / state
-    // has no topic yet, and ignore syncs for topics no open editor shows once topics are bound.
+    // has no topic yet, and ignore syncs for topics no open editor shows once topics are bound
+    // (taking only the topic list they carry, which is everyone's).
     expect(APP_SOURCE).toContain('if (main && !main.topicId)');
     expect(APP_SOURCE).toContain('if (!state.topic)');
     expect(APP_SOURCE).toContain('return { targets: [], named: false };');
-    expect(APP_SOURCE).toContain('if (targets.length === 0) return;');
+    expect(APP_SOURCE).toContain('if (targets.length === 0) {');
   });
 
   it('adapts to a screen held upright', () => {

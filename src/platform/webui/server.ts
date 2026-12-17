@@ -478,7 +478,7 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/click', run: click },
   { method: 'POST', path: '/api/topics', run: createTopic },
   { method: 'POST', path: '/api/topics/setup', run: setupTopic },
-  { method: 'GET', path: '/api/topics/agents', run: launchAgents },
+  { method: 'GET', path: '/api/launch', run: launchSnapshot },
   { method: 'GET', path: '/api/topics/workdirs', run: browseTopicWorkdirs },
   { method: 'POST', path: '/api/topics/workdirs/mkdir', run: createTopicWorkdir },
   { method: 'POST', path: '/api/topics/clear', run: clearTopics },
@@ -1163,24 +1163,30 @@ async function setupTopic({ req, res }: Req, ctx: Ctx): Promise<void> {
   send(req, res, result.ok ? 200 : 409, result);
 }
 
-function launchAgents({ req, res }: Req, ctx: Ctx): void {
-  const agents = ctx.room.launchAgents();
-  send(req, res, 200, agents ? { agents } : {});
+/** What a new topic offers (`WebRoom.launchSnapshot`); `?refresh=1` lists it again now. */
+async function launchSnapshot({ req, res, url }: Req, ctx: Ctx): Promise<void> {
+  send(req, res, 200, await ctx.room.launchSnapshot(url.searchParams.get('refresh') === '1'));
 }
 
-async function browseTopicWorkdirs({ req, res, url }: Req, ctx: Ctx): Promise<void> {
+/** The topic, agent and folder a directory listing is asked for; a string is why it is refused. */
+function workdirQuery(url: URL): { topic: string; agent?: string; dir?: string } | string {
   const topic = url.searchParams.get('t') ?? '';
-  if (!TOPIC_ID.test(topic)) return send(req, res, 400, { error: 'invalid topic id' });
+  if (topic && !TOPIC_ID.test(topic)) return 'invalid topic id';
   const agent = url.searchParams.get('agent') ?? undefined;
+  if (!topic && agent === undefined) return 'a topic or an agent is required';
+  if (agent !== undefined && (agent.length === 0 || agent.length > 200)) return 'invalid agent';
   const dir = url.searchParams.get('dir') ?? undefined;
+  if (dir !== undefined && (dir.length === 0 || dir.length > 4096)) return 'invalid dir';
+  return { topic, ...(agent !== undefined ? { agent } : {}), ...(dir !== undefined ? { dir } : {}) };
+}
+
+/** Without `?t=`, the folders of `?agent=` for a new topic the page has not opened yet. */
+async function browseTopicWorkdirs({ req, res, url }: Req, ctx: Ctx): Promise<void> {
+  const q = workdirQuery(url);
+  if (typeof q === 'string') return send(req, res, 400, { error: q });
+  const { topic, agent, dir } = q;
   const atRoot = url.searchParams.get('root') === '1';
   const refresh = url.searchParams.get('refresh') === '1';
-  if (agent !== undefined && (agent.length === 0 || agent.length > 200)) {
-    return send(req, res, 400, { error: 'invalid agent' });
-  }
-  if (dir !== undefined && (dir.length === 0 || dir.length > 4096)) {
-    return send(req, res, 400, { error: 'invalid dir' });
-  }
   const result = await ctx.room.browseWorkdir(topic, {
     ...(agent !== undefined ? { agent } : {}),
     ...(dir !== undefined ? { dir } : {}),
@@ -1193,7 +1199,7 @@ async function browseTopicWorkdirs({ req, res, url }: Req, ctx: Ctx): Promise<vo
 async function createTopicWorkdir({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, CreateWorkdirRequestSchema);
   if (!parsed) return;
-  const result = await ctx.room.createWorkdir(parsed.topic, {
+  const result = await ctx.room.createWorkdir(parsed.topic ?? '', {
     ...(parsed.agent !== undefined ? { agent: parsed.agent } : {}),
     dir: parsed.dir,
     name: parsed.name,
@@ -1453,8 +1459,12 @@ async function modelChoose({ req, res }: Req, ctx: Ctx): Promise<void> {
  */
 async function optionList({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   const topic = url.searchParams.get('t') ?? '';
+  const peek = url.searchParams.get('peek') === '1';
+  // A peek for a new topic the page has not opened yet names its agent instead.
+  const agent = url.searchParams.get('agent') ?? '';
+  if (peek && !topic && agent.length > 0 && agent.length <= 200) return send(req, res, 200, await ctx.room.optionStatus('', agent));
   if (!/^[0-9a-f]{8}$/.test(topic)) return send(req, res, 400, { error: 'not a topic id' });
-  send(req, res, 200, url.searchParams.get('peek') === '1' ? await ctx.room.optionStatus(topic) : await ctx.room.options(topic));
+  send(req, res, 200, peek ? await ctx.room.optionStatus(topic) : await ctx.room.options(topic));
 }
 
 /** Set one of a topic's settings. A refusal is the agent's (or the daemon's) sentence, handed back to be shown. */

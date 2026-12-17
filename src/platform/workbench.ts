@@ -147,7 +147,8 @@ export type SessionOptionResult =
 
 /** Agent-defined custom session options (`useOptionPicker`). `peek` answers without starting a session; `list` starts it. */
 export interface SessionOptionPicker {
-  peek(ref: ConversationRef): Promise<SessionOptionPeek>;
+  /** `agent` names the agent to read instead of the conversation's own (a topic not yet opened). */
+  peek(ref: ConversationRef, agent?: string): Promise<SessionOptionPeek>;
   list(ref: ConversationRef): Promise<SessionOptionList>;
   choose(ref: ConversationRef, id: string, value: string): Promise<SessionOptionResult>;
 }
@@ -854,6 +855,8 @@ export interface WorkbenchHost {
   /** Notifies the daemon when a sub-agent topic is promoted to a main topic so delegation drops pending updates/loops for it. */
   useTopicPromote: (promote: (ref: ConversationRef) => void) => void;
   useAgentCatalog: (lookup: (ref: ConversationRef) => AgentCatalog | undefined) => void;
+  /** The configured agents changed (`/reload`): open pages are sent the list a new topic offers. */
+  agentsChanged?: () => void;
   useTopicSetup: (
     setup: (ref: ConversationRef, opts: { agent?: string; cwd?: string; dryRun?: boolean }) => TopicSetupResult
   ) => void;

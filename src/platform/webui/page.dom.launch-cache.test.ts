@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { tick, until, sync, message, open, type Harness } from './page.dom.test-helpers.js';
 
+const HOUR = 60 * 60_000;
+
 /**
- * A new topic's launcher, drawn from what the page already has: the agent list and the folders it
- * was sent, kept between topics and across a reload, and asked for again only when the person
- * taps the launcher's refresh. Before, every + waited for `api/topics` behind placeholder blocks
- * and every launcher listed its folders again.
+ * A new topic, drawn from what the page already has and opened on the server only when it is used:
+ * + asks nothing — the launcher comes from the gateway's launch snapshot (`api/launch`), kept across
+ * a reload and asked for again when an hour old or when the refresh is tapped — and the topic is
+ * opened with what was chosen there on its first send. Only a folder never listed is asked for.
  */
 describe('webui page: the new-topic launcher cache', () => {
   const agents = {
@@ -26,6 +28,7 @@ describe('webui page: the new-topic launcher cache', () => {
     truncated: 0,
   });
   const created = (id: string) => ({ topic: { id, title: '', lastAt: Date.now() }, agents, workdir: wd('cc', '/work') });
+  const snapshot = (extra: object = {}) => ({ agents, roots: [wd('cc', '/work')], age: 0, ...extra });
   const launch = (h: Harness): HTMLElement | null => h.el('log').querySelector('.launch');
   const calls = (h: Harness, path: string) => h.calls.filter((c) => c.path === path);
   const wdCalls = (h: Harness) => h.calls.filter((c) => c.path.startsWith('api/topics/workdirs?'));
@@ -43,14 +46,15 @@ describe('webui page: the new-topic launcher cache', () => {
     h.el('composer').dispatchEvent(new h.window.Event('submit', { bubbles: true, cancelable: true }));
     await tick();
   };
-  /** A page that has seen one empty topic's launcher, which is what fills the cache. */
+  /** A page in an empty topic that has been sent the launch snapshot. */
   const warm = async (extra: Parameters<typeof open>[0] = {}) => {
     const h = await open({
       url: 'http://localhost:8787/?t=a1b2c3d4',
       ...extra,
-      replies: { 'api/topics/workdirs?t=a1b2c3d4&agent=cc': wd('cc', '/work'), ...extra.replies },
+      replies: { 'api/topics/workdirs?t=a1b2c3d4&agent=cc': wd('cc', '/work'), 'api/launch': snapshot(), ...extra.replies },
     });
     await h.emit(sync('a1b2c3d4', [], ['a1b2c3d4'], { agents }));
+    await tick();
     await tick();
     expect(launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/work');
     return h;
@@ -73,41 +77,46 @@ describe('webui page: the new-topic launcher cache', () => {
     expect(card.querySelector<HTMLElement>('.launch-choice')!.hidden).toBe(false);
   });
 
-  it('opens a new topic at once from what it has, and hands over what was chosen and typed once it exists', async () => {
+  it('opens a new topic without asking the server, and opens it with what was chosen on the first send', async () => {
     const create = gate();
-    const h = await warm({ held: { 'api/topics': create.held }, replies: { 'api/topics': created('c3d4e5f6'), 'api/topics/setup': { ok: true, agent: 'cc', cwd: '/work/sub-a' } } });
-    const wdBefore = wdCalls(h).length;
+    const h = await warm({ held: { 'api/topics': create.held }, replies: { 'api/topics': created('c3d4e5f6') } });
+    const before = h.calls.length;
+    const rows = h.el('topics').querySelectorAll('[data-topic]').length;
 
     await h.click('[data-action-id="topics.new"]');
-    // Drawn before api/topics has answered: no placeholders, the agents and the folders already there.
-    expect(calls(h, 'api/topics')).toHaveLength(1);
+    // Drawn from the snapshot: nothing asked, no placeholders, no row in the list until it is used.
+    expect(h.calls.slice(before).map((c) => c.path)).toEqual([]);
     expect(h.skeletons()).toBe(0);
     expect(launch(h)!.querySelectorAll('.agent-card')).toHaveLength(3);
     expect(launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/work');
-    expect(wdCalls(h)).toHaveLength(wdBefore);
-    // Not the topic that was left: its stream is closed and nothing of it is on screen.
-    expect(h.streams.filter((s) => !s.closed)).toHaveLength(0);
+    expect(h.el('topics').querySelectorAll('[data-topic]')).toHaveLength(rows);
+    expect(h.el('topics').querySelector('[data-topic].on')).toBeNull();
+    // The stream stays where it was, so the topic list goes on updating.
+    expect(h.live().url).toContain('t=a1b2c3d4');
 
-    // Chosen and sent while the topic is still being opened: held, not aimed at the topic left.
+    // Chosen with nothing asked but the status line's look at the agent picked; the message shows at
+    // once while the topic is opened with it.
     await h.click('.launch-wd .wd-choose[data-wd-pick="/work/sub-a"]');
     expect(launch(h)!.querySelector('.launch-wd .wd-selected .wd-path')?.textContent).toBe('/work/sub-a');
+    expect(h.calls.slice(before).map((c) => c.path)).toEqual(['api/options?peek=1&agent=cc']);
     await submit(h, 'hello there');
-    expect(calls(h, 'api/topics/setup')).toHaveLength(0);
+    expect(calls(h, 'api/topics').map((c) => c.body)).toEqual([{ agent: 'cc', cwd: '/work/sub-a' }]);
     expect(calls(h, 'api/send')).toHaveLength(0);
+    expect((h.el('input') as HTMLTextAreaElement).value).toBe('');
+    expect(h.el('log').textContent).toContain('hello there');
 
     create.release();
-    await until('the held message to go out', () => calls(h, 'api/send').length > 0);
-    expect(calls(h, 'api/topics/setup').map((c) => c.body)).toEqual([{ topic: 'c3d4e5f6', agent: 'cc', cwd: '/work/sub-a' }]);
+    await until('the message to go out', () => calls(h, 'api/send').length > 0);
     expect(calls(h, 'api/send').map((c) => [c.body.topic, c.body.text])).toEqual([['c3d4e5f6', 'hello there']]);
-    // The setup went before the message, so the message reaches the folder that was picked.
-    expect(h.calls.findIndex((c) => c.path === 'api/topics/setup')).toBeLessThan(h.calls.findIndex((c) => c.path === 'api/send'));
+    // The agent and folder went with the topic itself: no setup after it.
+    expect(calls(h, 'api/topics/setup')).toHaveLength(0);
     expect(h.window.location.search).toContain('t=c3d4e5f6');
     expect(h.live().url).toContain('t=c3d4e5f6');
+    expect(h.el('log').querySelectorAll('.m')).toHaveLength(1);
   });
 
-  it('carries a draft typed into the opening topic over to it, and leaves the topic left its own', async () => {
-    const create = gate();
-    const h = await warm({ held: { 'api/topics': create.held }, replies: { 'api/topics': created('c3d4e5f6') } });
+  it('keeps what was typed in a new topic when the person goes elsewhere, and the topic left its own', async () => {
+    const h = await warm();
     const input = h.el('input') as HTMLTextAreaElement;
     input.value = 'for the old topic';
     input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
@@ -116,103 +125,148 @@ describe('webui page: the new-topic launcher cache', () => {
     expect(input.value).toBe('');
     input.value = 'for the new one';
     input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
-    create.release();
-    await until('the switch', () => h.window.location.search.includes('t=c3d4e5f6'));
-    expect(input.value).toBe('for the new one');
-
     await h.click('[data-topic="a1b2c3d4"]');
     expect(input.value).toBe('for the old topic');
-  });
-
-  it('asks for neither the agents nor the folders again on the next +, until the refresh is tapped', async () => {
-    const h = await warm({
-      replies: {
-        'api/topics': created('c3d4e5f6'),
-        'api/topics/setup': { ok: true, agent: 'oc', cwd: '/srv' },
-        'api/topics/workdirs?t=a1b2c3d4&agent=oc&root=1': wd('oc', '/srv'),
-        'api/topics/agents': {
-          agents: { current: 'cc', groups: [...agents.groups, { name: 'laptop', agents: [{ id: 'cc@laptop', harness: 'claude', kind: 'Claude Code' }] }] },
-        },
-        'api/topics/workdirs?t=c3d4e5f6&agent=oc&dir=%2Fsrv&refresh=1': wd('oc', '/srv', ['sub-a', 'sub-new']),
-      },
-    });
-    // Each agent's folders are listed once, the first time it is picked.
-    await h.click('.agent-card[data-agent="oc"]');
-    await until('oc listed', () => launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing') === '/srv');
-    const listed = ['api/topics/workdirs?t=a1b2c3d4&agent=cc', 'api/topics/workdirs?t=a1b2c3d4&agent=oc&root=1'];
-    expect(wdCalls(h).map((c) => c.path)).toEqual(listed);
 
     await h.click('[data-action-id="topics.new"]');
-    await until('the new topic', () => h.window.location.search.includes('t=c3d4e5f6'));
-    await h.emit(sync('c3d4e5f6', [], ['c3d4e5f6', 'a1b2c3d4'], { agents }));
-    await tick();
-    // Picking an agent already listed, and going back to the other empty topic, list nothing again.
-    await h.click('.agent-card[data-agent="oc"]');
-    await tick();
-    expect(launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/srv');
-    await h.click('[data-topic="a1b2c3d4"]');
-    await h.emit(sync('a1b2c3d4', [], ['c3d4e5f6', 'a1b2c3d4'], { agents: { ...agents, current: 'oc', agentChosen: true } }));
-    await tick();
-    expect(launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/srv');
-    expect(wdCalls(h).map((c) => c.path)).toEqual(listed);
-    expect(calls(h, 'api/topics/agents')).toHaveLength(0);
-    await h.click('[data-topic="c3d4e5f6"]');
-    await h.emit(sync('c3d4e5f6', [], ['c3d4e5f6', 'a1b2c3d4'], { agents: { ...agents, current: 'oc', agentChosen: true } }));
-    await tick();
-
-    await h.click('.launch button[data-launch-refresh]');
-    await until('the refreshed list', () => launch(h)!.querySelectorAll('.agent-card').length === 4);
-    expect(calls(h, 'api/topics/agents')).toHaveLength(1);
-    await until('the refreshed folders', () => launch(h)!.querySelectorAll('.launch-wd .wd-row').length === 2);
-    expect(launch(h)!.querySelector<HTMLButtonElement>('button[data-launch-refresh]')!.disabled).toBe(false);
+    expect(input.value).toBe('for the new one');
+    expect(calls(h, 'api/topics')).toHaveLength(0);
   });
 
-  it('draws a new topic at once after a reload, from what the last visit kept', async () => {
+  it('lists only folders it has not seen, and everything again when the refresh is tapped', async () => {
+    const h = await warm({
+      replies: {
+        'api/topics/workdirs?agent=oc&root=1': wd('oc', '/srv'),
+        'api/topics/workdirs?agent=oc&dir=%2Fsrv%2Fsub-a': { ...wd('oc', '/srv/sub-a', ['deep']), root: '/srv' },
+        'api/launch?refresh=1': snapshot({
+          agents: { current: 'cc', groups: [...agents.groups, { name: 'laptop', agents: [{ id: 'cc@laptop', harness: 'claude', kind: 'Claude Code' }] }] },
+          roots: [wd('cc', '/work', ['sub-a', 'sub-new'])],
+        }),
+      },
+    });
+    await h.click('[data-action-id="topics.new"]');
+    // oc's host did not answer the snapshot: its folders are asked for once, by agent alone.
+    await h.click('.agent-card[data-agent="oc"]');
+    await until('oc listed', () => launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing') === '/srv');
+    await h.click('.launch-wd button[data-wd-browse="/srv/sub-a"]');
+    await until('sub-a listed', () => launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing') === '/srv/sub-a');
+    const listed = ['api/topics/workdirs?agent=oc&root=1', 'api/topics/workdirs?agent=oc&dir=%2Fsrv%2Fsub-a'];
+    expect(wdCalls(h).map((c) => c.path).slice(-2)).toEqual(listed);
+    const wdBefore = wdCalls(h).length;
+
+    // Another new topic: the same agent and folders, nothing listed again.
+    await h.click('[data-topic="a1b2c3d4"]');
+    await h.click('[data-action-id="topics.new"]');
+    await h.click('.agent-card[data-agent="oc"]');
+    expect(launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/srv');
+    await h.click('.launch-wd button[data-wd-browse="/srv/sub-a"]');
+    expect(launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/srv/sub-a');
+    expect(wdCalls(h)).toHaveLength(wdBefore);
+    expect(calls(h, 'api/topics')).toHaveLength(0);
+
+    await h.click('.agent-card[data-agent="cc"]');
+    await h.click('.launch button[data-launch-refresh]');
+    await until('the refreshed list', () => launch(h)!.querySelectorAll('.agent-card').length === 4);
+    expect(calls(h, 'api/launch?refresh=1')).toHaveLength(1);
+    await until('the refreshed folders', () => launch(h)!.querySelectorAll('.launch-wd .wd-row').length === 2);
+    expect(launch(h)!.querySelector<HTMLButtonElement>('button[data-launch-refresh]')!.disabled).toBe(false);
+    // Every folder was forgotten: oc's is asked for again.
+    await h.click('.agent-card[data-agent="oc"]');
+    await until('oc listed again', () => wdCalls(h).length === wdBefore + 1);
+  });
+
+  it('draws a new topic at once after a reload, and asks for the snapshot only once it is an hour old', async () => {
     const first = await warm();
     const stored: Record<string, string> = {};
     for (let i = 0; i < first.window.localStorage.length; i++) {
       const k = first.window.localStorage.key(i)!;
       stored[k] = first.window.localStorage.getItem(k)!;
     }
-    const create = gate();
-    const h = await open({
-      url: 'http://localhost:8787/?t=b2c3d4e5',
-      storage: stored,
-      held: { 'api/topics': create.held },
-      replies: { 'api/topics': created('c3d4e5f6') },
-    });
+    const h = await open({ url: 'http://localhost:8787/?t=b2c3d4e5', storage: stored });
     await h.emit(sync('b2c3d4e5', [message('w1', '<p>busy</p>')], ['b2c3d4e5']));
+    await tick();
+    expect(calls(h, 'api/launch')).toHaveLength(0);
 
     await h.click('[data-action-id="topics.new"]');
     expect(h.skeletons()).toBe(0);
     expect(launch(h)!.querySelectorAll('.agent-card')).toHaveLength(3);
     expect(launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/work');
     expect(wdCalls(h)).toHaveLength(0);
-    create.release();
+    expect(calls(h, 'api/topics')).toHaveLength(0);
+
+    const kept = JSON.parse(stored['launch_cache_v1']!) as { at: number };
+    const old = await open({
+      url: 'http://localhost:8787/?t=b2c3d4e5',
+      storage: { ...stored, launch_cache_v1: JSON.stringify({ ...kept, at: kept.at - HOUR }) },
+    });
+    await old.emit(sync('b2c3d4e5', [message('w1', '<p>busy</p>')], ['b2c3d4e5']));
+    await tick();
+    expect(calls(old, 'api/launch')).toHaveLength(1);
   });
 
-  it('goes back to the topic it left when the new one is refused, saying why', async () => {
-    const h = await warm({ status: { 'api/topics': 409 }, replies: { 'api/topics': { error: 'every topic is starred' } } });
-    await h.emit(sync('a1b2c3d4', [message('w1', '<p>kept</p>')], ['a1b2c3d4']));
-
+  it('tells the list a new topic offers when the gateway reloads', async () => {
+    const h = await warm();
+    await h.emit({ t: 'launch', agents: { current: 'oc', groups: [agents.groups[0]!] } });
     await h.click('[data-action-id="topics.new"]');
-    await until('the way back', () => h.streams.some((s) => !s.closed && s.url.includes('t=a1b2c3d4')));
-    expect(h.el('note').textContent).toBe('every topic is starred');
-    expect(h.window.location.search).toContain('t=a1b2c3d4');
-    await h.emit(sync('a1b2c3d4', [message('w1', '<p>kept</p>')], ['a1b2c3d4']));
-    expect(h.painted()).toBe(1);
+    expect(launch(h)!.querySelectorAll('.agent-card')).toHaveLength(2);
+    expect(launch(h)!.querySelector('.launch-choice-agent')?.textContent).toBe('oc');
+  });
+
+  it('says why a new topic could not be opened, and gives the message back', async () => {
+    const h = await warm({ status: { 'api/topics': 409 }, replies: { 'api/topics': { error: 'every topic is starred' } } });
+    await h.click('[data-action-id="topics.new"]');
+    await submit(h, 'try me');
+    await until('the refusal', () => h.el('note').textContent !== '');
+    expect(h.el('note').textContent).toBe('Could not open a new topic: every topic is starred');
+    expect((h.el('input') as HTMLTextAreaElement).value).toBe('try me');
+    expect(h.el('log').querySelectorAll('.m')).toHaveLength(0);
+    expect(launch(h)).not.toBeNull();
+    expect(calls(h, 'api/send')).toHaveLength(0);
+  });
+
+  it('opens a new topic first when a status switch needs its session', async () => {
+    const h = await warm({
+      replies: {
+        'api/topics': created('c3d4e5f6'),
+        'api/options?peek=1&agent=oc': { agent: 'oc', model: 'sonnet', options: [] },
+        'api/topics/workdirs?agent=oc&root=1': wd('oc', '/srv'),
+      },
+    });
+    await h.click('[data-action-id="topics.new"]');
+    await h.click('.agent-card[data-agent="oc"]');
+    await until('the strip', () => (h.el('status').textContent ?? '').includes('sonnet'));
+    expect(calls(h, 'api/topics')).toHaveLength(0);
+
+    await h.click('#status .st-model');
+    await until('the model list', () => h.calls.some((c) => c.path === 'api/models?t=c3d4e5f6'));
+    expect(calls(h, 'api/topics').map((c) => c.body)).toEqual([{ agent: 'oc' }]);
+    expect(h.el('status').textContent).toContain('sonnet');
+  });
+
+  it('opens a new topic with one agent as an empty page that takes a message', async () => {
+    const h = await open({
+      url: 'http://localhost:8787/?t=a1b2c3d4',
+      replies: { 'api/launch': { roots: [], age: 0 }, 'api/topics': { topic: { id: 'c3d4e5f6', title: '', lastAt: Date.now() } } },
+    });
+    await h.emit(sync('a1b2c3d4', [message('w1', '<p>old</p>')], ['a1b2c3d4']));
+    await tick();
+    await h.click('[data-action-id="topics.new"]');
+    expect(h.skeletons()).toBe(0);
+    expect(launch(h)).toBeNull();
+    expect(h.painted()).toBe(0);
+    await submit(h, 'just go');
+    await until('the message to go out', () => calls(h, 'api/send').length > 0);
+    expect(calls(h, 'api/topics').map((c) => c.body)).toEqual([{}]);
   });
 
   it('keeps an unopened topic from taking over a sync meant for another', async () => {
-    const create = gate();
-    const h = await warm({ held: { 'api/topics': create.held }, replies: { 'api/topics': created('c3d4e5f6') } });
+    const h = await warm();
     await h.click('[data-action-id="topics.new"]');
-    // A stream left open elsewhere (another pane) delivers the topic that was left: not this editor's.
-    const stray = h.streams.at(-1)!;
-    stray.onmessage?.({ data: JSON.stringify(sync('a1b2c3d4', [message('w1', '<p>old</p>')], ['a1b2c3d4'])) });
-    await tick();
+    // The stream still on the topic left delivers it: not this editor's.
+    await h.emit(sync('a1b2c3d4', [message('w1', '<p>old</p>')], ['a1b2c3d4', 'b2c3d4e5']));
     expect(h.painted()).toBe(0);
     expect(launch(h)).not.toBeNull();
-    create.release();
+    // The list it carries is everyone's, and is taken.
+    expect(h.el('topics').querySelector('[data-topic="b2c3d4e5"]')).not.toBeNull();
   });
 });

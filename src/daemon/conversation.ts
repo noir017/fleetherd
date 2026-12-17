@@ -965,8 +965,8 @@ export class ConversationRegistry {
     return this.controls.chooseModelForRef(ref, value);
   }
 
-  optionStatusForRef(ref: ConversationRef): Promise<SessionOptionPeek> {
-    return this.controls.optionStatusForRef(ref);
+  optionStatusForRef(ref: ConversationRef, agent?: string): Promise<SessionOptionPeek> {
+    return this.controls.optionStatusForRef(ref, agent);
   }
 
   optionsForRef(ref: ConversationRef): Promise<SessionOptionList> {

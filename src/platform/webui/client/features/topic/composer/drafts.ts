@@ -3,6 +3,8 @@ import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import type { ComposerAttachment, ComposerDraft } from './types.js';
 
 export const DRAFTS_STORAGE_KEY = 'aa_drafts';
+/** What is typed in a new topic the server has not opened yet; no topic id is ever this. */
+export const NEW_TOPIC_DRAFT = 'new';
 export const DRAFT_MAX = 64 * 1024;
 export const DRAFT_IDLE_MS = 1000;
 
@@ -111,13 +113,13 @@ export function createDraftStore(storage: Storage | undefined = typeof localStor
 
   function prune(known: Readonly<Record<string, unknown>>): void {
     for (const id of Object.keys(drafts)) {
-      if (!known[id]) forget(id);
+      if (!known[id] && id !== NEW_TOPIC_DRAFT) forget(id);
     }
   }
 
   function keepOnly(keep: Readonly<Record<string, unknown>>): void {
     for (const id of Object.keys(drafts)) {
-      if (!keep[id]) delete drafts[id];
+      if (!keep[id] && id !== NEW_TOPIC_DRAFT) delete drafts[id];
     }
     if (!storage) return;
     try {
@@ -125,7 +127,7 @@ export function createDraftStore(storage: Storage | undefined = typeof localStor
       const all: Record<string, string> = parsed && typeof parsed === 'object' ? parsed : {};
       let left = 0;
       for (const id of Object.keys(all)) {
-        if (!keep[id]) delete all[id];
+        if (!keep[id] && id !== NEW_TOPIC_DRAFT) delete all[id];
         else left++;
       }
       if (left) storage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(all));

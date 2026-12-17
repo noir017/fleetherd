@@ -133,8 +133,13 @@ export interface ComposerDeps {
   readonly win?: Window;
   readonly storage?: Storage;
   readonly getTopic: () => string;
-  /** True when there is no topic to send to yet and the caller will call `send()` once there is. */
+  /**
+   * A send with no topic to go to: true when the caller is opening one and will `releaseHeld()`
+   * (or `restoreHeld()`) — the message is shown as sending meanwhile and the box emptied.
+   */
   readonly holdSend?: () => boolean;
+  /** The editor shows a new topic not opened yet: what is typed is kept as `NEW_TOPIC_DRAFT`. */
+  readonly inDraft?: () => boolean;
   readonly getTopics: () => readonly ComposerTopic[];
   readonly topicById: (id: string) => ComposerTopic | undefined;
   readonly getEpoch: () => number;
@@ -149,6 +154,11 @@ export interface ComposerDeps {
   readonly transcript: ComposerTranscriptBridge;
   readonly postFn?: (path: string, body: unknown, tries?: number, limit?: number) => Promise<Response>;
   readonly now?: () => number;
+}
+
+export interface HeldSend {
+  readonly typed: string;
+  readonly files: readonly ComposerAttachment[];
 }
 
 export interface ComposerController extends Disposable {
@@ -170,6 +180,14 @@ export interface ComposerController extends Disposable {
   micLabel(): void;
   stopRec(keep: boolean): void;
   send(): void;
+  /** The send held for a topic still being opened goes out now, to the topic the editor shows. */
+  releaseHeld(): void;
+  /** The held send could not go: its text and files are back in the box. */
+  restoreHeld(): void;
+  /** Hand over the held send without sending it (the editor moved on before its topic opened). */
+  takeHeld(): HeldSend | null;
+  /** Keep `text` and `files` as `id`'s draft, whatever the box holds now. */
+  keepDraft(id: string, text: string, files: readonly ComposerAttachment[]): void;
   command(cmdText: string): void;
   dispatch(typed: string, attached: readonly ComposerAttachment[]): void;
   deliver(nonce: string): void;

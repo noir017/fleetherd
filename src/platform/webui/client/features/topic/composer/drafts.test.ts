@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDraftStore, DRAFT_IDLE_MS, DRAFT_MAX, DRAFTS_STORAGE_KEY, parseStoredDrafts } from './drafts.js';
+import { createDraftStore, DRAFT_IDLE_MS, DRAFT_MAX, DRAFTS_STORAGE_KEY, NEW_TOPIC_DRAFT, parseStoredDrafts } from './drafts.js';
 
 describe('composer/drafts', () => {
   beforeEach(() => {
@@ -44,6 +44,17 @@ describe('composer/drafts', () => {
     store.stash('t1', huge, huge.length, huge.length, []);
     expect(store.get('t1')?.text).toBe(huge);
     expect(JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) || '{}')).toEqual({});
+  });
+
+  it("keeps a new topic's draft through a prune: it belongs to no topic in the list", () => {
+    const store = createDraftStore(localStorage);
+    store.stash(NEW_TOPIC_DRAFT, 'not sent yet', 0, 0, []);
+    store.stash('t1', 'gone', 0, 0, []);
+    store.prune({});
+    store.keepOnly({});
+    expect(store.get(NEW_TOPIC_DRAFT)?.text).toBe('not sent yet');
+    expect(store.has('t1')).toBe(false);
+    expect(createDraftStore(localStorage).get(NEW_TOPIC_DRAFT)?.text).toBe('not sent yet');
   });
 
   it('supports appendText, appendFile, prune, keepOnly, and debounced stash', () => {

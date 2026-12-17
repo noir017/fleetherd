@@ -849,9 +849,14 @@ export class ConversationControls {
    * session yet may make the catalog start a throwaway session once per run: before the first
    * message is when such a setting can still change.
    */
-  async optionStatusForRef(ref: ConversationRef): Promise<SessionOptionPeek> {
+  async optionStatusForRef(ref: ConversationRef, agentId?: string): Promise<SessionOptionPeek> {
+    if (agentId !== undefined && !findAgent(this.ctx.config, agentId)) return { agent: agentId, options: [] };
+    return this.optionStatusOf(ref, agentId);
+  }
+
+  private async optionStatusOf(ref: ConversationRef, agentId: string | undefined): Promise<SessionOptionPeek> {
     const id = this.ctx.idForRef(ref);
-    const agent = this.agentForRef(id, ref);
+    const agent = agentId ?? this.agentForRef(id, ref);
     const live = this.ctx.agents.peek(id);
     const own = live?.sessionOptions?.();
     const permissions = this.permissionsForAgent(agent);

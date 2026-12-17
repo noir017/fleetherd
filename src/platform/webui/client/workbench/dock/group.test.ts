@@ -69,6 +69,22 @@ describe('workbench/dock/group (EditorGroup)', () => {
     expect(c1.dispose).toHaveBeenCalledTimes(1);
   });
 
+  it('draws the new title of the active panel opened again with other input', () => {
+    const group = new EditorGroup({ id: 'g1', doc: document });
+    const c1 = createStubComponent('chat');
+    const ref = group.addPanel({ id: 'chat-1', componentName: 'chat', component: c1.component, title: 'Topic A' });
+    // What the component does on update: its own title, the same one — which must not hide the change.
+    c1.update.mockImplementation(() => ref.setTitle('Untitled'));
+    group.addPanel({ id: 'chat-1', componentName: 'chat', component: c1.component, title: 'Untitled', params: { topic: '' } });
+    expect(group.headerElement.textContent).toContain('Untitled');
+    expect(group.headerElement.textContent).not.toContain('Topic A');
+
+    group.addPanel({ id: 'diff-1', componentName: 'diff', component: createStubComponent('diff').component, title: 'main.ts' });
+    group.addPanel({ id: 'diff-1', componentName: 'diff', component: createStubComponent('diff').component, title: 'other.ts' });
+    expect(group.headerElement.querySelector('[data-panel-id="diff-1"]')?.textContent).toContain('other.ts');
+    group.dispose();
+  });
+
   it('tracks dirty dots, reorders tabs, and activates adjacent tab when closing active tab', () => {
     expect(reorderList(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a']);
     expect(pickAdjacentTabId(['a', 'c'], 1)).toBe('c');
