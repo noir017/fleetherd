@@ -703,9 +703,9 @@ describe('webui page: choosing an agent for a new topic', () => {
     expect(cards(h)[0]!.getAttribute('data-agent')).toBe('x"><img src=x>');
   });
 
-  it('renders launcher and seeded workdir immediately on new-topic creation before SSE sync and deduplicates clicks', async () => {
-    let releaseCreate!: () => void;
-    const createGate = new Promise<void>((r) => { releaseCreate = r; });
+  it('draws a new topic with placeholders until the first launch snapshot, then the launcher, opening nothing', async () => {
+    let releaseLaunch!: () => void;
+    const launchGate = new Promise<void>((r) => { releaseLaunch = r; });
     const seededWd = {
       agentId: 'cc',
       root: '/work',
@@ -718,34 +718,29 @@ describe('webui page: choosing an agent for a new topic', () => {
     };
     const h = await open({
       url: 'http://localhost:8787/?t=a1b2c3d4',
-      held: { 'api/topics': createGate },
-      replies: {
-        'api/topics': { topic: { id: 'c3d4e5f6', title: '', lastAt: Date.now() }, agents, workdir: seededWd },
-      },
+      held: { 'api/launch': launchGate },
+      replies: { 'api/launch': { agents, roots: [seededWd], age: 0 } },
     });
     await h.emit(sync('a1b2c3d4', [message('w1', '<p>old</p>')], ['a1b2c3d4']));
     expect(h.painted()).toBe(1);
 
-    // Click new topic twice while POST /api/topics is in flight: immediate skeleton + single POST.
+    // The page's first snapshot is still on its way: + shows placeholders and asks for nothing more.
     await h.click('[data-action-id="topics.new"]');
     await h.click('[data-action-id="topics.new"]');
-    expect(h.calls.filter((c) => c.path === 'api/topics')).toHaveLength(1);
+    expect(h.calls.filter((c) => c.path === 'api/launch')).toHaveLength(1);
+    expect(h.calls.filter((c) => c.path === 'api/topics')).toHaveLength(0);
     expect(h.skeletons()).toBeGreaterThan(0);
 
-    // Once POST /api/topics resolves, launcher + workdir render immediately without waiting for SSE sync.
-    releaseCreate();
+    releaseLaunch();
     await tick();
     await tick();
     const launchEl = launch(h);
     expect(launchEl).not.toBeNull();
+    expect(h.skeletons()).toBe(0);
     expect(launchEl!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/work');
-    expect(h.calls.filter((c) => c.path.startsWith('api/topics/workdirs'))).toHaveLength(0);
-    // Stream reconnects to the new topic without waiting on IndexedDB.
-    expect(h.live().url).toContain('t=c3d4e5f6');
-
-    // Subsequent SSE sync preserves the already-mounted launcher DOM in place.
-    await h.emit(sync('c3d4e5f6', [], ['c3d4e5f6', 'a1b2c3d4'], { agents }));
-    expect(launch(h)).toBe(launchEl);
+    expect(h.calls.filter((c) => c.path.startsWith('api/topics'))).toHaveLength(0);
+    // Nothing was opened, so the stream is still on the topic left.
+    expect(h.live().url).toContain('t=a1b2c3d4');
   });
 
   it('fetches workdirs in parallel with setup on agent switch, avoids locking cached/same agent, and unlocks on setup failure', async () => {

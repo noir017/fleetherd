@@ -991,7 +991,7 @@ describe('webui server: topics', () => {
     expect(coldBody.workdir).toBeUndefined();
   });
 
-  it('answers GET /api/topics/agents with what a new topic would offer, behind the session, opening nothing', async () => {
+  it('answers GET /api/launch with what a new topic offers, listing at most once an hour unless refreshed', async () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);
     const asked: string[] = [];
@@ -1002,23 +1002,95 @@ describe('webui server: topics', () => {
         groups: [{ name: 'box', agents: [{ id: 'cc', harness: 'claude', kind: 'Claude' }, { id: 'oc', harness: 'opencode', kind: 'OpenCode' }] }],
       };
     });
+    const listed: Array<{ thread: string; agent?: string; atRoot?: boolean; refresh?: boolean }> = [];
+    room.useWorkdirBrowser(async (ref, opts) => {
+      listed.push({ thread: ref.thread ?? '', ...opts });
+      if (opts?.agent === 'oc') return { ok: false, error: 'host is offline' };
+      return {
+        ok: true,
+        screen: {
+          reqId: 'launch',
+          agentId: opts?.agent ?? 'cc',
+          root: '/srv',
+          current: '/srv',
+          browsing: '/srv',
+          breadcrumbs: [],
+          selectCurrent: { path: '/srv', buttonId: 'wdr:launch:0', current: true, root: true },
+          entries: [],
+          truncated: 0,
+        },
+      };
+    });
     const before = room.topicList().length;
 
-    const res = await fetch(`${base}/api/topics/agents`, { headers: { cookie } });
+    const res = await fetch(`${base}/api/launch`, { headers: { cookie } });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      agents: {
-        current: 'cc',
-        groups: [{ name: 'box', agents: [{ id: 'cc', harness: 'claude', kind: 'Claude' }, { id: 'oc', harness: 'opencode', kind: 'OpenCode' }] }],
-      },
-    });
+    const body = (await res.json()) as { agents?: { current: string }; roots: Array<{ agentId: string }>; age: number };
+    expect(body.agents?.current).toBe('cc');
+    // The host that did not answer is left out, not drawn as an error.
+    expect(body.roots.map((r) => r.agentId)).toEqual(['cc']);
+    expect(body.age).toBeGreaterThanOrEqual(0);
     expect(asked).toEqual(['00000000']);
+    expect(listed).toEqual([
+      { thread: '00000000', agent: 'cc', atRoot: true, refresh: true },
+      { thread: '00000000', agent: 'oc', atRoot: true, refresh: true },
+    ]);
     expect(room.topicList().length).toBe(before);
-    expect((await fetch(`${base}/api/topics/agents`)).status).toBe(401);
 
-    // One agent: no choice to offer, so nothing to keep.
+    // Another page within the hour gets the same listing; the refresh button lists again.
+    await fetch(`${base}/api/launch`, { headers: { cookie } });
+    expect(listed).toHaveLength(2);
+    await fetch(`${base}/api/launch?refresh=1`, { headers: { cookie } });
+    expect(listed).toHaveLength(4);
+    expect((await fetch(`${base}/api/launch`)).status).toBe(401);
+
+    // One agent: no choice to offer, so nothing to list.
     room.useAgentCatalog(() => undefined);
-    expect(await (await fetch(`${base}/api/topics/agents`, { headers: { cookie } })).json()).toEqual({});
+    expect(await (await fetch(`${base}/api/launch?refresh=1`, { headers: { cookie } })).json()).toMatchObject({ roots: [] });
+  });
+
+  it('lists folders, peeks at settings and makes a folder for a new topic the page has not opened yet', async () => {
+    const { base, room } = await boot();
+    const cookie = await signIn(base);
+    const threads: string[] = [];
+    room.useWorkdirBrowser(async (ref, opts) => {
+      threads.push(`${ref.thread}:${opts?.agent}:${opts?.dir}`);
+      return { ok: false, error: 'stop here' };
+    });
+    room.useWorkdirCreator(async (ref, opts) => {
+      threads.push(`${ref.thread}:${opts.agent}:${opts.name}`);
+      return { ok: false, error: 'stop here' };
+    });
+    room.useOptionPicker({
+      peek: async (ref, agent) => {
+        threads.push(`${ref.thread}:peek:${agent}`);
+        return { agent: agent ?? '?', options: [] };
+      },
+      list: async () => ({ ok: false, agent: '', reason: 'none', text: '' }),
+      choose: async () => ({ ok: false, text: '' }),
+    });
+    const before = room.topicList().length;
+
+    expect((await fetch(`${base}/api/topics/workdirs?agent=oc&dir=%2Fsrv`, { headers: { cookie } })).status).toBe(400);
+    expect((await fetch(`${base}/api/topics/workdirs`, { headers: { cookie } })).status).toBe(400);
+    const peek = await fetch(`${base}/api/options?peek=1&agent=oc`, { headers: { cookie } });
+    expect(await peek.json()).toEqual({ agent: 'oc', options: [] });
+    // Not a peek: a setting list needs the topic's own session.
+    expect((await fetch(`${base}/api/options?agent=oc`, { headers: { cookie } })).status).toBe(400);
+    const mk = await fetch(`${base}/api/topics/workdirs/mkdir`, {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, cookie },
+      body: JSON.stringify({ agent: 'oc', dir: '/srv', name: 'new' }),
+    });
+    expect(mk.status).toBe(400);
+    const neither = await fetch(`${base}/api/topics/workdirs/mkdir`, {
+      method: 'POST',
+      headers: { ...JSON_HEADERS, cookie },
+      body: JSON.stringify({ dir: '/srv', name: 'new' }),
+    });
+    expect(neither.status).toBe(400);
+    expect(threads).toEqual(['00000000:oc:/srv', '00000000:peek:oc', '00000000:oc:new']);
+    expect(room.topicList().length).toBe(before);
   });
 
   it('creates a subdirectory through POST /api/topics/workdirs/mkdir with auth and schema checks', async () => {

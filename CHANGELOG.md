@@ -5,6 +5,28 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **+ in the web UI asks the gateway for nothing.** 3.91.0 drew the launcher from what the page had,
+  but still opened the topic at once and then rebuilt the view and its stream around it — another
+  round trip, a phone over a tunnel's slowest. A new topic is now a draft until it is used: drawn
+  from the page's copy, with no row in the list, and opened with the agent and folder picked by its
+  first message (shown at once, sent as soon as the topic exists), or when a status switch needs
+  its session. A draft left without a message leaves no empty topic behind, and what was typed in it
+  is there at the next **+**.
+- **The agents and folders a new topic offers come from one snapshot, refreshed hourly by an open
+  page.** The page asks the gateway for it (`GET /api/launch`) when its copy is an hour old, and only
+  while someone has it open; the gateway lists every agent's starting folder at most once an hour
+  however many pages ask, and never while none is open. A `/reload` sends open pages the new agent
+  list at once. Every folder listed is kept across a reload, so only a folder never seen is fetched
+  when entered; the agent card's refresh lists everything again now.
+
+### Fixed
+
+- **A topic tab kept the title of the topic it showed before** when the same editor was opened on
+  another topic and nothing else redrew the tab strip — visible on a new topic, which said the old
+  title until its first message.
+
 ## [3.91.0] - 2026-12-17
 
 ### Changed

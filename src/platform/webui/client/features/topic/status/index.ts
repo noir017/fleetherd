@@ -28,6 +28,8 @@ export const STATUS_TICK_MS = 30000;
 export const LIVE_TICK_MS = 1000;
 export const PEEK_DEBOUNCE_MS = 400;
 const SCROLLERS = ['.st-who', '.st-info'] as const;
+/** Prefixes a new topic's key in the strip's state; no topic id starts with it. */
+const DRAFT_KEY_PREFIX = 'draft:';
 
 export interface TopicStatusDeps {
   readonly statusEl: HTMLElement | null;
@@ -39,6 +41,10 @@ export interface TopicStatusDeps {
   readonly modelPopEls: ModelPopElements;
   readonly doc?: Document;
   readonly getTopic: () => string;
+  /** The agent picked in a new topic the server has not opened yet; undefined anywhere else. */
+  readonly draftAgent?: () => string | undefined;
+  /** Open that new topic on the server; true once the editor shows it. A switch needs the topic. */
+  readonly openDraft?: () => Promise<boolean>;
   readonly isSynced: () => boolean;
   readonly hasLauncher: () => boolean;
   readonly hasMessages: () => boolean;
@@ -62,6 +68,8 @@ export interface TopicStatusController extends Disposable {
   peekOptions(): void;
   onMessageArrived(): void;
   onAgentChosen(agentId?: string): void;
+  /** The new topic shown before it was opened now has this id: what was read for it stays. */
+  carryDraft(topicId: string): void;
   clearAgentChoice(fallbackAgent?: string): void;
   openModelPop(): void;
   openOptPop(id: string): void;
@@ -177,6 +185,14 @@ class TopicStatusControllerImpl implements TopicStatusController {
     return this.opk.topic === t ? this.opk.options : [];
   }
 
+  /** What the strip is about: the topic, or — in a new topic not opened yet — the agent picked there. */
+  private statusKey(): string {
+    const t = this.deps.getTopic();
+    if (t) return t;
+    const agent = this.deps.draftAgent?.();
+    return agent ? `${DRAFT_KEY_PREFIX}${agent}` : '';
+  }
+
   private noteEffort(t: string, level: string | null): void {
     if (t !== this.deps.getTopic()) return;
     if (this.agentStatus) {
@@ -190,7 +206,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   private resolveOptName(id: string): string {
     if (id === PERM_OPT_ID) return tr('status.permLabel');
     if (id === EFFORT_OPT_ID) return tr('status.effortLabel');
-    const list = (this.agentStatus && this.agentStatus.options) || this.opkFor(this.deps.getTopic());
+    const list = (this.agentStatus && this.agentStatus.options) || this.opkFor(this.statusKey());
     for (const item of list) {
       if (item.id === id) return item.name;
     }
@@ -249,8 +265,10 @@ class TopicStatusControllerImpl implements TopicStatusController {
   }
 
   peekOptions(): void {
-    const t = this.deps.getTopic();
+    const t = this.statusKey();
     if (!t || this.agentStatus) return;
+    const topic = this.deps.getTopic();
+    const query = topic ? `t=${encodeURIComponent(topic)}` : `agent=${encodeURIComponent(this.deps.draftAgent?.() ?? '')}`;
     const n = ++this.opk.seq;
     // Claim the topic immediately so repaints while the request is in flight do not re-trigger peek.
     if (this.opk.topic !== t) {
@@ -264,7 +282,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.opk.loading = true;
     this.opk.error = '';
     this.paintStatus();
-    this.fetchFn(`api/options?peek=1&t=${encodeURIComponent(t)}`, { credentials: 'same-origin' })
+    this.fetchFn(`api/options?peek=1&${query}`, { credentials: 'same-origin' })
       .then(async (r): Promise<{ ok: true; j: OptionPeekResponse } | { ok: false; status: number }> => {
         if (!r.ok) return { ok: false, status: r.status };
         return { ok: true, j: (await r.json()) as OptionPeekResponse };
@@ -306,6 +324,14 @@ class TopicStatusControllerImpl implements TopicStatusController {
     }, PEEK_DEBOUNCE_MS);
   }
 
+  /** The strip with no live status: once an agent is picked, or for a topic that has messages. */
+  private showsBare(t: string): boolean {
+    if (!t) return false;
+    // A new topic not opened yet has no sync to wait for: it is empty, and the agent was just picked.
+    if (!this.deps.isSynced() && this.deps.getTopic()) return false;
+    return this.chosenTopic === t || (!this.deps.hasLauncher() && this.deps.hasMessages());
+  }
+
   private renderStatusHtml(t: string, openModel: boolean, openOptId: string | null): string {
     const s = this.agentStatus;
     const opkSame = this.opk.topic === t;
@@ -317,11 +343,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
         openOptId,
       });
     }
-    const chosen = Boolean(t && this.chosenTopic === t);
-    const bare = Boolean(
-      t && this.deps.isSynced() && (chosen || (!this.deps.hasLauncher() && this.deps.hasMessages())),
-    );
-    if (!bare) return '';
+    if (!this.showsBare(t)) return '';
     if (this.opk.topic !== t) this.schedulePeek();
     return renderBareStatus({
       agent: opkSame ? this.opk.agent : '',
@@ -339,7 +361,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   paintStatus(): void {
     const statusEl = this.deps.statusEl;
     if (!statusEl) return;
-    const t = this.deps.getTopic();
+    const t = this.statusKey();
     // Ask the live launcher element rather than the sync snapshot so the switch appears immediately
     // after picking an agent in a new topic, before the first reply reports a status.
     const openModel = this.pop.isOpen() && !this.pop.currentOpt();
@@ -374,7 +396,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   }
 
   onAgentChosen(agentId?: string): void {
-    const t = this.deps.getTopic();
+    const t = this.statusKey();
     if (!t) return;
     this.chosenTopic = t;
     this.pop.close();
@@ -393,8 +415,15 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.paintStatus();
   }
 
+  carryDraft(topicId: string): void {
+    if (!this.opk.topic?.startsWith(DRAFT_KEY_PREFIX)) return;
+    if (this.chosenTopic === this.opk.topic) this.chosenTopic = topicId;
+    this.opk.topic = topicId;
+    this.paintStatus();
+  }
+
   clearAgentChoice(fallbackAgent?: string): void {
-    const t = this.deps.getTopic();
+    const t = this.statusKey();
     if (!t) return;
     if (!fallbackAgent) this.chosenTopic = null;
     if (this.opk.topic === t) {
@@ -447,7 +476,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   }
 
   private togglePermPop(): void {
-    const sameTopic = this.opk.topic === this.deps.getTopic();
+    const sameTopic = this.opk.topic === this.statusKey();
     const perms = this.agentStatus?.permissions ?? (sameTopic ? this.opk.permissions : null);
     const agent = this.agentStatus?.agent || (sameTopic ? this.opk.agent : '');
     if (!perms || !agent) return;
@@ -471,6 +500,13 @@ class TopicStatusControllerImpl implements TopicStatusController {
   private handleStatusClick(target: Element): void {
     if (target.closest('.st-probe-err')) {
       this.peekOptions();
+      return;
+    }
+    // Every switch acts on the topic's own agent session: a new topic is opened for it first.
+    if (!this.deps.getTopic() && this.deps.openDraft && target.closest('.st-perm, .st-eff, .st-opt, .st-model')) {
+      void this.deps.openDraft().then((ok) => {
+        if (ok) this.handleStatusClick(target);
+      });
       return;
     }
     if (target.closest('.st-perm')) {

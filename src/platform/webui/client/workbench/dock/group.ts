@@ -336,6 +336,8 @@ export class EditorGroup implements Disposable {
 
     const existing = this._findPanel(options.id);
     if (existing) {
+      // The panel's own setTitle sees the title already set here and draws nothing: draw it now.
+      const retitled = existing.title !== options.title;
       existing.title = options.title;
       existing.params = options.params;
       if (options.dirty !== undefined) existing.dirty = options.dirty;
@@ -343,6 +345,7 @@ export class EditorGroup implements Disposable {
       existing.component.update?.(options.params);
       if (options.activate !== false) {
         this.setActivePanel(existing.id, true);
+        if (retitled) this._renderHeader();
       } else {
         this._renderHeader();
       }

@@ -837,6 +837,7 @@ export class Daemon {
     this.availability.configure(this.config.hosts ?? {});
     this.pushOfflineMachines();
     this.registry.warmRemoteScans();
+    for (const adapter of this.platforms.values()) adapter.workbench?.agentsChanged?.();
 
     if (diff.sections.includes('session')) this.registry.idleTimeoutChanged();
     if (diff.sections.includes('delegation')) {

@@ -843,6 +843,7 @@ function buildWorkbenchHost(room: WebRoom): WorkbenchHost {
     useTopicKill: (kill) => room.useTopicKill(kill),
     useTopicPromote: (promote) => room.useTopicPromote(promote),
     useAgentCatalog: (lookup) => room.useAgentCatalog(lookup),
+    agentsChanged: () => room.agentsChanged(),
     useTopicSetup: (setup) => room.useTopicSetup(setup),
     useWorkdirBrowser: (browse) => room.useWorkdirBrowser(browse),
     useWorkdirCreator: (create) => room.useWorkdirCreator(create),

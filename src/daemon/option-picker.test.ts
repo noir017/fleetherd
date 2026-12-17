@@ -105,7 +105,7 @@ function rig(opts: { stored?: boolean; startError?: Error } = {}) {
     registry: {
       idForRef(ref: typeof REF): ConversationId;
       statusOf(id: ConversationId): AgentStatus | undefined;
-      optionStatusForRef(ref: typeof REF): Promise<{ agent: string; options: StatusOption[]; probeError?: string }>;
+      optionStatusForRef(ref: typeof REF, agent?: string): Promise<{ agent: string; options: StatusOption[]; probeError?: string }>;
       optionsForRef(ref: typeof REF): Promise<SessionOptionList>;
       chooseOptionForRef(ref: typeof REF, id: string, value: string): Promise<SessionOptionResult>;
     };
@@ -206,6 +206,16 @@ describe('what a status line draws before anything has reported', () => {
     expect(r.own()).toBeUndefined();
     // Known from then on, for this agent.
     await r.registry.optionStatusForRef(REF);
+    expect(r.created).toEqual(['models:browser']);
+  });
+
+  it('reads the agent named for a topic not opened yet, and nothing for one not configured', async () => {
+    const r = rig();
+    const peek = await r.registry.optionStatusForRef({ ...REF, thread: '00000000' }, 'browser');
+    expect(peek.agent).toBe('browser');
+    expect(peek.options).toEqual([{ id: 'account', name: 'Account', value: 'Work' }]);
+    expect(r.created).toEqual(['models:browser']);
+    expect(await r.registry.optionStatusForRef({ ...REF, thread: '00000000' }, 'nobody')).toEqual({ agent: 'nobody', options: [] });
     expect(r.created).toEqual(['models:browser']);
   });
 
