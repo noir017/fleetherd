@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.93.1] - 2026-12-17
+
 ### Fixed
 
 - **A new topic's launcher on a phone has the page's corners again.** 3.89.1 drew the agent chips
