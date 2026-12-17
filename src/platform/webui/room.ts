@@ -146,6 +146,7 @@ import { BookmarkStore, type BookmarkOp } from './bookmarks.js';
 import { toolGlyph } from './icons.js';
 import type {
   ClickRequest,
+  LaunchSnapshot,
   MessagesPage,
   ReviewOpRequest,
   ScheduleTargetRequest,
@@ -177,6 +178,14 @@ export const OWNER = 'owner';
 
 /** A topic id no topic has yet: what a dry-run setup and the launcher's agent list are asked about. */
 const UNOPENED_TOPIC = '00000000';
+
+/**
+ * How long a launch snapshot (`launchSnapshot`) is handed out before a page's ask lists the folders
+ * again. Pages ask about this often while they are open, and nothing lists when none is.
+ */
+export const LAUNCH_TTL_MS = 60 * 60_000;
+/** A host that has not listed its folder by then is left out of a snapshot; its last listing stays. */
+const LAUNCH_LIST_WAIT_MS = 10_000;
 
 /**
  * How long a topic must stay in a needs-you stage before a push notification goes out for it. The
@@ -669,6 +678,9 @@ export class WebRoom {
   private topicPromote: ((ref: ConversationRef) => void) | null = null;
   /** Likewise — see `useAgentCatalog`. Only ever read for a sync of an empty room. */
   private catalog: ((ref: ConversationRef) => AgentCatalog | undefined) | null = null;
+  /** The last launch snapshot, and when it was listed. See `launchSnapshot`. */
+  private launchHeld: { at: number; agents?: AgentCatalog; roots: Map<string, WorkdirScreen> } | null = null;
+  private launchListing: Promise<void> | null = null;
   /** Bind a new/empty topic's agent and working directory in one step. */
   private topicSetup:
     | ((ref: ConversationRef, opts: { agent?: string; cwd?: string; dryRun?: boolean }) => TopicSetupResult)
@@ -1107,9 +1119,54 @@ export class WebRoom {
     return this.topicSetup(this.conversation(UNOPENED_TOPIC), { ...opts, dryRun: true });
   }
 
-  /** The agents a topic opened now would offer, for the page's launcher cache; nothing with one agent. */
-  launchAgents(): AgentCatalog | undefined {
-    return this.catalogFor(UNOPENED_TOPIC, undefined);
+  /**
+   * What a new topic offers, for the page to keep and draw every new topic from: the agents, and
+   * each agent's starting folder. Listed at most once per `LAUNCH_TTL_MS` however many pages ask,
+   * unless `refresh` (the launcher's refresh button). Nothing lists it unless a page asks.
+   */
+  async launchSnapshot(refresh = false): Promise<LaunchSnapshot> {
+    const held = this.launchHeld;
+    if (refresh || !held || Date.now() - held.at >= LAUNCH_TTL_MS) {
+      this.launchListing ??= this.listLaunch().finally(() => {
+        this.launchListing = null;
+      });
+      await this.launchListing;
+    }
+    const now = this.launchHeld;
+    if (!now) return { roots: [], age: 0 };
+    return { ...(now.agents ? { agents: now.agents } : {}), roots: [...now.roots.values()], age: Date.now() - now.at };
+  }
+
+  private async listLaunch(): Promise<void> {
+    const agents = this.catalogFor(UNOPENED_TOPIC, undefined);
+    const roots = new Map<string, WorkdirScreen>();
+    const browse = this.workdirBrowser;
+    if (agents && browse) {
+      const ref = this.conversation(UNOPENED_TOPIC);
+      const ids = agents.groups.flatMap((g) => g.agents.map((a) => a.id));
+      const listed = await Promise.all(ids.map((agent) => listRoot(browse, ref, agent)));
+      const before = this.launchHeld?.roots;
+      ids.forEach((agent, i) => {
+        // A host that did not answer this time keeps the folders it listed last.
+        const screen = listed[i] ?? before?.get(agent);
+        if (screen) roots.set(agent, screen);
+      });
+    }
+    this.launchHeld = { at: Date.now(), ...(agents ? { agents } : {}), roots };
+  }
+
+  /** The configured agents changed: every page is told the list a new topic offers now. */
+  agentsChanged(): void {
+    const agents = this.catalogFor(UNOPENED_TOPIC, undefined);
+    if (this.launchHeld) {
+      const { at, roots } = this.launchHeld;
+      const known = new Set(agents?.groups.flatMap((g) => g.agents.map((a) => a.id)) ?? []);
+      for (const id of [...roots.keys()]) if (!known.has(id)) roots.delete(id);
+      this.launchHeld = { at, roots, ...(agents ? { agents } : {}) };
+    }
+    const ev: WebEvent = { t: 'launch', ...(agents ? { agents } : {}) };
+    const data = JSON.stringify(ev);
+    for (const client of this.clients) this.deliver(client, ev, undefined, data);
   }
 
   setupTopic(topic: string, opts: { agent?: string; cwd?: string }): TopicSetupResult {
@@ -1133,13 +1190,20 @@ export class WebRoom {
     this.workdirBrowser = browse;
   }
 
+  /** `topic` '' is a new topic the page has not opened yet: the folders of `opts.agent`, as one would start. */
   async browseWorkdir(
     topic: string,
     opts?: { agent?: string; dir?: string; atRoot?: boolean; cachedOnly?: boolean; refresh?: boolean }
   ): Promise<WorkdirBrowseResult> {
     if (!this.workdirBrowser) return { ok: false, error: 'This daemon does not support directory browsing.' };
-    if (!this.topics.has(topic)) return { ok: false, error: 'No such topic.' };
-    return this.workdirBrowser(this.conversation(topic), opts);
+    const ref = this.launchRef(topic);
+    if (!ref) return { ok: false, error: 'No such topic.' };
+    return this.workdirBrowser(ref, opts);
+  }
+
+  private launchRef(topic: string): ConversationRef | undefined {
+    if (!topic) return this.conversation(UNOPENED_TOPIC);
+    return this.topics.has(topic) ? this.conversation(topic) : undefined;
   }
 
   useWorkdirCreator(
@@ -1156,8 +1220,9 @@ export class WebRoom {
     opts: { agent?: string; dir: string; name: string }
   ): Promise<WorkdirCreateResult> {
     if (!this.workdirCreator) return { ok: false, error: 'This daemon does not support creating directories.' };
-    if (!this.topics.has(topic)) return { ok: false, error: 'No such topic.' };
-    return this.workdirCreator(this.conversation(topic), opts);
+    const ref = this.launchRef(topic);
+    if (!ref) return { ok: false, error: 'No such topic.' };
+    return this.workdirCreator(ref, opts);
   }
 
   /**
@@ -1180,8 +1245,10 @@ export class WebRoom {
    * Which of the agent's own settings to draw for a topic that has no status yet, without starting
    * its agent. Empty, never an error: a status line that has nothing extra to show shows nothing.
    */
-  async optionStatus(topic: string): Promise<SessionOptionPeek | { options: StatusOption[] }> {
-    if (!this.optionPicker || !this.topics.has(topic)) return { options: [] };
+  async optionStatus(topic: string, agent?: string): Promise<SessionOptionPeek | { options: StatusOption[] }> {
+    if (!this.optionPicker) return { options: [] };
+    if (!topic) return agent ? this.optionPicker.peek(this.conversation(UNOPENED_TOPIC), agent) : { options: [] };
+    if (!this.topics.has(topic)) return { options: [] };
     return this.optionPicker.peek(this.conversation(topic));
   }
 
@@ -3608,6 +3675,24 @@ function renderBody(
     : '';
   const names = attachments.map((a) => `<span class="chip">${escapeHtml(a.name ?? 'file')}</span>`).join('');
   return `${body}${pictures}<div class="files">${names}</div>`;
+}
+
+/** One agent's starting folder, listed afresh; undefined when it failed or took past `LAUNCH_LIST_WAIT_MS`. */
+async function listRoot(
+  browse: (ref: ConversationRef, opts: { agent: string; atRoot: true; refresh: true }) => Promise<WorkdirBrowseResult>,
+  ref: ConversationRef,
+  agent: string
+): Promise<WorkdirScreen | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), LAUNCH_LIST_WAIT_MS);
+  });
+  try {
+    const res = await Promise.race([browse(ref, { agent, atRoot: true, refresh: true }).catch(() => undefined), late]);
+    return res?.ok && !res.screen.error ? res.screen : undefined;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export { TopicStore, type Topic } from './topics.js';

@@ -243,12 +243,19 @@ root, and the status strip immediately offers that agent's model
 and settings (such as account) switches. Or just type — the card marked **default** (on a phone, the
 chip with the tick) is the agent that answers. The launcher goes away as soon as anything is said in the topic.
 
-The page keeps what the launcher shows — the agent list, and each folder it has listed — so **+**
-draws a new topic's launcher at once, before the gateway has finished opening the topic, and only an
-agent or folder not seen before is fetched; the agent list and each agent's starting folder outlive
-a reload. What you pick or type in that moment is carried into the topic once it exists. Nothing is
-fetched again on its own: the refresh button on the agent card fetches the agent list again and
-forgets every folder listing, and the one on the folder card lists that folder again.
+**+** asks the gateway for nothing. The page keeps what a new topic offers — the agent list, each
+agent's starting folder and every folder listed since — across reloads, and draws the new topic from
+it at once. The topic is not opened on the gateway yet: it has no row in the list, and it is opened,
+with the agent and folder picked, by its first message (shown at once, sent as soon as the topic
+exists) — or when a status switch such as the model needs the agent's session. A new topic left
+without a message leaves nothing behind; what was typed in it is still there at the next **+**.
+
+That copy is refreshed in the background once it is an hour old, and only by a page someone has
+open: the gateway lists every agent's starting folder again at most once an hour, however many pages
+ask, and lists nothing while none is open. A reloaded `config.yaml` sends the new agent list to open
+pages at once. Only a folder never listed before is fetched when entered; the refresh button on the
+agent card has the gateway list the agents and their folders again now (and forgets every folder the
+page had), and the one on the folder card lists that folder again.
 
 **Stopping it.** While a reply is streaming, **Stop** beside Send ends the turn
 (`/stop`) — and the same goes for an agent reporting back on background work after

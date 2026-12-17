@@ -89,10 +89,13 @@ test.describe('Web UI smoke suite', () => {
     await expect(page.locator('#log')).toContainText(`echo(alpha): ${BETA_MSG}`);
     await expect(page.locator('#log')).not.toContainText(ALPHA_MSG);
 
+    // A new topic is opened on the server by its first message: until then it has no row to mark.
+    const rows = await page.locator('#topics .topic-item').count();
     await page.locator('[data-action-id="topics.new"]').click();
     await expect(alphaRow).not.toHaveClass(/\bon\b/);
     await expect(betaRow).not.toHaveClass(/\bon\b/);
-    await expect(page.locator('#topics .topic-item.on')).toHaveCount(1);
+    await expect(page.locator('#topics .topic-item.on')).toHaveCount(0);
+    await expect(page.locator('#topics .topic-item')).toHaveCount(rows);
     await expect(page.locator('#log')).not.toContainText(ALPHA_MSG);
     await expect(page.locator('#log')).not.toContainText(BETA_MSG);
   });

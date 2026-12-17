@@ -89,7 +89,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
     choose: (ref, value) => deps.registry.chooseModelForRef(ref, value),
   });
   wb.useOptionPicker({
-    peek: (ref) => deps.registry.optionStatusForRef(ref),
+    peek: (ref, agent) => deps.registry.optionStatusForRef(ref, agent),
     list: (ref) => deps.registry.optionsForRef(ref),
     choose: (ref, optId, value) => deps.registry.chooseOptionForRef(ref, optId, value),
   });

@@ -3063,6 +3063,45 @@ describe('WebRoom: background tasks', () => {
   });
 });
 
+describe('WebRoom: the agents a new topic offers', () => {
+  const groups = [{ name: 'box', agents: [{ id: 'cc', harness: 'claude' as const, kind: 'Claude' }, { id: 'oc', harness: 'opencode' as const, kind: 'OpenCode' }] }];
+
+  it('tells every client the new list after a reload, and drops the folders of an agent that went', async () => {
+    const { room, seen } = attached();
+    let catalog: { current: string; groups: typeof groups } | undefined = { current: 'cc', groups };
+    room.useAgentCatalog(() => catalog);
+    room.useWorkdirBrowser(async (_ref, opts) => ({
+      ok: true,
+      screen: {
+        reqId: 'launch',
+        agentId: opts?.agent ?? '',
+        root: '/w',
+        current: '/w',
+        browsing: '/w',
+        breadcrumbs: [],
+        selectCurrent: { path: '/w', buttonId: 'wdr:launch:0', current: true, root: true },
+        entries: [],
+        truncated: 0,
+      },
+    }));
+    expect((await room.launchSnapshot()).roots.map((r) => r.agentId)).toEqual(['cc', 'oc']);
+    seen.length = 0;
+
+    catalog = { current: 'oc', groups: [{ name: 'box', agents: [groups[0]!.agents[1]!] }] };
+    room.agentsChanged();
+    expect(seen.map((s) => [s.ev.t, s.id])).toEqual([['launch', '']]);
+    expect(last(seen)).toEqual({ t: 'launch', agents: catalog });
+    const after = await room.launchSnapshot();
+    expect(after.agents).toEqual(catalog);
+    expect(after.roots.map((r) => r.agentId)).toEqual(['oc']);
+
+    // Down to one agent: nothing to choose, said with no list at all.
+    catalog = undefined;
+    room.agentsChanged();
+    expect(last(seen)).toEqual({ t: 'launch' });
+  });
+});
+
 describe('WebRoom: machines the daemon cannot reach', () => {
   const DOWN = [{ name: 'laptop', since: 1_762_000_000_000 }];
 

@@ -166,12 +166,14 @@ export const TopicSetupRequestSchema = z
   .refine((v) => v.agent !== undefined || v.cwd !== undefined, 'agent or cwd is required');
 export const CreateWorkdirRequestSchema = z
   .object({
-    topic: TopicId,
+    /** Absent for a new topic the page has not opened yet: the folder is made for `agent`. */
+    topic: TopicId.optional(),
     agent: z.string().min(1).max(200).optional(),
     dir: TopicCwd,
     name: z.string().min(1).max(255),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.topic !== undefined || v.agent !== undefined, 'topic or agent is required');
 export const DeleteTopicRequestSchema = z.object({ topic: TopicId }).strict();
 export const PromoteTopicRequestSchema = z.object({ topic: TopicId }).strict();
 /**
@@ -796,6 +798,11 @@ export type WebEvent =
    */
   | { t: 'machines'; offline: OfflineMachine[] }
   /**
+   * The agents a new topic offers changed (`/reload`): to every client like `machines`, so the next
+   * new topic draws the list as it is now. No `agents` = one agent, nothing to choose.
+   */
+  | { t: 'launch'; agents?: AgentCatalog }
+  /**
    * Server-side plugin broadcast event (`PluginHost.events.push`), fanned out to all connected
    * SSE clients without sequence numbering or backlog retention.
    */
@@ -874,6 +881,19 @@ export interface MessagesPage {
   hasMore: boolean;
   oldestSeq?: number;
   totalCount: number;
+}
+
+/**
+ * `GET /api/launch`: what a new topic offers — the agents, and each one's starting folder — as the
+ * gateway listed it last. The page keeps it and draws every new topic from it without asking.
+ */
+export interface LaunchSnapshot {
+  /** Absent with one agent: a new topic has nothing to choose. */
+  agents?: AgentCatalog;
+  /** Each agent's root listing that could be read; an agent whose host did not answer is missing. */
+  roots: WorkdirScreen[];
+  /** Milliseconds since it was listed — an age, so a page with a different clock can tell. */
+  age: number;
 }
 
 /** One message as the page holds it. `html` is already rendered and escaped by web-markdown. */

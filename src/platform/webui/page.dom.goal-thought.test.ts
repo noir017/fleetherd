@@ -66,12 +66,13 @@ describe('webui page: the goal banner over the status strip', () => {
     await h.emit(status({ objective: 'every test passes', status: 'active', lastReason: 'lint is still red', usedSeconds: 0 }));
     expect(banner(h).classList.contains('open')).toBe(false);
     expect(banner(h).querySelector('.gl-why')?.textContent).toBe('lint is still red');
+    const before = h.calls.length;
     banner(h).click();
     await tick();
     expect(banner(h).classList.contains('open')).toBe(true);
     expect(banner(h).getAttribute('aria-expanded')).toBe('true');
     // Answered in the page: nothing is sent for it.
-    expect(h.calls.filter((c) => c.path.startsWith('api/') && c.body !== undefined)).toEqual([]);
+    expect(h.calls.slice(before).filter((c) => c.path.startsWith('api/') && c.body !== undefined)).toEqual([]);
   });
 
   it('comes back with the status a sync carries, as after a reconnect', async () => {

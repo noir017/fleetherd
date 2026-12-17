@@ -2,10 +2,13 @@ import { addDisposableListener } from '../../../base/dom.js';
 import { DisposableStore } from '../../../base/lifecycle.js';
 import { createAttachmentsController } from './attachments.js';
 import { copyText, createCopyRefController } from './clipboard.js';
-import { createDraftStore } from './drafts.js';
+import { createDraftStore, NEW_TOPIC_DRAFT } from './drafts.js';
 import { createSlashHintsController } from './slash-hints.js';
-import type { ComposerAttachment, ComposerController, ComposerDeps } from './types.js';
-import { createUnsentController } from './unsent.js';
+import type { ComposerAttachment, ComposerController, ComposerDeps, HeldSend } from './types.js';
+import { createUnsentController, localMsg } from './unsent.js';
+
+/** The bubble of a send held while its topic is being opened (`holdSend`). */
+const HELD_KEY = 'p:held';
 import { createVoiceController } from './voice.js';
 
 export * from './types.js';
@@ -36,6 +39,7 @@ class ComposerControllerImpl implements ComposerController {
   private lastGrowLen = 0;
   private lastGrowHeight = 0;
   private singleLineHeight = 0;
+  private held: HeldSend | null = null;
 
   constructor(private readonly deps: ComposerDeps) {
     this.doc = deps.doc ?? document;
@@ -93,7 +97,10 @@ class ComposerControllerImpl implements ComposerController {
       getTopic: deps.getTopic,
       getIcons: deps.getIcons,
       appendDictation: (into, dictated) => this.appendDictation(into, dictated),
-      dispatchAudio: (audioFiles) => this.unsent.dispatch('', audioFiles),
+      dispatchAudio: (audioFiles) => {
+        if (this.deps.getTopic()) this.unsent.dispatch('', audioFiles);
+        else if (!this.held && this.deps.holdSend?.()) this.hold('', audioFiles);
+      },
       postFn: deps.postFn,
       now: deps.now,
     });
@@ -175,11 +182,16 @@ class ComposerControllerImpl implements ComposerController {
     return this.drafts.has(id);
   }
 
+  /** Where what is typed now is kept: the topic, or a new topic's draft. */
+  private stashKey(): string {
+    return this.deps.getTopic() || (this.deps.inDraft?.() ? NEW_TOPIC_DRAFT : '');
+  }
+
   recallContent(content: string): void {
     if (!this.deps.els.input.value.trim()) {
       this.deps.els.input.value = content;
       this.grow();
-      this.stashDraft(this.deps.getTopic());
+      this.stashDraft(this.stashKey());
       this.deps.els.input.focus();
     }
   }
@@ -258,20 +270,75 @@ class ComposerControllerImpl implements ComposerController {
 
   send(): void {
     const curTopic = this.deps.getTopic();
-    if (!curTopic && this.deps.holdSend?.()) return;
     if (this.attachments.hasPending(curTopic)) {
       this.attachments.queueSend(curTopic);
       return;
     }
     const typed = this.deps.els.input.value;
     if (!typed.trim() && !this.attachments.getFiles().length) return;
+    if (!curTopic) {
+      // One send at a time while the topic opens; a second one stays typed.
+      if (!this.held && this.deps.holdSend?.()) this.hold(typed, this.takeBox());
+      return;
+    }
+    const attached = this.takeBox();
+    this.unsent.dispatch(typed, attached);
+    this.stashDraft(curTopic);
+  }
+
+  private takeBox(): ComposerAttachment[] {
     const attached = this.attachments.clearFiles();
     this.deps.els.input.value = '';
     this.attachments.renderChips();
     this.slashHints.suggest();
     this.grow();
-    this.unsent.dispatch(typed, attached);
-    this.stashDraft(curTopic);
+    return attached;
+  }
+
+  private hold(typed: string, files: readonly ComposerAttachment[]): void {
+    this.held = { typed, files };
+    this.stashDraft(NEW_TOPIC_DRAFT);
+    const bubble = localMsg('held', {
+      t: '',
+      x: typed,
+      n: files.map((f) => f.name),
+      at: this.deps.now?.() ?? Date.now(),
+      s: 'sending',
+      g: this.deps.getEpoch(),
+    });
+    this.deps.transcript.setMessage(HELD_KEY, bubble);
+    this.deps.transcript.paint(HELD_KEY);
+    this.deps.transcript.syncEmptyNote();
+    this.deps.transcript.toBottom();
+  }
+
+  private dropHeldBubble(): void {
+    this.deps.transcript.removeElement(HELD_KEY);
+    this.deps.transcript.deleteMessage(HELD_KEY);
+  }
+
+  takeHeld(): HeldSend | null {
+    const h = this.held;
+    this.held = null;
+    if (h) this.dropHeldBubble();
+    return h;
+  }
+
+  releaseHeld(): void {
+    const h = this.takeHeld();
+    if (h && this.deps.getTopic()) this.unsent.dispatch(h.typed, h.files);
+  }
+
+  restoreHeld(): void {
+    const h = this.takeHeld();
+    if (!h) return;
+    this.deps.transcript.syncEmptyNote();
+    this.setRewoundDraft(h.typed, h.files);
+    this.stashDraft(this.stashKey());
+  }
+
+  keepDraft(id: string, text: string, files: readonly ComposerAttachment[]): void {
+    this.drafts.stash(id, text, text.length, text.length, [...files]);
   }
 
   command(cmdText: string): void {
@@ -359,7 +426,7 @@ class ComposerControllerImpl implements ComposerController {
 
   attach(): void {
     this.listeners.add(this.attachments.attach());
-    this.listeners.add(this.drafts.attachWindowEvents(this.doc, this.win, () => this.stashDraft(this.deps.getTopic())));
+    this.listeners.add(this.drafts.attachWindowEvents(this.doc, this.win, () => this.stashDraft(this.stashKey())));
     this.listeners.add(this.voice.attach());
     this.listeners.add(this.slashHints.attach());
     this.listeners.add(this.copyRef.attach());
@@ -368,7 +435,7 @@ class ComposerControllerImpl implements ComposerController {
       addDisposableListener(this.deps.els.input, 'input', () => {
         this.grow();
         this.slashHints.suggest();
-        this.drafts.scheduleStash(() => this.stashDraft(this.deps.getTopic()));
+        this.drafts.scheduleStash(() => this.stashDraft(this.stashKey()));
       }),
     );
     this.listeners.add(

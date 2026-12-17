@@ -191,17 +191,28 @@ switch agents in place and browse/pick a working directory inline (using `/cd`'s
 breadcrumbs/up/filter picker) on the same page before sending the first message, while the status
 line immediately exposes the chosen agent's model and settings switches.
 
-**The launcher cache (`client/features/topic/launch-cache.ts`).** The page keeps the agent catalog
-and every folder screen it has been sent — the catalog and each agent's root screen in localStorage
-(`launch_cache_v1`), subfolders in memory — and never lists them again on its own. **+** with a
-cached catalog does not wait for `POST /api/topics`: the main editor is switched to topic id `''`
-(`beginPendingTopic`) with the launcher drawn from the cache, and what is chosen there, typed, or
-sent is held on the session's `pending` record until the id arrives, then replayed in order — the
-draft by `stashDraft(id)` before the switch, one `POST /api/topics/setup` with the choices, then
-the held send (`ComposerDeps.holdSend`). While pending, the editor must not adopt a sync the way an
-editor with no topic does (`resolveSyncTargets`), and the stream of the topic left is closed, so
-nothing of it paints into the launcher. The agent card's refresh fetches `GET /api/topics/agents`
-— the catalog for a topic not yet opened, so it needs no topic id — and forgets every folder.
+**The launcher cache and the draft (`client/features/topic/launch-cache.ts`).** The page keeps the
+gateway's launch snapshot (`GET /api/launch`, `WebRoom.launchSnapshot`: the catalog for a topic not
+yet opened, and each agent's root listing) plus every folder screen it is sent since, all in
+localStorage (`launch_cache_v1`), and draws every new topic from it. **+** asks nothing: the main
+editor is switched to topic id `''` with the launcher drawn from the cache — a *draft*
+(`session.pending`, `openDraftTopic`). The draft has no topic on the server and no row; it is opened
+(`POST /api/topics` with the agent and folder picked) by its first send — the composer shows the
+message as sending and clears the box (`holdSend`), then sends it once the id is in
+(`releaseHeld`), or gives it back on a refusal (`restoreHeld`) — or by a status switch, which acts on
+the topic's own agent session (`TopicStatusDeps.openDraft`). Until then the launcher works without a
+topic: folders are listed by agent (`/api/topics/workdirs` without `t`), a folder made the same way,
+and the status line peeks at the picked agent (`/api/options?peek=1&agent=`). What is typed in a draft
+is kept as `NEW_TOPIC_DRAFT`, which no prune removes. The stream stays on the topic left so the list
+keeps updating; a sync for it is not adopted into the draft, but its topic list is taken.
+
+The snapshot is asked for when the page's copy is `LAUNCH_TTL_MS` (an hour) old, and only by a page
+that is visible (checked on each sync, on `visibilitychange` and every five minutes); the gateway
+answers from its own copy until that is an hour old, so it lists at most once an hour however many
+pages ask, and never while none is open. A host that does not answer within ten seconds is left out
+and keeps its last listing. `/reload` sends every page the new catalog (`{ t: 'launch' }`,
+`WorkbenchHost.agentsChanged`). The agent card's refresh asks with `?refresh=1` and forgets every
+folder the page had.
 
 ### Every topic keeps its transcript
 

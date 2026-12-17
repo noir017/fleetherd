@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { memoryStorageBackend, StorageService, type StorageLike } from '../../services/storage.js';
-import { LAUNCH_CACHE_STORAGE_KEY, LaunchCache } from './launch-cache.js';
+import { LAUNCH_CACHE_STORAGE_KEY, LAUNCH_TTL_MS, LaunchCache } from './launch-cache.js';
 import type { LaunchChoice, WorkdirScreen } from './transcript/types.js';
 
 const groups = [{ name: 'box', agents: [{ id: 'cc', harness: 'claude', kind: 'Claude Code' }, { id: 'oc', harness: 'opencode', kind: 'OpenCode' }] }];
@@ -35,7 +35,7 @@ describe('LaunchCache', () => {
     expect(cache.agents()).toBeNull();
   });
 
-  it('keeps the agents and each root listing across a reload, and subfolders only in memory', () => {
+  it('keeps the agents and every folder listed across a reload', () => {
     const backend = memoryStorageBackend();
     const cache = new LaunchCache(new StorageService('', backend));
     cache.takeAgents({ current: 'cc', groups });
@@ -46,7 +46,34 @@ describe('LaunchCache', () => {
     const reloaded = new LaunchCache(new StorageService('', backend));
     expect(reloaded.agents()).toEqual({ current: 'cc', groups });
     expect(reloaded.screen('cc')?.browsing).toBe('/work');
-    expect(reloaded.screen('cc', '/work/sub')).toBeUndefined();
+    expect(reloaded.screen('cc', '/work')?.browsing).toBe('/work');
+    // Entering a folder seen before a reload asks for nothing.
+    expect(reloaded.screen('cc', '/work/sub')?.browsing).toBe('/work/sub');
+  });
+
+  it('takes the snapshot as the agents and roots, aged by the gateway, until an hour has passed', () => {
+    const backend = memoryStorageBackend();
+    const cache = new LaunchCache(new StorageService('', backend));
+    expect(cache.known()).toBe(false);
+    expect(cache.isStale(1_000)).toBe(true);
+    const now = 10 * LAUNCH_TTL_MS;
+    cache.takeSnapshot({ agents: { current: 'oc', groups }, roots: [screen('cc', '/work'), { ...screen('oc', '/srv'), error: 'offline' }], age: 60_000 }, now);
+    expect(cache.known()).toBe(true);
+    expect(cache.agents()).toEqual({ current: 'oc', groups });
+    expect(cache.screen('cc')?.browsing).toBe('/work');
+    // A root the gateway could not list is not kept: the launcher asks for it when it is shown.
+    expect(cache.screen('oc')).toBeUndefined();
+    // Listed a minute before it arrived: stale an hour after the listing, not after the arrival.
+    expect(cache.isStale(now + LAUNCH_TTL_MS - 60_001)).toBe(false);
+    expect(cache.isStale(now + LAUNCH_TTL_MS - 60_000)).toBe(true);
+
+    const reloaded = new LaunchCache(new StorageService('', backend));
+    expect(reloaded.known()).toBe(true);
+    expect(reloaded.isStale(now)).toBe(false);
+    // One agent: known, and nothing to choose.
+    reloaded.takeSnapshot({ roots: [], age: 0 }, now);
+    expect(reloaded.agents()).toBeNull();
+    expect(new LaunchCache(new StorageService('', backend)).known()).toBe(true);
   });
 
   it('files a listing of the root under the agent even when it was asked for by path', () => {
@@ -90,6 +117,6 @@ describe('LaunchCache', () => {
     const cache = new LaunchCache(new StorageService('', tight));
     cache.takeAgents({ current: 'cc', groups });
     cache.putScreen(screen('cc', '/work'), true);
-    expect(JSON.parse(written.get(LAUNCH_CACHE_STORAGE_KEY) ?? 'null')).toEqual({ agents: { current: 'cc', groups } });
+    expect(JSON.parse(written.get(LAUNCH_CACHE_STORAGE_KEY) ?? 'null')).toEqual({ agents: { current: 'cc', groups }, at: 0, known: true });
   });
 });
