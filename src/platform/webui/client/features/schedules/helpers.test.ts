@@ -162,14 +162,14 @@ describe('features/schedules helpers', () => {
       makeTask({ id: 'log', name: 'Radar', priority: -1, kind: 'bash' }),
     ];
     const roots = [
-      run('r1', '[gwt] ⏰ Radar · 2026-12-17', 500, 'log'),
-      run('r2', '[gwt] ⏰ Patrol · 2026-12-17 10:00', 400, 'mid'),
-      run('r3', '[gwt] ⏰ Holdings · 2026-12-16', 100, 'hi'),
-      run('r4', '[gwt] ⏰ Holdings · 2026-12-17', 300, 'hi'),
+      run('r1', '[coder] ⏰ Radar · 2026-12-17', 500, 'log'),
+      run('r2', '[coder] ⏰ Patrol · 2026-12-17 10:00', 400, 'mid'),
+      run('r3', '[coder] ⏰ Holdings · 2026-12-16', 100, 'hi'),
+      run('r4', '[coder] ⏰ Holdings · 2026-12-17', 300, 'hi'),
       // From before the task id was recorded: found by the name in its title.
-      run('r5', '[gwt] ⏰ Patrol · 2026-12-15 10:00', 50),
+      run('r5', '[coder] ⏰ Patrol · 2026-12-15 10:00', 50),
       // A task that is gone, and one that never had a record here.
-      run('r6', '[cbc] ⏰ Old watch · 2026-12-17', 600, 'gone1'),
+      run('r6', '[helper] ⏰ Old watch · 2026-12-17', 600, 'gone1'),
     ];
     const groups = groupSessionsByTask(roots, tasks);
     expect(groups.map((g) => [g.key, g.label, g.priority, g.items.map((t) => t.id)])).toEqual([

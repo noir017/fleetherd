@@ -466,10 +466,10 @@ describe('features/schedules plugin', () => {
     const at = 1700000000000;
     const topicsList = [
       { id: 'topic-main', title: 'Main Workspace', lastAt: at },
-      { id: 'r-log', title: '[gwt] ⏰ radar · 2023-11-14', lastAt: at + 50, scheduled: true, task: 'log' },
+      { id: 'r-log', title: '[coder] ⏰ radar · 2023-11-14', lastAt: at + 50, scheduled: true, task: 'log' },
       {
         id: 'r-mid',
-        title: '[gwt] ⏰ patrol · 2023-11-14 22:00',
+        title: '[coder] ⏰ patrol · 2023-11-14 22:00',
         lastAt: at + 40,
         scheduled: true,
         task: 'mid',
@@ -479,14 +479,14 @@ describe('features/schedules plugin', () => {
       },
       {
         id: 'r-hi-2',
-        title: '[gwt] ⏰ holdings · 2023-11-14',
+        title: '[coder] ⏰ holdings · 2023-11-14',
         lastAt: at + 10,
         scheduled: true,
         task: 'hi',
         line: 'Behind plan by 12k: buy today',
         outcome: { kind: 'done', at: at + 10, line: 'Behind plan by 12k: buy today' },
       },
-      { id: 'r-hi-1', title: '[gwt] ⏰ holdings · 2023-11-13', lastAt: at - 86_400_000, scheduled: true, task: 'hi' },
+      { id: 'r-hi-1', title: '[coder] ⏰ holdings · 2023-11-13', lastAt: at - 86_400_000, scheduled: true, task: 'hi' },
     ] as unknown as TopicInfo[];
     const { registry, events, manager } = makeHarness({
       topicsList,
