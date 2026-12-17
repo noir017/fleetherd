@@ -191,6 +191,18 @@ switch agents in place and browse/pick a working directory inline (using `/cd`'s
 breadcrumbs/up/filter picker) on the same page before sending the first message, while the status
 line immediately exposes the chosen agent's model and settings switches.
 
+**The launcher cache (`client/features/topic/launch-cache.ts`).** The page keeps the agent catalog
+and every folder screen it has been sent — the catalog and each agent's root screen in localStorage
+(`launch_cache_v1`), subfolders in memory — and never lists them again on its own. **+** with a
+cached catalog does not wait for `POST /api/topics`: the main editor is switched to topic id `''`
+(`beginPendingTopic`) with the launcher drawn from the cache, and what is chosen there, typed, or
+sent is held on the session's `pending` record until the id arrives, then replayed in order — the
+draft by `stashDraft(id)` before the switch, one `POST /api/topics/setup` with the choices, then
+the held send (`ComposerDeps.holdSend`). While pending, the editor must not adopt a sync the way an
+editor with no topic does (`resolveSyncTargets`), and the stream of the topic left is closed, so
+nothing of it paints into the launcher. The agent card's refresh fetches `GET /api/topics/agents`
+— the catalog for a topic not yet opened, so it needs no topic id — and forgets every folder.
+
 ### Every topic keeps its transcript
 
 Since 2.13.0 every topic's transcript is on disk; from 2.5.0 to then, only a starred one's was.

@@ -216,7 +216,6 @@
   /* Closer to the top on a phone, where the keyboard will take the bottom half; two columns, which
      at 390px leaves each card 170px — room for "DeepSeek Harness" without an ellipsis. */
   .launch{margin-top:3vh}
-  .launch-head{margin-bottom:20px}
   .launch-grid{grid-template-columns:repeat(auto-fill,minmax(136px,1fr))}
   /* The status strip's token counts, on a screen with no room for them: the percentage beside the
      meter says the same thing in four characters, and a tap brings the counts back. Without this

@@ -185,6 +185,7 @@ export const en = {
   'chat.launchSubSuffix': ' answers by default.',
   'chat.launchAgentLabel': 'Agent',
   'chat.launchChange': 'Change',
+  'chat.launchRefresh': 'Refresh the agents and folders',
   'chat.defaultTag': 'default',
   'chat.offlineSince': 'offline since {when}',
   'chat.agentOffline': ' — {name} is offline',

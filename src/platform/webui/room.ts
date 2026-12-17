@@ -175,6 +175,9 @@ export type FilesSelector = { topic: string } | { host: string };
 export const CHANNEL = 'main';
 export const OWNER = 'owner';
 
+/** A topic id no topic has yet: what a dry-run setup and the launcher's agent list are asked about. */
+const UNOPENED_TOPIC = '00000000';
+
 /**
  * How long a topic must stay in a needs-you stage before a push notification goes out for it. The
  * page reports what the operator is looking at (`api/seen`), and a reply that lands in the topic on
@@ -1101,7 +1104,12 @@ export class WebRoom {
 
   validateTopicSetup(opts: { agent?: string; cwd?: string }): TopicSetupResult {
     if (!this.topicSetup) return { ok: false, error: 'This daemon does not support topic setup.' };
-    return this.topicSetup(this.conversation('00000000'), { ...opts, dryRun: true });
+    return this.topicSetup(this.conversation(UNOPENED_TOPIC), { ...opts, dryRun: true });
+  }
+
+  /** The agents a topic opened now would offer, for the page's launcher cache; nothing with one agent. */
+  launchAgents(): AgentCatalog | undefined {
+    return this.catalogFor(UNOPENED_TOPIC, undefined);
   }
 
   setupTopic(topic: string, opts: { agent?: string; cwd?: string }): TopicSetupResult {

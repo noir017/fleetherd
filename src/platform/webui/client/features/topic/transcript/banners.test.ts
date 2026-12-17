@@ -107,7 +107,9 @@ describe('banners pure helpers', () => {
     );
     expect(html).toContain('data-agent="cc"');
     expect(html).toContain('data-agent="oc"');
-    expect(html).toContain('class="launch-choice-agent">cc<');
+    expect(html).toContain('<div class="agent-picker">');
+    expect(html).toContain('class="ap-meta launch-choice-agent" title="Agent">cc<');
+    expect(html).toContain('data-launch-refresh="1"');
     expect(html).toContain('data-launch-unfold="agents"');
     expect(html).toContain('class="launch-choice" hidden');
     expect(html).toContain('class="launch-wd"');

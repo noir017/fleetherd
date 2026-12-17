@@ -187,6 +187,7 @@ export const zhCN = {
   'chat.launchSubSuffix': ' 回复。',
   'chat.launchAgentLabel': 'Agent',
   'chat.launchChange': '更改',
+  'chat.launchRefresh': '刷新 Agent 和目录列表',
   'chat.defaultTag': '默认',
   'chat.offlineSince': '自 {when} 起离线',
   'chat.agentOffline': ' — {name} 已离线',
