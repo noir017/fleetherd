@@ -7,9 +7,11 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
-- **A new topic's agent chips on a phone are square-cornered again.** 3.89.1 drew them as pills
-  (18px radius), the one control on the page rounded that way; they now take the card radius the
-  desktop's agent cards and the buttons beside them already use.
+- **A new topic's launcher on a phone has the page's corners again.** 3.89.1 drew the agent chips
+  as pills (18px radius) and the agent and folder cards at 12px, rounder than anything else in the
+  workbench; they now take the card radius the desktop already uses. The agent tag and refresh
+  button in those cards' headers had radii of their own (9px, 6px) on every width, and now take the
+  control radius of the buttons beside them.
 
 ## [3.93.0] - 2026-12-17
 

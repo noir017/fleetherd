@@ -669,7 +669,6 @@ button.ask-o.deny:hover:not(:disabled){border-color:var(--fh-err)}
   .wb-topic-editor .ac-model{flex:0 1 auto;min-width:0;max-width:160px;font-size:var(--fh-fs-xs)}
   .wb-topic-editor .ac-check{display:inline-flex;order:1;color:var(--fh-link);flex:none}
   .wb-topic-editor .ac-check svg{width:16px;height:16px}
-  .wb-topic-editor .wd-picker,.wb-topic-editor .agent-picker{border-radius:12px}
   .wb-topic-editor .agent-picker .launch-agents{padding:10px 10px 12px}
   .wb-topic-editor .launch-choice-change{min-height:30px;padding:4px 11px;font-size:var(--fh-fs-sm)}
   .wb-topic-editor .launch-wd{margin-top:12px}
