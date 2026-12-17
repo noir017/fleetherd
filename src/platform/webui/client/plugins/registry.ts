@@ -452,7 +452,7 @@ export class ContributionRegistry implements Disposable {
   }
 
   listSettingsSections(): readonly SettingsSectionContribution[] {
-    return [...this._settings.values()].map((entry) => entry.item);
+    return [...this._settings.values()].sort(compareOrder).map((entry) => entry.item);
   }
 
   dispose(): void {

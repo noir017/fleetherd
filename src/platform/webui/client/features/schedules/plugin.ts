@@ -10,6 +10,7 @@ import {
   type WebuiPlugin,
 } from '../../plugins/api.js';
 import { createScheduleEditorComponent, type ScheduleEditorController } from './editor.js';
+import { createFoldPrefSection } from './fold-pref.js';
 import { scheduledSessions } from './helpers.js';
 import { SchedulesStore } from './store.js';
 import {
@@ -218,6 +219,9 @@ export function createSchedulesPlugin(deps: SchedulesPluginDeps = {}): WebuiPlug
       const store = new SchedulesStore(ctx, deps);
       activeStore = store;
       ctx.subscriptions.add(store);
+
+      // Under the lazy shell the page script registered this already, and the shell drops the repeat.
+      ctx.subscriptions.add(ctx.settings.registerSection(createFoldPrefSection(ctx, deps.doc)));
 
       const menuItems = buildTaskRowMenuItems(ctx, store, deps);
       for (const item of menuItems) {

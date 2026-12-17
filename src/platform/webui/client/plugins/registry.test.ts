@@ -398,6 +398,15 @@ describe('ContributionRegistry', () => {
     reg.dispose();
   });
 
+  it('lists settings sections by order, then in the order they came', () => {
+    const reg = new ContributionRegistry();
+    reg.registerSettingsSection({ id: 'late', title: 'Late', scope: 'device', order: 10, component: dummyPanel });
+    reg.registerSettingsSection({ id: 'first', title: 'First', scope: 'device', component: dummyPanel });
+    reg.registerSettingsSection({ id: 'second', title: 'Second', scope: 'device', component: dummyPanel });
+    expect(reg.listSettingsSections().map((s) => s.id)).toEqual(['first', 'second', 'late']);
+    reg.dispose();
+  });
+
   it('enforces scope "device" on settings sections', () => {
     const reg = new ContributionRegistry();
     const sub = reg.registerSettingsSection({

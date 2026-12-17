@@ -85,6 +85,11 @@ describe('the web UI task panel', () => {
     expect(panelTask(task({ cron: '0 8 * * *', prompt: 'x' }), NOW, false, 'web').tags).toEqual([]);
   });
 
+  it('hands the page a priority only when the task set one', () => {
+    expect(panelTask(task({ cron: '0 8 * * *', prompt: 'x', priority: -1 }), NOW, false, 'web').priority).toBe(-1);
+    expect('priority' in panelTask(task({ cron: '0 8 * * *', prompt: 'x' }), NOW, false, 'web')).toBe(false);
+  });
+
   it('names a topic only when the task posts into this very instance', () => {
     const here = task({ cron: '0 8 * * *', prompt: 'x' });
     expect(panelTask(here, NOW, false, 'web').targetTopic).toBe('t1');

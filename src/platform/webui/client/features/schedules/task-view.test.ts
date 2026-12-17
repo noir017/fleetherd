@@ -95,7 +95,7 @@ describe('features/schedules task page view', () => {
     setLocale('zh-CN');
     const { root } = paint(detail(task({ model: 'm1', runs: 6 }), { fields: { name: 'CI summary', cron: '0 8 * * *', tz: 'UTC', prompt: 'p', target: 'x', cwd: '/srv/app' } }));
     const keys = [...root.querySelectorAll('.tp-kv-row')].map((r) => r.getAttribute('data-kv'));
-    expect(keys).toEqual(['when', 'next', 'agent', 'session', 'target', 'cwd', 'tags', 'id']);
+    expect(keys).toEqual(['when', 'next', 'agent', 'session', 'target', 'cwd', 'priority', 'tags', 'id']);
     expect(kv(root, 'when')).toBe('每天 08:00');
     expect(kv(root, 'next')).toMatch(/（15小时后）$/);
     expect(kv(root, 'agent')).toBe('cc · m1');

@@ -410,6 +410,11 @@ export const zhCN = {
   'sideTasks.tabScheduled': '定时',
   'sideTasks.sessions': '会话',
   'sideTasks.sessionsTitle': '定时会话',
+  'sched.foldPref': '折叠低优先级任务',
+  'sched.foldPrefHint': '优先级低于这个数的任务，收进「定时会话」底部默认折叠的「低优先级」一组。只对这台设备生效。',
+  'sched.foldPrefErr': '请填整数，比如 0 或 -1。',
+  'sched.foldBelow': '低于',
+  'sched.foldBelowAria': '折叠优先级低于这个数的任务',
   'sideTasks.tabReviews': '复盘',
 
   // Task page

@@ -605,6 +605,18 @@ describe('schedule <action> [id]', () => {
     expect(untagged.tags).toBeUndefined();
   });
 
+  it('parses --priority as an integer, negatives and 0 included, and counts it as something to change', () => {
+    const parse = spec('schedule').options.find((o) => o.flags.startsWith('--priority'))!.parse!;
+    expect(parse('-2')).toBe(-2);
+    expect(parse('0')).toBe(0);
+    expect(() => parse('high')).toThrow(/--priority must be an integer/);
+    expect(() => parse('1.5')).toThrow(/--priority must be an integer/);
+    expect(schedule(['add'], { cron: '0 8 * * *', prompt: 'x', priority: 3 })).toMatchObject({ priority: 3 });
+    expect(schedule(['edit', 'a1b2c3'], { priority: 0 })).toMatchObject({ kind: 'schedule-edit', priority: 0 });
+    expect((schedule(['add'], { cron: '0 8 * * *', prompt: 'x' }) as { priority?: number }).priority).toBeUndefined();
+    expect(() => schedule(['list'], { priority: 1 })).toThrow(/--priority only applies to `schedule add` and `schedule edit`/);
+  });
+
   it('builds fail from the quoted reason, and refuses it without one or with a task\'s options', () => {
     expect(schedule(['fail', ' the quote tool is not available '], {})).toEqual({ kind: 'schedule-fail', reason: 'the quote tool is not available' });
     expect(() => schedule(['fail'], {})).toThrow(/schedule fail needs the reason, quoted/);

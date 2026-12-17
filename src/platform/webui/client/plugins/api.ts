@@ -107,6 +107,8 @@ export interface SettingsSectionContribution {
   readonly id: string;
   readonly title: string;
   readonly scope: 'device';
+  /** Lower comes first; 0 when not given, then the order they were registered in. */
+  readonly order?: number;
   component(): PanelComponent;
 }
 

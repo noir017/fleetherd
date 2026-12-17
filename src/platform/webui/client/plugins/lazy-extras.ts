@@ -5,6 +5,7 @@ import type { HistoryPluginDeps } from '../features/history/helpers.js';
 import type { PalettePluginDeps } from '../features/palette/types.js';
 import type { ReaderPluginDeps } from '../features/reader/plugin.js';
 import type { ReviewsPluginDeps } from '../features/reviews/types.js';
+import { createFoldPrefSection } from '../features/schedules/fold-pref.js';
 import { SCHEDULE_SESSIONS_VIEW_ID, type SchedulesPluginDeps } from '../features/schedules/types.js';
 import type { SettingsPluginBridge, SettingsPluginDeps } from '../features/settings/workbench-types.js';
 import type { SkillsPluginDeps } from '../features/skills/types.js';
@@ -16,6 +17,7 @@ import {
   definePlugin,
   type EditorContribution,
   type PluginContext,
+  type SettingsSectionContribution,
   type TopicInfo,
   type TopicToolContribution,
   type ViewContribution,
@@ -197,6 +199,7 @@ function createCapturingContext(
   realCtx: PluginContext,
   captured: CapturedContributions,
   shellCommands: ReadonlySet<string>,
+  shellSettings: ReadonlySet<string>,
 ): PluginContext {
   return {
     id: realCtx.id,
@@ -238,7 +241,11 @@ function createCapturingContext(
       execute: (id, ...args) => realCtx.commands.execute(id, ...args),
     },
     menus: realCtx.menus,
-    settings: realCtx.settings,
+    settings: {
+      // The shell registered these already, so the settings page has them before the chunk loads.
+      registerSection: (section) =>
+        shellSettings.has(section.id) ? NOOP_DISPOSABLE : realCtx.settings.registerSection(section),
+    },
     events: realCtx.events,
     topics: realCtx.topics,
     api: realCtx.api,
@@ -293,6 +300,8 @@ interface LazyPluginSpec {
   readonly topicTools?: readonly LazyToolSpec[];
   readonly activities?: readonly LazyActivitySpec[];
   readonly commands?: readonly LazyCommandSpec[];
+  /** Settings sections the page shows before the chunk loads: their code is in the page script. */
+  readonly settingsSections?: (ctx: PluginContext) => readonly SettingsSectionContribution[];
   readonly onActivateShell?: (ctx: PluginContext, ensureActivated: () => Promise<boolean>) => void;
 }
 
@@ -307,6 +316,7 @@ function createLazyPluginShell(spec: LazyPluginSpec): WebuiPlugin {
     commands: new Map(),
   };
   const shellCommands = new Set((spec.commands ?? []).map((c) => c.id));
+  const shellSettings = new Set<string>();
 
   return definePlugin({
     id: spec.id,
@@ -321,7 +331,7 @@ function createLazyPluginShell(spec: LazyPluginSpec): WebuiPlugin {
               activatePromise = null;
               return false;
             }
-            const proxyCtx = createCapturingContext(ctx, captured, shellCommands);
+            const proxyCtx = createCapturingContext(ctx, captured, shellCommands, shellSettings);
             await plugin.activate(proxyCtx);
             realPlugin = plugin;
             return true;
@@ -399,6 +409,11 @@ function createLazyPluginShell(spec: LazyPluginSpec): WebuiPlugin {
         );
       }
 
+      for (const section of spec.settingsSections?.(ctx) ?? []) {
+        shellSettings.add(section.id);
+        ctx.settings.registerSection(section);
+      }
+
       spec.onActivateShell?.(ctx, ensureActivated);
     },
     deactivate() {
@@ -473,6 +488,7 @@ export function createLazySchedulesPlugin(loader: ExtrasLoader, deps?: Schedules
       { id: 'schedules.new', title: tr('sideTasks.newTask') },
       { id: 'schedules.refresh', title: tr('common.refresh') },
     ],
+    settingsSections: (ctx) => [createFoldPrefSection(ctx)],
   });
 }
 

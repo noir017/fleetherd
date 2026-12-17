@@ -9,7 +9,7 @@ import type { ResolvedMenuItem } from '../../plugins/registry.js';
 import type { OverlayManager } from '../../services/overlays.js';
 import { createAgeTicker } from './age.js';
 import { createTopicGestures, type TopicGesturesController } from './gestures.js';
-import { wbTopicRowHtml, type TreeRowRenderContext } from './row-render.js';
+import { topicDotHtml, wbTopicRowHtml, type TreeRowRenderContext } from './row-render.js';
 import { createTopicRowSheet, type TopicRowSheetController } from './row-sheet.js';
 import { agentOf, rowRunning, subtreeOf } from './tree.js';
 import type { Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
@@ -111,7 +111,7 @@ export function toTopicMenuEntries(
   return entries;
 }
 
-export { wbTopicRowHtml, type TreeRowRenderContext, type TreeRow, type TreeRowOpts };
+export { topicDotHtml, wbTopicRowHtml, type TreeRowRenderContext, type TreeRow, type TreeRowOpts };
 
 export interface BuildTopicRowRenderContextOptions {
   readonly activeTopicId: string;

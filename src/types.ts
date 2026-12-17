@@ -1077,6 +1077,7 @@ export type ScheduleCardRowKey =
   | 'postsTo'
   | 'notifyChannels'
   | 'tags'
+  | 'priority'
   | 'cwd'
   | 'host'
   | 'timeout'

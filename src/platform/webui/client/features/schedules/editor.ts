@@ -564,7 +564,12 @@ function renderFormScheduleFields(
         </fh-combobox>`
       : nothing}
     <div class="tp-hint">${targetHintText(values.targetKind === 'other', shape)}</div>
-    <label class="tp-label" for="tp-tags">${tr('sched.tags')}</label>
+    ${renderLabelFields(values, onPatch)}`;
+}
+
+/** What sorts a task among the others: its tags (the list's filter) and its priority (the sessions' order). */
+function renderLabelFields(values: TaskFormValues, onPatch: (patch: Partial<TaskFormValues>) => void): TemplateResult {
+  return html`<label class="tp-label" for="tp-tags">${tr('sched.tags')}</label>
     <input
       id="tp-tags"
       class="skill-field"
@@ -575,7 +580,19 @@ function renderFormScheduleFields(
       .value=${values.tags}
       @input=${(ev: Event) => onPatch({ tags: (ev.currentTarget as HTMLInputElement).value })}
     />
-    <div class="tp-hint">${tr('taskPage.tagsHint')}</div>`;
+    <div class="tp-hint">${tr('taskPage.tagsHint')}</div>
+    <label class="tp-label" for="tp-priority">${tr('sched.priority')}</label>
+    <input
+      id="tp-priority"
+      class="skill-field tp-priority"
+      type="number"
+      step="1"
+      placeholder="0"
+      autocomplete="off"
+      .value=${values.priority}
+      @input=${(ev: Event) => onPatch({ priority: (ev.currentTarget as HTMLInputElement).value })}
+    />
+    <div class="tp-hint">${tr('taskPage.priorityHint')}</div>`;
 }
 
 function renderFormContent(

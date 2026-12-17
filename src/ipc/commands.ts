@@ -148,6 +148,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`log <id> [--run <n>]` prints the full log of a bash run (n=1 is the latest run, the default; large logs show the end with a truncation note; runs without a log explain why); for a prompt run, the end of its reply and the conversation it ran in.',
       '`run <id>` runs it once, now, without touching its schedule; `--wait` waits for it to end and prints the result (status, exit code, duration; for a prompt task, the conversation it ran in and the last lines of its reply) instead of making you poll. `--wait 30m` waits that long; it gives up after 10m by default and says the run is still going. A wait is at most 1h, and at least 1s.',
       '`fail "<why>"`, from inside a scheduled run\'s own turn, records that run as failed with your reason. Call it when you cannot do what the task asks — a tool is missing, the data is not available, a service is down — as well as saying so in your reply: a run that ends with a reply is otherwise recorded as ok. The reason shows in `show`, in `list`\'s last result and in the line the chat gets. Anywhere else it is refused.',
+      '--priority <n> orders a task\'s sessions in the web UI: any integer, default 0, higher first; the page folds the tasks below a threshold set on its settings page (default: below 0). Use it to push routine output (a log every few minutes) down and what someone must read up. edit --priority 0 puts it back.',
       '--tag labels a task for the web UI\'s task list: one comma-separated list, at most 5 tags of up to 24 characters each. A tag is letters (Chinese included), digits and - _ . / — no spaces or commas; it is trimmed and lowercased. edit replaces the whole set; --tag "" clears it.',
       '`edit <id> [options]` changes a task in place, with any option add takes: --prompt on a --bash task makes it a prompt task (and --bash the reverse), --session changes the mode, --channel moves where it posts. What is not given stays, where the task\'s new shape still has a place for it: a task turned into a fixed session drops its own --cwd and --model (its topic\'s apply), and one turned into --bash drops its agent and model. The id, the tags, the run count, the history and the last result stay; the next run is recomputed from now under a new time rule. A task that becomes a fixed session, or moves to another conversation as one, gets 24h from the edit; one that stays in its conversation keeps its window. The gateway posts the updated card where it posts now, and where it posted before when --channel moved it. A daily task whose agent, directory or target changes opens a new topic for the rest of today; the day\'s earlier topic is left as it is.',
       'A task\'s --cwd is a path on one machine, and the task runs on its agent\'s machine. A --cwd you give without --host is read as a path on the machine this command runs on; for an agent on another host, either run the command from a conversation there, or give --host <that host> — which also checks the directory exists there, and with no --cwd lets the task start in that machine\'s own directory. `--host gateway` is the gateway\'s own machine. A fixed-session task has no directory of its own. A --bash task runs where the agent that registers it does, unless --host names another machine; edit --host moves it.',
@@ -850,6 +851,7 @@ const SCHEDULE_ADD_KEYS = [
   'tz',
   'name',
   'tag',
+  'priority',
   'prompt',
   'bash',
   'agent',
@@ -916,6 +918,7 @@ function buildScheduleAdd(opts: Record<string, unknown>): IpcAction {
     channelId: str(opts.channel),
     name: str(opts.name),
     tags: tagList(opts.tag),
+    priority: typeof opts.priority === 'number' ? opts.priority : undefined,
     cron: str(opts.cron),
     at: str(opts.at),
     tz: str(opts.tz),
@@ -963,6 +966,7 @@ function buildScheduleEdit(p: string[], opts: Record<string, unknown>): IpcActio
     session,
     name: str(opts.name),
     tags: tagList(opts.tag),
+    priority: typeof opts.priority === 'number' ? opts.priority : undefined,
     cron: str(opts.cron),
     at: str(opts.at),
     tz: str(opts.tz),
@@ -983,7 +987,7 @@ function buildScheduleEdit(p: string[], opts: Record<string, unknown>): IpcActio
   const changed = SCHEDULE_EDIT_KEYS.some((k) => opts[k] !== undefined) || str(opts.channel) !== undefined;
   if (!changed) {
     throw new Error(
-      'schedule edit needs something to change: --prompt or --bash, --session, --agent, --model, --cwd, --host, --cron, --at, --tz, --name, --tag, --timeout, --notify, --notify-channel, --wake, --wake-on, --wake-max, --wake-prompt or --channel'
+      'schedule edit needs something to change: --prompt or --bash, --session, --agent, --model, --cwd, --host, --cron, --at, --tz, --name, --tag, --priority, --timeout, --notify, --notify-channel, --wake, --wake-on, --wake-max, --wake-prompt or --channel'
     );
   }
   return action;
@@ -1631,6 +1635,11 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       },
       { flags: '--name <name>', description: 'add/edit: short name for lists and cards' },
       { flags: '--tag <a,b>', description: 'add/edit: labels for the task list, comma-separated (max 5, 24 chars each, letters/digits/- _ . /); edit replaces the whole set, --tag "" clears it' },
+      {
+        flags: '--priority <n>',
+        description: "add/edit: an integer, default 0; the web UI lists a higher one's sessions first and folds those below its threshold",
+        parse: intArg('--priority'),
+      },
       { flags: '--cwd <dir>', description: 'add/edit: working directory for --bash, --session new or --session daily' },
       {
         flags: '--host <id>',

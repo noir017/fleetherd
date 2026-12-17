@@ -315,6 +315,7 @@ const ScheduleFormFields = z
     wakePrompt: z.string().max(20_000).nullable(),
     // Shape only, as for the tag editor's op: normalizeTags owns the rule.
     tags: z.array(z.string().max(200)).max(50),
+    priority: z.number().int().safe(),
     target: ScheduleTargetRequestSchema,
   })
   .partial()

@@ -189,6 +189,18 @@ describe('ScheduleStore', () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
+  it('round-trips a priority, and keeps the task when a hand-edited one is not a whole number', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const run = { kind: 'agent', agent: 'cc', prompt: 'x', session: 'new' };
+    expect(new ScheduleStore(fileWith([{ ...base, priority: -3, run }])).get('a1b2c3')!.priority).toBe(-3);
+    expect(new ScheduleStore(fileWith([{ ...base, priority: '7', run }])).get('a1b2c3')!.priority).toBe(7);
+    expect(new ScheduleStore(fileWith([{ ...base, priority: 0, run }])).get('a1b2c3')!.priority).toBeUndefined();
+    const bad = new ScheduleStore(fileWith([{ ...base, priority: 'high', run }]));
+    expect(bad.get('a1b2c3')).toMatchObject({ name: 'brief' });
+    expect(bad.get('a1b2c3')!.priority).toBeUndefined();
+    expect(warn.mock.calls.map((c) => c.join(' ')).join('\n')).toMatch(/dropped priority "high"/);
+  });
+
   it('round-trips a daily task through a reload', () => {
     const file = fileWith([{ ...base, run: { kind: 'agent', agent: 'cc', prompt: 'x', session: 'daily' } }]);
     const store = new ScheduleStore(file);

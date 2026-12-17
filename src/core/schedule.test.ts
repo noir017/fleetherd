@@ -946,6 +946,46 @@ describe('task tags', () => {
   });
 });
 
+describe('task priority', () => {
+  it('stores any whole number, and leaves the default 0 off the task', () => {
+    expect(built({ cron: '0 8 * * *', prompt: 'x', priority: 3 }).priority).toBe(3);
+    expect(built({ cron: '0 8 * * *', prompt: 'x', priority: -1250 }).priority).toBe(-1250);
+    expect(built({ cron: '0 8 * * *', prompt: 'x', priority: 0 }).priority).toBeUndefined();
+    expect(built({ cron: '0 8 * * *', prompt: 'x' }).priority).toBeUndefined();
+  });
+
+  it('refuses a priority that is not a whole number', () => {
+    expect(refusal({ cron: '0 8 * * *', prompt: 'x', priority: 1.5 })).toBe('--priority must be an integer, got 1.5');
+    expect(refusal({ cron: '0 8 * * *', bash: 'true', priority: Number.MAX_SAFE_INTEGER + 2 })).toMatch(/--priority must be an integer/);
+  });
+
+  it('edit sets it, 0 puts it back, and leaving it out keeps it', () => {
+    const t = built({ cron: '0 8 * * *', prompt: 'x', priority: 2 });
+    const raised = editTask(t, { priority: 5 }, ctx());
+    expect(raised.ok && raised.task.priority).toBe(5);
+    const reset = editTask(t, { priority: 0 }, ctx());
+    expect(reset.ok && reset.task.priority).toBeUndefined();
+    const kept = editTask(t, { name: 'renamed', bash: 'true' }, ctx());
+    expect(kept.ok && kept.task.priority).toBe(2);
+  });
+
+  it('is a column of the list, 0 for a task that never set one', () => {
+    expect(taskView(built({ cron: '0 8 * * *', prompt: 'x', priority: -2 }), NOW).priority).toBe(-2);
+    expect(taskView(built({ cron: '0 8 * * *', prompt: 'x' }), NOW).priority).toBe(0);
+  });
+
+  it('shows on the card when it is not 0, and an edit names it as the change', () => {
+    const t = built({ cron: '0 8 * * *', prompt: 'x', priority: 2 });
+    expect(taskCardText(t, 'registered', NOW)).toContain('• Priority: 2');
+    expect(taskCardText(built({ cron: '0 8 * * *', prompt: 'x' }), 'registered', NOW)).not.toContain('Priority');
+    const raised = editTask(t, { priority: 4 }, ctx());
+    if (!raised.ok) throw new Error(raised.error);
+    const card = taskCardText(raised.task, 'updated', NOW, 'en', true, t);
+    expect(card).toContain('Priority');
+    expect(card).toContain('• Priority: 4');
+  });
+});
+
 describe('waking bash tasks', () => {
   it('parses and formats --wake-on rules', () => {
     expect(parseWakeOn('any')).toEqual({ ok: true, rule: 'any' });

@@ -355,6 +355,7 @@ describe('schedule run --wait output', () => {
     id: 'a1b2c3',
     name: 'backup',
     tags: '',
+    priority: 0,
     state: 'active',
     when: '`0 3 * * *` (Asia/Shanghai)',
     next: '2026-11-14 03:00',

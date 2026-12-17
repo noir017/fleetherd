@@ -18,6 +18,7 @@ import {
 } from '../../components/index.js';
 import { type MessageKey, t as tr } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
+import { runTitleParts } from '../topics/title.js';
 import { splitTitle } from '../topics/tree.js';
 import { formatDayLabel, formatDuration, formatTimeLeft } from './describe.js';
 import type { TaskEditPayload, TaskPageDetail } from './types.js';
@@ -100,6 +101,7 @@ export interface TaskFormValues {
   readonly targetKind: string;
   readonly targetOther: string;
   readonly tags: string;
+  readonly priority: string;
 }
 
 export function errorMessage(err: unknown): string {
@@ -304,6 +306,12 @@ export function filterAndSortTasks(
   }
   const sort = fs.sort || 'status';
   const desc = fs.dir === 'desc';
+  if (sort === 'priority') {
+    return rows
+      .slice()
+      .sort((a, b) => (taskPriority(b.t) - taskPriority(a.t)) * (desc ? -1 : 1) || a.i - b.i)
+      .map((r) => r.t);
+  }
   if (sort === 'status') {
     return rows
       .slice()
@@ -394,6 +402,86 @@ export function groupTasks(tasks: readonly SchedulePanelTask[], groupBy: TaskGro
   const groups = Array.from(named.values()).sort((a, b) => compareIndexLabels(a.label, b.label));
   if (tail) groups.push(tail);
   return { flat: [], groups, ended };
+}
+
+export type SessionGroupBy = 'task' | 'day';
+
+export function normalizeSessionGroupBy(raw: unknown): SessionGroupBy {
+  return raw === 'day' ? 'day' : 'task';
+}
+
+export function taskPriority(task: Pick<SchedulePanelTask, 'priority'> | undefined): number {
+  return task?.priority ?? 0;
+}
+
+/** True when nothing folds (`below` null) or the priority is at or above the threshold. */
+export function aboveFold(priority: number, below: number | null): boolean {
+  return below === null || priority >= below;
+}
+
+/** The runs of one task in the Scheduled sessions list, grouped by task. */
+export interface TaskSessionGroup {
+  /** `task:<id>`, or `name:<task name>` for a run whose topic predates the task id being recorded. */
+  readonly key: string;
+  readonly label: string;
+  readonly priority: number;
+  /** The task is no longer in the list (deleted); only known once the list has loaded. */
+  readonly gone: boolean;
+  readonly bash: boolean;
+  /** Each run's top topic, newest first. */
+  readonly items: TopicInfo[];
+}
+
+/** A run topic's task name, from its title: `[agent] ⏰ <name> · <time>`. */
+export function runTaskName(t: Pick<TopicInfo, 'title'>): string {
+  return runTitleParts(splitTitle(t.title || '').rest).name;
+}
+
+/**
+ * Group the runs' top topics by the task that opened them, highest priority first, then the task
+ * whose run was most recent. `tasks` is null while the list is still loading: nothing is called
+ * deleted then, and every priority reads as 0 until it arrives.
+ */
+export function groupSessionsByTask(
+  roots: readonly TopicInfo[],
+  tasks: readonly SchedulePanelTask[] | null,
+): TaskSessionGroup[] {
+  const taskOf = runTaskResolver(tasks);
+  const groups = new Map<string, TaskSessionGroup>();
+  for (const root of roots) {
+    const name = runTaskName(root);
+    const task = taskOf(root);
+    const key = task ? `task:${task.id}` : root.task ? `task:${root.task}` : `name:${name}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        key,
+        label: task?.name ?? name,
+        priority: taskPriority(task),
+        gone: tasks !== null && !task,
+        bash: task?.kind === 'bash',
+        items: [],
+      };
+      groups.set(key, g);
+    }
+    g.items.push(root);
+  }
+  const out = [...groups.values()];
+  for (const g of out) g.items.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+  return out.sort((a, b) => b.priority - a.priority || (b.items[0]?.lastAt || 0) - (a.items[0]?.lastAt || 0));
+}
+
+/**
+ * The task a run topic belongs to: by the id its topic recorded, else — for a topic from before the
+ * id was recorded — by the name in its title, when exactly one task has that name.
+ */
+export function runTaskResolver(
+  tasks: readonly SchedulePanelTask[] | null,
+): (root: Pick<TopicInfo, 'title' | 'task'>) => SchedulePanelTask | undefined {
+  const byId = new Map((tasks ?? []).map((t) => [t.id, t] as const));
+  const byName = new Map<string, SchedulePanelTask | null>();
+  for (const t of tasks ?? []) byName.set(t.name, byName.has(t.name) ? null : t);
+  return (root) => (root.task ? byId.get(root.task) : (byName.get(runTaskName(root)) ?? undefined));
 }
 
 export function scheduledSessions(topics: readonly TopicInfo[]): TopicInfo[] {
@@ -583,7 +671,17 @@ export function initialFormValues(
     targetKind,
     targetOther: targetKind === 'other' ? f.target : '',
     tags: detail.task ? detail.task.tags.join(', ') : '',
+    priority: String(taskPriority(detail.task ?? undefined)),
   };
+}
+
+/** The form's priority: empty is the default 0; anything but a whole number is null. */
+export function parsePriorityInput(raw: string): number | null {
+  const s = raw.trim();
+  if (!s) return 0;
+  if (!/^[-+]?\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) ? n : null;
 }
 
 function diffWhenFields(
@@ -766,11 +864,21 @@ function diffTargetAndTags(
   const prevTags = detail.task?.tags ?? [];
   if (isNew ? tags.length > 0 : tags.join(',') !== prevTags.join(',')) out.tags = tags;
 
+  const priorityErr = diffPriority(detail, values, isNew, out);
+  if (priorityErr) return priorityErr;
+
   const notifyChannels = parseTagList(values.notifyChannels);
   const prevChannels = detail.fields.notifyChannels ?? [];
   if (isNew ? notifyChannels.length > 0 : notifyChannels.join(',') !== prevChannels.join(',')) {
     out.notifyChannels = notifyChannels;
   }
+  return null;
+}
+
+function diffPriority(detail: TaskPageDetail, values: TaskFormValues, isNew: boolean, out: TaskEditPayload): string | null {
+  const priority = parsePriorityInput(values.priority);
+  if (priority === null) return tr('taskPage.priorityErr');
+  if (priority !== (isNew ? 0 : taskPriority(detail.task ?? undefined))) out.priority = priority;
   return null;
 }
 
@@ -810,7 +918,7 @@ export function isFormDirty(
 ): boolean {
   if (isNew) {
     return Boolean(
-      values.name.trim() || values.text.trim() || values.cron.trim() || values.tags.trim(),
+      values.name.trim() || values.text.trim() || values.cron.trim() || values.tags.trim() || parsePriorityInput(values.priority) !== 0,
     );
   }
   const diff = buildTaskEditDiff(detail, values, false, topics);

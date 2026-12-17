@@ -75,7 +75,7 @@ day, including after the gateway restarts: the task records that the topic was s
 stops applying its own model.
 
 Change a task in place with `fleetherd schedule edit <id>` and any option `add` takes: `--agent`,
-`--cwd`, `--host`, `--model`, `--cron` / `--at` / `--tz`, `--name`, `--tag`, `--prompt` or `--bash`,
+`--cwd`, `--host`, `--model`, `--cron` / `--at` / `--tz`, `--name`, `--tag`, `--priority`, `--prompt` or `--bash`,
 `--timeout`, `--session` and `--channel`. For a long prompt, pass `--prompt -` and pipe it or use
 a heredoc (`fleetherd schedule add ... --prompt - <<'EOF'` or `< prompt.md`), which works on both
 local and remote hosts. What a task *is* can change too: `--prompt` turns a bash task into a prompt task (a
@@ -156,6 +156,14 @@ included), digits and `- _ . /`. `edit` replaces the whole set, and `--tag ""` c
 are shown under the task's name and on the card posted for the change; the web UI's Tasks list
 filters by them.
 
+Give a task a **priority** with `--priority <n>` — any whole number, 0 when not given. It orders the
+web UI's **Sessions**: a task with a higher one comes first, and the tasks below a threshold (by
+default, below 0) are folded into one **Low priority** group at the bottom. Push routine output — a
+log every few minutes, a keep-alive — down with a negative number, and lift what someone has to read.
+`edit --priority 0` puts a task back. The card shows a priority that is not 0, and `list` has it as
+a column. The threshold is the web UI's, set per browser on its settings page (**Scheduled
+sessions → Fold low-priority tasks**: a number, or off to fold nothing).
+
 A task's directory is a path on one machine, and the task has to run on that machine. A `--cwd` is
 a path on the machine you type the command on, and without one `add` takes your conversation's
 directory. So when the task runs on another machine — an agent on a [remote host](remote-hosts.md)
@@ -179,7 +187,8 @@ beside the topic list, and the same clock closes it; on a phone the right side o
 at the right end of the topic header, and its bottom tab bar has the clock. The sessions its runs opened are behind the button below it, **Sessions**. **Scheduled** shows collapsible task groups, plus "run now", a search field, filters and a sort. By default tasks are grouped by their first tag, in alphabetical order (a Chinese tag sorts under the initial of its pinyin, and a tag that starts with neither a letter nor a Chinese character comes after Z), with untagged tasks in **Uncategorized** at the end; **Filter** lets you switch **Group by** to **Type** (Agent vs Bash), **Agent**, or **None**, and each group header shows its task count and how many are failing. Expired and done tasks are folded into a single **Ended** group at the bottom (collapsed by default; temporarily expanded when searching or when **Status** is filtered to Ended only, without overwriting saved fold state). When the list is long enough to scroll, a column of initials runs down its right edge, one for each group (**#** for the rest, **Uncategorized** and **Ended** among them); click one, or drag along the column, to bring that group to the top — on a phone the letter under your finger shows beside it. Each row shows a compact recent-run health bar (oldest to newest on desktop; runs that went fine are grey, only a failed, interrupted or missed one has a colour) and a consecutive failure badge when failing. Under its name a row says when it runs in plain words — *Daily at 08:00*, *Every 30 min*, *Weekdays at 09:30*, *Once, Fri Dec 11, 10:30* (a cron with no plainer form is shown as written, and the time zone only when it is not your browser's) — then where it posts, how the last run went and its tags; on the right, the time left to its next run, or its state (Paused, Expired, Done). Every time on these pages is the task's own zone, written one way: *Today 08:00*, *Tomorrow 08:00*, or *Fri Dec 11, 10:30*, with the year only when it is not this one. The search matches the task's
 name, its prompt or command, and its target. **Filter** narrows by **Status** — Running, Active,
 Failing, Paused, and Ended (expired and done together) — and by **Tags**, which offers every tag in use plus
-**Untagged**. The sort is Status (the default, the list's own order), Next run, Last run or Created,
+**Untagged**. The sort is Status (the default, the list's own order), Next run, Last run, Created or
+Priority (highest first),
 ascending or descending; a task with no next run, or one that has never run, stays at the bottom
 either way. The keyword, filters, grouping, sort and group fold states are kept in this browser. A task is a row like a topic's:
 its ⋯ holds Pause or Resume, Run now, Edit and Delete. Only **Scheduled** has this bar —
@@ -188,7 +197,7 @@ its ⋯ holds Pause or Resume, Run now, Edit and Delete. Only **Scheduled** has 
 A tap on a task opens **its page**. Its head says when it runs next and how the last run went, beside
 the same actions as buttons. A summary below lists the schedule, the next run, the agent and model
 (for a command: its machine, timeout, wake and notify rules), the session, where it posts — a tap
-opens that topic — the directory, the tags and the id; a daily task's summary also links to the topic
+opens that topic — the directory, the priority, the tags and the id; a daily task's summary also links to the topic
 it is using today. The tags are edited there — the × removes one, and typing in **+ tag** and
 pressing Enter adds one. The prompt is shown the way a chat message is, Markdown and all, folded to
 about twelve lines with **Show all** when it is longer; a command is shown as typed. Below is
@@ -202,7 +211,7 @@ form filled from the task. It holds everything `schedule add` takes: what it run
 or a bash command), the session (a new topic each run, one topic a day, or a turn in the topic it
 posts to), the agent and the model, the machine a command runs on (the gateway's, or a [remote
 host](remote-hosts.md)), the directory, a command's timeout, the time (a cron, or one run at a date
-and time) and its zone, where it posts, and the tags. **Posts to** lists the web UI's topics by name;
+and time) and its zone, where it posts, the tags and the priority. **Posts to** lists the web UI's topics by name;
 **Another chat…** takes any id `fleetherd channels` prints, so a task can post to Telegram or any
 other chat the gateway has answered in. The form shows only the fields the kind and session you pick
 have a place for: a fixed session has no directory or model of its own (they are its topic's,
@@ -216,9 +225,16 @@ task moved elsewhere also tells the conversation it left. A task that is running
 until the run ends, and one that has expired or had its one run cannot be edited at all. Closing a
 form with changes asks first. On a phone the same list is a drawer from the right, with the chat
 still visible behind it and a tap on the dimmed area to close it. A task that runs in a new or daily
-session opens topics; **Sessions**, the button below the clock, lists those topics by day, each by
-its task's name and the time it ran, with any sub-agents a run opened nested under it, and none of
-them appear in the ordinary topic list.
+session opens topics; **Sessions**, the button below the clock, lists them, and none of them appear
+in the ordinary topic list. They are grouped **by task**: one group per task, the highest priority
+first and then the task that ran last, each folded to two lines — the task's name, how many runs,
+when the latest ran, and the first line of what that run came to (a failure in red, a bash run with
+no agent reply said so), with how many are unread, waiting for you or failed. Opened, a group lists
+its runs by day, each with what it came to and any sub-agents it opened nested under it. The tasks
+below the fold threshold are in the **Low priority** group at the bottom, folded, its head still
+counting what is unread or failed. **By day** beside the search lists the runs by day instead, each
+by its task's name and time, in the same priority order within a day, the low ones folded at the end
+of each day. The choice and which groups are open are kept in this browser.
 `/setting` has a **⏰ Scheduled tasks** button everywhere: every task with its
 next and last run, and pause, resume and delete (delete asks twice). Where there are no buttons,
 `/setting schedule [pause|resume|delete|run <id>]` does the same by typing.
