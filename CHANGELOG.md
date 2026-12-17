@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.93.0] - 2026-12-17
+
 ### Added
 
 - **Scheduled tasks have a priority, and the web UI's Sessions list is grouped by task.** With a
