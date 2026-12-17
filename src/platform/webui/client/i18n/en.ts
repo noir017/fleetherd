@@ -408,6 +408,11 @@ export const en = {
   'sideTasks.tabScheduled': 'Scheduled',
   'sideTasks.sessions': 'Sessions',
   'sideTasks.sessionsTitle': 'Scheduled sessions',
+  'sched.foldPref': 'Fold low-priority tasks',
+  'sched.foldPrefHint': 'Tasks with a priority below this go to a folded "Low priority" group at the bottom of Scheduled sessions. This device only.',
+  'sched.foldPrefErr': 'Enter a whole number, such as 0 or -1.',
+  'sched.foldBelow': 'below',
+  'sched.foldBelowAria': 'Fold tasks with a priority below',
   'sideTasks.tabReviews': 'Reviews',
 
   // Task page

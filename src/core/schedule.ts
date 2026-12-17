@@ -327,6 +327,11 @@ export interface ScheduleTask {
   name: string;
   /** Free labels for the task list's filter; absent on tasks written before tags existed. */
   tags?: string[];
+  /**
+   * Where the web UI puts this task's sessions: higher first, and below the page's fold threshold
+   * folded away. Any integer; absent means 0, which is what every task written before it is.
+   */
+  priority?: number;
   when: ScheduleWhen;
   run: ScheduleRun;
   target: ScheduleTarget;
@@ -558,6 +563,7 @@ export function decide(task: ScheduleTask, now: number, graceMs = CATCH_UP_GRACE
 export interface NewTaskInput {
   name?: string;
   tags?: string[];
+  priority?: number;
   cron?: string;
   at?: string;
   tz?: string;
@@ -683,6 +689,8 @@ function buildTaskBase(input: NewTaskInput, ctx: NewTaskContext): { ok: true; ba
   if ('error' in when) return fail(when.error);
   const tags = taskTags(input);
   if ('error' in tags) return fail(tags.error);
+  const priority = taskPriority(input.priority);
+  if ('error' in priority) return fail(priority.error);
   const notifyChannels = taskNotifyChannels(ctx.target, ctx.notifyTargets);
   if ('error' in notifyChannels) return fail(notifyChannels.error);
   return {
@@ -690,6 +698,7 @@ function buildTaskBase(input: NewTaskInput, ctx: NewTaskContext): { ok: true; ba
     base: {
       id: ctx.id,
       ...tags,
+      ...priority,
       when,
       target: toScheduleTarget(ctx.target),
       ...notifyChannels,
@@ -707,6 +716,13 @@ function taskTags(input: NewTaskInput): { tags?: string[] } | { error: string } 
   const normalized = normalizeTags(input.tags);
   if (!normalized.ok) return { error: normalized.error };
   return normalized.tags.length ? { tags: normalized.tags } : {};
+}
+
+/** `{}` for the default 0, so the field stays absent on the tasks that never set one. */
+function taskPriority(value: number | undefined): { priority?: number } | { error: string } {
+  if (value === undefined || value === 0) return {};
+  if (!Number.isSafeInteger(value)) return { error: `--priority must be an integer, got ${value}` };
+  return { priority: value };
 }
 
 function toScheduleTarget(d: { platform: string; address: ConversationAddress }): ScheduleTarget {
@@ -1065,6 +1081,8 @@ export interface EditTaskInput {
   name?: string;
   /** The whole group: `[]` clears every tag, undefined keeps the task's own. */
   tags?: string[];
+  /** `0` puts the task back to the default; undefined keeps the task's own. */
+  priority?: number;
   cron?: string;
   at?: string;
   tz?: string;
@@ -1107,7 +1125,7 @@ export interface EditTaskInput {
  * enforces — the same refusals, word for word. What edit adds is what the id means, and that holds
  * whatever the edit changes, its kind, session and target included:
  *
- * - kept: id, createdAt, createdBy, state, tags (unless given), runs, lastRun and history. They are
+ * - kept: id, createdAt, createdBy, state, tags and priority (unless given), runs, lastRun and history. They are
  *   the record of what this id has done, and each run in the history names its own conversation,
  *   so a task that now does something else still shows truthfully what it did before — clearing
  *   them would erase the audit trail at the one moment someone changed what the task does. The
@@ -1313,6 +1331,7 @@ function mergedInput(task: ScheduleTask, input: EditTaskInput): NewTaskInput {
     ...givenInput(input),
     name: input.name ?? task.name,
     ...(input.tags !== undefined ? { tags: input.tags } : task.tags !== undefined ? { tags: task.tags } : {}),
+    ...(input.priority !== undefined ? { priority: input.priority } : task.priority !== undefined ? { priority: task.priority } : {}),
     ...mergedTime(task, input),
     tz: input.tz ?? task.when.tz,
     ...kept('cwd', input.cwd, carry('cwd', run.cwd)),
@@ -1590,6 +1609,7 @@ export function taskView(task: ScheduleTask, now: number, opts: { detail?: boole
     id: task.id,
     name: task.name,
     tags: task.tags?.join(', ') ?? '',
+    priority: task.priority ?? 0,
     state: task.state,
     when: describeWhen(task.when, true),
     next: next !== undefined ? formatInZone(next, tz) : '',

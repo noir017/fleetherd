@@ -31,6 +31,8 @@ export interface SchedulePanelTask {
   id: string;
   name: string;
   tags: string[];
+  /** Absent means 0; the page orders and folds the task's sessions by it. */
+  priority?: number;
   createdAt: number;
   state: 'active' | 'paused' | 'expired' | 'done';
   when: string;
@@ -374,6 +376,7 @@ export interface SchedulePanelEdit {
   wakeMax?: number | null;
   wakePrompt?: string | null;
   tags?: string[];
+  priority?: number;
   target?: string;
 }
 

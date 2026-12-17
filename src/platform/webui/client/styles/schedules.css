@@ -201,7 +201,10 @@
 
 /* ── Workbench schedules view & editor (mockup #tasks, #task-edit, #sessions) ── */
 .fh-schedules-view{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--fh-bg-side)}
-.fh-schedules-sess-search{padding:8px 10px 6px;flex:none}
+.fh-schedules-sess-search{display:flex;align-items:center;gap:6px;padding:8px 10px 6px;flex:none}
+.fh-schedules-sess-search .fh-search-box{flex:1;min-width:0}
+.fh-schedules-sess-mode{flex:none}
+.fh-schedules-sess-seg .fh-seg-item{padding:2px 8px;font-size:var(--fh-fs-xs)}
 .fh-search-box{display:flex;align-items:center;gap:6px;background:var(--fh-input);border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-ctrl);padding:0 8px;height:28px;color:var(--fh-placeholder)}
 .fh-search-box:focus-within{border-color:var(--fh-accent)}
 .fh-search-box svg.ic{width:15px;height:15px;flex:none}
@@ -250,6 +253,49 @@
 }
 .fh-schedules-view .sess-group-head{padding:10px 14px 4px;border-radius:0;font-size:var(--fh-fs-xs);font-weight:600;color:var(--fh-fg-dim)}
 .fh-schedules-view .sess-group-rows{padding:0;gap:0}
+.fh-schedules-view .sess-group-head .sess-task-flags{margin-left:auto}
+
+/* Grouped by task: a task's head is two lines while folded, the second saying what its latest run
+   came to, so the list reads as one line of news per task. Opened, that line moves to the runs. */
+.sess-task-head{display:grid;grid-template-columns:14px 10px minmax(0,1fr) auto;gap:2px 6px;align-items:center;width:100%;padding:8px 14px 8px 10px;border:0;background:none;color:var(--fh-fg);font:inherit;text-align:left;cursor:pointer}
+.sess-task-head:hover{background:var(--fh-hover)}
+.sess-task-head .topic-dot{width:8px;height:8px;background:var(--fh-idle)}
+.sess-task-head .topic-dot.running{background:var(--fh-running)}
+.sess-task-head .topic-dot.asking{background:var(--fh-warn)}
+.sess-task-head .topic-dot.failed{background:var(--fh-err)}
+.sess-task-head .topic-dot.review{background:var(--fh-ok)}
+.sess-task-name{display:flex;align-items:baseline;gap:5px;min-width:0;font-weight:600;color:var(--fh-fg-hi)}
+.sess-task-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess-task-name .sess-group-count{font-weight:400;font-size:var(--fh-fs-xs)}
+.sess-task-when{justify-self:end;font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+.sess-task-line{grid-column:3 / -1;grid-row:2;min-width:0;font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess-task-head.has-flags .sess-task-line{grid-column:3}
+.sess-task-head .sess-task-flags{grid-column:4;grid-row:2;justify-self:end}
+.sess-task-flags{display:inline-flex;gap:6px;font-size:var(--fh-fs-xs);font-weight:400;white-space:nowrap}
+.sess-task-flags:empty{display:none}
+.sess-task-flags .sess-group-flag{margin-left:0}
+.sess-task-line.is-failed,.topic-outcome.is-failed{color:var(--fh-err,var(--err))}
+.sess-task-line.is-empty,.topic-outcome.is-empty{color:var(--fh-idle);font-style:italic}
+.sess-task-gone{flex:none;font-weight:400;font-size:var(--fh-fs-2xs);color:var(--fh-fg-dim);border:1px solid var(--fh-line);border-radius:3px;padding:0 4px}
+.sess-task-group .sess-group-rows .wb-topic-row:not(.sub){padding-left:38px}
+.sess-task-group .sess-group-rows{border-bottom:1px solid var(--fh-line)}
+.sess-task-group .sess-group-rows[hidden]{display:none}
+/* What falls below the device's threshold (settings → Scheduled sessions), in one folded group. */
+.sess-low-head,.sess-day-low{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;font:inherit;text-align:left;cursor:pointer}
+.sess-low-head{margin-top:6px;padding:9px 14px 9px 10px;border-top:1px solid var(--fh-line);color:var(--fh-fg-dim);font-size:var(--fh-fs-sm)}
+.sess-low-head .sess-low-name{font-weight:600;color:var(--fh-fg)}
+.sess-day-low{padding:6px 14px 6px 32px;color:var(--fh-idle);font-size:var(--fh-fs-xs)}
+.sess-low-head:hover,.sess-day-low:hover{background:var(--fh-hover)}
+.sess-low-head .sess-task-flags,.sess-day-low .sess-task-flags{margin-left:auto}
+.sess-low-body[hidden]{display:none}
+.sched-prio{display:inline-flex;align-items:center;gap:1px;flex:none;align-self:center;font-size:var(--fh-fs-2xs);font-weight:600;line-height:16px;padding:0 4px 0 2px;border-radius:3px}
+.sched-prio svg.ic{width:11px;height:11px}
+.sched-prio.up{color:var(--fh-warn);background:color-mix(in srgb,var(--fh-warn) 14%,transparent)}
+.sched-prio.down{color:var(--fh-fg-dim);background:color-mix(in srgb,var(--fh-idle) 16%,transparent)}
+.fh-schedules-view .sched-row .topic-title .sched-prio{display:inline-flex;margin-left:6px;vertical-align:1px}
+.fh-sched-fold-ctl{display:inline-flex;align-items:center;gap:8px}
+.fh-sched-fold-below{font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
+.fh-sched-fold-ctl .fh-sched-fold-input{width:72px;text-align:center}
 
 .fh-hc{display:inline-block;font-size:var(--fh-fs-2xs);padding:0 5px;border-radius:2px;background:var(--fh-btn2);color:var(--fh-fg-dim);margin-right:4px;vertical-align:baseline}
 .fh-hc--claude{background:var(--fh-hc-claude-bg);color:var(--fh-hc-claude)}
@@ -357,6 +403,11 @@
   .fh-schedules-view .sched-spark{display:none}
   .fh-schedules-view .sched-row-age{font-size:var(--fh-fs-sm)}
   .fh-schedules-view .sess-group-head{position:sticky;top:0;z-index:1;background:var(--fh-bg);padding:14px 16px 6px;font-size:var(--fh-fs-sm)}
+  .sess-task-head{padding:11px 16px 11px 12px;gap:3px 8px}
+  .sess-task-name{font-size:var(--fh-fs-lg)}
+  .sess-task-line,.sess-task-when,.sess-task-flags{font-size:var(--fh-fs-sm)}
+  .sess-low-head{padding:12px 16px 12px 12px;font-size:var(--fh-fs-ui)}
+  .fh-schedules-sess-seg .fh-seg-item{padding:6px 10px;font-size:var(--fh-fs-sm)}
   .fh-hc{font-size:var(--fh-fs-xs);padding:0 6px;border-radius:4px}
 
   .fh-schedule-editor-head{padding:0 12px 0 16px;min-height:48px}

@@ -9,6 +9,7 @@ import {
   createIndexBar,
   createMenu,
   createSidebarActionBarHost,
+  renderSegmented,
   type ActionBarController,
   type ActionItem,
   type IndexBarController,
@@ -23,34 +24,34 @@ import { t as tr } from '../../i18n/index.js';
 import type { PluginContext, TopicInfo } from '../../plugins/api.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { describeRunner, describeSchedule, describeSession, formatStamp, taskStateWord } from './describe.js';
+import { onDidChangeFoldPref, readFoldBelow } from './fold-pref.js';
 import {
   buildFilterGroups,
   filterAndSortTasks,
   formatDueIn,
   formatLastRun,
   formatLastRunShort,
-  groupScheduledSessions,
   groupTasks,
+  normalizeSessionGroupBy,
   resolveTargetShort,
   runStatusWord,
+  runTaskResolver,
   scheduledSessions,
-  type SessionGroup,
+  type SessionGroupBy,
   type TaskGroup,
   type TaskGroupBy,
   taskFailStreak,
   taskRecentRuns,
   taskTags,
 } from './helpers.js';
+import { priorityChip, renderSessionList } from './session-list.js';
 import {
   buildTopicRowRenderContext,
   createTopicRowInteraction,
   resolveTopicIcons,
-  wbTopicRowHtml,
   type TopicRowInteractionController,
-  type TreeRow,
-  type TreeRowRenderContext,
 } from '../topics/topic-row-list.js';
-import { createTreeWalker, runOwners, subtreeOf, topicTree } from '../topics/tree.js';
+import { runOwners, subtreeOf, topicTree } from '../topics/tree.js';
 import type { Topic } from '../topics/types.js';
 import type { SchedulesStore } from './store.js';
 import type {
@@ -61,6 +62,7 @@ import type {
 
 const SESS_GROUPS_STORAGE_KEY = 'sess_groups';
 const SESS_FOLDED_STORAGE_KEY = 'sess_folded';
+const SESS_GROUP_BY_STORAGE_KEY = 'sess_group_by';
 const TASK_GROUPS_STORAGE_KEY = 'task_groups';
 const SPARKBAR_MAX = 10;
 
@@ -132,7 +134,7 @@ function renderTaskRow(
     >
       ${renderStatusDot({ status: dot.tone, pulsing: dot.pulsing })}
       <span class="topic-main">
-        <span class="topic-title">${t.name}</span>
+        <span class="topic-title">${t.name}${priorityChip(t.priority)}</span>
         <span class="topic-sub">
           ${streak >= 1
             ? html`<span class="sched-fail-badge">${tr('sched.failStreak', { count: streak })}</span>`
@@ -166,61 +168,9 @@ function renderTaskRow(
   </div>`;
 }
 
-function matchesSessionQuery(t: Topic, query: string): boolean {
-  const hay = `${t.title || ''} ${t.agent?.id || ''} ${t.agent?.harness || ''} ${t.dir?.name || ''} ${t.dir?.host || ''}`.toLowerCase();
+function matchesSessionQuery(t: Topic, query: string, taskName: string): boolean {
+  const hay = `${t.title || ''} ${taskName} ${t.line || ''} ${t.agent?.id || ''} ${t.agent?.harness || ''} ${t.dir?.name || ''} ${t.dir?.host || ''}`.toLowerCase();
   return hay.includes(query);
-}
-
-function renderSessionGroup(
-  g: SessionGroup,
-  rows: readonly TreeRow[],
-  renderCtx: TreeRowRenderContext,
-  open: boolean,
-  onToggle: (key: string) => void,
-): TemplateResult {
-  const id = `sess-g-${g.key.replace(/:/g, '-')}`;
-  const rowsHtml = rows
-    .map((row) =>
-      wbTopicRowHtml(
-        row,
-        {
-          attr: 'data-topic',
-          menu: 'sess',
-          moreTitle: tr('topic.topicActions'),
-          runs: true,
-        },
-        renderCtx,
-      ),
-    )
-    .join('');
-  return html`<div class="sess-group">
-    <button
-      type="button"
-      class="sess-group-head"
-      data-sgroup=${g.key}
-      aria-expanded=${open ? 'true' : 'false'}
-      aria-controls=${id}
-      @click=${() => {
-        if (!g.current) onToggle(g.key);
-      }}
-    >
-      <span class="sess-group-caret">${unsafeHTML(open ? icon('chevronDown') : icon('chevronRight'))}</span>
-      <span class="sess-group-name">${g.label}</span>
-      <span class="sess-group-count">${g.items.length}</span>
-      ${g.unread > 0
-        ? html`<span class="sess-group-flag unread">${tr('sched.unreadCount', { count: g.unread })}</span>`
-        : nothing}
-      ${g.asking > 0
-        ? html`<span class="sess-group-flag asking">${tr('sched.awaitingCount', { count: g.asking })}</span>`
-        : nothing}
-      ${!open && g.running > g.asking
-        ? html`<span class="sess-group-flag running">${tr('sched.runningCount', { count: g.running - g.asking })}</span>`
-        : nothing}
-    </button>
-    <div class="sess-group-rows" id=${id} ?hidden=${!open}>
-      ${unsafeHTML(rowsHtml)}
-    </div>
-  </div>`;
 }
 
 function normalizeGroupBy(raw: string | undefined): TaskGroupBy {
@@ -296,6 +246,10 @@ class SchedulesView implements SchedulesViewController {
   private _activeTaskId: string | null = null;
   private _menuTaskId: string | null = null;
   private _sessQuery = '';
+  private _sessGroupBy: SessionGroupBy;
+  /** Groups opened or shut while searching: a search opens what it found, and forgets it after. */
+  private readonly _sessSearchOpen = new Map<string, boolean>();
+  private readonly _sessModeHost: HTMLElement;
   private _visible = true;
   private _pollTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -330,7 +284,10 @@ class SchedulesView implements SchedulesViewController {
     this._sessSearchInput.placeholder = this._ctx.i18n.t('wb.sched.searchSessions');
     this._sessSearchInput.setAttribute('aria-label', this._ctx.i18n.t('wb.sched.searchSessions'));
     sessSearchBox.appendChild(this._sessSearchInput);
-    this._sessSearchHost.appendChild(sessSearchBox);
+    this._sessModeHost = this._doc.createElement('div');
+    this._sessModeHost.className = 'fh-schedules-sess-mode';
+    this._sessSearchHost.append(sessSearchBox, this._sessModeHost);
+    this._sessGroupBy = normalizeSessionGroupBy(ctx.storage.get<string>(SESS_GROUP_BY_STORAGE_KEY));
     this._noticeHost = this._doc.createElement('div');
     this._noticeHost.className = 'fh-schedules-notice';
     this._listHost = this._doc.createElement('div');
@@ -391,6 +348,7 @@ class SchedulesView implements SchedulesViewController {
             { value: 'next', label: tr('sched.sortNext') },
             { value: 'last', label: tr('sched.sortLast') },
             { value: 'created', label: tr('sched.sortCreated') },
+            { value: 'priority', label: tr('sched.sortPriority') },
           ],
           value: 'status',
           dir: 'asc',
@@ -417,9 +375,11 @@ class SchedulesView implements SchedulesViewController {
     this._disposables.add(
       addDisposableListener(this._sessSearchInput, 'input', () => {
         this._sessQuery = this._sessSearchInput.value.trim().toLowerCase();
+        this._sessSearchOpen.clear();
         this._paintBody();
       }),
     );
+    if (subtab === 'sessions') this._disposables.add(onDidChangeFoldPref(this._doc, () => this._paintBody()));
     this._disposables.add(
       addDisposableListener(this._doc, 'visibilitychange', () => {
         if (!this._visible) return;
@@ -463,6 +423,7 @@ class SchedulesView implements SchedulesViewController {
         next: tr('sched.sortNext'),
         last: tr('sched.sortLast'),
         created: tr('sched.sortCreated'),
+        priority: tr('sched.sortPriority'),
       },
       {
         label: tr('sched.groupBy'),
@@ -764,7 +725,46 @@ class SchedulesView implements SchedulesViewController {
     });
   }
 
+  private _paintSessModeToggle(): void {
+    render(
+      renderSegmented({
+        options: [
+          { value: 'task', label: tr('sched.groupByTask') },
+          { value: 'day', label: tr('sched.groupByDay') },
+        ],
+        value: this._sessGroupBy,
+        ariaLabel: tr('sched.groupBy'),
+        className: 'fh-schedules-sess-seg',
+        onChange: (value) => {
+          const next = normalizeSessionGroupBy(value);
+          if (next === this._sessGroupBy) return;
+          this._sessGroupBy = next;
+          this._ctx.storage.set(SESS_GROUP_BY_STORAGE_KEY, next);
+          this._sessSearchOpen.clear();
+          this._paintBody();
+        },
+      }),
+      this._sessModeHost,
+    );
+  }
+
+  private _isSessOpen(key: string, dflt: boolean): boolean {
+    if (this._sessQuery) return this._sessSearchOpen.get(key) ?? dflt;
+    return this._sessGroups[key] ?? dflt;
+  }
+
+  private _toggleSess(key: string, open: boolean): void {
+    if (this._sessQuery) {
+      this._sessSearchOpen.set(key, !open);
+    } else {
+      this._sessGroups[key] = !open;
+      this._ctx.storage.set(SESS_GROUPS_STORAGE_KEY, this._sessGroups);
+    }
+    this._paintBody();
+  }
+
   private _paintSessionsBody(): void {
+    this._paintSessModeToggle();
     const allTopics = this._ctx.topics.list() as unknown as readonly Topic[];
     const owners = runOwners(allTopics);
     const sessTopics = allTopics.filter((t) => Boolean(owners[t.id]));
@@ -773,34 +773,22 @@ class SchedulesView implements SchedulesViewController {
     for (const kids of Object.values(tree.kids)) {
       kids.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
     }
-    const matchingRoots = this._sessQuery
-      ? tree.roots.filter((root) =>
-          subtreeOf(root.id, sessTopics).some((member) => matchesSessionQuery(member, this._sessQuery)),
-        )
+    const tasks = this._store.snapshot().tasks;
+    const taskOf = runTaskResolver(tasks);
+    const q = this._sessQuery;
+    const roots = q
+      ? tree.roots.filter((root) => {
+          const taskName = taskOf(root as unknown as TopicInfo)?.name ?? '';
+          return subtreeOf(root.id, sessTopics).some((member) => matchesSessionQuery(member, q, taskName));
+        })
       : tree.roots;
-    if (matchingRoots.length === 0) {
+    if (roots.length === 0) {
       render(html`<div class="sched-empty">${tr('sched.noSessions')}</div>`, this._listHost);
       this._topicRows.syncOpenMenu();
       return;
     }
     const activeId = this._ctx.topics.active()?.id ?? '';
     const nowMs = this._now();
-    const groups = groupScheduledSessions(
-      matchingRoots as unknown as readonly TopicInfo[],
-      activeId || undefined,
-      this._unreadOf,
-      nowMs,
-    );
-    for (const g of groups) {
-      for (const rootInfo of g.items) {
-        for (const sub of subtreeOf(rootInfo.id, sessTopics).slice(1)) {
-          if (sub.id === activeId) g.current = true;
-          g.unread += this._unreadOf(sub as unknown as TopicInfo);
-          if (sub.running) g.running++;
-          if (sub.asking) g.asking++;
-        }
-      }
-    }
     const renderCtx = buildTopicRowRenderContext({
       activeTopicId: activeId,
       topics: allTopics,
@@ -811,32 +799,23 @@ class SchedulesView implements SchedulesViewController {
       offTitle: this._deps.offTitle,
       now: nowMs,
     });
-    const foldState: Record<string, boolean> = this._sessQuery
-      ? Object.fromEntries(sessTopics.map((t) => [t.id, false]))
-      : this._sessFolded;
     render(
-      html`<div class="fh-schedules-session-list wb-topics-list">
-        ${groups.map((g, idx) => {
-          const open = g.current || (this._sessGroups[g.key] ?? idx === 0);
-          const walker = createTreeWalker(tree, activeId, foldState);
-          for (const rootInfo of g.items) {
-            const rootTopic = renderCtx.topicById(rootInfo.id);
-            if (rootTopic) walker.walk(rootTopic, 0);
-          }
-          return renderSessionGroup(
-            g,
-            walker.rows,
-            renderCtx,
-            open,
-            (key) => {
-              const prev = this._sessGroups[key];
-              this._sessGroups[key] = prev === undefined ? false : !prev;
-              this._ctx.storage.set(SESS_GROUPS_STORAGE_KEY, this._sessGroups);
-              this._paintBody();
-            },
-          );
-        })}
-      </div>`,
+      renderSessionList({
+        roots,
+        sessTopics,
+        tree,
+        tasks,
+        groupBy: this._sessGroupBy,
+        below: readFoldBelow(this._ctx.storage),
+        searching: q !== '',
+        activeId,
+        nowMs,
+        renderCtx,
+        folded: q ? Object.fromEntries(sessTopics.map((t) => [t.id, false])) : this._sessFolded,
+        unreadOf: this._unreadOf,
+        isOpen: (key, dflt) => this._isSessOpen(key, dflt),
+        onToggle: (key, open) => this._toggleSess(key, open),
+      }),
       this._listHost,
     );
     this._topicRows.syncOpenMenu();

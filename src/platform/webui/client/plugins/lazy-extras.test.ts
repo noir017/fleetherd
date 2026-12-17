@@ -225,6 +225,49 @@ describe('lazy-extras', () => {
     registry.dispose();
   });
 
+  it('puts the scheduled-sessions settings section up before the chunk loads, and drops the loaded plugin\'s repeat', async () => {
+    const { registry, events, manager } = makeHarness();
+    const activated = vi.fn();
+    const importModule = vi.fn(async () =>
+      dummyExtras({
+        createSchedulesPlugin: () =>
+          definePlugin({
+            id: 'schedules',
+            activate(ctx) {
+              ctx.settings.registerSection({
+                id: 'schedule-sessions',
+                title: 'again',
+                scope: 'device',
+                component: () => ({ element: document.createElement('div'), init() {}, dispose() {} }),
+              });
+              activated();
+            },
+          }),
+      }),
+    );
+    const loader = createExtrasLoader({ bundleUrl: 'assets/workbench-extras-test.js', importModule, doc: document });
+    manager.register(createLazySchedulesPlugin(loader), { builtin: true });
+    await manager.activateAll();
+
+    expect(importModule).not.toHaveBeenCalled();
+    const section = registry.getSettingsSection('schedule-sessions');
+    expect(section?.scope).toBe('device');
+    const panel = section!.component();
+    panel.init(undefined, makePanelInitCtx());
+    expect(panel.element.querySelector('#fh-pref-sched-fold')).not.toBeNull();
+
+    const view = registry.getView('schedules')!.component();
+    view.init(undefined, makePanelInitCtx());
+    await vi.waitFor(() => expect(activated).toHaveBeenCalledTimes(1));
+    expect(registry.getSettingsSection('schedule-sessions')).toBe(section);
+
+    view.dispose();
+    panel.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
   it('buffers incoming settings messages until the lazy settings plugin activates', async () => {
     const { registry, events, manager } = makeHarness();
     const received: unknown[] = [];

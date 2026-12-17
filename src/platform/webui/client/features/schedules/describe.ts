@@ -178,6 +178,13 @@ export function formatDayLabel(epoch: number, nowMs: number, tz?: string): strin
   return tr('sched.dayLabel', { date: dateOf(p, p.year !== n.year), dow: dowName(p.dow) });
 }
 
+/** Today / Yesterday, else the bare date (`12-07`): where the time follows and a weekday is too much. */
+export function formatShortDay(epoch: number, nowMs: number, tz?: string): string {
+  const p = zonedParts(epoch, tz);
+  const n = zonedParts(nowMs, tz);
+  return nearDayWord(dayNumber(p) - dayNumber(n)) || dateOf(p, p.year !== n.year);
+}
+
 export function formatClockOnly(epoch: number, tz?: string): string {
   return clockOf(zonedParts(epoch, tz));
 }

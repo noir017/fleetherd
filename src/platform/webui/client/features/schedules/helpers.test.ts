@@ -1,14 +1,21 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SchedulePanelTask } from '../../../../workbench.js';
 import { setLocale } from '../../i18n/index.js';
+import type { TopicInfo } from '../../plugins/api.js';
 import {
+  aboveFold,
   buildFilterGroups,
+  buildTaskEditDiff,
   filterAndSortTasks,
+  groupSessionsByTask,
   groupTasks,
+  initialFormValues,
+  parsePriorityInput,
   taskAgentOf,
   taskFailStreak,
   taskRecentRuns,
 } from './helpers.js';
+import type { TaskPageDetail } from './types.js';
 
 function makeTask(overrides: Partial<SchedulePanelTask> = {}): SchedulePanelTask {
   return {
@@ -145,5 +152,77 @@ describe('features/schedules helpers', () => {
     expect(taskAgentOf(legacy)).toBe('planner');
     expect(taskRecentRuns(legacy)).toEqual(['failed']);
     expect(taskFailStreak(legacy)).toBe(1);
+  });
+
+  it('groups run topics by task, highest priority first, then the task that ran last', () => {
+    const run = (id: string, title: string, lastAt: number, task?: string): TopicInfo => ({ id, title, lastAt, scheduled: true, ...(task ? { task } : {}) });
+    const tasks = [
+      makeTask({ id: 'hi', name: 'Holdings', priority: 2 }),
+      makeTask({ id: 'mid', name: 'Patrol' }),
+      makeTask({ id: 'log', name: 'Radar', priority: -1, kind: 'bash' }),
+    ];
+    const roots = [
+      run('r1', '[coder] ⏰ Radar · 2026-12-17', 500, 'log'),
+      run('r2', '[coder] ⏰ Patrol · 2026-12-17 10:00', 400, 'mid'),
+      run('r3', '[coder] ⏰ Holdings · 2026-12-16', 100, 'hi'),
+      run('r4', '[coder] ⏰ Holdings · 2026-12-17', 300, 'hi'),
+      // From before the task id was recorded: found by the name in its title.
+      run('r5', '[coder] ⏰ Patrol · 2026-12-15 10:00', 50),
+      // A task that is gone, and one that never had a record here.
+      run('r6', '[helper] ⏰ Old watch · 2026-12-17', 600, 'gone1'),
+    ];
+    const groups = groupSessionsByTask(roots, tasks);
+    expect(groups.map((g) => [g.key, g.label, g.priority, g.items.map((t) => t.id)])).toEqual([
+      ['task:hi', 'Holdings', 2, ['r4', 'r3']],
+      ['task:gone1', 'Old watch', 0, ['r6']],
+      ['task:mid', 'Patrol', 0, ['r2', 'r5']],
+      ['task:log', 'Radar', -1, ['r1']],
+    ]);
+    expect(groups.find((g) => g.key === 'task:gone1')?.gone).toBe(true);
+    expect(groups.find((g) => g.key === 'task:log')?.bash).toBe(true);
+    // Before the list loads nothing is called deleted, and nothing has a priority yet.
+    const loading = groupSessionsByTask(roots, null);
+    expect(loading.some((g) => g.gone)).toBe(false);
+    expect(loading.every((g) => g.priority === 0)).toBe(true);
+  });
+
+  it('folds below the threshold, and nothing when it is off', () => {
+    expect(aboveFold(-1, 0)).toBe(false);
+    expect(aboveFold(0, 0)).toBe(true);
+    expect(aboveFold(-100, null)).toBe(true);
+    expect(aboveFold(4, 5)).toBe(false);
+  });
+
+  it('sorts tasks by priority, highest first, keeping the list order among equals', () => {
+    const tasks = [makeTask({ id: 'a' }), makeTask({ id: 'b', priority: 3 }), makeTask({ id: 'c', priority: -2 }), makeTask({ id: 'd' })];
+    const ids = (dir: 'asc' | 'desc') => filterAndSortTasks(tasks, { q: '', sel: {}, sort: 'priority', dir }, []).map((t) => t.id);
+    expect(ids('asc')).toEqual(['b', 'a', 'd', 'c']);
+    expect(ids('desc')).toEqual(['c', 'a', 'd', 'b']);
+  });
+
+  it('reads the form priority as a whole number, empty as 0, and sends it only when it changed', () => {
+    expect(parsePriorityInput(' -3 ')).toBe(-3);
+    expect(parsePriorityInput('')).toBe(0);
+    expect(parsePriorityInput('1.5')).toBeNull();
+    expect(parsePriorityInput('high')).toBeNull();
+    const detail = {
+      task: makeTask({ id: 'p1', priority: 2 }),
+      agents: ['coder'],
+      agentHosts: {},
+      hosts: [],
+      channels: [],
+      shapes: { new: ['agent'], daily: ['agent'], fixed: ['agent'], bash: ['cwd'] },
+      tz: 'UTC',
+      agent: 'coder',
+      fields: { name: 'daily-check', cron: '0 8 * * *', tz: 'UTC', prompt: 'x', agent: 'coder', session: 'new', target: 'web:main/top1' },
+      runs: [],
+    } as unknown as TaskPageDetail;
+    const values = initialFormValues(detail, [], undefined);
+    expect(values.priority).toBe('2');
+    const same = buildTaskEditDiff(detail, values, false, []);
+    expect('edit' in same && same.edit.priority).toBeUndefined();
+    const lowered = buildTaskEditDiff(detail, { ...values, priority: '-1' }, false, []);
+    expect('edit' in lowered && lowered.edit.priority).toBe(-1);
+    expect(buildTaskEditDiff(detail, { ...values, priority: 'x' }, false, [])).toEqual({ error: 'Priority must be a whole number.' });
   });
 });

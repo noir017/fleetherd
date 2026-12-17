@@ -38,6 +38,8 @@ describe('parseIpcRequest — valid requests round-trip', () => {
     { kind: 'schedule-edit', id: 'a1b2c3', agent: 'oc', cwd: '/srv/app', cron: '0 9 * * *' },
     { kind: 'schedule-add', cron: '0 8 * * *', prompt: 'p', tags: ['ci', 'release'] },
     { kind: 'schedule-edit', id: 'a1b2c3', tags: [] },
+    { kind: 'schedule-add', cron: '0 8 * * *', prompt: 'p', priority: -3 },
+    { kind: 'schedule-edit', id: 'a1b2c3', priority: 0 },
     // An edit may change what a task is and where it posts: the session and --channel ride with it.
     { kind: 'schedule-edit', id: 'a1b2c3', session: 'daily', channelId: 'tg:-100/7', prompt: 'brief' },
     { kind: 'schedule-list' },
@@ -124,6 +126,8 @@ describe('parseIpcRequest — rejects malformed / hostile input', () => {
     // The schedule arms check shape only (buildTask owns the cross-field rules), but shape strictly.
     ['schedule-add unknown session', { token: TOKEN, action: { kind: 'schedule-add', cron: 'x', prompt: 'p', session: 'forever' } }],
     ['schedule-add extra field', { token: TOKEN, action: { kind: 'schedule-add', cron: 'x', prompt: 'p', shell: 'zsh' } }],
+    ['schedule-add fractional priority', { token: TOKEN, action: { kind: 'schedule-add', cron: 'x', prompt: 'p', priority: 1.5 } }],
+    ['schedule-edit priority as text', { token: TOKEN, action: { kind: 'schedule-edit', id: 'a', priority: '2' } }],
     ['schedule-add tags not a list', { token: TOKEN, action: { kind: 'schedule-add', cron: 'x', prompt: 'p', tags: 'ci' } }],
     ['schedule-add empty prompt', { token: TOKEN, action: { kind: 'schedule-add', cron: 'x', prompt: '' } }],
     ['schedule-op unknown op', { token: TOKEN, action: { kind: 'schedule-op', id: 'a', op: 'explode' } }],

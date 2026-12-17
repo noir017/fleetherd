@@ -89,6 +89,8 @@ const TaskSchema = z
     // Optional is the migration: every file written before tags existed has none. Shape only —
     // a bad tag costs that tag, never the task (see the cleanup in the constructor).
     tags: z.array(z.string()).optional(),
+    // Repaired before the schema sees it, like tags: an order is not worth the task (repairedPriority).
+    priority: z.number().int().safe().optional(),
     when: WhenSchema,
     run: RunSchema,
     target: TargetSchema,
@@ -178,6 +180,23 @@ function repairedTags(entry: unknown): unknown {
   return rest;
 }
 
+/** A hand-edited priority that is not a whole number is dropped with a warning; `"2"` is read as 2. */
+function repairedPriority(entry: unknown): unknown {
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+  const record = entry as Record<string, unknown>;
+  if (!('priority' in record)) return entry;
+  const raw = record.priority;
+  const value = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
+  if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    const { priority: _raw, ...rest } = record;
+    return value === 0 ? rest : { ...rest, priority: value };
+  }
+  const id = typeof record.id === 'string' ? `#${record.id}` : '(no id)';
+  console.warn(`[schedule] ${id}: dropped priority ${JSON.stringify(raw)} — expected an integer`);
+  const { priority: _bad, ...rest } = record;
+  return rest;
+}
+
 /**
  * A run history is a log, not the task: a hand-edited file with one bad row must cost that row, not
  * the schedule. Unlike `repairedTags` this cannot repair a row, only drop it — the scheduler writes
@@ -219,7 +238,7 @@ export class ScheduleStore {
       ? ((raw as { tasks: unknown[] }).tasks)
       : [];
     for (const entry of entries) {
-      const parsed = TaskSchema.safeParse(repairedHistory(repairedTags(entry)));
+      const parsed = TaskSchema.safeParse(repairedHistory(repairedPriority(repairedTags(entry))));
       if (parsed.success) {
         // Tags are labels, not the task: a hand-edited file may hold ones an edit would refuse,
         // and dropping the whole entry would make it disappear for good on the next write. Each

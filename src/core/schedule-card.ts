@@ -46,6 +46,7 @@ const ROW_KEY = {
   postsTo: 'schedule.field.postsTo',
   notifyChannels: 'schedule.field.notifyChannels',
   tags: 'schedule.field.tags',
+  priority: 'schedule.field.priority',
   cwd: 'schedule.field.cwd',
   host: 'schedule.field.host',
   timeout: 'schedule.field.timeout',
@@ -61,6 +62,7 @@ const ROW_ORDER: readonly ScheduleCardRowKey[] = [
   'postsTo',
   'notifyChannels',
   'tags',
+  'priority',
   'cwd',
   'host',
   'timeout',
@@ -68,7 +70,7 @@ const ROW_ORDER: readonly ScheduleCardRowKey[] = [
   'wakePrompt',
 ];
 
-/** The rows the text card prints above the task's text; tags come after it, the rest only on a page. */
+/** The rows the text card prints above the task's text; tags and priority come after it, the rest only on a page. */
 const TEXT_HEAD_ROWS: readonly ScheduleCardRowKey[] = ['when', 'runs', 'postsTo', 'notifyChannels'];
 
 /** The value of a setting an update took away or added. */
@@ -93,6 +95,7 @@ export type TaskField =
   | 'postsTo'
   | 'notifyChannels'
   | 'tags'
+  | 'priority'
   | 'cwd'
   | 'host'
   | 'timeout'
@@ -111,6 +114,7 @@ const FIELD_KEY = {
   postsTo: 'schedule.field.postsTo',
   notifyChannels: 'schedule.field.notifyChannels',
   tags: 'schedule.field.tags',
+  priority: 'schedule.field.priority',
   cwd: 'schedule.field.cwd',
   host: 'schedule.field.host',
   timeout: 'schedule.field.timeout',
@@ -135,6 +139,7 @@ function fieldKeys(task: ScheduleTask): Record<TaskField, string> {
     postsTo: targetId(task.target),
     notifyChannels: (task.notifyChannels ?? []).map(targetId).join('\n'),
     tags: (task.tags ?? []).join('\n'),
+    priority: String(task.priority ?? 0),
     cwd: run.cwd ?? '',
     until: task.expiresAt !== undefined ? String(task.expiresAt) : '',
     ...bashKeys(task),
@@ -350,6 +355,7 @@ function rowValues(task: ScheduleTask, now: number, locale: Locale, opensTopics:
     postsTo: postsTo(task, opensTopics, locale),
     ...(task.notifyChannels?.length ? { notifyChannels: codes(task.notifyChannels.map(targetId)) } : {}),
     ...(task.tags?.length ? { tags: codes(task.tags) } : {}),
+    ...(task.priority ? { priority: String(task.priority) } : {}),
     ...(task.run.cwd ? { cwd: codes([task.run.cwd]) } : {}),
     ...bashValues(task),
   };
@@ -407,7 +413,7 @@ export function cardText(card: ScheduleCard, locale: Locale = 'en'): string {
   if (card.changes) lines.push(tWorkflows(locale, 'schedule.card.changesLine', { fields: card.changes.join(tWorkflows(locale, 'schedule.card.listSep')) }));
   lines.push(...TEXT_HEAD_ROWS.flatMap(row));
   if (!BRIEF_VERBS.has(card.verb)) lines.push(...bodyLines(card, locale));
-  lines.push(...row('tags'));
+  lines.push(...row('tags'), ...row('priority'));
   if (card.state !== 'active') lines.push(rowLine(tWorkflows(locale, 'schedule.field.state'), stateLabel(card.state, locale), locale));
   lines.push(card.footer);
   return lines.join('\n');

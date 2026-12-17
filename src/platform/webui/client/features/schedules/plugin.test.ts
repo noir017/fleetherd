@@ -300,6 +300,10 @@ describe('features/schedules plugin', () => {
     expect(sessions.element.querySelector<HTMLElement>('.fh-sidebar-filter')?.hidden).toBe(true);
     expect(sessions.element.querySelector<HTMLElement>('.fh-schedules-sess-search')?.hidden).toBe(false);
     expect(view.element.querySelector('[data-swipe-wrap="sess-1"]')).toBeNull();
+    // Grouped by task, each group folded until it is opened.
+    const head = sessions.element.querySelector<HTMLButtonElement>('[data-sgroup="task:task-1"]')!;
+    expect(sessions.element.querySelector('[data-swipe-wrap="sess-1"]')).toBeNull();
+    head.click();
     const sessWrap = sessions.element.querySelector<HTMLElement>('.wb-topic-swipe-wrap[data-swipe-wrap="sess-1"]')!;
     expect(sessWrap).not.toBeNull();
     const sessRow = sessWrap.querySelector<HTMLElement>('.wb-topic-row[data-topic="sess-1"]')!;
@@ -437,6 +441,7 @@ describe('features/schedules plugin', () => {
     document.body.appendChild(sessions.element);
     sessions.init(undefined, makePanelInitContext('schedule-sessions').ctx);
     await flushMicrotasks();
+    sessions.element.querySelector<HTMLButtonElement>('.fh-schedules-sess-mode [data-seg-value="day"]')!.click();
     const row = (id: string) => sessions.element.querySelector<HTMLElement>(`.wb-topic-row[data-topic="${id}"]`)!;
     expect(row('sess-1').querySelector('.topic-title')?.textContent).toBe('nightly-ci-report');
     expect(row('sess-1').querySelector('.topic-clock')?.textContent).toBe('22:13');
@@ -450,6 +455,97 @@ describe('features/schedules plugin', () => {
     manager.dispose();
     events.dispose();
     registry.dispose();
+  });
+
+  it('groups sessions by task, highest priority first, folds the low ones, and refolds when the settings page moves the threshold', async () => {
+    const tasks: SchedulePanelTask[] = [
+      { ...SAMPLE_TASK, id: 'hi', name: 'holdings', priority: 2 },
+      { ...SAMPLE_TASK, id: 'mid', name: 'patrol' },
+      { ...SAMPLE_TASK, id: 'log', name: 'radar', priority: -1, kind: 'bash', agent: undefined },
+    ];
+    const at = 1700000000000;
+    const topicsList = [
+      { id: 'topic-main', title: 'Main Workspace', lastAt: at },
+      { id: 'r-log', title: '[coder] ⏰ radar · 2023-11-14', lastAt: at + 50, scheduled: true, task: 'log' },
+      {
+        id: 'r-mid',
+        title: '[coder] ⏰ patrol · 2023-11-14 22:00',
+        lastAt: at + 40,
+        scheduled: true,
+        task: 'mid',
+        stage: 'failed',
+        line: 'the agent refused this request',
+        outcome: { kind: 'failed', at: at + 40, line: 'the agent refused this request' },
+      },
+      {
+        id: 'r-hi-2',
+        title: '[coder] ⏰ holdings · 2023-11-14',
+        lastAt: at + 10,
+        scheduled: true,
+        task: 'hi',
+        line: 'Behind plan by 12k: buy today',
+        outcome: { kind: 'done', at: at + 10, line: 'Behind plan by 12k: buy today' },
+      },
+      { id: 'r-hi-1', title: '[coder] ⏰ holdings · 2023-11-13', lastAt: at - 86_400_000, scheduled: true, task: 'hi' },
+    ] as unknown as TopicInfo[];
+    const { registry, events, manager } = makeHarness({
+      topicsList,
+      getJson: async (path: string) => (path === '/api/schedules' ? { enabled: true, tasks } : {}),
+    });
+    manager.register(createSchedulesPlugin({ now: () => at + 100_000 }), { builtin: true });
+    await manager.activateAll();
+    const view = registry.getView('schedule-sessions')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedule-sessions').ctx);
+    await flushMicrotasks();
+    const heads = () => Array.from(view.element.querySelectorAll<HTMLElement>('[data-sgroup]')).map((el) => el.getAttribute('data-sgroup'));
+    try {
+      expect(view.element.querySelector('.fh-schedules-sess-mode [data-seg-value="task"]')?.classList.contains('is-active')).toBe(true);
+      // Highest priority first; the bash task below 0 waits in the folded group at the bottom.
+      expect(heads()).toEqual(['task:hi', 'task:mid', 'low']);
+      const hi = view.element.querySelector<HTMLElement>('[data-sgroup="task:hi"]')!;
+      expect(hi.querySelector('.sess-group-count')?.textContent).toBe('2');
+      expect(hi.querySelector('.sched-prio.up')?.textContent).toBe('2');
+      // Folded, a task's head says what its latest run came to.
+      expect(hi.querySelector('.sess-task-line')?.textContent).toBe('Behind plan by 12k: buy today');
+      const mid = view.element.querySelector<HTMLElement>('[data-sgroup="task:mid"]')!;
+      expect(mid.querySelector('.sess-task-line.is-failed')).not.toBeNull();
+      expect(mid.textContent).toContain('1 failing');
+      const low = view.element.querySelector<HTMLElement>('[data-sgroup="low"]')!;
+      expect(low.textContent).toContain('Low priority (below 0)');
+      expect(low.textContent).toContain('1 task');
+      expect(view.element.querySelector('[data-sgroup="task:log"]')).toBeNull();
+
+      // Opened, each run is headed by its day, with what it came to under it.
+      hi.click();
+      const rows = Array.from(view.element.querySelectorAll<HTMLElement>('[data-sess-task="task:hi"] .wb-topic-row'));
+      expect(rows.map((r) => r.getAttribute('data-topic'))).toEqual(['r-hi-2', 'r-hi-1']);
+      expect(rows[0]!.querySelector('.topic-title')?.textContent).toBe('Today');
+      expect(rows[0]!.querySelector('.topic-outcome')?.textContent).toBe('Behind plan by 12k: buy today');
+      low.click();
+      expect(heads()).toEqual(['task:hi', 'task:mid', 'low', 'task:log']);
+      view.element.querySelector<HTMLElement>('[data-sgroup="task:log"]')!.click();
+      expect(view.element.querySelector('[data-sess-task="task:log"] .topic-outcome.is-empty')?.textContent).toBe('Command output only, no agent reply');
+
+      // The settings page turns folding off: the list refolds at once.
+      const section = registry.getSettingsSection('schedule-sessions')!;
+      const prefs = section.component();
+      document.body.appendChild(prefs.element);
+      prefs.init(undefined, makePanelInitContext('settings').ctx);
+      prefs.element.querySelector<HTMLButtonElement>('#fh-pref-sched-fold')!.click();
+      expect(heads()).toEqual(['task:hi', 'task:mid', 'task:log']);
+      prefs.dispose();
+
+      // By day, the same order inside each day.
+      view.element.querySelector<HTMLButtonElement>('.fh-schedules-sess-mode [data-seg-value="day"]')!.click();
+      const today = Array.from(view.element.querySelectorAll<HTMLElement>('.sess-group')[0]!.querySelectorAll('.wb-topic-row[data-topic]'));
+      expect(today.map((r) => r.getAttribute('data-topic'))).toEqual(['r-hi-2', 'r-mid', 'r-log']);
+    } finally {
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
   });
 
   it('puts a dot on Sessions for a session awaiting the user, and none on Scheduled for a running task', async () => {
@@ -634,7 +730,7 @@ describe('features/schedules plugin', () => {
         Array.from(sortMenu.querySelectorAll<HTMLElement>('[data-menu-id^="sort:"]')).map((el) =>
           el.getAttribute('data-menu-id'),
         ),
-      ).toEqual(['sort:status', 'sort:next', 'sort:last', 'sort:created']);
+      ).toEqual(['sort:status', 'sort:next', 'sort:last', 'sort:created', 'sort:priority']);
       expect(sortMenu.querySelector('[data-menu-id="sort:status"]')?.classList.contains('is-checked')).toBe(true);
       expect(sortMenu.querySelector('[data-menu-id="dir:asc"]')?.classList.contains('is-checked')).toBe(true);
       sortMenu.querySelector<HTMLButtonElement>('[data-menu-id="dir:desc"]')!.click();
@@ -705,6 +801,7 @@ describe('features/schedules plugin', () => {
 
     try {
       // The sessions view uses shared wb-topic-swipe-wrap + sub-agent folding + swipe + context menu.
+      view.element.querySelector<HTMLButtonElement>('[data-sgroup="task:task-1"]')!.click();
       const listEl = view.element.querySelector<HTMLElement>('.fh-schedules-session-list.wb-topics-list')!;
       expect(listEl).not.toBeNull();
       expect(listEl.querySelector('.wb-topic-swipe-wrap[data-swipe-wrap="sess-1"]')).not.toBeNull();

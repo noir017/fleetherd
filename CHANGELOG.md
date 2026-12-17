@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Scheduled tasks have a priority, and the web UI's Sessions list is grouped by task.** With a
+  dozen tasks opening some fifteen topics a day, Sessions was one long list per day with every task
+  mixed in, each row's second line the same agent and folder, and the runs that matter lost among
+  log-only ones. Now each task is one folded group — its name, how many runs, when the latest ran
+  and the first line of what it came to — ordered by `--priority <n>` (any whole number, default 0;
+  also on the task's form, card and `list`) and then by the latest run. Tasks below a threshold
+  fold into one **Low priority** group at the bottom; the threshold is per browser, on the settings
+  page (default: below 0). **By day** beside the search keeps the old list, in the same priority
+  order within a day and with the run's conclusion in place of the folder. The Tasks list can sort by
+  priority too.
+
 ## [3.92.0] - 2026-12-17
 
 ### Changed

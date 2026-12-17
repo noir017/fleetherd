@@ -121,6 +121,13 @@ export interface TreeRowOpts {
    * time slot shows the run's `HH:MM` instead of an age (a running run keeps its elapsed time).
    */
   runs?: boolean;
+  /** Replaces the title with this text: in a run list grouped by task, each run is headed by its day. */
+  label?: string;
+  /**
+   * The second line says what the run came to (the last turn's line) instead of where it ran:
+   * `agent` keeps the harness name in front, `empty` stands in for a run with no line at all.
+   */
+  outcome?: { readonly agent: boolean; readonly empty?: string };
 }
 
 export interface FilterBarOption {

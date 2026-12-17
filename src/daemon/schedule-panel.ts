@@ -63,6 +63,7 @@ export function panelTask(task: ScheduleTask, now: number, running: boolean, ins
     id: task.id,
     name: task.name,
     tags: task.tags ?? [],
+    ...(task.priority ? { priority: task.priority } : {}),
     createdAt: task.createdAt,
     state: task.state,
     when: describeWhen(task.when, true),

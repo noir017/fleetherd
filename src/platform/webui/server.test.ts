@@ -2546,9 +2546,9 @@ describe('webui server: traffic', () => {
       // What a task is, its session, its machine and where it posts travel too; a target naming a
       // place elsewhere goes as its id, for the daemon to read the way --channel is read.
       refuse = false;
-      const moved = await post({ id: 'a1b2c3', edit: { command: 'df -h', host: null, session: 'new', target: { channel: 'tg:-100/7' }, tags: ['ci'] } });
+      const moved = await post({ id: 'a1b2c3', edit: { command: 'df -h', host: null, session: 'new', target: { channel: 'tg:-100/7' }, tags: ['ci'], priority: -2 } });
       expect(moved.status).toBe(200);
-      expect(calls.at(-1)).toEqual({ id: 'a1b2c3', edit: { command: 'df -h', host: null, session: 'new', target: 'tg:-100/7', tags: ['ci'] } });
+      expect(calls.at(-1)).toEqual({ id: 'a1b2c3', edit: { command: 'df -h', host: null, session: 'new', target: 'tg:-100/7', tags: ['ci'], priority: -2 } });
 
       // Nothing the form cannot send reaches the daemon: an empty edit, a field it has no input
       // for, a session that is not one, a target of neither shape, a wrong type.
@@ -2559,6 +2559,7 @@ describe('webui server: traffic', () => {
         { id: 'a1b2c3', edit: { target: 'tg:-100/7' } },
         { id: 'a1b2c3', edit: { target: { topic: '../x' } } },
         { id: 'a1b2c3', edit: { timeoutMs: '10m' } },
+        { id: 'a1b2c3', edit: { priority: 1.5 } },
         { id: 'a1b2c3', edit: { name: 'x' }, extra: 1 },
       ]) {
         expect((await post(bad)).status).toBe(400);

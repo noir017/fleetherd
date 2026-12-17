@@ -141,9 +141,9 @@ function rowTitleHtml(
 ): { readonly html: string; readonly time?: string } {
   if (!o.runs) return { html: clockTitleHtml(title) };
   const run = runTitleParts(title);
-  if (!run.scheduled) return { html: clockTitleHtml(title) };
+  if (!run.scheduled && o.label === undefined) return { html: clockTitleHtml(title) };
   const clock = running ? '' : run.clock ?? clockOfLastAt(t);
-  const html = `<span class="topic-run-name" title="${text(title)}">${text(run.name)}</span>`;
+  const html = `<span class="topic-run-name" title="${text(title)}">${text(o.label ?? run.name)}</span>`;
   return clock ? { html, time: `<span class="topic-age topic-clock">${text(clock)}</span>` } : { html };
 }
 
@@ -194,6 +194,19 @@ function harnessBadgeHtml(t: Topic): string {
   return `<span class="topic-hc${harnessCls}" title="${text(`Agent: ${agent.id}`)}">${text(agent.label)}</span>`;
 }
 
+/** A run's second line: what its last turn came to, or `empty` where it has none. */
+function outcomeDetailHtml(t: Topic, o: NonNullable<TreeRowOpts['outcome']>): string | undefined {
+  if (t.line) {
+    const failed = t.outcome?.kind === 'failed' && !t.asking;
+    return `<span class="topic-dir topic-outcome${failed ? ' is-failed' : ''}">${text(t.line)}</span>`;
+  }
+  return o.empty ? `<span class="topic-dir topic-outcome is-empty">${text(o.empty)}</span>` : undefined;
+}
+
+export function topicDotHtml(t: Topic, topics: readonly Topic[], icons: TopicIcons): string {
+  return dotHtmlFor(t, rowRunning(t, topics), icons);
+}
+
 function wbMetaHtml(
   row: TreeRow,
   o: TreeRowOpts,
@@ -201,10 +214,13 @@ function wbMetaHtml(
   untitled: boolean,
 ): string {
   const t = row.t;
-  const hc = harnessBadgeHtml(t);
+  const outcome = o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
+  const hc = outcome !== undefined && !o.outcome?.agent ? '' : harnessBadgeHtml(t);
   const fold = foldButtonHtml(row, ctx.icons);
   let detail = '';
-  if (o.sub !== undefined) {
+  if (outcome !== undefined) {
+    detail = outcome;
+  } else if (o.sub !== undefined) {
     detail = o.sub;
   } else if (untitled) {
     detail = `<span class="topic-dir">${text(tr('topics.chooseAgentHint'))}</span>`;

@@ -186,6 +186,7 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       name: z.string().min(1).max(200).optional(),
       // Shape only: core/schedule.ts normalizeTags owns the trim/lowercase/dedupe and the limits.
       tags: z.array(z.string().max(200)).max(50).optional(),
+      priority: z.number().int().safe().optional(),
       cron: z.string().min(1).max(200).optional(),
       at: z.string().min(1).max(100).optional(),
       tz: z.string().min(1).max(64).optional(),
@@ -218,6 +219,7 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       name: z.string().min(1).max(200).optional(),
       /** An empty list clears the task's tags; absent keeps them. */
       tags: z.array(z.string().max(200)).max(50).optional(),
+      priority: z.number().int().safe().optional(),
       cron: z.string().min(1).max(200).optional(),
       at: z.string().min(1).max(100).optional(),
       tz: z.string().min(1).max(64).optional(),
@@ -469,6 +471,7 @@ export type IpcAction =
       channelId?: string;
       name?: string;
       tags?: string[];
+      priority?: number;
       cron?: string;
       at?: string;
       tz?: string;
@@ -494,6 +497,7 @@ export type IpcAction =
       session?: 'fixed' | 'new' | 'daily';
       name?: string;
       tags?: string[];
+      priority?: number;
       cron?: string;
       at?: string;
       tz?: string;
@@ -690,6 +694,8 @@ export interface ScheduleTaskView {
   name: string;
   /** Comma-separated, as one TOON cell; empty when the task has none. */
   tags: string;
+  /** 0 when the task never set one. */
+  priority: number;
   state: string;
   when: string;
   next: string;

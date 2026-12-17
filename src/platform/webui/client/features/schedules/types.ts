@@ -51,6 +51,7 @@ export interface TaskEditPayload {
   wakeMax?: number | null;
   wakePrompt?: string | null;
   tags?: string[];
+  priority?: number;
   target?: ScheduleTargetRequest;
 }
 
