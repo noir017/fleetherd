@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.94.1] - 2026-12-18
+
 ### Fixed
 
 - **A new web UI topic getting its id no longer redraws the page under you.** 3.94.0 opens a new
