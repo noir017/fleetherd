@@ -243,12 +243,16 @@ root, and the status strip immediately offers that agent's model
 and settings (such as account) switches. Or just type — the card marked **default** (on a phone, the
 chip with the tick) is the agent that answers. The launcher goes away as soon as anything is said in the topic.
 
-**+** asks the gateway for nothing. The page keeps what a new topic offers — the agent list, each
-agent's starting folder and every folder listed since — across reloads, and draws the new topic from
-it at once. The topic is not opened on the gateway yet: it has no row in the list, and it is opened,
-with the agent and folder picked, by its first message (shown at once, sent as soon as the topic
-exists) — or when a status switch such as the model needs the agent's session. A new topic left
-without a message leaves nothing behind; what was typed in it is still there at the next **+**.
+**+** waits on nothing. The page keeps what a new topic offers — the agent list, each agent's
+starting folder and every folder listed since — across reloads, and draws the new topic from it at
+once, with its row at the top of the list; the topic is opened on the gateway in the background
+meanwhile. An agent or folder picked before it is open goes to it before anything else does, and a
+message sent by then shows at once and goes out as soon as the topic exists. You can start several
+new topics: each keeps its own text, agent and folder, the agent and folder on the gateway and the
+text in this browser. If the gateway cannot open one, its row says so; send again or tap the row to
+try again, or throw it away with **Discard** in the row's menu. A new topic you leave with nothing
+in it — nothing typed, no agent or folder picked, no message — is deleted, and **+** while one is in
+front adds nothing.
 
 That copy is refreshed in the background once it is an hour old, and only by a page someone has
 open: the gateway lists every agent's starting folder again at most once an hour, however many pages

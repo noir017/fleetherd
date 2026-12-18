@@ -703,7 +703,7 @@ describe('webui page: choosing an agent for a new topic', () => {
     expect(cards(h)[0]!.getAttribute('data-agent')).toBe('x"><img src=x>');
   });
 
-  it('draws a new topic with placeholders until the first launch snapshot, then the launcher, opening nothing', async () => {
+  it('draws a new topic with placeholders until the first launch snapshot, then the launcher', async () => {
     let releaseLaunch!: () => void;
     const launchGate = new Promise<void>((r) => { releaseLaunch = r; });
     const seededWd = {
@@ -724,11 +724,11 @@ describe('webui page: choosing an agent for a new topic', () => {
     await h.emit(sync('a1b2c3d4', [message('w1', '<p>old</p>')], ['a1b2c3d4']));
     expect(h.painted()).toBe(1);
 
-    // The page's first snapshot is still on its way: + shows placeholders and asks for nothing more.
+    // The page's first snapshot is still on its way: + shows placeholders, and a second + adds nothing.
     await h.click('[data-action-id="topics.new"]');
     await h.click('[data-action-id="topics.new"]');
     expect(h.calls.filter((c) => c.path === 'api/launch')).toHaveLength(1);
-    expect(h.calls.filter((c) => c.path === 'api/topics')).toHaveLength(0);
+    expect(h.calls.filter((c) => c.path === 'api/topics')).toHaveLength(1);
     expect(h.skeletons()).toBeGreaterThan(0);
 
     releaseLaunch();
@@ -738,8 +738,8 @@ describe('webui page: choosing an agent for a new topic', () => {
     expect(launchEl).not.toBeNull();
     expect(h.skeletons()).toBe(0);
     expect(launchEl!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/work');
-    expect(h.calls.filter((c) => c.path.startsWith('api/topics'))).toHaveLength(0);
-    // Nothing was opened, so the stream is still on the topic left.
+    expect(h.calls.filter((c) => c.path.startsWith('api/topics'))).toHaveLength(1);
+    // The server gave it no id (nothing answers here), so the stream is still on the topic left.
     expect(h.live().url).toContain('t=a1b2c3d4');
   });
 

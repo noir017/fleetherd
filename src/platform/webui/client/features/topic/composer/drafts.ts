@@ -3,10 +3,16 @@ import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import type { ComposerAttachment, ComposerDraft } from './types.js';
 
 export const DRAFTS_STORAGE_KEY = 'aa_drafts';
-/** What is typed in a new topic the server has not opened yet; no topic id is ever this. */
+/** Left over from a new topic the server never opened (a reload, 3.92's single draft): the next one takes it. */
 export const NEW_TOPIC_DRAFT = 'new';
+/** A new topic the server has not opened yet keeps what is typed under `new-<random>`; topic ids are hex, never this. */
+export const NEW_TOPIC_KEY_PREFIX = 'new-';
 export const DRAFT_MAX = 64 * 1024;
 export const DRAFT_IDLE_MS = 1000;
+
+export function isNewTopicKey(id: string): boolean {
+  return id === NEW_TOPIC_DRAFT || id.startsWith(NEW_TOPIC_KEY_PREFIX);
+}
 
 export function parseStoredDrafts(raw: string | null): Record<string, ComposerDraft> {
   const result: Record<string, ComposerDraft> = {};
@@ -35,6 +41,7 @@ export interface DraftStore {
   appendText(id: string, text: string): void;
   appendFile(id: string, file: ComposerAttachment): void;
   forget(id: string): void;
+  move(from: string, to: string): void;
   prune(known: Readonly<Record<string, unknown>>): void;
   keepOnly(keep: Readonly<Record<string, unknown>>): void;
   scheduleStash(fn: () => void): void;
@@ -111,15 +118,34 @@ export function createDraftStore(storage: Storage | undefined = typeof localStor
     writeDraft(id);
   }
 
+  function move(from: string, to: string): void {
+    const d = drafts[from];
+    if (!d || from === to) return;
+    delete drafts[from];
+    writeDraft(from);
+    drafts[to] = d;
+    writeDraft(to);
+  }
+
+  // A new topic's key outlives no page: what one left behind goes to the next new topic.
+  for (const id of Object.keys(drafts)) {
+    if (!id.startsWith(NEW_TOPIC_KEY_PREFIX)) continue;
+    const d = drafts[id];
+    delete drafts[id];
+    if (d && !drafts[NEW_TOPIC_DRAFT]) drafts[NEW_TOPIC_DRAFT] = d;
+    writeDraft(id);
+    writeDraft(NEW_TOPIC_DRAFT);
+  }
+
   function prune(known: Readonly<Record<string, unknown>>): void {
     for (const id of Object.keys(drafts)) {
-      if (!known[id] && id !== NEW_TOPIC_DRAFT) forget(id);
+      if (!known[id] && !isNewTopicKey(id)) forget(id);
     }
   }
 
   function keepOnly(keep: Readonly<Record<string, unknown>>): void {
     for (const id of Object.keys(drafts)) {
-      if (!keep[id] && id !== NEW_TOPIC_DRAFT) delete drafts[id];
+      if (!keep[id] && !isNewTopicKey(id)) delete drafts[id];
     }
     if (!storage) return;
     try {
@@ -127,7 +153,7 @@ export function createDraftStore(storage: Storage | undefined = typeof localStor
       const all: Record<string, string> = parsed && typeof parsed === 'object' ? parsed : {};
       let left = 0;
       for (const id of Object.keys(all)) {
-        if (!keep[id] && id !== NEW_TOPIC_DRAFT) delete all[id];
+        if (!keep[id] && !isNewTopicKey(id)) delete all[id];
         else left++;
       }
       if (left) storage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(all));
@@ -169,6 +195,7 @@ export function createDraftStore(storage: Storage | undefined = typeof localStor
     appendText,
     appendFile,
     forget,
+    move,
     prune,
     keepOnly,
     scheduleStash,

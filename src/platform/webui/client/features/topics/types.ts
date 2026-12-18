@@ -2,6 +2,14 @@ import type { Topic } from '../../../topics.js';
 
 export type { Topic };
 
+/**
+ * A row for a new topic the page has not been given an id for yet (main.ts `PendingTopic`): `failed`
+ * when the server could not open it. Its id is the page's key (`new-…`), which no topic id is.
+ */
+export interface DraftTopic extends Topic {
+  readonly draft: 'opening' | 'failed';
+}
+
 export interface TopicIcons {
   readonly more: string;
   readonly star: string;

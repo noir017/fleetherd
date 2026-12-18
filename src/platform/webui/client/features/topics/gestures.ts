@@ -111,7 +111,8 @@ export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesCo
     if (!el || el.closest('[data-swipe-act],[data-fold],[data-rm],[data-filter-clear]')) return;
     const row = el.closest<HTMLElement>('[data-topic]');
     const wrap = row?.closest<HTMLElement>('.wb-topic-swipe-wrap');
-    if (!row || !wrap) {
+    // A row with nothing behind it (a new topic not opened yet) does not slide.
+    if (!row || !wrap || !wrap.querySelector('.wb-topic-swipe-actions')) {
       closeAll();
       return;
     }

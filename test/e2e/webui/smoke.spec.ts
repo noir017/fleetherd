@@ -89,15 +89,19 @@ test.describe('Web UI smoke suite', () => {
     await expect(page.locator('#log')).toContainText(`echo(alpha): ${BETA_MSG}`);
     await expect(page.locator('#log')).not.toContainText(ALPHA_MSG);
 
-    // A new topic is opened on the server by its first message: until then it has no row to mark.
+    // A new topic is listed at once and opened in the background; left empty, it goes again.
     const rows = await page.locator('#topics .topic-item').count();
     await page.locator('[data-action-id="topics.new"]').click();
     await expect(alphaRow).not.toHaveClass(/\bon\b/);
     await expect(betaRow).not.toHaveClass(/\bon\b/);
-    await expect(page.locator('#topics .topic-item.on')).toHaveCount(0);
-    await expect(page.locator('#topics .topic-item')).toHaveCount(rows);
+    await expect(page.locator('#topics .topic-item.on')).toHaveCount(1);
+    await expect(page.locator('#topics .topic-item')).toHaveCount(rows + 1);
+    await expect(page).toHaveURL(new RegExp(`[?&]t=(?!${betaId})[0-9a-f]{8}`));
     await expect(page.locator('#log')).not.toContainText(ALPHA_MSG);
     await expect(page.locator('#log')).not.toContainText(BETA_MSG);
+    await alphaRow.click();
+    await expect(alphaRow).toHaveClass(/\bon\b/);
+    await expect(page.locator('#topics .topic-item')).toHaveCount(rows);
   });
 
   test('mobile viewport (390x844) has no horizontal overflow and navigates topics via slide-out drawer', async ({

@@ -110,6 +110,8 @@ export interface WorkbenchShellOptions {
 
 export interface OpenEditorRequest extends OpenEditorOptions {
   readonly id?: string;
+  /** Leave a phone's drawers as they are: what changed is not something the person just asked for. */
+  readonly keepDrawers?: boolean;
 }
 
 export interface SideActivity {
@@ -1449,7 +1451,7 @@ export class WorkbenchShell implements Disposable {
       params: input,
       position: opts?.position ?? { group: activeGroup },
     });
-    this.closeMobileDrawers();
+    if (!opts?.keepDrawers) this.closeMobileDrawers();
     return ref;
   }
 

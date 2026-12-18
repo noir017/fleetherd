@@ -2,7 +2,7 @@ import { addDisposableListener } from '../../../base/dom.js';
 import { DisposableStore } from '../../../base/lifecycle.js';
 import { createAttachmentsController } from './attachments.js';
 import { copyText, createCopyRefController } from './clipboard.js';
-import { createDraftStore, NEW_TOPIC_DRAFT } from './drafts.js';
+import { createDraftStore } from './drafts.js';
 import { createSlashHintsController } from './slash-hints.js';
 import type { ComposerAttachment, ComposerController, ComposerDeps, HeldSend } from './types.js';
 import { createUnsentController, localMsg } from './unsent.js';
@@ -184,7 +184,7 @@ class ComposerControllerImpl implements ComposerController {
 
   /** Where what is typed now is kept: the topic, or a new topic's draft. */
   private stashKey(): string {
-    return this.deps.getTopic() || (this.deps.inDraft?.() ? NEW_TOPIC_DRAFT : '');
+    return this.deps.getTopic() || (this.deps.draftKey?.() ?? '');
   }
 
   recallContent(content: string): void {
@@ -297,7 +297,7 @@ class ComposerControllerImpl implements ComposerController {
 
   private hold(typed: string, files: readonly ComposerAttachment[]): void {
     this.held = { typed, files };
-    this.stashDraft(NEW_TOPIC_DRAFT);
+    this.stashDraft(this.stashKey());
     const bubble = localMsg('held', {
       t: '',
       x: typed,
@@ -339,6 +339,14 @@ class ComposerControllerImpl implements ComposerController {
 
   keepDraft(id: string, text: string, files: readonly ComposerAttachment[]): void {
     this.drafts.stash(id, text, text.length, text.length, [...files]);
+  }
+
+  moveDraft(from: string, to: string): void {
+    this.drafts.move(from, to);
+  }
+
+  holdsFor(id: string): boolean {
+    return this.drafts.has(id) || this.unsent.holdsFor(id);
   }
 
   command(cmdText: string): void {

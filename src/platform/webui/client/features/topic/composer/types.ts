@@ -138,8 +138,8 @@ export interface ComposerDeps {
    * (or `restoreHeld()`) — the message is shown as sending meanwhile and the box emptied.
    */
   readonly holdSend?: () => boolean;
-  /** The editor shows a new topic not opened yet: what is typed is kept as `NEW_TOPIC_DRAFT`. */
-  readonly inDraft?: () => boolean;
+  /** The editor shows a new topic not opened yet: the key what is typed is kept under, else ''. */
+  readonly draftKey?: () => string;
   readonly getTopics: () => readonly ComposerTopic[];
   readonly topicById: (id: string) => ComposerTopic | undefined;
   readonly getEpoch: () => number;
@@ -188,6 +188,10 @@ export interface ComposerController extends Disposable {
   takeHeld(): HeldSend | null;
   /** Keep `text` and `files` as `id`'s draft, whatever the box holds now. */
   keepDraft(id: string, text: string, files: readonly ComposerAttachment[]): void;
+  /** What was kept as `from`'s draft becomes `to`'s (a new topic left before the server opened it). */
+  moveDraft(from: string, to: string): void;
+  /** Anything of `id`'s not yet in it: a draft, or a message still on its way. */
+  holdsFor(id: string): boolean;
   command(cmdText: string): void;
   dispatch(typed: string, attached: readonly ComposerAttachment[]): void;
   deliver(nonce: string): void;
