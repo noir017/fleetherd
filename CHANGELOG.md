@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.94.0] - 2026-12-18
+
 ### Changed
 
 - **A new web UI topic is in the list the moment you press +, and you can have several.** 3.92.0
