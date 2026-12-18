@@ -1,8 +1,9 @@
 ---
 name: fleetherd
 description: >-
-  Send a file to the user; schedule a prompt or a bash command to run later or repeatedly,
-  surviving restarts; post to another chat or topic; read earlier messages in the
+  Send a file to the user; run a long command in the background and be woken when it ends;
+  schedule a prompt or a bash command to run later or repeatedly, surviving restarts; post to
+  another chat or topic; read earlier messages in the
   conversation; before grepping harness logs or asking the user to repeat, search earlier
   conversations (every agent, every platform); reply to, edit, react to or delete a message;
   open a thread; ask with buttons; check what a voice message said; read, write and archive
@@ -29,7 +30,7 @@ reference), or `fleetherd help <topic> <command>` for one command's options and 
 | topic | for |
 |---|---|
 | `files` | sending a file or image to the user; fetching a web UI file link (`…/f/<id>`), which curl cannot |
-| `schedule` | a prompt or a bash command that runs later or repeatedly, and survives restarts |
+| `schedule` | a long command run now in the background, waking you here when it ends (`schedule background`); a prompt or a bash command that runs later or repeatedly, and survives restarts |
 | `channels` | posting to another chat or topic, on any platform |
 | `history` | reading earlier messages the user refers to ("the file I sent above") |
 | `sessions` | searching earlier conversations and delivering one-way messages to another session's agent |

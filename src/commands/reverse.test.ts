@@ -357,6 +357,7 @@ describe('schedule run --wait output', () => {
     tags: '',
     priority: 0,
     state: 'active',
+    running: '',
     when: '`0 3 * * *` (Asia/Shanghai)',
     next: '2026-11-14 03:00',
     runs: 'gateway · bash · 10m limit',

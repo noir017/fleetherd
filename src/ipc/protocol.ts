@@ -697,6 +697,8 @@ export interface ScheduleTaskView {
   /** 0 when the task never set one. */
   priority: number;
   state: string;
+  /** A run going now (core/schedule.ts runningText); empty when none is. */
+  running: string;
   when: string;
   next: string;
   runs: string;
@@ -744,6 +746,8 @@ export interface ScheduleLogResult {
   truncated?: boolean;
   content?: string;
   note?: string;
+  /** A run going now, which has no log yet (core/schedule.ts runningText). */
+  running?: string;
 }
 
 /**

@@ -27,6 +27,7 @@ import {
   targetId,
   taskExpiredText,
   taskWakeCapText,
+  runningText,
   taskView,
   truncateTailUtf8,
   withAddDefaults,
@@ -46,6 +47,7 @@ import type { ScheduleListResult, ScheduleOpResult, ScheduleTaskView } from '../
 import type { ScheduleLogResult } from '../ipc/protocol.js';
 import type { ConversationRegistry } from './conversation.js';
 import { runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
+import { ScheduledRunBoard } from './scheduled-runs.js';
 import { remoteHosts } from './remote-hosts.js';
 import type { ScheduleStore } from './schedule-store.js';
 import { Scheduler, ERROR_LIMIT, type ScheduleRunResult } from './scheduler.js';
@@ -101,6 +103,10 @@ export class ScheduleService {
    * them one at a time in that order, so while a scheduled turn is running there the first is it.
    */
   private readonly inFlight = new Map<ConversationId, TurnInFlight[]>();
+  /** Bash runs in flight, as background tasks of the topics they post to. */
+  private readonly runBoard: ScheduledRunBoard;
+  /** Tasks whose run in flight a person stopped (stopRun), until that run ends. */
+  private readonly stoppedHere = new Set<string>();
 
   constructor(
     private readonly config: Config,
@@ -124,6 +130,14 @@ export class ScheduleService {
   ) {
     // The daemon's own zone (TZ, else the host's) is what "8 o'clock" means to whoever set it up.
     this.defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    this.runBoard = new ScheduledRunBoard((id, address, view) => {
+      try {
+        this.platforms.get(id)?.presence?.setBackgroundTasks?.(address, view, 'schedule');
+      } catch (e) {
+        // A topic deleted while its task ran: there is nothing left to show the run in.
+        console.warn(`[schedule] could not show a run in ${formatTarget(id, address)}: ${e instanceof Error ? e.message : e}`);
+      }
+    });
     this.scheduler = new Scheduler(store, clock, {
       run: (task, planned, signal) => this.run(task, planned, signal),
       notify: (task, notice) => {
@@ -169,7 +183,7 @@ export class ScheduleService {
     const dirProblem = await this.dirOnHostProblem(input.host, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
     await this.commitAdd(built.task, caller);
-    return taskView(built.task, this.clock.now(), { detail: true, here: caller });
+    return this.viewOf(built.task, this.clock.now(), { detail: true, here: caller });
   }
 
   /**
@@ -309,7 +323,7 @@ export class ScheduleService {
     const dirProblem = await this.dirOnHostProblem(input.host, cwd);
     if (dirProblem) throw new Error(dirProblem);
     const saved = await this.commitEdit(task, built.task, input, caller);
-    return taskView(saved, this.clock.now(), { detail: true, here: caller });
+    return this.viewOf(saved, this.clock.now(), { detail: true, here: caller });
   }
 
   /**
@@ -600,9 +614,9 @@ export class ScheduleService {
     if (id !== undefined) {
       const task = this.scheduler.get(id);
       if (!task) throw new Error(`no scheduled task #${id}; \`fleetherd schedule list\` shows them all`);
-      return { tasks: [taskView(task, now, { detail: true, here: caller })] };
+      return { tasks: [this.viewOf(task, now, { detail: true, here: caller })] };
     }
-    return { tasks: this.scheduler.list().map((t) => taskView(t, now, { here: caller })) };
+    return { tasks: this.scheduler.list().map((t) => this.viewOf(t, now, { here: caller })) };
   }
 
   /**
@@ -657,8 +671,22 @@ export class ScheduleService {
     const task = this.scheduler.get(id);
     if (!task) throw new Error(`no scheduled task #${id}; \`fleetherd schedule list\` shows them all`);
     const history: readonly ScheduleRunRecord[] = task.history ?? (task.lastRun ? [task.lastRun] : []);
+    const now = this.clock.now();
+    const since = this.scheduler.runningSince(task.id);
+    const running = since !== undefined ? runningText(task, since, now) : undefined;
     if (history.length === 0) {
-      throw new Error(`#${id} ("${task.name}") has no recorded runs yet`);
+      if (since === undefined || running === undefined) throw new Error(`#${id} ("${task.name}") has no recorded runs yet`);
+      return {
+        id: task.id,
+        name: task.name,
+        run: 0,
+        total: 0,
+        at: formatInZone(since, task.when.tz),
+        status: 'running',
+        took: formatDuration(now - since),
+        running,
+        note: `#${id}'s first run is going now; its log is kept when it ends`,
+      };
     }
     if (runIndex < 1 || runIndex > history.length) {
       throw new Error(`#${id} has ${history.length} recorded run(s); --run must be between 1 and ${history.length}`);
@@ -674,6 +702,7 @@ export class ScheduleService {
       took: rec.durationMs !== undefined ? formatDuration(rec.durationMs) : '',
       ...optional('exitCode', rec.exitCode),
       ...optional('error', rec.error),
+      ...optional('running', running),
     };
     if (rec.status === 'missed' || rec.status === 'skipped') {
       return { ...base, note: `run #${runIndex} was ${rec.status} (${rec.error ?? 'did not execute'}), so no log was written` };
@@ -740,19 +769,19 @@ export class ScheduleService {
       const removed = this.scheduler.remove(id);
       if (!removed) throw new Error(`no scheduled task #${id}`);
       say(removed, 'removed');
-      return taskView(removed, now, { here: caller });
+      return this.viewOf(removed, now, { here: caller });
     }
     if (op === 'run') {
       const task = this.scheduler.get(id);
       if (task) this.assertNotCoordinationTopic(task);
       const started = this.scheduler.runNow(id);
       if (typeof started === 'string') throw new Error(started);
-      return taskView(started.task, now, { here: caller });
+      return this.viewOf(started.task, now, { here: caller });
     }
     const result = this.scheduler.setPaused(id, op === 'pause');
     if (typeof result === 'string') throw new Error(result);
     say(result, op === 'pause' ? 'paused' : 'resumed');
-    return taskView(result, now, { here: caller });
+    return this.viewOf(result, now, { here: caller });
   }
 
   /**
@@ -770,17 +799,17 @@ export class ScheduleService {
     if (before) this.assertNotCoordinationTopic(before);
     const started = this.scheduler.runNow(id);
     if (typeof started === 'string') throw new Error(started);
-    if (waitMs === undefined) return { task: taskView(started.task, this.clock.now(), { here: caller }) };
+    if (waitMs === undefined) return { task: this.viewOf(started.task, this.clock.now(), { here: caller }) };
     const record = await settledWithin(started.done, waitMs);
     const task = this.scheduler.get(id) ?? started.task;
     if (record === 'timeout') {
       return {
-        task: taskView(task, this.clock.now(), { here: caller }),
+        task: this.viewOf(task, this.clock.now(), { here: caller }),
         note: `still running after ${formatDuration(waitMs)}; its output is posted to ${targetId(task.target)} when it ends, and the task's history keeps the result`,
       };
     }
     return {
-      task: taskView(task, this.clock.now(), { here: caller }),
+      task: this.viewOf(task, this.clock.now(), { here: caller }),
       ...(record !== undefined ? { run: runView(record, task.when.tz) } : {}),
       ...(task.run.kind === 'agent' && record?.tail ? { reply: lastLines(record.tail) } : {}),
     };
@@ -823,7 +852,7 @@ export class ScheduleService {
     const next: ScheduleTask = normalized.tags.length ? { ...rest, tags: normalized.tags } : rest;
     this.store.put(next);
     console.log(`[schedule] #${id} tagged ${normalized.tags.join(', ') || '(none)'}`);
-    return taskView(next, this.clock.now());
+    return this.viewOf(next, this.clock.now(), {});
   }
 
   /** One task by id, for the menu's re-read at every click. */
@@ -871,6 +900,11 @@ export class ScheduleService {
     return nextRunOf(task, this.clock.now());
   }
 
+  /** A task as the CLI prints it, with the run going now, if one is. */
+  private viewOf(task: ScheduleTask, now: number, opts: { detail?: boolean; here?: string }): ScheduleTaskView {
+    return taskView(task, now, { ...opts, ...optional('runningSince', this.scheduler.runningSince(task.id)) });
+  }
+
   // ─────────────────────────────── running ───────────────────────────────
 
   private async run(task: ScheduleTask, planned: number, signal: AbortSignal): Promise<ScheduleRunResult> {
@@ -897,25 +931,16 @@ export class ScheduleService {
   ): Promise<ScheduleRunResult> {
     const started = this.clock.now();
     const stamp = new Date(planned).toISOString().replace(/[:.]/g, '-');
-    const opts = {
-      command: run.command,
-      ...optional('cwd', run.cwd),
-      timeoutMs: run.timeoutMs,
-      logDir: path.join(this.runsDir, task.id),
-      stamp,
-      signal,
-    };
-    let r: BashRunResult;
-    if (run.host) {
-      const host = remoteHosts.get(run.host);
-      if (!host) return { status: 'failed', error: `host "${run.host}" is not configured any more` };
-      r = await runRemoteBashCommand(host, opts);
-    } else {
-      r = await runBashCommand(opts);
-    }
+    const ran = await this.execBash(task, run, stamp, signal, started);
+    if ('error' in ran) return { status: 'failed', error: ran.error };
+    const r = ran.result;
     const outcome = { ...r, durationMs: this.clock.now() - started };
     const { status, error } = bashStatus(outcome, run.timeoutMs);
     const bashOutput = bashRunOutputFields(r, stamp);
+    if (ran.stoppedHere) {
+      // The person who stopped it is looking at it: no result card, and no turn for the agent.
+      return { status: 'interrupted', error: tWorkflows(localeOf(this.config), 'schedule.bash.stoppedHere'), ...bashOutput };
+    }
     const hasWake = run.wake !== undefined;
     const woke = hasWake && shouldWake(run.wake!.on, outcome);
     const notify = shouldNotifyBash(run.notify, outcome, woke, hasWake);
@@ -957,6 +982,54 @@ export class ScheduleService {
     } finally {
       if (dest.ephemeral && dest.key) this.registry.releaseScheduled(dest.key);
     }
+  }
+
+  /**
+   * The command itself, shown as a background task of the topic it posts to while it runs
+   * (ScheduledRunBoard). `stoppedHere`: it ended because a person stopped it there (stopRun).
+   */
+  private async execBash(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    stamp: string,
+    signal: AbortSignal,
+    started: number
+  ): Promise<{ result: BashRunResult; stoppedHere: boolean } | { error: string }> {
+    const host = run.host ? remoteHosts.get(run.host) : undefined;
+    if (run.host && !host) return { error: `host "${run.host}" is not configured any more` };
+    const opts = {
+      command: run.command,
+      ...optional('cwd', run.cwd),
+      timeoutMs: run.timeoutMs,
+      logDir: path.join(this.runsDir, task.id),
+      stamp,
+      signal,
+    };
+    this.runBoard.start(task, started);
+    let result: BashRunResult | undefined;
+    try {
+      result = host ? await runRemoteBashCommand(host, opts) : await runBashCommand(opts);
+      return { result, stoppedHere: this.stoppedHere.has(task.id) };
+    } finally {
+      const stoppedHere = this.stoppedHere.delete(task.id);
+      this.runBoard.end(task.id, rowState(result, stoppedHere), this.clock.now());
+    }
+  }
+
+  /**
+   * Stop a scheduled run from the topic it shows in (the web UI's Stop on its row): only a run that
+   * posts into that topic, and only while it runs. It ends `interrupted`, and wakes nobody.
+   */
+  stopRun(ref: ConversationRef, rowId: string): { ok: true; stopped: boolean } | { ok: false; error: string } {
+    const id = this.runBoard.liveIn(ref, rowId);
+    if (!id) return { ok: false, error: 'no such scheduled run is going in this topic' };
+    this.stoppedHere.add(id);
+    if (!this.scheduler.abortRun(id)) {
+      this.stoppedHere.delete(id);
+      return { ok: true, stopped: false };
+    }
+    console.log(`[schedule] #${id}: run stopped from ${formatTarget(ref.platform, ref)}`);
+    return { ok: true, stopped: true };
   }
 
   private async openBashDestination(
@@ -1463,6 +1536,12 @@ export class ScheduleService {
       if (!this.scheduler.get(id)) return id;
     }
   }
+}
+
+/** How a run's row ends: as its command did, or stopped when it threw or a person stopped it. */
+function rowState(r: BashRunResult | undefined, stoppedHere: boolean): 'completed' | 'failed' | 'stopped' {
+  if (!r || stoppedHere || r.aborted) return 'stopped';
+  return r.exitCode === 0 && !r.timedOut && !r.spawnError ? 'completed' : 'failed';
 }
 
 function targetAddress(task: ScheduleTask): ConversationAddress {

@@ -3054,6 +3054,19 @@ describe('WebRoom: background tasks', () => {
     ]);
   });
 
+  it("shows its agent's tasks and its scheduled runs together, each source replacing only its own", () => {
+    const { room, topic, seen } = attached();
+    room.setBackgroundTasks(topic, running('b1'));
+    room.setBackgroundTasks(topic, { tasks: [task('schedule:s1', { kind: 'scheduled' })], settled: [] }, 'schedule');
+    expect(room.topicList().find((t) => t.id === topic)).toMatchObject({ bg: 2, stage: 'monitoring' });
+    room.setBackgroundTasks(topic, { tasks: [], settled: [task('b1', { state: 'completed', endedAt: 5 })] });
+    room.setBackgroundTasks(topic, { tasks: [], settled: [task('schedule:s1', { kind: 'scheduled', state: 'stopped', endedAt: 9 })] }, 'schedule');
+    const last = seen.filter((s) => s.ev.t === 'bgtasks').at(-1)?.ev as { tasks: BackgroundTasksView } | undefined;
+    expect(last?.tasks.tasks).toEqual([]);
+    expect(last?.tasks.settled.map((t) => t.id)).toEqual(['schedule:s1', 'b1']);
+    expect(room.topicList().find((t) => t.id === topic)?.bg).toBeUndefined();
+  });
+
   it('holds a topic with background work from eviction', () => {
     const { room, topic } = attached();
     room.setBackgroundTasks(topic, running('srv'));

@@ -480,6 +480,45 @@ describe('schedule <action> [id]', () => {
     });
   });
 
+  it('builds background as a one-time waking bash task, an hour long unless told', () => {
+    expect(schedule(['background'], { bash: 'make release', host: 'box', cwd: '/srv/app', wakePrompt: 'then ship it' })).toEqual({
+      kind: 'schedule-add',
+      channelId: undefined,
+      name: undefined,
+      tags: undefined,
+      priority: undefined,
+      at: '+1s',
+      bash: 'make release',
+      cwd: '/srv/app',
+      host: 'box',
+      timeoutMs: 3_600_000,
+      wake: true,
+      wakePrompt: 'then ship it',
+    });
+    expect(schedule(['bg'], { bash: 'make', timeout: 120_000, channel: 'web:main/t9' })).toMatchObject({
+      kind: 'schedule-add',
+      channelId: 'web:main/t9',
+      timeoutMs: 120_000,
+      wake: true,
+    });
+  });
+
+  it('refuses what background decides itself, and a background with no command', () => {
+    expect(() => schedule(['background'], {})).toThrow(/needs the command: --bash/);
+    expect(() => schedule(['background', 'a1b2c3'], { bash: 'make' })).toThrow(/takes no id/);
+    for (const [key, value] of [
+      ['cron', '0 8 * * *'],
+      ['at', '+1h'],
+      ['prompt', 'hi'],
+      ['session', 'new'],
+      ['wakeOn', 'nonzero'],
+      ['notify', 'never'],
+    ] as const) {
+      expect(() => schedule(['background'], { bash: 'make', [key]: value }), key).toThrow(/does not apply to `schedule background`/);
+    }
+    expect(() => schedule(['background'], { bash: 'make', wait: 1000 })).toThrow(/--wait only applies to `schedule run`/);
+  });
+
   it('parses --timeout as a duration', () => {
     const parse = spec('schedule').options.find((o) => o.flags.startsWith('--timeout'))!.parse!;
     expect(parse('90s')).toBe(90_000);

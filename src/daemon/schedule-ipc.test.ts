@@ -11,7 +11,7 @@ import { callDaemon } from '../ipc/client.js';
 import type { IpcAction, ScheduleListResult, ScheduleOpResult, ScheduleTaskView } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession } from './agent.js';
-import type { InboundMessage } from '../types.js';
+import type { BackgroundTasksView, InboundMessage } from '../types.js';
 
 /**
  * Scheduled tasks end to end: registered over the real socket the way an agent does it, then run
@@ -58,7 +58,12 @@ const cfgHosts = (() => {
 type Sent = { platform: string; address: { channel: string; thread?: string }; text: string };
 type Menu = { text: string; buttons: Array<{ id: string; label: string }> };
 
+/** What a topic was shown as its background tasks (TopicPresence.setBackgroundTasks), in order. */
+type Shown = { thread: string | undefined; view: BackgroundTasksView; source: string | undefined };
+
 type Fake = PlatformAdapter & {
+  /** Every background-task view the platform was handed. */
+  shown: Shown[];
   threads: string[];
   /** The options each createThread was given, in order: what the web UI records on the topic. */
   threadOpts: unknown[];
@@ -89,6 +94,7 @@ function adapter(
 ): Fake {
   const threads: string[] = [];
   const threadOpts: unknown[] = [];
+  const shown: Shown[] = [];
   const alive = opts.alive ?? new Set<string>();
   const dead = new Set<string>();
   const menus = opts.menus ?? [];
@@ -96,8 +102,20 @@ function adapter(
   return {
     platform: id,
     platformType: type,
+    shown,
     threads,
     threadOpts,
+    presence: {
+      setStatus: () => {},
+      setActivity: () => {},
+      setPendingQueue: () => {},
+      setBackgroundTasks: (address: Sent['address'], view: BackgroundTasksView, source?: string) =>
+        void shown.push({ thread: address.thread, view, source }),
+      markPendingDelivered: () => {},
+      usePendingQueueActions: () => {},
+      setOfflineMachines: () => {},
+      seenAt: () => undefined,
+    },
     alive,
     dead,
     failCreate: (msg: string) => {
@@ -270,7 +288,11 @@ async function rig(
   daemons.push(daemon);
   const internals = daemon as unknown as {
     ipc: { start(): Promise<void> };
-    schedules: { scheduler: { start(): void }; targets(ref: InboundMessage['conversation']): boolean };
+    schedules: {
+      scheduler: { start(): void };
+      targets(ref: InboundMessage['conversation']): boolean;
+      stopRun(ref: { platform: string; channel: string; thread?: string }, rowId: string): unknown;
+    };
   };
   await internals.ipc.start();
   internals.schedules.scheduler.start();
@@ -327,7 +349,9 @@ async function rig(
   /** A trusted external MCP caller's command, as ExternalCalls hands it over (daemon-reverse.ts). */
   const external = (action: IpcAction, target: { conversationId?: string; platformId: string; address: { channel: string; thread?: string } }) =>
     (daemon as unknown as { reverse: { handleExternalReverse(a: IpcAction, t: typeof target): Promise<unknown> } }).reverse.handleExternalReverse(action, target);
-  return { dir, sent, turns, models, ensured, disposed, tg, web, menus, inbound, call, callFrom, tap, targets, stop, openProbe, external };
+  /** The web UI's Stop on a scheduled run's row (BackgroundTasksPanel.stop). */
+  const stopRun = (ref: { platform: string; channel: string; thread?: string }, rowId: string) => internals.schedules.stopRun(ref, rowId);
+  return { dir, sent, turns, models, ensured, disposed, tg, web, menus, inbound, call, callFrom, tap, targets, stop, openProbe, external, stopRun };
 }
 
 const WAIT = { timeout: 5_000, interval: 10 };
@@ -1449,6 +1473,63 @@ describe('schedule runs: what the chat hears', () => {
     }, WAIT);
     const shown = (await r.call({ kind: 'schedule-list', id: task.id })) as { data: ScheduleListResult };
     expect(shown.data.tasks[0]!.last).toMatch(/^ok /);
+  });
+});
+
+/**
+ * `schedule background` — a one-time waking bash task — seen from the topic it was started in:
+ * shown there as a background task while it runs, said by `show` and `log`, and stoppable there.
+ */
+describe('a background command', () => {
+  const rowOf = (r: Awaited<ReturnType<typeof rig>>, _id: string) =>
+    r.web.shown.filter((s) => s.source === 'schedule' && s.thread === 't1').at(-1)?.view;
+
+  it('shows in its topic while it runs, says so in show and log, then wakes the agent there', async () => {
+    const r = await rig();
+    await r.inbound(WEB, 'hello');
+    const task = await added(r, { kind: 'schedule-add', at: '+1s', bash: 'sleep 2; echo built', wake: true, timeoutMs: 3_600_000, name: 'build' });
+    await vi.waitFor(() => {
+      expect(rowOf(r, task.id)?.tasks.map((t) => t.id)).toEqual([`schedule:${task.id}`]);
+    }, WAIT);
+    expect(rowOf(r, task.id)!.tasks[0]).toMatchObject({ kind: 'scheduled', name: 'build', state: 'running', limitMs: 3_600_000, stoppable: true });
+
+    const shown = (await r.call({ kind: 'schedule-list', id: task.id })) as { data: ScheduleListResult };
+    expect(shown.data.tasks[0]!.running).toMatch(/^since .+, \S+ so far, times out at 1\.0h$/);
+    const log = (await r.call({ kind: 'schedule-log', id: task.id })) as { ok: boolean; data: Record<string, unknown> };
+    expect(log.ok).toBe(true);
+    expect(log.data).toMatchObject({ status: 'running', run: 0, total: 0, note: expect.stringMatching(/first run is going now/) });
+
+    const before = r.turns.length;
+    await vi.waitFor(() => {
+      expect(r.turns.slice(before).some((t) => t.conversation === WEB_KEY && t.prompt.includes('Scheduled task "build"'))).toBe(true);
+    }, WAIT);
+    expect(rowOf(r, task.id)!.tasks).toEqual([]);
+    expect(rowOf(r, task.id)!.settled[0]).toMatchObject({ id: `schedule:${task.id}`, state: 'completed' });
+    const after = (await r.call({ kind: 'schedule-list', id: task.id })) as { data: ScheduleListResult };
+    expect(after.data.tasks[0]!.running).toBe('');
+  });
+
+  it('stops from its own topic only, records why, and wakes nobody', async () => {
+    const r = await rig();
+    await r.inbound(WEB, 'hello');
+    const task = await added(r, { kind: 'schedule-add', at: '+1s', bash: 'sleep 30', wake: true, name: 'long' });
+    await vi.waitFor(() => {
+      expect(rowOf(r, task.id)?.tasks).toHaveLength(1);
+    }, WAIT);
+    const turns = r.turns.length;
+    const sent = r.sent.length;
+
+    expect(r.stopRun({ platform: 'web', channel: 'main', thread: 't2' }, `schedule:${task.id}`)).toMatchObject({ ok: false });
+    expect(r.stopRun({ platform: 'web', channel: 'main', thread: 't1' }, `schedule:${task.id}`)).toEqual({ ok: true, stopped: true });
+
+    await vi.waitFor(() => {
+      expect(saved(r)[0]?.['lastRun']).toMatchObject({ status: 'interrupted', error: 'stopped from the web UI' });
+    }, WAIT);
+    expect(rowOf(r, task.id)!.settled[0]).toMatchObject({ state: 'stopped' });
+    await new Promise((res) => setTimeout(res, 50));
+    expect(r.turns.length).toBe(turns);
+    expect(r.sent.length).toBe(sent);
+    expect(r.stopRun({ platform: 'web', channel: 'main', thread: 't1' }, `schedule:${task.id}`)).toMatchObject({ ok: false });
   });
 });
 

@@ -62,7 +62,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   wb.useWorkdirLookup((ref) => deps.registry.workdirForRef(ref));
   wb.useLivenessLookup((ref) => deps.registry.liveForRef(ref));
   wb.useIdleReclaim((ref) => deps.registry.reclaimIdleForRef(ref));
-  wb.useBackgroundTasks?.(buildBackgroundTasksPanel((ref) => deps.registry.sessionForRef(ref)));
+  wb.useBackgroundTasks?.(buildBackgroundTasksPanel((ref) => deps.registry.sessionForRef(ref), deps.schedules));
   wb.useTopicKill((ref, confirmed) => deps.killTopicTree(ref, confirmed));
   wb.useTopicPromote((ref) => deps.promoteTopic(ref));
   wb.useScheduleLookup((ref) => deps.schedules?.targets(ref) ?? false);

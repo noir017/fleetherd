@@ -121,11 +121,11 @@ export const HELP_TOPICS: HelpTopic[] = [
     name: 'schedule',
     summary: 'Scheduled and recurring tasks that survive restarts — an agent prompt or a bash command, output to any chat',
     quick: [
+      ['fleetherd schedule background --bash "make release" --timeout 2h', 'a command longer than this turn, run now outside it; you are woken here with its result'],
       ['fleetherd schedule add --at +30m --prompt "Check the deploy and report"', 'once, as a turn in this conversation'],
       ['fleetherd schedule add --cron "0 8 * * *" --session new --prompt - <<\'EOF\'', 'every day at 08:00, a fresh session each run; the prompt on stdin'],
       ['fleetherd schedule add --cron "*/10 * * * *" --bash "./check.sh" --notify nonzero', 'a command every 10 minutes, posted only when it fails'],
-      ['fleetherd schedule list', 'every task, its next run and last result'],
-      ['fleetherd schedule show <id>', 'one task and its recent runs'],
+      ['fleetherd schedule list', 'every task, its next run and last result; show <id> for one and its recent runs'],
       ['fleetherd schedule run <id> --wait', 'run it once now and wait for the result'],
       ['fleetherd schedule edit <id> --at 09:00', 'change a task in place, with any option add takes'],
       ['fleetherd schedule rm <id>', 'delete it; pause <id> and resume <id> stop and restart it'],
@@ -134,6 +134,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     notes: [
       'Use this rather than a scheduling tool built into your own harness: those live inside your process, which the gateway stops after an idle hour and on every restart. Tasks here are kept on disk by the gateway and run from it. A wait longer than this turn, or a check whose result should arrive later as a message, is a task here — a background process your shell starts dies with the session.',
       'When the time, the time zone, or where the output should go is not clear from what the user said, ask before adding. The gateway posts a card with the task\'s details when it is registered, changed or deleted — in this conversation and in the one the task posts to, with the prompt in full — and the user can list, pause and delete tasks with /setting schedule.',
+      '`background --bash <command>` runs a command now, outside your session, and wakes you in this conversation with its exit code and the end of its output when it ends — for anything longer than this turn can wait (a build, a backup, a batch job), instead of a background process of your own that you poll or that dies with the session. It is a one-time waking --bash task (`--at +1s --wake`) with --timeout 1h unless given, so `show`, `log` and the web UI list it like one; it also takes --name, --tag, --priority, --cwd, --host, --wake-prompt and --channel. While it runs, the web UI shows it in the conversation\'s background tasks, and `show <id>` says how long it has been going. End your turn after starting it; do not poll.',
       '--prompt with --session fixed (the default): each run is a turn in THIS conversation (or the one --channel names), with the agent answering it — context accumulates and the user can follow up in place. A fixed-session task lives 24h from registration, then expires; anything longer needs --session new.',
       '--prompt with --session new: every run is a fresh session, in a new topic where the platform can open one without a message (web UI, Telegram forum groups), otherwise posted straight into the chat. --agent picks who answers; --cwd where it starts.',
       '--prompt with --session daily: the first run of each day opens a new topic, and later runs that day join it — one conversation per day, named with the date. The day is counted in --tz, by each run\'s planned time, so a catch-up after midnight joins the day it was meant for. Needs --cron and a platform that can open a topic with no message to reply to (web UI, Telegram forum groups); --agent and --cwd work as with new.',
@@ -871,6 +872,12 @@ const SCHEDULE_ADD_KEYS = [
 /** What `schedule edit` may set: every one of add's options, `--channel` included (see buildScheduleEdit). */
 const SCHEDULE_EDIT_KEYS = SCHEDULE_ADD_KEYS;
 
+/** The add options `schedule background` takes, `--channel` besides; the rest it decides itself. */
+const SCHEDULE_BACKGROUND_KEYS: ReadonlySet<string> = new Set(['bash', 'name', 'tag', 'priority', 'cwd', 'host', 'timeout', 'wakePrompt']);
+
+/** A background command's --timeout when none is given: it is there because it takes longer than a turn. */
+export const BACKGROUND_TIMEOUT_MS = 60 * 60_000;
+
 /**
  * A `--cwd` given with `--host` has to be absolute.
  *
@@ -993,14 +1000,54 @@ function buildScheduleEdit(p: string[], opts: Record<string, unknown>): IpcActio
   return action;
 }
 
+/**
+ * `schedule background --bash <command>`: the command now, as a one-time waking bash task — what an
+ * agent wants when a command outlasts its turn, said as one action so it need not assemble
+ * `--at +1s --wake` (and a longer timeout) itself.
+ */
+function buildScheduleBackground(p: string[], opts: Record<string, unknown>): IpcAction {
+  if (p[1] !== undefined) throw new Error('schedule background takes no id; give the command with --bash');
+  if (opts.wait !== undefined) throw new Error('--wait only applies to `schedule run`; a background command wakes you when it ends');
+  if (opts.run !== undefined) throw new Error('--run only applies to `schedule log`');
+  const stray = SCHEDULE_ADD_KEYS.find((k) => opts[k] !== undefined && !SCHEDULE_BACKGROUND_KEYS.has(k));
+  if (stray) {
+    throw new Error(`--${flagName(stray)} does not apply to \`schedule background\`, which runs the command once, now, and wakes you here when it ends; use \`schedule add\` for anything else`);
+  }
+  const bash = str(opts.bash);
+  if (!bash?.trim()) throw new Error('schedule background needs the command: --bash <command>');
+  checkHostCwd(opts);
+  return {
+    kind: 'schedule-add',
+    channelId: str(opts.channel),
+    name: str(opts.name),
+    tags: tagList(opts.tag),
+    priority: typeof opts.priority === 'number' ? opts.priority : undefined,
+    at: '+1s',
+    bash,
+    cwd: str(opts.cwd),
+    host: str(opts.host),
+    timeoutMs: typeof opts.timeout === 'number' ? opts.timeout : BACKGROUND_TIMEOUT_MS,
+    wake: true,
+    wakePrompt: str(opts.wakePrompt),
+  };
+}
+
+/** The actions that write a task, each building its own action from the options it takes. */
+const SCHEDULE_WRITES: Record<string, (p: string[], opts: Record<string, unknown>) => IpcAction> = {
+  add: (p, opts) => {
+    if (p[1] !== undefined) throw new Error('schedule add takes no id; its options describe the task');
+    return buildScheduleAdd(opts);
+  },
+  background: buildScheduleBackground,
+  bg: buildScheduleBackground,
+  edit: buildScheduleEdit,
+};
+
 /** `schedule <action> [id]` → one IpcAction, refusing flags that do not belong to the action. */
 function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
   const action = pos(p, 0, 'action').toLowerCase();
-  if (action === 'add') {
-    if (p[1] !== undefined) throw new Error('schedule add takes no id; its options describe the task');
-    return buildScheduleAdd(opts);
-  }
-  if (action === 'edit') return buildScheduleEdit(p, opts);
+  const write = Object.hasOwn(SCHEDULE_WRITES, action) ? SCHEDULE_WRITES[action] : undefined;
+  if (write) return write(p, opts);
   refuseStrayFlags(action, opts);
   const id = (): string => {
     const v = p[1]?.replace(/^#/, '');
@@ -1032,7 +1079,7 @@ function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
       return { kind: 'schedule-fail', reason };
     }
     default:
-      throw new Error(`unknown schedule action "${action}"; use add | list | show | log | edit | pause | resume | run | rm | fail`);
+      throw new Error(`unknown schedule action "${action}"; use background | add | list | show | log | edit | pause | resume | run | rm | fail`);
   }
 }
 
@@ -1615,7 +1662,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     usage: 'schedule <action> [id]',
     topic: 'schedule',
     description:
-      'Scheduled tasks kept by the gateway (they survive restarts): add | list | show <id> | log <id> [--run <n>] | edit <id> [options] | pause <id> | resume <id> | run <id> [--wait] | rm <id> | fail "<why>" (inside a scheduled run)',
+      'Scheduled tasks kept by the gateway (they survive restarts): background --bash <command> (run it now, wake me when it ends) | add | list | show <id> | log <id> [--run <n>] | edit <id> [options] | pause <id> | resume <id> | run <id> [--wait] | rm <id> | fail "<why>" (inside a scheduled run)',
     stdin: [{ kind: 'option', key: 'prompt', flag: '--prompt', actions: ['add', 'edit'] }],
     options: [
       {
@@ -1625,7 +1672,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       { flags: '--at <time>', description: 'add/edit: once — +30m, +2h, 08:00, "2026-10-01 08:00", or ISO with a zone' },
       { flags: '--tz <zone>', description: "add/edit: IANA zone for --cron/--at (default: the gateway's; edit keeps the task's)" },
       { flags: '--prompt <text>', description: 'add/edit: the text an agent runs (on edit, turns a --bash task into a prompt task)' },
-      { flags: '--bash <command>', description: 'add/edit: the gateway runs this with bash and posts the output (on edit, turns a prompt task into a bash task)' },
+      { flags: '--bash <command>', description: 'add/edit/background: the gateway runs this with bash and posts the output (on edit, turns a prompt task into a bash task)' },
       { flags: '--session <mode>', description: 'add/edit: fixed = a turn in this conversation, 24h max (add\'s default for --prompt) | new = a fresh session each run (add\'s default for --bash without --wake or --channel) | daily = one session a day: the first run opens a topic, later runs that day join it' },
       { flags: '--agent <id>', description: "add/edit: who runs --prompt (default: this conversation's agent; edit keeps the task's)" },
       {
@@ -1633,20 +1680,20 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
         description:
           "add/edit: model for a --session new or daily task, one `fleetherd task-agents <agent>` lists for that agent (default: the agent's configured model)",
       },
-      { flags: '--name <name>', description: 'add/edit: short name for lists and cards' },
-      { flags: '--tag <a,b>', description: 'add/edit: labels for the task list, comma-separated (max 5, 24 chars each, letters/digits/- _ . /); edit replaces the whole set, --tag "" clears it' },
+      { flags: '--name <name>', description: 'add/edit/background: short name for lists and cards' },
+      { flags: '--tag <a,b>', description: 'add/edit/background: labels for the task list, comma-separated (max 5, 24 chars each, letters/digits/- _ . /); edit replaces the whole set, --tag "" clears it' },
       {
         flags: '--priority <n>',
-        description: "add/edit: an integer, default 0; the web UI lists a higher one's sessions first and folds those below its threshold",
+        description: "add/edit/background: an integer, default 0; the web UI lists a higher one's sessions first and folds those below its threshold",
         parse: intArg('--priority'),
       },
-      { flags: '--cwd <dir>', description: 'add/edit: working directory for --bash, --session new or --session daily' },
+      { flags: '--cwd <dir>', description: 'add/edit/background: working directory for --bash, --session new or --session daily' },
       {
         flags: '--host <id>',
         description:
-          'add/edit: the machine --cwd is on (a hosts: id, or gateway), for a task whose agent runs there; with no --cwd the task starts in that machine\'s own directory. Without it a --cwd is read as this machine\'s. For --bash, the machine that runs it',
+          'add/edit/background: the machine --cwd is on (a hosts: id, or gateway), for a task whose agent runs there; with no --cwd the task starts in that machine\'s own directory. Without it a --cwd is read as this machine\'s. For --bash, the machine that runs it',
       },
-      { flags: '--timeout <duration>', description: 'add/edit: --bash time limit, e.g. 90s, 10m (default 10m, max 6h)', parse: durationArg },
+      { flags: '--timeout <duration>', description: 'add/edit/background: --bash time limit, e.g. 90s, 10m (default 10m, background 1h; max 6h)', parse: durationArg },
       {
         flags: '--notify <rule>',
         description: 'add/edit: --bash only — when to post output: always (default), never (silent), nonempty, zero, nonzero, or exit codes e.g. 1,2',
@@ -1671,7 +1718,7 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       },
       {
         flags: '--wake-prompt <text>',
-        description: 'add/edit: --bash wake instruction appended after the command output when waking the agent',
+        description: 'add/edit/background: --bash wake instruction appended after the command output when waking the agent',
       },
       {
         flags: '--wait [duration]',

@@ -66,6 +66,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `scheduler.ts` | Scheduled tasks' timing: one re-armed timer, what is due, the bookkeeping that keeps a restart from repeating or losing a run |
 | `schedule-store.ts` | `<configDir>/schedules.json`: 0600, atomic writes, a bad entry dropped loudly |
 | `schedule-service.ts` | Scheduled tasks wired to the rest: a run as a bash process or a turn, the agent's `schedule` commands, the cards |
+| `scheduled-runs.ts` | A scheduled bash run, while it goes, as a background task of the topic it posts to (the web UI's tray), and which topic may stop it |
 | `shell-run.ts` | General shell command runner (local and remote): its own process group, a bounded output tail, and the full log on disk. Shared by scheduled `--bash` tasks, `agent-hooks.ts`, and `quota-meter.ts` |
 | `restart-drain.ts` | A SIGTERM with work in progress that cannot cross the restart — a turn of an agent on the gateway's own machine, a reply being put on screen, a scheduled bash run (`ConversationTurns.atWork`): the bounded wait for it before the daemon stops (`Daemon.beginDrain` refuses new turns and holds the scheduler meanwhile). Everything else is handed over or carried (`handover.ts`), so most restarts do not wait at all |
 | `handover.ts` | A restart that leaves the agents on hosts running: on SIGTERM/SIGINT the registry lets go of every conversation whose agent runs on a host and is between turns or in one it can go on with (`ConversationTurns.turnSurvivesRestart`) (`ConversationRegistry.handOver` → `AgentFactory.handOver` → `AcpSession.handOver`), each host is handed over (`RemoteHosts.handOverAll`), and `handover.json` carries both to the next process, which takes them back before any platform starts (`takeBack`, the same chain). The runtime's half — the `initialize` answers, the session's options and background tasks — is `AcpSession`'s own and opaque to the rest; an agent whose definition changed (`agentFingerprint`) is not taken back, and the host stops what nobody took (`RemoteHosts.endUntaken`). A turn crosses on its unanswered `session/prompt`: `acp-rpc-ledger.ts` numbers each connection's requests on the wire from where the previous process stopped, and the next process's reconnect turn adopts that prompt instead of sending one (`AcpSession.startTakeover`, `ConversationRegistry.resumeTakenOverTurns`); the old process's turn never ends (`neverEnds`), so it reports nothing and leaves the in-flight mark to the next. A permission or question the agent waits on crosses the same way: the ledger keeps the agent's unanswered requests, the stopping side is sealed so its card answers nothing, and the next connection reads them again first, to be put to the person by the turn taken over. What no agent has yet — messages queued behind a turn, a turn whose prompt never went out (`AcpSession.letGoOfTurnStart`), solo turns waiting, what a `/stop` kept — is taken out of each merger (`InboundMerger.handOff`, which keeps whatever arrives after it too), written as `inbox`, and put back by the next process once the platforms are up, behind the turns it carries on (`ConversationRegistry.restoreInbox`, `InboundMerger.restore`) |
@@ -1290,6 +1291,18 @@ any kind (`respawnOnIdle` is finished `RESPAWN_AFTER_BACKGROUND_MS` after the la
 UI gets the view as STATE (`presence.setBackgroundTasks`), and stops a task or reads its output's
 tail through `useBackgroundTasks` by task id alone — the file is the one the harness named, read on
 the agent's machine with `tail` through `Workspace.run` (`background-task-output.ts`).
+
+The board is one of two sources of a topic's background tasks. The other is the gateway's own
+scheduled bash runs (`scheduled-runs.ts` `ScheduledRunBoard`, fed by `ScheduleService.runBash`): a
+run whose topic is known before it starts — a fixed-session task, which is what `schedule
+background` makes — is a row of kind `scheduled` there while its command runs (`schedule:<task
+id>`, with the task's timeout as `limitMs`, no output file), then one of the topic's last five ended.
+Each source replaces only its own view (`setBackgroundTasks(…, source)`); the web room shows them
+merged. Such a row never counts toward the agent's restart, idle reclaim or respawn — the
+scheduler's own `inFlightBash` holds a restart for it — and its Stop is the schedule's
+(`ScheduleService.stopRun`, checked against the topic the row is in): the run ends `interrupted`,
+`stopped from the web UI`, with no result card and no turn for the agent, since the person who
+stopped it is the one looking.
 
 The `claude` adapter is **bundled** as a dependency and resolved via
 `resolveClaudeAdapterEntry`, so it needs no separate install. Every other harness —

@@ -48,7 +48,9 @@ log stamp and the last 2 KB of output, and `fleetherd schedule log <id> [--run <
 full log of the `n`th most recent run (`1` by default, truncated to the tail if oversized, or
 explaining why a run has no log or was rotated out). A prompt run keeps the last 2 KB of the
 reply it ended on instead: `schedule log` prints that with the conversation the run happened in,
-which `fleetherd sessions read` opens whole.
+which `fleetherd sessions read` opens whole. While a run is going, `list` and `show` say so in their
+`running` column — *since 2026-12-18 21:03:06, 8m so far, times out at 1.0h* — and `log` says it too,
+beside the last run that ended (or, before the first one ends, instead of it).
 
 A daily task counts days in **its own time zone**, by each run's planned time: the first run of
 2026-11-04 opens `⏰ name · 2026-11-04`, the rest of that day's runs reply into it, and the first
@@ -100,6 +102,23 @@ prompt task the conversation it ran in and the last lines of its reply — inste
 leaving you (or an agent) to poll: `--wait 30m` waits that long, and bare `--wait` ten minutes.
 When the wait runs out the answer says the run is still going; it finishes and posts its output as
 any other run does. A wait is at most an hour and at least a second.
+
+### Running a long command in the background
+
+`fleetherd schedule background --bash '<command>'` (the `schedule` tool's `background` action) is for
+a command that takes longer than the agent's turn can wait for — a build, a backup, a batch job. The
+gateway runs it now, outside the agent's session, and when it ends wakes the agent in the same
+conversation with its exit code and the end of its output, as [below](#waking-the-conversations-agent-from-a-bash-task).
+The agent ends its turn instead of polling, and nothing it started dies with its process. It is a
+one-time waking bash task — `--at +1s --wake` — with a `--timeout` of 1h unless given (at most 6h);
+it takes `--name`, `--tag`, `--priority`, `--cwd`, `--host`, `--wake-prompt` and `--channel`, and
+refuses the rest of `add`'s options. While it runs, the web UI lists it among the conversation's
+background tasks, where it can be stopped ([web UI](web-ui.md)); the **Scheduled** list keeps such
+runs in a **Background commands** group of their own, folded.
+
+```bash
+fleetherd schedule background --bash 'make release' --timeout 2h --name release
+```
 
 ### Waking the conversation's agent from a bash task
 
@@ -184,7 +203,7 @@ command back from a remote host.
 On the web UI, the clock in the right activity bar (opened with the button at the top-right corner
 of the editor area) opens **Scheduled** in the side bar on the right,
 beside the topic list, and the same clock closes it; on a phone the right side opens from the toggle
-at the right end of the topic header, and its bottom tab bar has the clock. The sessions its runs opened are behind the button below it, **Sessions**. **Scheduled** shows collapsible task groups, plus "run now", a search field, filters and a sort. By default tasks are grouped by their first tag, in alphabetical order (a Chinese tag sorts under the initial of its pinyin, and a tag that starts with neither a letter nor a Chinese character comes after Z), with untagged tasks in **Uncategorized** at the end; **Filter** lets you switch **Group by** to **Type** (Agent vs Bash), **Agent**, or **None**, and each group header shows its task count and how many are failing. Expired and done tasks are folded into a single **Ended** group at the bottom (collapsed by default; temporarily expanded when searching or when **Status** is filtered to Ended only, without overwriting saved fold state). When the list is long enough to scroll, a column of initials runs down its right edge, one for each group (**#** for the rest, **Uncategorized** and **Ended** among them); click one, or drag along the column, to bring that group to the top — on a phone the letter under your finger shows beside it. Each row shows a compact recent-run health bar (oldest to newest on desktop; runs that went fine are grey, only a failed, interrupted or missed one has a colour) and a consecutive failure badge when failing. Under its name a row says when it runs in plain words — *Daily at 08:00*, *Every 30 min*, *Weekdays at 09:30*, *Once, Fri Dec 11, 10:30* (a cron with no plainer form is shown as written, and the time zone only when it is not your browser's) — then where it posts, how the last run went and its tags; on the right, the time left to its next run, or its state (Paused, Expired, Done). Every time on these pages is the task's own zone, written one way: *Today 08:00*, *Tomorrow 08:00*, or *Fri Dec 11, 10:30*, with the year only when it is not this one. The search matches the task's
+at the right end of the topic header, and its bottom tab bar has the clock. The sessions its runs opened are behind the button below it, **Sessions**. **Scheduled** shows collapsible task groups, plus "run now", a search field, filters and a sort. By default tasks are grouped by their first tag, in alphabetical order (a Chinese tag sorts under the initial of its pinyin, and a tag that starts with neither a letter nor a Chinese character comes after Z), with untagged tasks in **Uncategorized** at the end; **Filter** lets you switch **Group by** to **Type** (Agent vs Bash), **Agent**, or **None**, and each group header shows its task count and how many are failing. Expired and done tasks are folded into a single **Ended** group at the bottom (collapsed by default; temporarily expanded when searching or when **Status** is filtered to Ended only, without overwriting saved fold state). One-time waking bash tasks — what `schedule background` registers — are in a **Background commands** group of their own above it, running or ended, also folded until you open it; folded, its header says how many are running. When the list is long enough to scroll, a column of initials runs down its right edge, one for each group (**#** for the rest, **Uncategorized** and **Ended** among them); click one, or drag along the column, to bring that group to the top — on a phone the letter under your finger shows beside it. Each row shows a compact recent-run health bar (oldest to newest on desktop; runs that went fine are grey, only a failed, interrupted or missed one has a colour) and a consecutive failure badge when failing. Under its name a row says when it runs in plain words — *Daily at 08:00*, *Every 30 min*, *Weekdays at 09:30*, *Once, Fri Dec 11, 10:30* (a cron with no plainer form is shown as written, and the time zone only when it is not your browser's) — then where it posts, how the last run went and its tags; on the right, the time left to its next run, or its state (Paused, Expired, Done). Every time on these pages is the task's own zone, written one way: *Today 08:00*, *Tomorrow 08:00*, or *Fri Dec 11, 10:30*, with the year only when it is not this one. The search matches the task's
 name, its prompt or command, and its target. **Filter** narrows by **Status** — Running, Active,
 Failing, Paused, and Ended (expired and done together) — and by **Tags**, which offers every tag in use plus
 **Untagged**. The sort is Status (the default, the list's own order), Next run, Last run, Created or

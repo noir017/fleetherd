@@ -5,6 +5,27 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **`schedule background`: a long command run now, with the agent woken when it ends.** A waking
+  bash task already let an agent hand a command to the gateway and hear back, but it had to know to
+  put `--at +1s`, `--wake` and a longer `--timeout` together, so in practice it reached for its own
+  background process and polled it — on a web agent, through a connection that kills the process
+  when it drops — unless someone told it otherwise. Now `fleetherd schedule background --bash …` (the
+  `schedule` tool's `background` action, first in its list and its description) is that one thing,
+  with an hour's timeout unless given.
+- **A scheduled command running for a conversation shows in it.** The web UI drew nothing in the
+  topic while such a run went: the agent had ended its turn, and only the hidden **Scheduled** panel
+  knew. Now the run is a row in the topic's background tasks, beside a `claude` agent's own — its
+  name, how long it has run and its time limit, and **Stop**, which ends it without posting or
+  waking anyone — and the topic counts as running in the sidebar. `schedule list` and `show` have a
+  `running` column, and `schedule log` says a run is going instead of that there are no runs yet.
+  The **Scheduled** list keeps one-time background commands in a folded group of their own.
+
+### Fixed
+
+- Opening a background task that has no output file no longer asks the gateway for one.
+
 ## [3.94.1] - 2026-12-18
 
 ### Fixed

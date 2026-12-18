@@ -69,11 +69,15 @@ export interface TaskGroup {
   readonly items: SchedulePanelTask[];
   failing: number;
   readonly ended: boolean;
+  /** Starts folded: what the list keeps out of the way until asked (ended tasks, background commands). */
+  readonly folded: boolean;
 }
 
 export interface TaskGroupsResult {
   readonly flat: SchedulePanelTask[];
   readonly groups: TaskGroup[];
+  /** One-time background commands (isBackgroundRun), running or ended, apart from the tasks proper. */
+  readonly background: TaskGroup | null;
   readonly ended: TaskGroup | null;
 }
 
@@ -160,6 +164,14 @@ export function taskStatusKey(t: SchedulePanelTask): 'running' | 'paused' | 'act
 
 export function isEndedTask(t: SchedulePanelTask): boolean {
   return t.state === 'expired' || t.state === 'done';
+}
+
+/**
+ * A one-time waking bash task — what `schedule background` registers: a command an agent ran once
+ * for its conversation, not a task anyone keeps. The list groups them apart (groupTasks).
+ */
+export function isBackgroundRun(t: SchedulePanelTask): boolean {
+  return t.kind === 'bash' && t.at !== undefined && t.wakeOn !== undefined;
 }
 
 export function taskRecentRuns(t: SchedulePanelTask): readonly SchedulePanelRunStatus[] {
@@ -353,31 +365,26 @@ function taskGroupMeta(t: SchedulePanelTask, groupBy: Exclude<TaskGroupBy, 'none
   return { key: 'agent:__bash__', label: tr('sched.groupKindBash'), tail: true };
 }
 
+/** A group of its own at the list's tail, folded until opened: ended tasks, background commands. */
+function tailGroup(key: string, label: string, items: SchedulePanelTask[], ended: boolean): TaskGroup | null {
+  if (items.length === 0) return null;
+  const failing = items.filter((t) => taskFailStreak(t) >= 1).length;
+  return { key, label, indexKey: INDEX_OTHER_KEY, items, failing, ended, folded: true };
+}
+
 export function groupTasks(tasks: readonly SchedulePanelTask[], groupBy: TaskGroupBy): TaskGroupsResult {
   const live: SchedulePanelTask[] = [];
   const endedItems: SchedulePanelTask[] = [];
-  let endedFailing = 0;
+  const backgroundItems: SchedulePanelTask[] = [];
   for (const t of tasks) {
-    if (isEndedTask(t)) {
-      endedItems.push(t);
-      if (taskFailStreak(t) >= 1) endedFailing++;
-    } else {
-      live.push(t);
-    }
+    if (isBackgroundRun(t)) backgroundItems.push(t);
+    else if (isEndedTask(t)) endedItems.push(t);
+    else live.push(t);
   }
-  const ended: TaskGroup | null =
-    endedItems.length > 0
-      ? {
-          key: 'ended',
-          label: tr('sched.groupEnded'),
-          indexKey: INDEX_OTHER_KEY,
-          items: endedItems,
-          failing: endedFailing,
-          ended: true,
-        }
-      : null;
+  const ended = tailGroup('ended', tr('sched.groupEnded'), endedItems, true);
+  const background = tailGroup('background', tr('sched.groupBackground'), backgroundItems, false);
   if (groupBy === 'none') {
-    return { flat: live, groups: [], ended };
+    return { flat: live, groups: [], background, ended };
   }
   const named = new Map<string, TaskGroup>();
   let tail: TaskGroup | null = null;
@@ -392,6 +399,7 @@ export function groupTasks(tasks: readonly SchedulePanelTask[], groupBy: TaskGro
         items: [],
         failing: 0,
         ended: false,
+        folded: false,
       };
       if (meta.tail) tail = group;
       else named.set(meta.key, group);
@@ -401,7 +409,7 @@ export function groupTasks(tasks: readonly SchedulePanelTask[], groupBy: TaskGro
   }
   const groups = Array.from(named.values()).sort((a, b) => compareIndexLabels(a.label, b.label));
   if (tail) groups.push(tail);
-  return { flat: [], groups, ended };
+  return { flat: [], groups, background, ended };
 }
 
 export type SessionGroupBy = 'task' | 'day';

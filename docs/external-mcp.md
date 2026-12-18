@@ -101,7 +101,7 @@ For an operator-controlled agent behind a private MCP proxy, set `trusted: true`
 - **`tasks`**: unlocks `send` (`interrupt` / `forward`), `new` automatic review loops (`reviewBy` / `review` / `rounds`), full `read` filters (`role` / `turns` / `since` / `grep`), and honours `/setting delegation` on `hosted` (`agents:`) topics.
 - **`skills`**: unlocks full CRUD and history in place (`create`, `patch`, `write-file`, `remove-file`, `list`, `categories`, `history`, `revert`, `archive`, `restore`, `pin`, `unpin`), including changing `fleetherd-resident`.
 - **Additional tools** (permitted in `tools` only when `trusted: true`):
-  - `schedule`: full scheduled-task management (`add`, `list`, `show`, `edit`, `pause`, `resume`, `run`, `rm`),
+  - `schedule`: full scheduled-task management (`background`, `add`, `list`, `show`, `edit`, `pause`, `resume`, `run`, `rm`),
     and `fail` for a hosted agent inside a scheduled run of its topic. The entrance has no conversation of
     its own, so `add`, `edit` and `fail` need `topic` (`web:main/<id>`) or `channel`;
   - `send_file`: upload a file or image into a `topic` or `channel`;

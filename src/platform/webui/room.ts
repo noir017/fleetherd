@@ -57,6 +57,7 @@ import type {
   AgentHandoffAction,
   AgentStatus,
   AskCard,
+  BackgroundTaskSource,
   BackgroundTasksView,
   ButtonInteraction,
   InboundMessage,
@@ -581,6 +582,8 @@ interface Room {
   /** The background tasks the daemon last pushed (see `setBackgroundTasks`): STATE, like `status`. */
   bg?: BackgroundTasksView;
   bgKey?: string;
+  /** What each source last pushed; `bg` is them together. */
+  bgBy?: Partial<Record<BackgroundTaskSource, BackgroundTasksView>>;
   /** Recallable mid-turn messages held by the gateway for this topic (STATE, never sequenced). */
   pending: WebPendingItem[];
   /** Draft send payloads held out of `stored` while the message sits in `pending`. */
@@ -2752,12 +2755,15 @@ export class WebRoom {
   }
 
   /**
-   * Replace a topic's background tasks and tell whoever is reading that topic — delivered like
+   * Replace one source's background tasks in a topic — its agent's, or the gateway's scheduled runs
+   * posting there — and tell whoever is reading that topic what they make together: delivered like
    * `setStatus`, never kept in the backlog. The count of live ones is on the topic's row (`bg`), so
    * a change to it re-announces the list.
    */
-  setBackgroundTasks(topicId: string, view: BackgroundTasksView): void {
+  setBackgroundTasks(topicId: string, given: BackgroundTasksView, source: BackgroundTaskSource = 'agent'): void {
     const room = this.roomOf(topicId);
+    room.bgBy = { ...room.bgBy, [source]: given };
+    const view = mergeBackgroundViews(Object.values(room.bgBy));
     const key = JSON.stringify(view);
     if (key === room.bgKey) return;
     const before = room.bg?.tasks.length ?? 0;
@@ -3426,6 +3432,21 @@ export class WebRoom {
  * operator read every sub-agent's reply after all, which is the reading a parent agent is there to do.
  * The page's Needs-you list applies the same rule (page.ts needsYou).
  */
+/** Several sources' tasks as one view: every live one, and the latest to end first, as many as the page keeps. */
+function mergeBackgroundViews(views: readonly BackgroundTasksView[]): BackgroundTasksView {
+  if (views.length === 1) return views[0]!;
+  return {
+    tasks: views.flatMap((v) => v.tasks),
+    settled: views
+      .flatMap((v) => v.settled)
+      .sort((a, b) => (b.endedAt ?? b.lastAt) - (a.endedAt ?? a.lastAt))
+      .slice(0, MAX_SETTLED_SHOWN),
+  };
+}
+
+/** Ended tasks shown at once across sources; one source keeps at most this many itself (core MAX_SETTLED_TASKS). */
+const MAX_SETTLED_SHOWN = 20;
+
 /** How many background tasks the daemon last said are still going in a room. */
 function liveTasksOf(room: Room | undefined): number {
   return room?.bg?.tasks.length ?? 0;
