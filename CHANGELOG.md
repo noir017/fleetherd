@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.95.0] - 2026-12-18
+
 ### Added
 
 - **`schedule background`: a long command run now, with the agent woken when it ends.** A waking
