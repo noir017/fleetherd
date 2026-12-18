@@ -57,6 +57,27 @@ describe('composer/drafts', () => {
     expect(createDraftStore(localStorage).get(NEW_TOPIC_DRAFT)?.text).toBe('not sent yet');
   });
 
+  it("keeps every new topic's draft through a prune, and moves one to the topic it became", () => {
+    const store = createDraftStore(localStorage);
+    store.stash('new-a1', 'first', 0, 0, []);
+    store.stash('new-b2', 'second', 0, 0, []);
+    store.prune({});
+    expect(store.get('new-a1')?.text).toBe('first');
+    store.move('new-a1', 'c3d4e5f6');
+    expect(store.has('new-a1')).toBe(false);
+    expect(store.get('c3d4e5f6')?.text).toBe('first');
+    expect(JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) || '{}')).toEqual({ 'new-b2': 'second', c3d4e5f6: 'first' });
+  });
+
+  it("gives what a new topic left behind at a reload to the next new topic, once", () => {
+    localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify({ 'new-a1': 'left behind', 'new-b2': 'also', t1: 'kept' }));
+    const store = createDraftStore(localStorage);
+    expect(store.get(NEW_TOPIC_DRAFT)?.text).toBe('left behind');
+    expect(store.has('new-a1')).toBe(false);
+    expect(store.has('new-b2')).toBe(false);
+    expect(JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) || '{}')).toEqual({ t1: 'kept', new: 'left behind' });
+  });
+
   it('supports appendText, appendFile, prune, keepOnly, and debounced stash', () => {
     const store = createDraftStore(localStorage);
     store.seed('t1', 'hello');

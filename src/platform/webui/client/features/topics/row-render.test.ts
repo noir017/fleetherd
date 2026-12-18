@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { icon } from '../../../icons.js';
 import { setLocale } from '../../i18n/index.js';
 import { forkFromText, forkMarkHtml, rowHtml, topicDirHtml, treeRowHtml, wbTopicRowHtml } from './row-render.js';
-import type { Topic, TopicIcons } from './types.js';
+import type { DraftTopic, Topic, TopicIcons } from './types.js';
 
 const ICONS: TopicIcons = {
   more: '<svg>more</svg>',
@@ -207,5 +207,37 @@ describe('topics/row-render', () => {
 
     const idleHtml = wbTopicRowHtml({ t: idleTopic, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, baseCtx);
     expect(idleHtml).toContain('<button type="button" class="wb-swipe-btn wb-swipe-stop" data-swipe-act="stop" data-swipe-id="idle1" tabindex="-1" disabled><svg>p</svg><span>Stop</span></button>');
+  });
+  it('draws a new topic not opened yet with where it will work, and says so when it could not be opened', () => {
+    const ctx = {
+      activeTopicId: 'new-abc',
+      topics: [] as Topic[],
+      rowMenuKey: null,
+      icons: ICONS,
+      unreadOf: () => 0,
+      topicById: () => null,
+      offSince: () => 0,
+      offTitle: () => '',
+      now: 1_700_000_060_000,
+    };
+    const row = (t: Topic) => wbTopicRowHtml({ t, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx);
+    const opening: DraftTopic = {
+      id: 'new-abc',
+      title: '',
+      lastAt: 1_700_000_000_000,
+      draft: 'opening',
+      agent: { id: 'cc', harness: 'claude' },
+      dir: { name: 'sub-a', path: '/work/sub-a' },
+    };
+    const html = row(opening);
+    expect(html).toContain('class="topic-item wb-topic-row on idle is-untitled is-draft"');
+    expect(html).toContain('<span class="topic-title">New topic</span>');
+    expect(html).toContain('<span class="topic-dir" title="/work/sub-a">sub-a</span>');
+    expect(html).not.toContain('wb-topic-swipe-actions');
+
+    const failedTopic: DraftTopic = { ...opening, draft: 'failed' };
+    const failed = row(failedTopic);
+    expect(failed).toContain('<span class="topic-dot failed"></span>');
+    expect(failed).toContain('<span class="topic-dir topic-outcome is-failed">Could not be opened — tap to try again</span>');
   });
 });

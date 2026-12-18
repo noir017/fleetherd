@@ -15,7 +15,7 @@ import { createStatusNotifyBridge } from './features/status/notify-bridge.js';
 import type { StatusNotifyBridge, StatusPluginError } from './features/status/types.js';
 import { TERMINAL_TOGGLE_COMMAND } from './features/terminal/plugin.js';
 import type { LocalBubbleMessage } from './features/topic/composer/index.js';
-import { NEW_TOPIC_DRAFT } from './features/topic/composer/drafts.js';
+import { NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
 import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
 import type { TopicEditorElements, TopicEditorHandle, TopicEditorToolDescriptor } from './features/topic/editor/index.js';
 import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.js';
@@ -29,6 +29,7 @@ import type {
 } from './features/topic/transcript/index.js';
 import { isRowCurrent, type TopicSnapshotPayload } from './features/topics/index.js';
 import { subtreeOf } from './features/topics/tree.js';
+import type { DraftTopic } from './features/topics/types.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
 import { applyDomI18n, getLocale, initLocale, onLocaleChange, setLocale, t as tr } from './i18n/index.js';
 import { getTheme, setTheme } from './theme.js';
@@ -78,14 +79,24 @@ interface CacheCoreBundle extends CacheCore {
 }
 
 /**
- * A new topic the page shows before the server has opened it (a draft): what was chosen in its
- * launcher. Opened with those choices on its first send, or when a status switch needs it.
+ * A new topic the page shows before the server has given it an id (a draft): opened in the
+ * background as soon as it is made, with what its launcher had then; what is chosen meanwhile goes
+ * to the topic before anything is sent there (`applyLateChoices`).
  */
 interface PendingTopic {
+  /** What its row and what is typed in it go by until it has an id (`new-…`). */
+  readonly key: string;
+  readonly at: number;
   agent?: string;
   cwd?: string;
   /** Set while the server opens it (`openDraft`): every caller waits on the same answer. */
   opening?: Promise<string | null>;
+  /** The server could not open it: its row says so, and the next send or tap on the row tries again. */
+  failed?: boolean;
+  /** A send from it is waiting for the id. */
+  sending?: boolean;
+  /** Thrown away, or left with nothing in it: a topic opened for it meanwhile is deleted. */
+  dropped?: boolean;
 }
 
 interface TopicEditorSession {
@@ -129,6 +140,10 @@ interface AppState {
   sessionByRoot: WeakMap<HTMLElement, TopicEditorSession>;
   bootstrapped: boolean;
   creatingTopic: boolean;
+  /** New topics without an id yet, newest first: each is a row in the list. */
+  drafts: PendingTopic[];
+  /** Topics + opened here: one left with nothing in it is deleted (`dropIfUnused`). */
+  readonly freshTopics: Set<string>;
   readonly launchCache: LaunchCache;
   /** The launch snapshot being fetched (`refreshLaunch`), so asks made meanwhile share it. */
   launchFetch: Promise<boolean> | null;
@@ -310,20 +325,25 @@ function markVisibleTopicsRead(rt: AppRuntime): void {
   rt.readsService.reportSeen();
 }
 
-function ensureTopicEditorOpen(rt: AppRuntime, topicId: string): void {
+/**
+ * `background`: the id came for what is already on screen, so a phone's drawer stays as it is and
+ * someone typing in the box goes on typing.
+ */
+function ensureTopicEditorOpen(rt: AppRuntime, topicId: string, background = false): void {
   const panel = rt.shell.dock.getPanel(MAIN_PANEL_ID);
   const session = mainSession(rt.state);
   const existing = session?.editor ?? null;
   if (panel && existing) {
+    const typing = background && document.activeElement === existing.els.input;
     if (existing.getTopicId() !== topicId) {
-      rt.shell.editors.open('topic', { topicId }, { id: MAIN_PANEL_ID });
+      rt.shell.editors.open('topic', { topicId }, { id: MAIN_PANEL_ID, keepDrawers: background });
     } else if (rt.shell.getMode() !== 'mobile' || rt.shell.dock.getActiveGroupPanel() !== MAIN_PANEL_ID) {
       existing.update?.({ topicId });
       panel.focus();
     } else {
       existing.update?.({ topicId });
     }
-    if (rt.shell.getMode() === 'mobile' && document.activeElement === existing.els.input) {
+    if (rt.shell.getMode() === 'mobile' && document.activeElement === existing.els.input && !typing) {
       existing.els.input.blur();
     }
     return;
@@ -554,6 +574,8 @@ function enterSession(
 interface SwitchTopicOptions {
   readonly fresh?: boolean;
   readonly alreadyLeft?: boolean;
+  /** A draft given its id: nothing the person did, so focus and a phone's drawer stay put. */
+  readonly background?: boolean;
   readonly launch?: LaunchChoice;
   readonly workdir?: WorkdirScreen;
 }
@@ -562,6 +584,7 @@ function leaveSessionTopic(rt: AppRuntime, session: TopicEditorSession | null, t
   rt.cacheService.leave(topicId);
   session?.editor?.transcript?.scroll.saveView(topicId, session.entering);
   session?.editor?.composer?.stashDraft(topicId);
+  if (session) dropIfUnused(rt, session, topicId);
 }
 
 function mountSeededLaunch(rt: AppRuntime, session: TopicEditorSession, opts: SwitchTopicOptions): void {
@@ -584,7 +607,7 @@ function closeMobileSidebar(rt: AppRuntime): void {
 /** What the editor keeps of the topic it leaves — or, leaving a draft, of what was typed there. */
 function leaveForSwitch(rt: AppRuntime, session: TopicEditorSession | null, prev: string, id: string): void {
   if (prev && prev !== id) leaveSessionTopic(rt, session, prev);
-  else if (isDraft(session)) session.editor?.composer?.stashDraft(NEW_TOPIC_DRAFT);
+  else if (isDraft(session)) leaveDraft(rt, session);
 }
 
 function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): void {
@@ -597,7 +620,7 @@ function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): voi
   if (prev !== id) {
     if (session) resetSessionView(session, id);
     history.replaceState(null, '', currentTopicUrl(id));
-    ensureTopicEditorOpen(rt, id);
+    ensureTopicEditorOpen(rt, id, opts?.background);
     const activeMain = mainSession(rt.state);
     rt.readsService.markTopicFromList(id, rt.state.topics);
     rt.readsService.reportSeen();
@@ -613,7 +636,7 @@ function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): voi
     const active = topicById(rt.state, id);
     rt.events.emit('topic.active', { id, topic: active as unknown as TopicInfo | undefined });
   }
-  closeMobileSidebar(rt);
+  if (!opts?.background) closeMobileSidebar(rt);
 }
 
 interface CreateTopicResponse {
@@ -701,19 +724,38 @@ function finishCreatedTopic(
 }
 
 /**
- * Open a new topic at once, asking the server nothing: the editor shows an empty, untitled topic
- * (a draft) with the launcher drawn from the cache. The server opens it with what was chosen there
- * on its first send, or when a status switch needs it (`openDraft`). False when there is no editor
- * to show it in, and the caller opens one on the server instead.
+ * Open a new topic at once: the editor shows an empty, untitled topic (a draft) with the launcher
+ * drawn from the cache, the list shows its row, and the server is asked for it in the background
+ * (`openDraft`) — nothing waits on that answer. False when there is no editor to show it in, and the
+ * caller opens one on the server instead.
  */
 function openDraftTopic(rt: AppRuntime): boolean {
   const current = mainSession(rt.state);
+  // An empty new topic is already in front: + has nothing to add, but tries again one not opened.
+  if (current && isUnusedNew(rt, current)) {
+    closeMobileSidebar(rt);
+    if (isDraft(current) && !current.pending.opening) void openDraft(rt, current.pending);
+    return true;
+  }
+  const pending: PendingTopic = { key: `${NEW_TOPIC_KEY_PREFIX}${Math.random().toString(36).slice(2, 10)}`, at: Date.now() };
+  rt.state.drafts = [pending, ...rt.state.drafts];
+  if (!showDraft(rt, pending)) {
+    rt.state.drafts = rt.state.drafts.filter((d) => d !== pending);
+    return false;
+  }
+  void openDraft(rt, pending);
+  paintTopicList(rt);
+  return true;
+}
+
+/** Put the draft `pending` in the main editor, leaving whatever it showed. False with no editor. */
+function showDraft(rt: AppRuntime, pending: PendingTopic): boolean {
+  const current = mainSession(rt.state);
   closeMobileSidebar(rt);
-  if (current?.pending && !current.topicId) return true;
-  const prevTopic = current?.topicId || rt.state.topic;
   if (current) {
     ++current.enterToken;
-    if (prevTopic) leaveSessionTopic(rt, current, prevTopic);
+    if (current.topicId) leaveSessionTopic(rt, current, current.topicId);
+    else if (isDraft(current)) leaveDraft(rt, current);
     resetSessionView(current, '');
   }
   ensureTopicEditorOpen(rt, '');
@@ -724,16 +766,24 @@ function openDraftTopic(rt: AppRuntime): boolean {
     resetSessionView(session, '');
   }
   // The stream stays on the topic left, so the list goes on updating; nothing of it is drawn here.
-  session.pending = {};
+  session.pending = pending;
   rt.events.emit('topic.active', { id: '', topic: undefined });
-  session.editor.composer?.loadDraft(NEW_TOPIC_DRAFT);
+  const composer = session.editor.composer;
+  if (composer && !composer.hasDraft(pending.key) && composer.hasDraft(NEW_TOPIC_DRAFT)) {
+    composer.moveDraft(NEW_TOPIC_DRAFT, pending.key);
+  }
+  composer?.loadDraft(pending.key);
   drawDraftLauncher(rt, session);
+  if (pending.agent) {
+    session.editor.status?.onAgentChosen(pending.agent);
+    session.editor.status?.peekOptions();
+  }
   return true;
 }
 
 /**
- * The draft's launcher from the cache; placeholder blocks until the first snapshot is here. `late`:
- * drawn over those placeholders once it is.
+ * The draft's launcher from the cache, as its choices left it; placeholder blocks until the first
+ * snapshot is here. `late`: drawn over those placeholders once it is.
  */
 function drawDraftLauncher(rt: AppRuntime, session: TopicEditorSession, late = false): void {
   const cache = rt.state.launchCache;
@@ -749,15 +799,137 @@ function drawDraftLauncher(rt: AppRuntime, session: TopicEditorSession, late = f
     });
     return;
   }
-  const launch = cache.agents();
+  const agents = cache.agents();
+  const launch = agents && session.pending ? pendingLaunch(agents, session.pending) : agents;
   session.launch = launch;
   const root = launch ? cache.screen(launch.current) : undefined;
-  session.seedWorkdir = root ? normalizeCachedWorkdir(root, root.root || root.browsing) : null;
+  const cwd = session.pending?.cwd;
+  session.seedWorkdir = root ? normalizeCachedWorkdir(root, cwd ?? (root.root || root.browsing)) : null;
   banners?.syncLaunch(Boolean(launch));
 }
 
 function isDraft(session: TopicEditorSession | null): session is TopicEditorSession & { pending: PendingTopic } {
   return Boolean(session?.pending && !session.topicId);
+}
+
+/** Anything in the draft worth keeping: something typed or attached, a choice made, a send waiting. */
+function draftHolds(session: TopicEditorSession, pending: PendingTopic): boolean {
+  return Boolean(pending.agent || pending.cwd || pending.sending || session.editor?.composer?.holdsFor(pending.key));
+}
+
+/**
+ * Nothing in what the editor shows yet: a draft with nothing in it, or a topic + opened here that
+ * nobody has written in, named, starred, started an agent in or chosen an agent or folder for.
+ * Reads the box as it is now (it is stashed first).
+ */
+function isUnusedNew(rt: AppRuntime, session: TopicEditorSession): boolean {
+  const composer = session.editor?.composer;
+  if (isDraft(session)) {
+    composer?.stashDraft(session.pending.key);
+    return !draftHolds(session, session.pending);
+  }
+  const id = session.topicId;
+  if (!id || !rt.state.freshTopics.has(id)) return false;
+  composer?.stashDraft(id);
+  return unusedTopic(rt, session, id);
+}
+
+function unusedTopic(rt: AppRuntime, session: TopicEditorSession, id: string): boolean {
+  const t = topicById(rt.state, id);
+  if (!t || t.title || t.msgCount || t.starred || t.running || t.asking || t.live) return false;
+  if (session.launch?.agentChosen || session.launch?.cwdChosen) return false;
+  return !session.editor?.composer?.holdsFor(id);
+}
+
+/** A topic + opened here, left with nothing in it (stashed already), is deleted: it was never used. */
+function dropIfUnused(rt: AppRuntime, session: TopicEditorSession, id: string): void {
+  if (!rt.state.freshTopics.has(id) || !unusedTopic(rt, session, id)) return;
+  rt.state.freshTopics.delete(id);
+  // The stream would otherwise go on asking for it while a draft is in front.
+  if (rt.state.topic === id) rt.state.topic = '';
+  void deleteTopic(rt, id).catch(() => undefined);
+}
+
+/** The editor leaves a draft: what was typed stays with it, and one with nothing in it goes. */
+function leaveDraft(rt: AppRuntime, session: TopicEditorSession & { pending: PendingTopic }): void {
+  const pending = session.pending;
+  const composer = session.editor?.composer;
+  if (!pending.dropped) composer?.stashDraft(pending.key);
+  if (pending.dropped || !draftHolds(session, pending)) dropDraft(rt, pending);
+  paintTopicList(rt);
+}
+
+function dropDraft(rt: AppRuntime, pending: PendingTopic): void {
+  pending.dropped = true;
+  mainSession(rt.state)?.editor?.composer?.forgetTopic(pending.key);
+  rt.state.drafts = rt.state.drafts.filter((d) => d !== pending);
+}
+
+/** The row's Discard: the draft goes, and a topic opened for it meanwhile with it. */
+function discardDraft(rt: AppRuntime, key: string): void {
+  const pending = rt.state.drafts.find((d) => d.key === key);
+  if (!pending) return;
+  const session = mainSession(rt.state);
+  pending.dropped = true;
+  if (session?.pending !== pending) {
+    dropDraft(rt, pending);
+    paintTopicList(rt);
+    return;
+  }
+  const back = topicById(rt.state, rt.state.topic)?.id ?? rt.state.topics[0]?.id;
+  if (back) {
+    switchTopic(rt, back);
+    return;
+  }
+  dropDraft(rt, pending);
+  resetSessionView(session, '');
+  openDraftTopic(rt);
+}
+
+/** A tap on a draft's row: shown again, and opened again if the last try failed. */
+function openDraftRow(rt: AppRuntime, key: string): void {
+  const pending = rt.state.drafts.find((d) => d.key === key);
+  if (!pending) return;
+  if (mainSession(rt.state)?.pending === pending) {
+    closeMobileSidebar(rt);
+    return;
+  }
+  if (!showDraft(rt, pending)) return;
+  void openDraft(rt, pending);
+  paintTopicList(rt);
+}
+
+/** The list's rows: one per draft without an id, before the topics. */
+function listedTopics(state: AppState): readonly Topic[] {
+  if (!state.drafts.length) return state.topics;
+  const agents = state.launchCache.agents();
+  const rows = state.drafts.map((d): DraftTopic => draftRow(state, d, agents));
+  return [...rows, ...state.topics];
+}
+
+function draftRow(state: AppState, pending: PendingTopic, agents: LaunchChoice | null): DraftTopic {
+  const agentId = pending.agent ?? agents?.current;
+  const entry = agentId ? agents?.groups.flatMap((g) => g.agents).find((a) => a.id === agentId) : undefined;
+  const host = agentId ? state.launchCache.screen(agentId)?.host : undefined;
+  const name = pending.cwd ? pending.cwd.replace(/\/+$/, '').split('/').pop() || pending.cwd : '';
+  return {
+    id: pending.key,
+    title: '',
+    lastAt: pending.at,
+    draft: pending.failed ? 'failed' : 'opening',
+    ...(agentId ? { agent: { id: agentId, harness: entry?.harness ?? '' } } : {}),
+    ...(pending.cwd ? { dir: { name, path: pending.cwd, ...(host ? { host } : {}) } } : {}),
+  };
+}
+
+function paintTopicList(rt: AppRuntime): void {
+  rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
+}
+
+/** What the plugin API's `topics.open` and a tap on a row reach: a topic, or a draft's row. */
+function openTopicOrDraft(rt: AppRuntime, id: string): void {
+  if (id.startsWith(NEW_TOPIC_KEY_PREFIX)) openDraftRow(rt, id);
+  else switchTopic(rt, id);
 }
 
 function pendingLaunch(agents: LaunchChoice, pending: PendingTopic): LaunchChoice {
@@ -785,24 +957,37 @@ function pendingWorkdir(
  * Open the draft on the server, with the agent and folder chosen in its launcher; the topic's id,
  * or null when it could not be opened. Asked again while it is opening, the same answer.
  */
-function openDraft(rt: AppRuntime, session: TopicEditorSession): Promise<string | null> {
-  const pending = session.pending;
-  if (!pending) return Promise.resolve(session.topicId || null);
-  pending.opening ??= createDraftTopic(rt, session, pending);
+function openDraft(rt: AppRuntime, pending: PendingTopic): Promise<string | null> {
+  pending.opening ??= createDraftTopic(rt, pending);
   return pending.opening;
 }
 
-async function createDraftTopic(rt: AppRuntime, session: TopicEditorSession, pending: PendingTopic): Promise<string | null> {
-  const body = { ...(pending.agent ? { agent: pending.agent } : {}), ...(pending.cwd ? { cwd: pending.cwd } : {}) };
+function draftSession(state: AppState, pending: PendingTopic): TopicEditorSession | null {
+  for (const s of state.sessions.values()) if (s.pending === pending && !s.topicId) return s;
+  return null;
+}
+
+interface DraftChoices {
+  readonly agent?: string;
+  readonly cwd?: string;
+}
+
+function choiceBody(c: DraftChoices): Record<string, string> {
+  return { ...(c.agent ? { agent: c.agent } : {}), ...(c.cwd ? { cwd: c.cwd } : {}) };
+}
+
+async function createDraftTopic(rt: AppRuntime, pending: PendingTopic): Promise<string | null> {
+  const sent: DraftChoices = { agent: pending.agent, cwd: pending.cwd };
+  if (pending.failed) {
+    pending.failed = false;
+    paintTopicList(rt);
+  }
   let failure: string;
   try {
-    const res = await post('api/topics', body, 0);
+    const res = await post('api/topics', choiceBody(sent), 0);
     const { id, data } = await readCreateTopic(res);
     if (id) {
-      if (data.agents) rt.state.launchCache.takeAgents(data.agents);
-      prependCreatedTopic(rt, data.topic);
-      // Gone elsewhere meanwhile: the topic is open and listed, and stays where it is.
-      if (session.pending === pending) adoptDraftTopic(rt, session, id, data, pending);
+      await settleDraftTopic(rt, pending, id, data, sent);
       return id;
     }
     failure = data.error || tr('common.networkError');
@@ -810,8 +995,76 @@ async function createDraftTopic(rt: AppRuntime, session: TopicEditorSession, pen
     failure = tr('common.networkError');
   }
   pending.opening = undefined;
-  if (session.editor) session.editor.els.noteEl.textContent = tr('topic.createFailed', { err: failure });
+  if (pending.dropped) return null;
+  pending.failed = true;
+  const shown = draftSession(rt.state, pending);
+  if (shown?.editor) shown.editor.els.noteEl.textContent = tr('topic.createFailed', { err: failure });
+  paintTopicList(rt);
   return null;
+}
+
+/** The draft has its id: given its late choices, then shown as the topic — or kept, or deleted. */
+async function settleDraftTopic(
+  rt: AppRuntime,
+  pending: PendingTopic,
+  id: string,
+  data: CreateTopicResponse,
+  sent: DraftChoices,
+): Promise<void> {
+  if (data.agents) rt.state.launchCache.takeAgents(data.agents);
+  if (!pending.dropped) await applyLateChoices(rt, pending, id, sent);
+  rt.state.drafts = rt.state.drafts.filter((d) => d !== pending);
+  if (pending.dropped) {
+    void deleteTopic(rt, id).catch(() => undefined);
+    paintTopicList(rt);
+    return;
+  }
+  rt.state.freshTopics.add(id);
+  prependCreatedTopic(rt, data.topic);
+  const session = draftSession(rt.state, pending);
+  if (session) adoptDraftTopic(rt, session, id, data, pending);
+  else mainSession(rt.state)?.editor?.composer?.moveDraft(pending.key, id);
+}
+
+/**
+ * What was chosen while the topic was being opened goes to it before it is shown or sent to; a
+ * refusal leaves the topic as the server has it, and says why.
+ */
+async function applyLateChoices(rt: AppRuntime, pending: PendingTopic, id: string, sent: DraftChoices): Promise<void> {
+  let applied = sent;
+  while (!pending.dropped && (pending.agent !== applied.agent || pending.cwd !== applied.cwd)) {
+    const want: DraftChoices = { agent: pending.agent, cwd: pending.cwd };
+    const refusal = await post('api/topics/setup', { topic: id, ...choiceBody(want) }, 1)
+      .then((r) =>
+        r
+          .json()
+          .catch(() => ({}))
+          .then((j: { ok?: boolean; error?: string }) => (r.ok && j.ok ? '' : j.error || tr('common.networkError'))),
+      )
+      .catch(() => tr('common.networkError'));
+    if (refusal) {
+      pending.agent = applied.agent;
+      pending.cwd = applied.cwd;
+      const shown = draftSession(rt.state, pending);
+      if (shown?.editor) shown.editor.els.noteEl.textContent = refusal;
+      return;
+    }
+    applied = want;
+  }
+}
+
+/** The launcher the adopted topic starts with: the draft's, with its choices and the folders on screen. */
+function adoptedLaunch(
+  session: TopicEditorSession,
+  data: CreateTopicResponse,
+  pending: PendingTopic,
+): { launch?: LaunchChoice; workdir?: WorkdirScreen } {
+  const base = data.agents ?? session.launch;
+  if (!base) return {};
+  const launch = pendingLaunch(base, pending);
+  const shown = session.editor?.transcript?.banners.getLaunchWorkdir() ?? null;
+  const workdir = pendingWorkdir(launch.current, pending, shown, data.workdir);
+  return workdir ? { launch, workdir } : { launch };
 }
 
 /** The draft is the topic `id` now: the editor switches to it with the launcher as it was. */
@@ -822,17 +1075,16 @@ function adoptDraftTopic(
   data: CreateTopicResponse,
   pending: PendingTopic,
 ): void {
-  const base = data.agents ?? session.launch;
-  const launch = base ? pendingLaunch(base, pending) : undefined;
-  const shown = session.editor?.transcript?.banners.getLaunchWorkdir() ?? null;
-  const workdir = launch ? pendingWorkdir(launch.current, pending, shown, data.workdir) : undefined;
+  const seeded = adoptedLaunch(session, data, pending);
   const composer = session.editor?.composer;
   // What is typed is the new topic's draft (the editor loads it on the switch).
   composer?.stashDraft(id);
-  composer?.forgetTopic(NEW_TOPIC_DRAFT);
-  switchTopic(rt, id, { fresh: true, alreadyLeft: true, ...(launch ? { launch } : {}), ...(workdir ? { workdir } : {}) });
+  composer?.forgetTopic(pending.key);
+  switchTopic(rt, id, { fresh: true, alreadyLeft: true, background: true, ...seeded });
+  const launch = seeded.launch;
   // It was just opened empty: nothing for a sync to tell first, and the status line stays as it was.
   session.synced = true;
+  if (!launch) session.editor?.transcript?.banners.clearSkeleton();
   session.editor?.status?.carryDraft(id);
   session.editor?.status?.paintStatus();
 }
@@ -841,17 +1093,24 @@ function adoptDraftTopic(
 async function sendFromDraft(rt: AppRuntime, session: TopicEditorSession): Promise<void> {
   const pending = session.pending;
   if (!pending) return;
-  const id = await openDraft(rt, session);
+  pending.sending = true;
+  const id = await openDraft(rt, pending);
+  pending.sending = false;
   const composer = session.editor?.composer;
   if (!composer) return;
+  if (pending.dropped) {
+    composer.takeHeld();
+    return;
+  }
   if (id && session.topicId === id) {
     composer.releaseHeld();
     return;
   }
-  if (id) {
+  if (id || session.pending !== pending) {
     // The editor moved on before the topic opened: the message waits there as its draft.
     const held = composer.takeHeld();
-    if (held) composer.keepDraft(id, held.typed, held.files);
+    if (held) composer.keepDraft(id ?? pending.key, held.typed, held.files);
+    paintTopicList(rt);
     return;
   }
   composer.restoreHeld();
@@ -1095,6 +1354,7 @@ function selectLaunchAgent(
 
   if (pending) {
     session.editor?.status?.peekOptions();
+    paintTopicList(rt);
     return;
   }
   const setupSeq = ++session.launchSetupSeq;
@@ -1168,6 +1428,19 @@ function refreshLaunch(rt: AppRuntime, force = false): Promise<boolean> {
 function maybeRefreshLaunch(rt: AppRuntime): void {
   if (!rt.state.bootstrapped || document.visibilityState === 'hidden') return;
   if (rt.state.launchCache.isStale(Date.now())) void refreshLaunch(rt);
+}
+
+/**
+ * History belongs to the phone's drawer (mobile-drawer.ts pushes an entry while one is open and goes
+ * back when it closes): whatever a traversal lands on, the address names the topic in front — a new
+ * topic given its id while that `back()` was still on its way would otherwise lose it.
+ */
+function wireAddressRepair(rt: AppRuntime): void {
+  window.addEventListener('popstate', () => {
+    const id = mainSession(rt.state)?.topicId || rt.state.topic;
+    if (!id || new URLSearchParams(location.search).get('t') === id) return;
+    history.replaceState(history.state, '', currentTopicUrl(id));
+  });
 }
 
 function wireLaunchRefresh(rt: AppRuntime): void {
@@ -1294,6 +1567,7 @@ function pickDraftWorkdir(session: TopicEditorSession & { pending: PendingTopic 
 }
 
 function pickLaunchWorkdir(
+  rt: AppRuntime,
   session: TopicEditorSession,
   els: TopicEditorElements,
   tid: string,
@@ -1305,6 +1579,7 @@ function pickLaunchWorkdir(
   ++session.launchWdSeq;
   if (isDraft(session)) {
     pickDraftWorkdir(session, agentId, cwd);
+    paintTopicList(rt);
     return;
   }
   if (session.launch) session.launch = { ...session.launch, agentChosen: true, cwdChosen: true };
@@ -1383,7 +1658,7 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
     refreshLaunchAgents: () => refreshLaunchAgents(rt, session, els, getTopicId()),
     browseLaunchWorkdir: (dir: string) => browseLaunchWorkdir(rt, session, getTopicId(), dir),
     refreshLaunchWorkdir: (dir: string) => refreshLaunchWorkdir(rt, session, getTopicId(), dir),
-    pickLaunchWorkdir: (cwd: string) => pickLaunchWorkdir(session, els, getTopicId(), cwd),
+    pickLaunchWorkdir: (cwd: string) => pickLaunchWorkdir(rt, session, els, getTopicId(), cwd),
     createWorkdir: (req: WorkdirMkdirRequest) => createTopicWorkdir(rt, session, getTopicId(), req),
     openReader: (link: Element) => {
       void rt.commands.execute(READER_OPEN_COMMAND, link);
@@ -1447,7 +1722,10 @@ function buildStatusDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId: (
     },
     getTopic: getTopicId,
     draftAgent: () => (isDraft(session) ? session.pending.agent : undefined),
-    openDraft: () => openDraft(rt, session).then((id) => Boolean(id) && session.topicId === id),
+    openDraft: () =>
+      isDraft(session)
+        ? openDraft(rt, session.pending).then((id) => Boolean(id) && session.topicId === id)
+        : Promise.resolve(Boolean(session.topicId)),
     isSynced: () => session.synced,
     hasLauncher: () => Boolean(session.editor?.transcript?.banners.hasLaunch()),
     hasMessages: () => Boolean(els.log.querySelector('.m')),
@@ -1487,7 +1765,7 @@ function buildComposerDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId:
       void sendFromDraft(rt, session);
       return true;
     },
-    inDraft: () => isDraft(session),
+    draftKey: () => (isDraft(session) ? session.pending.key : ''),
     getTopics: () => state.topics,
     topicById: (id: string) => topicById(state, id),
     getEpoch: () => state.epoch,
@@ -1545,9 +1823,12 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       overlays,
       registry,
       getIcons: () => icons.icon,
-      getTopics: () => state.topics,
-      // A new topic not opened yet has no row: none is marked while it is the one in front.
-      getActiveTopicId: () => (isDraft(focusedSession(state)) ? '' : state.topic),
+      getTopics: () => listedTopics(state),
+      getActiveTopicId: () => {
+        const focused = focusedSession(state);
+        return isDraft(focused) ? focused.pending.key : state.topic;
+      },
+      onDiscardDraft: (key) => discardDraft(rt, key),
       unreadOf: (t) => rt.readsService.unreadOf(t),
       needsRead: (t) => rt.readsService.needsRead(t),
       canOpenInNewTab: () => shell.getMode() === 'desktop',
@@ -2678,6 +2959,8 @@ function bootstrap(): void {
     sessionByRoot: new WeakMap(),
     bootstrapped: false,
     creatingTopic: false,
+    drafts: [],
+    freshTopics: new Set(),
     launchCache: new LaunchCache(storage),
     launchFetch: null,
     insertHandler: null,
@@ -2722,7 +3005,7 @@ function bootstrap(): void {
     topics: {
       list: () => toTopicInfos(state.topics),
       active: () => topicById(state, state.topic) as unknown as TopicInfo | undefined,
-      open: (id) => switchTopic(rt, id),
+      open: (id) => openTopicOrDraft(rt, id),
       insertIntoComposer: (id, text) => {
         if (state.insertHandler?.(id, text)) return;
         if (id && id !== state.topic) switchTopic(rt, id);
@@ -2805,6 +3088,7 @@ function finishBootstrap(rt: AppRuntime): void {
   }
   state.bootstrapped = true;
   wireLaunchRefresh(rt);
+  wireAddressRepair(rt);
   startBootstrapStream(rt, initialSessions);
 }
 

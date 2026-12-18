@@ -136,6 +136,7 @@ export interface UnsentController {
   discardLocal(nonce: string): void;
   claim(msg: EchoMessage): void;
   forgetTopic(id: string): void;
+  holdsFor(id: string): boolean;
   pruneTopics(known: Readonly<Record<string, unknown>>): void;
   keepOnly(keep: Readonly<Record<string, unknown>>): void;
 }
@@ -398,6 +399,10 @@ class UnsentControllerImpl implements UnsentController {
     for (const nonce of Object.keys(this.unsent)) {
       if (this.unsent[nonce]?.t === id) this.dropUnsent(nonce);
     }
+  }
+
+  holdsFor(id: string): boolean {
+    return Object.values(this.unsent).some((rec) => rec?.t === id);
   }
 
   pruneTopics(known: Readonly<Record<string, unknown>>): void {

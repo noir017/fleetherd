@@ -44,6 +44,7 @@ import {
   buildTopicFilterGroups,
   buildTopicForest,
   buildTopicRows,
+  isDraftTopic,
   NEEDS_WHAT,
   needsYou,
   rowBusy,
@@ -84,6 +85,8 @@ export interface TopicsPluginDeps {
   readonly onPromoteTopic?: (id: string) => void | Promise<void>;
   readonly onEndTopic?: (id: string) => void | Promise<void>;
   readonly onDeleteTopic?: (id: string) => void | Promise<void>;
+  /** Throw away a new topic the server has not opened yet (a row `isDraftTopic` says is one). */
+  readonly onDiscardDraft?: (key: string) => void;
   readonly onMarkAllRead?: (visible: readonly Topic[]) => void | Promise<void>;
   readonly onClearUnstarred?: () => void | Promise<void>;
   readonly prefetchDeps?: Omit<TopicPrefetchDeps, 'doc' | 'getActiveTopic' | 'getTopics' | 'topicById' | 'now'>;
@@ -97,8 +100,9 @@ function asElement(target: EventTarget | null): Element | null {
   return target && typeof (target as Element).closest === 'function' ? (target as Element) : null;
 }
 
+/** A topic the server has: every row action but a draft's Discard needs one. */
 function isTopicTarget(target: unknown): target is Topic {
-  return Boolean(target && typeof target === 'object' && typeof (target as Topic).id === 'string');
+  return Boolean(target && typeof target === 'object' && typeof (target as Topic).id === 'string') && !isDraftTopic(target);
 }
 
 function toTopic(info: TopicInfo): Topic {
@@ -399,7 +403,7 @@ function buildTopicsBatchActions(
   const selected: Topic[] = [];
   for (const id of selectedIds) {
     const found = rt.topicById(id);
-    if (found) selected.push(found);
+    if (found && !isDraftTopic(found)) selected.push(found);
   }
   const hasUnstarred = selected.some((t) => !t.starred);
   const hasStarred = selected.some((t) => Boolean(t.starred));
@@ -569,7 +573,8 @@ class TopicsViewPanel implements TopicsViewInstance {
       getMenuGroups: (where, target) => rt.getMenuGroups(where, target),
       canOpenInNewTab: rt.deps.canOpenInNewTab,
       isBatchMode: () => this.listNav.isBatchMode(),
-      onOpenInNewTab: (id) => rt.ctx.editors.open('topic', { topicId: id }, { preview: false }),
+      onOpenInNewTab: (id) =>
+        isDraftTopic(rt.topicById(id)) ? rt.openTopic(id) : rt.ctx.editors.open('topic', { topicId: id }, { preview: false }),
       onToggleFold: (id) => rt.toggleFold(id),
       onStarTopic: (id, nextStarred) => starTopicById(rt, id, nextStarred),
       onEndTopic: (id) => endTopicById(rt, id),
@@ -924,6 +929,19 @@ function registerTopicMenus(rt: TopicsRuntime, bucket: DisposableStore): void {
       when: isTopicTarget,
       run: deleteRun,
     },
+    {
+      id: 'topics.discardDraft',
+      label: tr('topics.discardDraft'),
+      icon: 'trash',
+      title: tr('topics.discardDraftTitle'),
+      group: '9_danger',
+      order: 10,
+      danger: true,
+      when: (target) => isDraftTopic(target) && Boolean(rt.deps.onDiscardDraft),
+      run: (target) => {
+        if (isDraftTopic(target)) rt.deps.onDiscardDraft?.(target.id);
+      },
+    },
   ];
 
   for (const item of items) {
@@ -1112,7 +1130,7 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
           ...deps.prefetchDeps,
           doc,
           getActiveTopic: () => rt.getActiveTopicId(),
-          getTopics: () => rt.getTopics(),
+          getTopics: () => rt.getTopics().filter((t) => !isDraftTopic(t)),
           topicById: (id) => rt.topicById(id),
           now: nowFn,
         });

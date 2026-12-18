@@ -2,6 +2,7 @@ import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { subtreeRun } from './age.js';
 import type {
+  DraftTopic,
   FilterBarGroup,
   FilterBarOption,
   FilterBarState,
@@ -176,6 +177,10 @@ export function rowRunning(t: Topic, topics: readonly Topic[]): boolean {
 /** Work still going: a turn here or below, or background tasks the agent left running after its turn. */
 export function rowBusy(t: Topic, topics: readonly Topic[]): boolean {
   return rowRunning(t, topics) || (t.bg ?? 0) > 0;
+}
+
+export function isDraftTopic(t: unknown): t is DraftTopic {
+  return Boolean(t && typeof t === 'object' && typeof (t as DraftTopic).draft === 'string');
 }
 
 export function needsYou(t: Topic, activeTopicId: string): boolean {

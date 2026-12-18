@@ -2,7 +2,7 @@ import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
 import { ageHtml } from './age.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
-import { agentOf, agentTagHtml, rowRunning, splitTitle, subtreeOf } from './tree.js';
+import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
 import type { RowHtmlOpts, Topic, TopicIcons, TreeRow, TreeRowOpts } from './types.js';
 
 export function rowHtml(o: RowHtmlOpts, rowMenuKey: string | null, icons: TopicIcons): string {
@@ -207,6 +207,18 @@ export function topicDotHtml(t: Topic, topics: readonly Topic[], icons: TopicIco
   return dotHtmlFor(t, rowRunning(t, topics), icons);
 }
 
+/** The second line's text when nothing more specific is given: a state worth saying, else where it works. */
+function rowDetailHtml(t: Topic, ctx: TreeRowRenderContext, untitled: boolean): string {
+  if (isDraftTopic(t) && t.draft === 'failed') {
+    return `<span class="topic-dir topic-outcome is-failed">${text(tr('topics.draftFailed'))}</span>`;
+  }
+  if (untitled && !t.dir) return `<span class="topic-dir">${text(tr('topics.chooseAgentHint'))}</span>`;
+  if (t.line && (t.asking || t.stage === 'failed' || t.stage === 'answer')) {
+    return `<span class="topic-dir">${text(t.line)}</span>`;
+  }
+  return topicDirHtml(t, ctx.offSince, ctx.offTitle, ctx.icons);
+}
+
 function wbMetaHtml(
   row: TreeRow,
   o: TreeRowOpts,
@@ -217,18 +229,7 @@ function wbMetaHtml(
   const outcome = o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
   const hc = outcome !== undefined && !o.outcome?.agent ? '' : harnessBadgeHtml(t);
   const fold = foldButtonHtml(row, ctx.icons);
-  let detail = '';
-  if (outcome !== undefined) {
-    detail = outcome;
-  } else if (o.sub !== undefined) {
-    detail = o.sub;
-  } else if (untitled) {
-    detail = `<span class="topic-dir">${text(tr('topics.chooseAgentHint'))}</span>`;
-  } else if (t.line && (t.asking || t.stage === 'failed' || t.stage === 'answer')) {
-    detail = `<span class="topic-dir">${text(t.line)}</span>`;
-  } else {
-    detail = topicDirHtml(t, ctx.offSince, ctx.offTitle, ctx.icons);
-  }
+  const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled);
   if (!hc && !fold && !detail) return '';
   const sep = hc && detail ? '<span class="topic-sep" aria-hidden="true">·</span>' : '';
   return `<span class="topic-sub">${fold}${hc}${sep}${detail}</span>`;
@@ -263,6 +264,7 @@ function wbTopicRowClasses(
     t.live ? 'live' : '',
     t.starred ? 'starred' : '',
     untitled ? 'is-untitled' : '',
+    isDraftTopic(t) ? 'is-draft' : '',
     o.cls ? o.cls.trim() : '',
     row.depth ? `sub d${Math.min(row.depth, 3)}` : '',
     o.tail ? o.tail.trim() : '',
@@ -296,11 +298,12 @@ export function wbTopicRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderC
   const meta = wbMetaHtml(row, o, ctx, untitled);
   const rowMarkup =
     `<div class="topic-item wb-topic-row ${cls}" ${o.attr}="${text(t.id)}" role="button" tabindex="0"${o.attrs || ''}>` +
-    `${dotHtmlFor(t, isRunning, ctx.icons)}` +
+    `${isDraftTopic(t) && t.draft === 'failed' ? '<span class="topic-dot failed"></span>' : dotHtmlFor(t, isRunning, ctx.icons)}` +
     `${title}` +
     `<span class="topic-tail">${term}${badge}${starMark}${age}</span>` +
     `${meta}` +
     `<span class="topic-acts">${more}</span>` +
     `</div>`;
-  return `<div class="wb-topic-swipe-wrap" data-swipe-wrap="${text(t.id)}">${swipeActionsHtml(t, ctx.topics, ctx.icons)}${rowMarkup}</div>`;
+  const swipe = isDraftTopic(t) ? '' : swipeActionsHtml(t, ctx.topics, ctx.icons);
+  return `<div class="wb-topic-swipe-wrap" data-swipe-wrap="${text(t.id)}">${swipe}${rowMarkup}</div>`;
 }

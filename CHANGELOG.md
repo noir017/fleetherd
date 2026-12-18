@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **A new web UI topic is in the list the moment you press +, and you can have several.** 3.92.0
+  made + ask nothing by keeping the new topic a draft until its first message, but that draft had no
+  row — the list did not show the topic you had just started — and there was only ever one: its agent
+  and folder were forgotten as soon as you looked at another topic. Now + still waits on nothing, the
+  row appears at once, and the topic is opened on the gateway in the background; an agent or folder
+  picked before it is open goes to it before anything else does, and a message sent by then goes out
+  as soon as it exists. Each new topic keeps its own text, agent and folder — the agent and folder on
+  the gateway, the text in the browser — so several can be started side by side. One the gateway
+  could not open says so on its row, and is tried again by the next send or a tap on the row, or
+  thrown away with **Discard**. A new topic left with nothing in it is deleted, so + still leaves no
+  empty topics behind, and an untitled topic's row now names the folder it will work in. The topic
+  arriving changes nothing you are doing: a phone's drawer stays open and the box keeps its focus.
+
 ## [3.93.1] - 2026-12-17
 
 ### Fixed
