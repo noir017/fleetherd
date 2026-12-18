@@ -439,6 +439,14 @@ agent is waiting on, and for its answer to them, but not for a dev server or a w
 running. A chat platform sees none of this: the agent's own report when a task ends arrives there as
 it always did.
 
+A command the gateway runs for the conversation is listed the same way, whatever the agent's
+harness: a [scheduled](scheduled-tasks.md) `--bash` task that posts into this topic — most often one
+an agent started with `schedule background` — is a row with a clock while its command runs, its
+name, how long it has run and its time limit (**3m 05s / 1h 00m**). Opened, it shows the task's id,
+the machine and the command; its output is posted into the conversation when it ends, which is also
+when the agent is woken with it. **Stop** ends that run: it is recorded as stopped from the web UI,
+and nothing is posted and no agent is woken — you are the one who stopped it.
+
 **Sub-agent traffic.** A bubble that is about a sub-agent rather than a reply is marked at its
 top with **Sub-agent task** or **Sub-agent report**, and gets a rail in a colour of its own. A
 task is the hand-off: the card that asks you to start the sub-agents, the record of what started,

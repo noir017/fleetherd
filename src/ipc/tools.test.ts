@@ -61,7 +61,7 @@ describe('toolInputSchema', () => {
 
   it('gives schedule its closed sets and every add option', () => {
     const p = props('schedule');
-    expect(p.action!.enum).toEqual(['add', 'list', 'show', 'edit', 'pause', 'resume', 'run', 'rm', 'fail']);
+    expect(p.action!.enum).toEqual(['background', 'add', 'list', 'show', 'edit', 'pause', 'resume', 'run', 'rm', 'fail']);
     expect(p.session!.enum).toEqual(['fixed', 'new', 'daily']);
     for (const key of ['cron', 'at', 'tz', 'prompt', 'bash', 'agent', 'model', 'name', 'tag', 'cwd', 'host', 'timeout', 'wait', 'channel']) {
       expect(p[key], key).toBeDefined();
@@ -106,6 +106,16 @@ describe('toolAction', () => {
       name: undefined,
       caption: 'weekly',
       channelId: undefined,
+    });
+  });
+
+  it('builds background from the tool as the command does: run now, wake here', () => {
+    expect(toolAction(tool('schedule'), { action: 'background', bash: 'make release', timeout: '2h' })).toMatchObject({
+      kind: 'schedule-add',
+      at: '+1s',
+      bash: 'make release',
+      timeoutMs: 7_200_000,
+      wake: true,
     });
   });
 
@@ -184,7 +194,7 @@ describe('toolAction', () => {
   it('refuses with a sentence the model can act on', () => {
     expect(() => toolAction(tool('send_file'), {})).toThrow('send_file: path is required');
     expect(() => toolAction(tool('send_file'), { path: 'a', colour: 'red' })).toThrow(/unknown parameter\(s\) colour; accepted: path, name, caption, channel/);
-    expect(() => toolAction(tool('schedule'), { action: 'explode' })).toThrow(/action must be one of add, list/);
+    expect(() => toolAction(tool('schedule'), { action: 'explode' })).toThrow(/action must be one of background, add, list/);
     expect(() => toolAction(tool('schedule'), { action: 'add', session: 'forever' })).toThrow(/session must be one of fixed, new, daily/);
     expect(() => toolAction(tool('send_file'), { path: { nested: true } })).toThrow('send_file: path must be a string');
     expect(() => toolAction(tool('send_file'), 'a.png')).toThrow('arguments must be an object');

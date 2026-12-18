@@ -1,6 +1,6 @@
 import { addDisposableListener } from '../../../base/dom.js';
 import { type Disposable, NOOP_DISPOSABLE } from '../../../base/lifecycle.js';
-import { t as tr } from '../../../i18n/index.js';
+import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { post, text } from '../../../services/api.js';
 import type { BackgroundTask, BackgroundTaskOutput, BackgroundTasksView } from '../../../../../../types.js';
 import { foldLines, subagentHead } from './markup.js';
@@ -51,6 +51,7 @@ const KIND_ICON: Record<BackgroundTask['kind'], string> = {
   command: 'terminal',
   monitor: 'activity',
   unknown: 'clock',
+  scheduled: 'clock',
 };
 
 function isLive(t: BackgroundTask): boolean {
@@ -161,9 +162,8 @@ class SubagentTray implements SubagentTrayController {
     if (rowKey) {
       if (!this.open.delete(rowKey)) {
         this.open.add(rowKey);
-        if (rowKey.startsWith(TASK_KEY) && !this.outputs.has(rowKey.slice(TASK_KEY.length))) {
-          void this.loadOutput(rowKey.slice(TASK_KEY.length));
-        }
+        const id = rowKey.startsWith(TASK_KEY) ? rowKey.slice(TASK_KEY.length) : undefined;
+        if (id !== undefined && !this.outputs.has(id) && this.hasOutput(id)) void this.loadOutput(id);
       }
       this.paint();
       return;
@@ -181,6 +181,12 @@ class SubagentTray implements SubagentTrayController {
     const st = this.lines[key] || (this.lines[key] = { all: false, lines: {} });
     st.lines[i] = !st.lines[i];
     this.paint();
+  }
+
+  /** Whether the task named an output file to read; one that did not is not asked for it. */
+  private hasOutput(taskId: string): boolean {
+    const view = this.deps.getTasks?.();
+    return Boolean(view && [...view.tasks, ...view.settled].some((t) => t.id === taskId && t.hasOutput));
   }
 
   private async stop(taskId: string): Promise<void> {
@@ -356,11 +362,12 @@ class SubagentTray implements SubagentTrayController {
     );
   }
 
-  /** Elapsed (filled in by tick, so a second passing does not repaint the row) and tokens. */
+  /** Elapsed (filled in by tick, so a second passing does not repaint the row), its limit, and tokens. */
   private taskMeta(task: BackgroundTask): string {
     const end = task.endedAt !== undefined ? ` data-bt-end="${task.endedAt}"` : '';
+    const limit = task.limitMs !== undefined && isLive(task) ? ` / ${text(elapsedText(task.limitMs))}` : '';
     const tokens = task.totalTokens ? ` · ${text(tokensText(task.totalTokens))}` : '';
-    return ` · <span class="bt-el" data-bt-since="${task.startedAt}"${end}></span>${tokens}`;
+    return ` · <span class="bt-el" data-bt-since="${task.startedAt}"${end}></span>${limit}${tokens}`;
   }
 
   private stopButton(task: BackgroundTask): string {
@@ -380,7 +387,7 @@ class SubagentTray implements SubagentTrayController {
       `<button type="button" class="bt-reload" data-bt-reload="${text(task.id)}" title="${text(tr('bgtasks.reload'))}"` +
       ` aria-label="${text(tr('bgtasks.reload'))}">${icons.icon.refresh ?? ''}</button>`;
     let body: string;
-    if (!task.hasOutput) body = `<div class="bt-note">${text(tr('bgtasks.noOutput'))}</div>`;
+    if (!task.hasOutput) body = `<div class="bt-note">${text(tr(noOutputKey(task)))}</div>`;
     else if (!out || ('loading' in out && out.loading)) body = `<div class="bt-note">${text(tr('bgtasks.loading'))}</div>`;
     else if ('error' in out) body = `<div class="bt-note bt-err">${text(out.error)}</div>`;
     else if (!out.text) body = `<div class="bt-note">${text(tr('bgtasks.empty'))}</div>`;
@@ -421,6 +428,13 @@ class SubagentTray implements SubagentTrayController {
     if (this.ticker) clearInterval(this.ticker);
     this.ticker = null;
   }
+}
+
+/** What a row with no output file says when opened: a scheduled run's output goes to the conversation instead. */
+function noOutputKey(task: BackgroundTask): MessageKey {
+  if (task.kind !== 'scheduled') return 'bgtasks.noOutput';
+  if (isLive(task)) return 'bgtasks.scheduledNote';
+  return task.state === 'stopped' ? 'bgtasks.scheduledNoteStopped' : 'bgtasks.scheduledNoteEnded';
 }
 
 function taskSt(task: BackgroundTask): 'run' | 'ok' | 'err' | 'stop' {

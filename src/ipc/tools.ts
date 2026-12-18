@@ -79,7 +79,10 @@ export const NATIVE_TOOLS: readonly NativeTool[] = [
     name: 'schedule',
     command: 'schedule',
     description:
-      'Tasks that run later or repeatedly — a prompt an agent answers, or a bash command — kept ' +
+      'A command longer than this turn can wait for (a build, a backup, a batch job): action ' +
+      'background with bash — it runs now, outside your session, and you are woken here with its ' +
+      'exit code and output when it ends; end your turn instead of polling it. Otherwise, tasks ' +
+      'that run later or repeatedly — a prompt an agent answers, or a bash command — kept ' +
       'outside this session, so they survive restarts and idle shutdowns, unlike a session\'s own ' +
       'scheduler. A wait longer than this turn, or a result that should arrive later as a message, ' +
       'is a task here: a background process your shell starts dies with the session. Output goes to ' +
@@ -95,7 +98,7 @@ export const NATIVE_TOOLS: readonly NativeTool[] = [
       id: 'the task id, for show / edit / pause / resume / run / rm; for fail, why this run could not do its job',
     },
     enums: {
-      action: ['add', 'list', 'show', 'edit', 'pause', 'resume', 'run', 'rm', 'fail'],
+      action: ['background', 'add', 'list', 'show', 'edit', 'pause', 'resume', 'run', 'rm', 'fail'],
       session: ['fixed', 'new', 'daily'],
     },
   },

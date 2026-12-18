@@ -112,6 +112,7 @@ export const enExtras = {
   'sched.groupKindAgent': 'Agent',
   'sched.groupKindBash': 'Bash',
   'sched.groupEnded': 'Ended',
+  'sched.groupBackground': 'Background commands',
   'sched.failingCount': '{count} failing',
   'sched.failStreak': 'Failed {count}×',
   'sched.recentRunsAria': 'Recent {count} runs',

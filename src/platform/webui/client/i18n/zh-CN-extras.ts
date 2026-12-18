@@ -112,6 +112,7 @@ export const zhCNExtras = {
   'sched.groupKindAgent': 'Agent 提示词',
   'sched.groupKindBash': 'Bash 命令',
   'sched.groupEnded': '已结束',
+  'sched.groupBackground': '后台命令',
   'sched.failingCount': '{count} 个失败',
   'sched.failStreak': '连续失败 {count} 次',
   'sched.recentRunsAria': '最近 {count} 次运行',

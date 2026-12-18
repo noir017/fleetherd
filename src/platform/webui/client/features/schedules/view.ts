@@ -185,6 +185,7 @@ function renderTaskGroup(
   renderRow: (task: SchedulePanelTask) => TemplateResult,
 ): TemplateResult {
   const id = `task-g-${g.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  const running = g.items.filter((t) => t.running).length;
   return html`<div
     class=${`sess-group task-group${g.ended ? ' is-ended' : ''}`}
     data-task-group=${g.key}
@@ -204,6 +205,7 @@ function renderTaskGroup(
       ${g.failing > 0
         ? html`<span class="sess-group-flag failing">${tr('sched.failingCount', { count: g.failing })}</span>`
         : nothing}
+      ${!open && running > 0 ? html`<span class="sess-group-flag running">${tr('sched.runningCount', { count: running })}</span>` : nothing}
     </button>
     <div class="task-group-rows" id=${id} ?hidden=${!open}>
       ${g.items.map(renderRow)}
@@ -632,7 +634,7 @@ class SchedulesView implements SchedulesViewController {
     const isGroupOpen = (g: TaskGroup): boolean => {
       const tempForced = isSearching || (g.ended && onlyEndedFilter);
       if (tempForced) return this._tempTaskGroups.get(g.key) ?? true;
-      return g.ended ? this._taskGroups[g.key] === true : this._taskGroups[g.key] !== false;
+      return g.folded ? this._taskGroups[g.key] === true : this._taskGroups[g.key] !== false;
     };
     const toggleGroup = (g: TaskGroup): void => {
       const next = !isGroupOpen(g);
@@ -645,15 +647,15 @@ class SchedulesView implements SchedulesViewController {
       }
       this._paintBody();
     };
+    const allGroups = [...grouped.groups, ...(grouped.background ? [grouped.background] : []), ...(grouped.ended ? [grouped.ended] : [])];
     render(
       html`<div class="fh-schedules-task-list">
         ${grouped.flat.map(renderRow)}
-        ${grouped.groups.map((g) => renderTaskGroup(g, isGroupOpen(g), () => toggleGroup(g), renderRow))}
-        ${grouped.ended ? renderTaskGroup(grouped.ended, isGroupOpen(grouped.ended), () => toggleGroup(grouped.ended!), renderRow) : nothing}
+        ${allGroups.map((g) => renderTaskGroup(g, isGroupOpen(g), () => toggleGroup(g), renderRow))}
       </div>`,
       this._listHost,
     );
-    this._indexBar?.setKeys([...grouped.groups, ...(grouped.ended ? [grouped.ended] : [])].map((g) => g.indexKey));
+    this._indexBar?.setKeys(allGroups.map((g) => g.indexKey));
     this._syncOpenMenu();
   }
 

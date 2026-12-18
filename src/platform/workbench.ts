@@ -3,6 +3,7 @@ import type {
   AgentCatalog,
   AgentStatus,
   BackgroundTaskOutput,
+  BackgroundTaskSource,
   BackgroundTasksView,
   EffortSelector,
   MessageRef,
@@ -815,8 +816,11 @@ export interface TopicPresence {
   setStatus: (address: ConversationAddress, status: AgentStatus | undefined) => void;
   setActivity: (address: ConversationAddress, activity: TopicActivity | undefined) => void;
   setPendingQueue: (address: ConversationAddress, items: readonly PendingQueueItem[]) => void;
-  /** The conversation's background tasks changed (AgentSession.backgroundTasks). STATE, like status. */
-  setBackgroundTasks?: (address: ConversationAddress, view: BackgroundTasksView) => void;
+  /**
+   * The conversation's background tasks changed — its agent's (AgentSession.backgroundTasks), or the
+   * scheduled runs posting into it (`source: 'schedule'`); each source replaces only its own. STATE, like status.
+   */
+  setBackgroundTasks?: (address: ConversationAddress, view: BackgroundTasksView, source?: BackgroundTaskSource) => void;
   markPendingDelivered: (address: ConversationAddress, messageIds: readonly string[]) => void;
   usePendingQueueActions: (actions: PendingQueueActions) => void;
   setOfflineMachines: (machines: readonly OfflineMachine[]) => void;

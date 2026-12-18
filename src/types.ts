@@ -1163,9 +1163,13 @@ export interface TopicKillResult {
 /**
  * What a harness's background task is, in the vocabulary of Orca's worker dock
  * (`agent-session-background-task-wire.ts`): a subagent, a workflow, a shell command, a monitor
- * (a watcher Claude Code runs and reads), or anything else the harness names.
+ * (a watcher Claude Code runs and reads), or anything else the harness names — or `scheduled`, a
+ * scheduled bash run the gateway itself is making for the conversation (daemon/schedule-service.ts).
  */
-export type BackgroundTaskKind = 'agent' | 'workflow' | 'command' | 'monitor' | 'unknown';
+export type BackgroundTaskKind = 'agent' | 'workflow' | 'command' | 'monitor' | 'unknown' | 'scheduled';
+
+/** Who reported a topic's background tasks: its agent's harness, or the gateway's scheduled runs. */
+export type BackgroundTaskSource = 'agent' | 'schedule';
 
 /** claude-agent-acp's own task states (`AsyncTaskState`, 0.81.0 acp-subagents.d.ts). */
 export type BackgroundTaskState = 'running' | 'paused' | 'completed' | 'failed' | 'stopped';
@@ -1189,6 +1193,8 @@ export interface BackgroundTask {
   endedAt?: number;
   /** Epoch ms of the last word from it (spawn, progress or state). */
   lastAt: number;
+  /** How long it may run before it is cut off (a scheduled run's timeout), when there is a limit. */
+  limitMs?: number;
   totalTokens?: number;
   toolUses?: number;
   lastToolName?: string;

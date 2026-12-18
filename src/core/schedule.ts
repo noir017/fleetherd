@@ -1602,7 +1602,7 @@ export function taskWakeCapText(task: ScheduleTask, locale: Locale = 'en'): stri
  * on every row. `detail` adds what it does and where, for `schedule show`; `here` marks the tasks
  * the asking conversation registered or runs in.
  */
-export function taskView(task: ScheduleTask, now: number, opts: { detail?: boolean; here?: string } = {}) {
+export function taskView(task: ScheduleTask, now: number, opts: { detail?: boolean; here?: string; runningSince?: number } = {}) {
   const tz = task.when.tz;
   const next = nextRunOf(task, now);
   const view = {
@@ -1611,6 +1611,7 @@ export function taskView(task: ScheduleTask, now: number, opts: { detail?: boole
     tags: task.tags?.join(', ') ?? '',
     priority: task.priority ?? 0,
     state: task.state,
+    running: opts.runningSince !== undefined ? runningText(task, opts.runningSince, now) : '',
     when: describeWhen(task.when, true),
     next: next !== undefined ? formatInZone(next, tz) : '',
     runs: describeRun(task.run),
@@ -1630,6 +1631,12 @@ export function taskView(task: ScheduleTask, now: number, opts: { detail?: boole
     // each with the conversation its output went to. Kept off `list`, which stays one row a task.
     ...(task.history?.length ? { history: task.history.map((r) => runView(r, tz)) } : {}),
   };
+}
+
+/** A run going now, as `list`, `show` and `log` say it: since when, how long so far, and a bash run's limit. */
+export function runningText(task: ScheduleTask, since: number, now: number): string {
+  const limit = task.run.kind === 'bash' ? `, times out at ${formatDuration(task.run.timeoutMs)}` : '';
+  return `since ${formatInZone(since, task.when.tz)}, ${formatDuration(Math.max(0, now - since))} so far${limit}`;
 }
 
 function taskDetailFields(task: ScheduleTask) {

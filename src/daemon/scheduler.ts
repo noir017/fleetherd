@@ -65,8 +65,8 @@ export const ERROR_LIMIT = 200;
 
 export class Scheduler {
   private cancelTimer: (() => void) | null = null;
-  /** Task id → the abort for its run in flight. One run per task at a time. */
-  private running = new Map<string, AbortController>();
+  /** Task id → its run in flight: the abort, and when it started. One run per task at a time. */
+  private running = new Map<string, { abort: AbortController; startedAt: number }>();
   private stopped = false;
 
   constructor(
@@ -87,7 +87,7 @@ export class Scheduler {
     this.stopped = true;
     this.cancelTimer?.();
     this.cancelTimer = null;
-    for (const abort of this.running.values()) abort.abort();
+    for (const run of this.running.values()) run.abort.abort();
   }
 
   /**
@@ -123,6 +123,22 @@ export class Scheduler {
 
   isRunning(id: string): boolean {
     return this.running.has(id);
+  }
+
+  /** When the run of `id` in flight started; undefined when none is. */
+  runningSince(id: string): number | undefined {
+    return this.running.get(id)?.startedAt;
+  }
+
+  /**
+   * Abort the run of `id` in flight, as shutdown does for all of them; false when none is. Its
+   * outcome is the executor's to say, as for any run (ScheduleService.stopRun says it was stopped).
+   */
+  abortRun(id: string): boolean {
+    const run = this.running.get(id);
+    if (!run) return false;
+    run.abort.abort();
+    return true;
   }
 
   add(task: ScheduleTask): void {
@@ -276,10 +292,10 @@ export class Scheduler {
 
   private async execute(task: ScheduleTask, planned: number, opts: { manual: boolean }): Promise<ScheduleRunRecord | undefined> {
     const abort = new AbortController();
-    this.running.set(task.id, abort);
+    const started = this.clock.now();
+    this.running.set(task.id, { abort, startedAt: started });
     // Written before the run so a crash mid-run does not make it again (see the file header).
     if (!opts.manual) this.store.put({ ...task, lastPlannedAt: planned });
-    const started = this.clock.now();
     console.log(`[schedule] #${task.id} "${task.name}" running${opts.manual ? ' (run now)' : ''}`);
     let result: ScheduleRunResult;
     try {

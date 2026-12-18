@@ -93,6 +93,26 @@ describe('features/schedules helpers', () => {
     expect(flat.ended?.items.map((x) => x.id)).toEqual(['e1']);
   });
 
+  it('puts one-time background commands, running or ended, in a folded group of their own before Ended', () => {
+    const bg = { kind: 'bash' as const, agent: undefined, at: 1700000000000, wakeOn: 'any' };
+    const tasks = [
+      makeTask({ id: 'a1', tags: ['ci'] }),
+      makeTask({ id: 'g1', ...bg, running: true }),
+      makeTask({ id: 'g2', ...bg, state: 'done', failStreak: 1, recent: ['failed'] }),
+      // A waking task on a schedule is a task someone keeps; a one-time one that wakes nobody is too.
+      makeTask({ id: 'w1', kind: 'bash', agent: undefined, cron: '*/5 * * * *', wakeOn: 'nonzero' }),
+      makeTask({ id: 'o1', kind: 'bash', agent: undefined, at: 1700000000000, state: 'done' }),
+    ];
+    for (const by of ['tag', 'none'] as const) {
+      const res = groupTasks(tasks, by);
+      expect(res.background).toMatchObject({ key: 'background', label: 'Background commands', indexKey: '#', folded: true, ended: false, failing: 1 });
+      expect(res.background?.items.map((x) => x.id)).toEqual(['g1', 'g2']);
+      expect(res.ended?.items.map((x) => x.id)).toEqual(['o1']);
+      expect([...res.flat, ...res.groups.flatMap((g) => g.items)].map((x) => x.id)).toEqual(['a1', 'w1']);
+    }
+    expect(groupTasks(tasks.slice(0, 1), 'tag').background).toBeNull();
+  });
+
   it('orders tag groups the way the index bar reads them, Han tags under their pinyin initial and tail groups under #', () => {
     const tasks = [
       makeTask({ id: 'z', tags: ['zeta'] }),

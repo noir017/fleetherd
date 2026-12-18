@@ -83,7 +83,7 @@ describe('webui page: background tasks', () => {
     await h.click('#subagents [data-sat="t:m1"]');
     await tick();
     expect(face(tray(h).querySelector('[data-sat-k="t:m1"] .bt-note'))).toBe('No output file for this one.');
-    expect(h.calls.filter((c) => c.path === 'api/tasks/output')).toHaveLength(3);
+    expect(h.calls.filter((c) => c.path === 'api/tasks/output')).toHaveLength(2);
   });
 
   it('follows the state the room pushes: one that ends is counted out, all ended folds to a count', async () => {
@@ -108,6 +108,45 @@ describe('webui page: background tasks', () => {
     expect(face(row?.querySelector('.sa-h'))).toMatch(/^\[subagent\]back end1 tool · 1m 0\ds · 2\.0k tokensRunning\[chevronDown\]$/);
     expect(row?.querySelector('[data-bt-stop="a1"]')).not.toBeNull();
     expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
+  });
+
+  it('draws a scheduled run as one row with its limit, a Stop, and where its output will go', async () => {
+    const run = task('schedule:a1', {
+      kind: 'scheduled',
+      name: 'nightly build',
+      limitMs: 3_600_000,
+      hasOutput: false,
+      summary: '#a1 · box · make release',
+    });
+    const h = await open({ replies: { 'api/tasks/stop': { ok: true, stopped: true } } });
+    await h.emit(sync(T, [], [T], { bgtasks: { tasks: [run], settled: [] } }));
+    await tick();
+    expect(face(head(h))).toBe('1 running[chevronDown]');
+    await h.click('#subagents .sat-h');
+    const row = tray(h).querySelector('[data-sat-k="t:schedule:a1"]');
+    expect(face(row?.querySelector('.sa-n'))).toBe('nightly build');
+    expect(row?.querySelector('.ic-clock')).not.toBeNull();
+    expect(face(row?.querySelector('.sa-m'))).toMatch(/^scheduled task · 1m 0\ds \/ 1h 00m$/);
+
+    await h.click('#subagents [data-sat="t:schedule:a1"]');
+    await tick();
+    expect(face(row?.querySelector('.bt-sum'))).toBe('#a1 · box · make release');
+    expect(face(row?.querySelector('.bt-note'))).toBe('Its output is posted in this conversation when it ends.');
+    expect(h.calls.filter((c) => c.path === 'api/tasks/output')).toHaveLength(0);
+
+    await h.click('#subagents [data-bt-stop="schedule:a1"]');
+    await tick();
+    expect(h.calls.filter((c) => c.path === 'api/tasks/stop').map((c) => c.body)).toEqual([{ topic: T, task: 'schedule:a1' }]);
+
+    // Ended, it says what became of the output, and no longer counts toward its limit.
+    await h.emit({ t: 'bgtasks', tasks: { tasks: [], settled: [{ ...run, state: 'stopped', endedAt: NOW, stoppable: false }] } });
+    await tick();
+    const ended = tray(h).querySelector('[data-sat-k="t:schedule:a1"]');
+    expect(face(ended?.querySelector('.bt-note'))).toBe('Stopped before it ended; nothing was posted.');
+    expect(face(ended?.querySelector('.sa-m'))).toMatch(/^scheduled task · 1m 0\ds$/);
+    await h.emit({ t: 'bgtasks', tasks: { tasks: [], settled: [{ ...run, state: 'completed', endedAt: NOW, stoppable: false }] } });
+    await tick();
+    expect(face(tray(h).querySelector('[data-sat-k="t:schedule:a1"] .bt-note'))).toBe('Its output was posted in this conversation.');
   });
 
   it('marks a topic whose agent has background work and no turn with a pulse and how many', async () => {

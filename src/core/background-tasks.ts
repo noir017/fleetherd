@@ -86,6 +86,8 @@ export function holdsWork(kind: BackgroundTaskKind, command: string | undefined)
     case 'command':
       return isSleepTimer(command);
     case 'monitor':
+    // The gateway's own run, not the harness's: a restart counts it apart (Scheduler.inFlightBash).
+    case 'scheduled':
       return false;
     default: {
       const _exhaustive: never = kind;
