@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A new web UI topic getting its id no longer redraws the page under you.** 3.94.0 opens a new
+  topic in the background, but when the gateway answered, the page switched to the topic as if you
+  had picked it: the agent list and folders were drawn again (a click on them landed on nothing, a
+  folder being listed was lost), the status bar flashed *connecting*, a menu you had opened closed,
+  a tab you had moved to was brought back behind the new topic, the topic list was rebuilt (a tap on
+  any row could be lost), and on a computer the cursor was moved into the message box — so the rest
+  of what you were typing in the topic search went into the message instead. Now the page only
+  records the id: nothing on screen changes, focus and what you type stay where they are, and the
+  list keeps every row that did not change.
+
 ## [3.94.0] - 2026-12-18
 
 ### Changed

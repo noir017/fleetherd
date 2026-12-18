@@ -218,6 +218,14 @@ export class TopicEditorPanel implements TopicEditorHandle {
     this.refreshHeader();
   }
 
+  adoptTopicId(id: string): void {
+    if (this._disposed || this._topicId || !id) return;
+    this._topicId = id;
+    this.els.root.dataset.topicId = id;
+    this._transcript?.banners.adoptTopic(id);
+    this.refreshHeader();
+  }
+
   refreshHeader(): void {
     if (this._disposed) return;
     const topic = this._topicId ? this._deps.getTopicInfo(this._topicId) : undefined;

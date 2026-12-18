@@ -219,7 +219,14 @@ export interface BannersController extends Disposable {
   clearSyncing(): void;
   getSyncingEl(): HTMLElement | null;
   resetForTopicSwitch(): void;
+  /** The new topic on screen was given its id: the launcher drawn for it is that topic's. */
+  adoptTopic(id: string): void;
   refreshI18n(): void;
+}
+
+/** What the launcher draws from a choice, whatever order its fields came in: equal means nothing to redraw. */
+function launchSig(launch: LaunchChoice): string {
+  return JSON.stringify([launch.current, Boolean(launch.agentChosen), Boolean(launch.cwdChosen), launch.groups]);
 }
 
 class BannersControllerImpl implements BannersController {
@@ -349,7 +356,7 @@ class BannersControllerImpl implements BannersController {
   syncLaunch(want: boolean): void {
     const launch = this._deps.getLaunch();
     const active = want && Boolean(launch);
-    const s = active ? JSON.stringify(launch) + this._offlineSig : '';
+    const s = active && launch ? launchSig(launch) + this._offlineSig : '';
     if (s === this._launchSig && active === Boolean(this._launchEl)) return;
     const topicId = this._deps.getTopic();
     const sameTopic = active && topicId === this._launchFoldTopic;
@@ -441,7 +448,7 @@ class BannersControllerImpl implements BannersController {
     const choiceAgent = this._launchEl.querySelector('.launch-choice-agent');
     if (choiceAgent) choiceAgent.textContent = agentId;
     const launch = this._deps.getLaunch();
-    if (launch) this._launchSig = JSON.stringify(launch) + this._offlineSig;
+    if (launch) this._launchSig = launchSig(launch) + this._offlineSig;
     if (opts?.fold !== undefined) {
       this._agentsFolded = opts.fold;
       this._syncLaunchFoldDom();
@@ -483,7 +490,7 @@ class BannersControllerImpl implements BannersController {
     this._launchCwd = cwd;
     if (opts?.fold !== undefined) this._wdFolded = opts.fold;
     const launch = this._deps.getLaunch();
-    if (launch) this._launchSig = JSON.stringify(launch) + this._offlineSig;
+    if (launch) this._launchSig = launchSig(launch) + this._offlineSig;
     if (this._launchWorkdir) {
       this._launchWorkdir = withCurrentWorkdir(this._launchWorkdir, cwd);
       const host = this._launchEl.querySelector<HTMLElement>('.launch-wd');
@@ -667,6 +674,10 @@ class BannersControllerImpl implements BannersController {
     this._launchCwd = '';
     this._dividerEl = null;
     this._syncingEl = null;
+  }
+
+  adoptTopic(id: string): void {
+    if (this._launchEl && !this._launchFoldTopic) this._launchFoldTopic = id;
   }
 
   refreshI18n(): void {

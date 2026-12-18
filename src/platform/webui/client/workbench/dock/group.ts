@@ -346,7 +346,8 @@ export class EditorGroup implements Disposable {
       if (options.activate !== false) {
         this.setActivePanel(existing.id, true);
         if (retitled) this._renderHeader();
-      } else {
+      } else if (retitled || options.dirty !== undefined || options.badge !== undefined) {
+        // Rebuilt only for a change: a strip redrawn for nothing loses a tab being pressed or dragged.
         this._renderHeader();
       }
       return existing.ref;

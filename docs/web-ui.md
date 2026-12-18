@@ -249,8 +249,10 @@ once, with its row at the top of the list; the topic is opened on the gateway in
 meanwhile. An agent or folder picked before it is open goes to it before anything else does, and a
 message sent by then shows at once and goes out as soon as the topic exists. You can start several
 new topics: each keeps its own text, agent and folder, the agent and folder on the gateway and the
-text in this browser. If the gateway cannot open one, its row says so; send again or tap the row to
-try again, or throw it away with **Discard** in the row's menu. A new topic you leave with nothing
+text in this browser. The topic being opened changes nothing you are doing: what you are typing,
+the agent list and the folder you are in, a menu you opened and the tab in front stay as they are.
+If the gateway cannot open one, its row says so; send again or tap the row to try again, or throw it
+away with **Discard** in the row's menu. A new topic you leave with nothing
 in it — nothing typed, no agent or folder picked, no message — is deleted, and **+** while one is in
 front adds nothing.
 

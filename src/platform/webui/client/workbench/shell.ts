@@ -112,6 +112,8 @@ export interface OpenEditorRequest extends OpenEditorOptions {
   readonly id?: string;
   /** Leave a phone's drawers as they are: what changed is not something the person just asked for. */
   readonly keepDrawers?: boolean;
+  /** `false`: an editor already open takes the input where it is, not brought forward (`AddPanelOptions`). */
+  readonly activate?: boolean;
 }
 
 export interface SideActivity {
@@ -1450,6 +1452,7 @@ export class WorkbenchShell implements Disposable {
       title: editor.title(input),
       params: input,
       position: opts?.position ?? { group: activeGroup },
+      ...(opts?.activate === false ? { activate: false } : {}),
     });
     if (!opts?.keepDrawers) this.closeMobileDrawers();
     return ref;
