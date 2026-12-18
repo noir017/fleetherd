@@ -187,6 +187,11 @@ export interface TopicEditorHandle extends TopicPanelComponent {
   readonly composer: ComposerController | null;
   getTopicId(): string;
   getPanelId(): string | undefined;
+  /**
+   * The new topic this editor shows (no id yet) is the topic `id` now: only what it belongs to
+   * changes — the box, a menu left open and the launcher are left as they are. `update()` is a switch.
+   */
+  adoptTopicId(id: string): void;
   refreshHeader(): void;
   setStreamState(state: TopicStreamState): void;
   openTitleMenu(): void;

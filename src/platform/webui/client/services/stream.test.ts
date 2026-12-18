@@ -186,6 +186,49 @@ describe('services/stream', () => {
     client.dispose();
   });
 
+  it('follows other topics without a word to the page while the stream is up, and speaks once one fails', () => {
+    const sources: FakeEventSource[] = [];
+    let topics = ['a1'];
+    const said: string[] = [];
+    const client = createStreamClient({
+      getTopic: () => topics[0] || '',
+      getTopics: () => topics,
+      isLoggedOut: () => false,
+      getBuild: () => 'v1',
+      onBeforeConnect: () => said.push('connecting'),
+      onOpen: ({ quiet }) => said.push(quiet ? 'open quietly' : 'open'),
+      onReconnecting: () => said.push('reconnecting'),
+      createEventSource: (url) => {
+        const es = new FakeEventSource(url);
+        sources.push(es);
+        return es;
+      },
+    });
+    client.connect();
+    sources[0]!.emitOpen();
+    expect(said).toEqual(['connecting', 'open']);
+
+    topics = ['b2'];
+    client.retarget();
+    expect(sources[0]!.closed).toBe(true);
+    expect(sources[1]?.url).toBe('api/events?t=b2');
+    sources[1]!.emitOpen();
+    expect(said).toEqual(['connecting', 'open']);
+
+    // A browser retry after a drop is the page's to know about, and so is the stream coming back.
+    topics = ['c3'];
+    client.retarget();
+    sources[2]!.emitError(0);
+    sources[2]!.emitOpen();
+    expect(said).toEqual(['connecting', 'open', 'reconnecting', 'open quietly']);
+
+    // Down already: it connects as a quiet reconnect would.
+    sources[2]!.close();
+    client.retarget(true);
+    expect(said.at(-1)).toBe('connecting');
+    client.dispose();
+  });
+
   describe('a stream that does not open', () => {
     const page = (): { doc: Document; win: Window; setVisible: (v: boolean) => void } => {
       const doc = new EventTarget() as EventTarget & { visibilityState: string };

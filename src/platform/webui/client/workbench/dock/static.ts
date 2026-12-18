@@ -155,7 +155,7 @@ export class StaticDockEngine implements DockEngine {
       existing.params = o.params;
       existing.title = o.title;
       existing.component.update?.(o.params);
-      this._focusPanel(existing.id);
+      if (o.activate !== false) this._focusPanel(existing.id);
       return existing.ref;
     }
 

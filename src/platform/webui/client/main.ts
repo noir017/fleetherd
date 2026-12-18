@@ -325,25 +325,20 @@ function markVisibleTopicsRead(rt: AppRuntime): void {
   rt.readsService.reportSeen();
 }
 
-/**
- * `background`: the id came for what is already on screen, so a phone's drawer stays as it is and
- * someone typing in the box goes on typing.
- */
-function ensureTopicEditorOpen(rt: AppRuntime, topicId: string, background = false): void {
+function ensureTopicEditorOpen(rt: AppRuntime, topicId: string): void {
   const panel = rt.shell.dock.getPanel(MAIN_PANEL_ID);
   const session = mainSession(rt.state);
   const existing = session?.editor ?? null;
   if (panel && existing) {
-    const typing = background && document.activeElement === existing.els.input;
     if (existing.getTopicId() !== topicId) {
-      rt.shell.editors.open('topic', { topicId }, { id: MAIN_PANEL_ID, keepDrawers: background });
+      rt.shell.editors.open('topic', { topicId }, { id: MAIN_PANEL_ID });
     } else if (rt.shell.getMode() !== 'mobile' || rt.shell.dock.getActiveGroupPanel() !== MAIN_PANEL_ID) {
       existing.update?.({ topicId });
       panel.focus();
     } else {
       existing.update?.({ topicId });
     }
-    if (rt.shell.getMode() === 'mobile' && document.activeElement === existing.els.input && !typing) {
+    if (rt.shell.getMode() === 'mobile' && document.activeElement === existing.els.input) {
       existing.els.input.blur();
     }
     return;
@@ -574,8 +569,6 @@ function enterSession(
 interface SwitchTopicOptions {
   readonly fresh?: boolean;
   readonly alreadyLeft?: boolean;
-  /** A draft given its id: nothing the person did, so focus and a phone's drawer stay put. */
-  readonly background?: boolean;
   readonly launch?: LaunchChoice;
   readonly workdir?: WorkdirScreen;
 }
@@ -620,7 +613,7 @@ function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): voi
   if (prev !== id) {
     if (session) resetSessionView(session, id);
     history.replaceState(null, '', currentTopicUrl(id));
-    ensureTopicEditorOpen(rt, id, opts?.background);
+    ensureTopicEditorOpen(rt, id);
     const activeMain = mainSession(rt.state);
     rt.readsService.markTopicFromList(id, rt.state.topics);
     rt.readsService.reportSeen();
@@ -636,7 +629,7 @@ function switchTopic(rt: AppRuntime, id: string, opts?: SwitchTopicOptions): voi
     const active = topicById(rt.state, id);
     rt.events.emit('topic.active', { id, topic: active as unknown as TopicInfo | undefined });
   }
-  if (!opts?.background) closeMobileSidebar(rt);
+  closeMobileSidebar(rt);
 }
 
 interface CreateTopicResponse {
@@ -662,9 +655,13 @@ function beginCreateTopicView(rt: AppRuntime, prevTopic: string): void {
 }
 
 function prependCreatedTopic(rt: AppRuntime, topic: Topic | undefined): void {
-  if (!topic || rt.state.topics.some((t) => t.id === topic.id)) return;
+  if (listCreatedTopic(rt, topic)) rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
+}
+
+function listCreatedTopic(rt: AppRuntime, topic: Topic | undefined): boolean {
+  if (!topic || rt.state.topics.some((t) => t.id === topic.id)) return false;
   rt.state.topics = [topic, ...rt.state.topics];
-  rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
+  return true;
 }
 
 function restoreAfterCreateFailure(rt: AppRuntime, prevTopic: string, message?: string): void {
@@ -1020,10 +1017,12 @@ async function settleDraftTopic(
     return;
   }
   rt.state.freshTopics.add(id);
-  prependCreatedTopic(rt, data.topic);
+  // Listed, adopted, then painted once: the draft's row becomes the topic's in a single paint.
+  listCreatedTopic(rt, data.topic);
   const session = draftSession(rt.state, pending);
   if (session) adoptDraftTopic(rt, session, id, data, pending);
   else mainSession(rt.state)?.editor?.composer?.moveDraft(pending.key, id);
+  paintTopicList(rt);
 }
 
 /**
@@ -1067,7 +1066,12 @@ function adoptedLaunch(
   return workdir ? { launch, workdir } : { launch };
 }
 
-/** The draft is the topic `id` now: the editor switches to it with the launcher as it was. */
+/**
+ * The draft on screen is the topic `id` now, and nothing the person sees or is doing changes: the
+ * launcher, the box (its text, caret and focus), a menu left open and the tab in front stay as
+ * they are. Only what they belong to moves to the id, and the stream follows it unannounced. Not
+ * `switchTopic`: that clears the transcript, reloads the box and brings the editor forward.
+ */
 function adoptDraftTopic(
   rt: AppRuntime,
   session: TopicEditorSession,
@@ -1075,18 +1079,58 @@ function adoptDraftTopic(
   data: CreateTopicResponse,
   pending: PendingTopic,
 ): void {
+  const editor = session.editor;
   const seeded = adoptedLaunch(session, data, pending);
-  const composer = session.editor?.composer;
-  // What is typed is the new topic's draft (the editor loads it on the switch).
-  composer?.stashDraft(id);
-  composer?.forgetTopic(pending.key);
-  switchTopic(rt, id, { fresh: true, alreadyLeft: true, background: true, ...seeded });
-  const launch = seeded.launch;
-  // It was just opened empty: nothing for a sync to tell first, and the status line stays as it was.
+  // The box is the draft's text: a copy kept under the key would only come back over it later.
+  editor?.composer?.forgetTopic(pending.key);
+  session.topicId = id;
+  session.pending = null;
   session.synced = true;
-  if (!launch) session.editor?.transcript?.banners.clearSkeleton();
-  session.editor?.status?.carryDraft(id);
-  session.editor?.status?.paintStatus();
+  session.entering = false;
+  editor?.adoptTopicId(id);
+  rt.shell.editors.open('topic', { topicId: id }, { id: session.panelId, activate: false, keepDrawers: true });
+  adoptLaunch(rt, session, id, seeded, Boolean(pending.agent || pending.cwd));
+  editor?.status?.carryDraft(id);
+  editor?.status?.paintStatus();
+  if (session.panelId === MAIN_PANEL_ID) history.replaceState(history.state, '', currentTopicUrl(id));
+  if (focusedSession(rt.state) === session) {
+    rt.state.topic = id;
+    rt.readsService.markTopicFromList(id, rt.state.topics);
+    rt.readsService.reportSeen();
+    rt.events.emit('topic.active', { id, topic: topicById(rt.state, id) as unknown as TopicInfo | undefined });
+  }
+  rt.streamClient.clearLastEventId(id);
+  rt.streamClient.retarget(rt.state.sessions.size > 1);
+}
+
+/**
+ * The adopted topic's launcher: the one on screen, redrawn only if the gateway's answer differs from
+ * it (a refused choice, a list changed meanwhile); drawn now if only placeholders were up.
+ */
+function adoptLaunch(
+  rt: AppRuntime,
+  session: TopicEditorSession,
+  id: string,
+  seeded: { launch?: LaunchChoice; workdir?: WorkdirScreen },
+  chosen: boolean,
+): void {
+  const banners = session.editor?.transcript?.banners;
+  if (!seeded.launch) {
+    banners?.clearSkeleton();
+    return;
+  }
+  session.launch = seeded.launch;
+  if (chosen) {
+    // What the page chose is what a sync of the topic keeps (mergeSyncLaunch).
+    session.launchSetupTopic = id;
+    session.launchSetupSeq = Math.max(1, session.launchSetupSeq);
+  }
+  if (!banners?.hasLaunch() && seeded.workdir) {
+    cacheWorkdirScreen(rt.state, seeded.workdir);
+    session.seedWorkdir = seeded.workdir;
+  }
+  // Not over a message already sent from it (`holdSend`): the launcher only tops an empty topic.
+  banners?.syncEmptyNote();
 }
 
 /** The draft's first send: shown at once (`holdSend`), sent once its topic is open. */
@@ -1221,6 +1265,14 @@ function cacheWorkdirScreen(state: AppState, screen: WorkdirScreen, isRoot = fal
   state.launchCache.putScreen(screen, isRoot);
 }
 
+/**
+ * An answer about `tid` still has its view: that topic — or, asked from a new topic (`tid` ''), the
+ * same one since given its id, which keeps the view (`adoptDraftTopic` leaves `enterToken`).
+ */
+function answersFor(session: TopicEditorSession, tid: string, token: number): boolean {
+  return session.topicId === tid || (!tid && token === session.enterToken);
+}
+
 /** A folder listing for the launcher; `tid` '' is a draft, whose folders are asked for by agent alone. */
 function loadLaunchWorkdirs(
   rt: AppRuntime,
@@ -1240,7 +1292,7 @@ function loadLaunchWorkdirs(
   if (opts?.dir) params.set('dir', opts.dir);
   if (opts?.atRoot) params.set('root', '1');
   if (opts?.refresh) params.set('refresh', '1');
-  const here = (): boolean => seq === session.launchWdSeq && token === session.enterToken && session.topicId === tid;
+  const here = (): boolean => seq === session.launchWdSeq && token === session.enterToken && answersFor(session, tid, token);
   void fetch(`api/topics/workdirs?${params.toString()}`, { credentials: 'same-origin' })
     .then((r) => (r.ok ? (r.json() as Promise<WorkdirScreen>) : null))
     .then((screen) => {
@@ -1515,6 +1567,7 @@ function createTopicWorkdir(
 ): void {
   if (!tid && !isDraft(session)) return;
   const seq = req.mode === 'launch' ? ++session.launchWdSeq : 0;
+  const token = session.enterToken;
   setMkdirBusy(req.picker, true);
   const body = { ...(tid ? { topic: tid } : {}), agent: req.agentId, dir: req.dir, name: req.name };
   void post('api/topics/workdirs/mkdir', body, 1)
@@ -1525,7 +1578,7 @@ function createTopicWorkdir(
         .then((j: { ok?: boolean; path?: string; screen?: WorkdirScreen; error?: string }) => ({ r, j })),
     )
     .then(({ r, j }) => {
-      if (session.topicId !== tid) return;
+      if (!answersFor(session, tid, token)) return;
       if (req.mode === 'launch' && seq !== session.launchWdSeq) return;
       if (!r.ok || !j.ok) {
         setMkdirBusy(req.picker, false, j.error || tr('common.networkError'));
@@ -1546,7 +1599,7 @@ function createTopicWorkdir(
       req.picker.querySelector<HTMLButtonElement>('button.wd-refresh')?.click();
     })
     .catch(() => {
-      if (session.topicId !== tid) return;
+      if (!answersFor(session, tid, token)) return;
       if (req.mode === 'launch' && seq !== session.launchWdSeq) return;
       setMkdirBusy(req.picker, false, tr('common.networkError'));
       req.picker.querySelector<HTMLInputElement>('.wd-mkdir-input')?.focus();

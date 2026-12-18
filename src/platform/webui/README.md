@@ -205,10 +205,19 @@ or folder picked meanwhile is only remembered, and given to the topic with `api/
 it is shown or sent to (`applyLateChoices`). A first send before the id shows the message as sending
 and clears the box (`holdSend`), sends it once the id is in (`releaseHeld`) or gives it back on a
 refusal (`restoreHeld`); a status switch waits for the id too (`TopicStatusDeps.openDraft`). Once the
-id is in, the draft on screen becomes the topic without a redraw of what the person sees
-(`adoptDraftTopic`, `switchTopic` with `background`: a phone's drawer stays open and the box keeps its
-focus); a draft left for another topic keeps its row, and what was typed in it moves to the id
-(`moveDraft`). A refused open marks the row (`failed`), and the next send or a tap on the row tries
+id is in, the draft on screen becomes the topic *in place* (`adoptDraftTopic`) — never through
+`switchTopic`, which clears the transcript, reloads the box, closes menus and brings the editor
+forward, all of it under whatever the person is doing at that moment. Only what things belong to
+changes: the session's and the editor's id (`adoptTopicId`, not `update()`), the dock panel's params
+(`editors.open` with `activate: false`: neither brought forward nor focused), the launcher's topic
+(`banners.adoptTopic`, so a later redraw keeps its folds and folders), the address. The launcher is
+redrawn only if the gateway's answer differs from it (`launchSig` ignores field order, so a sync that
+says the same thing changes nothing). The stream follows the id with `StreamClient.retarget`, which
+tells the page nothing — no `stream.state`, no skeleton, no focus — unless the new stream fails. A
+folder listing or a folder made from the draft and answered after the id lands in the topic
+(`answersFor`: same `enterToken`). The list keeps every row element whose markup did not change
+(`applyRenderedList`), so the draft's row is the only one rebuilt. A draft left for another topic
+keeps its row, and what was typed in it moves to the id (`moveDraft`). A refused open marks the row (`failed`), and the next send or a tap on the row tries
 again. Until the id is in, the launcher works without a topic: folders are listed by agent
 (`/api/topics/workdirs` without `t`), a folder made the same way, and the status line peeks at the
 picked agent (`/api/options?peek=1&agent=`). The stream stays on the topic left so the list keeps

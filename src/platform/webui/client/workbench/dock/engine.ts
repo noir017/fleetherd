@@ -792,7 +792,7 @@ export class DynamicDockEngine implements DockEngine {
       partPanel.title = o.title;
       partPanel.params = o.params;
       partPanel.component.update?.(o.params);
-      this._focusPartPanel(partPanel.id);
+      if (o.activate !== false) this._focusPartPanel(partPanel.id);
       return partPanel.ref;
     }
 
@@ -801,14 +801,19 @@ export class DynamicDockEngine implements DockEngine {
     const group = this._gridView.getGroup(groupId);
     if (!group) return undefined;
 
+    const activate = o.activate !== false;
     const ref = group.addPanel({
       id: o.id,
       componentName: o.component,
       component: undefined as unknown as PanelComponent,
       title: o.title,
       params: o.params,
-      activate: true,
+      activate,
     });
+    if (!activate) {
+      this._emitLayoutChange();
+      return ref;
+    }
     this._gridView.setActiveGroup(groupId);
     this._setActivePanel(ref);
     this._syncActiveTopicFromPanel(ref, group);

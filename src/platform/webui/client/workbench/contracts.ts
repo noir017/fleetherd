@@ -56,6 +56,8 @@ export interface AddPanelOptions {
   readonly title: string;
   readonly params?: unknown;
   readonly position?: PanelPosition;
+  /** `false`: a panel already open takes the params where it is, neither brought forward nor focused. */
+  readonly activate?: boolean;
 }
 
 export interface PartLayoutState {

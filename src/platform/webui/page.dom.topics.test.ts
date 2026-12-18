@@ -718,7 +718,8 @@ describe('webui page: choosing an agent for a new topic', () => {
     };
     const h = await open({
       url: 'http://localhost:8787/?t=a1b2c3d4',
-      held: { 'api/launch': launchGate },
+      // The topic is still being opened throughout: a second + while it is adds nothing.
+      held: { 'api/launch': launchGate, 'api/topics': new Promise<void>(() => {}) },
       replies: { 'api/launch': { agents, roots: [seededWd], age: 0 } },
     });
     await h.emit(sync('a1b2c3d4', [message('w1', '<p>old</p>')], ['a1b2c3d4']));
@@ -739,7 +740,7 @@ describe('webui page: choosing an agent for a new topic', () => {
     expect(h.skeletons()).toBe(0);
     expect(launchEl!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing')).toBe('/work');
     expect(h.calls.filter((c) => c.path.startsWith('api/topics'))).toHaveLength(1);
-    // The server gave it no id (nothing answers here), so the stream is still on the topic left.
+    // The server has given it no id yet, so the stream is still on the topic left.
     expect(h.live().url).toContain('t=a1b2c3d4');
   });
 

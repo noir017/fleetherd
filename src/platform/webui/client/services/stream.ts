@@ -123,6 +123,12 @@ export interface StreamClientDeps {
 export interface StreamClient extends Disposable {
   readonly onEvent: Event<StreamEventPayload>;
   connect(resume?: boolean, quiet?: boolean): void;
+  /**
+   * Follow the topics `getTopics` names now, while the stream is up: the page hears nothing of the
+   * new stream (no `onBeforeConnect`, no `onOpen`) unless it fails. A stream that is down connects
+   * as `connect(resume, true)` does.
+   */
+  retarget(resume?: boolean): void;
   close(): void;
   reconnectLater(): void;
   resumeStream(force?: boolean): void;
@@ -336,13 +342,23 @@ class StreamClientImpl implements StreamClient {
   }
 
   connect(resume = false, quiet = false): void {
+    this._open(resume, quiet, false);
+  }
+
+  retarget(resume = false): void {
+    this._open(resume, true, this.isOpen() && this._retryTimer === undefined);
+  }
+
+  private _open(resume: boolean, quiet: boolean, silent: boolean): void {
     if (this._stream) this._stream.close();
     this._clearRetryTimer();
     this._parked = false;
     this._lastActivityAt = this._now();
-    this._deps.onBeforeConnect?.();
+    if (!silent) this._deps.onBeforeConnect?.();
     const es = this._createES(this._eventsUrl(resume));
     this._stream = es;
+    // Unsaid only while nothing goes wrong: once the page has been told of a failure, it is told the stream is back.
+    let unsaid = silent;
 
     es.onmessage = (e: MessageEvent) => this._handleMessage(es, e);
     es.addEventListener?.('ping', () => {
@@ -355,11 +371,13 @@ class StreamClientImpl implements StreamClient {
       this._openWaitMs = 0;
       this._return = null;
       this._clearOpenTimer();
-      this._deps.onOpen?.({ quiet });
+      if (!unsaid) this._deps.onOpen?.({ quiet });
+      unsaid = false;
       this._armWatchdog();
     };
     es.onerror = () => {
       if (es !== this._stream) return;
+      unsaid = false;
       if (es.readyState === 2) {
         this._clearOpenTimer();
         this._armWatchdog();

@@ -281,7 +281,6 @@ function groupKeyForRow(
 }
 
 interface RenderedTopicItem {
-  readonly key: string;
   readonly html: string;
 }
 
@@ -325,7 +324,7 @@ function renderTopicRowsHtml(
         currentGroup = nextGroup;
         const grpHtml = `<div class="wb-topics-grp" role="presentation">${text(tr(nextGroup))}</div>`;
         h += grpHtml;
-        items.push({ key: `grp:${nextGroup}`, html: grpHtml });
+        items.push({ html: grpHtml });
       }
     }
     const needs = needsYou(t, activeId);
@@ -344,7 +343,7 @@ function renderTopicRowsHtml(
       ctx,
     );
     h += rowHtml;
-    items.push({ key: `row:${t.id}`, html: rowHtml });
+    items.push({ html: rowHtml });
   }
   return {
     html: h || renderEmptyTopicsHtml(painted.filtering, tab),
@@ -495,7 +494,6 @@ class TopicsViewPanel implements TopicsViewInstance {
   private lastActSig = '';
   private lastFilterSig = '';
   private lastListHtml = '';
-  private lastRowKeys: string[] = [];
   private lastRowHtmls: string[] = [];
   private readonly patchTpl: HTMLTemplateElement;
 
@@ -692,31 +690,34 @@ class TopicsViewPanel implements TopicsViewInstance {
     this.topicRows.syncOpenMenu();
   }
 
+  /**
+   * Every row drawn as it was keeps its element, wherever it moved; only rows that changed are built.
+   * A row rebuilt under a press or a hover loses the tap, so a list rebuilt for one row (a new
+   * topic given its id, a row added) would cost the person whatever they were touching.
+   */
   private applyRenderedList(html: string, items: readonly RenderedTopicItem[]): void {
-    const canPatch =
-      items.length > 0 &&
-      items.length === this.lastRowKeys.length &&
-      this.listEl.children.length === items.length &&
-      items.every((it, idx) => it.key === this.lastRowKeys[idx]);
-    if (canPatch) {
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (!item || item.html === this.lastRowHtmls[i]) continue;
-        this.patchTpl.innerHTML = item.html;
-        const nextEl = this.patchTpl.content.firstElementChild;
-        const prevEl = this.listEl.children[i];
-        if (nextEl && prevEl) {
-          this.listEl.replaceChild(nextEl, prevEl);
-        }
-        this.lastRowHtmls[i] = item.html;
-      }
-      this.lastListHtml = html;
-      return;
+    const prev = Array.from(this.listEl.children);
+    if (!items.length || prev.length !== this.lastRowHtmls.length) {
+      this.listEl.innerHTML = html;
+    } else {
+      const kept = new Map<string, Element[]>();
+      prev.forEach((el, i) => {
+        const was = this.lastRowHtmls[i] ?? '';
+        kept.set(was, [...(kept.get(was) ?? []), el]);
+      });
+      const next = items.map((item) => kept.get(item.html)?.shift() ?? this.buildRow(item.html));
+      for (const left of kept.values()) for (const el of left) el.remove();
+      next.filter((el): el is Element => el !== null).forEach((el, i) => {
+        if (this.listEl.children[i] !== el) this.listEl.insertBefore(el, this.listEl.children[i] ?? null);
+      });
     }
-    this.listEl.innerHTML = html;
     this.lastListHtml = html;
-    this.lastRowKeys = items.map((it) => it.key);
     this.lastRowHtmls = items.map((it) => it.html);
+  }
+
+  private buildRow(html: string): Element | null {
+    this.patchTpl.innerHTML = html;
+    return this.patchTpl.content.firstElementChild;
   }
 
   refreshLocale(): void {
@@ -724,7 +725,6 @@ class TopicsViewPanel implements TopicsViewInstance {
     this.lastActSig = '';
     this.lastFilterSig = '';
     this.lastListHtml = '';
-    this.lastRowKeys = [];
     this.lastRowHtmls = [];
     this.mobileTitleEl.textContent = this.title();
     this.filterBar.refreshI18n(tr('sidebar.searchTopics'));

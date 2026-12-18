@@ -264,6 +264,82 @@ describe('webui page: the new-topic launcher cache', () => {
     expect(h2.el('topics').querySelector('[data-topic="c3d4e5f6"]')?.classList.contains('on')).toBe(true);
   });
 
+  it('turns a new topic into its topic where it stands: nothing on the page is drawn again or loses its place', async () => {
+    const create = gate();
+    const h = await warm({ width: 1280, height: 800, held: { 'api/topics': create.held }, replies: { 'api/topics': created('c3d4e5f6') } });
+    await h.click('[data-action-id="topics.new"]');
+    const shown = launch(h)!;
+    const card = shown.querySelector('.agent-card[data-agent="oc"]');
+    const other = h.el('topics').querySelector('[data-topic="a1b2c3d4"]');
+    const input = h.el('input') as HTMLTextAreaElement;
+    type(h, 'half a thought');
+    input.setSelectionRange(4, 4);
+    // The person is typing somewhere else when the id comes: the topic list's filter.
+    const filter = h.doc.querySelector<HTMLInputElement>('.fh-fb-q')!;
+    filter.focus();
+    const conn = () => h.doc.querySelector('[data-status-id="status.connection"]')?.getAttribute('data-state') ?? '';
+    const states: string[] = [];
+    new h.window.MutationObserver(() => states.push(conn())).observe(h.doc.body, { subtree: true, attributes: true, childList: true });
+
+    create.release();
+    await until('its stream', () => h.streams.some((s) => !s.closed && s.url.includes('c3d4e5f6')));
+    await tick();
+    expect(h.window.location.search).toContain('t=c3d4e5f6');
+    expect(h.el('topics').querySelector('[data-topic="c3d4e5f6"]')?.classList.contains('on')).toBe(true);
+    expect(launch(h)).toBe(shown);
+    expect(shown.querySelector('.agent-card[data-agent="oc"]')).toBe(card);
+    expect(h.el('topics').querySelector('[data-topic="a1b2c3d4"]')).toBe(other);
+    expect(h.doc.activeElement).toBe(filter);
+    expect(input.value).toBe('half a thought');
+    expect([input.selectionStart, input.selectionEnd]).toEqual([4, 4]);
+    expect(states).not.toContain('connecting');
+    expect(conn()).toBe('connected');
+
+    // The new topic's first sync says what the launcher already shows: it stays as it is.
+    await h.emit(sync('c3d4e5f6', [], ['c3d4e5f6', 'a1b2c3d4'], { agents }));
+    expect(launch(h)).toBe(shown);
+    expect(input.value).toBe('half a thought');
+  });
+
+  it('shows a folder asked for before the id came, in the topic it became', async () => {
+    const create = gate();
+    const listing = gate();
+    const sub = 'api/topics/workdirs?agent=cc&dir=%2Fwork%2Fsub-a';
+    const h = await warm({
+      held: { 'api/topics': create.held, [sub]: listing.held },
+      replies: { 'api/topics': created('c3d4e5f6'), [sub]: { ...wd('cc', '/work/sub-a', ['deep']), root: '/work' } },
+    });
+    await h.click('[data-action-id="topics.new"]');
+    await h.click('.launch-wd button[data-wd-browse="/work/sub-a"]');
+    create.release();
+    await until('the topic opened', () => h.window.location.search.includes('t=c3d4e5f6'));
+    listing.release();
+    await until('sub-a listed', () => launch(h)!.querySelector('.launch-wd .wd-picker')?.getAttribute('data-browsing') === '/work/sub-a');
+    expect(launch(h)!.querySelector('.launch-wd')?.classList.contains('loading')).toBe(false);
+  });
+
+  it('leaves the tab in front alone when a new topic behind it is given its id', async () => {
+    const create = gate();
+    const h = await warm({ width: 1280, height: 800, held: { 'api/topics': create.held }, replies: { 'api/topics': created('c3d4e5f6') } });
+    const front = () =>
+      Array.from(h.doc.querySelectorAll<HTMLElement>('.wb-topic-editor'))
+        .filter((e) => !e.closest('[hidden]'))
+        .map((e) => e.getAttribute('data-topic-id'));
+    await h.click('[data-action-id="topics.new"]');
+    type(h, 'for later');
+    // Opened in a tab of its own, in front of the new topic's.
+    h.el('topics')
+      .querySelector('[data-topic="a1b2c3d4"]')!
+      .dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+    await tick();
+    expect(front()).toEqual(['a1b2c3d4']);
+
+    create.release();
+    await until('the topic opened', () => h.doc.querySelector('.wb-topic-editor[data-topic-id="c3d4e5f6"]') !== null);
+    await tick();
+    expect(front()).toEqual(['a1b2c3d4']);
+  });
+
   it('lists only folders it has not seen, and everything again when the refresh is tapped', async () => {
     const h = await warm({
       replies: {
