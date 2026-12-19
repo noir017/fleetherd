@@ -49,13 +49,13 @@
     "@satorijs/adapter-telegram": "^4.5.11",
     "@satorijs/adapter-wecom": "^2.5.0",
     "@satorijs/core": "4.6.0",
-    "@toon-format/toon": "^2.3.0",
+    "@toon-format/toon": "^2.3.1",
     "commander": "^12.0.0",
     "croner": "^10.0.1",
     "https-proxy-agent": "^7.0.6",
     "lit-html": "^3.3.3",
     "picocolors": "^1.1.0",
-    "undici": "^6.27.0",
+    "undici": "^6.29.2",
     "yaml": "^2.5.0",
     "zod": "^3.23.0"
   },
@@ -91,7 +91,7 @@
     "jsdom": "^27.4.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0",
-    "typescript-eslint": "^8.62.0",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^2.1.0"
   },
   "engines": {

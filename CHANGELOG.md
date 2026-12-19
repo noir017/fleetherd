@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format is based on
   stable Go. Nothing in `remote/` changed, but the binary did, and its hash is the version a host
   installs it under: the first release with this replaces the helper on every host, which stops
   every agent there once, though `git diff -- remote/` shows nothing.
+- **Dependencies with published advisories are updated within their major versions** — undici,
+  ws, the MCP SDK and hono under the Agent SDK, body-parser, proxy-addr, cross-spawn and others:
+  `npm audit --omit=dev` went from 37 findings (2 critical, 14 high) to 23 (no critical). The
+  Discord adapter stays where it was: its next patch wants a newer `@satorijs/core` than the one
+  pinned for Slack, and would have installed a second copy of it.
 
 ## [3.96.0] - 2026-12-19
 
