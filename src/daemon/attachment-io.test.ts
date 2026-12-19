@@ -9,8 +9,10 @@ import {
   assertSafeAttachmentUrl,
   createAttachmentIngestDeps,
   decodeDataUrl,
+  remoteAttachmentSave,
 } from './attachment-io.js';
 import type { Config } from '../config/schema.js';
+import type { RemoteHost } from '../remote/host.js';
 
 const mockLookup = vi.mocked(lookup);
 
@@ -262,5 +264,16 @@ describe('createAttachmentIngestDeps · inline data URLs', () => {
   it('is preferred over the platform fetch, which does not claim these', async () => {
     const deps = createAttachmentIngestDeps(config, async () => undefined);
     await expect(deps.download('data:text/plain,hi')).resolves.toMatchObject({ contentType: 'text/plain' });
+  });
+});
+
+describe('remoteAttachmentSave', () => {
+  it("writes to the host's own attachments directory, owner-only, under a hashed and sanitized name", async () => {
+    const writeFile = vi.fn(async () => undefined);
+    const host = { ready: async () => ({ home: '/home/agent' }), writeFile } as unknown as RemoteHost;
+    const bytes = new TextEncoder().encode('hello');
+    const dest = await remoteAttachmentSave(host)('../../etc/passwd', bytes);
+    expect(dest).toMatch(/^\/home\/agent\/\.fleetherd\/attachments\/[0-9a-f]{8}-passwd$/);
+    expect(writeFile).toHaveBeenCalledWith(dest, bytes, 0o600);
   });
 });

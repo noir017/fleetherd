@@ -218,9 +218,10 @@ How to verify a change — prerequisites, commands by tier, what counts as evide
 cover which module, cleanup — is in [docs/verification.md](docs/verification.md).
 
 Vitest, colocated: `foo.ts` is tested by `foo.test.ts` in the same directory. ~5540
-tests across ~242 files. Most tests run with `isolate: false` (`vitest.workspace.ts`); add any new
-test that uses `vi.mock()` to `ISOLATED_TESTS` there. Coverage runs (`--coverage`) switch `unit`
-back to `isolate: true` because Vitest 2.1.9 strips V8 block coverage on reused workers. The Go
+tests across ~242 files. Most tests run with `isolate: false` (the `unit` project in
+`vitest.config.ts`); add any new test that uses `vi.mock()` to `ISOLATED_TESTS` there. Coverage runs
+(`--coverage`) switch `unit` back to `isolate: true` because Vitest 2.1.9 stripped V8 block coverage
+on reused workers (see the config for whether 5 still needs it). The Go
 half (`remote/`) has its own `go test`,
 colocated the same way.
 

@@ -1,7 +1,7 @@
 import { Context, Universal } from '@satorijs/core';
 import type { Bot } from '@satorijs/core';
 import TelegramAdapter from '@satorijs/adapter-telegram';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { installHttpService, resolveDefaultPlugin } from './profile-helpers.js';
 import { createTelegramProfile } from './profiles/telegram.js';
@@ -98,7 +98,7 @@ const count = (calls: string[], method: string): number => calls.filter((c) => c
 
 let warn: ReturnType<typeof vi.spyOn>;
 let error: ReturnType<typeof vi.spyOn>;
-let unhandled: ReturnType<typeof vi.fn>;
+let unhandled: Mock<(reason: unknown) => void>;
 
 beforeEach(() => {
   vi.useFakeTimers();
