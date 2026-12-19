@@ -157,7 +157,7 @@ const ConnectSchema = z
         message: "connect.tokenFile is a file on the agent's machine: `~/…` or an absolute path",
       })
       .optional(),
-    meta: z.record(z.unknown()).optional(),
+    meta: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 export type AgentConnect = z.infer<typeof ConnectSchema>;
@@ -209,7 +209,7 @@ const AgentDefFields = z
      * booleans and numbers are accepted and written as their string form, because `fast: false`
      * unquoted is what a person writes.
      */
-    options: z.record(z.union([z.string(), z.number(), z.boolean()])).default({}),
+    options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).prefault({}),
     /**
      * Override the context-window size the footer reports (tokens), replacing whatever the harness
      * sends over ACP `usage_update`. Set this when the harness UNDER-reports the window: claude-agent-acp
@@ -273,7 +273,7 @@ const AgentDefFields = z
       .strict()
       .optional(),
     /** Env vars injected into the subprocess (credentials etc.); supports ${VAR} expansion. */
-    env: z.record(z.string()).default({}),
+    env: z.record(z.string(), z.string()).prefault({}),
     /**
      * A private agent (docs/agents.md#private-agents): the gateway hands it nothing shared — no skill
      * (bundled, resident or library, and no `skills` tool or command), no `common.md`, only its own
@@ -381,7 +381,7 @@ function agentRules<
     instructions?: { file: string; layer?: string; off?: true };
   },
   I
->(schema: z.ZodType<O, z.ZodTypeDef, I>) {
+>(schema: z.ZodType<O, I>) {
   return schema
     .refine((a) => a.harness !== 'custom' || a.connect !== undefined || (a.command !== undefined && a.command.length > 0), {
       message: 'command (or connect) is required when harness=custom',
@@ -435,12 +435,13 @@ export const PodAgentSchema = agentRules(
     instructions: InstructionsObjectSchema.optional(),
     env: z
       .record(
+        z.string(),
         z.string().refine((v) => !v.includes('${'), {
           message:
             'pod.yaml is used as written: ${VAR} would be expanded from the GATEWAY\'s environment. Put the value itself, or set it in this host\'s login environment',
         })
       )
-      .default({}),
+      .prefault({}),
   })
 );
 export type PodAgent = z.infer<typeof PodAgentSchema>;
@@ -504,7 +505,7 @@ export const RouteWhenSchema = z
     /** Slash command name (with or without leading /; matches messages triggering that command). */
     command: z.string().optional(),
   })
-  .default({});
+  .prefault({});
 
 /** Disposition on match: which agent to use, optionally overriding scope. */
 export const RouteUseSchema = z.object({
@@ -540,7 +541,7 @@ const ExperienceSchema = z.object({
        */
       turnTimeoutMs: z.number().int().nonnegative().default(600_000),
     })
-    .default({}),
+    .prefault({}),
 
   /**
    * Outbound reply delivery — the TUNING half, frozen. Whether streaming happens at all is
@@ -570,7 +571,7 @@ const ExperienceSchema = z.object({
       /** If the model replies with only this token, send no message. */
       silentToken: z.string().default('[SILENT]'),
     })
-    .default({}),
+    .prefault({}),
 
   /**
    * The per-chat write budget every outbound path shares (core/outbound-pacer.ts).
@@ -617,7 +618,7 @@ const ExperienceSchema = z.object({
       /** How long `stop()` spends delivering the queue before abandoning it. */
       drainMs: z.number().int().nonnegative().default(5_000),
     })
-    .default({}),
+    .prefault({}),
 
   /** Tool-bubble renderer params. */
   tools: z
@@ -627,7 +628,7 @@ const ExperienceSchema = z.object({
       grouping: z.enum(['separate', 'accumulate']).default('accumulate'),
       previewLimit: z.number().int().positive().default(40),
       defaultEmoji: z.string().default('⚙️'),
-      emojiMap: z.record(z.string()).default({
+      emojiMap: z.record(z.string(), z.string()).default({
         Read: '📖',
         Edit: '✏️',
         Write: '📝',
@@ -646,7 +647,7 @@ const ExperienceSchema = z.object({
       /** Ceiling on that exponential retry backoff. */
       maxRetryMs: z.number().int().positive().default(30_000),
     })
-    .default({}),
+    .prefault({}),
 
   /** Inbound merger params. */
   inbound: z
@@ -670,16 +671,16 @@ const ExperienceSchema = z.object({
           respondInDirect: z.boolean().default(true),
           threadParticipationExempt: z.boolean().default(true),
         })
-        .default({}),
+        .prefault({}),
       reactions: z
         .object({
           received: z.string().default('👀'),
           done: z.string().default('✅'),
           error: z.string().default('❌'),
         })
-        .default({}),
+        .prefault({}),
     })
-    .default({}),
+    .prefault({}),
 
   /** Inbound attachment download + text-injection params. */
   attachments: z
@@ -692,14 +693,14 @@ const ExperienceSchema = z.object({
       /** Don't download above this many bytes; emit a metadata line only. 25MB. */
       maxDownloadBytes: z.number().int().positive().default(26_214_400),
     })
-    .default({}),
+    .prefault({}),
 
   /** IPC socket. socketPath default ~/.config/fleetherd/daemon.sock (resolveSocketPath). */
   ipc: z
     .object({
       socketPath: z.string().optional(),
     })
-    .default({}),
+    .prefault({}),
 });
 
 /** Frozen experience defaults, merged into every Config at load time. */
@@ -834,7 +835,7 @@ export const ConfigSchema = z
          */
         idleTimeoutMs: z.number().int().nonnegative().default(3_600_000),
       })
-      .default({}),
+      .prefault({}),
 
     /** Access control (decoupled from routing). Identity format `platform:userId`. */
     access: z
@@ -848,7 +849,7 @@ export const ConfigSchema = z
          */
         allowFrom: z.array(z.string()).default([]),
       })
-      .default({}),
+      .prefault({}),
 
     /**
      * Automatic review of idle conversations (docs/skills.md#auto-review).
@@ -945,7 +946,7 @@ export const ConfigSchema = z
          */
         confirm: z.union([z.boolean(), z.literal('first')]).default(true),
       })
-      .default({}),
+      .prefault({}),
 
     /**
      * The external MCP entrance (daemon/external-mcp.ts, docs/external-mcp.md): an MCP server over
@@ -1035,7 +1036,7 @@ export const ConfigSchema = z
          */
         enabled: z.boolean().default(false),
       })
-      .default({}),
+      .prefault({}),
 
     /**
      * Reply decoration. The one part of the streaming experience an operator legitimately
@@ -1059,7 +1060,7 @@ export const ConfigSchema = z
           .object({
             enabled: z.boolean().default(false),
           })
-          .default({}),
+          .prefault({}),
         /**
          * Trailing runtime tagline on the final message of each turn, e.g.
          * `cc · 18k / 1M (2%) · claude-opus-4-5`.
@@ -1087,7 +1088,7 @@ export const ConfigSchema = z
               .array(z.enum(['agent', 'model', 'context', 'contextPct', 'effort', 'cwd']))
               .default(['agent', 'context', 'model', 'effort']),
           })
-          .default({}),
+          .prefault({}),
         /**
          * Lifecycle reactions on the USER's inbound message: 👀 while the turn runs, then ✅ or ❌
          * (per-platform mapped — Telegram's allow-set turns these into 👌/👎). Default true, i.e.
@@ -1106,9 +1107,9 @@ export const ConfigSchema = z
           .object({
             enabled: z.boolean().default(true),
           })
-          .default({}),
+          .prefault({}),
       })
-      .default({}),
+      .prefault({}),
 
     /**
      * How a conversation's chat lane (a Telegram forum topic, a Discord thread) gets its name.
@@ -1142,7 +1143,7 @@ export const ConfigSchema = z
           })
           .optional(),
       })
-      .default({}),
+      .prefault({}),
 
     /**
      * Voice messages → text. Absent = off: a voice note is handled like any other attachment (saved,
@@ -1263,7 +1264,7 @@ export const ConfigSchema = z
          */
         sort: z.enum(['name', 'frecency']).default('name'),
       })
-      .default({}),
+      .prefault({}),
 
     /**
      * Shorthand for `workdir.sort` in config.yaml (`workdirSort: 'name' | 'frecency'`).

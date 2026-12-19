@@ -46,8 +46,8 @@ failure later.
 ## `setup` is schema-driven
 
 The wizard does **not** contain a per-platform switch. It reads
-`PLATFORM_SCHEMAS[type].shape` and asks for every field that is not wrapped in
-`ZodOptional`/`ZodDefault` — i.e. every field the operator *must* supply — using each
+`PLATFORM_SCHEMAS[type].shape` and asks for every field that does not accept a missing
+value (no optional, default or prefault) — i.e. every field the operator *must* supply — using each
 field's zod `.describe()` as the prompt label. Required enums become a select; required
 strings become a non-empty input. `type` is the discriminator and is skipped.
 

@@ -43,7 +43,7 @@ export const ChatGateSchema = z
     /** Responding to other bots: none / mentions (only when @-ed) / all. */
     allowBots: z.enum(['none', 'mentions', 'all']).default('none'),
   })
-  .default({});
+  .prefault({});
 export type ChatGate = z.infer<typeof ChatGateSchema>;
 
 /**
@@ -357,7 +357,7 @@ export const WebuiConfigSchema = z.object({
         )
         .optional(),
     })
-    .default({}),
+    .prefault({}),
   /**
    * The file window: browse and edit the files of the machines agents run on — this one and every
    * configured host — following the active topic or pinned to a directory.
@@ -397,7 +397,7 @@ export const WebuiConfigSchema = z.object({
         )
         .default([]),
     })
-    .default({}),
+    .prefault({}),
   /**
    * The instruction editor on the settings page: the gateway's `instructions/` files every agent
    * reads (common.md and one per harness), and the files each agent's harness references on its own
@@ -413,7 +413,7 @@ export const WebuiConfigSchema = z.object({
     .object({
       enabled: z.boolean().default(false),
     })
-    .default({}),
+    .prefault({}),
   /**
    * External Web UI plugins loaded from local directories (each containing `fleetherd-plugin.json`).
    *

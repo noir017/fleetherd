@@ -18,6 +18,13 @@ All notable changes to this project are documented here. The format is based on
   `npm audit --omit=dev` went from 37 findings (2 critical, 14 high) to 23 (no critical). The
   Discord adapter stays where it was: its next patch wants a newer `@satorijs/core` than the one
   pinned for Slack, and would have installed a second copy of it.
+- **zod 4, and one zod in the whole tree.** The memory-exhaustion advisory against zod
+  (GHSA-mrhx-c7xc-m3w5) is fixed only in 4.6.6, so the config, IPC and web UI schemas move to
+  zod 4, and `overrides` puts the copies pinned by claude-agent-acp (4.6.5) and koa-body (3.x) on
+  the same 4.6.7. Configs parse exactly as before — every example in `docs/` and one per platform
+  and harness give the same result under both — but a config error now reads in zod 4's words: a
+  missing field says `Invalid input: expected string, received undefined` where it said
+  `Required`. No high or critical advisory is left in the runtime dependencies.
 
 ## [3.96.0] - 2026-12-19
 

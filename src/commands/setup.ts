@@ -22,16 +22,16 @@ import type { Harness } from '../types.js';
 
 /**
  * Ask for every required field of a platform entry schema. A field is required when
- * it is not wrapped in ZodOptional/ZodDefault (i.e. the operator MUST supply it);
+ * it does not accept a missing value (no optional, default or prefault: the operator MUST supply it);
  * `type` is the discriminator and skipped. Required enums (qq botType) become a
  * select; required strings become a non-empty input using .describe() as the label.
  */
 async function promptPlatformFields(type: PlatformType, locale: Locale): Promise<Record<string, unknown>> {
-  const shape = PLATFORM_SCHEMAS[type].shape as Record<string, z.ZodTypeAny>;
+  const shape = PLATFORM_SCHEMAS[type].shape as Record<string, z.ZodType>;
   const out: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(shape)) {
     if (key === 'type') continue;
-    if (field instanceof z.ZodOptional || field instanceof z.ZodDefault) continue; // yaml-only (has a default / optional)
+    if (field.safeParse(undefined).success) continue; // yaml-only (has a default / optional)
     const label = `${field.description ?? key}:`;
     if (field instanceof z.ZodEnum) {
       out[key] = await select({

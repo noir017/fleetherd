@@ -149,7 +149,7 @@ async function loadConfigReadingPods(): Promise<Config> {
   } catch (e) {
     const raw = readRawConfigIfExists();
     const locale: Locale = (raw?.locale as Locale | undefined) ?? envLocale;
-    const hosts = z.record(HostDefSchema).safeParse(raw?.hosts);
+    const hosts = z.record(z.string(), HostDefSchema).safeParse(raw?.hosts);
     if (!hosts.success || Object.keys(hosts.data).length === 0) throw e;
     console.warn(tCli(locale, 'start.podsLoadFallback'));
     remoteHosts.configure({ hosts: hosts.data }, defaultSocketPath());

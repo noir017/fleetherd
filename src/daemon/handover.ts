@@ -128,6 +128,7 @@ const HandoverSchema = z.object({
   at: z.number(),
   ns: z.string(),
   hosts: z.record(
+    z.string(),
     z.object({
       key: z.string(),
       state: z.object({
@@ -145,7 +146,7 @@ const HandoverSchema = z.object({
             argv: z.array(z.string()),
             cwd: z.string(),
             token: z.string(),
-            env: z.record(z.string()),
+            env: z.record(z.string(), z.string()),
             tail: z.string().optional(),
           })
         ),
@@ -158,7 +159,7 @@ const HandoverSchema = z.object({
       conversationId: z.string(),
       agentId: z.string(),
       token: z.string().min(1),
-      agent: z.object({ hostId: z.string(), childId: z.string(), def: z.string(), state: z.record(z.unknown()) }),
+      agent: z.object({ hostId: z.string(), childId: z.string(), def: z.string(), state: z.record(z.string(), z.unknown()) }),
       inTurn: z.literal(true).optional(),
     })
   ),
@@ -211,9 +212,9 @@ export function takeHandover(dir: string, ns: string, now = Date.now()): Handove
     return undefined;
   }
   fs.rmSync(file, { force: true });
-  let parsed: z.SafeParseReturnType<unknown, Handover>;
+  let parsed: z.ZodSafeParseResult<Handover>;
   try {
-    parsed = HandoverSchema.safeParse(JSON.parse(raw)) as z.SafeParseReturnType<unknown, Handover>;
+    parsed = HandoverSchema.safeParse(JSON.parse(raw)) as z.ZodSafeParseResult<Handover>;
   } catch (e) {
     console.warn(`[handover] ${file} is not JSON (${(e as Error).message}); every agent starts fresh`);
     return undefined;

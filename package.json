@@ -4,7 +4,8 @@
   "license": "MIT",
   "comments": {
     "pinnedDeps": "@satorijs/adapter-slack and @satorijs/core are pinned to exact versions: the Slack profile relies on their undocumented internal behavior (see the header comment in src/platform/profiles/slack.ts). Before upgrading either, you must manually regress Slack button/slash reception—no CI covers this path.",
-    "jsdom": "Held at ^27 by CI's Node version, not by taste. jsdom 28+ nests an undici that calls webidl.util.markAsUncloneable, which Node 20 does not have, so npm ci installs happily and then every test in page.dom.test.ts dies at import. jsdom's own engines field says so, but nothing enforces it. Raising this pin means raising node-version in ci.yml and the >=20 engines below together."
+    "jsdom": "Held at ^27 by CI's Node version, not by taste. jsdom 28+ nests an undici that calls webidl.util.markAsUncloneable, which Node 20 does not have, so npm ci installs happily and then every test in page.dom.test.ts dies at import. jsdom's own engines field says so, but nothing enforces it. Raising this pin means raising node-version in ci.yml and the >=20 engines below together.",
+    "zodOverrides": "overrides puts every zod in the tree on the root one, for GHSA-mrhx-c7xc-m3w5 (fixed in 4.6.6): claude-agent-acp 0.81 pins zod 4.6.5 exactly (a patch apart; the adapter itself stays on 0.81, see TODO.md), and koa-body 6 (koishi's server plugin) asks for zod ^3 but only validates its own fixed options with object/boolean/union/array/default, which read the same in zod 4. Drop an entry once its package asks for zod >= 4.6.6."
   },
   "description": "Your coding agent in every chat app: a gateway daemon connecting Telegram, Discord, Slack, Lark and more, or its own web UI, to Claude Code, Codex, OpenCode or Antigravity",
   "type": "module",
@@ -57,7 +58,7 @@
     "picocolors": "^1.1.0",
     "undici": "^6.29.2",
     "yaml": "^2.5.0",
-    "zod": "^3.23.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -93,6 +94,14 @@
     "typescript": "^5.6.0",
     "typescript-eslint": "^8.76.0",
     "vitest": "^2.1.0"
+  },
+  "overrides": {
+    "@agentclientprotocol/claude-agent-acp": {
+      "zod": "$zod"
+    },
+    "koa-body": {
+      "zod": "$zod"
+    }
   },
   "engines": {
     "node": ">=22"
