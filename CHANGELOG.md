@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.96.1] - 2026-12-19
+
 ### Security
 
 - **fleetherd-remote is built with a supported Go.** CI installed the Go that `remote/go.mod`'s
