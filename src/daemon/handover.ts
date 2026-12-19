@@ -16,7 +16,9 @@ import type { HandedOverHost } from './remote-hosts.js';
  * HandedOverAgent) with its token, which the agent's environment still holds — and `inbox`, what was
  * sent to a conversation that no agent has yet (InboundMerger.handOff): messages queued behind a
  * turn, a turn whose agent was still starting, a scheduled prompt waiting its turn — and `delegation`,
- * what the parents are still to be told about their sub-agents (Delegation.carry). The next process
+ * what the parents are still to be told about their sub-agents (Delegation.carry) — and `runs`, the
+ * scheduled bash commands going on their hosts, whose answer the next process claims instead of this one
+ * waiting for them (ScheduleService.letGoOfRuns). The next process
  * reads the file once at start and deletes it; whatever in it no longer fits — a host whose entry
  * changed, an agent that was redefined, a host whose daemon was replaced — starts fresh instead, the
  * way every restart did before. The host's daemon waits HANDOVER_WAIT_MS for it and then stops what
@@ -41,6 +43,19 @@ export interface HandedOverConversation {
 }
 
 /** A conversation's input no agent has yet, carried to the next process (ConversationRegistry.carriedInbox). */
+/**
+ * A scheduled bash run a restart left going on its host (ScheduleService.letGoOfRuns): the host's
+ * `run` request `rid`, whose answer the next process claims (RemoteHost.takeBackRun).
+ */
+export interface CarriedRun {
+  task: string;
+  planned: number;
+  startedAt: number;
+  manual: boolean;
+  host: string;
+  rid: string;
+}
+
 export interface CarriedConversation {
   conversationId: string;
   agentId: string;
@@ -59,6 +74,8 @@ export interface Handover {
   inbox?: CarriedConversation[];
   /** Absent in a handover from before 3.89.3, or with nothing owed. */
   delegation?: CarriedDelegation;
+  /** Scheduled bash runs left going on their hosts (ScheduleService.letGoOfRuns). Absent from an older gateway. */
+  runs?: CarriedRun[];
 }
 
 const TopicAtSchema = z.object({
@@ -132,6 +149,7 @@ const HandoverSchema = z.object({
             tail: z.string().optional(),
           })
         ),
+        runs: z.array(z.string()).optional(),
       }),
     })
   ),
@@ -158,6 +176,18 @@ const HandoverSchema = z.object({
     )
     .optional(),
   delegation: DelegationSchema.optional(),
+  runs: z
+    .array(
+      z.object({
+        task: z.string(),
+        planned: z.number(),
+        startedAt: z.number(),
+        manual: z.boolean(),
+        host: z.string(),
+        rid: z.string(),
+      })
+    )
+    .optional(),
 });
 
 export function writeHandover(dir: string, handover: Handover): void {
@@ -199,8 +229,9 @@ export function takeHandover(dir: string, ns: string, now = Date.now()): Handove
   }
   if (now - h.at > HANDOVER_WAIT_MS) {
     console.log(`[handover] the previous process stopped ${Math.round((now - h.at) / 60_000)} min ago; its hosts have stopped what it left`);
-    // The messages and the reports are not the hosts': they still go where they were meant to.
-    return h.inbox?.length || h.delegation ? { ...h, hosts: {}, conversations: [] } : undefined;
+    // The messages and the reports are not the hosts': they still go where they were meant to. The
+    // runs the hosts stopped are still recorded, and wake whoever waited on them (ScheduleService.takeBack).
+    return h.inbox?.length || h.delegation || h.runs?.length ? { ...h, hosts: {}, conversations: [] } : undefined;
   }
   return h;
 }

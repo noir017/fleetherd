@@ -42,11 +42,13 @@ import {
 import { cardText, taskCard, type TaskCardVerb } from '../core/schedule-card.js';
 import type { SoloOutcome } from '../core/inbound-merger.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
+import type { RunResult } from '../remote/host.js';
 import type { ConversationId, ScheduleCard } from '../types.js';
 import type { ScheduleListResult, ScheduleOpResult, ScheduleTaskView } from '../ipc/protocol.js';
 import type { ScheduleLogResult } from '../ipc/protocol.js';
 import type { ConversationRegistry } from './conversation.js';
-import { runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
+import type { CarriedRun } from './handover.js';
+import { resumeRemoteBashCommand, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import { ScheduledRunBoard } from './scheduled-runs.js';
 import { remoteHosts } from './remote-hosts.js';
 import type { ScheduleStore } from './schedule-store.js';
@@ -95,6 +97,13 @@ export interface ScheduleFailResult {
   reason: string;
 }
 
+/** A carried run claimed from its host (undefined: it could not be), until the scheduler takes it on. */
+interface ClaimedRun {
+  run: CarriedRun;
+  answer: Promise<RunResult> | undefined;
+  abort: AbortController;
+}
+
 export class ScheduleService {
   readonly scheduler: Scheduler;
   private readonly defaultTz: string;
@@ -107,6 +116,14 @@ export class ScheduleService {
   private readonly runBoard: ScheduledRunBoard;
   /** Tasks whose run in flight a person stopped (stopRun), until that run ends. */
   private readonly stoppedHere = new Set<string>();
+  /**
+   * Bash runs whose request is on their host, by task: the host times them and keeps their output,
+   * so a restart hands them over instead of waiting for them (letGoOfRuns). A run on this machine
+   * ends with the process, and a restart still waits for it.
+   */
+  private readonly onHost = new Map<string, { host: string; rid: string; planned: number }>();
+  /** What the previous process handed over (takeBack), until resumeCarried() puts it in flight. */
+  private claimed: ClaimedRun[] = [];
 
   constructor(
     private readonly config: Config,
@@ -905,6 +922,79 @@ export class ScheduleService {
     return taskView(task, now, { ...opts, ...optional('runningSince', this.scheduler.runningSince(task.id)) });
   }
 
+  // ─────────────────────────────── a restart ───────────────────────────────
+
+  /** Whether the run of `id` in flight goes on through a restart (a bash run on a host). */
+  crossesRestart(id: string): boolean {
+    return this.onHost.has(id);
+  }
+
+  /** Bash runs a restart has to wait for: on this machine, or not yet on their host. */
+  runsHoldingRestart(): number {
+    return this.scheduler.inFlightBash((id) => !this.onHost.has(id));
+  }
+
+  /**
+   * The runs to leave going on their hosts for the next process (daemon.ts stop): after the hosts
+   * stopped taking anything in, so an answer that has not arrived is the next process's to receive.
+   */
+  letGoOfRuns(): CarriedRun[] {
+    const out: CarriedRun[] = [];
+    for (const [task, at] of this.onHost) {
+      const run = this.scheduler.runOf(task);
+      if (run) out.push({ task, planned: at.planned, startedAt: run.startedAt, manual: run.manual, host: at.host, rid: at.rid });
+    }
+    return out;
+  }
+
+  /**
+   * Claim the runs the previous process left (handover.ts), before the hosts stop what nobody took
+   * (RemoteHosts.endUntaken). One its host cannot give back is still carried: it ends lost, which
+   * records it and wakes whoever was waiting on it, instead of leaving it to vanish.
+   */
+  takeBack(runs: readonly CarriedRun[]): void {
+    for (const run of runs) {
+      const abort = new AbortController();
+      const answer = remoteHosts.get(run.host)?.takeBackRun(run.rid, abort.signal);
+      // It can fail (a replaced host daemon) before resumeCarried() awaits it; that is read there.
+      answer?.catch(() => undefined);
+      this.claimed.push({ run, answer, abort });
+    }
+    if (runs.length > 0) {
+      const taken = this.claimed.filter((c) => c.answer).length;
+      console.log(`[handover] took back ${taken} of the ${runs.length} scheduled run(s) the previous process left running`);
+    }
+  }
+
+  /** Put what takeBack claimed in flight: once the platforms are up, before the scheduler starts. */
+  resumeCarried(): void {
+    for (const c of this.claimed.splice(0)) {
+      const task = this.store.get(c.run.task);
+      if (!task || task.run.kind !== 'bash') {
+        console.warn(`[schedule] #${c.run.task}: carried over from the previous process, but the task is gone; stopping its run`);
+        c.abort.abort();
+        continue;
+      }
+      this.scheduler.adopt(task, c.run, (signal) => {
+        signal.addEventListener('abort', () => c.abort.abort(), { once: true });
+        return this.runCarried(task, c, signal);
+      });
+    }
+  }
+
+  private async runCarried(task: ScheduleTask, claimed: ClaimedRun, signal: AbortSignal): Promise<ScheduleRunResult> {
+    const platform = this.platforms.get(task.target.platform);
+    if (!platform || task.run.kind !== 'bash') {
+      claimed.abort.abort();
+      return { status: 'failed', error: `platform instance "${task.target.platform}" is not configured any more` };
+    }
+    try {
+      return await this.runBash(task, task.run, platform, claimed.run.planned, signal, claimed);
+    } catch (e) {
+      return { status: 'failed', error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
   // ─────────────────────────────── running ───────────────────────────────
 
   private async run(task: ScheduleTask, planned: number, signal: AbortSignal): Promise<ScheduleRunResult> {
@@ -927,11 +1017,12 @@ export class ScheduleService {
     run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
     platform: PlatformAdapter,
     planned: number,
-    signal: AbortSignal
+    signal: AbortSignal,
+    claimed?: ClaimedRun
   ): Promise<ScheduleRunResult> {
-    const started = this.clock.now();
+    const started = claimed?.run.startedAt ?? this.clock.now();
     const stamp = new Date(planned).toISOString().replace(/[:.]/g, '-');
-    const ran = await this.execBash(task, run, stamp, signal, started);
+    const ran = await this.execBash(task, run, { stamp, planned, started, signal, claimed });
     if ('error' in ran) return { status: 'failed', error: ran.error };
     const r = ran.result;
     const outcome = { ...r, durationMs: this.clock.now() - started };
@@ -986,31 +1077,40 @@ export class ScheduleService {
 
   /**
    * The command itself, shown as a background task of the topic it posts to while it runs
-   * (ScheduledRunBoard). `stoppedHere`: it ended because a person stopped it there (stopRun).
+   * (ScheduledRunBoard) — or, `claimed`, the end of one the previous process started.
+   * `stoppedHere`: it ended because a person stopped it there (stopRun).
    */
   private async execBash(
     task: ScheduleTask,
     run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
-    stamp: string,
-    signal: AbortSignal,
-    started: number
+    at: { stamp: string; planned: number; started: number; signal: AbortSignal; claimed: ClaimedRun | undefined }
   ): Promise<{ result: BashRunResult; stoppedHere: boolean } | { error: string }> {
     const host = run.host ? remoteHosts.get(run.host) : undefined;
-    if (run.host && !host) return { error: `host "${run.host}" is not configured any more` };
+    if (!at.claimed && run.host && !host) return { error: `host "${run.host}" is not configured any more` };
     const opts = {
       command: run.command,
       ...optional('cwd', run.cwd),
       timeoutMs: run.timeoutMs,
       logDir: path.join(this.runsDir, task.id),
-      stamp,
-      signal,
+      stamp: at.stamp,
+      signal: at.signal,
     };
-    this.runBoard.start(task, started);
+    const onHost = (hostId: string, rid: string): void => void this.onHost.set(task.id, { host: hostId, rid, planned: at.planned });
+    this.runBoard.start(task, at.started);
     let result: BashRunResult | undefined;
     try {
-      result = host ? await runRemoteBashCommand(host, opts) : await runBashCommand(opts);
+      if (at.claimed) {
+        const { run: carried, answer } = at.claimed;
+        if (answer) onHost(carried.host, carried.rid);
+        result = await resumeRemoteBashCommand(answer, { ...opts, lostWhy: `not taken back from host "${carried.host}"` });
+      } else if (host) {
+        result = await runRemoteBashCommand(host, { ...opts, onSent: (rid) => onHost(host.id, rid) });
+      } else {
+        result = await runBashCommand(opts);
+      }
       return { result, stoppedHere: this.stoppedHere.has(task.id) };
     } finally {
+      this.onHost.delete(task.id);
       const stoppedHere = this.stoppedHere.delete(task.id);
       this.runBoard.end(task.id, rowState(result, stoppedHere), this.clock.now());
     }
@@ -1540,7 +1640,7 @@ export class ScheduleService {
 
 /** How a run's row ends: as its command did, or stopped when it threw or a person stopped it. */
 function rowState(r: BashRunResult | undefined, stoppedHere: boolean): 'completed' | 'failed' | 'stopped' {
-  if (!r || stoppedHere || r.aborted) return 'stopped';
+  if (!r || stoppedHere || (r.aborted && !r.lost)) return 'stopped';
   return r.exitCode === 0 && !r.timedOut && !r.spawnError ? 'completed' : 'failed';
 }
 

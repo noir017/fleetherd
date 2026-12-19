@@ -32,8 +32,11 @@ skill); the runtimes reach a host through `daemon/agent-common.ts`.
   the link (epoch, sequence numbers, unacknowledged frames), the process ids, and each kept process's
   and native-tools session's half-received line — after closing the connection, so nothing arrives
   that the snapshot misses; a `RemoteHost` built with it says `hello` as the same gateway, and
-  `takeBack` hands each process to the session that ran it. A process that exited before the
-  connection closed is not handed over. What is not kept is ended first: processes signalled,
+  `takeBack` hands each process to the session that ran it. A `run` request can be kept the same
+  way (`keep.run`, a scheduled bash command): it is left unanswered in the stopping process, the host
+  sends its answer down the resumed link, and `takeBackRun` gives it to whoever claims it. A process
+  that exited before the connection closed is not handed over, nor a `run` already answered. What is
+  not kept is ended first: processes signalled,
   operations cancelled, other reverse commands told to run again. Every host connection built
   afresh gets an epoch of its own (daemon/remote-hosts.ts), so a daemon never mistakes a new link
   for an old one.

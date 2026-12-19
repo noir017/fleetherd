@@ -359,7 +359,7 @@ describe.skipIf(!hasGo)('fleetherd-remote, end to end', () => {
     const second = makeHost(home, { handover: handover! });
     expect((await second.ready()).resumed).toBe(true);
     // Nobody took it back: the next process stops it rather than leave it running for no one.
-    expect(second.endUntaken()).toBe(1);
+    expect(second.endUntaken()).toEqual({ processes: 1, runs: 0 });
     await waitFor(() => !pidAlive(kept.pid!));
   }, 30_000);
 
@@ -427,6 +427,54 @@ describe.skipIf(!hasGo)('fleetherd-remote, end to end', () => {
     expect((await second.ready()).resumed).toBe(false);
     expect(await exit).toBe('SIGKILL');
     await waitFor(() => !pidAlive(child.pid!));
+  }, 30_000);
+
+  it('a restarting gateway leaves a `run` going, and the next one gets its answer', async () => {
+    const home = newHome();
+    const first = makeHost(home, { epoch: 'E1' });
+    let rid = '';
+    const answered = first.run({ bash: 'echo $$ > ~/run.pid; sleep 1; echo done; exit 3', merge: true }, undefined, (r) => (rid = r)).then(
+      () => 'answered here',
+      (e: Error) => e.message
+    );
+    await waitFor(() => rid !== '' && existsSync(join(home, 'run.pid')));
+    const pid = Number(readFileSync(join(home, 'run.pid'), 'utf8'));
+
+    const handover = await first.handOver({ child: () => false, cli: () => false, run: (r) => r === rid }, 60_000);
+    expect(handover?.runs).toEqual([rid]);
+    expect(handover?.children).toEqual([]);
+    expect(pidAlive(pid)).toBe(true);
+
+    const second = makeHost(home, { epoch: 'E2', handover: JSON.parse(JSON.stringify(handover)) as HostHandover });
+    const result = await second.takeBackRun(rid)!;
+    expect(result).toMatchObject({ code: 3 });
+    expect(result.output.toString()).toBe('done\n');
+    expect(second.takeBackRun(rid)).toBeUndefined();
+    // Nothing in the stopping process acts on it: its answer was the next one's.
+    expect(await Promise.race([answered, new Promise((r) => setTimeout(() => r('pending'), 200))])).toBe('pending');
+  }, 30_000);
+
+  it('a handed-over `run` fails if the host\'s daemon was replaced, and one nobody claims is stopped', async () => {
+    const home = newHome();
+    const first = makeHost(home, { epoch: 'E1', version: 'test-v1' });
+    let rid = '';
+    void first.run({ bash: 'sleep 30' }, undefined, (r) => (rid = r)).catch(() => undefined);
+    await waitFor(() => rid !== '');
+    const replaced = await first.handOver({ child: () => false, cli: () => false, run: () => true }, 60_000);
+    const second = makeHost(home, { version: 'test-v2', handover: replaced! });
+    await expect(second.takeBackRun(rid)!).rejects.toThrow(/restarted/);
+
+    const home2 = newHome();
+    const third = makeHost(home2, { epoch: 'E3' });
+    let rid2 = '';
+    void third.run({ bash: 'echo $$ > ~/run.pid; sleep 30' }, undefined, (r) => (rid2 = r)).catch(() => undefined);
+    await waitFor(() => rid2 !== '' && existsSync(join(home2, 'run.pid')));
+    const pid = Number(readFileSync(join(home2, 'run.pid'), 'utf8'));
+    const left = await third.handOver({ child: () => false, cli: () => false, run: () => true }, 60_000);
+    const fourth = makeHost(home2, { handover: left! });
+    expect((await fourth.ready()).resumed).toBe(true);
+    expect(fourth.endUntaken()).toEqual({ processes: 0, runs: 1 });
+    await waitFor(() => !pidAlive(pid));
   }, 30_000);
 
   it('a new gateway version retires the old daemon, its agents, and its directory', async () => {

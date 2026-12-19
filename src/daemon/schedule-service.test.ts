@@ -1,12 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildTask, type ScheduleTask } from '../core/schedule.js';
 import { parseConfig } from '../config/schema.js';
 import { ScheduleService } from './schedule-service.js';
 import { ScheduleStore } from './schedule-store.js';
 import { ExternalTopics } from './external-topics.js';
+import { remoteHosts } from './remote-hosts.js';
+import type { RemoteHost, RunResult } from '../remote/host.js';
 
 /**
  * `setTags` is the web panel's tag editor — the one write that is not `ScheduleService.op`.
@@ -685,7 +687,7 @@ describe('ScheduleService: an external caller\'s coordination topic', () => {
 });
 
 describe('ScheduleService waking bash tasks', () => {
-  function wakeFixture(input: { bash: string; wake?: boolean; wakeOn?: string; wakeMax?: number; name?: string }) {
+  function wakeFixture(input: { bash: string; wake?: boolean; wakeOn?: string; wakeMax?: number; name?: string; host?: string }) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-schedule-wake-'));
     dirs.push(dir);
     const store = new ScheduleStore(path.join(dir, 'schedules.json'));
@@ -772,6 +774,69 @@ describe('ScheduleService waking bash tasks', () => {
     expect(store.get('wa1e01')!.wakes).toBe(2);
     expect(store.get('wa1e01')!.state).toBe('done');
     expect(posted.some((m) => m.includes('reached its wake limit (2/2)'))).toBe(true);
+  });
+
+  describe('across a gateway restart', () => {
+    afterEach(() => vi.restoreAllMocks());
+    const MINUTE = 60_000;
+    const carried = { task: 'wa1e01', planned: NOW - MINUTE, startedAt: NOW - MINUTE, manual: false, host: 'box', rid: 'r7' };
+    const fakeHost = (h: Partial<RemoteHost>): void => void vi.spyOn(remoteHosts, 'get').mockReturnValue({ id: 'box', ...h } as RemoteHost);
+    const until = async (cond: () => boolean): Promise<void> => {
+      for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 5));
+      expect(cond()).toBe(true);
+    };
+
+    it('records a run the restart lost as interrupted, and still wakes whoever waits on it', async () => {
+      const { service, store, posted, woken } = wakeFixture({ name: 'bg', bash: 'long-job', wakeOn: 'any' });
+      service.takeBack([carried]);
+      service.resumeCarried();
+      expect(service.scheduler.isRunning('wa1e01')).toBe(true);
+      await until(() => store.get('wa1e01')!.runs === 1);
+
+      expect(store.get('wa1e01')!.lastRun).toMatchObject({
+        status: 'interrupted',
+        at: NOW - MINUTE,
+        error: 'lost in the gateway restart: not taken back from host "box"',
+      });
+      expect(woken).toEqual([{ key: 'web#main#t1', agentId: 'cc', prompt: '↳ Scheduled task "bg" · interrupted · 1m' }]);
+      expect(posted).toEqual([expect.stringContaining('⏹ lost in the gateway restart')]);
+    });
+
+    it('delivers the answer a host kept through the restart like any run\'s, and logs it', async () => {
+      let claimed: string | undefined;
+      fakeHost({
+        takeBackRun: (rid: string) => {
+          claimed = rid;
+          return Promise.resolve({ code: 3, output: Buffer.from('done\n') } as RunResult);
+        },
+      });
+      const { service, store, woken } = wakeFixture({ name: 'bg', bash: 'long-job', wakeOn: 'any', host: 'box' });
+      service.takeBack([carried]);
+      expect(claimed).toBe('r7');
+      service.resumeCarried();
+      await until(() => store.get('wa1e01')!.runs === 1);
+
+      expect(store.get('wa1e01')!.lastRun).toMatchObject({ status: 'failed', exitCode: 3, at: NOW - MINUTE, durationMs: MINUTE });
+      expect(woken.map((w) => w.prompt)).toEqual(['↳ Scheduled task "bg" · exit 3 · 1m\n\ndone']);
+    });
+
+    it('hands over a run whose request is on its host instead of waiting for it', async () => {
+      let sentAs: string | undefined;
+      fakeHost({
+        run: (_o: unknown, _signal?: AbortSignal, onSent?: (rid: string) => void) => {
+          onSent?.('r9');
+          sentAs = 'r9';
+          return new Promise<RunResult>(() => undefined);
+        },
+      } as Partial<RemoteHost>);
+      const { service } = wakeFixture({ bash: 'long-job', wakeOn: 'any', host: 'box' });
+      await service.runTask('wa1e01', undefined, undefined);
+      await until(() => sentAs !== undefined);
+
+      expect(service.crossesRestart('wa1e01')).toBe(true);
+      expect(service.runsHoldingRestart()).toBe(0);
+      expect(service.letGoOfRuns()).toEqual([{ task: 'wa1e01', planned: NOW, startedAt: NOW, manual: true, host: 'box', rid: 'r9' }]);
+    });
   });
 
   it('supports silent notify: never, conditional notify: nonempty, multi-channel fan-out, and daily topic + long-lived wake', async () => {

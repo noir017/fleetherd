@@ -228,11 +228,17 @@ turns the person in the conversation sees nothing of it.
   the restart carried on reports to it when that turn ends, a batch started together still reports
   together, and an update that was waiting to be sent — for the agent to finish its own turn, or for
   its usage limit to lift — is sent by the next gateway.
+- A [scheduled bash command](scheduled-tasks.md) running on a host — `schedule background` included —
+  goes on there as well: the host keeps timing it and keeps its output, and the next gateway posts
+  its exit code and output and wakes the agent waiting on it, as if there had been no restart. If the
+  next gateway is not back within 15 minutes, or the release replaced the helper on that host
+  (below), the command stops with it; the next gateway then records the run as interrupted and still
+  wakes the agent waiting on it (as its `--wake-on` allows), so the run never just disappears.
 - So the gateway does not wait for any of that when it is stopped with SIGTERM, as a container is
-  ([Updating](docker.md#updating)): it restarts at once. What it still waits for is what cannot go
-  on without this process — an agent on the gateway's own machine, a scheduled bash command running
-  there — and, for a second or two, a reply that is being put on screen. `update --force` does not
-  wait, and cuts those off.
+  ([Updating](docker.md#updating)): it restarts at once, and `update --force` cuts none of it off.
+  What it still waits for is what cannot go on without this process — an agent or a scheduled bash
+  command on the gateway's own machine — and, for a second or two, a reply that is being put on
+  screen. `update --force` does not wait for those, and cuts them off.
 - A `connect` agent's turn is not handed over but left with its service, which keeps it; the next
   gateway reconnects to it by itself and shows the rest (for a service that declares
   `_meta.fleetherd.promptId`, see [agents](agents.md)).

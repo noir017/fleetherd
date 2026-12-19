@@ -83,6 +83,7 @@ times out at 1.0h*——`log` 也会在上一次跑完的运行旁边（第一�
 `--timeout` 时为 1 小时（最长 6 小时）；可以带 `--name`、`--tag`、`--priority`、`--cwd`、`--host`、
 `--wake-prompt` 和 `--channel`，`add` 的其余选项会被拒绝。运行期间网页端把它列在这个会话的后台任务里，
 可以在那里停止（见[网页端](web-ui.md)）；**Scheduled** 列表把这类运行单独放在折叠的「后台命令」组里。
+跑在主机上的后台命令在网关重启或更新时照常跑完，由重启后的网关唤醒智能体（见[网关重启时](remote-hosts.md#网关重启时)）。
 
 ```bash
 fleetherd schedule background --bash 'make release' --timeout 2h --name release

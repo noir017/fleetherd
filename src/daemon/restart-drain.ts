@@ -22,7 +22,7 @@ const DRAIN_POLL_MS = 1_000;
 export interface InProgress {
   /** Conversations with a turn running, or a batch about to start one. */
   turns: number;
-  /** Scheduled runs in flight (an agent run is also one of the turns). */
+  /** Scheduled bash runs that cannot be handed over: on this machine, or not yet on their host (an agent run is one of the turns). */
   runs: number;
 }
 

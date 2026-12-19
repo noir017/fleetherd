@@ -98,8 +98,9 @@ messages queued behind a turn, a turn whose agent was still starting, a schedule
 its turn, a permission card the agent waits on
 ([When the gateway restarts](remote-hosts.md#when-the-gateway-restarts)). Only what cannot carry on
 is waited for, for at most 30 minutes, before the gateway stops: a turn of an agent on the gateway's
-own machine, a scheduled bash command, and an agent still putting a report on a background task on
-screen after its turn ended. Meanwhile:
+own machine, a scheduled bash command running there (one on a host goes on, and the next gateway
+reports it), and an agent still putting a report on a background task on screen after its turn
+ended. Meanwhile:
 
 - each conversation with a turn running is told that the restart is waiting for it;
 - a message that would start a new turn is not sent to the agent, and gets a reply saying to send

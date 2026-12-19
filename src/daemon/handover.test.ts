@@ -56,6 +56,21 @@ describe('handover.json', () => {
     expect(takeHandover(dir, 'g0123456789ab', 1_000_500)).toBeUndefined();
   });
 
+  it('carries the bash runs left on their hosts, and keeps them when the hosts have stopped waiting', () => {
+    const runs = [{ task: 'a1b2c3', planned: 900_000, startedAt: 900_100, manual: false, host: 'box', rid: 'r5' }];
+    const withRuns = (): Handover => {
+      const h = handover({ runs });
+      h.hosts.box!.state.runs = ['r5'];
+      return h;
+    };
+    const dir = makeTempDir('fh-handover-');
+    writeHandover(dir, withRuns());
+    expect(takeHandover(dir, 'g0123456789ab', 1_000_500)).toEqual(withRuns());
+    // Too late for the host, which stopped the command: still read, so the run is recorded and wakes.
+    writeHandover(dir, withRuns());
+    expect(takeHandover(dir, 'g0123456789ab', 1_000_000 + HANDOVER_WAIT_MS + 1)).toMatchObject({ hosts: {}, conversations: [], runs });
+  });
+
   it('is ignored — and still removed — when it is another gateway\'s, too old, or not a handover', () => {
     const dir = makeTempDir('fh-handover-');
     writeHandover(dir, handover());

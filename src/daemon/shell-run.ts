@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { RemoteHost } from '../remote/host.js';
+import type { RemoteHost, RunResult } from '../remote/host.js';
 import { deleteEnv } from '../legacy-name.js';
 
 /**
@@ -36,6 +36,8 @@ export interface BashRunResult {
   logFile?: string;
   /** Set when the command could not be started at all. */
   spawnError?: string;
+  /** Set, with `aborted`, when a gateway restart lost the run: why. Unlike a stop, it still wakes. */
+  lost?: string;
 }
 
 const TAIL_BYTES = 16 * 1024;
@@ -216,17 +218,47 @@ const REMOTE_OUTPUT_MAX = 4 << 20;
  */
 export async function runRemoteBashCommand(
   host: RemoteHost,
-  opts: Omit<Parameters<typeof runBashCommand>[0], 'env' | 'settleOnExit'> & { env?: Record<string, string> }
+  opts: Omit<Parameters<typeof runBashCommand>[0], 'env' | 'settleOnExit'> & {
+    env?: Record<string, string>;
+    /** Told the request's id once it is on the host: what a restart can hand over (resumeRemoteBashCommand). */
+    onSent?: (rid: string) => void;
+  }
 ): Promise<BashRunResult> {
   const env = { ...opts.env };
   deleteEnv(env, 'TURN_TOKEN');
-  let r;
+  let r: RunResult;
   try {
-    r = await host.run({ bash: opts.command, cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, merge: true, max: REMOTE_OUTPUT_MAX }, opts.signal);
+    r = await host.run({ bash: opts.command, cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, merge: true, max: REMOTE_OUTPUT_MAX }, opts.signal, opts.onSent);
   } catch (e) {
     const aborted = opts.signal.aborted;
     return { exitCode: null, timedOut: false, aborted, tail: '', bytes: 0, ...(aborted ? {} : { spawnError: e instanceof Error ? e.message : String(e) }) };
   }
+  return remoteOutcome(r, opts);
+}
+
+/**
+ * The end of a remote run the previous gateway process started and handed over (RemoteHost
+ * takeBackRun): the same result runRemoteBashCommand gives, written to the same log. A run that
+ * cannot be had any more — not handed over, or gone with a host daemon replaced meanwhile — is
+ * `lost`, with the reason.
+ */
+export async function resumeRemoteBashCommand(
+  answer: Promise<RunResult> | undefined,
+  opts: { logDir: string; stamp: string; signal: AbortSignal; lostWhy: string }
+): Promise<BashRunResult> {
+  const lost = (why: string): BashRunResult => ({ exitCode: null, timedOut: false, aborted: true, tail: '', bytes: 0, lost: why });
+  if (!answer) return lost(opts.lostWhy);
+  let r: RunResult;
+  try {
+    r = await answer;
+  } catch (e) {
+    if (opts.signal.aborted) return { exitCode: null, timedOut: false, aborted: true, tail: '', bytes: 0 };
+    return lost(e instanceof Error ? e.message : String(e));
+  }
+  return remoteOutcome(r, opts);
+}
+
+function remoteOutcome(r: RunResult, opts: { logDir: string; stamp: string }): BashRunResult {
   const logFile = openLog(opts.logDir, opts.stamp);
   let wroteLog = false;
   if (logFile) {

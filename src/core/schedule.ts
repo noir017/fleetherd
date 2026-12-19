@@ -111,11 +111,11 @@ export function formatBashNotify(notify: BashNotify): string {
 }
 
 export function matchesBashCondition(rule: BashCondition, outcome: BashOutcome): boolean {
-  if (outcome.aborted) return false;
+  if (outcome.aborted && !outcome.lost) return false;
   if (rule === 'any') return true;
   if (rule === 'zero') return outcome.exitCode === 0 && !outcome.timedOut && !outcome.spawnError;
   if (rule === 'nonzero') return outcome.exitCode !== 0 || outcome.timedOut || Boolean(outcome.spawnError);
-  if (rule === 'nonempty') return outcome.tail.trim().length > 0 || outcome.timedOut || Boolean(outcome.spawnError);
+  if (rule === 'nonempty') return outcome.tail.trim().length > 0 || outcome.timedOut || Boolean(outcome.spawnError) || Boolean(outcome.lost);
   return outcome.exitCode !== null && !outcome.timedOut && !outcome.spawnError && rule.includes(outcome.exitCode);
 }
 
@@ -1691,12 +1691,15 @@ export interface BashOutcome {
   tail: string;
   bytes: number;
   spawnError?: string;
+  /** With `aborted`: a gateway restart lost the run, and why. A stop wakes nobody; this still does. */
+  lost?: string;
   durationMs: number;
 }
 
 /** Map a bash outcome onto a run status, with the reason worth keeping in the task's record. */
 export function bashStatus(r: BashOutcome, timeoutMs: number, locale: Locale = 'en'): { status: 'ok' | 'failed' | 'interrupted'; error?: string } {
   if (r.spawnError) return { status: 'failed', error: r.spawnError };
+  if (r.lost) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.lost', { why: r.lost }) };
   if (r.aborted) return { status: 'interrupted', error: tWorkflows(locale, 'schedule.bash.stopped') };
   if (r.timedOut) return { status: 'failed', error: tWorkflows(locale, 'schedule.bash.timedOut', { duration: formatDuration(timeoutMs) }) };
   if (r.exitCode !== 0) return { status: 'failed', error: `exit ${r.exitCode ?? 'signal'}` };

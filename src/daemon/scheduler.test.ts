@@ -140,7 +140,9 @@ describe('Scheduler', () => {
     await clock.advance(10 * MIN); // 10:10 starts, and is still going
     expect(s.inFlight).toBe(1);
     // A bash run is cut off with the gateway, so a restart waits for it (daemon.ts inProgress).
-    expect(s.inFlightBash).toBe(1);
+    expect(s.inFlightBash()).toBe(1);
+    // ...unless the caller says it crosses the restart (a run on a host, ScheduleService).
+    expect(s.inFlightBash(() => false)).toBe(0);
 
     s.hold();
     await e.release(); // finishes, and is recorded as usual
@@ -156,6 +158,42 @@ describe('Scheduler', () => {
     next.start();
     await c2.advance(0);
     expect(e.runs.map((r) => r.planned)).toEqual([NOW + 10 * MIN, NOW + 20 * MIN]);
+    next.stop();
+  });
+
+  it('hands a kept run to the next process: not aborted or recorded here, recorded once there', async () => {
+    const clock = makeClock();
+    const signals: AbortSignal[] = [];
+    let finish: ((r: ScheduleRunResult) => void) | undefined;
+    const first = new Scheduler(new ScheduleStore(file), clock, {
+      run: (_t, _planned, signal) => {
+        signals.push(signal);
+        return new Promise<ScheduleRunResult>(() => undefined); // never answers in this process
+      },
+    });
+    first.start();
+    first.add(task({ cron: '*/10 * * * *', bash: 'true' }));
+    await clock.advance(10 * MIN); // 10:10 starts on the host
+    expect(first.runOf('a1b2c3')).toEqual({ startedAt: NOW + 10 * MIN, manual: false });
+    first.stop((id) => id === 'a1b2c3');
+    expect(signals[0]!.aborted).toBe(false);
+    expect(new ScheduleStore(file).get('a1b2c3')).toMatchObject({ runs: 0, lastPlannedAt: NOW + 10 * MIN });
+
+    const c2 = makeClock(NOW + 15 * MIN);
+    const e2 = executor();
+    const next = new Scheduler(new ScheduleStore(file), c2, e2.exec);
+    next.adopt(next.get('a1b2c3')!, { startedAt: NOW + 10 * MIN, manual: false }, () =>
+      new Promise<ScheduleRunResult>((res) => (finish = res))
+    );
+    next.start();
+    expect(next.isRunning('a1b2c3')).toBe(true);
+    await c2.advance(5 * MIN); // 10:20 falls due while the carried run goes on: skipped, not stacked
+    expect(e2.runs).toEqual([]);
+    finish!({ status: 'ok', exitCode: 0 });
+    await new Promise((r) => setTimeout(r, 0));
+    const saved = new ScheduleStore(file).get('a1b2c3')!;
+    expect(saved).toMatchObject({ runs: 1, lastRun: { status: 'ok', at: NOW + 10 * MIN } });
+    expect(saved.history?.map((h) => h.status)).toEqual(['ok', 'skipped']); // newest first
     next.stop();
   });
 

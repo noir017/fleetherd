@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bashResultText,
+  bashStatus,
   bashWakeText,
   buildTask,
   CATCH_UP_GRACE_MS,
@@ -1019,6 +1020,17 @@ describe('waking bash tasks', () => {
     expect(shouldWake([1, 2], fail1)).toBe(true);
     expect(shouldWake([1, 2], fail2)).toBe(true);
     expect(shouldWake([1, 2], timedOut)).toBe(false);
+  });
+
+  it('records a run a restart lost as interrupted, and wakes on it unless the rule wants a success or a code', () => {
+    const t = built({ at: '+5m', bash: 'make', name: 'build', wake: true });
+    const lost: BashOutcome = { exitCode: null, timedOut: false, aborted: true, lost: 'not taken back from host "box"', tail: '', bytes: 0, durationMs: 120_000 };
+    expect(bashStatus(lost, 60_000)).toEqual({ status: 'interrupted', error: 'lost in the gateway restart: not taken back from host "box"' });
+    expect(['any', 'nonzero', 'nonempty'].map((rule) => shouldWake(rule as 'any', lost))).toEqual([true, true, true]);
+    expect(shouldWake('zero', lost)).toBe(false);
+    expect(shouldWake([1], lost)).toBe(false);
+    expect(bashWakeText(t, lost, 60_000)).toBe('↳ Scheduled task "build" · interrupted · 2m');
+    expect(bashResultText(t, lost, 60_000).text).toContain('⏹ lost in the gateway restart');
   });
 
   it('formats the wake turn with only the source label and output tail', () => {
