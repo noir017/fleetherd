@@ -30,6 +30,7 @@
     - remote.integration 和 satori-core 没再出现。
     - QUEUED_BEHIND 用例（`agent-acp-pump.test.ts:1262`）的 `rig()` 仍然没有传 clock。
     - history-record 是新补的一条，12-19 本地单跑能通过。
+    - 新增 `page.dom.bgtasks.test.ts`「draws a scheduled run as one row…」：`NOW` 取文件加载时的 `Date.now()`，任务开始于 `NOW - 65s`，断言要 `1m 0\ds`，文件跑过约 5 s 才到这条就挂。12-19 依赖升级时在负载高的执行节点上挂过一次（`1m 10s`），重跑两次通过。改法同上：注入时钟，或者用假计时器。
   - [ ] **4.0 移除兼容层的时间**（P2，需你定）：`src/legacy-name.ts`、`remote/legacy.go`、`src/history/import-webui.ts` 到 3.86.0 仍在（12-19：3.95.0 也还在）。出处：AGENTS.md「Compatibility with the name talkcode」
 - [ ] **重新评估「不按行数拆」**（P2，需你定）：`docs/refactor-plan-decoupling.md` §5 定的是不按行数拆 delegation/turn-runner，要拍板的是：
   - 要不要加文件行数棘轮：仿 `src/harness-seam.test.ts`，允许名单记下当前行数，只许变小。
@@ -89,6 +90,21 @@
     - 保持现在的等待，但 update 时报出每条后台命令已经跑了多久、超时还剩多少，让人决定等还是中断。
   - 不管选哪个，上面三处文档都要跟着改。出处：12-19 增量盘点。
 - [ ] **频道级定时任务的卡片发不到 Web**（P2）：目标是 Web 频道本身、没带话题的任务（new 或 daily 会话），被编辑或删除时，`ScheduleService.card` 按 `targetAddress(task)` 发卡（`schedule-service.ts:1495`）。Web 平台不收这种地址，直接抛错（`platform/webui/index.ts:778`），结果只在日志里留一条 `failed to post the updated/removed card`，人什么也看不到。方向：平台开不了频道级消息时，改发到注册这个任务的会话，或者干脆跳过并写进任务历史。出处：12-19 增量盘点（网关日志里有这条 warn）。
+
+## 依赖
+
+- [ ] **claude-agent-acp 0.81 → 0.118**（P2）：12-19 依赖升级时跳过，只用 `package.json` 的 `overrides` 把它钉死的 zod 4.6.5 抬到 4.6.7，修掉 GHSA-mrhx-c7xc-m3w5。没升的原因：
+  - 0.103.0 起深引用 `dist/` 会报 `ERR_PACKAGE_PATH_NOT_EXPORTED`。网关靠 `@agentclientprotocol/claude-agent-acp/dist/index.js` 找入口（`src/daemon/harness/claude.ts:16`），合约测试也直接引 `dist/acp-agent.js`、`goal-extension.js`、`session-failure-extension.js`、`async-tasks.js`。
+  - 0.82–0.90 就改了取消、折进自主循环的 prompt（#1233，网关为 #1145 做的绕行正对着它）、异步任务路由（#1249）、fork 和 steer。网关这一侧的测试是桩，测不到真适配器的这些行为。
+  - 方向：先把入口和合约测试从 `dist/` 深引用改成包公开的入口，再分段升；每段在真 Claude Code 上手测取消、steer、后台任务、fork。升完删掉 `overrides` 里它那一条。
+
+  出处：12-19 依赖升级；变更日志 https://github.com/agentclientprotocol/claude-agent-acp/blob/main/CHANGELOG.md
+- [ ] **satori 适配器链上的 file-type 中危**（P2）：`npm audit --omit=dev` 剩 19 个中危，全是 `@cordisjs/plugin-http` 0.6 带的 file-type 16（GHSA-5v7r-6r5c-r473，ASF 解析死循环），经 `@satorijs/core` 传到各适配器和 koishi。没修的原因：
+  - 修复版要 `@cordisjs/plugin-http` 1.x，它要求 cordis 4（还是 rc）；已发布的 `@satorijs/core` 最新 4.6.1，仍要求 cordis 3 和 plugin-http ^0.6.3。
+  - `npm audit fix --force` 给的是把各适配器降级，不可取。
+  - `@satorijs/core` 钉在 4.6.0（Slack 依赖它的内部行为），而 adapter-qq 4.14、adapter-discord 4.6.3 已要求 ^4.6.1，这些小版本也就没跟。
+
+  方向：等 satori 出基于 cordis 4 的版本；动 core 之前先手测 Slack 按钮和斜杠命令（见 `package.json` 的 `comments.pinnedDeps`）。出处：12-19 依赖升级
 
 ## 文档与体验
 
