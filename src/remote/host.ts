@@ -122,6 +122,15 @@ export interface HostHandover {
   seq: number;
   children: Array<{ id: string; pid?: number; tail?: string }>;
   clis: Array<CliOpen & { cid: string; tail?: string }>;
+  /** `run` requests still under way, whose answer the next process claims (takeBackRun). Absent from an older gateway. */
+  runs?: string[];
+}
+
+/** What a restart keeps running on a host: processes, native-tools sessions, `run` requests. */
+export interface HostKeep {
+  child(id: string): boolean;
+  cli(token: string): boolean;
+  run?(rid: string): boolean;
 }
 
 interface OpenCli {
@@ -147,6 +156,8 @@ export class RemoteHost extends EventEmitter {
   private readonly clis = new Map<string, OpenCli>();
   /** Processes the previous gateway process handed over, until the session that ran them takes one. */
   private readonly handedOver = new Map<string, RemoteChild>();
+  /** `run` requests the previous gateway process handed over, until the run they belong to claims one. */
+  private readonly handedOverRuns = new Map<string, Promise<{ res: Record<string, unknown>; body: Buffer }>>();
   /** The transform each relay id answers its `relay-req` frames with (see relay()). */
   private readonly relayTransforms = new Map<string, RelayTransform>();
   /** Header observers per relay id for `relay-hdr` notifications. */
@@ -280,7 +291,7 @@ export class RemoteHost extends EventEmitter {
     op: string,
     fields: Omit<FrameHeader, 't' | 'op' | 'rid'> = {},
     body?: Uint8Array,
-    opts: { timeoutMs?: number; signal?: AbortSignal } = {}
+    opts: { timeoutMs?: number; signal?: AbortSignal; onSent?: (rid: string) => void } = {}
   ): Promise<{ res: Record<string, unknown>; body: Buffer }> {
     if (!this.conn.welcome) await this.conn.ready();
     this.seq += 1;
@@ -294,27 +305,35 @@ export class RemoteHost extends EventEmitter {
       if (!p) return; // timed out or cancelled while it waited
       p.sent = true;
       this.conn.send({ ...fields, t: 'rpc', op, rid }, body);
+      opts.onSent?.(rid);
     });
-    const cancel = (why: string): void => {
-      const p = this.rpcs.get(rid);
-      if (!p) return;
-      this.rpcs.delete(rid);
-      this.conn.release();
-      if (p.sent) this.conn.send({ t: 'rpc-cancel', rid });
-      p.reject(new Error(why));
-    };
     const timer =
       opts.timeoutMs !== undefined
-        ? setTimeout(() => cancel(`${op} on host "${this.id}" took longer than ${opts.timeoutMs}ms`), opts.timeoutMs)
+        ? setTimeout(() => this.cancelRpc(rid, `${op} on host "${this.id}" took longer than ${opts.timeoutMs}ms`), opts.timeoutMs)
         : undefined;
-    const onAbort = (): void => cancel(`${op} on host "${this.id}" was cancelled`);
-    opts.signal?.addEventListener('abort', onAbort, { once: true });
+    return this.awaitRpc(rid, settled, opts.signal, `${op} on host "${this.id}" was cancelled`).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  }
+
+  private async awaitRpc<T>(rid: string, settled: Promise<T>, signal: AbortSignal | undefined, why: string): Promise<T> {
+    const onAbort = (): void => this.cancelRpc(rid, why);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
     try {
       return await settled;
     } finally {
-      if (timer) clearTimeout(timer);
-      opts.signal?.removeEventListener('abort', onAbort);
+      signal?.removeEventListener('abort', onAbort);
     }
+  }
+
+  private cancelRpc(rid: string, why: string): void {
+    const p = this.rpcs.get(rid);
+    if (!p) return;
+    this.rpcs.delete(rid);
+    this.conn.release();
+    if (p.sent) this.conn.send({ t: 'rpc-cancel', rid });
+    p.reject(new Error(why));
   }
 
   async stat(path: string, timeoutMs?: number): Promise<{ exists: boolean; dir?: boolean; size?: number; mtimeMs?: number; mode?: number }> {
@@ -481,18 +500,34 @@ export class RemoteHost extends EventEmitter {
     return (res as { removed?: string[] }).removed ?? [];
   }
 
-  async run(o: RunOptions, signal?: AbortSignal): Promise<RunResult> {
+  /**
+   * `onSent` is told the request's id once it is on the link: from then on a restart can leave it
+   * running for the next process (handOver `keep.run`), which claims its answer with takeBackRun.
+   */
+  async run(o: RunOptions, signal?: AbortSignal, onSent?: (rid: string) => void): Promise<RunResult> {
     // A non-empty body IS the child's stdin (remote/ops.go opRun); no header field says so, so an
     // empty stdin and no stdin are the same thing — which is what every caller but the reviewer
     // means anyway.
     const stdin = o.stdin === undefined ? undefined : typeof o.stdin === 'string' ? Buffer.from(o.stdin, 'utf8') : o.stdin;
-    const { res, body } = await this.rpc(
-      'run',
-      { argv: o.argv, bash: o.bash, cwd: o.cwd, env: definedOnly(o.env), unset: o.unset, timeoutMs: o.timeoutMs, merge: o.merge, max: o.max },
-      stdin,
-      { signal }
+    return runResultOf(
+      await this.rpc(
+        'run',
+        { argv: o.argv, bash: o.bash, cwd: o.cwd, env: definedOnly(o.env), unset: o.unset, timeoutMs: o.timeoutMs, merge: o.merge, max: o.max },
+        stdin,
+        { signal, ...(onSent ? { onSent } : {}) }
+      )
     );
-    return { ...(res as Omit<RunResult, 'output'>), code: (res.code as number | null | undefined) ?? null, output: body };
+  }
+
+  /**
+   * The answer to a `run` the previous gateway process handed over (HostHandover.runs); once. It
+   * rejects if the host's daemon was replaced meanwhile, which took the command down with it.
+   */
+  takeBackRun(rid: string, signal?: AbortSignal): Promise<RunResult> | undefined {
+    const settled = this.handedOverRuns.get(rid);
+    if (!settled) return undefined;
+    this.handedOverRuns.delete(rid);
+    return this.awaitRpc(rid, settled, signal, `run on host "${this.id}" was cancelled`).then(runResultOf);
   }
 
   /**
@@ -647,20 +682,19 @@ export class RemoteHost extends EventEmitter {
   /**
    * Leave this host to the next gateway process instead of stopping what runs on it: the processes
    * `keep` names go on running, and so do the reverse-command sessions whose token it names (an
-   * agent's native-tools server); everything else this process had going here is ended. Nothing is
+   * agent's native-tools server) and the `run` requests it names (a scheduled bash command, whose
+   * answer the host sends to whoever resumes the link); everything else this process had going here is ended. Nothing is
    * taken in from the host any more (holdIncoming), the host's daemon is told to wait `waitMs` for
    * the next process to resume the link (remote/README.md, `handover`), and the connection is closed
    * once all of that is out — so what is returned is exactly where the next process picks up. Undefined when nothing is kept, or the
    * host was never reached: there is then nothing to resume, and the connection is just closed.
    */
-  async handOver(
-    keep: { child(id: string): boolean; cli(token: string): boolean },
-    waitMs: number,
-    closeMs = 2_000
-  ): Promise<HostHandover | undefined> {
+  async handOver(keep: HostKeep, waitMs: number, closeMs = 2_000): Promise<HostHandover | undefined> {
     await this.holdIncoming();
     const kept = [...this.children].filter(([id, c]) => c.isOpen && keep.child(id));
-    if (kept.length === 0 || !this.conn.welcome) {
+    // Only an answer not yet taken in can be the next process's (holdIncoming): one already settled is this one's.
+    const runs = [...this.rpcs].filter(([rid, p]) => p.sent && keep.run?.(rid) === true).map(([rid]) => rid);
+    if ((kept.length === 0 && runs.length === 0) || !this.conn.welcome) {
       // What was stopped here still has to reach the host, as at any other shutdown.
       await this.conn.closeAfterSending(closeMs);
       return undefined;
@@ -671,6 +705,8 @@ export class RemoteHost extends EventEmitter {
     for (const [rid, p] of [...this.rpcs]) {
       this.rpcs.delete(rid);
       this.conn.release();
+      // Left unsettled here: its answer goes to the next process, and nothing in this one acts on it.
+      if (runs.includes(rid)) continue;
       if (p.sent) this.conn.send({ t: 'rpc-cancel', rid });
       p.reject(new Error(`the gateway is restarting; host "${this.id}" was handed over`));
     }
@@ -693,7 +729,7 @@ export class RemoteHost extends EventEmitter {
     await this.conn.closeAfterSending(closeMs);
     // One that exited before the connection closed told this process so; the next must not wait on it.
     const children = kept.filter(([id]) => this.children.has(id)).map(([id, child]) => child.handOff(id));
-    return { epoch: this.conn.epoch, link: this.conn.link.snapshot(), seq: this.seq, children, clis };
+    return { epoch: this.conn.epoch, link: this.conn.link.snapshot(), seq: this.seq, children, clis, ...(runs.length > 0 ? { runs } : {}) };
   }
 
   /**
@@ -717,11 +753,14 @@ export class RemoteHost extends EventEmitter {
   }
 
   /** Stop the handed-over processes no session took back: nothing here knows what they are for. */
-  endUntaken(): number {
+  endUntaken(): { processes: number; runs: number } {
     const left = [...this.handedOver.values()];
     this.handedOver.clear();
     for (const child of left) child.kill('SIGTERM');
-    return left.length;
+    const runs = [...this.handedOverRuns.keys()];
+    this.handedOverRuns.clear();
+    for (const rid of runs) this.cancelRpc(rid, `run on host "${this.id}" was not taken back`);
+    return { processes: left.length, runs: runs.length };
   }
 
   private takeOver(h: HostHandover): void {
@@ -736,6 +775,15 @@ export class RemoteHost extends EventEmitter {
     for (const c of h.clis) {
       const { cid, tail, ...open } = c;
       this.serveCli(cid, open, tail ? Buffer.from(tail, 'base64') : undefined);
+    }
+    for (const rid of h.runs ?? []) {
+      this.conn.hold();
+      const settled = new Promise<{ res: Record<string, unknown>; body: Buffer }>((resolve, reject) => {
+        this.rpcs.set(rid, { resolve, reject, sent: true });
+      });
+      // A reset can fail it before anyone claims it; that must not be an unhandled rejection.
+      settled.catch(() => undefined);
+      this.handedOverRuns.set(rid, settled);
     }
   }
 }
@@ -858,6 +906,10 @@ function tailAfterNewline(tail: Buffer, body: Buffer): Buffer {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+function runResultOf({ res, body }: { res: Record<string, unknown>; body: Buffer }): RunResult {
+  return { ...(res as Omit<RunResult, 'output'>), code: (res.code as number | null | undefined) ?? null, output: body };
 }
 
 function definedOnly(env?: Record<string, string | undefined>): Record<string, string> | undefined {

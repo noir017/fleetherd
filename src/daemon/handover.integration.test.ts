@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { parseConfig, type Config } from '../config/schema.js';
@@ -8,6 +8,10 @@ import { createAcpAgentFactory } from './agent-acp.js';
 import type { AgentFactory, AgentSession, AgentStreamHandlers, HandedOverAgent } from './agent.js';
 import type { PermissionAnswer } from '../types.js';
 import { remoteHosts, type HandedOverHost } from './remote-hosts.js';
+import { buildTask } from '../core/schedule.js';
+import { ScheduleService } from './schedule-service.js';
+import type { CarriedRun } from './handover.js';
+import { ScheduleStore } from './schedule-store.js';
 
 /**
  * A gateway restart that leaves an agent on a host running (handover.ts), from the runtime's side:
@@ -296,5 +300,79 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     );
     expect(asked).toEqual(['rm -rf build']);
     expect(c2.text()).toBe('answers=["allow"]');
+  }, 60_000);
+});
+
+describe.skipIf(!hasGo)('a gateway restart with a scheduled bash command on a host', () => {
+  /** One gateway process's schedule service over the shared task file, with a chat and an agent to wake. */
+  function scheduleService(cfg: Config) {
+    const posted: string[] = [];
+    const woken: string[] = [];
+    const platform = {
+      capabilities: { thread: true, standaloneThread: true, maxMessageLength: 4000 },
+      measureRendered: (t: string) => t.length,
+      sendMessage: async (_a: unknown, text: string) => void posted.push(text),
+      sendFile: async () => ({ messageId: 'f' }),
+    };
+    const registry = {
+      boundAgentOf: () => 'rfake',
+      runScheduledPrompt: async (o: { prompt: string }) => {
+        woken.push(o.prompt);
+        return 'ok' as const;
+      },
+    };
+    const clock = { now: () => Date.now(), schedule: (fn: () => void, ms: number) => clearTimeout.bind(null, setTimeout(fn, ms)) };
+    const store = new ScheduleStore(join(home, 'schedules.json'));
+    const service = new ScheduleService(cfg, new Map([['discord', platform as never]]), registry as never, clock, store, join(home, 'runs'));
+    return { service, store, posted, woken };
+  }
+
+  it('leaves it running for the next process, which posts its result and wakes the agent', async () => {
+    const cfg = config();
+    gateway(cfg);
+    const first = scheduleService(cfg);
+    const built = buildTask(
+      { at: '+1h', name: 'bg', bash: 'echo $$ > ~/bg.pid; sleep 2; echo done; exit 3', host: 'h', wake: true },
+      {
+        now: Date.now(),
+        id: 'bg0001',
+        defaultTz: 'UTC',
+        agents: ['rfake'],
+        from: { key: 'discord#c1#t1', platform: 'discord', agent: 'rfake', host: 'h' },
+        target: { platform: 'discord', address: { channel: 'c1', thread: 't1' } },
+        targetConversation: { key: 'discord#c1#t1', agent: 'rfake' },
+        canOpenTopic: true,
+      }
+    );
+    if (!built.ok) throw new Error(built.error);
+    first.store.put(built.task);
+    await first.service.runTask('bg0001', undefined, undefined);
+    const pidFile = join(home, 'bg.pid');
+    for (let i = 0; i < 200 && !(first.service.crossesRestart('bg0001') && existsSync(pidFile)); i++) await new Promise((r) => setTimeout(r, 25));
+    expect(first.service.runsHoldingRestart()).toBe(0);
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+
+    // What Daemon.stop does on a SIGTERM.
+    first.service.scheduler.stop((id) => first.service.crossesRestart(id));
+    await remoteHosts.holdIncoming();
+    const runs = first.service.letGoOfRuns();
+    const hosts = await remoteHosts.handOverAll(
+      (id) => ({ child: () => false, cli: () => false, run: (rid) => runs.some((r) => r.host === id && r.rid === rid) }),
+      60_000
+    );
+    expect(hosts.h?.state.runs).toEqual([runs[0]!.rid]);
+    process.kill(pid, 0); // still running on the host
+
+    gateway(cfg, hosts);
+    const next = scheduleService(cfg);
+    next.service.takeBack(JSON.parse(JSON.stringify(runs)) as CarriedRun[]);
+    remoteHosts.endUntaken();
+    next.service.resumeCarried();
+    for (let i = 0; i < 400 && next.store.get('bg0001')!.runs === 0; i++) await new Promise((r) => setTimeout(r, 25));
+
+    expect(next.store.get('bg0001')!.lastRun).toMatchObject({ status: 'failed', exitCode: 3, at: runs[0]!.startedAt });
+    expect(next.woken).toEqual([expect.stringMatching(/^↳ Scheduled task "bg" · exit 3 · .+\n\ndone$/)]);
+    expect(first.posted).toEqual([]);
+    expect(first.woken).toEqual([]);
   }, 60_000);
 });

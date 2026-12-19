@@ -13,11 +13,12 @@
 #                     started even when the image has not changed. The switch runs detached and
 #                     writes update.log in the compose directory, so it finishes even if this
 #                     command's session ends. Nothing in progress holds it: the turns of agents
-#                     on hosts are handed over to the restarted gateway and go on, and what was
-#                     sent and not yet delivered goes with them. Only what cannot cross — an
-#                     agent on the gateway's own machine, a scheduled bash command running there
-#                     — is waited for (at most 30 min); then this returns at once and
-#                     `fleetherd status` shows it. --force restarts at once, cutting those off
+#                     on hosts, and the scheduled bash commands running there, are handed over to
+#                     the restarted gateway and go on, and what was sent and not yet delivered
+#                     goes with them. Only what cannot cross — an agent or a scheduled bash
+#                     command on the gateway's own machine — is waited for (at most 30 min);
+#                     then this returns at once and `fleetherd status` shows it. --force
+#                     restarts at once, cutting those off
 #                     (including an update/restart already waiting in the background);
 #                     --dry-run only reports.
 #   fleetherd restart [--force]   the same, without pulling

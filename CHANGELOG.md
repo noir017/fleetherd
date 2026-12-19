@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **A scheduled bash command running on a host no longer holds a restart.** An update waited for
+  every scheduled bash run, wherever it ran, even though the docs said only the gateway's own
+  machine's: in two weeks, ten restarts sat behind one for up to ten minutes, and the one cut short
+  with `--force` — a `schedule background` command eleven minutes into its two hours — lost its
+  output and never woke the agent waiting on it. A command on a host never needed the gateway to keep going:
+  the host times it and keeps its output. Now the restart leaves it running there like an agent's
+  turn, and the next gateway posts its exit code and output and wakes the agent as usual; `--force`
+  no longer cuts it off either. If the next gateway is not back within 15 minutes, or the release
+  replaced the helper on that host, the command is gone — and the run is then recorded as
+  interrupted and still wakes the agent waiting on it, instead of disappearing. A command on the
+  gateway's own machine ends with the process, so a restart still waits for it. The first update to
+  this version still waits as before: it is the stopping gateway that hands the runs over.
+
 ## [3.95.0] - 2026-12-18
 
 ### Added

@@ -82,6 +82,7 @@ const en = {
 
   // Schedule - Bash Result
   'schedule.bash.stopped': 'the gateway stopped while it ran',
+  'schedule.bash.lost': 'lost in the gateway restart: {why}',
   'schedule.bash.stoppedHere': 'stopped from the web UI',
   'schedule.bash.timedOut': 'timed out after {duration}',
   'schedule.bash.noOutput': '(no output)',
@@ -279,6 +280,7 @@ const zhCN: DictOf<typeof en> = {
 
   // Schedule - Bash Result
   'schedule.bash.stopped': '网关在运行期间已停止',
+  'schedule.bash.lost': '网关重启时丢失：{why}',
   'schedule.bash.stoppedHere': '已在网页上停止',
   'schedule.bash.timedOut': '运行超时（超过 {duration}）',
   'schedule.bash.noOutput': '(无输出)',

@@ -65,8 +65,8 @@ export const ERROR_LIMIT = 200;
 
 export class Scheduler {
   private cancelTimer: (() => void) | null = null;
-  /** Task id → its run in flight: the abort, and when it started. One run per task at a time. */
-  private running = new Map<string, { abort: AbortController; startedAt: number }>();
+  /** Task id → its run in flight: the abort, when it started, and whether it was `run now`. One run per task at a time. */
+  private running = new Map<string, { abort: AbortController; startedAt: number; manual: boolean }>();
   private stopped = false;
 
   constructor(
@@ -82,12 +82,16 @@ export class Scheduler {
     this.look();
   }
 
-  /** Stop looking and abort runs in flight (their outcome is recorded as interrupted). */
-  stop(): void {
+  /**
+   * Stop looking and abort runs in flight (their outcome is recorded as interrupted) — all but those
+   * `keep` names, which a restart hands to the next process (ScheduleService.letGoOfRuns): they are
+   * left to go on, and nothing here records them.
+   */
+  stop(keep?: (id: string) => boolean): void {
     this.stopped = true;
     this.cancelTimer?.();
     this.cancelTimer = null;
-    for (const run of this.running.values()) run.abort.abort();
+    for (const [id, run] of this.running) if (!keep?.(id)) run.abort.abort();
   }
 
   /**
@@ -106,10 +110,13 @@ export class Scheduler {
     return this.running.size;
   }
 
-  /** Bash runs in flight: an agent run is a turn, which a restart may hand over (restart-drain.ts). */
-  get inFlightBash(): number {
+  /**
+   * Bash runs in flight that `holds` says a restart waits for (restart-drain.ts): an agent run is a
+   * turn, which a restart may hand over, and so is a bash run on a host (ScheduleService).
+   */
+  inFlightBash(holds: (id: string) => boolean = () => true): number {
     let n = 0;
-    for (const id of this.running.keys()) if (this.store.get(id)?.run.kind !== 'agent') n++;
+    for (const id of this.running.keys()) if (this.store.get(id)?.run.kind !== 'agent' && holds(id)) n++;
     return n;
   }
 
@@ -128,6 +135,23 @@ export class Scheduler {
   /** When the run of `id` in flight started; undefined when none is. */
   runningSince(id: string): number | undefined {
     return this.running.get(id)?.startedAt;
+  }
+
+  /** The run of `id` in flight: when it started, and whether it was `run now`. */
+  runOf(id: string): { startedAt: number; manual: boolean } | undefined {
+    const run = this.running.get(id);
+    return run ? { startedAt: run.startedAt, manual: run.manual } : undefined;
+  }
+
+  /**
+   * Take on a run the previous gateway process started and handed over: it is in flight here from
+   * now, as if started here at `startedAt`, and its outcome is recorded as any run's. Call before
+   * start(), so a time falling due meanwhile is skipped as "still going" rather than run beside it.
+   */
+  adopt(task: ScheduleTask, run: { startedAt: number; manual: boolean }, work: (signal: AbortSignal) => Promise<ScheduleRunResult>): void {
+    if (this.running.has(task.id)) return;
+    console.log(`[schedule] #${task.id} "${task.name}" running (carried over from the previous gateway process)`);
+    void this.track(task.id, run.startedAt, run.manual, work);
   }
 
   /**
@@ -290,25 +314,34 @@ export class Scheduler {
     queueMicrotask(() => this.look());
   }
 
-  private async execute(task: ScheduleTask, planned: number, opts: { manual: boolean }): Promise<ScheduleRunRecord | undefined> {
-    const abort = new AbortController();
+  private execute(task: ScheduleTask, planned: number, opts: { manual: boolean }): Promise<ScheduleRunRecord | undefined> {
     const started = this.clock.now();
-    this.running.set(task.id, { abort, startedAt: started });
     // Written before the run so a crash mid-run does not make it again (see the file header).
     if (!opts.manual) this.store.put({ ...task, lastPlannedAt: planned });
     console.log(`[schedule] #${task.id} "${task.name}" running${opts.manual ? ' (run now)' : ''}`);
+    return this.track(task.id, started, opts.manual, (signal) => this.executor.run(task, planned, signal));
+  }
+
+  private async track(
+    id: string,
+    started: number,
+    manual: boolean,
+    work: (signal: AbortSignal) => Promise<ScheduleRunResult>
+  ): Promise<ScheduleRunRecord | undefined> {
+    const abort = new AbortController();
+    this.running.set(id, { abort, startedAt: started, manual });
     let result: ScheduleRunResult;
     try {
-      result = await this.executor.run(task, planned, abort.signal);
+      result = await work(abort.signal);
     } catch (e) {
       // The executor promises not to throw; if it does anyway the outcome is still written down.
       result = { status: 'failed', error: e instanceof Error ? e.message : String(e) };
     } finally {
-      this.running.delete(task.id);
+      this.running.delete(id);
     }
-    const current = this.store.get(task.id);
+    const current = this.store.get(id);
     if (!current) return undefined; // removed while it ran
-    return this.finishRun(current, started, result, opts.manual);
+    return this.finishRun(current, started, result, manual);
   }
 
   private finishRun(current: ScheduleTask, started: number, result: ScheduleRunResult, manual: boolean): ScheduleRunRecord {

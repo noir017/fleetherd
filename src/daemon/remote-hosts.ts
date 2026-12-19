@@ -8,7 +8,7 @@ import { configDir } from '../config/load.js';
 import { commandHint, isBridgedCommand } from '../ipc/commands.js';
 import { packageVersion, remoteBinary, sshTransport } from '../remote/binaries.js';
 import type { RemoteArch, RemoteBinary, Transport } from '../remote/connection.js';
-import { RemoteHost, type CliBridge, type CliSession, type HostHandover } from '../remote/host.js';
+import { RemoteHost, type CliBridge, type CliSession, type HostHandover, type HostKeep } from '../remote/host.js';
 import { selfInvocation } from './reverse-cli-shim.js';
 import { defaultIdentityFile, defaultKnownHostsFile, expandLocalHome } from './ssh-identity.js';
 import { envOf } from '../legacy-name.js';
@@ -178,12 +178,12 @@ export class RemoteHosts {
   }
 
   /**
-   * A restart: every host is closed, and those running a process `keep` names are handed over —
+   * A restart: every host is closed, and those running a process or a `run` `keep` names are handed over —
    * the host told to wait `waitMs` for the next gateway process — rather than having what they run
    * stopped. Returns what the next process passes to expectHandover.
    */
   async handOverAll(
-    keep: (hostId: string) => { child(id: string): boolean; cli(token: string): boolean },
+    keep: (hostId: string) => HostKeep,
     waitMs: number
   ): Promise<Record<string, HandedOverHost>> {
     const out: Record<string, HandedOverHost> = {};
@@ -213,7 +213,8 @@ export class RemoteHosts {
   endUntaken(): void {
     for (const [id, { host }] of this.hosts) {
       const n = host.endUntaken();
-      if (n > 0) console.log(`[handover] ${id}: stopped ${n} process(es) no session took back`);
+      if (n.processes > 0) console.log(`[handover] ${id}: stopped ${n.processes} process(es) no session took back`);
+      if (n.runs > 0) console.log(`[handover] ${id}: stopped ${n.runs} scheduled run(s) nothing took back`);
     }
   }
 

@@ -672,11 +672,12 @@ beside it as a [remote host](docs/remote-hosts.md). The operator's notes for tha
   unless the operator asks for it: it cuts off what cannot be handed over, other people's included.
 - **It restarts at once, under your turn.** Since 3.89.0 nothing an agent on a host is doing holds a
   restart: its turn is handed over to the next process, and what was sent and not yet delivered is
-  carried with it ([docs/remote-hosts.md](docs/remote-hosts.md#when-the-gateway-restarts)). So the
+  carried with it ([docs/remote-hosts.md](docs/remote-hosts.md#when-the-gateway-restarts)); nor does
+  a scheduled bash command running on a host, whose result the next process reports. So the
   wrapper follows the switch until the gateway is back — your own turn, and the command you ran it
   from, go on through the restart — and the switch runs detached anyway, so it survives the session
-  that started it. If the gateway is waiting for something it cannot hand over (an agent on its own
-  machine, a scheduled bash command running there), the wrapper says what and returns at once: then
+  that started it. If the gateway is waiting for something it cannot hand over (an agent or a
+  scheduled bash command on the gateway's own machine), the wrapper says what and returns at once: then
   end the turn, and the gateway restarts once that is done (at most 30 minutes).
 - **Verify it once the wrapper is back** — in the same turn when it followed the switch through,
   otherwise in a turn of its own (a scheduled prompt survives the restart:
