@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security
+
+- **fleetherd-remote is built with a supported Go.** CI installed the Go that `remote/go.mod`'s
+  `go 1.22` line names, 1.22.12, long out of support: the helper in 3.96.0 carries 70
+  standard-library vulnerabilities that govulncheck finds reachable. CI now builds with the current
+  stable Go. Nothing in `remote/` changed, but the binary did, and its hash is the version a host
+  installs it under: the first release with this replaces the helper on every host, which stops
+  every agent there once, though `git diff -- remote/` shows nothing.
+
 ## [3.96.0] - 2026-12-19
 
 ### Changed

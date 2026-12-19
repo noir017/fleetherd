@@ -7,7 +7,8 @@ below was run as written on a 4-vCPU Linux container; the times are from there (
 ## 1. Environment and prerequisites
 
 - **Node 22** (`engines` says `>=22`; CI pins 22) and `npm ci` once.
-- **Go** at the version `remote/go.mod` names: `npm run test:remote`, `npm run build` and
+- **Go**, a supported release (CI uses the current stable; `remote/go.mod` names only the oldest
+  language version): `npm run test:remote`, `npm run build` and
   `src/remote/remote.integration.test.ts` need it. The integration test *skips itself* without Go.
 - **Chromium for the E2E suite**: `npx playwright install chromium`, or set `PW_CDP_URL` (and,
   if the endpoint needs them, `PW_CDP_HEADERS` as a JSON object) to attach to a remote Chromium

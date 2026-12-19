@@ -251,8 +251,9 @@ environment, and `TestLegacyEnvIsReadWhenTheNewOneIsUnset` fails on an inherited
 `env $(env | grep -oE '^(FLEETHERD|TALKCODE)_[A-Z_]+' | sed 's/^/-u /') npm run release -- X.Y.Z --push`.
 
 Building, releasing and `src/remote/remote.integration.test.ts` need the Go toolchain (`go.mod`
-names the version; CI installs it with `setup-go`). The integration test skips itself without one;
-the build does not.
+names the oldest language version; CI installs the current stable release with `setup-go`, because
+the binaries in a release are built by whatever Go builds them). The integration test skips itself
+without one; the build does not.
 
 Coverage thresholds are enforced only where they earn their keep (`vitest.config.ts`):
 `src/core/**` at 70%, `daemon/attachment-io.ts` and `ipc/protocol.ts` on the

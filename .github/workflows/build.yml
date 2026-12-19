@@ -20,9 +20,11 @@ jobs:
           node-version: 22
           cache: npm
       # fleetherd-remote (remote/) is Go: its tests run here, and `npm run build` cross-compiles it.
+      # `stable`, not go.mod: its `go` line is the language floor, and installing that would ship
+      # binaries built by an unsupported release (1.22.12, 70 reachable stdlib vulns in v3.96.0).
       - uses: actions/setup-go@v5
         with:
-          go-version-file: remote/go.mod
+          go-version: stable
           cache-dependency-path: remote/go.mod
 
       # `npm ci` (not `npm install`): installs strictly from package-lock.json, so
