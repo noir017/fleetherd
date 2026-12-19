@@ -20,9 +20,17 @@
     - `ask-timeout.test.ts` 四个用例：失败的 run 共 26 个（14 次终红 + 12 次重跑前首次失败），其中 23 个在 build.yml。
     - `satori-core`「warn 被调用 2 次」：12-09。
     - `agent-acp-pump.test.ts` 的 QUEUED_BEHIND 仍对着父进程的真计时器，改成用 `AcpFactoryOptions.clock`。
+    - `history-record.test.ts`「records attachment names, never their contents」：本地跑偶发失败（`store.list({days:30})` 为空），CI 上还没出现过。
 
     出处：2026-12-12 项目盘点（CI 失败日志）；acp-pump 这条原记在仓库外的旧 backlog。
-  - [ ] **4.0 移除兼容层的时间**（P2，需你定）：`src/legacy-name.ts`、`remote/legacy.go`、`src/history/import-webui.ts` 到 3.86.0 仍在。出处：AGENTS.md「Compatibility with the name talkcode」
+
+    12-19 复核（12-12 以后的 CI）：
+    - ask-timeout 又挂了 4 次：main 68c43cc5 的 Build，v3.89.4、v3.92.0、v3.95.0 三个 tag 的 Build。它是 tag 上 Build 变红的头号原因。
+    - telegram-start-retry 又挂了 2 次：v3.88.0、v3.94.1 两个 tag 的 Build。
+    - remote.integration 和 satori-core 没再出现。
+    - QUEUED_BEHIND 用例（`agent-acp-pump.test.ts:1262`）的 `rig()` 仍然没有传 clock。
+    - history-record 是新补的一条，12-19 本地单跑能通过。
+  - [ ] **4.0 移除兼容层的时间**（P2，需你定）：`src/legacy-name.ts`、`remote/legacy.go`、`src/history/import-webui.ts` 到 3.86.0 仍在（12-19：3.95.0 也还在）。出处：AGENTS.md「Compatibility with the name talkcode」
 - [ ] **重新评估「不按行数拆」**（P2，需你定）：`docs/refactor-plan-decoupling.md` §5 定的是不按行数拆 delegation/turn-runner，要拍板的是：
   - 要不要加文件行数棘轮：仿 `src/harness-seam.test.ts`，允许名单记下当前行数，只许变小。
   - 要不要按面板或职责拆 `WebRoom` 和 `Delegation`。
@@ -32,9 +40,10 @@
   - `WebRoom` 约 179 个方法，`Delegation` 约 114 个。
   - 近 30 天 `room.ts` 改了 73 次、`delegation.ts` 36 次；172 个 fix 提交里有 92 个是 webui 的。
   - Phase 2 自定的「单文件 < 1,500 行」已经被突破：`agent-acp.ts` 1,732 行、`turn-runner.ts` 2,471 行、`daemon-menus.ts` 2,065 行。
+  - 12-19 又涨了一轮（3.95.0）：`room.ts` 3,719 行、`delegation.ts` 3,312 行、`agent-acp.ts` 1,917 行、`client/main.ts` 3,247 行。
 
   出处：2026-12-12 项目盘点
-- [ ] **web UI 主包体积**（P2）：先用 esbuild metafile 量出 `app-*.js` 的体积构成，再决定把哪块拆去按需加载，最后把 `scripts/build-webui-assets.mjs:124` 的超预算告警改成带棘轮的失败。为什么：gzip 177.0 KiB，超出 160 KiB 预算；11-28 压到过 149.5 KiB，之后又涨回来了。出处：2026-12-12 项目盘点
+- [ ] **web UI 主包体积**（P2）：先用 esbuild metafile 量出 `app-*.js` 的体积构成，再决定把哪块拆去按需加载，最后把 `scripts/build-webui-assets.mjs:124` 的超预算告警改成带棘轮的失败。为什么：gzip 177.0 KiB，超出 160 KiB 预算；11-28 压到过 149.5 KiB，之后又涨回来了。12-19：3.95.0 的 Build 日志里已经是 184.9 KiB。出处：2026-12-12 项目盘点
 
 ## 发版与 CI
 
@@ -42,6 +51,9 @@
   - 发版门禁（`release.mjs:112-114`）不跑 vitest。
   - 11-12 以来 ci.yml 238 次里红了 54 次；11-28 以来终红 11 次，其中 10 次是真坏的提交。
   - 3.77.0–3.80.0 五个版本发在红的 main 上：`server.test.ts` 的 `promptHtml` 断言红了约 18 小时。
+  - 12-12 以后又有两次在 CI 红着的时候发了版，都是代码真坏了，不是 flake：
+    - 3.91.0（2f57a5bf）：`page.test.ts`「accepts the sync for a topic it did not name」，3.92.0 才修好。
+    - 3.94.0（5d2c4b86）：`page.dom.topics.test.ts` 的新话题用例，3.94.1 才修好。
 
   出处：2026-12-12 项目盘点
 - [ ] **发布提交不再跑三遍全量测试**（P2）：同一个发布提交，现在在 main 上由 `ci.yml`（test:coverage）和 `build.yml`（`npm test`）各跑一遍，tag 上 `build.yml` 再跑一遍。两种做法，二选一：
@@ -49,6 +61,8 @@
   - 先把 `ci.yml` 扩到所有分支，再从 `build.yml` 删掉 `npm test`。
 
   注意：`build.yml` 是分支和 tag 上唯一跑测试的工作流，子代理分支靠它拿反馈，不能直接删。出处：`.github/workflows/build.yml:39`、`ci.yml:3-6`
+
+  12-19：12-12 以后 tag 上的 Build 红了 7 次，其中 5 次是上面清单里的 flake（同一提交在 main 上是绿的），另外 2 次是 3.91.0 和 3.94.0 真坏了。
 - [ ] **网关状态文件，取代 grep 容器日志**（P1）：
   - 网关定时把版本、已连主机、进行中的工作（轮次、定时任务、后台工作）和心跳时间写进 `<configDir>` 下的一个状态文件，这个目录已经挂到宿主机。
   - `docker/fleetherd-host` 的就绪判断（`:231`、`:235`）、`in_progress()`（`:95-104`）和 reload 判断（`:370`）都改读这个文件。
@@ -58,13 +72,23 @@
 
   为什么：update 的就绪判断和排空都靠 grep 日志文本，zh-CN 网关曾每次误报「60s 未起来」；而且 12-11 起第 3 步由发版 agent 自己跑。出处：2026-12-12 项目盘点
 
+  12-19：3.89.0（41798cb6）新加的 `draining_what()`（`docker/fleetherd-host:123`）也是从日志里抠「received SIGTERM with …」，靠日志文本的地方又多了一处。Dockerfile 还是没有 HEALTHCHECK。
+
 ## 缺陷
 
 - [ ] **IM 长代码块切分时吞字、重复**（P1）：`src/core/stream-buffer.ts` 切分代码块时补出的 `\n```` 被计入 `sealedText`，后面切的位置就错开了。在 HEAD 上用 400 行代码块、4096 上限重放：
   - once 模式：第二条消息开头的 ```` ```ts ```` 和几个字符丢了。
   - live 模式（零节流桩）：同一条回复发成了 90 条，399 行重复。
 
-  方向：切块时返回每块对应的原文长度，不要拿发出去的文本长度反推。出处：2026-12-12 项目盘点（重放复现）；2026-09-26 首次发现
+  方向：切块时返回每块对应的原文长度，不要拿发出去的文本长度反推。出处：2026-12-12 项目盘点（重放复现）；2026-09-26 首次发现。12-19 核：`stream-buffer.ts` 最后一次改动还是 11-21 的 081c3ba7，问题仍在。
+- [ ] **后台命令和定时 bash 会把重启拖住**（P1，需你定）：
+  - 现状：排空时把所有正在跑的 bash 运行都算进去，不管它在哪台机器上（`src/daemon/scheduler.ts:110` 的 `inFlightBash`，`daemon.ts:601` 用到）。3.95.0 的 `schedule background` 默认超时 1 小时，所以只要有一条后台命令在跑，`fleetherd update` 最多要等 30 分钟；加 `--force` 又会把它中断。
+  - 文档和代码对不上：`AGENTS.md:679`、`docs/remote-hosts.md:233`、`docker/fleetherd-host:18` 都写着只等「网关本机上的定时 bash」，代码实际连远程主机上的也一起等。
+  - 方向，二选一：
+    - 远程主机上的 bash 运行交给主机上的 helper 托管，重启后由新进程接回，和智能体轮次一样交接。
+    - 保持现在的等待，但 update 时报出每条后台命令已经跑了多久、超时还剩多少，让人决定等还是中断。
+  - 不管选哪个，上面三处文档都要跟着改。出处：12-19 增量盘点。
+- [ ] **频道级定时任务的卡片发不到 Web**（P2）：目标是 Web 频道本身、没带话题的任务（new 或 daily 会话），被编辑或删除时，`ScheduleService.card` 按 `targetAddress(task)` 发卡（`schedule-service.ts:1495`）。Web 平台不收这种地址，直接抛错（`platform/webui/index.ts:778`），结果只在日志里留一条 `failed to post the updated/removed card`，人什么也看不到。方向：平台开不了频道级消息时，改发到注册这个任务的会话，或者干脆跳过并写进任务历史。出处：12-19 增量盘点（网关日志里有这条 warn）。
 
 ## 文档与体验
 
@@ -76,16 +100,19 @@
   - 写准 platform 引用 core 的范围，补上 `core/proxy.ts` 读 env 这个例外。
   - Shipping 一节：容器名，过期的 3.0.0 段落，以及 build.yml 也跑全量测试这件事。
 
+  12-19 核：一处都还没改。`:24` 仍写 Node ≥ 20；`:220` 仍是 ~5540/~242，3.95.0 的 CI 实际是 6,868 个用例、425 个文件；`:150`、`:530` 仍说这两样在 `daemon/daemon.ts`。
+
   出处：2026-12-12 项目盘点
-- [ ] **AGENTS.md 瘦身**（P2，需你定）：AGENTS.md 现在 59.6 KB（11-12 时 37.9 KB），每个编码 agent 都会读进上下文。要定的是：要不要把安全不变量的细节和 Shipping 挪到按需读的文档，AGENTS.md 只留硬规则和索引。出处：2026-12-12 项目盘点
+- [ ] **AGENTS.md 瘦身**（P2，需你定）：AGENTS.md 现在 59.6 KB（11-12 时 37.9 KB；12-19 是 60.6 KB），每个编码 agent 都会读进上下文。要定的是：要不要把安全不变量的细节和 Shipping 挪到按需读的文档，AGENTS.md 只留硬规则和索引。出处：2026-12-12 项目盘点
 - [ ] **公开 README 去掉私人项目名和仓库外路径**（P2）：
   - `src/api-agent/README.md:29`、`:218` 有私人项目名，优先处理。
   - 指向仓库外 `project-scripts/`、`project-reports/` 的引用改成中性描述，位置在 `src/ipc/README.md:98`、`src/api-agent/README.md:54,210`、`src/platform/webui/README.md`、`src/daemon/README.md`。
 
   出处：2026-12-12 项目盘点
-- [ ] **SKILL.md 速查补 `--wake`**（P2）：`fleetherd help schedule`（`src/ipc/commands.ts:142`）和原生 `schedule` 工具的参数都写了 `--wake`，但 `skill/SKILL.md`、`skill-super/SKILL.md` 的速查没提。补一行：等 CI 或长命令时用 `schedule add --bash … --wake`。出处：2026-12-12 项目盘点
+- [x] **SKILL.md 速查补 `--wake`**（P2）：`fleetherd help schedule`（`src/ipc/commands.ts:142`）和原生 `schedule` 工具的参数都写了 `--wake`，但 `skill/SKILL.md`、`skill-super/SKILL.md` 的速查没提。补一行：等 CI 或长命令时用 `schedule add --bash … --wake`。出处：2026-12-12 项目盘点
+  - 完成：a1b84522（3.95.0）换了一种补法。`skill/SKILL.md` 的描述和 topic 表加上了 `schedule background`：命令放后台跑，跑完把你叫醒。原来要补的那一行就是这个用途，不再单独写 `--wake`。
 - [ ] **活动栏选中竖线不可见**（P2）：`src/platform/webui/client/styles/workbench.css:100` 的 `overflow:hidden` 把 `:120-130` 里偏移 -4px 的 `::before` 裁掉了，选中态只能靠文字或图标变亮。出处：2026-12-12 项目盘点
 
 ## 仓库卫生
 
-- [ ] **清理已合并的远端分支**（P2，需你定）：`acp-pump-clock`、`harness-profile`、`mobile-input-scrollbar`、`remote-close-reason`、`subagent-resume-merge`、`webui-bundle-budget`、`webui-light-push` 都已经合进 main（领先 0 个提交），最后一次提交都在 11-28。出处：2026-12-12 项目盘点
+- [ ] **清理已合并的远端分支**（P2，需你定）：`acp-pump-clock`、`harness-profile`、`mobile-input-scrollbar`、`remote-close-reason`、`subagent-resume-merge`、`webui-bundle-budget`、`webui-light-push` 都已经合进 main（领先 0 个提交），最后一次提交都在 11-28。12-19：7 个分支都还在。出处：2026-12-12 项目盘点
