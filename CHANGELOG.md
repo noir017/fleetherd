@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.96.0] - 2026-12-19
+
 ### Changed
 
 - **A scheduled bash command running on a host no longer holds a restart.** An update waited for
