@@ -144,10 +144,11 @@ describe('createTopicPrefetcher', () => {
     pre.dispose();
   });
 
-  it('waits for a recent topic to finish its turn, then for its row to stand still', async () => {
+  it('waits for a recent topic it has a copy of to finish its turn, then for its row to stand still', async () => {
     vi.useFakeTimers({ now: NOW });
     const row = topic('a', { running: true, last: 'a.1.5' });
     const { h, pre } = setup([row]);
+    h.versions.a = { last: 'a.1.3', epoch: 1 };
     pre.schedule();
     await settle();
     expect(h.fetched).toEqual([]);
@@ -162,7 +163,34 @@ describe('createTopicPrefetcher', () => {
     expect(h.fetched).toEqual([]);
 
     await settle(PRE_SETTLE_MS);
+    expect(h.fetched).toEqual(['?t=a&since=a.1.3']);
+    pre.dispose();
+  });
+
+  it('fetches a topic mid-turn it has no copy of at once, once, so the stream can follow it from there', async () => {
+    vi.useFakeTimers({ now: NOW });
+    const row = topic('a', { running: true, last: 'a.1.5' });
+    const { h, pre } = setup([row, topic('b', { running: true, scheduled: true })], { isOpen: () => false });
+    pre.pump();
+    await settle(0);
+    // No settling: the row of a topic mid-turn moves with every edit.
     expect(h.fetched).toEqual(['?t=a']);
+    expect(h.puts.map((p) => p.id)).toEqual(['a']);
+    h.versions.a = { last: 'a.1.5', epoch: 1 };
+
+    Object.assign(row, { last: 'a.1.6' });
+    pre.pump();
+    await settle(0);
+    expect(h.fetched).toEqual(['?t=a']);
+    pre.dispose();
+  });
+
+  it('leaves a topic mid-turn to the stream once the stream carries it', async () => {
+    vi.useFakeTimers({ now: NOW });
+    const { h, pre } = setup([topic('a', { running: true })], { isOpen: (id) => id === 'a' });
+    pre.pump();
+    await settle(0);
+    expect(h.fetched).toEqual([]);
     pre.dispose();
   });
 

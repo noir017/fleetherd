@@ -50,6 +50,7 @@ export * from './row-render.js';
 export * from './filter-bar.js';
 export * from './row-menu.js';
 export * from './prefetch.js';
+export * from './stream-set.js';
 export * from './idle-dialog.js';
 
 export const LOCAL_WAIT_MS = 300;

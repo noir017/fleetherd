@@ -27,7 +27,7 @@ import type {
   WorkdirMkdirRequest,
   WorkdirScreen,
 } from './features/topic/transcript/index.js';
-import { isRowCurrent, type TopicSnapshotPayload } from './features/topics/index.js';
+import { isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
 import { subtreeOf } from './features/topics/tree.js';
 import type { DraftTopic } from './features/topics/types.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
@@ -73,6 +73,16 @@ const LOCAL_CACHE_WAIT_MS = 300;
 const LAUNCH_CHECK_MS = 5 * 60_000;
 const AUTO_FILL_TOP_BUFFER_PX = 240;
 const MAX_AUTO_FILL_PAGES = 3;
+/**
+ * How long a change to the topics the stream follows in the background is left to settle before
+ * it reopens: copies arrive a few at a time after a load, and each reopen is a round trip.
+ */
+const STREAM_PLAN_MS = 1000;
+/** How long before a topic whose copy was not in the database is looked for there again. */
+const WARM_RETRY_MS = 30_000;
+
+type TopicStatus = Extract<WebEvent, { t: 'status' }>['status'];
+type TopicPending = Extract<WebEvent, { t: 'pending' }>['items'];
 
 interface CacheCoreBundle extends CacheCore {
   readonly snapshotMsgs: (d: TopicSnapshotPayload) => CacheMessage[];
@@ -136,6 +146,16 @@ interface AppState {
   commands: SlashCommandSpec[];
   /** Each topic's background tasks as last pushed (`bgtasks`, a sync's `bgtasks`); absent = none. */
   readonly bgTasks: Map<string, BackgroundTasksView>;
+  /** Each topic's agent status and queued messages as last pushed, shown in a pane or not. */
+  readonly topicStatus: Map<string, TopicStatus>;
+  readonly topicPending: Map<string, TopicPending>;
+  /** The topics the event stream was last opened on (`streamTopics`): the panes', then the ones it follows. */
+  streamSet: string[];
+  /** The daemon said it is restarting, and no event of the new run has arrived: copies resume nothing yet. */
+  restarting: boolean;
+  planTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When each topic was last looked for in the database to be followed (`warmTopics`). */
+  readonly warmTried: Map<string, number>;
   sessions: Map<string, TopicEditorSession>;
   sessionByRoot: WeakMap<HTMLElement, TopicEditorSession>;
   bootstrapped: boolean;
@@ -289,6 +309,117 @@ function subscribedTopics(state: AppState): string[] {
   }
   if (out.length === 0 && state.topic) out.push(state.topic);
   return out;
+}
+
+/** The topic the stream falls back to when no pane names one; it is the main pane's to adopt. */
+function fallbackTopic(state: AppState): string {
+  for (const s of state.sessions.values()) if (s.topicId) return '';
+  return state.topic;
+}
+
+/** A topic the stream follows with no pane showing it: its events go to its copy, not to a screen. */
+function isBackgroundTopic(state: AppState, id: string): boolean {
+  return (
+    Boolean(id) &&
+    state.streamSet.includes(id) &&
+    sessionsForTopic(state, id).length === 0 &&
+    id !== fallbackTopic(state)
+  );
+}
+
+/** The page's copy of a topic as of this run, with the point it stands at: what the stream carries on. */
+function liveCopyOf(rt: AppRuntime, id: string): CacheCopy | null {
+  const c = rt.cacheService.memCopy(id);
+  const epoch = rt.state.epoch;
+  return c && c.last && epoch && c.epoch === epoch && c.last.startsWith(`${id}.`) ? c : null;
+}
+
+/** Whether a topic no pane shows can join the stream: a live copy the daemon's backlog still reaches. */
+function canFollow(rt: AppRuntime, t: Topic): boolean {
+  if (rt.state.restarting) return false;
+  const c = liveCopyOf(rt, t.id);
+  return Boolean(c && withinBacklog(c.last, t.last));
+}
+
+/**
+ * The topics the stream is opened on, at most `MAX_STREAM_TOPICS`: every pane's, then the ones it
+ * follows in the background — running, waiting on a person, recently active — when the page holds
+ * a copy of this run to carry on from. Recorded as what the stream carries, and each followed
+ * topic's resume point set from its copy, so the stream picks up exactly where the copy stops.
+ */
+function streamTopics(rt: AppRuntime): string[] {
+  const { state } = rt;
+  const plan = planStreamTopics({
+    open: subscribedTopics(state),
+    topics: state.topics,
+    canFollow: (t) => canFollow(rt, t),
+    now: Date.now(),
+  });
+  for (const id of plan.ids) {
+    if (sessionsForTopic(state, id).length > 0) continue;
+    const c = liveCopyOf(rt, id);
+    if (c) rt.streamClient.setLastEventId(c.last, id);
+  }
+  state.streamSet = plan.ids;
+  warmTopics(rt, plan.waiting);
+  return plan.ids;
+}
+
+/** Read the database's copies of topics the stream would follow into memory, then plan again. */
+function warmTopics(rt: AppRuntime, ids: readonly string[]): void {
+  const { state } = rt;
+  if (!state.epoch || state.restarting || !rt.cacheService.isDbAvailable()) return;
+  const now = Date.now();
+  for (const id of ids) {
+    const at = state.warmTried.get(id);
+    if (at !== undefined && now - at < WARM_RETRY_MS) continue;
+    const v = rt.cacheService.getVersion(id);
+    if (v && (!v.last || v.epoch !== state.epoch)) continue;
+    state.warmTried.set(id, now);
+    void rt.cacheService.warm(id).then((c) => {
+      if (c && c.epoch === state.epoch) scheduleStreamPlan(rt);
+    });
+  }
+}
+
+function sameTopics(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return b.every((id) => set.has(id));
+}
+
+/** Reopen the stream on the topics it should follow now, if they are not the ones it carries. */
+function replanStream(rt: AppRuntime): void {
+  const { state } = rt;
+  if (state.planTimer !== undefined) {
+    clearTimeout(state.planTimer);
+    state.planTimer = undefined;
+  }
+  if (!state.bootstrapped) return;
+  if (!rt.streamClient.isOpen()) {
+    // Reopening: try again once it is up. A parked stream is planned afresh when it comes back.
+    if (!rt.streamClient.isParked() && !rt.workbenchRoot.hidden && document.visibilityState !== 'hidden') {
+      scheduleStreamPlan(rt);
+    }
+    return;
+  }
+  const next = planStreamTopics({
+    open: subscribedTopics(state),
+    topics: state.topics,
+    canFollow: (t) => canFollow(rt, t),
+    now: Date.now(),
+  });
+  warmTopics(rt, next.waiting);
+  if (sameTopics(next.ids, state.streamSet)) return;
+  rt.streamClient.retarget(true);
+}
+
+function scheduleStreamPlan(rt: AppRuntime): void {
+  if (rt.state.planTimer !== undefined) return;
+  rt.state.planTimer = setTimeout(() => {
+    rt.state.planTimer = undefined;
+    replanStream(rt);
+  }, STREAM_PLAN_MS);
 }
 
 function visibleTopicIds(rt: AppRuntime): string[] {
@@ -512,6 +643,30 @@ function applyCachedTopicEntry(
   return resume;
 }
 
+/**
+ * Enter a topic the stream already follows in the background, without touching the stream: its
+ * copy is everything the stream has delivered for it, so the pane is painted from that and resumed
+ * here, as a `resumed` from the daemon would. False when the copy is not exactly where the stream
+ * stands, is empty, or another pane already shows the topic (then the copy is not the one kept current).
+ */
+function enterFollowed(rt: AppRuntime, session: TopicEditorSession, id: string): boolean {
+  const { state } = rt;
+  // The stream need not be open this instant: reopening, it resumes the topic from the same point.
+  if (!id || state.restarting || !state.streamSet.includes(id)) return false;
+  if (sessionsForTopic(state, id).some((s) => s !== session)) return false;
+  const c = liveCopyOf(rt, id);
+  // An empty room's choice of agents comes only with a sync (`canResumeFromCache`).
+  if (!canResumeFromCache(c, state.epoch) || rt.streamClient.getLastEventId(id) !== c.last) return false;
+  applyCachedTopicEntry(rt, session, id, c);
+  const editor = session.editor;
+  editor?.status?.setStatus(state.topicStatus.get(id));
+  editor?.status?.setPending(state.topicPending.get(id) || []);
+  if (editor) editor.els.typingEl.hidden = !topicById(state, id)?.running;
+  finishSessionResume(rt, session);
+  scheduleStreamPlan(rt);
+  return true;
+}
+
 function enterSession(
   rt: AppRuntime,
   session: TopicEditorSession,
@@ -519,6 +674,7 @@ function enterSession(
   opts?: { readonly skipCache?: boolean },
 ): void {
   const mine = ++session.enterToken;
+  if (!opts?.skipCache && enterFollowed(rt, session, id)) return;
   let used = false;
   const multi = rt.state.sessions.size > 1;
   const v = id ? rt.cacheService.getVersion(id) : undefined;
@@ -1893,12 +2049,17 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
         isStreamParked: () => rt.streamClient.isParked(),
         isStreamOpen: () => rt.streamClient.isOpen(),
         getEpoch: () => state.epoch,
-        isOpen: (id) => sessionsForTopic(state, id).length > 0,
+        isOpen: (id) => sessionsForTopic(state, id).length > 0 || state.streamSet.includes(id),
         getVersion: (id) => rt.cacheService.getVersion(id),
         isNewer: (a, b) => rt.cacheService.isNewer(a, b),
         peekCache: (id) => rt.cacheService.peek(id),
         getCache: (id) => rt.cacheService.get(id),
-        putCache: (id, msgs, meta) => rt.cacheService.put(id, msgs, meta),
+        putCache: (id, msgs, meta) => {
+          const written = rt.cacheService.put(id, msgs, meta);
+          // A copy of this run is what lets the stream follow the topic from here.
+          scheduleStreamPlan(rt);
+          return written;
+        },
         snapshotMsgs: (d) => rt.cacheCore.snapshotMsgs(d),
       },
       onStarTopic: async (id, nextStarred) => {
@@ -2152,7 +2313,7 @@ function handleEditorDisposed(rt: AppRuntime, handle: TopicEditorHandle): void {
     }
   }
   if (state.bootstrapped && session.topicId && sessionsForTopic(state, session.topicId).length === 0) {
-    rt.streamClient.connect(true, true);
+    replanStream(rt);
   }
 }
 
@@ -2257,6 +2418,8 @@ function handleSyncEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'sync' }>): 
 
   const { epochChanged, hasGlobals } = applySyncGlobals(rt, ev);
   setTopicBgTasks(rt, ev.topic, ev.bgtasks);
+  state.topicStatus.set(ev.topic, ev.status);
+  state.topicPending.set(ev.topic, ev.pending || []);
   for (const session of targets) {
     const overlaps = !epochChanged && windowOverlapsSession(session, ev, state.epoch);
     session.autoFillPages = 0;
@@ -2272,6 +2435,8 @@ function handleSyncEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'sync' }>): 
   }
   const activeId = focusedSession(state)?.topicId || ev.topic;
   state.topic = activeId;
+  if (ev.epoch) state.restarting = false;
+  scheduleStreamPlan(rt);
   if (hasGlobals) rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) });
   rt.events.emit('topic.active', { id: activeId, topic: topicById(state, activeId) as unknown as TopicInfo | undefined });
   rt.readsService.reportSeen();
@@ -2381,9 +2546,9 @@ function eventTargetTopic(state: AppState, evTopic?: string): string {
 
 function handleMessageEvent(rt: AppRuntime, msg: WebMessage, evTopic?: string): void {
   const { state } = rt;
-  if (state.settingsBridge?.handleMessage(msg)) return;
   const targetTopic = eventTargetTopic(state, evTopic);
   const targets = sessionsForTopic(state, targetTopic);
+  if (targets.length > 0 && state.settingsBridge?.handleMessage(msg)) return;
   for (const session of targets) {
     const editor = session.editor;
     editor?.composer?.claim(msg);
@@ -2412,6 +2577,9 @@ function handleTopicsEvent(
   rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) });
   rt.readsService.reportSeen();
   const known = new Set(state.topics.map((t) => t.id));
+  for (const map of [state.topicStatus, state.topicPending, state.warmTried]) {
+    for (const id of map.keys()) if (!known.has(id)) map.delete(id);
+  }
   for (const session of [...state.sessions.values()]) {
     if (session.pinned && session.topicId && !known.has(session.topicId)) {
       rt.shell.dock.removePanel(session.panelId);
@@ -2428,6 +2596,7 @@ function handleTopicsEvent(
     session.editor?.refreshHeader();
     syncSessionStopButton(rt, session);
   }
+  scheduleStreamPlan(rt);
 }
 
 function syncSessionStopButton(rt: AppRuntime, session: TopicEditorSession): void {
@@ -2548,11 +2717,7 @@ function finishSessionResume(rt: AppRuntime, session: TopicEditorSession, visibl
 
 function handleResumedEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'resumed' }>): void {
   const { state } = rt;
-  if (ev.epoch) {
-    if (state.epochConfirmed && state.epoch && ev.epoch !== state.epoch) rt.streamClient.checkBuild();
-    state.epoch = ev.epoch;
-    state.epochConfirmed = true;
-  }
+  noteStreamEpoch(rt, ev.epoch);
   const targetTopic = eventTargetTopic(state, ev.topic);
   for (const session of sessionsForTopic(rt.state, targetTopic)) {
     finishSessionResume(rt, session, ev.visibleCount);
@@ -2650,6 +2815,10 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
     return;
   }
   const { state } = rt;
+  const topic = (ev as { readonly topic?: unknown }).topic;
+  if (typeof topic === 'string' && topic && sessionsForTopic(state, topic).length === 0) {
+    if (handlePanelessEvent(rt, ev, topic)) return;
+  }
   const handlers: Record<WebEvent['t'], () => void> = {
     sync: () => handleSyncEvent(rt, ev as Extract<WebEvent, { t: 'sync' }>),
     msg: () => {
@@ -2677,11 +2846,13 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
     status: () => {
       const e = ev as Extract<WebEvent, { t: 'status' }>;
       const targetTopic = eventTargetTopic(state, e.topic);
+      state.topicStatus.set(targetTopic, e.status);
       for (const s of sessionsForTopic(state, targetTopic)) s.editor?.status?.setStatus(e.status);
     },
     pending: () => {
       const e = ev as Extract<WebEvent, { t: 'pending' }>;
       const targetTopic = eventTargetTopic(state, e.topic);
+      state.topicPending.set(targetTopic, e.items || []);
       for (const s of sessionsForTopic(state, targetTopic)) s.editor?.status?.setPending(e.items || []);
     },
     bgtasks: () => {
@@ -2707,11 +2878,176 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
   handlers[ev.t]?.();
 }
 
+/** A cached message's key, as the transcript keys it: its run, then its id. */
+function cachedKey(m: CacheMessage, epoch: number): string {
+  return `${m._g || epoch}:${String(m.id)}`;
+}
+
+function upsertCached(msgs: readonly CacheMessage[], msg: WebMessage, epoch: number): CacheMessage[] {
+  const g = typeof msg.g === 'number' && msg.g ? msg.g : epoch;
+  const key = `${g}:${msg.id}`;
+  const at = msgs.findIndex((m) => cachedKey(m, epoch) === key);
+  // The /setting page is never a transcript row (`snapshotMsgs`): one that became it leaves the copy.
+  if (msg.settings || msg.wasSettings) return at < 0 ? [...msgs] : msgs.filter((_, i) => i !== at);
+  const next = { ...(msg as unknown as CacheMessage), _g: g };
+  if (at < 0) return [...msgs, next];
+  const out = [...msgs];
+  out[at] = next;
+  return out;
+}
+
+function reactCached(
+  msgs: readonly CacheMessage[],
+  ev: Extract<WebEvent, { t: 'react' }>,
+  epoch: number,
+): CacheMessage[] {
+  const key = `${epoch}:${ev.id}`;
+  return msgs.map((m) => {
+    if (cachedKey(m, epoch) !== key) return m;
+    const kept = ((m.reactions as string[] | undefined) || []).filter((e) => e !== ev.emoji);
+    return { ...m, reactions: ev.on ? kept.concat([ev.emoji]) : kept };
+  });
+}
+
+/** Where the event just delivered for a topic stands against its copy: next to it, in it, or past a gap. */
+function followStep(rt: AppRuntime, topic: string, c: CacheCopy): 'next' | 'seen' | 'gap' {
+  const [, run, seq] = rt.streamClient.getLastEventId(topic).split('.');
+  const [, copyRun, copySeq] = c.last.split('.');
+  if (run === undefined || run !== copyRun) return 'gap';
+  const n = Number(seq);
+  const m = Number(copySeq);
+  if (n <= m) return 'seen';
+  return n === m + 1 ? 'next' : 'gap';
+}
+
+/**
+ * Apply one numbered event to the copy of a topic the stream follows with no pane. The copy moves
+ * only one event at a time: an event past a gap (one dropped while there was no copy to apply it
+ * to) would leave the copy claiming a point it never reached, so the stream is reopened from the
+ * copy instead and the daemon hands over what it missed.
+ */
+function followEdit(
+  rt: AppRuntime,
+  topic: string,
+  change: (msgs: readonly CacheMessage[], epoch: number) => readonly CacheMessage[],
+): void {
+  const c = liveCopyOf(rt, topic);
+  if (!c) {
+    scheduleStreamPlan(rt);
+    return;
+  }
+  const step = followStep(rt, topic, c);
+  if (step === 'seen') return;
+  if (step === 'gap') {
+    rt.streamClient.setLastEventId(c.last, topic);
+    if (rt.state.streamSet.includes(topic)) rt.streamClient.retarget(true);
+    return;
+  }
+  const msgs = change(c.msgs, c.epoch);
+  rt.cacheService.hold(topic, msgs, {
+    epoch: c.epoch,
+    last: rt.streamClient.getLastEventId(topic),
+    stale: c.stale && msgs.length === 0,
+    ...(c.hasMore ? { hasMore: true } : {}),
+    ...(c.oldestSeq ? { oldestSeq: c.oldestSeq } : {}),
+  });
+}
+
+/** A whole window of a followed topic (its backlog did not reach the copy): it becomes the copy. */
+function followSync(rt: AppRuntime, ev: Extract<WebEvent, { t: 'sync' }>, topic: string): void {
+  const { state } = rt;
+  const { hasGlobals } = applySyncGlobals(rt, ev);
+  if (hasGlobals) rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) });
+  state.topicStatus.set(topic, ev.status);
+  state.topicPending.set(topic, ev.pending || []);
+  setTopicBgTasks(rt, topic, ev.bgtasks);
+  const last = rt.streamClient.getLastEventId(topic);
+  if (!ev.epoch || !last.startsWith(`${topic}.`)) return;
+  rt.cacheService.hold(topic, rt.cacheCore.snapshotMsgs(ev as unknown as TopicSnapshotPayload), {
+    epoch: ev.epoch,
+    last,
+    stale: Boolean(ev.stale),
+    ...(ev.hasMore ? { hasMore: true } : {}),
+    ...(ev.oldestSeq ? { oldestSeq: ev.oldestSeq } : {}),
+  });
+}
+
+function setRowRunning(rt: AppRuntime, topic: string, on: boolean): void {
+  const cur = topicById(rt.state, topic);
+  if (!cur || Boolean(cur.running) === on) return;
+  cur.running = on;
+  rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
+}
+
+/**
+ * An event for a topic no pane shows — one the stream follows in the background, or one whose pane
+ * just closed. It goes to the topic's copy and its row, never to a screen: no count of messages
+ * bumped per streamed edit, no topic list repainted per edit, no `topic.message` / `topic.turnEnd`
+ * for plugins (those stay about topics on screen), and no settings page taken from it. False for a
+ * sync the main pane is to adopt (`resolveSyncTargets`).
+ */
+function handlePanelessEvent(rt: AppRuntime, ev: WebEvent, topic: string): boolean {
+  const { state } = rt;
+  switch (ev.t) {
+    case 'sync':
+      if (!isBackgroundTopic(state, topic)) return false;
+      followSync(rt, ev, topic);
+      return true;
+    case 'msg':
+      followEdit(rt, topic, (msgs, epoch) => upsertCached(msgs, ev.msg, epoch));
+      return true;
+    case 'del':
+      followEdit(rt, topic, (msgs, epoch) => msgs.filter((m) => cachedKey(m, epoch) !== `${epoch}:${ev.id}`));
+      return true;
+    case 'react':
+      followEdit(rt, topic, (msgs, epoch) => reactCached(msgs, ev, epoch));
+      return true;
+    case 'typing':
+      followEdit(rt, topic, (msgs) => msgs);
+      setRowRunning(rt, topic, ev.on);
+      if (!ev.on) rt.cacheService.flushHeld(topic);
+      scheduleStreamPlan(rt);
+      return true;
+    case 'status':
+      state.topicStatus.set(topic, ev.status);
+      return true;
+    case 'pending':
+      state.topicPending.set(topic, ev.items || []);
+      return true;
+    case 'bgtasks':
+      setTopicBgTasks(rt, topic, ev.tasks);
+      return true;
+    case 'resumed':
+      noteStreamEpoch(rt, ev.epoch);
+      return true;
+    case 'rewound':
+      rt.cacheService.forget(topic);
+      rt.cacheService.drop(topic);
+      scheduleStreamPlan(rt);
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** An event of the daemon's run arrived: after a restart, copies of this run can be followed again. */
+function noteStreamEpoch(rt: AppRuntime, epoch: number | undefined): void {
+  const { state } = rt;
+  if (!epoch) return;
+  if (state.epochConfirmed && state.epoch && epoch !== state.epoch) rt.streamClient.checkBuild();
+  state.epoch = epoch;
+  state.epochConfirmed = true;
+  if (state.restarting) {
+    state.restarting = false;
+    scheduleStreamPlan(rt);
+  }
+}
+
 function wireStreamAndCache(rt: AppRuntime): void {
   const { state, boot, cacheCore } = rt;
   rt.streamClient = createStreamClient({
     getTopic: () => mainSession(state)?.topicId || state.topic,
-    getTopics: () => subscribedTopics(state),
+    getTopics: () => streamTopics(rt),
     isLoggedOut: () => rt.workbenchRoot.hidden && Boolean(rt.gateForm && !rt.gateForm.hidden),
     getBuild: () => boot.build,
     onBeforeConnect: () => {
@@ -2730,6 +3066,7 @@ function wireStreamAndCache(rt: AppRuntime): void {
         if (s.editor) s.editor.els.noteEl.textContent = '';
       }
       rt.events.emit('stream.state', { state: 'open' });
+      scheduleStreamPlan(rt);
       startExternalPlugins(rt);
       if (fresh && rt.shell.getMode() === 'desktop') {
         focusedSession(state)?.editor?.focus?.();
@@ -2742,6 +3079,7 @@ function wireStreamAndCache(rt: AppRuntime): void {
       }
     },
     onRestarting: () => {
+      state.restarting = true;
       rt.events.emit('stream.state', { state: 'reconnecting' });
       for (const s of state.sessions.values()) {
         if (s.editor) s.editor.els.noteEl.textContent = tr('chat.restarting');
@@ -2792,6 +3130,7 @@ function wireStreamAndCache(rt: AppRuntime): void {
       };
     },
     getOpenTopics: () => subscribedTopics(state),
+    isVisible: () => document.visibilityState !== 'hidden',
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') rt.cacheService.leave();
@@ -3008,6 +3347,12 @@ function bootstrap(): void {
     offline: [],
     commands: [],
     bgTasks: new Map(),
+    topicStatus: new Map(),
+    topicPending: new Map(),
+    streamSet: [],
+    restarting: false,
+    planTimer: undefined,
+    warmTried: new Map(),
     sessions: new Map(),
     sessionByRoot: new WeakMap(),
     bootstrapped: false,
