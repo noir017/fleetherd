@@ -482,4 +482,111 @@ describe('services/cache', () => {
     expect(cache.memCopy('t2')?.last).toBe('t2.a.6');
     cache.dispose();
   });
+
+  it('never keeps the main pane\'s transcript under the id of a topic no pane shows', async () => {
+    vi.useFakeTimers();
+    const idb = createFakeIdb();
+    const cache = createCacheService({
+      core,
+      getIndexedDB: () => idb.factory,
+      getTopic: () => 'main',
+      getEpoch: () => 10,
+      isSynced: () => true,
+      isStale: () => false,
+      getLastEventId: () => 'main.a.4',
+      collectScreenMessages: () => [{ id: 'mine', _g: 10 }],
+      getTopicState: () => null,
+      saveMs: 400,
+    });
+    expect(cache.liveMeta('other')).toBeNull();
+    cache.scheduleSave('other');
+    vi.advanceTimersByTime(400);
+    cache.leave('other');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cache.memCopy('other')).toBeNull();
+    expect(idb.records.has('other')).toBe(false);
+    // The main pane's own topic still reads off the page-wide state.
+    expect(cache.liveMeta('main')).toEqual({ epoch: 10, stale: false, last: 'main.a.4' });
+    cache.dispose();
+  });
+
+  it('holds a followed topic\'s copy in memory and writes it when told, on a visible timer, or on leave', async () => {
+    vi.useFakeTimers();
+    const idb = createFakeIdb();
+    let visible = true;
+    const cache = createCacheService({
+      core,
+      getIndexedDB: () => idb.factory,
+      getTopic: () => '',
+      getEpoch: () => 10,
+      isSynced: () => false,
+      isStale: () => false,
+      getLastEventId: () => '',
+      collectScreenMessages: () => [],
+      isVisible: () => visible,
+      heldMs: 10_000,
+    });
+    const flush = async (): Promise<void> => {
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    };
+
+    cache.hold('bg', [{ id: 'w1', _g: 10 }], { epoch: 10, last: 'bg.a.1' });
+    expect(cache.memCopy('bg')?.last).toBe('bg.a.1');
+    expect(cache.getVersion('bg')).toEqual({ last: 'bg.a.1', epoch: 10 });
+    // An older event's copy never goes over a newer one.
+    cache.hold('bg', [], { epoch: 10, last: 'bg.a.0' });
+    expect(cache.memCopy('bg')?.msgs).toHaveLength(1);
+    await flush();
+    expect(idb.records.has('bg')).toBe(false);
+
+    // Told (the turn ended).
+    cache.flushHeld('bg');
+    await flush();
+    expect(idb.records.get('bg')?.last).toBe('bg.a.1');
+
+    // The timer, but only while the tab is on screen.
+    cache.hold('bg', [{ id: 'w1', _g: 10 }, { id: 'w2', _g: 10 }], { epoch: 10, last: 'bg.a.2' });
+    visible = false;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(idb.records.get('bg')?.last).toBe('bg.a.1');
+    visible = true;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(idb.records.get('bg')?.last).toBe('bg.a.2');
+
+    // leave() (the tab hidden, or the page going) writes whatever is held, visible or not.
+    cache.hold('bg', [], { epoch: 10, last: 'bg.a.3' });
+    visible = false;
+    cache.leave();
+    await flush();
+    expect(idb.records.get('bg')?.last).toBe('bg.a.3');
+    cache.dispose();
+  });
+
+  it('writes a held copy before it leaves memory, and reads one back from the database to follow', async () => {
+    const idb = createFakeIdb({
+      initial: { cold: { topic: 'cold', at: 1, epoch: 10, last: 'cold.a.9', json: '[{"id":"c1","_g":10}]' } },
+    });
+    const cache = createCacheService({
+      core,
+      getIndexedDB: () => idb.factory,
+      getTopic: () => '',
+      getEpoch: () => 10,
+      isSynced: () => false,
+      isStale: () => false,
+      getLastEventId: () => '',
+      collectScreenMessages: () => [],
+      copyTopics: 1,
+    });
+    cache.hold('a', [{ id: 'w1', _g: 10 }], { epoch: 10, last: 'a.a.1' });
+    cache.hold('b', [{ id: 'w2', _g: 10 }], { epoch: 10, last: 'b.a.1' });
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    expect(cache.memCopy('a')).toBeNull();
+    expect(idb.records.get('a')?.last).toBe('a.a.1');
+
+    const warmed = await cache.warm('cold');
+    expect(warmed?.last).toBe('cold.a.9');
+    expect(cache.memCopy('cold')?.msgs).toEqual([{ id: 'c1', _g: 10 }]);
+    expect(await cache.warm('missing')).toBeNull();
+    cache.dispose();
+  });
 });

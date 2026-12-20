@@ -86,7 +86,7 @@ export interface TopicPrefetchDeps {
   readonly isStreamOpen: () => boolean;
   readonly getEpoch: () => number;
   readonly getActiveTopic: () => string;
-  /** Topics the stream is attached to already (other panels): it keeps those current itself. */
+  /** Topics the stream carries already (panes, and the ones it follows): it keeps those current itself. */
   readonly isOpen?: (id: string) => boolean;
   readonly getTopics: () => readonly Topic[];
   readonly topicById: (id: string) => Topic | null;
@@ -136,7 +136,10 @@ function settleLeft(moved: Record<string, MovedEntry>, t: Topic, now: number): n
   return Math.max(0, m.at + PRE_SETTLE_MS - now);
 }
 
-/** Needs-you first, as before; then the most recent topics. Never one the stream already carries. */
+/**
+ * Needs-you first, as before; then the topics mid-turn, then the most recent. Never one the stream
+ * already carries.
+ */
 function candidates(deps: TopicPrefetchDeps, now: number): Topic[] {
   const activeTopic = deps.getActiveTopic();
   const shown = (t: Topic): boolean => t.id === activeTopic || Boolean(deps.isOpen?.(t.id));
@@ -147,11 +150,23 @@ function candidates(deps: TopicPrefetchDeps, now: number): Topic[] {
     const ob = b.stage ? (NEEDS_ORDER[b.stage] ?? 99) : 99;
     return oa - ob || (b.lastAt || 0) - (a.lastAt || 0);
   });
+  const running = all.filter((t) => !shown(t) && !isNeeds(t) && t.running && !t.scheduled);
+  running.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
   const recent = all.filter(
-    (t) => !shown(t) && !isNeeds(t) && !t.scheduled && (t.lastAt || 0) >= now - PRE_RECENT_MS,
+    (t) => !shown(t) && !isNeeds(t) && !t.running && !t.scheduled && (t.lastAt || 0) >= now - PRE_RECENT_MS,
   );
   recent.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
-  return [...needs.slice(0, PRE_TOPICS), ...recent.slice(0, PRE_RECENT)];
+  return [...needs.slice(0, PRE_TOPICS), ...running.slice(0, PRE_TOPICS), ...recent.slice(0, PRE_RECENT)];
+}
+
+/**
+ * A topic mid-turn is fetched once, at once, when the page has no copy of this run to hand the
+ * stream: its row moves with every edit, so waiting for it to settle would wait for the turn. With a
+ * copy, the stream follows it from there (stream-set.ts) and nothing is fetched.
+ */
+function wantsRunning(t: Topic, v: CacheVersion | undefined, tried: TriedEntry | undefined, epoch: number, now: number): boolean {
+  if (v && v.last && v.epoch === epoch) return false;
+  return !(tried && (tried.ok ? tried.last === t.last : now - tried.at < PRE_RETRY_MS));
 }
 
 type LoadFn = (t: Topic, since: string, signal: AbortSignal | undefined) => Promise<boolean>;
@@ -251,12 +266,12 @@ export function createTopicPrefetcher(deps: TopicPrefetchDeps): TopicPrefetcher 
     }
     const now = nowFn();
     let wait = Infinity;
+    const epoch = deps.getEpoch();
     const out = candidates(deps, now).filter((t) => {
       const left = settleLeft(moved, t, now);
-      // A recent topic mid-turn is fetched when the turn is over; one waiting on a person is not.
-      if (t.running && !isNeeds(t)) return false;
       const v = deps.getVersion(t.id);
       const tried = preTried[t.id];
+      if (t.running && !isNeeds(t)) return Boolean(t.last) && !preBusy[t.id] && wantsRunning(t, v, tried, epoch, now);
       if (!t.last || preBusy[t.id] || currentCheck(t, v?.last)) return false;
       if (tried && tried.last === t.last && (tried.ok || now - tried.at < PRE_RETRY_MS)) return false;
       if (left > 0) {

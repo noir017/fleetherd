@@ -19,12 +19,14 @@
  * Sized from the live gateway's 200 kept topics, measured 2026-11-17: 21 messages in the median
  * topic, 356 in the longest; 87K characters of JSON in the median topic and 817K in the largest.
  * So a record holds a whole topic — up to the daemon's own 1000 messages — and a whole topic is
- * what lets a record be RESUMED from (`last`) instead of only painted. The hundred topics are a few
- * megabytes in the common case and well under every browser's per-site quota at the worst.
+ * what lets a record be RESUMED from (`last`) instead of only painted. Two hundred topics — the daemon's
+ * default `maxTopics`, a constant here rather than the configured value, because the service worker
+ * evicts by it too and has no config to read — are some 17 MB of JSON in the common case and well under
+ * every browser's per-site quota at the worst.
  */
 export const CACHE_CORE = `
   var DB_NAME='aa_cache', DB_VER=1, STORE='topics';
-  var MAX_CACHE_TOPICS=100, MAX_CACHE_MSGS=1000, MAX_CACHE_BYTES=2*1024*1024;
+  var MAX_CACHE_TOPICS=200, MAX_CACHE_MSGS=1000, MAX_CACHE_BYTES=2*1024*1024;
 
   /** Open the database: resolves {db} or {error}, never rejects. */
   function cacheOpen(factory){

@@ -215,15 +215,17 @@ describe('services/stream', () => {
     sources[1]!.emitOpen();
     expect(said).toEqual(['connecting', 'open']);
 
-    // A browser retry after a drop is the page's to know about, and so is the stream coming back.
+    // A drop is the page's to know about, and so is the stream coming back.
+    vi.useFakeTimers();
     topics = ['c3'];
     client.retarget();
     sources[2]!.emitError(0);
-    sources[2]!.emitOpen();
-    expect(said).toEqual(['connecting', 'open', 'reconnecting', 'open quietly']);
+    vi.advanceTimersByTime(1000);
+    sources[3]!.emitOpen();
+    expect(said).toEqual(['connecting', 'open', 'reconnecting', 'connecting', 'open quietly']);
 
     // Down already: it connects as a quiet reconnect would.
-    sources[2]!.close();
+    sources[3]!.close();
     client.retarget(true);
     expect(said.at(-1)).toBe('connecting');
     client.dispose();
@@ -296,23 +298,65 @@ describe('services/stream', () => {
       client.dispose();
     });
 
-    it('holds the browser\'s own retry after a drop to the same wait', () => {
+    it('reopens a dropped stream itself, from the resume points it holds now rather than its URL\'s', () => {
       vi.useFakeTimers();
-      const { client, sources, live, tick, onReconnecting } = setup();
-      client.connect();
-      live().emitOpen();
-      live().emitError(0);
+      const sources: FakeEventSource[] = [];
+      const onReconnecting = vi.fn();
+      const client = createStreamClient({
+        getTopic: () => 'a1',
+        getTopics: () => ['a1', 'b2'],
+        isLoggedOut: () => false,
+        getBuild: () => 'v1',
+        onReconnecting,
+        createEventSource: (url) => {
+          const es = new FakeEventSource(url);
+          sources.push(es);
+          return es;
+        },
+      });
+      client.setLastEventId('a1.r.3', 'a1');
+      client.setLastEventId('b2.r.7', 'b2');
+      client.connect(true);
+      sources[0]!.emitOpen();
+      sources[0]!.emitMessage({ t: 'msg', topic: 'b2' }, 'b2.r.8');
+      sources[0]!.emitMessage({ t: 'msg', topic: 'a1' }, 'a1.r.4');
+      // A drop the browser would retry on its own, with the URL above and only `a1.r.4` in its header.
+      sources[0]!.emitError(0);
+      expect(sources[0]!.closed).toBe(true);
       expect(onReconnecting).toHaveBeenCalledTimes(1);
-      // The browser's retry reopens it in time: nothing to do.
-      tick(1000);
-      live().emitOpen();
-      tick(10000);
+      vi.advanceTimersByTime(999);
       expect(sources).toHaveLength(1);
-      // This time it does not.
-      live().emitError(0);
-      live().emitError(0);
-      tick(4000);
+      vi.advanceTimersByTime(1);
+      expect(sources[1]?.url).toBe('api/events?t=a1&t=b2&last=a1.r.4&last=b2.r.8');
+      // Another drop before it opens waits longer.
+      sources[1]!.emitError(0);
+      vi.advanceTimersByTime(1999);
       expect(sources).toHaveLength(2);
+      vi.advanceTimersByTime(1);
+      expect(sources).toHaveLength(3);
+      client.dispose();
+    });
+
+    it('starts the page\'s own topic afresh without dropping the others\' resume points', () => {
+      const sources: FakeEventSource[] = [];
+      const client = createStreamClient({
+        getTopic: () => 'a1',
+        getTopics: () => ['a1', 'b2', 'c3'],
+        isLoggedOut: () => false,
+        getBuild: () => 'v1',
+        createEventSource: (url) => {
+          const es = new FakeEventSource(url);
+          sources.push(es);
+          return es;
+        },
+      });
+      client.setLastEventId('a1.r.3', 'a1');
+      client.setLastEventId('b2.r.7', 'b2');
+      client.setLastEventId('c3.r.1', 'c3');
+      client.connect(false);
+      expect(sources[0]?.url).toBe('api/events?t=a1&t=b2&t=c3&last=b2.r.7&last=c3.r.1');
+      expect(client.getLastEventId('a1')).toBe('');
+      expect(client.getLastEventId('b2')).toBe('b2.r.7');
       client.dispose();
     });
 

@@ -5,6 +5,37 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The web UI keeps busy topics current without opening them, and enters them without a
+  reconnect.** With seven or eight agents working at once on a link far from the gateway, every
+  switch reopened the event stream for the topic chosen, and a topic mid-turn was never fetched
+  ahead (its row moves with every edit, so it never "settled"): entering one waited on a round trip
+  and a sync. The one stream the page already had now also follows the topics running, waiting on
+  the person, or recently active — up to the daemon's 16 together with the open panes, panes first —
+  as soon as the page holds a copy of this run to resume each one from; a running topic it has no
+  copy of is fetched once for that. Their events go to the copy, not the screen (no unread count
+  bumped per streamed edit, no list repaint per edit, no `topic.message` / `topic.turnEnd` for
+  plugins, no settings page taken from them), and entering one paints that copy and resumes there,
+  with no stream closed or opened. Those copies reach IndexedDB at a turn's end, every ten seconds
+  while the tab is visible, and on hide, so a second tab does not write every reply too. The stream
+  is reopened only when the set of topics changes, a second after the last change.
+- **A dropped event stream is reopened by the page, from where each topic got to.** The browser's own
+  retry reopened the URL the stream started with, so a stream following many topics for a while came
+  back to a full sync of each; and a fresh start of the page's own topic no longer throws away the
+  other topics' resume points.
+- **The transcript cache keeps 200 topics** (was 100), the daemon's default `maxTopics`, and twenty
+  in memory (was eight).
+- **The page's script and stylesheet are compressed once per process**, gzip on first use and brotli
+  for browsers that take it once it is ready (18% smaller), instead of a `gzipSync` on the event loop
+  for every request.
+
+### Fixed
+
+- **Saving the copy of a topic no pane showed could store the main pane's transcript under its id.**
+  Nothing reached that path while the stream carried only open topics; it would have with the
+  above, and the page-wide state is now read only for the main pane's own topic.
+
 ## [3.96.1] - 2026-12-19
 
 ### Security

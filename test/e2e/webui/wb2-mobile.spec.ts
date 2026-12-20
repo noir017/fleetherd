@@ -318,7 +318,7 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     await expect(sideToggle).toHaveAttribute('aria-pressed', 'false');
   });
 
-  test('mobile long topic opens at the bottom and second open paints immediately from cache with ?last= resume', async ({
+  test('mobile long topic opens at the bottom and second open paints immediately from cache, never synced whole again', async ({
     page,
     context,
   }) => {
@@ -375,7 +375,9 @@ test.describe('Web UI mobile drawer navigation and cached topic open', () => {
     expect(secondOpen.count).toBeGreaterThanOrEqual(8);
     expect(secondOpen.domMs).toBeLessThan(500);
     expect(secondOpen.distFromBottom).toBeLessThan(80);
-    expect(eventUrls.some((u) => u.includes(`t=${longId}`) && u.includes('last='))).toBe(true);
+    // Never asked for whole again: either the stream already follows it (it was active a moment
+    // ago) and nothing is reopened, or it resumes with ?last=.
+    expect(eventUrls.every((u) => !u.includes(`t=${longId}`) || u.includes('last='))).toBe(true);
   });
 });
 
