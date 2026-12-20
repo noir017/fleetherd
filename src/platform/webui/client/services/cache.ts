@@ -93,7 +93,10 @@ export interface CacheServiceDeps {
   readonly collectScreenMessages: () => CacheMessage[];
   readonly getTopicState?: (topicId: string) => CacheTopicState | null;
   readonly getOpenTopics?: () => readonly string[];
+  /** Whether this tab is the one on screen: only that one writes held copies on its own schedule. */
+  readonly isVisible?: () => boolean;
   readonly saveMs?: number;
+  readonly heldMs?: number;
   readonly copyTopics?: number;
   readonly copyMsgs?: number;
   readonly warn?: (msg: string, detail: unknown) => void;
@@ -112,6 +115,15 @@ export interface CacheService extends Disposable {
   ): boolean;
   memCopy(id: string): CacheCopy | null;
   put(id: string, msgs: readonly CacheMessage[], meta: CacheMeta): Promise<boolean>;
+  /**
+   * Keep a copy in memory only — a topic the stream follows with no pane showing it. It reaches
+   * IndexedDB at `flushHeld`, on the held timer, when the copy leaves memory, or at `leave()`.
+   */
+  hold(id: string, msgs: readonly CacheMessage[], meta: CacheMeta): void;
+  /** Write held copies (one, or all). Unless forced, a hidden tab keeps them for later. */
+  flushHeld(id?: string, force?: boolean): void;
+  /** The copy of a topic, read into memory from IndexedDB when only the database has it. */
+  warm(id: string): Promise<CacheCopy | null>;
   get(id: string): Promise<CacheCopy | null>;
   peek(id: string): Promise<void>;
   drop(id: string): void;
@@ -136,7 +148,9 @@ interface TxResult<T> {
 }
 
 const DEFAULT_SAVE_MS = 400;
-const DEFAULT_COPY_TOPICS = 8;
+const DEFAULT_HELD_MS = 10_000;
+/** At least the stream's topic limit (stream-set.ts `MAX_STREAM_TOPICS`): each topic it follows lives here. */
+const DEFAULT_COPY_TOPICS = 20;
 const DEFAULT_COPY_MSGS = 4000;
 
 function defaultIndexedDB(): IDBFactory | undefined {
@@ -159,6 +173,16 @@ function errorDetail(why: unknown): unknown {
   return why || 'unavailable';
 }
 
+function metaOf(c: CacheCopy): CacheMeta {
+  return {
+    epoch: c.epoch,
+    last: c.last,
+    stale: c.stale,
+    ...(c.hasMore ? { hasMore: true } : {}),
+    ...(c.oldestSeq ? { oldestSeq: c.oldestSeq } : {}),
+  };
+}
+
 export function collectCacheableMessages(
   logEl: ParentNode | null,
   dataByKey: Readonly<Record<string, CacheMessage | undefined>>,
@@ -179,6 +203,7 @@ class CacheServiceImpl implements CacheService {
   private readonly _deps: CacheServiceDeps;
   private readonly _getIndexedDB: () => IDBFactory | undefined | null;
   private readonly _saveMs: number;
+  private readonly _heldMs: number;
   private readonly _copyTopics: number;
   private readonly _copyMsgs: number;
   private readonly _warn: (msg: string, detail: unknown) => void;
@@ -186,6 +211,8 @@ class CacheServiceImpl implements CacheService {
   private _db: IDBDatabase | null = null;
   private _dbOff = false;
   private readonly _saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly _held = new Set<string>();
+  private _heldTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly _copies: Record<string, StoredCopy> = {};
   private readonly _vers: Record<string, CacheVersion> = {};
   private _copySeq = 0;
@@ -194,6 +221,7 @@ class CacheServiceImpl implements CacheService {
     this._deps = deps;
     this._getIndexedDB = deps.getIndexedDB ?? defaultIndexedDB;
     this._saveMs = deps.saveMs ?? DEFAULT_SAVE_MS;
+    this._heldMs = deps.heldMs ?? DEFAULT_HELD_MS;
     this._copyTopics = deps.copyTopics ?? DEFAULT_COPY_TOPICS;
     this._copyMsgs = deps.copyMsgs ?? DEFAULT_COPY_MSGS;
     this._warn = deps.warn ?? defaultWarn;
@@ -292,6 +320,7 @@ class CacheServiceImpl implements CacheService {
       if (!entry) continue;
       total += entry.msgs.length;
       if (i < this._copyTopics && (i === 0 || total <= this._copyMsgs)) continue;
+      if (this._held.delete(id)) void this._write(id, entry.msgs, metaOf(entry), false);
       delete this._copies[id];
       if (!this.isDbAvailable()) delete this._vers[id];
     }
@@ -305,7 +334,60 @@ class CacheServiceImpl implements CacheService {
   }
 
   put(id: string, msgs: readonly CacheMessage[], meta: CacheMeta): Promise<boolean> {
-    const copy: StoredCopy = {
+    const copy = this._stored(id, msgs, meta);
+    const existing = this._copies[id];
+    if (!existing || !this._deps.core.newer(existing.last, copy.last, existing.epoch, copy.epoch)) {
+      this._copies[id] = copy;
+      this._held.delete(id);
+      this._trimCopies();
+    }
+    this.noteVersion(id, copy.last, copy.epoch);
+    return this.isDbAvailable() ? this._write(id, msgs, meta, false) : Promise.resolve(false);
+  }
+
+  hold(id: string, msgs: readonly CacheMessage[], meta: CacheMeta): void {
+    const copy = this._stored(id, msgs, meta);
+    const existing = this._copies[id];
+    if (existing && this._deps.core.newer(existing.last, copy.last, existing.epoch, copy.epoch)) return;
+    this._copies[id] = copy;
+    this.noteVersion(id, copy.last, copy.epoch);
+    if (this.isDbAvailable()) {
+      this._held.add(id);
+      this._armHeld();
+    }
+    this._trimCopies();
+  }
+
+  flushHeld(id?: string, force = false): void {
+    if (!force && !this._isVisible()) {
+      if (this._held.size > 0) this._armHeld();
+      return;
+    }
+    const ids = id === undefined ? [...this._held] : [id];
+    for (const t of ids) {
+      if (!this._held.delete(t)) continue;
+      const c = this._copies[t];
+      if (c) void this._write(t, c.msgs, metaOf(c), false);
+    }
+    if (this._held.size === 0) this._clearHeldTimer();
+  }
+
+  warm(id: string): Promise<CacheCopy | null> {
+    const m = this.memCopy(id);
+    if (m || !this.isDbAvailable()) return Promise.resolve(m);
+    return this._read(id).then((r) => {
+      if (!r) return null;
+      const o = this._copies[id];
+      if (!o || this._deps.core.newer(r.last, o.last, r.epoch, o.epoch)) {
+        this._copies[id] = { ...r, topic: id, at: ++this._copySeq };
+        this._trimCopies();
+      }
+      return this.memCopy(id);
+    });
+  }
+
+  private _stored(id: string, msgs: readonly CacheMessage[], meta: CacheMeta): StoredCopy {
+    return {
       topic: id,
       msgs,
       epoch: meta.epoch,
@@ -315,13 +397,24 @@ class CacheServiceImpl implements CacheService {
       ...(meta.oldestSeq ? { oldestSeq: meta.oldestSeq } : {}),
       at: ++this._copySeq,
     };
-    const existing = this._copies[id];
-    if (!existing || !this._deps.core.newer(existing.last, copy.last, existing.epoch, copy.epoch)) {
-      this._copies[id] = copy;
-      this._trimCopies();
-    }
-    this.noteVersion(id, copy.last, copy.epoch);
-    return this.isDbAvailable() ? this._write(id, msgs, meta, false) : Promise.resolve(false);
+  }
+
+  private _isVisible(): boolean {
+    return this._deps.isVisible ? this._deps.isVisible() : true;
+  }
+
+  private _armHeld(): void {
+    if (this._heldTimer !== undefined) return;
+    this._heldTimer = setTimeout(() => {
+      this._heldTimer = undefined;
+      this.flushHeld();
+    }, this._heldMs);
+  }
+
+  private _clearHeldTimer(): void {
+    if (this._heldTimer === undefined) return;
+    clearTimeout(this._heldTimer);
+    this._heldTimer = undefined;
   }
 
   get(id: string): Promise<CacheCopy | null> {
@@ -403,6 +496,7 @@ class CacheServiceImpl implements CacheService {
   }
 
   drop(tId: string): void {
+    this._held.delete(tId);
     void this._tx<unknown>('readwrite', (store) => {
       store.delete(tId);
       return null;
@@ -422,7 +516,10 @@ class CacheServiceImpl implements CacheService {
       return null;
     });
     for (const id of Object.keys(this._copies)) {
-      if (!keep[id]) delete this._copies[id];
+      if (!keep[id]) {
+        delete this._copies[id];
+        this._held.delete(id);
+      }
     }
     for (const id of Object.keys(this._vers)) {
       if (!keep[id]) delete this._vers[id];
@@ -432,11 +529,15 @@ class CacheServiceImpl implements CacheService {
   forget(id: string): void {
     delete this._copies[id];
     delete this._vers[id];
+    this._held.delete(id);
   }
 
   prune(known: Readonly<Record<string, unknown>>): void {
     for (const id of Object.keys(this._copies)) {
-      if (!known[id]) delete this._copies[id];
+      if (!known[id]) {
+        delete this._copies[id];
+        this._held.delete(id);
+      }
     }
     for (const id of Object.keys(this._vers)) {
       if (!known[id]) delete this._vers[id];
@@ -444,20 +545,36 @@ class CacheServiceImpl implements CacheService {
   }
 
   liveMeta(topicId?: string): CacheMeta | null {
-    const topic = topicId ?? this._deps.getTopic();
+    const main = this._deps.getTopic();
+    const topic = topicId ?? main;
     const epoch = this._deps.getEpoch();
-    const state = topic && this._deps.getTopicState ? this._deps.getTopicState(topic) : null;
-    const lastEv = state ? state.lastEventId : this._deps.getLastEventId();
-    const synced = state ? state.synced : this._deps.isSynced();
-    const stale = state ? state.stale : this._deps.isStale();
-    const last = lastEv && topic && lastEv.startsWith(`${topic}.`) ? lastEv : '';
-    if (!topic || !epoch || !(synced || last)) return null;
+    if (!topic || !epoch) return null;
+    const state = this._paneState(topic, main);
+    if (!state) return null;
+    const last = state.lastEventId.startsWith(`${topic}.`) ? state.lastEventId : '';
+    if (!(state.synced || last)) return null;
     return {
       epoch,
-      stale,
+      stale: state.stale,
       last,
-      ...(state?.hasMore ? { hasMore: true } : {}),
-      ...(state?.oldestSeq ? { oldestSeq: state.oldestSeq } : {}),
+      ...(state.hasMore ? { hasMore: true } : {}),
+      ...(state.oldestSeq ? { oldestSeq: state.oldestSeq } : {}),
+    };
+  }
+
+  /**
+   * What the pane showing a topic holds of it. The page-wide readings are the main pane's alone: a
+   * topic no pane shows is not that one, and reading it off the main pane wrote one topic's
+   * transcript under another's id.
+   */
+  private _paneState(topic: string, main: string): CacheTopicState | null {
+    const state = this._deps.getTopicState?.(topic) ?? null;
+    if (state || topic !== main) return state;
+    return {
+      synced: this._deps.isSynced(),
+      stale: this._deps.isStale(),
+      lastEventId: this._deps.getLastEventId() || '',
+      collectMessages: () => this._deps.collectScreenMessages(),
     };
   }
 
@@ -465,11 +582,8 @@ class CacheServiceImpl implements CacheService {
     const topic = topicId ?? this._deps.getTopic();
     if (!topic) return;
     const meta = this.liveMeta(topic);
-    if (meta) {
-      const state = this._deps.getTopicState?.(topic);
-      const msgs = state ? state.collectMessages() : this._deps.collectScreenMessages();
-      void this.put(topic, msgs, meta);
-    }
+    const state = meta ? this._paneState(topic, this._deps.getTopic()) : null;
+    if (meta && state) void this.put(topic, state.collectMessages(), meta);
   }
 
   scheduleSave(topicId?: string): void {
@@ -498,11 +612,13 @@ class CacheServiceImpl implements CacheService {
       ? [...new Set(this._deps.getOpenTopics().filter(Boolean))]
       : [this._deps.getTopic()].filter(Boolean);
     for (const id of topics) this.keepScreen(id);
+    this.flushHeld(undefined, true);
   }
 
   dispose(): void {
     for (const timer of this._saveTimers.values()) clearTimeout(timer);
     this._saveTimers.clear();
+    this._clearHeldTimer();
   }
 }
 
