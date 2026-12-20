@@ -86,6 +86,13 @@ Terminal, Reader, and Status):
   status, pending queue, unsent/outbox retries, and scroll position stay independent per editor,
   focus chooses where keyboard shortcuts and global commands apply, every visible topic counts as
   seen, and pinned tabs restore after a reload. Tablet and mobile remain single-topic.
+- **Busy topics stay current without being open**: on every screen size, the same stream also
+  follows the topics that are running, waiting on you, or were active recently — up to 16 topics
+  together with the open ones, open ones first. Their replies, status and queue are kept in this
+  browser as they arrive, so switching to one shows where it is at once, without the page reopening
+  its connection; a running topic the page has never seen is fetched once so it can be followed from
+  there. What it keeps is written to the browser's cache at the end of each turn, every ten seconds
+  while the tab is on screen, and when the tab is hidden.
 - **A topic in a window of its own**: on desktop, **Open in new window** on a topic's row menu
   opens that topic in a separate browser window (a second
   monitor, or beside your editor under a tiling window manager). The window shows the topic and

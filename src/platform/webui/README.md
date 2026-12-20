@@ -1809,8 +1809,8 @@ run (the daemon's start time in base 36, the sync's `epoch`), then the later eve
 row's, or past it — a row reports its events up to 300 ms after them. Nothing else is compared:
 `lastAt` moves only on a new message, and a streamed reply is one message edited to the end.
 
-**Two layers behind one `put` and one `get`.** Memory keeps the eight topics most recently put, whole,
-4000 messages between them: no database read, and all a browser without IndexedDB has. IndexedDB
+**Two layers behind one `put` and one `get`.** Memory keeps the twenty topics most recently put, whole,
+4000 messages between them (twenty: at least the sixteen the stream follows, below): no database read, and all a browser without IndexedDB has. IndexedDB
 keeps a record per topic, the message list as a JSON *string* so the byte budget below is measurable
 (localStorage is too small: one topic with code blocks runs to hundreds of kilobytes against ~5MB for
 the origin). `cachePut` reads the old record in the same readwrite transaction it writes in, and
@@ -1847,8 +1847,11 @@ is the turn half done. Up to 20, in the order the needs-you rows are drawn, thre
 median topic is 11 KB gzipped, so each fetch is mostly round trip), and only while the tab is visible
 and its stream up. Each version of a row is fetched once: a failure is asked again a minute later, an
 answer not until the row moves, even one that is not the row's version. A request that never comes
-back is aborted after that minute. Nothing is fetched without IndexedDB: memory holds eight topics,
-and fetching twenty into it would push them out and fetch them again for ever. The route is
+back is aborted after that minute. Nothing is fetched without IndexedDB: memory holds twenty topics,
+and fetching twenty-odd into it would push them out and fetch them again for ever. A topic mid-turn is
+the one exception to waiting for a row to settle — its row moves with every edit: one the page has no
+copy of this run of is fetched once, at once, so the stream can follow it from that copy (below), and
+one it has a copy of is left to the stream. The route is
 read-only (no subscriber, no list event, no seen mark), and its answer can be 1.5 MB of JSON, so it
 is gzipped on libuv's pool rather than with `gzipSync`, which would stall every stream in the process.
 
@@ -1878,12 +1881,52 @@ all. The cache is a head start, not a second source of truth.
 **Rotation, because a cache that only grows is the same bug more slowly.** A record holds a whole
 topic (up to the daemon's own 1000 messages, within 2M characters — the tail when it is over, and
 then without a `last`, since a resume would replay onto a hole), the least recently written topics
-are evicted past 100, and a write refused for space drops everything but the topic being read and
+are evicted past 200 (the daemon's default `maxTopics`; a constant, because the service worker evicts
+by it too and has no config to read), and a write refused for space drops everything but the topic being read and
 tries once before the cache is written off for the session with one `console.warn`. The live
 gateway's 200 kept topics, measured on 2026-11-17, ran to 356 messages and 817K characters at the
 longest and 87K in the median, so whole topics cost a few megabytes. Writing them whole was measured
 too: streaming 10 s into a 1000-message topic under 4× CPU throttling blocked the main thread 548 ms
 against 490 ms with 200-message records — about 2 ms a write.
+
+**Topics no pane shows are followed by the same stream** (`stream-set.ts`, `main.ts` `streamTopics`).
+With several agents working at once, entering any of them used to wait on a stream reopened for it —
+on a link far from the gateway, a second or more of a pane that had stopped moving. Now the one event
+stream carries, besides every pane's topic, the topics running, waiting on a person, or recently
+active (the prefetch's six), up to the daemon's 16 (`MAX_STREAM_TOPICS`), panes first so none is ever
+the one cut. A topic joins only with a copy of this run the daemon's backlog still reaches
+(`withinBacklog`: within 250 of the row's 300-event backlog): its resume point is set from that copy,
+so it never arrives down the stream as a full sync — the prefetch fetches it instead, off the stream
+and compressed, or the copy is read in from the database (`warm`). The set is recomputed from the
+topic list, the end of a sync and each copy that arrives, and the stream is reopened (`retarget`,
+silently) only when the set of topics differs — a second after the last change, since copies arrive a
+few at a time.
+
+- **An event for a topic no pane shows goes to its copy, never to a screen** (`handlePanelessEvent`).
+  The copy moves one numbered event at a time (`followStep`): an event past a gap reopens the stream
+  from the copy rather than let the copy claim a point it never reached, and an event at or before
+  the copy is one it already holds. Status and the queue are kept per topic (`topicStatus`,
+  `topicPending`) whether a pane shows the topic or not; `typing` moves the row. None of it bumps
+  `msgCount` per streamed edit, repaints the list per edit, fires `topic.message` / `topic.turnEnd`
+  (those stay about topics on screen), or reaches the settings page. A full `sync` for such a topic
+  becomes its copy and is never adopted by the main pane.
+- **Entering one is local** (`enterFollowed`): when the copy is exactly where the stream stands for
+  that topic, it is painted, its status and queue put up, and the pane resumed as a `resumed` would —
+  no stream closed or opened. Otherwise (another pane shows it, the copy is behind, or it is empty —
+  an empty room's choice of agents comes only with a sync) the ordinary way in.
+- **Its copy is held in memory and written later** (`hold`, `flushHeld`): at the end of a turn, every
+  ten seconds while the tab is on screen, and on hide or `pagehide` whatever is held. A hidden tab does
+  not write on the timer or at a turn's end, so two tabs do not both write every reply. A held copy
+  pushed out of memory is written on its way out.
+- **A restart follows only the panes' topics until the new run is heard from** (`restarting`): every
+  copy is of the old run, and would come back as full syncs.
+
+`page.dom.bg-topics.test.ts` pins the follow, the local entry, the copy written at a turn's end and
+on hide, the gap and the restart; `stream-set.test.ts` the choice of topics.
+
+**A topic's copy is never read off another pane.** `liveMeta` / `keepScreen` read the page-wide state
+(the main pane's) only for the main pane's own topic; before, saving a topic no pane showed wrote the
+main pane's transcript under its id.
 
 **A browser with no IndexedDB is a supported configuration.** Private windows and old engines
 both produce one; memory is then the only layer, and `page.dom.test.ts` holds that.
@@ -1998,7 +2041,10 @@ Two consequences worth knowing:
 **A stream that stops reading is cut** (since 2.47.0, `server.ts`). A phone put down with the page
 open keeps its connection half-alive, and everything written to it used to wait in the daemon's
 memory for good — 153 MB after 2000 posts in a test. A stream more than 2 MB behind for 60 s is
-closed, and `EventSource` reconnects with its last event id and catches up from the backlog. Not a
+closed, and the page reconnects and catches up from the backlog. Not by `EventSource`'s own retry:
+that reopens the URL the stream started with, whose resume points are as old as the stream — on a
+stream following many topics, past each one's backlog — so a dropped stream is closed and reopened
+by the page (`stream.ts`), from the point each topic has reached, after the usual backoff. Not a
 plain size cap: a full sync of a long topic is about 3 MB on its own, so a slow link would be cut,
 reconnect, receive the same sync and loop. The topic list (`announceTopics`) is serialised once for
 every client and not sent at all when it has not changed; each client's gzip stream is its own, so
@@ -2858,7 +2904,10 @@ with a stream open), `page.test.ts` (the script parses with every build marker f
 carries no inline script for the CSP to refuse, the boot config holds what the server decided, and
 nothing was eaten).
 
-`server.test.ts` also holds the asset route: the immutable JavaScript and CSS headers, the page's
+`server.test.ts` also holds the asset route: the immutable JavaScript and CSS headers, each file read
+and compressed once (gzip at once, brotli on the thread pool for a client that takes it, `Vary` on
+every answer — the page's script took 17 ms of the event loop per request as `gzipSync`, and brotli
+at quality 11 is 18% smaller), the page's
 two files open before sign-in while the code view stays guarded, every spelling of a traversal that
 must 404, and the pin that only `/assets/` and `sw.js` handle a JavaScript content type — with a fake ttyd serving one through `/term/` beside it, which
 is what keeps that pin honest about its own scope. `page.dom.test.ts` drives the reader through a
