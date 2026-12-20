@@ -391,9 +391,14 @@ class StreamClientImpl implements StreamClient {
           }
         });
       } else {
-        // The browser retries this one by itself; its retry is held to the same wait for an open.
-        if (this._openTimer === undefined) this._armOpenTimer(es, quiet);
+        // Not left to the browser's own retry: it reopens the URL this stream started with, whose
+        // resume points are as old as the stream — on a long-lived multi-topic stream, past every
+        // topic's backlog, so each drop would cost a full sync of every topic it follows.
+        this._clearOpenTimer();
+        es.close();
+        this._armWatchdog();
         this._deps.onReconnecting?.();
+        this.reconnectLater();
       }
     };
     this._armOpenTimer(es, quiet);
@@ -402,18 +407,21 @@ class StreamClientImpl implements StreamClient {
 
   private _eventsUrl(resume: boolean): string {
     const topics = this._resolveTopics();
+    // A fresh start is the page's topic's alone: the other topics the stream follows keep their
+    // resume points, or each would be handed to the page whole again.
     if (!resume) {
-      this._lastEv = '';
-      this._lastByTopic.clear();
+      const target = this._deps.getTopic() || topics[0] || '';
+      if (target) this.clearLastEventId(target);
+      else this._lastEv = '';
     }
     const back = this._backParam();
     if (topics.length <= 1) {
       const only = topics[0] ?? '';
-      const from = resume ? (only ? this._lastByTopic.get(only) || this._lastEv : this._lastEv) : '';
+      const from = only ? this._lastByTopic.get(only) || (resume ? this._lastEv : '') : resume ? this._lastEv : '';
       this._lastEv = from;
       return buildEventsUrl({ topic: only, last: from, tv: this._topicsV, back });
     }
-    const lasts = resume ? topics.map((t) => this._lastByTopic.get(t) || '').filter(Boolean) : [];
+    const lasts = topics.map((t) => this._lastByTopic.get(t) || '').filter(Boolean);
     return buildEventsUrl({ topics, lasts, tv: this._topicsV, back });
   }
 
