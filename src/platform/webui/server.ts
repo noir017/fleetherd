@@ -44,6 +44,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from 'node:net';
 import path from 'node:path';
 import { brotliCompress, constants as zlibConstants, createGzip, gzip, gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
 
 import { LOG_STAMP_RE } from '../../core/schedule.js';
 import type { InstructionsPanel, InstructionsTarget } from '../workbench.js';
@@ -215,6 +216,7 @@ export function createWebServer(
     bootPlugins,
     pluginHost,
     warned: new Map(),
+    assetCache: new Map(),
   };
 
   const server = createServer((req, res) => {
@@ -375,6 +377,23 @@ interface Ctx {
   pluginHost?: PluginRouteDispatcher;
   /** The page as last served — see `servedPage`. */
   page?: ServedPage;
+  /** Each built file as served, by absolute path — see `servedAsset`. */
+  assetCache: Map<string, Promise<ServedAsset | undefined>>;
+}
+
+/**
+ * One built file (`/assets/`), read and compressed once rather than on every request: its name
+ * carries its content hash, so the bytes behind it never change while this process runs. gzip is
+ * made on the thread pool the first time it is asked for (the page's script took 17 ms of the event
+ * loop per request as `gzipSync`), brotli at quality 11 likewise and only for a client that takes
+ * it — 18% smaller than gzip on the script (156 KB against 190 KB), and about a second to make,
+ * which is why a client that takes br is sent gzip until it lands (`brotliPage` does the same).
+ */
+interface ServedAsset {
+  raw: Buffer;
+  gzip?: Promise<Buffer | undefined>;
+  br?: Buffer;
+  brotli?: boolean;
 }
 
 /**
@@ -459,7 +478,7 @@ const OPEN: Route[] = [
     path: '/assets/',
     prefix: true,
     only: (rest, ctx) => rest === ctx.assets.app || rest === ctx.assets.boot || rest === ctx.assets.style,
-    run: ({ req, res, rest }, ctx) => asset(req, res, ctx.assets, rest),
+    run: ({ req, res, rest }, ctx) => asset(req, res, ctx, rest),
   },
 ];
 
@@ -555,7 +574,7 @@ const GUARDED: Route[] = [
   // Every built asset: the code view's bundle and the language chunks it imports, and the page's
   // own script and stylesheet (also reachable before sign-in, see OPEN). The one route that serves
   // a script off disk — see `asset`, and the security note beside the page's CSP.
-  { method: 'GET', path: '/assets/', prefix: true, run: ({ req, res, rest }, ctx) => asset(req, res, ctx.assets, rest) },
+  { method: 'GET', path: '/assets/', prefix: true, run: ({ req, res, rest }, ctx) => asset(req, res, ctx, rest) },
   // External plugin static files: guarded behind login/SSO, strictly serving only files explicitly
   // whitelisted in each plugin's `fleetherd-plugin.json` manifest (never arbitrary disk reads).
   { method: 'GET', path: '/plugins/', prefix: true, run: ({ req, res, rest }, ctx) => pluginFile(req, res, ctx.plugins, rest) },
@@ -1766,21 +1785,77 @@ async function readHead(file: string, limit: number): Promise<{ bytes: Buffer; s
  * the route — no agent-sent file can reach it, since a download is served as an octet-stream
  * attachment (see `download`) and never from here.
  */
-async function asset(req: IncomingMessage, res: ServerResponse, assets: WebAssets, name: string): Promise<void> {
+async function asset(req: IncomingMessage, res: ServerResponse, ctx: Ctx, name: string): Promise<void> {
   if (!ASSET_FILE.test(name)) return send(req, res, 404, { error: 'no such asset' });
-  const dir = path.resolve(assets.dir);
+  const dir = path.resolve(ctx.assets.dir);
   const file = path.resolve(dir, name);
   if (path.dirname(file) !== dir) return send(req, res, 404, { error: 'no such asset' });
-  const bytes = await readFile(file).catch(() => undefined);
-  if (!bytes) return send(req, res, 404, { error: 'no such asset' });
+  const served = await servedAsset(ctx, file);
+  if (!served) return send(req, res, 404, { error: 'no such asset' });
+  const takesBr = accepts(req, 'br');
+  if (takesBr) brotliAsset(served);
+  const br = takesBr ? served.br : undefined;
+  const gz = !br && served.raw.length >= MIN_COMPRESS_BYTES && acceptsGzip(req) ? await gzipAsset(served) : undefined;
+  const out = br ?? gz ?? served.raw;
   const type = name.endsWith('.css')
     ? { 'Content-Type': 'text/css; charset=utf-8' }
     : { 'Content-Type': 'text/javascript; charset=utf-8' };
-  body(req, res, 200, bytes, {
+  res.writeHead(200, {
     ...type,
     'Cache-Control': 'public, max-age=31536000, immutable',
     'X-Content-Type-Options': 'nosniff',
+    // On every answer, compressed or not: an immutable file in a shared cache is otherwise one
+    // encoding for every client.
+    Vary: 'Accept-Encoding',
+    'Content-Length': String(out.length),
+    ...(br ? { 'Content-Encoding': 'br' } : gz ? { 'Content-Encoding': 'gzip' } : {}),
   });
+  res.end(out);
+}
+
+/** A built file as served, read once; a file that cannot be read is not kept, so a 404 stays a 404. */
+function servedAsset(ctx: Ctx, file: string): Promise<ServedAsset | undefined> {
+  let entry = ctx.assetCache.get(file);
+  if (!entry) {
+    entry = readFile(file).then(
+      (raw): ServedAsset => ({ raw }),
+      () => {
+        ctx.assetCache.delete(file);
+        return undefined;
+      }
+    );
+    ctx.assetCache.set(file, entry);
+  }
+  return entry;
+}
+
+const gzipAsync = promisify(gzip);
+
+function gzipAsset(served: ServedAsset): Promise<Buffer | undefined> {
+  served.gzip ??= gzipAsync(served.raw).catch((e: unknown) => {
+    console.warn(`[webui] could not gzip an asset, serving it plain: ${e instanceof Error ? e.message : String(e)}`);
+    return undefined;
+  });
+  return served.gzip;
+}
+
+function brotliAsset(served: ServedAsset): void {
+  if (served.br || served.brotli) return;
+  served.brotli = true;
+  brotliCompress(
+    served.raw,
+    {
+      params: {
+        [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+        [zlibConstants.BROTLI_PARAM_QUALITY]: zlibConstants.BROTLI_MAX_QUALITY,
+        [zlibConstants.BROTLI_PARAM_SIZE_HINT]: served.raw.length,
+      },
+    },
+    (e, out) => {
+      if (e) console.warn(`[webui] could not brotli an asset, serving gzip: ${e.message}`);
+      else served.br = out;
+    }
+  );
 }
 
 /**

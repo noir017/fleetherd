@@ -471,6 +471,36 @@ describe('webui server: the page’s own script and stylesheet', () => {
     expect((await rawGet(port, `/assets/${style}`, { cookie })).status).toBe(200);
   });
 
+  it('compresses each file once: gzip at once, brotli for a client that takes it once it is ready', async () => {
+    const big = `(function(){${'var x = "a fairly repetitive line of script";\n'.repeat(400)}})();`;
+    const { port } = await boot({}, undefined, undefined, undefined, buildAssets({ ...files, [app]: big }));
+    const plain = await rawGet(port, `/assets/${app}`);
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(plain.headers.vary).toBe('Accept-Encoding');
+    expect(plain.body.toString('utf8')).toBe(big);
+
+    const gz = await rawGet(port, `/assets/${app}`, { 'accept-encoding': 'gzip' });
+    expect(gz.headers['content-encoding']).toBe('gzip');
+    expect(gz.headers.vary).toBe('Accept-Encoding');
+    expect(gz.headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect(Number(gz.headers['content-length'])).toBe(gz.body.length);
+    expect(gunzipSync(gz.body).toString('utf8')).toBe(big);
+
+    // Brotli is made off the request, once: the first client that takes it gets gzip meanwhile.
+    let br = await rawGet(port, `/assets/${app}`, { 'accept-encoding': 'gzip, br' });
+    for (let i = 0; i < 100 && br.headers['content-encoding'] !== 'br'; i += 1) {
+      expect(br.headers['content-encoding']).toBe('gzip');
+      await new Promise((r) => setTimeout(r, 20));
+      br = await rawGet(port, `/assets/${app}`, { 'accept-encoding': 'gzip, br' });
+    }
+    expect(br.headers['content-encoding']).toBe('br');
+    expect(br.headers.vary).toBe('Accept-Encoding');
+    expect(brotliDecompressSync(br.body).toString('utf8')).toBe(big);
+    expect(br.body.length).toBeLessThan(gz.body.length);
+    // A refusal of br is a refusal.
+    expect((await rawGet(port, `/assets/${app}`, { 'accept-encoding': 'gzip, br;q=0' })).headers['content-encoding']).toBe('gzip');
+  });
+
   it('says the page was not built when there is no script to link', async () => {
     const { base, port } = await boot();
     const html = await (await fetch(`${base}/`)).text();
