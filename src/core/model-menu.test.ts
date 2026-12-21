@@ -205,6 +205,23 @@ describe('matchModels', () => {
     });
   });
 
+  it('takes a display name or id typed whole in any case, though it is inside others', () => {
+    // `GLM-5.2` is also inside `GLM-5.2-3682` and `(sensenova) GLM-5.2`.
+    expect(matchModels(OPTIONS, 'glm-5.2')).toEqual({ kind: 'one', option: { value: 'newapi/GLM-5.2', name: 'GLM-5.2' } });
+    expect(matchModels(OPTIONS, 'NEWAPI/GLM-4.7-FLASH')).toEqual({
+      kind: 'one',
+      option: { value: 'newapi/glm-4.7-flash', name: 'GLM-4.7-Flash' },
+    });
+  });
+
+  it('lists the models sharing a display name instead of picking one', () => {
+    const twins: ModelOption[] = [
+      { value: 'hy4flash', name: 'Hy4 flash' },
+      { value: 'hy4flash-free', name: 'Hy4 flash' },
+    ];
+    expect(matchModels(twins, 'hy4 FLASH')).toEqual({ kind: 'many', matches: twins });
+  });
+
   it('matches a substring of either the id or the display name, case-insensitively', () => {
     expect(matchModels(OPTIONS, 'elysiver').kind).toBe('one');
     expect(matchModels(OPTIONS, 'GLM-4.7').kind).toBe('one');

@@ -67,7 +67,8 @@ and says so in the chat, rather than posting into a conversation nobody can repl
 
 A **new-session** or **daily** task can name the model its conversations use with `--model <id>`.
 The id must be one the agent's own `/model` list offers — `fleetherd task-agents <agent>` prints
-that list: a name it does not offer is refused when the task is registered, and the error lists what it does offer; a harness with no model selector
+that list: a name it does not offer is refused when the task is registered, and the error lists what it does offer. Its display
+name is taken too, read the way `/model` reads one (in any case, or a part that fits only that model), and stored as the id. A harness with no model selector
 cannot take one at all. Each conversation the task opens starts on that model — in a daily task,
 when the day's session opens — and a model the agent refuses fails that run with the reason, never
 a silent fallback to another model. A **fixed-session** task runs in your own conversation and
@@ -240,7 +241,9 @@ changed with `/cd` and `/model` there), a daily task takes only a cron, and a co
 A new task starts on a new session, the gateway's time zone and agent, and the topic you are in.
 Saving checks it by the same rules as `schedule add` or `schedule edit`, so a refusal says what the
 CLI would, and an edit sends only what you changed. An empty model or directory goes back to the
-agent's own. A directory is a path on the machine the task runs on and must be absolute; it is
+agent's own. Click into the model field and it lists the agent's models, ids with their names —
+the gateway starts a session of that agent to ask, as `/model` does, so not before — and a pick
+fills in the id. A directory is a path on the machine the task runs on and must be absolute; it is
 checked there before anything is stored. The conversation the task posts to gets the card, and a
 task moved elsewhere also tells the conversation it left. A task that is running cannot be edited
 until the run ends, and one that has expired or had its one run cannot be edited at all. Closing a

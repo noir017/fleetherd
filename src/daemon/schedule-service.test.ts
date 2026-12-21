@@ -163,9 +163,11 @@ describe('ScheduleService.editFromPanel', () => {
       // Every lane is a conversation of its own, keyed as the registry keys one.
       conversationAt: (p: string, a: { channel: string; thread?: string }) => ({ key: `${p}#${a.channel}#${a.thread ?? ''}` }),
       laneFor: (key: string) => (key === 'web#main#t0' ? { platformId: 'web', address: { channel: 'main', thread: 't0' } } : undefined),
-      scheduledModelProblem: async (agent: string, model: string, from: string | undefined) => {
+      // `M2` is m2's display name, which the agent's list resolves to its id.
+      scheduledModel: async (agent: string, model: string, from: string | undefined) => {
         probes.push([agent, model, from]);
-        return model === 'nope' ? 'unknown model "nope" for agent "cc"; choose one of: m1, m2' : undefined;
+        if (model === 'nope') return { ok: false, error: 'unknown model "nope" for agent "cc"; choose one of: m1, m2' };
+        return { ok: true, value: model === 'M2' ? 'm2' : model };
       },
     };
     const service = new ScheduleService(
@@ -249,6 +251,10 @@ describe('ScheduleService.editFromPanel', () => {
     // No conversation to borrow a session from: the probe gets a key of its own.
     expect(probes).toEqual([['cc', 'nope', undefined]]);
 
+    // A display name, as the page's list or a person typing shows it, is stored as the id it names.
+    await service.editFromPanel('b2c3d4', { model: 'M2' });
+    expect(store.get('b2c3d4')!.run).toMatchObject({ model: 'm2' });
+
     await service.editFromPanel('b2c3d4', { model: null });
     expect(store.get('b2c3d4')!.run.kind === 'agent' && store.get('b2c3d4')!.run).not.toHaveProperty('model');
     expect(store.get('b2c3d4')!.name).toBe('Morning brief');
@@ -331,9 +337,9 @@ describe('ScheduleService.addFromPanel', () => {
       conversationAt: (p: string, a: { channel: string; thread?: string }) =>
         a.thread === 'busy' ? { key: `${p}#${a.channel}#busy`, agent: 'remote' } : { key: `${p}#${a.channel}#${a.thread ?? ''}` },
       laneFor: () => undefined,
-      scheduledModelProblem: async (agent: string, model: string, from: string | undefined) => {
+      scheduledModel: async (agent: string, model: string, from: string | undefined) => {
         probes.push([agent, model, from]);
-        return model === 'nope' ? 'unknown model "nope"; choose one of: m1' : undefined;
+        return model === 'nope' ? { ok: false, error: 'unknown model "nope"; choose one of: m1' } : { ok: true, value: model };
       },
     };
     const service = new ScheduleService(
@@ -881,7 +887,7 @@ describe('ScheduleService waking bash tasks', () => {
         return { key: `web#main#${thread}`, address: { channel: 'main', thread }, ephemeral: false };
       },
       releaseScheduled: () => {},
-      scheduledModelProblem: async () => undefined,
+      scheduledModel: async (_agent: string, model: string) => ({ ok: true, value: model }),
       applyScheduledModel: async (key: string, _p: string, agentId: string, model: string) => {
         appliedModels.push({ key, agentId, model });
         return undefined;
@@ -982,7 +988,7 @@ describe('ScheduleService waking bash tasks', () => {
       workdirOf: () => dir,
       openScheduledConversation: async () => ({ key: 'web#main#sched-1', address: { channel: 'main', thread: 'sched-1' }, ephemeral: false }),
       releaseScheduled: () => {},
-      scheduledModelProblem: async () => undefined,
+      scheduledModel: async (_agent: string, model: string) => ({ ok: true, value: model }),
       applyScheduledModel: async () => undefined,
       runScheduledPrompt: async () => 'ok' as const,
     };
@@ -1061,7 +1067,7 @@ describe('ScheduleService waking bash tasks', () => {
       workdirOf: () => dir,
       openScheduledConversation: async () => ({ key: 'web#main#sched-1', address: { channel: 'main', thread: 'sched-1' }, ephemeral: false }),
       releaseScheduled: () => {},
-      scheduledModelProblem: async () => undefined,
+      scheduledModel: async (_agent: string, model: string) => ({ ok: true, value: model }),
       applyScheduledModel: async () => undefined,
       runScheduledPrompt: async () => 'ok' as const,
     };
@@ -1184,7 +1190,7 @@ describe('ScheduleService: a run the model refused', () => {
       workdirOf: () => dir,
       openScheduledConversation: async () => ({ key: 'web#main#sched-1', address: { channel: 'main', thread: 'sched-1' }, ephemeral: false }),
       releaseScheduled: () => {},
-      scheduledModelProblem: async () => undefined,
+      scheduledModel: async (_agent: string, model: string) => ({ ok: true, value: model }),
       applyScheduledModel: async () => undefined,
       runScheduledPrompt: async () => 'refused' as const,
     };
@@ -1299,7 +1305,7 @@ describe('ScheduleService: what a prompt run leaves to read', () => {
       workdirOf: () => dir,
       openScheduledConversation: async () => ({ key: 'web#main#sched-1', address: { channel: 'main', thread: 'sched-1' }, ephemeral: false }),
       releaseScheduled: () => {},
-      scheduledModelProblem: async () => undefined,
+      scheduledModel: async (_agent: string, model: string) => ({ ok: true, value: model }),
       applyScheduledModel: async () => undefined,
       runScheduledPrompt: async () => 'ok' as const,
     };

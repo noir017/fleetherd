@@ -1,7 +1,7 @@
 import { COMBOBOX_TAG, createComboboxClass } from './combobox.js';
 import { createDropdownClass, DROPDOWN_TAG } from './dropdown.js';
 
-export { COMBOBOX_TAG, filterSuggestions } from './combobox.js';
+export { COMBOBOX_TAG, filterSuggestions, type FhComboboxElement } from './combobox.js';
 export { DROPDOWN_TAG, type FhDropdownElement } from './dropdown.js';
 export {
   ListboxPopup,

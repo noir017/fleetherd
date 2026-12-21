@@ -198,11 +198,13 @@ export type ModelMatch =
   | { kind: 'many'; matches: ModelOption[] };
 
 /**
- * Resolve a query to a model: an exact id wins outright, otherwise any substring of id or name.
+ * Resolve a query to a model: an exact id wins outright, then an id or display name equal to it in
+ * any case, otherwise any substring of id or name.
  *
- * The exact-first rule is load-bearing, not a micro-optimisation: `opencode/glm-5` is a substring of
- * `opencode/glm-5.1`, so a user who types the full id of the shorter one would otherwise get an
- * ambiguity prompt for a name they spelled perfectly.
+ * The exact-first rules are load-bearing, not a micro-optimisation: `opencode/glm-5` is a substring
+ * of `opencode/glm-5.1`, and the name `Deepseek-V4.1-Flash` of `Deepseek-V4.1-Flash (SG)`, so a user
+ * who types the full id or name of the shorter one would otherwise get an ambiguity prompt for a
+ * name they spelled perfectly.
  *
  * Ambiguity is never resolved by guessing — picking one silently changes which model answers.
  */
@@ -210,6 +212,9 @@ export function matchModels(options: ModelOption[], query: string): ModelMatch {
   const exact = options.find((o) => o.value === query);
   if (exact) return { kind: 'one', option: exact };
   const needle = query.toLowerCase();
+  const whole = options.filter((o) => o.value.toLowerCase() === needle || o.name.toLowerCase() === needle);
+  if (whole.length === 1) return { kind: 'one', option: whole[0]! };
+  if (whole.length > 1) return { kind: 'many', matches: whole };
   const matches = options.filter(
     (o) => o.value.toLowerCase().includes(needle) || o.name.toLowerCase().includes(needle)
   );

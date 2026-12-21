@@ -832,6 +832,23 @@ export class ConversationControls {
     };
   }
 
+  /** `modelPickerForRef`'s answer for lists read off a session of `agentId`'s own, not a conversation's. */
+  modelPickerOfLists(agentId: string, lists: { models?: ModelSelector; error?: string }): ModelPickerList {
+    const locale = localeOf(this.ctx.config);
+    if (lists.error !== undefined) return { ok: false, agent: agentId, reason: 'error', text: modelStartFailedText(lists.error, locale) };
+    if (!lists.models || lists.models.options.length === 0) {
+      return { ok: false, agent: agentId, reason: 'none', text: modelNoSelectorText(locale) };
+    }
+    const configured = findAgent(this.ctx.config, agentId)?.model;
+    return {
+      ok: true,
+      agent: agentId,
+      ...(lists.models.current ? { current: lists.models.current } : {}),
+      ...(configured ? { configured } : {}),
+      options: lists.models.options.map((o) => ({ value: o.value, name: o.name })),
+    };
+  }
+
   async chooseModelForRef(ref: ConversationRef, value: string): Promise<ModelPickerResult> {
     const locale = localeOf(this.ctx.config);
     const id = this.ctx.idForRef(ref);

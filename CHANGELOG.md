@@ -35,6 +35,19 @@ All notable changes to this project are documented here. The format is based on
 - **Saving the copy of a topic no pane showed could store the main pane's transcript under its id.**
   Nothing reached that path while the stream carried only open topics; it would have with the
   above, and the page-wide state is now read only for the main pane's own topic.
+- **The task page's model field lists the agent's models, and a display name is taken for an id.**
+  The field was free text asking for a model id, while the page shows models only by their display
+  names, so typing what it showed (`Deepseek-V4.1-Flash` for `deepseek-v4.1-flash`) was refused with
+  a 400. Clicking into the field now asks the agent for its list — `GET /api/models?agent=`, the
+  model switch's route for an agent instead of a topic, which starts a session of that agent the way
+  `task-agents` does, so not before — and offers each id with its name. And a model given to
+  `schedule add`/`edit` or `task-new` by its display name, in any case, is resolved the way `/model`
+  resolves one and stored as the id; `/model` itself now takes a whole name in any case even where it
+  is part of another (`Deepseek-V4.1-Flash` beside `Deepseek-V4.1-Flash (SG)`) instead of asking which.
+- **A task the gateway will not save says why on its page.** Every refusal there — a model the agent
+  does not offer, a directory missing on its machine — read "Could not reach the daemon: POST
+  /api/schedules/edit failed (400)": the page's request helper threw on any 4xx before the sentence
+  in its body was read. It now keeps that body, and the task page shows the gateway's own words.
 
 ## [3.96.1] - 2026-12-19
 

@@ -1099,6 +1099,12 @@ export class WebRoom {
     return this.modelPicker.list(this.conversation(topic));
   }
 
+  /** What an agent can be given as a model, for the task page, which names an agent rather than a topic. */
+  async modelsForAgent(agent: string): Promise<ModelPickerList | { ok: false; reason: 'off'; text: string }> {
+    if (!this.modelPicker) return { ok: false, reason: 'off', text: 'This daemon offers no model switch.' };
+    return this.modelPicker.listForAgent(agent);
+  }
+
   /** Switch a topic's model, as `/model <id>` would. */
   async chooseModel(topic: string, value: string): Promise<ModelPickerResult> {
     if (!this.modelPicker) return { ok: false, text: 'This daemon offers no model switch.' };

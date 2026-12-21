@@ -263,13 +263,17 @@ function rig(
     // The store's record, which knows a name written before the topic's first turn; `listChannels`
     // below is the fallback `titleOf` uses when there is none.
     conversationTitle: (k: string) => (k === P ? '[cc] Release' : bound.has(k) ? `[${bound.get(k)}] part` : undefined),
-    scheduledChoicesProblem: async (agent: string, choice: { model?: string; options?: Record<string, string> }, from: string) => {
+    scheduledChoices: async (agent: string, choice: { model?: string; options?: Record<string, string> }, from: string) => {
       calls.push(['choiceProblem', { agent, ...choice, from }]);
-      if (choice.model === 'nope') return `unknown model "nope" for agent "${agent}"; choose one of: base-model, fast-model`;
+      if (choice.model === 'nope') return { ok: false, error: `unknown model "nope" for agent "${agent}"; choose one of: base-model, fast-model` };
       if (choice.options?.account === 'nobody') {
-        return `"nobody" is not a choice for account on agent "${agent}"; choose one of: alice@example.com, bob@example.com (quota used up)`;
+        return {
+          ok: false,
+          error: `"nobody" is not a choice for account on agent "${agent}"; choose one of: alice@example.com, bob@example.com (quota used up)`,
+        };
       }
-      return undefined;
+      // `Fast` is fast-model's display name, which the agent's list resolves to its id.
+      return { ok: true, value: choice.model === 'Fast' ? { ...choice, model: 'fast-model' } : choice };
     },
     agentLists: async (agent: string) => {
       calls.push(['agentLists', agent]);
@@ -449,6 +453,16 @@ describe('Delegation: proposing, and the card every start waits on', () => {
     expect(said.text).toContain('- **cx** @ near · [part](?t=c2000000) · web:main/c2000000');
     // The confirmed card's answer is a dispatch: the web UI marks it as a hand-off.
     expect(said.kind).toBe('dispatch');
+  });
+
+  it('proposes and starts a model given by its display name under the id it names', async () => {
+    const r = rig();
+    await r.d.handle(P, task('cx', 'Review the fix', { model: 'Fast' }));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+    expect(r.cards[0]!.text).toContain('model `fast-model`');
+    expect(r.calls.find(([c]) => c === 'openTask')?.[1]).toMatchObject({ agentId: 'cx', model: 'fast-model' });
   });
 
   it('defaults to the bound agent and shows a validated model on the proposal and started cards', async () => {

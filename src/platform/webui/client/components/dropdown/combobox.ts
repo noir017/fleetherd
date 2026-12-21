@@ -4,6 +4,11 @@ import { type ListboxItem, type ListboxPopup, listboxPopup } from './popup.js';
 
 export const COMBOBOX_TAG = 'fh-combobox';
 
+/** `<fh-combobox>`: its input is the field; `open()` shows every suggestion, as its toggle does. */
+export interface FhComboboxElement extends HTMLElement {
+  open(): void;
+}
+
 const SHADOW =
   '<style>' +
   ':host{display:block;position:relative;min-width:0}' +
@@ -68,6 +73,12 @@ export class ComboboxCore {
     this._observer?.disconnect();
     const input = this._input();
     if (input && this._popup().isOpenFor(input)) this._popup().close();
+  }
+
+  /** For suggestions that arrive while the field is in use: nothing happens on a field that cannot take them. */
+  open(): void {
+    const input = this._input();
+    if (this._usable(input) && this._options().length > 0) this._openAll(input);
   }
 
   private _input(): HTMLInputElement | null {
@@ -214,8 +225,12 @@ export class ComboboxCore {
 }
 
 export function createComboboxClass(win: Window & typeof globalThis): CustomElementConstructor {
-  return class FhCombobox extends win.HTMLElement {
+  return class FhCombobox extends win.HTMLElement implements FhComboboxElement {
     readonly #core = new ComboboxCore(this);
+
+    open(): void {
+      this.#core.open();
+    }
 
     connectedCallback(): void {
       this.#core.connected();

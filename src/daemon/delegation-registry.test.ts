@@ -622,7 +622,7 @@ const ACCOUNT: SessionOption[] = [
   { id: 'region', name: 'Region', current: 'us', options: [{ value: 'us', name: 'US' }, { value: 'eu', name: 'EU' }] },
 ];
 
-describe('scheduledChoicesProblem: a sub-task’s model and settings checked before the card', () => {
+describe('scheduledChoices: a sub-task’s model and settings checked before the card', () => {
   it('checks --model and --option on one throwaway session, never the caller’s own', async () => {
     const r = rig({ settings: ACCOUNT });
     live = r.registry;
@@ -635,7 +635,10 @@ describe('scheduledChoicesProblem: a sub-task’s model and settings checked bef
     expect(r.registry.boundAgentOf(from)).toBe('cc');
     r.ensured.length = 0;
     // The caller is cc too, but a session that has run may list only the value it locked.
-    expect(await r.registry.scheduledChoicesProblem('cc', { model: 'fast-model', options: { account: 'bob@example.com' } }, from)).toBeUndefined();
+    expect(await r.registry.scheduledChoices('cc', { model: 'fast-model', options: { account: 'bob@example.com' } }, from)).toEqual({
+      ok: true,
+      value: { model: 'fast-model', options: { account: 'bob@example.com' } },
+    });
     expect(r.ensured).toHaveLength(1);
     expect(r.ensured[0]).toMatch(/^__schedule-model__#cc#/);
   });
@@ -644,24 +647,38 @@ describe('scheduledChoicesProblem: a sub-task’s model and settings checked bef
     const r = rig({ settings: ACCOUNT });
     live = r.registry;
     // Every setting with its values, so one refusal is enough to propose again.
-    expect(await r.registry.scheduledChoicesProblem('oc', { options: { acct: 'x' } }, undefined)).toBe(
-      'agent "oc" has no setting "acct"; its settings: account (Account): alice@example.com, bob@example.com (quota used up); region (Region): us, eu'
-    );
-    expect(await r.registry.scheduledChoicesProblem('oc', { options: { account: 'carol@example.com' } }, undefined)).toBe(
-      '"carol@example.com" is not a choice for account on agent "oc"; choose one of: alice@example.com, bob@example.com (quota used up)'
-    );
+    expect(await r.registry.scheduledChoices('oc', { options: { acct: 'x' } }, undefined)).toEqual({
+      ok: false,
+      error: 'agent "oc" has no setting "acct"; its settings: account (Account): alice@example.com, bob@example.com (quota used up); region (Region): us, eu',
+    });
+    expect(await r.registry.scheduledChoices('oc', { options: { account: 'carol@example.com' } }, undefined)).toEqual({
+      ok: false,
+      error: '"carol@example.com" is not a choice for account on agent "oc"; choose one of: alice@example.com, bob@example.com (quota used up)',
+    });
     // The model is checked first, and its own refusal is unchanged.
-    expect(await r.registry.scheduledChoicesProblem('oc', { model: 'nope', options: { acct: 'x' } }, undefined)).toBe(
-      'unknown model "nope" for agent "oc"; choose one of: base-model, fast-model'
-    );
+    expect(await r.registry.scheduledChoices('oc', { model: 'nope', options: { acct: 'x' } }, undefined)).toEqual({
+      ok: false,
+      error: 'unknown model "nope" for agent "oc"; choose one of: base-model, fast-model',
+    });
   });
 
   it('refuses --option for an agent with no settings of its own', async () => {
     const r = rig();
     live = r.registry;
-    expect(await r.registry.scheduledChoicesProblem('oc', { options: { account: 'a' } }, undefined)).toBe(
-      'agent "oc" has no settings of its own, so --option cannot be used with it; drop --option to use the agent\'s defaults'
-    );
+    expect(await r.registry.scheduledChoices('oc', { options: { account: 'a' } }, undefined)).toEqual({
+      ok: false,
+      error: 'agent "oc" has no settings of its own, so --option cannot be used with it; drop --option to use the agent\'s defaults',
+    });
+  });
+
+  it('stores a model typed by its display name, in any case, as the id it names', async () => {
+    const r = rig();
+    live = r.registry;
+    expect(await r.registry.scheduledModel('oc', 'FAST', undefined)).toEqual({ ok: true, value: 'fast-model' });
+    expect(await r.registry.scheduledModel('oc', 'model', undefined)).toEqual({
+      ok: false,
+      error: 'model "model" fits more than one model of agent "oc": base-model, fast-model; give its id',
+    });
   });
 });
 

@@ -6,6 +6,7 @@ import { localeOf } from '../core/i18n/index.js';
 import { tWorkflows } from '../core/i18n/workflows.js';
 import type { SoloOutcome } from '../core/inbound-merger.js';
 import { formatLaneTitle } from '../core/lane-title.js';
+import { matchModels } from '../core/model-menu.js';
 import { fallbackTitle } from '../core/title-namer.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId, InboundMessage, ModelSelector, SessionOption } from '../types.js';
@@ -34,6 +35,9 @@ export interface TaskChoice {
   model?: string;
   options?: Record<string, string>;
 }
+
+/** A value as the agent lists it, or the sentence saying why it lists no such thing. */
+export type Resolved<T> = { ok: true; value: T } | { ok: false; error: string };
 
 export interface OpenTaskOptions {
   platform: string;
@@ -113,26 +117,28 @@ export class ConversationDelegation {
     return state.merger.enqueueSolo(msg);
   }
 
-  /** Whether `agentId` offers `model` (`schedule add --model`, `task-new --model`). */
-  scheduledModelProblem(agentId: string, model: string, from: ConversationId | undefined): Promise<string | undefined> {
-    return this.scheduledChoicesProblem(agentId, { model }, from);
+  /** `model` as the id `agentId` lists it (`schedule add --model`), or why it lists no such model. */
+  async scheduledModel(agentId: string, model: string, from: ConversationId | undefined): Promise<Resolved<string>> {
+    const r = await this.scheduledChoices(agentId, { model }, from);
+    return r.ok ? { ok: true, value: r.value.model ?? model } : r;
   }
 
   /**
-   * Whether `agentId` offers `model` and every `options` setting with its value — one probe for
-   * both, so a cold agent starts one throwaway session, not two. Another agent's lists are read
+   * `choice` checked against what `agentId` offers, with its model resolved the way `/model` resolves
+   * one (an id, or a display name in any case) to the id that is stored — one probe for model and
+   * settings, so a cold agent starts one throwaway session, not two. Another agent's lists are read
    * under a throwaway key, never the caller's: one conversation belongs to one agent.
    */
-  async scheduledChoicesProblem(agentId: string, choice: TaskChoice, from: ConversationId | undefined): Promise<string | undefined> {
+  async scheduledChoices(agentId: string, choice: TaskChoice, from: ConversationId | undefined): Promise<Resolved<TaskChoice>> {
     // `from` is undefined for the web UI's task page, which has no conversation to borrow a session from.
     // Settings are read off a fresh session: one that has run may list only the value it locked (SessionOption).
     const same = from !== undefined && !choice.options && this.ctx.boundAgentOf(from) === agentId;
     const lists = await this.readLists(agentId, same ? from : undefined, (s) => hasListsFor(s, choice));
     if (lists.error !== undefined) {
       const what = [choice.model !== undefined && 'models', choice.options && 'settings'].filter(Boolean).join(' and ');
-      return `could not ask agent "${agentId}" for its ${what}: ${lists.error}`;
+      return { ok: false, error: `could not ask agent "${agentId}" for its ${what}: ${lists.error}` };
     }
-    return choicesProblem(agentId, choice, lists);
+    return resolveChoices(agentId, choice, lists);
   }
 
   /**
@@ -444,19 +450,27 @@ function hasListsFor(session: AgentSession, choice: TaskChoice): boolean {
   return (choice.model === undefined || Boolean(session.modelSelector?.())) && (!choice.options || Boolean(session.sessionOptions?.()));
 }
 
-function choicesProblem(agentId: string, choice: TaskChoice, lists: AgentLists): string | undefined {
-  return (
-    (choice.model !== undefined ? modelProblem(agentId, choice.model, lists.models?.options) : undefined) ??
-    (choice.options ? optionsProblem(agentId, choice.options, lists.settings) : undefined)
-  );
+function resolveChoices(agentId: string, choice: TaskChoice, lists: AgentLists): Resolved<TaskChoice> {
+  const model = choice.model !== undefined ? resolveModel(agentId, choice.model, lists.models?.options) : undefined;
+  if (model && !model.ok) return model;
+  const optionsWhy = choice.options ? optionsProblem(agentId, choice.options, lists.settings) : undefined;
+  if (optionsWhy) return { ok: false, error: optionsWhy };
+  return { ok: true, value: model ? { ...choice, model: model.value } : choice };
 }
 
-function modelProblem(agentId: string, model: string, offered: Array<{ value: string }> | undefined): string | undefined {
+function resolveModel(agentId: string, model: string, offered: ModelSelector['options'] | undefined): Resolved<string> {
   if (!offered) {
-    return `agent "${agentId}" has no model list (its harness has no model selector), so --model cannot be used with it; drop --model to use the agent's configured model`;
+    return {
+      ok: false,
+      error: `agent "${agentId}" has no model list (its harness has no model selector), so --model cannot be used with it; drop --model to use the agent's configured model`,
+    };
   }
-  if (offered.some((o) => o.value === model)) return undefined;
-  return `unknown model "${model}" for agent "${agentId}"; choose one of: ${offered.map((o) => o.value).join(', ')}`;
+  const match = matchModels(offered, model);
+  if (match.kind === 'one') return { ok: true, value: match.option.value };
+  if (match.kind === 'many') {
+    return { ok: false, error: `model "${model}" fits more than one model of agent "${agentId}": ${match.matches.map((o) => o.value).join(', ')}; give its id` };
+  }
+  return { ok: false, error: `unknown model "${model}" for agent "${agentId}"; choose one of: ${offered.map((o) => o.value).join(', ')}` };
 }
 
 /** The first of `options` that `agentId` does not offer, with what it does offer — each value's note included (an account's quota). */

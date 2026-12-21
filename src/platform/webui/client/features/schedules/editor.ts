@@ -12,6 +12,7 @@ import {
   openConfirmDialog,
   renderNotice,
   renderSegmented,
+  type FhComboboxElement,
   type FhDropdownElement,
   type NoticeTone,
 } from '../../components/index.js';
@@ -48,6 +49,7 @@ import type { RunStatusFilter } from './runs-table.js';
 import type { SchedulesStore } from './store.js';
 import { measurePromptFold, renderTaskView } from './task-view.js';
 import type {
+  AgentModelChoices,
   ScheduleEditorInput,
   ScheduleEditorMode,
   SchedulePanelComponent,
@@ -235,10 +237,53 @@ function renderViewActions(
   </div>`;
 }
 
+/** The model field's list for the form's agent: not asked for yet, on its way, or the answer. */
+interface ModelField {
+  readonly list: AgentModelChoices | 'loading' | undefined;
+  /** Ask for the list. It starts a session of the agent, so only once the field is in use. */
+  readonly want: () => void;
+}
+
+const MODEL_INPUT_IDS: readonly string[] = ['tp-model', 'tp-wake-model'];
+
+/** A text field with the agent's models as suggestions: a pick fills in the id, and anything typed is sent as typed. */
+function renderModelInput(
+  id: string,
+  cls: string,
+  placeholder: string,
+  values: TaskFormValues,
+  models: ModelField,
+  onPatch: (patch: Partial<TaskFormValues>) => void,
+): TemplateResult {
+  const options = models.list && models.list !== 'loading' && models.list.ok ? models.list.options : [];
+  return html`<fh-combobox>
+    <input
+      id=${id}
+      class=${cls}
+      type="text"
+      placeholder=${placeholder}
+      autocomplete="off"
+      spellcheck="false"
+      .value=${values.model}
+      @focus=${models.want}
+      @input=${(ev: Event) => onPatch({ model: (ev.currentTarget as HTMLInputElement).value })}
+    />
+    <datalist>${options.map((o) => html`<option value=${o.value}>${o.name}</option>`)}</datalist>
+  </fh-combobox>`;
+}
+
+/** What the field's hint says while its list is asked for, or why there is none; `fallback` otherwise. */
+function modelHint(models: ModelField, fallback: string): string {
+  if (models.list === 'loading') return tr('taskPage.modelLoading');
+  if (models.list && !models.list.ok) return models.list.text;
+  return fallback;
+}
+
 function renderFormRuntimeFields(
   detail: TaskPageDetail,
   values: TaskFormValues,
   keeps: readonly SchedulePanelSetting[],
+  models: ModelField,
   onPatch: (patch: Partial<TaskFormValues>) => void,
 ): TemplateResult {
   const has = (k: SchedulePanelSetting): boolean => keeps.includes(k);
@@ -267,17 +312,8 @@ function renderFormRuntimeFields(
       : nothing}
     ${has('model')
       ? html`<label class="tp-label" for="tp-model">${tr('taskPage.model')}</label>
-          <input
-            id="tp-model"
-            class="skill-field"
-            type="text"
-            placeholder=${tr('taskPage.modelPlaceholder')}
-            autocomplete="off"
-            spellcheck="false"
-            .value=${values.model}
-            @input=${(ev: Event) => onPatch({ model: (ev.currentTarget as HTMLInputElement).value })}
-          />
-          <div class="tp-hint">${tr('taskPage.modelHint')}</div>`
+          ${renderModelInput('tp-model', 'skill-field', tr('taskPage.modelPlaceholder'), values, models, onPatch)}
+          <div class="tp-hint">${modelHint(models, tr('taskPage.modelHint'))}</div>`
       : nothing}
     ${has('host')
       ? html`<label class="tp-label" for="tp-host">${tr('taskPage.machine')}</label>
@@ -319,12 +355,13 @@ function renderFormRuntimeFields(
           />
           <div class="tp-hint">${tr('taskPage.timeoutHint')}</div>`
       : nothing}
-    ${has('wake') ? renderBashNotifyAndWakeFields(values, agents, onPatch) : nothing}`;
+    ${has('wake') ? renderBashNotifyAndWakeFields(values, agents, models, onPatch) : nothing}`;
 }
 
 function renderBashNotifyAndWakeFields(
   values: TaskFormValues,
   agents: readonly string[],
+  models: ModelField,
   onPatch: (patch: Partial<TaskFormValues>) => void,
 ): TemplateResult {
   return html`<label class="tp-label" for="tp-wake">
@@ -423,15 +460,8 @@ function renderBashNotifyAndWakeFields(
                         </div>
                         <div>
                           <label class="tp-label" for="tp-wake-model">${tr('taskPage.model')}</label>
-                          <input
-                            id="tp-wake-model"
-                            class="skill-field tp-mono"
-                            type="text"
-                            autocomplete="off"
-                            spellcheck="false"
-                            .value=${values.model}
-                            @input=${(ev: Event) => onPatch({ model: (ev.currentTarget as HTMLInputElement).value })}
-                          />
+                          ${renderModelInput('tp-wake-model', 'skill-field tp-mono', '', values, models, onPatch)}
+                          ${modelHint(models, '') ? html`<div class="tp-hint">${modelHint(models, '')}</div>` : nothing}
                         </div>
                       </div>`
                   : nothing}
@@ -604,6 +634,7 @@ function renderFormContent(
   saving: boolean,
   topics: readonly TopicInfo[],
   timeZones: readonly string[],
+  models: ModelField,
   onPatch: (patch: Partial<TaskFormValues>) => void,
   onPresetChange: (next: QuickPresetState) => void,
   onSubmit: () => void,
@@ -684,7 +715,7 @@ function renderFormContent(
             </div>
             <div class="tp-hint">${sessionHintText(shape)}</div>`
         : nothing}
-      ${renderFormRuntimeFields(detail, values, keeps, onPatch)}
+      ${renderFormRuntimeFields(detail, values, keeps, models, onPatch)}
     </div>
     <div class="fh-fld">
       ${renderFormScheduleFields(ctx, detail, values, preset, shape, keeps.includes('at'), topics, timeZones, onPatch, onPresetChange)}
@@ -744,6 +775,7 @@ class ScheduleEditor implements ScheduleEditorController {
   private _seq = 0;
   private _disposed = false;
   private _promptOpen = false;
+  private readonly _modelLists = new Map<string, AgentModelChoices | 'loading'>();
 
   constructor(ctx: PluginContext, store: SchedulesStore, deps: SchedulesPluginDeps) {
     this._ctx = ctx;
@@ -1036,6 +1068,7 @@ class ScheduleEditor implements ScheduleEditorController {
         this._saving,
         topics,
         this._timeZones,
+        this._modelField(this._formValues.agent),
         (patch) => {
           if (!this._formValues) return;
           this._formValues = { ...this._formValues, ...patch };
@@ -1095,6 +1128,26 @@ class ScheduleEditor implements ScheduleEditorController {
         this._promptOpen = !this._promptOpen;
         this._paint();
       },
+    });
+  }
+
+  private _modelField(agent: string): ModelField {
+    return { list: this._modelLists.get(agent), want: () => this._wantModels(agent) };
+  }
+
+  /** Ask for `agent`'s models unless they are here or on their way; open the list if its field is still in use. */
+  private _wantModels(agent: string): void {
+    const known = this._modelLists.get(agent);
+    if (!agent || known === 'loading' || known?.ok) return;
+    this._modelLists.set(agent, 'loading');
+    this._paint();
+    void this._store.modelChoices(agent).then((list) => {
+      if (this._disposed) return;
+      this._modelLists.set(agent, list);
+      this._paint();
+      const active = this._doc.activeElement;
+      if (!list.ok || this._formValues?.agent !== agent || !active || !MODEL_INPUT_IDS.includes(active.id)) return;
+      active.closest<FhComboboxElement>('fh-combobox')?.open();
     });
   }
 

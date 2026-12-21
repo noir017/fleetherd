@@ -3,8 +3,11 @@ import { Emitter, type Event } from '../../base/event.js';
 import { type Disposable } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
+import { apiRefusal } from '../../services/api.js';
 import { createNewTaskDetail, errorMessage } from './helpers.js';
 import type {
+  AgentModelChoices,
+  AgentModelsResponse,
   ScheduleDetailResponse,
   ScheduleFormResponse,
   ScheduleOpResponse,
@@ -31,6 +34,7 @@ export class SchedulesStore implements Disposable {
   private _note: string | null = null;
   private _seq = 0;
   private _disposed = false;
+  private readonly _models = new Map<string, Promise<AgentModelChoices>>();
 
   readonly onDidChange: Event<void> = this._onDidChange.event;
 
@@ -109,7 +113,7 @@ export class SchedulesStore implements Disposable {
       this._note = err;
       return { ok: false, error: err };
     } catch (err) {
-      const msg = tr('common.reachDaemonWithErr', { err: errorMessage(err) });
+      const msg = failureText(err);
       if (!this._disposed) this._note = msg;
       return { ok: false, error: msg };
     } finally {
@@ -132,7 +136,7 @@ export class SchedulesStore implements Disposable {
       }
       return { ok: false, error: res.error || tr('taskPage.loadErr') };
     } catch (err) {
-      return { ok: false, error: tr('common.reachDaemonWithErr', { err: errorMessage(err) }) };
+      return { ok: false, error: failureText(err) };
     }
   }
 
@@ -146,8 +150,33 @@ export class SchedulesStore implements Disposable {
       }
       return { ok: false, error: res.error || tr('taskPage.formErr') };
     } catch (err) {
-      return { ok: false, error: tr('common.reachDaemonWithErr', { err: errorMessage(err) }) };
+      return { ok: false, error: failureText(err) };
     }
+  }
+
+  /**
+   * The models `agent` offers, asked once per agent while the page lives: the daemon starts a session
+   * of that agent to read them. A failure is not kept, so the next ask tries again; "no model list"
+   * is the agent's answer and is.
+   */
+  modelChoices(agent: string): Promise<AgentModelChoices> {
+    const known = this._models.get(agent);
+    if (known) return known;
+    const asking = this._ctx.api.get<AgentModelsResponse>(`/api/models?agent=${encodeURIComponent(agent)}`).then(
+      (res): AgentModelChoices => {
+        if (res.ok && res.options) {
+          return { ok: true, options: res.options.map((o) => ({ value: o.value, name: o.name ?? o.value })) };
+        }
+        if (res.reason !== 'none') this._models.delete(agent);
+        return { ok: false, text: res.text || tr('common.didNotWork') };
+      },
+      (err: unknown): AgentModelChoices => {
+        this._models.delete(agent);
+        return { ok: false, text: failureText(err) };
+      },
+    );
+    this._models.set(agent, asking);
+    return asking;
   }
 
   async saveTask(
@@ -169,7 +198,7 @@ export class SchedulesStore implements Disposable {
       }
       return { ok: false, error: res.error || tr('common.didNotWork') };
     } catch (err) {
-      return { ok: false, error: tr('common.reachDaemonWithErr', { err: errorMessage(err) }) };
+      return { ok: false, error: failureText(err) };
     }
   }
 
@@ -177,4 +206,9 @@ export class SchedulesStore implements Disposable {
     this._disposed = true;
     this._onDidChange.dispose();
   }
+}
+
+/** A refusal in the daemon's own words (a task it would not save, say); otherwise that it could not be reached. */
+function failureText(err: unknown): string {
+  return apiRefusal(err) ?? tr('common.reachDaemonWithErr', { err: errorMessage(err) });
 }

@@ -1079,6 +1079,25 @@ describe('webui server: topics', () => {
     expect(await (await fetch(`${base}/api/launch?refresh=1`, { headers: { cookie } })).json()).toMatchObject({ roots: [] });
   });
 
+  it('lists an agent’s models for the task page, which names an agent rather than a topic', async () => {
+    const { base, room } = await boot();
+    const cookie = await signIn(base);
+    const asked: string[] = [];
+    room.useModelPicker({
+      list: async () => ({ ok: false, agent: '', reason: 'none', text: '' }),
+      listForAgent: async (agent) => {
+        asked.push(agent);
+        return { ok: true, agent, options: [{ value: 'm-fast', name: 'Fast' }] };
+      },
+      choose: async () => ({ ok: false, text: '' }),
+    });
+    const res = await fetch(`${base}/api/models?agent=cbc%40box`, { headers: { cookie } });
+    expect(await res.json()).toEqual({ ok: true, agent: 'cbc@box', options: [{ value: 'm-fast', name: 'Fast' }] });
+    expect(asked).toEqual(['cbc@box']);
+    expect((await fetch(`${base}/api/models`, { headers: { cookie } })).status).toBe(400);
+    expect((await fetch(`${base}/api/models?agent=${'a'.repeat(201)}`, { headers: { cookie } })).status).toBe(400);
+  });
+
   it('lists folders, peeks at settings and makes a folder for a new topic the page has not opened yet', async () => {
     const { base, room } = await boot();
     const cookie = await signIn(base);

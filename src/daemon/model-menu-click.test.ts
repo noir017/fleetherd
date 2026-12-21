@@ -182,6 +182,7 @@ function rig(opts: RigOptions = {}) {
   const registry = (daemon as unknown as {
     registry: {
       modelPickerForRef(ref: typeof CONVERSATION): Promise<ModelPickerList>;
+      modelPickerForAgent(agent: string): Promise<ModelPickerList>;
       chooseModelForRef(ref: typeof CONVERSATION, value: string): Promise<ModelPickerResult>;
     };
   }).registry;
@@ -442,6 +443,16 @@ describe('the model switch a platform draws (useModelPicker)', () => {
     const r = rig({ noSelector: true });
     const list = await r.registry.modelPickerForRef(CONVERSATION);
     expect(list).toMatchObject({ ok: false, agent: 'oc', reason: 'none' });
+  });
+
+  it('lists what an agent offers for a page that names the agent, not a conversation', async () => {
+    const r = rig();
+    const list = await r.registry.modelPickerForAgent('oc');
+    expect(list).toMatchObject({ ok: true, agent: 'oc' });
+    if (!list.ok) throw new Error('no list');
+    expect(list.options).toEqual(OPTIONS.map((o) => ({ value: o.value, name: o.name })));
+    expect(await r.registry.modelPickerForAgent('ghost')).toEqual({ ok: false, agent: 'ghost', reason: 'none', text: 'No agent "ghost".' });
+    expect((await rig({ noSelector: true }).registry.modelPickerForAgent('oc')).ok).toBe(false);
   });
 
   it('cannot switch a conversation that does not exist', async () => {

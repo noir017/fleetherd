@@ -86,6 +86,7 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   wb.useWorkdirCreator((ref, opts) => deps.registry.createWorkdirForRef(ref, opts));
   wb.useModelPicker({
     list: (ref) => deps.registry.modelPickerForRef(ref),
+    listForAgent: (agent) => deps.registry.modelPickerForAgent(agent),
     choose: (ref, value) => deps.registry.chooseModelForRef(ref, value),
   });
   wb.useOptionPicker({
