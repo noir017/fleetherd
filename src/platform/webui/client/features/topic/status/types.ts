@@ -33,6 +33,7 @@ export interface StatusIcons {
 export interface ModelOptionItem {
   readonly value: string;
   readonly name?: string;
+  readonly description?: string;
 }
 
 export interface ModelListResponse {

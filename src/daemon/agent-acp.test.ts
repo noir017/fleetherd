@@ -802,6 +802,35 @@ describe('liveModelName (model from ACP session config options)', () => {
   });
 });
 
+describe('the model selector a picker is drawn from', () => {
+  it('keeps what each model is for, while the strip names the model', () => {
+    const state = new AcpOptionState({ id: 'web', harness: 'custom' } as AgentDef, 'conv');
+    state.captureOpened(
+      [
+        {
+          id: 'model',
+          type: 'select',
+          name: 'Model',
+          currentValue: 'Neon',
+          options: [
+            { value: 'Neon', name: 'Neon', description: 'Deeper analysis' },
+            { value: 'Helium', name: 'Helium' },
+          ],
+        },
+      ],
+      undefined,
+    );
+    expect(state.modelSelector()).toEqual({
+      current: 'Neon',
+      options: [
+        { value: 'Neon', name: 'Neon', description: 'Deeper analysis' },
+        { value: 'Helium', name: 'Helium' },
+      ],
+    });
+    expect(state.liveModel).toBe('Neon');
+  });
+});
+
 describe('translateUpdate config_option_update (mid-session model switch)', () => {
   it('reports the newly selected model via onModel', () => {
     const { st, models, events } = recorder();

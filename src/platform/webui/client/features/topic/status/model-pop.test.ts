@@ -78,6 +78,23 @@ describe('features/topic/status/model-pop', () => {
     expect(html).not.toContain('<span class="mp-n">sonnet-4</span>');
   });
 
+  it('shows what a model is for under it, after a name that differs from the id', () => {
+    const html = renderModelOptionsHtml(
+      {
+        ok: true,
+        current: 'Neon',
+        options: [
+          { value: 'Neon', name: 'Neon', description: 'Deeper analysis' },
+          { value: 'opus[1m]', name: 'Opus', description: 'Opus 4.8 with 1M context' },
+        ],
+      },
+      '<svg/>',
+    );
+    expect(html).toContain('<span class="mp-v">Neon</span><span class="mp-n">Deeper analysis</span>');
+    expect(html).toContain('<span class="mp-n">Opus · Opus 4.8 with 1M context</span>');
+    expect(html).toContain('data-q="neon deeper analysis"');
+  });
+
   it('renders custom session options for missing, fixed, and selectable states', () => {
     expect(renderSessionOptionsHtml(null, '<svg/>')).toContain('no longer offers this setting');
 
