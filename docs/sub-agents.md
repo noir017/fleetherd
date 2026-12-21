@@ -57,11 +57,16 @@ in parallel, and come back with one report — so you follow one topic instead o
    `schedule add --at … --bash … --wake` in its own topic): the turn that command wakes it into ends
    with its parent told. A recurring task's wakes are the sub-agent's own and are not reported.
    While a sub-agent waits on background work, the topic that opened it shows as running in the
-   web UI's list.
+   web UI's list, and its parent is not told about that turn's end yet: a turn that ends with its
+   background work still running (a command it put in the background, or its harness's own
+   background tasks) is held until that work wakes it and the woken turn ends, or until the work
+   ends without waking it. After 30 minutes the end is sent anyway, saying the work is still
+   running; the card's first line counts such sub-agents as waiting on their own background work.
 
 Parts started within a minute of each other (the parts on one card, or parts proposed back to back
 with confirmation off) are one batch. A part whose turn ends normally is held until none of its
-batch is still at work, meaning running, asking a question, or in an automatic review. Then the
+batch is still at work, meaning running, waiting on its own background work, asking a question, or
+in an automatic review. Then the
 whole batch reaches the agent on one card. A failure, a question, or a turn you wrote into goes at
 once, and carries whatever its batch was holding; so does a refusal. A result held for 30 minutes goes anyway, and that
 batch is over. While the agent is busy with a turn of its own (talking with you, or reading the

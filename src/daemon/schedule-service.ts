@@ -89,6 +89,14 @@ interface TurnInFlight {
   reported?: string;
 }
 
+/** How the runs a fixed-session bash task makes in its own topic reach Delegation. */
+export interface ScheduleSubAgentHooks {
+  /** A one-shot command is waking the conversation that started it: its parent hears how that turn ends. */
+  carryOn(key: ConversationId): void;
+  /** A run in this conversation's topic ended and woke nobody there: an end held for it is news now. */
+  ranOut(key: ConversationId): void;
+}
+
 /** What `schedule fail` answers with. */
 export interface ScheduleFailResult {
   task: string;
@@ -144,11 +152,8 @@ export class ScheduleService {
      * run keeps the end of (its record's `tail`), as a bash run keeps its output's. Absent = no library.
      */
     private readonly lastReplyOf?: (key: ConversationId) => string | undefined,
-    /**
-     * A one-shot command is waking the conversation that started it: the turn carries on that
-     * conversation's work (Delegation.carryOn — a sub-agent's parent hears how it ends).
-     */
-    private readonly carriesOn?: (key: ConversationId) => void
+    /** What a sub-agent's parent hears of the runs in the sub-agent's own topic (Delegation). */
+    private readonly subAgents?: ScheduleSubAgentHooks
   ) {
     // The daemon's own zone (TZ, else the host's) is what "8 o'clock" means to whoever set it up.
     this.defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -1028,6 +1033,25 @@ export class ScheduleService {
     signal: AbortSignal,
     claimed?: ClaimedRun
   ): Promise<ScheduleRunResult> {
+    const wake = { started: false };
+    try {
+      return await this.bashRun(task, run, platform, planned, signal, claimed, wake);
+    } finally {
+      // A run that woke its conversation is reported by that turn's end; one that did not lets go
+      // of a sub-agent's end held while it ran — after any wake would have started, never before.
+      if (!wake.started && (run.session ?? 'fixed') === 'fixed' && task.conversation) this.subAgents?.ranOut(task.conversation);
+    }
+  }
+
+  private async bashRun(
+    task: ScheduleTask,
+    run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+    platform: PlatformAdapter,
+    planned: number,
+    signal: AbortSignal,
+    claimed: ClaimedRun | undefined,
+    wake: { started: boolean }
+  ): Promise<ScheduleRunResult> {
     const started = claimed?.run.startedAt ?? this.clock.now();
     const stamp = new Date(planned).toISOString().replace(/[:.]/g, '-');
     const ran = await this.execBash(task, run, { stamp, planned, started, signal, claimed });
@@ -1057,6 +1081,7 @@ export class ScheduleService {
         await this.deliverBashOutput(task, platform, dest.address, text, attach ? r.logFile : undefined, stamp);
       }
       if (woke) {
+        wake.started = true;
         const wakeResult = await this.runBashWake(task, run, platform, dest, outcome, planned);
         if (wakeResult.modelError) {
           return { status: 'failed', error: wakeResult.modelError, conversation: dest.key, ...bashOutput };
@@ -1122,6 +1147,11 @@ export class ScheduleService {
       const stoppedHere = this.stoppedHere.delete(task.id);
       this.runBoard.end(task.id, rowState(result, stoppedHere), this.clock.now());
     }
+  }
+
+  /** Scheduled runs going now in the topic at this address (the ones its background tray shows). */
+  runsIn(platform: string, address: ConversationAddress): number {
+    return this.runBoard.view(platform, address).tasks.length;
   }
 
   /**
@@ -1272,7 +1302,7 @@ export class ScheduleService {
         return { modelError: why };
       }
     }
-    if ('at' in task.when && (run.session ?? 'fixed') === 'fixed') this.carriesOn?.(key);
+    if ('at' in task.when && (run.session ?? 'fixed') === 'fixed') this.subAgents?.carryOn(key);
     const { result: turnResult, reported } = await this.runScheduledTurn(task, {
       key,
       platform: task.target.platform,

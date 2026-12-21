@@ -239,7 +239,10 @@ export class Daemon {
         schedules.runsDir,
         (platform, address) => this.externalTopics.get(platform, address) !== undefined,
         history ? (key) => lastReplyIn(history, key) : undefined,
-        (key) => this.delegation.carryOn(key)
+        {
+          carryOn: (key) => this.delegation.carryOn(key),
+          ranOut: (key) => this.delegation.backgroundSettled(key),
+        }
       );
     }
     if (history) {
@@ -351,6 +354,7 @@ export class Daemon {
       cancelPendingVoice: (id: ConversationId, reason: string) => this.voice.cancel(id, reason),
       onNeedsPerson: (id: ConversationId) => this.delegation.childChanged(id),
       onTurnStopped: (id: ConversationId) => this.delegation.childStopped(id),
+      onBackgroundSettled: (id: ConversationId) => this.delegation.backgroundSettled(id),
       onPersonWords: (
         id: ConversationId,
         words: Parameters<Delegation['personWrote']>[1]
@@ -382,6 +386,8 @@ export class Daemon {
         const ws = this.registry.workspaceOf(id);
         return ws ? readHead(ws) : undefined;
       },
+      waitingOnBackground: ({ key, platform, address }) =>
+        this.registry.backgroundTaskCount(key) > 0 || (this.schedules?.runsIn(platform, address) ?? 0) > 0,
       worktreesFile: path.join(configDir(), 'worktrees.json'),
       reviewLoopsFile: path.join(configDir(), 'review-loops.json'),
       // Buttons only (security invariant 6): a typed reply is the user's next message to the agent, never a start confirmation.

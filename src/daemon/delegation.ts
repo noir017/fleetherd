@@ -113,6 +113,13 @@ import { ReviewLoopStore, type ReviewLoop, type ReviewPlan } from './review-loop
  * the parent sat idle until the person asked it to go on. A recurring task's wakes stay the
  * sub-agent's own: they would wake the parent on every run of a monitor.
  *
+ * And an end is not reported while the sub-agent's background work still runs (stage `monitoring`,
+ * what the web UI shows as running): the same day the parent was woken twice in a row by "restarted
+ * the batch in the background, will carry on when it wakes me", and twice could only answer "progress
+ * noted". It goes once that work ends without waking the sub-agent, or after BACKGROUND_HOLD_MS with
+ * the work said to be still running; a turn the work wakes reports for itself (`carryOn`). The hold
+ * is this process's: after a restart the end waits for the wake (the topic's activity is not kept).
+ *
  * ── A caller from outside ───────────────────────────────────────────────────────────────────────
  * The external MCP entrance (daemon/external-calls.ts) runs the same commands from a coordination
  * topic a caller outside the gateway opened (`externalOf`). That topic has no agent: its proposals
@@ -175,6 +182,13 @@ export const BATCH_WINDOW_MS = 60_000;
 
 /** How long an end held for the rest of its batch waits before it is sent anyway, ending the batch. */
 export const BATCH_HOLD_MS = 30 * 60_000;
+
+/**
+ * How long a sub-agent's ordinary end is held while its background work still runs (`monitoring`)
+ * before the parent is told anyway, that the work is still running (decided with the operator,
+ * 2026-12-21).
+ */
+export const BACKGROUND_HOLD_MS = 30 * 60_000;
 
 /**
  * How far below the person's own conversation `delegation.confirm` reaches: proposals made there and
@@ -330,6 +344,11 @@ export interface DelegationDeps {
    * repository there, the machine did not answer), and the loop then starts no review and says why.
    */
   headOf?(key: ConversationId): Promise<GitHead | undefined>;
+  /**
+   * Background work is still going in this topic — its agent's own background tasks, or a scheduled
+   * bash run posting there: what the web UI counts as running (`bg`). Absent = never.
+   */
+  waitingOnBackground?(at: { key: ConversationId; platform: string; address: ConversationAddress }): boolean;
   /** Path to `<configDir>/worktrees.json` for persisting gateway-created worktrees; in-memory when omitted. */
   worktreesFile?: string;
   /** Path to `<configDir>/review-loops.json` for persisting active/ended review loops; in-memory when omitted. */
@@ -575,6 +594,8 @@ export class Delegation {
    * relation is the platform's record, not this set.
    */
   private readonly owed = new Set<ConversationId>();
+  /** Owed ends held for background work (`monitoring`), each with its BACKGROUND_HOLD_MS timer. */
+  private readonly waits = new Map<ConversationId, () => void>();
   /**
    * What the person wrote in each sub-agent topic and no card has carried yet. Shown on the next card
    * from that topic, above its result, and then dropped — including on a card about a question, so
@@ -689,6 +710,8 @@ export class Delegation {
     for (const s of this.started.values()) s.cancel();
     for (const u of this.updates.values()) u.cancel();
     for (const list of this.batches.values()) for (const b of list) b.cancelHold?.();
+    for (const cancel of this.waits.values()) cancel();
+    this.waits.clear();
     for (const c of this.onScreen.values()) c.abort();
     this.gathering.clear();
     this.started.clear();
@@ -1464,7 +1487,9 @@ export class Delegation {
           ? 'failed and is continuing automatically'
           : stage === 'answer'
             ? 'is waiting on a question'
-            : undefined;
+            : stage === 'monitoring'
+              ? 'is waiting on its background work'
+              : undefined;
     // Plain text, not markdown: the topic shows this as a report bubble, which is rendered one
     // escaped line per row so it can fold — asterisks and links would arrive as themselves.
     return {
@@ -1921,11 +1946,40 @@ export class Delegation {
    * person has looked at a finished reply does not mean the agent that is waiting on it has.
    */
   private stageOf(c: Place): TopicStage {
+    const activity = this.deps.registry.activityOf(c.key);
+    const outcome = activity?.outcome;
     return topicStage({
       running: this.deps.registry.isBusy(c.key),
       asking: this.deps.registry.isAsking(c.key),
-      activity: this.deps.registry.activityOf(c.key),
+      activity,
+      // Only over an ordinary end: a failure or a refusal is the parent's news at once.
+      monitoring:
+        outcome?.kind === 'done' &&
+        !outcome.refused &&
+        this.deps.waitingOnBackground?.({ key: c.key, platform: c.platformId, address: c.address }) === true,
     });
+  }
+
+  /** A `monitoring` end held BACKGROUND_HOLD_MS: told now, with its work said to be still running. */
+  private heldLongEnough(id: ConversationId): boolean {
+    const at = this.deps.registry.activityOf(id)?.outcome?.at;
+    return at !== undefined && this.deps.clock.now() - at >= BACKGROUND_HOLD_MS;
+  }
+
+  /** Whether this stage is the parent's news now; a `monitoring` end not yet due is held for its timer. */
+  private newsNow(id: ConversationId, stage: TopicStage | undefined): boolean {
+    if (stage !== 'monitoring') return isNews(stage);
+    if (this.heldLongEnough(id)) return true;
+    if (!this.waits.has(id)) {
+      const at = this.deps.registry.activityOf(id)?.outcome?.at ?? this.deps.clock.now();
+      const cancel = this.deps.clock.schedule(() => {
+        this.waits.delete(id);
+        this.requeue(id);
+      }, Math.max(0, at + BACKGROUND_HOLD_MS - this.deps.clock.now()));
+      this.waits.set(id, cancel);
+      console.log(`[delegation] ${id}: turn ended with background work still running; its parent is told when that work ends`);
+    }
+    return false;
   }
 
   // ── Sub-agent updates ────────────────────────────────────────────────────────────────────────
@@ -1937,6 +1991,26 @@ export class Delegation {
    */
   childChanged(id: ConversationId): void {
     this.recordWorktreeTurnEnd(id);
+    this.requeue(id);
+  }
+
+  /**
+   * Background work in conversation `id` ended without waking its agent (ScheduleService, or the
+   * harness's own tasks all settled): an end held for it (`monitoring`) is news now.
+   */
+  backgroundSettled(id: ConversationId): void {
+    this.requeue(id);
+  }
+
+  /** The parent has this topic's end: nothing more is owed, and nothing is held for it. */
+  private paid(id: ConversationId): void {
+    this.owed.delete(id);
+    this.waits.get(id)?.();
+    this.waits.delete(id);
+  }
+
+  /** Look at an owed sub-agent topic again for its parent's next card. */
+  private requeue(id: ConversationId): void {
     if (!this.owed.has(id)) return;
     const parent = this.parentOf(id);
     if (!parent) return;
@@ -2002,6 +2076,7 @@ export class Delegation {
     if (!c) return false;
     const stage = this.stageOf(c);
     if (stage === 'working' || stage === 'retrying' || stage === 'answer') return true;
+    if (stage === 'monitoring' && !this.heldLongEnough(id)) return true;
     const loop = this.loops.get(id);
     return loop !== undefined && !loop.outcome;
   }
@@ -2058,8 +2133,8 @@ export class Delegation {
    * not show it.
    */
   private alreadyRead(id: ConversationId, stage: TopicStage | undefined): boolean {
-    if (this.said.has(id) || (stage !== 'review' && stage !== 'failed')) return false;
-    const turn = (stage === 'review' ? this.deps.registry.replyOf(id) : this.deps.registry.failureOf(id))?.turn;
+    if (this.said.has(id) || (stage !== 'review' && stage !== 'monitoring' && stage !== 'failed')) return false;
+    const turn = (stage === 'failed' ? this.deps.registry.failureOf(id) : this.deps.registry.replyOf(id))?.turn;
     return turn !== undefined && turn <= (this.readTurn.get(id) ?? -1);
   }
 
@@ -2083,7 +2158,7 @@ export class Delegation {
         continue;
       }
       out.add(id);
-      if (!read && isNews(stage)) wakes = true;
+      if (!read && this.newsNow(id, stage)) wakes = true;
     }
     for (const b of [...(this.batches.get(key) ?? [])]) {
       const done = this.batchDone(b);
@@ -2251,20 +2326,20 @@ export class Delegation {
       const stage = this.stageOf(c);
       // Started again since (someone wrote there): what it is doing now is news only when it ends.
       // What the person wrote is kept for that card.
-      if (!isNews(stage)) continue;
+      if (!this.newsNow(c.key, stage)) continue;
       if (this.alreadyRead(c.key, stage)) {
-        this.owed.delete(c.key);
+        this.paid(c.key);
         console.log(`[delegation] ${here.key}: ${c.key} left off the card — that turn was read with task-read`);
         continue;
       }
       // A question leaves the turn open; an end closes it.
-      if (stage !== 'answer') this.owed.delete(c.key);
+      if (stage !== 'answer') this.paid(c.key);
       const said = this.said.get(c.key);
       this.said.delete(c.key);
       const row = this.row(c);
       const afterWrote = said ? tWorkflows(locale, 'delegation.report.afterWrote') : '';
       entries.push(this.entry(c, row, stage, said));
-      const how = describeEnd(stage, this.deps.registry.activityOf(c.key), locale);
+      const how = describeEnd(stage, this.deps.registry.activityOf(c.key), this.deps.clock.now(), locale);
       shown.push(`🔔 ${row.title || row.topic} (${row.agent}) — ${how}${afterWrote}${row.line ? `: ${row.line}` : ''}`);
     }
     return { entries, shown };
@@ -2308,7 +2383,7 @@ export class Delegation {
     }
     return {
       topic: row.topic,
-      head: `- topic ${row.topic} · "${row.title}" · ${row.agent}${row.cwd ? ` in ${row.cwd}` : ''} · ${describeEnd(stage, this.deps.registry.activityOf(c.key))}${
+      head: `- topic ${row.topic} · "${row.title}" · ${row.agent}${row.cwd ? ` in ${row.cwd}` : ''} · ${describeEnd(stage, this.deps.registry.activityOf(c.key), this.deps.clock.now())}${
         row.review ? ` · ${row.review}` : ''
       }`,
       ...(said ? { said: saidQuote(said) } : {}),
@@ -2323,16 +2398,16 @@ export class Delegation {
       const text = this.deps.questionOf?.(c.key) ?? row.line;
       return text ? { label: 'question', text, total: text.length } : undefined;
     }
-    if (stage !== 'review' && stage !== 'failed') return undefined;
-    const label = stage === 'review' ? 'reply' : 'failure';
-    const kept = stage === 'review' ? this.deps.registry.replyOf(c.key) : this.deps.registry.failureOf(c.key);
+    if (stage !== 'review' && stage !== 'monitoring' && stage !== 'failed') return undefined;
+    const label = stage === 'failed' ? 'failure' : 'reply';
+    const kept = stage === 'failed' ? this.deps.registry.failureOf(c.key) : this.deps.registry.replyOf(c.key);
     if (kept) {
       return { label, text: kept.text, total: kept.total, ...(kept.turn !== undefined ? { turn: kept.turn } : {}) };
     }
     // A reply's first line is not a stand-in for the reply. The text is absent either because the
     // turn ended without one (turn-outcomes deletes an empty reply) or because a released
     // scheduled conversation dropped it; "no reply" is true of both and claims less than either.
-    if (stage === 'review') {
+    if (stage !== 'failed') {
       const text = 'no reply';
       return { label, text, total: text.length };
     }
@@ -2384,12 +2459,14 @@ export class Delegation {
     const stages = this.childrenOf(here).map((c) => this.stageOf(c));
     const busy = stages.filter((s) => s === 'working' || s === 'retrying').length;
     const asking = stages.filter((s) => s === 'answer').length;
-    const done = stages.length - busy - asking;
+    const waiting = stages.filter((s) => s === 'monitoring').length;
+    const done = stages.length - busy - asking - waiting;
     return (
       `${done} of ${stages.length} sub-agent${stages.length === 1 ? ' has' : 's have'} ended ${
         stages.length === 1 ? 'its' : 'their'
       } turn or stopped` +
       (busy ? `; ${busy} still working` : '') +
+      (waiting ? `; ${waiting} waiting on ${waiting === 1 ? 'its' : 'their'} own background work` : '') +
       (asking ? `; ${asking} waiting on a question for the person` : '') +
       '.'
     );
@@ -3167,9 +3244,17 @@ function refusedEnd(stage: TopicStage, activity: TopicActivity | undefined): boo
   return stage === 'review' && activity?.outcome?.refused === true;
 }
 
-/** A stage in a sentence, naming a refusal for what it is. */
-function describeEnd(stage: TopicStage, activity: TopicActivity | undefined, locale: Locale = 'en'): string {
-  return refusedEnd(stage, activity) ? tWorkflows(locale, 'delegation.stage.refused') : describeStage(stage, locale);
+/**
+ * A stage in a sentence, naming a refusal for what it is. On a card `monitoring` is an end held
+ * BACKGROUND_HOLD_MS, so it says how long ago the turn ended and that its work still runs.
+ */
+function describeEnd(stage: TopicStage, activity: TopicActivity | undefined, now: number, locale: Locale = 'en'): string {
+  if (refusedEnd(stage, activity)) return tWorkflows(locale, 'delegation.stage.refused');
+  const at = activity?.outcome?.at;
+  if (stage === 'monitoring' && at !== undefined) {
+    return tWorkflows(locale, 'delegation.stage.stillRunning', { minutes: Math.max(0, Math.round((now - at) / 60_000)) });
+  }
+  return describeStage(stage, locale);
 }
 
 /** A stage in a sentence. */
