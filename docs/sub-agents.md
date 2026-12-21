@@ -52,7 +52,12 @@ in parallel, and come back with one report — so you follow one topic instead o
    sends fixes where needed; it does not read the diff itself. When every part is done, it writes
    one summary with a link to each topic. A sub-agent that opened sub-agents of its own reports the
    same way: each turn their news wakes it into ends with its own parent told, so the top hears when
-   the part underneath is done, not only that it started.
+   the part underneath is done, not only that it started. So does a sub-agent that put the rest of
+   its job behind a background command (`fleetherd schedule background`, or a one-shot
+   `schedule add --at … --bash … --wake` in its own topic): the turn that command wakes it into ends
+   with its parent told. A recurring task's wakes are the sub-agent's own and are not reported.
+   While a sub-agent waits on background work, the topic that opened it shows as running in the
+   web UI's list.
 
 Parts started within a minute of each other (the parts on one card, or parts proposed back to back
 with confirmation off) are one batch. A part whose turn ends normally is held until none of its

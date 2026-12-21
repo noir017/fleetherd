@@ -170,6 +170,11 @@ export function busyBelow(id: string, topics: readonly Topic[]): boolean {
   return subtreeRun(id, topics).busy;
 }
 
+/** A turn running below: unlike `busyBelow`, not background work, which Stop does not reach. */
+export function turnsBelow(id: string, topics: readonly Topic[]): boolean {
+  return subtreeRun(id, topics).turns;
+}
+
 export function rowRunning(t: Topic, topics: readonly Topic[]): boolean {
   return Boolean(t.running) || busyBelow(t.id, topics);
 }

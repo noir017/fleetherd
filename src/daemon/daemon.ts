@@ -238,7 +238,8 @@ export class Daemon {
         schedules.store,
         schedules.runsDir,
         (platform, address) => this.externalTopics.get(platform, address) !== undefined,
-        history ? (key) => lastReplyIn(history, key) : undefined
+        history ? (key) => lastReplyIn(history, key) : undefined,
+        (key) => this.delegation.carryOn(key)
       );
     }
     if (history) {

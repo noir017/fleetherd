@@ -26,6 +26,7 @@ import {
   splitTitle,
   subtreeOf,
   topicTree,
+  turnsBelow,
 } from './tree.js';
 import type {
   CreateTopicSeed,
@@ -513,8 +514,9 @@ class TopicsFeatureImpl implements TopicsFeature {
     }
     killBtn.hidden = !(cur && cur.live);
     this.deps.syncCopyRef();
-    stopBtn.hidden = !(cur && (cur.running || cur.asking || below));
-    stopBtn.title = below ? tr('composer.stopSubTitle') : tr('composer.stopTitle');
+    const turns = cur ? turnsBelow(cur.id, this.deps.getTopics()) : false;
+    stopBtn.hidden = !(cur && (cur.running || cur.asking || turns));
+    stopBtn.title = turns ? tr('composer.stopSubTitle') : tr('composer.stopTitle');
   }
 
   paintTopics(): void {

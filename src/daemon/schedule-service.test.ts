@@ -693,12 +693,20 @@ describe('ScheduleService: an external caller\'s coordination topic', () => {
 });
 
 describe('ScheduleService waking bash tasks', () => {
-  function wakeFixture(input: { bash: string; wake?: boolean; wakeOn?: string; wakeMax?: number; name?: string; host?: string }) {
+  function wakeFixture(input: {
+    bash: string;
+    wake?: boolean;
+    wakeOn?: string;
+    wakeMax?: number;
+    name?: string;
+    host?: string;
+    at?: string;
+  }) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-schedule-wake-'));
     dirs.push(dir);
     const store = new ScheduleStore(path.join(dir, 'schedules.json'));
     const built = buildTask(
-      { cron: '*/5 * * * *', name: input.name ?? 'watch', ...input },
+      { ...(input.at === undefined ? { cron: '*/5 * * * *' } : {}), name: input.name ?? 'watch', ...input },
       {
         now: NOW,
         id: 'wa1e01',
@@ -714,6 +722,7 @@ describe('ScheduleService waking bash tasks', () => {
     store.put(built.task);
     const posted: string[] = [];
     const woken: Array<{ key: string; agentId: string; prompt: string }> = [];
+    const carried: Array<{ key: string; turnsBefore: number }> = [];
     const platform = {
       capabilities: { thread: true, standaloneThread: true, maxMessageLength: 4000 },
       measureRendered: (s: string) => s.length,
@@ -741,9 +750,12 @@ describe('ScheduleService waking bash tasks', () => {
       registry as never,
       { now: () => NOW, schedule: () => () => {} },
       store,
-      path.join(dir, 'runs')
+      path.join(dir, 'runs'),
+      undefined,
+      undefined,
+      (key) => void carried.push({ key, turnsBefore: woken.length })
     );
-    return { service, store, posted, woken };
+    return { service, store, posted, woken, carried };
   }
 
   it('stays quiet in chat and does not wake when the outcome does not match --wake-on', async () => {
@@ -780,6 +792,20 @@ describe('ScheduleService waking bash tasks', () => {
     expect(store.get('wa1e01')!.wakes).toBe(2);
     expect(store.get('wa1e01')!.state).toBe('done');
     expect(posted.some((m) => m.includes('reached its wake limit (2/2)'))).toBe(true);
+  });
+
+  it('says a one-shot command woke the conversation that started it, before that turn runs', async () => {
+    const { service, woken, carried } = wakeFixture({ bash: 'echo trained', at: '+10m', wakeOn: 'any' });
+    await service.runTask('wa1e01', undefined, 5_000);
+    expect(woken).toHaveLength(1);
+    expect(carried).toEqual([{ key: 'web#main#t1', turnsBefore: 0 }]);
+  });
+
+  it('does not say so for a recurring task: a monitor wakes its conversation on its own account', async () => {
+    const { service, woken, carried } = wakeFixture({ bash: 'echo failed && exit 1', wakeOn: 'nonzero' });
+    await service.runTask('wa1e01', undefined, 5_000);
+    expect(woken).toHaveLength(1);
+    expect(carried).toEqual([]);
   });
 
   describe('across a gateway restart', () => {

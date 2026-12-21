@@ -5,6 +5,29 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A sub-agent woken by its own background command reports how that turn ended.** A part that put
+  the rest of its job behind `fleetherd schedule background` ended its turn with "started in the
+  background", and its parent was told exactly that. The turns the command woke it into — an
+  hour-long training run finished, evaluated and written up — were nobody's news, and the parent
+  sat idle until the person asked it to go on. A turn a one-shot waking command (`schedule
+  background`, or `--at … --wake` in the sub-agent's own topic) wakes now ends with the parent
+  told, like a turn the person or an update card starts there. A recurring task's wakes stay the
+  sub-agent's own, or a monitor would wake its parent on every run.
+- **The topic that opened a sub-agent shows as running while that sub-agent waits on background
+  work.** The web UI's list counted only turns below a topic, so a part waiting on a command it
+  started pulsed in its own row while the conversation that handed it the job read as idle. Stop
+  still reaches only turns: it cannot end a scheduled command.
+
+### Changed
+
+- **The Scheduled sessions list puts what needs you and what is still going first.** Like the topic
+  list, runs with a question, a failure or a result you have not opened are listed under **Needs
+  you**, and runs still going under **Running**, above the task or day groups, which keep the rest
+  under **Idle**. A low-priority task's run is lifted only for a question or a failure: its routine
+  results are what the fold is for.
+
 ## [3.98.0] - 2026-12-21
 
 ### Fixed

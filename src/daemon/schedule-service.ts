@@ -143,7 +143,12 @@ export class ScheduleService {
      * The reply a conversation's last turn ended on, from the conversation library — what a prompt
      * run keeps the end of (its record's `tail`), as a bash run keeps its output's. Absent = no library.
      */
-    private readonly lastReplyOf?: (key: ConversationId) => string | undefined
+    private readonly lastReplyOf?: (key: ConversationId) => string | undefined,
+    /**
+     * A one-shot command is waking the conversation that started it: the turn carries on that
+     * conversation's work (Delegation.carryOn — a sub-agent's parent hears how it ends).
+     */
+    private readonly carriesOn?: (key: ConversationId) => void
   ) {
     // The daemon's own zone (TZ, else the host's) is what "8 o'clock" means to whoever set it up.
     this.defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -1267,6 +1272,7 @@ export class ScheduleService {
         return { modelError: why };
       }
     }
+    if ('at' in task.when && (run.session ?? 'fixed') === 'fixed') this.carriesOn?.(key);
     const { result: turnResult, reported } = await this.runScheduledTurn(task, {
       key,
       platform: task.target.platform,

@@ -165,6 +165,21 @@ describe('webui page: background tasks', () => {
     expect(other?.classList.contains('monitoring')).toBe(false);
   });
 
+  it('marks the topic that opened a sub-agent as running while that sub-agent waits on background work', async () => {
+    // 2026-12-21: a sub-agent put an hour of training in the background; its own row pulsed, and the
+    // conversation that handed it the job sat in the list as idle.
+    const h = await open();
+    const K = 'c9d8e7f6';
+    const topics = [
+      { id: T, title: 'Topic a', lastAt: 1000, running: false, stage: 'idle', live: true },
+      { id: K, title: 'Training', lastAt: 999, running: false, stage: 'monitoring', bg: 1, live: true, parent: T },
+    ];
+    await h.emit(sync(T, [], [T, K], { topics }));
+    await tick();
+    const dotOf = (id: string) => h.doc.querySelector(`[data-t="${id}"] .topic-dot, [data-topic="${id}"] .topic-dot, [data-id="${id}"] .topic-dot`);
+    expect(dotOf(T)?.classList.contains('running')).toBe(true);
+  });
+
   it("shows each topic's own tasks across a switch that resumes from cache, with no sync to repaint it", async () => {
     // A resumed topic with no background tasks gets no `bgtasks` event (room.ts deliverResume), so
     // the bar must be right from the switch itself, not from whatever the server sends next.

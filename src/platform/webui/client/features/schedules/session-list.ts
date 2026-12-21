@@ -2,8 +2,9 @@ import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import type { SchedulePanelTask } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
-import { t as tr } from '../../i18n/index.js';
+import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
+import { text } from '../../services/api.js';
 import { runTitleParts } from '../topics/title.js';
 import {
   topicDotHtml,
@@ -12,7 +13,7 @@ import {
   type TreeRowOpts,
   type TreeRowRenderContext,
 } from '../topics/topic-row-list.js';
-import { createTreeWalker, splitTitle, subtreeOf } from '../topics/tree.js';
+import { createTreeWalker, needsYou, rowBusy, rowRunning, splitTitle, subtreeOf } from '../topics/tree.js';
 import type { Topic, TopicTree } from '../topics/types.js';
 import { formatClockOnly, formatDayLabel, formatShortDay } from './describe.js';
 import {
@@ -236,8 +237,53 @@ function byDayHtml(input: SessionListInput): TemplateResult {
   })}`;
 }
 
+type RunState = 'needs' | 'running' | 'idle';
+
+/**
+ * Where a run stands, as the topic list sorts conversations: a question, a failure or an unseen
+ * result anywhere in it needs the person; a turn or background work still going is running. A task
+ * folded below the priority threshold is lifted only for a question or a failure — its routine
+ * results and runs are what the fold is for.
+ */
+function runState(root: Topic, input: SessionListInput, low: boolean): RunState {
+  const members = subtreeOf(root.id, input.sessTopics);
+  if (members.some((m) => needsYou(m, input.activeId) && (!low || m.stage !== 'review'))) return 'needs';
+  if (!low && rowBusy(root, input.sessTopics)) return 'running';
+  return 'idle';
+}
+
+function partitionRuns(input: SessionListInput): Record<RunState, Topic[]> {
+  const taskOf = runTaskResolver(input.tasks);
+  const out: Record<RunState, Topic[]> = { needs: [], running: [], idle: [] };
+  for (const root of input.roots) {
+    const low = !aboveFold(taskPriority(taskOf(root as unknown as TopicInfo)), input.below);
+    out[runState(root, input, low)].push(root);
+  }
+  return out;
+}
+
+function groupHeadHtml(key: MessageKey): TemplateResult {
+  return html`<div class="wb-topics-grp" role="presentation">${tr(key)}</div>`;
+}
+
+/** A state section: its runs side by side whatever their task or day, each with its day and time. */
+function stateSectionHtml(key: MessageKey, roots: readonly Topic[], input: SessionListInput): TemplateResult {
+  const taskOf = runTaskResolver(input.tasks);
+  const top = (t: Topic): Partial<TreeRowOpts> => ({
+    outcome: { agent: true, empty: bashNote(taskOf(t as unknown as TopicInfo)?.kind === 'bash') },
+    ...(rowRunning(t, input.sessTopics) ? {} : { time: `<span class="topic-age topic-clock">${text(runWhen(t, input.nowMs))}</span>` }),
+  });
+  return html`<div class="sess-state" data-sess-state=${key}>${groupHeadHtml(key)}${unsafeHTML(rowsHtml(roots, input, top))}</div>`;
+}
+
 export function renderSessionList(input: SessionListInput): TemplateResult {
+  const runs = partitionRuns(input);
+  const rest = { ...input, roots: runs.idle };
+  const lifted = runs.needs.length + runs.running.length > 0;
   return html`<div class="fh-schedules-session-list wb-topics-list" data-group-by=${input.groupBy}>
-    ${input.groupBy === 'task' ? byTaskHtml(input) : byDayHtml(input)}
+    ${runs.needs.length ? stateSectionHtml('topics.groupNeeds', runs.needs, input) : nothing}
+    ${runs.running.length ? stateSectionHtml('topics.groupRunning', runs.running, input) : nothing}
+    ${lifted && runs.idle.length ? groupHeadHtml('topics.groupIdle') : nothing}
+    ${input.groupBy === 'task' ? byTaskHtml(rest) : byDayHtml(rest)}
   </div>`;
 }
