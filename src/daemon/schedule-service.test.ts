@@ -723,6 +723,7 @@ describe('ScheduleService waking bash tasks', () => {
     const posted: string[] = [];
     const woken: Array<{ key: string; agentId: string; prompt: string }> = [];
     const carried: Array<{ key: string; turnsBefore: number }> = [];
+    const ranOut: string[] = [];
     const platform = {
       capabilities: { thread: true, standaloneThread: true, maxMessageLength: 4000 },
       measureRendered: (s: string) => s.length,
@@ -753,9 +754,12 @@ describe('ScheduleService waking bash tasks', () => {
       path.join(dir, 'runs'),
       undefined,
       undefined,
-      (key) => void carried.push({ key, turnsBefore: woken.length })
+      {
+        carryOn: (key) => void carried.push({ key, turnsBefore: woken.length }),
+        ranOut: (key) => void ranOut.push(key),
+      }
     );
-    return { service, store, posted, woken, carried };
+    return { service, store, posted, woken, carried, ranOut };
   }
 
   it('stays quiet in chat and does not wake when the outcome does not match --wake-on', async () => {
@@ -795,17 +799,30 @@ describe('ScheduleService waking bash tasks', () => {
   });
 
   it('says a one-shot command woke the conversation that started it, before that turn runs', async () => {
-    const { service, woken, carried } = wakeFixture({ bash: 'echo trained', at: '+10m', wakeOn: 'any' });
+    const { service, woken, carried, ranOut } = wakeFixture({ bash: 'echo trained', at: '+10m', wakeOn: 'any' });
     await service.runTask('wa1e01', undefined, 5_000);
     expect(woken).toHaveLength(1);
     expect(carried).toEqual([{ key: 'web#main#t1', turnsBefore: 0 }]);
+    // The turn it woke reports for itself.
+    expect(ranOut).toEqual([]);
   });
 
   it('does not say so for a recurring task: a monitor wakes its conversation on its own account', async () => {
-    const { service, woken, carried } = wakeFixture({ bash: 'echo failed && exit 1', wakeOn: 'nonzero' });
+    const { service, woken, carried, ranOut } = wakeFixture({ bash: 'echo failed && exit 1', wakeOn: 'nonzero' });
     await service.runTask('wa1e01', undefined, 5_000);
     expect(woken).toHaveLength(1);
     expect(carried).toEqual([]);
+    expect(ranOut).toEqual([]);
+  });
+
+  it('says a run in the conversation\'s own topic ended without waking it, once it has', async () => {
+    // 2026-12-21: a sub-agent's end is held while its background command runs; a command that ends
+    // without waking it has to let that end go, or the parent never hears it.
+    const { service, woken, carried, ranOut } = wakeFixture({ bash: 'echo fine', at: '+10m', wakeOn: 'nonzero' });
+    await service.runTask('wa1e01', undefined, 5_000);
+    expect(woken).toEqual([]);
+    expect(carried).toEqual([]);
+    expect(ranOut).toEqual(['web#main#t1']);
   });
 
   describe('across a gateway restart', () => {

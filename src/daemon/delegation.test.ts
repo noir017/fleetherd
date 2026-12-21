@@ -18,6 +18,7 @@ import type {
 import type { PlatformAdapter } from '../platform/adapter.js';
 import { HistoryStore } from '../history/store.js';
 import {
+  BACKGROUND_HOLD_MS,
   BATCH_HOLD_MS,
   BATCH_WINDOW_MS,
   CARD_DELAY_MS,
@@ -147,6 +148,8 @@ function rig(
   const replies = new Map<string, string>();
   const asking = new Set<string>();
   const busy = new Set<string>();
+  /** Topics whose background work is still going (DelegationDeps.waitingOnBackground). */
+  const waiting = new Set<string>();
   /** Agents over their usage limit (TurnOutcomes' cooldown), as the registry reports them. */
   const cooling = new Set<string>();
   const calls: Array<[string, unknown]> = [];
@@ -307,6 +310,7 @@ function rig(
     // A gateway without node:sqlite has no library at all (see DelegationDeps.history).
     ...(opts.noHistory ? {} : { history }),
     questionOf: (k: string) => questions.get(k),
+    waitingOnBackground: ({ key }) => waiting.has(key),
     confirm: ({ text, labels, signal, address, conversation }) => {
       cards.push({ text, labels, signal, address, conversation });
       if (opts.answer === 'manual') {
@@ -332,6 +336,7 @@ function rig(
     asking,
     history,
     busy,
+    waiting,
     cooling,
     calls,
     cards,
@@ -2173,6 +2178,119 @@ describe('Delegation: a sub-agent with sub-agents of its own', () => {
     ends(r, C, 'Tidied up on my own.');
     r.clock.advance(CARD_DELAY_MS);
     expect(prompts(r)).toHaveLength(3);
+  });
+});
+
+describe('Delegation: an end held while the sub-agent\'s background work runs', () => {
+  // 2026-12-21: a part restarted a batch run in the background twice, and each time its parent was
+  // woken by "turn ended" only to answer "progress noted" — the work was still running.
+  const C1 = 'web#main#c1000000';
+  const C2 = 'web#main#c2000000';
+
+  const started = async (r: ReturnType<typeof rig>, texts: string[]): Promise<void> => {
+    for (const text of texts) await r.d.handle(P, task('cc', text));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+  };
+  /** The turn ends normally; `background` says whether work it started is still going. */
+  const ends = (r: ReturnType<typeof rig>, key: string, reply: string, background: boolean): void => {
+    r.busy.delete(key);
+    r.replies.set(key, reply);
+    r.activity.set(key, { outcome: { kind: 'done', at: r.clock.now(), line: reply } });
+    if (background) r.waiting.add(key);
+    else r.waiting.delete(key);
+    r.d.childChanged(key);
+    r.clock.advance(CARD_DELAY_MS);
+  };
+  const prompts = (r: ReturnType<typeof rig>) => r.calls.filter(([c]) => c === 'prompt').map(([, v]) => (v as { prompt: string }).prompt);
+
+  it('tells the parent nothing until the turn that work wakes has ended', async () => {
+    const r = rig();
+    await started(r, ['a']);
+    ends(r, C1, 'Restarted the batch in the background; it wakes me when done.', true);
+    expect(prompts(r)).toEqual([]);
+
+    // The command ends and wakes the sub-agent: that turn reports for itself.
+    r.waiting.delete(C1);
+    r.d.carryOn(C1);
+    r.busy.add(C1);
+    r.clock.advance(10 * 60_000);
+    ends(r, C1, 'All 32 chapters done.', false);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('reply: All 32 chapters done.');
+    expect(prompts(r)[0]).not.toContain('Restarted the batch');
+    // Nothing more fires for the held end.
+    r.clock.advance(BACKGROUND_HOLD_MS);
+    expect(prompts(r)).toHaveLength(1);
+  });
+
+  it('tells the parent once BACKGROUND_HOLD_MS has passed that the work is still running', async () => {
+    const r = rig();
+    await started(r, ['a']);
+    ends(r, C1, 'Training in the background.', true);
+    r.clock.advance(BACKGROUND_HOLD_MS - CARD_DELAY_MS - 1);
+    expect(prompts(r)).toEqual([]);
+    r.clock.advance(1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    const card = prompts(r)[0]!;
+    expect(card).toContain('0 of 1 sub-agent has ended its turn or stopped; 1 waiting on its own background work.');
+    expect(card).toContain('turn ended 30 min ago; its background tasks are still running');
+    expect(card).toContain('reply: Training in the background.');
+    // Told once: the next word is the turn the work wakes.
+    r.d.childChanged(C1);
+    r.clock.advance(BACKGROUND_HOLD_MS + CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+  });
+
+  it('lets the held end go when the work ends without waking the sub-agent', async () => {
+    const r = rig();
+    await started(r, ['a']);
+    ends(r, C1, 'Waiting on the export.', true);
+    expect(prompts(r)).toEqual([]);
+    r.waiting.delete(C1);
+    r.d.backgroundSettled(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('· turn ended');
+    expect(prompts(r)[0]).toContain('reply: Waiting on the export.');
+  });
+
+  it('sends a failure at once, background work or not', async () => {
+    const r = rig();
+    await started(r, ['a']);
+    r.failures.set(C1, 'the API went away');
+    r.activity.set(C1, { outcome: { kind: 'failed', at: r.clock.now(), line: 'the API went away' } });
+    r.waiting.add(C1);
+    r.d.childChanged(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('failure: the API went away');
+  });
+
+  it('keeps the batch waiting with it: a sibling\'s end goes on the card the work\'s end is on', async () => {
+    const r = rig();
+    await started(r, ['a', 'b']);
+    r.busy.add(C2);
+    ends(r, C1, 'Started the run in the background.', true);
+    ends(r, C2, 'B done.', false);
+    expect(prompts(r)).toEqual([]);
+    r.waiting.delete(C1);
+    r.d.backgroundSettled(C1);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(prompts(r)).toHaveLength(1);
+    expect(prompts(r)[0]).toContain('reply: B done.');
+    expect(prompts(r)[0]).toContain('reply: Started the run in the background.');
+  });
+
+  it('keeps nothing for a topic nothing opened', () => {
+    const r = rig();
+    r.bound.set('web#main#bbbbbbbb', 'cc');
+    r.waiting.add('web#main#bbbbbbbb');
+    r.d.backgroundSettled('web#main#bbbbbbbb');
+    r.clock.advance(BACKGROUND_HOLD_MS + CARD_DELAY_MS);
+    expect(prompts(r)).toEqual([]);
   });
 });
 

@@ -140,6 +140,8 @@ export interface ConversationHooks {
   onDelegationSettingChanged?(): void;
   onNeedsPerson?(id: ConversationId): void;
   onTurnStopped?(id: ConversationId): void;
+  /** The agent's own background tasks here have all ended (a sub-agent's held end may be news now). */
+  onBackgroundSettled?(id: ConversationId): void;
   onPersonWords?(id: ConversationId, words: PersonWords): void;
   onCooldownOver?(agentId: string): void;
 }

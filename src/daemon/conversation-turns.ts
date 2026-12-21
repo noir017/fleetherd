@@ -622,6 +622,7 @@ export class ConversationTurns {
       }
     }
     if (view.tasks.length > 0) return;
+    this.ctx.hooks?.onBackgroundSettled?.(id);
     this.backgroundKeptWarned.delete(id);
     if (this.ctx.conversations.get(id)?.respawnOnIdle) this.scheduleRespawnCheck(id);
   }

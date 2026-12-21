@@ -5,6 +5,19 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A sub-agent's parent is not woken while the sub-agent's background work still runs.** A part
+  that ended its turn with "restarted the batch in the background, it wakes me when done" was
+  reported at once, so its parent was woken twice in an afternoon only to answer "progress noted",
+  while the web UI already showed that sub-agent as running. Such an end is now held until the work
+  wakes the sub-agent and that turn ends, or until the work ends without waking it. Background work
+  is what the web UI counts: a scheduled command posting into the sub-agent's topic, or its
+  harness's own background tasks. After 30 minutes the end goes anyway, saying the work is still
+  running, so a parent is never left with nothing for longer than that. A failure or a question
+  still goes at once, and parts in the same batch wait with it. The hold is kept in memory: after
+  a gateway restart, the end waits for the work to wake the sub-agent.
+
 ## [3.100.0] - 2026-12-21
 
 ### Changed

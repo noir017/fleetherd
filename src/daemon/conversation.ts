@@ -632,6 +632,11 @@ export class ConversationRegistry {
     return this.hooks?.hasPendingWork?.(key) ?? false;
   }
 
+  /** The agent's own background tasks still going here (claude-agent-acp's asyncTasks). */
+  backgroundTaskCount(key: ConversationId): number {
+    return this.agents.peek(key)?.backgroundTasks?.()?.tasks.length ?? 0;
+  }
+
   progressOf(id: ConversationId): LiveTurn | undefined {
     return this.progress.progressOf(id);
   }
