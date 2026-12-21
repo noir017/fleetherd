@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.98.0] - 2026-12-21
+
 ### Fixed
 
 - **Every topic on an agent shows the same quota, and a long turn keeps it current.** Each session
