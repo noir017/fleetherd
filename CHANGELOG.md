@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **Every topic on an agent shows the same quota, and a long turn keeps it current.** Each session
+  kept a copy of its agent's quota and refreshed only its own, at its own turn boundaries: a reading
+  taken for a new topic never reached the older ones on the same agent, which went on showing
+  their last figure until their next turn, and a turn running for hours was read once at its start
+  — past the window's reset its countdown sat at `<1m` on the old percentage. A reading is now the
+  agent's: whichever topic's turn took it, every topic on the agent shows it at once, and so does a
+  `/usage` someone ran. While a turn runs on an agent it is read every 10–20 minutes (at random),
+  never sooner than its source allows (claude's relay probe: 8–12 minutes); an agent nobody is
+  using is still never read. A window past its reset shows as `100% (refilled)` until the next
+  reading, which is taken half a minute after the reset if a turn is running then — an idle claude
+  is not probed for it, since that would open its next five-hour window early. A multi-account agent
+  still shows each topic its own account's pools. Hovering a pool shows when it was read.
+
 ## [3.97.0] - 2026-12-21
 
 ### Changed
