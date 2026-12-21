@@ -12,12 +12,14 @@ import {
   idleTopics,
   listRank,
   needsYou,
+  rowBusy,
   rowRunning,
   runOwners,
   splitTitle,
   stateRank,
   subtreeOf,
   topicTree,
+  turnsBelow,
 } from './tree.js';
 import type { Topic } from './types.js';
 
@@ -167,5 +169,16 @@ describe('topics/tree', () => {
     expect(rowRunning(disp, all)).toBe(true);
     expect(subtreeOf('d', all).map((t) => t.id)).toEqual(['d', 'k']);
     expect(idleTopics(all).map((t) => t.id)).toEqual(['is', 'ip']);
+  });
+
+  it('shows a parent as running while its sub-agent waits on background work, with nothing for Stop', () => {
+    const parent = makeTopic({ id: 'p', live: true });
+    const kid = makeTopic({ id: 'k', parent: 'p', stage: 'monitoring', bg: 1 });
+    const all = [parent, kid];
+
+    expect(rowRunning(parent, all)).toBe(true);
+    expect(rowBusy(parent, all)).toBe(true);
+    expect(turnsBelow('p', all)).toBe(false);
+    expect(idleTopics(all)).toEqual([]);
   });
 });

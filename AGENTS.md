@@ -168,10 +168,12 @@ Six things reach an agent that the person did not type in that conversation. Two
 2026-11-02, each kept to the one place it is for. An agent that started **sub-agents**
 (`daemon/delegation.ts`) is told what they did in a `[sub-agent updates]` card, because no harness
 can carry another conversation's state; it goes only to the conversation that opened those topics,
-only about turns it handed them, that the person started or joined by writing in one, or that an
+only about turns it handed them, that the person started or joined by writing in one, that an
 update card about their own sub-agents woke in them (since 2026-12-15: a part carrying its parent's
-job through parts of its own otherwise finished without the parent hearing), and is shown folded
-there before it is sent. The person's turns were added on 2026-11-06, quoting what
+job through parts of its own otherwise finished without the parent hearing), or that a one-shot
+background command the sub-agent started woke in them (since 2026-12-21, for the same reason:
+`schedule background` carried the job and the parent heard only that it started), and is shown
+folded there before it is sent. The person's turns were added on 2026-11-06, quoting what
 they wrote above the result: until then such a turn was theirs alone, and the agent that opened the
 topic went on summarising, reviewing or redoing work from a reply the person had already corrected
 there. And

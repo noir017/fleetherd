@@ -34,7 +34,10 @@ export interface TopicIcons {
 }
 
 export interface SubtreeRunInfo {
+  /** A turn running below, or background work a topic below is waiting on (its `bg`). */
   readonly busy: boolean;
+  /** A turn running below: what Stop can reach. */
+  readonly turns: boolean;
   readonly since: number;
 }
 

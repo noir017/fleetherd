@@ -73,8 +73,18 @@ describe('topics/age', () => {
       makeTopic({ id: 'c1', parent: 'root', running: true, runningSince: 5000 }),
       makeTopic({ id: 'c2', parent: 'c1', running: true, runningSince: 3000 }),
     ];
-    expect(subtreeRun('root', topics)).toEqual({ busy: true, since: 3000 });
+    expect(subtreeRun('root', topics)).toEqual({ busy: true, turns: true, since: 3000 });
     expect(topicAge(topics[0]!, topics)).toEqual({ at: 3000, run: true });
+  });
+
+  it('counts a topic below waiting on background work as busy, but not as a turn', () => {
+    const topics: Topic[] = [
+      makeTopic({ id: 'root' }),
+      makeTopic({ id: 'c1', parent: 'root' }),
+      makeTopic({ id: 'c2', parent: 'c1', stage: 'monitoring', bg: 1 }),
+    ];
+    expect(subtreeRun('root', topics)).toEqual({ busy: true, turns: false, since: 0 });
+    expect(subtreeRun('c2', topics)).toEqual({ busy: false, turns: false, since: 0 });
   });
 
   it('falls back from outcome.at to lastAt when msgCount > 0 and returns null when empty', () => {

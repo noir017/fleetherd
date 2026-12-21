@@ -83,8 +83,9 @@ function childrenByParent(topics: readonly Topic[]): Map<string, Topic[]> {
 
 export function subtreeRun(id: string, topics: readonly Topic[]): SubtreeRunInfo {
   const byParent = childrenByParent(topics);
-  if (!byParent.has(id)) return { busy: false, since: 0 };
-  let busy = false;
+  if (!byParent.has(id)) return { busy: false, turns: false, since: 0 };
+  let turns = false;
+  let waiting = false;
   let since = 0;
   const stack: string[] = [id];
   const seen: Record<string, boolean> = {};
@@ -97,13 +98,16 @@ export function subtreeRun(id: string, topics: readonly Topic[]): SubtreeRunInfo
     if (!kids) continue;
     for (const t of kids) {
       if (t.running) {
-        busy = true;
+        turns = true;
         if (t.runningSince && (!since || t.runningSince < since)) since = t.runningSince;
+      } else if ((t.bg ?? 0) > 0) {
+        // Background work below is the job still going (a sub-agent waiting to be woken by it).
+        waiting = true;
       }
       stack.push(t.id);
     }
   }
-  return { busy, since };
+  return { busy: turns || waiting, turns, since };
 }
 
 export function topicAge(t: Topic, topics: readonly Topic[]): TopicAgeInfo | null {

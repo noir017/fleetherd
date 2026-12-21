@@ -2070,9 +2070,47 @@ describe('Delegation: [sub-agent updates]', () => {
     expect(r.calls.filter(([c]) => c === 'prompt')).toHaveLength(2);
   });
 
+  it('tells the parent how a turn ends that the sub-agent\'s own background command woke', async () => {
+    // 2026-12-21: a part put a training run in the background and was woken by it twice; the parent
+    // heard only "started in the background" and sat idle until the person told it to go on.
+    const r = rig();
+    await r.d.handle(P, task('cc', 'a'));
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    await settle();
+    await settle();
+    const C = 'web#main#c1000000';
+    r.activity.set(C, { outcome: { kind: 'done', at: 5, line: 'training in the background' } });
+    r.d.childChanged(C);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(r.calls.filter(([c]) => c === 'prompt')).toHaveLength(1);
+
+    r.d.carryOn(C);
+    r.activity.set(C, { outcome: { kind: 'done', at: 9, line: 'trained and evaluated' } });
+    r.replies.set(C, 'trained and evaluated');
+    r.d.childChanged(C);
+    r.clock.advance(CARD_DELAY_MS);
+    const sent = r.calls.filter(([c]) => c === 'prompt');
+    expect(sent).toHaveLength(2);
+    expect((sent[1]![1] as { prompt: string }).prompt).toContain('trained and evaluated');
+
+    // That wake is one turn's news, not a standing subscription.
+    r.d.childChanged(C);
+    r.clock.advance(CARD_DELAY_MS);
+    expect(r.calls.filter(([c]) => c === 'prompt')).toHaveLength(2);
+  });
+
   it('tells nobody about a topic nothing opened', () => {
     const r = rig();
     r.bound.set('web#main#bbbbbbbb', 'cc');
+    r.d.childChanged('web#main#bbbbbbbb');
+    r.clock.advance(CARD_DELAY_MS);
+    expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);
+  });
+
+  it('keeps nothing for a background command that wakes a topic nothing opened', () => {
+    const r = rig();
+    r.bound.set('web#main#bbbbbbbb', 'cc');
+    r.d.carryOn('web#main#bbbbbbbb');
     r.d.childChanged('web#main#bbbbbbbb');
     r.clock.advance(CARD_DELAY_MS);
     expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);

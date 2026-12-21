@@ -106,6 +106,13 @@ import { ReviewLoopStore, type ReviewLoop, type ReviewPlan } from './review-loop
  * and a three-level tree (chapter coordinators handing writing and review to parts of their own)
  * finished every chapter without the top ever being told.
  *
+ * Since 2026-12-21 it also covers the turn a sub-agent's own one-shot background command wakes
+ * (`schedule background`, or `schedule add --at … --bash … --wake` in its own topic): the part put
+ * the rest of its job behind that command, and the parent heard only "started in the background" —
+ * an hour-long training run finished, was evaluated and written up in the sub-agent's topic, and
+ * the parent sat idle until the person asked it to go on. A recurring task's wakes stay the
+ * sub-agent's own: they would wake the parent on every run of a monitor.
+ *
  * ── A caller from outside ───────────────────────────────────────────────────────────────────────
  * The external MCP entrance (daemon/external-calls.ts) runs the same commands from a coordination
  * topic a caller outside the gateway opened (`externalOf`). That topic has no agent: its proposals
@@ -551,9 +558,11 @@ export class Delegation {
   private readonly held = new Map<ConversationId, { agent: string; children: Set<ConversationId>; at: TopicAt }>();
   /**
    * Sub-agent topics whose turn the parent is told about when it ends: one the parent handed them
-   * (task-new, task-send), or one the person started or joined by writing there (personWrote). Kept
-   * while a question holds the turn open, and dropped once the end is on a card. Any other turn there
-   * — a scheduled run, a burst of background output — is nobody's news.
+   * (task-new, task-send), one the person started or joined by writing there (personWrote), one an
+   * update card woke (tell), or one the sub-agent's own one-shot background command woke (carryOn).
+   * Kept while a question holds the turn open, and dropped once the end is on a card. Any other turn
+   * there — a scheduled prompt, a recurring task's wake, a burst of background output — is nobody's
+   * news.
    *
    * Until 2026-11-06 only handed-out turns counted, on the view that a turn the person starts in a
    * sub-agent's topic is theirs and telling the parent would wake an agent to read a conversation it
@@ -2164,6 +2173,18 @@ export class Delegation {
     this.said.set(id, s);
     this.owed.add(id);
     console.log(`[delegation] ${id}: the person wrote in a sub-agent's topic; ${parent.key} is told when the turn ends`);
+  }
+
+  /**
+   * A one-shot background command a sub-agent started is waking it (ScheduleService.runBashWake):
+   * that turn carries on the job its parent handed it, so its end is the parent's news, like a turn
+   * an update card wakes (`tell`). Marked as the turn starts, not when the command was registered,
+   * so a restart while the command runs loses nothing.
+   */
+  carryOn(id: ConversationId): void {
+    if (!this.parentOf(id)) return;
+    this.owed.add(id);
+    console.log(`[delegation] ${id}: woken by its own background command; its parent is told when the turn ends`);
   }
 
   /** The conversation that opened this one, while both are still there. */

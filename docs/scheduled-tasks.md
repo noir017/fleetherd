@@ -258,7 +258,11 @@ its runs by day, each with what it came to and any sub-agents it opened nested u
 below the fold threshold are in the **Low priority** group at the bottom, folded, its head still
 counting what is unread or failed. **By day** beside the search lists the runs by day instead, each
 by its task's name and time, in the same priority order within a day, the low ones folded at the end
-of each day. The choice and which groups are open are kept in this browser.
+of each day. Above either, as in the topic list, the runs that need you — a question, a failure, or
+a result you have not opened — are listed under **Needs you**, and the ones still going (a turn, or a
+sub-agent waiting on background work) under **Running**, each with its day and time; the rest follow
+under **Idle**. A low-priority task's run is lifted only for a question or a failure. The choice and
+which groups are open are kept in this browser.
 `/setting` has a **⏰ Scheduled tasks** button everywhere: every task with its
 next and last run, and pause, resume and delete (delete asks twice). Where there are no buttons,
 `/setting schedule [pause|resume|delete|run <id>]` does the same by typing.

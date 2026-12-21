@@ -588,7 +588,6 @@ describe('features/schedules plugin', () => {
         lastAt: at + 40,
         scheduled: true,
         task: 'mid',
-        stage: 'failed',
         line: 'the agent refused this request',
         outcome: { kind: 'failed', at: at + 40, line: 'the agent refused this request' },
       },
@@ -625,7 +624,6 @@ describe('features/schedules plugin', () => {
       expect(hi.querySelector('.sess-task-line')?.textContent).toBe('Behind plan by 12k: buy today');
       const mid = view.element.querySelector<HTMLElement>('[data-sgroup="task:mid"]')!;
       expect(mid.querySelector('.sess-task-line.is-failed')).not.toBeNull();
-      expect(mid.textContent).toContain('1 failing');
       const low = view.element.querySelector<HTMLElement>('[data-sgroup="low"]')!;
       expect(low.textContent).toContain('Low priority (below 0)');
       expect(low.textContent).toContain('1 task');
@@ -655,6 +653,68 @@ describe('features/schedules plugin', () => {
       view.element.querySelector<HTMLButtonElement>('.fh-schedules-sess-mode [data-seg-value="day"]')!.click();
       const today = Array.from(view.element.querySelectorAll<HTMLElement>('.sess-group')[0]!.querySelectorAll('.wb-topic-row[data-topic]'));
       expect(today.map((r) => r.getAttribute('data-topic'))).toEqual(['r-hi-2', 'r-mid', 'r-log']);
+    } finally {
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+  });
+
+  it('lifts the runs that need the person and the ones still going above the rest, as the topic list does', async () => {
+    const tasks: SchedulePanelTask[] = [
+      { ...SAMPLE_TASK, id: 'hi', name: 'holdings', priority: 2 },
+      { ...SAMPLE_TASK, id: 'mid', name: 'patrol' },
+      { ...SAMPLE_TASK, id: 'log', name: 'radar', priority: -1 },
+    ];
+    const at = 1700000000000;
+    const run = (id: string, task: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      title: `[coder] ⏰ ${tasks.find((t) => t.id === task)!.name} · 2023-11-14 22:00`,
+      lastAt: at,
+      scheduled: true,
+      task,
+      ...extra,
+    });
+    const topicsList = [
+      { id: 'topic-main', title: 'Main Workspace', lastAt: at },
+      run('r-ask', 'mid', { asking: true, running: true, stage: 'answer' }),
+      run('r-done', 'hi', { stage: 'review', outcome: { kind: 'done', at, line: 'report ready' } }),
+      run('r-run', 'hi', { running: true, runningSince: at }),
+      run('r-parent', 'mid'),
+      { id: 'r-kid', title: '[coder] training', lastAt: at, parent: 'r-parent', stage: 'monitoring', bg: 1 },
+      run('r-low-review', 'log', { stage: 'review' }),
+      run('r-low-failed', 'log', { stage: 'failed', outcome: { kind: 'failed', at, line: 'exit 1' } }),
+      run('r-quiet', 'mid', { lastAt: at - 10 }),
+    ] as unknown as TopicInfo[];
+    const { registry, events, manager } = makeHarness({
+      topicsList,
+      getJson: async (path: string) => (path === '/api/schedules' ? { enabled: true, tasks } : {}),
+    });
+    manager.register(createSchedulesPlugin({ now: () => at + 100_000 }), { builtin: true });
+    await manager.activateAll();
+    const view = registry.getView('schedule-sessions')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedule-sessions').ctx);
+    await flushMicrotasks();
+    const section = (key: string) =>
+      Array.from(view.element.querySelectorAll<HTMLElement>(`[data-sess-state="${key}"] > .wb-topic-swipe-wrap .wb-topic-row, [data-sess-state="${key}"] > .wb-topic-row`))
+        .map((r) => r.getAttribute('data-topic'))
+        .filter((id) => id !== 'r-kid');
+    try {
+      const heads = Array.from(view.element.querySelectorAll('.fh-schedules-session-list > .sess-state > .wb-topics-grp, .fh-schedules-session-list > .wb-topics-grp')).map((h) => h.textContent);
+      expect(heads).toEqual(['Needs you', 'Running', 'Idle']);
+      // A question, a failure and an unseen result; a low-priority task's routine result stays folded.
+      expect(section('topics.groupNeeds').sort()).toEqual(['r-ask', 'r-done', 'r-low-failed']);
+      // A turn running, and a run whose sub-agent waits on its own background command.
+      expect(section('topics.groupRunning').sort()).toEqual(['r-parent', 'r-run']);
+      const done = view.element.querySelector<HTMLElement>('[data-sess-state="topics.groupNeeds"] .wb-topic-row[data-topic="r-done"]')!;
+      expect(done.querySelector('.topic-title')?.textContent).toBe('holdings');
+      expect(done.querySelector('.topic-clock')?.textContent).toMatch(/22:00$/);
+      // The rest keep their task groups below.
+      const groups = Array.from(view.element.querySelectorAll<HTMLElement>('[data-sgroup]')).map((el) => el.getAttribute('data-sgroup'));
+      expect(groups).toEqual(['task:mid', 'low']);
+      expect(view.element.querySelector('[data-sgroup="task:mid"] .sess-group-count')?.textContent).toBe('1');
     } finally {
       view.dispose();
       manager.dispose();
