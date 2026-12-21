@@ -72,7 +72,7 @@ type Registry = Pick<
   ConversationRegistry,
   | 'conversationAt'
   | 'runScheduledPrompt'
-  | 'scheduledModelProblem'
+  | 'scheduledModel'
   | 'applyScheduledModel'
   | 'openScheduledConversation'
   | 'releaseScheduled'
@@ -199,8 +199,8 @@ export class ScheduleService {
     if (cwdProblem) throw new Error(cwdProblem);
     const dirProblem = await this.dirOnHostProblem(input.host, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    await this.commitAdd(built.task, caller);
-    return this.viewOf(built.task, this.clock.now(), { detail: true, here: caller });
+    const added = await this.commitAdd(built.task, caller);
+    return this.viewOf(added, this.clock.now(), { detail: true, here: caller });
   }
 
   /**
@@ -234,8 +234,7 @@ export class ScheduleService {
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(undefined, built.task, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    await this.commitAdd(built.task, undefined);
-    return built.task;
+    return await this.commitAdd(built.task, undefined);
   }
 
   /** What `buildTask` needs for a new task: the registering side, the target, and what it can do. */
@@ -307,17 +306,25 @@ export class ScheduleService {
   }
 
   /** The model check, then the write and the card — the end of both adds. */
-  private async commitAdd(task: ScheduleTask, caller: ConversationId | undefined): Promise<void> {
-    this.assertNotCoordinationTopic(task);
-    const modelCheck = taskModelTarget(task);
-    if (modelCheck) {
-      // The list is the agent's own (`/model` shows the same one), so a typo is refused HERE,
-      // while the registering agent can still retry in this turn with a name that exists.
-      const why = await this.registry.scheduledModelProblem(modelCheck.agent, modelCheck.model, caller);
-      if (why) throw new Error(why);
-    }
+  private async commitAdd(given: ScheduleTask, caller: ConversationId | undefined): Promise<ScheduleTask> {
+    this.assertNotCoordinationTopic(given);
+    const task = await this.withListedModel(given, caller);
     this.scheduler.add(task);
     this.card(caller, task, 'registered');
+    return task;
+  }
+
+  /**
+   * The task with its model as the agent lists it. The list is the agent's own (`/model` shows the
+   * same one), so a typo is refused HERE, while the registering agent can still retry in this turn,
+   * and a display name typed for it is stored as the id it names.
+   */
+  private async withListedModel(task: ScheduleTask, caller: ConversationId | undefined): Promise<ScheduleTask> {
+    const target = taskModelTarget(task);
+    if (!target) return task;
+    const resolved = await this.registry.scheduledModel(target.agent, target.model, caller);
+    if (!resolved.ok) throw new Error(resolved.error);
+    return withTaskModel(task, resolved.value);
   }
 
   /**
@@ -394,17 +401,13 @@ export class ScheduleService {
    */
   private async commitEdit(
     task: ScheduleTask,
-    next: ScheduleTask,
+    given: ScheduleTask,
     input: Pick<EditTaskInput, 'model' | 'agent'>,
     caller: ConversationId | undefined
   ): Promise<ScheduleTask> {
-    this.assertNotCoordinationTopic(next);
+    this.assertNotCoordinationTopic(given);
     const named = input.model !== undefined || input.agent !== undefined;
-    const modelCheck = named ? taskModelTarget(next) : undefined;
-    if (modelCheck) {
-      const why = await this.registry.scheduledModelProblem(modelCheck.agent, modelCheck.model, caller);
-      if (why) throw new Error(why);
-    }
+    const next = named ? await this.withListedModel(given, caller) : given;
     const current = this.scheduler.get(task.id);
     if (current === undefined) {
       throw new Error(`#${task.id} was removed while this edit was being checked; nothing was changed`);
@@ -1744,6 +1747,14 @@ function warn(what: string, e: unknown): void {
 /** The same cap the scheduler puts on an error before storing it (scheduler.ts ERROR_LIMIT). */
 function capError(text: string): string {
   return text.length > ERROR_LIMIT ? `${text.slice(0, ERROR_LIMIT - 1)}…` : text;
+}
+
+/** `task` naming `model` where taskModelTarget found the one it named. */
+function withTaskModel(task: ScheduleTask, model: string): ScheduleTask {
+  if (task.run.kind === 'agent') return task.run.model === model ? task : { ...task, run: { ...task.run, model } };
+  const wake = task.run.wake;
+  if (!wake || wake.model === model) return task;
+  return { ...task, run: { ...task.run, wake: { ...wake, model } } };
 }
 
 function taskModelTarget(task: ScheduleTask): { agent: string; model: string } | undefined {

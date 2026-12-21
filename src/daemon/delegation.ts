@@ -37,7 +37,7 @@ import type {
 } from '../types.js';
 import { CARD_ITEM_CHARS, CARD_TOTAL_CHARS, commandSurface } from './delegation-surface.js';
 import { resolveAgentCwd } from './agent-common.js';
-import { taskDirectory } from './conversation-delegation.js';
+import { type Resolved, type TaskChoice, taskDirectory } from './conversation-delegation.js';
 import type { GitHead } from './git-head.js';
 import type { LiveTurn } from './turn-progress.js';
 import { UPDATE_SENDER, type PersonWords } from './turn-senders.js';
@@ -285,11 +285,7 @@ export interface DelegationRegistry {
   workdirOf: (id: ConversationId, agentId?: string) => string | undefined;
   boundAgentOf: (key: ConversationId) => string | undefined;
   conversationTitle: (key: ConversationId) => string | undefined;
-  scheduledChoicesProblem: (
-    agentId: string,
-    choice: { model?: string; options?: Record<string, string> },
-    from: ConversationId | undefined
-  ) => Promise<string | undefined>;
+  scheduledChoices: (agentId: string, choice: TaskChoice, from: ConversationId | undefined) => Promise<Resolved<TaskChoice>>;
   agentLists: (agentId: string) => Promise<{ models?: ModelSelector; settings?: SessionOption[]; error?: string }>;
   runningOn: (agentId: string) => number;
 }
@@ -950,16 +946,19 @@ export class Delegation {
       throw new Error(`no agent "${agent}"; task-agents lists them: ${this.deps.config.agents.map((d) => d.id).join(', ')}`);
     }
     if (!ext) this.assertPrivateHandOff(here, def, a.reviewBy);
+    let model = a.model;
     if (a.model || a.options) {
       // Refuse a typo while the asking agent can still retry in this turn, using the same lists
-      // /model and the settings switch use. Applying them later is strict too (openTask).
+      // /model and the settings switch use; a display name is stored as the id it names. Applying
+      // them later is strict too (openTask).
       const choice = { ...(a.model ? { model: a.model } : {}), ...(a.options ? { options: a.options } : {}) };
-      const why = await this.deps.registry.scheduledChoicesProblem(agent, choice, here.key);
-      if (why) throw new Error(why);
+      const resolved = await this.deps.registry.scheduledChoices(agent, choice, here.key);
+      if (!resolved.ok) throw new Error(resolved.error);
+      model = resolved.value.model;
     }
     const review = !ext || allowReview ? this.reviewPlanOf(a, def) : undefined;
     const worktree = a.worktree !== undefined ? await this.worktreePlanOf(here, a, def) : undefined;
-    return buildProposedItem(agent, a, review, worktree);
+    return buildProposedItem(agent, model === a.model ? a : { ...a, model }, review, worktree);
   }
 
   /** A private agent's task text and topics go only to private agents: the worker and its reviewer. */

@@ -481,6 +481,9 @@ agent's configured default marked, filtered as it is typed into. Decisions in it
   `POST api/models` is `chooseModelForRef`, which is `applyModelChoice`: checked against the list
   the agent offers now, written as the conversation's `modelOverride`. So a typed `/model` afterwards
   names the same model, and config.yaml is untouched; the defaults are the settings page's.
+  `GET api/models?agent=` is the same list for the task page's model field, which names an agent,
+  not a topic (`modelPickerForAgent`: `task-agents`' throwaway session, so asked only once the field
+  is in use and kept per agent for the page's life); what it saves goes through `schedules/edit`.
 - **A conversation the daemon has not seen is bound as its first message would bind it** — the
   binding, else the route's default — because a model list belongs to an agent. For the same reason
   the switch is not offered in a new, empty topic: the agent launcher is the choice made there first,

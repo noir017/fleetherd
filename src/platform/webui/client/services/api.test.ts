@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createApiClient, sendLimit, text } from './api.js';
+import { ApiError, apiRefusal, createApiClient, sendLimit, text } from './api.js';
 
 describe('services/api', () => {
   it('text escapes HTML content and double quotes', () => {
@@ -56,6 +56,26 @@ describe('services/api', () => {
     const binHeaders = calls[2]?.init?.headers as Record<string, string>;
     expect(binHeaders['Content-Type']).toBe('application/octet-stream');
     expect(calls[2]?.init?.body).toBe(bytes);
+  });
+
+  it('keeps a refused request’s own reason, and only a refusal’s, beside the same message', async () => {
+    const answers: Record<string, Response> = {
+      '/api/schedules/edit': new Response(JSON.stringify({ ok: false, error: 'unknown model "x" for agent "cc"' }), { status: 400 }),
+      '/api/schedules': new Response('<html>bad gateway</html>', { status: 502 }),
+      '/api/topic': new Response(JSON.stringify({ error: 'boom' }), { status: 500 }),
+    };
+    const api = createApiClient({ fetchFn: vi.fn(async (p: RequestInfo | URL) => answers[String(p)]!) as typeof fetch });
+    const edit = await api.postJson('/api/schedules/edit', {}).catch((e: unknown) => e);
+    expect(edit).toBeInstanceOf(ApiError);
+    expect((edit as ApiError).message).toBe('POST /api/schedules/edit failed (400)');
+    expect(apiRefusal(edit)).toBe('unknown model "x" for agent "cc"');
+    const list = await api.getJson('/api/schedules').catch((e: unknown) => e);
+    expect([(list as ApiError).status, (list as ApiError).body, apiRefusal(list)]).toEqual([502, undefined, undefined]);
+    // A server error's text is not an answer to the request: it still reads as one that did not get through.
+    expect(apiRefusal(await api.getJson('/api/topic').catch((e: unknown) => e))).toBeUndefined();
+    expect(apiRefusal(new Error('offline'))).toBeUndefined();
+    // Another bundle's copy of the class is a different class: the shape is what is read.
+    expect(apiRefusal(Object.assign(new Error('POST /x failed (409)'), { status: 409, body: { error: 'taken' } }))).toBe('taken');
   });
 
   it('post invokes onUnauthorized on 401 and does not retry 4xx', async () => {

@@ -529,7 +529,8 @@ const GUARDED: Route[] = [
   // same session as everything else, and the operation is a closed union in protocol.ts — there
   // is no hard delete among the verbs, because the store has none.
   // The status line's model switch: the list for a topic (starting its agent if that is what it
-  // takes — the same warm-up /model does), and the switch, which is /model's.
+  // takes — the same warm-up /model does) or, for the task page, for an agent; and the switch,
+  // which is /model's.
   { method: 'GET', path: '/api/models', run: modelList },
   { method: 'POST', path: '/api/models', run: modelChoose },
   // Beside it, the agent's own settings (an account, say): which ones to draw for a topic with no
@@ -1459,6 +1460,9 @@ async function scheduleAdd({ req, res }: Req, ctx: Ctx): Promise<void> {
  */
 async function modelList({ req, res, url }: Req, ctx: Ctx): Promise<void> {
   const topic = url.searchParams.get('t') ?? '';
+  // The task page names an agent instead: a task is not a topic, and its agent can change in the form.
+  const agent = url.searchParams.get('agent') ?? '';
+  if (!topic && agent.length > 0 && agent.length <= 200) return send(req, res, 200, await ctx.room.modelsForAgent(agent));
   if (!/^[0-9a-f]{8}$/.test(topic)) return send(req, res, 400, { error: 'not a topic id' });
   send(req, res, 200, await ctx.room.models(topic));
 }

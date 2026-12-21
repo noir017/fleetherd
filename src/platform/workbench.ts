@@ -100,6 +100,8 @@ export type ModelPickerResult = { ok: true; model: string; text: string } | { ok
 
 export interface ModelPicker {
   list(ref: ConversationRef): Promise<ModelPickerList>;
+  /** What an agent offers on a session of its own: the task page names an agent, not a topic. */
+  listForAgent(agent: string): Promise<ModelPickerList>;
   choose(ref: ConversationRef, value: string): Promise<ModelPickerResult>;
 }
 

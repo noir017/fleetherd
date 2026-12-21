@@ -25,6 +25,37 @@ export interface ApiClient {
   postJson<T>(path: string, body: unknown, tries?: number, limit?: number): Promise<T>;
 }
 
+/** A non-2xx answer, with its body when that was JSON: a route that refuses a request says why there. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: unknown,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+/** The daemon's own sentence for a request it refused (`{ error }` in a 4xx body), if it gave one. */
+export function apiRefusal(err: unknown): string | undefined {
+  // By shape, not `instanceof`: the lazily loaded workbench bundle carries its own copy of this module.
+  const { status, body } = (err && typeof err === 'object' ? err : {}) as { status?: unknown; body?: unknown };
+  if (typeof status !== 'number' || status >= 500) return undefined;
+  const error = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined;
+  return typeof error === 'string' && error ? error : undefined;
+}
+
+async function failed(method: string, path: string, res: Response): Promise<never> {
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    body = undefined;
+  }
+  throw new ApiError(`${method} ${path} failed (${res.status})`, res.status, body);
+}
+
 export function text(s: unknown): string {
   return escapeHtml(s);
 }
@@ -116,13 +147,13 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 
   async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await get(path, init);
-    if (!res.ok) throw new Error(`GET ${path} failed (${res.status})`);
+    if (!res.ok) return failed('GET', path, res);
     return (await res.json()) as T;
   }
 
   async function postJson<T>(path: string, body: unknown, tries = 0, limit = 0): Promise<T> {
     const res = await post(path, body, tries, limit);
-    if (!res.ok) throw new Error(`POST ${path} failed (${res.status})`);
+    if (!res.ok) return failed('POST', path, res);
     return (await res.json()) as T;
   }
 

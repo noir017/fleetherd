@@ -7,7 +7,7 @@ import { setLocale } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
 import { PluginManager } from '../../plugins/host.js';
 import { ContributionRegistry, type PluginTopicsBridge, WebuiEventBus } from '../../plugins/registry.js';
-import type { ApiClient } from '../../services/api.js';
+import { ApiError, type ApiClient } from '../../services/api.js';
 import { StorageService, type StorageLike } from '../../services/storage.js';
 import { browserTimeZone } from './describe.js';
 import { createSchedulesPlugin } from './plugin.js';
@@ -378,6 +378,121 @@ describe('features/schedules plugin', () => {
     manager.dispose();
     events.dispose();
     registry.dispose();
+  });
+
+  it('offers the agent’s models in the model field once it is in use, and saves the id picked', async () => {
+    let answer: (v: unknown) => void = () => {};
+    const { manager, registry, getJson, postJson } = makeHarness({
+      getJson: async (path: string) => {
+        if (path === '/api/schedules') return { enabled: true, tasks: [SAMPLE_TASK] };
+        if (path.startsWith('/api/schedules/task?')) return { ok: true, detail: structuredClone(SAMPLE_DETAIL) };
+        if (path.startsWith('/api/models?')) return new Promise((r) => (answer = r));
+        return {};
+      },
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const editor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(editor.element);
+    editor.init({ id: 'task-1', mode: 'edit' }, makePanelInitContext('schedule:task-1').ctx);
+    await flushMicrotasks();
+
+    // Opening the form asks nothing: the list costs a session of the agent.
+    const models = (): string[] => getJson.mock.calls.map(([p]) => p).filter((p) => p.startsWith('/api/models'));
+    expect(models()).toEqual([]);
+    const field = (): HTMLInputElement => editor.element.querySelector<HTMLInputElement>('#tp-model')!;
+    field().focus();
+    expect(models()).toEqual(['/api/models?agent=coder']);
+    expect(editor.element.textContent).toContain('Asking the agent for its models…');
+
+    answer({
+      ok: true,
+      agent: 'coder',
+      options: [
+        { value: 'deepseek-v4.1-flash', name: 'Deepseek-V4.1-Flash' },
+        { value: 'kimi-k3', name: 'Kimi-K3' },
+      ],
+    });
+    await flushMicrotasks();
+    const listed = Array.from(field().closest('fh-combobox')!.querySelectorAll('datalist option')).map((o) => [
+      (o as HTMLOptionElement).value,
+      o.textContent,
+    ]);
+    expect(listed).toEqual([
+      ['deepseek-v4.1-flash', 'Deepseek-V4.1-Flash'],
+      ['kimi-k3', 'Kimi-K3'],
+    ]);
+    // Still in the field: the list opens without a second click, each id with its name.
+    const rows = Array.from(document.querySelectorAll('[role="listbox"] [role="option"]'));
+    expect(rows.map((r) => r.textContent)).toEqual(['deepseek-v4.1-flashDeepseek-V4.1-Flash', 'kimi-k3Kimi-K3']);
+
+    (rows[0] as HTMLElement).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(field().value).toBe('deepseek-v4.1-flash');
+    field().blur();
+    field().focus();
+    expect(models()).toHaveLength(1);
+
+    editor.element.querySelector<HTMLFormElement>('#tp-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushMicrotasks();
+    expect(postJson).toHaveBeenCalledWith('/api/schedules/edit', { id: 'task-1', edit: { model: 'deepseek-v4.1-flash' } });
+    editor.dispose();
+    manager.dispose();
+  });
+
+  it('shows a refused save in the daemon’s own words, not as a daemon it could not reach', async () => {
+    const refusal = 'model "hy4 flash" fits more than one model of agent "coder": hy4flash, hy4flash-free; give its id';
+    const { manager, registry } = makeHarness({
+      postJson: async (path: string) => {
+        throw new ApiError(`POST ${path} failed (400)`, 400, { ok: false, error: refusal });
+      },
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const editor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(editor.element);
+    editor.init({ id: 'task-1', mode: 'edit' }, makePanelInitContext('schedule:task-1').ctx);
+    await flushMicrotasks();
+    const field = editor.element.querySelector<HTMLInputElement>('#tp-model')!;
+    field.value = 'hy4 flash';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    editor.element.querySelector<HTMLFormElement>('#tp-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flushMicrotasks();
+    expect(editor.element.textContent).toContain(refusal);
+    expect(editor.element.textContent).not.toContain('reach the daemon');
+    editor.dispose();
+    manager.dispose();
+  });
+
+  it('says why the model field has no list, and asks again next time it is used', async () => {
+    let calls = 0;
+    const { manager, registry } = makeHarness({
+      getJson: async (path: string) => {
+        if (path === '/api/schedules') return { enabled: true, tasks: [SAMPLE_TASK] };
+        if (path.startsWith('/api/schedules/task?')) return { ok: true, detail: structuredClone(SAMPLE_DETAIL) };
+        if (path.startsWith('/api/models?')) {
+          calls++;
+          return { ok: false, agent: 'coder', reason: 'error', text: 'Could not start the agent: no answer in 45s' };
+        }
+        return {};
+      },
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const editor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(editor.element);
+    editor.init({ id: 'task-1', mode: 'edit' }, makePanelInitContext('schedule:task-1').ctx);
+    await flushMicrotasks();
+    const field = editor.element.querySelector<HTMLInputElement>('#tp-model')!;
+    field.focus();
+    await flushMicrotasks();
+    expect(editor.element.textContent).toContain('Could not start the agent: no answer in 45s');
+    expect(field.closest('fh-combobox')!.querySelectorAll('datalist option')).toHaveLength(0);
+    field.blur();
+    editor.element.querySelector<HTMLInputElement>('#tp-model')!.focus();
+    await flushMicrotasks();
+    expect(calls).toBe(2);
+    editor.dispose();
+    manager.dispose();
   });
 
   it('says a task in the page’s language: a plain schedule, a state word, a countdown, and the next run in the head', async () => {

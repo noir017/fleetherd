@@ -43,6 +43,7 @@ export {
   filterSuggestions,
   listboxPopup,
   placeListbox,
+  type FhComboboxElement,
   type FhDropdownElement,
   type ListboxItem,
   type ListboxOpenOptions,

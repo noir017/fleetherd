@@ -58,6 +58,7 @@ import {
   type AgentLists,
   ConversationDelegation,
   type OpenTaskOptions,
+  type Resolved,
   type ScheduledConversationOptions,
   type TaskChoice,
 } from './conversation-delegation.js';
@@ -961,6 +962,12 @@ export class ConversationRegistry {
     return this.controls.modelPickerForRef(ref);
   }
 
+  /** What `agentId` offers, read the way `task-agents <id>` reads it: for a page that names an agent, not a topic. */
+  async modelPickerForAgent(agentId: string): Promise<ModelPickerList> {
+    if (!findAgent(this.config, agentId)) return { ok: false, agent: agentId, reason: 'none', text: `No agent "${agentId}".` };
+    return this.controls.modelPickerOfLists(agentId, await this.delegation.agentLists(agentId));
+  }
+
   chooseModelForRef(ref: ConversationRef, value: string): Promise<ModelPickerResult> {
     return this.controls.chooseModelForRef(ref, value);
   }
@@ -1146,12 +1153,12 @@ export class ConversationRegistry {
     return this.delegation.runScheduledPrompt(opts);
   }
 
-  scheduledModelProblem(agentId: string, model: string, from: ConversationId | undefined): Promise<string | undefined> {
-    return this.delegation.scheduledModelProblem(agentId, model, from);
+  scheduledModel(agentId: string, model: string, from: ConversationId | undefined): Promise<Resolved<string>> {
+    return this.delegation.scheduledModel(agentId, model, from);
   }
 
-  scheduledChoicesProblem(agentId: string, choice: TaskChoice, from: ConversationId | undefined): Promise<string | undefined> {
-    return this.delegation.scheduledChoicesProblem(agentId, choice, from);
+  scheduledChoices(agentId: string, choice: TaskChoice, from: ConversationId | undefined): Promise<Resolved<TaskChoice>> {
+    return this.delegation.scheduledChoices(agentId, choice, from);
   }
 
   agentLists(agentId: string): Promise<AgentLists> {
