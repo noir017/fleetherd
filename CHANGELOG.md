@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.99.0] - 2026-12-21
+
 ### Fixed
 
 - **A sub-agent woken by its own background command reports how that turn ended.** A part that put
