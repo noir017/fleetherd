@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.100.0] - 2026-12-21
+
 ### Changed
 
 - **The web UI's model switch says what each model is for.** An agent can describe each model it
