@@ -16,7 +16,6 @@ import type {
   InboundMessage,
   MessageRef,
   PlanStep,
-  QuotaPool,
   AgentGoal,
   SessionOption,
   SteerOutcome,
@@ -271,7 +270,7 @@ export interface TurnRunnerDeps {
   onToolActivity?(id: ConversationId, activeCount: number, finished: boolean): void;
   /**
    * Record what the harness reported about the session that is not usage — the serving model, its
-   * effort, its quota pools — for a surface that shows them between replies (the web UI's status
+   * effort, its settings — for a surface that shows them between replies (the web UI's status
    * strip, via the registry's StatusBoard).
    *
    * The footer reads the same facts off the per-turn ref and needs none of these. They exist because
@@ -281,7 +280,6 @@ export interface TurnRunnerDeps {
   recordModel?(id: ConversationId, model: string): void;
   recordEffort?(id: ConversationId, effort: string | undefined): void;
   recordOptions?(id: ConversationId, options: SessionOption[]): void;
-  recordQuota?(id: ConversationId, pools: QuotaPool[]): void;
   /** The agent's task list (AgentStreamHandlers.onPlan), for the status strip alone. */
   recordPlan?(id: ConversationId, steps: PlanStep[]): void;
   /** The goal the agent reported (AgentStreamHandlers.onGoal), for the status strip alone. */
@@ -1391,8 +1389,6 @@ export class TurnRunner {
       },
       // The footer has no field for these either; they are the status strip's alone.
       onOptions: (options) => this.deps.recordOptions?.(conversationId, options),
-      // Nothing per-turn reads quota — the footer has no field for it — so it goes straight through.
-      onQuota: (pools) => this.deps.recordQuota?.(conversationId, pools),
       onPlan: (steps) => this.deps.recordPlan?.(conversationId, steps),
       onGoal: (goal) => this.deps.recordGoal?.(conversationId, goal),
       /**
@@ -2030,7 +2026,6 @@ export class TurnRunner {
         if (live) live.ref.effort = effort;
       },
       onOptions: (options) => this.deps.recordOptions?.(conversationId, options),
-      onQuota: (pools) => this.deps.recordQuota?.(conversationId, pools),
       onPlan: (steps) => this.deps.recordPlan?.(conversationId, steps),
       onGoal: (goal) => this.deps.recordGoal?.(conversationId, goal),
       // A background cycle's own failure, or a retry inside one (see session-failure.ts). Sent

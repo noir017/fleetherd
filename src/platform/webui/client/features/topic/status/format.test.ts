@@ -78,6 +78,22 @@ describe('features/topic/status/format', () => {
     expect(segs[1]).toContain('Claude wk 40% (2d 3h)');
   });
 
+  it('shows a window past its reset as refilled, never a countdown stuck at <1m on the old figure', () => {
+    const now = 1_700_000_000_000;
+    const pools: QuotaPool[] = [
+      { id: 'claude-5h', remaining: 0.02, resetsAt: now - 60_000, readAt: now - 3 * 3_600_000 },
+      { id: 'claude-weekly', remaining: 0.4, resetsAt: now + 3_600_000, readAt: now - 3 * 3_600_000 },
+    ];
+    const segs = renderQuotaSegments(pools, now, false);
+    expect(segs[0]).toContain('Claude 5h 100% (refilled)');
+    expect(segs[0]).not.toContain('<1m');
+    expect(segs[0]).not.toContain('class="st bad"');
+    expect(segs[0]).toContain('title="Refilled ');
+    expect(segs[1]).toContain('Claude wk 40% (1h)');
+    // When the reading was taken, so a stale one shows itself as stale.
+    expect(segs[1]).toContain('read 3h ago');
+  });
+
   it('detects whether an AgentStatus requires a countdown ticker', () => {
     expect(hasCountdown(null)).toBe(false);
     expect(hasCountdown({ agent: 'cc' })).toBe(false);

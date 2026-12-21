@@ -499,8 +499,14 @@ export interface QuotaPool {
   id: string;
   /** Fraction of the pool still available, 0…1. */
   remaining: number;
-  /** When the pool refills, epoch ms. Absent when the harness did not say. */
+  /**
+   * When the pool refills, epoch ms. Absent when the harness did not say. A time already past means
+   * the window has refilled since it was read: it is shown full (core/quota-view.ts) until the next
+   * reading.
+   */
   resetsAt?: number;
+  /** When the gateway took this reading, epoch ms. */
+  readAt?: number;
   /**
    * Whether the model serving the session spends from this pool. agy keeps separate pools for
    * Gemini and for third-party models, and only one of them moves on any given turn.

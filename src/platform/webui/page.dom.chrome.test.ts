@@ -427,6 +427,16 @@ describe('webui page: the agent’s own settings in the status line', () => {
     expect(h.el('status').textContent).toContain('bob Gemini 5h 99%');
   });
 
+  it('shows a quota window whose reset has passed as refilled, not as a countdown stuck at <1m', async () => {
+    const h = await ready({
+      agent: 'cc',
+      model: 'opus',
+      quota: [{ id: 'claude-5h', remaining: 0.02, resetsAt: Date.now() - 60_000 }],
+    });
+    expect(h.el('status').textContent).toContain('Claude 5h 100% (refilled)');
+    expect(h.el('status').textContent).not.toContain('<1m');
+  });
+
   it('asks again when a message arrives, since a /cd or /new ends the session it described', async () => {
     const h = await open({ replies: { [PEEK]: { agent: 'browser', options: [{ id: 'account', name: 'Account', value: 'home' }] } } });
     await h.emit(sync(T, [message('m1', '<p>/agent browser</p>')], [T]));

@@ -39,7 +39,7 @@ import type {
   WorkdirCreateResult,
 } from '../platform/workbench.js';
 import type { AgentCatalog, AgentHandoffAction, AgentStatus, ConversationId, InboundMessage, TopicActivity } from '../types.js';
-import type { AgentFactory, AgentSession } from './agent.js';
+import type { AgentFactory, AgentSession, QuotaReadout } from './agent.js';
 import { resolveAgentCwd, resolveConversationCwd } from './agent-common.js';
 import { isDirectory } from './workdir-scan.js';
 import { runAgyCliCommand } from './agy-cli.js';
@@ -70,7 +70,7 @@ import { ConversationTurns, type KillOutcome, type StopOutcome, type StopResult 
 import { ModelCatalog } from './model-catalog.js';
 import type { ReviewFacts } from './review.js';
 import { resolveAgent, resolveScope, routeInputFromMessage, routeInputFromRef, type AgentChoice } from './routing.js';
-import { StatusBoard } from './status-board.js';
+import { StatusBoard, type StatusQuota } from './status-board.js';
 import { TurnChanges } from './turn-changes.js';
 import type { KeptText } from './turn-outcomes.js';
 import { TurnProgressBoard, type LiveTurn } from './turn-progress.js';
@@ -153,6 +153,7 @@ export class ConversationRegistry {
         const def = findAgent(this.config, this.agentIdOf(id));
         return def ? HARNESS_PROFILES[def.harness].compactAt?.(def, model, size) : undefined;
       },
+      ...(this.agents.quota ? { quota: this.statusQuota(this.agents.quota) } : {}),
       clock: this.clock,
     });
     const ctx = this.makeContext();
@@ -1401,6 +1402,23 @@ export class ConversationRegistry {
     this.progress.forget(id);
     this.turns.release(id);
     this.status.forget(id);
+    this.agents.quota?.forget(id);
+  }
+
+  /** The quota hub, seen per conversation: through the agent bound to it now. */
+  private statusQuota(hub: QuotaReadout): StatusQuota {
+    const def = (id: ConversationId): AgentDef | undefined => findAgent(this.config, this.agentIdOf(id));
+    return {
+      of: (id, now) => {
+        const d = def(id);
+        return d ? hub.view(d, id, now) : undefined;
+      },
+      sourceOf: (id) => {
+        const d = def(id);
+        return d ? hub.sourceOf(d) : undefined;
+      },
+      subscribe: (listener) => hub.subscribe(listener),
+    };
   }
 }
 

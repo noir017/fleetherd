@@ -44,7 +44,9 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `agy-acp.ts` | What `agy acp` does its own way, for the ACP runtime: model ids split into model + level, the model re-applied after a reload, `⚠` warnings in the message stream, which context report to trust and against what, the quota one-shot, tool labels |
 | `agy-cli.ts` | agy as a one-shot CLI (`agy -p=/<command>`), here or on a host — used by the ACP runtime and by chat commands |
 | `agy-meters.ts` | agy's measured context-window table, the `agy -p=/usage` parser (agy's Gemini / 3P names, any other family named after itself, e.g. `Claude` → `claude-5h`), and which quota pool the serving model spends from |
-| `quota-meter.ts` | The quota for the status strip, scheduled and nothing else: an agent's `quotaCommand`, else its harness's own source (`HarnessProfile.quota`), which stands down once the harness reports by itself (`record`); read at a session's first output and after each turn, one run per source shared across conversations, none sooner than the source's interval (10 s unless the profile says otherwise) |
+| `quota-meter.ts` | How an agent's quota is read: its `quotaCommand` (run where the agent runs) and the parse of what it prints (agy's table or JSON pools), the `quotaAccountHeader` account extractor |
+| `quota-hub.ts` | Every agent's quota, one reading per source for the whole gateway (see [The quota](#the-quota-quota-hubts)): when to read, and what each conversation shows of it |
+| `session-quota.ts` | One session's part in that: when it would like a reading, whether a turn is running, which account and model it is on. Reads nothing itself |
 | `agy-relay.ts` | agy behind a relay: for `contextBudget`, rewrites the compaction point in the model list Google sends it, and remembers what each model was told for the footer; behind a model gateway, for `gatewayModels`, narrows the gateway's model list to the matches |
 | `relay.ts` | Relays: a loopback forwarder between an agent and its API that lets a harness's transform replace the responses on paths it names. Here for a local agent; on a host through fleetherd-remote (`remote/relay.go`), which hands those responses back over the link. Which harness uses one, and for what, is `harnessRelay` |
 | `agy-transcript.ts` | agy's context after a turn that ran tools, read off agy's own transcript here or on a host (its prompt usage is a sum over the turn's calls) |
@@ -1084,8 +1086,8 @@ of it: the daemon keeps none, so deleting a topic on the page is what ends it. T
 What the footer says once per reply, kept current between replies, for a platform with somewhere to
 put it — `TopicPresence.setStatus`, which only the web UI implements (the strip above its
 composer). The registry owns a `StatusBoard` and feeds it from the same `TurnRunnerDeps` that feed
-`/context`: `recordUsage` (context and cost), `recordModel`, `recordEffort`, `recordQuota`, and
-`recordTurnComplete`. `forgetUsage` — `/new`, `/cd`, a rebind — resets it, which clears the strip.
+`/context`: `recordUsage` (context and cost), `recordModel`, `recordEffort`, and
+`recordTurnComplete`. The quota is not among them: it is composed from `quota-hub.ts` (below). `forgetUsage` — `/new`, `/cd`, a rebind — resets it, which clears the strip.
 
 The constraint it is built around is cost, because the user asked for exactly that:
 
@@ -1103,10 +1105,37 @@ Each harness reports a different subset, and an absent field is shown as nothing
 | context | `onUsage` — ACP `usage_update`; for an agy that sends none, the prompt response's per-turn `usage` after a turn of one model call (`agy-acp.ts`), else agy's transcript (`agy-transcript.ts`); agy's either way shown against the point where agy compacts (`agy-meters.ts`) or the budget its relay gave it (`agy-relay.ts`) |
 | cost | `onUsage.cost` — claude and opencode; kept across the mid-stream snapshots that carry none |
 | cache expiry | claude only: `claude-transcript.ts`, read once a moment after each model cycle ends |
-| quota | `onQuota` — an agent's `quotaCommand`, else its harness's source (`HarnessProfile.quota`: agy's `agy -p=/usage`, claude's relay probe), scheduled by `quota-meter.ts`; claude's `_claude/rateLimit` on a `usage_update`, when it comes, replaces the probe (`claude-rate-limit.ts`) |
+| quota | not reported per conversation: composed at send time from `quota-hub.ts` (`StatusQuota`), and sent again to every conversation on a source when that source changes. Its sources: an agent's `quotaCommand`, else its harness's (`HarnessProfile.quota`: agy's `agy -p=/usage`, claude's relay probe); claude's `_claude/rateLimit` on a `usage_update`, when it comes, replaces the probe (`claude-rate-limit.ts`) |
 | context.compactAt | `HarnessProfile.compactAt`, read at compose time with the window it would mark: agy's measured points or its relay budget; claude's only from the agent's own `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (less 33k). Kept only inside the window |
 | plan | `onPlan` — ACP `plan`, the main agent's only (`agent-acp-translate.ts` ingestPlan drops a subagent's), the whole list each time; in-turn and follow-up alike |
 | live | `turn-progress.ts` via `ConversationTurns`: set at `recordTurnStart` and each `recordTool`, cleared at `recordTurnEnd`. A follow-up's tools never set it: the progress board keeps a finished turn's record for `task-status`, and a strip revived from it would never be taken down |
+
+## The quota (`quota-hub.ts`)
+
+An agent's quota is the agent's, not a conversation's, so there is one reading per **source** for the
+whole gateway — a `quotaCommand` keyed by the agent's home and the command, a harness's own source by
+its `key` (claude's relay probe: the agent) or the home — and no conversation keeps a copy. Before
+3.98.0 each session reported pools into its own conversation's strip at its own turn boundaries: a
+reading taken for one topic never reached another on the same agent, and a turn running for hours
+kept the reading from its start until its countdown sat at `<1m` on the old figure.
+
+- **Sessions signal, the hub decides** (`session-quota.ts`). A session's first output and every
+  turn's end ask for a reading (`demand`), which the hub runs unless one is in flight or the source's
+  interval forbids (10 s; claude's probe 8–12 min, backing off on failure). A turn that starts marks
+  its conversation busy, and while any conversation on a source is busy the hub reads it every
+  10–20 minutes, never sooner than that interval. Nothing reads an idle agent.
+- **Conversations compose** (`core/quota-view.ts`). The status board asks for the view when it sends
+  a status: the reading cut to the conversation's account (observed on a relay header, or named by
+  one of its settings — `facts`, keyed by conversation and agent so a rebind drops them), its model's
+  pools marked, every window past its reset shown full. The hub announces every change by source
+  (`subscribe`), and the board sends each conversation on it again through its usual throttle and
+  dedupe.
+- **Resets are timed.** The hub keeps a timer for the earliest reset of each source and announces it
+  half a minute after; if a turn is running then it also reads, skipping the interval. An idle agent
+  is not read at a reset: probing an idle claude would open its next five-hour window early.
+- **Every reading is one**: harness-reported pools (`record`, which stands the source down) and a
+  `/usage` the person ran (`offer`) land the same way as a scheduled read.
+
 
 **Why the cache expiry comes off a transcript.** Headless Claude Code runs no status line at all
 (probed on 2.1.291: zero invocations in a whole turn), so the `prompt_cache` its TUI status line is

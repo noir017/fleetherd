@@ -245,27 +245,30 @@ export function renderQuotaSegments(
   now: number,
   open: boolean,
 ): string[] {
-  const out: string[] = [];
   const anyActive = pools.some((p) => Boolean(p.active));
   const accounts = new Set<string>();
   for (const p of pools) {
     if (p.account) accounts.add(p.account);
   }
   const multiAcct = accounts.size > 1;
-  for (const p of pools) {
-    const off = anyActive && !p.active;
-    if (off && !open) continue;
-    const rp = Math.round(p.remaining * 100);
-    const reset = p.resetsAt && rp < 100 ? ` (${stLeft(p.resetsAt - now)})` : '';
-    const acctPrefix = multiAcct && p.account ? `${p.account.split('@')[0] ?? ''} ` : '';
-    const tip =
-      (p.account ? `${p.account}${p.resetsAt ? ' \u00b7 ' : ''}` : '') +
-      (p.resetsAt ? tr('status.refills', { when: new Date(p.resetsAt).toLocaleString() }) : '');
-    const level = rp <= 15 ? 'bad' : rp <= 40 ? 'warn' : '';
-    const cls = `${level}${off ? ' off' : ''}`;
-    out.push(seg(cls, tip, text(`${acctPrefix}${poolLabel(p.id)} ${rp}%${reset}`)));
-  }
-  return out;
+  return pools
+    .filter((p) => open || !anyActive || p.active)
+    .map((p) => quotaSegment(p, now, multiAcct, anyActive && !p.active));
+}
+
+function quotaSegment(p: QuotaPool, now: number, multiAcct: boolean, off: boolean): string {
+  // Past its reset the window has refilled, whatever the reading said: never a `<1m` frozen at zero.
+  const refilled = p.resetsAt !== undefined && p.resetsAt <= now;
+  const rp = refilled ? 100 : Math.round(p.remaining * 100);
+  const reset = refilled ? ` (${tr('status.quotaRefilled')})` : p.resetsAt && rp < 100 ? ` (${stLeft(p.resetsAt - now)})` : '';
+  const acctPrefix = multiAcct && p.account ? `${p.account.split('@')[0] ?? ''} ` : '';
+  const when = p.resetsAt
+    ? tr(refilled ? 'status.refilled' : 'status.refills', { when: new Date(p.resetsAt).toLocaleString() })
+    : '';
+  const read = p.readAt ? tr('status.quotaReadAt', { ago: stLeft(now - p.readAt) }) : '';
+  const tip = [p.account, when, read].filter(Boolean).join(' \u00b7 ');
+  const level = rp <= 15 ? 'bad' : rp <= 40 ? 'warn' : '';
+  return seg(`${level}${off ? ' off' : ''}`, tip, text(`${acctPrefix}${poolLabel(p.id)} ${rp}%${reset}`));
 }
 
 export function statusSegments(

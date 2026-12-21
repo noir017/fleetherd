@@ -51,7 +51,7 @@ import type { ConversationContext, ConversationState } from './conversation-cont
 import type { ConversationControls } from './conversation-controls.js';
 import { withInputNote, type ConversationTurns } from './conversation-turns.js';
 import { commandSurface } from './delegation-surface.js';
-import { runQuotaCommandFor } from './quota-meter.js';
+import { parseQuotaOutput, runQuotaCommandFor } from './quota-meter.js';
 import type { AgentChoice } from './routing.js';
 import { SettingsStore } from './settings-store.js';
 import { sendAside } from './turn-runner.js';
@@ -949,6 +949,9 @@ export class ConversationCommands {
       reply(tMenus(locale, 'cmd_harness_cli_failed', { label, name, error: result.error }));
       return;
     }
+    // A reading like any other: every conversation on this agent shows it, not only the one that asked.
+    const pools = name === 'usage' ? parseQuotaOutput(result.output) : undefined;
+    if (pools) this.ctx.agents.quota?.offer(def, pools);
     reply(formatAgyCliOutput(name, result.output));
   }
 

@@ -18,6 +18,7 @@ import type {
 } from '../types.js';
 import type { BackgroundTaskOutput, BackgroundTasksView } from '../types.js';
 import type { PromptImageType } from '../core/attachment-ingest.js';
+import type { AgentDef } from '../config/schema.js';
 // ModelSelector lives in types.ts rather than here: core/model-menu.ts renders it into a paginated
 // button menu, and core may not import daemon/. Re-exported so the runtimes keep one import site.
 // EffortSelector likewise, for core/effort-menu.ts; SteerOutcome for core/inbound-merger.ts;
@@ -92,12 +93,6 @@ export interface AgentStreamHandlers {
    * empty included, so a setting the agent stopped offering is cleared rather than kept.
    */
   onOptions?(options: SessionOption[]): void;
-  /**
-   * The harness's usage-quota pools (agy, through its one-shot `agy -p=/usage` — see
-   * daemon/agy-acp.ts). A full snapshot each time, like onUsage. Optional: no ACP harness reports
-   * quota in a form the gateway reads, so for them the status bar simply has no quota segment.
-   */
-  onQuota?(pools: QuotaPool[]): void;
   /**
    * The main agent's task list (ACP `plan`), the whole list each time — empty when the harness
    * cleared it. A subagent's own list never arrives here (agent-acp-translate.ts ingestPlan).
@@ -725,8 +720,24 @@ export interface SessionMemory {
  * Session factory. getOrCreate gets/builds a session by (sessionId, agentId) — agentId selects which
  * agent def (harness/cwd/model/env). The same sessionId reuses the same session handle.
  */
+/** The side of an agent's quota the conversations see (QuotaHub, quota-hub.ts, has the rest). */
+export interface QuotaReadout {
+  /** The source an agent reads from — the key `subscribe` announces — or undefined when it has none. */
+  sourceOf(def: AgentDef): string | undefined;
+  /** What this conversation shows: its share of the latest reading; undefined before there is one. */
+  view(def: AgentDef, conversationId: string, now: number): QuotaPool[] | undefined;
+  /** Called with a source's key whenever what its conversations show may have changed. */
+  subscribe(listener: (source: string) => void): () => void;
+  /** A conversation the gateway has let go of. */
+  forget(conversationId: string): void;
+  /** A whole reading taken elsewhere (`/usage`). */
+  offer(def: AgentDef, pools: readonly QuotaPool[]): void;
+}
+
 export interface AgentFactory {
   getOrCreate(sessionId: string, agentId: string): AgentSession;
+  /** Every agent's quota, shared by its conversations (quota-hub.ts); absent where nothing reads one. */
+  readonly quota?: QuotaReadout;
   /**
    * The session serving this conversation, or undefined — WITHOUT creating one.
    *

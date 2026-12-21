@@ -24,6 +24,10 @@ import type { CacheReading } from './claude-transcript.js';
  *  - a conversation whose lane is on a platform with no `setStatus` never gets past `target()`, so
  *    a Telegram topic does no work here at all — including the transcript read below.
  *
+ * The quota is not reported per conversation at all: it is one reading per agent (quota-hub.ts),
+ * read here when a status is composed, and every conversation on a source is sent again when that
+ * source changes — so two conversations on one agent never show two different readings.
+ *
  * The one piece of IO is claude's cache expiry, which only its transcript knows (see
  * claude-transcript.ts). It is read once per finished model cycle, a moment after it finishes —
  * never per update. Between reads, a request seen live is projected forward with the TTL the last
@@ -66,7 +70,17 @@ export interface StatusBoardDeps {
    * (HarnessProfile.compactAt); undefined when it cannot be known. Absent = never known.
    */
   compactAt?(id: ConversationId, model: string | undefined, size: number): number | undefined;
+  /** The agent's quota as this conversation shows it (quota-hub.ts). Absent = none shown. */
+  quota?: StatusQuota;
   clock: { now(): number; schedule(fn: () => void, ms: number): () => void };
+}
+
+export interface StatusQuota {
+  /** The conversation's share of its agent's latest reading, as of `now`. */
+  of(id: ConversationId, now: number): QuotaPool[] | undefined;
+  /** The source the conversation's agent reads from, as `subscribe` names it. */
+  sourceOf(id: ConversationId): string | undefined;
+  subscribe(listener: (source: string) => void): () => void;
 }
 
 /** Everything known about one conversation's agent, plus the board's own bookkeeping for it. */
@@ -78,7 +92,6 @@ interface Entry {
   cacheExpiresAt?: number;
   /** The TTL the last transcript read found, for projecting a live request (see `usage`). */
   cacheTtlMs?: number;
-  quota?: QuotaPool[];
   options?: StatusOption[];
   plan?: PlanStep[];
   live?: StatusLive;
@@ -100,8 +113,11 @@ interface Entry {
 
 export class StatusBoard {
   private readonly entries = new Map<ConversationId, Entry>();
+  private readonly unsubscribeQuota: (() => void) | undefined;
 
-  constructor(private readonly deps: StatusBoardDeps) {}
+  constructor(private readonly deps: StatusBoardDeps) {
+    this.unsubscribeQuota = deps.quota?.subscribe((source) => this.quotaChanged(source));
+  }
 
   /**
    * A context snapshot. Cost is kept from an earlier snapshot when this one has none, for the
@@ -133,12 +149,6 @@ export class StatusBoard {
   effort(id: ConversationId, effort: string | undefined): void {
     const e = this.entryOf(id);
     e.effort = effort;
-    this.publish(id, e);
-  }
-
-  quota(id: ConversationId, pools: QuotaPool[]): void {
-    const e = this.entryOf(id);
-    e.quota = pools;
     this.publish(id, e);
   }
 
@@ -226,8 +236,16 @@ export class StatusBoard {
 
   /** Cancel every timer. The daemon is going away; nothing owed is worth delivering to it. */
   dispose(): void {
+    this.unsubscribeQuota?.();
     for (const e of this.entries.values()) this.cancel(e);
     this.entries.clear();
+  }
+
+  /** A source's reading changed: every conversation shown somewhere that reads it is sent again. */
+  private quotaChanged(source: string): void {
+    for (const [id, e] of this.entries) {
+      if (this.deps.quota?.sourceOf(id) === source && this.target(id)) this.publish(id, e);
+    }
   }
 
   /**
@@ -297,6 +315,7 @@ export class StatusBoard {
     const model = e.model ?? this.deps.configuredModel(id);
     const short = model ? shortModelName(model) : undefined;
     const permissions = this.deps.permissionsOf?.(id);
+    const quota = this.deps.quota?.of(id, this.deps.clock.now());
     return {
       agent: this.deps.agentOf(id),
       ...(short ? { model: short } : {}),
@@ -306,7 +325,7 @@ export class StatusBoard {
       ...(e.live ? { live: e.live } : {}),
       ...(e.cost ? { cost: e.cost } : {}),
       ...(e.cacheExpiresAt !== undefined ? { cacheExpiresAt: e.cacheExpiresAt } : {}),
-      ...(e.quota?.length ? { quota: e.quota } : {}),
+      ...(quota?.length ? { quota } : {}),
       ...(e.options?.length ? { options: e.options } : {}),
       ...(permissions ? { permissions } : {}),
       ...(e.goal ? { goal: statusGoal(e.goal) } : {}),

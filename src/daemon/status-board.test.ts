@@ -47,6 +47,7 @@ function rig(
     agent?: string;
     permissionsOf?: (id: string) => AgentStatus['permissions'];
     compactAt?: StatusBoardDeps['compactAt'];
+    quota?: StatusBoardDeps['quota'];
   } = {}
 ) {
   const clock = makeClock();
@@ -65,6 +66,7 @@ function rig(
     configuredModel: () => 'anthropic/claude-opus-5-5',
     ...(opts.permissionsOf ? { permissionsOf: opts.permissionsOf } : {}),
     ...(opts.compactAt ? { compactAt: opts.compactAt } : {}),
+    ...(opts.quota ? { quota: opts.quota } : {}),
     cacheReading,
     clock,
   };
@@ -175,12 +177,57 @@ describe('StatusBoard', () => {
     expect(board.statusOf('c1')).toBeUndefined();
   });
 
-  it('carries agy’s quota and leaves out every field nobody reported', () => {
-    const { board, shown } = rig({ agent: 'agy' });
-    board.quota('c1', [{ id: '3p-5h', remaining: 0.5, active: true }]);
+  it('carries the agent’s quota as the hub has it when composed, and leaves out every field nobody reported', () => {
+    const now: number[] = [];
+    const quota = {
+      of: (_id: string, at: number) => (now.push(at), [{ id: '3p-5h', remaining: 0.5, active: true }]),
+      sourceOf: () => 'agy-home',
+      subscribe: () => () => {},
+    };
+    const { board, shown } = rig({ agent: 'agy', quota });
+    board.model('c1', 'claude-opus-5-5');
     expect(shown).toEqual([
       { agent: 'agy', model: 'claude-opus-5-5', quota: [{ id: '3p-5h', remaining: 0.5, active: true }] },
     ]);
+    expect(now).toEqual([T0]);
+  });
+
+  it('sends every conversation shown on a source again when that source changes — and only those', async () => {
+    let listener: (source: string) => void = () => {};
+    let remaining = 0.5;
+    const unsubscribe = vi.fn();
+    const quota = {
+      of: (id: string) => (id === 'other' ? undefined : [{ id: 'claude-5h', remaining }]),
+      sourceOf: (id: string) => (id === 'other' ? 'agent:cx' : 'agent:cc'),
+      subscribe: (l: (source: string) => void) => ((listener = l), unsubscribe),
+    };
+    const { board, clock, shown } = rig({ quota });
+    board.model('a', 'claude-opus-5-5');
+    board.model('b', 'claude-opus-5-5');
+    board.model('other', 'gpt-6');
+    await clock.advance(MIN_INTERVAL_MS);
+    shown.length = 0;
+    remaining = 0.2;
+    listener('agent:cc');
+    // Two conversations on cc's source, sent again at once; cx's untouched.
+    expect(shown.map((s) => s?.quota?.[0]?.remaining)).toEqual([0.2, 0.2]);
+    listener('agent:cc');
+    await clock.advance(MIN_INTERVAL_MS);
+    // Nothing changed since: deduped.
+    expect(shown).toHaveLength(2);
+    board.dispose();
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+
+  it('does no work for a source change in a conversation no platform shows', () => {
+    let listener: (source: string) => void = () => {};
+    const of = vi.fn(() => [{ id: 'claude-5h', remaining: 0.5 }]);
+    const quota = { of, sourceOf: () => 'agent:cc', subscribe: (l: (source: string) => void) => ((listener = l), () => {}) };
+    const { board } = rig({ quota, canShow: false });
+    board.model('a', 'claude-opus-5-5');
+    of.mockClear();
+    listener('agent:cc');
+    expect(of).not.toHaveBeenCalled();
   });
 
   it('carries the agent’s own settings as the strip shows them, and drops them when the agent does', async () => {

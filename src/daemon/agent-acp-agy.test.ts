@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAcpAgentFactory, resolveHarness } from './agent-acp.js';
 import { parseConfig, type AgentDef } from '../config/schema.js';
 import { TurnFailure, type AgentSession, type AgentStreamHandlers, type AgentUsage } from './agent.js';
@@ -208,6 +208,7 @@ function rig(
   session: AgentSession;
   log: () => Array<{ method: string; params: Record<string, unknown> }>;
   writes: () => string[];
+  quota: () => QuotaPool[] | undefined;
   quotaRuns: () => number;
 } {
   const dir = makeTempDir('aa-acp-agy-');
@@ -259,8 +260,11 @@ function rig(
     await opts.quotaGate;
     return name === 'usage' ? { ok: true, output: QUOTA_OUTPUT } : { ok: false, error: `unexpected /${name}` };
   };
-  const session = createAcpAgentFactory(cfg, join(dir, 'ipc.sock'), store, { harnessQuota: () => agyQuota(cli), provisions: [] }).getOrCreate('conv#1', 'agy');
+  const factory = createAcpAgentFactory(cfg, join(dir, 'ipc.sock'), store, { harnessQuota: () => agyQuota(cli), provisions: [] });
+  const session = factory.getOrCreate('conv#1', 'agy');
   live = session;
+  /** What the conversation's status strip would show now (quota-hub.ts). */
+  const quota = (): QuotaPool[] | undefined => factory.quota?.view(cfg.agents[0]!, 'conv#1', Date.now());
   const log = () =>
     existsSync(logPath)
       ? readFileSync(logPath, 'utf8')
@@ -272,7 +276,7 @@ function rig(
     log()
       .filter((r) => r.method === 'session/set_config_option')
       .map((r) => `${String(r.params.configId)}=${String(r.params.value)}`);
-  return { session, log, writes, quotaRuns: () => runs };
+  return { session, log, writes, quota, quotaRuns: () => runs };
 }
 
 interface Recorded {
@@ -280,7 +284,6 @@ interface Recorded {
   text: () => string;
   notices: string[];
   usage: AgentUsage[];
-  quota: QuotaPool[][];
   tools: ToolEvent[];
 }
 
@@ -289,7 +292,6 @@ function record(): Recorded {
   const r: Recorded = {
     notices: [],
     usage: [],
-    quota: [],
     tools: [],
     text: () => chunks.join(''),
     handlers: {
@@ -299,7 +301,6 @@ function record(): Recorded {
       onSegmentBreak: () => {},
       onNotice: (t) => r.notices.push(t),
       onUsage: (u) => r.usage.push(u),
-      onQuota: (q) => r.quota.push(q),
     },
   };
   return r;
@@ -339,13 +340,14 @@ describe('agy over ACP: models', () => {
 
 describe('agy over ACP: a turn', () => {
   it('reports the context of a one-call turn over the point where agy compacts, and the quota', async () => {
-    const { session } = rig();
+    const { session, quota } = rig();
     const r = record();
     await turn(session, 'plain', r);
     expect(r.text()).toBe('hi');
     // 256k, not Gemini's 1M window: that is where agy compacts (agy-meters.ts COMPACTION_POINTS).
     expect(r.usage).toEqual([{ used: 230 + 5696, size: 256_000 }]);
-    const pools = r.quota.at(-1)!;
+    await vi.waitFor(() => expect(quota()).toBeDefined());
+    const pools = quota()!;
     expect(pools.map((p) => [p.id, p.active])).toEqual([
       ['3p-weekly', false],
       ['gemini-weekly', true],
@@ -436,25 +438,24 @@ describe('agy over ACP: a turn', () => {
     // On a remote host the one-shot runs over the link beside the reloading agy (3.3-4.0 s), and a
     // short first turn after a restart used to end without it — the strip then had no quota.
     let release!: () => void;
-    const { session } = rig({ quotaGate: new Promise<void>((r) => (release = r)) });
+    const { session, quota } = rig({ quotaGate: new Promise<void>((r) => (release = r)) });
     const r = record();
     await turn(session, 'plain', r);
     expect(r.text()).toBe('hi');
-    expect(r.quota).toEqual([]);
+    expect(quota()).toBeUndefined();
     release();
     await new Promise((res) => setTimeout(res, 20));
-    expect(r.quota.at(-1)?.map((p) => p.id)).toEqual(['3p-weekly', 'gemini-weekly']);
+    expect(quota()?.map((p) => p.id)).toEqual(['3p-weekly', 'gemini-weekly']);
   });
 
-  it('reports nothing into a conversation that has let the session go', async () => {
+  it('keeps a reading that lands after the session was let go: it is the agent’s quota, not the session’s', async () => {
     let release!: () => void;
-    const { session } = rig({ quotaGate: new Promise<void>((r) => (release = r)) });
-    const r = record();
-    await turn(session, 'plain', r);
-    session.dispose(); // a /new, a /cd or a rebind, before the reading came back
+    const { session, quota } = rig({ quotaGate: new Promise<void>((r) => (release = r)) });
+    await turn(session, 'plain', record());
+    session.dispose(); // a /new or a /cd, before the reading came back
     release();
     await new Promise((res) => setTimeout(res, 20));
-    expect(r.quota).toEqual([]);
+    expect(quota()?.map((p) => p.id)).toEqual(['3p-weekly', 'gemini-weekly']);
   });
 
   it('reads the quota once for turns close together: at the first output, the turn ends reuse it', async () => {
