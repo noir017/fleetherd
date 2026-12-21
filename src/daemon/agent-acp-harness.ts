@@ -9,7 +9,7 @@ import type {
   PromptResponse,
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
-import type { QuotaPool, SteerOutcome } from '../types.js';
+import type { SteerOutcome } from '../types.js';
 import type { AgentDef } from '../config/schema.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tRuntime } from '../core/i18n/runtime.js';
@@ -29,12 +29,10 @@ import {
 import type { AgentProvision } from './provision.js';
 import { agyWindow } from './agy-acp.js';
 import { isAgentAnswer } from './agent-reconnect.js';
-import { markActivePools } from './agy-meters.js';
 import { AGY_CONTEXT_REFRESH_MS, readAgyContext } from './agy-transcript.js';
 import { connectAddress, connectHere, connectMeta, topicGranted } from './connect-agent.js';
 import { HARNESS_PROFILES } from './harness/index.js';
 import { harnessLogProbe, readHarnessErrors } from './harness-log.js';
-import { extractAccountFromHeaders, scopeQuotaPools, type QuotaMeter } from './quota-meter.js';
 import { openAgentRelay } from './relay.js';
 import { remoteHosts } from './remote-hosts.js';
 import { selfInvocation } from './reverse-cli-shim.js';
@@ -43,7 +41,7 @@ import {
   failureNoticeKey,
   type SessionFailure,
 } from './session-failure.js';
-import { customOptionsOf, type AcpOptionState } from './agent-acp-options.js';
+import type { AcpOptionState } from './agent-acp-options.js';
 import {
   autonomousResultOrigin,
   hasOpenToolCall,
@@ -848,7 +846,7 @@ export function watchHarnessLog(
 }
 
 /**
- * Tracks agy's transcript-based context readings and quota reporting for one session.
+ * Tracks agy's transcript-based context readings for one session.
  * Composed by `AcpSession` so agy-specific metering stays out of the core lifecycle file.
  */
 export class AgyMeterHelper {
@@ -856,16 +854,11 @@ export class AgyMeterHelper {
   private contextSeq = 0;
   private contextShown = 0;
   private contextReadAt = 0;
-  /** Whether this session has asked for the quota yet (quotaOnFirstOutput). */
-  private quotaRead = false;
-  private observedAccount: string | undefined;
-  private lastHandlers: AgentStreamHandlers | undefined;
 
   constructor(
     private readonly def: AgentDef,
     private readonly conversationId: string,
     private readonly options: AcpOptionState,
-    private readonly quota: QuotaMeter | undefined,
     private readonly isDisposed: () => boolean,
     private readonly getSessionId: () => string | undefined
   ) {}
@@ -874,65 +867,6 @@ export class AgyMeterHelper {
     if (this.loggedOnce.has(key)) return;
     this.loggedOnce.add(key);
     console.log(line);
-  }
-
-  /** Report the cached quota pools scoped to this session's active model/options. */
-  reportScopedQuota(handlers: AgentStreamHandlers): void {
-    this.lastHandlers = handlers;
-    const pools = this.quota?.read(this.def);
-    if (!this.isDisposed() && pools) {
-      const scoped = scopeQuotaPools(
-        pools,
-        customOptionsOf(this.options.liveConfigOptions),
-        this.observedAccount,
-        Boolean(this.def.quotaAccountHeader)
-      );
-      handlers.onQuota?.(markActivePools(scoped, this.options.liveModel));
-    }
-  }
-
-  /** Record the upstream account observed on a relay response header and refresh scoped quota. */
-  observeRelayHeaders(headers: Record<string, string>): void {
-    const cfg = this.def.quotaAccountHeader;
-    if (!cfg || this.isDisposed()) return;
-    const acct = extractAccountFromHeaders(headers, cfg);
-    if (!acct || acct === this.observedAccount) return;
-    this.observedAccount = acct;
-    if (this.lastHandlers) this.reportScopedQuota(this.lastHandlers);
-  }
-
-  /** The harness reported quota by itself (claude's rate-limit events): keep it with the agent's reading, and show it. */
-  recordReportedQuota(pools: QuotaPool[], handlers: AgentStreamHandlers): void {
-    if (!this.quota || this.isDisposed()) return;
-    this.quota.record(this.def, pools);
-    this.reportScopedQuota(handlers);
-  }
-
-  /**
-   * A turn starts: the last reading only. Asking now would race the agent's own start — a web
-   * agent's browser for this account is often still opening, its quota command then has nothing for
-   * the account, and the strip went blank for the whole turn (measured 2026-11-21).
-   */
-  quotaAtTurnStart(handlers: AgentStreamHandlers): void {
-    this.reportScopedQuota(handlers);
-  }
-
-  /** The turn showed its first output: the agent is up, so read — once per session. */
-  quotaOnFirstOutput(handlers: AgentStreamHandlers, cwd: string): void {
-    if (!this.quotaRead) this.refreshQuota(handlers, cwd);
-  }
-
-  /** A turn ended, however: read what it spent. */
-  quotaAfterTurn(handlers: AgentStreamHandlers, cwd: string): void {
-    this.refreshQuota(handlers, cwd);
-  }
-
-  /** Read in the background — nothing waits for it — and report it when it lands. */
-  private refreshQuota(handlers: AgentStreamHandlers, cwd: string): void {
-    const meter = this.quota;
-    if (!meter || this.isDisposed()) return;
-    this.quotaRead = true;
-    void meter.refresh(this.def, cwd).then(() => this.reportScopedQuota(handlers), () => {});
   }
 
   /** Report agy's context against the window known for the session's model, or say once why not. */

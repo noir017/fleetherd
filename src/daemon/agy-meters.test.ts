@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { agyCompactionPoint, agyContextWindow, markActivePools, parseAgyUsagePools } from './agy-meters.js';
+import { agyCompactionPoint, agyContextWindow, parseAgyUsagePools } from './agy-meters.js';
 
 describe('agyCompactionPoint', () => {
   it('knows where agy compacts, which is well under the model window', () => {
@@ -53,7 +53,7 @@ describe('parseAgyUsagePools', () => {
   ].join('\n');
 
   it('renames the rows to the pool ids the status line used, in its order', () => {
-    // The web UI's labels and markActivePools key on `gemini-5h`-shaped ids.
+    // The web UI's labels and markActivePools (core/quota-view.ts) key on `gemini-5h`-shaped ids.
     expect(parseAgyUsagePools(raw)).toEqual([
       { id: '3p-5h', remaining: 1, resetsAt: Date.parse('2026-10-27T11:27:38Z') },
       { id: '3p-weekly', remaining: 1, resetsAt: Date.parse('2026-11-03T06:27:38Z') },
@@ -142,33 +142,3 @@ describe('parseAgyUsagePools', () => {
   });
 });
 
-describe('markActivePools', () => {
-  const pools = [
-    { id: 'gemini-5h', remaining: 1 },
-    { id: '3p-5h', remaining: 1 },
-    { id: 'tokens', remaining: 1 },
-  ];
-
-  it('marks the third-party pools for a Claude or GPT model, the Gemini ones otherwise', () => {
-    expect(markActivePools(pools, 'Claude Opus 5.5 (Medium)').map((p) => p.active)).toEqual([false, true, undefined]);
-    expect(markActivePools(pools, 'claude-opus-5-5-medium').map((p) => p.active)).toEqual([false, true, undefined]);
-    expect(markActivePools(pools, 'Gemini 3.8 Flash (High)').map((p) => p.active)).toEqual([true, false, undefined]);
-  });
-
-  it('marks a Claude subscription’s per-model pool only for that model, its others for any Claude', () => {
-    const claude = [
-      { id: 'claude-5h', remaining: 1 },
-      { id: 'claude-opus-weekly', remaining: 1 },
-      { id: 'claude-sonnet-weekly', remaining: 1 },
-      { id: 'claude-fable-weekly', remaining: 1 },
-    ];
-    expect(markActivePools(claude, 'claude-opus-4-8').map((p) => p.active)).toEqual([true, true, false, false]);
-    expect(markActivePools(claude, 'sonnet').map((p) => p.active)).toEqual([true, false, true, false]);
-    expect(markActivePools(claude, 'claude-fable-5-2').map((p) => p.active)).toEqual([true, false, false, true]);
-    expect(markActivePools(claude, 'default').map((p) => p.active)).toEqual([false, false, false, false]);
-  });
-
-  it('marks nothing when the model is not known — a guess would be highlighted as fact', () => {
-    expect(markActivePools(pools, undefined)).toEqual(pools);
-  });
-});

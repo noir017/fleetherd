@@ -5,6 +5,7 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { TopicPresence } from '../platform/workbench.js';
 import type { AgentFactory, AgentSession, AgentStreamHandlers } from './agent.js';
 import type { AgentStatus, InboundMessage } from '../types.js';
+import { createQuotaHub, type QuotaHub } from './quota-hub.js';
 
 /**
  * The web UI's status strip, end to end through the registry: what a harness reports during a turn
@@ -17,8 +18,10 @@ import type { AgentStatus, InboundMessage } from '../types.js';
 
 const drain = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-function rig(opts: { canShow: boolean }) {
+function rig(opts: { canShow: boolean; quota?: QuotaHub }) {
   const shown: Array<AgentStatus | undefined> = [];
+  /** The last status each channel was sent. */
+  const strip = new Map<string, AgentStatus | undefined>();
   let report: (h: AgentStreamHandlers) => void = () => {};
 
   const sessions = new Map<string, AgentSession>();
@@ -39,10 +42,14 @@ function rig(opts: { canShow: boolean }) {
     },
     peek: (id) => sessions.get(id),
     dispose: (id) => void sessions.delete(id),
+    ...(opts.quota ? { quota: opts.quota } : {}),
   };
 
   const presence = {
-    setStatus: (_a, s) => void shown.push(s),
+    setStatus: (a, s) => {
+      shown.push(s);
+      strip.set(a.channel, s);
+    },
     setActivity: () => {},
     setPendingQueue: () => {},
     markPendingDelivered: () => {},
@@ -81,25 +88,34 @@ function rig(opts: { canShow: boolean }) {
   );
 
   let n = 0;
-  const send = async (content: string): Promise<void> => {
+  const send = async (content: string, channel = 'c1'): Promise<void> => {
     reg.route({
-      conversation: { platform: 'discord', channel: 'c1', kind: 'direct', user: 'u1' },
+      conversation: { platform: 'discord', channel, kind: 'direct', user: 'u1' },
       messageId: `m${++n}`,
       content,
       timestamp: 0,
     } as InboundMessage);
     await drain();
   };
-  return { reg, send, shown, onTurn: (fn: (h: AgentStreamHandlers) => void) => void (report = fn), dispose: () => reg.dispose() };
+  return {
+    reg,
+    config,
+    send,
+    shown,
+    strip,
+    onTurn: (fn: (h: AgentStreamHandlers) => void) => void (report = fn),
+    dispose: () => reg.dispose(),
+  };
 }
 
 describe('the status strip, through the registry', () => {
   it('passes what the harness reported during a turn to the platform that can show it', async () => {
-    const r = rig({ canShow: true });
+    const quota = createQuotaHub();
+    const r = rig({ canShow: true, quota });
+    quota.offer(r.config.agents[0]!, [{ id: '3p-5h', remaining: 0.9 }]);
     r.onTurn((h) => {
       h.onModel?.('Claude Opus 5.5 (Medium)');
       h.onUsage?.({ used: 17_000, size: 1_048_576 });
-      h.onQuota?.([{ id: '3p-5h', remaining: 0.9, active: true }]);
     });
     await r.send('hi');
     // Throttled: the first report shows at once, the rest of the turn lands at the window's end.
@@ -108,10 +124,32 @@ describe('the status strip, through the registry', () => {
       agent: 'agy',
       model: 'Claude Opus 5.5 (Medium)',
       context: { used: 17_000, size: 1_048_576 },
-      quota: [{ id: '3p-5h', remaining: 0.9, active: true }],
+      quota: [{ id: '3p-5h', remaining: 0.9, readAt: expect.any(Number) }],
       permissions: { level: 'auto', offered: ['ask', 'auto'], unset: true },
     });
     r.dispose();
+    quota.dispose();
+  });
+
+  it('shows every conversation on an agent the reading any of them took', async () => {
+    // Two topics on one agent used to keep a copy each: the older one stayed on its last reading
+    // until its own next turn, however many readings the newer one took meanwhile.
+    const quota = createQuotaHub();
+    const r = rig({ canShow: true, quota });
+    const agy = r.config.agents[0]!;
+    quota.offer(agy, [{ id: 'gemini-5h', remaining: 0.9 }]);
+    r.onTurn((h) => h.onModel?.('gemini-3.8-flash'));
+    await r.send('hi', 'c1');
+    await r.send('hi', 'c2');
+    await drain(2_100);
+    expect([...r.strip.values()].map((s) => s?.quota?.[0]?.remaining)).toEqual([0.9, 0.9]);
+    quota.offer(agy, [{ id: 'gemini-5h', remaining: 0.4 }]);
+    // Within the strip's own throttle (MIN_INTERVAL_MS), like any other change.
+    await drain(2_100);
+    expect(r.strip.get('c1')?.quota?.[0]?.remaining).toBe(0.4);
+    expect(r.strip.get('c2')?.quota?.[0]?.remaining).toBe(0.4);
+    r.dispose();
+    quota.dispose();
   });
 
   it('takes the strip down on /new — the context it described is gone', async () => {

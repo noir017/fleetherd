@@ -51,6 +51,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `outbound-pacer.ts` | One write budget per chat: token buckets, one FIFO, in-place edit coalescing |
 | `outbound-errors.ts` | The four failure classes the delivery layer needs from the platforms |
 | `runtime-footer.ts` | The `cc · 18k / 1M (2%) · claude-opus-4-5` tagline |
+| `quota-view.ts` | What one conversation shows of its agent's shared quota reading: its account's pools, its model's marked, windows past their reset shown refilled |
 | `busy-snapshot.ts` | The gateway's own `/usage` answer while a turn runs, and the note saying whose answer it is |
 | `attachment-ingest.ts` | Inbound attachment orchestration (download/save injected) |
 | `voice.ts` | Voice messages as data: what counts as one, container sniffing, the transcriber request and response, the confirmation card, the log fold |

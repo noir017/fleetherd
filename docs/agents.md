@@ -378,18 +378,26 @@ The web UI's status strip shows an agent's usage quota when its harness reports 
   (`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`), a one-token `/v1/messages` to
   `ANTHROPIC_DEFAULT_HAIKU_MODEL` (default `claude-haiku-5-5`), read for the
   `anthropic-ratelimit-unified-*` headers a relay in front of subscription accounts passes on. It
-  is sent at a session's first output and when a turn ends, at most every 8–12 minutes (at random)
-  — never while the agent is idle, so it cannot open a five-hour window early. A relay that answers
+  is sent when an agent is in use (see below), at most every 8–12 minutes (at random) — never while
+  the agent is idle, so it cannot open a five-hour window early. A relay that answers
   without those headers is not asked again until the agent is redefined; a failed probe shows
   nothing, is logged once, and backs off from 15 minutes to 2 hours. It needs `bash` and `curl`
   on the agent's machine; the key goes to curl on its standard input, never on a command line.
 
+One reading serves the agent, not the conversation: every topic on an agent shows the same figures,
+whichever topic's turn read them, and a new reading reaches all of them at once. A reading is taken
+when a session first answers and when a turn ends, and every 10–20 minutes (at random) while a turn
+is running on that agent — so a turn that runs for hours keeps its strip current. An agent nobody is
+using is never read. A window whose reset time has passed shows as refilled — `Claude 5h 100%
+(refilled)` — until the next reading says how much has been spent since; if a turn is running then,
+that reading is taken half a minute after the reset. Hovering a pool shows when it was read.
+
 `quotaCommand` supplies the quota when the harness cannot — agy through a
 [model gateway](#through-a-model-gateway), or any agent behind a proxy that pools several accounts —
 and replaces whatever the harness reports. It is a `bash -lc` command, run on the agent's machine
-with the agent's environment, beside a turn and at most once a minute. It prints what
-`agy -p=/usage` prints, one tab-separated row per pool — pool, window, remaining percentage, reset
-time:
+with the agent's environment, when the agent is in use as above and at most every 10 seconds. It
+prints what `agy -p=/usage` prints, one tab-separated row per pool — pool, window, remaining
+percentage, reset time:
 
 ```
 Gemini Models	Five Hour Limit Remaining	54%	2026-11-14T08:13:48Z
@@ -402,14 +410,15 @@ claude reports by itself. A trailing `(…)` is a note, or with a single word in
 window that is weekly, five-hour, one-hour, daily or monthly gets a short name; any other is shown in its own
 words (`Agent Hours Remaining` → `agent hours`). Only a row with no window or no percentage is left
 out and logged. On agy
-the command also answers `/usage`. One that fails or prints nothing leaves the last reading in
-place.
+the command also answers `/usage`, and what it prints there is a reading like any other. One that
+fails or prints nothing leaves the last reading in place.
 
 ```yaml
 agents:
   - id: ag
     harness: agy
     quotaCommand: ~/.local/bin/pool-quota
+```
 
 When a proxy pools several accounts with sticky sessions (such as CLIProxyAPI), set
 `quotaAccountHeader` so each conversation shows only the account that actually handled its requests
@@ -425,7 +434,6 @@ agents:
     quotaAccountHeader:
       header: X-CPA-TRACE-ID
       pattern: '^[^-]+-([^-]+)-'
-```
 ```
 
 ## Antigravity (`agy`)
@@ -483,7 +491,7 @@ harnesses. What differs:
       harness: agy
       contextBudget: 900000
   ```
-- **Quota comes from its CLI**: `agy -p=/usage`, run alongside a turn at most once a minute, in
+- **Quota comes from its CLI**: `agy -p=/usage`, read [like any agent's quota](#quota-command), in
   whole percentages — or from the agent's [`quotaCommand`](#quota-command) when it has one.
 - **agy's own warnings are notices, not reply text.** A retry ("API error (attempt 1) …") is said
   once, as a notice. A turn that ended on a warning — a spent quota, retries run out, an overloaded

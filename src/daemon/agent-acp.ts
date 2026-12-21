@@ -78,7 +78,9 @@ import {
 import { PreLaunchCancelled, runPreLaunchHook } from './agent-hooks.js';
 import { remoteHosts } from './remote-hosts.js';
 import { agyTurnWatch, agyWindow } from './agy-acp.js';
-import { createQuotaMeter, hasQuotaSource, type QuotaMeter } from './quota-meter.js';
+import { createQuotaHub, type QuotaHub } from './quota-hub.js';
+import { hasQuotaSource } from './quota-meter.js';
+import { SessionQuota } from './session-quota.js';
 import {
   adoptAcpChild,
   AgyMeterHelper,
@@ -254,10 +256,11 @@ export function createAcpAgentFactory(
   const sessions = new Map<string, AgentSession>();
   const turnTimeoutMs = cfg.session.turnTimeoutMs;
   const locale = localeOf(cfg);
-  // One reading per quota source for the whole runtime, whichever conversation asked (quota-meter.ts).
-  const quota = createQuotaMeter({ harnessQuota: opts.harnessQuota });
+  // One reading per quota source for the whole gateway, whichever conversation asked (quota-hub.ts).
+  const quota = createQuotaHub({ harnessQuota: opts.harnessQuota });
 
   return {
+    quota,
     getOrCreate(sessionId: string, agentId: string): AgentSession {
       let s = sessions.get(sessionId);
       if (!s) {
@@ -436,9 +439,10 @@ class AcpSession implements AgentSession {
   private stopRedial: AbortController | undefined;
   private readonly stopGraceMs: number;
 
-  /** Composed collaborators for options/modes and agy/quota metering. */
+  /** Composed collaborators for options/modes, agy's context metering and the quota. */
   private readonly options: AcpOptionState;
   private readonly agyMeter: AgyMeterHelper;
+  private readonly quota: SessionQuota;
   private disposeRelay: (() => void) | undefined;
   /** Its relay's header-watcher tag, which the agent's environment names (relay.ts openAgentRelay). */
   private relayTag: string | undefined;
@@ -463,7 +467,7 @@ class AcpSession implements AgentSession {
     private readonly turnTimeoutMs: number,
     private readonly provisions: readonly AgentProvision[],
     private readonly store?: SessionMemory,
-    quota?: QuotaMeter,
+    quota?: QuotaHub,
     private readonly redialTiming?: RedialTiming,
     private readonly locale: Locale = 'en',
     private readonly clock: AcpClock = REAL_CLOCK,
@@ -474,14 +478,8 @@ class AcpSession implements AgentSession {
     this.cwd = resolveConversationCwd(def, conversationId, store);
     this.stopGraceMs = turnTimeoutMs > 0 ? Math.min(STOP_GRACE_MS, turnTimeoutMs / 2) : STOP_GRACE_MS;
     this.options = new AcpOptionState(def, conversationId, store);
-    this.agyMeter = new AgyMeterHelper(
-      def,
-      conversationId,
-      this.options,
-      quota,
-      () => this.disposed,
-      () => this.active?.sessionId
-    );
+    this.agyMeter = new AgyMeterHelper(def, conversationId, this.options, () => this.disposed, () => this.active?.sessionId);
+    this.quota = new SessionQuota(def, conversationId, this.options, quota, () => this.disposed);
   }
 
   // ───────────────────────── Elicitation & permission answering ─────────────────────────
@@ -809,7 +807,7 @@ class AcpSession implements AgentSession {
       projectInstructions: this.projectInstructions?.(),
       provisions,
       tools: this.externalTools(),
-      onRelayHeaders: this.def.quotaAccountHeader ? (h) => this.agyMeter.observeRelayHeaders(h) : undefined,
+      onRelayHeaders: this.def.quotaAccountHeader ? (h) => this.quota.observeRelayHeaders(h) : undefined,
     });
     this.disposeRelay = disposeRelay;
     this.relayTag = relayTag;
@@ -911,6 +909,7 @@ class AcpSession implements AgentSession {
       console.log(`[handover] ${this.conversationId}: handing "${this.def.id}" over mid-turn (prompt ${rpc.prompts.join(', ')})`);
     }
     this.disposed = true;
+    this.quota.dispose();
     this.cancelFollowUpQuiet?.();
     this.disposeRelay?.();
     [this.proc, this.conn, this.active, this.pump, this.disposeRelay] = [undefined, undefined, undefined, undefined, undefined];
@@ -1030,7 +1029,7 @@ class AcpSession implements AgentSession {
     // the same relay on the host, and the transform is registered at once (host.ts relay). A
     // response shown to this process before that — it starts before any platform does — is served
     // as it came. A header watcher goes back under the tag the agent's URL names.
-    const onHeaders = this.def.quotaAccountHeader ? (h: Record<string, string>) => this.agyMeter.observeRelayHeaders(h) : undefined;
+    const onHeaders = this.def.quotaAccountHeader ? (h: Record<string, string>) => this.quota.observeRelayHeaders(h) : undefined;
     void openAgentRelay(this.def, host, onHeaders, state.relayTag).then((r) => {
       if (this.disposed) r.dispose();
       else [this.disposeRelay, this.relayTag] = [r.dispose, r.tag];
@@ -1089,10 +1088,10 @@ class AcpSession implements AgentSession {
       onConfigOptions: (options) => {
         if (!options) return;
         this.options.onConfigOptions(options);
-        this.agyMeter.reportScopedQuota(handlers);
+        this.quota.report();
       },
       onModeChanged: (modeId) => this.options.onModeChanged(modeId),
-      onQuotaReport: (pools) => this.agyMeter.recordReportedQuota(pools, handlers),
+      onQuotaReport: (pools) => this.quota.record(pools),
       onSessionFailure: (failure) =>
         announceSessionFailure({
           def: this.def,
@@ -1497,7 +1496,7 @@ class AcpSession implements AgentSession {
     this.stoppedWhileStarting = false;
     const stop = new AbortController();
     this.stopRedial = stop;
-    const output = trackVisibleOutput(incomingHandlers, () => this.agyMeter.quotaOnFirstOutput(incomingHandlers, this.cwd));
+    const output = trackVisibleOutput(incomingHandlers, () => this.quota.firstOutput(this.cwd));
     // A turn taken over is with the agent already; any other has nothing there until its prompt goes.
     this.notYetPrompted = input.reconnect !== true;
     this.startHandlers = output.handlers;
@@ -1525,7 +1524,7 @@ class AcpSession implements AgentSession {
     const handlers = output.handlers;
     const state = this.newTranslationState(handlers, true);
     this.options.reportSessionFacts(handlers);
-    this.agyMeter.quotaAtTurnStart(handlers);
+    this.quota.turnStarted(this.cwd);
 
     const host = remoteHosts.hostFor(this.def);
     const watchdog = this.createSilenceWatchdog(state, host);
@@ -1617,7 +1616,7 @@ class AcpSession implements AgentSession {
       fold.stop();
       emitTurnAnchor(state, handlers);
       this.cleanupTurnState(closePromptWindow);
-      this.agyMeter.quotaAfterTurn(handlers, this.cwd);
+      this.quota.turnEnded(this.cwd);
     }
   }
 
@@ -1859,6 +1858,7 @@ class AcpSession implements AgentSession {
 
   dispose(): void {
     this.disposed = true;
+    this.quota.dispose();
     this.dropQueuedAsks('ended');
     this.stopRedial?.abort();
     this.disposeChild();

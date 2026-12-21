@@ -6,8 +6,7 @@ import type { QuotaPool } from '../types.js';
  * `agy acp` reports usage once per turn (the prompt response, summed over the turn's model calls —
  * see agent-acp.ts settleAgyTurn) but never says how big the window is, has no quota method, and
  * answers a `/usage` prompt as a question about usage. So the window is a table of the ones
- * measured, and the quota is a one-shot `agy -p=/usage` (agy-cli.ts, driven by agy-acp.ts
- * createAgyQuotaMeter).
+ * measured, and the quota is a one-shot `agy -p=/usage` (agy-cli.ts, scheduled by quota-hub.ts).
  */
 
 /**
@@ -81,7 +80,7 @@ export function agyCompactionPoint(model: string | undefined): number | undefine
  *   Claude and GPT models  Five Hour Limit Remaining  100%  2026-10-27T11:27:38Z
  *
  * (tab-separated). The rows are renamed to the ids the status line used — `gemini-weekly`,
- * `3p-5h`, … — because the web UI's labels and markActivePools both key on that shape, and a pool
+ * `3p-5h`, … — because the web UI's labels and markActivePools (core/quota-view.ts) both key on that shape, and a pool
  * is the same pool whichever channel reported it. Sorted by id, which is also the order the status
  * line sent them in. Any other family is named after itself (poolFamily: `Claude` → `claude-5h`,
  * the shape claude's own rate-limit events take, claude-rate-limit.ts). A window that is none of
@@ -162,32 +161,4 @@ function poolWindow(metric: string): string | undefined {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return slug || undefined;
-}
-
-/** The model families agy's third-party pool serves. */
-const THIRD_PARTY_MODEL = /claude|gpt|sonnet|haiku|opus|o1|o3|3p/i;
-
-/**
- * Mark the pools the serving model spends from.
- *
- * agy meters Gemini and third-party models (Claude, GPT) separately, and names its pools after
- * which: `gemini-*` and `3p-*`. A Claude subscription's per-model pools (`claude-opus-weekly`,
- * `claude-sonnet-weekly`) are spent only by that model; its `claude-5h` and `claude-weekly` by any
- * Claude model.
- * A pool of none of these families, or a turn with no known model, is left unmarked — the page then
- * shows every pool alike rather than highlighting a guess.
- */
-export function markActivePools(pools: QuotaPool[], model: string | undefined): QuotaPool[] {
-  if (!model) return pools;
-  const thirdParty = THIRD_PARTY_MODEL.test(model);
-  return pools.map((p) => {
-    const family = p.id.split('-')[0]?.toLowerCase();
-    if (family === '3p') return { ...p, active: thirdParty };
-    if (family === 'claude') {
-      const only = /^claude-(.+)-[^-]+$/i.exec(p.id)?.[1]?.toLowerCase();
-      return { ...p, active: only ? model.toLowerCase().includes(only) : thirdParty };
-    }
-    if (family === 'gemini') return { ...p, active: !thirdParty };
-    return p;
-  });
 }
