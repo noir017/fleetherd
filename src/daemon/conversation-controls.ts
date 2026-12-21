@@ -828,7 +828,7 @@ export class ConversationControls {
       ...(warm.selector.current ? { current: warm.selector.current } : {}),
       ...(configured ? { configured } : {}),
       ...(state.modelOverride ? { override: state.modelOverride } : {}),
-      options: warm.selector.options.map((o) => ({ value: o.value, name: o.name })),
+      options: warm.selector.options.map(pickerOption),
     };
   }
 
@@ -845,7 +845,7 @@ export class ConversationControls {
       agent: agentId,
       ...(lists.models.current ? { current: lists.models.current } : {}),
       ...(configured ? { configured } : {}),
-      options: lists.models.options.map((o) => ({ value: o.value, name: o.name })),
+      options: lists.models.options.map(pickerOption),
     };
   }
 
@@ -1366,6 +1366,10 @@ function toForkPoint(anchor: HistoryRewindAnchor): ForkPoint {
 /** A session's own settings, or undefined when it has none: an empty list is no answer. */
 function nonEmpty(options: SessionOption[] | undefined): SessionOption[] | undefined {
   return options && options.length > 0 ? options : undefined;
+}
+
+function pickerOption(o: ModelSelector['options'][number]): ModelSelector['options'][number] {
+  return { value: o.value, name: o.name, ...(o.description ? { description: o.description } : {}) };
 }
 
 function selectorModelLabel(selector: { current?: string; options: Array<{ value: string; name: string }> } | undefined): string | undefined {

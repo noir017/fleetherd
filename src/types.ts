@@ -450,8 +450,8 @@ export interface ToolFinishEvent {
 export interface ModelSelector {
   /** The model serving this session right now. */
   current?: string;
-  /** Selectable ids with the display names the harness gave them. May be empty. */
-  options: Array<{ value: string; name: string }>;
+  /** Selectable ids with the display names (and what each is for) the harness gave them. May be empty. */
+  options: Array<{ value: string; name: string; description?: string }>;
 }
 
 /**

@@ -52,7 +52,7 @@ function config(access?: string[]): Config {
 const drain = (): Promise<void> => new Promise((r) => setTimeout(r, 30));
 
 const OPTIONS = [
-  { value: 'opencode/big-pickle', name: 'Big Pickle' },
+  { value: 'opencode/big-pickle', name: 'Big Pickle', description: 'Free for a limited time' },
   { value: 'opencode/hy3-free', name: 'HY3' },
   { value: 'opencode/mimo-v2.5-free', name: 'MiMo' },
   { value: 'newapi/deepseek-v4-pro', name: 'DeepSeek-V4-Pro' },
@@ -450,7 +450,7 @@ describe('the model switch a platform draws (useModelPicker)', () => {
     const list = await r.registry.modelPickerForAgent('oc');
     expect(list).toMatchObject({ ok: true, agent: 'oc' });
     if (!list.ok) throw new Error('no list');
-    expect(list.options).toEqual(OPTIONS.map((o) => ({ value: o.value, name: o.name })));
+    expect(list.options).toEqual(OPTIONS);
     expect(await r.registry.modelPickerForAgent('ghost')).toEqual({ ok: false, agent: 'ghost', reason: 'none', text: 'No agent "ghost".' });
     expect((await rig({ noSelector: true }).registry.modelPickerForAgent('oc')).ok).toBe(false);
   });

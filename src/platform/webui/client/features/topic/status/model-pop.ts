@@ -133,12 +133,12 @@ export function renderModelOptionsHtml(data: ModelListResponse, checkIcon: strin
   for (const o of options) {
     const on = o.value === data.current;
     const def = Boolean(data.configured && o.value === data.configured);
-    const name = o.name && o.name !== o.value ? o.name : '';
+    const sub = [o.name && o.name !== o.value ? o.name : '', o.description || ''].filter(Boolean).join(' · ');
     h +=
       `<button type="button" class="mp-opt${on ? ' on' : ''}" role="option" aria-selected="${on ? 'true' : 'false'}" data-v="${text(o.value)}"` +
-      ` data-q="${text(`${o.value} ${name}`.toLowerCase())}">` +
+      ` data-q="${text(`${o.value} ${sub}`.toLowerCase())}">` +
       `<span class="mp-check" aria-hidden="true">${on ? checkIcon : ''}</span>` +
-      `<span class="mp-main"><span class="mp-v">${text(o.value)}</span>${name ? `<span class="mp-n">${text(name)}</span>` : ''}</span>` +
+      `<span class="mp-main"><span class="mp-v">${text(o.value)}</span>${sub ? `<span class="mp-n">${text(sub)}</span>` : ''}</span>` +
       `${def ? `<span class="mp-tag" title="${text(tr('modelPop.defaultTitle'))}">${text(tr('chat.defaultTag'))}</span>` : ''}` +
       `</button>`;
   }

@@ -644,7 +644,11 @@ export class AcpOptionState {
     const display = (v: string): string => (decode ? decode(v) : v);
     const options = opt.options
       .flatMap((entry) => ('group' in entry ? entry.options : [entry]))
-      .map((o) => ({ value: display(o.value), name: o.name || display(o.value) }));
+      .map((o) => ({
+        value: display(o.value),
+        name: o.name || display(o.value),
+        ...(o.description ? { description: o.description } : {}),
+      }));
     return {
       current: typeof opt.currentValue === 'string' ? display(opt.currentValue) : undefined,
       options,

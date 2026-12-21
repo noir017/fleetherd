@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The web UI's model switch says what each model is for.** An agent can describe each model it
+  offers (ACP's option `description`), and the switch now shows that under the model, after its
+  display name, and finds it when you filter. Until now the description was dropped on the way to
+  the page, so an agent that wanted its models' purpose on screen had to put it in the display name
+  — which is what the status line names as the running model, and it then read "Deeper analysis"
+  instead of the model.
+
 ## [3.99.0] - 2026-12-21
 
 ### Fixed

@@ -7,6 +7,7 @@ import type {
   BackgroundTasksView,
   EffortSelector,
   MessageRef,
+  ModelSelector,
   OfflineMachine,
   PendingQueueItem,
   SessionOption,
@@ -92,7 +93,7 @@ export type ModelPickerList =
       current?: string;
       configured?: string;
       override?: string;
-      options: Array<{ value: string; name: string }>;
+      options: ModelSelector['options'];
     }
   | { ok: false; agent: string; reason: 'none' | 'error'; text: string };
 
