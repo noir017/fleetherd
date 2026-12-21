@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.100.1] - 2026-12-21
+
 ### Fixed
 
 - **A sub-agent's parent is not woken while the sub-agent's background work still runs.** A part
