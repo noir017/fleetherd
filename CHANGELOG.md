@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.100.2] - 2026-12-23
+
 ### Fixed
 
 - **A built-in subagent the agent sets going again shows as running.** When Claude Code continues a
