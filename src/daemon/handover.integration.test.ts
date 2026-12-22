@@ -68,6 +68,27 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       }, Number(slow[1]));
       return;
     }
+    const subs = /^SUBAGENTS:(\\d+)$/.exec(words);
+    if (subs) {
+      // One subagent set going again and one at work, both still running when the gateway restarts.
+      const of = (id, name) => ({ sessionUpdate: 'subagent_spawned', subagentSessionId: id, name });
+      const over = (id) => ({ sessionUpdate: 'subagent_state_update', subagentSessionId: id, state: 'completed' });
+      const tool = (id) => ({ sessionUpdate: 'tool_call', toolCallId: id, title: id, status: 'pending', kind: 'execute', rawInput: { command: id }, _meta: { claudeCode: { toolName: 'Bash', parentToolUseId: 'call-B' } } });
+      notify(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'send-1', rawInput: { summary: 'again' },
+        _meta: { claudeCode: { toolName: 'SendMessage', toolResponse: { success: true, resumedAgentId: 'A' } } } });
+      notify(sid, of('B', 'worker'));
+      notify('B', tool('b-1'));
+      text(sid, 'part1 ');
+      setTimeout(() => {
+        notify('B', tool('b-2'));
+        notify(sid, over('B'));
+        notify(sid, of('A', 'resumed one'));
+        notify(sid, over('A'));
+        text(sid, 'part2');
+        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+      }, Number(subs[1]));
+      return;
+    }
     text(sid, 'pid=' + process.pid + ' ' + JSON.stringify(seen) + (words === 'LATER' ? ' later' : ''));
     send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
     // Something it finishes after its turn — while no gateway is there to hear it.
@@ -199,14 +220,14 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
   }, 60_000);
 
   /** Start a slow turn in a first process and hand it over mid-way; returns what the next process gets. */
-  async function midTurn(cfg: Config, delayMs: number) {
+  async function midTurn(cfg: Config, delayMs: number, verb: 'SLOW' | 'SUBAGENTS' = 'SLOW') {
     const first = gateway(cfg);
     const s1 = first.getOrCreate('conv#1', 'rfake');
     sessions.push(s1);
     const said = await turn(s1, 'hello');
     const c1 = collector();
     let ended = false;
-    void s1.runTurn({ sessionToken: 'tok', prompt: `SLOW:${delayMs}` }, c1.handlers).finally(() => (ended = true));
+    void s1.runTurn({ sessionToken: 'tok', prompt: `${verb}:${delayMs}` }, c1.handlers).finally(() => (ended = true));
     for (let i = 0; i < 100 && !c1.text().includes('part1'); i++) await new Promise((r) => setTimeout(r, 20));
     expect(s1.turnSurvivesRestart?.()).toBe(true);
     const agent = first.handOver!('conv#1')!;
@@ -216,7 +237,7 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     return { pid: /pid=(\d+)/.exec(said)![1]!, c1, ended: () => ended, agent: JSON.parse(JSON.stringify(plain)) as HandedOverAgent, hosts };
   }
 
-  async function takeOver(cfg: Config, agent: HandedOverAgent, hosts: Record<string, HandedOverHost>) {
+  async function takeOver(cfg: Config, agent: HandedOverAgent, hosts: Record<string, HandedOverHost>, more: Partial<AgentStreamHandlers> = {}) {
     const next = gateway(cfg, hosts);
     expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(true);
     const s2 = next.peek('conv#1')!;
@@ -224,7 +245,7 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     expect(s2.takesOverTurn?.()).toBe(true);
     remoteHosts.endUntaken();
     const c2 = collector();
-    await s2.runTurn({ sessionToken: 'tok', prompt: '', reconnect: true }, c2.handlers);
+    await s2.runTurn({ sessionToken: 'tok', prompt: '', reconnect: true }, { ...c2.handlers, ...more });
     return { s2, text: c2.text() };
   }
 
@@ -250,6 +271,25 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     const { s2, text } = await takeOver(cfg, agent, hosts);
     expect(text).toBe('part2');
     expect(await turn(s2, 'after')).toMatch(/"session\/prompt":3/);
+  }, 60_000);
+
+  it('still knows the harness\'s subagents: their tools and their ends reach the next process', async () => {
+    const cfg = config();
+    const before = Date.now();
+    const { agent, hosts } = await midTurn(cfg, 1500, 'SUBAGENTS');
+    const told: unknown[] = [];
+    await takeOver(cfg, agent, hosts, {
+      onToolStart: (e) => told.push(['tool', e.parent, e.agent, e.inputPreview]),
+      onSubagentEnd: (parent, ok, run) => told.push(['end', parent, ok, run]),
+    });
+    expect(told).toEqual([
+      ['tool', 'call-B', 'worker', 'b-2'],
+      ['end', 'call-B', true, { name: 'worker', since: expect.any(Number) as number }],
+      ['end', 'A', true, { name: 'resumed one', since: expect.any(Number) as number }],
+    ]);
+    const { since } = (told[2] as [string, string, boolean, { since: number }])[3];
+    expect(since).toBeGreaterThanOrEqual(before);
+    expect(since).toBeLessThan(Date.now() - 1_000);
   }, 60_000);
 
   it('a message of the person\'s before the turn is taken over goes to the agent as it is', async () => {

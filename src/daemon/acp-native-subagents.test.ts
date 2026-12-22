@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionUpdate, Stream } from '@agentclientprotocol/sdk';
-import { NativeSubagentRelay, readSubagentStamp, relayNativeSubagents } from './acp-native-subagents.js';
+import { carriedOver, NativeSubagentRelay, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import { translateUpdate, type TurnState } from './agent-acp-translate.js';
 import type { ToolEvent } from '../types.js';
 
@@ -298,5 +298,136 @@ describe('a subagent resumed after it ended', () => {
       [CALL, true],
       [CALL, true],
     ]);
+  });
+});
+
+/**
+ * CONTRACT: the SendMessage that resumes a subagent and that run's end, as claude-agent-acp 0.81.0
+ * sent them (project-scripts/fleetherd-resumed-subagent/probe.mjs, 2026-12-23; long fields
+ * shortened). Nothing in between: the adapter drops the resumed run's own updates. The end's id is
+ * `<agent>:generation:2` from the process that first ran it, and the bare agent id from a later one.
+ */
+describe('a resumed subagent, from its SendMessage to its end', () => {
+  const AGENT = 'adbfe78d0514e01a4';
+  const CALL = 'toolu_first_run';
+  const SEND = 'toolu_01RjFZpewpRR9GGDnoGyU2ej';
+  const send = (rest: Record<string, unknown>, response?: Record<string, unknown>): Message =>
+    note(ROOT, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: SEND,
+      ...rest,
+      _meta: { claudeCode: { ...(response ? { toolResponse: response } : {}), toolName: 'SendMessage' } },
+    });
+  const RESUME: Message[] = [
+    note(ROOT, {
+      sessionUpdate: 'tool_call',
+      toolCallId: SEND,
+      name: 'SendMessage',
+      rawInput: {},
+      status: 'pending',
+      title: 'SendMessage',
+      kind: 'other',
+      _meta: { claudeCode: { toolName: 'SendMessage' } },
+    }),
+    send({ rawInput: { to: AGENT, summary: 'second round', message: 'Run…' }, title: 'SendMessage', kind: 'other' }),
+    send({}, { success: true, message: 'Resuming agent adbfe78', resumedAgentId: AGENT, revivedAgentId: AGENT }),
+    send({ status: 'completed', rawOutput: [{ type: 'text', text: `{"success":true,"resumedAgentId":"${AGENT}"}` }] }),
+  ];
+  const end = (id: string): Message[] => [
+    note(ROOT, { sessionUpdate: 'subagent_spawned', subagentSessionId: id, name: 'resume probe', task: 'Run…', capabilities: {} }),
+    note(ROOT, { sessionUpdate: 'subagent_state_update', subagentSessionId: id, state: 'completed' }),
+  ];
+  const FIRST: Message[] = [
+    note(ROOT, { sessionUpdate: 'subagent_spawned', subagentSessionId: AGENT, name: 'resume probe', capabilities: {} }),
+    note(AGENT, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 't1',
+      kind: 'execute',
+      rawInput: { command: 'echo first-ok' },
+      _meta: { claudeCode: { toolName: 'Bash', parentToolUseId: CALL } },
+    }),
+    note(ROOT, { sessionUpdate: 'subagent_state_update', subagentSessionId: AGENT, state: 'failed' }),
+  ];
+
+  /** What the turn is told, in order. */
+  function told(msgs: readonly Message[], relay = new NativeSubagentRelay()): unknown[] {
+    const out: unknown[] = [];
+    const st: TurnState = {
+      handlers: {
+        onText: () => {},
+        onToolStart: () => {},
+        onToolFinish: () => {},
+        onSegmentBreak: () => {},
+        onSubagentResume: (parent, name) => out.push(['resume', parent, name]),
+        onSubagentEnd: (parent, ok, run) => out.push(['end', parent, ok, run]),
+      },
+      lastSegment: 'none',
+      toolLedger: new Map(),
+      toolIndexSeq: 0,
+      subagents: new Map(),
+    };
+    for (const m of msgs) {
+      const passed = relay.inbound(m);
+      if (passed) translateUpdate(updateOf(passed) as unknown as SessionUpdate, st);
+    }
+    return out;
+  }
+
+  it('runs again on its first card, by its own name, and ends there', () => {
+    expect(told([...FIRST, ...RESUME, ...end(`${AGENT}:generation:2`)])).toEqual([
+      ['end', CALL, false, { name: 'resume probe' }],
+      ['resume', CALL, 'resume probe'],
+      ['end', CALL, true, { name: 'resume probe' }],
+    ]);
+  });
+
+  it('is keyed by its agent id, and called what the message says, when another process first ran it', () => {
+    const relay = new NativeSubagentRelay();
+    expect(told([...RESUME, ...end(AGENT)], relay)).toEqual([
+      ['resume', AGENT, 'second round'],
+      ['end', AGENT, true, { name: 'resume probe' }],
+    ]);
+    // Once more: the same card, now by the name its last end gave.
+    expect(told([...RESUME, ...end(`${AGENT}:generation:2`)], relay)).toEqual([
+      ['resume', AGENT, 'resume probe'],
+      ['end', AGENT, true, { name: 'resume probe' }],
+    ]);
+  });
+
+  it('keeps its card when only the child process was replaced', () => {
+    const runs = new Map<string, SubagentRun>();
+    told(FIRST, new NativeSubagentRelay(runs));
+    expect(told([...RESUME, ...end(AGENT)], new NativeSubagentRelay(runs))).toEqual([
+      ['resume', CALL, 'resume probe'],
+      ['end', CALL, true, { name: 'resume probe' }],
+    ]);
+  });
+
+  it('says since when, for one still running when a gateway restart handed it over', () => {
+    const before = new Map<string, SubagentRun>();
+    told(RESUME, new NativeSubagentRelay(before, () => 1_000));
+    const handed = JSON.parse(JSON.stringify([...before])) as Array<[string, SubagentRun]>;
+    const relay = new NativeSubagentRelay(new Map(carriedOver(handed)), () => 9_000);
+    expect(told(end(AGENT), relay)).toEqual([['end', AGENT, true, { name: 'resume probe', since: 1_000 }]]);
+    // Over now, so the next restart does not carry it as running.
+    expect(told([...RESUME, ...end(AGENT)], relay)).toEqual([
+      ['resume', AGENT, 'resume probe'],
+      ['end', AGENT, true, { name: 'resume probe' }],
+    ]);
+  });
+
+  it('says nothing for a message that resumed no one, or for a replayed one', () => {
+    const queued = send({}, { success: true, message: `Message queued for delivery to ${AGENT} at its next tool round.` });
+    const [open, input, , done] = RESUME;
+    expect(told([open!, input!, queued, done!])).toEqual([]);
+    expect(told([open!, input!, done!])).toEqual([]);
+  });
+
+  it('leaves the SendMessage row itself as it was', () => {
+    const relay = new NativeSubagentRelay();
+    const out = RESUME.flatMap((m) => relay.inbound(m) ?? []);
+    expect(out).toHaveLength(RESUME.length);
+    expect(updateOf(out[2]!)._meta).toMatchObject({ claudeCode: { toolName: 'SendMessage' } });
+    expect(out[3]).toBe(RESUME[3]);
   });
 });

@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A built-in subagent the agent sets going again shows as running.** When Claude Code continues a
+  subagent that had ended — one cut off by a rate limit, say — its adapter reports nothing of the new
+  run until it is over, so the bar above the status line went on saying everything had ended while
+  the subagents worked for hours. The gateway now reads the resume off the message that causes it:
+  the subagent goes back to **Running** at once, on its own row where that is still known, and is
+  marked done when it ends. Its individual tool calls are still not listed, since the adapter drops
+  them. A chat platform gets the same as one line, `↳ {name}`, that takes its ✓ at the end.
+- **A subagent still running when the gateway restarts is marked done when it ends.** The next
+  gateway process no longer knew it, so its row could stay on **Running** for good.
+
 ## [3.100.1] - 2026-12-21
 
 ### Fixed

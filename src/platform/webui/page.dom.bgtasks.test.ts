@@ -110,6 +110,21 @@ describe('webui page: background tasks', () => {
     expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
   });
 
+  it('counts a resumed subagent as running beside ended tasks, with no tool count it does not know', async () => {
+    const h = await open();
+    const card = (src: string, id: string): Record<string, unknown> => ({ ...message(id, webMessageHtml('subagent', src)), kind: 'subagent', series: 'agent-1', at: NOW });
+    const ended = { tasks: [], settled: TASKS.settled };
+    await h.emit(sync(T, [card('↳ second round', 'm1')], [T], { bgtasks: ended }));
+    await tick();
+    expect(face(head(h))).toBe('1 running[chevronDown]');
+    expect(face(h.doc.querySelector('#log .sa-mark'))).toBe('[subagent]second roundRunning[chevronRight]');
+
+    await h.emit(sync(T, [card('↳ probe ✓ 12.0s', 'm1')], [T], { bgtasks: ended }));
+    await tick();
+    expect(face(head(h))).toBe('[activity]2 background items · all ended[chevronDown]');
+    expect(face(h.doc.querySelector('#log .sa-mark'))).toBe('[subagent]probe12.0s[check]Done[chevronRight]');
+  });
+
   it('draws a scheduled run as one row with its limit, a Stop, and where its output will go', async () => {
     const run = task('schedule:a1', {
       kind: 'scheduled',

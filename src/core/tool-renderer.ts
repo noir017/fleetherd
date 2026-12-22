@@ -219,6 +219,8 @@ export class ToolRenderer {
   private lastPaintedText: string | null = null;
   /** A line above every bubble's tools (setHeader); undefined for none. */
   private header: string | undefined;
+  /** The header is news by itself: paint it with no tool under it. */
+  private headerAlone = false;
   /** Some bubble has been sent: a header that changes after a seal left no lines still has news. */
   private sentAny = false;
 
@@ -381,10 +383,12 @@ export class ToolRenderer {
    * Put `text` above the tools in every bubble this renderer paints, in place of the owner prefix on
    * each line — a renderer that draws one subagent's card names it once, at the top. Changing it
    * repaints the open bubble. Accumulate only: a separate bubble per tool keeps its prefix.
+   * `alone` paints it even before any tool, for work whose tools will not be reported.
    */
-  setHeader(text: string | undefined): void {
-    if (this.aborted || text === this.header) return;
+  setHeader(text: string | undefined, { alone = false }: { alone?: boolean } = {}): void {
+    if (this.aborted || (text === this.header && (!alone || this.headerAlone))) return;
     this.header = text;
+    if (alone && this.opts.mode !== 'off') this.headerAlone = true;
     if (this.accumulateActive) this.touch();
   }
 
@@ -659,9 +663,10 @@ export class ToolRenderer {
     // uses, so the overflow continues in a fresh bubble instead of being rejected on the wire.
     if (this.bubbleRef !== null && this.overflows(this.renderBlock())) this.seal();
 
-    // Nothing to say; don't send an empty bubble — unless a header changed after a seal took every
-    // line, which would otherwise leave the sealed bubble saying the subagent is still running.
-    if (this.lines.length === 0 && !(this.header !== undefined && this.sentAny)) return 'delivered';
+    // Nothing to say; don't send an empty bubble — unless the header is news by itself, or it changed
+    // after a seal took every line, which would otherwise leave the sealed bubble saying the subagent
+    // is still running.
+    if (this.lines.length === 0 && !(this.header !== undefined && (this.sentAny || this.headerAlone))) return 'delivered';
 
     const editing = this.bubbleRef !== null;
     const text = this.fitBlock();

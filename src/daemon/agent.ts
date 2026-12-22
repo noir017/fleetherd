@@ -54,11 +54,14 @@ export interface AgentStreamHandlers {
   onToolFinish(evt: ToolFinishEvent): void;
   /** Body segment switch (around tools) → flush current buffer and start a new segment */
   onSegmentBreak(): void;
+  /** An ended subagent was set going again (acp-native-subagents.ts); its tools may never be reported. */
+  onSubagentResume?(parent: string, name: string): void;
   /**
    * A subagent ended, named by the call that started it (`ToolEvent.parent`) — claude's native
    * subagent sessions (acp-native-subagents.ts). Optional: without it a card ends with its call or turn.
+   * `since`: it started then, under a previous gateway process, which drew its card.
    */
-  onSubagentEnd?(parent: string, ok: boolean): void;
+  onSubagentEnd?(parent: string, ok: boolean, run?: { name?: string; since?: number }): void;
   /**
    * Agent dynamically reports its available-commands list (ACP `available_commands_update`).
    * Optional: not every harness / turn sends it (usually once after first-turn startup, then on change).

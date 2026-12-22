@@ -96,6 +96,7 @@
 - [ ] **claude-agent-acp 0.81 → 0.118**（P2）：12-19 依赖升级时跳过，只用 `package.json` 的 `overrides` 把它钉死的 zod 4.6.5 抬到 4.6.7，修掉 GHSA-mrhx-c7xc-m3w5。没升的原因：
   - 0.103.0 起深引用 `dist/` 会报 `ERR_PACKAGE_PATH_NOT_EXPORTED`。网关靠 `@agentclientprotocol/claude-agent-acp/dist/index.js` 找入口（`src/daemon/harness/claude.ts:16`），合约测试也直接引 `dist/acp-agent.js`、`goal-extension.js`、`session-failure-extension.js`、`async-tasks.js`。
   - 0.82–0.90 就改了取消、折进自主循环的 prompt（#1233，网关为 #1145 做的绕行正对着它）、异步任务路由（#1249）、fork 和 steer。网关这一侧的测试是桩，测不到真适配器的这些行为。
+  - 升完要对一遍续跑的子代理：0.81 不上报它们的工具，网关只从 SendMessage 的结果认出续跑（`acp-native-subagents.ts` `resume`），重新加载后用子代理编号当卡片的键；新版会按最初那次调用的编号补上工具，两个键不一致就会多出一行。上游 PR #1684。
   - 方向：先把入口和合约测试从 `dist/` 深引用改成包公开的入口，再分段升；每段在真 Claude Code 上手测取消、steer、后台任务、fork。升完删掉 `overrides` 里它那一条。
 
   出处：12-19 依赖升级；变更日志 https://github.com/agentclientprotocol/claude-agent-acp/blob/main/CHANGELOG.md

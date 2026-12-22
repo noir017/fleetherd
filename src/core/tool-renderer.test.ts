@@ -909,6 +909,25 @@ describe('header (a subagent card)', () => {
     expect(sends).toEqual([]);
   });
 
+  it('sends a header alone when told it is news by itself, and edits it when it changes', async () => {
+    const { sink, sends, edits, flush } = makeSink({ withEdit: true });
+    const r = new ToolRenderer(makeOpts({ grouping: 'accumulate' }), sink);
+    r.setHeader(subagentHeader('probe'), { alone: true });
+    await flush();
+    expect(sends).toEqual(['↳ probe']);
+    r.setHeader(subagentHeader('probe', { ok: true, durationMs: 2_000 }));
+    await flush();
+    expect(edits.at(-1)!.text).toBe('↳ probe ✓ 2.0s');
+  });
+
+  it('sends no header alone where tools are off', async () => {
+    const { sink, sends, flush } = makeSink({ withEdit: true });
+    const r = new ToolRenderer(makeOpts({ grouping: 'accumulate', mode: 'off' }), sink);
+    r.setHeader(subagentHeader('probe'), { alone: true });
+    await flush();
+    expect(sends).toEqual([]);
+  });
+
   it('in separate grouping keeps the name on each bubble, as without a header', async () => {
     const { sink, sends, flush } = makeSink({ withEdit: false });
     const r = new ToolRenderer(makeOpts({ grouping: 'accumulate' }), sink);

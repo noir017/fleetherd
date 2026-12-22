@@ -40,7 +40,7 @@ import type {
 import { asUndelivered, ForkRefused, SideQuestionDropped, SideQuestionRefused, TurnFailure } from './agent.js';
 import { createHash } from 'node:crypto';
 import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
-import { relayNativeSubagents } from './acp-native-subagents.js';
+import { carriedOver, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import {
   ASYNC_TASK_STOP_METHOD,
   isStopAcknowledgement,
@@ -419,6 +419,8 @@ class AcpSession implements AgentSession {
   private readonly queuedAsks = new Set<{ wake(): void; drop(e: SideQuestionDropped): void }>();
   /** Session-scoped subagent names (background subagents outlive the turn that spawned them). */
   private readonly subagentNames = new Map<string, string>();
+  /** The harness's subagents by session id (acp-native-subagents.ts); outlives the child, like their names. */
+  private readonly subagentRuns = new Map<string, SubagentRun>();
 
   /** Background tasks the harness reports (AIR asyncTasks): session-scoped, never cleared with a turn. */
   private readonly tasks = new BackgroundTaskBoard();
@@ -868,7 +870,8 @@ class AcpSession implements AgentSession {
             Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
             Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
           )
-        )
+        ),
+        this.subagentRuns
       )
     );
     const app = client()
@@ -938,6 +941,7 @@ class AcpSession implements AgentSession {
       ...(this.options.liveModes ? { modes: this.options.liveModes } : {}),
       tasks: this.tasks.snapshot(),
       subagents: [...this.subagentNames],
+      subagentRuns: [...this.subagentRuns],
       ...(this.relayTag ? { relayTag: this.relayTag } : {}),
       rpc,
       ...(inTurn ? { inTurn: true } : {}),
@@ -1018,6 +1022,7 @@ class AcpSession implements AgentSession {
     this.options.captureOpened(state.configOptions, state.modes);
     this.tasks.restore(state.tasks);
     for (const [id, name] of state.subagents) this.subagentNames.set(id, name);
+    for (const [id, run] of carriedOver(state.subagentRuns ?? [])) this.subagentRuns.set(id, run);
     const ledger = new RpcLedger(state.rpc);
     if (state.inTurn && ledger.inheritsTurn) {
       let release: () => void = () => {};
@@ -1897,6 +1902,8 @@ interface HandedOverAcp {
   modes?: SessionModeState;
   tasks: BackgroundTaskBoardSnapshot;
   subagents: Array<[string, string]>;
+  /** Absent in a handover from before 3.100.2. */
+  subagentRuns?: Array<[string, SubagentRun]>;
   relayTag?: string;
   /** Absent in a handover from before 3.88.0: that process's connection numbered from 0. */
   rpc?: RpcLedgerState;
