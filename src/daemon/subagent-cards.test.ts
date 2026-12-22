@@ -195,4 +195,43 @@ describe('SubagentCards', () => {
     expect(shown[1]).toBe('↳ probe ✓ 2.5s\n💻 Bash: "pwd" ✓ 100ms');
     expect(series).toEqual(['a', 'a']);
   });
+
+  it('says a subagent runs again as soon as it is resumed, with no tool, and ends that card', async () => {
+    const { cards, shown, series, flush, at } = setup();
+    at(1_000);
+    cards.onSubagentResume('a', 'second round');
+    await flush();
+    expect(shown).toEqual(['↳ second round']);
+    at(13_000);
+    cards.onSubagentEnd('a', true, { name: 'probe' });
+    await flush();
+    expect(shown).toEqual(['↳ probe ✓ 12.0s']);
+    expect(series).toEqual(['a']);
+  });
+
+  it('puts a card that ended in this render back to running when its subagent is resumed', async () => {
+    const { cards, shown, flush, at } = setup();
+    cards.onToolStart(sub('a', 'probe', 1, 'ls'));
+    at(2_000);
+    cards.onSubagentEnd('a', false);
+    await flush();
+    expect(shown).toEqual(['↳ probe ✗ 2.0s\n💻 Bash: "ls"']);
+    at(10_000);
+    cards.onSubagentResume('a', 'probe');
+    await flush();
+    expect(shown).toEqual(['↳ probe\n💻 Bash: "ls"']);
+    at(14_000);
+    cards.endAll(true);
+    await flush();
+    expect(shown).toEqual(['↳ probe ✓ 4.0s\n💻 Bash: "ls"']);
+  });
+
+  it('says one a previous gateway process left running has ended, counting from when it started', async () => {
+    const { cards, shown, series, flush, at } = setup();
+    at(70_000);
+    cards.onSubagentEnd('a', true, { name: 'probe', since: 10_000 });
+    await flush();
+    expect(shown).toEqual(['↳ probe ✓ 60.0s']);
+    expect(series).toEqual(['a']);
+  });
 });

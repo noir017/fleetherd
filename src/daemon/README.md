@@ -1289,9 +1289,24 @@ generation of the same task, `subagent_spawned` with `<task>:generation:N`; the 
 updates keep the first run's call as `parentToolUseId`, so they would land on the first card's key.
 claude-agent-acp 0.81.0 drops them, though: it looks them up under the first run, finds it ended,
 and logs "ignoring late update for terminal subagent", then announces and ends the new generation
-together at the end. The relay drops that end like any subagent's that ran no tool, so a resumed run
-leaves the first card as it was. Recorded by `project-scripts/fleetherd-subagent-resume/probe.mjs`
-(2026-11-28), replayed in the same test.
+together at the end. Under a later process than the one that first ran it — a reload, an idle
+reclaim — they are dropped as "unattributed", the end names the bare agent id, and neither says which
+call first started it. So the only sign that a resumed run began is the SendMessage result, whose
+`_meta.claudeCode.toolResponse.resumedAgentId` names it (a `session/load` replay carries no
+`toolResponse`, so an old one is not read as new). The relay stamps that update, `onSubagentResume`
+puts the card back to running with no tool under it (`ToolRenderer.setHeader` `alone`), and the end
+finds it by agent id. Until this, twenty subagents resumed after a rate limit worked for two hours
+under a bar that said all had ended (2026-12-22). Its tools stay unreported until the adapter sends
+them (upstream PR #1684). Not covered: a message queued to a running subagent that ends before
+reading it is resumed with no result to read. Recorded by
+`project-scripts/fleetherd-resumed-subagent/probe.mjs` (2026-12-23), replayed in the same test.
+
+The runs (`SubagentRun`) belong to the `AcpSession`, not to the connection: they outlive the child,
+so a resumed subagent keeps its name and its first card, and a restart hands them over. A reload
+replaces the session object; the card is then keyed by the agent id and named by the message's
+`summary` until the end gives its name. One still running at a restart is marked `carried`, and its
+end says `since` when it started: the next process has no card for it, so it draws one, ended, in
+the same series — the old message would otherwise read **Running** for good.
 
 **Background tasks** (`acp-async-tasks.ts`, `core/background-tasks.ts`). claude's profile also
 declares AIR `asyncTasks`, under which claude-agent-acp 0.81.0 publishes the life of the work Claude

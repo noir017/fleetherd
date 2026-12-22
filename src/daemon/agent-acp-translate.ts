@@ -652,6 +652,7 @@ export function translateUpdate(u: SessionUpdate, st: TurnState): void {
     case 'tool_call':
     case 'tool_call_update':
       if (u.toolCallId) ingestTool(st, u.toolCallId, toolFields(u), u._meta);
+      reportResumedSubagent(u._meta, st);
       break;
 
     // Agent reports its available-commands list: normalize to AgentCommand[] for the upper layer,
@@ -725,10 +726,21 @@ export function translateUpdate(u: SessionUpdate, st: TurnState): void {
 function ingestSessionInfo(meta: unknown, st: TurnState): void {
   const failure = readSessionFailure(meta);
   if (failure) st.onSessionFailure?.(failure);
-  const ended = readSubagentStamp(meta)?.ended;
-  if (ended) st.handlers.onSubagentEnd?.(ended.parent, ended.state === 'completed');
+  const { name, ended } = readSubagentStamp(meta) ?? {};
+  if (ended) {
+    st.handlers.onSubagentEnd?.(ended.parent, ended.state === 'completed', {
+      ...(name ? { name } : {}),
+      ...(ended.since !== undefined ? { since: ended.since } : {}),
+    });
+  }
   const goal = readGoal(meta);
   if (goal !== undefined) st.handlers.onGoal?.(goal);
+}
+
+/** The SendMessage call that set an ended subagent going again, as acp-native-subagents.ts marks it. */
+function reportResumedSubagent(meta: unknown, st: TurnState): void {
+  const { name, resumed } = readSubagentStamp(meta) ?? {};
+  if (resumed) st.handlers.onSubagentResume?.(resumed.parent, name ?? st.subagents?.get(resumed.parent) ?? UNNAMED_SUBAGENT);
 }
 
 /** Bounds on a plan as the status carries it: it rides every status push for the session. */

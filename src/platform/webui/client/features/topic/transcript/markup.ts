@@ -133,7 +133,9 @@ export function parseSubagent(html: string): ParsedSubagent | null {
  * added to the counts — the elapsed time and tokens of the background task its call started.
  */
 export function subagentHead(p: ParsedSubagent, icons: TranscriptIcons, meta = ''): string {
-  const count = p.tools === 1 ? tr('msg.subagentToolsOne') : tr('msg.subagentToolsMany', { count: p.tools });
+  // None reported is not none run: a subagent set going again sends no tools (daemon/acp-native-subagents.ts).
+  const count = p.tools === 0 ? '' : p.tools === 1 ? tr('msg.subagentToolsOne') : tr('msg.subagentToolsMany', { count: p.tools });
+  const facts = [text(count), p.dur].filter(Boolean).join(' · ');
   const state =
     p.st === 'ok'
       ? (icons.icon.check ?? '') + text(tr('msg.subagentDone'))
@@ -142,7 +144,7 @@ export function subagentHead(p: ParsedSubagent, icons: TranscriptIcons, meta = '
         : '<span class="sa-spin"></span>' + text(tr('msg.subagentRunning'));
   return (
     `${icons.icon.subagent ?? ''}<span class="sa-n">${p.name}</span>` +
-    `<span class="sa-m">${text(count)}${p.dur ? ' · ' + p.dur : ''}${meta}</span>` +
+    `<span class="sa-m">${facts}${facts ? meta : meta.replace(/^ · /, '')}</span>` +
     `<span class="sa-s">${state}</span>`
   );
 }

@@ -1338,7 +1338,8 @@ export class TurnRunner {
           await tools.placed(BUBBLE_PLACEMENT_WAIT_MS);
         });
       },
-      onSubagentEnd: (parent, ok) => enqueue(() => cards.onSubagentEnd(parent, ok)),
+      onSubagentResume: (parent, name) => enqueue(() => cards.onSubagentResume(parent, name)),
+      onSubagentEnd: (parent, ok, run) => enqueue(() => cards.onSubagentEnd(parent, ok, run)),
       // The agent's thinking, as a folded row in the tool bubble — given only where the platform
       // shows one, so everywhere else translate drops it and the turn renders as it always did.
       // Like a tool start, the bubble takes its place before anything written after it.
