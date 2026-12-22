@@ -133,7 +133,8 @@ test.describe('wb2-sched schedules, history, and reviews alignment', () => {
 
     await openRightView(page, 'schedule-sessions');
 
-    const unread = page.locator('.fh-schedules-view .sess-group-flag.unread');
+    // An unseen result lifts its run into the Needs you section, out of its task's group.
+    const unread = page.locator('.fh-schedules-view [data-sess-state="topics.groupNeeds"]');
     const markAll = page.locator('.wb-secondary-head > .wb-part-actions [data-action-id="schedules.markAllRead"]');
     await expect(unread.first()).toBeVisible({ timeout: 30_000 });
     await expect(markAll).toBeEnabled();
