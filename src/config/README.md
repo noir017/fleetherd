@@ -143,6 +143,8 @@ through `readConfig`, which validates against a **candidate copy** of the enviro
 writes process.env when the caller commits — a file that fails to load leaves the process as it
 was. Which keys came from the sidecar is remembered (`dotEnvDelta`), so a reload can change or drop
 a value `.env` supplied while the process's own environment still wins over it.
+The same commit records which variables hold the gateway's secrets (`secretEnvNames`: every name in
+`.env` and every `${VAR}` in the file, less what any shell needs), for a scheduled command not to get.
 
 A new top-level section must also be classified in `RELOAD_KIND` (`daemon/config-reload.ts`):
 applied live, or reported as needing a restart. It is a `satisfies Record` over the schema's keys,

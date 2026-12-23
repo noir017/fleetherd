@@ -211,6 +211,10 @@ before. It can still list, pause, run and delete a task that runs on the gateway
 change its time, name, notifications, priority and tags, but not the command, its directory or its
 machine.
 
+A command on the gateway's machine gets the gateway's environment without its secrets: the variables
+in `<configDir>/.env` and those `config.yaml` refers to as `${VAR}` are left out. A command that needs
+a secret reads it itself, from a file or a password store.
+
 On the web UI, the clock in the right activity bar (opened with the button at the top-right corner
 of the editor area) opens **Scheduled** in the side bar on the right,
 beside the topic list, and the same clock closes it; on a phone the right side opens from the toggle

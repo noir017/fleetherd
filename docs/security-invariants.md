@@ -98,6 +98,15 @@ command, its directory and its machine alone passes, so such an agent can still 
 notifications of a task that runs here. The web UI's task page is a person and is not checked. Do not
 add another way to write a task, or to start a command here, that skips it.
 
+**And it is not handed the gateway's secrets** (`daemon/shell-run.ts` commandEnv, since 2026-12-23).
+A scheduled command that runs here gets the gateway's environment without every variable written in
+`<configDir>/.env` and every one `config.yaml` refers to as `${VAR}` (`config/env-expand.ts`
+secretEnvNames, renewed by each `/reload`): its output goes to a chat, and `env` in a script would
+have posted the bot tokens there. What a shell needs to work at all (`PATH`, `HOME`, the locale, the
+proxy variables: `PLAIN_ENV`) stays even where the config refers to it, and so does everything else
+the operator exported. It keeps secrets out of output and logs; it is not a wall around them, since a
+command running as the gateway's user can still read its files.
+
 ## 6. Sub-agents and the Start card
 
 **No sub-agent starts without the person — unless the operator lowered the gate.**

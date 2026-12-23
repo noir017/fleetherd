@@ -33,6 +33,12 @@ describe('expandEnvVars', () => {
     expect(expandEnvVars('keep $${NOT_SET} as-is', env)).toBe('keep ${NOT_SET} as-is');
   });
 
+  it('collects the names it refers to, an escaped one not among them', () => {
+    const named = new Set<string>();
+    expandEnvVars({ a: '${DISCORD_TOKEN}', b: ['x${EMPTY}', 'keep $${NOT_SET}'] }, env, named);
+    expect([...named]).toEqual(['DISCORD_TOKEN', 'EMPTY']);
+  });
+
   it('lowercase / malformed references are left untouched (only ${UPPER_CASE} is a reference)', () => {
     expect(expandEnvVars('${lower} $NOPE {X}', env)).toBe('${lower} $NOPE {X}');
   });

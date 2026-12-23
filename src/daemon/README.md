@@ -712,7 +712,8 @@ What each piece is shaped by, one line each:
   the task is re-read after the one `await` (the model list): a run that finished meanwhile, or a
   delete, is reported rather than overwritten, and `Scheduler.update` refuses an id that is gone.
 - **A bash run is not an agent**: `bash -lc` in its own process group (killed whole on timeout — `a |
-  b` forks), the daemon's environment minus the reverse-command token, a 16 KB tail kept for the chat
+  b` forks), the daemon's environment minus the reverse-command token and the variables its config
+  takes secrets from (`secretEnvNames`, security invariant 5), a 16 KB tail kept for the chat
   and the full output in `<configDir>/schedule-runs/<id>/` (20 per task). Longer than 3000 characters
   inline, the log is attached.
 - **Every run speaks first, and a run that did not deliver speaks too.** A notice before an agent

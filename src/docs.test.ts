@@ -28,6 +28,7 @@ const GUARDS: Readonly<Record<number, readonly string[]>> = {
     'src/daemon/relay.ts',
     'src/daemon/skills-repo.ts',
     'src/daemon/schedule-service.ts',
+    'src/daemon/shell-run.ts',
   ],
   6: ['src/daemon/delegation.ts'],
   7: ['src/platform/webui/webpush.ts'],
