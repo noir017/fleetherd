@@ -57,9 +57,7 @@ export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesCo
   const doc = opts.doc ?? document;
   const listeners = new DisposableStore();
   const lift = listeners.add(new LiftClick(doc));
-  let openId: string | null = null;
-  let openWrap: HTMLElement | null = null;
-  let openRow: HTMLElement | null = null;
+  let open: Pick<ActiveTrack, 'topicId' | 'wrap' | 'row'> | null = null;
   let active: ActiveTrack | null = null;
   let suppressClickUntil = 0;
 
@@ -70,12 +68,8 @@ export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesCo
   };
 
   const closeAll = (): void => {
-    if (openWrap && openRow) {
-      setRowOffset(openRow, openWrap, 0, true);
-    }
-    openId = null;
-    openWrap = null;
-    openRow = null;
+    if (open) setRowOffset(open.row, open.wrap, 0, true);
+    open = null;
   };
 
   const suppressNextClick = (): void => {
@@ -92,16 +86,10 @@ export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesCo
     suppressNextClick();
     if (!cancelled && track.currentOffset <= -SWIPE_SNAP_PX) {
       setRowOffset(track.row, track.wrap, -SWIPE_ACTION_WIDTH, true);
-      openId = track.topicId;
-      openWrap = track.wrap;
-      openRow = track.row;
+      open = track;
     } else {
       setRowOffset(track.row, track.wrap, 0, true);
-      if (openId === track.topicId) {
-        openId = null;
-        openWrap = null;
-        openRow = null;
-      }
+      if (open?.topicId === track.topicId) open = null;
     }
   };
 
@@ -126,9 +114,9 @@ export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesCo
     }
     const topicId = row.getAttribute('data-topic');
     if (!topicId) return;
-    if (openId && openId !== topicId) closeAll();
+    if (open && open.topicId !== topicId) closeAll();
 
-    const baseOffset = openId === topicId ? -SWIPE_ACTION_WIDTH : 0;
+    const baseOffset = open ? -SWIPE_ACTION_WIDTH : 0;
     const track: ActiveTrack = {
       pointerId: e.pointerId,
       topicId,
@@ -185,14 +173,14 @@ export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesCo
   listeners.add(addDisposableListener(doc, 'pointercancel', onPointerEnd));
   listeners.add(
     addDisposableListener(opts.container, 'scroll', () => {
-      if (openId) closeAll();
+      if (open) closeAll();
     }),
   );
 
   return {
     closeAll,
     endPress,
-    getOpenId: () => openId,
+    getOpenId: () => open?.topicId ?? null,
     consumeSuppressedClick: () => {
       if (Date.now() <= suppressClickUntil) {
         suppressClickUntil = 0;
