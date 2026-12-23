@@ -282,8 +282,8 @@ agent card has the gateway list the agents and their folders again now (and forg
 page had), and the one on the folder card lists that folder again.
 
 **Stopping it.** While a reply is streaming, **Stop** beside Send ends the turn
-(`/stop`) — and the same goes for an agent reporting back on background work after
-its turn ended, which the topic shows as running too. While an agent process is up
+(`/stop`) — and the same goes for an agent that goes on by itself when background work ends
+after its turn: the topic shows as running from then on, before it says anything. While an agent process is up
 behind the topic, the power button beside its title ends the process (`/kill`) — the
 conversation is kept, and the next message picks up where it left off. Both simply
 send the command, so a draft in the composer is left where it is.
