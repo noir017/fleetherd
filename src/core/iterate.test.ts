@@ -859,8 +859,14 @@ describe('jobs that come to nothing', () => {
     l.after(ITERATE.noneMs[0]).send({ type: 'next', gen: l.it.gen });
     told(rejected(l));
     expect(l.it.fruitless).toBe(2);
-    again().finish();
-    expect(l.it.fruitless).toBeUndefined();
+    again();
+    // Merged, or on the shelf for the person to see to, it got through.
+    for (const result of [{ kind: 'landed', sha: 'm1' }, { kind: 'ready' }, { kind: 'blocked', note: 'the project is not clean' }] as const) {
+      const one = new Loop(structuredClone({ ...l.it, fruitless: 2 }));
+      one.now = l.now;
+      one.picks().prepared().commits().judged('pass').merged(result);
+      expect([result.kind, one.it.fruitless]).toEqual([result.kind, undefined]);
+    }
   });
 
   it('are waited out no longer once the person says something, or says to go on', () => {
