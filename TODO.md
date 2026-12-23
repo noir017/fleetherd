@@ -20,7 +20,7 @@
     - `ask-timeout.test.ts` 四个用例：失败的 run 共 26 个（14 次终红 + 12 次重跑前首次失败），其中 23 个在 build.yml。**12-23 已修**，见下。
     - `satori-core`「warn 被调用 2 次」：12-09。
     - `agent-acp-pump.test.ts` 的 QUEUED_BEHIND 仍对着父进程的真计时器，改成用 `AcpFactoryOptions.clock`。
-    - `history-record.test.ts`「records attachment names, never their contents」：本地跑偶发失败（`store.list({days:30})` 为空），CI 上还没出现过。
+    - `history-record.test.ts`「records attachment names, never their contents」：本地跑偶发失败（`store.list({days:30})` 为空），CI 上还没出现过。**12-23 已修**：附件要先真查一次 DNS，固定等 80 ms 不够，改成等记录出现；6 个满载进程下旧写法 20 次挂 7 次，新写法 30 次全过。
 
     出处：2026-12-12 项目盘点（CI 失败日志）；acp-pump 这条原记在仓库外的旧 backlog。
 
