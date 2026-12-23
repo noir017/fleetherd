@@ -17,6 +17,7 @@ describe('features/topics title', () => {
     expect(runTitleParts('⏰ Market watch · 2026-12-09')).toEqual({ name: 'Market watch', scheduled: true });
     expect(runTitleParts('⏰ A · B · 2026-12-09 08:00')).toEqual({ name: 'A · B', clock: '08:00', scheduled: true });
     expect(runTitleParts('⏰ renamed by hand')).toEqual({ name: 'renamed by hand', scheduled: true });
+    expect(runTitleParts('⏰ A · B · 提醒')).toEqual({ name: 'A · B · 提醒', note: '提醒', scheduled: true });
     expect(runTitleParts('ordinary · 2026-12-09')).toEqual({ name: 'ordinary · 2026-12-09', scheduled: false });
   });
 });

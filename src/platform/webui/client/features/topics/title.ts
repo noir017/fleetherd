@@ -2,7 +2,8 @@ import { icon } from '../../../icons.js';
 import { text } from '../../services/api.js';
 
 // Cross-file contract: daemon/schedule-service.ts names a run's topic `⏰ <task> · <YYYY-MM-DD[ HH:MM[:SS]]>`
-// (formatInZone / formatDay), and the conversation registry puts `[agent] ` in front of it.
+// (formatInZone / formatDay), and the conversation registry puts `[agent] ` in front of it. The topic a
+// task's alerts go to is `⏰ <task> · <word>` (`schedule.alertTopic`, daemon/schedule-outbox.ts).
 const CLOCK_LEAD = /^⏰️?\s*/;
 const RUN_STAMP = /\s+·\s+(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2})(?::\d{2})?)?$/;
 
@@ -26,6 +27,8 @@ export interface RunTitle {
   readonly name: string;
   /** `HH:MM` of the run, when the title carries one (a daily session's carries only the day). */
   readonly clock?: string;
+  /** The last part of a title that carries no run's time: what the task's alert topic is called there. */
+  readonly note?: string;
   readonly scheduled: boolean;
 }
 
@@ -38,7 +41,10 @@ export function runTitleParts(title: string): RunTitle {
   if (!lead) return { name: title, scheduled: false };
   const rest = title.slice(lead[0].length);
   const stamp = RUN_STAMP.exec(rest);
-  if (!stamp) return { name: rest, scheduled: true };
+  if (!stamp) {
+    const cut = rest.lastIndexOf(' · ');
+    return { name: rest, scheduled: true, ...(cut > 0 ? { note: rest.slice(cut + 3) } : {}) };
+  }
   const name = rest.slice(0, stamp.index);
   return stamp[4] !== undefined
     ? { name, clock: `${stamp[4]}:${stamp[5]}`, scheduled: true }

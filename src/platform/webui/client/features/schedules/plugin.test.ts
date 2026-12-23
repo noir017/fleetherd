@@ -600,6 +600,7 @@ describe('features/schedules plugin', () => {
         line: 'Behind plan by 12k: buy today',
         outcome: { kind: 'done', at: at + 10, line: 'Behind plan by 12k: buy today' },
       },
+      { id: 'r-hi-alerts', title: '⏰ holdings · alerts', lastAt: at - 10, scheduled: true, task: 'hi' },
       { id: 'r-hi-1', title: '[coder] ⏰ holdings · 2023-11-13', lastAt: at - 86_400_000, scheduled: true, task: 'hi' },
     ] as unknown as TopicInfo[];
     const { registry, events, manager } = makeHarness({
@@ -618,7 +619,7 @@ describe('features/schedules plugin', () => {
       // Highest priority first; the bash task below 0 waits in the folded group at the bottom.
       expect(heads()).toEqual(['task:hi', 'task:mid', 'low']);
       const hi = view.element.querySelector<HTMLElement>('[data-sgroup="task:hi"]')!;
-      expect(hi.querySelector('.sess-group-count')?.textContent).toBe('2');
+      expect(hi.querySelector('.sess-group-count')?.textContent).toBe('3');
       expect(hi.querySelector('.sched-prio.up')?.textContent).toBe('2');
       // Folded, a task's head says what its latest run came to.
       expect(hi.querySelector('.sess-task-line')?.textContent).toBe('Behind plan by 12k: buy today');
@@ -629,11 +630,11 @@ describe('features/schedules plugin', () => {
       expect(low.textContent).toContain('1 task');
       expect(view.element.querySelector('[data-sgroup="task:log"]')).toBeNull();
 
-      // Opened, each run is headed by its day, with what it came to under it.
+      // Opened, each run is headed by its day, with what it came to under it; the task's alerts say what they are.
       hi.click();
       const rows = Array.from(view.element.querySelectorAll<HTMLElement>('[data-sess-task="task:hi"] .wb-topic-row'));
-      expect(rows.map((r) => r.getAttribute('data-topic'))).toEqual(['r-hi-2', 'r-hi-1']);
-      expect(rows[0]!.querySelector('.topic-title')?.textContent).toBe('Today');
+      expect(rows.map((r) => r.getAttribute('data-topic'))).toEqual(['r-hi-2', 'r-hi-alerts', 'r-hi-1']);
+      expect(rows.map((r) => r.querySelector('.topic-title')?.textContent)).toEqual(['Today', 'alerts', 'Yesterday']);
       expect(rows[0]!.querySelector('.topic-outcome')?.textContent).toBe('Behind plan by 12k: buy today');
       low.click();
       expect(heads()).toEqual(['task:hi', 'task:mid', 'low', 'task:log']);
@@ -652,7 +653,9 @@ describe('features/schedules plugin', () => {
       // By day, the same order inside each day.
       view.element.querySelector<HTMLButtonElement>('.fh-schedules-sess-mode [data-seg-value="day"]')!.click();
       const today = Array.from(view.element.querySelectorAll<HTMLElement>('.sess-group')[0]!.querySelectorAll('.wb-topic-row[data-topic]'));
-      expect(today.map((r) => r.getAttribute('data-topic'))).toEqual(['r-hi-2', 'r-mid', 'r-log']);
+      expect(today.map((r) => r.getAttribute('data-topic'))).toEqual(['r-hi-2', 'r-hi-alerts', 'r-mid', 'r-log']);
+      // There the task is not the heading, so the row keeps both parts of the title.
+      expect(today[1]!.querySelector('.topic-title')?.textContent).toContain('holdings · alerts');
     } finally {
       view.dispose();
       manager.dispose();

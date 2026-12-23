@@ -138,7 +138,10 @@ function taskGroupHtml(g: TaskSessionGroup, input: SessionListInput): TemplateRe
   const id = `sess-t-${g.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   const line = conclusionOf(latest, g.bash);
   const rows = open
-    ? rowsHtml(roots, input, (t) => ({ label: formatDayLabel(t.lastAt || 0, input.nowMs), outcome: { agent: false, empty: bashNote(g.bash) } }))
+    ? rowsHtml(roots, input, (t) => ({
+        label: runTitleParts(splitTitle(t.title || '').rest).note ?? formatDayLabel(t.lastAt || 0, input.nowMs),
+        outcome: { agent: false, empty: bashNote(g.bash) },
+      }))
     : '';
   return html`<div class="sess-group sess-task-group" data-sess-task=${g.key}>
     <button
