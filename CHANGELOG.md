@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.107.0] - 2026-12-23
+
 ### Fixed
 
 - **A subagent that is gone no longer reads Running.** The page took a subagent's card without an end
