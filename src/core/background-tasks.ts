@@ -193,7 +193,7 @@ function isTerminal(state: BackgroundTaskState): boolean {
 export interface BackgroundTaskBoardSnapshot {
   live: BackgroundTaskEntry[];
   ended: BackgroundTaskEntry[];
-  /** Absent when there was none, and from a gateway that did not know of it. */
+  /** Absent when there was none, and from 3.105.0 or before, which had it in `live` as a task. */
   ownTurn?: string;
 }
 
@@ -263,12 +263,14 @@ export class BackgroundTaskBoard {
   }
 
   private spawned(ev: Extract<AsyncTaskEvent, { kind: 'spawned' }>, now: number, command: string | undefined): boolean {
-    if (this.live.has(ev.id) || this.ended.has(ev.id)) return false;
+    const kind = taskKindOf(ev.taskType);
+    // A subagent that ended can be set going again under its id (Claude Code's SendMessage); nothing else can.
+    if (this.live.has(ev.id) || (this.ended.has(ev.id) && kind !== 'agent')) return false;
+    this.ended.delete(ev.id);
     if (this.live.size >= MAX_LIVE_TASKS) {
       const oldest = this.live.keys().next().value;
       if (oldest !== undefined) this.live.delete(oldest);
     }
-    const kind = taskKindOf(ev.taskType);
     this.live.set(ev.id, {
       task: {
         id: ev.id,
@@ -384,6 +386,13 @@ export class BackgroundTaskBoard {
   /** Live tasks, paused ones included. */
   running(): number {
     return this.live.size;
+  }
+
+  /** Live subagents of the harness's own. */
+  agents(): number {
+    let n = 0;
+    for (const e of this.live.values()) if (e.task.kind === 'agent') n++;
+    return n;
   }
 
   /** Live tasks the agent is waiting on (holdsWork). */

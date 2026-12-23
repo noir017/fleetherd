@@ -120,7 +120,11 @@ function optional<K extends string>(u: Record<string, unknown>, key: K): Partial
 /** The event the relay stamped on an update, if it is one. In-process data, still checked like wire data. */
 export function readAsyncTaskStamp(update: SessionUpdate): AsyncTaskEvent | undefined {
   if (update.sessionUpdate !== 'session_info_update') return undefined;
-  const ev = isRecord(update._meta) ? update._meta[STAMP_KEY] : undefined;
+  return asAsyncTaskEvent(isRecord(update._meta) ? update._meta[STAMP_KEY] : undefined);
+}
+
+/** A stamped event read back, or undefined when it is not one. */
+export function asAsyncTaskEvent(ev: unknown): AsyncTaskEvent | undefined {
   if (!isRecord(ev) || typeof ev.id !== 'string') return undefined;
   return ev.kind === 'spawned' || ev.kind === 'progress' || ev.kind === 'state' ? (ev as AsyncTaskEvent) : undefined;
 }

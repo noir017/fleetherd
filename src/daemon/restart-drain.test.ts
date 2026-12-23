@@ -122,6 +122,8 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
   const unprompted = new Set<string>();
   /** Conversations whose unprompted turn a restart let go of (letGoOfTurnStart). */
   const letGo: string[] = [];
+  /** Conversations whose agent was redefined while its turn ran on (AgentSession.runsOldDefinition). */
+  const outdated = new Set<string>();
   const sessions = new Map<string, AgentSession>();
   const factory: AgentFactory = {
     getOrCreate(conversationId) {
@@ -149,6 +151,7 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
           survivesRestart: () => [...survivors].some((c) => conversationId.includes(c)),
           turnSurvivesRestart: () => [...midTurn].some((c) => conversationId.includes(c)),
           takesOverTurn: () => takenOver.has(conversationId),
+          runsOldDefinition: () => [...outdated].some((c) => conversationId.includes(c)),
           turnNotStarted: () => [...unprompted].some((c) => conversationId.includes(c)),
           letGoOfTurnStart: () => {
             letGo.push(conversationId);
@@ -164,11 +167,11 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
     dispose: (id) => void sessions.delete(id),
     handOver: (id) => {
       const inTurn = [...midTurn].some((c) => id.includes(c));
-      return { hostId: 'h', childId: 'c', def: 'd', state: {}, ...(inTurn ? { inTurn: true, flushed: Promise.resolve() } : {}) };
+      return { hostId: 'h', childId: 'c', def: 'd', state: { inTurn }, ...(inTurn ? { inTurn: true, flushed: Promise.resolve() } : {}) };
     },
-    takeBack: (id) => {
+    takeBack: (id, _agent, handed) => {
       factory.getOrCreate(id, 'cc');
-      takenOver.add(id);
+      if (handed.state['inTurn'] === true) takenOver.add(id);
       return true;
     },
   };
@@ -208,7 +211,8 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
     await settle();
   };
   const said = (channel: string): string[] => sent.filter((s) => s.channel === channel).map((s) => s.text);
-  return { reg, send, finish, prompts, steered, said, background, alone, tasks, survivors, midTurn, unprompted, letGo };
+  const alive = (channel: string): boolean => [...sessions.keys()].some((id) => id.includes(channel));
+  return { reg, send, finish, prompts, steered, said, background, alone, tasks, survivors, midTurn, unprompted, letGo, outdated, alive };
 }
 
 describe('while the gateway waits to restart', () => {
@@ -283,10 +287,12 @@ describe('while the gateway waits to restart', () => {
     board.apply({ kind: 'state', id: 'timer', state: 'completed' }, 1);
     expect(r.reg.turnsInProgress()).toBe(0);
 
-    spawn('flow', 'workflow');
-    expect(r.reg.turnsInProgress()).toBe(1);
-    board.apply({ kind: 'state', id: 'flow', state: 'stopped' }, 2);
-    expect(r.reg.turnsInProgress()).toBe(0);
+    for (const [id, type] of [['flow', 'workflow'], ['a1', 'agent']] as const) {
+      spawn(id, type);
+      expect(r.reg.turnsInProgress()).toBe(1);
+      board.apply({ kind: 'state', id, state: 'stopped' }, 2);
+      expect(r.reg.turnsInProgress()).toBe(0);
+    }
   });
 
   it('does not wait on the tasks of an agent the restart hands over, only on what it shows', async () => {
@@ -395,6 +401,34 @@ describe('while the gateway waits to restart', () => {
     expect(next.reg.resumeTakenOverTurns()).toBe(1);
     await settle();
     expect(next.prompts).toEqual(['<carried on>']);
+  });
+
+  it('ends an agent redefined meanwhile only once its turn and its subagents are done', async () => {
+    const store = new ConversationStore(join(mkdtempSync(join(tmpdir(), 'drain-')), 'conversations.json'));
+    const r = rig(undefined, store);
+    for (const c of ['old', 'same']) {
+      await r.send(c, 'a long job');
+      r.midTurn.add(c);
+    }
+    const { handed, flushed } = r.reg.handOver();
+    await flushed;
+
+    const next = rig(undefined, store);
+    next.outdated.add('old');
+    const board = new BackgroundTaskBoard();
+    next.tasks.set('old', board);
+    board.apply({ kind: 'spawned', id: 'a1', name: 'worker', taskType: 'agent', description: 'worker', canStop: false }, 0);
+    next.reg.takeBack(JSON.parse(JSON.stringify(handed)) as typeof handed);
+    next.reg.resumeTakenOverTurns();
+    await settle();
+    await next.finish('old');
+    await next.finish('same');
+    expect([next.alive('old'), next.alive('same')]).toEqual([true, true]);
+
+    board.apply({ kind: 'state', id: 'a1', state: 'completed' }, 1);
+    await next.send('old', 'and now?');
+    await next.finish('old');
+    expect([next.alive('old'), next.alive('same')]).toEqual([false, true]);
   });
 
   it('picks a connect agent\'s cut-off turn up again by itself in a fresh process, with no Reconnect notice', async () => {

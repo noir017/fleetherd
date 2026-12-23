@@ -298,15 +298,17 @@ describe('/rewind and /fork <N>', () => {
       withSubs.cleanup();
     }
 
-    const alone = setup({ harness: 'claude', platform: 'tg', workingAlone: true });
-    try {
-      alone.seedTurns(true);
-      alone.agents.getOrCreate(alone.key, 'a1');
-      await alone.send('/rewind 2');
-      expect(alone.rewindCalls).toEqual([]);
-      expect(alone.sent.join('\n')).toContain('后台任务');
-    } finally {
-      alone.cleanup();
+    for (const atWork of [{ workingAlone: true }]) {
+      const busy = setup({ harness: 'claude', platform: 'tg', ...atWork });
+      try {
+        busy.seedTurns(true);
+        busy.agents.getOrCreate(busy.key, 'a1');
+        await busy.send('/rewind 2');
+        expect(busy.rewindCalls).toEqual([]);
+        expect(busy.sent.join('\n')).toContain('后台任务');
+      } finally {
+        busy.cleanup();
+      }
     }
 
     const preUpgrade = setup({ harness: 'claude', platform: 'tg' });

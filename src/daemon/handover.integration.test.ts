@@ -235,7 +235,40 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     }
   }, 60_000);
 
-  it('does not take back an agent redefined in between; the next message starts it again', async () => {
+  it('lets an agent redefined in between finish its turn, and still knows it runs the old definition', async () => {
+    const { pid, agent, hosts } = await midTurn(config(), 1500, 'SUBAGENTS');
+    const ends: unknown[] = [];
+    const { s2, text, next } = await takeOver(config({ CHANGED: '1' }), agent, hosts, { onSubagentEnd: (parent, ok) => ends.push([parent, ok]) });
+    expect(text).toBe('part2');
+    expect(ends).toEqual([['call-B', true], ['A', true]]);
+    expect(s2.runsOldDefinition?.()).toBe(true);
+    expect(await turn(s2, 'after')).toContain(`pid=${pid} `);
+    // Another restart must not take the new definition for the one its process was started by.
+    expect(next.handOver!('conv#1')!.def).toBe(agent.def);
+  }, 60_000);
+
+  it('does not take back a turn whose process the new definition would cut off from its relay', async () => {
+    const relayed = (upstream: string): Config => config({ FAKE_API: upstream }, { quotaAccountHeader: { header: 'x-account', env: 'FAKE_API' } });
+    const { agent, hosts } = await midTurn(relayed('http://127.0.0.1:9'), 1500);
+    const next = gateway(relayed('http://127.0.0.1:10'), hosts);
+    expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(false);
+  }, 60_000);
+
+  it('takes back an agent from a gateway that said nothing of folded prompts or of a turn of its own (3.105.0)', async () => {
+    const cfg = config({ CLAUDE_ADAPTER: '0.119.2' });
+    const { pid, agent, hosts } = await firstProcess(cfg);
+    delete agent.state['settlesFolded'];
+    expect(agent.state['tasks']).not.toHaveProperty('ownTurn');
+    const next = gateway(cfg, hosts);
+    expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(true);
+    const s2 = next.peek('conv#1')!;
+    sessions.push(s2);
+    remoteHosts.endUntaken();
+    expect(s2.workingAlone?.()).toBe(false);
+    expect(await turn(s2, 'hello again')).toContain(`pid=${pid} `);
+  }, 60_000);
+
+  it('does not take back an idle agent redefined in between; the next message starts it again', async () => {
     const { pid, agent, hosts } = await firstProcess(config());
 
     const cfg = config({ CHANGED: '1' });
@@ -281,7 +314,7 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     remoteHosts.endUntaken();
     const c2 = collector();
     await s2.runTurn({ sessionToken: 'tok', prompt: '', reconnect: true }, { ...c2.handlers, ...more });
-    return { s2, text: c2.text() };
+    return { s2, text: c2.text(), next };
   }
 
   it('hands a turn in progress over: the next process shows the rest and ends it on its answer', async () => {

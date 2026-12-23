@@ -762,7 +762,9 @@ export function watchForFoldedPrompt(
   conversationId: string,
   turnTimeoutMs: number,
   state: TurnState,
-  isAwaitingUser: () => boolean
+  isAwaitingUser: () => boolean,
+  /** The adapter holds a turn open while a subagent it started runs: that is no folded prompt. */
+  subagentsRunning: () => boolean = () => false
 ): {
   /** Feed every update the turn receives once its prompt is out. */
   observe: (update: SessionUpdate) => void;
@@ -788,6 +790,10 @@ export function watchForFoldedPrompt(
       console.log(
         `[acp] ${conversationId}: a ${origin} cycle ended with a tool call still open; leaving this turn to the watchdog`
       );
+      return;
+    }
+    if (subagentsRunning()) {
+      timer = setTimeout(() => decide(origin), graceMs);
       return;
     }
     console.log(

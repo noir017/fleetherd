@@ -283,7 +283,7 @@ class SubagentTray implements SubagentTrayController {
     const head = this.head;
     if (!head) return;
     const icons = this.deps.getIcons();
-    const tasks = all.filter((e) => e.type === 'task').length;
+    const tasks = all.filter((e) => e.type === 'task' && e.task.kind !== 'agent').length;
     const running = all.filter((e) => (e.type === 'sub' ? e.row.p.st === 'run' : isLive(e.task))).length;
     const label =
       tasks === 0
@@ -338,7 +338,7 @@ class SubagentTray implements SubagentTrayController {
     const icons = this.deps.getIcons();
     const button =
       `<button type="button" class="sa-h" data-sat="${text(e.key)}" aria-expanded="${opened}">` +
-      `${subagentHead(e.row.p, icons, e.task ? this.taskMeta(e.task) : '')}${icons.icon.chevronDown ?? ''}</button>`;
+      `${subagentHead(e.row.p, icons, e.task ? this.taskMeta(e.task, e.row.p.dur !== '') : '')}${icons.icon.chevronDown ?? ''}</button>`;
     const stop = e.task ? this.stopButton(e.task) : '';
     return (stop ? `<div class="bt-row">${button}${stop}</div>` : button) + (opened ? foldLines(e.key, e.row.p.body, this.lines) : '');
   }
@@ -347,7 +347,7 @@ class SubagentTray implements SubagentTrayController {
     const icons = this.deps.getIcons();
     const label = task.description || task.name;
     const state = isLive(task)
-      ? `<span class="sa-spin"></span>${text(tr(task.holds ? 'bgtasks.waiting' : 'bgtasks.runningState'))}`
+      ? `<span class="sa-spin"></span>${text(tr(task.holds && task.kind !== 'agent' ? 'bgtasks.waiting' : 'bgtasks.runningState'))}`
       : task.state === 'completed'
         ? (icons.icon.check ?? '') + text(tr('msg.subagentDone'))
         : task.state === 'failed'
@@ -363,11 +363,12 @@ class SubagentTray implements SubagentTrayController {
   }
 
   /** Elapsed (filled in by tick, so a second passing does not repaint the row), its limit, and tokens. */
-  private taskMeta(task: BackgroundTask): string {
+  private taskMeta(task: BackgroundTask, timed = false): string {
     const end = task.endedAt !== undefined ? ` data-bt-end="${task.endedAt}"` : '';
     const limit = task.limitMs !== undefined && isLive(task) ? ` / ${text(elapsedText(task.limitMs))}` : '';
     const tokens = task.totalTokens ? ` · ${text(tokensText(task.totalTokens))}` : '';
-    return ` · <span class="bt-el" data-bt-since="${task.startedAt}"${end}></span>${limit}${tokens}`;
+    const elapsed = timed ? '' : ` · <span class="bt-el" data-bt-since="${task.startedAt}"${end}></span>${limit}`;
+    return elapsed + tokens;
   }
 
   private stopButton(task: BackgroundTask): string {
