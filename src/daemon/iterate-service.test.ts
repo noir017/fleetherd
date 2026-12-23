@@ -181,7 +181,9 @@ class World {
         (reply) => {
           if (reply === 'stopped') return void this.service.changed(k, 'stopped');
           if (reply) this.replies.set(k, { text: reply, at: this.now });
-          this.outcomes.set(k, { kind: 'done', at: this.now });
+          // As the runner has it: the first line of what was said after the last tool.
+          const line = reply?.split('\n\n').at(-1);
+          this.outcomes.set(k, { kind: 'done', at: this.now, ...(line ? { line } : {}) });
           if (this.hooks) this.service.changed(k);
         },
         (e: Error & { limit?: true }) => {
@@ -794,7 +796,7 @@ describe('the person in its topics', () => {
     await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the worker at work');
     const said = () => w.panel.list().rows[0]!.answered?.line;
     expect(said()).toBeUndefined();
-    w.says('main', 'why this one?', () => 'It loses data.');
+    w.says('main', 'why this one?', () => 'Let me look.\n\nIt loses data.');
     await w.until(() => said() !== undefined, 'the answer on the row');
     expect(said()).toBe('It loses data.');
     const slow = gate();

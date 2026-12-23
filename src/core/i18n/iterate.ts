@@ -81,12 +81,15 @@ const en = {
     'Hand it in:\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
-    'question: what you are least sure of\n' +
+    'question: what you are least sure of; leave this line out when there is nothing\n' +
     'direction:\n' +
     'the whole page\n' +
     'EOF\n' +
     '```\n' +
     'If you cannot run that command, end your reply with a ```iterate ask block holding the same text.\n\n' +
+    'You do not change the project: another agent does that once this has started, and what you edit in {mainDir} is cleared away. When the person talks to you here:\n' +
+    '- something they want done goes on the status page, to be handed out after the start; tell them so\n' +
+    '- something that changes this page: hand the whole page in again, corrected\n\n' +
     'Also say in your reply which commands the project checks itself with (types, lint, tests), one per line, so the person can enter them.',
   'main.draftSaid': 'What the person said about it:\n{words}',
 
@@ -357,12 +360,15 @@ const zhCN: DictOf<typeof en> = {
     '交上来：\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
-    'question: 你最拿不准的是什么\n' +
+    'question: 你最拿不准的是什么；没有就不写这一行\n' +
     'direction:\n' +
     '整页内容\n' +
     'EOF\n' +
     '```\n' +
     '跑不了这个命令，就在回复最后放一个 ```iterate ask 代码块，写同样的内容。\n\n' +
+    '你不改项目：开始以后由另一个 agent 动手，你在 {mainDir} 里的改动会被清掉。人在这里跟你说话时：\n' +
+    '- 他想做的活，记进现状页，开始以后再派出去，并且告诉他\n' +
+    '- 他说的话改变了这一页，就把改好的整页再交一次\n\n' +
     '另外在回复里列出这个项目自己的检查命令（类型、lint、测试），一行一个，方便人填进去。',
   'main.draftSaid': '人对它说过的话：\n{words}',
 

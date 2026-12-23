@@ -443,6 +443,8 @@ export type IterateEvent =
       files?: string[];
       dirty?: string[];
       reply?: string;
+      /** One line of what it came to in the end: `reply` begins with whatever it said on the way there. */
+      line?: string;
       /** Why the block the reply ended with was not taken; the reminder quotes it. */
       refused?: string;
     }
@@ -715,6 +717,8 @@ function takeHandIn(d: Draft, hand: HandIn, evidence: EvidenceFile[]): void {
       if (drafted) {
         setDirection(d, hand.direction!, 'main');
         it.asks = [];
+        // Corrected after what the person said, and nothing left to ask.
+        if (!hand.question) return;
       }
       const ask: IterateAsk = {
         id: ++it.askSeq,
@@ -774,7 +778,7 @@ function heard(d: Draft, ev: Ended): void {
   if (it.talk === undefined || it.talk > at) return;
   delete it.talk;
   if (ev.end.kind === 'failed') it.answered = { at, line: failureLine(ev.end.note), failed: true };
-  else if (ev.end.kind === 'done' && ev.reply?.trim()) it.answered = { at, line: replyLine(ev.reply) ?? '' };
+  else if (ev.end.kind === 'done' && ev.reply?.trim()) it.answered = { at, line: ev.line ?? replyLine(ev.reply) ?? '' };
 }
 
 /** Whether the turn owed was cut short, and with that everything there is to do about its end. */
@@ -1343,7 +1347,7 @@ function read(word: 'next' | 'ask' | 'none', text: string): HandIn | { missing: 
   // The page is last and may hold any heading, so nothing after it is read as a part.
   const f = fieldsOf(text, ['question', 'options', 'direction'], 'direction');
   const question = f.question ?? (f.options === undefined && f.direction === undefined ? text : '');
-  if (!question) return { missing: ['question'] };
+  if (!question && !f.direction) return { missing: ['question'] };
   const options = (f.options ?? '')
     .split('\n')
     .map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)、])\s*/, '').trim())
@@ -1428,7 +1432,12 @@ export function refusalOf(
   if (hand.kind === 'verdict') return verdictRefusal(it, role, hand, ctx);
   if (role !== 'main') return tIterate(locale, 'refuse.role.next');
   if (it.status === 'ended') return tIterate(locale, 'refuse.ended');
-  if (it.status === 'draft') return hand.kind === 'ask' && hand.direction !== undefined ? undefined : tIterate(locale, 'refuse.draft');
+  if (it.status === 'draft' && (hand.kind !== 'ask' || hand.direction === undefined)) return tIterate(locale, 'refuse.draft');
+  // Only a draft of its own needs no question with it: any other page is put to the person.
+  if (hand.kind === 'ask' && !hand.question && (it.status !== 'draft' || (it.direction.text && it.direction.by === 'person'))) {
+    return tIterate(locale, 'refuse.missing', { fields: 'question', example: 'question' });
+  }
+  if (it.status === 'draft') return undefined;
   switch (hand.kind) {
     case 'next':
       return it.item ? tIterate(locale, 'refuse.itemOpen', { n: it.item.n }) : undefined;

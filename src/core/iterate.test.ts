@@ -261,6 +261,10 @@ describe('the main agent hands in nothing', () => {
     expect(l.it.answered).toEqual({ at, line: 'It loses data.' });
     l.after(MIN).send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'Picked the next one.' });
     expect(l.it.answered).toEqual({ at, line: 'It loses data.' });
+    // The turn's own last word, over what it said on the way there.
+    l.send({ type: 'said', role: 'main', text: 'fix the docs' });
+    l.after(MIN).send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'Now the page.\n\nNoted for the first job.', line: 'Noted for the first job.' });
+    expect(l.it.answered?.line).toBe('Noted for the first job.');
   });
 
   it('has answered nothing when it was stopped or said nothing, and says so when it failed', () => {
@@ -925,6 +929,30 @@ describe('a draft', () => {
     l.send({ type: 'clear', atOnce: false }).deliver().send({ type: 'handIn', hand: drafts('two?') });
     expect(l.it).toMatchObject({ direction: { text: 'about two?' }, asks: [{ question: 'two?' }] });
     expect(l.it.asks).toHaveLength(1);
+  });
+
+  it('is corrected after what the person said, with nothing left to ask', () => {
+    const page = (question: string): HandIn => ({ kind: 'ask', question, options: [], direction: `about ${question}` });
+    const l = new Loop(fresh({ direction: undefined })).deliver().send({ type: 'handIn', hand: page('who?') }).send({ type: 'ended', role: 'main', end: { kind: 'done' } });
+    l.send({ type: 'said', role: 'main', text: 'only me; the docs first' });
+    const parsed = parseHandIn(['ask'], 'direction:\nFor one person');
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(refusalOf(l.it, 'main', parsed.hand, { evidence: 0, evidenceDir: '' })).toBeUndefined();
+    l.say.length = 0;
+    l.send({ type: 'handIn', hand: parsed.hand });
+    expect(l.it).toMatchObject({ direction: { text: 'For one person', by: 'main' }, asks: [] });
+    expect(l.say).toEqual([]);
+    // Over a page of the person's own, and once it runs, what is suggested is put to them with a question.
+    l.send({ type: 'direction', text: 'Mine.' });
+    expect(refusalOf(l.it, 'main', parsed.hand, { evidence: 0, evidenceDir: '' })).toContain('question');
+    l.send({ type: 'start' });
+    expect(refusalOf(l.it, 'main', parsed.hand, { evidence: 0, evidenceDir: '' })).toContain('question');
+  });
+
+  it('is told that it changes nothing itself, and what to do with what the person says', () => {
+    const text = messageFor(new Loop(fresh({ direction: undefined })).it, { role: 'main', kind: 'draft' }, CTX);
+    expect(text).toContain('You do not change the project');
+    expect(text).toContain('hand the whole page in again');
   });
 
   it('is not started again after /stop, until /clear asks for it', () => {
