@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **3.103.0 never became `:latest`; this is the same gateway.** A test still looked for the phone rule
+  that hides the token counts in its old wording, so the release was held back.
+
 ## [3.103.0] - 2026-12-23
 
 ### Added
@@ -14,9 +19,9 @@ All notable changes to this project are documented here. The format is based on
   from 369k to 17k, and it looked as if something had been lost. A line now marks the point, on every
   platform, first while it runs and then when it is done; for `claude` with the size before and after.
 - **The web UI's context meter shows where `claude` compacts, and how far that is.** Claude Code
-  compacts at about 367k by default even on a 1M window, which the reading `323k/1M` did not suggest.
-  Once an agent has compacted by itself, the meter marks that point, and from 80% of the way there the
-  strip adds how much is left. The total stays the model's window. See
+  picks the point for each model, and it can be far below the window: one with 1M compacted at 369k,
+  which the reading `323k/1M` did not suggest. Once an agent has compacted by itself on a model, the
+  meter marks that point for it, and from 80% of the way there the strip adds how much is left. The total stays the model's window. See
   [docs/web-ui.md](docs/web-ui.md).
 
 ## [3.102.0] - 2026-12-23

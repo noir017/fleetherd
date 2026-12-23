@@ -699,9 +699,9 @@ describe('webui page: the agent status strip', () => {
   it('drops the token counts on a narrow screen until tapped open', () => {
     const html = renderPage('Chat', false);
     const at = html.indexOf('@media(max-width:640px){');
-    expect(html.slice(at)).toContain('#status:not(.open) .st-x{display:none}');
+    expect(html.slice(at)).toContain('#status:not(.open) :is(.st-x,.st-near){display:none}');
     // …and not on the desktop, where there is room.
-    expect(html.slice(0, at)).not.toContain('.st-x{display:none}');
+    expect(html.slice(0, at)).not.toMatch(/\.st-(x|near)[^{]*\{display:none\}/);
   });
 
   it('shows the permission level behind a shield, and the directory by its last folder', async () => {

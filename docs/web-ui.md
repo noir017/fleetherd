@@ -191,9 +191,9 @@ started, the last one, and how long since it started — and that goes when the 
 harness compacts its context before the window is full, a thin mark on the context meter shows
 where, and the meter turns amber and red against that point rather than the window's end. The
 percentage and the total stay the model's window; from 80% of the way to the mark, the strip adds how
-much is left: **32% 323k/1M compacts in ~44k** (on a phone, tap the readings to see it). For `claude`
-the mark sits where that agent last compacted by itself on that model, so there is none before the
-first time; a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the agent's `env:` below the model's window gives
+much is left: **32% 323k/1M compacts in ~44k** (on a phone, tap the readings to see it). Claude
+Code picks the point for each model and does not report it, so for `claude` the mark sits where that
+agent last compacted by itself on that model, and there is none before the first time; a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the agent's `env:` below the model's window gives
 it from the start, 33k short of that value. agy's meter already ends where it compacts, so its mark
 appears only under a larger `contextWindow`. Only the web UI shows these; a chat platform gets none of
 them.
