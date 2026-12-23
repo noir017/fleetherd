@@ -5,8 +5,29 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Hosts can run a newer Claude adapter.** A host uses whatever `claude-agent-acp` is installed on
+  it, and the gateway only understood 0.81: from 0.82 on the `/goal` banner never appeared and a
+  compaction lost its before and after sizes, and in Auto mode a subagent's own call was drawn as an
+  extra `Task` row. The gateway now reads both. From 0.101 on, new sessions start in Claude Code's Auto
+  mode, which may refuse commands behind a relay; write `permissions: auto` to keep full access.
+  See [docs/agents.md](docs/agents.md#claude-code-claude), also for turning off the request that guesses
+  your next message.
+- **When Claude compacts a session you left idle, the topic says so and stays where it is.** Newer
+  adapters do this by themselves shortly before the prompt cache expires. The line now reads "Context
+  compacted while idle: 260k → 3k". It is not counted as unread and does not move the topic up the
+  list, which any compaction did until now, and it does not set the meter's mark, since it happens at
+  any size. If the agent is ended halfway, the line says the compaction was cancelled instead of
+  reading **Compacting the context…** for good.
+
 ### Fixed
 
+- **A message with many attachments no longer cuts the connection to a newer Claude adapter.** Pictures
+  and files could add up to 47 MB in one message, and newer versions close the connection at 32 MB, so
+  the turn failed. Text, pictures and files now share a limit of 22 MB; what does not fit is still
+  saved and given to the agent by path, and the log names it. That also covers files over 10 MB, which
+  were left out of the message without a word.
 - **"No need to tell me 开工" is no longer read as waiting for your word.** With `decide` words set, a
   reply saying 不用跟我说开工, 无需你回个开工 or 别再跟我说开工 put its topic under **Needs your
   decision**: the check looked for the negation right before the verb, and a word or two between them
