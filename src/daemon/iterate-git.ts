@@ -251,7 +251,8 @@ export interface MergeOptions {
 }
 
 export class IterateCopies {
-  private readonly results = new Map<string, CheckRun>();
+  /** Checks that passed, by commit. Never one that failed: it may have been chance, and would excuse every job after it. */
+  private readonly passed = new Set<string>();
   private seq = 0;
 
   constructor(private readonly o: CopiesOptions) {}
@@ -393,6 +394,8 @@ export class IterateCopies {
     const file = `${this.file(name)}.deps`;
     const had = await this.sh('cat "$1" 2>/dev/null; true', [file], { what: file });
     if (had.trim() === key) return undefined;
+    // Not true from here on until it is done: what breaks off halfway may have deleted what was there.
+    await this.sh('rm -f "$1"', [file], { what: file });
     if (setup) {
       const r = await this.bash(setup, name, signal);
       if (r.exitCode !== 0 || r.timedOut) return { command: setup, ok: false, output: outputOf(r) };
@@ -682,32 +685,39 @@ export class IterateCopies {
     const after = await this.checkAt(merged, o.checks, o);
     if ('setup' in after) {
       // The lock files are part of the change; failing without it too is the machine's trouble, not the job's.
-      const before = await this.checkAt(main, o.checks, o);
-      if ('setup' in before) throw new Error(`the setup command failed: ${before.setup.output}`);
+      await this.checksWithout(main, o.checks, o);
       return { broken: [after.setup], old: [] };
     }
     const failed = after.runs.filter((c) => !c.ok).map((c) => c.command);
     if (!failed.length) return { broken: [], old: [] };
-    const before = await this.checkAt(main, failed, o);
+    const before = await this.checksWithout(main, failed, o);
+    // Once more: a check that only fails now and then is no excuse for the job.
+    const old = before.filter((c) => !c.ok).map((c) => c.command);
+    return judgeChecks(after.runs, old.length ? await this.checksWithout(main, old, o) : before);
+  }
+
+  private async checksWithout(main: string, commands: readonly string[], o: MergeOptions): Promise<CheckRun[]> {
+    const before = await this.checkAt(main, commands, o);
     if ('setup' in before) throw new Error(`the setup command failed: ${before.setup.output}`);
-    return judgeChecks(after.runs, before.runs);
+    return before.runs;
   }
 
   private async checkAt(at: string, commands: readonly string[], o: MergeOptions): Promise<{ runs: CheckRun[] } | { setup: CheckRun }> {
-    const todo = commands.filter((c) => !this.results.has(`${at}\0${c}`));
+    if (this.passed.size > MAX_RESULTS) this.passed.clear();
+    const todo = commands.filter((c) => !this.passed.has(`${at}\0${c}`));
     if (todo.length) {
       await this.wipe('main');
       await this.git('main', ['checkout', '-q', '-f', '--detach', at], { timeoutMs: COPY_MS });
       const setup = await this.dependencies('main', o.setup, o.signal);
       if (setup) return { setup };
     }
+    const failed = new Map<string, CheckRun>();
     for (const command of todo) {
       const r = await this.bash(command, 'main', o.signal);
-      this.results.set(`${at}\0${command}`, { command, ok: r.exitCode === 0 && !r.timedOut, output: outputOf(r) });
+      if (r.exitCode === 0 && !r.timedOut) this.passed.add(`${at}\0${command}`);
+      else failed.set(command, { command, ok: false, output: outputOf(r) });
     }
-    const runs = commands.map((c) => this.results.get(`${at}\0${c}`)!);
-    if (this.results.size > MAX_RESULTS) this.results.clear();
-    return { runs };
+    return { runs: commands.map((command) => failed.get(command) ?? { command, ok: true, output: '' }) };
   }
 
   // ── landing ──

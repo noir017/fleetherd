@@ -415,6 +415,21 @@ describe('a merge that does not go in', () => {
     expect(git(r.dir, 'log', '-1', '--format=%s', 'main')).toBe('first');
   });
 
+  it.each([
+    // It fails with the job and without it, by chance both times: run once more, it is seen for what it is.
+    [2, 'broken'],
+    // Down for longer than that, so it is not held against the job. What it says later is another matter.
+    [3, 'ready'],
+  ])('lets no job through on a check that failed without it once: later ones are held to it (failing %i times by chance)', async (chance, first) => {
+    const r = rig();
+    const runs = path.join(r.root, 'runs');
+    const check = `echo x >> '${runs}'; [ "$(wc -l < '${runs}')" -gt ${chance} ] && test ! -f src/bad.ts`;
+    const o = { checks: [check], lands: () => false };
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'two\n' }), o)).toMatchObject({ kind: first });
+    expect(await r.merge(await r.job(2, { 'src/bad.ts': 'bad\n' }), o)).toMatchObject({ kind: 'broken' });
+    expect(await r.merge(await r.job(3, { 'src/c.ts': 'good\n' }), o)).toEqual({ kind: 'ready' });
+  });
+
   it('asks with the files the merge changes, a moved one by both names', async () => {
     const r = rig();
     const item = await r.job(1, { 'docs/x.md': 'x\n' });
@@ -606,6 +621,18 @@ describe('dependencies', () => {
     expect(await r.merge(job, { checks: ['test -f node_modules.log'], lands: () => false })).toEqual({ kind: 'ready' });
     const bad = await r.job(2, { 'package-lock.json': 'bad' });
     expect(await r.merge(bad, { checks: ['true'] })).toMatchObject({ kind: 'broken' });
+  });
+
+  it('are made again after a setup that broke off halfway: what it left is not taken for what was there before', async () => {
+    // As npm ci does: what is there goes first, and a broken lock file is found out after that.
+    const r = rig({ setup: 'rm -rf deps && grep -q good package-lock.json && echo ok > deps' });
+    fs.writeFileSync(path.join(r.dir, '.gitignore'), 'deps\n');
+    commit(r.dir, { 'package-lock.json': 'good 1' }, 'lock');
+    const o = { checks: ['test -f deps && test ! -f src/bad.ts'], lands: () => false };
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'two\n' }), o)).toEqual({ kind: 'ready' });
+    expect(await r.merge(await r.job(2, { 'package-lock.json': 'bad' }), o)).toMatchObject({ kind: 'broken' });
+    expect(await r.merge(await r.job(3, { 'src/bad.ts': 'bad\n' }), o)).toMatchObject({ kind: 'broken' });
+    expect(await r.merge(await r.job(4, { 'src/c.ts': 'good\n' }), o)).toEqual({ kind: 'ready' });
   });
 });
 
