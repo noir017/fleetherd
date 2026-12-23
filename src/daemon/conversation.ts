@@ -1359,6 +1359,10 @@ export class ConversationRegistry {
       state.lane ??= lane.address;
       state.lanePlatform ??= lane.platformId;
       this.tokens.adopt(id, h.token);
+      if (this.agents.peek(id)?.runsOldDefinition?.() === true) {
+        state.respawnOnIdle = true;
+        console.log(`[handover] ${id}: "${h.agentId}" was redefined; it finishes what it is on, then restarts on its new definition`);
+      }
       this.turns.watchSession(id);
       if (h.inTurn && this.agents.peek(id)?.takesOverTurn?.() === true) {
         // Not a turn the last process never finished (recoverInterruptedTurns): this one goes on.

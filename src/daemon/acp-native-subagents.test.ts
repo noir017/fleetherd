@@ -3,6 +3,7 @@ import type { SessionUpdate, Stream } from '@agentclientprotocol/sdk';
 import { carriedOver, NativeSubagentRelay, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import { translateUpdate, type TurnState } from './agent-acp-translate.js';
 import type { ToolEvent } from '../types.js';
+import { BackgroundTaskBoard, type AsyncTaskEvent } from '../core/background-tasks.js';
 
 type Message = Stream['readable'] extends ReadableStream<infer M> ? M : never;
 
@@ -77,6 +78,13 @@ function relayAll(msgs: readonly Message[]): Message[] {
   return msgs.flatMap((m) => relay.inbound(m) ?? []);
 }
 
+/** What the relayed updates tell the session's board, in order. */
+const tasksIn = (msgs: readonly Message[], relay = new NativeSubagentRelay()): unknown[] =>
+  msgs.flatMap((m) => {
+    const passed = relay.inbound(m);
+    return (passed && readSubagentStamp(updateOf(passed)._meta)?.task) ?? [];
+  });
+
 const sessionOf = (m: Message): unknown => ('method' in m ? (m.params as { sessionId?: unknown }).sessionId : undefined);
 const updateOf = (m: Message): Record<string, unknown> => (m as { params: { update: Record<string, unknown> } }).params.update;
 
@@ -85,7 +93,9 @@ describe('NativeSubagentRelay', () => {
     const out = relayAll(RECORDED);
     expect(out.map(sessionOf).every((s) => s === ROOT)).toBe(true);
     expect(out.map((m) => updateOf(m).sessionUpdate)).toEqual([
+      'session_info_update',
       'tool_call_update',
+      'session_info_update',
       'tool_call',
       'tool_call',
       'agent_message_chunk',
@@ -98,10 +108,10 @@ describe('NativeSubagentRelay', () => {
   });
 
   it('keeps the attribution a subagent’s update carried, and stamps its name beside it', () => {
-    const [, bash] = relayAll(RECORDED);
+    const bash = relayAll(RECORDED).find((m) => updateOf(m).toolCallId === 'toolu_short_bash');
     const meta = updateOf(bash!)._meta as Record<string, unknown>;
     expect(meta.claudeCode).toEqual({ toolName: 'Bash', parentToolUseId: SHORT_CALL });
-    expect(readSubagentStamp(meta)).toEqual({ name: 'short one' });
+    expect(readSubagentStamp(meta)).toMatchObject({ name: 'short one' });
   });
 
   it('turns each subagent’s end into a record naming the call that started it', () => {
@@ -114,12 +124,28 @@ describe('NativeSubagentRelay', () => {
     ]);
   });
 
-  it('drops the end of a subagent that never ran a tool: it has no card', () => {
+  it('names no card in the end of a subagent that never ran a tool', () => {
     const out = relayAll([
       note(ROOT, { sessionUpdate: 'subagent_spawned', subagentSessionId: SHORT, name: 'quiet', capabilities: {} }),
       note(ROOT, { sessionUpdate: 'subagent_state_update', subagentSessionId: SHORT, state: 'completed' }),
     ]);
-    expect(out).toEqual([]);
+    expect(out.map((m) => readSubagentStamp(updateOf(m)._meta)?.ended)).toEqual([undefined, undefined]);
+  });
+
+  it('tells the board of each subagent: its start, the call that started it, and its end', () => {
+    expect(tasksIn(RECORDED)).toEqual([
+      { kind: 'spawned', id: SHORT, name: 'short one', taskType: 'agent', description: 'short one', canStop: false },
+      { kind: 'spawned', id: LONG, name: 'long one', taskType: 'agent', description: 'long one', canStop: false },
+      { kind: 'progress', id: SHORT, toolCallId: SHORT_CALL },
+      { kind: 'progress', id: LONG, toolCallId: LONG_CALL },
+      { kind: 'state', id: SHORT, state: 'completed' },
+      { kind: 'state', id: LONG, state: 'failed' },
+    ]);
+    const endedAs = (state: string) => tasksIn([note(ROOT, { sessionUpdate: 'subagent_state_update', subagentSessionId: SHORT, state })]);
+    // Ends it heard no start of, too: another process may have.
+    expect(endedAs('cancelled')).toEqual([{ kind: 'state', id: SHORT, state: 'stopped' }]);
+    expect(endedAs('disconnected')).toEqual([{ kind: 'state', id: SHORT, state: 'stopped' }]);
+    expect(endedAs('some new word')).toEqual([]);
   });
 
   it('follows a subagent’s own subagent up to the conversation', () => {
@@ -136,9 +162,9 @@ describe('NativeSubagentRelay', () => {
       }),
       note(SHORT, { sessionUpdate: 'subagent_state_update', subagentSessionId: nested, state: 'cancelled' }),
     ]);
-    expect(out.map(sessionOf)).toEqual([ROOT, ROOT]);
-    expect(readSubagentStamp(updateOf(out[0]!)._meta)).toEqual({ name: 'inner' });
-    expect(readSubagentStamp(updateOf(out[1]!)._meta)?.ended).toEqual({ parent: 'inner-call', state: 'cancelled' });
+    expect(out.map(sessionOf)).toEqual([ROOT, ROOT, ROOT, ROOT]);
+    expect(readSubagentStamp(updateOf(out[2]!)._meta)).toMatchObject({ name: 'inner' });
+    expect(readSubagentStamp(updateOf(out[3]!)._meta)?.ended).toEqual({ parent: 'inner-call', state: 'cancelled' });
   });
 
   it('answers a subagent’s permission request as the conversation’s', () => {
@@ -170,7 +196,12 @@ describe('relayNativeSubagents', () => {
     expect(relayed.writable).toBe(writable);
     const got: Message[] = [];
     for await (const m of relayed.readable as unknown as AsyncIterable<Message>) got.push(m);
-    expect(got.map((m) => updateOf(m).sessionUpdate)).toEqual(['tool_call_update', 'tool_call']);
+    expect(got.map((m) => updateOf(m).sessionUpdate)).toEqual([
+      'session_info_update',
+      'tool_call_update',
+      'session_info_update',
+      'tool_call',
+    ]);
   });
 });
 
@@ -392,6 +423,19 @@ describe('a resumed subagent, from its SendMessage to its end', () => {
       ['resume', AGENT, 'resume probe'],
       ['end', AGENT, true, { name: 'resume probe' }],
     ]);
+  });
+
+  it('is one task to the board, whichever run it is on', () => {
+    const board = new BackgroundTaskBoard();
+    const seen = (msgs: readonly Message[], relay: NativeSubagentRelay): Array<[string, string | undefined]> => {
+      for (const ev of tasksIn(msgs, relay)) board.apply(ev as AsyncTaskEvent, 0);
+      const { tasks, settled } = board.view();
+      return [...tasks, ...settled].map((t) => [t.state, t.toolCallId]);
+    };
+    const relay = new NativeSubagentRelay();
+    expect(seen(FIRST, relay)).toEqual([['failed', CALL]]);
+    expect(seen(RESUME, relay)).toEqual([['running', CALL]]);
+    expect(seen(end(`${AGENT}:generation:2`), relay)).toEqual([['completed', CALL]]);
   });
 
   it('keeps its card when only the child process was replaced', () => {

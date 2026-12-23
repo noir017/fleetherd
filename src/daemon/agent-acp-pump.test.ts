@@ -235,7 +235,17 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         notify(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'fold-1', status: 'completed' });
       }
       text(sessionId, 'the bridge is online');
+      if (asked.includes('WITH_SUBAGENT')) notify(sessionId, { sessionUpdate: 'subagent_spawned', subagentSessionId: 'sa1', name: 'third one' });
       autonomousResultUsage(sessionId, 1200);
+      if (asked.includes('WITH_SUBAGENT')) {
+        // Not folded at all: the adapter holds the turn for a subagent still at work (Turn.deferredSettle).
+        setTimeout(() => {
+          notify(sessionId, { sessionUpdate: 'subagent_state_update', subagentSessionId: 'sa1', state: 'completed' });
+          text(sessionId, '. The third report is in');
+          reply(msg.id, { stopReason: 'end_turn' });
+        }, 450);
+        return;
+      }
       if (asked.includes('THINK_AFTER')) {
         // Only thinking after the cycle that swallowed the prompt: still not the prompt's own output.
         const think = (t) => notify(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: t } });
@@ -270,6 +280,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       return;
     }
     if (asked.includes('HANG_SILENT')) return;          // never speaks, never answers
+    if (asked.includes('SUBAGENT_QUIET') || asked.includes('SUBAGENT_LEFT')) {
+      notify(sessionId, { sessionUpdate: 'subagent_spawned', subagentSessionId: 'sa1', name: 'slow one' });
+      if (asked.includes('SUBAGENT_LEFT')) return reply(msg.id, { stopReason: 'end_turn' });
+      setTimeout(() => {
+        notify(sessionId, { sessionUpdate: 'subagent_state_update', subagentSessionId: 'sa1', state: 'completed' });
+        text(sessionId, 'it came back');
+        reply(msg.id, { stopReason: 'end_turn' });
+      }, 500);
+      return;
+    }
     if (asked.includes('STUBBORN')) {
       // A long job on a harness that will not stop for a cancel (see ignoreCancel).
       ignoreCancel = true;
@@ -1061,6 +1081,14 @@ describe('the silence watchdog distinguishes a hang from a long tool call', () =
     ).rejects.toThrow(`sent no update for ${TIMEOUT}ms; treating it as hung`);
   });
 
+  it('does not end the process under a subagent that says nothing while it works', async () => {
+    const { session } = rig({ turnTimeoutMs: TIMEOUT });
+    const turn = collector();
+    await session.runTurn({ prompt: 'SUBAGENT_QUIET', sessionToken: 'tok' }, turn.handlers);
+    expect(turn.turn.join('')).toBe('it came back');
+    expect(session.backgroundTasks?.()).toMatchObject({ tasks: [], settled: [{ id: 'sa1', state: 'completed' }] });
+  });
+
   it('gives a turn with an open tool call more time, then still fails it', async () => {
     const { session } = rig({ turnTimeoutMs: TIMEOUT });
     const started = Date.now();
@@ -1321,6 +1349,16 @@ describe('compaction updates over the wire', () => {
   });
 });
 
+describe('a subagent on the board of background work', () => {
+  it('runs until its process is gone, and is stopped with it', async () => {
+    const { session } = rig();
+    await session.runTurn({ prompt: 'SUBAGENT_LEFT', sessionToken: 'tok' }, collector().handlers);
+    expect(session.backgroundTasks?.()).toMatchObject({ tasks: [{ id: 'sa1', kind: 'agent', name: 'slow one', holds: true }], settled: [] });
+    session.dispose();
+    expect(session.backgroundTasks?.()).toMatchObject({ tasks: [], settled: [{ id: 'sa1', state: 'stopped' }] });
+  });
+});
+
 /**
  * claude-agent-acp #1145: a prompt folded into a cycle Claude Code started on its own is answered
  * but never settled, so `session/prompt` does not return. Before the workaround the watchdog failed
@@ -1378,6 +1416,13 @@ describe('a prompt folded into an autonomous cycle (claude-agent-acp #1145)', ()
     // Its own output cancelled the wait, and it ended on its own stop — all of it in the turn.
     expect(turn.turn.join('')).toBe('background check done. and here is your answer');
     expect(sink.text).toEqual([]);
+  });
+
+  it('does not take a turn held for a running subagent for a folded prompt', async () => {
+    const { session } = rig({ turnTimeoutMs: TIMEOUT });
+    const turn = collector();
+    await session.runTurn({ prompt: 'FOLD_ME WITH_SUBAGENT', sessionToken: 'tok' }, turn.handlers);
+    expect(turn.turn.join('')).toMatch(/the bridge is online\. The third report is in$/);
   });
 
   it('leaves a turn with a tool still open to the watchdog', async () => {
