@@ -12,6 +12,7 @@ import {
   TOOL_SILENCE_FACTOR,
 } from './agent-acp.js';
 import { parseConfig, type Config } from '../config/schema.js';
+import { settlesFoldedPrompts } from './agent-acp-harness.js';
 import type { AgentSession, AgentStreamHandlers } from './agent.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 
@@ -99,7 +100,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   try { msg = JSON.parse(line); } catch { return; }
   if (msg.method === 'initialize') {
     initCaps = msg.params.clientCapabilities;
-    reply(msg.id, { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] });
+    const agentInfo = process.argv[2] ? { name: '@agentclientprotocol/claude-agent-acp', version: process.argv[2] } : undefined;
+    reply(msg.id, { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [], agentInfo });
     return;
   }
   if (msg.method === 'session/new') {
@@ -140,6 +142,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     // two-message replay was always won and a real conversation's was not.
     if (sessionId.includes('long')) {
       for (let i = 0; i < 300; i++) text(sessionId, 'REPLAYED LINE ' + i);
+    }
+    // Its subagents too (0.119.2): whatever is not said to have ended, ended with the process that ran it.
+    if (sessionId.includes('subagents')) {
+      notify(sessionId, { sessionUpdate: 'subagent_spawned', subagentSessionId: 'sa0', name: 'from an earlier process' });
     }
     // A usage-limit failure from the stored history, which the real adapter re-publishes on load.
     if (sessionId.includes('compacted')) {
@@ -235,7 +241,17 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         notify(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'fold-1', status: 'completed' });
       }
       text(sessionId, 'the bridge is online');
+      if (asked.includes('WITH_SUBAGENT')) notify(sessionId, { sessionUpdate: 'subagent_spawned', subagentSessionId: 'sa1', name: 'third one' });
       autonomousResultUsage(sessionId, 1200);
+      if (asked.includes('WITH_SUBAGENT')) {
+        // Not folded at all: the adapter holds the turn for a subagent still at work (Turn.deferredSettle).
+        setTimeout(() => {
+          notify(sessionId, { sessionUpdate: 'subagent_state_update', subagentSessionId: 'sa1', state: 'completed' });
+          text(sessionId, '. The third report is in');
+          reply(msg.id, { stopReason: 'end_turn' });
+        }, 450);
+        return;
+      }
       if (asked.includes('THINK_AFTER')) {
         // Only thinking after the cycle that swallowed the prompt: still not the prompt's own output.
         const think = (t) => notify(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: t } });
@@ -254,7 +270,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         text(sessionId, 'and here is your answer');
         resultUsage(sessionId, 1300);
         reply(msg.id, { stopReason: 'end_turn' });
-      }, 120);
+      }, asked.includes('LATE') ? 1300 : 120);
       return;
     }
     if (asked.includes('NEXT_PROMPT')) {
@@ -270,6 +286,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       return;
     }
     if (asked.includes('HANG_SILENT')) return;          // never speaks, never answers
+    if (asked.includes('SUBAGENT_QUIET') || asked.includes('SUBAGENT_LEFT')) {
+      notify(sessionId, { sessionUpdate: 'subagent_spawned', subagentSessionId: 'sa1', name: 'slow one' });
+      if (asked.includes('SUBAGENT_LEFT')) return reply(msg.id, { stopReason: 'end_turn' });
+      setTimeout(() => {
+        notify(sessionId, { sessionUpdate: 'subagent_state_update', subagentSessionId: 'sa1', state: 'completed' });
+        text(sessionId, 'it came back');
+        reply(msg.id, { stopReason: 'end_turn' });
+      }, 500);
+      return;
+    }
     if (asked.includes('STUBBORN')) {
       // A long job on a harness that will not stop for a cancel (see ignoreCancel).
       ignoreCancel = true;
@@ -431,6 +457,30 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       reply(msg.id, { stopReason: 'end_turn' });
       return;
     }
+    if (asked.includes('GOES_IDLE')) {
+      // The adapter's own /compact, sent between prompts; the person's next prompt queues behind it.
+      text(sessionId, 'done for now');
+      resultUsage(sessionId, 260022);
+      reply(msg.id, { stopReason: 'end_turn' });
+      setTimeout(() => notify(sessionId, { sessionUpdate: 'compaction_update', compactionId: 'idle-1', status: 'in_progress' }), 40);
+      return;
+    }
+    if (asked.includes('BEHIND_COMPACTION')) {
+      setTimeout(() => {
+        const contextCompaction = { version: 1, trigger: 'idle', preTokens: 260022, postTokens: 2533 };
+        notify(sessionId, {
+          sessionUpdate: 'compaction_update',
+          compactionId: 'idle-1',
+          status: 'completed',
+          _meta: { jetbrains: { air: { version: 1, contextCompaction } } },
+        });
+        resultUsage(sessionId, 2533);
+        text(sessionId, 'here is your answer');
+        resultUsage(sessionId, 2600);
+        reply(msg.id, { stopReason: 'end_turn' });
+      }, 60);
+      return;
+    }
     if (asked.includes('ECHO_CAPS')) {
       text(sessionId, initCaps && initCaps._meta ? 'asked for records' : 'did not ask');
       resultUsage(sessionId, 1000);
@@ -555,7 +605,7 @@ afterEach(() => {
   live = undefined;
 });
 
-function rig(opts: { resumeFrom?: string; turnTimeoutMs?: number; clock?: AcpClock } = {}): {
+function rig(opts: { resumeFrom?: string; turnTimeoutMs?: number; clock?: AcpClock; claudeAdapter?: string } = {}): {
   session: AgentSession;
   /** Lets the fake agent take its next paced step (see whenGo). */
   go: (step: number) => void;
@@ -566,7 +616,7 @@ function rig(opts: { resumeFrom?: string; turnTimeoutMs?: number; clock?: AcpClo
 
   const parsed = parseConfig({
     platforms: { discord: { type: 'discord', token: 't' } },
-    agents: [{ id: 'fake', harness: 'custom', command: process.execPath, args: [script], cwd: dir }],
+    agents: [{ id: 'fake', harness: 'custom', command: process.execPath, args: [script, ...(opts.claudeAdapter ? [opts.claudeAdapter] : [])], cwd: dir }],
     routing: { default: 'fake', pipeline: [] },
   });
   // turnTimeoutMs is frozen in EXPERIENCE and deliberately not reachable from config.yaml, so the
@@ -1037,6 +1087,14 @@ describe('the silence watchdog distinguishes a hang from a long tool call', () =
     ).rejects.toThrow(`sent no update for ${TIMEOUT}ms; treating it as hung`);
   });
 
+  it('does not end the process under a subagent that says nothing while it works', async () => {
+    const { session } = rig({ turnTimeoutMs: TIMEOUT });
+    const turn = collector();
+    await session.runTurn({ prompt: 'SUBAGENT_QUIET', sessionToken: 'tok' }, turn.handlers);
+    expect(turn.turn.join('')).toBe('it came back');
+    expect(session.backgroundTasks?.()).toMatchObject({ tasks: [], settled: [{ id: 'sa1', state: 'completed' }] });
+  });
+
   it('gives a turn with an open tool call more time, then still fails it', async () => {
     const { session } = rig({ turnTimeoutMs: TIMEOUT });
     const started = Date.now();
@@ -1239,6 +1297,50 @@ describe('compaction updates over the wire', () => {
     expect(turn.turn.join('')).toBe('before. after.');
   });
 
+  it('takes one the agent starts between turns as no turn, and answers a message sent during it', async () => {
+    const { session } = rig();
+    const seen: string[] = [];
+    let said = '';
+    session.setFollowUpSink?.({
+      handlers: () => ({
+        ...collector().handlers,
+        onText: (d) => void (said += d),
+        onCompaction: (c) => void seen.push(`between turns: ${c.id} ${c.status}`),
+      }),
+      close: () => {},
+    });
+    await session.runTurn({ prompt: 'GOES_IDLE', sessionToken: 'tok' }, collector().handlers);
+    await until(() => seen.length > 0);
+    // Not work in flight: nothing reads as running, and /stop has nothing to stop.
+    expect(session.backgroundActive?.()).toBe(false);
+    expect(session.stopBackground?.()).toBe(false);
+
+    const turn = collector();
+    await session.runTurn({ prompt: 'BEHIND_COMPACTION', sessionToken: 'tok' }, {
+      ...turn.handlers,
+      onCompaction: (c) => void seen.push(`in the turn: ${c.id} ${c.status}`),
+    });
+    expect(turn.turn.join('')).toBe('here is your answer');
+    expect(seen).toEqual(['between turns: idle-1 in_progress', 'in the turn: idle-1 completed']);
+    expect(said).toBe('');
+  });
+
+  it('calls one off when the agent goes away in the middle, and only then', async () => {
+    const seen: string[] = [];
+    const sink = { handlers: () => ({ ...collector().handlers, onCompaction: (c: { status: string }) => void seen.push(c.status) }), close: () => {} };
+    const { session } = rig();
+    session.setFollowUpSink?.(sink);
+    await session.runTurn({ prompt: 'GOES_IDLE', sessionToken: 'tok' }, collector().handlers);
+    await until(() => seen.length > 0);
+    session.dispose();
+    expect(seen).toEqual(['in_progress', 'cancelled']);
+
+    const { session: other } = rig();
+    await other.runTurn({ prompt: 'COMPACTS', sessionToken: 'tok' }, sink.handlers());
+    other.dispose();
+    expect(seen.slice(2)).toEqual(['in_progress', 'completed']);
+  });
+
   it('does not repeat one replayed from the history by session/load', async () => {
     const { session } = rig({ resumeFrom: 'compacted-1' });
     const sink = sinkSpy();
@@ -1250,6 +1352,22 @@ describe('compaction updates over the wire', () => {
     });
     await until(() => sink.text.join('') === BACKGROUND_REPORT);
     expect(seen).toEqual([]);
+  });
+});
+
+describe('a subagent on the board of background work', () => {
+  it('is not one that session/load replays: it would run there for good', async () => {
+    const { session } = rig({ resumeFrom: 'subagents-1' });
+    await session.runTurn({ prompt: 'SUBAGENT_LEFT', sessionToken: 'tok' }, collector().handlers);
+    expect(session.backgroundTasks?.()?.tasks.map((t) => t.id)).toEqual(['sa1']);
+  });
+
+  it('runs until its process is gone, and is stopped with it', async () => {
+    const { session } = rig();
+    await session.runTurn({ prompt: 'SUBAGENT_LEFT', sessionToken: 'tok' }, collector().handlers);
+    expect(session.backgroundTasks?.()).toMatchObject({ tasks: [{ id: 'sa1', kind: 'agent', name: 'slow one', holds: true }], settled: [] });
+    session.dispose();
+    expect(session.backgroundTasks?.()).toMatchObject({ tasks: [], settled: [{ id: 'sa1', state: 'stopped' }] });
   });
 });
 
@@ -1310,6 +1428,32 @@ describe('a prompt folded into an autonomous cycle (claude-agent-acp #1145)', ()
     // Its own output cancelled the wait, and it ended on its own stop — all of it in the turn.
     expect(turn.turn.join('')).toBe('background check done. and here is your answer');
     expect(sink.text).toEqual([]);
+  });
+
+  it('does not take a turn held for a running subagent for a folded prompt', async () => {
+    const { session } = rig({ turnTimeoutMs: TIMEOUT });
+    const turn = collector();
+    await session.runTurn({ prompt: 'FOLD_ME WITH_SUBAGENT', sessionToken: 'tok' }, turn.handlers);
+    expect(turn.turn.join('')).toMatch(/the bridge is online\. The third report is in$/);
+  });
+
+  it('is not guessed at with an adapter that settles such a prompt itself, however late the reply begins', async () => {
+    // Reproduced 2026-12-23 with 0.119.2: the reply began after the grace, so the turn had ended without
+    // it and the answer came as a background update.
+    for (const [claudeAdapter, inTurn] of [['0.119.2', true], ['0.81.2', false]] as const) {
+      const { session } = rig({ turnTimeoutMs: 2000, claudeAdapter });
+      const turn = collector();
+      await session.runTurn({ prompt: 'QUEUED_BEHIND LATE', sessionToken: 'tok' }, turn.handlers);
+      expect(turn.turn.join('').includes('and here is your answer')).toBe(inTurn);
+      session.dispose();
+    }
+  });
+
+  it('is settled by the adapter from 0.97.0 on, as far as its name and version say', () => {
+    const claude = (version?: string): Parameters<typeof settlesFoldedPrompts>[0] => ({ name: '@agentclientprotocol/claude-agent-acp', version });
+    expect(['0.97.0', '0.119.2', '1.0.0'].map((v) => settlesFoldedPrompts(claude(v)))).toEqual([true, true, true]);
+    expect(['0.81.2', '0.96.9', '', 'next'].map((v) => settlesFoldedPrompts(claude(v)))).toEqual([false, false, false, false]);
+    expect([undefined, null, claude(), { name: 'other', version: '9.9.9' }].map(settlesFoldedPrompts)).toEqual([false, false, false, false]);
   });
 
   it('leaves a turn with a tool still open to the watchdog', async () => {

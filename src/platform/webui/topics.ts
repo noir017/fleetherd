@@ -92,7 +92,7 @@ export interface Topic {
    * row without it — and they answer the next message very differently.
    */
   live?: boolean;
-  /** Monotonic count of messages posted into this topic. */
+  /** Monotonic count of the messages posted into this topic that are news (unread.ts). */
   msgCount?: number;
   /**
    * A terminal pane is attached to this topic right now — some page has it open, minimized or

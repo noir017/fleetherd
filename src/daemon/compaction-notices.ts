@@ -2,13 +2,19 @@ import { tRuntime } from '../core/i18n/runtime.js';
 import { formatTokens } from '../core/runtime-footer.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { Locale } from '../core/i18n/index.js';
-import type { ContextCompaction, ConversationAddress, ConversationId, MessageRef } from '../types.js';
+import type { CompactionTokens, ContextCompaction, ConversationAddress, ConversationId, MessageRef } from '../types.js';
 
 /** How much of a failure's reason the line carries. */
 const REASON_MAX = 200;
 
 /** Conversations whose last notice is remembered; only one still being written to needs it. */
 const MAX_REMEMBERED = 200;
+
+const COMPACTED_KEYS = {
+  manual: 'compactedTokens',
+  automatic: 'compactedAutomatically',
+  idle: 'compactedIdle',
+} as const satisfies Record<CompactionTokens['trigger'], string>;
 
 interface Notice {
   compaction: ContextCompaction;
@@ -86,7 +92,7 @@ export function compactionLine(c: ContextCompaction, locale: Locale): string {
     case 'completed': {
       if (c.tokens?.after === undefined) return tRuntime(locale, 'compacted');
       const sizes = { before: formatTokens(c.tokens.before), after: formatTokens(c.tokens.after) };
-      return tRuntime(locale, c.tokens.automatic ? 'compactedAutomatically' : 'compactedTokens', sizes);
+      return tRuntime(locale, COMPACTED_KEYS[c.tokens.trigger], sizes);
     }
     default: {
       const _exhaustive: never = c.status;

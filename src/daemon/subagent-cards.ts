@@ -17,13 +17,13 @@ interface Card {
  * subagents and the main agent's own calls never share a bubble.
  *
  * A card opens with its subagent's first tool, keyed by the call that started it (ToolEvent.parent),
- * or, for a subagent set going again, when it is (its tools are not reported: acp-native-subagents.ts).
+ * or, for a subagent set going again, when it is (its tools may not be reported: acp-native-subagents.ts).
  * It ends — its header takes ✓ or ✗ and how long it ran — when:
  * - the harness says so (claude's native subagent sessions, acp-native-subagents.ts);
  * - the call that started it finishes, for a foreground subagent (that call lasts as long as it);
- * - the render ends, for a background one. claude-agent-acp holds a turn open until the background
- *   subagents it spawned are done (Turn.deferredSettle, 0.81), so the turn's end is theirs;
- * - the render is stopped, with ✗.
+ * - the render ends or is stopped (✗), unless the subagent still runs: then no end is written, and
+ *   the header says nothing either way. Whether it runs is the session's board to say
+ *   (core/background-tasks.ts), here through `runs` and on the web UI through its background tasks.
  * A tool that arrives for a card that has ended opens it again. The cards are per render, so a
  * subagent resumed after its render ended gets a new card in the next one; `make` is handed the
  * card's key so every message of it — that one, and a bubble the card overflowed into — is sent
@@ -34,7 +34,9 @@ export class SubagentCards {
 
   constructor(
     private readonly make: (key: string) => ToolRenderer,
-    private readonly now: () => number
+    private readonly now: () => number,
+    /** Whether the session still counts the subagent this call started as running. */
+    private readonly runs: (parent: string) => boolean = () => false
   ) {}
 
   /** A subagent's tool started (or was reported again). The main agent's own tools are not this class's. */
@@ -62,19 +64,16 @@ export class SubagentCards {
     card.renderer.setHeader(subagentHeader(name), { alone: true });
   }
 
-  /**
-   * The harness said this subagent ended (AgentStreamHandlers.onSubagentEnd). One a previous gateway
-   * process left running (`since`) gets a card here to say so, or its old one would run for good.
-   */
-  onSubagentEnd(parent: string, ok: boolean, run: { name?: string; since?: number } = {}): void {
-    const card = this.cards.get(parent) ?? (run.since !== undefined ? this.open(parent, run.name ?? UNNAMED, run.since) : undefined);
-    if (card && run.name) card.name = run.name;
-    this.end(parent, ok, run.since !== undefined);
+  /** The harness said this subagent ended (AgentStreamHandlers.onSubagentEnd). */
+  onSubagentEnd(parent: string, ok: boolean, name?: string): void {
+    const card = this.cards.get(parent);
+    if (card && name) card.name = name;
+    this.end(parent, ok);
   }
 
-  /** The render is over: every card still open ends with it — ✓ when it ended normally, ✗ when stopped. */
+  /** The render is over, and with it every card still open whose subagent is: ✓, or ✗ when stopped. */
   endAll(ok: boolean): void {
-    for (const id of this.cards.keys()) this.end(id, ok);
+    for (const id of this.cards.keys()) if (!this.runs(id)) this.end(id, ok);
   }
 
   /** Resolve once every card has painted what it has, or `timeoutMs` has passed (ToolRenderer.settle). */
@@ -92,10 +91,10 @@ export class SubagentCards {
     return card;
   }
 
-  private end(id: string, ok: boolean, alone = false): void {
+  private end(id: string, ok: boolean): void {
     const card = this.cards.get(id);
     if (!card || card.ended) return;
     card.ended = true;
-    card.renderer.setHeader(subagentHeader(card.name, { ok, durationMs: this.now() - card.startedAt }), { alone });
+    card.renderer.setHeader(subagentHeader(card.name, { ok, durationMs: this.now() - card.startedAt }));
   }
 }

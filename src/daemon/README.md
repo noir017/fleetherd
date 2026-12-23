@@ -51,6 +51,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `relay.ts` | Relays: a loopback forwarder between an agent and its API that lets a harness's transform replace the responses on paths it names. Here for a local agent; on a host through fleetherd-remote (`remote/relay.go`), which hands those responses back over the link. Which harness uses one, and for what, is `harnessRelay` |
 | `agy-transcript.ts` | agy's context after a turn that ran tools, read off agy's own transcript here or on a host (its prompt usage is a sum over the turn's calls) |
 | `status-board.ts` | Each conversation's live agent status, pushed (deduped, throttled) to a platform that can show one — the web UI's strip |
+| `air-meta.ts` | `_meta.jetbrains.air`, where claude-agent-acp puts what it tells an AIR client; since 0.82.0 that includes the goal and the compaction sizes |
 | `acp-compaction.ts` | ACP `compaction_update`, carried past an SDK that does not know it yet (see [Compaction](#compaction-acp-compactionts)) |
 | `compaction-notices.ts` | The line a compaction gets in the chat: one message per compaction, edited from running to how it ended |
 | `compaction-points.ts` | Where each agent last compacted by itself, per model (`<configDir>/compaction-points.json`), for the context meter's mark |
@@ -76,7 +77,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `scheduled-runs.ts` | A scheduled bash run, while it goes, as a background task of the topic it posts to (the web UI's tray), and which topic may stop it |
 | `shell-run.ts` | General shell command runner (local and remote): its own process group, a bounded output tail, and the full log on disk. Shared by scheduled `--bash` tasks, `agent-hooks.ts`, and `quota-meter.ts` |
 | `restart-drain.ts` | A SIGTERM with work in progress that cannot cross the restart — a turn of an agent on the gateway's own machine, a reply being put on screen (`ConversationTurns.atWork`), a scheduled bash run on the gateway's own machine (`ScheduleService.runsHoldingRestart`): the bounded wait for it before the daemon stops (`Daemon.beginDrain` refuses new turns and holds the scheduler meanwhile). Everything else is handed over or carried (`handover.ts`), so most restarts do not wait at all |
-| `handover.ts` | A restart that leaves the agents on hosts running: on SIGTERM/SIGINT the registry lets go of every conversation whose agent runs on a host and is between turns or in one it can go on with (`ConversationTurns.turnSurvivesRestart`) (`ConversationRegistry.handOver` → `AgentFactory.handOver` → `AcpSession.handOver`), each host is handed over (`RemoteHosts.handOverAll`), and `handover.json` carries both to the next process, which takes them back before any platform starts (`takeBack`, the same chain). The runtime's half — the `initialize` answers, the session's options and background tasks — is `AcpSession`'s own and opaque to the rest; an agent whose definition changed (`agentFingerprint`) is not taken back, and the host stops what nobody took (`RemoteHosts.endUntaken`). A turn crosses on its unanswered `session/prompt`: `acp-rpc-ledger.ts` numbers each connection's requests on the wire from where the previous process stopped, and the next process's reconnect turn adopts that prompt instead of sending one (`AcpSession.startTakeover`, `ConversationRegistry.resumeTakenOverTurns`); the old process's turn never ends (`neverEnds`), so it reports nothing and leaves the in-flight mark to the next. A permission or question the agent waits on crosses the same way: the ledger keeps the agent's unanswered requests, the stopping side is sealed so its card answers nothing, and the next connection reads them again first, to be put to the person by the turn taken over. What no agent has yet — messages queued behind a turn, a turn whose prompt never went out (`AcpSession.letGoOfTurnStart`), solo turns waiting, what a `/stop` kept — is taken out of each merger (`InboundMerger.handOff`, which keeps whatever arrives after it too), written as `inbox`, and put back by the next process once the platforms are up, behind the turns it carries on (`ConversationRegistry.restoreInbox`, `InboundMerger.restore`). A scheduled bash run on a host crosses as its `run` request: the stopping process leaves it unanswered (`Scheduler.stop` keeps it, `ScheduleService.letGoOfRuns`, `RemoteHost.handOver` `keep.run`), writes it as `runs`, and the next one claims the host's answer (`ScheduleService.takeBack` → `RemoteHost.takeBackRun`) and puts it in flight before the scheduler starts (`resumeCarried` → `Scheduler.adopt`), so it posts, records and wakes as any run; one it cannot claim — the handover ran out, the host's daemon was replaced — ends `lost`: recorded interrupted, and it still wakes |
+| `handover.ts` | A restart that leaves the agents on hosts running: on SIGTERM/SIGINT the registry lets go of every conversation whose agent runs on a host and is between turns or in one it can go on with (`ConversationTurns.turnSurvivesRestart`) (`ConversationRegistry.handOver` → `AgentFactory.handOver` → `AcpSession.handOver`), each host is handed over (`RemoteHosts.handOverAll`), and `handover.json` carries both to the next process, which takes them back before any platform starts (`takeBack`, the same chain). The runtime's half — the `initialize` answers, the session's options and background tasks — is `AcpSession`'s own and opaque to the rest; an agent whose definition changed (`agentFingerprint`) is taken back only to finish what it is on — a turn, the person's or its own, or live background work — with its harness, host and relay unchanged (`worthFinishing`), then restarts on the new one (`runsOldDefinition`, `respawnOnIdle`), and the host stops what nobody took (`RemoteHosts.endUntaken`). A turn crosses on its unanswered `session/prompt`: `acp-rpc-ledger.ts` numbers each connection's requests on the wire from where the previous process stopped, and the next process's reconnect turn adopts that prompt instead of sending one (`AcpSession.startTakeover`, `ConversationRegistry.resumeTakenOverTurns`); the old process's turn never ends (`neverEnds`), so it reports nothing and leaves the in-flight mark to the next. A permission or question the agent waits on crosses the same way: the ledger keeps the agent's unanswered requests, the stopping side is sealed so its card answers nothing, and the next connection reads them again first, to be put to the person by the turn taken over. What no agent has yet — messages queued behind a turn, a turn whose prompt never went out (`AcpSession.letGoOfTurnStart`), solo turns waiting, what a `/stop` kept — is taken out of each merger (`InboundMerger.handOff`, which keeps whatever arrives after it too), written as `inbox`, and put back by the next process once the platforms are up, behind the turns it carries on (`ConversationRegistry.restoreInbox`, `InboundMerger.restore`). A scheduled bash run on a host crosses as its `run` request: the stopping process leaves it unanswered (`Scheduler.stop` keeps it, `ScheduleService.letGoOfRuns`, `RemoteHost.handOver` `keep.run`), writes it as `runs`, and the next one claims the host's answer (`ScheduleService.takeBack` → `RemoteHost.takeBackRun`) and puts it in flight before the scheduler starts (`resumeCarried` → `Scheduler.adopt`), so it posts, records and wakes as any run; one it cannot claim — the handover ran out, the host's daemon was replaced — ends `lost`: recorded interrupted, and it still wakes |
 | `reverse-cli-shim.ts` | Guarantees `fleetherd` is on the agent's PATH; `selfInvocation` — how to re-run this CLI, shared with the tool server entry |
 | `provision.ts` | `AgentProvision`, `ProvisionMeta`, and the narrow `HostFiles` port implemented by `RemoteHost` for spawn-time local, remote, and connect-agent `_meta` provisioning; `provisionsFor` drops the provisions marked `skills` for a private agent (docs/agents.md#private-agents) |
 | `ssh-identity.ts` | Leaf helper: gateway default SSH identity file, `known_hosts` path resolution, and local `~` expansion |
@@ -926,17 +927,22 @@ bounds either. This lane does not overlap agy's: its warning failures arrive on 
 agy's own reason.
 
 One more silence is not a hang at all: claude-agent-acp's **folded prompt** (upstream
-#1145, unfixed as of 0.84.0). A prompt sent while Claude Code is reporting a finished
-background task on its own is folded into that cycle and answered there, but the cycle's
-result is filed as autonomous and `session/prompt` never returns. The adapter still says
-the cycle ended — the result-tied `usage_update` carries `_meta["_claude/origin"]` — so a
-turn that sees an autonomous cycle end and then hears nothing of its own for
-`FOLDED_PROMPT_GRACE_MS` (30 s, or half the watchdog if that is less) ends normally with
-what it rendered. It sends no cancel, because a prompt merely *queued* behind that cycle
-looks the same until its own output starts; if that output is later than the grace, it
-still arrives, as a background update. The abandoned prompt is settled by the adapter at
-the next prompt, so a turn only ends on a `stop` carrying **its own** prompt's response —
-otherwise that late settlement would end the next turn before its reply was read.
+#1145, fixed in 0.97.0). With an older one, which a host may run, a prompt sent while
+Claude Code is reporting a finished background task on its own is folded into that cycle
+and answered there, but the cycle's result is filed as autonomous and `session/prompt`
+never returns. The adapter still says the cycle ended — the result-tied `usage_update`
+carries `_meta["_claude/origin"]` — so a turn that sees an autonomous cycle end and then
+hears nothing of its own for `FOLDED_PROMPT_GRACE_MS` (30 s, or half the watchdog if that
+is less) ends normally with what it rendered. It sends no cancel, because a prompt merely
+*queued* behind that cycle looks the same until its own output starts; if that output is
+later than the grace, it still arrives, as a background update. The abandoned prompt is
+settled by the adapter at the next prompt, so a turn only ends on a `stop` carrying **its
+own** prompt's response — otherwise that late settlement would end the next turn before
+its reply was read. With 0.97.0 or later, as `initialize` names it
+(`settlesFoldedPrompts`), the watch is off: that adapter settles a folded prompt with the
+cycle's result (0.119.2: 1 ms after it), and the guess was wrong for a prompt queued
+behind the cycle whose own reply began after the grace — the turn ended without its
+answer.
 
 ## What needs the person: outcomes and sub-agents
 
@@ -1341,26 +1347,35 @@ Shapes recorded by `project-scripts/fleetherd-subagent-end/probe.mjs` (2026-11-2
 A subagent resumed after it ended (the main agent's SendMessage to its agent id) is a new
 generation of the same task, `subagent_spawned` with `<task>:generation:N`; the resumed run's own
 updates keep the first run's call as `parentToolUseId`, so they would land on the first card's key.
-claude-agent-acp 0.81.0 drops them, though: it looks them up under the first run, finds it ended,
-and logs "ignoring late update for terminal subagent", then announces and ends the new generation
-together at the end. Under a later process than the one that first ran it — a reload, an idle
-reclaim — they are dropped as "unattributed", the end names the bare agent id, and neither says which
-call first started it. So the only sign that a resumed run began is the SendMessage result, whose
-`_meta.claudeCode.toolResponse.resumedAgentId` names it (a `session/load` replay carries no
-`toolResponse`, so an old one is not read as new). The relay stamps that update, `onSubagentResume`
-puts the card back to running with no tool under it (`ToolRenderer.setHeader` `alone`), and the end
-finds it by agent id. Until this, twenty subagents resumed after a rate limit worked for two hours
-under a bar that said all had ended (2026-12-22). Its tools stay unreported until the adapter sends
-them (upstream PR #1684). Not covered: a message queued to a running subagent that ends before
-reading it is resumed with no result to read. Recorded by
-`project-scripts/fleetherd-resumed-subagent/probe.mjs` (2026-12-23), replayed in the same test.
+What says that such a run began, and whether its tools come at all, depends on the adapter's version
+and on whether the process that first ran the subagent is still there (recorded 2026-12-23, replayed
+in the same test):
+
+| | says the run began | its tools |
+|---|---|---|
+| 0.81, same process | the SendMessage result's `_meta.claudeCode.toolResponse.resumedAgentId`; the new generation (`subagent_spawned`) comes a moment before it in 0.81.2, only with the end in 0.81.0 | dropped ("ignoring late update for terminal subagent") |
+| 0.81, after a reload or an idle reclaim | the result; the end names the bare agent id | dropped ("unattributed") |
+| 0.119.2, same process | the new generation, as it starts; the result names nobody | dropped, as before |
+| 0.119.2, after a reload or an idle reclaim | the same | sent, under the first run's call (upstream PR #1684) |
+
+Whichever sign comes first is passed on, once (`NativeSubagentRelay`), to the card and to the board
+of background work (below): `onSubagentResume` puts the card back to running with no tool under it
+(`ToolRenderer.setHeader` `alone`), and the end finds it by agent id. Before that, twenty subagents
+resumed after a rate limit worked for two hours under a bar that said all had ended (2026-12-22). A
+run that was going when the agent's process went counts as over (`endAllRuns`), or the next one
+would not be said to start. Every version must end on one card per subagent, so a run whose first
+call this gateway never learned goes on the board alone under 0.119.2: its first tool carries that
+call, and a card keyed by the agent id beside it would be a second row. Under 0.81 no tool ever
+comes, and the agent id is the key. A `session/load` of 0.119.2 replays ends of old runs, which are
+held with the rest of the replay (`isReplayHeld`).
 
 The runs (`SubagentRun`) belong to the `AcpSession`, not to the connection: they outlive the child,
 so a resumed subagent keeps its name and its first card, and a restart hands them over. A reload
 replaces the session object; the card is then keyed by the agent id and named by the message's
-`summary` until the end gives its name. One still running at a restart is marked `carried`, and its
-end says `since` when it started: the next process has no card for it, so it draws one, ended, in
-the same series — the old message would otherwise read **Running** for good.
+`summary` until the end gives its name. One still running at a restart is on the board the next
+process takes over (Background tasks, below), which ends it there; its old card needs no message.
+A render that is over marks no card whose subagent the board still counts as running
+(`TurnRunnerDeps.subagentRuns`).
 
 #### Compaction (`acp-compaction.ts`)
 
@@ -1368,7 +1383,8 @@ the same series — the old message would otherwise read **Running** for good.
 `compaction_update` (an id, a status, an error) since 2026-10-09, sent only to a client that declares
 `session.compaction`. It says nothing about sizes or about who asked. So the line in the chat comes
 from the protocol alone, and the sizes come from `HarnessProfile.compactionTokens`, which claude's
-profile reads off claude-agent-acp's own `_meta.contextCompaction`. The capability is declared per
+profile reads off claude-agent-acp's own `contextCompaction` (at the root of `_meta` in 0.81, under
+`jetbrains.air` from 0.82.0). The capability is declared per
 profile (`compactionUpdates`), and a harness gets it once a real compaction of its has been seen to
 arrive: opencode refuses an `initialize` with a capability it does not know.
 
@@ -1378,8 +1394,19 @@ compaction replayed by `session/load`, or one inside a subagent, is not either. 
 the second time with the sizes. A compaction counts as something the turn showed, so a `/compact` is
 not followed by the "no output" line.
 
-Only an automatic compaction sets the meter's mark. It is where the agent did compact, not where it
-will: a changed setting shows at the next one, and a context seen well past the mark drops it. The
+**When to compact is the harness's and its adapter's to decide.** The gateway shows what they report; it
+never sends a `/compact` of its own, keeps no timer and has no setting for it (agy's `contextBudget`
+predates the rule). claude-agent-acp 0.101.0 and later compact a session left idle on their own: a
+`/compact` that is no turn here, reported with `trigger: "idle"`. It arrives through the follow-up
+sink and opens nothing there: one line in the chat, no reply, no typing, no history turn, and in the
+web UI no unread count (`platform/webui/unread.ts`). A message sent meanwhile is a prompt like any
+other, which the adapter answers after the compaction; the line's end then arrives inside that turn
+and is still the same line, by its id. An agent that goes away in the middle never reports an end, so
+`AcpSession` calls the line off itself (`cancelCompaction`). Not covered: a gateway restart in the
+middle, after which the end arrives in a new line, since the ids shown are kept in memory.
+
+Only a compaction the full context forced sets the meter's mark: an idle one happens at any size. The
+mark is where the agent did compact, not where it will: a changed setting shows at the next one, and a context seen well past the mark drops it. The
 total beside the meter stays the model's window, which is what the harness reports.
 
 **Background tasks** (`acp-async-tasks.ts`, `core/background-tasks.ts`). claude's profile also
@@ -1396,16 +1423,41 @@ does that the board must absorb, recorded with a real `claude` on 2026-12-01
 running tasks with no tool call, which a later progress names — so the Bash command, which is what
 says whether it is a `sleep` timer, is looked up whenever a tool call id arrives; the level closes a
 finished task as `stopped` and the real end corrects it a moment later; and after a stop the adapter
-writes `**Task stopped by user:** …` as ordinary reply text to a client without `session.notices`,
-which the session holds back while a stop it asked for is pending. Declaring the capability also
-adds `_meta.air.asyncTasks.backgrounded` to the Bash result's `tool_call_update`; nothing reads it.
+writes `**Task stopped by user:** …` (a blockquote in 0.119.2) as ordinary reply text to a client
+without `session.notices`, which the session holds back while a stop it asked for is pending.
+Declaring the capability also adds `_meta.air.asyncTasks.backgrounded` to the Bash result's
+`tool_call_update`; nothing reads it.
+
+**What else is at work with no turn open.** Two things, besides the tasks above:
+
+- **Subagents of the harness's own.** `async_task_*` leaves them out (`isSubagentTask`), so the
+  relay for them puts them on this board itself (`SubagentStamp.task`): kind `agent`, by agent id
+  whichever run it is on, running from `subagent_spawned` or the SendMessage that resumed it until
+  its own end or the child's. Nothing may keep a second record of which subagents run. One still
+  running also means the turn is neither a folded prompt (`watchForFoldedPrompt`) nor hung (the
+  silence watchdog: a resumed one may report nothing until it ends); `/stop` is what ends such a
+  turn early. What a `session/load` replays is not put on the board.
+- **A turn Claude Code starts by itself**: answering a finished task, a wakeup it scheduled. 0.119.2
+  files it as a task of type `turn`, "Claude is working"; 0.81 says nothing of it. It is the agent
+  at work, not work it left running, so the board keeps it apart (`inOwnTurn`), in no view and in no
+  count. `AgentSession.workingAlone()` says so until the turn ends, or until the agent has been
+  silent for longer than a turn may be, so that a lost end holds nothing for good.
+
+Whatever may end the child asks for both: idle reclaim, Close idle, a reload's respawn (now, at a
+turn's end, or once the background work is over), `/rewind`, the restart drain, and
+`worthFinishing`, which decides whether an agent redefined meanwhile is taken back after a restart.
+Until 3.105.0 none asked about subagents, and the gateway ended four of them itself (2026-12-23).
 
 What the board feeds: `ConversationTurns` counts a live task toward a restart only when the agent
 waits on it (`holds`: a subagent, a workflow, an unnamed kind, a `sleep` timer — T3 Code's
 `backgroundWorkHoldsCompletion` and `isClaudeSleepTimer`), and `backgroundActive()` stays true for
 up to `TASK_WAKE_GRACE_MS` after a task completes or fails, until Claude Code's answer to it renders;
 idle reclaim, the web UI's Close idle and a reload's respawn refuse any child with a live task, of
-any kind (`respawnOnIdle` is finished `RESPAWN_AFTER_BACKGROUND_MS` after the last one ends). The web
+any kind (`respawnOnIdle` is finished `RESPAWN_AFTER_BACKGROUND_MS` after the last one ends), and any
+that is at work with no turn open (`atWorkUnasked`: `backgroundActive()` or `workingAlone()`). The
+clock alone does not protect that one: a task that ran for hours ends, and the agent has said nothing
+since long before. A restart waits for `workingAlone()` only on this machine: on a host, the agent
+goes on under the next process. The web
 UI gets the view as STATE (`presence.setBackgroundTasks`), and stops a task or reads its output's
 tail through `useBackgroundTasks` by task id alone — the file is the one the harness named, read on
 the agent's machine with `tail` through `Workspace.run` (`background-task-output.ts`).

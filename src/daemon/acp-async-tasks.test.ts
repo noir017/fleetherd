@@ -88,6 +88,9 @@ describe('async_task_* from the installed claude-agent-acp, through the relay', 
     const chunk = (text: string): SessionUpdate => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
     expect(isStopAcknowledgement(chunk('**Task stopped by user:** sleep 40.'))).toBe(true);
     expect(isStopAcknowledgement(chunk('**Task stopped by user**'))).toBe(true);
+    // As 0.119.2 writes it (session-notices.js), whichever version is installed here.
+    expect(isStopAcknowledgement(chunk('\n\n> **Task stopped by user:** sleep 40.\n\n'))).toBe(true);
+    expect(isStopAcknowledgement(chunk('> The task stopped by user request.'))).toBe(false);
     expect(isStopAcknowledgement(chunk('The task stopped by user request.'))).toBe(false);
     expect(isStopAcknowledgement(chunk('**Task stopped by users of the API** is a thing'))).toBe(false);
   });

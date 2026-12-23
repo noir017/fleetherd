@@ -3,7 +3,7 @@ import { type Disposable, NOOP_DISPOSABLE } from '../../../base/lifecycle.js';
 import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { post, text } from '../../../services/api.js';
 import type { BackgroundTask, BackgroundTaskOutput, BackgroundTasksView } from '../../../../../../types.js';
-import { foldLines, subagentHead } from './markup.js';
+import { elapsedText, foldLines, subagentHead } from './markup.js';
 import { SubagentIndex, type SubagentRow } from './subagent-series.js';
 import type { ToolOpenState, TranscriptIcons, TranscriptMessage } from './types.js';
 
@@ -24,6 +24,8 @@ export interface SubagentTrayController extends Disposable {
   refresh(): void;
   /** The subagent a message is part of (subagent-series.ts): its first message's key and its state. */
   rowOf(key: string): SubagentRow | undefined;
+  /** Every subagent of the topic, one row each. */
+  rows(): readonly SubagentRow[];
   /** Open the bar on one subagent, its tools shown (the transcript's one-line message, tapped). */
   reveal(key: string): void;
   /** Another topic: folded, nothing open. */
@@ -58,15 +60,6 @@ function isLive(t: BackgroundTask): boolean {
   return t.state === 'running' || t.state === 'paused';
 }
 
-/** `1m 05s`, `2h 03m`: how long a task has run, ticked once a second while the bar is open. */
-export function elapsedText(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
-}
-
 function tokensText(n: number): string {
   return n >= 1000 ? tr('bgtasks.tokensK', { count: (n / 1000).toFixed(n >= 10_000 ? 0 : 1) }) : tr('bgtasks.tokens', { count: n });
 }
@@ -95,11 +88,15 @@ class SubagentTray implements SubagentTrayController {
   private readonly index: SubagentIndex;
 
   constructor(private readonly deps: SubagentTrayDeps) {
-    this.index = new SubagentIndex(deps.getData, () => deps.el?.ownerDocument ?? document);
+    this.index = new SubagentIndex(deps.getData, () => deps.el?.ownerDocument ?? document, () => deps.getTasks?.());
   }
 
   rowOf(key: string): SubagentRow | undefined {
     return this.index.rowOf(key);
+  }
+
+  rows(): readonly SubagentRow[] {
+    return this.index.rows();
   }
 
   refresh(): void {
@@ -232,14 +229,11 @@ class SubagentTray implements SubagentTrayController {
   private entries(): Entry[] {
     const view = this.deps.getTasks?.();
     const tasks = view ? [...view.tasks, ...view.settled] : [];
-    const byCall = new Map<string, BackgroundTask>();
-    for (const t of tasks) if (t.toolCallId) byCall.set(t.toolCallId, t);
     const merged = new Set<string>();
     const out: Entry[] = [];
     for (const row of this.index.rows()) {
-      const task = row.call ? byCall.get(row.call) : undefined;
-      if (task) merged.add(task.id);
-      out.push({ type: 'sub', key: row.key, row, ...(task ? { task } : {}), at: row.at, order: row.order });
+      if (row.task) merged.add(row.task.id);
+      out.push({ type: 'sub', key: row.key, row, ...(row.task ? { task: row.task } : {}), at: row.at, order: row.order });
     }
     for (const task of tasks) {
       if (merged.has(task.id)) continue;
@@ -283,7 +277,7 @@ class SubagentTray implements SubagentTrayController {
     const head = this.head;
     if (!head) return;
     const icons = this.deps.getIcons();
-    const tasks = all.filter((e) => e.type === 'task').length;
+    const tasks = all.filter((e) => e.type === 'task' && e.task.kind !== 'agent').length;
     const running = all.filter((e) => (e.type === 'sub' ? e.row.p.st === 'run' : isLive(e.task))).length;
     const label =
       tasks === 0
@@ -338,7 +332,7 @@ class SubagentTray implements SubagentTrayController {
     const icons = this.deps.getIcons();
     const button =
       `<button type="button" class="sa-h" data-sat="${text(e.key)}" aria-expanded="${opened}">` +
-      `${subagentHead(e.row.p, icons, e.task ? this.taskMeta(e.task) : '')}${icons.icon.chevronDown ?? ''}</button>`;
+      `${subagentHead(e.row.p, icons, e.task ? this.taskMeta(e.task, e.row.p.dur !== '') : '')}${icons.icon.chevronDown ?? ''}</button>`;
     const stop = e.task ? this.stopButton(e.task) : '';
     return (stop ? `<div class="bt-row">${button}${stop}</div>` : button) + (opened ? foldLines(e.key, e.row.p.body, this.lines) : '');
   }
@@ -347,12 +341,12 @@ class SubagentTray implements SubagentTrayController {
     const icons = this.deps.getIcons();
     const label = task.description || task.name;
     const state = isLive(task)
-      ? `<span class="sa-spin"></span>${text(tr(task.holds ? 'bgtasks.waiting' : 'bgtasks.runningState'))}`
+      ? `<span class="sa-spin"></span>${text(tr(task.holds && task.kind !== 'agent' ? 'bgtasks.waiting' : 'bgtasks.runningState'))}`
       : task.state === 'completed'
         ? (icons.icon.check ?? '') + text(tr('msg.subagentDone'))
         : task.state === 'failed'
           ? (icons.icon.cross ?? '') + text(tr('msg.subagentFailed'))
-          : (icons.icon.stop ?? '') + text(tr('bgtasks.stopped'));
+          : (icons.icon.stop ?? '') + text(tr(task.kind === 'agent' ? 'msg.subagentStopped' : 'bgtasks.stopped'));
     return (
       `<div class="bt-row"><button type="button" class="sa-h" data-sat="${text(key)}" aria-expanded="${opened}"` +
       ` title="${text(label)}">${icons.icon[KIND_ICON[task.kind]] ?? ''}<span class="sa-n">${text(label)}</span>` +
@@ -363,11 +357,12 @@ class SubagentTray implements SubagentTrayController {
   }
 
   /** Elapsed (filled in by tick, so a second passing does not repaint the row), its limit, and tokens. */
-  private taskMeta(task: BackgroundTask): string {
+  private taskMeta(task: BackgroundTask, timed = false): string {
     const end = task.endedAt !== undefined ? ` data-bt-end="${task.endedAt}"` : '';
     const limit = task.limitMs !== undefined && isLive(task) ? ` / ${text(elapsedText(task.limitMs))}` : '';
     const tokens = task.totalTokens ? ` · ${text(tokensText(task.totalTokens))}` : '';
-    return ` · <span class="bt-el" data-bt-since="${task.startedAt}"${end}></span>${limit}${tokens}`;
+    const elapsed = timed ? '' : ` · <span class="bt-el" data-bt-since="${task.startedAt}"${end}></span>${limit}`;
+    return elapsed + tokens;
   }
 
   private stopButton(task: BackgroundTask): string {

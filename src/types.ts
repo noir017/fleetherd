@@ -585,8 +585,11 @@ export interface ContextCompaction {
 export interface CompactionTokens {
   before: number;
   after?: number;
-  /** The harness did it by itself, so `before` is where it compacts; false for a `/compact`. */
-  automatic: boolean;
+  /**
+   * `automatic`: the context filled up, so `before` is where the harness compacts. `idle`: the harness
+   * did it while nobody was using the session, at whatever size it was. `manual`: a `/compact`.
+   */
+  trigger: 'manual' | 'automatic' | 'idle';
 }
 
 /** Where a goal stands, in claude-agent-acp's words (its GoalSnapshot.status). */
@@ -1238,6 +1241,12 @@ export interface BackgroundTask {
    * watcher): a restart waits for it (core/background-tasks.ts holdsWork).
    */
   holds: boolean;
+}
+
+/** How one of the harness's own subagents ended, and how long that run took. */
+export interface SubagentEnd {
+  state: Extract<BackgroundTaskState, 'completed' | 'failed' | 'stopped'>;
+  ms: number;
 }
 
 /** A conversation's background tasks: the ones still going, and the last few that ended. */

@@ -118,6 +118,7 @@ export interface TranscriptController extends Disposable {
   readonly btw: BtwController;
   readonly banners: BannersController;
   readonly subagents: SubagentTrayController;
+  tasksChanged(): void;
   /** The card under a reply that asks for a go-ahead. */
   readonly decision: DecisionCard;
   getMessage(key: string): TranscriptMessage | undefined;
@@ -330,6 +331,16 @@ class TranscriptControllerImpl implements TranscriptController {
   /** What stays after the last message, whatever arrives: the decision card, then the syncing note. */
   private _tail(): HTMLElement | null {
     return this.decision.element() ?? this.banners.getSyncingEl();
+  }
+
+  /** The topic's background tasks changed: the bar, and the line of each subagent they now tell otherwise. */
+  tasksChanged(): void {
+    this.subagents.refresh();
+    const lines = this.subagents.rows().map((row) => row.key);
+    for (const key of lines) {
+      const m = this._deps.getData()[key];
+      if (m && this._deps.getEls()[key] && this.msgMarkup(key, m, this._deps.isHistory(m)).h !== this._sig[key]) this.paint(key);
+    }
   }
 
   /** A subagent's later message changed: its line in the transcript is its first message's. */

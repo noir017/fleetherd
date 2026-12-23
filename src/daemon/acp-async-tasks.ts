@@ -120,7 +120,11 @@ function optional<K extends string>(u: Record<string, unknown>, key: K): Partial
 /** The event the relay stamped on an update, if it is one. In-process data, still checked like wire data. */
 export function readAsyncTaskStamp(update: SessionUpdate): AsyncTaskEvent | undefined {
   if (update.sessionUpdate !== 'session_info_update') return undefined;
-  const ev = isRecord(update._meta) ? update._meta[STAMP_KEY] : undefined;
+  return asAsyncTaskEvent(isRecord(update._meta) ? update._meta[STAMP_KEY] : undefined);
+}
+
+/** A stamped event read back, or undefined when it is not one. */
+export function asAsyncTaskEvent(ev: unknown): AsyncTaskEvent | undefined {
   if (!isRecord(ev) || typeof ev.id !== 'string') return undefined;
   return ev.kind === 'spawned' || ev.kind === 'progress' || ev.kind === 'state' ? (ev as AsyncTaskEvent) : undefined;
 }
@@ -128,13 +132,14 @@ export function readAsyncTaskStamp(update: SessionUpdate): AsyncTaskEvent | unde
 /**
  * The line claude-agent-acp writes after a stop it was asked for (async-tasks.js `taskStopped`):
  * a `notice` to a client that declared `session.notices`, and otherwise this bold-label text as an
- * ordinary `agent_message_chunk` (`**Task stopped by user:** <name>.`). The gateway declares no
- * notices, and the task's own `stopped` state already says it, so this text is held back — it
- * would otherwise open a follow-up bubble on its own, words the agent never wrote.
+ * ordinary `agent_message_chunk` (`**Task stopped by user:** <name>.`, in 0.119.2 a blockquote with
+ * blank lines around it). The gateway declares no notices, and the task's own `stopped` state already
+ * says it, so this text is held back — it would otherwise open a follow-up bubble on its own, words
+ * the agent never wrote.
  */
 export function isStopAcknowledgement(update: SessionUpdate): boolean {
   if (update.sessionUpdate !== 'agent_message_chunk' || update.content.type !== 'text') return false;
-  return /^\*\*Task stopped by user(?::\*\*|\*\*)/.test(update.content.text);
+  return /^\s*(?:> )?\*\*Task stopped by user(?::\*\*|\*\*)/.test(update.content.text);
 }
 
 function stateOf(v: unknown): BackgroundTaskState | undefined {

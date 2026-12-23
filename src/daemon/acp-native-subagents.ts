@@ -1,4 +1,6 @@
 import type { Stream } from '@agentclientprotocol/sdk';
+import type { AsyncTaskEvent } from '../core/background-tasks.js';
+import { asAsyncTaskEvent } from './acp-async-tasks.js';
 
 type Message = Stream['readable'] extends ReadableStream<infer M> ? M : never;
 
@@ -14,13 +16,15 @@ export type SubagentEndState = 'completed' | 'failed' | 'cancelled' | 'disconnec
 export interface SubagentStamp {
   /** The subagent's name, on every update the relay moved out of its session. */
   name?: string;
-  /** On the SendMessage call that set an ended subagent going again: its card's key. */
+  /** On the update that says an ended subagent was set going again: its card's key. */
   resumed?: { parent: string };
+  /** On the end record: the call that started the subagent (its card's key) and how it ended. */
+  ended?: { parent: string; state: SubagentEndState };
   /**
-   * On the end record: the call that started the subagent (its card's key) and how it ended. `since`
-   * is when it started, given only for one a previous gateway process drew the card of.
+   * What the update says for the session's board of background work (core/background-tasks.ts), by the
+   * agent's id: the adapter leaves subagents out of its own `async_task_*` (async-tasks.js isSubagentTask).
    */
-  ended?: { parent: string; state: SubagentEndState; since?: number };
+  task?: AsyncTaskEvent;
 }
 
 /** Runs remembered at once; the oldest are long finished. */
@@ -29,6 +33,14 @@ const MAX_RUNS = 256;
 /** The adapter's id for a subagent's later runs in one process: `<agent id>:generation:<n>`. */
 const GENERATION = /:generation:\d+$/;
 
+/** One id for every run of a subagent. */
+function agentOf(id: string): string {
+  return id.replace(GENERATION, '');
+}
+
+/** What a subagent is called when nothing named it. */
+const UNNAMED = 'subagent';
+
 /** One run of a subagent, by its session id. Plain data: a gateway restart hands it over. */
 export interface SubagentRun {
   /** The session that spawned it: the conversation's own, or another subagent's. */
@@ -36,17 +48,9 @@ export interface SubagentRun {
   name?: string;
   /** Its card's key: the Agent/Task call that started it, learned from its first update. */
   call?: string;
-  startedAt: number;
   /** Set going again by SendMessage, and the adapter has not said that run ended. */
   resumed?: boolean;
   ended?: boolean;
-  /** It was running when a previous gateway process handed over (carriedOver). */
-  carried?: boolean;
-}
-
-/** The runs a previous gateway process handed over, as this one's relay takes them. */
-export function carriedOver(runs: ReadonlyArray<[string, SubagentRun]>): Array<[string, SubagentRun]> {
-  return runs.map(([id, run]) => [id, run.ended ? run : { ...run, carried: true }]);
 }
 
 /**
@@ -62,11 +66,10 @@ export function carriedOver(runs: ReadonlyArray<[string, SubagentRun]>): Array<[
 export class NativeSubagentRelay {
   /** What each SendMessage call in flight says it is for: its result carries no input. */
   private readonly summaries = new Map<string, string>();
+  /** Subagents whose new run was passed on as it was announced: a SendMessage result naming them too (0.81.2) is not another. */
+  private readonly announced = new Set<string>();
 
-  constructor(
-    private readonly runs = new Map<string, SubagentRun>(),
-    private readonly now: () => number = Date.now
-  ) {}
+  constructor(private readonly runs = new Map<string, SubagentRun>()) {}
 
   /** One inbound message as it should reach the SDK, or undefined to drop it. */
   inbound(msg: Message): Message | undefined {
@@ -80,8 +83,8 @@ export class NativeSubagentRelay {
       return this.runs.has(sid) ? { ...msg, params: { ...params, sessionId: this.owner(sid) } } : msg;
     }
     if (update.sessionUpdate === 'subagent_spawned') {
-      this.spawned(sid, update);
-      return undefined;
+      const stamp = this.spawned(sid, update);
+      return stamp && this.record(msg.method, sid, stamp);
     }
     if (update.sessionUpdate === 'subagent_state_update') return this.ended(msg, sid, update);
     const stamp = this.stampFor(sid, update);
@@ -93,28 +96,44 @@ export class NativeSubagentRelay {
   /** What to stamp on an ordinary update: whose it is, or the resume it reports; undefined for neither. */
   private stampFor(sid: string, update: Record<string, unknown>): SubagentStamp | undefined {
     const child = this.runs.get(sid);
-    if (child) child.call ??= parentToolUseId(update._meta);
+    const call = child && !child.call ? parentToolUseId(update._meta) : undefined;
+    if (child && call) child.call = call;
     const agent = this.resumedAgent(update);
-    if (agent) return this.resume(sid, agent);
-    return child && (child.name ? { name: child.name } : {});
+    // Announced already: the result says it a second time, to the card and to the board.
+    if (agent && !this.announced.delete(agent.id)) return this.resume(sid, agent);
+    if (!child) return undefined;
+    return {
+      ...(child.name ? { name: child.name } : {}),
+      ...(call ? { task: { kind: 'progress', id: agentOf(sid), toolCallId: call } as const } : {}),
+    };
   }
 
-  private spawned(spawner: string, update: Record<string, unknown>): void {
+  /** Remember an announced run. Says its start for the board, and for the card that an ended subagent is going again. */
+  private spawned(spawner: string, update: Record<string, unknown>): SubagentStamp | undefined {
     const id = update.subagentSessionId;
-    if (typeof id !== 'string' || id === '') return;
-    const name = text(update.name);
-    const again = this.runs.get(id.replace(GENERATION, ''));
-    this.remember(id, {
-      ...(again?.resumed ? again : { spawner, startedAt: this.now() }),
-      ...(name ? { name } : {}),
-    });
+    if (typeof id !== 'string' || id === '') return undefined;
+    const agent = agentOf(id);
+    const own = this.runs.get(agent);
+    const name = text(update.name) ?? own?.name;
+    const named = name ? { name } : {};
+    // One whose card's key is not known is left to its first tool, which carries it.
+    const again = agent !== id && own?.call !== undefined && !own.resumed;
+    if (again) {
+      this.remember(agent, { ...own, resumed: true, ended: false });
+      this.announced.add(agent);
+    }
+    const base = this.runs.get(agent)?.resumed ? this.runs.get(agent) : undefined;
+    this.remember(id, { ...(base ?? { spawner }), ...named });
+    return {
+      ...(again ? { ...named, resumed: { parent: own.call! } } : {}),
+      task: startedTask(agent, name, own?.call),
+    };
   }
 
   /**
-   * An ended subagent the main agent set going again. ⚠️ claude-agent-acp 0.81.0 says nothing of the
-   * new run until it is over — it drops its tools ("late update for terminal subagent", or
-   * "unattributed" once the process that first ran it is gone) — so the SendMessage result is the
-   * only sign that it started. Recorded 2026-12-23 by project-scripts/fleetherd-resumed-subagent.
+   * An ended subagent the main agent set going again, as claude-agent-acp 0.81 says it: in the
+   * SendMessage result. 0.119.2 leaves the id out of that and only announces the run (spawned), 0.81.2
+   * does both, and 0.81.0 announces it when it is over (daemon README, Native subagent sessions).
    */
   private resumedAgent(update: Record<string, unknown>): { id: string; summary?: string } | undefined {
     const cc = claudeMeta(update._meta);
@@ -133,8 +152,8 @@ export class NativeSubagentRelay {
     const named = before?.name ?? agent.summary;
     const name = named ? { name: named } : {};
     const call = before?.call ?? agent.id;
-    this.remember(agent.id, { spawner: before?.spawner ?? sid, ...name, call, startedAt: this.now(), resumed: true });
-    return { ...name, resumed: { parent: call } };
+    this.remember(agent.id, { spawner: before?.spawner ?? sid, ...name, call, resumed: true });
+    return { ...name, resumed: { parent: call }, task: startedTask(agent.id, named, call) };
   }
 
   private remember(id: string, run: SubagentRun): void {
@@ -147,25 +166,27 @@ export class NativeSubagentRelay {
 
   private ended(msg: Message, sid: string, update: Record<string, unknown>): Message | undefined {
     const id = update.subagentSessionId;
-    const child = typeof id === 'string' ? this.runs.get(id) : undefined;
     const state = endState(update.state);
-    if (typeof id === 'string' && child && state) this.settle(id, child);
-    // A subagent that never ran a tool has no card to end.
-    if (!child?.call || !state || !('method' in msg)) return undefined;
-    const stamp: SubagentStamp = {
-      ...(child.name ? { name: child.name } : {}),
-      ended: { parent: child.call, state, ...(child.carried ? { since: child.startedAt } : {}) },
-    };
-    return {
-      jsonrpc: '2.0',
-      method: msg.method,
-      params: { sessionId: this.owner(sid), update: { sessionUpdate: 'session_info_update', _meta: { [STAMP_KEY]: stamp } } },
-    };
+    if (typeof id !== 'string' || !state || !('method' in msg)) return undefined;
+    const child = this.runs.get(id);
+    if (child) this.settle(id, child);
+    return this.record(msg.method, sid, {
+      ...(child?.name ? { name: child.name } : {}),
+      // A subagent that never ran a tool has no card to end.
+      ...(child?.call ? { ended: { parent: child.call, state } } : {}),
+      task: { kind: 'state', id: agentOf(id), state: state === 'completed' || state === 'failed' ? state : 'stopped' },
+    });
+  }
+
+  /** An update of the gateway's own making, in the place of one the SDK cannot read. */
+  private record(method: string, sid: string, stamp: SubagentStamp): Message {
+    const update = { sessionUpdate: 'session_info_update', _meta: { [STAMP_KEY]: stamp } };
+    return { jsonrpc: '2.0', method, params: { sessionId: this.owner(sid), update } };
   }
 
   /** A run is over: so is the agent's own record of it, which a later resume starts from. */
   private settle(id: string, run: SubagentRun): void {
-    const agent = id.replace(GENERATION, '');
+    const agent = agentOf(id);
     const own = agent === id ? run : this.runs.get(agent);
     for (const r of new Set([run, own])) {
       if (!r) continue;
@@ -184,6 +205,27 @@ export class NativeSubagentRelay {
       at = up.spawner;
     }
     return at;
+  }
+}
+
+function startedTask(id: string, name: string | undefined, call: string | undefined): AsyncTaskEvent {
+  const called = name ?? UNNAMED;
+  return {
+    kind: 'spawned',
+    id,
+    name: called,
+    taskType: 'agent',
+    description: called,
+    canStop: false,
+    ...(call ? { toolCallId: call } : {}),
+  };
+}
+
+/** The process the runs lived in is gone, and they with it; what each was called stays, for a resume. */
+export function endAllRuns(runs: ReadonlyMap<string, SubagentRun>): void {
+  for (const run of runs.values()) {
+    run.ended = true;
+    delete run.resumed;
   }
 }
 
@@ -210,11 +252,12 @@ export function readSubagentStamp(meta: unknown): SubagentStamp | undefined {
   const e = isRecord(s.ended) ? s.ended : undefined;
   const state = e ? endState(e.state) : undefined;
   const parent = e ? text(e.parent) : undefined;
-  const since = typeof e?.since === 'number' ? { since: e.since } : {};
+  const task = asAsyncTaskEvent(s.task);
   return {
     ...(name ? { name } : {}),
     ...(again ? { resumed: { parent: again } } : {}),
-    ...(parent && state ? { ended: { parent, state, ...since } } : {}),
+    ...(parent && state ? { ended: { parent, state } } : {}),
+    ...(task ? { task } : {}),
   };
 }
 

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionUpdate, Stream } from '@agentclientprotocol/sdk';
-import { carriedOver, NativeSubagentRelay, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
-import { translateUpdate, type TurnState } from './agent-acp-translate.js';
+import { endAllRuns, NativeSubagentRelay, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
+import { isReplayHeld, translateUpdate, type TurnState } from './agent-acp-translate.js';
 import type { ToolEvent } from '../types.js';
+import { BackgroundTaskBoard, type AsyncTaskEvent } from '../core/background-tasks.js';
 
 type Message = Stream['readable'] extends ReadableStream<infer M> ? M : never;
 
@@ -77,6 +78,13 @@ function relayAll(msgs: readonly Message[]): Message[] {
   return msgs.flatMap((m) => relay.inbound(m) ?? []);
 }
 
+/** What the relayed updates tell the session's board, in order. */
+const tasksIn = (msgs: readonly Message[], relay = new NativeSubagentRelay()): unknown[] =>
+  msgs.flatMap((m) => {
+    const passed = relay.inbound(m);
+    return (passed && readSubagentStamp(updateOf(passed)._meta)?.task) ?? [];
+  });
+
 const sessionOf = (m: Message): unknown => ('method' in m ? (m.params as { sessionId?: unknown }).sessionId : undefined);
 const updateOf = (m: Message): Record<string, unknown> => (m as { params: { update: Record<string, unknown> } }).params.update;
 
@@ -85,7 +93,9 @@ describe('NativeSubagentRelay', () => {
     const out = relayAll(RECORDED);
     expect(out.map(sessionOf).every((s) => s === ROOT)).toBe(true);
     expect(out.map((m) => updateOf(m).sessionUpdate)).toEqual([
+      'session_info_update',
       'tool_call_update',
+      'session_info_update',
       'tool_call',
       'tool_call',
       'agent_message_chunk',
@@ -98,10 +108,10 @@ describe('NativeSubagentRelay', () => {
   });
 
   it('keeps the attribution a subagent’s update carried, and stamps its name beside it', () => {
-    const [, bash] = relayAll(RECORDED);
+    const bash = relayAll(RECORDED).find((m) => updateOf(m).toolCallId === 'toolu_short_bash');
     const meta = updateOf(bash!)._meta as Record<string, unknown>;
     expect(meta.claudeCode).toEqual({ toolName: 'Bash', parentToolUseId: SHORT_CALL });
-    expect(readSubagentStamp(meta)).toEqual({ name: 'short one' });
+    expect(readSubagentStamp(meta)).toMatchObject({ name: 'short one' });
   });
 
   it('turns each subagent’s end into a record naming the call that started it', () => {
@@ -114,12 +124,28 @@ describe('NativeSubagentRelay', () => {
     ]);
   });
 
-  it('drops the end of a subagent that never ran a tool: it has no card', () => {
+  it('names no card in the end of a subagent that never ran a tool', () => {
     const out = relayAll([
       note(ROOT, { sessionUpdate: 'subagent_spawned', subagentSessionId: SHORT, name: 'quiet', capabilities: {} }),
       note(ROOT, { sessionUpdate: 'subagent_state_update', subagentSessionId: SHORT, state: 'completed' }),
     ]);
-    expect(out).toEqual([]);
+    expect(out.map((m) => readSubagentStamp(updateOf(m)._meta)?.ended)).toEqual([undefined, undefined]);
+  });
+
+  it('tells the board of each subagent: its start, the call that started it, and its end', () => {
+    expect(tasksIn(RECORDED)).toEqual([
+      { kind: 'spawned', id: SHORT, name: 'short one', taskType: 'agent', description: 'short one', canStop: false },
+      { kind: 'spawned', id: LONG, name: 'long one', taskType: 'agent', description: 'long one', canStop: false },
+      { kind: 'progress', id: SHORT, toolCallId: SHORT_CALL },
+      { kind: 'progress', id: LONG, toolCallId: LONG_CALL },
+      { kind: 'state', id: SHORT, state: 'completed' },
+      { kind: 'state', id: LONG, state: 'failed' },
+    ]);
+    const endedAs = (state: string) => tasksIn([note(ROOT, { sessionUpdate: 'subagent_state_update', subagentSessionId: SHORT, state })]);
+    // Ends it heard no start of, too: another process may have.
+    expect(endedAs('cancelled')).toEqual([{ kind: 'state', id: SHORT, state: 'stopped' }]);
+    expect(endedAs('disconnected')).toEqual([{ kind: 'state', id: SHORT, state: 'stopped' }]);
+    expect(endedAs('some new word')).toEqual([]);
   });
 
   it('follows a subagent’s own subagent up to the conversation', () => {
@@ -136,9 +162,9 @@ describe('NativeSubagentRelay', () => {
       }),
       note(SHORT, { sessionUpdate: 'subagent_state_update', subagentSessionId: nested, state: 'cancelled' }),
     ]);
-    expect(out.map(sessionOf)).toEqual([ROOT, ROOT]);
-    expect(readSubagentStamp(updateOf(out[0]!)._meta)).toEqual({ name: 'inner' });
-    expect(readSubagentStamp(updateOf(out[1]!)._meta)?.ended).toEqual({ parent: 'inner-call', state: 'cancelled' });
+    expect(out.map(sessionOf)).toEqual([ROOT, ROOT, ROOT, ROOT]);
+    expect(readSubagentStamp(updateOf(out[2]!)._meta)).toMatchObject({ name: 'inner' });
+    expect(readSubagentStamp(updateOf(out[3]!)._meta)?.ended).toEqual({ parent: 'inner-call', state: 'cancelled' });
   });
 
   it('answers a subagent’s permission request as the conversation’s', () => {
@@ -170,7 +196,12 @@ describe('relayNativeSubagents', () => {
     expect(relayed.writable).toBe(writable);
     const got: Message[] = [];
     for await (const m of relayed.readable as unknown as AsyncIterable<Message>) got.push(m);
-    expect(got.map((m) => updateOf(m).sessionUpdate)).toEqual(['tool_call_update', 'tool_call']);
+    expect(got.map((m) => updateOf(m).sessionUpdate)).toEqual([
+      'session_info_update',
+      'tool_call_update',
+      'session_info_update',
+      'tool_call',
+    ]);
   });
 });
 
@@ -249,12 +280,15 @@ describe('a subagent resumed after it ended', () => {
       _meta: { claudeCode: { toolName: 'SendMessage' } },
     }),
   ];
-  /** CONTRACT: the resumed run as 0.81.0 sent it — announced and ended at once, its tools dropped. */
-  const RESUMED_081: Message[] = [
+  /**
+   * CONTRACT: the resumed run with its tools dropped: 0.81.0 announced and ended it at once, 0.119.2
+   * announces it as it starts (2026-12-23), in the process that first ran the subagent.
+   */
+  const RESUMED_TOOLLESS: Message[] = [
     note(ROOT, { sessionUpdate: 'subagent_spawned', subagentSessionId: GEN2, name: 'resume probe', capabilities: {} }),
     note(ROOT, { sessionUpdate: 'subagent_state_update', subagentSessionId: GEN2, state: 'completed' }),
   ];
-  /** The resumed run with its tools let through, as they reached the client before 3.48.0. */
+  /** The resumed run with its tools: before 3.48.0, and from 0.119.2 after a `session/load`. */
   const RESUMED_WITH_TOOLS: Message[] = [
     note(ROOT, { sessionUpdate: 'subagent_spawned', subagentSessionId: GEN2, name: 'resume probe', capabilities: {} }),
     bash(GEN2, 'toolu_second', 'sleep 3; echo second-ok'),
@@ -262,9 +296,13 @@ describe('a subagent resumed after it ended', () => {
     note(ROOT, { sessionUpdate: 'subagent_state_update', subagentSessionId: GEN2, state: 'completed' }),
   ];
 
-  function translate(msgs: readonly Message[]): { starts: ToolEvent[]; ends: Array<[string, boolean]> } {
+  function translate(
+    msgs: readonly Message[],
+    relay = new NativeSubagentRelay()
+  ): { starts: ToolEvent[]; ends: Array<[string, boolean]>; resumes: string[] } {
     const starts: ToolEvent[] = [];
     const ends: Array<[string, boolean]> = [];
+    const resumes: string[] = [];
     const st: TurnState = {
       handlers: {
         onText: () => {},
@@ -272,20 +310,101 @@ describe('a subagent resumed after it ended', () => {
         onToolFinish: () => {},
         onSegmentBreak: () => {},
         onSubagentEnd: (parent, ok) => ends.push([parent, ok]),
+        onSubagentResume: (parent, name) => resumes.push(`${parent} ${name}`),
       },
       lastSegment: 'none',
       toolLedger: new Map(),
       toolIndexSeq: 0,
       subagents: new Map(),
     };
-    for (const m of relayAll(msgs)) translateUpdate(updateOf(m) as unknown as SessionUpdate, st);
-    return { starts, ends };
+    for (const m of msgs.flatMap((x) => relay.inbound(x) ?? [])) translateUpdate(updateOf(m) as unknown as SessionUpdate, st);
+    return { starts, ends, resumes };
   }
 
-  it('leaves no second subagent behind when the adapter sends only the resumed run’s start and end', () => {
-    const { starts, ends } = translate([...FIRST_RUN, ...RESUMED_081]);
+  it('is running again from its announcement to its end, on its first card, with none of its tools sent', () => {
+    const { starts, ends, resumes } = translate([...FIRST_RUN, ...RESUMED_TOOLLESS]);
     expect(starts.filter((e) => e.parent).map((e) => [e.parent, e.agent])).toEqual([[CALL, 'resume probe']]);
+    expect(resumes).toEqual([`${CALL} resume probe`]);
+    expect(ends).toEqual([
+      [CALL, true],
+      [CALL, true],
+    ]);
+  });
+
+  it('is left to its first tool when this gateway never saw it run: its card’s key is that call, not its own id', () => {
+    const { starts, ends, resumes } = translate(RESUMED_WITH_TOOLS);
+    expect(resumes).toEqual([]);
+    expect(starts.map((e) => [e.parent, e.agent])).toEqual([[CALL, 'resume probe']]);
     expect(ends).toEqual([[CALL, true]]);
+  });
+
+  it('is said once by an adapter that both announces the run and names it in the result (0.81.2)', () => {
+    const result = note(ROOT, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'toolu_send',
+      _meta: { claudeCode: { toolName: 'SendMessage', toolResponse: { success: true, resumedAgentId: AGENT } } },
+    });
+    const [announced, end] = RESUMED_TOOLLESS;
+    const [cards, tasks] = [new NativeSubagentRelay(), new NativeSubagentRelay()];
+    const board = new BackgroundTaskBoard();
+    /** Each change of the board, as the states its one entry goes through. */
+    const states = (msgs: readonly Message[]): unknown[] =>
+      tasksIn(msgs, tasks).flatMap((ev) => {
+        const changed = board.apply(ev as AsyncTaskEvent, 0);
+        const all = [...board.view().tasks, ...board.view().settled];
+        expect(all).toHaveLength(1);
+        return changed ? [`${all[0]!.state} ${all[0]!.toolCallId}`] : [];
+      });
+    const once = { resumes: [`${CALL} resume probe`], ends: [[CALL, true]] };
+    translate(FIRST_RUN, cards);
+    states(FIRST_RUN);
+    // In whichever order: 0.119.2 leaves the result out, and it may come after the end.
+    for (const run of [[announced!, result, end!], [result, announced!, end!], [announced!, end!, result], [announced!, end!]]) {
+      expect(translate(run, cards)).toMatchObject(once);
+      expect(states(run)).toEqual([`running ${CALL}`, `completed ${CALL}`]);
+      expect(board.agents()).toBe(0);
+    }
+  });
+
+  it('keeps what else the second word of it says: the call of the subagent that sent the message', () => {
+    const relay = new NativeSubagentRelay();
+    translate([...FIRST_RUN, note(ROOT, { sessionUpdate: 'subagent_spawned', subagentSessionId: SHORT, name: 'sender' }), RESUMED_TOOLLESS[0]!], relay);
+    const passed = relay.inbound(
+      note(SHORT, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'toolu_send',
+        _meta: { claudeCode: { toolName: 'SendMessage', parentToolUseId: SHORT_CALL, toolResponse: { resumedAgentId: AGENT } } },
+      })
+    );
+    expect(readSubagentStamp(updateOf(passed!)._meta)).toEqual({ name: 'sender', task: { kind: 'progress', id: SHORT, toolCallId: SHORT_CALL } });
+  });
+
+  it('is said again when the process it last ran in died before its end', () => {
+    const runs = new Map<string, SubagentRun>();
+    translate([...FIRST_RUN, RESUMED_TOOLLESS[0]!], new NativeSubagentRelay(runs));
+    endAllRuns(runs);
+    expect([...runs.values()].every((run) => run.ended && !run.resumed)).toBe(true);
+    expect(translate(RESUMED_TOOLLESS, new NativeSubagentRelay(runs))).toMatchObject({ resumes: [`${CALL} resume probe`], ends: [[CALL, true]] });
+  });
+
+  it('runs a third time on the same card, under the name it had if none is given', () => {
+    const relay = new NativeSubagentRelay();
+    translate([...FIRST_RUN, ...RESUMED_TOOLLESS], relay);
+    const third = RESUMED_TOOLLESS.map(
+      (m) => JSON.parse(JSON.stringify(m).replaceAll(GEN2, `${AGENT}:generation:3`).replace('"name":"resume probe",', '')) as Message
+    );
+    expect(JSON.stringify(third)).not.toContain('resume probe');
+    expect(translate(third, relay)).toMatchObject({ resumes: [`${CALL} resume probe`], ends: [[CALL, true]] });
+  });
+
+  it('is not news when `session/load` replays it', () => {
+    const relayed = relayAll([...FIRST_RUN, ...RESUMED_TOOLLESS]).map((m) => updateOf(m) as unknown as SessionUpdate);
+    const told = relayed.filter((u) => {
+      const stamp = readSubagentStamp(u._meta);
+      return stamp?.ended !== undefined || stamp?.resumed !== undefined;
+    });
+    expect(told).toHaveLength(3);
+    expect(told.every(isReplayHeld)).toBe(true);
   });
 
   it('keys the resumed run’s tools and its end by the call that first started it', () => {
@@ -359,7 +478,7 @@ describe('a resumed subagent, from its SendMessage to its end', () => {
         onToolFinish: () => {},
         onSegmentBreak: () => {},
         onSubagentResume: (parent, name) => out.push(['resume', parent, name]),
-        onSubagentEnd: (parent, ok, run) => out.push(['end', parent, ok, run]),
+        onSubagentEnd: (parent, ok, name) => out.push(['end', parent, ok, name]),
       },
       lastSegment: 'none',
       toolLedger: new Map(),
@@ -375,9 +494,9 @@ describe('a resumed subagent, from its SendMessage to its end', () => {
 
   it('runs again on its first card, by its own name, and ends there', () => {
     expect(told([...FIRST, ...RESUME, ...end(`${AGENT}:generation:2`)])).toEqual([
-      ['end', CALL, false, { name: 'resume probe' }],
+      ['end', CALL, false, 'resume probe'],
       ['resume', CALL, 'resume probe'],
-      ['end', CALL, true, { name: 'resume probe' }],
+      ['end', CALL, true, 'resume probe'],
     ]);
   });
 
@@ -385,13 +504,26 @@ describe('a resumed subagent, from its SendMessage to its end', () => {
     const relay = new NativeSubagentRelay();
     expect(told([...RESUME, ...end(AGENT)], relay)).toEqual([
       ['resume', AGENT, 'second round'],
-      ['end', AGENT, true, { name: 'resume probe' }],
+      ['end', AGENT, true, 'resume probe'],
     ]);
     // Once more: the same card, now by the name its last end gave.
     expect(told([...RESUME, ...end(`${AGENT}:generation:2`)], relay)).toEqual([
       ['resume', AGENT, 'resume probe'],
-      ['end', AGENT, true, { name: 'resume probe' }],
+      ['end', AGENT, true, 'resume probe'],
     ]);
+  });
+
+  it('is one task to the board, whichever run it is on', () => {
+    const board = new BackgroundTaskBoard();
+    const seen = (msgs: readonly Message[], relay: NativeSubagentRelay): Array<[string, string | undefined]> => {
+      for (const ev of tasksIn(msgs, relay)) board.apply(ev as AsyncTaskEvent, 0);
+      const { tasks, settled } = board.view();
+      return [...tasks, ...settled].map((t) => [t.state, t.toolCallId]);
+    };
+    const relay = new NativeSubagentRelay();
+    expect(seen(FIRST, relay)).toEqual([['failed', CALL]]);
+    expect(seen(RESUME, relay)).toEqual([['running', CALL]]);
+    expect(seen(end(`${AGENT}:generation:2`), relay)).toEqual([['completed', CALL]]);
   });
 
   it('keeps its card when only the child process was replaced', () => {
@@ -399,21 +531,15 @@ describe('a resumed subagent, from its SendMessage to its end', () => {
     told(FIRST, new NativeSubagentRelay(runs));
     expect(told([...RESUME, ...end(AGENT)], new NativeSubagentRelay(runs))).toEqual([
       ['resume', CALL, 'resume probe'],
-      ['end', CALL, true, { name: 'resume probe' }],
+      ['end', CALL, true, 'resume probe'],
     ]);
   });
 
-  it('says since when, for one still running when a gateway restart handed it over', () => {
+  it('is known by its card and its name to the next gateway process', () => {
     const before = new Map<string, SubagentRun>();
-    told(RESUME, new NativeSubagentRelay(before, () => 1_000));
+    told([...FIRST, ...RESUME], new NativeSubagentRelay(before));
     const handed = JSON.parse(JSON.stringify([...before])) as Array<[string, SubagentRun]>;
-    const relay = new NativeSubagentRelay(new Map(carriedOver(handed)), () => 9_000);
-    expect(told(end(AGENT), relay)).toEqual([['end', AGENT, true, { name: 'resume probe', since: 1_000 }]]);
-    // Over now, so the next restart does not carry it as running.
-    expect(told([...RESUME, ...end(AGENT)], relay)).toEqual([
-      ['resume', AGENT, 'resume probe'],
-      ['end', AGENT, true, { name: 'resume probe' }],
-    ]);
+    expect(told(end(AGENT), new NativeSubagentRelay(new Map(handed)))).toEqual([['end', CALL, true, 'resume probe']]);
   });
 
   it('says nothing for a message that resumed no one, or for a replayed one', () => {

@@ -6,6 +6,7 @@
 import type { BackgroundTasksView, OfflineMachine, SlashCommandSpec } from '../../../types.js';
 import type { WebEvent, WebMessage } from '../protocol.js';
 import type { Topic } from '../topics.js';
+import { countsAsNews } from '../unread.js';
 import { Emitter } from './base/event.js';
 import type { ClientIconsBundle } from './build-markers.d.ts';
 import { createCodeViewLoader } from './features/reader/index.js';
@@ -148,7 +149,7 @@ interface AppState {
   epochConfirmed: boolean;
   offline: OfflineMachine[];
   commands: SlashCommandSpec[];
-  /** Each topic's background tasks as last pushed (`bgtasks`, a sync's `bgtasks`); absent = none. */
+  /** Each topic's background tasks as last pushed (`bgtasks`, a sync's `bgtasks`, none in it being none); absent = not told yet. */
   readonly bgTasks: Map<string, BackgroundTasksView>;
   /** Each topic's agent status and queued messages as last pushed, shown in a pane or not. */
   readonly topicStatus: Map<string, TopicStatus>;
@@ -2645,9 +2646,8 @@ function adoptCachedTopicMessages(rt: AppRuntime, session: TopicEditorSession, t
 /** A topic's background tasks changed: keep them, and repaint the bar of every pane showing it. */
 function setTopicBgTasks(rt: AppRuntime, topicId: string, view: BackgroundTasksView | undefined): void {
   const { state } = rt;
-  if (view && (view.tasks.length > 0 || view.settled.length > 0)) state.bgTasks.set(topicId, view);
-  else state.bgTasks.delete(topicId);
-  for (const s of sessionsForTopic(state, topicId)) s.editor?.transcript?.subagents.refresh();
+  state.bgTasks.set(topicId, view ?? { tasks: [], settled: [] });
+  for (const s of sessionsForTopic(state, topicId)) s.editor?.transcript?.tasksChanged();
 }
 
 function eventTargetTopic(state: AppState, evTopic?: string): string {
@@ -2667,11 +2667,11 @@ function handleMessageEvent(rt: AppRuntime, msg: WebMessage, evTopic?: string): 
     editor?.status?.onMessageArrived();
   }
   rt.cacheService.scheduleSave(targetTopic);
-  if (visibleTopicIds(rt).includes(targetTopic)) {
-    rt.readsService.increment(targetTopic);
+  if (countsAsNews(msg)) {
+    if (visibleTopicIds(rt).includes(targetTopic)) rt.readsService.increment(targetTopic);
+    const cur = topicById(state, targetTopic);
+    if (cur) cur.msgCount = (cur.msgCount || 0) + 1;
   }
-  const cur = topicById(state, targetTopic);
-  if (cur) cur.msgCount = (cur.msgCount || 0) + 1;
   rt.events.emit('topic.message', { topicId: targetTopic, message: msg });
   rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) });
   rt.registry.refreshActivityBadges();
@@ -2773,7 +2773,7 @@ function countLoadedMessages(session: TopicEditorSession): number {
   let count = 0;
   for (const k of Object.keys(session.els)) {
     const m = session.data[k];
-    if (m && !m._local) count += 1;
+    if (m && !m._local && countsAsNews(m)) count += 1;
   }
   return count;
 }

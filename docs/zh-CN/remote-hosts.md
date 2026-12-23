@@ -50,6 +50,9 @@ agents:
    `npm i -g @agentclientprotocol/claude-agent-acp`（网关自带的那份只给网关本机用），`codex` 要
    `npm i -g @agentclientprotocol/codex-acp`，`opencode` 和 `agy` 要装 OpenCode 或 Antigravity 的 CLI。
 
+   claude-agent-acp 0.101.0 起，新会话默认进 Claude Code 的 Auto 模式，命令可能不问任何人就被拒绝。想保持全权限，
+   就在智能体定义里写 `permissions: auto`；这一条和其他变了的默认行为见 [Claude Code](agents.md#claude-codeclaude)。
+
 5. **检查：** `fleetherd doctor` 会连上每台主机，并在那边查找各智能体的命令。
 
 主机必须是 x86-64 或 arm64 的 Linux，并且有 POSIX `sh`。其他什么都不用装。
@@ -204,8 +207,9 @@ Include /home/<用户>/.fleetherd/ssh/config
   `update --force` 不等这些，会把它们截断。
 - `connect` 智能体的轮次不交接，留在它的服务那边，服务会保留它；新网关起来后自己重连上去，把剩下的显示出来
   （服务要声明 `_meta.fleetherd.promptId`，见[智能体](agents.md)）。
-- 接手的必须是同一个网关：同一个配置目录，主机条目（`ssh`、密钥、known_hosts）没改，智能体的定义也没改。
-  定义在此期间改过的智能体会被停掉，下一条消息按新定义重新启动。
+- 接手的必须是同一个网关：同一个配置目录，主机条目（`ssh`、密钥、known_hosts）没改。定义在此期间改过的智能体会先把
+  手上的事做完——这一轮、它的子代理、它的后台任务——之后的下一条消息才按新定义启动；空闲的，或者 harness、主机、中继变了的，
+  立刻停掉。
 - 改了主机上小服务（见下文）的版本会替换掉它，这会停掉它的智能体；下一条消息恢复会话，和以前每次重启一样。
 - 主机等网关 15 分钟，过时就停掉它留下的东西。网关如果没来得及停就挂了（崩溃、`kill -9`），就没留下可接手的东西：
   它再次启动时会立刻停掉那些智能体。

@@ -228,6 +228,26 @@ describe('WebRoom: topics are separate conversations', () => {
     expect(list().find((t) => t.id === topic)?.running).toBe(false);
   });
 
+  it('neither counts a compaction as unread nor moves its topic up the list', () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const { room, topic, seen, list } = attached();
+    room.post(topic, { own: false, html: '<p>an answer</p>' }, 'an answer');
+    vi.setSystemTime(2_000_000);
+    const newer = room.createTopic('something newer').id;
+    vi.setSystemTime(3_000_000);
+    seen.length = 0;
+    const line = room.post(topic, { own: false, html: '<p>Compacting…</p>', kind: 'compaction' }, 'Compacting…');
+    room.revise(topic, line.id, 'Context compacted');
+
+    const row = list().find((t) => t.id === topic);
+    expect(row).toMatchObject({ msgCount: 1, lastAt: 1_000_000, running: false });
+    expect(list().map((t) => t.id)).toEqual([newer, topic]);
+    // The line itself is on the page.
+    expect((seen.find((s) => s.ev.t === 'msg')?.ev as { msg: { kind?: string } }).msg.kind).toBe('compaction');
+    // A page that opens the topic is told the same count, or the next reply would look read already.
+    expect(room.snapshot(topic)?.totalCount).toBe(1);
+  });
+
   it('stamps when a run began, sends it with the row, and clears it when typing stops', () => {
     vi.useFakeTimers({ now: 1_000_000 });
     const { room, topic, seen, list } = attached();
@@ -1199,6 +1219,22 @@ describe('WebRoom: a topic keeps its transcript across a restart', () => {
     room.subscribe(topic, (id, ev) => seen.push({ id, ev }));
     return seen[0]!.ev as Extract<WebEvent, { t: 'sync' }>;
   };
+
+  it('does not turn a compaction unread when it comes back', () => {
+    const file = path.join(dir, 'kept.json');
+    const disk = memory();
+    const before = new WebRoom(instance(), new TopicStore(file));
+    before.useTranscripts(disk);
+    const topic = before.topics.create('compacted while idle').id;
+    before.post(topic, { own: false, html: '<p>an answer</p>' }, 'an answer');
+    before.post(topic, { own: false, html: '<p>Context compacted</p>', kind: 'compaction' }, 'Context compacted');
+    before.dispose();
+
+    const after = new WebRoom(instance(), new TopicStore(file));
+    after.useTranscripts(disk);
+    expect(after.topicList().find((t) => t.id === topic)?.msgCount).toBe(1);
+    expect(syncOf(after, topic).messages).toHaveLength(2);
+  });
 
   it('comes back as the run it was said in, with no buttons, and the room is not stale', () => {
     vi.useFakeTimers({ now: 1_000_000 });
@@ -3071,6 +3107,17 @@ describe('WebRoom: background tasks', () => {
     ]);
   });
 
+  it('tells a resumed page of a topic with none that there are none', () => {
+    const { room, topic, seen, off } = attached();
+    room.post(topic, { own: false, html: '<p>one</p>' }, 'one');
+    const lastId = seen.filter((s) => s.id !== '').at(-1)?.id ?? '';
+    off();
+    const resumed: Seen[] = [];
+    room.subscribe(topic, (id, ev) => resumed.push({ id, ev }), lastId);
+    expect(kinds(resumed)).not.toContain('sync');
+    expect(resumed.filter((s) => s.ev.t === 'bgtasks').map((s) => s.ev)).toEqual([{ t: 'bgtasks', tasks: { tasks: [], settled: [] } }]);
+  });
+
   it("shows its agent's tasks and its scheduled runs together, each source replacing only its own", () => {
     const { room, topic, seen } = attached();
     room.setBackgroundTasks(topic, running('b1'));
@@ -3082,6 +3129,47 @@ describe('WebRoom: background tasks', () => {
     expect(last?.tasks.tasks).toEqual([]);
     expect(last?.tasks.settled.map((t) => t.id)).toEqual(['schedule:s1', 'b1']);
     expect(room.topicList().find((t) => t.id === topic)?.bg).toBeUndefined();
+  });
+
+  it("puts how a subagent ended on its newest card, once, and takes it off when it is set going again", () => {
+    vi.useFakeTimers();
+    try {
+      const { room, topic, seen } = attached();
+      const agent = (over: Partial<BackgroundTask>): BackgroundTask => task('a1', { kind: 'agent', toolCallId: 'call-A', startedAt: 1_000, ...over });
+      const live = { tasks: [agent({})], settled: [] };
+      const over = (state: 'completed' | 'stopped', endedAt: number) => ({ tasks: [], settled: [agent({ state, endedAt })] });
+      const card = (html: string) => room.post(topic, { own: false, html, kind: 'subagent', series: 'call-A' }, html);
+      const ends = (): unknown[] => {
+        const synced: Seen[] = [];
+        room.subscribe(topic, (id, ev) => synced.push({ id, ev }))();
+        const ev = synced[0]?.ev;
+        return ev?.t === 'sync' ? ev.messages.map((m) => m.subagentEnd) : [];
+      };
+      card('one');
+      card('two');
+      room.setBackgroundTasks(topic, live);
+      expect(ends()).toEqual([undefined, undefined]);
+
+      room.setBackgroundTasks(topic, over('completed', 5_000));
+      expect(ends()).toEqual([undefined, { state: 'completed', ms: 4_000 }]);
+      vi.advanceTimersByTime(5_000);
+      const told = () => seen.filter((s) => s.ev.t === 'msg' && s.ev.msg.subagentEnd).length;
+      const before = told();
+      expect(before).toBeGreaterThan(0);
+      room.setBackgroundTasks(topic, { tasks: [task('b1')], ...{ settled: over('completed', 5_000).settled } });
+      vi.advanceTimersByTime(5_000);
+      expect(told()).toBe(before);
+      // A card painted after the end has it from the start.
+      card('three');
+      expect(ends().at(-1)).toEqual({ state: 'completed', ms: 4_000 });
+
+      room.setBackgroundTasks(topic, live);
+      expect(ends().at(-1)).toBeUndefined();
+      room.setBackgroundTasks(topic, over('stopped', 9_000));
+      expect(ends().at(-1)).toEqual({ state: 'stopped', ms: 8_000 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('holds a topic with background work from eviction', () => {

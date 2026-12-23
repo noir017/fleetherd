@@ -331,6 +331,8 @@ export interface TurnRunnerDeps {
    * Installed with the follow-up sink and for the same reason: the session outlives its child.
    */
   recordBackgroundTasks?(id: ConversationId, view: BackgroundTasksView): void;
+  /** Whether the subagent `call` started still runs, by that same view. */
+  subagentRuns?(id: ConversationId, call: string): boolean;
   /**
    * Mark this conversation as active, because something is happening in it outside a turn.
    *
@@ -1379,7 +1381,7 @@ export class TurnRunner {
         });
       },
       onSubagentResume: (parent, name) => enqueue(() => cards.onSubagentResume(parent, name)),
-      onSubagentEnd: (parent, ok, run) => enqueue(() => cards.onSubagentEnd(parent, ok, run)),
+      onSubagentEnd: (parent, ok, name) => enqueue(() => cards.onSubagentEnd(parent, ok, name)),
       // The agent's thinking, as a folded row in the tool bubble — given only where the platform
       // shows one, so everywhere else translate drops it and the turn renders as it always did.
       // Like a tool start, the bubble takes its place before anything written after it.
@@ -1686,7 +1688,8 @@ export class TurnRunner {
           now: this.clock.now,
           schedule: this.clock.schedule,
         }),
-      this.clock.now
+      this.clock.now,
+      (call) => this.deps.subagentRuns?.(conversationId, call) ?? false
     );
 
     // Serialize all stream-event side effects into one promise chain: "text push → tool-boundary flush →
@@ -2029,6 +2032,15 @@ export class TurnRunner {
         touch();
         open()?.handlers.onToolFinish(evt);
       },
+      onSubagentResume: (parent, name) => {
+        touch();
+        open()?.handlers.onSubagentResume?.(parent, name);
+      },
+      // An end is no output: it marks a card this burst drew, and opens nothing to say so.
+      onSubagentEnd: (parent, ok, name) => {
+        touch();
+        peek()?.handlers.onSubagentEnd?.(parent, ok, name);
+      },
       onImage: (image) => {
         touch();
         open()?.handlers.onImage?.(image);
@@ -2126,7 +2138,7 @@ export class TurnRunner {
     // On screen like output, so a `/compact` is not also told it had none to show.
     const shownIn = render();
     if (shownIn) shownIn.ref.producedOutput = true;
-    if (compaction.status === 'completed' && compaction.tokens?.automatic) {
+    if (compaction.status === 'completed' && compaction.tokens?.trigger === 'automatic') {
       this.deps.recordCompaction?.(conversationId, compaction.tokens.before);
     }
     this.compactions.show(conversationId, platform, address, compaction, (send) => {
@@ -2511,7 +2523,7 @@ export class TurnRunner {
         deps
       );
       for (const h of heldBack) {
-        console.log(`[turn] picture ${h.name} goes to the agent by path only: ${h.reason}`);
+        console.log(`[turn] attachment ${h.name} goes to the agent by path only: ${h.reason}`);
       }
       const turnImages = images.map((img) => ({
         name: img.name,

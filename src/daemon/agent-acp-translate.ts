@@ -102,12 +102,15 @@ export function isRenderableUpdate(update: SessionUpdate): boolean {
 /**
  * Whether an update is held back while a `session/load` replays the history (the replay gate):
  * everything renderable, and a thought too — the web UI draws one, and a replayed one is old.
- * A compaction is held for the same reason (ACP makes it part of the replay).
+ * A compaction is held for the same reason (ACP makes it part of the replay), and so are a
+ * subagent's end and resumption, which claude-agent-acp 0.119.2 replays too.
  * A thought is display only: it is NOT renderable, so it neither begins a background burst nor
  * extends its quiet timer, nor disarms the folded-prompt watch (agent-acp-harness.ts).
  */
 export function isReplayHeld(update: SessionUpdate): boolean {
-  return isRenderableUpdate(update) || update.sessionUpdate === 'agent_thought_chunk' || readCompactionStamp(update) !== undefined;
+  if (isRenderableUpdate(update) || update.sessionUpdate === 'agent_thought_chunk') return true;
+  const subagent = readSubagentStamp(update._meta);
+  return readCompactionStamp(update) !== undefined || subagent?.ended !== undefined || subagent?.resumed !== undefined;
 }
 
 /**
@@ -728,17 +731,15 @@ export function translateUpdate(u: SessionUpdate, st: TurnState): void {
   }
 }
 
-/** A failure record, the end of a subagent as acp-native-subagents.ts relays it, or a goal (claude-goal.ts). */
+/** A failure record, a subagent's end or next run as acp-native-subagents.ts relays them, or a goal (claude-goal.ts). */
 function ingestSessionInfo(meta: unknown, st: TurnState): void {
   const failure = readSessionFailure(meta);
   if (failure) st.onSessionFailure?.(failure);
   const { name, ended } = readSubagentStamp(meta) ?? {};
   if (ended) {
-    st.handlers.onSubagentEnd?.(ended.parent, ended.state === 'completed', {
-      ...(name ? { name } : {}),
-      ...(ended.since !== undefined ? { since: ended.since } : {}),
-    });
+    st.handlers.onSubagentEnd?.(ended.parent, ended.state === 'completed', name);
   }
+  reportResumedSubagent(meta, st);
   const goal = readGoal(meta);
   if (goal !== undefined) st.handlers.onGoal?.(goal);
 }
@@ -751,7 +752,7 @@ function ingestCompaction(u: SessionUpdate, st: TurnState): void {
   st.handlers.onCompaction?.({ ...compaction, ...(tokens ? { tokens } : {}) });
 }
 
-/** The SendMessage call that set an ended subagent going again, as acp-native-subagents.ts marks it. */
+/** An ended subagent set going again, on whichever update acp-native-subagents.ts marked. */
 function reportResumedSubagent(meta: unknown, st: TurnState): void {
   const { name, resumed } = readSubagentStamp(meta) ?? {};
   if (resumed) st.handlers.onSubagentResume?.(resumed.parent, name ?? st.subagents?.get(resumed.parent) ?? UNNAMED_SUBAGENT);
@@ -981,7 +982,7 @@ function ingestTool(st: TurnState, id: string, f: ToolFields, meta?: unknown): v
  * - `parentToolUseId` — on everything a SUBAGENT produces: the id of the Agent/Task call that
  *   spawned it. Without reading it, a subagent's tool calls render exactly like the main agent's,
  *   and a half-hour background run reads as the main agent doing eighty things it never did.
- * - `subagent: true` — on that Agent/Task call itself.
+ * - `subagent: true` (0.81 only) and `toolName` — on that Agent/Task call itself.
  *
  * A subagent's own text is attributed too, and arrives since the client declared native subagent
  * sessions (acp-native-subagents.ts); ingestText keeps it out of the reply, so the main agent's
@@ -999,7 +1000,8 @@ function claudeAttribution(meta: unknown): { parent?: string; spawnsSubagent: bo
   const cc = isRecord(meta) && isRecord(meta.claudeCode) ? meta.claudeCode : undefined;
   if (!cc) return { spawnsSubagent: false };
   const parent = typeof cc.parentToolUseId === 'string' && cc.parentToolUseId ? cc.parentToolUseId : undefined;
-  return { parent, spawnsSubagent: cc.subagent === true };
+  // From 0.82.0 the mark is under `_meta.jetbrains.air`; the tool's own name is here in every version.
+  return { parent, spawnsSubagent: cc.subagent === true || cc.toolName === 'Agent' || cc.toolName === 'Task' };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

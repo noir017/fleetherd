@@ -62,7 +62,7 @@ export interface AgentStreamHandlers {
    * subagent sessions (acp-native-subagents.ts). Optional: without it a card ends with its call or turn.
    * `since`: it started then, under a previous gateway process, which drew its card.
    */
-  onSubagentEnd?(parent: string, ok: boolean, run?: { name?: string; since?: number }): void;
+  onSubagentEnd?(parent: string, ok: boolean, name?: string): void;
   /**
    * Agent dynamically reports its available-commands list (ACP `available_commands_update`).
    * Optional: not every harness / turn sends it (usually once after first-turn startup, then on change).
@@ -393,6 +393,13 @@ export interface AgentSession {
    */
   backgroundActive?(): boolean;
   /**
+   * Whether the agent is running a turn nobody prompted, by its harness's own word (claude-agent-acp's
+   * `turn` task: answering a finished background task, a wakeup it scheduled), output or not. It says
+   * more than backgroundActive while the agent thinks or a tool of its runs long. Apart from it because
+   * a restart that hands the agent over cuts nothing off here, where output being drawn is.
+   */
+  workingAlone?(): boolean;
+  /**
    * Whether a restart would hand this session's agent to the next gateway process instead of
    * stopping it (handover.ts): its background tasks then go on running, and a restart need not wait
    * for the ones it is waiting on. A turn, or output being put on screen, is still waited for.
@@ -405,6 +412,11 @@ export interface AgentSession {
   turnSurvivesRestart?(): boolean;
   /** Taken back mid-turn from the previous gateway process, and that turn has not run here yet. */
   takesOverTurn?(): boolean;
+  /**
+   * Its process was started by a definition that has changed since, and a restart took it back to
+   * finish what it is on (ConversationRegistry.takeBack).
+   */
+  runsOldDefinition?(): boolean;
   /**
    * A turn is running whose prompt has not reached the agent yet (it is starting, or its host cannot
    * be reached): a restart carries that turn's input to the next process instead of waiting.
@@ -622,8 +634,13 @@ export type ReclaimState = 'no-child' | 'resumable' | 'unresumable';
 export interface HandedOverAgent {
   hostId: string;
   childId: string;
-  /** The agent's definition when it was handed over (agentFingerprint): a changed one is not taken back. */
+  /** The agent's definition when it was handed over (agentFingerprint). */
   def: string;
+  /**
+   * What its running process needs unchanged to go on under a new definition: its harness and its
+   * relay (carriageFingerprint). Absent from a gateway before 3.105.0.
+   */
+  carriage?: string;
   state: Record<string, unknown>;
   /** Handed over mid-turn: the next process runs a turn that only waits for that one's answer. */
   inTurn?: boolean;
@@ -773,4 +790,9 @@ export interface AgentFactory {
     agentId: string,
     input: { sessionId: string; sessionToken: string; forkPoint: ForkPoint; canCommit?: () => boolean }
   ): Promise<void>;
+}
+
+/** The agent is at work with no turn open: ending its process now would cut it off. */
+export function atWorkUnasked(session: AgentSession | undefined): boolean {
+  return session?.backgroundActive?.() === true || session?.workingAlone?.() === true;
 }

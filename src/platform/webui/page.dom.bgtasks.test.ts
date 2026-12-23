@@ -113,11 +113,27 @@ describe('webui page: background tasks', () => {
     expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
   });
 
+  it("says an ended subagent's time once, and counts one with no card yet as a subagent", async () => {
+    const h = await open();
+    const card = { ...message('m1', webMessageHtml('subagent', '↳ back end ✓ 12.0s\n💻 Bash: "go test" ✓ 1.0s')), kind: 'subagent', series: 'toolu_A', at: NOW };
+    const agent = (id: string, over: Record<string, unknown>) => task(id, { kind: 'agent', stoppable: false, hasOutput: false, holds: true, ...over });
+    await h.emit(
+      sync(T, [card], [T], {
+        bgtasks: { tasks: [agent('a2', { name: 'front end' })], settled: [agent('a1', { toolCallId: 'toolu_A', state: 'completed', endedAt: NOW })] },
+      })
+    );
+    expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
+    await h.click('#subagents .sat-h');
+    expect(face(tray(h).querySelector('[data-sat-k="1:m1"] .sa-m'))).toBe('1 tool · 1m 05s');
+    expect(face(tray(h).querySelector('[data-sat-k="t:a2"] .sa-s'))).toBe('Running');
+  });
+
   it('counts a resumed subagent as running beside ended tasks, with no tool count it does not know', async () => {
     const h = await open();
     const card = (src: string, id: string): Record<string, unknown> => ({ ...message(id, webMessageHtml('subagent', src)), kind: 'subagent', series: 'agent-1', at: NOW });
     const ended = { tasks: [], settled: TASKS.settled };
-    await h.emit(sync(T, [card('↳ second round', 'm1')], [T], { bgtasks: ended }));
+    const again = { ...ended, tasks: [task('agent-1', { kind: 'agent', toolCallId: 'agent-1', stoppable: false, hasOutput: false })] };
+    await h.emit(sync(T, [card('↳ second round', 'm1')], [T], { bgtasks: again }));
     await tick();
     expect(face(head(h))).toBe('1 running[chevronDown]');
     expect(face(h.doc.querySelector('#log .sa-mark'))).toBe('[subagent]second roundRunning[chevronRight]');

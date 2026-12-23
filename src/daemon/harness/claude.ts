@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { instructionsHome } from '../../config/instructions.js';
 import { tCli } from '../../core/i18n/cli.js';
+import { airMeta } from '../air-meta.js';
 import { readClaudeQuota } from '../claude-quota-probe.js';
 import { claudeProjectsDir, remoteClaudeProjectsDir } from '../claude-transcript.js';
 import { claudeReferences, resolveClaudeReference } from '../instruction-imports.js';
@@ -12,9 +13,15 @@ import { ASYNC_TASKS_CAPABILITY } from '../acp-async-tasks.js';
 import type { HarnessProfile, SkillHome } from './profile.js';
 import type { CompactionTokens } from '../../types.js';
 
-/** Resolve the bundled `@agentclientprotocol/claude-agent-acp` entry script. Throws if node_modules is incomplete. */
-export function resolveClaudeAdapterEntry(): string {
-  return createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/dist/index.js');
+/** The entry script of the `@agentclientprotocol/claude-agent-acp` installed beside `from`. Throws if node_modules is incomplete. */
+export function resolveClaudeAdapterEntry(from: string = import.meta.url): string {
+  // Through `bin`, not a path inside `dist/`: 0.103.0 on, the package exports only its root and package.json.
+  const require = createRequire(from);
+  const manifest = require.resolve('@agentclientprotocol/claude-agent-acp/package.json');
+  const { bin } = require(manifest) as { bin?: Record<string, string> };
+  const entry = bin?.['claude-agent-acp'];
+  if (!entry) throw new Error(`${manifest} names no claude-agent-acp command`);
+  return path.join(path.dirname(manifest), entry);
 }
 
 /**
@@ -65,16 +72,18 @@ export function claudeCompactAt(env: Record<string, string> | undefined, size: n
 }
 
 /**
- * `_meta.contextCompaction` on claude-agent-acp's compaction update: its own extension, not ACP
- * (context-compaction.js, read in 0.81.2; the contract test runs the installed adapter's encoder).
+ * The sizes on claude-agent-acp's compaction update: its own extension, not ACP. `_meta.contextCompaction`
+ * in 0.81, `_meta.jetbrains.air.contextCompaction` from 0.82.0 (context-compaction-meta.js, read in
+ * 0.81.2 and 0.119.2; the contract test runs the installed adapter's encoder).
  */
 export function claudeCompactionTokens(meta: unknown): CompactionTokens | undefined {
-  const c = (meta as { contextCompaction?: Record<string, unknown> } | null | undefined)?.contextCompaction;
+  const c = ((meta as { contextCompaction?: unknown } | null | undefined)?.contextCompaction ??
+    airMeta(meta)?.contextCompaction) as Record<string, unknown> | null | undefined;
   if (typeof c !== 'object' || c === null || !isTokens(c.preTokens)) return undefined;
   return {
     before: c.preTokens,
     ...(isTokens(c.postTokens) ? { after: c.postTokens } : {}),
-    automatic: c.trigger === 'automatic',
+    trigger: c.trigger === 'automatic' || c.trigger === 'idle' ? c.trigger : 'manual',
   };
 }
 
@@ -127,7 +136,7 @@ export const claudeProfile: HarnessProfile = {
   supportsTruncatedFork: true,
   doctor: {
     command: () => 'claude-agent-acp',
-    checkLocal: () => adapterResolves(resolveClaudeAdapterEntry),
+    checkLocal: () => adapterResolves(() => resolveClaudeAdapterEntry()),
     authNote: (def, locale) => {
       const hasKey = Boolean(def.env?.ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY);
       return hasKey ? tCli(locale, 'doctor.auth.apiKey') : tCli(locale, 'doctor.auth.claudeLogin');

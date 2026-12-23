@@ -252,6 +252,21 @@ describe('webui adapter: outbound', () => {
     expect(restored.map((k) => k.msg.series)).toEqual([undefined, undefined, undefined, undefined, 'toolu_A']);
   });
 
+  it("keeps how a subagent ended across a restart, though its card never said and its task is long forgotten", async () => {
+    const a = adapter();
+    const address = await somewhere(a);
+    await a.sendMessage(address, '↳ back end\n💻 Bash: "ls"', { kind: 'subagent', series: 'toolu_A' });
+    const agent = { id: 'a1', kind: 'agent' as const, name: 'back end', toolCallId: 'toolu_A', startedAt: 1_000, lastAt: 9_000, stoppable: false, hasOutput: false };
+    a.presence!.setBackgroundTasks!(address, { tasks: [{ ...agent, state: 'running', holds: true }], settled: [] });
+    a.presence!.setBackgroundTasks!(address, { tasks: [], settled: [{ ...agent, state: 'failed', endedAt: 9_000, holds: false }] });
+    await a.stop();
+    const at = path.join(dir, 'webui-transcripts-webui', `${address.thread ?? ''}.json`);
+    const kept = () => diskTranscriptStore(path.dirname(at)).load().get(address.thread ?? '')?.map((k) => k.msg.subagentEnd);
+    expect(kept()).toEqual([{ state: 'failed', ms: 8_000 }]);
+    fs.writeFileSync(at, fs.readFileSync(at, 'utf8').replace('"state":"failed"', '"state":"<b>"'));
+    expect(kept()).toEqual([undefined]);
+  });
+
   it('draws a scheduled task\'s card from its data, keeps its text for a reader, and keeps both across a restart', async () => {
     const a = adapter();
     expect(a.capabilities.scheduleCard).toBe(true);

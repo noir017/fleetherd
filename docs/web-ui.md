@@ -202,7 +202,9 @@ them.
 platform: one line reading **Compacting the context…** that becomes **Context compacted** when it is
 done, at the point in the reply where it happened. From there on the agent remembers what came earlier
 only as a summary, and the context reading drops. For `claude` the line also has the size before and
-after — **369k → 17k** — and says whether it was automatic; no other harness reports either.
+after — **369k → 17k** — and says whether it was automatic, or done while nobody was using the session;
+no other harness reports either. The line is not a reply: it marks nothing unread, does not move the
+topic up the list, and sends no notification. A message sent while it runs is answered right after.
 
 **Topics.** The sidebar on the left lists parallel conversations and switches between them,
 the same way a Telegram forum topic or a Feishu 话题 does: each has its own agent
@@ -464,7 +466,8 @@ neither the conversation library nor an agent reading the topic back (`fetch-mes
 Claude Code's Agent tool, in the foreground or the background — their tool calls stay out of the
 agent's tool bubble, and the agent's reply is no longer split wherever a subagent happened to run
 a tool. The transcript keeps one line where each started: its name, how many tools it ran, and
-**Running**, **Done** or **Did not finish** with how long it took. The calls themselves are in a
+**Running**, **Done**, **Did not finish** or **Interrupted** — stopped, or cut off with the process it
+ran in, by a restart of the gateway say — with how long it took when that is known. The calls themselves are in a
 bar right above the agent and model chips, which stays folded to one line — **2 built-in subagents
 running**, or **… all ended** once none is — and opens upward into a list of every subagent in the
 topic, newest first, scrolling on its own so the message box stays in view. Tap a row to see that
@@ -489,8 +492,8 @@ conversation and its other tasks go on. Tap a row to read the last 32 KB of its 
 the machine the agent runs on when you open it (a remote host's too, with no file window needed);
 the page only ever names the task, never a file. The topic's row in the sidebar shows a small pulse
 and how many are running while no turn is (**monitoring**); it needs nothing from you, so it is not
-moved up. A topic with background work is not closed as idle, and an agent with a task still
-running is not restarted by a reload until the task ends; a gateway restart waits for the tasks the
+moved up. A topic with background work is not closed as idle, and an agent with a task or a
+subagent still running is not restarted by a reload until it ends; a gateway restart waits for the tasks the
 agent is waiting on, and for its answer to them, but not for a dev server or a watcher it left
 running. A chat platform sees none of this: the agent's own report when a task ends arrives there as
 it always did.

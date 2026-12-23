@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAcpAgentFactory } from './agent-acp.js';
 import { parseConfig } from '../config/schema.js';
 import type { AgentSession } from './agent.js';
@@ -12,8 +12,9 @@ const makeTempDir = useTempDirs();
 /**
  * claude's background tasks (AIR `asyncTasks`) end to end through a real child: the lifecycle the
  * adapter publishes, before, during and after a turn, as claude-agent-acp 0.81.0 sends it once the
- * client declares the capability — `async_task_*` notifications, the `backgrounded` marker on the
- * Bash result, `_session/async_task/stop`, and the bold-label line it writes after a stop.
+ * client declares the capability (and, for the turn the agent runs by itself, as 0.119.2 does) —
+ * `async_task_*` notifications, the `backgrounded` marker on the Bash result,
+ * `_session/async_task/stop`, and the bold-label line it writes after a stop.
  */
 const FAKE_AGENT = /* js */ `
 const fs = require('node:fs');
@@ -40,6 +41,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return reply(msg.id, { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] });
   }
   if (msg.method === 'session/new') return reply(msg.id, { sessionId: 's1' });
+  if (msg.method === 'session/prompt' && /^GENERATION/.test(msg.params.prompt[0].text)) {
+    // One subagent run after another; a run is left going when the prompt says so.
+    const run = (n) => 'agent-1' + (n > 1 ? ':generation:' + n : '');
+    const [, n, end] = msg.params.prompt[0].text.split(' ');
+    notify({ sessionUpdate: 'subagent_spawned', subagentSessionId: run(n), name: 'worker' });
+    if (n === '1') send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: run(n), update: { sessionUpdate: 'tool_call', toolCallId: 'toolu_s',
+      title: 'ls', kind: 'execute', status: 'completed', _meta: { claudeCode: { toolName: 'Bash', parentToolUseId: 'toolu_agent' } } } } });
+    if (end) notify({ sessionUpdate: 'subagent_state_update', subagentSessionId: run(n), state: 'completed' });
+    return reply(msg.id, { stopReason: 'end_turn' });
+  }
   if (msg.method === 'session/prompt') {
     text('started');
     notify({ sessionUpdate: 'tool_call', toolCallId: 'toolu_1', title: 'sleep 40 && echo done', kind: 'execute', status: 'pending',
@@ -61,8 +72,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       // The level closes it as stopped first; the real end corrects it.
       notify({ sessionUpdate: 'async_task_state_update', asyncTaskId: 'b1', state: 'stopped', outputFilePath: out, toolCallId: 'toolu_1' });
       notify({ sessionUpdate: 'async_task_state_update', asyncTaskId: 'b1', state: 'completed', outputFilePath: out, toolCallId: 'toolu_1' });
+      const own = { asyncTaskId: 'autonomous-turn-1' };
+      notify({ sessionUpdate: 'async_task_spawned', ...own, name: 'Claude is working', taskType: 'turn',
+        description: 'Wait for the timer', showInTranscript: false, canStop: true });
       whenGo('go-2', () => {
         text('the sleep finished: done');
+        notify({ sessionUpdate: 'async_task_state_update', ...own, state: 'completed' });
         notify({ sessionUpdate: 'usage_update', used: 10, size: 200000, cost: { amount: 0.01, currency: 'USD' } });
       });
     });
@@ -147,6 +162,21 @@ describe('background tasks reported by the harness (AIR asyncTasks)', () => {
     expect(r.followUp.text).toEqual([]);
     // Claude Code wakes the model for a task that completed: a restart waits for that answer.
     expect(r.session.backgroundActive?.()).toBe(true);
+    // From 0.119.2 the adapter says so itself, as a task: known, and not one of the topic's tasks.
+    await until(() => r.session.workingAlone?.() === true);
+    expect(r.session.backgroundTasks?.()?.tasks.map((t) => t.id)).toEqual(['m1']);
+    // Not for good, should its end be lost: only as long as a silent turn would be let run.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 31 * 60_000);
+    expect(r.session.workingAlone?.()).toBe(false);
+    clock.mockRestore();
+    // Nor alone while a turn of the person's is open, which has its own say in what may end the agent.
+    const during: unknown[] = [];
+    await r.session.runTurn(
+      { prompt: 'GENERATION 1 end', sessionToken: 'tok' },
+      { onText: () => {}, onToolStart: () => during.push(r.session.workingAlone?.()), onToolFinish: () => {}, onSegmentBreak: () => {} }
+    );
+    expect([during, r.session.workingAlone?.()]).toEqual([[false], true]);
 
     // Claude Code's answer to the finished task still arrives, as a follow-up, exactly as before.
     r.go(2);
@@ -154,6 +184,8 @@ describe('background tasks reported by the harness (AIR asyncTasks)', () => {
     expect(r.followUp.handlersAsked).toBe(1);
     // Answered and sealed: nothing left to wait for.
     await until(() => r.session.backgroundActive?.() === false);
+    expect(r.session.workingAlone?.()).toBe(false);
+    expect(r.session.backgroundTasks?.()?.settled.map((t) => t.id).sort()).toEqual(['agent-1', 'b1']);
   });
 
   it('stops one task with _session/async_task/stop, and holds back the line the adapter writes for it', async () => {
@@ -192,5 +224,29 @@ describe('background tasks reported by the harness (AIR asyncTasks)', () => {
     live = undefined;
     expect(r.views.at(-1)?.tasks).toEqual([]);
     expect(r.views.at(-1)?.settled.map((t) => t.state)).toEqual(['stopped', 'stopped']);
+  });
+});
+
+describe('a subagent run the agent’s process took with it', () => {
+  it('does not count as going under the next process: the run after it is said to start', async () => {
+    const { session } = rig();
+    const said: string[] = [];
+    const turn = (prompt: string): Promise<void> =>
+      session.runTurn(
+        { prompt, sessionToken: 'tok' },
+        {
+          onText: () => {},
+          onToolStart: () => {},
+          onToolFinish: () => {},
+          onSegmentBreak: () => {},
+          onSubagentResume: (parent, name) => said.push(`${parent} ${name}`),
+        }
+      );
+    await turn('GENERATION 1 end');
+    await turn('GENERATION 2');
+    expect(said).toEqual(['toolu_agent worker']);
+    session.dispose();
+    await turn('GENERATION 3');
+    expect(said).toEqual(['toolu_agent worker', 'toolu_agent worker']);
   });
 });

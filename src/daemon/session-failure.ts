@@ -1,4 +1,5 @@
 import type { TurnFailureReason } from '../types.js';
+import { airMeta } from './air-meta.js';
 
 /**
  * claude-agent-acp's typed failure records (its "AIR session failure" extension): the capability
@@ -105,7 +106,7 @@ export const SESSION_FAILURE_CAPABILITY_META = {
  * title is treated as absent, because there would be nothing to say about it.
  */
 export function readSessionFailure(meta: unknown): SessionFailure | undefined {
-  const f = asRecord(asRecord(asRecord(asRecord(meta)?.jetbrains)?.air)?.sessionFailure);
+  const f = asRecord(airMeta(meta)?.sessionFailure);
   if (!f) return undefined;
   const { id, severity, category, title, details } = f;
   if (typeof id !== 'string' || typeof title !== 'string' || title.trim() === '') return undefined;

@@ -5,8 +5,93 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.107.0] - 2026-12-23
+
 ### Fixed
 
+- **A subagent that is gone no longer reads Running.** The page took a subagent's card without an end
+  for one at work, so whenever the gateway or the agent's process stopped before that end was written —
+  a restart, a crash, an agent that was replaced — the row went on spinning for good. A subagent now
+  reads **Running** only while the gateway counts it as running, and otherwise says how it ended, or
+  **Interrupted** when nobody knows. Rows left spinning by earlier versions change with it.
+- **A subagent still at work when its turn ends is no longer marked done.** Its card took a ✓ with the
+  turn, on chat platforms too. It now gets one when it ends, and on a chat platform none if that is
+  after the turn.
+
+## [3.106.0] - 2026-12-23
+
+### Fixed
+
+- **An answer to a message sent while Claude reports on background work no longer arrives as a
+  background update.** If that answer took more than 30 seconds to begin, the turn had already ended
+  without it. This was a workaround for an adapter bug fixed in 0.97; it is now used with older
+  adapters only.
+- **An agent that has started working by itself is not stopped as idle.** When a task that ran for more
+  than an hour finished, the agent could be ended just as it began to answer. The same went for
+  **Close idle** and `/reload`, and for an agent whose configuration changed just before an update.
+  Newer adapters say when the agent starts; the gateway goes by that, and no longer shows it as one
+  more background task beside the one it answers.
+- **A subagent set going again shows as running with newer Claude adapters too.** Its row and its card
+  kept the ✓ or ✗ of the run before while it worked. They go back to running, and stay the same ones
+  after its agent was started again.
+- **`/rewind` waits for a subagent that still runs**, as a reload does since 3.105.0: rewinding starts
+  the agent anew, which ended it.
+- **An agent whose configuration changed now does finish what it is on when an update comes.** 3.105.0
+  said so, but the new process dropped what it needed to know while reading what the old one left, so
+  the turn and its subagents were still cut off. Updating from 3.105.0 or 3.105.1 is covered.
+- **Stopping a background task with a newer adapter leaves no stray "Task stopped by user" message.**
+  The task's own row already says it was stopped.
+
+## [3.105.1] - 2026-12-23
+
+### Fixed
+
+- **3.105.0 reaches hosts as this version.** Two of its tests failed whenever they ran between 08:00 and
+  11:00 UTC, so its image was published but never became `latest`. The gateway is the same.
+
+## [3.105.0] - 2026-12-23
+
+### Fixed
+
+- **The gateway no longer ends Claude Code's subagents while they work.** Claude's adapter does not list
+  subagents among an agent's background tasks, and that list was all the gateway looked at before it
+  stopped an agent. A config reload took a session whose subagent was at work for idle and stopped it,
+  and a turn waiting on a quiet subagent could be ended as answered or as hung. Subagents are now on
+  that list, from their start (or the message that set them going again) to their end, and a reload,
+  the idle timeout, a restart and both of those checks leave an agent alone while one runs. A topic
+  whose subagents go on after the turn shows as **monitoring**, and a subagent's row in the bar says how
+  long it has run.
+- **An update no longer cuts off a turn because the agent's configuration changed while it ran.** A
+  reload waits for the turn before it restarts the agent, but an update after that reload stopped the
+  agent at once, its subagents with it. The new gateway now takes it back, lets it finish, and restarts
+  it on the new configuration afterwards. An idle agent restarts right away, as before, and so does
+  one whose harness, host or relay changed. This applies from the update after this one.
+
+## [3.104.0] - 2026-12-23
+
+### Added
+
+- **Hosts can run a newer Claude adapter.** A host uses whatever `claude-agent-acp` is installed on
+  it, and the gateway only understood 0.81: from 0.82 on the `/goal` banner never appeared and a
+  compaction lost its before and after sizes, and in Auto mode a subagent's own call was drawn as an
+  extra `Task` row. The gateway now reads both. From 0.101 on, new sessions start in Claude Code's Auto
+  mode, which may refuse commands behind a relay; write `permissions: auto` to keep full access.
+  See [docs/agents.md](docs/agents.md#claude-code-claude), also for turning off the request that guesses
+  your next message.
+- **When Claude compacts a session you left idle, the topic says so and stays where it is.** Newer
+  adapters do this by themselves shortly before the prompt cache expires. The line now reads "Context
+  compacted while idle: 260k → 3k". It is not counted as unread and does not move the topic up the
+  list, which any compaction did until now, and it does not set the meter's mark, since it happens at
+  any size. If the agent is ended halfway, the line says the compaction was cancelled instead of
+  reading **Compacting the context…** for good.
+
+### Fixed
+
+- **A message with many attachments no longer cuts the connection to a newer Claude adapter.** Pictures
+  and files could add up to 47 MB in one message, and newer versions close the connection at 32 MB, so
+  the turn failed. Text, pictures and files now share a limit of 22 MB; what does not fit is still
+  saved and given to the agent by path, and the log names it. That also covers files over 10 MB, which
+  were left out of the message without a word.
 - **"No need to tell me 开工" is no longer read as waiting for your word.** With `decide` words set, a
   reply saying 不用跟我说开工, 无需你回个开工 or 别再跟我说开工 put its topic under **Needs your
   decision**: the check looked for the negation right before the verb, and a word or two between them

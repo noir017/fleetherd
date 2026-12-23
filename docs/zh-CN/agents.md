@@ -287,6 +287,7 @@ harness 也有（见脚注 2）。2026-11-18 实测：
   空闲回收）会回到等级对应的模式。
 - `fleetherd api-agent`（`harness: custom`、`args: [api-agent, …]`）是只有一个等级的智能体。它只调云端 API，
   本机不执行任何东西，也从不发权限请求，所以只提供 `auto`；设成别的等级会被拒绝，并说明原因。
+- Claude Code 也可能一开始就在自己做决定、不来问的模式里，见 [Claude Code](#claude-codeclaude)。
 - 每个请求会在聊天里发一条消息，写着要执行的命令，按钮是智能体自己给的选项（「Allow」「Reject」等）。
   改文件或写文件的请求还会带上要改的内容（diff，或将要写入文件的文本），这样你批准的是具体改动，
   而不只是一个文件名。请求退出计划模式时，卡片会带上计划本身。点按钮作答；直接打字的话，那句话会
@@ -365,6 +366,30 @@ agents:
       header: X-CPA-TRACE-ID
       pattern: '^[^-]+-([^-]+)-'
 ```
+
+## Claude Code（`claude`）
+
+网关通过适配器 claude-agent-acp 和 Claude Code 对话。网关自带一份给本机用；[远程主机](remote-hosts.md)上装的是哪一版，
+就用哪一版。新版适配器的几个默认行为变了，网关不替你改：
+
+- **新会话默认是 Auto 模式**（0.101.0 起）。没写 `permissions` 的智能体会进 Claude Code 自己的 Auto 模式，命令能不能跑由它
+  自己判断，不再来问网关。如果走的模型中转不透传它的安全检查，0.101 到 0.116 会直接拒绝有副作用的命令和子代理，
+  更新的版本则在回复里多一段警告。想保持全权限，就写上等级，会话会切到 `default` 模式，请求一律批准：
+
+  ```yaml
+  agents:
+    - id: cc
+      harness: claude
+      permissions: auto
+  ```
+
+  不写的时候状态行也可能显示 `auto`，那只是说未设置相当于这个等级，并不是真的设过。
+- **预测你的下一句**（0.92.0 起）。每一轮结束后，Claude Code 会带着全部上下文多发一次请求，猜你接下来要说什么。
+  网关不显示这个结果。不想要就在智能体的 `env:` 里加 `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"`。
+- **闲置时压缩**（0.101.0 起）。上下文超过 20 万 token、用的是 1 小时提示词缓存的会话，约 54 分钟没有新消息时会自动压缩，
+  赶在缓存过期之前。话题里只多[一行提示](web-ui.md)：不算回复，不发通知，不标未读。什么时候压缩由 harness 决定，
+  所以网关没有对应的设置；不想要就在智能体所在机器上，往 Claude Code 自己的 `settings.json` 里写
+  `"idleCompaction": false`。
 
 ## Antigravity（`agy`）
 

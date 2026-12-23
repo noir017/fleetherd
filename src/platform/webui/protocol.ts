@@ -28,6 +28,7 @@ import type {
   PendingQueueItem,
   SettingsScreen,
   SlashCommandSpec,
+  SubagentEnd,
   WorkdirScreen,
 } from '../../types.js';
 import { ABSOLUTE_PATH, BOOKMARK_HOST, MAX_BOOKMARK_NAME, MAX_BOOKMARK_PATH } from './bookmarks.js';
@@ -705,7 +706,7 @@ export type WebEvent =
       topics?: Topic[];
       /** The version of `topics` (see the `topics` event); omitted when `topics` is omitted. */
       tv?: number;
-      /** Total messages stored in the room ring (may exceed `messages.length` when windowed). */
+      /** Messages stored in the room ring that count as news (unread.ts); may exceed `messages.length` when windowed. */
       totalCount?: number;
       /** True when older messages exist before `messages[0]` and can be paged via `GET /api/messages`. */
       hasMore?: boolean;
@@ -985,6 +986,12 @@ export interface WebMessage {
    * one resumed in a later turn, as one subagent. A grouping key only — never drawn.
    */
   series?: string;
+  /**
+   * On a subagent's newest card: how it ended, as its topic's background tasks told it
+   * (`WebRoom.setBackgroundTasks`). Kept with the message, since the tasks forget it. That a subagent
+   * RUNS is never kept: only `bgtasks` says so, and a card with no end and no task was interrupted.
+   */
+  subagentEnd?: SubagentEnd;
   /**
    * What the message is beyond its text (SendOptions.kind): a tool-progress bubble, a sub-agent
    * dispatch, or a sub-agent report.

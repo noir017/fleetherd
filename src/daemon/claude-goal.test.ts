@@ -36,6 +36,17 @@ describe('readGoal', () => {
     expect(readGoal({ goal: null })).toBeNull();
   });
 
+  it('reads it where 0.82.0 and later put it, under `_meta.jetbrains.air`', () => {
+    const air = (goal: unknown): unknown => ({ jetbrains: { air: { version: 1, goal } } });
+    expect(readGoal(air({ objective: 'ship it', status: 'active', iterations: 2 }))).toEqual({
+      objective: 'ship it',
+      status: 'active',
+      iterations: 2,
+    });
+    expect(readGoal(air(null))).toBeNull();
+    expect(readGoal({ jetbrains: { air: { version: 1, sessionFailure: {} } } })).toBeUndefined();
+  });
+
   it('says nothing for an update about something else, or one it cannot read', () => {
     expect(readGoal(undefined)).toBeUndefined();
     expect(readGoal({ fleetherd: { subagent: {} } })).toBeUndefined();
