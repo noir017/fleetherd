@@ -17,6 +17,17 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- **A topic list that cannot be read no longer deletes every transcript and upload.** The gateway took
+  an unreadable list for an empty one, and at that start cleared away whatever it did not name. The
+  file is now set aside as `.damaged-<time>`, topics come back from their transcripts (without their
+  stars, parents and full titles), nothing is cleared away until that file is gone, and the list is
+  written by rename, so a full disk or a kill cannot leave half of it. Repairing one by hand is in
+  [docs/web-ui.md](docs/web-ui.md).
+- **Coming back to the page no longer reopens the event stream dozens of times a second.** What was
+  missed while away is replayed with a message's edits folded into one event, and the page took the
+  numbers that skips for events it had lost, so it asked for the same replay again, for ever.
+- **A topic behind a file or settings tab is not marked read when its agent finishes.** It was cleared
+  from **Needs you** without anybody having seen the answer.
 - **A connect agent that came back unable to start no longer passes off half a reply as done.** When
   it answered the redial but failed to start (an error, or nothing within 30 s), the turn was
   recorded as finished, because a failed start set the same flag as a `/stop`. It now fails, keeps
