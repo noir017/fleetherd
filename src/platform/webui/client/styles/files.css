@@ -238,7 +238,7 @@
   .fh-favs-empty{padding:0 16px 8px 28px;font-size:var(--fh-fs-sm)}
   .fh-files-upload-row{padding:4px 12px 2px 16px;font-size:var(--fh-fs-sm)}
   .fh-files-upload .fh-btn--icon{width:34px;height:34px}
-  .fh-files-same label{padding:8px 0}
+  .fh-files-same label{padding:8px 0;text-align:left}
   .fh-files-name-input{height:38px;font-size:16px}
   .fh-file-editor-head{min-height:46px;padding:6px 12px;flex-wrap:wrap}
   .fh-file-editor-foot{min-height:42px;padding:0 12px calc(0px + env(safe-area-inset-bottom,0px));font-size:var(--fh-fs-ui)}

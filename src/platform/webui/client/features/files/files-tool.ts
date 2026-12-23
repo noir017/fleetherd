@@ -562,7 +562,7 @@ class FilesTool {
       const list = s.failed.map((f) => t('files.uploadFailedItem', f)).join(t('files.uploadFailedSep'));
       lines.push(t('files.uploadFailed', { list }));
     }
-    if (lines.length > 0) this.store.setNotice({ text: lines.join(' '), tone: s.failed.length > 0 ? 'err' : 'ok' });
+    if (lines.length > 0) this.store.setNotice({ text: lines.join(t('files.uploadSentenceSep')), tone: s.failed.length > 0 ? 'err' : 'ok' });
     if (s.done > 0) void this._reload(s.host, s.dir);
   }
 
