@@ -1038,12 +1038,12 @@ function reasonOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-/** `git`, with the link's failures turned into "no answer" rather than a rejected turn. */
 /** Where the snapshots of the repository at `root` are, on a machine whose home is `home`. */
 export function snapshotDirOf(home: string, root: string): string {
   return `${home}/.fleetherd/snapshots/${createHash('sha256').update(root).digest('hex').slice(0, 16)}`;
 }
 
+/** `git`, with the link's failures turned into "no answer" rather than a rejected turn. */
 async function git(
   ws: Workspace,
   argv: string[],

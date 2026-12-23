@@ -7,6 +7,7 @@ import type { IterateItem, MergeResult } from '../core/iterate.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import { CalledOff, commandRunner, inspectProject, IterateCopies, RUN_MARK, scrub, type MergeOptions } from './iterate-git.js';
 import { killAllWith, program } from './iterate-strays.test-helpers.js';
+import { snapshotDirOf } from './turn-changes.js';
 import { localWorkspace } from './workspace.js';
 
 /**
@@ -665,6 +666,28 @@ describe('the copies', () => {
     expect(snapshot(r.dir)).toBe(before);
     const odd = new IterateCopies({ id: 'abc123', ws: localWorkspace(r.dir), project: { host: 'local', dir: r.dir, branch: 'main' }, home: r.dir, run: commandRunner(undefined, r.root), locale: () => 'en' });
     await expect(odd.remove()).rejects.toThrow('refusing to delete');
+  });
+
+  it('take what the page keeps of each with them, and nothing of a directory one of them was made to lead to', async () => {
+    const r = rig();
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    const outside = path.join(r.root, 'somebody-elses');
+    execFileSync('git', ['clone', '-q', r.dir, outside], { stdio: 'ignore' });
+    fs.rmSync(r.c.dir('work'), { recursive: true });
+    fs.symlinkSync(outside, r.c.dir('work'));
+    const before = snapshot(outside);
+    const kept = (dir: string): string => snapshotDirOf(r.root, fs.realpathSync(dir));
+    const [theirs, ...ours] = [outside, r.c.dir('main'), r.c.dir('check')].map(kept) as [string, string, string];
+    for (const dir of [theirs, ...ours]) fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await r.c.remove()).toBeUndefined();
+    } finally {
+      said.mockRestore();
+    }
+    expect([theirs, ...ours].filter((dir) => fs.existsSync(dir))).toEqual([theirs]);
+    expect(fs.existsSync(r.home)).toBe(false);
+    expect(snapshot(outside)).toBe(before);
   });
 });
 

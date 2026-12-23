@@ -105,12 +105,14 @@ for p; do
 done
 `;
 
-/** Deletes a directory and prints what is still there after that, the first of it. */
+/** Deletes each of these directories and prints what is still there after that, the first of it. */
 export const DELETE = `${OPEN_UP}
-open_up "$1"; rm -rf "$1" 2>/dev/null
-[ -e "$1" ] || exit 0
-find "$1" ! -type d 2>/dev/null | head -n 5
-[ -n "$(find "$1" ! -type d 2>/dev/null | head -n 1)" ] || printf '%s\\n' "$1"
+for p; do
+  open_up "$p"; rm -rf "$p" 2>/dev/null
+  [ -e "$p" ] || continue
+  find "$p" ! -type d 2>/dev/null | head -n 5
+  [ -n "$(find "$p" ! -type d 2>/dev/null | head -n 1)" ] || printf '%s\\n' "$p"
+done
 `;
 
 /**
