@@ -129,6 +129,7 @@ export type ReverseDeps = Pick<
   | 'delegation'
   | 'crossSessionGuard'
   | 'externalTopics'
+  | 'iterates'
   | 'skillsRepo'
   | 'skillLibrary'
   | 'askButtons'
@@ -239,7 +240,7 @@ export class DaemonReverse {
     const external = this.lastResolvedExternal;
     // Mark the conversation active on reverse commands so background jobs reporting between turns aren't idle-reclaimed.
     if (this.lastResolvedConversationId) this.ctx.registry.touch(this.lastResolvedConversationId);
-    if (isOwnAction(action)) return this.dispatchOwn(action, conversation);
+    if (isOwnAction(action)) return this.dispatchOwn(action, conversation, external);
     if (isSessionsAction(action)) {
       return this.dispatchSessions(action, { conversationId: conversation, platformId, adapter: platform, address, external });
     }
@@ -298,9 +299,10 @@ export class DaemonReverse {
     return { threadId: formatAddress((await platform.createThread({ address, messageId: action.messageId }, action.name)).address) };
   }
 
-  private dispatchOwn(action: TaskAction | IterateAction, conversation: ConversationId | undefined): Promise<unknown> {
+  private dispatchOwn(action: TaskAction | IterateAction, conversation: ConversationId | undefined, external: boolean): Promise<unknown> {
     if (isTaskAction(action)) return this.ctx.delegation.handle(conversation, action);
-    throw new Error('iterations are not enabled in this daemon');
+    if (!this.ctx.iterates) throw new Error('iterations are not enabled in this daemon');
+    return this.ctx.iterates.handle(conversation, action, external);
   }
 
   private dispatchSessions(

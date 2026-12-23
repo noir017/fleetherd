@@ -8,6 +8,7 @@ import type { ConversationStore } from './conversation-store.js';
 import type { CrossSessionGuard } from './cross-session.js';
 import type { Delegation } from './delegation.js';
 import type { ExternalTopics } from './external-topics.js';
+import type { IterateService } from './iterate-service.js';
 import type { ScheduleService } from './schedule-service.js';
 import type { SkillLibrary } from './skill-library.js';
 import type { SkillsRepo } from './skills-repo.js';
@@ -40,6 +41,7 @@ export interface DaemonContext {
   readonly history: HistoryStore | undefined;
   readonly voice: VoiceIntake;
   readonly schedules: ScheduleService | undefined;
+  readonly iterates: IterateService | undefined;
   readonly delegation: Delegation;
   readonly crossSessionGuard: CrossSessionGuard;
   readonly externalTopics: ExternalTopics;
