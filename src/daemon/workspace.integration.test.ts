@@ -34,33 +34,38 @@ describe.skipIf(!hasGo)('a large write on a real host', () => {
     local?.cleanUp();
   });
 
-  const visible = (): string[] => fs.readdirSync(home).filter((n) => n !== '.fleetherd').sort();
+  const dirIn = (name: string): string => {
+    fs.mkdirSync(path.join(home, name));
+    return path.join(home, name);
+  };
 
   it('places it whole, with an ordinary mode, through a connection that drops on the way', async () => {
+    const dir = dirIn('one');
     const seen: number[] = [];
     const write = host.writeFile.bind(host);
     host.writeFile = async (p, data, mode, o) => {
       if (seen.push(data.length) === 4) local.killTransports();
       await write(p, data, mode, o);
     };
-    const out = await ws.writeFile('~/video.bin', BIG, { missing: true });
+    const out = await ws.writeFile('~/one/video.bin', BIG, { missing: true });
     host.writeFile = write;
     expect(out.size).toBe(BIG.length);
     expect(seen).toHaveLength(10);
-    const file = path.join(home, 'video.bin');
+    const file = path.join(dir, 'video.bin');
     expect(fs.readFileSync(file).equals(BIG)).toBe(true);
     expect(fs.statSync(file).mode & 0o777).toBe(0o666 & ~process.umask());
-    expect(visible()).toEqual(['video.bin']);
+    expect(fs.readdirSync(dir)).toEqual(['video.bin']);
   }, 60_000);
 
   it('never touches what has the name already, a link to nowhere included', async () => {
-    fs.writeFileSync(path.join(home, 'notes.txt'), 'theirs', { mode: 0o640 });
-    fs.symlinkSync(path.join(home, 'nowhere'), path.join(home, 'dangling'));
-    await expect(ws.writeFile('~/notes.txt', BIG, { missing: true })).rejects.toBeInstanceOf(WorkspaceConflictError);
-    await expect(ws.writeFile('~/notes.txt', BIG, { force: true })).rejects.toBeInstanceOf(WorkspaceReplaceError);
-    await expect(ws.writeFile('~/dangling', BIG, { missing: true })).rejects.toThrow(/already there/);
-    expect(fs.readFileSync(path.join(home, 'notes.txt'), 'utf8')).toBe('theirs');
-    expect(fs.lstatSync(path.join(home, 'dangling')).isSymbolicLink()).toBe(true);
-    await expect.poll(visible).toEqual(['dangling', 'notes.txt', 'video.bin']);
+    const dir = dirIn('two');
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'theirs', { mode: 0o640 });
+    fs.symlinkSync(path.join(dir, 'nowhere'), path.join(dir, 'dangling'));
+    await expect(ws.writeFile('~/two/notes.txt', BIG, { missing: true })).rejects.toBeInstanceOf(WorkspaceConflictError);
+    await expect(ws.writeFile('~/two/notes.txt', BIG, { force: true })).rejects.toBeInstanceOf(WorkspaceReplaceError);
+    await expect(ws.writeFile('~/two/dangling', BIG, { missing: true })).rejects.toThrow(/already there/);
+    expect(fs.readFileSync(path.join(dir, 'notes.txt'), 'utf8')).toBe('theirs');
+    expect(fs.lstatSync(path.join(dir, 'dangling')).isSymbolicLink()).toBe(true);
+    await expect.poll(() => fs.readdirSync(dir).sort()).toEqual(['dangling', 'notes.txt']);
   }, 60_000);
 });
