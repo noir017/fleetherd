@@ -2083,7 +2083,7 @@ moves up into it, and More stops listing it a second time. The layout
 
 ### Added
 
-- **ACP embeddedContext file forwarding.** Agents declaring `promptCapabilities.embeddedContext: true` now receive persisted non-image attachments (up to 10 MB per file / 20 MB per prompt) as standard ACP `resource` (`blob`) blocks alongside the existing saved-path lines, enabling browser-backed agents (such as Gemini and Muse via `web-agent-driver`) to upload arbitrary files directly.
+- **ACP embeddedContext file forwarding.** Agents declaring `promptCapabilities.embeddedContext: true` now receive persisted non-image attachments (up to 10 MB per file / 20 MB per prompt) as standard ACP `resource` (`blob`) blocks alongside the existing saved-path lines, enabling browser-backed agents (such as Gemini and Muse driven through a browser) to upload arbitrary files directly.
 
 ## [3.36.0] - 2026-11-23
 
@@ -2323,7 +2323,7 @@ moves up into it, and More stops listing it a second time. The layout
 
 ### Changed
 
-- **A connect agent that goes away mid-turn is waited for, not failed.** A web-agent-driver restart
+- **A connect agent that goes away mid-turn is waited for, not failed.** A restart of its service
   used to fail every turn on it at once — `connect ECONNREFUSED`, a queued turn included — and each
   needed a person to send "continue". Now a dropped connection or a refused dial is tried again for
   up to two minutes (1, 2, 4, 8, then every 15 seconds; a container restart takes about 15), the
@@ -2426,7 +2426,7 @@ moves up into it, and More stops listing it a second time. The layout
 
 ### Fixed
 
-- **New topics show the newly chosen option default right away instead of the stale first-probe value.** `ModelCatalog` caches an agent's fresh-session `OptionKind.defaultValue` after the first probe so an empty topic's status line can render before opening a session. When an agent remembers a hand-picked setting across sessions (such as `web-agent-driver` keeping the last chosen account as the default), switching that setting in one topic left the cached preview stuck on the initial value for subsequent empty topics until the first message. `chooseOptionForRef` now updates the cached option default on success.
+- **New topics show the newly chosen option default right away instead of the stale first-probe value.** `ModelCatalog` caches an agent's fresh-session `OptionKind.defaultValue` after the first probe so an empty topic's status line can render before opening a session. When an agent remembers a hand-picked setting across sessions (such as a browser-driving agent keeping the last chosen account as the default), switching that setting in one topic left the cached preview stuck on the initial value for subsequent empty topics until the first message. `chooseOptionForRef` now updates the cached option default on success.
 
 ## [3.22.0] - 2026-11-21
 
@@ -2454,7 +2454,7 @@ moves up into it, and More stops listing it a second time. The layout
 - **A tool call inside a code block no longer turns the rest of the reply into code.** The gateway
   starts a new message at every tool call, and each message is rendered on its own. A harness that
   reports a web page's steps as tool calls can report one at any point in the answer. On 2026-11-20,
-  web-agent-driver's Gemini site reported one just before a reply's closing fence: the next
+  a browser-driving agent reported one just before a reply's closing fence: the next
   message opened with that fence, and its paragraph and footer showed as one code block. A message
   that ends inside a block now closes it, and the next one carries on inside it — reopened with the
   same fence and language, or without the closing line when that is how it starts. A reply that ends
@@ -2465,7 +2465,7 @@ moves up into it, and More stops listing it a second time. The layout
 ### Added
 
 - **An agent that is already running is connected to instead of started: `connect` on a `custom`
-  agent.** A service that speaks ACP over TCP — web-agent-driver's daemon, which drives web AI
+  agent.** A service that speaks ACP over TCP — such as a daemon driving web AI
   agents in a browser — used to need a relay process per session to reach it: `wad acp`, a Node
   process that did nothing but copy bytes and cost 15–60 MB each. `connect: { url: tcp://host:port }`
   takes the place of `command`: each session dials the address — from the agent's host when it has

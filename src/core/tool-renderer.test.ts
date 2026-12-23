@@ -770,10 +770,10 @@ describe('subagent tools', () => {
     const { sink, sends, flush } = makeSink({ withEdit: true });
     const r = new ToolRenderer(makeOpts({ grouping: 'separate' }), sink);
 
-    r.onToolStart({ ...start('Bash', 'python3 fetch_prices.py'), agent: '回测按分红选股的收益与回撤，并和红利ETF对比' });
+    r.onToolStart({ ...start('Bash', 'python3 fetch_stats.py'), agent: '统计各接口的耗时与错误率，并和上周的数据对比' });
     await flush();
 
-    expect(sends).toEqual(['↳ 回测按分红选股的收益与回撤，并… · 💻 Bash: "python3 fetch_prices.py"']);
+    expect(sends).toEqual(['↳ 统计各接口的耗时与错误率，并和… · 💻 Bash: "python3 fetch_stats.py"']);
   });
 
   it('name the subagent once per run: the lines under it keep only the ↳', async () => {

@@ -187,7 +187,7 @@ describe('ReviewStateStore', () => {
 
 describe('dismissed preference suggestions', () => {
   it('names one suggestion the same however it is spaced or ended', () => {
-    expect(preferenceKey('代码只推送到自建 Gitea。')).toBe(preferenceKey('代码只推送到自建Gitea'));
+    expect(preferenceKey('提交前先跑 Lint。')).toBe(preferenceKey('提交前先跑Lint'));
     expect(preferenceKey('回答先给结论')).not.toBe(preferenceKey('回答先说结论'));
   });
 

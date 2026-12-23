@@ -1754,15 +1754,17 @@ them but hands them to the model as a question.
 ### An agent that goes away mid-turn (`agent-reconnect.ts`)
 
 A `connect` agent's connection is the agent, and the service behind it carries on when it drops —
-web-agent-driver restarting its container, a network blip. Until 3.27.0 every such drop was a ❌: on
-2026-11-21 a wad restart failed three turns at once with `connect ECONNREFUSED`, including one that
-was only queued there, and each needed a person to send "continue". Now the runtime waits it out.
+it restarts its container, or the network blips. Until 3.27.0 every such drop was a ❌: on
+2026-11-21 one such restart failed three turns at once with `connect ECONNREFUSED`, including one
+that was only queued there, and each needed a person to send "continue". Now the runtime waits it
+out.
 
 - **Which agents.** The dial is tried again for a `connect` agent, and for any agent whose
-  `initialize` declared `agentCapabilities._meta.fleetherd.reconnectTurn` or `.promptId` (a
-  `wad acp` relay is a process standing for the same service). A dial is "unreachable" when it is
-  refused or the connection closes before the agent answers (`AgentUnreachable`); an answer the agent
-  gave — a bad token, a missing setting — fails at once, as before. Other harnesses are untouched.
+  `initialize` declared `agentCapabilities._meta.fleetherd.reconnectTurn` or `.promptId` (a relay
+  run as the agent's `command` is a process standing for the same service). A dial is "unreachable"
+  when it is refused or the connection closes before the agent answers (`AgentUnreachable`); an
+  answer the agent gave — a bad token, a missing setting — fails at once, as before. Other harnesses
+  are untouched.
 - **The window.** `RECONNECT_WINDOW_MS` (2 minutes) from the moment the connection was lost, tries
   after 1, 2, 4, 8 and then every 15 s. A container restart takes `docker stop`'s 10 s plus a few to
   start, a recreate after `compose up --build` the same again: two minutes covers that with room,

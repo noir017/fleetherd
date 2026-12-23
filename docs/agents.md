@@ -114,7 +114,7 @@ answered in it, so switching one topic between a private agent and another mixes
 
 ## An agent that is already running (`connect`)
 
-A service that is already running and speaks ACP over TCP — such as web-agent-driver's daemon — is
+A service that is already running and speaks ACP over TCP — a daemon that drives web pages, say — is
 reached rather than started: `connect` takes the place of `command` on a `custom` agent.
 
 ```yaml

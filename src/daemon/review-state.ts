@@ -79,7 +79,7 @@ const DISMISSED_MAX = 1_000;
 
 /**
  * One suggestion's identity: no whitespace at all, no trailing punctuation. A model spaces Chinese
- * next to Latin inconsistently (`自建 Gitea` / `自建Gitea`), so spacing cannot tell two
+ * next to Latin inconsistently (`先跑 Lint` / `先跑Lint`), so spacing cannot tell two
  * suggestions apart; wording can, and rewording a rule is a different suggestion — which the
  * reviewer is given the standing instructions to avoid.
  */

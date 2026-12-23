@@ -27,7 +27,7 @@ describe('components/indexbar', () => {
   });
 
   it('keys a label by its first letter, folding case, accents and full-width forms, and a Han label by its pinyin initial', () => {
-    expect(['ops', 'Quantlab', 'éclair', 'Ｚeta', '  trade'].map(indexKeyOf)).toEqual(['O', 'Q', 'E', 'Z', 'T']);
+    expect(['ops', 'Quarry', 'éclair', 'Ｚeta', '  trade'].map(indexKeyOf)).toEqual(['O', 'Q', 'E', 'Z', 'T']);
     expect(['交易', '运维', '他们', '周报', '阿里'].map(indexKeyOf)).toEqual(['J', 'Y', 'T', 'Z', 'A']);
     expect(['2026', '#ops', '', '   ', 'кот'].map(indexKeyOf)).toEqual(['#', '#', '#', '#', '#']);
   });

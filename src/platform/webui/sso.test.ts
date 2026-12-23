@@ -123,7 +123,7 @@ describe('WebSso: the happy path', () => {
 describe('WebSso: the source allowlist', () => {
   it('refuses an address outside `from` without even looking at the assertion', async () => {
     const { sso, fetched } = makeSso();
-    const res = await sso.identify(request({ 'cf-access-jwt-assertion': assertion() }, '192.168.100.185'));
+    const res = await sso.identify(request({ 'cf-access-jwt-assertion': assertion() }, '192.0.2.185'));
     expect(res).toEqual({ ok: false, reason: 'source' });
     // The point of checking the source first: an unauthenticated peer cannot make this daemon
     // fetch anything, valid assertion or not.

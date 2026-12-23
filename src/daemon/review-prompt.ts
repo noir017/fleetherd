@@ -127,8 +127,8 @@ export function buildReviewPrompt(input: PromptInput): string {
     '- 技能按任务类别命名：小写加连字符。不要用日期、报错、分支名、一次性的任务名。',
     '- 不记一次性的事：这次的具体报错、临时路径、单个 PR 都不算。',
     // Since 2026-11-09. "Never delete" alone left two skills on one subject side by side for good:
-    // simular-box (a review's) and sbox (an agent's, resident), with the review that saw both in
-    // its catalog answering nothing. An archive is still never applied here — it is a suggestion a
+    // one a review's, one an agent's and resident, with the review that saw both in its catalog
+    // answering nothing. An archive is still never applied here — it is a suggestion a
     // person carries out from the Reviews tab.
     '- 不删技能。两个技能讲的是同一件事时，先用 edit 把要归档那个里还有用的内容并进留下的那个，再提一条 archive，由人确认后归档。',
     '- 只写对下一次同类任务有用的规则，不要抄对话原文。',
@@ -321,7 +321,7 @@ const SKILLS_CALL = new RegExp(`\\b${NAME_PATTERN} skills (?:show|patch|write-fi
 /** A path under `~/.fleetherd/skills/` (or `~/.talkcode/skills/`, the same directory through a link). */
 const SKILLS_PATH = new RegExp(`\\.${NAME_PATTERN}/skills/([a-z0-9][a-z0-9-]*)`, 'g');
 
-/** The native `skills` tool's row (ipc/tools.ts): `skills: {"action":"show","name":"sbox",…}`. */
+/** The native `skills` tool's row (ipc/tools.ts): `skills: {"action":"show","name":"deploy-check",…}`. */
 const NATIVE_SKILLS_CALL = /^(?:mcp__[\w-]+__)?skills:\s*\{/;
 
 /**
@@ -347,8 +347,8 @@ export function usedSkillNames(messages: Array<{ role: string; text: string }>, 
       for (const match of message.text.matchAll(/"skill"\s*:\s*"([a-z0-9][a-z0-9-]*)"/g)) add(match[1]);
       // Reading or writing one through fleetherd itself — not a use (skill-usage.ts does not count
       // it), but what the conversation was doing with that skill. On 2026-11-08 an agent read
-      // simular-box this way, tried to patch it, created sbox instead, and the review of it was
-      // given sbox alone.
+      // a skill this way, tried to patch it, created another instead, and the review of it was given
+      // the new one alone.
       for (const match of message.text.matchAll(SKILLS_CALL)) add(match[1]);
       if (NATIVE_SKILLS_CALL.test(message.text) && /"action"\s*:\s*"show"/.test(message.text)) {
         add(/"name"\s*:\s*"([a-z0-9][a-z0-9-]*)"/.exec(message.text)?.[1]);

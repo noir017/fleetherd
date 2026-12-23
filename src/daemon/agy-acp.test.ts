@@ -204,7 +204,7 @@ describe('agyAcpToolLabel', () => {
   it('names the `other` calls by the tool in their `Run <name>` title', () => {
     expect(agyAcpToolLabel('Run invoke_subagent', 'other')).toBe('Task');
     expect(agyAcpToolLabel('Run mcp_chat_send_file', 'other')).toBe('send_file');
-    expect(agyAcpToolLabel('Run mcp_hindsight-mcp_recall', 'other')).toBe('recall');
+    expect(agyAcpToolLabel('Run mcp_notes-mcp_recall', 'other')).toBe('recall');
     expect(agyAcpToolLabel('Run some_new_tool', 'other')).toBe('some_new_tool');
   });
 
