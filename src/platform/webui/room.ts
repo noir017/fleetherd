@@ -58,6 +58,7 @@ import type {
   AgentHandoffAction,
   AgentStatus,
   AskCard,
+  BackgroundTask,
   BackgroundTaskSource,
   BackgroundTasksView,
   ButtonInteraction,
@@ -67,6 +68,7 @@ import type {
   SettingsScreen,
   SlashCommandSpec,
   StatusOption,
+  SubagentEnd,
   TopicActivity,
   TopicKillResult,
   TopicStage,
@@ -589,6 +591,8 @@ interface Room {
   bgKey?: string;
   /** What each source last pushed; `bg` is them together. */
   bgBy?: Partial<Record<BackgroundTaskSource, BackgroundTasksView>>;
+  /** The subagent ends already on their cards (keepSubagentEnds), by the call that started each. */
+  subagentEnds?: Map<string, string>;
   /** Recallable mid-turn messages held by the gateway for this topic (STATE, never sequenced). */
   pending: WebPendingItem[];
   /** Draft send payloads held out of `stored` while the message sits in `pending`. */
@@ -2296,7 +2300,8 @@ export class WebRoom {
     if (!sentReplay) return false;
     if (!this.deliver(client, { t: 'status', ...tag, ...(room.status ? { status: room.status } : {}) })) return false;
     if (!this.deliver(client, { t: 'pending', ...tag, items: room.pending })) return false;
-    if (room.bg && !this.deliver(client, { t: 'bgtasks', ...tag, tasks: room.bg })) return false;
+    // None is said too: until it is told, a page cannot call a subagent with no end interrupted.
+    if (!this.deliver(client, { t: 'bgtasks', ...tag, tasks: room.bg ?? { tasks: [], settled: [] } })) return false;
     if (!client.multiplexed) {
       if (!this.deliver(client, { t: 'machines', offline: [...this.offline] })) return false;
       if (topicsVersion === undefined && !this.deliver(client, { t: 'commands', commands: this.commands })) {
@@ -2642,8 +2647,12 @@ export class WebRoom {
     const room = this.roomOf(topicId);
     this.flush(room, topicId);
     const handoff = part.handoff ? this.enrichHandoff(topicId, part.handoff) : undefined;
+    // A card painted a moment after its subagent ended, or one that outgrew its message there.
+    const ended = part.series !== undefined ? room.bg?.settled.find((t) => t.toolCallId === part.series) : undefined;
+    const subagentEnd = ended && subagentEndOf(ended);
     const msg: WebMessage = {
       ...part,
+      ...(subagentEnd ? { subagentEnd } : {}),
       ...(handoff ? { handoff } : {}),
       // Ids are global and never reused, not per topic: the outbound pacer coalesces edits
       // into `edit:<channel>:<messageId>`, and every topic shares the one channel, so an id
@@ -2860,6 +2869,7 @@ export class WebRoom {
     const before = room.bg?.tasks.length ?? 0;
     room.bg = view;
     room.bgKey = key;
+    this.keepSubagentEnds(room, topicId, view);
     const ev: WebEvent = { t: 'bgtasks', tasks: view };
     const data = JSON.stringify(ev);
     let muxEv: WebEvent | undefined;
@@ -2874,6 +2884,36 @@ export class WebRoom {
       }
     }
     if (view.tasks.length !== before) this.scheduleTopics();
+  }
+
+  /**
+   * Put how each subagent ended on the newest message of its card (`WebMessage.subagentEnd`): its
+   * end may come with no turn left to draw it, and the tasks keep only the last few. One set going
+   * again loses it, or the end of its first run would stand for a second that was cut off.
+   */
+  private keepSubagentEnds(room: Room, topicId: string, view: BackgroundTasksView): void {
+    const done = (room.subagentEnds ??= new Map());
+    for (const t of view.tasks) {
+      if (t.kind === 'agent' && t.toolCallId && done.delete(t.toolCallId)) this.setSubagentEnd(room, topicId, t.toolCallId, undefined);
+    }
+    for (const t of view.settled) {
+      const end = subagentEndOf(t);
+      if (!end || !t.toolCallId) continue;
+      const said = `${end.state} ${t.endedAt}`;
+      if (done.get(t.toolCallId) === said) continue;
+      done.set(t.toolCallId, said);
+      this.setSubagentEnd(room, topicId, t.toolCallId, end);
+    }
+  }
+
+  private setSubagentEnd(room: Room, topicId: string, call: string, end: SubagentEnd | undefined): void {
+    let card: Stored | undefined;
+    for (const rec of room.stored.values()) if (rec.msg.series === call) card = rec;
+    if (!card) return;
+    const { subagentEnd: _before, ...msg } = card.msg;
+    card.msg = { ...msg, ...(end ? { subagentEnd: end } : {}) };
+    this.enqueue(room, topicId, msg.id);
+    this.keep(topicId);
   }
 
   setPendingQueue(topicId: string, items: readonly PendingQueueItem[]): void {
@@ -3552,6 +3592,12 @@ function mergeBackgroundViews(views: readonly BackgroundTasksView[]): Background
       .sort((a, b) => (b.endedAt ?? b.lastAt) - (a.endedAt ?? a.lastAt))
       .slice(0, MAX_SETTLED_SHOWN),
   };
+}
+
+/** How a subagent's task ended; undefined for any other task, or one still going. */
+function subagentEndOf(t: BackgroundTask): SubagentEnd | undefined {
+  if (t.kind !== 'agent' || t.endedAt === undefined || t.state === 'running' || t.state === 'paused') return undefined;
+  return { state: t.state, ms: Math.max(0, t.endedAt - t.startedAt) };
 }
 
 /** Ended tasks shown at once across sources; one source keeps at most this many itself (core MAX_SETTLED_TASKS). */

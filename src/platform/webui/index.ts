@@ -27,7 +27,7 @@ import path from 'node:path';
 import { configDir } from '../../config/load.js';
 import type { ConversationAddress } from '../../core/conversation.js';
 import { WORKDIR_PAGE_SIZE_MAX } from '../../core/paging.js';
-import type { AgentHandoffAction, MessageRef, SettingsScreen, SlashCommandSpec } from '../../types.js';
+import type { AgentHandoffAction, MessageRef, SettingsScreen, SlashCommandSpec, SubagentEnd } from '../../types.js';
 import { MESSAGE_KINDS, type MessageKind, type PlatformAdapter, type SendOptions } from '../adapter.js';
 import type { TopicPresence, TopicTree, WorkbenchHost } from '../workbench.js';
 import { renderWebMarkdown, renderWebScheduleCard } from '../web-markdown.js';
@@ -634,7 +634,7 @@ function parseKept(value: unknown): Kept | null {
   if (!value || typeof value !== 'object') return null;
   const { msg, text } = value as { msg?: Record<string, unknown>; text?: unknown };
   if (!msg || typeof text !== 'string') return null;
-  const { id, own, html, at, g, reactions, quote, file, nonce, kind, series, turnChanges, handoff } = msg;
+  const { id, own, html, at, g, reactions, quote, file, nonce, kind, series, subagentEnd, turnChanges, handoff } = msg;
   const rewindTurn = msg.rewindTurn;
   if (typeof id !== 'string' || typeof html !== 'string' || typeof at !== 'number' || typeof g !== 'number') return null;
   const k = keptKind(kind);
@@ -642,6 +642,7 @@ function parseKept(value: unknown): Kept | null {
   const tc = keptTurnChanges(turnChanges);
   const ho = keptHandoff(handoff);
   const f = keptFile(file);
+  const end = keptSubagentEnd(subagentEnd);
   return {
     text,
     msg: {
@@ -661,6 +662,7 @@ function parseKept(value: unknown): Kept | null {
       // report's folding — survives a reload exactly as it was.
       ...(k ? { kind: k } : {}),
       ...seriesOf({ series }),
+      ...(end ? { subagentEnd: end } : {}),
       // A turn's change entry is part of its reply: without it a restart would take the line, and
       // the way into that turn's diff, off every reply that had one.
       ...(tc ? { turnChanges: tc } : {}),
@@ -672,6 +674,12 @@ function parseKept(value: unknown): Kept | null {
 
 function keptRewindTurn(value: unknown): { rewindTurn: number } | Record<string, never> {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? { rewindTurn: value } : {};
+}
+
+function keptSubagentEnd(value: unknown): SubagentEnd | undefined {
+  const { state, ms } = (value ?? {}) as { state?: unknown; ms?: unknown };
+  if (state !== 'completed' && state !== 'failed' && state !== 'stopped') return undefined;
+  return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? { state, ms } : undefined;
 }
 
 function keptFile(file: unknown): WebMessage['file'] {

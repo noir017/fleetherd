@@ -3107,6 +3107,17 @@ describe('WebRoom: background tasks', () => {
     ]);
   });
 
+  it('tells a resumed page of a topic with none that there are none', () => {
+    const { room, topic, seen, off } = attached();
+    room.post(topic, { own: false, html: '<p>one</p>' }, 'one');
+    const lastId = seen.filter((s) => s.id !== '').at(-1)?.id ?? '';
+    off();
+    const resumed: Seen[] = [];
+    room.subscribe(topic, (id, ev) => resumed.push({ id, ev }), lastId);
+    expect(kinds(resumed)).not.toContain('sync');
+    expect(resumed.filter((s) => s.ev.t === 'bgtasks').map((s) => s.ev)).toEqual([{ t: 'bgtasks', tasks: { tasks: [], settled: [] } }]);
+  });
+
   it("shows its agent's tasks and its scheduled runs together, each source replacing only its own", () => {
     const { room, topic, seen } = attached();
     room.setBackgroundTasks(topic, running('b1'));
@@ -3118,6 +3129,47 @@ describe('WebRoom: background tasks', () => {
     expect(last?.tasks.tasks).toEqual([]);
     expect(last?.tasks.settled.map((t) => t.id)).toEqual(['schedule:s1', 'b1']);
     expect(room.topicList().find((t) => t.id === topic)?.bg).toBeUndefined();
+  });
+
+  it("puts how a subagent ended on its newest card, once, and takes it off when it is set going again", () => {
+    vi.useFakeTimers();
+    try {
+      const { room, topic, seen } = attached();
+      const agent = (over: Partial<BackgroundTask>): BackgroundTask => task('a1', { kind: 'agent', toolCallId: 'call-A', startedAt: 1_000, ...over });
+      const live = { tasks: [agent({})], settled: [] };
+      const over = (state: 'completed' | 'stopped', endedAt: number) => ({ tasks: [], settled: [agent({ state, endedAt })] });
+      const card = (html: string) => room.post(topic, { own: false, html, kind: 'subagent', series: 'call-A' }, html);
+      const ends = (): unknown[] => {
+        const synced: Seen[] = [];
+        room.subscribe(topic, (id, ev) => synced.push({ id, ev }))();
+        const ev = synced[0]?.ev;
+        return ev?.t === 'sync' ? ev.messages.map((m) => m.subagentEnd) : [];
+      };
+      card('one');
+      card('two');
+      room.setBackgroundTasks(topic, live);
+      expect(ends()).toEqual([undefined, undefined]);
+
+      room.setBackgroundTasks(topic, over('completed', 5_000));
+      expect(ends()).toEqual([undefined, { state: 'completed', ms: 4_000 }]);
+      vi.advanceTimersByTime(5_000);
+      const told = () => seen.filter((s) => s.ev.t === 'msg' && s.ev.msg.subagentEnd).length;
+      const before = told();
+      expect(before).toBeGreaterThan(0);
+      room.setBackgroundTasks(topic, { tasks: [task('b1')], ...{ settled: over('completed', 5_000).settled } });
+      vi.advanceTimersByTime(5_000);
+      expect(told()).toBe(before);
+      // A card painted after the end has it from the start.
+      card('three');
+      expect(ends().at(-1)).toEqual({ state: 'completed', ms: 4_000 });
+
+      room.setBackgroundTasks(topic, live);
+      expect(ends().at(-1)).toBeUndefined();
+      room.setBackgroundTasks(topic, over('stopped', 9_000));
+      expect(ends().at(-1)).toEqual({ state: 'stopped', ms: 8_000 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('holds a topic with background work from eviction', () => {

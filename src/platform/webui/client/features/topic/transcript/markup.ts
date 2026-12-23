@@ -1,3 +1,4 @@
+import type { BackgroundTask, SubagentEnd } from '../../../../../../types.js';
 import { compareIndexLabels, indexKeyOf } from '../../../components/indexbar/index.js';
 import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
@@ -105,22 +106,55 @@ export function allToggle(
 /** The header web-markdown.ts renderWebSubagent draws: state, duration, and the escaped name. */
 const SA_HEAD = /^<div class="sa-h" data-st="(run|ok|err)" data-d="([^"]*)">([\s\S]*?)<\/div>/;
 
-/** One subagent as the server drew it: name and duration arrive escaped, `body` is its tool lines. */
-export interface ParsedSubagent {
-  readonly st: 'run' | 'ok' | 'err';
+/** `stop`: it runs no more, and nothing says how it ended. `unknown`: the topic's tasks are not here yet. */
+export type SubagentState = 'run' | 'ok' | 'err' | 'stop' | 'unknown';
+
+/** One subagent's card as the server drew it: name and duration arrive escaped, `body` is its tool lines. */
+export interface SubagentCard {
+  /** The end its header tells. None is no sign that it runs: only the topic's tasks say that (standing). */
+  readonly mark?: 'ok' | 'err';
   readonly dur: string;
   readonly name: string;
   readonly body: string;
   readonly tools: number;
 }
 
-export function parseSubagent(html: string): ParsedSubagent | null {
+/** A card with what its subagent is doing. */
+export interface ParsedSubagent extends SubagentCard {
+  readonly st: SubagentState;
+}
+
+/** `1m 05s`, `2h 03m`: how long a task has run, ticked once a second while the bar is open. */
+export function elapsedText(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+const END_ST = { completed: 'ok', failed: 'err', stopped: 'stop' } as const;
+
+/**
+ * What a card's subagent is doing. It runs only while the topic's tasks list it; after that, how it
+ * ended is the task's word, then what was kept on its message, then its header's. With none of them
+ * it was cut off. `known` is false until the topic's tasks have arrived.
+ */
+export function standing(card: SubagentCard, end: SubagentEnd | undefined, task: BackgroundTask | undefined, known: boolean): ParsedSubagent {
+  if (task && (task.state === 'running' || task.state === 'paused')) return { ...card, st: 'run', dur: '' };
+  const over = task ? { state: task.state, ms: (task.endedAt ?? task.lastAt) - task.startedAt } : end;
+  if (over && over.state !== 'running' && over.state !== 'paused') return { ...card, st: END_ST[over.state], dur: elapsedText(over.ms) };
+  if (card.mark) return { ...card, st: card.mark };
+  return { ...card, st: known ? 'stop' : 'unknown' };
+}
+
+export function parseSubagent(html: string): SubagentCard | null {
   const head = SA_HEAD.exec(html);
   if (!head) return null;
   const [, st, dur, name] = head;
   const body = html.slice(head[0].length);
   return {
-    st: st as ParsedSubagent['st'],
+    ...(st === 'ok' || st === 'err' ? { mark: st } : {}),
     dur: dur ?? '',
     name: name ?? '',
     body,
@@ -141,22 +175,28 @@ export function subagentHead(p: ParsedSubagent, icons: TranscriptIcons, meta = '
       ? (icons.icon.check ?? '') + text(tr('msg.subagentDone'))
       : p.st === 'err'
         ? (icons.icon.cross ?? '') + text(tr('msg.subagentFailed'))
-        : '<span class="sa-spin"></span>' + text(tr('msg.subagentRunning'));
+        : p.st === 'stop'
+          ? (icons.icon.stop ?? '') + text(tr('msg.subagentStopped'))
+          : p.st === 'run'
+            ? '<span class="sa-spin"></span>' + text(tr('msg.subagentRunning'))
+            : '';
   return (
     `${icons.icon.subagent ?? ''}<span class="sa-n">${p.name}</span>` +
     `<span class="sa-m">${facts}${facts ? meta : meta.replace(/^ · /, '')}</span>` +
-    `<span class="sa-s">${state}</span>`
+    (state ? `<span class="sa-s">${state}</span>` : '')
   );
 }
 
 /**
  * Where a subagent started, in the transcript: one line that names it and says how it is doing.
  * Its tools are in the subagent bar above the status line (subagent-tray.ts), which a tap opens on it.
- * `merged` is the subagent as all its messages tell it (subagent-series.ts), when it has several.
+ * `row` is the subagent as all its messages and the topic's tasks tell it (subagent-series.ts); a
+ * message outside the topic's own, in an older page, has only itself.
  */
-export function subagentMarker(key: string, html: string, icons: TranscriptIcons, merged?: ParsedSubagent): string {
-  const p = merged ?? parseSubagent(html);
-  if (!p) return html;
+export function subagentMarker(key: string, m: TranscriptMessage, icons: TranscriptIcons, row?: ParsedSubagent): string {
+  const card = row ? null : parseSubagent(m.html);
+  const p = row ?? (card && standing(card, m.subagentEnd, undefined, true));
+  if (!p) return m.html;
   return (
     `<button type="button" class="sa-mark st-${p.st}" data-sa-jump="${text(key)}" title="${text(tr('subagents.show'))}">` +
     `${subagentHead(p, icons)}${icons.icon.chevronRight ?? ''}</button>`
@@ -582,7 +622,7 @@ function msgBodyHtml(
   const card = m.ask ? askCard(m, m.ask, !hist && Boolean(m.buttons?.length), ctx.icons) : null;
   if (card !== null) return card;
   let body = folded ? foldLines(key, m.html, ctx.opened) : m.html;
-  if (m.kind === 'subagent') body = subagentMarker(key, m.html, ctx.icons, ctx.subagentRow?.(key)?.p);
+  if (m.kind === 'subagent') body = subagentMarker(key, m, ctx.icons, ctx.subagentRow?.(key)?.p);
   let h = `<div class="b">${body}</div>`;
   if (m.file) h += renderFileAttachment(m);
   if (m.turnChanges) h += turnChangeRow(m, ctx.icons, ctx.canOpenGit, Boolean(ctx.canOpenSideDiff));

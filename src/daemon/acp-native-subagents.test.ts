@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionUpdate, Stream } from '@agentclientprotocol/sdk';
-import { carriedOver, NativeSubagentRelay, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
+import { NativeSubagentRelay, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import { translateUpdate, type TurnState } from './agent-acp-translate.js';
 import type { ToolEvent } from '../types.js';
 import { BackgroundTaskBoard, type AsyncTaskEvent } from '../core/background-tasks.js';
@@ -390,7 +390,7 @@ describe('a resumed subagent, from its SendMessage to its end', () => {
         onToolFinish: () => {},
         onSegmentBreak: () => {},
         onSubagentResume: (parent, name) => out.push(['resume', parent, name]),
-        onSubagentEnd: (parent, ok, run) => out.push(['end', parent, ok, run]),
+        onSubagentEnd: (parent, ok, name) => out.push(['end', parent, ok, name]),
       },
       lastSegment: 'none',
       toolLedger: new Map(),
@@ -406,9 +406,9 @@ describe('a resumed subagent, from its SendMessage to its end', () => {
 
   it('runs again on its first card, by its own name, and ends there', () => {
     expect(told([...FIRST, ...RESUME, ...end(`${AGENT}:generation:2`)])).toEqual([
-      ['end', CALL, false, { name: 'resume probe' }],
+      ['end', CALL, false, 'resume probe'],
       ['resume', CALL, 'resume probe'],
-      ['end', CALL, true, { name: 'resume probe' }],
+      ['end', CALL, true, 'resume probe'],
     ]);
   });
 
@@ -416,12 +416,12 @@ describe('a resumed subagent, from its SendMessage to its end', () => {
     const relay = new NativeSubagentRelay();
     expect(told([...RESUME, ...end(AGENT)], relay)).toEqual([
       ['resume', AGENT, 'second round'],
-      ['end', AGENT, true, { name: 'resume probe' }],
+      ['end', AGENT, true, 'resume probe'],
     ]);
     // Once more: the same card, now by the name its last end gave.
     expect(told([...RESUME, ...end(`${AGENT}:generation:2`)], relay)).toEqual([
       ['resume', AGENT, 'resume probe'],
-      ['end', AGENT, true, { name: 'resume probe' }],
+      ['end', AGENT, true, 'resume probe'],
     ]);
   });
 
@@ -443,21 +443,15 @@ describe('a resumed subagent, from its SendMessage to its end', () => {
     told(FIRST, new NativeSubagentRelay(runs));
     expect(told([...RESUME, ...end(AGENT)], new NativeSubagentRelay(runs))).toEqual([
       ['resume', CALL, 'resume probe'],
-      ['end', CALL, true, { name: 'resume probe' }],
+      ['end', CALL, true, 'resume probe'],
     ]);
   });
 
-  it('says since when, for one still running when a gateway restart handed it over', () => {
+  it('is known by its card and its name to the next gateway process', () => {
     const before = new Map<string, SubagentRun>();
-    told(RESUME, new NativeSubagentRelay(before, () => 1_000));
+    told([...FIRST, ...RESUME], new NativeSubagentRelay(before));
     const handed = JSON.parse(JSON.stringify([...before])) as Array<[string, SubagentRun]>;
-    const relay = new NativeSubagentRelay(new Map(carriedOver(handed)), () => 9_000);
-    expect(told(end(AGENT), relay)).toEqual([['end', AGENT, true, { name: 'resume probe', since: 1_000 }]]);
-    // Over now, so the next restart does not carry it as running.
-    expect(told([...RESUME, ...end(AGENT)], relay)).toEqual([
-      ['resume', AGENT, 'resume probe'],
-      ['end', AGENT, true, { name: 'resume probe' }],
-    ]);
+    expect(told(end(AGENT), new NativeSubagentRelay(new Map(handed)))).toEqual([['end', CALL, true, 'resume probe']]);
   });
 
   it('says nothing for a message that resumed no one, or for a replayed one', () => {

@@ -41,7 +41,7 @@ import { asUndelivered, ForkRefused, SideQuestionDropped, SideQuestionRefused, T
 import { createHash } from 'node:crypto';
 import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
 import { relayCompactions } from './acp-compaction.js';
-import { carriedOver, endAllRuns, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
+import { endAllRuns, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import {
   ASYNC_TASK_STOP_METHOD,
   isStopAcknowledgement,
@@ -1039,7 +1039,7 @@ class AcpSession implements AgentSession {
     this.options.captureOpened(state.configOptions, state.modes);
     this.tasks.restore(state.tasks);
     for (const [id, name] of state.subagents) this.subagentNames.set(id, name);
-    for (const [id, run] of carriedOver(state.subagentRuns ?? [])) this.subagentRuns.set(id, run);
+    for (const [id, run] of state.subagentRuns ?? []) this.subagentRuns.set(id, run);
     const ledger = new RpcLedger(state.rpc);
     if (state.inTurn && ledger.inheritsTurn) {
       let release: () => void = () => {};

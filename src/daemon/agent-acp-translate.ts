@@ -734,10 +734,7 @@ function ingestSessionInfo(meta: unknown, st: TurnState): void {
   if (failure) st.onSessionFailure?.(failure);
   const { name, ended } = readSubagentStamp(meta) ?? {};
   if (ended) {
-    st.handlers.onSubagentEnd?.(ended.parent, ended.state === 'completed', {
-      ...(name ? { name } : {}),
-      ...(ended.since !== undefined ? { since: ended.since } : {}),
-    });
+    st.handlers.onSubagentEnd?.(ended.parent, ended.state === 'completed', name);
   }
   const goal = readGoal(meta);
   if (goal !== undefined) st.handlers.onGoal?.(goal);

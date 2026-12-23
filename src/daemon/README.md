@@ -1359,9 +1359,10 @@ reading it is resumed with no result to read. Recorded by
 The runs (`SubagentRun`) belong to the `AcpSession`, not to the connection: they outlive the child,
 so a resumed subagent keeps its name and its first card, and a restart hands them over. A reload
 replaces the session object; the card is then keyed by the agent id and named by the message's
-`summary` until the end gives its name. One still running at a restart is marked `carried`, and its
-end says `since` when it started: the next process has no card for it, so it draws one, ended, in
-the same series — the old message would otherwise read **Running** for good.
+`summary` until the end gives its name. One still running at a restart is on the board the next
+process takes over (Background tasks, below), which ends it there; its old card needs no message.
+A render that is over marks no card whose subagent the board still counts as running
+(`TurnRunnerDeps.subagentRuns`).
 
 #### Compaction (`acp-compaction.ts`)
 
