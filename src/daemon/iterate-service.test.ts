@@ -13,6 +13,7 @@ import { commandRunner } from './iterate-git.js';
 import { buildIteratePanel } from './iterate-panel.js';
 import { IterateService, type IterateDeps, type IterateRegistry } from './iterate-service.js';
 import { IterateStore } from './iterate-store.js';
+import { agentMark } from './iterate-strays.js';
 import { localWorkspace } from './workspace.js';
 
 /**
@@ -716,9 +717,9 @@ describe('a turn that hangs on something it left running', () => {
 });
 
 describe.skipIf(process.platform !== 'linux')('what its agents left running', () => {
-  /** As an agent's shell does it: nothing holds it any more, and it works in the copy. */
-  function leave(cwd: string): number {
-    const out = execFileSync('sh', ['-c', 'sleep 300 >/dev/null 2>&1 & echo $!'], { cwd }).toString();
+  /** As the shell of the agent in that copy does it: nothing holds it any more, and it works there. */
+  function leave(copy: string, dir = '.'): number {
+    const out = execFileSync('sh', ['-c', 'sleep 300 >/dev/null 2>&1 & echo $!'], { cwd: path.join(copy, dir), env: { ...process.env, ...agentMark(copy) } }).toString();
     return Number(out);
   }
   const alive = (pid: number): boolean => fs.existsSync(`/proc/${pid}`) && !fs.readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z ');
@@ -734,7 +735,7 @@ describe.skipIf(process.platform !== 'linux')('what its agents left running', ()
     w.acts.reviewer = async (t, n) => {
       // The worker may be sent on with this job yet.
       expect(alive(left.worker!)).toBe(true);
-      left.reviewer ??= leave(path.join(w.copy('check'), 'src'));
+      left.reviewer ??= leave(w.copy('check'), 'src');
       await reviewer(t, n);
     };
     // Nothing follows for a while: it is not the next job that clears up.

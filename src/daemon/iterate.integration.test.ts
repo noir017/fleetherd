@@ -7,6 +7,7 @@ import { remoteBinary } from '../remote/binaries.js';
 import { RemoteHost } from '../remote/host.js';
 import { hasGo, localHosts, type LocalHosts } from '../remote/local-host.test-helpers.js';
 import { commandRunner, IterateCopies } from './iterate-git.js';
+import { agentLeaves, alive, killAllWith } from './iterate-strays.test-helpers.js';
 import { remoteWorkspace } from './workspace.js';
 
 /**
@@ -84,15 +85,6 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
     return item;
   }
 
-  const alive = (pid: number): boolean => {
-    try {
-      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-      return stat.slice(stat.lastIndexOf(')') + 2)[0] !== 'Z';
-    } catch {
-      return false;
-    }
-  };
-
   it('merges and pushes from there, and leaves the person\'s checkout as it was', async () => {
     const p = project();
     const c = p.copies(connect(p.home));
@@ -107,21 +99,25 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
     expect(fs.existsSync(path.join(p.home, '.fleetherd/iterate/abc123'))).toBe(false);
   }, 60_000);
 
-  it.skipIf(process.platform !== 'linux')('ends what an agent there left running, and nothing while one is at work', async () => {
+  it.skipIf(process.platform !== 'linux')('ends what an agent there left running, nothing while one is at work, and never what others use too', async () => {
     const p = project();
     const host = connect(p.home);
     const c = p.copies(host);
     await job(c);
-    const agent = host.spawn('sh', ['-c', 'sleep 300 >/dev/null 2>&1 & echo $!; cat'], { cwd: c.dir('check') });
-    const server = await new Promise<number>((r) => agent.stdout.once('data', (d: Buffer) => r(Number(d.toString()))));
-    await c.endStrays('check');
-    expect(alive(server)).toBe(true);
-    const over = new Promise((r) => agent.on('exit', r));
-    agent.kill('SIGTERM');
-    // Not waited for: the gateway has only asked for its end by then.
-    await c.endStrays('check');
-    await over;
-    expect(alive(server)).toBe(false);
+    const agent = await agentLeaves(p.home, c.dir('check'), { host, welcome: await host.ready() });
+    try {
+      await c.endStrays('check');
+      expect(alive(agent.server)).toBe(true);
+      const over = new Promise((r) => agent.child.on('exit', r));
+      agent.child.kill('SIGTERM');
+      // Not waited for: the gateway has only asked for its end by then.
+      await c.endStrays('check');
+      await over;
+      expect(alive(agent.server)).toBe(false);
+      expect([agent.tunnel, agent.proxy].map(alive)).toEqual([true, true]);
+    } finally {
+      killAllWith(`TEST_ROOT=${p.home}`);
+    }
   }, 60_000);
 
   it.skipIf(process.platform !== 'linux')('starts over after a gateway that went away in the middle of a check, which is not left running', async () => {
