@@ -519,6 +519,7 @@ const GUARDED: Route[] = [
   // The scheduled-task panel: the list, and one action on one task. Behind the same session as
   // everything else; the four verbs are validated in protocol.ts before they reach the daemon.
   { method: 'GET', path: '/api/schedules', run: scheduleList },
+  { method: 'GET', path: '/api/schedules/archive', run: scheduleArchive },
   { method: 'POST', path: '/api/schedules/op', run: scheduleOp },
   // A task's page: its detail and runs, and an edit — `schedule edit`, with its rules, from a form.
   { method: 'GET', path: '/api/schedules/task', run: scheduleDetail },
@@ -1373,6 +1374,12 @@ async function backgroundTaskOutput({ req, res }: Req, ctx: Ctx): Promise<void> 
  */
 function scheduleList({ req, res }: Req, ctx: Ctx): void {
   send(req, res, 200, ctx.room.schedules());
+}
+
+function scheduleArchive({ req, res, url }: Req, ctx: Ctx): void {
+  const offset = Number(url.searchParams.get('offset') ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) return send(req, res, 400, { error: 'not an offset' });
+  send(req, res, 200, ctx.room.scheduleArchive(offset));
 }
 
 /**

@@ -222,41 +222,51 @@ function repairedHistory(entry: unknown): unknown {
   return { ...record, history };
 }
 
+/** One stored entry as a task: repaired where it can be, else why it cannot be one. */
+export function readTask(entry: unknown): { ok: true; task: ScheduleTask } | { ok: false; error: string } {
+  const parsed = TaskSchema.safeParse(repairedHistory(repairedPriority(repairedTags(entry))));
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return { ok: false, error: `${issue?.path.join('.') || '(root)'} ${issue?.message ?? ''}`.trim() };
+  }
+  // Tags are labels, not the task: a hand-edited file may hold ones an edit would refuse,
+  // and dropping the whole entry would make it disappear for good on the next write. Each
+  // is normalized if it can be, dropped loudly if not, and the task stays.
+  const cleaned = cleanTags(parsed.data.tags ?? []);
+  for (const drop of cleaned.dropped) {
+    console.warn(`[schedule] #${parsed.data.id}: dropped tag ${JSON.stringify(drop.tag)} — ${drop.reason}`);
+  }
+  const { tags: _stored, ...rest } = parsed.data;
+  return { ok: true, task: cleaned.tags.length ? { ...rest, tags: cleaned.tags } : rest };
+}
+
 export class ScheduleStore {
   private tasks = new Map<string, ScheduleTask>();
+  /** False when the file is missing, or it or a task in it could not be read: a task not in here may still exist. */
+  readonly intact: boolean = true;
 
   constructor(private readonly file: string) {
     let raw: unknown;
     try {
       raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
     } catch (e) {
+      this.intact = false;
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.error(`[schedule] ${this.file} could not be read; starting with no tasks: ${e instanceof Error ? e.message : e}`);
       }
       return;
     }
-    const entries = raw && typeof raw === 'object' && Array.isArray((raw as { tasks?: unknown }).tasks)
-      ? ((raw as { tasks: unknown[] }).tasks)
-      : [];
+    const listed = raw && typeof raw === 'object' ? (raw as { tasks?: unknown }).tasks : undefined;
+    const entries: unknown[] = Array.isArray(listed) ? listed : [];
+    if (!Array.isArray(listed)) this.intact = false;
     for (const entry of entries) {
-      const parsed = TaskSchema.safeParse(repairedHistory(repairedPriority(repairedTags(entry))));
-      if (parsed.success) {
-        // Tags are labels, not the task: a hand-edited file may hold ones an edit would refuse,
-        // and dropping the whole entry would make it disappear for good on the next write. Each
-        // is normalized if it can be, dropped loudly if not, and the task stays.
-        const cleaned = cleanTags(parsed.data.tags ?? []);
-        for (const drop of cleaned.dropped) {
-          console.warn(`[schedule] #${parsed.data.id}: dropped tag ${JSON.stringify(drop.tag)} — ${drop.reason}`);
-        }
-        const { tags: _stored, ...rest } = parsed.data;
-        this.tasks.set(parsed.data.id, cleaned.tags.length ? { ...rest, tags: cleaned.tags } : rest);
+      const read = readTask(entry);
+      if (read.ok) {
+        this.tasks.set(read.task.id, read.task);
       } else {
+        this.intact = false;
         const id = (entry as { id?: unknown } | null)?.id;
-        const issue = parsed.error.issues[0];
-        console.error(
-          `[schedule] dropped task ${typeof id === 'string' ? `#${id}` : '(no id)'} from ${this.file}: ` +
-            `${issue?.path.join('.') || '(root)'} ${issue?.message ?? ''}`.trim()
-        );
+        console.error(`[schedule] dropped task ${typeof id === 'string' ? `#${id}` : '(no id)'} from ${this.file}: ${read.error}`);
       }
     }
   }

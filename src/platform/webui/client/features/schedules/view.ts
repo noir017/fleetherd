@@ -26,6 +26,7 @@ import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { describeRunner, describeSchedule, describeSession, formatStamp, taskStateWord } from './describe.js';
 import { onDidChangeFoldPref, readFoldBelow } from './fold-pref.js';
 import {
+  archivedGroup,
   buildFilterGroups,
   filterAndSortTasks,
   formatDueIn,
@@ -53,7 +54,7 @@ import {
 } from '../topics/topic-row-list.js';
 import { runOwners, subtreeOf, topicTree } from '../topics/tree.js';
 import type { Topic } from '../topics/types.js';
-import type { SchedulesStore } from './store.js';
+import type { ArchiveSnapshot, SchedulesStore } from './store.js';
 import type {
   SchedulePanelComponent,
   SchedulesPluginDeps,
@@ -183,6 +184,7 @@ function renderTaskGroup(
   open: boolean,
   onToggle: (key: string) => void,
   renderRow: (task: SchedulePanelTask) => TemplateResult,
+  foot: TemplateResult | typeof nothing = nothing,
 ): TemplateResult {
   const id = `task-g-${g.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   const running = g.items.filter((t) => t.running).length;
@@ -201,14 +203,14 @@ function renderTaskGroup(
     >
       <span class="sess-group-caret">${unsafeHTML(open ? icon('chevronDown') : icon('chevronRight'))}</span>
       <span class="sess-group-name">${g.label}</span>
-      <span class="sess-group-count">${g.items.length}</span>
+      <span class="sess-group-count">${g.total ?? g.items.length}</span>
       ${g.failing > 0
         ? html`<span class="sess-group-flag failing">${tr('sched.failingCount', { count: g.failing })}</span>`
         : nothing}
       ${!open && running > 0 ? html`<span class="sess-group-flag running">${tr('sched.runningCount', { count: running })}</span>` : nothing}
     </button>
     <div class="task-group-rows" id=${id} ?hidden=${!open}>
-      ${g.items.map(renderRow)}
+      ${g.items.map(renderRow)}${foot}
     </div>
   </div>`;
 }
@@ -571,27 +573,13 @@ class SchedulesView implements SchedulesViewController {
     const topics = this._ctx.topics.list();
     const fs = this._filterBar.state();
     const filtered = filterAndSortTasks(snap.tasks, fs, topics);
-    this._filterBar.setCounts(filtered.length, snap.tasks.length);
+    const archived = archivedGroup(snap.archive, fs, topics);
+    const shown = filtered.length + (archived?.items.length ?? 0);
+    this._filterBar.setCounts(shown, snap.tasks.length + snap.archive.count);
 
-    if (snap.tasks.length === 0) {
-      render(
-        html`<div class="sched-empty">${snap.enabled ? tr('sched.noTasksEnabled') : tr('sched.noTasksDisabled')}</div>`,
-        this._listHost,
-      );
-      this._indexBar?.setKeys([]);
-      this._syncOpenMenu();
-      return;
-    }
-    if (filtered.length === 0) {
-      render(
-        html`<div class="sched-empty sched-none">
-          <span>${tr('sched.noMatchingTasks')}</span>
-          <button type="button" class="fb-clear" data-sched-clear="1" @click=${() => this._filterBar.clear()}>
-            ${tr('common.clear')}
-          </button>
-        </div>`,
-        this._listHost,
-      );
+    const empty = this._emptyNote(snap, shown);
+    if (filtered.length === 0 && !archived) {
+      render(empty, this._listHost);
       this._indexBar?.setKeys([]);
       this._syncOpenMenu();
       return;
@@ -647,16 +635,40 @@ class SchedulesView implements SchedulesViewController {
       }
       this._paintBody();
     };
-    const allGroups = [...grouped.groups, ...(grouped.background ? [grouped.background] : []), ...(grouped.ended ? [grouped.ended] : [])];
+    const allGroups = [grouped.background, grouped.ended, archived].reduce<TaskGroup[]>((all, g) => (g ? [...all, g] : all), [...grouped.groups]);
     render(
-      html`<div class="fh-schedules-task-list">
+      html`${empty}<div class="fh-schedules-task-list">
         ${grouped.flat.map(renderRow)}
-        ${allGroups.map((g) => renderTaskGroup(g, isGroupOpen(g), () => toggleGroup(g), renderRow))}
+        ${allGroups.map((g) =>
+          renderTaskGroup(g, isGroupOpen(g), () => toggleGroup(g), renderRow, g === archived ? this._archiveFoot(snap.archive) : nothing),
+        )}
       </div>`,
       this._listHost,
     );
     this._indexBar?.setKeys(allGroups.map((g) => g.indexKey));
     this._syncOpenMenu();
+    if (archived && isGroupOpen(archived) && !snap.archive.asked) void this._store.loadArchive();
+  }
+
+  private _emptyNote(snap: ReturnType<SchedulesStore['snapshot']>, shown: number): TemplateResult | typeof nothing {
+    if (snap.tasks?.length === 0) {
+      return html`<div class="sched-empty">${snap.enabled ? tr('sched.noTasksEnabled') : tr('sched.noTasksDisabled')}</div>`;
+    }
+    if (shown > 0 || snap.archive.loading) return nothing;
+    return html`<div class="sched-empty sched-none">
+      <span>${tr('sched.noMatchingTasks')}</span>
+      <button type="button" class="fb-clear" data-sched-clear="1" @click=${() => this._filterBar.clear()}>
+        ${tr('common.clear')}
+      </button>
+    </div>`;
+  }
+
+  private _archiveFoot(archive: ArchiveSnapshot): TemplateResult | typeof nothing {
+    if (archive.loading) return html`<div class="sched-empty">${tr('common.loading')}</div>`;
+    if (archive.tasks.length >= archive.count) return nothing;
+    return html`<button type="button" class="sched-archive-more" data-archive-more="1" @click=${() => void this._store.loadArchive()}>
+      ${tr('sched.archiveMore', { shown: archive.tasks.length, count: archive.count })}
+    </button>`;
   }
 
   private _createIndexBar(): IndexBarController {
@@ -775,7 +787,8 @@ class SchedulesView implements SchedulesViewController {
     for (const kids of Object.values(tree.kids)) {
       kids.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
     }
-    const tasks = this._store.snapshot().tasks;
+    const snap = this._store.snapshot();
+    const tasks = snap.tasks && [...snap.tasks, ...snap.archive.names];
     const taskOf = runTaskResolver(tasks);
     const q = this._sessQuery;
     const roots = q

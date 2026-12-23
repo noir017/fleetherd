@@ -1,5 +1,5 @@
 import type { IpcAction, SkillReplacement } from './protocol.js';
-import { DEFAULT_ASK_TIMEOUT_MS, DEFAULT_CHANNEL_LIMIT, MAX_RUN_WAIT_MS, publishedFileToken, SKILL_REPLACE_MAX } from './protocol.js';
+import { DEFAULT_ASK_TIMEOUT_MS, DEFAULT_CHANNEL_LIMIT, MAX_ARCHIVED_ROWS, MAX_RUN_WAIT_MS, publishedFileToken, SKILL_REPLACE_MAX } from './protocol.js';
 
 /**
  * Reverse-command catalog: single source of truth.
@@ -146,6 +146,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       '--channel is where output goes (ids from `fleetherd channels`); default this conversation — for a --bash task without --wake, a new topic per run instead. On edit it moves the task there.',
       'A run missed while the gateway was down is made once if it is less than an hour late, otherwise recorded as missed. A run that comes due while the previous one is still going is skipped. A run that is missed, skipped or fails says so in the conversation it posts to, once per reason — silence now means it ran. Where that takes no messages (`web:main` with no topic, or a topic since deleted), each run opens a topic for its result, and the rest is said in an alert topic the task keeps.',
       '`add` and `show` print the task id; `list` shows every task with its next run and last result; `show` also prints the last 20 runs with their time, result, duration and the topic each output went to; pause / resume / run / rm take the id.',
+      'A task that has ended (done or expired) is archived a day later: `list` leaves it out and says how many there are, `list --archived [n]` shows the newest n, and show, log and rm still take its id. It cannot be run or changed any more; add a new one instead. The archive keeps a task for 180 days, less when it passes 200 MB.',
       '`log <id> [--run <n>]` prints the full log of a bash run (n=1 is the latest run, the default; large logs show the end with a truncation note; runs without a log explain why); for a prompt run, the end of its reply and the conversation it ran in.',
       '`run <id>` runs it once, now, without touching its schedule; `--wait` waits for it to end and prints the result (status, exit code, duration; for a prompt task, the conversation it ran in and the last lines of its reply) instead of making you poll. `--wait 30m` waits that long; it gives up after 10m by default and says the run is still going. A wait is at most 1h, and at least 1s.',
       '`fail "<why>"`, from inside a scheduled run\'s own turn, records that run as failed with your reason. Call it when you cannot do what the task asks — a tool is missing, the data is not available, a service is down — as well as saying so in your reply: a run that ends with a reply is otherwise recorded as ok. The reason shows in `show`, in `list`\'s last result and in the line the chat gets. Anywhere else it is refused.',
@@ -845,6 +846,25 @@ const waitArg = (value: string): number => {
   return ms;
 };
 
+const DEFAULT_ARCHIVED_ROWS = 50;
+
+/** `--archived [n]`: bare (commander's `true`, or the tool's "true") means the default. */
+const archivedArg = (value: string): number => {
+  if (value === 'true') return DEFAULT_ARCHIVED_ROWS;
+  const n = intArg('--archived')(value);
+  if (n < 1 || n > MAX_ARCHIVED_ROWS) throw new Error(`--archived takes a number from 1 to ${MAX_ARCHIVED_ROWS}`);
+  return n;
+};
+
+/** Options one action alone takes, refused on every other. */
+const SCHEDULE_OWN_FLAGS = { wait: 'run', run: 'log', archived: 'list' } as const;
+
+function refuseOwnFlags(action: string, opts: Record<string, unknown>): void {
+  for (const [flag, owner] of Object.entries(SCHEDULE_OWN_FLAGS)) {
+    if (owner !== action && opts[flag] !== undefined) throw new Error(`--${flag} only applies to \`schedule ${owner}\``);
+  }
+}
+
 /** `schedule add`'s own options, by commander's camel-cased key — refused on every other action. */
 const SCHEDULE_ADD_KEYS = [
   'cron',
@@ -916,8 +936,7 @@ function sessionOf(opts: Record<string, unknown>): 'fixed' | 'new' | 'daily' | u
 }
 
 function buildScheduleAdd(opts: Record<string, unknown>): IpcAction {
-  if (opts.wait !== undefined) throw new Error('--wait only applies to `schedule run`');
-  if (opts.run !== undefined) throw new Error('--run only applies to `schedule log`');
+  refuseOwnFlags('add', opts);
   checkHostCwd(opts);
   const session = sessionOf(opts);
   return {
@@ -954,8 +973,7 @@ function buildScheduleAdd(opts: Record<string, unknown>): IpcAction {
  * Here only what one command line cannot mean: two kinds at once, two time rules at once.
  */
 function buildScheduleEdit(p: string[], opts: Record<string, unknown>): IpcAction {
-  if (opts.wait !== undefined) throw new Error('--wait only applies to `schedule run`');
-  if (opts.run !== undefined) throw new Error('--run only applies to `schedule log`');
+  refuseOwnFlags('edit', opts);
   checkHostCwd(opts);
   const taskId = p[1]?.replace(/^#/, '');
   if (!taskId) throw new Error('schedule edit needs a task id (`fleetherd schedule list` shows them)');
@@ -1008,7 +1026,7 @@ function buildScheduleEdit(p: string[], opts: Record<string, unknown>): IpcActio
 function buildScheduleBackground(p: string[], opts: Record<string, unknown>): IpcAction {
   if (p[1] !== undefined) throw new Error('schedule background takes no id; give the command with --bash');
   if (opts.wait !== undefined) throw new Error('--wait only applies to `schedule run`; a background command wakes you when it ends');
-  if (opts.run !== undefined) throw new Error('--run only applies to `schedule log`');
+  refuseOwnFlags('background', opts);
   const stray = SCHEDULE_ADD_KEYS.find((k) => opts[k] !== undefined && !SCHEDULE_BACKGROUND_KEYS.has(k));
   if (stray) {
     throw new Error(`--${flagName(stray)} does not apply to \`schedule background\`, which runs the command once, now, and wakes you here when it ends; use \`schedule add\` for anything else`);
@@ -1057,7 +1075,7 @@ function buildSchedule(p: string[], opts: Record<string, unknown>): IpcAction {
   switch (action) {
     case 'list':
     case 'ls':
-      return { kind: 'schedule-list' };
+      return buildScheduleList(opts);
     case 'show':
       return { kind: 'schedule-list', id: id() };
     case 'log':
@@ -1105,13 +1123,17 @@ function sessionsReply(session: string, opts: Record<string, unknown>): IpcActio
 
 /** Refuse the add/edit flags — and `--channel` — on an action that has no use for them. */
 function refuseStrayFlags(action: string, opts: Record<string, unknown>): void {
-  if (action !== 'run' && opts.wait !== undefined) throw new Error('--wait only applies to `schedule run`');
-  if (action !== 'log' && opts.run !== undefined) throw new Error('--run only applies to `schedule log`');
+  refuseOwnFlags(action === 'ls' ? 'list' : action, opts);
   const stray = SCHEDULE_ADD_KEYS.find((k) => opts[k] !== undefined);
   if (stray) throw new Error(`--${flagName(stray)} only applies to \`schedule add\` and \`schedule edit\``);
   if (str(opts.channel) !== undefined) {
     throw new Error('--channel only applies to `schedule add` and `schedule edit` (where output goes)');
   }
+}
+
+function buildScheduleList(opts: Record<string, unknown>): IpcAction {
+  const archived = opts.archived === true ? DEFAULT_ARCHIVED_ROWS : opts.archived;
+  return { kind: 'schedule-list', ...(typeof archived === 'number' ? { archived } : {}) };
 }
 
 /** `--wait` as milliseconds: bare (commander's `true`, or the tool's "true") means the default. */
@@ -1729,6 +1751,11 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
         flags: '--run <n>',
         description: 'log only: 1-based run index from newest (default 1 = latest)',
         parse: intArg('--run'),
+      },
+      {
+        flags: '--archived [n]',
+        description: `list only: the newest n tasks archived a day after they ended, instead of the list (default ${DEFAULT_ARCHIVED_ROWS})`,
+        parse: archivedArg,
       },
     ],
     build: buildSchedule,

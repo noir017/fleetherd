@@ -109,6 +109,7 @@ function targetValue(o: TaskViewOptions): TemplateResult | string {
 
 function renderTagEditor(o: TaskViewOptions): TemplateResult {
   const t = o.detail.task;
+  if (o.detail.archived) return html`${taskTags(t).map((tag) => html`<span class="sched-tag fh-tagx"><span>${tag}</span></span>`)}`;
   return html`<div class="sched-tag-edit">
     ${taskTags(t).map((tag) => {
       const removeLabel = tr('taskPage.removeTag', { tag });
@@ -169,6 +170,7 @@ function summaryRows(o: TaskViewOptions): KvRow[] {
     `#${t.id}`,
     tr(t.runs === 1 ? 'taskPage.runCountOne' : 'taskPage.runCountMany', { count: t.runs }),
     t.createdAt ? tr('taskPage.created', { when: formatStamp(t.createdAt, o.nowMs, t.tz) }) : '',
+    o.detail.archived ? tr('taskPage.archived') : '',
   ].filter(Boolean);
   rows.push({ key: 'id', label: 'ID', value: idBits.join(' · '), cls: 'is-wide is-quiet' });
   return rows;

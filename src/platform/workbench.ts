@@ -295,6 +295,18 @@ export interface SchedulePanel {
   add(task: SchedulePanelNew): Promise<SchedulePanelDetailResult>;
   edit(id: string, edit: SchedulePanelEdit): Promise<SchedulePanelDetailResult>;
   log?(id: string, stamp: string): SchedulePanelLogResult;
+  archive?: SchedulePanelArchive;
+}
+
+/** What names and orders a task's sessions once the task itself is out of the list. */
+export type SchedulePanelTaskName = Pick<SchedulePanelTask, 'id' | 'name' | 'kind' | 'priority'>;
+
+/** Tasks that ended more than a day ago: `detail`, `log` and `op`'s remove take their ids too. */
+export interface SchedulePanelArchive {
+  count(): number;
+  /** The archived tasks from `offset`, a page of them, the last to end first. */
+  page(offset: number): SchedulePanelTask[];
+  name(id: string): SchedulePanelTaskName | undefined;
 }
 
 export type SchedulePanelLogResult =
@@ -352,6 +364,8 @@ export interface SchedulePanelTaskDetail extends SchedulePanelFormContext {
     target: string;
   };
   locked?: string;
+  /** Out of the list, to read or delete only. */
+  archived?: true;
   runs: SchedulePanelRun[];
   /**
    * An agent task's prompt as the transcript renders a message (web-markdown.ts), added by the web UI

@@ -60,6 +60,49 @@ function fixture(tags?: string[]): { service: ScheduleService; store: ScheduleSt
   return { service, store, file, task: built.task };
 }
 
+describe('ScheduleService and archived tasks', () => {
+  function archived() {
+    const f = fixture(['ci']);
+    const stamp = '2026-11-07T04-00-00-000Z';
+    const task: ScheduleTask = {
+      ...f.task,
+      state: 'done',
+      run: { kind: 'bash', command: 'make', timeoutMs: 1000 },
+      history: [{ at: NOW, status: 'ok', log: stamp }],
+    };
+    const dir = path.join(path.dirname(f.file), 'runs', task.id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${stamp}.log`), 'built\n');
+    f.service.archive.put(task);
+    f.store.remove(task.id);
+    return { ...f, dir };
+  }
+
+  it('leaves them out of the list, counts them, and still shows one and its log by id', () => {
+    const { service } = archived();
+    expect(service.list(undefined)).toEqual({ tasks: [], archived: 1 });
+    expect(service.list(undefined, undefined, 50).tasks.map((t) => t.id)).toEqual(['a1b2c3']);
+    expect(service.list(undefined, 'a1b2c3').tasks[0]).toMatchObject({ state: 'done', command: 'make', archived: true });
+    expect(service.readLog('a1b2c3').content).toBe('built\n');
+  });
+
+  it('refuses to run, resume, tag or edit one, and writes nothing back to the list', async () => {
+    const { service, store } = archived();
+    for (const op of ['run', 'pause', 'resume'] as const) expect(() => service.op('a1b2c3', op, undefined)).toThrow(/is archived/);
+    expect(() => service.setTags('a1b2c3', ['x'])).toThrow(/is archived/);
+    await expect(service.editFromPanel('a1b2c3', { name: 'x' })).rejects.toThrow(/is archived/);
+    await expect(service.runTask('a1b2c3', undefined, undefined)).rejects.toThrow(/is archived/);
+    expect(store.list()).toEqual([]);
+  });
+
+  it('deletes one with its logs', () => {
+    const { service, dir } = archived();
+    expect(service.op('a1b2c3', 'remove', undefined).id).toBe('a1b2c3');
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(() => service.op('a1b2c3', 'remove', undefined)).toThrow('no scheduled task #a1b2c3');
+  });
+});
+
 describe('ScheduleService.setTags', () => {
   it('normalizes a set the same way schedule add/edit does', () => {
     const { service, store } = fixture();

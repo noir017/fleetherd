@@ -17,7 +17,13 @@ All notable changes to this project are documented here. The format is based on
   files as well as folders. Right-click, the menu key, `…` or a long press opens an entry's menu, which
   brings back rename and delete (lost in the workbench redesign) and adds new topic here, upload and
   download. An upload takes files up to 25 MiB on every machine and never replaces one unless you say
-  so.
+  so; on a host, one over 8 MiB cannot replace a file at all.
+- **Scheduled tasks that are over no longer pile up in the list.** Every one-time task and background
+  command stayed there for good, so most of what `schedule list` printed was long finished. A day
+  after a task ends it is now archived: `list` leaves it out and says how many there are,
+  `list --archived [n]` and the web UI's **Archived** group show them, and `show`, `log` and `rm` take
+  their ids as before. An archived task cannot be run again. The archive keeps tasks and their logs
+  for 180 days, up to 200 MB.
 
 ### Changed
 
@@ -37,6 +43,10 @@ All notable changes to this project are documented here. The format is based on
   came only once that list had been opened, so a question or a proposal from a task waited unseen.
 - **A task's `alerts` topic says so when scheduled sessions are grouped by task.** It read as one more
   run, with a date for its name.
+- **Deleting a scheduled task deletes its run logs too.** They stayed on disk, with nothing left that
+  could read them.
+- **A paused task whose 24 hours ran out reads as expired.** It went on reading as paused, though
+  resuming it could only answer that it had expired.
 
 ## [3.101.0] - 2026-12-23
 

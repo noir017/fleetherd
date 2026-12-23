@@ -125,6 +125,7 @@ import type {
   SchedulePanelResult,
   SchedulePanelTask,
   SchedulePanelTaskDetail,
+  SchedulePanelTaskName,
   SkillPanelEntry,
   SkillPanelOp,
   SkillPanelResult,
@@ -1517,9 +1518,21 @@ export class WebRoom {
   }
 
   /** Every task, for the panel. `enabled: false` when the daemon offered none (a test daemon). */
-  schedules(): { enabled: boolean; tasks: SchedulePanelTask[] } {
-    if (!this.schedulePanel) return { enabled: false, tasks: [] };
-    return { enabled: true, tasks: this.schedulePanel.list() };
+  schedules(): { enabled: boolean; tasks: SchedulePanelTask[]; archived?: { count: number; names: SchedulePanelTaskName[] } } {
+    const panel = this.schedulePanel;
+    if (!panel) return { enabled: false, tasks: [] };
+    const tasks = panel.list();
+    if (!panel.archive) return { enabled: true, tasks };
+    // The archive grows for months; the page only needs the names its own topics' groups go by.
+    const ids = new Set(this.topics.list().flatMap((t) => t.task ?? []));
+    const names = [...ids].flatMap((id) => panel.archive?.name(id) ?? []);
+    return { enabled: true, tasks, archived: { count: panel.archive.count(), names } };
+  }
+
+  /** A page of the archived tasks, for the panel's last group. */
+  scheduleArchive(offset: number): { count: number; tasks: SchedulePanelTask[] } {
+    const archive = this.schedulePanel?.archive;
+    return archive ? { count: archive.count(), tasks: archive.page(offset) } : { count: 0, tasks: [] };
   }
 
   /** Carry out one action on a task, with the fresh list when it worked. */

@@ -3,6 +3,7 @@ import type {
   SchedulePanelFormContext,
   SchedulePanelTask,
   SchedulePanelTaskDetail,
+  SchedulePanelTaskName,
 } from '../../../../workbench.js';
 import type { ScheduleTargetRequest } from '../../../protocol.js';
 import type { MenuEntry } from '../../components/index.js';
@@ -71,6 +72,12 @@ export type AgentModelChoices =
 export interface SchedulesListResponse {
   readonly enabled?: boolean;
   readonly tasks?: SchedulePanelTask[];
+  readonly archived?: { readonly count: number; readonly names: readonly SchedulePanelTaskName[] };
+}
+
+export interface ScheduleArchiveResponse {
+  readonly count: number;
+  readonly tasks: readonly SchedulePanelTask[];
 }
 
 export interface ScheduleOpResponse {

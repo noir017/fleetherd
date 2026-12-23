@@ -1034,6 +1034,158 @@ describe('features/schedules plugin', () => {
     }
   });
 
+  it('keeps archived tasks in a folded group of their own, loaded a page at a time once it is opened', async () => {
+    localStorage.removeItem('aa_sched_filter');
+    const old = (n: number): SchedulePanelTask => ({ ...SAMPLE_TASK, id: `old-${n}`, name: `old build ${n}`, state: 'done' });
+    const pages: Record<string, SchedulePanelTask[]> = { 0: [old(1), old(2)], 2: [old(2), old(3)] };
+    let count = 3;
+    const { registry, events, manager, getJson } = makeHarness({
+      getJson: async (path: string) => {
+        if (path === '/api/schedules') return { enabled: true, tasks: [SAMPLE_TASK], archived: { count, names: [] } };
+        const offset = /^\/api\/schedules\/archive\?offset=(\d+)$/.exec(path)?.[1];
+        return offset === undefined ? {} : { count, tasks: pages[offset] ?? [] };
+      },
+      postJson: async () => {
+        count = 2;
+        return { ok: true, tasks: [SAMPLE_TASK] };
+      },
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const view = registry.getView('schedules')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedules').ctx);
+    await flushMicrotasks();
+    const group = () => view.element.querySelector<HTMLElement>('[data-task-group="archived"]')!;
+    const ids = () => Array.from(group().querySelectorAll<HTMLElement>('.sched-item')).map((el) => el.dataset.id);
+    const asked = () => getJson.mock.calls.filter(([p]) => String(p).includes('/archive')).length;
+    try {
+      expect(group().querySelector('.sess-group-count')?.textContent).toBe('3');
+      expect(group().querySelector<HTMLElement>('.task-group-rows')!.hidden).toBe(true);
+      expect(asked()).toBe(0);
+
+      group().querySelector<HTMLButtonElement>('[data-tgroup]')!.click();
+      await flushMicrotasks();
+      expect(ids()).toEqual(['old-1', 'old-2']);
+      expect(asked()).toBe(1);
+
+      const more = group().querySelector<HTMLButtonElement>('[data-archive-more]')!;
+      expect(more.textContent?.trim()).toBe('Show more (2 of 3)');
+      more.click();
+      await flushMicrotasks();
+      expect(ids()).toEqual(['old-1', 'old-2', 'old-3']);
+      expect(group().querySelector('[data-archive-more]')).toBeNull();
+
+      // Found by a search, it is a match like any other.
+      const search = view.element.querySelector<HTMLInputElement>('input[placeholder="Search tasks"]')!;
+      const find = (q: string) => {
+        search.value = q;
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const none = () => view.element.querySelector('.sched-none');
+      const summary = () => view.element.querySelector('.fh-fb-sumtext')?.textContent;
+      find('old build 3');
+      expect([ids(), summary(), none()]).toEqual([['old-3'], 'Showing 1 of 4', null]);
+      find('nothing like it');
+      expect([summary(), none() !== null]).toEqual(['Showing 0 of 4', true]);
+      find('');
+
+      // Deleted from its row, it goes from the group and from the count.
+      group().querySelector<HTMLButtonElement>('[data-task-menu="old-2"]')!.click();
+      Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) => el.textContent?.includes('Delete'))!.click();
+      await flushMicrotasks();
+      document.querySelector<HTMLButtonElement>('[data-dialog-action="confirm"]')!.click();
+      await flushMicrotasks();
+      expect(ids()).toEqual(['old-1', 'old-3']);
+      expect(group().querySelector('.sess-group-count')?.textContent).toBe('2');
+    } finally {
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+  });
+
+  it('keeps an archived task\u2019s sessions under its name and priority, and calls only a deleted one deleted', async () => {
+    const at = 1700000000000;
+    const run = (id: string, task: string) => ({ id, title: `[coder] ⏰ ${task} · 2023-11-14`, lastAt: at, scheduled: true, task });
+    const { registry, events, manager } = makeHarness({
+      topicsList: [{ id: 'topic-main', title: 'Main', lastAt: at }, run('r-1', 'quiet'), run('r-2', 'kept'), run('r-3', 'gone')] as unknown as TopicInfo[],
+      getJson: async (path: string) =>
+        path === '/api/schedules'
+          ? {
+              enabled: true,
+              tasks: [],
+              archived: { count: 2, names: [{ id: 'quiet', name: 'radar', kind: 'bash', priority: -1 }, { id: 'kept', name: 'Kept task', kind: 'agent' }] },
+            }
+          : {},
+    });
+    manager.register(createSchedulesPlugin({ now: () => at + 100_000 }), { builtin: true });
+    await manager.activateAll();
+    const view = registry.getView('schedule-sessions')!.component();
+    document.body.appendChild(view.element);
+    view.init(undefined, makePanelInitContext('schedule-sessions').ctx);
+    await flushMicrotasks();
+    const head = (key: string) => view.element.querySelector<HTMLElement>(`[data-sgroup="${key}"]`);
+    try {
+      expect(head('task:kept')?.textContent).toContain('Kept task');
+      expect(head('task:kept')?.querySelector('.sess-task-gone')).toBeNull();
+      expect(head('task:gone')?.querySelector('.sess-task-gone')?.textContent).toBe('Deleted');
+      expect(head('task:quiet')).toBeNull();
+      expect(head('low')).not.toBeNull();
+    } finally {
+      view.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+  });
+
+  it.each([
+    ['archived', false],
+    ['deleted', true],
+    ['out of reach', false],
+  ])('a task page whose task left the list because it was %s: closes = %s', async (why, closes) => {
+    let gone = false;
+    const { registry, events, manager } = makeHarness({
+      getJson: async (path: string) => {
+        if (path === '/api/schedules') return { enabled: true, tasks: gone ? [] : [SAMPLE_TASK] };
+        if (!path.startsWith('/api/schedules/task?')) return {};
+        const detail = structuredClone(SAMPLE_DETAIL);
+        if (!gone) return { ok: true, detail };
+        if (why === 'archived') return { ok: true, detail: { ...detail, task: { ...SAMPLE_TASK, state: 'done' }, locked: 'over', archived: true } };
+        if (why === 'deleted') return { ok: false, error: 'no scheduled task #task-1' };
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const editor = registry.getEditor('schedule')!.component();
+    document.body.appendChild(editor.element);
+    const panel = makePanelInitContext('schedule:task-1');
+    editor.init({ id: 'task-1', mode: 'view' }, panel.ctx);
+    await registry.executeCommand('schedules.refresh');
+    await flushMicrotasks();
+    const has = (sel: string): boolean => editor.element.querySelector(sel) !== null;
+    try {
+      expect(has('[data-tag-input]')).toBe(true);
+      gone = true;
+      await registry.executeCommand('schedules.refresh');
+      await flushMicrotasks();
+      expect(panel.close).toHaveBeenCalledTimes(closes ? 1 : 0);
+      if (why === 'archived') {
+        expect(editor.element.querySelector('[data-kv="id"]')?.textContent).toContain('archived');
+        expect(has('[data-tag-input]') || has('[data-tag-del]') || has('[data-tp-act="run"]')).toBe(false);
+        expect(has('[data-tp-act="remove"]')).toBe(true);
+      }
+    } finally {
+      editor.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    }
+  });
+
   it('groups tasks by tag by default, collapses ended tasks, shows health sparkbar/badge, and auto-expands on search without overwriting persisted fold state', async () => {
     localStorage.removeItem('aa_sched_filter');
     const tasks: SchedulePanelTask[] = [

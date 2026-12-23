@@ -1,4 +1,4 @@
-import type { SchedulePanelAction, SchedulePanelTask, SchedulePanelTaskDetail } from '../../../../workbench.js';
+import type { SchedulePanelAction, SchedulePanelTask, SchedulePanelTaskDetail, SchedulePanelTaskName } from '../../../../workbench.js';
 import { Emitter, type Event } from '../../base/event.js';
 import { type Disposable } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
@@ -8,6 +8,7 @@ import { createNewTaskDetail, errorMessage } from './helpers.js';
 import type {
   AgentModelChoices,
   AgentModelsResponse,
+  ScheduleArchiveResponse,
   ScheduleDetailResponse,
   ScheduleFormResponse,
   ScheduleOpResponse,
@@ -17,11 +18,22 @@ import type {
   TaskPageDetail,
 } from './types.js';
 
+/** Tasks out of the list: how many, the pages asked for so far, and the names the sessions list needs. */
+export interface ArchiveSnapshot {
+  readonly count: number;
+  readonly names: readonly SchedulePanelTaskName[];
+  readonly tasks: readonly SchedulePanelTask[];
+  /** The first page was asked for, whether or not it came. */
+  readonly asked: boolean;
+  readonly loading: boolean;
+}
+
 export interface SchedulesStoreSnapshot {
   readonly enabled: boolean;
   readonly tasks: readonly SchedulePanelTask[] | null;
   readonly busy: boolean;
   readonly note: string | null;
+  readonly archive: ArchiveSnapshot;
 }
 
 export class SchedulesStore implements Disposable {
@@ -33,6 +45,7 @@ export class SchedulesStore implements Disposable {
   private _busy = false;
   private _note: string | null = null;
   private _seq = 0;
+  private _archive: ArchiveSnapshot = { count: 0, names: [], tasks: [], asked: false, loading: false };
   private _disposed = false;
   private readonly _models = new Map<string, Promise<AgentModelChoices>>();
 
@@ -49,6 +62,7 @@ export class SchedulesStore implements Disposable {
       tasks: this._tasks,
       busy: this._busy,
       note: this._note,
+      archive: this._archive,
     };
   }
 
@@ -81,13 +95,36 @@ export class SchedulesStore implements Disposable {
       if (this._disposed || seq !== this._seq) return;
       this._enabled = data.enabled !== false;
       this._tasks = data.tasks ?? [];
+      const { count = 0, names = [] } = data.archived ?? {};
+      const moved = count !== this._archive.count;
+      this._archive = { ...this._archive, count, names };
       this._onDidChange.fire();
+      if (moved && this._archive.asked) void this.loadArchive(true);
       this._deps.onBadgeChange?.();
     } catch (err) {
       if (this._disposed || seq !== this._seq) return;
       this._note = tr('sched.refreshFailed', { err: errorMessage(err) });
       this._onDidChange.fire();
     }
+  }
+
+  /** The next page of archived tasks, or the first one again (`fresh`). */
+  async loadArchive(fresh = false): Promise<void> {
+    if (this._disposed || this._archive.loading) return;
+    this._archive = { ...this._archive, asked: true, loading: true };
+    this._onDidChange.fire();
+    const had = fresh ? [] : this._archive.tasks;
+    let next: Partial<ArchiveSnapshot> = {};
+    try {
+      const page = await this._ctx.api.get<ScheduleArchiveResponse>(`/api/schedules/archive?offset=${had.length}`);
+      const known = new Set(had.map((t) => t.id));
+      next = { count: page.count, tasks: [...had, ...page.tasks.filter((t) => !known.has(t.id))] };
+    } catch (err) {
+      this._note = failureText(err);
+    }
+    if (this._disposed) return;
+    this._archive = { ...this._archive, ...next, loading: false };
+    this._onDidChange.fire();
   }
 
   async runOp(
@@ -105,6 +142,10 @@ export class SchedulesStore implements Disposable {
       if (this._disposed) return { ok: false };
       if (res.ok && res.tasks) {
         this._tasks = res.tasks;
+        const archive = this._archive;
+        if (action === 'remove' && archive.tasks.some((t) => t.id === id)) {
+          this._archive = { ...archive, count: archive.count - 1, tasks: archive.tasks.filter((t) => t.id !== id) };
+        }
         this._deps.onOp?.(id, action);
         this._deps.onBadgeChange?.();
         return { ok: true };
@@ -124,7 +165,11 @@ export class SchedulesStore implements Disposable {
 
   async fetchTaskDetail(
     id: string,
-  ): Promise<{ readonly ok: true; readonly detail: SchedulePanelTaskDetail } | { readonly ok: false; readonly error: string }> {
+  ): Promise<
+    | { readonly ok: true; readonly detail: SchedulePanelTaskDetail }
+    /** `gone`: the daemon answered that there is no such task, rather than not at all. */
+    | { readonly ok: false; readonly error: string; readonly gone: boolean }
+  > {
     try {
       const res = await this._ctx.api.get<ScheduleDetailResponse>(
         `/api/schedules/task?id=${encodeURIComponent(id)}`,
@@ -134,9 +179,9 @@ export class SchedulesStore implements Disposable {
         if (latest) res.detail.task = latest;
         return { ok: true, detail: res.detail };
       }
-      return { ok: false, error: res.error || tr('taskPage.loadErr') };
+      return { ok: false, error: res.error || tr('taskPage.loadErr'), gone: true };
     } catch (err) {
-      return { ok: false, error: failureText(err) };
+      return { ok: false, error: failureText(err), gone: apiRefusal(err) !== undefined };
     }
   }
 

@@ -3376,6 +3376,22 @@ describe('WebRoom: the scheduled-task panel', () => {
     expect(list.find((t) => t.id === mine.id)?.task).toBeUndefined();
   });
 
+  it('names the archived tasks its own topics ran, and no others, beside how many there are', () => {
+    const { room } = attached();
+    room.createTopic('[cc] ⏰ old · 2026-11-16', undefined, { scheduled: true, task: 'a1b2c3' });
+    room.createTopic('[cc] ⏰ gone · 2026-11-16', undefined, { scheduled: true, task: 'dddddd' });
+    const name = { id: 'a1b2c3', name: 'old', kind: 'agent' as const, priority: -1 };
+    room.useSchedulePanel({
+      ...NO_DETAIL,
+      list: () => [],
+      op: () => ({ ok: true, tasks: [] }),
+      archive: { count: () => 812, page: (offset) => (offset === 100 ? [task] : []), name: (id) => (id === 'a1b2c3' ? name : undefined) },
+    });
+
+    expect(room.schedules()).toEqual({ enabled: true, tasks: [], archived: { count: 812, names: [name] } });
+    expect(room.scheduleArchive(100)).toEqual({ count: 812, tasks: [task] });
+  });
+
   it('reads the list through the daemon and forwards each action', () => {
     const { room } = attached();
     const ops: string[] = [];

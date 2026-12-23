@@ -387,7 +387,7 @@ export class DaemonReverse {
         return { task: await schedules.edit(taskId, input, caller, { platform, address }, external) };
       }
       case 'schedule-list':
-        return schedules.list(caller, action.id);
+        return schedules.list(caller, action.id, action.archived);
       case 'schedule-log':
         return schedules.readLog(action.id, action.run);
       case 'schedule-op':

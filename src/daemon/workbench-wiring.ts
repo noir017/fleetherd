@@ -27,7 +27,7 @@ import type { ReviewService } from './review.js';
 import { remoteHosts } from './remote-hosts.js';
 import { buildReviewPanel } from './review-panel.js';
 import type { ReviewStateStore } from './review-state.js';
-import { panelEditInput, panelForm, panelNewInput, panelTarget, panelTaskDetail, panelTasks } from './schedule-panel.js';
+import { panelEditInput, panelForm, panelNewInput, panelTarget, panelTask, panelTaskDetail, panelTasks } from './schedule-panel.js';
 import type { ScheduleService } from './schedule-service.js';
 import { buildSkillsPanel } from './skills-panel.js';
 import type { SkillsRepo } from './skills-repo.js';
@@ -36,6 +36,8 @@ import type { VoiceIntake } from './voice.js';
 import { workspaceOn } from './workspace.js';
 
 const PANEL_CHANNEL_LIMIT = 50;
+/** Archived tasks sent at a time: the panel asks for more. */
+const ARCHIVE_PAGE = 100;
 
 export interface WorkbenchWiringDeps {
   readonly instance: string;
@@ -175,13 +177,14 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
   const detail = (id: string): SchedulePanelTaskDetail | undefined => {
     const task = schedules.get(id);
     if (!task) return undefined;
-    return panelTaskDetail(task, {
+    const page = panelTaskDetail(task, {
       now: schedules.now(),
       running: schedules.scheduler.isRunning(id),
       instance,
       form: form(),
       laneOf: (key) => deps.registry.laneFor(key),
     });
+    return schedules.scheduler.get(id) ? page : { ...page, archived: true };
   };
   const instances = new Set(Object.keys(deps.config().platforms));
   const answer = async (write: () => Promise<{ id: string }>): Promise<SchedulePanelDetailResult> => {
@@ -221,6 +224,14 @@ function buildSchedulePanel(deps: WorkbenchWiringDeps): SchedulePanel | undefine
       if (res.ok) return { ok: true, content: res.content.toString('utf8') };
       const status = res.reason === 'invalid' ? 400 : res.reason === 'error' ? 500 : 404;
       return { ok: false, status, error: res.error };
+    },
+    archive: {
+      count: () => schedules.archive.count,
+      page: (offset) => schedules.archive.page(offset, ARCHIVE_PAGE).map((t) => panelTask(t, schedules.now(), false, instance)),
+      name: (id) => {
+        const t = schedules.archive.brief(id);
+        return t && { id: t.id, name: t.name, kind: t.kind, ...(t.priority ? { priority: t.priority } : {}) };
+      },
     },
   };
 }
