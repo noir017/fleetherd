@@ -862,8 +862,16 @@ An install that fails is judged the same way (`equip`): it is the commit's doing
 installs without it at that moment and it fails once more, or a network that was away for a minute would
 cost a job.
 
-**A copy that cannot be used is made anew** (`mended`), the first time git or a deletion fails in it: a
-branch without a commit, a configuration nobody can read, files of root's that a container left. Trying
+**Nothing goes into a copy that is none** (`guarded`). An agent can put a link to the project in the place of
+its copy, of the `.git` in there, or of something git writes to in that, and `commondir` does the same without
+a link. What is done to the copy is done to the person's repository then: their `config` and `HEAD` were
+written over that way, and their index deleted. So every git command and every script for a copy runs behind
+one check that all of these are its own (`OWN`, `iterate-tree.ts`). One that is not is put aside as it stands,
+and nothing is read from it, not even what waits on the shelf. Links in `.git/hooks` are left alone: many a
+project's own setup makes them.
+
+**A copy that cannot be used is made anew** (`mended`), the first time that check, git or a deletion fails in
+it: a branch without a commit, a configuration nobody can read, files of root's that a container left. Trying
 again later would meet the same, and the ways an agent can leave one in are more than can be put right
 one by one. The new one is whole before it takes the old one's place, so a project that cannot be cloned
 at the moment costs nothing. It takes along what only the old one had (the jobs on the shelf are kept in

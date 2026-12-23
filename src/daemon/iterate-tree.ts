@@ -71,6 +71,37 @@ export const OWN_FILES = '"file:';
 /** In a requirements file: the project itself. */
 export const OWN_PACKAGE = '^[[:space:]]*(-e|--editable|\\.|file:)';
 
+/** The exit code of GUARD for what is no copy. */
+export const NOT_OWN = 97;
+
+/**
+ * `own COPY`: whether it, its .git and all that is written to in there are its own. An agent can have made any
+ * of these a link to the person's repository. Links in `hooks` are only read, and many a project's setup makes them.
+ */
+const OWN = `
+own() {
+  for d in "$1" "$1/.git"; do
+    [ -d "$d" ] && [ ! -L "$d" ] || { echo "$d is no directory of its own" >&2; return 1; }
+  done
+  [ ! -e "$1/.git/commondir" ] || { echo "$1/.git leads on to another repository" >&2; return 1; }
+  links=$(find "$1/.git" \\( -path '*/.git/hooks' -o -path '*/.git/modules/*/hooks' -o -path '*/.git/objects/??' \\) -prune -o -type l -print 2>/dev/null) || [ $? -eq 1 ] || exit 126
+  [ -z "$links" ] || { echo "links lead out of it: $links" >&2; return 1; }
+}
+`;
+
+/** Runs a command that reads or writes COPY, once that is certain to be one. */
+export const GUARD = `${OWN}
+own "$1" || exit ${NOT_OWN}
+shift; exec "$@"
+`;
+
+/** Prints why this is no finished copy, `none` where there is nothing, and nothing when all is well. */
+export const FIT = `${OWN}
+[ -e "$1" ] || [ -L "$1" ] || { echo none; exit 0; }
+own "$1" 2>&1 || exit 0
+[ -f "$1/.git/fleetherd-copy" ] || echo "it was never finished"
+`;
+
 /**
  * What an agent ran can leave directories nobody may write in (Go's module cache is one), and neither
  * rm nor git gets past those. Directories only: a copy's object files are hard links to the project's own.
@@ -139,8 +170,8 @@ for p in "$1".old-*; do ! there "$p" || printf '%s\\n' "$p"; done
 `;
 
 /** Copies of this name that were put aside, and the one there is: what of their own they have is still wanted. */
-export const OLD_ONES = `
-for p in "$1" "$1".old-*; do [ ! -d "$p/.git" ] || printf '%s\\n' "$p"; done
+export const OLD_ONES = `${OWN}
+for p in "$1" "$1".old-*; do if own "$p" 2>/dev/null; then printf '%s\\n' "$p"; fi; done
 `;
 
 /**
@@ -152,7 +183,6 @@ for p in "$1" "$1".old-*; do [ ! -d "$p/.git" ] || printf '%s\\n' "$p"; done
  */
 export const SETTLE = `${OPEN_UP}
 copy=$1; git=$2
-[ -d "$git" ] || exit 0
 open_up "$copy"
 find "$git" -path "$git/objects" -prune -o -name '*.lock' ! -type d -exec rm -f {} + || exit 1
 rm -f "$git"/index "$git"/MERGE_HEAD "$git"/MERGE_MODE "$git"/MERGE_MSG "$git"/CHERRY_PICK_HEAD "$git"/REVERT_HEAD "$git"/BISECT_*

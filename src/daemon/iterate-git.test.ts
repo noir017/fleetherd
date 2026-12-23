@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSecretEnvNames } from '../config/env-expand.js';
 import type { IterateItem, MergeResult } from '../core/iterate.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
-import { CalledOff, commandRunner, inspectProject, IterateCopies, RUN_MARK, scrub, type MergeOptions } from './iterate-git.js';
+import { CalledOff, commandRunner, inspectProject, IterateCopies, RUN_MARK, scrub, type CopyName, type MergeOptions } from './iterate-git.js';
 import { killAllWith, program } from './iterate-strays.test-helpers.js';
 import { snapshotDirOf } from './turn-changes.js';
 import { localWorkspace } from './workspace.js';
@@ -856,6 +856,81 @@ describe('what a check goes by', () => {
   }, 60_000);
 });
 
+describe('a copy that is put at a commit', () => {
+  const lands = (): boolean => false;
+
+  /** Every file of the person's repository, byte for byte, but its objects and the refs that are ours. */
+  function repository(dir: string): Record<string, string> {
+    const at = path.join(dir, '.git');
+    const files = fs.readdirSync(at, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory());
+    const names = files.map((e) => path.relative(at, path.join(e.parentPath, e.name))).filter((f) => !/^objects\/|^(?:logs\/)?refs\/iterate\/abc123\//.test(f));
+    return Object.fromEntries(names.sort().map((f) => [f, fs.readFileSync(path.join(at, f), path.basename(f) === 'index' ? 'hex' : 'utf8')]));
+  }
+
+  /** The person has something staged, and a working tree beside it; an agent links its copies to all that. */
+  async function linked(by: string): Promise<{ r: Rig; link: (...names: CopyName[]) => void; unchanged: () => void }> {
+    const r = rig({ remote: true, setup: 'true' });
+    git(r.dir, 'worktree', 'add', '-q', '-b', 'mine', path.join(r.root, 'tree'));
+    git(r.dir, 'config', 'user.name', 'The Person');
+    fs.writeFileSync(path.join(r.dir, 'src/a.ts'), 'staged\n');
+    git(r.dir, 'add', '-A');
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'x\n' }), { checks: ['true'], lands })).toEqual({ kind: 'ready' });
+    const [before, files] = [repository(r.dir), fs.readdirSync(r.dir).sort()];
+    expect(Object.keys(before)).toEqual(expect.arrayContaining(['HEAD', 'config', 'index', 'logs/HEAD', 'info/exclude', 'refs/heads/main', 'worktrees/tree/HEAD', 'worktrees/tree/index']));
+    return {
+      r,
+      link: (...names) => {
+        for (const name of names) execFileSync('bash', ['-c', by], { cwd: r.c.dir(name), env: { ...process.env, P: r.dir } });
+      },
+      unchanged: () => {
+        expect(repository(r.dir)).toEqual(before);
+        expect(fs.readdirSync(r.dir).sort()).toEqual(files);
+        expect(fs.readFileSync(path.join(r.dir, 'src/a.ts'), 'utf8')).toBe('staged\n');
+      },
+    };
+  }
+  const GIT_LINK = 'rm -rf .git && ln -s "$P/.git" .git';
+
+  it.each<[string, string]>([
+    ['its .git is', GIT_LINK],
+    ['it is itself', 'd=$PWD; cd .. && rm -rf "$d" && ln -s "$P" "$d"'],
+    ['its .git leads on to', 'echo "$P/.git" > .git/commondir'],
+    ['the refs in its .git are', 'rm -rf .git/refs && ln -s "$P/.git/refs" .git/refs'],
+    ['the excludes in its .git are', 'rm -rf .git/info && ln -s "$P/.git/info" .git/info'],
+  ])('is made anew, and nothing is read or written through it, where %s the person\'s', async (_how, by) => {
+    const { r, link, unchanged } = await linked(by);
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      link('main', 'work', 'check');
+      const job = await r.job(2, { 'src/c.ts': 'x\n' });
+      unchanged();
+      // What it had for itself is not looked for in there; the other two have this one too.
+      link('main');
+      await r.c.showMain(r.main!, r.setup, never);
+      unchanged();
+      expect(await r.merge(job, { onHand: false, checks: ['test -e src/c.ts'], lands })).toEqual({ kind: 'ready' });
+      unchanged();
+      expect(git(r.c.dir('main'), 'rev-parse', '--git-common-dir')).toBe('.git');
+      expect(fs.lstatSync(path.join(r.c.dir('main'), '.git')).isDirectory()).toBe(true);
+    } finally {
+      said.mockRestore();
+    }
+  }, 60_000);
+
+  it('is deleted, and not what it was made to lead to', async () => {
+    const { r, link, unchanged } = await linked(GIT_LINK);
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      link('main', 'work', 'check');
+      expect(await r.c.remove()).toBeUndefined();
+      unchanged();
+      expect(fs.existsSync(r.home)).toBe(false);
+    } finally {
+      said.mockRestore();
+    }
+  });
+});
+
 describe('dependencies', () => {
   /** A package manager that installs what the lock file says, and keeps count. */
   function npm(files: Record<string, string> = {}, more = ''): { r: Rig; runs: () => number; installed: (name: 'main' | 'work' | 'check') => string } {
@@ -927,6 +1002,17 @@ describe('dependencies', () => {
       expect(fs.readFileSync(path.join(r.root, 'runs'), 'utf8').length - before).toBe('run\n'.length * 6);
     }
   }, 90_000);
+
+  it('may come with a hook the setup links into the repository: that makes no copy a broken one', async () => {
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { r } = npm({ 'hook.sh': '#!/bin/sh\n' }, ' && mkdir -p .git/hooks && ln -sf ../../hook.sh .git/hooks/pre-commit');
+      for (const n of [1, 2]) expect(await r.merge(await r.job(n, { [`src/${n}.ts`]: 'x\n' }), { checks: ['test -L .git/hooks/pre-commit'], lands: () => false })).toEqual({ kind: 'ready' });
+      expect(said.mock.calls).toEqual([]);
+    } finally {
+      said.mockRestore();
+    }
+  }, 60_000);
 
   it('are not the worker\'s to commit, whatever the project forgot to ignore, and change nothing of the commit', async () => {
     const { r } = npm({ 'settings.txt': 'theirs\n' }, ' && mkdir -p ".venv/x y" "odd [name]" && touch ".venv/x y/z" "odd [name]/a" && echo mine >> settings.txt');
