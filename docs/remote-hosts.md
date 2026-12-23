@@ -248,8 +248,9 @@ turns the person in the conversation sees nothing of it.
   gateway reconnects to it by itself and shows the rest (for a service that declares
   `_meta.fleetherd.promptId`, see [agents](agents.md)).
 - The gateway that starts must be the same one: the same config directory, the host entry
-  (`ssh`, key, known_hosts) unchanged, and the agent's definition unchanged. An agent whose
-  definition changed meanwhile is stopped, and its next message starts it again on the new one.
+  (`ssh`, key, known_hosts) unchanged. An agent whose definition changed meanwhile first finishes
+  what it is on — its turn, its subagents, its background tasks — and starts on the new one with the
+  message after that; an idle one, or one whose harness, host or relay changed, is stopped at once.
 - A release that changed the helper on the host (below) replaces it, and that does stop its
   agents; their next message resumes their session, as every restart did before.
 - A host waits 15 minutes for the gateway to come back, then stops what it left. A gateway that

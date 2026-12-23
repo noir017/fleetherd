@@ -125,6 +125,20 @@ describe('BackgroundTaskBoard', () => {
     expect(b.running()).toBe(1);
   });
 
+  it('runs a subagent again under its id, and nothing else', () => {
+    const b = new BackgroundTaskBoard();
+    b.apply(spawned('a1', { taskType: 'agent' }), 0);
+    b.apply(spawned('t1'), 0);
+    expect(b.agents()).toBe(1);
+    for (const id of ['a1', 't1']) b.apply({ kind: 'state', id, state: 'failed' }, 5);
+    expect([b.agents(), b.running()]).toEqual([0, 0]);
+
+    expect(b.apply(spawned('a1', { taskType: 'agent' }), 9)).toBe(true);
+    expect(b.apply(spawned('t1'), 9)).toBe(false);
+    expect(b.view().tasks).toMatchObject([{ id: 'a1', kind: 'agent', state: 'running', startedAt: 9, holds: true }]);
+    expect(b.view().settled.map((t) => t.id)).toEqual(['t1']);
+  });
+
   it('takes the adapter correcting a best-effort stopped into the real end', () => {
     const b = new BackgroundTaskBoard();
     b.apply(spawned('t1'), 0);

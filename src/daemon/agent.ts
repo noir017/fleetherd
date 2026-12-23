@@ -406,6 +406,11 @@ export interface AgentSession {
   /** Taken back mid-turn from the previous gateway process, and that turn has not run here yet. */
   takesOverTurn?(): boolean;
   /**
+   * Its process was started by a definition that has changed since, and a restart took it back to
+   * finish what it is on (ConversationRegistry.takeBack).
+   */
+  runsOldDefinition?(): boolean;
+  /**
    * A turn is running whose prompt has not reached the agent yet (it is starting, or its host cannot
    * be reached): a restart carries that turn's input to the next process instead of waiting.
    */
@@ -622,8 +627,13 @@ export type ReclaimState = 'no-child' | 'resumable' | 'unresumable';
 export interface HandedOverAgent {
   hostId: string;
   childId: string;
-  /** The agent's definition when it was handed over (agentFingerprint): a changed one is not taken back. */
+  /** The agent's definition when it was handed over (agentFingerprint). */
   def: string;
+  /**
+   * What its running process needs unchanged to go on under a new definition: its harness and its
+   * relay (carriageFingerprint). Absent from a gateway before 3.105.0.
+   */
+  carriage?: string;
   state: Record<string, unknown>;
   /** Handed over mid-turn: the next process runs a turn that only waits for that one's answer. */
   inTurn?: boolean;

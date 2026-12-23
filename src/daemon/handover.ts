@@ -20,7 +20,7 @@ import type { HandedOverHost } from './remote-hosts.js';
  * scheduled bash commands going on their hosts, whose answer the next process claims instead of this one
  * waiting for them (ScheduleService.letGoOfRuns). The next process
  * reads the file once at start and deletes it; whatever in it no longer fits — a host whose entry
- * changed, an agent that was redefined, a host whose daemon was replaced — starts fresh instead, the
+ * changed, an idle agent that was redefined, a host whose daemon was replaced — starts fresh instead, the
  * way every restart did before. The host's daemon waits HANDOVER_WAIT_MS for it and then stops what
  * was left; the inbox and the parents' reports are kept however long the restart took.
  *

@@ -491,8 +491,8 @@ conversation and its other tasks go on. Tap a row to read the last 32 KB of its 
 the machine the agent runs on when you open it (a remote host's too, with no file window needed);
 the page only ever names the task, never a file. The topic's row in the sidebar shows a small pulse
 and how many are running while no turn is (**monitoring**); it needs nothing from you, so it is not
-moved up. A topic with background work is not closed as idle, and an agent with a task still
-running is not restarted by a reload until the task ends; a gateway restart waits for the tasks the
+moved up. A topic with background work is not closed as idle, and an agent with a task or a
+subagent still running is not restarted by a reload until it ends; a gateway restart waits for the tasks the
 agent is waiting on, and for its answer to them, but not for a dev server or a watcher it left
 running. A chat platform sees none of this: the agent's own report when a task ends arrives there as
 it always did.
