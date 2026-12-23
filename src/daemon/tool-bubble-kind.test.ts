@@ -4,7 +4,8 @@ import { withOutboundPacing } from './paced-adapter.js';
 import { OutboundPacer } from '../core/outbound-pacer.js';
 import { parseConfig, type Config } from '../config/schema.js';
 import type { PlatformAdapter, PlatformCapabilities, SendOptions } from '../platform/adapter.js';
-import type { AgentFactory, AgentSession, AgentStreamHandlers } from './agent.js';
+import type { AgentFactory, AgentSession, AgentStreamHandlers, FollowUpSink } from './agent.js';
+import { BackgroundTaskBoard } from '../core/background-tasks.js';
 import type { InboundMessage } from '../types.js';
 
 /**
@@ -41,7 +42,7 @@ const ONE_TOOL: Script = (h) => {
   h.onText('done');
 };
 
-function rig(caps: Partial<PlatformCapabilities> = {}, previewLimit?: number, script: Script = ONE_TOOL) {
+function rig(caps: Partial<PlatformCapabilities> = {}, previewLimit?: number, script: Script = ONE_TOOL, session: Partial<AgentSession> = {}) {
   const parsed = parseConfig({
     platforms: { p: { type: 'telegram', token: 't' } },
     agents: [{ id: 'cc', harness: 'claude' }],
@@ -94,9 +95,10 @@ function rig(caps: Partial<PlatformCapabilities> = {}, previewLimit?: number, sc
         abort: () => {},
         setFollowUpSink: () => {},
         dispose: () => {},
+        ...session,
       };
     },
-    peek: () => undefined,
+    peek: (id) => (session.backgroundTasks ? factory.getOrCreate(id, 'cc') : undefined),
     dispose: () => {},
   };
 
@@ -193,6 +195,37 @@ describe("a subagent's tools", () => {
     expect(prose).toEqual(['The 401s cluster at expiry, so it is the refresh window.']);
     // Sent under the call that started it, the key every later message of this subagent shares.
     expect(card()?.opts).toEqual({ kind: 'subagent', series: 'A' });
+  });
+
+  it('say no end of a subagent still at work when its turn is over, then mark it if a later burst drew it', async () => {
+    const board = new BackgroundTaskBoard();
+    board.apply({ kind: 'spawned', id: 'a1', name: 'probe', taskType: 'agent', description: 'probe', canStop: false, toolCallId: 'A' }, 0);
+    let sink: FollowUpSink | undefined;
+    const h = rig(
+      {},
+      undefined,
+      (s) => {
+        s.onToolStart({ name: 'Bash', inputPreview: 'ls', index: 0, id: 'A1', agent: 'probe', parent: 'A' });
+        s.onText('launched');
+      },
+      { backgroundTasks: () => board.view(), setFollowUpSink: (s) => (sink = s) }
+    );
+    const cards = () => h.sends.filter((s) => s.opts?.kind === 'subagent').map((s) => h.latest.get(s.id));
+    await h.until(() => h.sends.some((s) => s.text === 'launched'));
+    await tick(50);
+    expect(cards()).toEqual(['↳ probe\n💻 Bash: "ls"']);
+
+    // Outside the turn: its end opens no message of its own, and marks the card of a burst that did.
+    const quiet = sink!.handlers();
+    quiet.onSubagentEnd?.('A', true);
+    await sink!.close();
+    const sent = h.sends.length;
+    const burst = sink!.handlers();
+    burst.onToolStart({ name: 'Bash', inputPreview: 'pwd', index: 0, id: 'A2', agent: 'probe', parent: 'A' });
+    burst.onSubagentEnd?.('A', false);
+    await sink!.close();
+    expect(h.sends.length).toBeGreaterThan(sent);
+    expect(cards()[1]).toMatch(/^↳ probe ✗ \d+ms\n/);
   });
 
   it('keep one series for a subagent paused with its turn and resumed in the next: running again, then ✓', async () => {

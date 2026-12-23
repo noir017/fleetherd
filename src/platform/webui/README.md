@@ -1380,7 +1380,16 @@ A harness's own subagents (Claude Code's Agent tool — not the gateway's `/supe
 have a kind of their own, drawn in two places rather than as a bubble:
 
 - **`subagent`** — one subagent's tools (`daemon/subagent-cards.ts`), under a `↳ {name}` header that
-  takes ` ✓ 13.2s` / ` ✗ 13.2s` when it ends. The server draws the header as
+  takes ` ✓ 13.2s` / ` ✗ 13.2s` when it ends. **The card never says that a subagent runs.** That is
+  the topic's background tasks' to say (`bgtasks`, below), and `markup.ts` `standing` is the one place
+  that puts the two together: running only while a live task names the card's `series`; after that,
+  how it ended is the task's word, else the `subagentEnd` the room kept on the newest message
+  (`keepSubagentEnds`: the tasks keep the last few, and an end may come with no turn to draw it),
+  else the header's mark; with none of them it was **Interrupted**. So a process that dies without a
+  word leaves nothing running on the page. Until the topic's tasks have arrived (a page drawn from its
+  cache) an unmarked card says nothing, which is why a resumed stream is told of an empty list too.
+  Before 3.107.0 an unmarked header meant running, and whoever drew it dying meant running for good.
+  The server draws the header as
   `<div class="sa-h" data-st="run|ok|err" data-d="13.2s">{name}</div>` over the tool rows
   (`web-markdown.ts` `renderWebSubagent`, the header parsed with the tool line's own pattern), and
   the page reads it back (`markup.ts` `parseSubagent`, `subagentHead`: the subagent icon, the name,
@@ -1402,8 +1411,8 @@ have a kind of their own, drawn in two places rather than as a bubble:
     one (`core/tool-renderer.ts` seal), and a subagent resumed after its turn ended gets a card in
     the next turn's render. Every one carries the spawning call's id as `series`
     (`SendOptions.series`, kept across a restart), and `transcript/subagent-series.ts`
-    (`SubagentIndex`) makes each series one row: name, state and duration from the newest message,
-    the tool lines of all of them in order — less a line an older message showed still running,
+    (`SubagentIndex`) makes each series one row: the name from the newest message, its state from
+    `standing`, the tool lines of all of them in order — less a line an older message showed still running,
     which the sealed card repeated in the next one. The row is keyed by the first message, which
     also keeps the transcript's line; a later message is an empty `.m.sa-cont`, and its edits
     repaint the first one's line (`transcript/index.ts` `_repaintSubagentLine`).

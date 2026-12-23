@@ -1,3 +1,4 @@
+import type { BackgroundTask } from '../../types.js';
 import { describe, it, expect, vi } from 'vitest';
 import {
   renderPage,
@@ -855,19 +856,28 @@ describe('webui page: built-in subagents', () => {
   const OTHER = 'b2c3d4e5';
 
   function card(id: string, text: string, at = 1758240000000): Record<string, unknown> {
-    return { ...message(id, webMessageHtml('subagent', text)), kind: 'subagent', at };
+    return { ...message(id, webMessageHtml('subagent', text)), kind: 'subagent', series: `call-${id}`, at };
   }
+  /** The topic's background tasks with these subagents at work, by the call that started each. */
+  const working = (...calls: string[]): { tasks: BackgroundTask[]; settled: BackgroundTask[] } => ({
+    tasks: calls.map((call) => ({
+      id: call, kind: 'agent', name: call, state: 'running', startedAt: Date.now(), lastAt: Date.now(), stoppable: false, toolCallId: call, hasOutput: false, holds: true,
+    })),
+    settled: [],
+  });
+  /** A row's time while it runs counts on; what these tests are about is the rest. */
+  const still = (s: string): string => s.replace(/ · \d+s(?=Running)/, '');
   const BACK = '↳ back end\n💻 Bash: "grep 401" ✓ 1.2s\n📖 Read: "auth.go"';
   const FRONT = '↳ front end\n💻 Bash: "npm test"';
 
   const tray = (h: Harness): HTMLElement => h.el('subagents');
   const head = (h: Harness): HTMLElement | null => tray(h).querySelector<HTMLElement>('.sat-h');
-  const rows = (h: Harness): string[] => Array.from(tray(h).querySelectorAll('.sat-list .sa-h')).map(face);
+  const rows = (h: Harness): string[] => Array.from(tray(h).querySelectorAll('.sat-list .sa-h')).map((e) => still(face(e)));
   const tools = (h: Harness): string[] => Array.from(tray(h).querySelectorAll('.sat-list .tl')).map(face);
 
   it('leaves one line in the transcript where each subagent started, and none of its tools', async () => {
     const h = await open();
-    await h.emit(sync(T, [card('m1', BACK)], [T]));
+    await h.emit(sync(T, [card('m1', BACK)], [T], { bgtasks: working('call-m1') }));
     expect(face(h.doc.querySelector('#log .sa-mark'))).toBe('[subagent]back end2 toolsRunning[chevronRight]');
     expect(h.doc.querySelector('#log .tl')).toBeNull();
     expect(h.doc.querySelector('#log [data-tl-all]')).toBeNull();
@@ -880,9 +890,36 @@ describe('webui page: built-in subagents', () => {
     expect(face(h.doc.querySelector('#log .sa-mark'))).toBe('[subagent]back end1 tool · 3.0s[cross]Did not finish[chevronRight]');
   });
 
+  it('takes no card for running: with nothing at work and no end told, it was interrupted', async () => {
+    const h = await open();
+    await h.emit(sync(T, [card('m1', BACK)], [T], { bgtasks: working('call-m1') }));
+    const line = (): string => face(h.doc.querySelector('#log .sa-mark'));
+    expect(line()).toBe('[subagent]back end2 toolsRunning[chevronRight]');
+
+    // The gateway comes back without the process it ran in: the same card, and no task.
+    await h.emit(sync(T, [card('m1', BACK)], [T]));
+    await tick();
+    expect(line()).toBe('[subagent]back end2 tools[stop]Interrupted[chevronRight]');
+    expect(h.doc.querySelector('#log .sa-mark')?.classList.contains('st-stop')).toBe(true);
+    expect(face(head(h))).toBe('[subagent]1 built-in subagent · ended[chevronDown]');
+    expect(tray(h).querySelector('.sa-spin')).toBeNull();
+  });
+
+  it('believes the topic over the card: one ended by its turn may run on, one never marked may be done', async () => {
+    const h = await open();
+    const marked = card('m1', '↳ back end ✓ 13.0s\n💻 Bash: "ls" ✓ 1.0s', 1000);
+    const kept = { ...card('m2', FRONT, 2000), subagentEnd: { state: 'completed', ms: 65_000 } };
+    await h.emit(sync(T, [marked, kept], [T], { bgtasks: working('call-m1') }));
+    expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
+    expect(Array.from(h.doc.querySelectorAll('#log .sa-mark')).map(face)).toEqual([
+      '[subagent]back end1 toolRunning[chevronRight]',
+      '[subagent]front end1 tool · 1m 05s[check]Done[chevronRight]',
+    ]);
+  });
+
   it('counts the running ones in a folded bar right above the status line', async () => {
     const h = await open();
-    await h.emit(sync(T, [card('m1', BACK), card('m2', FRONT)], [T]));
+    await h.emit(sync(T, [card('m1', BACK), card('m2', FRONT)], [T], { bgtasks: working('call-m1', 'call-m2') }));
     expect(tray(h).hidden).toBe(false);
     expect(tray(h).nextElementSibling?.classList.contains('wb-topic-status-row')).toBe(true);
     expect(face(head(h))).toBe('2 built-in subagents running[chevronDown]');
@@ -892,7 +929,7 @@ describe('webui page: built-in subagents', () => {
 
   it('opens to a row per subagent, newest first, and a row to its tools', async () => {
     const h = await open();
-    await h.emit(sync(T, [card('m1', BACK, 1000), card('m2', FRONT, 2000)], [T]));
+    await h.emit(sync(T, [card('m1', BACK, 1000), card('m2', FRONT, 2000)], [T], { bgtasks: working('call-m1', 'call-m2') }));
     await h.click('#subagents .sat-h');
     expect(head(h)?.getAttribute('aria-expanded')).toBe('true');
     expect(rows(h)).toEqual(['[subagent]front end1 toolRunning[chevronDown]', '[subagent]back end2 toolsRunning[chevronDown]']);
@@ -911,11 +948,12 @@ describe('webui page: built-in subagents', () => {
 
   it('follows every edit: an open row stays open, and a subagent that ends is counted out', async () => {
     const h = await open();
-    await h.emit(sync(T, [card('m1', BACK, 1000), card('m2', FRONT, 2000)], [T]));
+    await h.emit(sync(T, [card('m1', BACK, 1000), card('m2', FRONT, 2000)], [T], { bgtasks: working('call-m1', 'call-m2') }));
     await h.click('#subagents .sat-h');
     await h.click('#subagents [data-sat="1:m1"]');
 
     await h.emit({ t: 'msg', msg: card('m1', '↳ back end ✓ 13.0s\n💻 Bash: "grep 401" ✓ 1.2s\n📖 Read: "auth.go" ✓ 90ms', 1000) });
+    await h.emit({ t: 'bgtasks', tasks: working('call-m2') });
     await tick();
     expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
     expect(rows(h)[1]).toBe('[subagent]back end2 tools · 13.0s[check]Done[chevronDown]');
@@ -923,6 +961,7 @@ describe('webui page: built-in subagents', () => {
     expect(face(h.doc.querySelector('#log [data-sa-jump="1:m1"]'))).toBe('[subagent]back end2 tools · 13.0s[check]Done[chevronRight]');
 
     await h.emit({ t: 'msg', msg: card('m2', '↳ front end ✗ 4.0s\n💻 Bash: "npm test" ✗ 3.9s', 2000) });
+    await h.emit({ t: 'bgtasks', tasks: working() });
     await tick();
     expect(face(head(h))).toBe('[subagent]2 built-in subagents · all ended[chevronDown]');
   });
@@ -935,7 +974,7 @@ describe('webui page: built-in subagents', () => {
     // The card filled its message with "b" still running; the next message carries "b" on.
     const first = part('m1', '↳ ETF\n💻 Bash: "a" ✓ 1.0s\n💻 Bash: "b"', 1000);
     const rest = part('m2', '↳ ETF\n💻 Bash: "b" ✓ 2.0s\n💻 Bash: "c"', 2000);
-    await h.emit(sync(T, [first, rest, card('m3', FRONT, 3000)], [T]));
+    await h.emit(sync(T, [first, rest, card('m3', FRONT, 3000)], [T], { bgtasks: working('toolu_A', 'call-m3') }));
     expect(face(head(h))).toBe('2 built-in subagents running[chevronDown]');
     expect(Array.from(h.doc.querySelectorAll('#log .sa-mark')).map(face)).toEqual([
       '[subagent]ETF3 toolsRunning[chevronRight]',
@@ -957,12 +996,14 @@ describe('webui page: built-in subagents', () => {
 
     // Resumed: the daemon's next turn opens a card for it under the same series.
     await h.emit({ t: 'msg', msg: part('m5', '↳ probe\n💻 Bash: "pwd"', 5000) });
+    await h.emit({ t: 'bgtasks', tasks: working('toolu_A') });
     await tick();
     expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
     expect(Array.from(h.doc.querySelectorAll('#log .sa-mark')).map(face)).toEqual(['[subagent]probe2 toolsRunning[chevronRight]']);
     expect(h.doc.querySelector('#log .sa-mark')?.getAttribute('data-sa-jump')).toBe('1:m1');
 
     await h.emit({ t: 'msg', msg: part('m5', '↳ probe ✓ 2.5s\n💻 Bash: "pwd" ✓ 1.0s', 5000) });
+    await h.emit({ t: 'bgtasks', tasks: working() });
     await tick();
     expect(face(head(h))).toBe('[subagent]1 built-in subagent · ended[chevronDown]');
     expect(face(h.doc.querySelector('#log .sa-mark'))).toBe('[subagent]probe2 tools · 2.5s[check]Done[chevronRight]');
@@ -973,7 +1014,7 @@ describe('webui page: built-in subagents', () => {
 
   it('opens the bar on a subagent when its line in the transcript is tapped', async () => {
     const h = await open();
-    await h.emit(sync(T, [card('m1', BACK, 1000), card('m2', FRONT, 2000)], [T]));
+    await h.emit(sync(T, [card('m1', BACK, 1000), card('m2', FRONT, 2000)], [T], { bgtasks: working('call-m1', 'call-m2') }));
     await h.click('#log [data-sa-jump="1:m1"]');
     expect(head(h)?.getAttribute('aria-expanded')).toBe('true');
     expect(tray(h).querySelector('[data-sat-k="1:m1"]')?.classList.contains('open')).toBe(true);

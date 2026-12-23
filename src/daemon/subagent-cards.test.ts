@@ -46,7 +46,7 @@ function setup(maxMessageLength?: number) {
     shown,
     series,
     flush,
-    render: () => new SubagentCards(make, () => now),
+    render: (runs?: (call: string) => boolean) => new SubagentCards(make, () => now, runs),
     at: (t: number) => {
       now = t;
     },
@@ -203,7 +203,7 @@ describe('SubagentCards', () => {
     await flush();
     expect(shown).toEqual(['↳ second round']);
     at(13_000);
-    cards.onSubagentEnd('a', true, { name: 'probe' });
+    cards.onSubagentEnd('a', true, 'probe');
     await flush();
     expect(shown).toEqual(['↳ probe ✓ 12.0s']);
     expect(series).toEqual(['a']);
@@ -226,12 +226,18 @@ describe('SubagentCards', () => {
     expect(shown).toEqual(['↳ probe ✓ 4.0s\n💻 Bash: "ls"']);
   });
 
-  it('says one a previous gateway process left running has ended, counting from when it started', async () => {
-    const { cards, shown, series, flush, at } = setup();
-    at(70_000);
-    cards.onSubagentEnd('a', true, { name: 'probe', since: 10_000 });
+  it('says no end of a subagent the session still counts as running when the render is over', async () => {
+    const { shown, flush, at, render } = setup();
+    const running = new Set(['a']);
+    const cards = render((call) => running.has(call));
+    cards.onToolStart(sub('a', 'goes on', 1, 'ls'));
+    cards.onToolStart(sub('b', 'is done', 2, 'pwd'));
+    at(2_000);
+    cards.endAll(true);
     await flush();
-    expect(shown).toEqual(['↳ probe ✓ 60.0s']);
-    expect(series).toEqual(['a']);
+    expect(shown.map((t) => t.split('\n')[0])).toEqual(['↳ goes on', '↳ is done ✓ 2.0s']);
+    cards.endAll(false);
+    await flush();
+    expect(shown[0]).toBe('↳ goes on\n💻 Bash: "ls"');
   });
 });

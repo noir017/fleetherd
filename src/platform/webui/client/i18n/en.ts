@@ -224,6 +224,7 @@ export const en = {
   'msg.subagentRunning': 'Running',
   'msg.subagentDone': 'Done',
   'msg.subagentFailed': 'Did not finish',
+  'msg.subagentStopped': 'Interrupted',
   'subagents.running': '{count} built-in subagents running',
   'subagents.runningOne': '1 built-in subagent running',
   'subagents.ended': '{count} built-in subagents · all ended',

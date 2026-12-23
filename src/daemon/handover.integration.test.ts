@@ -386,18 +386,23 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     const before = Date.now();
     const { agent, hosts } = await midTurn(cfg, 1500, 'SUBAGENTS');
     const told: unknown[] = [];
-    await takeOver(cfg, agent, hosts, {
+    const { s2 } = await takeOver(cfg, agent, hosts, {
       onToolStart: (e) => told.push(['tool', e.parent, e.agent, e.inputPreview]),
-      onSubagentEnd: (parent, ok, run) => told.push(['end', parent, ok, run]),
+      onSubagentEnd: (parent, ok, name) => told.push(['end', parent, ok, name]),
     });
     expect(told).toEqual([
       ['tool', 'call-B', 'worker', 'b-2'],
-      ['end', 'call-B', true, { name: 'worker', since: expect.any(Number) as number }],
-      ['end', 'A', true, { name: 'resumed one', since: expect.any(Number) as number }],
+      ['end', 'call-B', true, 'worker'],
+      ['end', 'A', true, 'resumed one'],
     ]);
-    const { since } = (told[2] as [string, string, boolean, { since: number }])[3];
-    expect(since).toBeGreaterThanOrEqual(before);
-    expect(since).toBeLessThan(Date.now() - 1_000);
+    const { tasks, settled } = s2.backgroundTasks!()!;
+    expect(tasks).toEqual([]);
+    expect(settled.map((t) => [t.toolCallId, t.state]).sort()).toEqual([['A', 'completed'], ['call-B', 'completed']]);
+    // Counted from when each started under the first process.
+    for (const t of settled) {
+      expect(t.startedAt).toBeGreaterThanOrEqual(before);
+      expect(t.startedAt).toBeLessThan(Date.now() - 1_000);
+    }
   }, 60_000);
 
   it('a message of the person\'s before the turn is taken over goes to the agent as it is', async () => {

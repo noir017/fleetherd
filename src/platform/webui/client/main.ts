@@ -149,7 +149,7 @@ interface AppState {
   epochConfirmed: boolean;
   offline: OfflineMachine[];
   commands: SlashCommandSpec[];
-  /** Each topic's background tasks as last pushed (`bgtasks`, a sync's `bgtasks`); absent = none. */
+  /** Each topic's background tasks as last pushed (`bgtasks`, a sync's `bgtasks`, none in it being none); absent = not told yet. */
   readonly bgTasks: Map<string, BackgroundTasksView>;
   /** Each topic's agent status and queued messages as last pushed, shown in a pane or not. */
   readonly topicStatus: Map<string, TopicStatus>;
@@ -2646,9 +2646,8 @@ function adoptCachedTopicMessages(rt: AppRuntime, session: TopicEditorSession, t
 /** A topic's background tasks changed: keep them, and repaint the bar of every pane showing it. */
 function setTopicBgTasks(rt: AppRuntime, topicId: string, view: BackgroundTasksView | undefined): void {
   const { state } = rt;
-  if (view && (view.tasks.length > 0 || view.settled.length > 0)) state.bgTasks.set(topicId, view);
-  else state.bgTasks.delete(topicId);
-  for (const s of sessionsForTopic(state, topicId)) s.editor?.transcript?.subagents.refresh();
+  state.bgTasks.set(topicId, view ?? { tasks: [], settled: [] });
+  for (const s of sessionsForTopic(state, topicId)) s.editor?.transcript?.tasksChanged();
 }
 
 function eventTargetTopic(state: AppState, evTopic?: string): string {

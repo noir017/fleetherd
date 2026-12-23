@@ -18,11 +18,8 @@ export interface SubagentStamp {
   name?: string;
   /** On the update that says an ended subagent was set going again: its card's key. */
   resumed?: { parent: string };
-  /**
-   * On the end record: the call that started the subagent (its card's key) and how it ended. `since`
-   * is when it started, given only for one a previous gateway process drew the card of.
-   */
-  ended?: { parent: string; state: SubagentEndState; since?: number };
+  /** On the end record: the call that started the subagent (its card's key) and how it ended. */
+  ended?: { parent: string; state: SubagentEndState };
   /**
    * What the update says for the session's board of background work (core/background-tasks.ts), by the
    * agent's id: the adapter leaves subagents out of its own `async_task_*` (async-tasks.js isSubagentTask).
@@ -51,17 +48,9 @@ export interface SubagentRun {
   name?: string;
   /** Its card's key: the Agent/Task call that started it, learned from its first update. */
   call?: string;
-  startedAt: number;
   /** Set going again by SendMessage, and the adapter has not said that run ended. */
   resumed?: boolean;
   ended?: boolean;
-  /** It was running when a previous gateway process handed over (carriedOver). */
-  carried?: boolean;
-}
-
-/** The runs a previous gateway process handed over, as this one's relay takes them. */
-export function carriedOver(runs: ReadonlyArray<[string, SubagentRun]>): Array<[string, SubagentRun]> {
-  return runs.map(([id, run]) => [id, run.ended ? run : { ...run, carried: true }]);
 }
 
 /**
@@ -80,10 +69,7 @@ export class NativeSubagentRelay {
   /** Subagents whose new run was passed on as it was announced: a SendMessage result naming them too (0.81.2) is not another. */
   private readonly announced = new Set<string>();
 
-  constructor(
-    private readonly runs = new Map<string, SubagentRun>(),
-    private readonly now: () => number = Date.now
-  ) {}
+  constructor(private readonly runs = new Map<string, SubagentRun>()) {}
 
   /** One inbound message as it should reach the SDK, or undefined to drop it. */
   inbound(msg: Message): Message | undefined {
@@ -133,11 +119,11 @@ export class NativeSubagentRelay {
     // One whose card's key is not known is left to its first tool, which carries it.
     const again = agent !== id && own?.call !== undefined && !own.resumed;
     if (again) {
-      this.remember(agent, { ...own, startedAt: this.now(), resumed: true, ended: false });
+      this.remember(agent, { ...own, resumed: true, ended: false });
       this.announced.add(agent);
     }
     const base = this.runs.get(agent)?.resumed ? this.runs.get(agent) : undefined;
-    this.remember(id, { ...(base ?? { spawner, startedAt: this.now() }), ...named });
+    this.remember(id, { ...(base ?? { spawner }), ...named });
     return {
       ...(again ? { ...named, resumed: { parent: own.call! } } : {}),
       task: startedTask(agent, name, own?.call),
@@ -166,7 +152,7 @@ export class NativeSubagentRelay {
     const named = before?.name ?? agent.summary;
     const name = named ? { name: named } : {};
     const call = before?.call ?? agent.id;
-    this.remember(agent.id, { spawner: before?.spawner ?? sid, ...name, call, startedAt: this.now(), resumed: true });
+    this.remember(agent.id, { spawner: before?.spawner ?? sid, ...name, call, resumed: true });
     return { ...name, resumed: { parent: call }, task: startedTask(agent.id, named, call) };
   }
 
@@ -187,7 +173,7 @@ export class NativeSubagentRelay {
     return this.record(msg.method, sid, {
       ...(child?.name ? { name: child.name } : {}),
       // A subagent that never ran a tool has no card to end.
-      ...(child?.call ? { ended: { parent: child.call, state, ...(child.carried ? { since: child.startedAt } : {}) } } : {}),
+      ...(child?.call ? { ended: { parent: child.call, state } } : {}),
       task: { kind: 'state', id: agentOf(id), state: state === 'completed' || state === 'failed' ? state : 'stopped' },
     });
   }
@@ -240,7 +226,6 @@ export function endAllRuns(runs: ReadonlyMap<string, SubagentRun>): void {
   for (const run of runs.values()) {
     run.ended = true;
     delete run.resumed;
-    delete run.carried;
   }
 }
 
@@ -267,12 +252,11 @@ export function readSubagentStamp(meta: unknown): SubagentStamp | undefined {
   const e = isRecord(s.ended) ? s.ended : undefined;
   const state = e ? endState(e.state) : undefined;
   const parent = e ? text(e.parent) : undefined;
-  const since = typeof e?.since === 'number' ? { since: e.since } : {};
   const task = asAsyncTaskEvent(s.task);
   return {
     ...(name ? { name } : {}),
     ...(again ? { resumed: { parent: again } } : {}),
-    ...(parent && state ? { ended: { parent, state, ...since } } : {}),
+    ...(parent && state ? { ended: { parent, state } } : {}),
     ...(task ? { task } : {}),
   };
 }

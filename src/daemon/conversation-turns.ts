@@ -204,6 +204,8 @@ export class ConversationTurns {
       },
       followUpTarget: (id) => ctx.laneOf(id),
       recordBackgroundTasks: (id, view) => this.backgroundTasksChanged(id, view),
+      subagentRuns: (id, call) =>
+        (ctx.agents.peek(id)?.backgroundTasks?.()?.tasks ?? []).some((t) => t.kind === 'agent' && t.toolCallId === call),
       touch: (id) => ctx.touch(id),
       adoptThread: (id, address, platformId) => ctx.adoptThread(id, address, platformId),
       nameConversation: (id, seed) => this.controls.nameConversation(id, seed),

@@ -466,7 +466,8 @@ neither the conversation library nor an agent reading the topic back (`fetch-mes
 Claude Code's Agent tool, in the foreground or the background — their tool calls stay out of the
 agent's tool bubble, and the agent's reply is no longer split wherever a subagent happened to run
 a tool. The transcript keeps one line where each started: its name, how many tools it ran, and
-**Running**, **Done** or **Did not finish** with how long it took. The calls themselves are in a
+**Running**, **Done**, **Did not finish** or **Interrupted** — stopped, or cut off with the process it
+ran in, by a restart of the gateway say — with how long it took when that is known. The calls themselves are in a
 bar right above the agent and model chips, which stays folded to one line — **2 built-in subagents
 running**, or **… all ended** once none is — and opens upward into a list of every subagent in the
 topic, newest first, scrolling on its own so the message box stays in view. Tap a row to see that

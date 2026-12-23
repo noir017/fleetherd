@@ -226,6 +226,7 @@ export const zhCN = {
   'msg.subagentRunning': '运行中',
   'msg.subagentDone': '完成',
   'msg.subagentFailed': '未完成',
+  'msg.subagentStopped': '已中断',
   'subagents.running': '{count} 个内置子代理运行中',
   'subagents.runningOne': '1 个内置子代理运行中',
   'subagents.ended': '{count} 个内置子代理 · 均已结束',
