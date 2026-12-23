@@ -37,7 +37,7 @@ async function show(rows: Row[], opts: Parameters<typeof open>[0] = {}): Promise
   return h;
 }
 const rows = (h: Harness, topics: Row[]): Promise<void> => h.emit({ t: 'topics', topics });
-const card = (h: Harness): HTMLElement | null => h.doc.querySelector<HTMLElement>('#log .decide-card');
+const card = (h: Harness): HTMLElement | null => h.doc.querySelector<HTMLElement>('#log .decide-card .ask');
 const headings = (h: Harness): string[] =>
   Array.from(h.doc.querySelectorAll('#topics .wb-topics-grp')).map((el) => el.textContent ?? '');
 const sectionOf = (h: Harness, id: string): string | null => {
@@ -60,7 +60,7 @@ describe('webui page: a proposal waiting for a go-ahead', () => {
     expect(sectionOf(h, A)).toBe('Needs your decision 1');
     expect(h.doc.querySelector(`#topics [data-topic="${A}"]`)?.textContent).toContain('方案如上。');
     expect(card(h)).not.toBeNull();
-    expect(h.el('log').lastElementChild).toBe(card(h));
+    expect(h.el('log').lastElementChild).toBe(card(h)?.parentElement);
     expect(Array.from(card(h)!.querySelectorAll('.ask-o')).map((b) => face(b))).toEqual(['开工', '按推荐，开工', 'Not now']);
     expect(face(card(h)!.querySelector('.ask-next'))).toBe('1 more waiting · Next[chevronRight]');
     // Decisions and failures count; a result to read does not.
@@ -116,6 +116,23 @@ describe('webui page: a proposal waiting for a go-ahead', () => {
     expect(face(card(h)!.querySelector('.ask-next'))).toBe('2 more waiting · Next[chevronRight]');
     await h.click('#log .ask-next');
     expect(activeTopic(h)).toBe(C);
+  });
+
+  it('keeps the way to the next once this one has its go-ahead: approve, next, approve', async () => {
+    const h = await show([proposing(A), proposing(B, { lastAt: NOW - 5000 })]);
+    await h.click('#log [data-decide="0"]');
+    await rows(h, [row(A, { stage: 'working', running: true }), proposing(B, { lastAt: NOW - 5000 })]);
+    expect(card(h)).toBeNull();
+    const tail = h.el('log').lastElementChild!;
+    expect(face(tail)).toBe('1 more waiting · Next[chevronRight]');
+    await h.emit({ t: 'msg', msg: message('w9', '<p>on it</p>') });
+    expect(h.el('log').lastElementChild).toBe(tail);
+    await h.click('#log .ask-next');
+    expect(activeTopic(h)).toBe(B);
+    await h.emit(sync(B, [plan], [], { topics: [row(A, { stage: 'working', running: true }), proposing(B, { lastAt: NOW - 5000 })] }));
+    await h.click('#log [data-decide="0"]');
+    expect(sends(h).map((c) => c.body.topic)).toEqual([A, B]);
+    expect(h.doc.querySelector('#log .decide-card')).toBeNull();
   });
 
   it('folds proposals older than three days, out of the count, and opens on a tap', async () => {

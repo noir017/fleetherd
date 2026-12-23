@@ -372,6 +372,7 @@ button.ask-o.deny:hover:not(:disabled){border-color:var(--fh-err)}
 .decide-card{margin:2px 0 14px}
 .decide-card .ask-os{margin-top:0}
 .ask-next{display:inline-flex;align-items:center;gap:2px;margin-left:auto;padding:4px 0;border:0;background:none;color:var(--fh-accent);font:inherit;cursor:pointer}
+.decide-card>.ask-next{margin-left:0;font-size:var(--fh-fs-xs)}
 .ask-next:hover{text-decoration:underline}
 .ask-next .ic{width:14px;height:14px}
 @media(hover:none){.ask-o{padding:10px 12px}.ask-os.row .ask-o{min-height:40px;align-items:center;padding:8px 18px}.ask-done{padding:8px 18px}.ask-next{min-height:40px}}

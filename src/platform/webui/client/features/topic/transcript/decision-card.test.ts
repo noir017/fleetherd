@@ -15,7 +15,7 @@ const PROPOSED: TranscriptTopicLike = {
 function setup(over: Partial<DecisionCardDeps> = {}) {
   document.body.innerHTML = '<div id="log"><div class="m">the plan</div></div>';
   const log = document.getElementById('log')!;
-  const page = { row: PROPOSED as TranscriptTopicLike | undefined, answering: false, others: 0, atBottom: true };
+  const page = { row: PROPOSED as TranscriptTopicLike | undefined, answering: false, others: 0, atBottom: true, topic: 't1' };
   const spies = {
     send: vi.fn(() => {
       page.answering = true;
@@ -27,7 +27,7 @@ function setup(over: Partial<DecisionCardDeps> = {}) {
   const card = createDecisionCard({
     log,
     scroll: { atBottom: () => page.atBottom, toBottom: spies.toBottom } as unknown as ScrollManager,
-    getTopic: () => 't1',
+    getTopic: () => page.topic,
     topicById: () => page.row,
     getIcons: () => ({ icon: {} }) as unknown as TranscriptIcons,
     hasMessages: () => true,
@@ -115,6 +115,31 @@ describe('transcript/decision-card', () => {
     h.tap('.ask-next');
     expect(h.spies.goNext).toHaveBeenCalledWith('t1');
     expect(h.card.element()).not.toBeNull();
+  });
+
+  it('leaves the way to the next under an answer, for this topic only and while others wait; "Not now" leaves nothing', () => {
+    const h = setup();
+    h.page.others = 1;
+    h.tap('[data-decide="0"]');
+    expect(h.log.querySelector('.ask')).toBeNull();
+    expect(h.card.element()?.textContent).toBe('1 more waiting · Next');
+    h.page.answering = false;
+    h.card.accepted('t1');
+    h.page.row = { ...PROPOSED, stage: 'working', running: true } as TranscriptTopicLike;
+    h.card.sync();
+    h.tap('.ask-next');
+    expect(h.spies.goNext).toHaveBeenCalledWith('t1');
+    h.page.topic = 't2';
+    h.card.sync();
+    expect(h.card.element()).toBeNull();
+    h.page.topic = 't1';
+    h.card.sync();
+    expect(h.card.element()).toBeNull();
+
+    const aside = setup();
+    aside.page.others = 1;
+    aside.tap('[data-decide-not-now]');
+    expect(aside.card.element()).toBeNull();
   });
 
   it('keeps the last line in view only for someone who was at it, and leaves its nodes alone when nothing changed', () => {

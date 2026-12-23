@@ -8,8 +8,8 @@ import type { TranscriptIcons, TranscriptTopicLike } from './types.js';
 /**
  * The card under a reply that asks for a go-ahead (the topic's stage is `decide`): a button per word
  * the operator configured, and one that puts the proposal aside. A word is sent as the person's own
- * message, down the composer's path, with nothing added. Drawn from the topic's row and never cached
- * with the messages.
+ * message, down the composer's path, with nothing added. After it only the way to the next topic
+ * waiting stays, until the person leaves. Drawn from the topic's row and never cached with the messages.
  */
 export interface DecisionCardDeps {
   readonly log: HTMLElement;
@@ -34,7 +34,7 @@ export interface DecisionCard extends Disposable {
   sync(): void;
   /** The person's message to this topic was taken by the server: hide until the row moves on. */
   accepted(topicId: string): void;
-  /** The card in the log, which the messages go before. */
+  /** The card, or the line left of it, in the log: the messages go before it. */
   element(): HTMLElement | null;
   refreshI18n(): void;
 }
@@ -52,6 +52,8 @@ export function createDecisionCard(deps: DecisionCardDeps): DecisionCard {
   let drawn = '';
   /** The proposal already answered from here, by topic and the end of the turn that made it. */
   let answered = '';
+  /** The topic given its answer from here: the way on to the next stays under it. */
+  let wentAhead = '';
 
   const keyOf = (p: Proposal): string => `${p.topic}:${p.at}`;
 
@@ -68,32 +70,35 @@ export function createDecisionCard(deps: DecisionCardDeps): DecisionCard {
     return p;
   };
 
+  const nextHtml = (others: number): string =>
+    others > 0
+      ? `<button type="button" class="ask-next" data-decide-next="1">${text(tr('decide.next', { count: others }))}${deps.getIcons().icon.chevronRight ?? ''}</button>`
+      : '';
+
   const markup = (p: Proposal, others: number): string => {
     const { icon } = deps.getIcons();
     const option = (attr: string, label: string, cls = ''): string =>
       `<button type="button" class="ask-o${cls}" ${attr}><span class="ask-l">${text(label)}</span></button>`;
     const words = p.words.map((w, i) => option(`data-decide="${i}"`, w, i === 0 ? ' allow' : '')).join('');
-    const next =
-      others > 0
-        ? `<button type="button" class="ask-next" data-decide-next="1">${text(tr('decide.next', { count: others }))}${icon.chevronRight ?? ''}</button>`
-        : '';
     return (
       `<div class="ask" data-st="open" role="group" aria-label="${text(tr('decide.title'))}">` +
       `<div class="ask-h"><span class="ask-ic">${icon.clock ?? ''}</span><span class="ask-t">${text(tr('decide.title'))}</span>` +
       `<span class="ask-st">${text(tr('msg.askWaiting'))}</span></div>` +
       `<div class="ask-os row">${words}${option('data-decide-not-now="1"', tr('decide.notNow'))}</div>` +
-      `<div class="ask-f"><span class="ask-n">${text(tr('decide.orType'))}</span>${next}</div></div>`
+      `<div class="ask-f"><span class="ask-n">${text(tr('decide.orType'))}</span>${nextHtml(others)}</div></div>`
     );
   };
 
   const sync = (): void => {
+    const topic = deps.getTopic();
+    if (wentAhead !== topic) wentAhead = '';
     const p = shown();
-    if (!p) {
+    const html = p ? markup(p, deps.othersWaiting(topic)) : wentAhead ? nextHtml(deps.othersWaiting(topic)) : '';
+    if (!html) {
       el.remove();
       drawn = '';
       return;
     }
-    const html = markup(p, deps.othersWaiting(p.topic));
     if (html === drawn && el.parentNode === deps.log) return;
     const stick = deps.scroll.atBottom();
     if (html !== drawn) {
@@ -106,6 +111,7 @@ export function createDecisionCard(deps: DecisionCardDeps): DecisionCard {
 
   const putAside = (p: Proposal): void => {
     answered = keyOf(p);
+    wentAhead = '';
     sync();
     void deps.notNow(p.topic, p.at).then((ok) => {
       if (ok || answered !== keyOf(p)) return;
@@ -117,20 +123,22 @@ export function createDecisionCard(deps: DecisionCardDeps): DecisionCard {
   listeners.add(
     addDisposableListener(el, 'click', (e) => {
       const btn = (e.target as Element | null)?.closest('button');
-      // Read again at the tap: a second one, or one on a row that moved on, finds no proposal.
-      const p = btn ? shown() : null;
-      if (!btn || !p) return;
+      if (!btn) return;
       e.stopPropagation();
       if (btn.hasAttribute('data-decide-next')) {
-        deps.goNext(p.topic);
+        deps.goNext(deps.getTopic());
         return;
       }
+      // Read again at the tap: a second one, or one on a row that moved on, finds no proposal.
+      const p = shown();
+      if (!p) return;
       if (btn.hasAttribute('data-decide-not-now')) {
         putAside(p);
         return;
       }
       const word = p.words[Number(btn.getAttribute('data-decide'))];
       if (word === undefined) return;
+      wentAhead = p.topic;
       deps.send(word);
       sync();
     }),
@@ -140,7 +148,10 @@ export function createDecisionCard(deps: DecisionCardDeps): DecisionCard {
     sync,
     accepted(topicId) {
       const p = proposal();
-      if (p && p.topic === topicId) answered = keyOf(p);
+      if (p && p.topic === topicId) {
+        answered = keyOf(p);
+        wentAhead = topicId;
+      }
       sync();
     },
     element: () => (el.parentNode === deps.log ? el : null),
