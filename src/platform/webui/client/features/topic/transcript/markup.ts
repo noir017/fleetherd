@@ -263,8 +263,9 @@ function askOptionText(o: AskCardOption): string {
   );
 }
 
+/** "Always allow" reaches past this one request, so it never looks like the button to tap first. */
 function askTone(o: AskCardOption): string {
-  return o.allows === true ? ' allow' : o.allows === false ? ' deny' : '';
+  return o.allows === true ? (o.always ? '' : ' allow') : o.allows === false ? ' deny' : '';
 }
 
 /** The options a person can still tap, each the button the daemon posted at its index. */

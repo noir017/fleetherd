@@ -96,6 +96,14 @@ describe('webui page: a question\'s card', () => {
     expect(h.doc.querySelectorAll('#log .ask button[data-btn]')).toHaveLength(0);
   });
 
+  it('does not dress "Always allow" as the button to tap: it reaches past this request', async () => {
+    const h = await open();
+    const [allow, reject] = PERMISSION.options;
+    const options = [allow!, { label: 'Always allow', allows: true, always: true }, reject!];
+    await h.emit(sync(T, [asked('m1', { ...PERMISSION, options })], [T]));
+    expect(Array.from(h.doc.querySelectorAll('#log .ask-o')).map((o) => o.className)).toEqual(['ask-o allow', 'ask-o', 'ask-o deny']);
+  });
+
   it('a permission request colours its choices, names its deadline, and says what nobody answering did', async () => {
     const h = await open();
     await h.emit(sync(T, [asked('m1', PERMISSION)], [T]));

@@ -331,6 +331,8 @@
 .ask:not([data-st="open"]):not([data-st="answered"]) .ask-q{color:var(--fh-fg)}
 .ask-q>:first-child{margin-top:0}
 .ask-q>:last-child{margin-bottom:0}
+/* What is asked for is read whole before it is allowed: no part of a command behind a sideways scroll. */
+.b.ask-q .cb pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .ask-os{display:flex;flex-direction:column;gap:4px;margin-top:10px}
 .ask-os.row{flex-direction:row;flex-wrap:wrap;gap:6px}
 .ask-o{display:flex;align-items:flex-start;gap:8px;width:100%;min-width:0;padding:7px 10px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-card);background:var(--fh-bg);color:var(--fh-fg);text-align:left;font:inherit;line-height:1.45;transition:border-color .12s,background .12s}

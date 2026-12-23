@@ -63,6 +63,8 @@ export interface AskCardOption {
   readonly label: string;
   readonly description?: string;
   readonly allows?: boolean;
+  /** Allows more than this one request. */
+  readonly always?: boolean;
 }
 
 export interface TurnChangeEntry {
