@@ -7,6 +7,7 @@ import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
 import { endRuns, endStrays } from './iterate-strays.js';
 import { commandEnv, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
+import { snapshotDirOf } from './turn-changes.js';
 import type { Workspace } from './workspace.js';
 
 /**
@@ -821,7 +822,11 @@ export class IterateCopies {
       await this.settle(name);
       await this.endStrays(name);
     }
-    await this.sh(DELETE, [this.o.home], { what: `${this.o.home} could not be deleted`, timeoutMs: COPY_MS });
+    // What the page's turn changes keep of each copy, by where git says it is.
+    const base = this.o.home.replace(/\/\.fleetherd\/iterate\/[a-z0-9]{6}$/, '');
+    const tops = lines(await this.sh('for d; do (cd "$d" 2>/dev/null && pwd -P) || :; done', COPIES.map((n) => this.dir(n)), { what: 'the copies could not be looked at' }));
+    const gone = [this.o.home, ...tops.map((top) => snapshotDirOf(base, top))];
+    await this.sh(DELETE, gone, { what: `${this.o.home} could not be deleted`, timeoutMs: COPY_MS });
     const refs = lines((await this.project(['for-each-ref', '--format=%(refname)', `${this.base}/`], { codes: [0, 128] })).out);
     if (refs.length) await this.project(['update-ref', '--stdin'], { stdin: refs.map((r) => `delete ${r}\n`).join('') });
   }

@@ -14,6 +14,7 @@ import { buildIteratePanel } from './iterate-panel.js';
 import { IterateService, type IterateDeps, type IterateRegistry } from './iterate-service.js';
 import { IterateStore } from './iterate-store.js';
 import { agentMark } from './iterate-strays.js';
+import { snapshotDirOf } from './turn-changes.js';
 import { localWorkspace } from './workspace.js';
 
 /**
@@ -1287,9 +1288,14 @@ describe('what only the page may do', () => {
     expect(w.posts.at(-1)).toContain('paused');
     const { home, id } = w.it;
     const waiting = w.it.shelf.map((i) => i.n);
+    // The page's turn changes keep a repository of every directory an agent works in.
+    const kept = path.join(w.root, '.fleetherd', 'snapshots', 'somebody-elses');
+    const ofCopies = (['main', 'work'] as const).map((n) => snapshotDirOf(w.root, fs.realpathSync(w.copy(n))));
+    for (const dir of [kept, ...ofCopies]) fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
     expect(await w.panel.op(id, { op: 'delete', waiting: [99] })).toMatchObject({ ok: false, conflict: true });
     expect(await w.panel.op(id, { op: 'delete', waiting })).toEqual({ ok: true, deleted: true });
     expect(fs.existsSync(home)).toBe(false);
+    expect([kept, ...ofCopies].filter((dir) => fs.existsSync(dir))).toEqual([kept]);
     expect(w.topics.size).toBe(0);
     expect(git(w.dir, 'for-each-ref', 'refs/iterate')).toBe('');
     expect(w.panel.list().rows).toEqual([]);
