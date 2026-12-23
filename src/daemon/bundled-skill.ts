@@ -21,7 +21,7 @@ import { SkillLibrary } from './skill-library.js';
  * (skill-link.ts bundledSkillProvision, locally and on a host), with every other file of the skill beside it.
  */
 
-/** The Agent Skills specification's longest description. Past it: counts, then no line at all. */
+/** The Agent Skills specification's longest description: the line names as many skills as fit in it. */
 export const DESCRIPTION_MAX = 1024;
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
@@ -67,17 +67,18 @@ export function renderBundledSkill(
 }
 
 /**
- * `md` with the library line at the end of its description: the names when they fit within
- * DESCRIPTION_MAX, the counts when only those do, and `md` itself when the library has nothing for
- * these readers or neither fits.
+ * `md` with the library line at the end of its description, naming as many skills as DESCRIPTION_MAX
+ * leaves room for, and `md` itself when the library has nothing for these readers or not one name fits.
  */
 export function withLibraryLine(md: string, categories: unknown): string {
-  for (const line of new Set([libraryLine(categories), libraryLine(categories, 0)])) {
-    if (!line) continue;
-    const out = appendToDescription(md, line);
-    if (out !== undefined) return out;
-  }
-  return md;
+  const description = yamlMap(FRONTMATTER.exec(md)?.[1] ?? '')?.description;
+  if (typeof description !== 'string') return md;
+  const line = libraryLine(categories, DESCRIPTION_MAX - [...oneLine(description)].length - 1);
+  return (line && appendToDescription(md, line)) || md;
+}
+
+function oneLine(text: string): string {
+  return text.split(/\s+/).filter(Boolean).join(' ');
 }
 
 /**
@@ -92,7 +93,7 @@ export function appendToDescription(md: string, line: string): string | undefine
   const fm = m[1]!;
   const before = yamlMap(fm);
   if (!before || typeof before.description !== 'string') return undefined;
-  const description = `${before.description} ${line}`.split(/\s+/).filter(Boolean).join(' ');
+  const description = oneLine(`${before.description} ${line}`);
   if ([...description].length > DESCRIPTION_MAX) return undefined;
 
   const eol = fm.includes('\r\n') ? '\r\n' : '\n';

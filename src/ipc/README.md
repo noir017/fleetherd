@@ -113,7 +113,7 @@ agent can neither do without nor guess exists:
   every description in every request, which past a few dozen skills costs more than one tool. It
   offers only `search` and `show` — `NativeTool.options: []` keeps the command's write options out
   of the schema — and its description ends with what the library holds for that agent — its
-  library skills' names by category, or counts past 40 names (`tools.ts` libraryLine) —
+  library skills' names, the most used first, up to `LIBRARY_NAMES_MAX` (`tools.ts` libraryLine) —
   asked of the daemon at `tools/list`. That line is a fact about the deployment, not instructions:
   the same rule as every other description here. A search that finds nothing answers with the
   same line (`daemon/skill-library.ts`), so a miss names what there is instead of counting it.
@@ -130,9 +130,11 @@ opencode, agy, CodeBuddy — list skills instead, so the bundled skill carries t
 daemon renders a copy of `skill/` per skill directory with `libraryLine` appended to the frontmatter
 description and links that copy, never the package's file (`daemon/bundled-skill.ts`). One copy per
 directory rather than per harness because `~/.agents/skills` is read by codex and opencode alike:
-the line names what reaches every harness reading it. Past `LIBRARY_NAMES_MAX` names, or past the
-Agent Skills spec's 1,024-character description, it steps down to counts, then to no line; the
-rewrite is parsed back as YAML and dropped unless only the description changed.
+the line names what reaches every harness reading it. It names as many skills as the Agent Skills
+spec's 1,024-character description has room for and says how many more there are, never counts alone:
+from 2026-12-13, when the library passed the old limit of 40 and the line became counts, sessions
+opening a library skill by name fell from 25% to 1%. The rewrite is parsed back as YAML and dropped
+unless only the description changed.
 
 The skill documents these as CLI commands as well, and an agent that does not see the tools up
 front takes that route: in the 2026-10-09 end-to-end run, Claude Code called `mcp__chat__send_file`

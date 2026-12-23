@@ -87,6 +87,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `skills-repo.ts` | `skills.repo`: moving an old store into a repository, and fetch → rebase → push around every write and every five minutes |
 | `skill-library.ts` | The `skills` tool's search and show for one asking agent: what reaches it, the resident note, "unchanged" for a version this conversation read. A caller outside the gateway gets no path and no resident note, and search points at `show` |
 | `skill-index.ts` | BM25 over a skill's name, description, category and body, Chinese split into two-character words — pure, handed the skills |
+| `skill-order.ts` | The library's names by use, for the line that names them to every agent: used in the last 28 days first, then by number of uses. Taken once a day and kept in `skills-order.json`, because that line is in a prompt the harness caches |
 | `skill-queries.ts` | The search log (`skills-queries.jsonl`): searches that found nothing, hits nobody opened, and one conversation's misses for the review |
 | `skills-panel.ts` | The web UI's skills page: store records → the page's shape, every operation forwarded to `skills-store.ts`, and the archive notice the reverse command sends |
 | `skill-usage.ts` | What counts as using a managed skill — a `Skill` tool call, `/<name>`, a file under its directory — once per turn, with `fleetherd skills` excluded |

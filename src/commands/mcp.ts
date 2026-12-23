@@ -88,7 +88,7 @@ function nativeServer(deps: McpDeps): McpServer {
 
 /**
  * The tools, with the `skills` tool's description ending in what the library holds — the names of
- * its skills by category, or how many each category has once there are too many names. That line
+ * its skills, the most used first, and how many more there are past LIBRARY_NAMES_MAX. That line
  * is what tells a model the library is worth a look before it starts on something: a description
  * alone says a library exists, not that it has a skill about the CLI it is about to configure.
  * Asked of the daemon once per session (a harness lists tools at start); a daemon that does not
@@ -97,8 +97,7 @@ function nativeServer(deps: McpDeps): McpServer {
  * Names, not counts, since 2026-11-07: with only `In the library: 协作 3, other 4.` the four skills
  * the review had written in two days were read twice in all, and an agent spent a turn on agy's
  * context accounting with `antigravity-config` in the library, never searching for it — six
- * searches in 19 hours, across every conversation. A name costs a few tokens on every request;
- * past LIBRARY_NAMES_MAX the line goes back to counts, so a large library does not grow the tool.
+ * searches in 19 hours, across every conversation. Never back to counts: see libraryLine.
  */
 async function listTools(deps: McpDeps): Promise<McpTool[]> {
   let library = '';

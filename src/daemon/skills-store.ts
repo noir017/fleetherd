@@ -609,6 +609,11 @@ function readUsage(dir = configDir()): UsageFile {
   }
 }
 
+/** How each skill has been used so far, archived ones included. */
+export function usageRecords(dir = configDir()): Record<string, SkillUsage> {
+  return readUsage(dir).skills;
+}
+
 function writeAtomic(file: string, data: string | Buffer, mode: number): void {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.tmp-${process.pid}-${randomBytes(3).toString('hex')}`);

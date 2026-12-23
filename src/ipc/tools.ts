@@ -259,8 +259,8 @@ export function findNativeTool(name: string): NativeTool | undefined {
   return NATIVE_TOOLS.find((t) => t.name === name);
 }
 
-/** How many library skills the `skills` tool's description names before it falls back to counts. */
-export const LIBRARY_NAMES_MAX = 40;
+/** How many library skills the line below names at most; the others are a number at its end. */
+export const LIBRARY_NAMES_MAX = 80;
 
 /**
  * The daemon's refusal of every `skills` action from a private agent's session (daemon-reverse.ts),
@@ -270,27 +270,20 @@ export const LIBRARY_NAMES_MAX = 40;
 export const PRIVATE_NO_SKILLS = 'skills are not available to a private agent';
 
 /**
- * From the daemon's `skills categories` answer: `In the library: 协作: grilling, siyuan-notes;
- * other: email-reader.` — the library skills that reach this agent, by category — or
- * `In the library: 运维 6, 开发 2, other 3.` past `maxNames` names, or from a daemon that
- * does not send names. Empty when the library has nothing for this agent.
+ * From the daemon's `skills categories` answer: `In the library: deploy-check, siyuan-notes, +12 more,
+ * search.` — the library skills that reach this agent, the most used first, as many as fit in `room`
+ * characters. Empty when the library has nothing for this agent, or not one name fits.
+ *
+ * Always names, never counts alone: when this line went back to counts at 41 skills, the sessions
+ * that opened a library skill without being told to fell from 25% to 1% (2026-12-13).
  */
-export function libraryLine(result: unknown, maxNames = LIBRARY_NAMES_MAX): string {
-  const r = result as { library?: number; categories?: Array<{ name: string; count: number; library?: unknown }> } | undefined;
-  if (!r?.library || !Array.isArray(r.categories) || r.categories.length === 0) return '';
-  const named = r.categories.map((c) => ({
-    name: c.name,
-    skills: Array.isArray(c.library) ? c.library.filter((n): n is string => typeof n === 'string') : undefined,
-  }));
-  if (named.every((c) => c.skills !== undefined)) {
-    const total = named.reduce((n, c) => n + c.skills!.length, 0);
-    if (total === 0) return '';
-    if (total <= maxNames) {
-      return `In the library: ${named
-        .filter((c) => c.skills!.length > 0)
-        .map((c) => `${c.name}: ${c.skills!.join(', ')}`)
-        .join('; ')}.`;
-    }
+export function libraryLine(result: unknown, room = Infinity): string {
+  const given = (result as { names?: unknown } | undefined)?.names;
+  const names = Array.isArray(given) ? given.filter((n): n is string => typeof n === 'string') : [];
+  for (let shown = Math.min(names.length, LIBRARY_NAMES_MAX); shown > 0; shown--) {
+    const more = names.length > shown ? `, +${names.length - shown} more, search` : '';
+    const line = `In the library: ${names.slice(0, shown).join(', ')}${more}.`;
+    if (line.length <= room) return line;
   }
-  return `In the library: ${r.categories.map((c) => `${c.name} ${c.count}`).join(', ')}.`;
+  return '';
 }
