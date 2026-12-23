@@ -73,6 +73,10 @@ describe('webui adapter: what it says it can do', () => {
     expect(adapter().capabilities.paceByLane).toBe(true);
   });
 
+  it('says one Send is one message, so a turn does not wait for the rest of it', () => {
+    expect(adapter().capabilities.wholeMessages).toBe(true);
+  });
+
   it('claims buttons AND editButtons, without which /model, /cd and /setting degrade to text', () => {
     const caps = adapter().capabilities;
     expect(caps.buttons).toBe(true);

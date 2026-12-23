@@ -825,7 +825,8 @@ class AcpSession implements AgentSession {
         }),
       ]);
     } catch (err) {
-      this.disposeChild();
+      // Not disposeChild: `aborting` reads as a person's `/stop`, and the turn would end as if it had one.
+      this.teardown();
       const failed = spawnError();
       if (failed) {
         const where = place ? ` on host "${place.host.id}"` : '';
@@ -1444,8 +1445,6 @@ class AcpSession implements AgentSession {
         return;
       } catch (err) {
         if (!(err instanceof AgentUnreachable)) throw err;
-        // The failed start's teardown marked the session as aborting; only a `/stop` is one.
-        if (!stop.aborted) this.aborting = false;
         console.warn(`[acp] ${this.conversationId}: "${this.def.id}" is unreachable (${err.message})`);
         if (await redial.next(stop, kind)) continue;
         if (stop.aborted) throw err;
@@ -1483,8 +1482,9 @@ class AcpSession implements AgentSession {
     try {
       await this.startReachable(input, redial, 'turn');
     } catch (e) {
-      if (!(e instanceof AgentUnreachable) || this.stopRedial?.signal.aborted) throw e;
-      throw new TurnFailure(`agent "${this.def.id}" lost its connection mid-turn and could not get it back: ${e.message}`, 'other');
+      if (this.stopRedial?.signal.aborted) throw e;
+      const why = e instanceof Error ? e.message : String(e);
+      throw new TurnFailure(`agent "${this.def.id}" lost its connection mid-turn and could not get it back: ${why}`, 'other');
     }
     // Picking up is asking the same session; a fresh one has no turn to pick up.
     if (this.active?.sessionId !== sessionId) {

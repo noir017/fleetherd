@@ -73,6 +73,7 @@ Satori adapter chain** and `platform/` only reads downward from `config/`.
 | | Discord | Telegram | Slack | Lark | QQ | LINE | WeCom | DingTalk | Web UI |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | `editMessage` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | ✓ |
+| `wholeMessages` | – | – | – | – | – | – | – | – | ✓ |
 | `reaction` | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | – | ✓ |
 | `typing` | ✓ | ✓ | – | – | – | ✓ | – | – | ✓ |
 | `reply` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
@@ -94,6 +95,13 @@ card — buttons live on a card and are replaced through `im.message.patch`. QQ 
 have buttons and no edit endpoint at all (LINE has no delete either, so not even
 delete-and-repost is available). A caller that needs to advance a posted menu — the
 paginated `/model` picker — checks this field and degrades to a text answer otherwise.
+
+**`wholeMessages` says there is nothing more to wait for.** A chat app cuts a long text into several
+messages and may send a picture apart from its words, so a turn waits 1.5 s for the rest
+(`core/inbound-merger.ts`). One Send on the page is one request with its files in it, and waiting
+there only made every message 1.5 s late. Asked of the platform each message came from, not of the
+conversation, so a shared one still waits for what its chat platform sends. Leave it out unless one
+action of the person's can never arrive as two messages.
 
 The web UI column is what a browser is: everything true. Its topics are lanes, the same shape
 as a Telegram forum topic, which is also why it is the second platform after Telegram that can

@@ -275,6 +275,12 @@ export interface SendOptions {
 }
 
 export interface PlatformCapabilities {
+  /**
+   * What the person sent at once arrives as one message, text and files together, so a turn need not
+   * wait for the rest of it (the merge window, core/inbound-merger.ts). Omit where a client splits a
+   * long text or sends files apart from the words, as every chat app here does.
+   */
+  wholeMessages?: boolean;
   editMessage: boolean;
   reaction: boolean;
   typing: boolean;

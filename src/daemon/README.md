@@ -1537,6 +1537,12 @@ things answer it:
   `abort()` with no turn prompt out sets `stoppedWhileStarting`, and runTurn returns before
   prompting; `TurnRunner` likewise skips `agent.runTurn` when the signal tripped while it was
   resolving the lane or building the prompt.
+- **Nor is what it was asked.** Such a turn's input goes in with the person's next message, like the
+  backlog behind it, and the ack quotes it. `TurnRunner.unsentInput` is the judge — the prompt still
+  being built, or `AgentSession.turnNotStarted` — and `FailedInputs.unsent` sorts it by the rule a
+  failed start has; a slash command is dropped and named. Through 3.100.2 it was gone, under an ack
+  saying the reply had got that far, which mattered more once a page's message no longer sat out the
+  merge window: a quick `/stop` lands here instead.
 - **What it does after the stop is shown** (see the wreckage rule above).
 
 #### Starting a session without running a turn
@@ -1769,6 +1775,11 @@ was only queued there, and each needed a person to send "continue". Now the runt
   and an agent that is really down still reaches the chat as a failure soon, well inside the 600 s
   silence watchdog. Only when the window is over does the turn fail as before — ❌ with Reconnect and
   Resend for a turn the agent had, the held input and Retry for one it never got.
+- **Back, but unable to start.** The service answers the dial and then fails the start — an error to
+  `initialize`, or nothing within the 30 s startup deadline. That is not dialled again; the turn fails
+  at once with the same "lost its connection mid-turn" notice and buttons, and keeps the half reply.
+  A failed start tears the child down without setting `aborting`, which means a person's `/stop` and
+  nothing else: through 3.100.2 it set it, so such a turn was recorded as done.
 - **What the chat sees.** Nothing for a blip. Past 10 s, one ⚠️ notice and a ✅ once back — the
   remote link's convention (`watchRemoteLink`). The log has every try.
 - **Picking a turn up never sends the input on the gateway's own initiative.** After a mid-turn loss

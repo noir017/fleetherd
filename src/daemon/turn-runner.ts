@@ -681,6 +681,8 @@ export class TurnRunner {
    * agent than the one doing the work — and the lane it answers in.
    */
   private readonly running = new Map<ConversationId, RunningTurn>();
+  /** Each running turn's input, and its agent once it was asked: what unsentInput answers from. */
+  private readonly asking = new Map<ConversationId, { batch: InboundMessage[]; agent?: AgentSession }>();
 
   private get locale(): Locale {
     return localeOf(this.config);
@@ -737,6 +739,29 @@ export class TurnRunner {
    * no command fallback, since the turn did not finish. Absent = never stopped (treat as a normal turn).
    */
   async runTurn(conversationId: ConversationId, own: InboundMessage[], signal?: AbortSignal): Promise<TurnVerdict | undefined> {
+    const isReconnect = own.length > 0 && own.every((m) => m.conversation.user === RECONNECT_SENDER);
+    // A reconnect asks nothing new: its turn is with the agent already.
+    if (!isReconnect) this.asking.set(conversationId, { batch: own });
+    try {
+      return await this.driveTurn(conversationId, own, isReconnect, signal);
+    } finally {
+      this.asking.delete(conversationId);
+    }
+  }
+
+  /** What the running turn was asked, while the agent has none of it; undefined once its prompt went. */
+  unsentInput(conversationId: ConversationId): InboundMessage[] | undefined {
+    const asking = this.asking.get(conversationId);
+    if (!asking || (asking.agent && asking.agent.turnNotStarted?.() !== true)) return undefined;
+    return asking.batch;
+  }
+
+  private async driveTurn(
+    conversationId: ConversationId,
+    own: InboundMessage[],
+    isReconnect: boolean,
+    signal?: AbortSignal
+  ): Promise<TurnVerdict | undefined> {
     // The turn's platform is the batch's platform instance (all messages of one batch come from
     // one merger, i.e. one channel — same instance; a shared-scope session may hop instances
     // between turns, so this resolves per turn, not per session).
@@ -751,8 +776,8 @@ export class TurnRunner {
     // What a failed start left here goes first: the agent never received it (see FailedInputs). The
     // turn is still started by `own` — its trigger, and the person's words reported for it, are the
     // new ones; the held messages were reported when they were first sent.
-    const isReconnect = own.length > 0 && own.every((m) => m.conversation.user === RECONNECT_SENDER);
-    const batch = isReconnect ? own : this.withUndelivered(conversationId, own);
+    // Not once a `/stop` landed: this turn sends nothing, and they stay for the one that does.
+    const batch = isReconnect || signal?.aborted ? own : this.withUndelivered(conversationId, own);
 
     const sessionToken = this.deps.tokenFor(conversationId);
     const agentId = this.deps.agentIdOf(conversationId);
@@ -865,8 +890,10 @@ export class TurnRunner {
       // Stopped before the agent was even asked — `/stop` landed while the lane was resolved or the
       // prompt built (attachments are downloaded there). The abort found no turn in the runtime to
       // cancel, and starting one now would run what the person just stopped.
+      if (!stopped()) changes = await this.beginTurnChanges(conversationId, last.conversation, platform, address);
+      // Asked again: a `/stop` during the snapshot kept the input for the next message (unsentInput).
       if (!stopped()) {
-        changes = await this.beginTurnChanges(conversationId, last.conversation, platform, address);
+        this.asking.set(conversationId, { batch, agent });
         await agent.runTurn(
           {
             prompt: isReconnect ? '' : prompt,
@@ -1062,7 +1089,9 @@ export class TurnRunner {
     const held = this.deps.takeUndelivered?.(conversationId) ?? [];
     if (held.length === 0) return own;
     console.log(`[turn] ${conversationId}: sending ${held.length} undelivered message(s) ahead of this turn's own`);
-    return [...held, ...own];
+    const batch = [...held, ...own];
+    this.asking.set(conversationId, { batch });
+    return batch;
   }
 
   /** keepFailedInput, likewise: a turn that cannot keep its input still fails the way it did. */

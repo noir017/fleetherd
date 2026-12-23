@@ -225,6 +225,70 @@ describe('InboundMerger: a message sent mid-turn', () => {
  * runningSince — read by a busy `/usage` to say how long the turn has been going. Collecting is
  * busy but NOT running (nothing has reached the agent yet), so it reports no start time.
  */
+/** A web UI message is all of what was sent (`isWhole`); a chat app's may be one of several parts. */
+describe('InboundMerger: a message that arrives whole', () => {
+  const web = (id: string): InboundMessage => ({ ...msg(id), conversation: { platform: 'web', channel: 'c', kind: 'direct', user: 'u' } });
+  const wholeFromWeb = (h: ReturnType<typeof harness>): void => {
+    h.deps.isWhole = (m) => m.conversation.platform === 'web';
+  };
+
+  it('starts its turn at once; a chat app\'s message still waits for the rest of it', async () => {
+    const whole = harness();
+    wholeFromWeb(whole);
+    await whole.merger.ingest(web('m1'));
+    whole.clock.advance(0);
+    expect(whole.batches).toEqual([['m1']]);
+
+    const parts = harness();
+    wholeFromWeb(parts);
+    await parts.merger.ingest(msg('text'));
+    parts.clock.advance(1499);
+    await parts.merger.ingest(msg('picture'));
+    parts.clock.advance(1499);
+    expect(parts.batches).toEqual([]);
+    parts.clock.advance(1);
+    expect(parts.batches).toEqual([['text', 'picture']]);
+  });
+
+  it('several sent in a row: the first starts, the rest join it where the agent takes them, else run next — none lost, in order', async () => {
+    const joins = harness(() => Promise.resolve('joined'));
+    wholeFromWeb(joins);
+    const waits = harness();
+    wholeFromWeb(waits);
+    for (const h of [joins, waits]) {
+      await h.merger.ingest(web('m1'));
+      h.clock.advance(0);
+      await h.merger.ingest(web('m2'));
+      await h.merger.ingest(web('m3'));
+      await tick();
+      expect(h.batches).toEqual([['m1']]);
+      h.resolveFirst();
+      await tick();
+    }
+    expect(vi.mocked(joins.deps.steer!).mock.calls.map(([b]) => b.map((m) => m.messageId))).toEqual([['m2'], ['m3']]);
+    expect(joins.batches).toEqual([['m1']]);
+    expect(waits.batches).toEqual([['m1'], ['m2', 'm3']]);
+  });
+
+  it('what a restart puts back in one go is still one turn', async () => {
+    const h = harness();
+    wholeFromWeb(h);
+    h.merger.restore({ held: [], queued: [web('m1'), web('m2'), web('m3')], solo: [] });
+    h.clock.advance(0);
+    expect(h.batches).toEqual([['m1', 'm2', 'm3']]);
+  });
+
+  it('in a shared conversation it takes a chat message still waiting along, ahead of it', async () => {
+    const h = harness();
+    wholeFromWeb(h);
+    await h.merger.ingest(msg('chat'));
+    h.clock.advance(200);
+    await h.merger.ingest(web('page'));
+    h.clock.advance(0);
+    expect(h.batches).toEqual([['chat', 'page']]);
+  });
+});
+
 describe('InboundMerger runningSince', () => {
   it('is undefined while idle and collecting, the dispatch time while running, and cleared after', async () => {
     const h = harness();
@@ -575,6 +639,73 @@ describe('InboundMerger.interrupt (/stop)', () => {
     h.clock.advance(1500);
     await tick();
     expect(h.batches).toEqual([['m1'], ['sched'], ['queued', 'person']]);
+  });
+
+  describe('before the agent has been sent the turn', () => {
+    /** The first turn's input until `sent`, as the runner reports it (TurnRunner.unsentInput). */
+    function starting(drop: InboundMessage[] = []) {
+      const h = harness();
+      let sent = false;
+      h.deps.unsentInput = () => (sent ? undefined : { keep: drop.length > 0 ? [] : [msg('m1')], drop });
+      return { h, send: () => (sent = true) };
+    }
+
+    it('keeps what started it: said at once, and first in the next turn', async () => {
+      const { h } = starting();
+      await startTurn(h);
+      await h.merger.ingest(msg('m2'));
+      await tick();
+
+      const report = h.merger.interrupt();
+      expect(report.outcome).toBe('collecting'); // nothing reached the agent
+      expect(ids(report.kept)).toEqual(['m1', 'm2']);
+      expect(h.abortTurn).toHaveBeenCalledTimes(1);
+      // Again while the start unwinds: still the same two, not m1 twice.
+      expect(ids(h.merger.interrupt().kept)).toEqual(['m1', 'm2']);
+
+      h.resolveFirst();
+      await tick();
+      expect(h.deps.runTurn).toHaveBeenCalledTimes(1);
+      await h.merger.ingest(msg('m3'));
+      h.clock.advance(1500);
+      await tick();
+      expect(h.batches).toEqual([['m1'], ['m1', 'm2', 'm3']]);
+    });
+
+    it('once the prompt went, it is the agent\'s: not kept, and never sent twice', async () => {
+      const { h, send } = starting();
+      await startTurn(h);
+      send();
+      expect(h.merger.interrupt()).toEqual({ outcome: 'running', kept: [], dropped: [] });
+    });
+
+    it('drops a command it cannot put in front of the next message, and says so', async () => {
+      const { h } = starting([msg('/compact')]);
+      await startTurn(h);
+      const report = h.merger.interrupt();
+      expect(ids(report.dropped)).toEqual(['/compact']);
+      expect(report.kept).toEqual([]);
+    });
+
+    it('is carried over a restart once, as kept', async () => {
+      const { h } = starting();
+      await startTurn(h);
+      h.merger.interrupt();
+      h.merger.handOff(true);
+      const carried = h.merger.carried()!;
+      expect([ids(carried.held), ids(carried.queued)]).toEqual([['m1'], []]);
+    });
+
+    it('goes in ahead of a queued message sent now in its place', async () => {
+      const { h } = starting();
+      await startTurn(h);
+      await h.merger.ingest(msg('m2'));
+      await tick();
+      expect(ids(h.merger.sendNow('m2', { interrupt: true }))).toEqual(['m2']);
+      h.resolveFirst();
+      await tick();
+      expect(h.batches).toEqual([['m1'], ['m1', 'm2']]);
+    });
   });
 
   it('collecting: drops the batch before it ever reaches the agent, and says which', async () => {

@@ -54,6 +54,13 @@ describe('FailedInputs', () => {
     expect(f.peek(kept.retryId!)?.input.map((m) => m.content)).toEqual(['check the build', '/compact', 'and the docs']);
   });
 
+  it('sorts an unsent turn a /stop cut the same way, naming the commands it cannot keep', () => {
+    const { f } = rig();
+    const { keep, drop } = f.unsent([msg('check the build', 'schedule'), msg('build it', 'delegated'), msg('/compact'), msg('and the docs')]);
+    expect(keep.map((m) => m.content)).toEqual(['build it', 'and the docs']);
+    expect(drop.map((m) => m.content)).toEqual(['/compact']);
+  });
+
   it('a continue-only turn keeps the input of the failure it continued', () => {
     const { f } = rig();
     f.failed('A', { input: [msg('the task')], undelivered: false, agentId: 'cc' });
