@@ -1,0 +1,784 @@
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { secretEnvNames } from '../config/env-expand.js';
+import { foreignCommits, judgeChecks, type CheckRun, type IterateItem, type IterateProject, type MergeResult } from '../core/iterate.js';
+import type { Locale } from '../core/i18n/index.js';
+import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
+import type { RemoteHost } from '../remote/host.js';
+import { endStrays } from './iterate-strays.js';
+import { commandEnv, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
+import type { Workspace } from './workspace.js';
+
+/**
+ * The git of an iteration (iterate-service.ts), on whichever machine the project is.
+ *
+ * ── What it may touch ─────────────────────────────────────────────────────────────────────────
+ * The person's repository is read, and written in three places only: refs of its own
+ * (`refs/iterate/<id>/`), the branch on the remote, and — where there is no remote — that branch in
+ * the repository, forward only and never over somebody's changes. Everything else happens in three
+ * clones under `home`: `main` (the gateway's: read by the main agent, merged and checked in), `work`
+ * and `check`. None has a remote.
+ *
+ * Every command that resets or cleans names its repository in full (`--git-dir`, `--work-tree`).
+ * Found by the directory it runs in, a clone whose `.git` an agent deleted would resolve to whatever
+ * repository its parents are in, and a `core.worktree` it set to any directory at all.
+ */
+
+export type CopyName = 'main' | 'work' | 'check';
+const COPIES: readonly CopyName[] = ['main', 'work', 'check'];
+
+const GIT_MS = 60_000;
+const NET_MS = 2 * 60_000;
+const COPY_MS = 10 * 60_000;
+export const COMMAND_MS = 30 * 60_000;
+/** Times the project's branch may move between the merge and the push before the job goes to the shelf. */
+const PUSH_TRIES = 3;
+const MAX_NEW_COMMITS = 1_000;
+const MAX_OWN_COMMITS = 2_000;
+const CHECK_TAIL = 3_000;
+const MAX_RESULTS = 200;
+const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+/** Set for the project's own commands, so what an earlier gateway process left running in a copy can be found and ended. */
+export const RUN_MARK = 'FLEETHERD_ITERATE_RUN';
+
+const LOCK_FILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'go.sum', 'Cargo.lock', 'uv.lock', 'poetry.lock'];
+const RULE_FILES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'CODEBUDDY.md', 'CONTRIBUTING.md'];
+
+/** Set in the gateway's own environment (it was started from a git hook), these would aim every command at another repository. */
+const GIT_LOCATION = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_NAMESPACE'];
+
+const GIT_FLAGS = ['gc.auto=0', 'maintenance.auto=false', 'core.hooksPath=/dev/null', 'core.fsmonitor=false', 'protocol.version=2'].flatMap((c) => ['-c', c]);
+/** Without optional locks, looking at the person's tree never makes a command of theirs find the index locked. */
+const GIT_ENV = { LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
+/** A copy has no remote to get large files from: their pointers stand in for them, and the checkout does not fail. */
+const COPY_ENV = { ...GIT_ENV, GIT_LFS_SKIP_SMUDGE: '1' };
+
+/** ssh as the person set it up, except that it may not ask anything: nobody is there to answer. */
+const NET_GIT =
+  'GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-$(git config core.sshCommand || echo ssh)} -oBatchMode=yes"; export GIT_SSH_COMMAND; exec git "$@"';
+
+/**
+ * End what an earlier gateway process left running in a copy, and drop the locks and half-done
+ * operations left in its repository. By the mark in each process's environment, so a new process that
+ * got an old one's pid is not taken for it. Without /proc (not Linux) nothing is found.
+ */
+const SETTLE = `
+mark="${RUN_MARK}=$1"; git=$2; i=0
+while :; do
+  pids=$(grep -lsF -- "$mark" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3 | tr '\\n' ' ')
+  [ -n "$pids" ] || break
+  if [ "$i" = 0 ]; then kill -TERM $pids 2>/dev/null
+  elif [ "$i" -ge 10 ]; then kill -KILL $pids 2>/dev/null
+  fi
+  i=$((i+1))
+  if [ "$i" -gt 40 ]; then echo "still running: $pids" >&2; exit 1; fi
+  sleep 0.3
+done
+[ -d "$git" ] || exit 0
+rm -f "$git"/*.lock "$git"/MERGE_HEAD "$git"/MERGE_MODE "$git"/MERGE_MSG "$git"/CHERRY_PICK_HEAD "$git"/REVERT_HEAD "$git"/BISECT_*
+rm -rf "$git"/rebase-merge "$git"/rebase-apply "$git"/sequencer
+`;
+
+/** `cp -a` keeps a link as a link, and a shared directory of dependencies is what must not happen: npm ci in a copy would empty the person's. */
+const COPY_DEPS = `
+rm -rf "$TO" "$TO.part" && mkdir -p "$TO.part" || exit 1
+cp -a --reflink=auto "$FROM/." "$TO.part/" 2>/dev/null || { rm -rf "$TO.part" && mkdir -p "$TO.part" && cp -a "$FROM/." "$TO.part/"; } || exit 1
+mv "$TO.part" "$TO"
+`;
+
+export interface CommandRun {
+  command: string;
+  cwd: string;
+  stamp: string;
+  signal: AbortSignal;
+  env?: Record<string, string>;
+}
+export type RunCommand = (o: CommandRun) => Promise<BashRunResult>;
+
+/**
+ * The project's own commands: on the gateway's machine without its secrets (AGENTS.md security
+ * invariant 5), which is why they do not go through `Workspace.run`, and on a host through its helper.
+ */
+export function commandRunner(host: RemoteHost | undefined, logDir: string): RunCommand {
+  return (o) => {
+    const base = { command: o.command, cwd: o.cwd, timeoutMs: COMMAND_MS, logDir, stamp: o.stamp, signal: o.signal };
+    if (host) return runRemoteBashCommand(host, { ...base, env: { ...o.env } });
+    const env = { ...commandEnv(), ...o.env };
+    for (const name of GIT_LOCATION) delete env[name];
+    return runBashCommand({ ...base, env });
+  };
+}
+
+/** No credential of a remote's address reaches a state file, a topic or a log (security invariant 4). */
+export function scrub(text: string): string {
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@');
+}
+
+export class GitError extends Error {
+  constructor(what: string, readonly code: number | null, why: string) {
+    super(`git ${what}: ${scrub(why).slice(0, 1_000)}`);
+    this.name = 'GitError';
+  }
+}
+
+/** The step was called off while it ran: the job is not wanted any more, or the gateway is stopping. */
+export class CalledOff extends Error {
+  constructor() {
+    super('called off');
+    this.name = 'CalledOff';
+  }
+}
+
+interface Out {
+  code: number;
+  out: string;
+  err: string;
+}
+
+interface GitOpts {
+  timeoutMs?: number;
+  net?: true;
+  stdin?: string;
+  /** Exit codes that are an answer; any other one throws. */
+  codes?: readonly number[];
+}
+
+/**
+ * One git command in the person's repository, with their configuration and environment. `dir` has to
+ * be its root: with its `.git` gone, git would go on to the one a parent directory is in.
+ */
+async function gitIn(ws: Workspace, dir: string, args: readonly string[], o: GitOpts & { inside?: true } = {}): Promise<Out> {
+  const git = ['-C', dir, ...GIT_FLAGS, ...args];
+  const argv = [...withoutLocation(), ...(o.net ? ['sh', '-c', NET_GIT, 'git', ...git] : ['git', ...git])];
+  const env = { ...GIT_ENV, ...(o.inside ? {} : { GIT_CEILING_DIRECTORIES: path.posix.dirname(dir) }) };
+  return finish(args, await ws.run(argv, { cwd: dir, env, timeoutMs: o.timeoutMs ?? (o.net ? NET_MS : GIT_MS), stdin: o.stdin }), o);
+}
+
+function withoutLocation(more: readonly string[] = []): string[] {
+  return ['env', ...[...GIT_LOCATION, ...more].flatMap((n) => ['-u', n])];
+}
+
+function finish(args: readonly string[], r: Awaited<ReturnType<Workspace['run']>>, o: GitOpts): Out {
+  const what = args.find((a) => !a.startsWith('-')) ?? '';
+  if (r.spawnError) throw new GitError(what, null, r.spawnError);
+  if (r.timedOut) throw new GitError(what, null, 'it did not finish in time');
+  const out = r.output.toString('utf8');
+  if (r.code === null || !(o.codes ?? [0]).includes(r.code)) {
+    throw new GitError(what, r.code, r.stderr.trim() || out.trim() || `exit ${r.code}`);
+  }
+  return { code: r.code, out, err: r.stderr };
+}
+
+const lines = (text: string): string[] => text.split('\n').map((l) => l.trim()).filter(Boolean);
+const nulls = (text: string): string[] => text.split('\0').filter(Boolean);
+
+// ───────────────────────────── the project ─────────────────────────────
+
+export type Inspected =
+  | { ok: true; dir: string; branch: string; remote?: string }
+  | { ok: false; why: Extract<IterateMessageKey, `err.${string}`>; params?: Record<string, string> };
+
+/** The repository `ws.root` is in, the branch work lands on, and its remote by name: an address may carry a credential. */
+export async function inspectProject(ws: Workspace): Promise<Inspected> {
+  const st = await ws.stat(ws.root);
+  if (!st.exists || !st.dir) return { ok: false, why: 'err.noDir', params: { dir: ws.root } };
+  const top = await gitIn(ws, ws.root, ['rev-parse', '--show-toplevel'], { codes: [0, 128], inside: true });
+  const dir = top.out.trim();
+  if (top.code !== 0 || !dir) return { ok: false, why: 'err.noRepo', params: { dir: ws.root } };
+  const remotes = lines((await gitIn(ws, dir, ['remote'])).out);
+  const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : undefined;
+  if (!remote && remotes.length > 1) return { ok: false, why: 'err.remotes' };
+  const branch = remote ? await remoteBranch(ws, dir, remote) : await localBranch(ws, dir);
+  if (!branch) return remote ? { ok: false, why: 'err.noBranch', params: { remote } } : { ok: false, why: 'err.noCommits' };
+  return { ok: true, dir, branch, ...(remote ? { remote } : {}) };
+}
+
+async function remoteBranch(ws: Workspace, dir: string, remote: string): Promise<string | undefined> {
+  const head = await gitIn(ws, dir, ['ls-remote', '--symref', remote, 'HEAD'], { net: true });
+  const named = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(head.out)?.[1];
+  const heads = lines((await gitIn(ws, dir, ['ls-remote', '--heads', remote], { net: true })).out).map((l) => l.replace(/^.*\srefs\/heads\//, ''));
+  return [named, 'main', 'master'].find((b) => b !== undefined && heads.includes(b));
+}
+
+async function localBranch(ws: Workspace, dir: string): Promise<string | undefined> {
+  const current = (await gitIn(ws, dir, ['symbolic-ref', '--short', '-q', 'HEAD'], { codes: [0, 1] })).out.trim();
+  for (const b of ['main', 'master', current]) {
+    if (b && (await gitIn(ws, dir, ['rev-parse', '-q', '--verify', `refs/heads/${b}^{commit}`], { codes: [0, 1, 128] })).code === 0) return b;
+  }
+  return undefined;
+}
+
+// ───────────────────────────── the copies ─────────────────────────────
+
+export interface CopiesOptions {
+  id: string;
+  /** Rooted at the project's directory. */
+  ws: Workspace;
+  project: IterateProject;
+  home: string;
+  run: RunCommand;
+  locale: () => Locale;
+}
+
+/** Where the worker's copy stands. */
+export interface WorkState {
+  head: string;
+  /** Changed since the job's base. */
+  files: string[];
+  /** Not committed. */
+  dirty: string[];
+}
+
+export interface Synced {
+  sha: string;
+  /** Commits that came from the copies and that nobody but the program should have put there, one a line. */
+  foreign: string[];
+}
+
+export interface MergeOptions {
+  /** Whether it goes in once it merges and passes; asked with the files the merge really changes. */
+  lands(files: string[]): boolean;
+  setup?: string;
+  checks: readonly string[];
+  /** The job on hand, whose worker's copy must still be at the checked commit and is given a new main to work on. */
+  onHand: boolean;
+  /** Asked right before anything leaves the copies. */
+  wanted(): boolean;
+  /** The project's latest commit, looked at again before every try. */
+  sync(): Promise<string>;
+  signal: AbortSignal;
+}
+
+export class IterateCopies {
+  private readonly results = new Map<string, CheckRun>();
+  private seq = 0;
+
+  constructor(private readonly o: CopiesOptions) {}
+
+  dir(name: CopyName): string {
+    return path.posix.join(this.o.home, name);
+  }
+
+  file(name: string): string {
+    return path.posix.join(this.o.home, name);
+  }
+
+  evidenceDir(n: number, check: number): string {
+    return path.posix.join(this.o.home, 'evidence', `${n}-${check}`);
+  }
+
+  private get base(): string {
+    return `refs/iterate/${this.o.id}`;
+  }
+
+  private blocked(why: 'moving' | 'dirty' | 'gone' | 'forward' | 'refused', params: Record<string, string> = {}): { kind: 'blocked'; note: string } {
+    return { kind: 'blocked', note: scrub(tIterate(this.o.locale(), `blocked.${why}`, { main: this.o.project.branch, ...params })) };
+  }
+
+  // ── running things ──
+
+  /** git in one of the copies: never with the gateway's secrets, since an agent may have configured filters there. */
+  private async git(name: CopyName, args: readonly string[], o: GitOpts = {}): Promise<Out> {
+    const dir = this.dir(name);
+    const argv = [...this.clean(), 'git', `--git-dir=${dir}/.git`, `--work-tree=${dir}`, ...GIT_FLAGS, ...args];
+    return finish(args, await this.o.ws.run(argv, { cwd: dir, env: COPY_ENV, timeoutMs: o.timeoutMs ?? GIT_MS, stdin: o.stdin }), o);
+  }
+
+  private project(args: readonly string[], o: GitOpts = {}): Promise<Out> {
+    return gitIn(this.o.ws, this.o.project.dir, args, o);
+  }
+
+  private clean(): string[] {
+    return withoutLocation(this.o.ws.host === 'local' ? [...secretEnvNames()] : []);
+  }
+
+  private async sh(script: string, args: readonly string[], o: { timeoutMs?: number; stdin?: string; what: string }): Promise<string> {
+    const r = await this.o.ws.run([...this.clean(), 'sh', '-c', script, 'sh', ...args], {
+      cwd: this.o.project.dir,
+      env: GIT_ENV,
+      timeoutMs: o.timeoutMs ?? GIT_MS,
+      stdin: o.stdin,
+    });
+    if (r.code === 0 && !r.timedOut) return r.output.toString('utf8');
+    throw new Error(`${o.what}: ${scrub(r.spawnError ?? (r.timedOut ? 'it did not finish in time' : r.stderr.trim() || `exit ${r.code}`)).slice(0, 1_000)}`);
+  }
+
+  private async bash(command: string, name: CopyName, signal: AbortSignal, env: Record<string, string> = {}): Promise<BashRunResult> {
+    const stamp = `${new Date().toISOString().replace(/[:.]/g, '-')}-${name}-${++this.seq}`;
+    const r = await this.o.run({ command, cwd: this.dir(name), stamp, signal, env: { ...env, [RUN_MARK]: this.dir(name) } });
+    if (signal.aborted) throw new CalledOff();
+    // Cut off by the machine, not by us: that says nothing about the project.
+    if (r.aborted) throw new Error('a command was cut off before it finished');
+    if (r.spawnError) throw new Error(`a command could not be started: ${r.spawnError}`);
+    return r;
+  }
+
+  private settle(name: CopyName): Promise<string> {
+    return this.sh(SETTLE, [this.dir(name), `${this.dir(name)}/.git`], { what: `what was left running in ${this.dir(name)} could not be ended` });
+  }
+
+  /** End what an agent left running in its copy. Its own process has to be ended before, or be on its way out. */
+  async endStrays(name: CopyName): Promise<void> {
+    const dirs = [this.dir(name), ...(name === 'check' ? [this.file('evidence')] : [])];
+    try {
+      const ended = await endStrays(this.o.ws, dirs, this.clean());
+      if (ended.length) console.log(`[iterate] ${this.o.id}: ended what was left running in ${this.dir(name)}: ${ended.join(', ')}`);
+    } catch (e) {
+      console.warn(`[iterate] ${this.o.id}: what was left running in ${this.dir(name)} could not be ended: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  // ── making them ──
+
+  async makeHome(): Promise<void> {
+    await this.sh('umask 077; mkdir -p "$1" && chmod 700 "$1"', [this.o.home], { what: `${this.o.home} could not be made` });
+  }
+
+  /** The copy, made on `main` if it is not there or no longer a repository of its own. */
+  private async ensure(name: CopyName, main: string): Promise<void> {
+    const dir = this.dir(name);
+    // The mark is written last: a copy that was cut off while being made is made again.
+    const ok = await this.sh('[ -d "$1" ] && [ ! -L "$1" ] && [ -d "$1/.git" ] && [ ! -L "$1/.git" ] && [ -f "$1/.git/fleetherd-copy" ] && echo yes; true', [dir], { what: dir });
+    if (ok.trim() === 'yes') return;
+    await this.makeHome();
+    const part = `${dir}.part`;
+    await this.sh('rm -rf "$1" "$2" "$3"', [dir, part, `${this.file(name)}.deps`], { what: `${dir} could not be cleared`, timeoutMs: COPY_MS });
+    await this.project(['clone', '-q', '-o', 'origin', '--no-tags', '--single-branch', '--no-checkout', this.o.project.dir, part], { timeoutMs: COPY_MS });
+    await this.sh('mv "$1" "$2"', [part, dir], { what: `${dir} could not be put in place` });
+    await this.git(name, ['remote', 'remove', 'origin']);
+    await this.takeMain(name, main);
+    await this.identify(name);
+    await this.git(name, ['checkout', '-q', '-f', '--detach', 'refs/iterate/main'], { timeoutMs: COPY_MS });
+    // Branches and reflog of the person's own repository: seen here later, they would read as the agents' work (foreignIn).
+    const heads = lines((await this.git(name, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).out);
+    if (heads.length) await this.git(name, ['update-ref', '--stdin'], { stdin: heads.map((h) => `delete ${h}\n`).join('') });
+    await this.git(name, ['checkout', '-q', '-f', '-B', this.o.project.branch, 'refs/iterate/main'], { timeoutMs: COPY_MS });
+    await this.git(name, ['reflog', 'expire', '--expire=now', '--all']);
+    await this.sh('mkdir -p "$1/info" && printf "\\n/node_modules\\n" >> "$1/info/exclude" && : > "$1/fleetherd-copy"', [`${dir}/.git`], { what: dir });
+  }
+
+  /** Who the person's repository commits as; a name of our own where git knows none, or no agent could commit. */
+  private async identify(name: CopyName): Promise<void> {
+    for (const [key, own] of [['user.name', 'fleetherd'], ['user.email', 'fleetherd@localhost']] as const) {
+      const theirs = (await this.project(['config', '--get', key], { codes: [0, 1] })).out.trim();
+      await this.git(name, ['config', key, theirs || own]);
+    }
+  }
+
+  /** `main`, a commit of the project's, into a copy. Named, never "the latest": only one already on record is no surprise there (foreignIn). */
+  private async takeMain(name: CopyName, main: string): Promise<void> {
+    if (await this.has(name, main)) await this.git(name, ['update-ref', 'refs/iterate/main', main]);
+    else await this.git(name, ['fetch', '-q', ...FETCH, this.o.project.dir, `+${main}:refs/iterate/main`], { timeoutMs: NET_MS });
+  }
+
+  private async has(name: CopyName, commit: string): Promise<boolean> {
+    return (await this.inCopy(name, ['cat-file', '-e', `${commit}^{commit}`])) !== undefined;
+  }
+
+  /** Everything not committed gone, dependencies and build caches kept. */
+  private async wipe(name: CopyName): Promise<void> {
+    await this.git(name, ['reset', '-q', '--hard'], { timeoutMs: COPY_MS });
+    await this.git(name, ['clean', '-q', '-ffd'], { timeoutMs: COPY_MS });
+  }
+
+  /**
+   * Its dependencies: the setup command's when there is one, else a copy of the project's own
+   * `node_modules`. In a fresh copy, and whenever its lock files differ from the last time.
+   */
+  private async dependencies(name: CopyName, setup: string | undefined, signal: AbortSignal): Promise<CheckRun | undefined> {
+    const specs = LOCK_FILES.map((f) => `:(glob)**/${f}`);
+    const locks = (await this.git(name, ['ls-files', '-s', '--', ...specs])).out;
+    const key = createHash('sha256').update(`${setup ?? ''}\0${locks}`).digest('hex');
+    const file = `${this.file(name)}.deps`;
+    const had = await this.sh('cat "$1" 2>/dev/null; true', [file], { what: file });
+    if (had.trim() === key) return undefined;
+    if (setup) {
+      const r = await this.bash(setup, name, signal);
+      if (r.exitCode !== 0 || r.timedOut) return { command: setup, ok: false, output: outputOf(r) };
+    } else {
+      const theirs = path.posix.join(this.o.project.dir, 'node_modules');
+      if ((await this.o.ws.stat(theirs)).dir) {
+        const r = await this.bash(COPY_DEPS, name, signal, { FROM: theirs, TO: `${this.dir(name)}/node_modules` });
+        if (r.exitCode !== 0 || r.timedOut) throw new Error(`node_modules could not be copied: ${outputOf(r)}`);
+      }
+    }
+    await this.sh('printf %s "$2" > "$1"', [file, key], { what: file });
+    return undefined;
+  }
+
+  // ── the project's latest commit ──
+
+  /**
+   * Look at the project's branch: into a ref of our own, touching neither its working tree nor any
+   * branch of theirs. `from` is where it was last time, `program` the commits that are ours to land.
+   */
+  async sync(from: string | undefined, program: readonly string[]): Promise<Synced> {
+    const { remote, branch } = this.o.project;
+    if (remote) await this.project(['fetch', '-q', ...FETCH, '--refmap=', remote, `+refs/heads/${branch}:${this.base}/main`], { net: true });
+    else await this.project(['update-ref', `${this.base}/main`, `refs/heads/${branch}^{commit}`]);
+    const sha = (await this.project(['rev-parse', `${this.base}/main`])).out.trim();
+    if (!SHA.test(sha)) throw new Error(`git named no commit for ${branch}`);
+    return { sha, foreign: from && from !== sha ? await this.foreignIn(from, sha, program) : [] };
+  }
+
+  private async foreignIn(from: string, to: string, program: readonly string[]): Promise<string[]> {
+    const had = await this.project(['cat-file', '-e', `${from}^{commit}`], { codes: [0, 1, 128] });
+    if (had.code !== 0) return [];
+    const added = lines((await this.project(['rev-list', `--max-count=${MAX_NEW_COMMITS}`, `${from}..${to}`])).out);
+    if (!added.length) return [];
+    const landed = new Set<string>();
+    const own = new Set<string>();
+    const ownPatches = new Set<string>();
+    for (const name of ['work', 'check'] as const) {
+      const made = await this.madeIn(name, program);
+      made.program.forEach((c) => landed.add(c));
+      made.all.forEach((c) => own.add(c));
+      for (const p of (await this.patches(name, made.all)).values()) ownPatches.add(p);
+    }
+    if (!own.size) return [];
+    const patches = await this.patches(undefined, added);
+    const found = foreignCommits(added.map((sha) => ({ sha, patch: patches.get(sha) })), { landed, own, ownPatches });
+    if (!found.length) return [];
+    const shown = await this.project(['log', '--no-walk=unsorted', '--format=%h %s', ...found.slice(0, 10)]);
+    return [...lines(shown.out), ...(found.length > 10 ? [`and ${found.length - 10} more`] : [])];
+  }
+
+  /** What was committed in a copy and did not come with the project, and which of it is on its way in. */
+  private async madeIn(name: CopyName, program: readonly string[]): Promise<{ all: string[]; program: string[] }> {
+    const ref = await this.inCopy(name, ['rev-parse', '-q', '--verify', 'refs/iterate/main']);
+    if (!ref) return { all: [], program: [] };
+    const all = lines(
+      (await this.git(name, ['rev-list', `--max-count=${MAX_OWN_COMMITS}`, '--all', '--reflog', 'HEAD', '--not', 'refs/iterate/main'])).out
+    );
+    const ours: string[] = [];
+    for (const commit of program) {
+      const some = await this.inCopy(name, ['rev-list', commit, '--not', 'refs/iterate/main']);
+      ours.push(...lines(some ?? ''));
+    }
+    return { all, program: ours };
+  }
+
+  /** git in a copy that may not be there: undefined for no answer. */
+  private async inCopy(name: CopyName, args: readonly string[]): Promise<string | undefined> {
+    if (!(await this.o.ws.stat(`${this.dir(name)}/.git`)).dir) return undefined;
+    const r = await this.git(name, args, { codes: [0, 1, 128] });
+    return r.code === 0 ? r.out : undefined;
+  }
+
+  /** Commit → patch-id, in a copy or (undefined) in the project. */
+  private async patches(name: CopyName | undefined, commits: readonly string[]): Promise<Map<string, string>> {
+    if (!commits.length) return new Map();
+    const gitDir = name ? `${this.dir(name)}/.git` : (await this.project(['rev-parse', '--absolute-git-dir'])).out.trim();
+    const out = await this.sh(
+      'git --git-dir="$1" -c core.hooksPath=/dev/null diff-tree --stdin --root -r -p -U3 --no-renames --no-ext-diff --no-textconv | git patch-id --stable',
+      [gitDir],
+      { stdin: `${commits.join('\n')}\n`, timeoutMs: NET_MS, what: 'the new commits could not be compared' }
+    );
+    return new Map(lines(out).map((l) => l.split(/\s+/)).flatMap(([patch, sha]) => (patch && sha ? [[sha, patch] as const] : [])));
+  }
+
+  // ── the main agent's copy ──
+
+  /** The gateway's copy on the project's latest commit, for the main agent to read. */
+  async showMain(main: string, setup: string | undefined, signal: AbortSignal): Promise<void> {
+    await this.ensure('main', main);
+    await this.settle('main');
+    await this.toMain(main);
+    const failed = await this.dependencies('main', setup, signal);
+    if (failed) console.warn(`[iterate] ${this.o.id}: ${failed.command} failed in ${this.dir('main')}: ${failed.output.slice(-500)}`);
+  }
+
+  private async toMain(main: string): Promise<void> {
+    await this.wipe('main');
+    await this.takeMain('main', main);
+    await this.git('main', ['checkout', '-q', '-f', '--no-track', '-B', this.o.project.branch, 'refs/iterate/main'], { timeoutMs: COPY_MS });
+    await this.git('main', ['clean', '-q', '-ffd'], { timeoutMs: COPY_MS });
+  }
+
+  /** The pages beside the copies: what an agent changed in them is written over. */
+  async writePage(name: string, text: string): Promise<void> {
+    await this.o.ws.writeFile(this.file(name), Buffer.from(text, 'utf8'), { force: true });
+  }
+
+  /** The first `max` bytes of a page; undefined when there is none. */
+  async readPage(name: string, max: number): Promise<string | undefined> {
+    if (!(await this.o.ws.stat(this.file(name))).exists) return undefined;
+    const parts: Uint8Array[] = [];
+    for await (const piece of this.o.ws.readPieces(this.file(name), max)) parts.push(piece);
+    return Buffer.concat(parts).toString('utf8');
+  }
+
+  // ── a job ──
+
+  branchOf(n: number): string {
+    return `iterate-${n}`;
+  }
+
+  /** `work` on a branch for this job: from the latest commit, or for one taken back from the shelf at its own. */
+  async prepare(item: IterateItem, main: string, setup: string | undefined, signal: AbortSignal): Promise<void> {
+    await this.ensure('work', main);
+    await this.settle('work');
+    await this.endStrays('work');
+    await this.wipe('work');
+    await this.newMainInWork(main);
+    if (item.rework && item.commit) await this.bring('work', item.commit);
+    const start = item.rework && item.commit ? item.commit : 'refs/iterate/main';
+    await this.git('work', ['checkout', '-q', '-f', '--no-track', '-B', this.branchOf(item.n), start], { timeoutMs: COPY_MS });
+    await this.git('work', ['clean', '-q', '-ffd'], { timeoutMs: COPY_MS });
+    const failed = await this.dependencies('work', setup, signal);
+    if (failed) throw new Error(`the setup command failed on the project's latest commit: ${failed.output}`);
+  }
+
+  /** The latest commit into `work`, as the project's branch, without moving what is checked out. */
+  private async newMainInWork(main: string): Promise<void> {
+    await this.takeMain('work', main);
+    const { branch } = this.o.project;
+    const on = (await this.git('work', ['symbolic-ref', '-q', '--short', 'HEAD'], { codes: [0, 1] })).out.trim();
+    if (on === branch) await this.git('work', ['checkout', '-q', '--detach']);
+    await this.git('work', ['branch', '-q', '-f', '--no-track', branch, 'refs/iterate/main']);
+  }
+
+  async work(item: IterateItem): Promise<WorkState> {
+    const head = (await this.git('work', ['rev-parse', 'HEAD'])).out.trim();
+    const status = await this.git('work', ['status', '--porcelain', '-z', '--untracked-files=normal']);
+    const dirty = nulls(status.out).filter((e) => /^.. /.test(e)).map((e) => e.slice(3));
+    return { head, dirty, files: item.base ? await this.changed('work', item.base, head) : [] };
+  }
+
+  /** Both names of a file that was moved: one that left the code for the documentation is not documentation. */
+  private async changed(name: CopyName, base: string, commit: string): Promise<string[]> {
+    const from = await this.fork(name, base, commit);
+    return nulls((await this.git(name, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', from, commit])).out);
+  }
+
+  /** Where `commit` left `base`; `base` itself when they share nothing. */
+  private async fork(name: CopyName, base: string, commit: string): Promise<string> {
+    return (await this.git(name, ['merge-base', base, commit], { codes: [0, 1] })).out.trim() || base;
+  }
+
+  /** `check` at exactly the commit under check, and its evidence directory empty. What changed, and the project's rule files. */
+  async check(item: IterateItem, main: string, setup: string | undefined, signal: AbortSignal): Promise<{ change: string; rules: string[] }> {
+    const commit = item.commit ?? '';
+    await this.ensure('check', main);
+    await this.settle('check');
+    await this.endStrays('check');
+    await this.wipe('check');
+    await this.takeMain('check', main);
+    await this.bring('check', commit);
+    // Kept there too: a job can wait on the shelf for weeks, and `work` is the worker's to do as it likes with.
+    await this.ensure('main', main);
+    await this.bring('main', commit);
+    await this.git('main', ['update-ref', `refs/iterate/item/${item.n}`, commit]);
+    await this.git('check', ['checkout', '-q', '-f', '--detach', commit], { timeoutMs: COPY_MS });
+    await this.git('check', ['clean', '-q', '-ffd'], { timeoutMs: COPY_MS });
+    const at = (await this.git('check', ['rev-parse', 'HEAD'])).out.trim();
+    if (at !== commit) throw new Error(`${this.dir('check')} is at ${at}, not at ${commit}`);
+    const failed = await this.dependencies('check', setup, signal);
+    if (failed) console.warn(`[iterate] ${this.o.id}: ${failed.command} failed on ${commit}: ${failed.output.slice(-500)}`);
+    await this.sh('rm -rf "$1" && mkdir -p "$2"', [this.file('evidence'), this.evidenceDir(item.n, item.checks)], { what: 'the evidence directory could not be made' });
+    const from = await this.fork('check', item.base ?? 'refs/iterate/main', commit);
+    const log = (await this.git('check', ['log', '--oneline', '--max-count=50', `${from}..${commit}`])).out.trim();
+    const stat = (await this.git('check', ['diff', '--stat=120', '--no-ext-diff', from, commit])).out.trimEnd();
+    return { change: `${log}\n\n${stat}`.slice(0, 8_000), rules: await this.rules('check') };
+  }
+
+  /** Files at the project's root that hold its rules; one that is a link to another is named once. */
+  async rules(name: CopyName): Promise<string[]> {
+    const tree = lines((await this.git(name, ['ls-tree', 'HEAD', '--', ...RULE_FILES])).out);
+    return tree.flatMap((l) => (/^100/.test(l) ? [l.replace(/^.*?\t/, '')] : []));
+  }
+
+  /** `commit` into a copy, from whichever other one has it. */
+  private async bring(name: CopyName, commit: string): Promise<void> {
+    if (await this.has(name, commit)) return;
+    for (const from of COPIES) {
+      if (from === name || !(await this.has(from, commit))) continue;
+      await this.git(name, ['fetch', '-q', ...FETCH, this.dir(from), `+${commit}:refs/iterate/brought`], { timeoutMs: NET_MS });
+      return;
+    }
+    throw new Error(`commit ${commit.slice(0, 9)} is in none of the copies any more`);
+  }
+
+  // ── merging ──
+
+  /**
+   * A checked job onto the project's latest commit, through its checks, and in when it may be. Safe
+   * to do again from the start: a commit that is already in is found there and left alone.
+   */
+  async merge(item: IterateItem, o: MergeOptions): Promise<MergeResult> {
+    if (o.onHand) {
+      const work = await this.work(item);
+      if (work.head !== item.commit) return { kind: 'moved', head: work.head, files: work.files };
+    }
+    for (let i = 0; i < PUSH_TRIES; i++) {
+      const main = await o.sync();
+      await this.ensure('main', main);
+      await this.settle('main');
+      let r: MergeResult | undefined;
+      try {
+        r = await this.mergeOnce(item, main, o);
+      } finally {
+        // The main agent reads this copy: not half a merge, and not a job that is not in.
+        const show = r?.kind === 'landed' ? r.sha : main;
+        if (!o.signal.aborted) await this.toMain(show).catch((e: Error) => console.warn(`[iterate] ${this.o.id}: ${e.message}`));
+      }
+      if (r) return r;
+    }
+    return this.blocked('moving');
+  }
+
+  /** One try against `main`; undefined when the project's branch moved on before it was in. */
+  private async mergeOnce(item: IterateItem, main: string, o: MergeOptions): Promise<MergeResult | undefined> {
+    const commit = item.commit ?? '';
+    await this.toMain(main);
+    await this.bring('main', commit);
+    if ((await this.git('main', ['merge-base', '--is-ancestor', commit, main], { codes: [0, 1] })).code === 0) {
+      return { kind: 'landed', sha: await this.mergeOf(commit, main) };
+    }
+    const conflict = await this.mergeOnto(main, commit);
+    if (conflict) {
+      if (o.onHand) await this.newMainInWork(main);
+      return { kind: 'conflict', main, files: conflict };
+    }
+    const sha = (await this.git('main', ['rev-parse', 'HEAD'])).out.trim();
+    await this.git('main', ['update-ref', 'refs/iterate/landing', sha]);
+    const files = await this.changed('main', main, sha);
+    const { broken, old } = await this.judge(main, sha, o);
+    if (broken.length) {
+      if (o.onHand) await this.newMainInWork(main);
+      return { kind: 'broken', main, output: broken.map((c) => `$ ${c.command}\n${c.output}`).join('\n\n') };
+    }
+    const extra = old.length ? { old } : {};
+    if (!o.lands(files)) return { kind: 'ready', ...extra };
+    if (!o.wanted() || o.signal.aborted) throw new CalledOff();
+    const out = await this.land(sha);
+    if (out.kind === 'moved') return undefined;
+    return out.kind === 'landed' ? { kind: 'landed', sha, ...extra } : { kind: 'blocked', note: out.note };
+  }
+
+  /** Merge `commit` onto `main` with no branch checked out; the files that collide, when they do. */
+  private async mergeOnto(main: string, commit: string): Promise<string[] | undefined> {
+    await this.git('main', ['checkout', '-q', '-f', '--detach', main], { timeoutMs: COPY_MS });
+    const title = (await this.git('main', ['log', '-1', '--format=%s', commit])).out.trim();
+    const flags = ['commit.gpgsign=false', 'rerere.enabled=false', 'merge.verifySignatures=false'].flatMap((c) => ['-c', c]);
+    const args = ['merge', '--no-ff', '--no-edit', '--no-verify', '--no-stat', '--no-autostash', '-q', '-m', `Merge: ${title}`, commit];
+    const r = await this.git('main', [...flags, ...args], { codes: [0, 1, 128], timeoutMs: COPY_MS });
+    if (r.code === 0) return undefined;
+    const files = nulls((await this.git('main', ['diff', '--name-only', '--diff-filter=U', '-z'])).out);
+    if (!files.length) throw new GitError('merge', r.code, r.err.trim() || r.out.trim());
+    await this.git('main', ['merge', '--abort']);
+    return files;
+  }
+
+  /** The merge that brought `commit` in. */
+  private async mergeOf(commit: string, main: string): Promise<string> {
+    const way = await this.git('main', ['rev-list', '--first-parent', '--ancestry-path', `${commit}..${main}`]);
+    return lines(way.out).at(-1) ?? main;
+  }
+
+  /** The project's checks on the merged result, and the ones that failed there once more without it. */
+  private async judge(main: string, merged: string, o: MergeOptions): Promise<{ broken: CheckRun[]; old: string[] }> {
+    const after = await this.checkAt(merged, o.checks, o);
+    if ('setup' in after) {
+      // The lock files are part of the change; failing without it too is the machine's trouble, not the job's.
+      const before = await this.checkAt(main, o.checks, o);
+      if ('setup' in before) throw new Error(`the setup command failed: ${before.setup.output}`);
+      return { broken: [after.setup], old: [] };
+    }
+    const failed = after.runs.filter((c) => !c.ok).map((c) => c.command);
+    if (!failed.length) return { broken: [], old: [] };
+    const before = await this.checkAt(main, failed, o);
+    if ('setup' in before) throw new Error(`the setup command failed: ${before.setup.output}`);
+    return judgeChecks(after.runs, before.runs);
+  }
+
+  private async checkAt(at: string, commands: readonly string[], o: MergeOptions): Promise<{ runs: CheckRun[] } | { setup: CheckRun }> {
+    const todo = commands.filter((c) => !this.results.has(`${at}\0${c}`));
+    if (todo.length) {
+      await this.wipe('main');
+      await this.git('main', ['checkout', '-q', '-f', '--detach', at], { timeoutMs: COPY_MS });
+      const setup = await this.dependencies('main', o.setup, o.signal);
+      if (setup) return { setup };
+    }
+    for (const command of todo) {
+      const r = await this.bash(command, 'main', o.signal);
+      this.results.set(`${at}\0${command}`, { command, ok: r.exitCode === 0 && !r.timedOut, output: outputOf(r) });
+    }
+    const runs = commands.map((c) => this.results.get(`${at}\0${c}`)!);
+    if (this.results.size > MAX_RESULTS) this.results.clear();
+    return { runs };
+  }
+
+  // ── landing ──
+
+  private async land(sha: string): Promise<{ kind: 'landed' } | { kind: 'moved' } | { kind: 'blocked'; note: string }> {
+    const { remote, branch } = this.o.project;
+    if (remote) return this.push(sha, remote, branch);
+    const at = await this.checkedOutAt(branch);
+    if (at) return this.forwardTree(at, sha, branch);
+    // Refused by git itself when the branch is checked out after all, or is not behind; with -q it would not say which.
+    const r = await this.project(['fetch', '--no-progress', ...FETCH, this.dir('main'), `refs/iterate/landing:refs/heads/${branch}`], { codes: [0, 1, 128] });
+    if (r.code === 0) return { kind: 'landed' };
+    return /non-fast-forward/.test(r.err) ? { kind: 'moved' } : this.blocked('forward', { why: r.err.trim() });
+  }
+
+  /** By the person's own remote and credentials, and never by force: what the remote does not take, it does not get. */
+  private async push(sha: string, remote: string, branch: string): Promise<{ kind: 'landed' } | { kind: 'moved' } | { kind: 'blocked'; note: string }> {
+    await this.project(['fetch', '-q', ...FETCH, this.dir('main'), `+refs/iterate/landing:${this.base}/landing`]);
+    const there = (await this.project(['rev-parse', `${this.base}/landing`])).out.trim();
+    if (there !== sha) throw new Error(`the merge to push is ${there}, not ${sha}`);
+    const args = ['push', '--porcelain', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', remote, `${this.base}/landing:refs/heads/${branch}`];
+    const r = await this.project(args, { net: true, codes: [0, 1, 128] });
+    if (r.code === 0) return { kind: 'landed' };
+    const refused = /^!\t.*?\t(.*)$/m.exec(r.out)?.[1];
+    // No answer about the branch: the remote was not reached, and this is tried again.
+    if (refused === undefined) throw new GitError('push', r.code, r.err.trim());
+    if (/^\[rejected\]|cannot lock ref|failed to update ref|stale info/.test(refused)) return { kind: 'moved' };
+    const said = lines(r.err).filter((l) => l.startsWith('remote:')).join('\n');
+    return this.blocked('refused', { remote, why: [refused, said].filter(Boolean).join('\n') });
+  }
+
+  /** The working tree that has the branch checked out, if one has. */
+  private async checkedOutAt(branch: string): Promise<string | undefined> {
+    const trees = (await this.project(['worktree', 'list', '--porcelain'])).out.split('\n\n');
+    const tree = trees.find((t) => lines(t).includes(`branch refs/heads/${branch}`));
+    return tree ? /^worktree (.+)$/m.exec(tree)?.[1] : undefined;
+  }
+
+  /** Forward the branch where the person has it checked out: only over a tree without changes, and only forward. */
+  private async forwardTree(dir: string, sha: string, branch: string): Promise<{ kind: 'landed' } | { kind: 'moved' } | { kind: 'blocked'; note: string }> {
+    const { ws } = this.o;
+    if (!(await ws.stat(dir)).dir) return this.blocked('gone', { dir });
+    const status = await gitIn(ws, dir, ['status', '--porcelain', '--untracked-files=no']);
+    if (status.out.trim()) return this.blocked('dirty', { dir });
+    await this.project(['fetch', '-q', ...FETCH, this.dir('main'), `+refs/iterate/landing:${this.base}/landing`]);
+    const r = await gitIn(ws, dir, ['merge', '-q', '--ff-only', '--no-verify', '--no-stat', '--no-autostash', `${this.base}/landing`], { codes: [0, 1, 128], timeoutMs: COPY_MS });
+    const at = (await this.project(['rev-parse', `refs/heads/${branch}`])).out.trim();
+    if (r.code === 0 && at === sha) return { kind: 'landed' };
+    if (/fast-forward/i.test(r.err)) return { kind: 'moved' };
+    return this.blocked('forward', { why: r.err.trim() });
+  }
+
+  // ── the end ──
+
+  /** The copies and pages on the project's machine, and the refs in the project. */
+  async remove(): Promise<void> {
+    if (!/\/\.fleetherd\/iterate\/[a-z0-9]{6}$/.test(this.o.home)) throw new Error(`refusing to delete ${this.o.home}`);
+    for (const name of COPIES) {
+      await this.settle(name);
+      await this.endStrays(name);
+    }
+    await this.sh('rm -rf "$1"', [this.o.home], { what: `${this.o.home} could not be deleted`, timeoutMs: COPY_MS });
+    const refs = lines((await this.project(['for-each-ref', '--format=%(refname)', `${this.base}/`], { codes: [0, 128] })).out);
+    if (refs.length) await this.project(['update-ref', '--stdin'], { stdin: refs.map((r) => `delete ${r}\n`).join('') });
+  }
+}
+
+/** Only the refs named: no tags, no pruning, no FETCH_HEAD, whatever the person's configuration adds. */
+const FETCH = ['--no-tags', '--no-write-fetch-head', '--no-prune', '--no-prune-tags', '--no-recurse-submodules'];
+
+function outputOf(r: BashRunResult): string {
+  const tail = scrub(r.tail.trim()).slice(-CHECK_TAIL);
+  return r.timedOut ? `(stopped after ${COMMAND_MS / 60_000} minutes)\n${tail}` : tail || `exit ${r.exitCode}`;
+}

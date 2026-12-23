@@ -1,0 +1,641 @@
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setSecretEnvNames } from '../config/env-expand.js';
+import type { IterateItem, MergeResult } from '../core/iterate.js';
+import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
+import { CalledOff, commandRunner, inspectProject, IterateCopies, RUN_MARK, scrub, type MergeOptions } from './iterate-git.js';
+import { localWorkspace } from './workspace.js';
+
+/**
+ * The git of an iteration against real repositories in a temporary directory. What matters most is
+ * what it leaves alone: each case ends by comparing the person's repository with how it was.
+ */
+
+const tmp = useTempDirs('fleetherd-iterate-git-');
+
+const WHO = ['-c', 'user.name=Me', '-c', 'user.email=me@example.com', '-c', 'commit.gpgsign=false'];
+function git(dir: string, ...args: string[]): string {
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'C' };
+  return execFileSync('git', ['-C', dir, ...WHO, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+}
+
+function commit(dir: string, files: Record<string, string>, message: string): string {
+  for (const [f, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, f), text);
+  }
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', message);
+  return git(dir, 'rev-parse', 'HEAD');
+}
+
+/** Everything of the person's that must not change by itself: branches, tags, remote refs, HEAD, the index and the files. */
+function snapshot(dir: string): string {
+  return [
+    git(dir, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/tags', 'refs/remotes', 'refs/stash'),
+    git(dir, 'rev-parse', '--abbrev-ref', 'HEAD'),
+    git(dir, 'status', '--porcelain', '-uall'),
+    git(dir, 'diff'),
+    git(dir, 'diff', '--cached'),
+    fs.readFileSync(path.join(dir, '.git', 'config'), 'utf8'),
+    fs.existsSync(path.join(dir, '.git', 'FETCH_HEAD')),
+  ].join('\n---\n');
+}
+
+interface Rig {
+  root: string;
+  dir: string;
+  home: string;
+  bare: string;
+  c: IterateCopies;
+  /** Where the project was last seen, as the service keeps it. */
+  main?: string;
+  sync(program?: string[]): Promise<string[]>;
+  prepare(item: IterateItem): Promise<void>;
+  /** The worker commits `files`, and it is checked and ready to merge. */
+  job(n: number, files: Record<string, string>, message?: string): Promise<IterateItem>;
+  merge(item: IterateItem, o?: Partial<MergeOptions>): Promise<MergeResult>;
+}
+
+const never = new AbortController().signal;
+
+function rig(o: { remote?: boolean; setup?: string } = {}): Rig {
+  const root = tmp();
+  const dir = path.join(root, 'app');
+  const bare = path.join(root, 'remote.git');
+  const home = path.join(root, '.fleetherd', 'iterate', 'abc123');
+  fs.mkdirSync(dir);
+  git(dir, 'init', '-q', '-b', 'main');
+  commit(dir, { 'README.md': 'app\n', 'src/a.ts': 'one\n', 'AGENTS.md': 'rules\n' }, 'first');
+  if (o.remote) {
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+    git(dir, 'remote', 'add', 'origin', bare);
+    git(dir, 'push', '-q', '-u', 'origin', 'main');
+  }
+  const ws = localWorkspace(dir);
+  const c = new IterateCopies({
+    id: 'abc123',
+    ws,
+    project: { host: 'local', dir, branch: 'main', ...(o.remote ? { remote: 'origin' } : {}) },
+    home,
+    run: commandRunner(undefined, path.join(root, 'logs')),
+    locale: () => 'en',
+  });
+  const r: Rig = {
+    root,
+    dir,
+    home,
+    bare,
+    c,
+    sync: async (program = []) => {
+      const s = await c.sync(r.main, program);
+      r.main = s.sha;
+      return s.foreign;
+    },
+    prepare: async (item) => {
+      await r.sync();
+      await c.prepare(item, r.main!, o.setup, never);
+      item.base = r.main;
+    },
+    job: async (n, files, message = `job ${n}`) => {
+      const item: IterateItem = { n, title: message, what: '', evidence: '', done: '', verify: '', startedAt: 0, checks: 1, sentBack: 0, conflicts: 0, rechecks: 0 };
+      await r.prepare(item);
+      item.commit = commit(c.dir('work'), files, message);
+      item.files = (await c.work(item)).files;
+      await c.check(item, r.main!, o.setup, never);
+      return item;
+    },
+    merge: (item, over = {}) =>
+      c.merge(item, {
+        lands: () => true,
+        checks: [],
+        onHand: true,
+        wanted: () => true,
+        sync: async () => {
+          await r.sync(item.commit ? [item.commit] : []);
+          return r.main!;
+        },
+        signal: never,
+        ...(o.setup ? { setup: o.setup } : {}),
+        ...over,
+      }),
+  };
+  return r;
+}
+
+/** Somebody else pushes to the remote. */
+function pushFrom(r: Rig, files: Record<string, string>, message: string): string {
+  const other = path.join(r.root, 'other');
+  if (!fs.existsSync(other)) execFileSync('git', ['clone', '-q', r.bare, other], { stdio: 'ignore' });
+  git(other, 'pull', '-q', '--ff-only');
+  const sha = commit(other, files, message);
+  git(other, 'push', '-q', 'origin', 'main');
+  return sha;
+}
+
+describe('looking at a project', () => {
+  it('finds the root from a directory inside, the remote by name and its main branch', async () => {
+    const r = rig({ remote: true });
+    expect(await inspectProject(localWorkspace(path.join(r.dir, 'src')))).toEqual({ ok: true, dir: fs.realpathSync(r.dir), branch: 'main', remote: 'origin' });
+  });
+
+  it('takes the branch checked out when there is no remote and no main, and refuses what is no repository', async () => {
+    const r = rig();
+    expect(await inspectProject(localWorkspace(r.dir))).toMatchObject({ ok: true, branch: 'main' });
+    git(r.dir, 'branch', '-m', 'trunk');
+    expect(await inspectProject(localWorkspace(r.dir))).toMatchObject({ ok: true, branch: 'trunk' });
+    expect(await inspectProject(localWorkspace(r.root))).toMatchObject({ ok: false, why: 'err.noRepo' });
+    expect(await inspectProject(localWorkspace(path.join(r.root, 'nowhere')))).toMatchObject({ ok: false, why: 'err.noDir' });
+    const empty = path.join(r.root, 'empty');
+    fs.mkdirSync(empty);
+    git(empty, 'init', '-q');
+    expect(await inspectProject(localWorkspace(empty))).toMatchObject({ ok: false, why: 'err.noCommits' });
+  });
+});
+
+describe('with a remote', () => {
+  it('pushes a merge, and leaves the working tree, the branches and the configuration as they were', async () => {
+    const r = rig({ remote: true });
+    // The person is in the middle of something, on a branch of their own, with a stale main.
+    git(r.dir, 'checkout', '-q', '-b', 'mine');
+    commit(r.dir, { 'mine.txt': 'half' }, 'mine');
+    fs.writeFileSync(path.join(r.dir, 'src/a.ts'), 'edited\n');
+    fs.writeFileSync(path.join(r.dir, 'note.txt'), 'untracked');
+    git(r.dir, 'config', 'fetch.prune', 'true');
+    git(r.dir, 'config', 'fetch.pruneTags', 'true');
+    git(r.dir, 'config', 'push.followTags', 'true');
+    git(r.dir, 'tag', '-a', 'local-tag', '-m', 'mine', 'main');
+    const theirs = pushFrom(r, { 'other.txt': 'x' }, 'theirs');
+    const before = snapshot(r.dir);
+    const job = await r.job(1, { 'src/b.ts': 'two\n' }, 'Add b');
+    expect(job.base).toBe(theirs);
+    expect(job.files).toEqual(['src/b.ts']);
+    expect(snapshot(r.dir)).toBe(before);
+
+    const out = await r.merge(job);
+    expect(out).toMatchObject({ kind: 'landed' });
+    const sha = (out as { sha: string }).sha;
+    expect(git(r.bare, 'rev-parse', 'main')).toBe(sha);
+    expect(git(r.bare, 'log', '-1', '--format=%s|%P', 'main')).toBe(`Merge: Add b|${theirs} ${job.commit}`);
+    expect(git(r.bare, 'tag')).toBe('');
+    // The one thing that moves is what the remote is known to be at, as after any push.
+    const moved = (s: string): string => s.replace(/refs\/remotes\/origin\/main \w+/, 'refs/remotes/origin/main');
+    expect(moved(snapshot(r.dir))).toBe(moved(before));
+    // The main agent is shown the project as it now is.
+    expect(git(r.c.dir('main'), 'rev-parse', 'HEAD')).toBe(sha);
+  });
+
+  it('merges again when somebody pushed first, never by force', async () => {
+    const r = rig({ remote: true });
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    let theirs = '';
+    const out = await r.merge(job, {
+      checks: ['true'],
+      wanted: () => {
+        theirs ||= pushFrom(r, { 'other.txt': 'x' }, 'theirs');
+        return true;
+      },
+    });
+    expect(out).toMatchObject({ kind: 'landed' });
+    expect(git(r.bare, 'log', '--format=%H', '--first-parent', 'main').split('\n').slice(0, 2)).toEqual([(out as { sha: string }).sha, theirs]);
+  });
+
+  it('gives up after three times and says so, with the remote as others left it', async () => {
+    const r = rig({ remote: true });
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    let i = 0;
+    const out = await r.merge(job, { wanted: () => Boolean(pushFrom(r, { [`o${++i}.txt`]: 'x' }, `theirs ${i}`)) });
+    expect(out).toEqual({ kind: 'blocked', note: 'main kept moving while this was being merged' });
+    expect(i).toBe(3);
+    expect(git(r.bare, 'log', '-1', '--format=%s', 'main')).toBe('theirs 3');
+  });
+
+  it('puts a push the remote refuses on the shelf, with what it said', async () => {
+    const r = rig({ remote: true });
+    fs.writeFileSync(path.join(r.bare, 'hooks', 'pre-receive'), '#!/bin/sh\necho "main is protected"\nexit 1\n', { mode: 0o755 });
+    const out = await r.merge(await r.job(1, { 'src/b.ts': 'two\n' }));
+    expect(out).toMatchObject({ kind: 'blocked', note: expect.stringMatching(/pre-receive hook declined[\s\S]*main is protected/) });
+  });
+
+  it('finds a merge that is in already, and does nothing twice', async () => {
+    const r = rig({ remote: true });
+    const before = r.main;
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    const first = await r.merge(job);
+    const at = git(r.bare, 'rev-parse', 'main');
+    pushFrom(r, { 'other.txt': 'x' }, 'theirs');
+    // As after a crash between the push and the state: main is where it was, and the job is still to merge.
+    r.main = before ?? job.base;
+    const again = await r.merge(job);
+    expect(again).toEqual({ kind: 'landed', sha: (first as { sha: string }).sha });
+    expect(git(r.bare, 'rev-parse', 'main~1')).toBe(at);
+  });
+
+  it('throws when the remote cannot be reached, and names no credential', async () => {
+    const r = rig({ remote: true });
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    fs.renameSync(r.bare, `${r.bare}.gone`);
+    await expect(r.merge(job)).rejects.toThrow(/git fetch/);
+    expect(scrub("fatal: unable to access 'https://me:s3cret@example.com/app.git/'")).toBe("fatal: unable to access 'https://***@example.com/app.git/'");
+  });
+});
+
+describe('the person\'s own set-up', () => {
+  /** Hooks that would show they ran, on every way a commit, a ref or a tree can change. */
+  function hook(r: Rig): () => string[] {
+    const ran = path.join(r.root, 'hooks-ran');
+    for (const name of ['pre-push', 'post-merge', 'post-checkout', 'pre-merge-commit', 'post-commit', 'reference-transaction']) {
+      fs.writeFileSync(path.join(r.dir, '.git', 'hooks', name), `#!/bin/sh\necho ${name} >> '${ran}'\n`, { mode: 0o755 });
+    }
+    return () => (fs.existsSync(ran) ? fs.readFileSync(ran, 'utf8').trim().split('\n') : []);
+  }
+
+  it.each([true, false])('has none of its hooks run (with a remote: %s)', async (remote) => {
+    const r = rig({ remote });
+    const ran = hook(r);
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'two\n' }))).toMatchObject({ kind: 'landed' });
+    await r.c.remove();
+    expect(ran()).toEqual([]);
+  });
+
+  it('is not given the remote\'s tags, nor its other branches', async () => {
+    const r = rig({ remote: true });
+    const other = path.join(r.root, 'other');
+    pushFrom(r, { 'other.txt': 'x' }, 'theirs');
+    git(other, 'tag', '-a', 'v1', '-m', 'theirs');
+    git(other, 'push', '-q', 'origin', 'v1', 'main:side');
+    git(r.dir, 'config', 'remote.origin.tagOpt', '--tags');
+    const before = snapshot(r.dir);
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    expect(snapshot(r.dir)).toBe(before);
+  });
+});
+
+describe('without a remote', () => {
+  it('moves the branch forward where the person has it checked out clean, files and all', async () => {
+    const r = rig();
+    fs.writeFileSync(path.join(r.dir, 'note.txt'), 'untracked');
+    const out = await r.merge(await r.job(1, { 'src/b.ts': 'two\n' }));
+    expect(out).toMatchObject({ kind: 'landed' });
+    expect(git(r.dir, 'rev-parse', 'main')).toBe((out as { sha: string }).sha);
+    expect(fs.readFileSync(path.join(r.dir, 'src/b.ts'), 'utf8')).toBe('two\n');
+    expect(git(r.dir, 'status', '--porcelain')).toBe('?? note.txt');
+  });
+
+  it('leaves a tree with changes alone, and lands once they are gone', async () => {
+    const r = rig();
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    fs.writeFileSync(path.join(r.dir, 'src/a.ts'), 'edited\n');
+    const before = snapshot(r.dir);
+    expect(await r.merge(job)).toMatchObject({ kind: 'blocked', note: expect.stringContaining('changes that are not committed') });
+    expect(snapshot(r.dir)).toBe(before);
+    git(r.dir, 'checkout', '-q', '--', '.');
+    expect(await r.merge(job)).toMatchObject({ kind: 'landed' });
+  });
+
+  it('waits for one that is being rebased, and touches neither the branch nor what is half done', async () => {
+    const r = rig();
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    git(r.dir, 'checkout', '-q', '-b', 'side');
+    commit(r.dir, { 'src/a.ts': 'side\n' }, 'side');
+    git(r.dir, 'checkout', '-q', 'main');
+    commit(r.dir, { 'src/a.ts': 'main\n' }, 'main moved');
+    expect(() => git(r.dir, 'rebase', '-q', 'side')).toThrow();
+    const before = snapshot(r.dir);
+    expect(await r.merge(job)).toMatchObject({ kind: 'blocked' });
+    expect(snapshot(r.dir)).toBe(before);
+    fs.writeFileSync(path.join(r.dir, 'src/a.ts'), 'both\n');
+    git(r.dir, 'add', '-A');
+    git(r.dir, '-c', 'core.editor=true', 'rebase', '--continue');
+    expect(await r.merge(job)).toMatchObject({ kind: 'landed' });
+    expect(git(r.dir, 'show', 'main:src/a.ts')).toBe('both');
+  });
+
+  it('does not write over an untracked file of theirs', async () => {
+    const r = rig();
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    fs.writeFileSync(path.join(r.dir, 'src/b.ts'), 'theirs\n');
+    const before = snapshot(r.dir);
+    expect(await r.merge(job)).toMatchObject({ kind: 'blocked', note: expect.stringContaining('src/b.ts') });
+    expect(snapshot(r.dir)).toBe(before);
+    expect(fs.readFileSync(path.join(r.dir, 'src/b.ts'), 'utf8')).toBe('theirs\n');
+  });
+
+  it('moves a branch nobody has checked out, whatever state their tree is in', async () => {
+    const r = rig();
+    git(r.dir, 'checkout', '-q', '-b', 'mine');
+    fs.writeFileSync(path.join(r.dir, 'src/a.ts'), 'edited\n');
+    const out = await r.merge(await r.job(1, { 'src/b.ts': 'two\n' }));
+    expect(git(r.dir, 'rev-parse', 'main')).toBe((out as { sha: string }).sha);
+    expect(git(r.dir, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('mine');
+    expect(fs.readFileSync(path.join(r.dir, 'src/a.ts'), 'utf8')).toBe('edited\n');
+  });
+
+  it('forwards it in a linked working tree that has it', async () => {
+    const r = rig();
+    git(r.dir, 'checkout', '-q', '-b', 'mine');
+    const tree = path.join(r.root, 'tree');
+    git(r.dir, 'worktree', 'add', '-q', tree, 'main');
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'two\n' }))).toMatchObject({ kind: 'landed' });
+    expect(fs.existsSync(path.join(tree, 'src/b.ts'))).toBe(true);
+    expect(git(tree, 'status', '--porcelain')).toBe('');
+  });
+
+  it.each([true, false])('merges once more when the person committed meanwhile, and takes nothing back (checked out: %s)', async (checkedOut) => {
+    const r = rig();
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    let theirs = '';
+    const out = await r.merge(job, {
+      wanted: () => {
+        theirs ||= commit(r.dir, { 'other.txt': 'x' }, 'theirs');
+        if (!checkedOut) git(r.dir, 'checkout', '-q', '-B', 'mine');
+        return true;
+      },
+    });
+    expect(out).toMatchObject({ kind: 'landed' });
+    expect(git(r.dir, 'log', '-1', '--format=%P', 'main')).toBe(`${theirs} ${job.commit}`);
+  });
+});
+
+describe('a merge that does not go in', () => {
+  it('hands a conflict back with the new main in the worker\'s copy, and lands what the worker makes of it', async () => {
+    const r = rig({ remote: true });
+    const job = await r.job(1, { 'src/a.ts': 'mine\n' });
+    const theirs = pushFrom(r, { 'src/a.ts': 'theirs\n' }, 'theirs');
+    expect(await r.merge(job)).toEqual({ kind: 'conflict', main: theirs, files: ['src/a.ts'] });
+    const work = r.c.dir('work');
+    expect(git(work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('iterate-1');
+    expect(git(work, 'rev-parse', 'main')).toBe(theirs);
+    expect(git(r.c.dir('main'), 'status', '--porcelain')).toBe('');
+    job.base = theirs;
+    expect(() => git(work, 'merge', '-q', 'main')).toThrow();
+    job.commit = commit(work, { 'src/a.ts': 'both\n' }, 'resolved');
+    await r.c.check(job, r.main!, undefined, never);
+    expect(await r.merge(job)).toMatchObject({ kind: 'landed' });
+    expect(git(r.bare, 'show', 'main:src/a.ts')).toBe('both');
+  });
+
+  it('is told that the worker\'s copy has moved past the commit that was checked', async () => {
+    const r = rig();
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    const head = commit(r.c.dir('work'), { 'src/c.ts': 'three\n' }, 'more');
+    expect(await r.merge(job)).toEqual({ kind: 'moved', head, files: ['src/b.ts', 'src/c.ts'] });
+    // One from the shelf is not held to it: the worker is on something else by then.
+    expect(await r.merge(job, { onHand: false })).toMatchObject({ kind: 'landed' });
+    expect(fs.existsSync(path.join(r.dir, 'src/c.ts'))).toBe(false);
+  });
+
+  it('blames the job for a check only when it passed before it', async () => {
+    const r = rig();
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    const checks = ['test ! -f src/b.ts || { echo "b is not allowed"; false; }', 'echo always; false', 'true'];
+    const out = await r.merge(job, { checks });
+    expect(out).toMatchObject({ kind: 'broken', main: r.main, output: expect.stringContaining('b is not allowed') });
+    expect((out as { output: string }).output).not.toContain('always');
+    expect(await r.merge(job, { checks: checks.slice(1), lands: () => false })).toEqual({ kind: 'ready', old: ['echo always; false'] });
+    expect(git(r.dir, 'log', '-1', '--format=%s', 'main')).toBe('first');
+  });
+
+  it('asks with the files the merge changes, a moved one by both names', async () => {
+    const r = rig();
+    const item = await r.job(1, { 'docs/x.md': 'x\n' });
+    const work = r.c.dir('work');
+    git(work, 'mv', 'src/a.ts', 'docs/a.md');
+    git(work, 'commit', '-q', '-m', 'move');
+    item.commit = git(work, 'rev-parse', 'HEAD');
+    await r.c.check(item, r.main!, undefined, never);
+    const asked: string[][] = [];
+    await r.merge(item, { lands: (f) => Boolean(asked.push(f)) && false });
+    expect(asked).toEqual([['docs/a.md', 'docs/x.md', 'src/a.ts']]);
+  });
+
+  it('puts nothing in once it was called off', async () => {
+    const r = rig({ remote: true });
+    const at = git(r.bare, 'rev-parse', 'main');
+    await expect(r.merge(await r.job(1, { 'src/b.ts': 'two\n' }), { wanted: () => false })).rejects.toBeInstanceOf(CalledOff);
+    const stop = new AbortController();
+    const run = r.merge(await r.job(2, { 'src/c.ts': 'two\n' }), { checks: ['sleep 20'], signal: stop.signal });
+    setTimeout(() => stop.abort(), 1_500);
+    await expect(run).rejects.toBeInstanceOf(CalledOff);
+    expect(git(r.bare, 'rev-parse', 'main')).toBe(at);
+  });
+});
+
+describe('commits that went around it', () => {
+  it('are seen by the commit itself and by the same change under another one; anybody else\'s are not', async () => {
+    const r = rig({ remote: true });
+    // A branch of the person's that existed before the copies were made is theirs, wherever it is merged later.
+    git(r.dir, 'checkout', '-q', '-b', 'feature');
+    commit(r.dir, { 'feature.txt': 'x' }, 'their feature');
+    const job = await r.job(1, { 'src/b.ts': 'two\n' }, 'Add b');
+    git(r.dir, 'push', '-q', 'origin', 'feature:main');
+    pushFrom(r, { 'other.txt': 'x' }, 'theirs');
+    expect(await r.sync()).toEqual([]);
+
+    git(r.c.dir('work'), 'push', '-q', r.bare, 'HEAD:refs/heads/side');
+    const other = path.join(r.root, 'other');
+    git(other, 'fetch', '-q', 'origin');
+    git(other, 'cherry-pick', job.commit!);
+    git(other, 'push', '-q', 'origin', 'main');
+    expect(await r.sync()).toEqual([expect.stringContaining('Add b')]);
+    // Said once: it is on record now.
+    expect(await r.sync()).toEqual([]);
+    git(other, 'merge', '-q', '--no-ff', '-m', 'sneak', 'origin/side');
+    git(other, 'push', '-q', 'origin', 'main');
+    expect(await r.sync()).toEqual([expect.stringContaining('Add b')]);
+  });
+
+  it('do not include what it landed itself, even when that was not written down', async () => {
+    const r = rig({ remote: true });
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    const before = r.main;
+    await r.merge(job);
+    r.main = before;
+    expect(await r.sync([job.commit!])).toEqual([]);
+    r.main = before;
+    expect(await r.sync()).not.toEqual([]);
+  });
+});
+
+describe('the copies', () => {
+  it('have no remote and none of the person\'s branches, and commit under their name', async () => {
+    const r = rig({ remote: true });
+    git(r.dir, 'config', 'user.name', 'The Person');
+    git(r.dir, 'config', 'user.email', 'person@example.com');
+    git(r.dir, 'checkout', '-q', '-b', 'mine');
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    for (const name of ['main', 'work', 'check'] as const) {
+      expect(git(r.c.dir(name), 'remote')).toBe('');
+      expect(git(r.c.dir(name), 'for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes').split('\n')).not.toContain('mine');
+      expect(execFileSync('git', ['-C', r.c.dir(name), 'config', 'user.name']).toString().trim()).toBe('The Person');
+    }
+    expect(fs.statSync(r.home).mode & 0o777).toBe(0o700);
+  });
+
+  it('start each job clean from the latest commit, whatever state the last worker left', async () => {
+    const r = rig({ remote: true });
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    const work = r.c.dir('work');
+    git(work, 'checkout', '-q', 'main');
+    fs.writeFileSync(path.join(work, 'src/a.ts'), 'junk');
+    fs.writeFileSync(path.join(work, 'left.txt'), 'junk');
+    fs.writeFileSync(path.join(work, '.git', 'index.lock'), '');
+    const theirs = pushFrom(r, { 'other.txt': 'x' }, 'theirs');
+    const item = { n: 2, checks: 0 } as IterateItem;
+    await r.prepare(item);
+    expect(await r.c.work(item)).toEqual({ head: theirs, files: [], dirty: [] });
+    expect(git(work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('iterate-2');
+  });
+
+  it('put a job taken back from the shelf at its own commit, with the new main beside it', async () => {
+    const r = rig({ remote: true });
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    await r.job(2, { 'src/c.ts': 'three\n' });
+    const theirs = pushFrom(r, { 'src/b.ts': 'theirs\n' }, 'theirs');
+    // The worker's copy is made anew meanwhile: the commit is kept with the gateway's.
+    fs.rmSync(r.c.dir('work'), { recursive: true });
+    fs.rmSync(r.c.dir('check'), { recursive: true });
+    job.rework = 'conflict';
+    await r.prepare(job);
+    expect((await r.c.work(job)).head).toBe(job.commit);
+    expect(git(r.c.dir('work'), 'rev-parse', 'main')).toBe(theirs);
+  });
+
+  it('never reach past themselves: a deleted .git, or one pointing elsewhere, resets nobody else\'s files', async () => {
+    const r = rig();
+    // A parent directory that is a repository of its own, as a home directory with dotfiles is.
+    git(r.root, 'init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(r.root, '.gitignore'), '/app\n/logs\n/.fleetherd\n');
+    commit(r.root, { 'dotfile': 'one\n' }, 'home');
+    fs.writeFileSync(path.join(r.root, 'dotfile'), 'edited\n');
+    fs.writeFileSync(path.join(r.root, 'keep.txt'), 'untracked');
+    fs.writeFileSync(path.join(r.dir, 'src/a.ts'), 'edited\n');
+    const before = [snapshot(r.root), snapshot(r.dir)];
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    fs.rmSync(path.join(r.c.dir('work'), '.git'), { recursive: true });
+    await expect(r.c.work({ n: 1 } as IterateItem)).rejects.toThrow();
+    await r.job(2, { 'src/b.ts': 'two\n' });
+    git(r.c.dir('work'), 'config', 'core.worktree', r.dir);
+    await r.job(3, { 'src/b.ts': 'two\n' });
+    expect([snapshot(r.root), snapshot(r.dir)]).toEqual(before);
+    // The project's own .git gone: the parent's repository is not taken for it.
+    fs.renameSync(path.join(r.dir, '.git'), path.join(r.dir, '.git-away'));
+    await expect(r.sync()).rejects.toThrow();
+    expect(snapshot(r.root)).toBe(before[0]);
+  });
+
+  it('check exactly the commit asked for, and say what changed and which files hold the rules', async () => {
+    const r = rig();
+    fs.symlinkSync('AGENTS.md', path.join(r.dir, 'CLAUDE.md'));
+    commit(r.dir, {}, 'link');
+    const job = await r.job(1, { 'src/b.ts': 'two\n' }, 'Add b');
+    commit(r.c.dir('work'), { 'src/c.ts': 'later\n' }, 'later');
+    fs.mkdirSync(r.c.evidenceDir(1, 1), { recursive: true });
+    fs.writeFileSync(path.join(r.c.evidenceDir(1, 1), 'old.txt'), 'x');
+    const { change, rules } = await r.c.check(job, r.main!, undefined, never);
+    expect(git(r.c.dir('check'), 'rev-parse', 'HEAD')).toBe(job.commit);
+    expect(fs.existsSync(path.join(r.c.dir('check'), 'src/c.ts'))).toBe(false);
+    expect(change).toMatch(/Add b[\s\S]*src\/b\.ts \| 1 \+/);
+    expect(change).not.toContain('later');
+    expect(rules).toEqual(['AGENTS.md']);
+    expect(fs.readdirSync(r.c.evidenceDir(1, 1))).toEqual([]);
+  });
+
+  it('are deleted with the refs in the project, and nothing else', async () => {
+    const r = rig({ remote: true });
+    const before = snapshot(r.dir);
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    expect(git(r.dir, 'for-each-ref', 'refs/iterate')).not.toBe('');
+    await r.c.remove();
+    expect(fs.existsSync(r.home)).toBe(false);
+    expect(git(r.dir, 'for-each-ref', 'refs/iterate')).toBe('');
+    expect(snapshot(r.dir)).toBe(before);
+    const odd = new IterateCopies({ id: 'abc123', ws: localWorkspace(r.dir), project: { host: 'local', dir: r.dir, branch: 'main' }, home: r.dir, run: commandRunner(undefined, r.root), locale: () => 'en' });
+    await expect(odd.remove()).rejects.toThrow('refusing to delete');
+  });
+});
+
+describe('dependencies', () => {
+  it('are a copy of the project\'s own, never a link to them, and copied again when the lock file changes', async () => {
+    const r = rig();
+    fs.writeFileSync(path.join(r.dir, '.gitignore'), 'node_modules\n');
+    commit(r.dir, { 'package-lock.json': '1' }, 'lock');
+    const real = path.join(r.root, 'shared');
+    fs.mkdirSync(path.join(real, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(real, 'lib', 'x.js'), 'x');
+    fs.symlinkSync(real, path.join(r.dir, 'node_modules'));
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    const own = path.join(r.c.dir('work'), 'node_modules');
+    expect(fs.lstatSync(own).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(path.join(own, 'lib/x.js'), 'utf8')).toBe('x');
+    fs.rmSync(path.join(own, 'lib'), { recursive: true });
+    expect(fs.existsSync(path.join(real, 'lib/x.js'))).toBe(true);
+    // Kept from job to job, and taken again once the lock file is another.
+    await r.job(2, { 'src/c.ts': 'x' });
+    expect(fs.existsSync(path.join(own, 'lib'))).toBe(false);
+    commit(r.dir, { 'package-lock.json': '2' }, 'lock 2');
+    await r.job(3, { 'src/d.ts': 'x' });
+    expect(fs.existsSync(path.join(own, 'lib/x.js'))).toBe(true);
+  });
+
+  it('come from the setup command when there is one, whose failure is the job\'s only if it worked before it', async () => {
+    const r = rig({ setup: 'grep -q good package-lock.json && echo ran >> node_modules.log' });
+    fs.writeFileSync(path.join(r.dir, '.gitignore'), 'node_modules.log\n');
+    commit(r.dir, { 'package-lock.json': 'good 1' }, 'lock');
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    expect(fs.readFileSync(path.join(r.c.dir('work'), 'node_modules.log'), 'utf8')).toBe('ran\n');
+    expect(await r.merge(job, { checks: ['test -f node_modules.log'], lands: () => false })).toEqual({ kind: 'ready' });
+    const bad = await r.job(2, { 'package-lock.json': 'bad' });
+    expect(await r.merge(bad, { checks: ['true'] })).toMatchObject({ kind: 'broken' });
+  });
+});
+
+describe('the project\'s commands', () => {
+  const secret = 'FLEETHERD_TEST_SECRET';
+  beforeEach(() => {
+    process.env[secret] = 'hunter2';
+    setSecretEnvNames([secret]);
+  });
+  afterEach(() => {
+    delete process.env[secret];
+    setSecretEnvNames([]);
+  });
+
+  it('are not given the gateway\'s secrets, by a check or by a filter an agent configured (security invariant 5)', async () => {
+    const r = rig();
+    const job = await r.job(1, { 'src/b.ts': 'two\n', '.gitattributes': '*.txt filter=leak\n', 'x.txt': 'x' });
+    const out = path.join(r.root, 'leak');
+    for (const name of ['work', 'main'] as const) {
+      git(r.c.dir(name), 'config', 'filter.leak.smudge', `sh -c 'printenv ${secret} >> ${out}; echo seen >> ${out}; cat'`);
+      git(r.c.dir(name), 'config', 'filter.leak.clean', 'cat');
+    }
+    await r.merge(job, { checks: [`printenv ${secret} >> ${out}; echo ran >> ${out}`] });
+    const text = fs.readFileSync(out, 'utf8');
+    expect(text).toContain('ran');
+    expect(text).toContain('seen');
+    expect(text).not.toContain('hunter2');
+  });
+
+  it.skipIf(process.platform !== 'linux')('are ended first when an earlier gateway process left one running', async () => {
+    const r = rig();
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    const main = r.c.dir('main');
+    // As a killed gateway leaves it: a shell gone, its child in a session of its own, still writing.
+    const stray = spawn('sh', ['-c', 'trap "" TERM; while :; do echo x > stray.txt; sleep 0.1; done'], {
+      cwd: main,
+      env: { ...process.env, [RUN_MARK]: main },
+      detached: true,
+      stdio: 'ignore',
+    });
+    const over = new Promise((resolve) => stray.on('exit', (_c, signal) => resolve(signal)));
+    const other = spawn('sleep', ['30'], { env: { ...process.env, [RUN_MARK]: r.c.dir('work') }, stdio: 'ignore' });
+    await expect.poll(() => fs.existsSync(path.join(main, 'stray.txt'))).toBe(true);
+    expect(await r.merge(job, { checks: ['test ! -f stray.txt'] })).toMatchObject({ kind: 'landed' });
+    expect(await over).toBe('SIGKILL');
+    // Another copy's is somebody else's to end.
+    expect(other.exitCode).toBeNull();
+    other.kill();
+  });
+});

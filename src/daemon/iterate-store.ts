@@ -1,0 +1,364 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import type { IterateRecord, Iteration } from '../core/iterate.js';
+
+/**
+ * Iterations on disk: `<configDir>/iterate/<id>.json`, one file each so that a damaged one costs
+ * only itself, and beside it `<id>/` with the log (`log.jsonl`), the evidence and the command logs.
+ *
+ * 0600 and written atomically, like schedules.json: the state holds commands the gateway runs. A
+ * file that cannot be read is set aside under another name and reported, never repaired; one that
+ * only has something this version does not know (a gateway that was rolled back) stays where it is.
+ */
+
+const ID = /^[a-z0-9]{6}$/;
+
+const AddressSchema = z.object({ channel: z.string().min(1), thread: z.string().min(1).optional() }).strict();
+const RoleDefaultShape = { agent: z.string().min(1), model: z.string().min(1).optional(), effort: z.string().min(1).optional() };
+const RoleChoiceSchema = z.discriminatedUnion('follow', [
+  z.object({ follow: z.literal(true) }).strict(),
+  z.object({ follow: z.literal(false), ...RoleDefaultShape }).strict(),
+]);
+const EvidenceSchema = z.object({ file: z.string(), name: z.string(), size: z.number() }).strict();
+const VerdictSchema = z
+  .object({ commit: z.string(), verdict: z.enum(['pass', 'redo', 'drop']), reason: z.string(), evidence: z.array(EvidenceSchema), at: z.number() })
+  .strict();
+
+const ItemSchema = z
+  .object({
+    n: z.number().int().positive(),
+    title: z.string(),
+    what: z.string(),
+    evidence: z.string(),
+    done: z.string(),
+    verify: z.string(),
+    startedAt: z.number(),
+    base: z.string().optional(),
+    commit: z.string().optional(),
+    files: z.array(z.string()).optional(),
+    verdict: VerdictSchema.optional(),
+    checks: z.number().int(),
+    sentBack: z.number().int(),
+    conflicts: z.number().int(),
+    rechecks: z.number().int(),
+    note: z.string().optional(),
+    redo: z.string().optional(),
+    oldFailures: z.array(z.string()).optional(),
+    accepted: z.literal(true).optional(),
+    rework: z.enum(['conflict', 'broken']).optional(),
+    shelf: z.enum(['waiting', 'accepted', 'blocked', 'rework']).optional(),
+    doneAt: z.number().optional(),
+  })
+  .strict();
+
+const RecordSchema = z
+  .object({
+    key: z.string().min(1),
+    at: z.number(),
+    outcome: z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'none']),
+    title: z.string(),
+    note: z.string().optional(),
+    commit: z.string().optional(),
+    landed: z.string().optional(),
+    sentBack: z.number().int().optional(),
+    evidence: z.array(EvidenceSchema).optional(),
+  })
+  .strict();
+
+const HandNextSchema = z
+  .object({ kind: z.literal('next'), what: z.string(), evidence: z.string(), done: z.string(), verify: z.string() })
+  .strict();
+
+const WordSchema = z
+  .object({
+    at: z.number(),
+    text: z.string(),
+    role: z.enum(['worker', 'reviewer']).optional(),
+    about: z
+      .discriminatedUnion('kind', [
+        z.object({ kind: z.literal('ask'), question: z.string() }).strict(),
+        z.object({ kind: z.literal('item'), n: z.number() }).strict(),
+        z.object({ kind: z.enum(['agreed', 'declined']) }).strict(),
+      ])
+      .optional(),
+  })
+  .strict();
+
+const TurnSchema = z
+  .object({
+    role: z.enum(['main', 'worker', 'reviewer']),
+    kind: z.enum(['draft', 'opening', 'nudge', 'redo', 'conflict', 'broken', 'result', 'page']),
+    nudge: z.enum(['result', 'commit', 'dirty', 'broke', 'verdict', 'evidence']).optional(),
+    note: z.string().optional(),
+    sent: z.boolean(),
+    at: z.number().optional(),
+    nudges: z.number().int(),
+  })
+  .strict();
+
+const IterationSchema = z
+  .object({
+    v: z.literal(1),
+    id: z.string().regex(ID),
+    name: z.string().min(1),
+    project: z
+      .object({ host: z.string().min(1), dir: z.string().min(1), branch: z.string().min(1), remote: z.string().min(1).optional() })
+      .strict(),
+    home: z.string().min(1),
+    platform: z.string().min(1),
+    topics: z.object({ main: AddressSchema.optional(), worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict(),
+    roles: z.object({ main: RoleChoiceSchema, worker: RoleChoiceSchema, reviewer: RoleChoiceSchema }).strict(),
+    settings: z
+      .object({
+        merge: z.enum(['docs', 'ask']),
+        quotaFloor: z.number(),
+        cardAt: z.string(),
+        checks: z.array(z.string().min(1)),
+        setup: z.string().min(1).optional(),
+      })
+      .strict(),
+    status: z.enum(['draft', 'running', 'paused', 'ended']),
+    pause: z
+      .object({
+        why: z.enum(['person', 'stopped', 'shelf', 'errors', 'foreign', 'agent', 'topic']),
+        note: z.string().optional(),
+        at: z.number(),
+      })
+      .strict()
+      .optional(),
+    direction: z.object({ text: z.string(), version: z.number().int(), at: z.number(), by: z.enum(['person', 'main']) }).strict(),
+    page: z.object({ text: z.string(), at: z.number() }).strict().optional(),
+    round: z
+      .object({
+        n: z.number().int(),
+        at: z.number(),
+        result: z
+          .discriminatedUnion('kind', [
+            HandNextSchema,
+            z.object({ kind: z.literal('none'), looked: z.string() }).strict(),
+            z.object({ kind: z.literal('ask') }).strict(),
+          ])
+          .optional(),
+      })
+      .strict(),
+    phase: z.enum(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest']),
+    turn: TurnSchema.optional(),
+    gen: z.number().int(),
+    fails: z.number().int(),
+    notBefore: z.number().optional(),
+    rest: z
+      .object({ until: z.number(), why: z.enum(['none', 'trouble', 'quiet']), at: z.number(), full: z.literal(true).optional() })
+      .strict()
+      .optional(),
+    clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean() }).strict().optional(),
+    item: ItemSchema.optional(),
+    told: z.string().optional(),
+    shelf: z.array(ItemSchema),
+    recent: z.array(RecordSchema),
+    asks: z.array(
+      z
+        .object({ id: z.number().int(), at: z.number(), question: z.string(), options: z.array(z.string()), direction: z.string().optional() })
+        .strict()
+    ),
+    words: z.array(WordSchema),
+    lastSaidAt: z.number().optional(),
+    items: z.number().int(),
+    askSeq: z.number().int(),
+    nones: z.number().int(),
+    troubles: z.number().int(),
+    mainSha: z.string().optional(),
+    card: z.object({ day: z.string(), at: z.number() }).strict().optional(),
+    createdAt: z.number(),
+    updatedAt: z.number(),
+  })
+  .strict();
+
+// Drift between the persisted shape and the domain type fails to compile.
+type _Aligned = [
+  z.infer<typeof IterationSchema> extends Iteration ? true : never,
+  Iteration extends z.infer<typeof IterationSchema> ? true : never,
+  z.infer<typeof RecordSchema> extends IterateRecord ? true : never,
+  IterateRecord extends z.infer<typeof RecordSchema> ? true : never,
+];
+const _aligned: _Aligned = [true, true, true, true];
+
+type Read = { ok: true; it: Iteration } | { ok: false; error: string; newer?: true };
+
+function readState(file: string): Read {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    return { ok: false, error: message(e) };
+  }
+  const parsed = IterationSchema.safeParse(raw);
+  if (parsed.success) return { ok: true, it: parsed.data };
+  const { issues } = parsed.error;
+  const v = (raw as { v?: unknown } | null)?.v;
+  const newer = (typeof v === 'number' && v > 1) || issues.every((i) => i.code === 'unrecognized_keys');
+  const first = issues[0];
+  return { ok: false, error: `${first?.path.join('.') || '(root)'} ${first?.message ?? ''}`.trim(), ...(newer ? { newer: true } : {}) };
+}
+
+export class IterateStore {
+  private readonly items = new Map<string, Iteration>();
+  private readonly logs = new Map<string, Map<string, IterateRecord>>();
+  /** State files that could not be read, for the page and the log. */
+  readonly problems: string[] = [];
+
+  constructor(
+    private readonly dir: string,
+    now: () => number = Date.now
+  ) {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir).filter((n) => n.endsWith('.json'));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') this.problem(`${dir} could not be read: ${message(e)}`);
+    }
+    for (const name of names) this.load(name, now());
+  }
+
+  private load(name: string, now: number): void {
+    const file = path.join(this.dir, name);
+    const read = readState(file);
+    if (read.ok && `${read.it.id}.json` === name) {
+      this.items.set(read.it.id, read.it);
+      return;
+    }
+    const why = read.ok ? `it holds the iteration ${read.it.id}` : read.error;
+    if (!read.ok && read.newer) return this.problem(`${file} was written by a newer version and is left as it is: ${why}`);
+    const aside = `${file}.damaged-${now}`;
+    try {
+      fs.renameSync(file, aside);
+      this.problem(`${file} is damaged and was set aside as ${path.basename(aside)}: ${why}`);
+    } catch (e) {
+      this.problem(`${file} is damaged (${why}) and could not be set aside: ${message(e)}`);
+    }
+  }
+
+  private problem(text: string): void {
+    this.problems.push(text);
+    console.error(`[iterate] ${text}`);
+  }
+
+  list(): Iteration[] {
+    return [...this.items.values()].sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  get(id: string): Iteration | undefined {
+    return this.items.get(id);
+  }
+
+  /** Whether the id is free: neither in use nor on a file that was not loaded. */
+  free(id: string): boolean {
+    return ID.test(id) && !this.items.has(id) && !fs.existsSync(path.join(this.dir, `${id}.json`)) && !fs.existsSync(this.dirOf(id));
+  }
+
+  /** The records first, then the state: a crash between the two repeats the event, and its records replace themselves. */
+  save(it: Iteration, records: readonly IterateRecord[] = []): void {
+    this.items.set(it.id, it);
+    try {
+      fs.mkdirSync(this.dirOf(it.id), { recursive: true, mode: 0o700 });
+      if (records.length) this.append(it.id, records);
+      const file = path.join(this.dir, `${it.id}.json`);
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, `${JSON.stringify(it, null, 2)}\n`, { mode: 0o600 });
+      fs.renameSync(tmp, file);
+    } catch (e) {
+      console.error(`[iterate] ${it.id}: its state could not be written; a restart would go back to the last one that was: ${message(e)}`);
+    }
+  }
+
+  private append(id: string, records: readonly IterateRecord[]): void {
+    const log = this.logOf(id);
+    for (const r of records) {
+      log.delete(r.key);
+      log.set(r.key, r);
+    }
+    const file = this.logFile(id);
+    // A line cut off by a crash would swallow the next one.
+    const broken = !endsLine(file);
+    fs.appendFileSync(file, `${broken ? '\n' : ''}${records.map((r) => JSON.stringify(r)).join('\n')}\n`, { mode: 0o600 });
+  }
+
+  /** Every record, oldest first, each key once with what was last written under it. */
+  records(id: string): IterateRecord[] {
+    return [...this.logOf(id).values()];
+  }
+
+  private logOf(id: string): Map<string, IterateRecord> {
+    const known = this.logs.get(id);
+    if (known) return known;
+    const log = new Map<string, IterateRecord>();
+    let bad = 0;
+    for (const line of readLines(this.logFile(id))) {
+      const rec = parseLine(line);
+      if (!rec) {
+        bad++;
+        continue;
+      }
+      log.delete(rec.key);
+      log.set(rec.key, rec);
+    }
+    if (bad) console.warn(`[iterate] ${id}: skipped ${bad} line(s) of ${this.logFile(id)} that could not be read`);
+    this.logs.set(id, log);
+    return log;
+  }
+
+  remove(id: string): void {
+    this.items.delete(id);
+    this.logs.delete(id);
+    fs.rmSync(path.join(this.dir, `${id}.json`), { force: true });
+    fs.rmSync(this.dirOf(id), { recursive: true, force: true });
+  }
+
+  /** Its log, evidence and command logs, on the gateway. */
+  dirOf(id: string): string {
+    return path.join(this.dir, id);
+  }
+
+  private logFile(id: string): string {
+    return path.join(this.dirOf(id), 'log.jsonl');
+  }
+}
+
+function parseLine(line: string): IterateRecord | undefined {
+  try {
+    const parsed = RecordSchema.safeParse(JSON.parse(line));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readLines(file: string): string[] {
+  try {
+    return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`[iterate] ${file} could not be read: ${message(e)}`);
+    return [];
+  }
+}
+
+function endsLine(file: string): boolean {
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const { size } = fs.fstatSync(fd);
+      if (size === 0) return true;
+      const last = Buffer.alloc(1);
+      fs.readSync(fd, last, 0, 1, size - 1);
+      return last[0] === 0x0a;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return true;
+  }
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

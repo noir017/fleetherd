@@ -65,7 +65,7 @@ export function shellLaunch(
 }
 
 /** The daemon's environment for a command that is not the gateway's: its own secrets left out (AGENTS.md security invariant 5). */
-function commandEnv(): Record<string, string | undefined> {
+export function commandEnv(): Record<string, string | undefined> {
   const env = { ...process.env };
   for (const name of secretEnvNames()) delete env[name];
   return env;
