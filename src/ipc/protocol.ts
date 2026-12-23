@@ -59,6 +59,9 @@ export const ASK_CLIENT_TIMEOUT_MARGIN_MS = 10_000;
  */
 export const MAX_RUN_WAIT_MS = 60 * 60_000;
 
+/** Most rows `schedule list --archived` prints. */
+export const MAX_ARCHIVED_ROWS = 1000;
+
 /**
  * How many topic rows `channels` returns when the caller names no `--limit`. Here for the reason the
  * ask timeout is: the CLI prints it in its help line and the daemon applies it, and they must agree.
@@ -238,7 +241,7 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       wakePrompt: z.string().min(1).max(20_000).optional(),
     })
     .strict(),
-  z.object({ kind: z.literal('schedule-list'), id: z.string().min(1).optional() }).strict(),
+  z.object({ kind: z.literal('schedule-list'), id: z.string().min(1).optional(), archived: z.number().int().min(1).max(MAX_ARCHIVED_ROWS).optional() }).strict(),
   z.object({ kind: z.literal('schedule-log'), id: z.string().min(1), run: z.number().int().positive().max(1000).optional() }).strict(),
   // From inside a scheduled run: the conversation it is asked from is the run (ScheduleService.fail).
   z.object({ kind: z.literal('schedule-fail'), reason: z.string().trim().min(1).max(2_000) }).strict(),
@@ -516,7 +519,7 @@ export type IpcAction =
       wakeMax?: number;
       wakePrompt?: string;
     }
-  | { kind: 'schedule-list'; id?: string }
+  | { kind: 'schedule-list'; id?: string; /** The newest this many archived tasks, instead of the list. */ archived?: number }
   | { kind: 'schedule-log'; id: string; run?: number }
   | { kind: 'schedule-fail'; reason: string }
   | { kind: 'reload-config' }
@@ -724,11 +727,15 @@ export interface ScheduleTaskView {
   cwd?: string;
   /** `show` only: the last runs, newest first (core/schedule.ts MAX_RUN_HISTORY). */
   history?: ScheduleRunView[];
+  /** `show` of an archived task. */
+  archived?: true;
 }
 
 /** Response body for schedule-list. */
 export interface ScheduleListResult {
   tasks: ScheduleTaskView[];
+  /** How many tasks the archive holds; absent on `show`. */
+  archived?: number;
 }
 
 /** Response body for `schedule log <id> [--run <n>]`. */

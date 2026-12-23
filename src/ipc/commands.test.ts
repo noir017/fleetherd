@@ -543,6 +543,20 @@ describe('schedule <action> [id]', () => {
     expect(schedule(positionals)).toEqual(want);
   });
 
+  it('lists the archive with --archived, bare or with a number, on list alone', () => {
+    const parse = spec('schedule').options.find((o) => o.flags.startsWith('--archived'))!.parse!;
+    expect(parse('true')).toBe(50);
+    expect(parse('200')).toBe(200);
+    expect(() => parse('0')).toThrow(/1 to 1000/);
+    expect(() => parse('1001')).toThrow(/1 to 1000/);
+    expect(schedule(['list'], { archived: true })).toEqual({ kind: 'schedule-list', archived: 50 });
+    expect(schedule(['ls'], { archived: 200 })).toEqual({ kind: 'schedule-list', archived: 200 });
+    for (const p of [['show', 'a1b2c3'], ['log', 'a1b2c3'], ['rm', 'a1b2c3'], ['edit', 'a1b2c3']]) {
+      expect(() => schedule(p, { archived: true, name: undefined })).toThrow(/--archived only applies to `schedule list`/);
+    }
+    expect(() => schedule(['background'], { bash: 'true', archived: true })).toThrow(/--archived only applies/);
+  });
+
   it('parses schedule log with optional --run and refuses stray flags', () => {
     expect(schedule(['log', 'a1b2c3'], { run: 3 })).toEqual({ kind: 'schedule-log', id: 'a1b2c3', run: 3 });
     expect(() => schedule(['log'])).toThrow(/needs a task id/);

@@ -93,6 +93,8 @@
 .sched-none{display:flex;align-items:center;gap:8px}
 .sched-none .fb-clear{margin-left:auto;background:none;border:0;color:var(--accent);font:inherit;font-size:var(--fh-fs-sm);cursor:pointer;padding:2px 4px;border-radius:3px}
 .sched-none .fb-clear:hover{text-decoration:underline}
+.sched-archive-more{align-self:flex-start;margin:2px 10px 8px;background:none;border:0;color:var(--accent);font:inherit;font-size:var(--fh-fs-sm);cursor:pointer;padding:6px 4px;border-radius:3px}
+.sched-archive-more:hover{text-decoration:underline}
 /* ── The skills page ─────────────────────────────────────────────────────────
    A window over the transcript rather than a column: an editor needs width, and a history row
    needs more than a sidebar's 240px. The backdrop dims the chat for the same reason the reader's

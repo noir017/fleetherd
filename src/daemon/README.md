@@ -67,6 +67,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `voice.ts` | Voice messages: download, transcribe (Gemini `generateContent`), the Send/Cancel card, re-entry as text, `voice-log.jsonl` |
 | `scheduler.ts` | Scheduled tasks' timing: one re-armed timer, what is due, the bookkeeping that keeps a restart from repeating or losing a run |
 | `schedule-store.ts` | `<configDir>/schedules.json`: 0600, atomic writes, a bad entry dropped loudly |
+| `schedule-archive.ts` | tasks that ended a day ago, `task.json` beside their run logs in `<configDir>/schedule-runs/<id>/` |
 | `schedule-service.ts` | Scheduled tasks wired to the rest: a run as a bash process or a turn, the agent's `schedule` commands, the cards |
 | `schedule-outbox.ts` | The one way out for what a schedule posts: a card, a result or a notice, to the target or the task's alert topic |
 | `scheduled-runs.ts` | A scheduled bash run, while it goes, as a background task of the topic it posts to (the web UI's tray), and which topic may stop it |
@@ -745,6 +746,15 @@ What each piece is shaped by, one line each:
   print. The wait is 10m by default, at most 1h, refused in words outside that range; when it runs
   out the answer says the run is still going and the run carries on — the output still reaches the
   conversation and the history still keeps the record.
+- **An ended task is archived a day later** (`Scheduler.tidy`, at start and hourly; the rules are
+  `core/schedule-archive.ts`): out of `schedules.json`, which is rewritten whole on every run and read
+  whole by every `list`, into the directory of its logs. Whatever reads a task by id goes through
+  `ScheduleService.get`, which looks in both; whatever runs or changes one goes through
+  `Scheduler.get`, which does not, so nothing in the archive can run. The logs of a task in neither
+  place are deleted, unless the store did not load whole (`ScheduleStore.intact`): a task it could not
+  read would lose its logs too. The web UI gets the archive's size with the list, its pages on
+  request, and the names of the archived tasks its topics belong to — without those, their sessions
+  would read as a deleted task's and lose their priority.
 - **Cards are the daemon's.** Register, edit, pause, resume and delete post the task's card in the
   caller's conversation, never left to the agent's retelling — and in the task's target
   conversation as well, because whoever will read the output is the one a change is news to

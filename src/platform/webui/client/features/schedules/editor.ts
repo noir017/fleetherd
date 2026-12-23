@@ -850,7 +850,7 @@ class ScheduleEditor implements ScheduleEditorController {
     if (!this._taskId || this._mode === 'new') return;
     const latest = this._store.getTask(this._taskId);
     if (!latest && this._store.snapshot().tasks !== null) {
-      this._panelCtx?.api.close();
+      if (!this._detail?.archived) void this._followOutOfList(this._taskId);
       return;
     }
     if (latest && this._detail?.task) {
@@ -858,6 +858,20 @@ class ScheduleEditor implements ScheduleEditorController {
       this._detail.task = latest;
       this._paint();
       if (moved && this._mode === 'view') void this._loadDetail(this._taskId);
+    }
+  }
+
+  /** Out of the list: archived, and the page stays, or deleted, and it closes. */
+  private async _followOutOfList(id: string): Promise<void> {
+    const mySeq = ++this._seq;
+    const res = await this._store.fetchTaskDetail(id);
+    if (this._disposed || mySeq !== this._seq || this._taskId !== id) return;
+    if (res.ok) {
+      this._detail = res.detail;
+      this._mode = 'view';
+      this._paint();
+    } else if (res.gone) {
+      this._panelCtx?.api.close();
     }
   }
 

@@ -51,8 +51,9 @@ import { resumeRemoteBashCommand, runBashCommand, runRemoteBashCommand, type Bas
 import { ScheduledRunBoard } from './scheduled-runs.js';
 import { remoteHosts } from './remote-hosts.js';
 import { reachable, ScheduleOutbox, type Destination } from './schedule-outbox.js';
+import { ScheduleArchive } from './schedule-archive.js';
 import type { ScheduleStore } from './schedule-store.js';
-import { Scheduler, ERROR_LIMIT, type ScheduleNotice, type ScheduleRunResult } from './scheduler.js';
+import { Scheduler, ERROR_LIMIT, type ScheduleExecutor, type ScheduleNotice, type ScheduleRunResult } from './scheduler.js';
 
 export type { Destination } from './schedule-outbox.js';
 
@@ -136,6 +137,8 @@ export class ScheduleService {
   private readonly onHost = new Map<string, { host: string; rid: string; planned: number }>();
   /** What the previous process handed over (takeBack), until resumeCarried() puts it in flight. */
   private claimed: ClaimedRun[] = [];
+  /** Tasks that ended more than a day ago, to read and delete only. */
+  readonly archive: ScheduleArchive;
 
   constructor(
     private readonly config: Config,
@@ -143,7 +146,7 @@ export class ScheduleService {
     private readonly registry: Registry,
     private readonly clock: { now(): number; schedule(fn: () => void, ms: number): () => void },
     private readonly store: ScheduleStore,
-    /** `<configDir>/schedule-runs` — one directory of bash logs per task. */
+    /** `<configDir>/schedule-runs` — one directory of bash logs per task, and of the task once archived. */
     private readonly runsDir: string,
     /**
      * Whether a target is a coordination topic an external caller opened (daemon.ts
@@ -170,7 +173,8 @@ export class ScheduleService {
       }
     });
     this.outbox = new ScheduleOutbox(platforms, store, coordinationTopic, () => localeOf(this.config));
-    this.scheduler = new Scheduler(store, clock, {
+    this.archive = new ScheduleArchive(runsDir);
+    const executor: ScheduleExecutor = {
       run: (task, planned, signal) => this.run(task, planned, signal),
       notify: (task, notice) => {
         const locale = localeOf(this.config);
@@ -187,7 +191,8 @@ export class ScheduleService {
         // slot's silence, with `last` still reading ok from an earlier run (2026-11-13).
         void this.reportMissed(task, notice.event, notice.error ?? 'no reason recorded', notice);
       },
-    });
+    };
+    this.scheduler = new Scheduler(store, clock, executor, this.archive);
   }
 
   // ─────────────────────────────── the agent's commands ───────────────────────────────
@@ -422,10 +427,15 @@ export class ScheduleService {
     return { ...input, host: null };
   }
 
+  /** `Scheduler.missing`, pointing an agent that has the wrong id at the list. */
+  private noTask(id: string): string {
+    return `${this.scheduler.missing(id)}${this.archive.has(id) ? '' : '; `fleetherd schedule list` shows them all'}`;
+  }
+
   /** The task an edit starts from, or the reason it cannot start. */
   private editableTask(id: string): ScheduleTask {
     const task = this.scheduler.get(id);
-    if (!task) throw new Error(`no scheduled task #${id}; \`fleetherd schedule list\` shows them all`);
+    if (!task) throw new Error(this.noTask(id));
     return task;
   }
 
@@ -670,14 +680,17 @@ export class ScheduleService {
     return findAgent(this.config, task.run.agent)?.host;
   }
 
-  list(caller: ConversationId | undefined, id?: string): ScheduleListResult {
+  /** `schedule list`, `show <id>` and `list --archived <newest>`. */
+  list(caller: ConversationId | undefined, id?: string, newest?: number): ScheduleListResult {
     const now = this.clock.now();
     if (id !== undefined) {
-      const task = this.scheduler.get(id);
-      if (!task) throw new Error(`no scheduled task #${id}; \`fleetherd schedule list\` shows them all`);
-      return { tasks: [this.viewOf(task, now, { detail: true, here: caller })] };
+      const task = this.get(id);
+      if (!task) throw new Error(this.noTask(id));
+      const view = this.viewOf(task, now, { detail: true, here: caller });
+      return { tasks: [this.scheduler.get(id) ? view : { ...view, archived: true }] };
     }
-    return { tasks: this.scheduler.list().map((t) => this.viewOf(t, now, { here: caller })) };
+    const tasks = newest === undefined ? this.scheduler.list() : this.archive.page(0, newest);
+    return { tasks: tasks.map((t) => this.viewOf(t, now, { here: caller })), archived: this.archive.count };
   }
 
   /**
@@ -694,7 +707,7 @@ export class ScheduleService {
     if (!LOG_STAMP_RE.test(stamp)) {
       return { ok: false, reason: 'invalid', error: 'invalid log stamp' };
     }
-    const task = this.scheduler.get(id);
+    const task = this.get(id);
     if (!task) {
       return { ok: false, reason: 'not-found', error: `no scheduled task #${id}` };
     }
@@ -729,8 +742,8 @@ export class ScheduleService {
 
   /** `schedule log <id> [--run <n>]`: full bash run log (n=1 latest), capped for CLI output. */
   readLog(id: string, runIndex = 1): ScheduleLogResult {
-    const task = this.scheduler.get(id);
-    if (!task) throw new Error(`no scheduled task #${id}; \`fleetherd schedule list\` shows them all`);
+    const task = this.get(id);
+    if (!task) throw new Error(this.noTask(id));
     const history: readonly ScheduleRunRecord[] = task.history ?? (task.lastRun ? [task.lastRun] : []);
     const now = this.clock.now();
     const since = this.scheduler.runningSince(task.id);
@@ -827,8 +840,10 @@ export class ScheduleService {
       if (caller && announce) this.card(caller, task, verb);
     };
     if (op === 'remove') {
-      const removed = this.scheduler.remove(id);
-      if (!removed) throw new Error(`no scheduled task #${id}`);
+      const archived = this.scheduler.get(id) ? undefined : this.archive.get(id);
+      if (archived) this.archive.remove(id);
+      const removed = archived ?? this.scheduler.remove(id);
+      if (!removed) throw new Error(this.scheduler.missing(id));
       say(removed, 'removed');
       return this.viewOf(removed, now, { here: caller });
     }
@@ -901,12 +916,12 @@ export class ScheduleService {
   /**
    * Replace a task's tags — the web UI's tag editor. No card is posted (the panel is the
    * acknowledgement, as with its other operations) and the scheduler is not re-armed: a label
-   * does not change when the task runs. Expired and finished tasks can still be tagged, because
-   * the list keeps them and filtering it is what the tags are for.
+   * does not change when the task runs. Expired and finished tasks can still be tagged while the
+   * list keeps them, because filtering it is what the tags are for.
    */
   setTags(id: string, tags: readonly string[]): ScheduleTaskView {
     const task = this.scheduler.get(id);
-    if (!task) throw new Error(`no scheduled task #${id}`);
+    if (!task) throw new Error(this.scheduler.missing(id));
     const normalized = normalizeTags(tags);
     if (!normalized.ok) throw new Error(normalized.error);
     const { tags: _old, ...rest } = task;
@@ -916,9 +931,9 @@ export class ScheduleService {
     return this.viewOf(next, this.clock.now(), {});
   }
 
-  /** One task by id, for the menu's re-read at every click. */
+  /** One task by id, archived or not. */
   get(id: string): ScheduleTask | undefined {
-    return this.scheduler.get(id);
+    return this.scheduler.get(id) ?? this.archive.get(id);
   }
 
   now(): number {
@@ -1676,7 +1691,7 @@ export class ScheduleService {
   private newId(): string {
     for (;;) {
       const id = randomBytes(3).toString('hex');
-      if (!this.scheduler.get(id)) return id;
+      if (!this.scheduler.get(id) && !this.archive.has(id)) return id;
     }
   }
 }

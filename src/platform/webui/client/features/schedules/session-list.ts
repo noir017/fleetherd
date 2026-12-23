@@ -1,5 +1,5 @@
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
-import type { SchedulePanelTask } from '../../../../workbench.js';
+import type { SchedulePanelTaskName } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
@@ -32,7 +32,8 @@ export interface SessionListInput {
   readonly roots: readonly Topic[];
   readonly sessTopics: readonly Topic[];
   readonly tree: TopicTree;
-  readonly tasks: readonly SchedulePanelTask[] | null;
+  /** The tasks in the list and the archived ones these runs belong to; null while loading. */
+  readonly tasks: readonly SchedulePanelTaskName[] | null;
   readonly groupBy: SessionGroupBy;
   /** Tasks below this priority fold into one group at the bottom; null folds nothing. */
   readonly below: number | null;

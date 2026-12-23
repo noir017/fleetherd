@@ -1,4 +1,6 @@
 import { decide, nextRunOf, withRun, type ScheduleRunRecord, type ScheduleRunStatus, type ScheduleTask } from '../core/schedule.js';
+import { closedWhilePaused, dueForArchive } from '../core/schedule-archive.js';
+import type { ScheduleArchive } from './schedule-archive.js';
 import type { ScheduleStore } from './schedule-store.js';
 
 /**
@@ -60,6 +62,9 @@ export interface ScheduleExecutor {
 /** Longest the scheduler goes without looking. */
 const LOOK_AGAIN_MS = 60_000;
 
+/** How often ended tasks are archived and the archive is trimmed; the first time is at start. */
+const TIDY_EVERY_MS = 3_600_000;
+
 /** An error string written into a task's record is capped: it is shown in a one-line list. */
 export const ERROR_LIMIT = 200;
 
@@ -68,11 +73,13 @@ export class Scheduler {
   /** Task id → its run in flight: the abort, when it started, and whether it was `run now`. One run per task at a time. */
   private running = new Map<string, { abort: AbortController; startedAt: number; manual: boolean }>();
   private stopped = false;
+  private nextTidy = -Infinity;
 
   constructor(
     private readonly store: ScheduleStore,
     private readonly clock: { now(): number; schedule(fn: () => void, ms: number): () => void },
-    private readonly executor: ScheduleExecutor
+    private readonly executor: ScheduleExecutor,
+    private readonly archive?: ScheduleArchive
   ) {}
 
   start(): void {
@@ -126,6 +133,13 @@ export class Scheduler {
 
   get(id: string): ScheduleTask | undefined {
     return this.store.get(id);
+  }
+
+  /** Why nothing was done to `id`, which is not in the store. */
+  missing(id: string): string {
+    return this.archive?.has(id)
+      ? `#${id} has ended and is archived: it can be read (show, log) or deleted, not run or changed; add a new task instead`
+      : `no scheduled task #${id}`;
   }
 
   isRunning(id: string): boolean {
@@ -204,7 +218,7 @@ export class Scheduler {
    */
   setPaused(id: string, paused: boolean): ScheduleTask | string {
     const task = this.store.get(id);
-    if (!task) return `no scheduled task #${id}`;
+    if (!task) return this.missing(id);
     if (task.state === 'expired') return `#${id} has expired (fixed-session tasks live 24h); register a new one instead`;
     if (task.state === 'done') {
       if (task.run.kind === 'bash' && task.run.wake?.max !== undefined && (task.wakes ?? 0) >= task.run.wake.max) {
@@ -236,7 +250,7 @@ export class Scheduler {
    */
   runNow(id: string): { task: ScheduleTask; done: Promise<ScheduleRunRecord | undefined> } | string {
     const task = this.store.get(id);
-    if (!task) return `no scheduled task #${id}`;
+    if (!task) return this.missing(id);
     if (this.running.has(id)) return `#${id} is running right now`;
     if (this.stopped) return `the gateway is restarting; run #${id} again once it is back`;
     return { task, done: this.execute(task, this.clock.now(), { manual: true }) };
@@ -247,6 +261,7 @@ export class Scheduler {
     if (this.stopped) return;
     this.cancelTimer?.();
     const now = this.clock.now();
+    if (now >= this.nextTidy) this.tidy(now);
     let wake = now + LOOK_AGAIN_MS;
     for (const task of this.store.list()) {
       if (task.state !== 'active') continue;
@@ -254,6 +269,35 @@ export class Scheduler {
       if (at !== undefined) wake = Math.min(wake, at);
     }
     this.cancelTimer = this.clock.schedule(() => this.look(), Math.max(0, wake - now));
+  }
+
+  /** Move out what ended a day ago, then drop what the archive no longer keeps. Never fails a look. */
+  private tidy(now: number): void {
+    if (!this.archive) return;
+    this.nextTidy = now + TIDY_EVERY_MS;
+    try {
+      let moved = 0;
+      for (const task of this.store.list()) {
+        if (this.running.has(task.id)) continue;
+        if (closedWhilePaused(task, now)) {
+          this.store.put({ ...task, state: 'expired' });
+          console.log(`[schedule] #${task.id} expired while paused`);
+        } else if (dueForArchive(task, now)) {
+          // Archived first: a crash between the two leaves it in both, and the next tidy finishes the move.
+          this.archive.put(task);
+          this.store.remove(task.id);
+          moved++;
+        }
+      }
+      const dropped = this.archive.prune(now);
+      // A store that lost a task must not cost that task its logs as well.
+      const logs = this.store.intact ? this.archive.sweepLogs((id) => this.store.has(id) || this.running.has(id)) : 0;
+      if (moved || dropped || logs) {
+        console.log(`[schedule] archived ${moved} ended task(s), deleted ${dropped} from the archive and the logs of ${logs} deleted task(s)`);
+      }
+    } catch (e) {
+      console.warn('[schedule] could not archive ended tasks:', e instanceof Error ? e.message : e);
+    }
   }
 
   /** Act on one active task; returns when it next wants looking at, if it does. */

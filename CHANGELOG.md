@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Scheduled tasks that are over no longer pile up in the list.** Every one-time task and background
+  command stayed there for good, so most of what `schedule list` printed was long finished. A day
+  after a task ends it is now archived: `list` leaves it out and says how many there are,
+  `list --archived [n]` and the web UI's **Archived** group show them, and `show`, `log` and `rm` take
+  their ids as before. An archived task cannot be run again. The archive keeps tasks and their logs
+  for 180 days, up to 200 MB.
+
+### Fixed
+
+- **Deleting a scheduled task deletes its run logs too.** They stayed on disk, with nothing left that
+  could read them.
+- **A paused task whose 24 hours ran out reads as expired.** It went on reading as paused, though
+  resuming it could only answer that it had expired.
+
 ## [3.101.0] - 2026-12-23
 
 ### Changed

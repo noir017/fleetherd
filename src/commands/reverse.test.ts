@@ -350,6 +350,24 @@ describe('pods output', () => {
   });
 });
 
+describe('schedule list output', () => {
+  const row = { id: 'a1b2c3', name: 'build', state: 'done' };
+
+  it('says how many ended tasks it leaves out, on an empty list too', () => {
+    for (const tasks of [[row], []]) {
+      expect(renderResult({ kind: 'schedule-list' }, { tasks, archived: 84 }).stdout).toContain('84 ended task(s) are archived and not shown');
+      expect(renderResult({ kind: 'schedule-list' }, { tasks, archived: 0 }).stdout).not.toContain('archived');
+    }
+  });
+
+  it('says when the archive has more than it printed', () => {
+    const out = (archived: number): string => renderResult({ kind: 'schedule-list', archived: 1 }, { tasks: [row], archived }).stdout;
+    expect(out(84)).toContain('newest 1 of 84; --archived 84 shows more');
+    expect(out(1)).not.toContain('shows more');
+    expect(renderResult({ kind: 'schedule-list', archived: 50 }, { tasks: [], archived: 0 }).stdout).toContain('no archived tasks');
+  });
+});
+
 describe('schedule run --wait output', () => {
   const task: ScheduleTaskView = {
     id: 'a1b2c3',

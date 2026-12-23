@@ -5,6 +5,7 @@ import type {
   SchedulePanelShape,
   SchedulePanelTask,
   SchedulePanelTaskDetail,
+  SchedulePanelTaskName,
 } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import type { ScheduleTargetRequest } from '../../../protocol.js';
@@ -71,6 +72,8 @@ export interface TaskGroup {
   readonly ended: boolean;
   /** Starts folded: what the list keeps out of the way until asked (ended tasks, background commands). */
   readonly folded: boolean;
+  /** How many there are, when `items` are only the ones loaded so far (the archive). */
+  readonly total?: number;
 }
 
 export interface TaskGroupsResult {
@@ -412,6 +415,32 @@ export function groupTasks(tasks: readonly SchedulePanelTask[], groupBy: TaskGro
   return { flat: [], groups, background, ended };
 }
 
+/**
+ * The archive's group, last in the list: the loaded tasks the filter matches, in the archive's own
+ * order (the last to end first). Null when there is nothing to show or load under this filter.
+ */
+export function archivedGroup(
+  archive: { readonly count: number; readonly tasks: readonly SchedulePanelTask[] },
+  fs: Pick<FilterBarState, 'q' | 'sel'>,
+  topics: readonly TopicInfo[],
+): TaskGroup | null {
+  const status = fs.sel.status ?? [];
+  if (archive.count === 0 || (status.length > 0 && !status.includes('ended') && !status.includes('failing'))) return null;
+  const items = filterAndSortTasks(archive.tasks, { q: fs.q, sel: fs.sel, sort: 'status', dir: 'asc' }, topics);
+  const filtering = fs.q.trim() !== '' || Object.values(fs.sel).some((v) => v && v.length > 0);
+  if (items.length === 0 && archive.tasks.length >= archive.count) return null;
+  return {
+    key: 'archived',
+    label: tr('sched.groupArchived'),
+    indexKey: INDEX_OTHER_KEY,
+    items,
+    failing: 0,
+    ended: true,
+    folded: true,
+    ...(filtering ? {} : { total: archive.count }),
+  };
+}
+
 export type SessionGroupBy = 'task' | 'day';
 
 export function normalizeSessionGroupBy(raw: unknown): SessionGroupBy {
@@ -433,7 +462,7 @@ export interface TaskSessionGroup {
   readonly key: string;
   readonly label: string;
   readonly priority: number;
-  /** The task is no longer in the list (deleted); only known once the list has loaded. */
+  /** The task was deleted: neither in the list nor archived; only known once the list has loaded. */
   readonly gone: boolean;
   readonly bash: boolean;
   /** Each run's top topic, newest first. */
@@ -452,7 +481,7 @@ export function runTaskName(t: Pick<TopicInfo, 'title'>): string {
  */
 export function groupSessionsByTask(
   roots: readonly TopicInfo[],
-  tasks: readonly SchedulePanelTask[] | null,
+  tasks: readonly SchedulePanelTaskName[] | null,
 ): TaskSessionGroup[] {
   const taskOf = runTaskResolver(tasks);
   const groups = new Map<string, TaskSessionGroup>();
@@ -484,10 +513,10 @@ export function groupSessionsByTask(
  * id was recorded — by the name in its title, when exactly one task has that name.
  */
 export function runTaskResolver(
-  tasks: readonly SchedulePanelTask[] | null,
-): (root: Pick<TopicInfo, 'title' | 'task'>) => SchedulePanelTask | undefined {
+  tasks: readonly SchedulePanelTaskName[] | null,
+): (root: Pick<TopicInfo, 'title' | 'task'>) => SchedulePanelTaskName | undefined {
   const byId = new Map((tasks ?? []).map((t) => [t.id, t] as const));
-  const byName = new Map<string, SchedulePanelTask | null>();
+  const byName = new Map<string, SchedulePanelTaskName | null>();
   for (const t of tasks ?? []) byName.set(t.name, byName.has(t.name) ? null : t);
   return (root) => (root.task ? byId.get(root.task) : (byName.get(runTaskName(root)) ?? undefined));
 }

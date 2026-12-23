@@ -26,7 +26,7 @@ import type {
   TaskStatusResult,
   VoiceLogResult,
 } from '../ipc/protocol.js';
-import { DEFAULT_ASK_TIMEOUT_MS } from '../ipc/protocol.js';
+import { DEFAULT_ASK_TIMEOUT_MS, MAX_ARCHIVED_ROWS } from '../ipc/protocol.js';
 import type { InboundMessage } from '../types.js';
 import { envOf } from '../legacy-name.js';
 
@@ -360,17 +360,23 @@ function renderScheduleTask(data: unknown): string {
   });
 }
 
-/** schedule-list: every task as one table, or one task in full for `show`. */
-function renderScheduleList(data: unknown): string {
-  const tasks = (data as ScheduleListResult | undefined)?.tasks ?? [];
-  if (tasks.length === 0) return toon({ count: 0, note: 'no scheduled tasks' });
+/** schedule-list: every task as one table, the newest archived ones, or one task in full for `show`. */
+function renderScheduleList(data: unknown, action: Extract<IpcAction, { kind: 'schedule-list' }>): string {
+  const { tasks = [], archived = 0 } = (data as Partial<ScheduleListResult> | undefined) ?? {};
+  if (action.archived !== undefined) {
+    if (tasks.length === 0) return toon({ count: 0, note: 'no archived tasks' });
+    const more = archived > tasks.length ? ` These are the newest ${tasks.length} of ${archived}; --archived ${Math.min(archived, MAX_ARCHIVED_ROWS)} shows more.` : '';
+    return toon({ count: tasks.length, tasks, help: [`Ended and archived: show, log and rm <id> take them, nothing runs them.${more}`] });
+  }
+  const elsewhere = archived > 0 ? [`${archived} ended task(s) are archived and not shown: schedule list --archived`] : [];
+  if (tasks.length === 0) return toon({ count: 0, note: 'no scheduled tasks', ...(elsewhere.length ? { help: elsewhere } : {}) });
   if (tasks.length === 1 && (tasks[0]!.prompt !== undefined || tasks[0]!.command !== undefined)) {
     return toon({ task: tasks[0] });
   }
   return toon({
     count: tasks.length,
     tasks,
-    help: ['here=true: registered from, or running in, this conversation. show <id> prints one task with its prompt or command.'],
+    help: ['here=true: registered from, or running in, this conversation. show <id> prints one task with its prompt or command.', ...elsewhere],
   });
 }
 
@@ -627,7 +633,7 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'schedule-add': renderScheduleTask,
   'schedule-edit': renderScheduleTask,
   'schedule-op': renderScheduleTask,
-  'schedule-list': renderScheduleList,
+  'schedule-list': (data, action) => renderScheduleList(data, action as Extract<IpcAction, { kind: 'schedule-list' }>),
   'schedule-log': renderScheduleLog,
   // The run it will be recorded as, and why — the agent's own words back, so a wrong run is caught.
   'schedule-fail': (data) => toon(data ?? { ok: true }),
