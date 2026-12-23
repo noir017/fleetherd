@@ -19,6 +19,9 @@ const en = {
   'main.records': 'Done lately (older ones are in {recordsFile})',
   'main.recordsEmpty': '(nothing yet)',
   'main.shelf': 'Finished, waiting for the person (not in {main} yet: do not do these again, nor what would collide with them)',
+  'main.shelfFullTitle': 'The shelf is full: documentation only',
+  'main.shelfFull':
+    '{count} finished jobs already wait for the person. This round, pick only a job whose whole change is documentation: that goes in without waiting. If there is none worth doing, hand in none.',
   'main.asks': 'Waiting for the person\'s answer (do not ask again; pick what does not depend on it)',
   'main.howTitle': 'How to pick',
   'main.how':
@@ -118,38 +121,53 @@ const en = {
 
   // ── The agent checking it. `reviewer.body` is the part tried against known good and bad changes. ──
   'reviewer.body':
-    'You check a finished job. You had no part in it. Assume something is wrong with it and look for that.\n\n' +
-    '# The job\n{task}\n\n' +
-    '# The project\'s direction\n{direction}\n\n' +
-    '# The change\n{change}\n\n' +
-    '# How to check it\n{verify}\n\n' +
-    '# The project\'s rules\n{rules}\n\n' +
-    '# How to judge\n' +
-    '- See the problem on the commit before the change, then see it gone after it. Use the thing itself; reading the code is not enough.\n' +
-    '- Does it fix the cause or only what shows? Does its test check behaviour, or repeat the code?\n' +
-    '- Look at every place that uses what was changed. Is any of them broken now?\n' +
-    '- Is anything in it that the job did not ask for?\n\n' +
-    'pass: you found no way anyone gets to that goes wrong. Wording, naming and what could be nicer still are not reasons to send it back.\n' +
-    'redo: you can say how to get to something that goes wrong, or it carries unrelated changes, or its test misses the point.\n' +
-    'drop: the problem was never there, nobody runs into it, or it is the person\'s to decide.',
+    'You are accepting one change. You had no part in it; what its author says about it is withheld, and the commit messages are only a lead. Assume it is not right yet, and use it yourself before you decide.\n\n' +
+    '# What was asked\n' +
+    '{task}\n\n' +
+    '## How to check it (a starting point, probably incomplete)\n' +
+    '{verify}\n\n' +
+    '# Where the project is going\n' +
+    '{direction}\n\n' +
+    '# The change\n' +
+    'It is in {checkDir}, checked out at the commit under check:\n' +
+    '{change}\n' +
+    'The project\'s rules: {rules}\n' +
+    '{previous}\n' +
+    '# How to check\n' +
+    '1. Use the finished thing yourself. If it has an interface, open a browser and click through it as a user would (with playwright-cli if it is there: open, snapshot, click, screenshot, video-start <file>, video-stop; name its sessions `-s={session}` and `-s={session}-phone`, because others on this machine use it too and a shared name mixes the pages). If it is a command, run it. If it is neither, write a small script that walks the real flow from the entry point closest to the user. Reading code and running tests do not count as using it.\n' +
+    '2. Do and see every single thing under "Right when" yourself. Then try what ordinary use brings: the same steps again at phone width (390px) for an interface; for anything that changes state, whether it is still there after a reload or a restart; whether what already worked in the same place still works.\n' +
+    '3. Confirm the problem is real and ordinary use reaches it: trace it in from an entry point a user or a caller can touch, and look for something on the way that already stops it. Only when reading does not settle it, run the old code: unpack `git archive {base}` into {evidenceDir}/tmp.\n' +
+    '4. Read the whole diff: anything that was not asked for; an existing test whose expectation was loosened to suit the code; a fix that only holds down the symptom at hand, so that another common case still fails or something else breaks. Settle a doubt by doing it, not by writing "might".\n' +
+    'The project\'s own checks (types, lint, the full test suite) are run separately; leave them out. Try first where it is most likely to give itself away. Ten minutes or so is usually enough: evidence has to show the finding, not look good, so do not redo a recording for its looks.\n\n' +
+    '# Verdict\n' +
+    '- pass: you did every item yourself, and found no bad case that ordinary use reaches.\n' +
+    '- redo: an item is not met; or you produced a bad case that ordinary use reaches; or something unasked came along; or a test was loosened. Say how to get there, what you saw, and what would make it pass.\n' +
+    '- drop: the problem does not exist, or nobody meets it in ordinary use, or it is a person\'s decision to make.\n' +
+    'Not grounds for sending it back, only for the notes: wording, naming, a nicer way to write it, a problem that was there before and was not asked about, a missing changelog entry or version number (written at release).\n' +
+    'If the application will not start or the browser will not connect, so that you cannot use it: give no verdict, and reply with where you are stuck.\n\n' +
+    '# Rules\n' +
+    'Do not change files in {checkDir}, commit, or switch branches. Temporary files, a HOME for testing and its settings go in {evidenceDir}/tmp. Start things on a free port with settings of their own, and leave the services this machine is using alone. Before you hand in, stop the processes you started (by pid) and close the browser session.',
   'reviewer.handIn':
-    '# Handing in your verdict\n' +
-    'The change is in {checkDir}, at commit {commit}; before it was {base}. The copy is yours to run and to change; the original is not touched.\n\n' +
-    'Put what you saw into {evidenceDir}: a recording, screenshots or command output that shows it to someone who was not there. A pass without evidence is not taken.\n' +
+    '# Evidence, and handing it in\n' +
+    'Save the evidence as files directly in {evidenceDir}. For an interface: a recording, plus screenshots of the moments that matter. For a command or a script: the command itself and its full output. Every finding needs its file, opened and looked at by you before you hand it in; a stranger should see the finding from the file alone. A pass without evidence of use is not taken.\n\n' +
+    'Then run this, with the text on standard input; if it reports an error, fix what it names and run it again:\n' +
     '```\n' +
-    "fleetherd iterate verdict pass - <<'EOF'\n" +
-    'the reason, in three sentences at most. For redo: what is wrong, how to get to it, and what would make it right; the agent fixing it is shown only this\n' +
+    'fleetherd iterate verdict pass - <<\'EOF\'\n' +
+    'Reason: three sentences at most\n' +
+    'Done: one per line, what you did → what you saw → which evidence file\n' +
+    'Notes: one per line, or "none"\n' +
     'EOF\n' +
     '```\n' +
-    'pass, redo or drop. If you cannot run that command, end your reply with a block:\n' +
+    'pass, redo or drop. After redo, the agent that fixes it is shown only this text. If the command cannot run, end your reply with a block instead:\n' +
     '~~~\n' +
     '```iterate verdict pass\n' +
-    'the reason\n' +
+    'Reason, Done and Notes, written as above\n' +
     '```\n' +
     '~~~',
   'reviewer.verdict': 'There is no verdict yet. Hand in pass, redo or drop.',
   'reviewer.evidence': 'You passed it, but {evidenceDir} is empty. Put what you saw there (a recording, screenshots, command output), then hand in the verdict again.',
   'reviewer.noRules': '(the project has no file of rules)',
+  'reviewer.previous': '\n# Why it was sent back last time\n{note}\n',
 
   // ── Refusals of `fleetherd iterate`, and of a block at the end of a reply ──
   'refuse.notHere': 'this conversation is not one of an iteration\'s agents; `fleetherd iterate list` shows the iterations',
@@ -176,6 +194,7 @@ const en = {
   'took.draft': 'the draft is on the page; the person corrects it and starts',
   'took.none': 'noted; end your turn',
   'took.verdict': 'verdict taken for {commit}; end your turn',
+  'took.evidenceLeft': 'not taken as evidence, too many files or too large: {files}',
 
   // ── How a job ended, as a sentence's end ──
   'outcome.waiting': 'passed the check, waiting for the person to take it; not in {main} yet',
@@ -209,6 +228,7 @@ const en = {
   'say.ask': '**A question for you**\n\n{question}',
   'say.direction': '**A suggested change of the direction**\n\n{question}\n\nRead it and decide on the iteration\'s page.',
   'say.paused': '**The iteration has paused**: {why}.{note}',
+  'say.draftFailed': '**The direction could not be drafted**: {note}\n\nWrite it on the iteration\'s page yourself, or send `/clear` here to have it tried again.',
   'pause.person': 'you paused it',
   'pause.stopped': 'a turn was stopped',
   'pause.shelf': '{count} finished jobs wait for you; it goes on once there are fewer',
@@ -216,6 +236,42 @@ const en = {
   'pause.foreign': 'commits from its copies reached {main} without going through it',
   'pause.agent': 'one of its agents cannot be used',
   'pause.topic': 'its topic is gone',
+  'topic.main': 'Iteration · {name}',
+  'topic.worker': 'Worker · {name}',
+  'topic.reviewer': 'Checker · {name}',
+  'role.main': 'main agent',
+  'role.worker': 'worker',
+  'role.reviewer': 'checker',
+  'agent.missing': '{role}: no agent "{agent}" is configured',
+  'agent.elsewhere': '{role}: "{agent}" is not on the machine the project is on',
+  'blocked.moving': '{main} kept moving while this was being merged',
+  'blocked.dirty': '{main} is checked out in {dir} with changes that are not committed',
+  'blocked.gone': '{main} is checked out in {dir}, which is gone; run git worktree prune in the project',
+  'blocked.forward': '{main} could not be moved forward: {why}',
+  'blocked.refused': '{remote} did not take the push: {why}',
+  'blocked.trouble': 'it could not be merged: {why}',
+
+  // ── What the page answers when something cannot be done ──
+  'err.gone': 'this iteration no longer exists',
+  'err.noDir': 'there is no directory {dir}',
+  'err.absolute': 'give the project\'s directory as an absolute path',
+  'err.noRepo': '{dir} is not in a git repository with a working tree',
+  'err.remotes': 'the project has several remotes and none is called origin; name the one to push to so',
+  'err.noBranch': '{remote} has no main branch to put work on',
+  'err.noCommits': 'the project has no commits yet',
+  'err.project': 'the project could not be looked at: {why}',
+  'err.taken': 'the iteration "{name}" already works on this project; end that one first',
+  'err.machine': 'the machine {host} cannot be reached now',
+  'err.noMachine': 'no machine "{host}" is configured',
+  'err.scope': 'here a topic does not get a conversation of its own (session scope), and an iteration needs three',
+  'err.noTopics': 'topics cannot be opened here',
+  'err.noDirection': 'write the direction first',
+  'err.longDirection': 'the direction is {length} characters long; at most {max}',
+  'err.stale': 'this has changed since you opened it',
+  'err.notWaiting': 'job #{n} is not waiting for you any more',
+  'err.status': 'that cannot be done now',
+  'err.reason': 'say why: the main agent goes by it',
+
   'card.title': '**Results · {day}**',
   'card.waiting': 'Waiting for you ({count}):',
   'card.landed': 'In {main} since the last card ({count}):',
@@ -237,6 +293,9 @@ const zhCN: DictOf<typeof en> = {
   'main.records': '最近做过的（更早的在 {recordsFile}）',
   'main.recordsEmpty': '（还没有）',
   'main.shelf': '做好了在等人收的（还没进 {main}：别重复做，也别做会和它们撞上的）',
+  'main.shelfFullTitle': '货架满了，这一轮只挑纯文档的活',
+  'main.shelfFull':
+    '已经有 {count} 件做好了在等人收。这一轮只挑改动全在文档里的活，这种不用等人就能合进去。没有值得做的就交 none。',
   'main.asks': '在等人回答的（别重复问，挑不依赖它的做）',
   'main.howTitle': '怎么挑',
   'main.how':
@@ -333,38 +392,53 @@ const zhCN: DictOf<typeof en> = {
   'worker.broke': '你上一轮断了（{note}）。接着做，做完提交。',
 
   'reviewer.body':
-    '你来验收一件做完的活。你没参与过它。先假定它有问题，去找出来。\n\n' +
-    '# 这件活\n{task}\n\n' +
-    '# 项目的方向\n{direction}\n\n' +
-    '# 改动\n{change}\n\n' +
-    '# 怎么验\n{verify}\n\n' +
-    '# 项目的规矩\n{rules}\n\n' +
-    '# 怎么判\n' +
-    '- 先在改之前的提交上看到问题，再在改之后看到它没了。要真的用一遍，只读代码不算。\n' +
-    '- 改的是原因还是表面？测试测的是行为，还是照着代码抄了一遍？\n' +
-    '- 用到被改的东西的地方逐个看，有没有被改坏的？\n' +
-    '- 有没有夹带这件活没要求的改动？\n\n' +
-    'pass：找不到走得到的坏情况。措辞、命名、还能更好的地方，都不是退回的理由。\n' +
-    'redo：说得出怎么走到出错的地方，或者夹带了无关改动，或者测试没测到要害。\n' +
-    'drop：问题本来就不存在，没人会碰到，或者该由人决定。',
+    '你来验收一件改动。你没参与过它；干活的人怎么说不给你看，提交信息只当线索。先假定它没做好，亲手用过再下结论。\n\n' +
+    '# 要求\n' +
+    '{task}\n\n' +
+    '## 怎么验（只是起点，多半不全）\n' +
+    '{verify}\n\n' +
+    '# 项目方向\n' +
+    '{direction}\n\n' +
+    '# 改动\n' +
+    '在 {checkDir}，已停在要验的提交上：\n' +
+    '{change}\n' +
+    '项目规矩：{rules}\n' +
+    '{previous}\n' +
+    '# 怎么验\n' +
+    '1. 亲手操作成品。有界面就开浏览器像用户那样点（有 playwright-cli 就用它：open、snapshot、click、screenshot、video-start <文件>、video-stop；会话名一律写成 `-s={session}`、`-s={session}-phone`，这台机器上别人也在用它，重名会串页面）；命令就真的跑；两样都没有，就写个小脚本，从离用户最近的入口把真实流程走一遍。读代码、跑测试不算操作。\n' +
+    '2. “做成什么样算对”里的每一条都亲手做到、亲眼看到。然后再试平常会遇到的情况：界面在手机宽度（390px）下重做一遍；改了状态的，刷新页面或重启后看还在不在；同一处原来能用的功能还能不能用。\n' +
+    '3. 确认问题真的有，而且平常走得到：从用户或调用方碰得到的入口一路查进来，看中间有没有已经挡住它的地方。光看拿不准时再跑旧代码，用 `git archive {base}` 解到 {evidenceDir}/tmp 里。\n' +
+    '4. 读完整的 diff：有没有要求之外的改动；原有测试的预期有没有被改松，来迁就代码；是不是只压住了眼前这个症状，换一种常见情况照样错，或者弄坏了别的。有疑点就动手证实，别只写“可能”。\n' +
+    '项目自己的检查（类型、lint、全套测试）程序会另外跑，不用你跑。先试最容易露馅的地方；一般十来分钟能验完，证据够看清结论就行，不为好看重录重跑。\n\n' +
+    '# 判\n' +
+    '- pass：每一条都亲手做到了，也没找到平常走得到的坏情况。\n' +
+    '- redo：有一条没做到；或者你做出了一个平常走得到的坏情况；或者夹带了无关改动；或者测试被改松。写清怎么走到、看到什么、改成什么样算过。\n' +
+    '- drop：问题不存在，或者平常没人会碰到，或者该由人来定。\n' +
+    '这些不退回，写进小毛病：措辞、命名、还能更好的写法、以前就有而要求没提的问题、没写更新日志和版本号（发版时才写）。\n' +
+    '应用起不来、浏览器连不上，没法操作时：不要判，直接回复卡在哪。\n\n' +
+    '# 规矩\n' +
+    '不改 {checkDir} 里的文件，不提交，不切分支。临时文件、测试用的 HOME 和配置都放 {evidenceDir}/tmp。起应用用空闲的端口和自己的配置，不碰这台机器上正在用的服务。交之前停掉你起的进程（按 pid），关掉浏览器会话。',
   'reviewer.handIn':
-    '# 交判定\n' +
-    '成品在 {checkDir}，停在提交 {commit}；改之前是 {base}。这份副本随你跑、随你改，不影响原件。\n\n' +
-    '把你看到的放进 {evidenceDir}：录屏、截图或命令输出，要让不在场的人看得明白。没有证据的 pass 不收。\n' +
+    '# 证据和交结果\n' +
+    '证据直接存成 {evidenceDir} 里的文件。界面：录屏，加上关键画面的截图。命令和脚本：命令本身和完整输出。每一条结论都要有对应的文件，交之前自己打开看过，外人只看文件也能看出结论。没有操作证据的 pass 不收。\n\n' +
+    '然后运行下面的命令，正文走标准输入；它报错就照提示补齐再交：\n' +
     '```\n' +
-    "fleetherd iterate verdict pass - <<'EOF'\n" +
-    '理由，最多三句话。判 redo 时写清哪里不对、怎么走到、改成什么样算过；去改的 agent 只看得到这一段\n' +
+    'fleetherd iterate verdict pass - <<\'EOF\'\n' +
+    '理由：三句话以内\n' +
+    '做过：每行一条，做了什么 → 看到什么 → 哪个证据文件\n' +
+    '小毛病：每行一条，没有就写“无”\n' +
     'EOF\n' +
     '```\n' +
-    'pass、redo、drop 三选一。跑不了这个命令，就在回复最后放一个代码块：\n' +
+    'pass、redo、drop 三选一。判 redo 时，去改的人只看得到这段话。命令跑不了，就在回复最后改写成这样一块：\n' +
     '~~~\n' +
     '```iterate verdict pass\n' +
-    '理由\n' +
+    '理由、做过、小毛病，写法同上\n' +
     '```\n' +
     '~~~',
   'reviewer.verdict': '还没交判定。pass、redo、drop 三选一，交一次。',
   'reviewer.evidence': '你判了 pass，但 {evidenceDir} 是空的。把你看到的放进去（录屏、截图、命令输出），再交一次判定。',
   'reviewer.noRules': '（项目里没有写规矩的文件）',
+  'reviewer.previous': '\n# 上次退回的理由\n{note}\n',
 
   'refuse.notHere': '这个会话不属于任何迭代；`fleetherd iterate list` 列出所有迭代',
   'refuse.role.next': 'next、ask、none 只由迭代的主 agent 交',
@@ -389,6 +463,7 @@ const zhCN: DictOf<typeof en> = {
   'took.draft': '草稿已经放上去，人改完会点开始',
   'took.none': '记下了；可以结束了',
   'took.verdict': '收到对 {commit} 的判定；可以结束了',
+  'took.evidenceLeft': '没有收作证据，太多或太大：{files}',
 
   'outcome.waiting': '验收通过，在等人收下，还没进 {main}',
   'outcome.landed': '验收通过，已经进 {main}',
@@ -419,6 +494,7 @@ const zhCN: DictOf<typeof en> = {
   'say.ask': '**要你定**\n\n{question}',
   'say.direction': '**建议修改方向页**\n\n{question}\n\n到迭代页面看改动，再决定同不同意。',
   'say.paused': '**迭代已暂停**：{why}。{note}',
+  'say.draftFailed': '**方向页没能起草出来**：{note}\n\n可以在迭代页面自己写，也可以在这里发 `/clear` 让它再试一次。',
   'pause.person': '你按了暂停',
   'pause.stopped': '有一轮被停掉了',
   'pause.shelf': '有 {count} 件做好了在等你收，少于这个数就接着跑',
@@ -426,6 +502,41 @@ const zhCN: DictOf<typeof en> = {
   'pause.foreign': '有提交从它的副本绕过它进了 {main}',
   'pause.agent': '有一个 agent 用不了',
   'pause.topic': '它的话题不在了',
+  'topic.main': '迭代 · {name}',
+  'topic.worker': '干活 · {name}',
+  'topic.reviewer': '验收 · {name}',
+  'role.main': '主 agent',
+  'role.worker': '干活',
+  'role.reviewer': '验收',
+  'agent.missing': '{role}：没有配置 agent「{agent}」',
+  'agent.elsewhere': '{role}：「{agent}」和项目不在同一台机器',
+  'blocked.moving': '合并期间 {main} 一直有新提交',
+  'blocked.dirty': '{main} 正签出在 {dir}，那里有没提交的改动',
+  'blocked.gone': '{main} 签出在 {dir}，但这个目录不在了；在项目里跑一下 git worktree prune',
+  'blocked.forward': '{main} 没能往前移：{why}',
+  'blocked.refused': '{remote} 没有收下推送：{why}',
+  'blocked.trouble': '没能合并：{why}',
+
+  'err.gone': '这个迭代不在了',
+  'err.noDir': '没有目录 {dir}',
+  'err.absolute': '项目目录要写绝对路径',
+  'err.noRepo': '{dir} 不在一个带工作区的 git 仓库里',
+  'err.remotes': '项目有好几个远端，没有一个叫 origin；把要推送的那个改名为 origin',
+  'err.noBranch': '{remote} 上没有可以合入的主分支',
+  'err.noCommits': '项目还没有任何提交',
+  'err.project': '查看项目时出错：{why}',
+  'err.taken': '迭代「{name}」正在做这个项目，先结束那一个',
+  'err.machine': '机器 {host} 现在连不上',
+  'err.noMachine': '没有配置机器「{host}」',
+  'err.scope': '这里的话题没有各自独立的会话（会话范围设置），而一个迭代需要三个',
+  'err.noTopics': '这里不能开话题',
+  'err.noDirection': '先写方向页',
+  'err.longDirection': '方向页有 {length} 字，最多 {max} 字',
+  'err.stale': '你打开之后这里已经改过了',
+  'err.notWaiting': '第 {n} 件已经不在等你了',
+  'err.status': '现在不能这样做',
+  'err.reason': '写一下原因：主 agent 要照着它来',
+
   'card.title': '**今日成果 · {day}**',
   'card.waiting': '等你收下（{count} 件）：',
   'card.landed': '上张卡之后进了 {main}（{count} 件）：',

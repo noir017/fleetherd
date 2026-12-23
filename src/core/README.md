@@ -43,6 +43,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `conversation.ts` | Conversation identity: `ConversationRef` / `ConversationAddress`, the key function, the address parser, and the platform-qualified target (`tg:586/8068`) `--channel` accepts |
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
+| `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, what an agent hands in, every message and rule of the loop |
 | `schedule-card.ts` | The card a task's change posts: built once as data (`taskCard`), said as chat text (`cardText`) or handed whole to a platform that draws it |
 | `schedule-menu.ts` | `/setting` → ⏰ Scheduled tasks: the list, one task, the delete confirmation, their button ids |
 | `inbound-gate.ts` | "Should we respond to this message?" — a pure decision tree |
@@ -221,6 +222,27 @@ which task and where without it.
 
 `schedule-menu.ts` is the `/setting` → ⏰ task menu: list, one task, the delete confirmation,
 and the append-only `sca:` action indices (a posted menu's buttons carry them).
+
+## `iterate.ts`
+
+The iteration loop (daemon README, *Iterations*) without the daemon. `reduce(state, event, now)` returns
+the next state, the records for the log and what to say, and is the only thing that changes a state.
+`stepOf(state, facts, now)` names the one thing that is due, or what is being waited for and until when.
+The facts are the few that are not in the state: who is busy, whether the machine is away, a quota.
+
+- **What is stored is what should happen, never what is going on.** A message that is owed is
+  `turn: { sent: false }` and an effect has no entry of its own, so a restart needs no recovery: the same
+  state gives the same step. At worst a message goes out twice, and each that begins a piece of work
+  clears its conversation first.
+- **`gen` moves whenever what is due changes.** An effect answers with the one it was started under, so a
+  merge that was called off half-way cannot land on the next job.
+- **The loop never waits for the person** except in a pause. A question goes on the page and the next
+  round begins; a finished job goes on the shelf, and from twenty there only documentation, which lands by
+  itself, is asked for.
+- **The command and a block at the end of a reply are one format** (`parseHandIn`, `handInBlock`,
+  `refusalOf`), so an agent that can run nothing takes part all the same.
+- **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
+  wording is a change of behaviour: run those again first.
 
 ## `stream-buffer.ts`
 
