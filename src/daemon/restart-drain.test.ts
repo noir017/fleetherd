@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ConversationRegistry } from './conversation.js';
 import { DRAIN_LIMIT_MS, describeInProgress, whenIdle, type InProgress } from './restart-drain.js';
 import { parseConfig, type Config } from '../config/schema.js';
@@ -10,6 +10,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConversationStore } from './conversation-store.js';
+import { RESPAWN_AFTER_BACKGROUND_MS } from './conversation-turns.js';
 
 /**
  * A SIGTERM (an update recreating the container): what the gateway still waits for, what it hands
@@ -108,6 +109,8 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
   const release = new Map<string, () => void>();
   /** Conversations whose agent is reporting in on background work, with no turn running. */
   const background = new Set<string>();
+  /** Conversations whose agent runs a turn of its own, with nothing to show yet (AgentSession.workingAlone). */
+  const alone = new Set<string>();
   /** Each conversation's background tasks, by a substring of its id (AgentSession.backgroundTasks). */
   const tasks = new Map<string, BackgroundTaskBoard>();
   /** Conversations whose agent a restart would hand over (AgentSession.survivesRestart). */
@@ -144,6 +147,7 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
             : {}),
           abort: () => release.get(conversationId)?.(),
           backgroundActive: () => [...background].some((c) => conversationId.includes(c)),
+          workingAlone: () => [...alone].some((c) => conversationId.includes(c)),
           backgroundTasks: () => [...tasks].find(([c]) => conversationId.includes(c))?.[1].view(),
           survivesRestart: () => [...survivors].some((c) => conversationId.includes(c)),
           turnSurvivesRestart: () => [...midTurn].some((c) => conversationId.includes(c)),
@@ -164,11 +168,11 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
     dispose: (id) => void sessions.delete(id),
     handOver: (id) => {
       const inTurn = [...midTurn].some((c) => id.includes(c));
-      return { hostId: 'h', childId: 'c', def: 'd', state: {}, ...(inTurn ? { inTurn: true, flushed: Promise.resolve() } : {}) };
+      return { hostId: 'h', childId: 'c', def: 'd', state: { inTurn }, ...(inTurn ? { inTurn: true, flushed: Promise.resolve() } : {}) };
     },
-    takeBack: (id) => {
+    takeBack: (id, _agent, handed) => {
       factory.getOrCreate(id, 'cc');
-      takenOver.add(id);
+      if (handed.state['inTurn'] === true) takenOver.add(id);
       return true;
     },
   };
@@ -209,7 +213,7 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
   };
   const said = (channel: string): string[] => sent.filter((s) => s.channel === channel).map((s) => s.text);
   const alive = (channel: string): boolean => [...sessions.keys()].some((id) => id.includes(channel));
-  return { reg, send, finish, prompts, steered, said, background, tasks, survivors, midTurn, unprompted, letGo, outdated, alive };
+  return { reg, send, finish, prompts, steered, said, background, alone, tasks, survivors, midTurn, unprompted, letGo, outdated, alive };
 }
 
 describe('while the gateway waits to restart', () => {
@@ -254,6 +258,16 @@ describe('while the gateway waits to restart', () => {
     expect(r.reg.turnsInProgress()).toBe(0);
   });
 
+  it('waits for a turn the agent runs by itself on this machine, not for one the restart hands over', async () => {
+    const r = rig();
+    await r.send('bg', 'start things');
+    await r.finish('bg');
+    r.alone.add('bg');
+    expect(r.reg.turnsInProgress()).toBe(1);
+    r.survivors.add('bg');
+    expect(r.reg.turnsInProgress()).toBe(0);
+  });
+
   it('waits for background work the agent is waiting on, not for what it left running', async () => {
     // T3 Code's rule: a dev server or a watcher would hold every restart for the whole drain limit,
     // while a subagent, a workflow or a `sleep` timer is work whose end the agent will act on.
@@ -274,10 +288,12 @@ describe('while the gateway waits to restart', () => {
     board.apply({ kind: 'state', id: 'timer', state: 'completed' }, 1);
     expect(r.reg.turnsInProgress()).toBe(0);
 
-    spawn('flow', 'workflow');
-    expect(r.reg.turnsInProgress()).toBe(1);
-    board.apply({ kind: 'state', id: 'flow', state: 'stopped' }, 2);
-    expect(r.reg.turnsInProgress()).toBe(0);
+    for (const [id, type] of [['flow', 'workflow'], ['a1', 'agent']] as const) {
+      spawn(id, type);
+      expect(r.reg.turnsInProgress()).toBe(1);
+      board.apply({ kind: 'state', id, state: 'stopped' }, 2);
+      expect(r.reg.turnsInProgress()).toBe(0);
+    }
   });
 
   it('does not wait on the tasks of an agent the restart hands over, only on what it shows', async () => {
@@ -414,6 +430,34 @@ describe('while the gateway waits to restart', () => {
     await next.send('old', 'and now?');
     await next.finish('old');
     expect([next.alive('old'), next.alive('same')]).toEqual([false, true]);
+  });
+
+  it('ends one taken back for a turn of its own once that is over, though no task says so', async () => {
+    const store = new ConversationStore(join(mkdtempSync(join(tmpdir(), 'drain-')), 'conversations.json'));
+    const r = rig(undefined, store);
+    await r.send('own', 'start a timer');
+    await r.finish('own');
+    r.survivors.add('own');
+    await r.send('mid', 'a long job');
+    r.midTurn.add('mid');
+    const { handed, flushed } = r.reg.handOver();
+    await flushed;
+
+    const next = rig(undefined, store);
+    for (const c of ['own', 'mid']) next.outdated.add(c);
+    next.alone.add('own');
+    vi.useFakeTimers();
+    try {
+      next.reg.takeBack(JSON.parse(JSON.stringify(handed)) as typeof handed);
+      vi.advanceTimersByTime(RESPAWN_AFTER_BACKGROUND_MS);
+      // Nor is a turn that waits to be taken over ended: the platforms may take that long to start.
+      expect([next.alive('own'), next.alive('mid')]).toEqual([true, true]);
+      next.alone.clear();
+      vi.advanceTimersByTime(RESPAWN_AFTER_BACKGROUND_MS);
+      expect([next.alive('own'), next.alive('mid')]).toEqual([false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('picks a connect agent\'s cut-off turn up again by itself in a fresh process, with no Reconnect notice', async () => {

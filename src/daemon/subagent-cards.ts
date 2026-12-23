@@ -17,7 +17,7 @@ interface Card {
  * subagents and the main agent's own calls never share a bubble.
  *
  * A card opens with its subagent's first tool, keyed by the call that started it (ToolEvent.parent),
- * or, for a subagent set going again, when it is (its tools are not reported: acp-native-subagents.ts).
+ * or, for a subagent set going again, when it is (its tools may not be reported: acp-native-subagents.ts).
  * It ends — its header takes ✓ or ✗ and how long it ran — when:
  * - the harness says so (claude's native subagent sessions, acp-native-subagents.ts);
  * - the call that started it finishes, for a foreground subagent (that call lasts as long as it);

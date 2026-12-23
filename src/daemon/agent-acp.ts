@@ -97,6 +97,7 @@ import {
   placeOnHost,
   promptBlocks,
   reconnectBlocks,
+  settlesFoldedPrompts,
   startupFailure,
   startupSlot,
   StartupTimeout,
@@ -409,6 +410,8 @@ class AcpSession implements AgentSession {
   private loadSessionSupported = false;
   private resume: ResumeSupport = NO_RESUME;
   private steeringMode: SteeringMode = 'none';
+  /** The agent ends a prompt folded into a cycle of its own by itself (settlesFoldedPrompts). */
+  private settlesFolded = false;
   private imagePrompts = false;
   private embeddedContext = false;
   private forkSupport: ForkSupport = NO_FORK;
@@ -433,6 +436,8 @@ class AcpSession implements AgentSession {
   private readonly stopAcks = new Set<symbol>();
   /** Until when (epoch ms) a background task that just ended is waiting on the harness's reply. */
   private wakeBy = 0;
+  /** When the agent last sent anything (epoch ms), for workingAlone. */
+  private heardAt = 0;
 
   /** Ends the line of a compaction still reported as running, if the agent goes away during it. */
   private cancelCompaction: (() => void) | undefined;
@@ -601,8 +606,8 @@ class AcpSession implements AgentSession {
     this.options.resetChild();
     this.stopAcks.clear();
     this.wakeBy = 0;
-    // The tasks lived in the child; with it gone, none of them runs.
     this.startedAs = undefined;
+    // The tasks lived in the child; with it gone, none of them runs.
     endAllRuns(this.subagentRuns);
     if (this.tasks.endAll(Date.now())) this.tasksChanged();
   }
@@ -785,6 +790,7 @@ class AcpSession implements AgentSession {
     this.loadSessionSupported = initResult.agentCapabilities?.loadSession === true;
     this.resume = readResumeSupport(initResult.agentCapabilities);
     this.steeringMode = steeringModeOf(initResult, Boolean(HARNESS_PROFILES[this.def.harness].takesPromptMidTurn));
+    this.settlesFolded = settlesFoldedPrompts(initResult.agentInfo);
     this.imagePrompts = initResult.agentCapabilities?.promptCapabilities?.image === true;
     this.embeddedContext = initResult.agentCapabilities?.promptCapabilities?.embeddedContext === true;
     [this.forkSupport, this.forkKnown] = [forkSupportOf(initResult), true];
@@ -950,6 +956,7 @@ class AcpSession implements AgentSession {
       loadSession: this.loadSessionSupported,
       resume: this.resume,
       steering: this.steeringMode,
+      ...(this.settlesFolded ? { settlesFolded: true } : {}),
       image: this.imagePrompts,
       embeddedContext: this.embeddedContext,
       fork: this.forkSupport,
@@ -1033,11 +1040,13 @@ class AcpSession implements AgentSession {
     this.loadSessionSupported = state.loadSession;
     this.resume = state.resume;
     this.steeringMode = state.steering;
+    this.settlesFolded = state.settlesFolded === true;
     this.imagePrompts = state.image;
     this.embeddedContext = state.embeddedContext;
     [this.forkSupport, this.forkKnown] = [state.fork, true];
     this.options.captureOpened(state.configOptions, state.modes);
     this.tasks.restore(state.tasks);
+    this.heardAt = Date.now();
     for (const [id, name] of state.subagents) this.subagentNames.set(id, name);
     for (const [id, run] of state.subagentRuns ?? []) this.subagentRuns.set(id, run);
     const ledger = new RpcLedger(state.rpc);
@@ -1221,6 +1230,7 @@ class AcpSession implements AgentSession {
   }
 
   private dispatchPumpUpdate(update: SessionUpdate): void {
+    this.heardAt = Date.now();
     // Before anything that would pick a destination: a task's lifecycle is not output, so it must
     // never be what opens a follow-up bubble, nor re-arm a turn's silence watchdog.
     if (this.takeTaskEvent(update)) return;
@@ -1593,7 +1603,7 @@ class AcpSession implements AgentSession {
     this.releaseTakeoverAsks = undefined;
     this.onTurnUpdate = (update) => {
       watchdog.rearm();
-      if (driver.promptDone()) fold.observe(update);
+      if (driver.promptDone() && !this.settlesFolded) fold.observe(update);
     };
     watchdog.rearm();
 
@@ -1721,6 +1731,12 @@ class AcpSession implements AgentSession {
 
   backgroundActive(): boolean {
     return !this.turnState && (this.burstRendering || Date.now() < this.wakeBy);
+  }
+
+  /** Silent for longer than any turn may be, its end was lost: it must not hold the process for good. */
+  workingAlone(): boolean {
+    if (this.turnState || !this.tasks.inOwnTurn()) return false;
+    return this.turnTimeoutMs <= 0 || Date.now() - this.heardAt < this.turnTimeoutMs * (1 + TOOL_SILENCE_FACTOR);
   }
 
   supportsReconnect(): boolean {
@@ -1944,6 +1960,8 @@ interface HandedOverAcp {
   loadSession: boolean;
   resume: ResumeSupport;
   steering: SteeringMode;
+  /** Absent when it does not, and from 3.105.0 or before: the watch for a folded prompt stays on. */
+  settlesFolded?: boolean;
   image: boolean;
   embeddedContext: boolean;
   fork: ForkSupport;
@@ -1983,8 +2001,9 @@ function carriageFingerprint(def: AgentDef): string {
  */
 function worthFinishing(def: AgentDef, handed: HandedOverAgent): boolean {
   if (handed.carriage !== carriageFingerprint(def) || def.host !== handed.hostId) return false;
-  const { tasks } = handed.state as unknown as HandedOverAcp;
-  return handed.inTurn === true || tasks.live.length > 0;
+  // The turn's mark beside the state stays with the registry (ConversationRegistry.handOver).
+  const { inTurn, tasks } = handed.state as unknown as HandedOverAcp;
+  return inTurn === true || tasks.live.length > 0 || tasks.ownTurn !== undefined;
 }
 
 function emitTurnAnchor(state: TurnState, handlers: AgentStreamHandlers): void {

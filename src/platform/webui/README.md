@@ -1388,7 +1388,7 @@ have a kind of their own, drawn in two places rather than as a bubble:
   else the header's mark; with none of them it was **Interrupted**. So a process that dies without a
   word leaves nothing running on the page. Until the topic's tasks have arrived (a page drawn from its
   cache) an unmarked card says nothing, which is why a resumed stream is told of an empty list too.
-  Before 3.106.0 an unmarked header meant running, and whoever drew it dying meant running for good.
+  Before 3.107.0 an unmarked header meant running, and whoever drew it dying meant running for good.
   The server draws the header as
   `<div class="sa-h" data-st="run|ok|err" data-d="13.2s">{name}</div>` over the tool rows
   (`web-markdown.ts` `renderWebSubagent`, the header parsed with the tool line's own pattern), and

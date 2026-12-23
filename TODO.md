@@ -86,6 +86,7 @@
     - 保持现在的等待，但 update 时报出每条后台命令已经跑了多久、超时还剩多少，让人决定等还是中断。
   - 不管选哪个，上面三处文档都要跟着改。出处：12-19 增量盘点。
 - [x] **频道级定时任务的通知发不到 Web**（P1）：12-23 已完成。原来只记了卡片，实际上发到 `web:main` 或已删除话题的结果、失败、跳过、错过和到期也全丢，运行却记 `ok`。现在都走一个出口（`src/daemon/schedule-outbox.ts`）：结果每次新开话题，失败这一类进任务自己的提醒话题，卡片不发也不告警，都送不到时运行记录写明「结果没送到」。没有照原先设想的改发到登记它的会话，因为那些话题大多已经不在。未发版。
+- [ ] **压缩中途重启网关，旧的那行「正在压缩…」留着**（P3，S）：主机上的智能体跨重启继续跑，压缩结束时新进程不认识那行提示，会另起一行写结果。提示的消息编号只在内存里（`src/daemon/compaction-notices.ts`），要随交接带过去。
 
 ## 依赖
 
@@ -96,6 +97,7 @@
   - 方向：先把入口和合约测试从 `dist/` 深引用改成包公开的入口，再分段升；每段在真 Claude Code 上手测取消、steer、后台任务、fork。升完删掉 `overrides` 里它那一条。
 
   出处：12-19 依赖升级；变更日志 https://github.com/agentclientprotocol/claude-agent-acp/blob/main/CHANGELOG.md
+- [ ] **删 #1145 的绕行**（P3，S）：等所有主机的 claude-agent-acp 都到 0.97 以上，删掉 `agent-acp-harness.ts` 的 `watchForFoldedPrompt` 和 `settlesFoldedPrompts`，连同测试。现在按适配器版本开关，新版不走它。
 - [ ] **satori 适配器链上的 file-type 中危**（P2）：`npm audit --omit=dev` 剩 19 个中危，全是 `@cordisjs/plugin-http` 0.6 带的 file-type 16（GHSA-5v7r-6r5c-r473，ASF 解析死循环），经 `@satorijs/core` 传到各适配器和 koishi。没修的原因：
   - 修复版要 `@cordisjs/plugin-http` 1.x，它要求 cordis 4（还是 rc）；已发布的 `@satorijs/core` 最新 4.6.1，仍要求 cordis 3 和 plugin-http ^0.6.3。
   - `npm audit fix --force` 给的是把各适配器降级，不可取。

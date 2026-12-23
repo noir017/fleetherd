@@ -12,6 +12,7 @@ import {
   TOOL_SILENCE_FACTOR,
 } from './agent-acp.js';
 import { parseConfig, type Config } from '../config/schema.js';
+import { settlesFoldedPrompts } from './agent-acp-harness.js';
 import type { AgentSession, AgentStreamHandlers } from './agent.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 
@@ -99,7 +100,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   try { msg = JSON.parse(line); } catch { return; }
   if (msg.method === 'initialize') {
     initCaps = msg.params.clientCapabilities;
-    reply(msg.id, { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] });
+    const agentInfo = process.argv[2] ? { name: '@agentclientprotocol/claude-agent-acp', version: process.argv[2] } : undefined;
+    reply(msg.id, { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [], agentInfo });
     return;
   }
   if (msg.method === 'session/new') {
@@ -140,6 +142,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     // two-message replay was always won and a real conversation's was not.
     if (sessionId.includes('long')) {
       for (let i = 0; i < 300; i++) text(sessionId, 'REPLAYED LINE ' + i);
+    }
+    // Its subagents too (0.119.2): whatever is not said to have ended, ended with the process that ran it.
+    if (sessionId.includes('subagents')) {
+      notify(sessionId, { sessionUpdate: 'subagent_spawned', subagentSessionId: 'sa0', name: 'from an earlier process' });
     }
     // A usage-limit failure from the stored history, which the real adapter re-publishes on load.
     if (sessionId.includes('compacted')) {
@@ -264,7 +270,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         text(sessionId, 'and here is your answer');
         resultUsage(sessionId, 1300);
         reply(msg.id, { stopReason: 'end_turn' });
-      }, 120);
+      }, asked.includes('LATE') ? 1300 : 120);
       return;
     }
     if (asked.includes('NEXT_PROMPT')) {
@@ -599,7 +605,7 @@ afterEach(() => {
   live = undefined;
 });
 
-function rig(opts: { resumeFrom?: string; turnTimeoutMs?: number; clock?: AcpClock } = {}): {
+function rig(opts: { resumeFrom?: string; turnTimeoutMs?: number; clock?: AcpClock; claudeAdapter?: string } = {}): {
   session: AgentSession;
   /** Lets the fake agent take its next paced step (see whenGo). */
   go: (step: number) => void;
@@ -610,7 +616,7 @@ function rig(opts: { resumeFrom?: string; turnTimeoutMs?: number; clock?: AcpClo
 
   const parsed = parseConfig({
     platforms: { discord: { type: 'discord', token: 't' } },
-    agents: [{ id: 'fake', harness: 'custom', command: process.execPath, args: [script], cwd: dir }],
+    agents: [{ id: 'fake', harness: 'custom', command: process.execPath, args: [script, ...(opts.claudeAdapter ? [opts.claudeAdapter] : [])], cwd: dir }],
     routing: { default: 'fake', pipeline: [] },
   });
   // turnTimeoutMs is frozen in EXPERIENCE and deliberately not reachable from config.yaml, so the
@@ -1350,6 +1356,12 @@ describe('compaction updates over the wire', () => {
 });
 
 describe('a subagent on the board of background work', () => {
+  it('is not one that session/load replays: it would run there for good', async () => {
+    const { session } = rig({ resumeFrom: 'subagents-1' });
+    await session.runTurn({ prompt: 'SUBAGENT_LEFT', sessionToken: 'tok' }, collector().handlers);
+    expect(session.backgroundTasks?.()?.tasks.map((t) => t.id)).toEqual(['sa1']);
+  });
+
   it('runs until its process is gone, and is stopped with it', async () => {
     const { session } = rig();
     await session.runTurn({ prompt: 'SUBAGENT_LEFT', sessionToken: 'tok' }, collector().handlers);
@@ -1423,6 +1435,25 @@ describe('a prompt folded into an autonomous cycle (claude-agent-acp #1145)', ()
     const turn = collector();
     await session.runTurn({ prompt: 'FOLD_ME WITH_SUBAGENT', sessionToken: 'tok' }, turn.handlers);
     expect(turn.turn.join('')).toMatch(/the bridge is online\. The third report is in$/);
+  });
+
+  it('is not guessed at with an adapter that settles such a prompt itself, however late the reply begins', async () => {
+    // Reproduced 2026-12-23 with 0.119.2: the reply began after the grace, so the turn had ended without
+    // it and the answer came as a background update.
+    for (const [claudeAdapter, inTurn] of [['0.119.2', true], ['0.81.2', false]] as const) {
+      const { session } = rig({ turnTimeoutMs: 2000, claudeAdapter });
+      const turn = collector();
+      await session.runTurn({ prompt: 'QUEUED_BEHIND LATE', sessionToken: 'tok' }, turn.handlers);
+      expect(turn.turn.join('').includes('and here is your answer')).toBe(inTurn);
+      session.dispose();
+    }
+  });
+
+  it('is settled by the adapter from 0.97.0 on, as far as its name and version say', () => {
+    const claude = (version?: string): Parameters<typeof settlesFoldedPrompts>[0] => ({ name: '@agentclientprotocol/claude-agent-acp', version });
+    expect(['0.97.0', '0.119.2', '1.0.0'].map((v) => settlesFoldedPrompts(claude(v)))).toEqual([true, true, true]);
+    expect(['0.81.2', '0.96.9', '', 'next'].map((v) => settlesFoldedPrompts(claude(v)))).toEqual([false, false, false, false]);
+    expect([undefined, null, claude(), { name: 'other', version: '9.9.9' }].map(settlesFoldedPrompts)).toEqual([false, false, false, false]);
   });
 
   it('leaves a turn with a tool still open to the watchdog', async () => {

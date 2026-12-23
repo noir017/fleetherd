@@ -393,6 +393,13 @@ export interface AgentSession {
    */
   backgroundActive?(): boolean;
   /**
+   * Whether the agent is running a turn nobody prompted, by its harness's own word (claude-agent-acp's
+   * `turn` task: answering a finished background task, a wakeup it scheduled), output or not. It says
+   * more than backgroundActive while the agent thinks or a tool of its runs long. Apart from it because
+   * a restart that hands the agent over cuts nothing off here, where output being drawn is.
+   */
+  workingAlone?(): boolean;
+  /**
    * Whether a restart would hand this session's agent to the next gateway process instead of
    * stopping it (handover.ts): its background tasks then go on running, and a restart need not wait
    * for the ones it is waiting on. A turn, or output being put on screen, is still waited for.
@@ -783,4 +790,9 @@ export interface AgentFactory {
     agentId: string,
     input: { sessionId: string; sessionToken: string; forkPoint: ForkPoint; canCommit?: () => boolean }
   ): Promise<void>;
+}
+
+/** The agent is at work with no turn open: ending its process now would cut it off. */
+export function atWorkUnasked(session: AgentSession | undefined): boolean {
+  return session?.backgroundActive?.() === true || session?.workingAlone?.() === true;
 }

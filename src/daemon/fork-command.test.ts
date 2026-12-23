@@ -34,6 +34,8 @@ afterEach(() => {
 });
 
 interface RigOpts {
+  /** The agent runs a turn of its own (AgentSession.workingAlone); a test may change it later. */
+  workingAlone?: boolean;
   /** What the source's runtime says about fork support; undefined until "started". */
   canFork?: boolean | 'after-start';
   /** What the fork's runtime does when asked to start as a copy. */
@@ -64,6 +66,7 @@ function rig(opts: RigOpts = {}) {
           },
           abort: () => release(),
           dispose: () => {},
+          workingAlone: () => opts.workingAlone === true,
           canFork: () => (opts.canFork === 'after-start' ? (started ? true : undefined) : opts.canFork ?? true),
           ensureSession: async () => {
             warmed.push(conversationId);
@@ -207,6 +210,16 @@ describe('/fork refused', () => {
     expect(r.forkCalls).toEqual([]);
     await r.release();
     expect(r.prompts).toEqual(['fix the login bug', 'run the full suite']);
+  });
+
+  it('refuses while the agent runs a turn of its own, which nobody sees yet', async () => {
+    const opts = { workingAlone: false };
+    const r = rig(opts);
+    await withSource(r);
+    opts.workingAlone = true;
+    await r.send('/fork');
+    expect(r.said()).toMatch(/background/);
+    expect(r.forkCalls).toEqual([]);
   });
 
   it('refuses an agent that declares no fork before opening a topic', async () => {
