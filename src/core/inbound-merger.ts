@@ -58,6 +58,17 @@ export interface MergerDeps {
    */
   runTurn(batch: InboundMessage[], signal?: AbortSignal): Promise<TurnVerdict | void>;
   /**
+   * The message is all of what the person sent at once (PlatformCapabilities.wholeMessages): nothing
+   * of it is still on the way, so it does not wait out the merge window. Absent = it may be a part.
+   */
+  isWhole?(msg: InboundMessage): boolean;
+  /**
+   * What the running turn was asked, while none of it has reached the agent (its prompt is being
+   * built, or the agent is starting): what may go in with the next message, and what cannot.
+   * Undefined once the prompt went. Absent = not known, which reads as sent.
+   */
+  unsentInput?(): UnsentInput | undefined;
+  /**
    * Offer messages that arrived mid-turn to the turn that is running (see SteerOutcome). Anything but
    * `refused` means the agent has them, and they must not be sent again. Absent = no runtime here can
    * take input mid-turn, which reads exactly like `refused`: the messages wait for the turn to end.
@@ -74,6 +85,13 @@ export interface MergerDeps {
   onPendingChange?(items: PendingQueueItem[]): void;
   /** Called when held pending messages are actually handed to the agent (steer or next turn). */
   onPendingDeliver?(msgs: InboundMessage[]): void;
+}
+
+/** A turn's input that never reached the agent (MergerDeps.unsentInput). */
+export interface UnsentInput {
+  keep: InboundMessage[];
+  /** Slash commands: one runs only as the first thing in a prompt, and would take the next message as its argument. */
+  drop: InboundMessage[];
 }
 
 type Phase = 'idle' | 'collecting' | 'running';
@@ -99,6 +117,7 @@ export type SoloOutcome = 'ok' | 'refused' | 'failed' | 'interrupted';
  * that keeps or drops someone's words without saying so is how one went missing (see interrupt).
  */
 export interface StopReport {
+  /** `collecting`: nothing had reached the agent — inside the merge window, or in a turn still starting. */
   outcome: 'running' | 'collecting' | 'idle';
   /** Waiting for the person's next message, which they will go in with. */
   kept: InboundMessage[];
@@ -325,6 +344,7 @@ export class InboundMerger {
    *
    * ── What happens to the backlog ─────────────────────────────────────────────────────────────────
    * Running: the messages queued behind the turn — and any still being offered to it — are KEPT.
+   * So is the turn's own input while the agent is still starting and has not been sent it (unsentInput).
    * They do not start a turn of their own ("stop, then immediately start what I queued behind it" is
    * not what stop means), and they are not dropped either: they go in front of the person's next
    * message. Through 3.2.0 they were dropped, unannounced, and on 2026-11-13 that lost a correction:
@@ -345,11 +365,12 @@ export class InboundMerger {
    */
   interrupt(): StopReport {
     if (this.phase === 'running') {
+      const unsent = this.takeUnsent(); // before the abort below, which ends the start
       this.interrupted = true; // dispatch then skips ✅: the turn did not finish, it was stopped
       this.clearSteerTimer();
       this.activeTools = 0;
       const hadPending = this.pendingSteer.length > 0 || this.queued.length > 0;
-      this.held.push(...this.pendingSteer, ...this.queued);
+      this.held.push(...(unsent?.keep ?? []), ...this.pendingSteer, ...this.queued);
       this.pendingSteer = [];
       this.queued = [];
       this.stops++;
@@ -360,7 +381,11 @@ export class InboundMerger {
       this.activeAbort?.abort();
       this.deps.abortTurn?.();
       // The offers still on the chain land in `held` as they are decided (decideOffer), after these.
-      return { outcome: 'running', kept: [...this.held, ...this.offeringMsgs], dropped: [] };
+      return {
+        outcome: unsent ? 'collecting' : 'running',
+        kept: [...this.held, ...this.offeringMsgs],
+        dropped: unsent?.drop ?? [],
+      };
     }
     if (this.phase === 'collecting') {
       // Still inside the merge window: nothing has reached the agent, so cancelling the timer and
@@ -375,6 +400,16 @@ export class InboundMerger {
     const dropped = this.held;
     this.held = [];
     return { outcome: 'idle', kept: [], dropped };
+  }
+
+  /**
+   * The running turn's input, taken back from a turn that is about to be cut before the agent got it.
+   * Once per turn: `running` is cleared, so neither a second `/stop` nor handOff counts it again.
+   */
+  private takeUnsent(): UnsentInput | undefined {
+    const unsent = this.running ? this.deps.unsentInput?.() : undefined;
+    if (unsent) this.running = undefined;
+    return unsent;
   }
 
   /**
@@ -510,6 +545,10 @@ export class InboundMerger {
       : [...this.pendingSteer.splice(0), ...this.queued.splice(0)];
     if (promoted.length === 0) return [];
     this.queued.unshift(...promoted);
+    // The turn cut to make room may not have reached the agent either: its input goes in first.
+    const unsent = this.takeUnsent();
+    this.held.push(...(unsent?.keep ?? []));
+    if (unsent?.drop.length) console.warn(`[dispatch] ${unsent.drop.length} command(s) dropped: cut before reaching the agent by a message sent now`);
     this.interrupted = true;
     this.clearSteerTimer();
     this.activeTools = 0;
@@ -610,9 +649,11 @@ export class InboundMerger {
     this.buffer.push(msg);
     this.phase = 'collecting';
     this.collectTimer?.();
-    // Sliding window + hard cap: remaining budget = maxMergeWindowMs - already waited.
+    // Sliding window + hard cap: remaining budget = maxMergeWindowMs - already waited. A whole message
+    // waits for nothing, but still goes through the timer: what restore() puts back in one tick is one turn.
     const waited = this.deps.now() - this.collectStartedAt;
-    const wait = Math.max(0, Math.min(this.opts.mergeWindowMs, this.opts.maxMergeWindowMs - waited));
+    const window = this.deps.isWhole?.(msg) ? 0 : this.opts.mergeWindowMs;
+    const wait = Math.max(0, Math.min(window, this.opts.maxMergeWindowMs - waited));
     this.collectTimer = this.deps.schedule(() => void this.dispatch(), wait);
   }
 

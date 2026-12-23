@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { UnsentInput } from '../core/inbound-merger.js';
 import { looksLikeCommand } from '../core/text-command.js';
 import type { ConversationId, InboundMessage, MessageRef } from '../types.js';
 
@@ -116,13 +117,7 @@ export class FailedInputs {
       this.records.set(id, { id: retryId, conversation: id, input, agentId: failure.agentId });
     }
     if (!failure.undelivered) return { ...(retryId ? { retryId } : {}), held: 0 };
-    const keep = failure.input.filter(
-      (m) =>
-        m.conversation.user !== this.senders.continued &&
-        m.conversation.user !== this.senders.reconnect &&
-        m.conversation.user !== this.senders.scheduled &&
-        !looksLikeCommand(m.content.trim())
-    );
+    const { keep } = this.unsent(failure.input);
     if (keep.length > HELD_MAX) {
       console.warn(`[turn] ${id}: ${keep.length - HELD_MAX} undelivered message(s) dropped; ${HELD_MAX} are held for the next turn`);
     }
@@ -130,6 +125,17 @@ export class FailedInputs {
     if (held.length > 0) this.held.set(id, held);
     else this.held.delete(id);
     return { ...(retryId ? { retryId } : {}), held: held.length };
+  }
+
+  /**
+   * What of an undelivered turn's input the next turn takes along ("Held" above), for a failed start
+   * and for one a `/stop` cut (InboundMerger.interrupt) alike.
+   */
+  unsent(input: readonly InboundMessage[]): UnsentInput {
+    const { scheduled, continued, reconnect } = this.senders;
+    const asked = input.filter(({ conversation: { user } }) => user !== scheduled && user !== continued && user !== reconnect);
+    const isCommand = (m: InboundMessage): boolean => looksLikeCommand(m.content.trim());
+    return { keep: asked.filter((m) => !isCommand(m)), drop: asked.filter(isCommand) };
   }
 
   /**

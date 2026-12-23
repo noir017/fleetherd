@@ -118,7 +118,10 @@ idle ──ingest──► collecting ──window elapsed──► running ─�
 
 - **Collecting**: a sliding merge window (`mergeWindowMs`, default 1.5 s) coalesces
   rapid consecutive messages into one turn, capped by `maxMergeWindowMs` (5 s) so a
-  steady typist cannot starve the turn forever.
+  steady typist cannot starve the turn forever. It is there for a chat app that splits a long text
+  or sends a picture apart from its words; a message that arrives whole (`deps.isWhole`, the web UI)
+  does not wait. It still goes through the timer, at 0 ms, so what `restore()` puts back in one tick
+  is one turn.
 - **Running**: a new message **never cancels the turn**. It is offered to the running turn
   (`deps.steer` → `SteerOutcome`): `joined` means the agent took it and will see it at its next
   natural point (between tool calls), so it is not run again and gets the turn's ✅/❌; `refused`
@@ -132,8 +135,9 @@ idle ──ingest──► collecting ──window elapsed──► running ─�
 - **Interrupt** is `/stop` (`interrupt()`) alone — through 2.0.0 every new message did it
   (`interruptOnNewMessage`). It trips the turn's `AbortSignal`; `TurnRunner` reads it to finalize
   the partial reply cleanly — no footer, no ✅ (a user must not see a ✅ on a turn that never
-  finished, including on a message that had joined it). The queued backlog, and any message still
-  being offered, is **kept**: not run as a turn of its own, not dropped, but put in front of the
+  finished, including on a message that had joined it). The queued backlog, any message still
+  being offered, and the turn's own input while the agent has not been sent it (`deps.unsentInput`:
+  the prompt being built, the agent starting — `outcome` is then `collecting`), is **kept**: not run as a turn of its own, not dropped, but put in front of the
   next batch the person starts. `interrupt()` returns a `StopReport` naming what it kept and what it
   dropped, and the caller says both in the chat (`stopInputNote`) — through 3.2.0 the backlog was
   dropped without a word, and a correction typed into a turn that went on after a stop was lost that way.

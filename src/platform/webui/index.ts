@@ -66,6 +66,8 @@ export { WebRoom, TopicStore, type Topic, type WebuiInstance } from './room.js';
  * command instead of waiting for it to expire.
  */
 const CAPABILITIES: PlatformAdapter['capabilities'] = {
+  /** One Send is one request, with its files in it (room.ts submit). */
+  wholeMessages: true,
   editMessage: true,
   /**
    * Declared for the record; nothing in the daemon reads either. `addReaction` / `startTyping`

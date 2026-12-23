@@ -1518,6 +1518,12 @@ things answer it:
   `abort()` with no turn prompt out sets `stoppedWhileStarting`, and runTurn returns before
   prompting; `TurnRunner` likewise skips `agent.runTurn` when the signal tripped while it was
   resolving the lane or building the prompt.
+- **Nor is what it was asked.** Such a turn's input goes in with the person's next message, like the
+  backlog behind it, and the ack quotes it. `TurnRunner.unsentInput` is the judge — the prompt still
+  being built, or `AgentSession.turnNotStarted` — and `FailedInputs.unsent` sorts it by the rule a
+  failed start has; a slash command is dropped and named. Through 3.100.2 it was gone, under an ack
+  saying the reply had got that far, which mattered more once a page's message no longer sat out the
+  merge window: a quick `/stop` lands here instead.
 - **What it does after the stop is shown** (see the wreckage rule above).
 
 #### Starting a session without running a turn

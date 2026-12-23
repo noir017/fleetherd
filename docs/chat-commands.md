@@ -61,9 +61,11 @@ start of a message. To actually stop the agent, use **`/stop`** — it is the on
 
 What `/stop` does with the rest:
 
-- **Messages that had not reached the agent yet are kept**, not sent and not lost. The stop's
+- **Messages that had not reached the agent yet are kept**, not sent and not lost — the one that
+  started the turn too, if the agent was still starting or its files were still on the way. The stop's
   answer quotes them; they go in ahead of whatever you send next. `/stop` again drops them, and
-  `/new` does too — either way the answer says which.
+  `/new` does too — either way the answer says which. A slash command that had only just been sent is
+  dropped, and named, rather than put in front of your next message as if that were its argument.
 - **A message you send after `/stop`**, while the agent is still winding down, starts the next turn
   as soon as the stopped one ends.
 - **An agent that does not stop within 20 seconds** has its process ended, and the chat says so;

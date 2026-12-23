@@ -99,8 +99,8 @@ class FlakyAgent {
   readonly methods: string[] = [];
   readonly prompts: Heard[] = [];
   connections = 0;
-  /** How `initialize` is met from now on: answered with an error, or not at all. */
-  startsWith: 'ok' | 'error' | 'silence' = 'ok';
+  /** How `initialize` is met from now on: answered after 300ms, with an error, or not at all. */
+  startsWith: 'ok' | 'slow' | 'error' | 'silence' = 'ok';
   private srv: net.Server | undefined;
   private readonly sockets = new Set<net.Socket>();
 
@@ -143,7 +143,9 @@ class FlakyAgent {
         const msg = JSON.parse(buf.slice(0, nl)) as { id?: number; method?: string; params?: Record<string, unknown> };
         buf = buf.slice(nl + 1);
         if (msg.method) this.methods.push(msg.method);
-        if (msg.method === 'initialize' && this.startsWith !== 'ok') {
+        if (msg.method === 'initialize' && this.startsWith === 'slow') {
+          setTimeout(() => send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: this.caps } }), 300);
+        } else if (msg.method === 'initialize' && this.startsWith !== 'ok') {
           if (this.startsWith === 'error') send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'profile is locked' } });
         } else if (msg.method === 'initialize') {
           send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: this.caps } });
@@ -341,6 +343,74 @@ describe('a connect agent whose connection goes away', () => {
     expect(talking.prompts).toEqual([{ text: 'deploy it' }, { text: '', reconnect: true }]);
   });
 
+  /** The registry with the real runtime: what the chat shows, and how the turn is recorded. */
+  function chatOn(agent: FlakyAgent) {
+    const { cfg, factory } = factoryOn(agent);
+    const said: string[] = [];
+    const buttons: string[][] = [];
+    const marks: string[] = [];
+    const platform = {
+      capabilities: { thread: false, editMessage: true, buttons: true, maxMessageLength: 20_000 },
+      sendMessage: async (address: object, text: string) => (said.push(text), { address, messageId: `o${said.length}` }),
+      sendButtons: async (address: object, text: string, b: Array<{ label: string }>) => {
+        said.push(text);
+        buttons.push(b.map((x) => x.label));
+        return { address, messageId: `o${said.length}` };
+      },
+      editMessage: async () => {},
+      editButtons: async () => {},
+      addReaction: async (_ref: object, emoji: string) => void marks.push(emoji),
+      startTyping: async () => {},
+      stopTyping: async () => {},
+      measureRendered: (t: string) => t.length,
+    } as unknown as PlatformAdapter;
+    const clock = {
+      now: () => Date.now(),
+      schedule: (fn: () => void, ms: number) => {
+        const t = setTimeout(fn, ms);
+        return () => clearTimeout(t);
+      },
+    };
+    const quick: Config = { ...cfg, inbound: { ...cfg.inbound, mergeWindowMs: 1, maxMergeWindowMs: 1 } };
+    const reg = new ConversationRegistry(quick, new Map([['discord', platform]]), factory, clock);
+    const send = (content: string): void =>
+      reg.route({
+        conversation: { platform: 'discord', channel: 'c1', kind: 'direct', user: 'u1' },
+        messageId: `m-${content}`,
+        content,
+        timestamp: 0,
+      } as InboundMessage);
+    const id = (): ConversationId => {
+      const conv = reg.conversationAt('discord', { channel: 'c1' });
+      live = factory.peek(conv!.key);
+      return conv!.key;
+    };
+    return { reg, send, id, said, buttons, marks };
+  }
+
+  it('a /stop while it is starting keeps the message, says so, and sends it with the next one', async () => {
+    const agent = await agentOf(TAKES_ONCE, (_p, reply) => {
+      reply.text('on it');
+      reply.end();
+    });
+    agent.startsWith = 'slow';
+    const chat = chatOn(agent);
+    chat.send('deploy it');
+    await vi.waitFor(() => expect(agent.methods).toEqual(['initialize']));
+    chat.send('/stop');
+    await vi.waitFor(() => expect(chat.reg.isBusy(chat.id())).toBe(false));
+    expect(chat.said.at(-1)).toMatch(/^⏹ Stopped before the turn started\. Nothing reached the agent\.\nKept this message for your next one[\s\S]*\n> deploy it$/);
+
+    chat.send('ok go');
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+    expect(agent.prompts[0]!.text).toBe('deploy it\nok go');
+    await vi.waitFor(() => expect(chat.said).toContain('on it'));
+
+    // With the agent, a stop has nothing to keep: the same words never go twice.
+    chat.send('/stop');
+    expect(chat.said.at(-1)).not.toMatch(/deploy it/);
+  });
+
   // The connection came back and the start on it failed: through 3.100.2 that read as a `/stop`, so
   // half a reply was marked done, with nothing in the chat and nothing for a parent agent to act on.
   describe('and comes back unable to start', () => {
@@ -362,51 +432,6 @@ describe('a connect agent whose connection goes away', () => {
         }, 50);
       });
       return agent;
-    }
-
-    /** The registry with the real runtime: what the chat shows, and how the turn is recorded. */
-    function chatOn(agent: FlakyAgent) {
-      const { cfg, factory } = factoryOn(agent);
-      const said: string[] = [];
-      const buttons: string[][] = [];
-      const marks: string[] = [];
-      const platform = {
-        capabilities: { thread: false, editMessage: true, buttons: true, maxMessageLength: 20_000 },
-        sendMessage: async (address: object, text: string) => (said.push(text), { address, messageId: `o${said.length}` }),
-        sendButtons: async (address: object, text: string, b: Array<{ label: string }>) => {
-          said.push(text);
-          buttons.push(b.map((x) => x.label));
-          return { address, messageId: `o${said.length}` };
-        },
-        editMessage: async () => {},
-        editButtons: async () => {},
-        addReaction: async (_ref: object, emoji: string) => void marks.push(emoji),
-        startTyping: async () => {},
-        stopTyping: async () => {},
-        measureRendered: (t: string) => t.length,
-      } as unknown as PlatformAdapter;
-      const clock = {
-        now: () => Date.now(),
-        schedule: (fn: () => void, ms: number) => {
-          const t = setTimeout(fn, ms);
-          return () => clearTimeout(t);
-        },
-      };
-      const quick: Config = { ...cfg, inbound: { ...cfg.inbound, mergeWindowMs: 1, maxMergeWindowMs: 1 } };
-      const reg = new ConversationRegistry(quick, new Map([['discord', platform]]), factory, clock);
-      const send = (content: string): void =>
-        reg.route({
-          conversation: { platform: 'discord', channel: 'c1', kind: 'direct', user: 'u1' },
-          messageId: `m-${content}`,
-          content,
-          timestamp: 0,
-        } as InboundMessage);
-      const id = (): ConversationId => {
-        const conv = reg.conversationAt('discord', { channel: 'c1' });
-        live = factory.peek(conv!.key);
-        return conv!.key;
-      };
-      return { reg, send, id, said, buttons, marks };
     }
 
     it.each([

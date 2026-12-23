@@ -269,6 +269,11 @@ export class ConversationTurns {
           beginSkillTurn(conversationId, ctx.agentIdOf(conversationId), batch);
           return this.runner.runTurn(conversationId, batch, signal);
         },
+        isWhole: (msg) => ctx.platforms.get(msg.conversation.platform)?.capabilities.wholeMessages === true,
+        unsentInput: () => {
+          const input = this.runner.unsentInput(conversationId);
+          return input && this.failedInputs.unsent(input);
+        },
         steer: (batch) => this.runner.steer(conversationId, batch),
         canSteer: () => this.runner.canSteer(conversationId),
         onPendingChange: (items) => this.pushPendingQueue(conversationId, items),

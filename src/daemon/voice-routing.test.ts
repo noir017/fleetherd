@@ -54,7 +54,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function rig(opts: { voice?: boolean } = {}) {
+/** `whole`: a platform whose messages arrive whole (the web UI), on the default merge window. */
+function rig(opts: { voice?: boolean; whole?: boolean; transcribed?: Promise<void> } = {}) {
   const transcripts = ['帮我看下 CI 为什么挂了', '第二句'];
   const answer = (text: string): Response =>
     new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] }), { status: 200 });
@@ -62,6 +63,7 @@ function rig(opts: { voice?: boolean } = {}) {
   // text. The second is answered with the transcript itself — "nothing to clean up" — which keeps
   // this file about routing while still going through the cleanup's request and its parse.
   vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+    await opts.transcribed;
     const frame = /^<transcript>\n([\s\S]*)\n<\/transcript>$/.exec(
       (JSON.parse(init.body) as { contents: Array<{ parts: Array<{ text?: string }> }> }).contents[0]?.parts[0]?.text ?? ''
     );
@@ -77,7 +79,7 @@ function rig(opts: { voice?: boolean } = {}) {
   });
   const cfg = {
     ...parsed,
-    inbound: { ...parsed.inbound, mergeWindowMs: 1, maxMergeWindowMs: 1 },
+    inbound: opts.whole ? parsed.inbound : { ...parsed.inbound, mergeWindowMs: 1, maxMergeWindowMs: 1 },
     attachments: { ...parsed.attachments, cacheDir: path.join(dir, 'attachments') },
   };
 
@@ -110,6 +112,7 @@ function rig(opts: { voice?: boolean } = {}) {
     capabilities: {
       thread: true, editMessage: true, editButtons: true, buttons: true,
       reaction: true, reply: true, slashCommands: true, typing: true, maxMessageLength: 4096,
+      ...(opts.whole ? { wholeMessages: true } : {}),
     },
     sendMessage: async (address: { channel: string }, text: string) => {
       sent.push(text);
@@ -162,6 +165,19 @@ describe('a voice message through the real inbound path', () => {
     expect(r.prompts).toEqual([]); // no turn ran on the unconfirmed recording
     await r.tap(0, 0);
     await until('the turn runs', () => r.prompts.length === 1);
+    expect(r.prompts).toEqual(['帮我看下 CI 为什么挂了']);
+  });
+
+  it('with no merge window, a note still being transcribed starts nothing, and the words go once, whole', async () => {
+    let transcribed: () => void = () => {};
+    const r = rig({ whole: true, transcribed: new Promise((done) => (transcribed = done)) });
+    await r.voice();
+    await drain();
+    expect([r.cards.length, r.prompts]).toEqual([0, []]);
+    transcribed();
+    await until('the card is posted', () => r.cards.length === 1);
+    expect(r.prompts).toEqual([]);
+    await r.tap(0, 0); // waits 40ms: well inside the 1.5s a chat app's message is held
     expect(r.prompts).toEqual(['帮我看下 CI 为什么挂了']);
   });
 
