@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.106.0] - 2026-12-23
+
 ### Fixed
 
 - **An answer to a message sent while Claude reports on background work no longer arrives as a
