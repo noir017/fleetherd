@@ -45,7 +45,7 @@ naming it, and they are all of them:
 | `index.ts` | The `PlatformAdapter`: capability declaration + the outbound methods |
 | `room.ts` | The conversations — per-topic message rings, subscribers, the hold queue, both directions of traffic. No HTTP. |
 | `topics.ts` | The topic list and its file. Shaped like `daemon/workdir-usage.ts`. |
-| `bookmarks.ts` | The file window's bookmarks and their file: changed by operation, at most 200, labels that grant nothing |
+| `bookmarks.ts` | The file window's bookmarks (folders and files) and their file: changed by operation, at most 200, labels that grant nothing |
 | `server.ts` | `node:http`: routes, auth gate, SSE, upload, download, the upgrade gate, shutdown |
 | `auth.ts` | Shared-secret login, session cookies, brute-force throttle |
 | `sso.ts` | The other door: an RS256 assertion from the proxy in front, verified against its JWKS |
@@ -81,7 +81,7 @@ naming it, and they are all of them:
 | `client/features/notifications/` | Built-in `notifications` plugin (`plugin.ts`, `store.ts`, `view.ts`, `types.ts`), loaded eagerly so its badge counts from the first paint: a right-side view of the groups its `NotificationSource`s answer (wired in `main.ts`), polled while the page is in front, with a per-device seen set and a `quietBadge` that stays off the hidden-bar toggle |
 | `client/features/settings/` | Built-in `settings` plugin (`plugin.ts`, `controller.ts`, `render.ts`, `workbench-catalog.ts`, `workbench-editor.ts`, `workbench-instructions.ts`, `workbench-types.ts`, `types.ts`): gateway `/setting` editor, device-only settings, and instructions editor |
 | `client/features/changes/` | Built-in `changes` plugin (`plugin.ts`, `changes-tool.ts`, `diff-editor.ts`, `diff-view.ts`, `diff-helpers.ts`, `types.ts`): secondary sidebar view (with its activity, following the active topic) of the git/commits changes list, and the diff editor with line comments |
-| `client/features/files/` | Built-in `files` plugin (`plugin.ts`, `files-tool.ts`, `file-editor.ts`, `helpers.ts`, `types.ts`): primary sidebar file tree view (with its activity, both only when `files.enabled`; its location a machine and a directory that follows the active topic or is pinned) and CodeMirror/Markdown file editor |
+| `client/features/files/` | Built-in `files` plugin (`plugin.ts`, `files-tool.ts`, `file-editor.ts`, `helpers.ts`, `types.ts`): primary sidebar file tree view (with its activity, both only when `files.enabled`; its location a machine and a directory that follows the active topic or is pinned) and CodeMirror/Markdown file editor. Its menus: which items an entry has (`entry-menu.ts`), how one is opened (`row-menu.ts`), what they do (`entry-actions.ts`, `upload.ts`); the bookmarks section is `favorites.ts` |
 | `client/features/terminal/` | Built-in `terminal` plugin (`plugin.ts`, `index.ts`): per-topic embedded ttyd terminal in the workbench bottom panel |
 | `client/features/reader/` | Built-in `reader` plugin (`plugin.ts`, `index.ts`): on-demand CodeMirror loader (`createCodeViewLoader`), image lightbox, and document reader editor |
 | `client/features/status/` | Built-in `status` plugin (`plugin.ts`, `device-settings.ts`, `idle-dialog.ts`, `notify-bridge.ts`, `topics-stats.ts`, `i18n.ts`, `icons.ts`, `types.ts`): status bar items (connection, running/idle agents, plugin errors, notifications, low attention, language, theme, version) |
@@ -2306,11 +2306,28 @@ directory owns the page, the routes and the bookmarks (`bookmarks.ts`). The deci
   do it anyway) and puts CRLF back on save, so a file opened and saved untouched is the same bytes.
   A file that MIXES endings, or uses only CR, cannot be kept as it is by an editor: the page says
   above the editor which ending a save will write, instead of changing it quietly.
-- **Folders are managed from the tree.** New file, new folder, rename and delete act on the file
-  the editor holds, and a folder row carries its own rename and delete buttons. A folder is deleted
-  only when it is empty — the daemon refuses anything else and the page shows its sentence ("That
-  folder is not empty. Delete its contents first.") — and deleting the folder the open file lives
-  in asks the same unsaved-changes question a close would before anything is sent.
+- **Entries are managed from their menu.** `entry-menu.ts` alone decides what an entry offers: an
+  item that cannot be used is left out, not greyed, and a root has no rename or delete (the daemon
+  refuses both anyway, however the path is spelled). `row-menu.ts` opens it the ways the topic list
+  does. On a phone the sheet comes up under a finger that is still down and the browser aims the
+  click of the lift at the sheet, so that click is dropped document-wide until the next press. A
+  folder is deleted only when it is empty: the daemon answers `notEmpty` and the page says why. A
+  rename or delete that would close an editor tab with unsaved changes, a folder's included, asks
+  before anything is sent.
+- **An upload is a write that expects nothing there.** The body is the file's raw bytes, one file per
+  request, written with `Workspace.writeFile` `{missing: true}`; a taken name is a 409 the page puts
+  to the person as replace / keep both / skip, and only "replace" sends `overwrite=1`. The limit is
+  `attachments.maxDownloadBytes`, checked against `Content-Length` first and again while reading; a
+  host takes 8 MiB (`EDIT_WRITE_MAX`), because its write is one frame of the link and a larger one
+  would need a new helper on every host. The page learns each machine's limit from `hosts`
+  (`maxUpload`) and refuses a larger file without sending it.
+- **A download is never rendered under this origin.** Always `attachment`, `application/octet-stream`,
+  `nosniff` and a CSP that allows nothing, whatever the file is: it is a file an agent may have
+  written. It is streamed in pieces (`Workspace.readPieces`), and one that shrinks on the way breaks
+  the connection rather than ending as a short file.
+- **The two bundles share bookmarks by an event.** The Starred view's group
+  (`features/topics/starred-files.ts`) is in the main bundle and the file window in the lazily loaded
+  one, so a change in either is announced on the document (`fh:files-bookmarks`).
 - **What can be edited is decided by content, not by name.** ≤ 1 MiB, valid UTF-8, no NUL — past
   that (or for an image, which is shown as a `data:` URL up to 5 MiB) the file is shown with its
   details and no editor. Markdown gets a rendered preview tab, built by `web-markdown.ts` on the
@@ -2326,7 +2343,8 @@ so a page older than the config has no button to press):
 - Every route below but `hosts` and `bookmarks` takes exactly one of `topic=<id>` or `host=<id>`
   (query string for a GET, body field for a POST); both or neither is a 400.
 - `GET /api/files/hosts` — the machines with something reachable, each `{id, label, up, roots}`,
-  roots deduplicated by path and labelled with the agents or topic titles working there. A host the
+  roots deduplicated by path and labelled with the agents or topic titles working there, and
+  `maxUpload`, the largest file it takes. A host the
   gateway's probe has marked offline is listed with its directories as configured, and not asked;
   one that does not answer within a few seconds likewise.
 - `GET /api/files/list?(topic|host)=&path=` — entries, plus `host`, `root` (the outermost root it
@@ -2338,8 +2356,15 @@ so a page older than the config has no button to press):
   directory when absent; required for a machine).
 - `POST /api/files/write|create|rename|remove` with the selector in the body; a write's version
   conflict is a 409. A root itself is never renamed or deleted, even one inside another.
+- `POST /api/files/upload?(topic|host)=&path=[&overwrite=1]` with the file as the body — the
+  selector is in the query because the body is the file. 409 for a taken name, 413 over the limit,
+  415 for any content type but `application/octet-stream`.
+- `GET /api/files/download?(topic|host)=&path=`; with `check=1` it answers whether the file can be had
+  as JSON and sends nothing, so the page can say why not instead of navigating to an error.
 - `GET /api/files/bookmarks`, and `POST` the same path with `{op: 'add' | 'remove', host, path,
-  name?}`, answered with the whole list — by operation so two devices do not undo each other. At
+  name?, kind?}`, answered with the whole list — by operation so two devices do not undo each other.
+  `kind: 'file'` marks a file; without it a bookmark is a folder, which is how files from before
+  there was a `kind` read. A rename or delete through the routes above takes the bookmarks along. At
   most 200, kept in `<configDir>/webui-bookmarks-<instance>.json`, written whole through a
   temporary.
 
@@ -2467,8 +2492,10 @@ is behind it is an agent with full tool access.
    (`daemon/file-reach.ts` `locate`).
    Symlinks are followed, so a link inside a root carries the write to its target — the same
    statement `docs/web-ui.md` makes to the operator, and the reason this is not sold as a sandbox.
-   Every save is version-checked and every write is logged. Do not add a write route that skips
-   that check, or a page-side path rule standing in for the daemon's.
+   Every save is version-checked and every write is logged; an upload is written only where nothing
+   is, unless the person chose to replace it. A download is always an attachment the browser will
+   not render. Do not add a write route that skips that check, a route that serves a file's bytes
+   under a type of its own, or a page-side path rule standing in for the daemon's.
 11. **The instruction editor writes what every agent reads, and is off unless asked for.**
    `platforms.<id>.instructions.enabled` puts the login secret in front of the standing
    instructions of every agent on every platform and host — a change that is in force for sessions
