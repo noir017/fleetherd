@@ -275,4 +275,14 @@ describe('topics/tree', () => {
     expect(running(going({ phase: 'rest' }))).toBe(false);
     expect(running(going({ status: 'paused' }))).toBe(false);
   });
+
+  it('lists an iteration’s answer to the person while its other agents work on', () => {
+    const main = makeTopic({ id: 'i', live: true, stage: 'review', iterate: { id: 'abc123', role: 'main', row: { status: 'running', phase: 'work' } } as unknown as Topic['iterate'] });
+    const worker = makeTopic({ id: 'w', parent: 'i', live: true, running: true, iterate: { id: 'abc123', role: 'worker' } });
+    const topics = [main, worker];
+    const view = { topics, activeTopicId: '', onScreen: [], now: 1 };
+    expect(needsGroup(main, view)).toBe('review');
+    expect(needsGroup(main, { ...view, onScreen: ['i'] })).toBeNull();
+    expect(needsGroup({ ...main, iterate: undefined }, view)).toBeNull();
+  });
 });

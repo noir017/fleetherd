@@ -164,7 +164,8 @@ const en = {
     'Reason, Done and Notes, written as above\n' +
     '```\n' +
     '~~~',
-  'reviewer.verdict': 'There is no verdict yet. Hand in pass, redo or drop.',
+  'reviewer.verdict':
+    'There is no verdict yet. If you could use the thing and see how it does, hand in pass, redo or drop. If you really cannot use it, say once more where you are stuck and what you tried, and hand in nothing: do not guess a verdict.',
   'reviewer.evidence': 'You passed it, but {evidenceDir} is empty. Put what you saw there (a recording, screenshots, command output), then hand in the verdict again.',
   'reviewer.noRules': '(the project has no file of rules)',
   'reviewer.previous': '\n# Why it was sent back last time\n{note}\n',
@@ -435,7 +436,8 @@ const zhCN: DictOf<typeof en> = {
     '理由、做过、小毛病，写法同上\n' +
     '```\n' +
     '~~~',
-  'reviewer.verdict': '还没交判定。pass、redo、drop 三选一，交一次。',
+  'reviewer.verdict':
+    '还没交判定。操作得了、验得出来，就从 pass、redo、drop 里选一个交上来。确实没法操作，就再说一次卡在哪、试过什么，不用交，也不要猜一个判定。',
   'reviewer.evidence': '你判了 pass，但 {evidenceDir} 是空的。把你看到的放进去（录屏、截图、命令输出），再交一次判定。',
   'reviewer.noRules': '（项目里没有写规矩的文件）',
   'reviewer.previous': '\n# 上次退回的理由\n{note}\n',

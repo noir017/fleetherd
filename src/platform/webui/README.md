@@ -1492,11 +1492,14 @@ already have versions, deltas and a resumed stream. The main topic's mark carrie
 (`IterateStore.follow`), and the open page asks every 10 seconds for the two things no row tells: a
 job on its way in, and the status page.
 
-**What a person hears of it is a question and a pause** (`iterate-stage.ts`). Its agents finish a turn
-every few minutes with nobody meant to read it, so `iterateStanding` turns *finished*, *failed* and
-*waiting for a go-ahead* into `idle`, and a question or a pause that is not the person's own into
-`answer` with the words in `line`. The push follows from the stage; `iterateNewsAt` makes a second
-question news while the first still waits. A permission request of one of its agents stays what it is.
+**What a person hears of it is a question, a pause, and the answer to what they said themselves**
+(`iterate-stage.ts`). Its agents finish a turn every few minutes with nobody meant to read it, so
+`iterateStanding` turns *finished*, *failed* and *waiting for a go-ahead* into `idle`, and a question or
+a pause that is not the person's own into `answer` with the words in `line`. The main agent's reply to
+the person is told apart by the daemon (`IteratePanelRow.answered`, `core/iterate.ts` `heard`): it is
+`review`, or `failed`, until they looked, beside whatever the other two do and whatever the main agent
+does next. Only a question and a pause are pushed; `iterateNewsAt` makes a second question news while
+the first still waits. A permission request of one of its agents stays what it is.
 The main row counts as running from one agent to the next (`rowRunning`), or it would change section
 every time the gateway prepares or merges. *Clear all topics* leaves its topics alone.
 

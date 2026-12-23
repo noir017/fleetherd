@@ -263,6 +263,33 @@ describe('an iteration on the topic rows', () => {
     expect(sent).toEqual([]);
   });
 
+  it('has what its main agent answered them to read, until they looked, and pushes nothing for it', () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const { room, row, panel, main, worker, sent } = roomRig();
+    const answers = (over: { failed?: true } = {}): void => {
+      const at = Date.now();
+      room.setActivity(main, done(at, 'It loses data.'));
+      vi.advanceTimersByTime(3_000);
+      panel.change('abc123', (d) => (d.row.answered = { at, line: 'It loses data.', ...over }));
+    };
+    answers();
+    expect(row(main)).toMatchObject({ stage: 'review', line: 'It loses data.' });
+    // Its own next turn neither hides that nor stands in for it.
+    room.setActivity(main, done(Date.now(), 'Picked job 4.'));
+    expect(row(main)).toMatchObject({ stage: 'review', line: 'It loses data.' });
+    room.setActivity(worker, done(Date.now()));
+    expect(row(worker)?.stage).toBe('idle');
+    room.markSeen(main);
+    expect(row(main)?.stage).toBe('idle');
+    vi.advanceTimersByTime(1_000);
+    room.setActivity(main, done(Date.now(), 'Picked job 5.'));
+    expect(row(main)?.stage).toBe('idle');
+    answers({ failed: true });
+    expect(row(main)).toMatchObject({ stage: 'failed', line: 'It loses data.' });
+    vi.advanceTimersByTime(60_000);
+    expect(sent).toEqual([]);
+  });
+
   it('waits for the person over a question and over a pause that is not theirs', () => {
     const { row, panel, main } = roomRig('zh-CN');
     panel.change('abc123', (d) => {

@@ -120,7 +120,8 @@ directory whose name starts with a dot always wait for you, because agents act o
 - **Once a day** the main topic gets a summary: what waits for you, what went in, what you have not
   answered.
 - **[Notifications](web-ui.md#notifications)** come for two things only: a question for you, and a
-  pause you did not ask for.
+  pause you did not ask for. When the main agent has answered something you said, its topic is listed as
+  finished until you have looked, like any other; the turns it takes for its own work never are.
 
 An agent anywhere on the gateway can look too, with `fleetherd iterate list` and `iterate show <id>`.
 
