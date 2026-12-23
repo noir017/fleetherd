@@ -161,3 +161,4 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read # its promote job reads the CI and E2E runs

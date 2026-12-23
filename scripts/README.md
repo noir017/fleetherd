@@ -57,6 +57,18 @@ instead of the written ones. The script also runs typecheck, lint, `test:remote`
 Pushing is opt-in on purpose: the tag push is the irreversible step. It is also only the first of
 three: what follows it is in [docs/releasing.md](../docs/releasing.md).
 
+## `latest-gate.mjs` — may `:latest` move to this version
+
+```bash
+GITHUB_REPOSITORY=noir017/fleetherd WAIT_MINUTES=0 node scripts/latest-gate.mjs X.Y.Z
+```
+
+Run by `image.yml` before it moves the image's `:latest`: waits for `ci.yml` and `webui-e2e.yml` on the
+version's commit and exits non-zero, saying which is red and what to do, unless the newest run of each
+succeeded. It deliberately does not look at `build.yml`, which runs the same tests again. By hand it
+needs `gh` logged in, and only reads. What follows a refusal is in
+[docs/releasing.md](../docs/releasing.md#when-latest-stays-back).
+
 ## `verify-sso.mts` — drive the web UI's SSO door against a real provider
 
 ```bash
