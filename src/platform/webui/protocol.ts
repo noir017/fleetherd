@@ -538,6 +538,84 @@ export const ReviewOpRequestSchema = z.discriminatedUnion('action', [
 export type ReviewOpRequest = z.infer<typeof ReviewOpRequestSchema>;
 
 /**
+ * An iteration's requests (platform/workbench.ts `IteratePanel`). Shapes and sizes only: what may be
+ * done to it now, on which machine and to which file is the daemon's to say.
+ */
+export const IterateId = z.string().regex(/^[a-z0-9]{6}$/, 'not an iteration id');
+
+const IterateRole = z.union([
+  z.object({ follow: z.literal(true) }).strict(),
+  z
+    .object({
+      follow: z.literal(false),
+      agent: z.string().min(1).max(200),
+      model: z.string().min(1).max(200).optional(),
+      effort: z.string().min(1).max(64).optional(),
+    })
+    .strict(),
+]);
+const IterateRoles = z.object({ main: IterateRole, worker: IterateRole, reviewer: IterateRole }).partial().strict();
+
+const IterateSettingsFields = z
+  .object({
+    merge: z.enum(['docs', 'ask']),
+    quotaFloor: z.number().int().min(0).max(90),
+    cardAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'not a time of day'),
+    checks: z.array(z.string().trim().min(1).max(2000)).max(20),
+    /** Empty takes it away. */
+    setup: z.string().max(2000),
+  })
+  .partial()
+  .strict();
+
+const IterateName = z.string().trim().min(1).max(100);
+const IterateDirection = z.string().max(8000);
+const IterateReason = z.string().trim().min(1).max(4000);
+const IterateItemNo = z.number().int().min(1);
+
+export const IterateNewRequestSchema = z
+  .object({
+    name: IterateName.optional(),
+    host: z.string().regex(BOOKMARK_HOST, 'not a machine id').optional(),
+    dir: z.string().min(1).max(4096),
+    roles: IterateRoles.optional(),
+    settings: IterateSettingsFields.optional(),
+    direction: IterateDirection.optional(),
+  })
+  .strict();
+
+export const IterateEditRequestSchema = z
+  .object({ id: IterateId, name: IterateName.optional(), roles: IterateRoles.optional(), settings: IterateSettingsFields.optional() })
+  .strict();
+
+/** The status page: the one file a page writes here, checked like any (security invariant 9). */
+export const IteratePageRequestSchema = z
+  .object({
+    id: IterateId,
+    text: z.string().max(20_000),
+    expect: z
+      .object({
+        mtimeMs: z.number().int().min(0).optional(),
+        size: z.number().int().min(0).optional(),
+        sha256: z.string().regex(/^[0-9a-f]{64}$/, 'not a sha256').optional(),
+        missing: z.boolean().optional(),
+        force: z.boolean().optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const IterateOpRequestSchema = z.discriminatedUnion('op', [
+  z.object({ id: IterateId, op: z.enum(['start', 'pause', 'resume', 'go', 'clear', 'end']) }).strict(),
+  z.object({ id: IterateId, op: z.literal('skip'), reason: IterateReason.optional() }).strict(),
+  z.object({ id: IterateId, op: z.literal('accept'), items: z.array(IterateItemNo).min(1).max(100) }).strict(),
+  z.object({ id: IterateId, op: z.literal('refuse'), item: IterateItemNo, reason: IterateReason }).strict(),
+  z.object({ id: IterateId, op: z.literal('direction'), text: IterateDirection, version: z.number().int().min(0) }).strict(),
+  z.object({ id: IterateId, op: z.literal('dismiss'), ask: z.number().int().min(0), agree: z.boolean() }).strict(),
+  z.object({ id: IterateId, op: z.literal('delete'), waiting: z.array(IterateItemNo).max(100) }).strict(),
+]);
+
+/**
  * The file window's writes.
  *
  * Every one names exactly one of a topic (its agent's machine; a relative path is against its
