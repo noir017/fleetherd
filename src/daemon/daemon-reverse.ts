@@ -91,7 +91,10 @@ type SessionsAction = SessionsQuery | Extract<IpcAction, { kind: 'sessions-send'
 const isSessionsAction = (a: IpcAction): a is SessionsAction => a.kind in SESSIONS_QUERY_KINDS || a.kind === 'sessions-send';
 
 type TaskAction = Extract<IpcAction, { kind: `task-${string}` }>;
-const isTaskAction = (a: IpcAction): a is TaskAction => a.kind.startsWith('task-');
+type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
+/** Commands about the asking conversation's own part in something: its sub-agents, or an iteration. */
+const isOwnAction = (a: IpcAction): a is TaskAction | IterateAction => a.kind.startsWith('task-') || a.kind.startsWith('iterate-');
+const isTaskAction = (a: TaskAction | IterateAction): a is TaskAction => a.kind.startsWith('task-');
 
 const SKILL_READS = ['list', 'search', 'categories', 'show', 'history'] as const;
 type SkillRead = (typeof SKILL_READS)[number];
@@ -236,7 +239,7 @@ export class DaemonReverse {
     const external = this.lastResolvedExternal;
     // Mark the conversation active on reverse commands so background jobs reporting between turns aren't idle-reclaimed.
     if (this.lastResolvedConversationId) this.ctx.registry.touch(this.lastResolvedConversationId);
-    if (isTaskAction(action)) return this.ctx.delegation.handle(conversation, action);
+    if (isOwnAction(action)) return this.dispatchOwn(action, conversation);
     if (isSessionsAction(action)) {
       return this.dispatchSessions(action, { conversationId: conversation, platformId, adapter: platform, address, external });
     }
@@ -293,6 +296,11 @@ export class DaemonReverse {
       throw new Error('unsupported operation: this platform does not support creating threads');
     }
     return { threadId: formatAddress((await platform.createThread({ address, messageId: action.messageId }, action.name)).address) };
+  }
+
+  private dispatchOwn(action: TaskAction | IterateAction, conversation: ConversationId | undefined): Promise<unknown> {
+    if (isTaskAction(action)) return this.ctx.delegation.handle(conversation, action);
+    throw new Error('iterations are not enabled in this daemon');
   }
 
   private dispatchSessions(

@@ -375,6 +375,17 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       reply: z.boolean().optional(),
     })
     .strict(),
+  // An iteration's agent hands in: `words` are the command's (`next`, `verdict pass`), read with the
+  // text by core/iterate.ts parseHandIn, as a block at the end of a reply is.
+  z
+    .object({
+      kind: z.literal('iterate-hand-in'),
+      words: z.array(z.string().min(1).max(40)).min(1).max(2),
+      text: z.string().max(60_000),
+    })
+    .strict(),
+  z.object({ kind: z.literal('iterate-list') }).strict(),
+  z.object({ kind: z.literal('iterate-show'), id: z.string().min(1).max(40).optional() }).strict(),
   z.object({ kind: z.literal('task-status'), topic: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('task-stop'), topic: z.string().min(1).max(200) }).strict(),
   // The conversation library (history/store.ts). A search query is words, not SQL; the bounds
@@ -580,6 +591,9 @@ export type IpcAction =
   | { kind: 'task-verdict'; verdict: TaskVerdict }
   | { kind: 'task-send'; topic: string; text: string; interrupt?: boolean; forward?: string }
   | { kind: 'task-read'; topic: string; limit?: number; full?: boolean; tail?: number; role?: 'user' | 'agent' | 'tool'; turn?: string; turns?: number; since?: number; grep?: string; reply?: boolean }
+  | { kind: 'iterate-hand-in'; words: string[]; text: string }
+  | { kind: 'iterate-list' }
+  | { kind: 'iterate-show'; id?: string }
   | { kind: 'task-status'; topic: string }
   | { kind: 'task-stop'; topic: string }
   | { kind: 'sessions-search'; query: string; agent?: string; days?: number; limit?: number; tools?: boolean }
@@ -820,6 +834,44 @@ export interface TaskRow {
  * the author with no further review, `changes` sends it back and the fix returns to the reviewer.
  */
 export type TaskVerdict = 'pass' | 'nits' | 'changes';
+
+/** Response body for iterate-hand-in: what to do now, as a sentence. */
+export interface IterateHandInResult {
+  text: string;
+}
+
+/** One iteration as `iterate list` prints it. */
+export interface IterateRow {
+  id: string;
+  name: string;
+  /** `<machine>:<directory>` */
+  project: string;
+  status: string;
+  /** What it is doing, or waits for. */
+  now: string;
+  /** The job under way, `#12 title`; empty when there is none. */
+  job: string;
+  /** Finished jobs waiting for the person, and questions waiting for an answer. */
+  waiting: number;
+  asks: number;
+  /** Its main topic, as other commands take one. */
+  topic: string;
+}
+
+/** Response body for iterate-list. */
+export interface IterateListResult {
+  iterations: IterateRow[];
+}
+
+/** Response body for iterate-show: the iteration named, or the one this conversation belongs to. */
+export interface IterateShowResult {
+  iteration: IterateRow;
+  direction: string;
+  page: string;
+  /** Finished jobs waiting for the person, and the latest records, one a line. */
+  shelf: string[];
+  records: string[];
+}
 
 /** Response body for task-list. */
 export interface TaskListResult {

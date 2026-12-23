@@ -1,0 +1,1546 @@
+import type { ConversationAddress, QuotaPool } from '../types.js';
+import type { Locale } from './i18n/index.js';
+import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { formatDay, zonedToEpoch } from './schedule.js';
+
+/**
+ * The iteration loop as data: one agent picks a job, a second does it, a third checks it, the
+ * gateway merges, over and over (daemon/iterate-service.ts runs it).
+ *
+ * `reduce` is the only writer of the state and `stepOf` says what is due, from the state and a few
+ * facts. Every step can be done again from the start, so a restart is: load the state, ask `stepOf`.
+ * An effect's answer carries the `gen` it was started under and is dropped once that has moved on.
+ */
+
+export const ROLES = ['main', 'worker', 'reviewer'] as const;
+export type Role = (typeof ROLES)[number];
+
+const MINUTE = 60_000;
+
+export const ITERATE = {
+  /** Finished jobs waiting for the person before no new one is started. */
+  shelf: 20,
+  /** Times a job may be sent back (by its check, or by the project's own checks) before it is dropped. */
+  sentBack: 2,
+  conflicts: 2,
+  /** Times the commit may move under its check. */
+  rechecks: 3,
+  /** Reminders before a turn that hands in nothing counts as trouble. */
+  nudges: { main: 3, worker: 2, reviewer: 2 } satisfies Record<Role, number>,
+  /** The waits before a step that failed is tried again; past the last one it is given up. */
+  retryMs: [MINUTE, 5 * MINUTE, 15 * MINUTE],
+  /** After an agent's usage limit, which is not counted as trouble. */
+  limitMs: 15 * MINUTE,
+  /** Jobs lost to trouble in a row before the iteration pauses. */
+  troubles: 5,
+  troubleRestMs: 10 * MINUTE,
+  /** After the first, the second and every later round in a row that found nothing. */
+  noneMs: [30 * MINUTE, 2 * 60 * MINUTE, 6 * 60 * MINUTE],
+  /** How long the person has to be quiet before the main agent's conversation is cleared. */
+  quietMs: 30 * MINUTE,
+  /** How long they have to be quiet before it is reminded of a result. */
+  nudgeQuietMs: 5 * MINUTE,
+  /** The share of the context in use at which the main agent is cleared early. */
+  contextShare: 0.6,
+  openAsks: 3,
+  records: 20,
+  words: 30,
+  wordsChars: 4_000,
+  wordChars: 1_500,
+  pageChars: 4_000,
+  directionChars: 8_000,
+  fieldChars: 8_000,
+  noteChars: 4_000,
+  quotaRecheckMs: 30 * MINUTE,
+} as const;
+
+// ───────────────────────────── roles ─────────────────────────────
+
+/** One role's default (`iterate.<role>` in config.yaml). */
+export interface RoleDefault {
+  agent: string;
+  model?: string;
+  effort?: string;
+}
+export type IterateDefaults = Partial<Record<Role, RoleDefault>>;
+
+/** `follow` takes the default whole, whatever it is when the next session starts. */
+export type RoleChoice = { follow: true } | ({ follow: false } & RoleDefault);
+
+export interface RoleAgent {
+  id: string;
+  /** The machine it runs on; absent for the gateway's own. */
+  host?: string;
+}
+
+export type ResolvedRole =
+  | { ok: true; value: RoleDefault; from: 'default' | 'own' }
+  | { ok: false; why: 'missing' | 'elsewhere'; agent: string };
+
+/** The machine a project or an agent is on, by the name `workspaceOn` takes. */
+const machineOf = (host: string | undefined): string => host ?? 'local';
+
+/**
+ * Who a role is now. All three have to be on the project's machine: they work in directories there.
+ * With no default configured a role goes to `fallback`, the agent new conversations get.
+ */
+export function resolveRole(
+  role: Role,
+  choice: RoleChoice,
+  ctx: { defaults: IterateDefaults | undefined; fallback: string; agents: readonly RoleAgent[]; host: string }
+): ResolvedRole {
+  const value: RoleDefault = choice.follow
+    ? (ctx.defaults?.[role] ?? { agent: ctx.fallback })
+    : { agent: choice.agent, ...(choice.model ? { model: choice.model } : {}), ...(choice.effort ? { effort: choice.effort } : {}) };
+  const agent = ctx.agents.find((a) => a.id === value.agent);
+  if (!agent) return { ok: false, why: 'missing', agent: value.agent };
+  if (machineOf(agent.host) !== ctx.host) return { ok: false, why: 'elsewhere', agent: value.agent };
+  return { ok: true, value, from: choice.follow ? 'default' : 'own' };
+}
+
+// ───────────────────────────── the state ─────────────────────────────
+
+export interface IterateProject {
+  /** `local`, or a configured host's id. */
+  host: string;
+  /** The repository's root there. */
+  dir: string;
+  /** The branch finished work lands on. */
+  branch: string;
+  /** The remote's name in the project's own repository; absent for one that has none. */
+  remote?: string;
+}
+
+export interface IterateSettings {
+  /** What lands without the person: documentation, or nothing. */
+  merge: 'docs' | 'ask';
+  /** Percent of an agent's quota left under which its role waits; 0 never waits. */
+  quotaFloor: number;
+  /** When the results card is posted, `HH:MM` in the gateway's schedule zone. */
+  cardAt: string;
+  /** The project's own checks, one command each. Only a person writes these. */
+  checks: string[];
+  /** Run in a fresh copy, and again when the project's lock files change. Only a person writes it. */
+  setup?: string;
+}
+
+export const DEFAULT_ITERATE_SETTINGS: IterateSettings = { merge: 'docs', quotaFloor: 10, cardAt: '09:00', checks: [] };
+
+export interface EvidenceFile {
+  /** Under the iteration's evidence directory on the gateway: `<job>/<check>/<name>`. */
+  file: string;
+  name: string;
+  size: number;
+}
+
+export type VerdictWord = 'pass' | 'redo' | 'drop';
+
+export interface Verdict {
+  /** The commit it is about; one about another commit counts for nothing. */
+  commit: string;
+  verdict: VerdictWord;
+  reason: string;
+  evidence: EvidenceFile[];
+  at: number;
+}
+
+/** `waiting` for the person · `accepted`, to be landed · `blocked`, could not be landed · `rework`, has to go back to the worker first. */
+export type ShelfState = 'waiting' | 'accepted' | 'blocked' | 'rework';
+
+export interface IterateItem {
+  n: number;
+  title: string;
+  what: string;
+  evidence: string;
+  done: string;
+  /** Never shown to the worker. */
+  verify: string;
+  startedAt: number;
+  /** The project's commit the work started from, or was last brought up to. */
+  base?: string;
+  /** The commit under check, and once that passed the one that is merged. */
+  commit?: string;
+  files?: string[];
+  verdict?: Verdict;
+  /** Checks so far; numbers the evidence directories. */
+  checks: number;
+  sentBack: number;
+  conflicts: number;
+  rechecks: number;
+  /** What the worker is told next, or why the person cannot have it yet. */
+  note?: string;
+  /** Checks of the project that failed on the merged result and had failed before the change too. */
+  oldFailures?: string[];
+  /** The person took it: it lands once it can, without asking again. */
+  accepted?: true;
+  /** Taken off the shelf because of this; its worker starts from a clean conversation. */
+  rework?: 'conflict' | 'broken';
+  shelf?: ShelfState;
+  doneAt?: number;
+}
+
+export type Outcome =
+  | 'waiting'
+  | 'landed'
+  | 'refused'
+  | 'rejected'
+  | 'empty'
+  | 'skipped'
+  | 'conflict'
+  | 'trouble'
+  | 'none';
+
+/** One line of the log. Written again under the same key when the person decides on a waiting job. */
+export interface IterateRecord {
+  /** The job's number, or `r<round>` for a round that found nothing. */
+  key: string;
+  at: number;
+  outcome: Outcome;
+  title: string;
+  note?: string;
+  commit?: string;
+  /** The merge on the project's branch. */
+  landed?: string;
+  sentBack?: number;
+  evidence?: EvidenceFile[];
+}
+
+export interface IterateAsk {
+  id: number;
+  at: number;
+  question: string;
+  options: string[];
+  /** The whole new direction page, when that is what is asked. */
+  direction?: string;
+}
+
+/** Something the person said, kept in their words. */
+export interface IterateWord {
+  at: number;
+  text: string;
+  /** Said to this agent rather than to the main one. */
+  role?: 'worker' | 'reviewer';
+  /** What it answers: a question, or the number of the job it turns down. */
+  about?: { kind: 'ask'; question: string } | { kind: 'item'; n: number } | { kind: 'agreed' | 'declined' };
+}
+
+export type Phase =
+  /** The main agent picks. */
+  | 'choose'
+  /** The worker's copy is put on the project's latest commit. */
+  | 'prepare'
+  | 'work'
+  | 'check'
+  /** Merged onto the latest commit and put through the project's checks; landed when it may be. */
+  | 'merge'
+  /** The main agent is told the outcome and rewrites the status page. */
+  | 'wrap'
+  | 'rest';
+
+export type TurnKind = 'draft' | 'opening' | 'nudge' | 'redo' | 'conflict' | 'broken' | 'result' | 'page';
+export type NudgeWhy = 'result' | 'commit' | 'dirty' | 'broke' | 'verdict' | 'evidence';
+
+/** The message an agent owes an answer to. */
+export interface IterateTurn {
+  role: Role;
+  kind: TurnKind;
+  nudge?: NudgeWhy;
+  /** What a reminder quotes: a refusal, the files left uncommitted, why the last turn broke off. */
+  note?: string;
+  sent: boolean;
+  nudges: number;
+}
+
+export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
+export type PauseWhy = 'person' | 'stopped' | 'shelf' | 'errors' | 'foreign' | 'agent' | 'topic';
+
+export interface IteratePage {
+  text: string;
+  at: number;
+}
+
+export interface Iteration {
+  v: 1;
+  id: string;
+  name: string;
+  project: IterateProject;
+  /** Where its copies and pages are on the project's machine, absolute. */
+  home: string;
+  platform: string;
+  topics: Partial<Record<Role, ConversationAddress>>;
+  roles: Record<Role, RoleChoice>;
+  settings: IterateSettings;
+  status: IterateStatus;
+  pause?: { why: PauseWhy; note?: string; at: number };
+  /** The one that counts; the file beside the copies is written from it every round. */
+  direction: { text: string; version: number; at: number; by: 'person' | 'main' };
+  /** The status page as it was last read. The file is the main agent's. */
+  page?: IteratePage;
+  round: { n: number; at: number; result?: Extract<HandIn, { kind: 'next' | 'none' }> | { kind: 'ask' } };
+  phase: Phase;
+  turn?: IterateTurn;
+  /** Moves whenever what is due changes. */
+  gen: number;
+  fails: number;
+  notBefore?: number;
+  rest?: { until: number; why: RestWhy; at: number; full?: true };
+  /** The main agent's conversation is being cleared outside the round's own order. */
+  clear?: { state: 'page' | 'open'; sent: boolean };
+  item?: IterateItem;
+  /** The record the main agent is told of in `wrap`. */
+  told?: string;
+  shelf: IterateItem[];
+  recent: IterateRecord[];
+  asks: IterateAsk[];
+  words: IterateWord[];
+  lastSaidAt?: number;
+  /** Numbers given out so far. */
+  items: number;
+  askSeq: number;
+  nones: number;
+  troubles: number;
+  /** The project's latest commit when it was last looked at. */
+  mainSha?: string;
+  /** The day (`YYYY-MM-DD`) the last results card was for, and when it was posted. */
+  card?: { day: string; at: number };
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type RestWhy = 'none' | 'trouble' | 'quiet';
+
+export interface NewIteration {
+  id: string;
+  name: string;
+  project: IterateProject;
+  home: string;
+  platform: string;
+  roles?: Partial<Record<Role, RoleChoice>>;
+  settings?: Partial<IterateSettings>;
+  direction?: string;
+}
+
+/** A new iteration. With no direction given, its main agent is asked to draft one. */
+export function newIteration(input: NewIteration, now: number): Iteration {
+  const follow: RoleChoice = { follow: true };
+  const drafts = !input.direction?.trim();
+  return {
+    v: 1,
+    id: input.id,
+    name: input.name,
+    project: input.project,
+    home: input.home,
+    platform: input.platform,
+    topics: {},
+    roles: { main: input.roles?.main ?? follow, worker: input.roles?.worker ?? follow, reviewer: input.roles?.reviewer ?? follow },
+    settings: { ...DEFAULT_ITERATE_SETTINGS, ...input.settings },
+    status: 'draft',
+    direction: { text: input.direction?.trim() ?? '', version: 1, at: now, by: 'person' },
+    round: { n: 0, at: now },
+    phase: 'choose',
+    ...(drafts ? { turn: turnFor('main', 'draft') } : {}),
+    gen: 1,
+    fails: 0,
+    shelf: [],
+    recent: [],
+    asks: [],
+    words: [],
+    items: 0,
+    askSeq: 0,
+    nones: 0,
+    troubles: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** The phases in which the main agent is the one at work, or nobody is. */
+export function mainPhase(it: Iteration): boolean {
+  return it.phase === 'choose' || it.phase === 'wrap' || it.phase === 'rest';
+}
+
+/** Jobs that wait for the person. */
+export function waitingItems(it: Iteration): IterateItem[] {
+  return it.shelf.filter((i) => i.shelf === 'waiting' || i.shelf === 'blocked');
+}
+
+// ───────────────────────────── events ─────────────────────────────
+
+export type TurnEndFact =
+  /** `done` also stands for an end nobody saw (the gateway was down): what was handed in decides. */
+  | { kind: 'done' }
+  | { kind: 'stopped' }
+  | { kind: 'failed'; note: string; limit?: boolean };
+
+export type MergeResult =
+  | { kind: 'landed'; sha: string; old?: string[] }
+  /** It merges and passes, and waits for the person. */
+  | { kind: 'ready'; old?: string[] }
+  | { kind: 'conflict'; main: string; files: string[] }
+  | { kind: 'broken'; main: string; output: string }
+  /** It merges and passes, and the project could not take it. */
+  | { kind: 'blocked'; note: string }
+  /** The worker's copy is past the commit that was checked: that check counts for nothing. */
+  | { kind: 'moved'; head: string; files?: string[] };
+
+export type IterateEvent =
+  // The person's.
+  | { type: 'start' }
+  | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'end' }
+  /** Do not wait any longer. */
+  | { type: 'go' }
+  /** Clear the main agent: after a last update of its page, or at once (`/clear` already did it). */
+  | { type: 'clear'; atOnce: boolean }
+  | { type: 'skip'; reason?: string }
+  | { type: 'accept'; n: number }
+  | { type: 'refuse'; n: number; reason: string }
+  | { type: 'direction'; text: string }
+  /** The answer to a suggested direction; any other question is put aside. */
+  | { type: 'dismiss'; ask: number; agree: boolean }
+  | { type: 'settings'; name?: string; settings?: Partial<IterateSettings>; roles?: Partial<Record<Role, RoleChoice>> }
+  | { type: 'said'; role: Role; text: string }
+  // The agents'.
+  | { type: 'handIn'; hand: HandIn; evidence?: EvidenceFile[] }
+  | {
+      type: 'ended';
+      role: Role;
+      end: TurnEndFact;
+      /** main: the share of its context in use, and its page when that could be read. */
+      context?: number;
+      page?: { text: string; changed: boolean };
+      /** worker and reviewer: where the worker's copy stands. Absent when it could not be read. */
+      head?: string;
+      files?: string[];
+      dirty?: string[];
+      reply?: string;
+      /** Why the block the reply ended with was not taken; the reminder quotes it. */
+      refused?: string;
+    }
+  // The gateway's own.
+  | { type: 'opened'; topics: Partial<Record<Role, ConversationAddress>> }
+  | { type: 'sent'; gen: number; clear?: true }
+  | { type: 'next'; gen: number }
+  | { type: 'prepared'; gen: number; base: string }
+  | { type: 'merged'; n: number; gen?: number; result: MergeResult }
+  | { type: 'trouble'; gen: number; note: string; limit?: boolean; clear?: true }
+  | { type: 'problem'; why: 'foreign' | 'agent' | 'topic'; note?: string }
+  | { type: 'main'; sha: string }
+  | { type: 'page'; text: string }
+  | { type: 'carded'; day: string };
+
+/** What the topic is told, in words made by `sayText`. */
+export type Say = { kind: 'ask'; ask: IterateAsk } | { kind: 'paused'; why: PauseWhy; note?: string; count?: number };
+
+export interface Reduced {
+  it: Iteration;
+  /** For the log, before the state is saved: the same key written twice is one record. */
+  records: IterateRecord[];
+  say: Say[];
+}
+
+interface Draft extends Reduced {
+  now: number;
+}
+
+type Handlers = { [K in IterateEvent['type']]: (d: Draft, ev: Extract<IterateEvent, { type: K }>) => void };
+
+export function reduce(it: Iteration, ev: IterateEvent, now: number): Reduced {
+  const d: Draft = { it: structuredClone(it), records: [], say: [], now };
+  (ON[ev.type] as (d: Draft, ev: IterateEvent) => void)(d, ev);
+  settle(d);
+  d.it.updatedAt = now;
+  return { it: d.it, records: d.records, say: d.say };
+}
+
+const ON: Handlers = {
+  start: (d) => {
+    if (d.it.status !== 'draft' || !d.it.direction.text) return;
+    d.it.status = 'running';
+    newRound(d);
+  },
+  pause: (d) => {
+    if (d.it.status === 'running') pause(d, 'person');
+  },
+  resume,
+  end: (d) => {
+    if (d.it.item) closeItem(d, d.it.item, 'skipped');
+    d.it.status = 'ended';
+    delete d.it.pause;
+    delete d.it.clear;
+    delete d.it.rest;
+    enter(d, 'choose');
+  },
+  go: (d) => {
+    delete d.it.notBefore;
+    if (d.it.status === 'running' && d.it.phase === 'rest') newRound(d);
+  },
+  clear: (d, ev) => {
+    if (d.it.status === 'draft') d.it.turn = turnFor('main', 'draft');
+    else if (d.it.status === 'ended') return;
+    else if (!ev.atOnce) d.it.clear = { state: 'page', sent: false };
+    else if (mainPhase(d.it)) reopen(d);
+    else d.it.clear = { state: 'open', sent: false };
+  },
+  skip: (d, ev) => {
+    const item = d.it.item;
+    if (!item) return;
+    if (ev.reason) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: item.n } });
+    drop(d, 'skipped', ev.reason);
+  },
+  accept: (d, ev) => {
+    const item = waitingItems(d.it).find((i) => i.n === ev.n);
+    if (!item) return;
+    item.shelf = 'accepted';
+    item.accepted = true;
+    delete item.note;
+  },
+  refuse: (d, ev) => {
+    const item = waitingItems(d.it).find((i) => i.n === ev.n);
+    if (!item) return;
+    said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: item.n } });
+    unshelve(d, item);
+    record(d, item, 'refused', ev.reason);
+    if (d.it.rest?.why === 'none') delete d.it.rest;
+  },
+  direction: (d, ev) => setDirection(d, ev.text, 'person'),
+  dismiss: (d, ev) => {
+    const ask = d.it.asks.find((a) => a.id === ev.ask);
+    if (!ask) return;
+    d.it.asks = d.it.asks.filter((a) => a !== ask);
+    if (ask.direction === undefined) return;
+    if (ev.agree) setDirection(d, ask.direction, 'main');
+    said(d, { at: d.now, text: '', about: { kind: ev.agree ? 'agreed' : 'declined' } });
+  },
+  settings: (d, ev) => {
+    if (ev.name) d.it.name = ev.name;
+    d.it.settings = { ...d.it.settings, ...ev.settings };
+    d.it.roles = { ...d.it.roles, ...ev.roles };
+  },
+  said: (d, ev) => {
+    if (ev.role !== 'main') return said(d, { at: d.now, text: ev.text, role: ev.role });
+    d.it.lastSaidAt = d.now;
+    // The first thing said after a question is its answer; the main agent reads both and may ask again.
+    const question = d.it.asks.filter((a) => a.direction === undefined).map((a) => a.question).join(' / ');
+    d.it.asks = d.it.asks.filter((a) => a.direction !== undefined);
+    said(d, { at: d.now, text: ev.text, ...(question ? { about: { kind: 'ask', question } } : {}) });
+  },
+  handIn: (d, ev) => takeHandIn(d, ev.hand, ev.evidence ?? []),
+  ended,
+  opened: (d, ev) => {
+    d.it.topics = { ...d.it.topics, ...ev.topics };
+  },
+  sent: (d, ev) => {
+    // The clearing runs beside a job, whose own steps move `gen`.
+    if (ev.clear) {
+      if (d.it.clear) d.it.clear.sent = true;
+    } else if (ev.gen === d.it.gen && d.it.turn) d.it.turn.sent = true;
+  },
+  next: (d, ev) => {
+    if (ev.gen === d.it.gen && d.it.phase === 'rest') newRound(d);
+  },
+  prepared: (d, ev) => {
+    const item = d.it.item;
+    if (ev.gen !== d.it.gen || !item) return;
+    item.base = ev.base;
+    d.it.mainSha = ev.base;
+    enter(d, 'work', turnFor('worker', item.rework ?? 'opening'));
+  },
+  merged: (d, ev) => {
+    const item = d.it.item;
+    if (item?.n === ev.n && d.it.phase === 'merge' && ev.gen === d.it.gen) return mergedNow(d, item, ev.result);
+    const shelved = d.it.shelf.find((i) => i.n === ev.n && i.shelf === 'accepted');
+    if (shelved) mergedLater(d, shelved, ev.result);
+  },
+  trouble: (d, ev) => {
+    // Not worth a retry: the next round's opening clears the main agent anyway.
+    if (ev.clear) delete d.it.clear;
+    else if (ev.gen === d.it.gen) troubled(d, ev.note, ev.limit === true);
+  },
+  problem: (d, ev) => {
+    if (d.it.status === 'running') pause(d, ev.why, ev.note);
+  },
+  main: (d, ev) => {
+    d.it.mainSha = ev.sha;
+  },
+  page: (d, ev) => {
+    d.it.page = { text: ev.text, at: d.now };
+  },
+  carded: (d, ev) => {
+    d.it.card = { day: ev.day, at: d.now };
+  },
+};
+
+// ── Moving on ──
+
+function turnFor(role: Role, kind: TurnKind, extra: Partial<IterateTurn> = {}): IterateTurn {
+  return { role, kind, sent: false, nudges: 0, ...extra };
+}
+
+function enter(d: Draft, phase: Phase, turn?: IterateTurn): void {
+  d.it.phase = phase;
+  if (turn) d.it.turn = turn;
+  else delete d.it.turn;
+  d.it.fails = 0;
+  delete d.it.notBefore;
+  d.it.gen += 1;
+}
+
+function newRound(d: Draft): void {
+  const it = d.it;
+  it.round = { n: it.round.n + 1, at: d.now };
+  delete it.rest;
+  delete it.told;
+  const again = it.shelf.find((i) => i.shelf === 'rework');
+  if (!again) return enter(d, 'choose', turnFor('main', 'opening'));
+  unshelve(d, again);
+  delete again.shelf;
+  again.startedAt = d.now;
+  it.item = again;
+  enter(d, 'prepare');
+}
+
+/** The main agent's opening again, in the round it is in. */
+function reopen(d: Draft): void {
+  delete d.it.clear;
+  if (d.it.phase === 'rest') return newRound(d);
+  delete d.it.round.result;
+  enter(d, 'choose', turnFor('main', 'opening'));
+}
+
+function resume(d: Draft): void {
+  const it = d.it;
+  if (it.status === 'ended') {
+    it.status = 'running';
+    return newRound(d);
+  }
+  if (it.status !== 'paused') return;
+  it.status = 'running';
+  delete it.pause;
+  delete it.notBefore;
+  it.fails = 0;
+  it.troubles = 0;
+}
+
+function pause(d: Draft, why: PauseWhy, note?: string, count?: number): void {
+  d.it.status = 'paused';
+  d.it.pause = { why, at: d.now, ...(note ? { note } : {}) };
+  if (why !== 'person') d.say.push({ kind: 'paused', why, ...(note ? { note } : {}), ...(count !== undefined ? { count } : {}) });
+}
+
+/** What holds after every event: the two pauses that come from counting. */
+function settle(d: Draft): void {
+  const { it } = d;
+  const waiting = waitingItems(it).length;
+  if (it.status === 'running' && it.troubles >= ITERATE.troubles) pause(d, 'errors', undefined, it.troubles);
+  if (it.status === 'running' && waiting >= ITERATE.shelf && mainPhase(it)) pause(d, 'shelf', undefined, waiting);
+  else if (it.status === 'paused' && it.pause?.why === 'shelf' && waiting < ITERATE.shelf) resume(d);
+}
+
+// ── What is handed in ──
+
+function takeHandIn(d: Draft, hand: HandIn, evidence: EvidenceFile[]): void {
+  const { it, now } = d;
+  switch (hand.kind) {
+    case 'next':
+    case 'none':
+      it.round.result = hand;
+      return;
+    case 'ask': {
+      // A page the person has already worked on is theirs to replace.
+      if (it.status === 'draft' && hand.direction !== undefined && (!it.direction.text || it.direction.by === 'main')) {
+        return setDirection(d, hand.direction, 'main');
+      }
+      const ask: IterateAsk = {
+        id: ++it.askSeq,
+        at: now,
+        question: hand.question,
+        options: hand.options,
+        ...(hand.direction !== undefined ? { direction: hand.direction } : {}),
+      };
+      it.asks.push(ask);
+      d.say.push({ kind: 'ask', ask });
+      if (it.phase === 'choose' && !it.round.result) it.round.result = { kind: 'ask' };
+      return;
+    }
+    case 'verdict':
+      if (!it.item?.commit) return;
+      it.item.verdict = { commit: it.item.commit, verdict: hand.verdict, reason: hand.reason, evidence, at: now };
+      return;
+    default: {
+      const _exhaustive: never = hand;
+      throw new Error(`unknown hand-in: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
+}
+
+function setDirection(d: Draft, text: string, by: 'person' | 'main'): void {
+  d.it.direction = { text: text.trim(), version: d.it.direction.version + 1, at: d.now, by };
+}
+
+function said(d: Draft, word: IterateWord): void {
+  d.it.words = [...d.it.words, { ...word, text: clip(word.text, ITERATE.wordChars) }].slice(-ITERATE.words);
+}
+
+// ── The end of a turn ──
+
+type Ended = Extract<IterateEvent, { type: 'ended' }>;
+
+function ended(d: Draft, ev: Ended): void {
+  const { it } = d;
+  if (ev.page) it.page = { text: ev.page.text, at: d.now };
+  if (it.status === 'ended') return;
+  if (ev.role === 'main' && it.clear?.sent) return clearedEnded(d);
+  const turn = it.turn;
+  const mine = turn?.sent === true && turn.role === ev.role;
+  if (mine && ev.end.kind === 'stopped') return stopped(d, turn);
+  if (mine && ev.end.kind === 'failed') return troubled(d, ev.end.note, ev.end.limit === true);
+  if (it.status === 'draft') return mine ? draftEnded(d, turn, ev.refused) : undefined;
+  if (ev.role === 'main') return mainEnded(d, ev, mine);
+  if (!mine || !it.item) return;
+  if (ev.role === 'worker') workerEnded(d, ev, turn, it.item);
+  else reviewerEnded(d, ev, turn, it.item);
+}
+
+function clearedEnded(d: Draft): void {
+  const state = d.it.clear?.state;
+  delete d.it.clear;
+  if (state !== 'page') return;
+  if (mainPhase(d.it)) reopen(d);
+  else d.it.clear = { state: 'open', sent: false };
+}
+
+/** Somebody stopped the turn: the loop does not start it again behind their back. */
+function stopped(d: Draft, turn: IterateTurn): void {
+  d.it.turn = again(d.it, turn, '/stop');
+  d.it.gen += 1;
+  if (d.it.status === 'running') pause(d, 'stopped');
+}
+
+function draftEnded(d: Draft, turn: IterateTurn, refused: string | undefined): void {
+  if (d.it.direction.text || turn.nudges >= ITERATE.nudges.main) delete d.it.turn;
+  else remind(d, turn, 'result', refused);
+}
+
+function mainEnded(d: Draft, ev: Ended, mine: boolean): void {
+  const { it } = d;
+  const result = it.round.result;
+  const paged = ev.page?.changed === true && ev.page.text.length <= ITERATE.pageChars;
+  if (result && mainPhase(it)) {
+    delete it.round.result;
+    picked(d, result, paged);
+  } else if (mine && it.phase === 'choose') {
+    remind(d, it.turn!, 'result', ev.refused);
+  } else if (mine && it.phase === 'wrap') {
+    if (paged || it.turn?.kind === 'page') enter(d, 'rest');
+    else enter(d, 'wrap', turnFor('main', 'page'));
+  }
+  crowded(d, ev, paged);
+}
+
+/** Clear the main agent early once its conversation is long, unless a clean one is due anyway. */
+function crowded(d: Draft, ev: Ended, paged: boolean): void {
+  const { it } = d;
+  if ((ev.context ?? 0) < ITERATE.contextShare || it.clear) return;
+  if (it.turn?.role === 'main' && !it.turn.sent && it.turn.kind === 'opening') return;
+  if (it.phase === 'rest' && paged) it.rest = { ...(it.rest ?? { until: d.now, why: 'quiet', at: d.now }), full: true };
+  else it.clear = { state: 'page', sent: false };
+}
+
+function picked(d: Draft, result: NonNullable<Iteration['round']['result']>, paged: boolean): void {
+  const { it } = d;
+  if (result.kind === 'next') {
+    it.nones = 0;
+    delete it.rest;
+    const { what, evidence, done, verify } = result;
+    it.item = {
+      n: ++it.items,
+      title: titleOf(what),
+      what,
+      evidence,
+      done,
+      verify,
+      startedAt: d.now,
+      checks: 0,
+      sentBack: 0,
+      conflicts: 0,
+      rechecks: 0,
+    };
+    return enter(d, 'prepare');
+  }
+  if (result.kind === 'none') {
+    const wait = ITERATE.noneMs[Math.min(it.nones, ITERATE.noneMs.length - 1)]!;
+    it.nones += 1;
+    it.rest = { until: d.now + wait, why: 'none', at: d.now };
+    log(d, { key: `r${it.round.n}`, at: d.now, outcome: 'none', title: titleOf(result.looked), note: clip(result.looked, ITERATE.noteChars) });
+  }
+  if (paged) enter(d, 'rest');
+  else enter(d, 'wrap', turnFor('main', 'page'));
+}
+
+function workerEnded(d: Draft, ev: Ended, turn: IterateTurn, item: IterateItem): void {
+  if (ev.head === undefined) return troubled(d, 'the working copy could not be read', false);
+  if (ev.head === item.base || ev.head === item.commit) {
+    if (turn.nudges >= ITERATE.nudges.worker) return drop(d, 'empty', ev.reply);
+    return remind(d, turn, 'commit');
+  }
+  // Reminded once: what is still lying about then is not part of the commit under check.
+  if (ev.dirty?.length && turn.nudge !== 'dirty') return remind(d, turn, 'dirty', ev.dirty.slice(0, 20).join('\n'));
+  toCheck(d, item, ev.head, ev.files);
+}
+
+function toCheck(d: Draft, item: IterateItem, commit: string, files: string[] | undefined): void {
+  item.commit = commit;
+  if (files) item.files = files;
+  delete item.verdict;
+  delete item.note;
+  delete item.rework;
+  item.checks += 1;
+  enter(d, 'check', turnFor('reviewer', 'opening'));
+}
+
+function reviewerEnded(d: Draft, ev: Ended, turn: IterateTurn, item: IterateItem): void {
+  if (ev.head !== undefined && ev.head !== item.commit) return checkAgain(d, item, ev.head, ev.files);
+  const v = item.verdict?.commit === item.commit ? item.verdict : undefined;
+  if (!v) return remind(d, turn, 'verdict', ev.refused);
+  if (v.verdict === 'drop') return drop(d, 'rejected', v.reason);
+  if (v.verdict === 'redo') return sendBack(d, item, 'redo', v.reason);
+  if (v.evidence.length > 0) return enter(d, 'merge');
+  delete item.verdict;
+  remind(d, turn, 'evidence');
+}
+
+/** The commit moved on under its check. */
+function checkAgain(d: Draft, item: IterateItem, head: string, files: string[] | undefined): void {
+  item.rechecks += 1;
+  if (item.rechecks > ITERATE.rechecks) return drop(d, 'trouble', 'the commit kept changing while it was checked');
+  toCheck(d, item, head, files);
+}
+
+function sendBack(d: Draft, item: IterateItem, kind: 'redo' | 'broken', note: string): void {
+  if (item.sentBack >= ITERATE.sentBack) return drop(d, 'rejected', note);
+  item.sentBack += 1;
+  item.note = clip(note, ITERATE.noteChars);
+  enter(d, 'work', turnFor('worker', kind));
+}
+
+/** A reminder in the same conversation; past the last one, trouble. */
+function remind(d: Draft, turn: IterateTurn, why: NudgeWhy, note?: string): void {
+  if (turn.nudges >= ITERATE.nudges[turn.role]) return troubled(d, 'nothing was handed in', false);
+  d.it.turn = turnFor(turn.role, 'nudge', { nudge: why, nudges: turn.nudges + 1, ...(note ? { note } : {}) });
+  d.it.gen += 1;
+}
+
+/** The turn to send when the last one broke off: the worker goes on, the others begin again. */
+function again(it: Iteration, turn: IterateTurn, note: string): IterateTurn {
+  if (!turn.sent || turn.kind === 'draft') return { ...turn, sent: false };
+  if (turn.role === 'worker') return turnFor('worker', 'nudge', { nudge: 'broke', note, nudges: turn.nudges });
+  if (it.phase === 'wrap') return turnFor('main', turn.kind === 'page' ? 'page' : 'result');
+  return turnFor(turn.role, 'opening');
+}
+
+/** A step failed. It is tried again after a wait, and given up after the last. */
+function troubled(d: Draft, note: string, limit: boolean): void {
+  const { it } = d;
+  if (!limit && it.fails >= ITERATE.retryMs.length) return giveUp(d, note);
+  it.notBefore = d.now + (limit ? ITERATE.limitMs : ITERATE.retryMs[it.fails]!);
+  if (!limit) it.fails += 1;
+  if (it.turn) it.turn = again(it, it.turn, note);
+  it.gen += 1;
+}
+
+function giveUp(d: Draft, note: string): void {
+  const { it } = d;
+  if (it.status === 'draft') {
+    delete it.turn;
+    return;
+  }
+  if (it.item) return drop(d, 'trouble', note);
+  it.troubles += 1;
+  it.rest = { until: d.now + ITERATE.troubleRestMs, why: 'trouble', at: d.now };
+  enter(d, 'rest');
+}
+
+// ── The end of a job ──
+
+/** The job is over without reaching the shelf; the main agent is told. */
+function drop(d: Draft, outcome: 'rejected' | 'empty' | 'skipped' | 'conflict' | 'trouble', note?: string): void {
+  const item = d.it.item;
+  if (!item) return;
+  d.it.troubles = outcome === 'trouble' ? d.it.troubles + 1 : outcome === 'skipped' ? d.it.troubles : 0;
+  closeItem(d, item, outcome, note);
+  wrap(d, item);
+}
+
+function closeItem(d: Draft, item: IterateItem, outcome: Outcome, note?: string): void {
+  record(d, item, outcome, note);
+  delete d.it.item;
+}
+
+function wrap(d: Draft, item: IterateItem): void {
+  d.it.told = String(item.n);
+  enter(d, 'wrap', turnFor('main', 'result'));
+}
+
+function mergedNow(d: Draft, item: IterateItem, r: MergeResult): void {
+  switch (r.kind) {
+    case 'landed':
+      if (r.old?.length) item.oldFailures = r.old;
+      d.it.troubles = 0;
+      closeItem(d, item, 'landed');
+      landed(d, item, r.sha);
+      return wrap(d, item);
+    case 'ready':
+    case 'blocked':
+      if (r.kind === 'ready' && r.old?.length) item.oldFailures = r.old;
+      d.it.troubles = 0;
+      shelve(d, item, r.kind === 'ready' ? 'waiting' : 'blocked', r.kind === 'blocked' ? r.note : undefined);
+      return wrap(d, item);
+    case 'conflict':
+      if (item.conflicts >= ITERATE.conflicts) return drop(d, 'conflict', r.files.join(', '));
+      item.conflicts += 1;
+      item.base = r.main;
+      item.note = clip(r.files.join(', '), ITERATE.noteChars);
+      return enter(d, 'work', turnFor('worker', 'conflict'));
+    case 'broken':
+      item.base = r.main;
+      return sendBack(d, item, 'broken', r.output);
+    case 'moved':
+      return checkAgain(d, item, r.head, r.files);
+    default: {
+      const _exhaustive: never = r;
+      throw new Error(`unknown merge result: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
+}
+
+/** A job the person took from the shelf, merged beside whatever the loop is doing. */
+function mergedLater(d: Draft, item: IterateItem, r: MergeResult): void {
+  switch (r.kind) {
+    case 'landed':
+      unshelve(d, item);
+      record(d, item, 'landed');
+      return landed(d, item, r.sha);
+    case 'ready':
+    case 'moved':
+      item.shelf = 'waiting';
+      return;
+    case 'blocked':
+      item.shelf = 'blocked';
+      item.note = clip(r.note, ITERATE.noteChars);
+      return;
+    case 'conflict':
+    case 'broken':
+      item.shelf = 'rework';
+      item.rework = r.kind;
+      item.note = clip(r.kind === 'conflict' ? r.files.join(', ') : r.output, ITERATE.noteChars);
+      return;
+    default: {
+      const _exhaustive: never = r;
+      throw new Error(`unknown merge result: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
+}
+
+function shelve(d: Draft, item: IterateItem, state: ShelfState, note?: string): void {
+  item.shelf = state;
+  item.doneAt = d.now;
+  if (note) item.note = clip(note, ITERATE.noteChars);
+  else delete item.note;
+  closeItem(d, item, 'waiting', note);
+  d.it.shelf.push(item);
+}
+
+function unshelve(d: Draft, item: IterateItem): void {
+  d.it.shelf = d.it.shelf.filter((i) => i.n !== item.n);
+}
+
+function record(d: Draft, item: IterateItem, outcome: Outcome, note?: string): void {
+  log(d, {
+    key: String(item.n),
+    at: d.now,
+    outcome,
+    title: item.title,
+    ...(note ? { note: clip(note, ITERATE.noteChars) } : {}),
+    ...(item.commit ? { commit: item.commit } : {}),
+    ...(item.sentBack ? { sentBack: item.sentBack } : {}),
+    ...(item.verdict?.evidence.length ? { evidence: item.verdict.evidence } : {}),
+  });
+}
+
+function landed(d: Draft, item: IterateItem, sha: string): void {
+  d.it.mainSha = sha;
+  const rec = d.records.find((r) => r.key === String(item.n));
+  if (rec) rec.landed = sha;
+}
+
+function log(d: Draft, rec: IterateRecord): void {
+  d.records = [...d.records.filter((r) => r.key !== rec.key), rec];
+  d.it.recent = [...d.it.recent.filter((r) => r.key !== rec.key), rec].slice(-ITERATE.records);
+}
+
+// ───────────────────────────── what is due ─────────────────────────────
+
+export interface Facts {
+  /** A turn is running or queued there, a question is open, or its background work is still going. */
+  busy?: Partial<Record<Role, boolean>>;
+  /** The role's agent is under the quota floor until then (`quotaHold`). */
+  quotaUntil?: Partial<Record<Role, number>>;
+  /** The project's machine cannot be reached. */
+  offline?: boolean;
+}
+
+export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'quiet' | 'none' | 'trouble';
+
+export type Step =
+  /** Nothing to do before `until`, or before something happens. */
+  | { do: 'wait'; why: WaitWhy; role?: Role; until?: number }
+  /** Hand `role` its message, in a cleared conversation when `fresh`. Answer: `sent` (with `clear` when it says so) or `trouble`. */
+  | { do: 'send'; gen: number; role: Role; kind: MessageKind; fresh: boolean; clear?: true }
+  /** Answer: `prepared` or `trouble`. */
+  | { do: 'prepare'; gen: number; n: number }
+  /** Answer: `merged` or `trouble`. */
+  | { do: 'merge'; gen: number; n: number }
+  /** Answer: `next`. */
+  | { do: 'next'; gen: number };
+
+/** What a message is: a turn's kind, or one of the two that clear the main agent out of order. */
+export type MessageKind = TurnKind | 'busy' | 'beforeClear';
+
+export function stepOf(it: Iteration, facts: Facts, now: number): Step {
+  if (it.status === 'paused' || it.status === 'ended') return { do: 'wait', why: it.status };
+  if (facts.offline) return { do: 'wait', why: 'machine' };
+  if (it.status === 'draft') return it.turn ? turnStep(it, it.turn, facts, now) : { do: 'wait', why: 'draft' };
+  if (it.clear && !it.clear.sent && !facts.busy?.main) {
+    const kind = it.clear.state === 'page' ? 'beforeClear' : 'busy';
+    return { do: 'send', gen: it.gen, role: 'main', kind, fresh: kind === 'busy', clear: true };
+  }
+  if (it.phase === 'rest') return restStep(it, facts, now);
+  if (it.phase === 'prepare' || it.phase === 'merge') return copyStep(it, facts, now);
+  return it.turn ? turnStep(it, it.turn, facts, now) : { do: 'wait', why: 'turn' };
+}
+
+/**
+ * The accepted job to land next, whatever the loop is doing: it needs only the gateway's own copy.
+ * Answer: `merged` without a `gen`, or nothing, and it is tried again.
+ */
+export function landingOf(it: Iteration, facts: Facts): IterateItem | undefined {
+  if (it.status === 'draft' || facts.offline || facts.busy?.main) return undefined;
+  return it.shelf.find((i) => i.shelf === 'accepted');
+}
+
+function turnStep(it: Iteration, turn: IterateTurn, facts: Facts, now: number): Step {
+  const { role } = turn;
+  if (turn.sent || (role === 'main' && it.clear)) return { do: 'wait', why: 'turn', role };
+  if (facts.busy?.[role]) return { do: 'wait', why: 'busy', role };
+  const wait = until(it, turn, facts, now);
+  if (wait) return wait;
+  const fresh = turn.kind === 'opening' || turn.kind === 'draft' || (it.item?.rework !== undefined && turn.kind === it.item.rework);
+  return { do: 'send', gen: it.gen, role, kind: turn.kind, fresh };
+}
+
+function until(it: Iteration, turn: IterateTurn, facts: Facts, now: number): Step | undefined {
+  if (it.notBefore !== undefined && it.notBefore > now) return { do: 'wait', why: 'retry', role: turn.role, until: it.notBefore };
+  const quota = facts.quotaUntil?.[turn.role];
+  if (quota !== undefined && quota > now) return { do: 'wait', why: 'quota', role: turn.role, until: quota };
+  const quiet = (it.lastSaidAt ?? -Infinity) + ITERATE.nudgeQuietMs;
+  if (turn.role === 'main' && turn.kind === 'nudge' && quiet > now) return { do: 'wait', why: 'quiet', until: quiet };
+  return undefined;
+}
+
+function copyStep(it: Iteration, facts: Facts, now: number): Step {
+  if (it.notBefore !== undefined && it.notBefore > now) return { do: 'wait', why: 'retry', until: it.notBefore };
+  if (!it.item) return { do: 'wait', why: 'turn' };
+  // Each works in a copy an agent may still be busy in: the worker's, or the one the main agent reads.
+  const role = it.phase === 'prepare' ? 'worker' : 'main';
+  if (facts.busy?.[role]) return { do: 'wait', why: 'busy', role };
+  return { do: it.phase === 'prepare' ? 'prepare' : 'merge', gen: it.gen, n: it.item.n };
+}
+
+function restStep(it: Iteration, facts: Facts, now: number): Step {
+  if (facts.busy?.main || it.clear) return { do: 'wait', why: 'busy', role: 'main' };
+  const rest = it.rest;
+  const spoke = it.lastSaidAt ?? -Infinity;
+  // Anything the person says ends a wait for something to turn up: it may be just that.
+  if (rest && rest.until > now && !(rest.why === 'none' && spoke > rest.at)) return { do: 'wait', why: rest.why, until: rest.until };
+  const quiet = spoke >= it.round.at ? spoke + ITERATE.quietMs : 0;
+  if (quiet > now && !rest?.full) return { do: 'wait', why: 'quiet', until: quiet };
+  return { do: 'next', gen: it.gen };
+}
+
+/** Until when a role waits for its agent's quota: undefined when every pool it spends from has more than `floor` percent left. */
+export function quotaHold(pools: readonly QuotaPool[], floor: number, now: number): number | undefined {
+  const spent = pools.filter((p) => p.active !== false && p.remaining * 100 < floor);
+  if (floor <= 0 || spent.length === 0) return undefined;
+  return Math.max(...spent.map((p) => (p.resetsAt !== undefined && p.resetsAt > now ? p.resetsAt : now + ITERATE.quotaRecheckMs)));
+}
+
+// ───────────────────────────── merging ─────────────────────────────
+
+/** Markdown an agent is run by: a change to it changes behaviour, so it is not documentation. */
+const AGENT_FILES = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|SKILL|CODEBUDDY)(?:\.[\w-]+)?\.md$|(?:^|\/)\.[^/]+\//i;
+const DOC_FILES = /\.(?:md|mdx|markdown|rst|adoc)$|(?:^|\/)(?:LICENSE|NOTICE|AUTHORS|CHANGELOG)$/i;
+
+export function docsOnly(files: readonly string[]): boolean {
+  return files.length > 0 && files.every((f) => DOC_FILES.test(f) && !AGENT_FILES.test(f));
+}
+
+/** Whether a checked job goes in without the person: they took it already, or it is documentation and that is the rule. */
+export function landsItself(it: Iteration, item: IterateItem): boolean {
+  return item.accepted === true || (it.settings.merge === 'docs' && docsOnly(item.files ?? []));
+}
+
+export interface CheckRun {
+  command: string;
+  ok: boolean;
+  /** The end of what it printed. */
+  output: string;
+}
+
+/**
+ * The project's checks on the merged result, against the same checks on the commit it was merged
+ * onto. `before` need only hold the ones that failed after: what failed there too is not this job's.
+ */
+export function judgeChecks(after: readonly CheckRun[], before: readonly CheckRun[]): { broken: CheckRun[]; old: string[] } {
+  const failed = after.filter((c) => !c.ok);
+  const old = new Set(before.filter((c) => !c.ok).map((c) => c.command));
+  return { broken: failed.filter((c) => !old.has(c.command)), old: failed.map((c) => c.command).filter((c) => old.has(c)) };
+}
+
+/**
+ * Commits on the project's branch that came from the iteration's copies and not through it: made in
+ * a copy (`own`, by id) or the same change as one that was (`ownPatches`), and not one it landed.
+ */
+export function foreignCommits(
+  added: readonly { sha: string; patch?: string }[],
+  known: { landed: ReadonlySet<string>; own: ReadonlySet<string>; ownPatches: ReadonlySet<string> }
+): string[] {
+  return added
+    .filter((c) => !known.landed.has(c.sha) && (known.own.has(c.sha) || (c.patch !== undefined && known.ownPatches.has(c.patch))))
+    .map((c) => c.sha);
+}
+
+// ───────────────────────────── handing in ─────────────────────────────
+
+export type HandIn =
+  | { kind: 'next'; what: string; evidence: string; done: string; verify: string }
+  | { kind: 'ask'; question: string; options: string[]; direction?: string }
+  | { kind: 'none'; looked: string }
+  | { kind: 'verdict'; verdict: VerdictWord; reason: string };
+
+export type ParsedHandIn = { ok: true; hand: HandIn } | { ok: false; error: string };
+
+const FIELDS = {
+  what: ['what', '做什么'],
+  evidence: ['evidence', '证据'],
+  done: ['done', '算对', '做成什么样算对'],
+  verify: ['verify', '怎么验'],
+  question: ['question', '问题'],
+  options: ['options', '选项'],
+  direction: ['direction', '方向页', '方向'],
+} as const;
+type Field = keyof typeof FIELDS;
+
+const VERDICTS: Readonly<Record<string, VerdictWord>> = { pass: 'pass', redo: 'redo', drop: 'drop', 通过: 'pass', 退回: 'redo', 扔掉: 'drop' };
+
+/**
+ * What an agent handed in: `words` are the command's (`['next']`, `['verdict', 'pass']`), `body` the
+ * text it came with. The same for the command and for a block at the end of a reply.
+ */
+export function parseHandIn(words: readonly string[], body: string, locale: Locale = 'en'): ParsedHandIn {
+  const text = body.trim();
+  const refuse = (key: IterateMessageKey, params?: Record<string, string | number>): ParsedHandIn => ({ ok: false, error: tIterate(locale, key, params) });
+  const [word = '', second = ''] = words.map((w) => w.toLowerCase());
+  if (word !== 'next' && word !== 'ask' && word !== 'none' && word !== 'verdict') return refuse('refuse.action', { word });
+  const verdict = word === 'verdict' ? VERDICTS[second] : undefined;
+  if (word === 'verdict' && !verdict) return refuse('refuse.verdictWord', { word: second });
+  if (!text) return refuse('refuse.empty');
+  const hand = verdict ? ({ kind: 'verdict', verdict, reason: text } as const) : read(word as 'next' | 'ask' | 'none', text);
+  if ('missing' in hand) return refuse('refuse.missing', { fields: hand.missing.join(', '), example: hand.missing[0]! });
+  const long = tooLong(hand);
+  return long ? refuse('refuse.tooLong', long) : { ok: true, hand };
+}
+
+function read(word: 'next' | 'ask' | 'none', text: string): HandIn | { missing: string[] } {
+  if (word === 'none') return { kind: 'none', looked: text };
+  if (word === 'next') {
+    const f = fieldsOf(text, ['what', 'evidence', 'done', 'verify']);
+    const missing = (['what', 'evidence', 'done', 'verify'] as const).filter((k) => !f[k]);
+    return missing.length ? { missing } : { kind: 'next', what: f.what!, evidence: f.evidence!, done: f.done!, verify: f.verify! };
+  }
+  // The page is last and may hold any heading, so nothing after it is read as a part.
+  const f = fieldsOf(text, ['question', 'options', 'direction'], 'direction');
+  const question = f.question ?? (f.options === undefined && f.direction === undefined ? text : '');
+  if (!question) return { missing: ['question'] };
+  const options = (f.options ?? '')
+    .split('\n')
+    .map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)、])\s*/, '').trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  return { kind: 'ask', question, options, ...(f.direction ? { direction: f.direction } : {}) };
+}
+
+function tooLong(hand: HandIn): { field: string; length: number; max: number } | undefined {
+  for (const [field, value] of Object.entries(hand)) {
+    if (field === 'kind' || typeof value !== 'string') continue;
+    const max = field === 'direction' ? ITERATE.directionChars : ITERATE.fieldChars;
+    if (value.length > max) return { field, length: value.length, max };
+  }
+  return undefined;
+}
+
+/**
+ * `name: …` parts, each starting on a line of its own and running to the next. A name counts once:
+ * a later line that happens to begin with it is text. `last` ends the reading of names.
+ */
+function fieldsOf(text: string, names: readonly Field[], last?: Field): Partial<Record<Field, string>> {
+  const out: Partial<Record<Field, string>> = {};
+  let current: Field | undefined;
+  for (const line of text.split('\n')) {
+    const found = current !== undefined && current === last ? undefined : fieldStart(line, names, out);
+    if (found) {
+      current = found.name;
+      out[current] = found.rest;
+    } else if (current) {
+      out[current] = `${out[current] ?? ''}\n${line}`;
+    }
+  }
+  for (const name of names) if (out[name] !== undefined) out[name] = out[name].trim();
+  return out;
+}
+
+function fieldStart(line: string, names: readonly Field[], seen: Partial<Record<Field, string>>): { name: Field; rest: string } | undefined {
+  const m = /^\s*(#{1,6}\s*)?(?:\*\*)?\s*([^\s:：*#]+)\s*(?:\*\*)?\s*([:：]?)\s*(?:\*\*)?\s*(.*)$/.exec(line);
+  // A name stands with a colon, or alone as a heading.
+  if (!m || !(m[3] || (m[1] && !m[4]))) return undefined;
+  const word = m[2]!.toLowerCase();
+  const name = names.find((n) => (FIELDS[n] as readonly string[]).includes(word));
+  return name && seen[name] === undefined ? { name, rest: m[4]! } : undefined;
+}
+
+/**
+ * The hand-in at the end of a reply, for an agent that cannot run commands: the last block opened
+ * with `iterate`, closed by the last bare fence at least as long, so a value may hold blocks itself.
+ */
+export function handInBlock(reply: string): { words: string[]; body: string } | undefined {
+  const lines = reply.replace(/\r/g, '').split('\n');
+  const opens = /^\s*(`{3,}|~{3,})\s*(?:fleetherd\s+)?iterate\b[ \t]*(.*)$/i;
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) if (opens.test(lines[i]!)) start = i;
+  if (start < 0) return undefined;
+  const [, fence = '', info = ''] = opens.exec(lines[start]!)!;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    const l = lines[i]!.trim();
+    if (l.length >= fence.length && l === fence[0]!.repeat(l.length)) end = i;
+  }
+  let body = lines.slice(start + 1, end);
+  let words = info.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) {
+    const at = body.findIndex((l) => l.trim());
+    words = (body[at] ?? '').trim().split(/\s+/).filter(Boolean);
+    body = body.slice(at + 1);
+  }
+  return { words, body: body.join('\n').trim() };
+}
+
+/** Why `role` may not hand this in now, or undefined. Checked for the command and the block alike. */
+export function refusalOf(
+  it: Iteration,
+  role: Role,
+  hand: HandIn,
+  ctx: { evidence: number; evidenceDir: string; locale?: Locale }
+): string | undefined {
+  const locale = ctx.locale ?? 'en';
+  if (role === 'worker') return tIterate(locale, 'refuse.role.worker');
+  if (hand.kind === 'verdict') return verdictRefusal(it, role, hand, ctx);
+  if (role !== 'main') return tIterate(locale, 'refuse.role.next');
+  if (it.status === 'ended') return tIterate(locale, 'refuse.ended');
+  if (it.status === 'draft') return hand.kind === 'ask' && hand.direction !== undefined ? undefined : tIterate(locale, 'refuse.draft');
+  switch (hand.kind) {
+    case 'next':
+      return it.item ? tIterate(locale, 'refuse.itemOpen', { n: it.item.n }) : undefined;
+    case 'none':
+      return it.phase === 'choose' ? undefined : tIterate(locale, 'refuse.notAsked');
+    case 'ask':
+      return it.asks.length >= ITERATE.openAsks ? tIterate(locale, 'refuse.asksFull', { count: it.asks.length }) : undefined;
+    default: {
+      const _exhaustive: never = hand;
+      throw new Error(`unknown hand-in: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
+}
+
+function verdictRefusal(
+  it: Iteration,
+  role: Role,
+  hand: Extract<HandIn, { kind: 'verdict' }>,
+  ctx: { evidence: number; evidenceDir: string; locale?: Locale }
+): string | undefined {
+  if (role !== 'reviewer') return tIterate(ctx.locale, 'refuse.role.verdict');
+  if (it.phase !== 'check' || !it.item?.commit) return tIterate(ctx.locale, 'refuse.noVerdictDue');
+  if (hand.verdict === 'pass' && ctx.evidence === 0) return tIterate(ctx.locale, 'refuse.noEvidence', { evidenceDir: ctx.evidenceDir });
+  return undefined;
+}
+
+/** What the command prints for a hand-in that was taken. */
+export function tookText(it: Iteration, hand: HandIn, locale: Locale = 'en'): string {
+  if (hand.kind === 'verdict') return tIterate(locale, 'took.verdict', { commit: short(it.item?.commit) });
+  if (hand.kind !== 'ask') return tIterate(locale, `took.${hand.kind}`);
+  if (it.status === 'draft') return tIterate(locale, 'took.draft');
+  return tIterate(locale, hand.direction !== undefined ? 'took.direction' : 'took.ask');
+}
+
+// ───────────────────────────── the messages ─────────────────────────────
+
+export interface MessageContext {
+  /** The gateway's own copy: the main agent reads it, merges and the project's checks run in it. */
+  mainDir: string;
+  checkDir: string;
+  evidenceDir: string;
+  pageFile: string;
+  recordsFile: string;
+  /** The worker's branch for this job. */
+  itemBranch: string;
+  /** Files at the project's root that hold its rules. */
+  rules: readonly string[];
+  /** `git log --oneline` and `git diff --stat` from `base` to the commit under check. */
+  change?: string;
+  locale: Locale;
+}
+
+type Say1 = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
+
+/** The whole text an agent is handed for a `send` step. */
+export function messageFor(it: Iteration, step: { role: Role; kind: MessageKind }, ctx: MessageContext): string {
+  const t: Say1 = (key, params) =>
+    tIterate(ctx.locale, key, {
+      main: it.project.branch,
+      max: ITERATE.pageChars,
+      pageFile: ctx.pageFile,
+      recordsFile: ctx.recordsFile,
+      mainDir: ctx.mainDir,
+      evidenceDir: ctx.evidenceDir,
+      ...params,
+    });
+  if (step.role === 'worker') return workerMessage(it, step.kind, ctx, t);
+  if (step.role === 'reviewer') return reviewerMessage(it, step.kind, ctx, t);
+  return mainMessage(it, step.kind, t);
+}
+
+function mainMessage(it: Iteration, kind: MessageKind, t: Say1): string {
+  switch (kind) {
+    case 'draft':
+      return joined([
+        t('main.draft', { max: ITERATE.directionChars }),
+        it.words.length ? t('main.draftSaid', { words: wordLines(it, t) }) : '',
+      ]);
+    case 'result':
+      return resultMessage(it, t);
+    case 'page': {
+      const length = it.page?.text.length ?? 0;
+      return length > ITERATE.pageChars ? t('main.pageLong', { length }) : t('main.pageMissing');
+    }
+    case 'beforeClear':
+      return t('main.pageBeforeClear');
+    case 'nudge':
+      return joined([
+        it.status === 'draft' ? t('refuse.draft') : t('main.nudge'),
+        it.turn?.note ?? '',
+        it.status === 'draft' ? '' : section(t('main.handInTitle'), t('main.handIn')),
+      ]);
+    default:
+      return openingMessage(it, kind === 'busy', t);
+  }
+}
+
+function openingMessage(it: Iteration, busy: boolean, t: Say1): string {
+  const page = it.page?.text.trim() ?? '';
+  const shelf = it.shelf.map((i) => `- #${i.n} ${i.title}${i.note ? ` (${oneLine(i.note, 160)})` : ''}`).join('\n');
+  const asks = it.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n');
+  const now =
+    busy && it.item
+      ? section(t('main.busyTitle'), t('main.busy', { n: it.item.n, title: it.item.title }))
+      : joined([section(t('main.howTitle'), t('main.how')), section(t('main.handInTitle'), t('main.handIn'))]);
+  return joined([
+    t('main.intro'),
+    section(t('main.direction'), it.direction.text || t('main.directionEmpty')),
+    it.words.length ? section(t('main.words'), wordLines(it, t)) : '',
+    section(
+      t('main.page'),
+      page.length > ITERATE.pageChars ? `${page.slice(0, ITERATE.pageChars)}\n${t('main.pageCut')}` : page || t('main.pageEmpty')
+    ),
+    section(t('main.records'), it.recent.map((r) => recordLine(r, t)).join('\n') || t('main.recordsEmpty')),
+    shelf ? section(t('main.shelf'), shelf) : '',
+    asks ? section(t('main.asks'), asks) : '',
+    now,
+  ]);
+}
+
+function resultMessage(it: Iteration, t: Say1): string {
+  const rec = it.recent.find((r) => r.key === it.told);
+  if (!rec) return t('main.pageMissing');
+  return t('main.result', {
+    n: rec.key,
+    title: rec.title,
+    outcome: t(`outcome.${rec.outcome}`),
+    note: rec.note ? `\n\n${rec.note}` : '',
+  });
+}
+
+function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t: Say1): string {
+  const item = it.item;
+  if (!item) throw new Error('no job to hand out');
+  const note = it.turn?.note ?? item.note ?? '';
+  const task = joined([
+    section(t('worker.what'), item.what),
+    section(t('worker.evidence'), item.evidence),
+    section(t('worker.done'), item.done),
+    t('worker.how', { branch: ctx.itemBranch, rules: ctx.rules.length ? t('worker.rules', { files: ctx.rules.join(', ') }) : '' }),
+  ]);
+  if (kind === 'nudge') return t(`worker.${workerNudge(it.turn?.nudge)}`, { note });
+  if (kind === 'redo') return t('worker.redo', { note });
+  if (kind !== 'conflict' && kind !== 'broken') return task;
+  // Taken back off the shelf: a clean conversation, which has not seen the job.
+  return item.rework ? joined([task, '---', t(`worker.${kind}`, { note })]) : t(`worker.${kind}`, { note });
+}
+
+function workerNudge(why: NudgeWhy | undefined): 'commit' | 'dirty' | 'broke' {
+  return why === 'dirty' || why === 'broke' ? why : 'commit';
+}
+
+function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t: Say1): string {
+  const item = it.item;
+  if (!item?.commit) throw new Error('no commit to check');
+  const handIn = t('reviewer.handIn', { checkDir: ctx.checkDir, commit: item.commit, base: item.base ?? '' });
+  if (kind === 'nudge') {
+    return joined([it.turn?.nudge === 'evidence' ? t('reviewer.evidence') : t('reviewer.verdict'), it.turn?.note ?? '', handIn]);
+  }
+  const body = t('reviewer.body', {
+    task: joined([section(t('worker.what'), item.what, 2), section(t('worker.evidence'), item.evidence, 2), section(t('worker.done'), item.done, 2)]),
+    direction: it.direction.text || t('main.directionEmpty'),
+    change: joined([`${item.base ?? ''}..${item.commit}`, ctx.change ?? '']),
+    verify: item.verify,
+    rules: ctx.rules.join(', ') || t('reviewer.noRules'),
+  });
+  return joined([body, handIn]);
+}
+
+/** The line over a message in its topic; the agent does not get it. */
+export function headerFor(it: Iteration, step: { role: Role; kind: MessageKind }, locale: Locale): string {
+  const n = it.item?.n ?? it.told ?? '';
+  if (step.role === 'worker') return tIterate(locale, 'header.work', { n });
+  if (step.role === 'reviewer') return tIterate(locale, 'header.check', { n });
+  const key: IterateMessageKey =
+    step.kind === 'beforeClear'
+      ? 'header.page'
+      : step.kind === 'redo' || step.kind === 'conflict' || step.kind === 'broken'
+        ? 'header.nudge'
+        : `header.${step.kind}`;
+  return tIterate(locale, key, { n, round: it.round.n });
+}
+
+export function sayText(it: Iteration, say: Say, locale: Locale): string {
+  if (say.kind === 'ask') {
+    return tIterate(locale, say.ask.direction !== undefined ? 'say.direction' : 'say.ask', {
+      question: joined([say.ask.question, say.ask.options.map((o) => `- ${o}`).join('\n')]),
+    });
+  }
+  const why = tIterate(locale, `pause.${say.why}`, { count: say.count ?? 0, main: it.project.branch });
+  return tIterate(locale, 'say.paused', { why, note: say.note ? `\n\n${say.note}` : '' });
+}
+
+/** One record as the main agent's opening and `records.md` show it. */
+function recordLine(r: IterateRecord, t: Say1): string {
+  const name = r.key.startsWith('r') ? '' : `#${r.key} `;
+  const note = r.note && oneLine(r.note, 200) !== r.title ? `: ${oneLine(r.note, 200)}` : '';
+  return `- ${name}${r.title} (${t(`outcome.${r.outcome}`)})${note}`;
+}
+
+/** The whole log as the file the opening points at, newest first. */
+export function recordsText(records: readonly IterateRecord[], branch: string, locale: Locale): string {
+  const t: Say1 = (key, params) => tIterate(locale, key, { main: branch, ...params });
+  return `${[...records].reverse().map((r) => recordLine(r, t)).join('\n')}\n`;
+}
+
+/** Newest last, as many of the newest as fit. */
+function wordLines(it: Iteration, t: Say1): string {
+  const out: string[] = [];
+  let left: number = ITERATE.wordsChars;
+  for (const w of [...it.words].reverse()) {
+    const line = `- ${wordLine(w, t).replace(/\n/g, '\n  ')}`;
+    if (line.length > left) break;
+    left -= line.length;
+    out.unshift(line);
+  }
+  return out.join('\n');
+}
+
+function wordLine(w: IterateWord, t: Say1): string {
+  if (w.role) return t('word.inTopic', { where: t(`word.where.${w.role}`), text: w.text });
+  switch (w.about?.kind) {
+    case 'ask':
+      return t('word.answer', { about: oneLine(w.about.question, 200), text: w.text });
+    case 'item':
+      return t('word.refused', { about: w.about.n, text: w.text });
+    case 'agreed':
+    case 'declined':
+      return t(`word.${w.about.kind}`);
+    default:
+      return w.text;
+  }
+}
+
+// ───────────────────────────── the results card ─────────────────────────────
+
+/** The day whose card is due, or undefined. One a day, at the hour set, late if the gateway was down. */
+export function cardDue(it: Iteration, now: number, tz: string): string | undefined {
+  if (it.status === 'draft' || it.status === 'ended') return undefined;
+  const day = formatDay(now, tz);
+  if (it.card?.day === day) return undefined;
+  const [y = 0, m = 0, d = 0] = day.split('-').map(Number);
+  const [h = 0, mi = 0] = it.settings.cardAt.split(':').map(Number);
+  return now >= zonedToEpoch(y, m, d, h, mi, 0, tz) ? day : undefined;
+}
+
+/** The card's text, or undefined on a day with nothing to say. */
+export function cardText(it: Iteration, day: string, locale: Locale): string | undefined {
+  const since = it.card?.at ?? it.createdAt;
+  const list = (key: IterateMessageKey, lines: string[]): string =>
+    lines.length ? `${tIterate(locale, key, { count: lines.length, main: it.project.branch })}\n${lines.join('\n')}` : '';
+  const body = joined([
+    list('card.waiting', waitingItems(it).map((i) => `- #${i.n} ${i.title}`)),
+    list('card.landed', it.recent.filter((r) => r.outcome === 'landed' && r.at > since).map((r) => `- #${r.key} ${r.title}`)),
+    list('card.asks', it.asks.map((a) => `- ${oneLine(a.question, 200)}`)),
+  ]);
+  return body ? joined([tIterate(locale, 'card.title', { day }), body]) : undefined;
+}
+
+// ───────────────────────────── text ─────────────────────────────
+
+function section(title: string, body: string, level = 1): string {
+  return `${'#'.repeat(level)} ${title}\n${body.trim()}`;
+}
+
+function joined(parts: readonly string[]): string {
+  return parts.filter((p) => p.trim()).join('\n\n');
+}
+
+function oneLine(text: string, max: number): string {
+  return clip(text.replace(/\s+/g, ' ').trim(), max);
+}
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** A job's name: the first line of what is to be done. */
+export function titleOf(what: string): string {
+  const line = what.split('\n').map((l) => l.replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+/, '').replace(/\*\*|`/g, '').trim()).find(Boolean) ?? '';
+  return clip(line, 60);
+}
+
+function short(sha: string | undefined): string {
+  return sha?.slice(0, 9) ?? '';
+}
