@@ -717,6 +717,19 @@ describe('HistoryStore turns', () => {
     store.close();
   });
 
+  it('takes the turn that ended last for `done`, not a silent background one that began inside it', () => {
+    const { store } = tempStore();
+    const { session } = seedThreeTurns(store);
+    const at = Date.UTC(2026, 10, 2, 10, 0);
+    const long = store.startTurn(session, { agent: 'cc', generation: 0, trigger: 'continue', at })!;
+    const background = store.startTurn(session, { agent: 'cc', generation: 0, trigger: 'background', at: at + 1_000 })!;
+    store.endTurn(background, { outcome: 'done', at: at + 2_000 });
+    store.message(session, { ts: at + 100_000, role: 'agent', kind: 'normal', text: '做完了', turn: long });
+    store.endTurn(long, { outcome: 'done', at: at + 100_000 });
+    expect(store.read(String(session), { turn: 'done', role: 'agent' }).messages.map((m) => m.text)).toEqual(['做完了']);
+    store.close();
+  });
+
   it('takes the newest n rows with limit, oldest first, without a cut note', () => {
     const { store } = tempStore();
     const { session } = seedThreeTurns(store);

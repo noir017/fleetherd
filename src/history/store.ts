@@ -1540,7 +1540,8 @@ export class HistoryStore {
     const generation = live?.generation ?? Number(newest.generation);
     const row = db
       .prepare(
-        "SELECT id FROM turns WHERE session_id = ? AND agent = ? AND generation = ? AND outcome = 'done' AND rolled_back_at IS NULL ORDER BY seq DESC LIMIT 1"
+        // By end, not start: a background turn can begin and end inside a longer one, saying nothing.
+        "SELECT id FROM turns WHERE session_id = ? AND agent = ? AND generation = ? AND outcome = 'done' AND rolled_back_at IS NULL ORDER BY ended_at DESC, seq DESC LIMIT 1"
       )
       .get(session.id, agent, generation) as { id: number | bigint } | undefined;
     if (!row) {

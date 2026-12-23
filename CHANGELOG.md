@@ -43,6 +43,9 @@ All notable changes to this project are documented here. The format is based on
   came only once that list had been opened, so a question or a proposal from a task waited unseen.
 - **A task's `alerts` topic says so when scheduled sessions are grouped by task.** It read as one more
   run, with a date for its name.
+- **`task-read --reply` finds the reply after a restart.** A background command that ended while a
+  sub-agent was still at work counts as a turn of its own, and as the later one, so the read came back
+  empty although the answer was there. It now takes the turn that ended last.
 - **Deleting a scheduled task deletes its run logs too.** They stayed on disk, with nothing left that
   could read them.
 - **A paused task whose 24 hours ran out reads as expired.** It went on reading as paused, though
