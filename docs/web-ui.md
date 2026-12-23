@@ -784,13 +784,33 @@ had open, and the directories you visited lately, in the browser.
   ancestors out of reach are disabled. Clicking its empty part or the pencil, or `Ctrl+L`, turns it
   into a box with directory completion: Enter goes there (a file opens in the editor, and its folder
   becomes the location), Esc puts the breadcrumb back. A pasted absolute path or `~/…` works. Beside
-  it, a button copies the path and a star bookmarks it.
+  it, a button copies the path and a star bookmarks the folder.
 - **Places.** One menu with the active topic's directory, your bookmarks (every machine's — one on
   another machine switches to it), this machine's recent directories, and its roots: the agents' and
   topics' directories there, the repositories they are in, and `roots`.
-- **Bookmarks** are kept by the gateway (`webui-bookmarks-<instance>.json` beside the topic list), so
-  a phone and a desktop show the same ones; recent directories stay in each browser. A bookmark is a
-  label, not a permission: opening one is checked like any other path.
+- **Bookmarks.** Folders and single files, in a section of their own above the tree; its heading
+  folds it, and the browser remembers that. Bookmark from an entry's menu (below) or, for the folder
+  you are in, the star. Clicking a bookmarked folder goes there, a bookmarked file opens, on whichever
+  machine it is. A bookmark's own menu changes the name it is shown under, or removes it; renaming a
+  file here takes its bookmark along. The same list is under **Files and folders** in the
+  **Starred** view. They are kept by the gateway (`webui-bookmarks-<instance>.json` beside the topic
+  list), so a phone and a desktop show the same ones; recent directories stay in each browser. A
+  bookmark is a label, not a permission: opening one is checked like any other path.
+- **Menus.** Right-click an entry, press the menu key on it, or use the `…` at the end of its row;
+  on a phone, press and hold. A folder: open, bookmark, new topic here, open in terminal, new file,
+  new folder, upload here, copy path, rename, delete. A file: open, download, bookmark, insert its
+  path into the message, copy path, rename, delete. The empty area — or the `..` row, when the list
+  fills the screen — has the ones for the folder you are in: new file, new folder, upload here,
+  bookmark this folder, refresh. What cannot be used is left out: the terminal while it is off,
+  the message box without a topic open, a new topic in a folder no agent's directory holds, and
+  rename and delete on an agent's or a topic's own directory. **New topic here** starts one in that
+  folder, with the agent whose directory holds it.
+- **Upload** takes several files at once into the folder you asked on. A name already taken is asked
+  about, for that file or for all the rest: replace it, keep both (`report (1).pdf`), or skip it.
+  Progress shows above the tree, where it can be stopped, and a file that was refused is named with
+  the reason. **Download** is one file at a time, never a folder. Either way a file is at most
+  25 MiB, on every machine. On a host under `hosts:`, a file over 8 MiB cannot replace one that is
+  there: delete the old one first, or keep both.
 - **Search** finds file names under the current location — with `git ls-files` inside a
   repository, by a bounded walk elsewhere.
 - **Open in terminal**, with the [terminal](#terminal) on as well and a topic open, opens a new tab
@@ -821,11 +841,14 @@ instant can still overwrite each other. Saves keep the file's permissions, write
 rather than replacing them, and leave a BOM and a uniform CRLF or LF as they were, so opening and
 saving a file you did not edit returns the same bytes. A file that mixes endings, or uses only CR,
 cannot be held as it is by an editor: the window says above the editor which ending a save will
-write instead of changing it quietly. Each write is logged with who, which machine and which file.
-New file, new folder, rename and delete act on the file the editor has open; a folder row also
-carries its own rename and delete buttons. A folder is deleted only when it is empty — otherwise
-the window says so and leaves it alone — and deleting the folder the open file lives in asks about
-unsaved changes first. An agent's or a topic's own directory is never renamed or deleted from here.
+write instead of changing it quietly. An upload goes through the same check: it is written only
+where there is no such file, unless you chose to replace it. Each write is logged with who, which
+machine and which file.
+
+Deleting always asks first, and cannot be undone. A folder is deleted only when it is empty —
+otherwise the window says so and leaves it alone. Renaming or deleting something you have open with
+unsaved changes, or a folder it is in, asks about those first; a renamed file's tab opens again under
+the new name. An agent's or a topic's own directory is never renamed or deleted from here.
 
 ```yaml
 platforms:
@@ -911,7 +934,8 @@ were kept this way; an unstarred topic from then shows what your browser had of 
 A **starred** topic (a lit star at the end of its row) is never removed to make room for a new one, and "Clear
 unstarred topics" leaves it alone. Starred topics also have a list of their own, **Starred**, behind
 the star below **Topics** on the left activity bar (on a phone, a tab of the drawer's bottom bar); one
-whose agent is not running is listed only there.
+whose agent is not running is listed only there. With the [file window](#files) on, bookmarked files
+and folders are listed below them.
 
 ### If the topic list cannot be read
 

@@ -172,6 +172,62 @@ describe('topics built-in plugin', () => {
     h.cleanup();
   });
 
+  it('lists the bookmarked files and folders under the starred topics, and opens one where it is', async () => {
+    let list: Array<Record<string, unknown>> = [
+      { host: 'local', path: '/workspace/demo-repo' },
+      { host: 'myhost', path: '/srv/api/main.go', name: 'Entry point', kind: 'file' },
+    ];
+    const answer = (): Response => new Response(JSON.stringify({ ok: true, bookmarks: list }));
+    const post = vi.fn(async (_path: string, body: unknown) => {
+      const { op, ...b } = body as { op: string; path: string; name?: string };
+      const at = list.findIndex((x) => x.path === b.path);
+      list = op === 'remove' ? list.filter((_, i) => i !== at) : list.map((x, i) => (i === at ? { ...x, name: b.name } : x));
+      return answer();
+    });
+    const open = vi.fn();
+    const files = { api: { get: vi.fn(async () => answer()), post }, open };
+    const h = setupHarness([makeTopic({ id: 's1', title: 'Starred note', starred: true })], '', { files });
+    await h.manager.activate('topics');
+    const all = h.registry.getView('topics')!.component();
+    const stars = h.registry.getView('starred')!.component();
+    h.doc.getElementById('mount')!.append(all.element, stars.element);
+    all.init(undefined, makePanelInitCtx('topics'));
+    stars.init(undefined, makePanelInitCtx('starred'));
+    const heard = vi.fn();
+    document.addEventListener('fh:files-bookmarks', heard);
+    const rows = (): HTMLElement[] => [...stars.element.querySelectorAll<HTMLElement>('.fh-favs-row')];
+    const names = (): Array<string | null | undefined> => rows().map((r) => r.querySelector('.fh-favs-name')?.textContent);
+    await vi.waitFor(() => expect(names()).toEqual(['demo-repo', 'Entry point']));
+
+    expect(all.element.querySelector('.fh-favs')).toBeNull();
+    expect(stars.element.querySelector('[data-topic="s1"]')).not.toBeNull();
+    expect(rows().map((r) => r.querySelector('.fh-favs-machine')?.textContent)).toEqual([undefined, 'myhost']);
+    rows()[1]!.click();
+    expect(open).toHaveBeenCalledWith({ host: 'myhost', path: '/srv/api/main.go', name: 'Entry point', kind: 'file' });
+
+    rows()[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    h.doc.querySelector<HTMLElement>('.fh-menu:not([hidden]) [data-menu-id="remove"]')!.click();
+    await vi.waitFor(() => expect(names()).toEqual(['Entry point']));
+    expect(post).toHaveBeenCalledWith('/api/files/bookmarks', { op: 'remove', host: 'local', path: '/workspace/demo-repo' }, 1);
+    // The file window shows the same list, from another bundle.
+    expect((heard.mock.calls[0]![0] as CustomEvent<{ list: unknown[] }>).detail.list).toHaveLength(1);
+
+    document.removeEventListener('fh:files-bookmarks', heard);
+    all.dispose();
+    stars.dispose();
+    h.cleanup();
+  });
+
+  it('has no files group in Starred while the file window is off', async () => {
+    const h = setupHarness([makeTopic({ id: 's1', title: 'Starred note', starred: true })]);
+    await h.manager.activate('topics');
+    const stars = h.registry.getView('starred')!.component();
+    stars.init(undefined, makePanelInitCtx('starred'));
+    expect(stars.element.querySelector('.fh-favs')).toBeNull();
+    stars.dispose();
+    h.cleanup();
+  });
+
   it('shows starred topics in a view and button of their own, beside all topics', async () => {
     const plain = makeTopic({ id: 'p1', title: 'Parent task', live: true });
     const starred = makeTopic({ id: 's1', title: 'Starred note', starred: true });

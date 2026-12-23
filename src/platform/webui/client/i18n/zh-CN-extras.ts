@@ -492,7 +492,7 @@ export const zhCNExtras = {
   // Files panel
   'files.instrFiles': '指令文件',
   'files.newFile': '新建文件',
-  'files.newFolder': '新建文件夹',
+  'files.newFolder': '新建目录',
   'files.namePlaceholder': '名称',
   'files.nameAria': '名称',
   'files.searchPlaceholder': '按文件名搜索',
@@ -515,7 +515,7 @@ export const zhCNExtras = {
   'files.fileContentsAria': '文件内容',
   'files.cannotShow': '无法在此显示此文件。',
   'files.invalidSegment': '名称必须是单个路径段，不能包含斜杠。',
-  'files.confirmCreateFolder': '确定创建文件夹“{path}”吗？',
+  'files.confirmCreateFolder': '确定创建目录“{path}”吗？',
   'files.confirmCreateFile': '确定创建文件“{path}”吗？',
   'files.firstMatches': '前 {count} 个匹配项',
   'files.matchesCount': '{count} 个匹配项',

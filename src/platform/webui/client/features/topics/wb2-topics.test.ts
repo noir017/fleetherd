@@ -318,8 +318,26 @@ describe('wb2 topics alignment', () => {
     expect(sheet.querySelector('[data-sheet-action="topics.openInNewTab"]')).toBeNull();
     expect(sheet.querySelector('[data-sheet-action="topics.delete"]')).not.toBeNull();
 
-    sheet.querySelector<HTMLButtonElement>('[data-sheet-cancel]')!.click();
+    // The browser aims the click of the lift at whatever is under the finger by then: the sheet.
+    sheet.querySelector<HTMLButtonElement>('[data-sheet-action="topics.star"]')!.click();
+    expect(onStarTopic).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.wb-topic-sheet-backdrop')).not.toBeNull();
+
+    const cancel = sheet.querySelector<HTMLButtonElement>('[data-sheet-cancel]')!;
+    cancel.dispatchEvent(new PointerEv('pointerdown', { bubbles: true }));
+    cancel.click();
     expect(document.querySelector('.wb-topic-sheet-backdrop')).toBeNull();
+
+    // Android may send its own contextmenu for the press before our timer is due.
+    row.dispatchEvent(new PointerEv('pointerdown', { bubbles: true, clientX: 100, clientY: 20 }));
+    vi.advanceTimersByTime(450);
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const opened = document.querySelector('.wb-topic-sheet-backdrop .fh-sheet')!;
+    vi.advanceTimersByTime(100);
+    expect(document.querySelector('.wb-topic-sheet-backdrop .fh-sheet')).toBe(opened);
+    document.dispatchEvent(new PointerEv('pointerup', { bubbles: true }));
+    opened.querySelector<HTMLButtonElement>('[data-sheet-action="topics.star"]')!.click();
+    expect(onStarTopic).toHaveBeenCalledTimes(1);
 
     view.dispose();
     h.cleanup();

@@ -35,6 +35,11 @@
  * (`ignoreBOM: true`, so it is not eaten) and written back with it; the file's line ending is
  * reported as `eol`, because a textarea normalizes CRLF to LF and the page puts it back before
  * sending. The version a save carries is the size, mtime and SHA-256 the page read.
+ *
+ * ── In and out ──────────────────────────────────────────────────────────────
+ * An upload is the same checked write with other bytes: `missing: true`, so a file already there is
+ * a conflict, and `force` only when the person answered it with "overwrite". It is held whole while
+ * it is written, up to `maxTransferBytes`. A download is read a piece at a time as it is sent.
  */
 import { createHash } from 'node:crypto';
 
@@ -44,6 +49,7 @@ import type {
   FilesPanel,
   FilesPanelConflict,
   FilesPanelCreateResult,
+  FilesPanelDownloadResult,
   FilesPanelEntry,
   FilesPanelFile,
   FilesPanelHit,
@@ -54,6 +60,7 @@ import type {
   FilesPanelRenameResult,
   FilesPanelSearchResult,
   FilesPanelTopic,
+  FilesPanelUploadResult,
   FilesPanelWriteResult,
   FilesTarget,
 } from '../platform/workbench.js';
@@ -71,7 +78,7 @@ import {
   type Located,
   type Reach,
 } from './file-reach.js';
-import { WorkspaceConflictError, type Workspace } from './workspace.js';
+import { WorkspaceConflictError, WorkspaceReplaceError, type Workspace } from './workspace.js';
 
 export type { FilesMachine } from './file-reach.js';
 
@@ -79,6 +86,8 @@ export type { FilesMachine } from './file-reach.js';
 export const MAX_EDIT_BYTES = 1 << 20;
 /** An image larger than this is not turned into a data: URL — the answer would dwarf the page. */
 export const MAX_IMAGE_BYTES = 5 << 20;
+/** An upload or download when the daemon names no limit: `attachments.maxDownloadBytes`' default. */
+const DEFAULT_TRANSFER_BYTES = 25 << 20;
 /** A search answer carries at most this many hits; more is said to exist. */
 export const SEARCH_MAX = 200;
 /** The bounded walk's own ceilings, for a directory that is not a git repository. */
@@ -130,6 +139,8 @@ export interface FilesPanelOptions {
   machines?: () => readonly FilesMachine[];
   /** A workspace on that machine; undefined for one that is not configured. */
   machine?: (host: string) => Workspace | undefined;
+  /** The largest upload or download; the daemon passes the attachments' own limit. */
+  maxTransferBytes?: number;
   /** Where a write is recorded. The daemon's console by default. */
   log?: (line: string) => void;
   now?: () => number;
@@ -140,6 +151,7 @@ interface PanelEnv {
   instance: string;
   log: (line: string) => void;
   reach: FileReach;
+  maxTransferBytes: number;
   /** Which repository each listed directory is in (its `--show-prefix`, or null for none), briefly. */
   prefixes: Map<string, { at: number; prefix: string | null }>;
   now: () => number;
@@ -156,17 +168,24 @@ export function buildFilesPanel(opts: FilesPanelOptions): FilesPanel {
       machine: opts.machine ?? (() => undefined),
       ...(opts.now ? { now: opts.now } : {}),
     }),
+    maxTransferBytes: opts.maxTransferBytes ?? DEFAULT_TRANSFER_BYTES,
     prefixes: new Map(),
     now: opts.now ?? Date.now,
   };
   return {
-    hosts: (topics) => panelHosts(env, topics),
+    hosts: async (topics) => {
+      const r = await panelHosts(env, topics);
+      return r.ok ? { ...r, maxUpload: env.maxTransferBytes } : r;
+    },
     list: (t, p) => panelList(env, t, p),
     read: (t, p, o) => panelRead(env, t, p, o),
     write: (t, p, text, expect) => panelWrite(env, t, p, text, expect),
     create: (t, p, dir) => panelCreate(env, t, p, dir),
     rename: (t, from, to) => panelRename(env, t, from, to),
     remove: (t, p) => panelRemove(env, t, p),
+    maxTransferBytes: env.maxTransferBytes,
+    upload: (t, p, data, o) => panelUpload(env, t, p, data, o),
+    download: (t, p) => panelDownload(env, t, p),
     search: (t, q, under) => panelSearch(env, t, q, under),
   };
 }
@@ -548,7 +567,7 @@ async function panelRemove(env: PanelEnv, target: FilesTarget, input: string): P
     // A directory that still holds something is the one refusal a person can act on. Both machines
     // report it as a flag — recognised by errno, never by the message — and the sentence is written
     // here once.
-    if (r.notEmpty) return { ok: false, error: 'That folder is not empty. Delete its contents first.' };
+    if (r.notEmpty) return { ok: false, notEmpty: true, error: 'That folder is not empty. Delete its contents first.' };
     // Both machines answer the same for a file that was already gone, and both say which it was:
     // "deleted" when something went, "was already gone" when nothing did.
     logWrite(env, ws, r.removed ? 'deleted' : 'found already gone', at);
@@ -556,6 +575,62 @@ async function panelRemove(env: PanelEnv, target: FilesTarget, input: string): P
   } catch (e) {
     return fail(e);
   }
+}
+
+async function panelUpload(
+  env: PanelEnv,
+  target: FilesTarget,
+  input: string,
+  data: Uint8Array,
+  o: { overwrite?: boolean }
+): Promise<FilesPanelUploadResult> {
+  try {
+    const { ws, at } = await aim(env, target, input);
+    if (data.length > env.maxTransferBytes) {
+      throw new FilesRefusal(`that is ${byteText(data.length)}; an upload is at most ${byteText(env.maxTransferBytes)}`);
+    }
+    const out = await ws.writeFile(at.abs, data, o.overwrite ? { force: true } : { missing: true });
+    logWrite(env, ws, 'uploaded', at, ` (${data.length} bytes${o.overwrite ? ', overwriting' : ''})`);
+    return { ok: true, path: at.abs, size: out.size };
+  } catch (e) {
+    if (e instanceof WorkspaceReplaceError) return { ok: false, replaceLimit: e.limit, error: e.message };
+    if (!(e instanceof WorkspaceConflictError)) return fail(e);
+    return {
+      ok: false,
+      conflict: true,
+      exists: e.exists,
+      ...(e.size !== undefined ? { size: e.size } : {}),
+      ...(e.mtimeMs !== undefined ? { mtimeMs: e.mtimeMs } : {}),
+      error: `${input} already exists`,
+    };
+  }
+}
+
+async function panelDownload(env: PanelEnv, target: FilesTarget, input: string): Promise<FilesPanelDownloadResult> {
+  try {
+    const { ws, at } = await aim(env, target, input);
+    const st = await ws.stat(at.abs);
+    if (!st.exists) throw new FilesRefusal(`${where(at)} does not exist`);
+    if (st.dir) throw new FilesRefusal(`${where(at)} is a directory`);
+    const size = st.size ?? 0;
+    if (size > env.maxTransferBytes) {
+      throw new FilesRefusal(`${where(at)} is ${byteText(size)}; a download is at most ${byteText(env.maxTransferBytes)}`);
+    }
+    const name = sep(ws).basename(at.abs);
+    return { ok: true, name, size, body: exactly(ws.readPieces(at.abs, size), size, name) };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** `pieces`, or an error at the end when they add up to less than was promised. */
+async function* exactly(pieces: AsyncIterable<Uint8Array>, size: number, name: string): AsyncGenerator<Uint8Array> {
+  let sent = 0;
+  for await (const piece of pieces) {
+    sent += piece.length;
+    yield piece;
+  }
+  if (sent !== size) throw new Error(`${name} changed while it was being sent (${sent} of ${size} bytes)`);
 }
 
 async function panelSearch(

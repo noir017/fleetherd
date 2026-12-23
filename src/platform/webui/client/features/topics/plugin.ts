@@ -31,6 +31,7 @@ import {
 import type { ContributionRegistry, ResolvedMenuItem } from '../../plugins/registry.js';
 import { text } from '../../services/api.js';
 import type { OverlayManager } from '../../services/overlays.js';
+import { StarredFiles, type StarredFilesDeps } from './starred-files.js';
 import { createTopicPrefetcher, type TopicPrefetchDeps, type TopicPrefetcher } from './prefetch.js';
 import {
   createTopicRowInteraction,
@@ -93,6 +94,8 @@ export interface TopicsPluginDeps {
   readonly confirmFn?: (message: string) => boolean;
   readonly alertFn?: (message: string) => void;
   readonly copyText?: (value: string) => void | Promise<void>;
+  /** The file window is on: its bookmarks are listed under the starred topics. */
+  readonly files?: StarredFilesDeps;
   readonly now?: () => number;
 }
 
@@ -487,6 +490,7 @@ class TopicsViewPanel implements TopicsViewInstance {
   private readonly filterBar: FilterBarController;
   private readonly topicRows: TopicRowInteractionController;
   private readonly listNav: DomListNavigationController;
+  private readonly starredFiles: StarredFiles | null;
   private disposed = false;
   private panelVisible = true;
   private actionBarHost: SidebarActionBarHost | null = null;
@@ -600,6 +604,27 @@ class TopicsViewPanel implements TopicsViewInstance {
         }
       }),
     );
+    this.starredFiles = !all && rt.deps.files ? this.createStarredFiles(rt.deps.files) : null;
+  }
+
+  private createStarredFiles(files: StarredFilesDeps): StarredFiles {
+    const { rt } = this;
+    const group = this.listeners.add(
+      new StarredFiles({
+        ...files,
+        fold: {
+          get: () => rt.ctx.storage.get<boolean>('starredFiles.folded') === true,
+          set: (folded) => rt.ctx.storage.set('starredFiles.folded', folded),
+        },
+        phone: () => Boolean(this.element.closest('[data-wb-mode="mobile"]')),
+        alert: rt.alertFn,
+        overlays: rt.deps.overlays,
+        doc: rt.doc,
+      }),
+    );
+    this.element.classList.add('has-files');
+    this.element.appendChild(group.el);
+    return group;
   }
 
   private title(): string {
@@ -617,6 +642,7 @@ class TopicsViewPanel implements TopicsViewInstance {
       if (typeof ctx.api.isVisible === 'boolean') this.panelVisible = ctx.api.isVisible;
       const sub = ctx.api.onDidVisibilityChange?.((visible) => {
         this.panelVisible = visible;
+        if (visible) void this.starredFiles?.load();
         if (visible && this.dirty) {
           this.dirty = false;
           this.paint();
@@ -632,6 +658,7 @@ class TopicsViewPanel implements TopicsViewInstance {
       api: { isVisible: this.panelVisible, onDidVisibilityChange: ctx?.api?.onDidVisibilityChange },
     });
     this.listeners.add(this.actionBarHost);
+    void this.starredFiles?.load();
     this.paint();
   }
 
@@ -729,6 +756,7 @@ class TopicsViewPanel implements TopicsViewInstance {
     this.mobileTitleEl.textContent = this.title();
     this.filterBar.refreshI18n(tr('sidebar.searchTopics'));
     this.paint();
+    this.starredFiles?.paint();
     this.topicRows.paintAges();
   }
 

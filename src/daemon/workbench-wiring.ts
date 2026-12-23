@@ -120,6 +120,7 @@ function wireWritingPanels(wb: WorkbenchHost, deps: WorkbenchWiringDeps): void {
         // From the live config on every request: the panel forgets what it resolved when these change.
         machines: () => filesMachines(deps.config(), deps.hostUp ?? (() => true)),
         machine: (host) => workspaceOn(host, host === 'local' ? os.homedir() : '~'),
+        maxTransferBytes: deps.config().attachments.maxDownloadBytes,
       })
     );
   }

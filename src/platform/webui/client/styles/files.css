@@ -130,12 +130,60 @@
 .fh-files-create-row{display:flex;align-items:center;gap:6px}
 .fh-files-notice{padding:0 8px}
 .fh-files-notice:empty{display:none}
+.fh-files-body{flex:1;min-height:0;display:flex;flex-direction:column}
 .fh-files-tree-wrap,.fh-files-hits{flex:1;min-height:0;overflow:auto}
 .fh-files-tree-wrap{padding:4px 0}
 .fh-files-tree-wrap .fh-tree-row{min-height:26px;font-size:var(--fh-fs-sm);border:1px solid transparent}
 .fh-files-tree-wrap .fh-tree-row[aria-expanded] .fh-tree-icon{color:var(--fh-link)}
 .fh-files-tree-wrap .fh-tree-row.is-selected{background:var(--fh-sel);border-color:var(--fh-accent);color:var(--fh-fg-hi)}
 .fh-files-tree-empty{padding:16px 12px}
+/* The row's "more" button, as in the topic list: there on hover or focus, and not on a phone, where
+   a long press opens the same menu. */
+.fh-row-more{flex:none;width:24px;height:20px;display:grid;place-items:center;padding:0;border:0;border-radius:3px;background:none;color:var(--fh-fg-dim);cursor:pointer}
+.fh-row-more:hover,.fh-row-more[aria-expanded="true"]{background:var(--fh-act-hover);color:var(--fh-fg-hi)}
+.fh-row-more .ic{width:15px;height:15px}
+/* The git letter keeps the row's edge; the button comes and goes beside it. */
+.fh-files-tree-wrap .fh-files-git{order:1}
+@media(hover:hover){
+  .fh-row-more{opacity:0}
+  .fh-tree-row:hover .fh-row-more,.fh-tree-row:focus-within .fh-row-more,.fh-favs-row:hover .fh-row-more,.fh-favs-row:focus-within .fh-row-more,.fh-row-more[aria-expanded="true"]{opacity:1}
+}
+/* A long press opens the menu, so it must not also select text or raise the browser's own. */
+.fh-files-body .fh-tree-row,.fh-files-hit-row,.fh-favs-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+/* Bookmarks: at the top of the file window, and under the starred topics. */
+.fh-favs{flex:none;padding:2px 0 4px;border-bottom:1px solid var(--fh-line)}
+.fh-favs[hidden]{display:none}
+.fh-favs.is-folded{padding-bottom:2px}
+.fh-favs-head{display:flex;align-items:center;gap:4px;width:100%;padding:4px 12px 4px 8px;border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);font-weight:600;text-align:left;cursor:pointer}
+.fh-favs-head:hover{color:var(--fh-fg)}
+.fh-favs-twist .ic{width:11px;height:11px}
+.fh-favs-count{font-weight:400}
+.fh-favs-empty{margin:0;padding:0 12px 4px 24px;font-size:var(--fh-fs-xs);line-height:1.5;color:var(--fh-fg-dim)}
+.fh-favs-list{max-height:min(30vh,212px);overflow:auto}
+.fh-favs-row{display:flex;align-items:center;gap:6px;min-height:26px;padding:0 8px 0 24px;font-size:var(--fh-fs-sm);cursor:pointer}
+.fh-favs-row:hover{background:var(--fh-hover)}
+.fh-favs-icon{flex:none;display:inline-flex;color:var(--fh-fg-dim)}
+.fh-favs-icon .ic{width:14px;height:14px}
+.fh-favs-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fh-favs-machine{flex:0 1 auto;min-width:0;max-width:10em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 5px;border:1px solid var(--fh-line);border-radius:3px;font-size:var(--fh-fs-2xs);color:var(--fh-fg-dim)}
+.wb-root[data-wb-mode="mobile"] .fh-favs .fh-row-more{display:none}
+.wb-topics-view.has-files .wb-topics-list{flex:0 1 auto}
+.wb-starred-files{border-top:1px solid var(--fh-line);border-bottom:0}
+/* An upload: one thin line of progress, gone when it is done. */
+.fh-files-upload{flex:none}
+.fh-files-upload-row{display:flex;align-items:center;gap:6px;padding:2px 8px 0 12px;font-size:var(--fh-fs-xs);color:var(--fh-fg-dim)}
+.fh-files-upload-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fh-files-upload .fh-btn--icon{width:22px;height:22px}
+.fh-files-upload progress{display:block;width:100%;height:2px;border:0;appearance:none;-webkit-appearance:none;background:var(--fh-line)}
+.fh-files-upload progress::-webkit-progress-bar{background:var(--fh-line)}
+.fh-files-upload progress::-webkit-progress-value{background:var(--fh-accent)}
+.fh-files-upload progress::-moz-progress-bar{background:var(--fh-accent)}
+/* The view's own dialogs: a name, and what to do about a name already taken. */
+.fh-files-name-input{width:100%;box-sizing:border-box}
+.fh-files-dialog-hint,.fh-files-dialog-warn{margin:8px 0 0;font-size:var(--fh-fs-sm);line-height:1.5;color:var(--fh-fg-dim)}
+.fh-files-dialog-warn{color:var(--fh-warn)}
+.fh-files-same label{display:flex;align-items:baseline;gap:8px;padding:4px 0;overflow-wrap:anywhere;cursor:pointer}
+.fh-files-same-all{margin-top:8px;color:var(--fh-fg-dim)}
 .fh-files-hits-head{padding:6px 10px;font-size:var(--fh-fs-xs);color:var(--fh-fg-dim);border-bottom:1px solid var(--fh-line)}
 .fh-files-hit-row{display:flex;align-items:center;gap:6px;width:100%;padding:5px 10px;border:0;background:none;color:var(--fh-fg);font:inherit;font-size:var(--fh-fs-sm);text-align:left;cursor:pointer}
 .fh-files-hit-row:hover{background:var(--fh-hover)}
@@ -185,6 +233,13 @@
   .fh-files-mpath .fh-files-crumb{padding:6px 4px}
   .fh-files-tree-wrap .fh-tree-row{min-height:48px;padding-top:8px;padding-bottom:8px;font-size:var(--fh-fs-body);border:0;border-bottom:1px solid var(--fh-line)}
   .fh-files-tree-wrap .fh-tree-icon{width:19px;height:19px}
+  .fh-favs-head{min-height:36px;padding:4px 16px 4px 12px;font-size:var(--fh-fs-sm)}
+  .fh-favs-row{min-height:44px;padding:0 16px 0 28px;font-size:var(--fh-fs-body)}
+  .fh-favs-empty{padding:0 16px 8px 28px;font-size:var(--fh-fs-sm)}
+  .fh-files-upload-row{padding:4px 12px 2px 16px;font-size:var(--fh-fs-sm)}
+  .fh-files-upload .fh-btn--icon{width:34px;height:34px}
+  .fh-files-same label{padding:8px 0;text-align:left}
+  .fh-files-name-input{height:38px;font-size:16px}
   .fh-file-editor-head{min-height:46px;padding:6px 12px;flex-wrap:wrap}
   .fh-file-editor-foot{min-height:42px;padding:0 12px calc(0px + env(safe-area-inset-bottom,0px));font-size:var(--fh-fs-ui)}
   .fh-file-revert-btn{font-size:var(--fh-fs-body);padding:6px 10px}

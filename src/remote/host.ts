@@ -20,6 +20,10 @@ import type { LinkState } from './link.js';
 const CHUNK = 1 << 20;
 /** Files cross in pieces of this (a frame body is capped at 16 MiB). */
 const FILE_CHUNK = 8 << 20;
+/** The most one `editWrite` carries: it is a single frame, checked and renamed into place in one step. */
+export const EDIT_WRITE_MAX = FILE_CHUNK;
+/** What `readPieces` asks for at a time: small enough that a slow link answers each within its timeout. */
+const PIECE = 1 << 20;
 
 export interface SpawnOptions {
   cwd?: string;
@@ -384,6 +388,16 @@ export class RemoteHost extends EventEmitter {
     return Buffer.concat(parts);
   }
 
+  /** The first `max` bytes of a file, a piece at a time, so nobody holds it whole. `timeoutMs` bounds each piece. */
+  async *readPieces(path: string, max: number, timeoutMs?: number): AsyncGenerator<Buffer> {
+    for (let offset = 0; offset < max; ) {
+      const { body } = await this.rpc('readFile', { path, offset, max: Math.min(PIECE, max - offset) }, undefined, { timeoutMs });
+      if (body.length === 0) return;
+      offset += body.length;
+      yield body;
+    }
+  }
+
   /**
    * The last `max` bytes of a file as whole lines — only those containing one of `grep`, and each
    * JSON line cut down to `fields` (dotted paths), when given. Both filters run on the host, so only
@@ -399,19 +413,26 @@ export class RemoteHost extends EventEmitter {
   /**
    * With `atomic`, the file is replaced in one step (remote/ops.go opWriteFileAtomic): for a file
    * an agent may be reading as it changes. That takes a single frame, so it is for small files only.
+   * With `append`, `data` goes at its end. `timeoutMs` bounds each frame.
    */
-  async writeFile(path: string, data: Uint8Array, mode?: number, opts: { atomic?: boolean } = {}): Promise<void> {
+  async writeFile(
+    path: string,
+    data: Uint8Array,
+    mode?: number,
+    opts: { atomic?: boolean; append?: boolean; timeoutMs?: number } = {}
+  ): Promise<void> {
+    const { append = false, timeoutMs } = opts;
     if (opts.atomic) {
       if (data.length > FILE_CHUNK) throw new Error(`an atomic write takes one frame: ${data.length} bytes is over ${FILE_CHUNK}`);
-      await this.rpc('writeFile', { path, mode, atomic: true }, data);
+      await this.rpc('writeFile', { path, mode, atomic: true }, data, { timeoutMs });
       return;
     }
     if (data.length === 0) {
-      await this.rpc('writeFile', { path, mode }, data);
+      await this.rpc('writeFile', { path, mode, append }, data, { timeoutMs });
       return;
     }
     for (let off = 0; off < data.length; off += FILE_CHUNK) {
-      await this.rpc('writeFile', { path, mode, append: off > 0 }, data.subarray(off, off + FILE_CHUNK));
+      await this.rpc('writeFile', { path, mode, append: append || off > 0 }, data.subarray(off, off + FILE_CHUNK), { timeoutMs });
     }
   }
 
@@ -431,7 +452,7 @@ export class RemoteHost extends EventEmitter {
     | { ok: true; mtimeMs: number; size: number }
     | { ok: false; conflict: true; exists: boolean; size?: number; mtimeMs?: number }
   > {
-    if (data.length > FILE_CHUNK) throw new Error(`one edit takes one frame: ${data.length} bytes is over ${FILE_CHUNK}`);
+    if (data.length > EDIT_WRITE_MAX) throw new Error(`one edit takes one frame: ${data.length} bytes is over ${EDIT_WRITE_MAX}`);
     const { res } = await this.rpc(
       'editWrite',
       {

@@ -164,15 +164,15 @@ export class FileReach {
     // a narrower window for no stated reason.
     const repo = await this.repoOf(ws, cwd);
     const roots: ReachRoot[] = [];
-    add(roots, cwd, 'topic', []);
+    add(roots, cwd, 'topic', [], P);
     const given = absolute(ws.root, home, P);
-    if (given) add(roots, given, 'topic', []);
-    if (repo) add(roots, repo, 'repo', []);
+    if (given) add(roots, given, 'topic', [], P);
+    if (repo) add(roots, repo, 'repo', [], P);
     for (const raw of this.opts.roots) {
       if (homeRelative(raw) && !home) {
         throw new FilesRefusal(`cannot resolve ${raw}: the home directory is not readable on ${ws.host}`);
       }
-      add(roots, P.normalize(expandHome(raw, home, P)), 'config', []);
+      add(roots, expandHome(raw, home, P), 'config', [], P);
     }
     return { ws, home, roots, cwd };
   }
@@ -203,14 +203,14 @@ export class FileReach {
     for (const kind of ['agent', 'topic'] as const) {
       for (const f of found) {
         if (!f || f.kind !== kind) continue;
-        add(roots, f.abs, kind, [f.label]);
-        if (f.given) add(roots, f.given, kind, [f.label]);
+        add(roots, f.abs, kind, [f.label], P);
+        if (f.given) add(roots, f.given, kind, [f.label], P);
       }
     }
-    for (const f of found) if (f?.repo) add(roots, f.repo, 'repo', [f.label]);
+    for (const f of found) if (f?.repo) add(roots, f.repo, 'repo', [f.label], P);
     for (const raw of this.opts.roots) {
       if (homeRelative(raw) && !home) continue;
-      add(roots, P.normalize(expandHome(raw, home, P)), 'config', []);
+      add(roots, expandHome(raw, home, P), 'config', [], P);
     }
     return { ws, home, roots };
   }
@@ -223,11 +223,11 @@ export class FileReach {
     const named = (raw: string): string | undefined => absolute(raw, home, P) ?? (homeRelative(raw) ? raw : undefined);
     for (const w of this.wantedOn(m, topics)) {
       const p = named(w.raw);
-      if (p) add(roots, p, w.kind, [w.label]);
+      if (p) add(roots, p, w.kind, [w.label], P);
     }
     for (const raw of this.opts.roots) {
       const p = named(raw);
-      if (p) add(roots, p, 'config', []);
+      if (p) add(roots, p, 'config', [], P);
     }
     return roots;
   }
@@ -298,15 +298,18 @@ export class FileReach {
  * root is refused with the sentence the page shows. A relative path resolves against a topic's
  * working directory (what `openFileEditor(path)` means); a machine target takes absolute paths and
  * `~`, `~/…` only, since there is no directory to be relative to.
+ *
+ * The path is taken as written, spaces included (a name may end in one), except that a separator at
+ * its end is dropped: `isRoot` compares paths, and a root spelled with one must still be a root.
  */
 export function locate(reach: Reach, input: string): Located {
   const { ws, home, roots, cwd } = reach;
   const P = sep(ws);
-  const raw = (input ?? '').trim() || (cwd !== undefined ? '.' : '');
+  const raw = input || (cwd !== undefined ? '.' : '');
   if (!raw) throw new FilesRefusal(`a path on ${ws.host} must be absolute`);
   const wantsHome = homeRelative(raw);
   if (wantsHome && !home) throw new FilesRefusal(`cannot resolve ${raw}: the home directory is not readable on ${ws.host}`);
-  const normalized = P.normalize(wantsHome ? expandHome(raw, home, P) : raw);
+  const normalized = tidy(wantsHome ? expandHome(raw, home, P) : raw, P);
   let abs: string;
   if (P.isAbsolute(normalized)) {
     abs = normalized;
@@ -383,7 +386,14 @@ function memo<T>(map: Map<string, Promise<T>>, key: string, make: () => Promise<
   return made;
 }
 
-function add(roots: ReachRoot[], p: string, kind: FilesPanelRootKind, labels: readonly string[]): void {
+/** Normalized, without a separator at the end; `/` (and `C:\`) keeps its own. */
+function tidy(p: string, P: typeof path.posix): string {
+  const n = P.normalize(p);
+  return n.length > P.parse(n).root.length && n.endsWith(P.sep) ? n.slice(0, -1) : n;
+}
+
+function add(roots: ReachRoot[], raw: string, kind: FilesPanelRootKind, labels: readonly string[], P: typeof path.posix): void {
+  const p = tidy(raw, P);
   const have = roots.find((r) => r.path === p);
   if (!have) {
     roots.push({ path: p, kind, labels: labels.filter(Boolean) });

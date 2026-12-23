@@ -451,6 +451,17 @@ export const en = {
 
   // Files panel
   'files.title': 'Files',
+  'files.favTitle': 'Bookmarks',
+  'files.favEmpty': 'Right-click a file or folder to bookmark it.',
+  'files.favEmptyTouch': 'Press and hold a file or folder to bookmark it.',
+  'files.favStarredTitle': 'Files and folders',
+  'files.favStarredEmpty': 'Files and folders bookmarked in the Files view show here.',
+  'files.favOpen': 'Open',
+  'files.favRename': 'Change display name',
+  'files.favRemove': 'Remove bookmark',
+  'files.favName': 'Display name',
+  'files.favNameHint': 'Leave it empty to go by the file or folder name.',
+  'files.rowMenu': 'More actions',
 
   // Instructions panel
   'gate.subtitle': 'Enter login secret',

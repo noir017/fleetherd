@@ -3,7 +3,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LINK_GRACE_MS, WorkspaceConflictError, localWorkspace, remoteWorkspace, sameContent, workspaceOn } from './workspace.js';
+import { RemoteHost } from '../remote/host.js';
+import {
+  LINK_GRACE_MS,
+  REMOTE_OP_TIMEOUT_MS,
+  WorkspaceConflictError,
+  WorkspaceReplaceError,
+  localWorkspace,
+  remoteWorkspace,
+  sameContent,
+  workspaceOn,
+} from './workspace.js';
 
 describe('localWorkspace', () => {
   let dir: string;
@@ -63,6 +73,15 @@ describe('localWorkspace', () => {
     expect((await ws.readFile(path.join(dir, 'a.txt'), 5)).toString()).toBe('hello');
     await expect(ws.readFile(path.join(dir, 'a.txt'), 4)).rejects.toThrow(/over the 4-byte limit/);
     await expect(ws.readFile(path.join(dir, 'sub'), 4)).rejects.toThrow(/is a directory/);
+  });
+
+  it('reads a file in pieces, up to the bytes asked for', async () => {
+    const data = Buffer.alloc(5 << 20, 7);
+    fs.writeFileSync(path.join(dir, 'big'), data);
+    const sizes: number[] = [];
+    for await (const part of localWorkspace(dir).readPieces(path.join(dir, 'big'), data.length - 1)) sizes.push(part.length);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(data.length - 1);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(1 << 20);
   });
 
   /**
@@ -191,7 +210,9 @@ describe('remoteWorkspace', () => {
         stat: async () => ({ exists: false }),
         listDir: async () => [],
         readFile: async () => Buffer.alloc(0),
+        readPieces: async function* () {},
         editWrite: async () => ({ ok: true as const, mtimeMs: 1, size: 2 }),
+        writeFile: async () => {},
         mkdirp: async () => {},
         renameEntry: async () => {},
         removeEntry: async () => ({ removed: true }),
@@ -213,7 +234,9 @@ describe('remoteWorkspace', () => {
       stat: async () => ({ exists: false }),
       listDir: async () => [],
       readFile: async () => Buffer.alloc(0),
+      readPieces: async function* () {},
       editWrite: async () => ({ ok: true as const, mtimeMs: 1, size: 2 }),
+      writeFile: async () => {},
       mkdirp: async () => {},
       renameEntry: async () => {},
       removeEntry: async () => ({ removed: true }),
@@ -250,10 +273,12 @@ describe('remoteWorkspace', () => {
         stat: async () => ({ exists: true, dir: false, size: 3, mtimeMs: 7, mode: 0o640 }),
         listDir: async () => [],
         readFile: async () => Buffer.alloc(0),
+        readPieces: async function* () {},
         editWrite: async (p, data, expect) => {
           calls.push({ p, data: Buffer.from(data).toString(), expect });
           return answer;
         },
+        writeFile: async () => {},
         mkdirp: async () => {},
         renameEntry: async (from, to, owned) => {
           calls.push({ rename: [from, to, owned] });
@@ -290,6 +315,210 @@ describe('remoteWorkspace', () => {
     // An extra root is passed through as the fence.
     expect(await ws.remove('/mnt/other/x', '/mnt/other')).toEqual({ removed: true });
     expect(calls.at(-1)).toEqual({ remove: ['/mnt/other/x', '/mnt/other'] });
+  });
+});
+
+describe('remoteWorkspace writing more than one frame holds', () => {
+  const BIG = Buffer.alloc((9 << 20) + 3, 'fleetherd ');
+  let dir: string;
+  let calls: string[];
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-host-'));
+    calls = [];
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  type Host = Parameters<typeof remoteWorkspace>[0];
+  /** The helper's own rules (remote/ops.go), over a directory here. */
+  function onHost(over: Partial<Host> = {}): Host {
+    const unused = async (): Promise<never> => Promise.reject(new Error('not expected here'));
+    return {
+      id: 'devbox',
+      run: unused,
+      listDir: unused,
+      readFile: unused,
+      readPieces: async function* () {},
+      mkdirp: unused,
+      editWrite: async (_p, data) => {
+        calls.push('editWrite');
+        return { ok: true, mtimeMs: 1, size: data.length };
+      },
+      stat: async (p) => {
+        const st = fs.statSync(p, { throwIfNoEntry: false });
+        return st ? { exists: true, dir: st.isDirectory(), size: st.size, mtimeMs: Math.trunc(st.mtimeMs) } : { exists: false };
+      },
+      writeFile: async (p, data, mode, o) => {
+        calls.push(`write ${data.length}`);
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.writeFileSync(p, data, { mode: mode ?? 0o600, flag: o?.append ? 'a' : 'w' });
+      },
+      renameEntry: async (from, to, owned) => {
+        calls.push('rename');
+        for (const p of [from, to]) if (!p.startsWith(`${owned}/`)) throw new Error('refusing to rename: not under');
+        if (fs.lstatSync(to, { throwIfNoEntry: false })) throw new Error('refusing to rename: something is already there');
+        fs.renameSync(from, to);
+      },
+      removeEntry: async (p) => {
+        calls.push('remove');
+        const there = fs.existsSync(p);
+        fs.rmSync(p, { force: true });
+        return { removed: there };
+      },
+      ...over,
+    };
+  }
+
+  it('places a new file whole, a piece at a time, with the mode any new file gets', async () => {
+    const file = path.join(dir, 'video.bin');
+    const out = await remoteWorkspace(onHost(), dir).writeFile(file, BIG, { missing: true });
+    expect(out).toMatchObject({ size: BIG.length });
+    expect(fs.readFileSync(file).equals(BIG)).toBe(true);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o666 & ~process.umask());
+    expect(fs.readdirSync(dir)).toEqual(['video.bin']);
+    expect(calls).toEqual([...Array<string>(9).fill(`write ${1 << 20}`), 'write 3', 'rename']);
+  });
+
+  it('leaves what one frame holds to the checked write', async () => {
+    await remoteWorkspace(onHost(), dir).writeFile(path.join(dir, 'a'), Buffer.alloc(8 << 20), { missing: true });
+    expect(calls).toEqual(['editWrite']);
+  });
+
+  it('answers with a conflict for a name that is taken, before it writes and when it appears meanwhile', async () => {
+    const file = path.join(dir, 'video.bin');
+    fs.writeFileSync(file, 'theirs');
+    const err = await remoteWorkspace(onHost(), dir).writeFile(file, BIG, { missing: true }).catch((e) => e);
+    expect(err).toBeInstanceOf(WorkspaceConflictError);
+    expect(err).toMatchObject({ exists: true, size: 6 });
+    expect(calls).toEqual([]);
+
+    const late = path.join(dir, 'late.bin');
+    const host = onHost();
+    const racing: Host = {
+      ...host,
+      writeFile: async (p, data, mode, o) => {
+        if (data.length === 3) fs.writeFileSync(late, 'also theirs');
+        await host.writeFile(p, data, mode, o);
+      },
+    };
+    const raced = await remoteWorkspace(racing, dir).writeFile(late, BIG, { missing: true }).catch((e) => e);
+    expect(raced).toBeInstanceOf(WorkspaceConflictError);
+    expect(raced).toMatchObject({ exists: true, size: 11 });
+    expect(fs.readFileSync(late, 'utf8')).toBe('also theirs');
+    await vi.waitFor(() => expect(fs.readdirSync(dir).sort()).toEqual(['late.bin', 'video.bin']));
+  });
+
+  it('refuses to replace a file, which stays as it is, and to make the folder it would go in', async () => {
+    const real = path.join(dir, 'real.bin');
+    fs.writeFileSync(real, 'theirs', { mode: 0o640 });
+    fs.symlinkSync(real, path.join(dir, 'link.bin'));
+    const ws = remoteWorkspace(onHost(), dir);
+    for (const name of ['real.bin', 'link.bin']) {
+      const err = await ws.writeFile(path.join(dir, name), BIG, { force: true }).catch((e) => e);
+      expect(err).toBeInstanceOf(WorkspaceReplaceError);
+      expect(err).toMatchObject({ limit: 8 << 20 });
+    }
+    expect(fs.readFileSync(real, 'utf8')).toBe('theirs');
+    expect(fs.lstatSync(path.join(dir, 'link.bin')).isSymbolicLink()).toBe(true);
+    await expect(ws.writeFile(path.join(dir, 'gone', 'x'), BIG, { missing: true })).rejects.toThrow(/is not a directory/);
+    await expect(ws.writeFile(dir, BIG, { force: true })).rejects.toThrow(/is a directory/);
+    expect(calls).toEqual([]);
+    // Told to replace what is no longer there is a new file.
+    expect(await ws.writeFile(path.join(dir, 'new.bin'), BIG, { force: true })).toMatchObject({ size: BIG.length });
+  });
+
+  it('leaves nothing behind when a piece fails, or when fewer bytes arrived than were sent', async () => {
+    const host = onHost();
+    let n = 0;
+    const failing: Host = {
+      ...host,
+      writeFile: async (p, data, mode, o) => {
+        if (++n === 4) throw new Error('no space left on device');
+        await host.writeFile(p, data, mode, o);
+      },
+    };
+    const file = path.join(dir, 'video.bin');
+    await expect(remoteWorkspace(failing, dir).writeFile(file, BIG, { missing: true })).rejects.toThrow(/no space left/);
+    await vi.waitFor(() => expect(fs.readdirSync(dir)).toEqual([]));
+
+    const short: Host = { ...host, writeFile: (p, data, mode, o) => host.writeFile(p, data.length === 3 ? data.subarray(1) : data, mode, o) };
+    await expect(remoteWorkspace(short, dir).writeFile(file, BIG, { missing: true })).rejects.toThrow(/arrived/);
+    await vi.waitFor(() => expect(fs.readdirSync(dir)).toEqual([]));
+    expect(calls).not.toContain('rename');
+  });
+
+  it('gives up on a host that stops answering, and clears up once that piece has settled', async () => {
+    vi.useFakeTimers();
+    const host = onHost();
+    let comeBack = (): void => undefined;
+    const silent: Host = {
+      ...host,
+      writeFile: async (p, data, mode, o) => {
+        if (calls.length === 2) await new Promise<void>((resolve) => (comeBack = resolve));
+        await host.writeFile(p, data, mode, o);
+      },
+    };
+    const out = remoteWorkspace(silent, dir).writeFile(path.join(dir, 'video.bin'), BIG, { missing: true }).catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(REMOTE_OP_TIMEOUT_MS);
+    expect(await out).toMatchObject({ message: expect.stringMatching(/did not answer/) });
+    // Removed now, the piece still on its way would put the file back.
+    expect(calls).not.toContain('remove');
+    expect(fs.readdirSync(dir)).toHaveLength(1);
+    comeBack();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.at(-1)).toBe('remove');
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it('says in the log what it could not delete, and does not take its own file for a conflict', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const host = onHost();
+    const stuck: Host = {
+      ...host,
+      renameEntry: async () => Promise.reject(new Error('read-only file system')),
+      removeEntry: async () => Promise.reject(new Error('read-only file system')),
+    };
+    await expect(remoteWorkspace(stuck, dir).writeFile(path.join(dir, 'a.bin'), BIG, { missing: true })).rejects.toThrow(/read-only/);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringMatching(/devbox:.*could not be deleted.*read-only/)));
+
+    const lostAnswer: Host = {
+      ...host,
+      renameEntry: async (from, to, owned) => {
+        await host.renameEntry(from, to, owned);
+        throw new Error('the daemon on the host was restarted');
+      },
+    };
+    const b = path.join(dir, 'b.bin');
+    expect(await remoteWorkspace(lostAnswer, dir).writeFile(b, BIG, { missing: true })).toMatchObject({ size: BIG.length });
+  });
+});
+
+describe('RemoteHost.readPieces', () => {
+  it('asks for a file a megabyte at a time, and never for more than was wanted', async () => {
+    const asked: Array<{ offset: number; max: number }> = [];
+    const file = Buffer.alloc((2 << 20) + 5, 3);
+    const host = Object.create(RemoteHost.prototype) as RemoteHost;
+    Object.assign(host, {
+      rpc: async (_op: string, a: { offset: number; max: number }) => {
+        asked.push({ offset: a.offset, max: a.max });
+        return { res: { size: file.length }, body: file.subarray(a.offset, a.offset + a.max) };
+      },
+    });
+    const read = async (max: number): Promise<number> => {
+      let n = 0;
+      for await (const part of host.readPieces('/srv/f', max)) n += part.length;
+      return n;
+    };
+    expect(await read((1 << 20) + 1)).toBe((1 << 20) + 1);
+    expect(asked).toEqual([
+      { offset: 0, max: 1 << 20 },
+      { offset: 1 << 20, max: 1 },
+    ]);
+    // Shorter than it was when it was asked about: what is there, and the end of it.
+    expect(await read(file.length + 10)).toBe(file.length);
   });
 });
 

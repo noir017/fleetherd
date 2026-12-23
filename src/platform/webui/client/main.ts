@@ -27,6 +27,9 @@ import type {
   WorkdirMkdirRequest,
   WorkdirScreen,
 } from './features/topic/transcript/index.js';
+import type { FilesPanelBookmark } from '../../workbench.js';
+import { LOCAL_HOST } from './features/files/helpers.js';
+import type { TopicAgentPlace } from './features/files/types.js';
 import { isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
 import { subtreeOf } from './features/topics/tree.js';
 import type { DraftTopic } from './features/topics/types.js';
@@ -902,6 +905,46 @@ function openDraftTopic(rt: AppRuntime): boolean {
   void openDraft(rt, pending);
   paintTopicList(rt);
   return true;
+}
+
+/** A new topic with its agent and folder chosen already, as if picked in its launcher. */
+function openDraftTopicAt(rt: AppRuntime, at: { readonly agent?: string; readonly cwd: string }): void {
+  const pending: PendingTopic = {
+    key: `${NEW_TOPIC_KEY_PREFIX}${Math.random().toString(36).slice(2, 10)}`,
+    at: Date.now(),
+    ...(at.agent ? { agent: at.agent } : {}),
+    cwd: at.cwd,
+  };
+  rt.state.drafts = [pending, ...rt.state.drafts];
+  if (!showDraft(rt, pending)) {
+    rt.state.drafts = rt.state.drafts.filter((d) => d !== pending);
+    void createTopic(rt, at);
+    return;
+  }
+  void openDraft(rt, pending);
+  paintTopicList(rt);
+}
+
+/** The agents a new topic can start with: the default one, the active topic's, then the rest. */
+function topicAgentPlaces(rt: AppRuntime): TopicAgentPlace[] | null {
+  const { launchCache: cache, topic } = rt.state;
+  const agents = cache.agents();
+  if (!agents) return null;
+  const ids = [agents.current, topicById(rt.state, topic)?.agent?.id, ...agents.groups.flatMap((g) => g.agents.map((a) => a.id))];
+  const out: TopicAgentPlace[] = [];
+  for (const id of new Set(ids)) {
+    const root = id ? cache.screen(id) : undefined;
+    if (id && root?.root) out.push({ id, host: root.host ?? LOCAL_HOST, root: root.root });
+  }
+  return out;
+}
+
+/** A bookmark picked outside the file window: the window comes up there, and a file opens as well. */
+function openBookmark(rt: AppRuntime, b: FilesPanelBookmark): void {
+  const { host, path } = b;
+  rt.shell.views.reveal('files');
+  void rt.commands.execute('files.revealInTree', { host, path, ...(b.kind === 'file' ? {} : { enter: true }) });
+  if (b.kind === 'file') void rt.commands.execute('files.openFile', { host, path });
 }
 
 /** Put the draft `pending` in the main editor, leaving whatever it showed. False with no editor. */
@@ -2047,6 +2090,7 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       canOpenInNewWindow: () => canOpenTopicWindow(shell),
       onOpenInNewWindow: (id) => openTopicWindow(rt, id),
       onCreateTopic: () => createTopic(rt),
+      ...(rt.boot.files ? { files: { api: rt.api, open: (b: FilesPanelBookmark) => openBookmark(rt, b) } } : {}),
       prefetchDeps: {
         isDbAvailable: () => rt.cacheService.isDbAvailable(),
         isStreamParked: () => rt.streamClient.isParked(),
@@ -2219,6 +2263,9 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
         focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
       },
       overlays,
+      topicAgents: () => topicAgentPlaces(rt),
+      openTopicAt: (at) => openDraftTopicAt(rt, at),
+      showComposer: () => closeMobileSidebar(rt),
     },
     terminal: {
       boot,

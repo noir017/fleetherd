@@ -3707,6 +3707,7 @@ describe('webui server: terminal', () => {
 });
 
 describe('webui server: the file window', () => {
+  const OCTETS = { 'content-type': 'application/octet-stream' };
   const post = (base: string, cookie: string, route: string, body: unknown) =>
     fetch(`${base}${route}`, { method: 'POST', headers: { ...JSON_HEADERS, cookie }, body: JSON.stringify(body) });
 
@@ -3758,6 +3759,28 @@ describe('webui server: the file window', () => {
         seen.push(`remove ${p}`);
         return { ok: true as const, removed: true };
       },
+      maxTransferBytes: 64,
+      async upload(target, p, data, o) {
+        targets.push(target);
+        seen.push(`upload ${p} ${Buffer.from(data).toString('hex')} ${JSON.stringify(o)}`);
+        if (p.endsWith('there.txt') && !o.overwrite) {
+          return { ok: false as const, conflict: true as const, exists: true, size: 9, mtimeMs: 10, error: 'exists' };
+        }
+        return { ok: true as const, path: p, size: data.length };
+      },
+      async download(target, p) {
+        targets.push(target);
+        seen.push(`download ${p}`);
+        if (p.endsWith('nope')) return { ok: false as const, error: 'nope does not exist' };
+        const name = p.split('/').at(-1) ?? '';
+        async function* body(): AsyncGenerator<Uint8Array> {
+          seen.push(`sent ${p}`);
+          yield Buffer.from('<script>');
+          if (p.endsWith('cut.html')) throw new Error('cut.html changed while it was being sent');
+          yield Buffer.from('</script>');
+        }
+        return { ok: true as const, name, size: 17, body: body() };
+      },
       async search(target, q, under) {
         targets.push(target);
         seen.push(`search ${q}${under !== undefined ? ` under ${under}` : ''}`);
@@ -3773,7 +3796,7 @@ describe('webui server: the file window', () => {
     room.useFilesPanel(fakePanel().panel);
     const cookie = await signIn(base);
     for (const q of [`topic=${topic}&path=a.txt&q=x`, 'host=local&path=/w&q=x&under=/w']) {
-      for (const route of ['/api/files/list', '/api/files/read', '/api/files/search', '/api/files/hosts', '/api/files/bookmarks']) {
+      for (const route of ['/api/files/list', '/api/files/read', '/api/files/search', '/api/files/hosts', '/api/files/bookmarks', '/api/files/download']) {
         expect((await fetch(`${base}${route}?${q}`, { headers: { cookie } })).status, route).toBe(404);
       }
     }
@@ -3786,6 +3809,12 @@ describe('webui server: the file window', () => {
     ] as const) {
       expect((await post(base, cookie, route, body)).status, route).toBe(404);
     }
+    const upload = await fetch(`${base}/api/files/upload?host=local&path=/w/a`, {
+      method: 'POST',
+      headers: { ...OCTETS, cookie, origin: base },
+      body: 'x',
+    });
+    expect(upload.status).toBe(404);
   });
 
   it('takes exactly one of a topic and a machine on every route, and passes it through', async () => {
@@ -3833,6 +3862,89 @@ describe('webui server: the file window', () => {
     await fetch(`${base}/api/files/search?host=local&q=a&under=/w/src`, { headers: { cookie } });
     expect(files.seen.at(-1)).toBe('search a under /w/src');
     expect(files.targets.at(-1)).toMatchObject({ kind: 'host', host: 'local' });
+  });
+
+  it('takes an upload as raw bytes, on the terms every write is taken on', async () => {
+    const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
+    const files = fakePanel();
+    room.useFilesPanel(files.panel);
+    const cookie = await signIn(base);
+    const up = (q: string, body: string | Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}) =>
+      fetch(`${base}/api/files/upload?${q}`, { method: 'POST', headers: { ...OCTETS, cookie, origin: base, ...headers }, body });
+
+    const done = await up('host=local&path=%2Fw%2Fa%20b.bin', new Uint8Array([0, 255, 10]));
+    expect(done.status).toBe(200);
+    expect(await done.json()).toEqual({ ok: true, path: '/w/a b.bin', size: 3 });
+    expect(files.seen.at(-1)).toBe('upload /w/a b.bin 00ff0a {}');
+    expect(files.targets.at(-1)).toMatchObject({ kind: 'host', host: 'local', topics: [{ thread: topic }] });
+    // Something is there: 409 and nothing written, until the person says to.
+    const there = await up('host=local&path=/w/there.txt', 'x');
+    expect(there.status).toBe(409);
+    expect(await there.json()).toMatchObject({ conflict: true, exists: true, size: 9 });
+    expect((await up('host=local&path=/w/there.txt&overwrite=1', 'x')).status).toBe(200);
+    expect(files.seen.at(-1)).toBe('upload /w/there.txt 78 {"overwrite":true}');
+
+    const before = files.seen.length;
+    expect((await up('path=/w/a', 'x')).status).toBe(400);
+    expect((await up(`topic=${topic}&host=local&path=/w/a`, 'x')).status).toBe(400);
+    expect((await up('host=local&path=', 'x')).status).toBe(400);
+    // Over what the panel takes, and never handed to it.
+    const big = await up('host=local&path=/w/a', 'x'.repeat(65));
+    expect(big.status).toBe(413);
+    // A type a form can send is refused, and so is another origin and nobody signed in.
+    expect((await up('host=local&path=/w/a', 'x', { 'content-type': 'text/plain' })).status).toBe(415);
+    expect((await up('host=local&path=/w/a', 'x', { origin: 'https://elsewhere.example' })).status).toBe(403);
+    expect((await up('host=local&path=/w/a', 'x', { cookie: '' })).status).toBe(401);
+    expect(files.seen).toHaveLength(before);
+  });
+
+  it('serves a download as an attachment and never as a page', async () => {
+    const { base, room, topic } = await boot({ files: { enabled: true, roots: [] } });
+    const files = fakePanel();
+    room.useFilesPanel(files.panel);
+    const cookie = await signIn(base);
+    const down = (q: string, headers: Record<string, string> = { cookie }) => fetch(`${base}/api/files/download?${q}`, { headers });
+
+    const got = await down(`host=local&path=${encodeURIComponent('/w/页 "x".html')}`);
+    expect(got.status).toBe(200);
+    expect(await got.text()).toBe('<script></script>');
+    expect(got.headers.get('content-type')).toBe('application/octet-stream');
+    expect(got.headers.get('content-disposition')).toBe(`attachment; filename="_ _x_.html"; filename*=UTF-8''%E9%A1%B5%20%22x%22.html`);
+    expect(got.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(got.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+    expect(got.headers.get('cache-control')).toBe('no-store');
+    expect(got.headers.get('content-length')).toBe('17');
+
+    // Asked first, a refusal is a sentence on the page rather than a file with the error in it; and
+    // asking opens nothing.
+    files.seen.length = 0;
+    expect(await (await down(`topic=${topic}&path=a.html&check=1`)).json()).toEqual({ ok: true, name: 'a.html', size: 17 });
+    expect(files.seen).toEqual(['download a.html']);
+    const missing = await down('host=local&path=/w/nope&check=1');
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toEqual({ ok: false, error: 'nope does not exist' });
+    expect((await down('path=/w/a')).status).toBe(400);
+    expect((await down('host=local&path=/w/a', {})).status).toBe(401);
+    // Cut short, it is a broken download, never a shorter file that looks whole.
+    await expect(down('host=local&path=/w/cut.html').then((r) => r.text())).rejects.toThrow();
+  });
+
+  it('moves a bookmark with what the window renames, and takes it out with what it deletes', async () => {
+    const { base, room } = await boot({ files: { enabled: true, roots: [] } });
+    room.useFilesPanel(fakePanel().panel);
+    room.useBookmarks(new BookmarkStore());
+    const cookie = await signIn(base);
+    const mark = async (body: unknown) => (await post(base, cookie, '/api/files/bookmarks', body)).json();
+    expect(await mark({ op: 'add', host: 'local', path: '/w/a.txt', kind: 'file' })).toEqual({
+      ok: true,
+      bookmarks: [{ host: 'local', path: '/w/a.txt', kind: 'file' }],
+    });
+    expect((await post(base, cookie, '/api/files/bookmarks', { op: 'add', host: 'local', path: '/w/x', kind: 'link' })).status).toBe(400);
+    const listed = async () => (await fetch(`${base}/api/files/bookmarks`, { headers: { cookie } })).json();
+    await post(base, cookie, '/api/files/rename', { host: 'local', from: '/w/a.txt', to: '/w/b.txt' });
+    expect(await listed()).toEqual({ ok: true, bookmarks: [{ host: 'local', path: '/w/b.txt', kind: 'file' }] });
+    await post(base, cookie, '/api/files/remove', { host: 'local', path: '/w/b.txt' });
+    expect(await listed()).toEqual({ ok: true, bookmarks: [] });
   });
 
   it('lists the machines with the titles of the topics that work on them', async () => {

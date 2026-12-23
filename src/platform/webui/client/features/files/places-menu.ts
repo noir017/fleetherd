@@ -5,7 +5,7 @@ import { baseName, samePath } from './helpers.js';
 
 export type PlaceTarget =
   | { readonly kind: 'topic' }
-  | { readonly kind: 'dir'; readonly host: string; readonly path: string };
+  | { readonly kind: 'dir' | 'file'; readonly host: string; readonly path: string };
 
 export interface PlacesModel {
   readonly host: string;
@@ -23,7 +23,7 @@ const ROOT_ICONS: Record<FilesPanelRootKind, IconName> = {
   config: 'gear',
 };
 
-function hostLabel(hosts: readonly FilesPanelHost[], id: string): string {
+export function hostLabel(hosts: readonly FilesPanelHost[], id: string): string {
   return hosts.find((h) => h.id === id)?.label || id;
 }
 
@@ -69,8 +69,8 @@ export function buildPlacesEntries(
       id: `bm:${i}`,
       label: b.name || baseName(b.path) || b.path,
       ...where(b.host, b.path),
-      icon: icon('star'),
-      onSelect: dir(b.host, b.path),
+      icon: icon(b.kind === 'file' ? 'note' : 'star'),
+      onSelect: () => pick({ kind: b.kind ?? 'dir', host: b.host, path: b.path }),
     })),
   );
 

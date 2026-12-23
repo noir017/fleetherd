@@ -79,6 +79,16 @@ export function buildLocationNodes(m: FilesViewModel): TreeNode<FileTreeItemData
   return [up, ...childNodes(m, m.dir, 0)];
 }
 
+/** The row's own data: what its menu is about. */
+export function findEntry(nodes: readonly TreeNode<FileTreeItemData>[], id: string): FileTreeItemData | undefined {
+  for (const n of nodes) {
+    if (n.id === id) return n.data;
+    const inside = n.children ? findEntry(n.children, id) : undefined;
+    if (inside) return inside;
+  }
+  return undefined;
+}
+
 /** Ids of the expanded folders that are on screen but not listed yet: the tree asks for them. */
 export function unlistedExpanded(m: FilesViewModel, nodes: readonly TreeNode<FileTreeItemData>[]): string[] {
   const out: string[] = [];
@@ -120,7 +130,20 @@ function renderRow(node: TreeNode<FileTreeItemData>, h: FilesTreeHandlers): Temp
           aria-label=${d.gitStatus}
         >${d.gitStatus}</span>`
       : nothing}
-    ${d?.dir && h.phone() ? renderIcon(icon('chevronRight'), 'fh-files-enter') : nothing}
+    ${h.phone()
+      ? d?.dir
+        ? renderIcon(icon('chevronRight'), 'fh-files-enter')
+        : nothing
+      : html`<button
+          type="button"
+          class="fh-row-more"
+          data-files-more
+          tabindex="-1"
+          title=${h.t('files.rowMenu')}
+          aria-label=${h.t('files.rowMenu')}
+          aria-haspopup="menu"
+          aria-expanded="false"
+        >${renderIcon(icon('more'), 'fh-icon')}</button>`}
   `;
 }
 

@@ -1,5 +1,6 @@
 import { addDisposableListener } from '../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
+import { LiftClick } from '../../base/lift-click.js';
 
 export const SWIPE_ACTION_WIDTH = 222;
 const SWIPE_LOCK_PX = 10;
@@ -19,6 +20,8 @@ export interface TopicGesturesController extends Disposable {
   closeAll(): void;
   getOpenId(): string | null;
   consumeSuppressedClick(): boolean;
+  /** The browser's own contextmenu opened something: a press still down is over, bar its click. */
+  endPress(): void;
 }
 
 interface ActiveTrack {
@@ -53,6 +56,7 @@ function clearTrackTimer(track: ActiveTrack): void {
 export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesController {
   const doc = opts.doc ?? document;
   const listeners = new DisposableStore();
+  const lift = listeners.add(new LiftClick(doc));
   let openId: string | null = null;
   let openWrap: HTMLElement | null = null;
   let openRow: HTMLElement | null = null;
@@ -83,10 +87,7 @@ export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesCo
     const track = active;
     active = null;
     clearTrackTimer(track);
-    if (track.longPressed) {
-      suppressNextClick();
-      return;
-    }
+    if (track.longPressed) return;
     if (track.locked !== 'horizontal') return;
     suppressNextClick();
     if (!cancelled && track.currentOffset <= -SWIPE_SNAP_PX) {
@@ -102,6 +103,13 @@ export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesCo
         openRow = null;
       }
     }
+  };
+
+  const endPress = (): void => {
+    if (!active) return;
+    clearTrackTimer(active);
+    active.longPressed = true;
+    lift.arm();
   };
 
   const onPointerDown = (e: PointerEvent): void => {
@@ -136,10 +144,8 @@ export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesCo
     };
     track.timer = setTimeout(() => {
       if (active !== track || track.locked !== 'none') return;
-      track.longPressed = true;
-      track.timer = null;
+      endPress();
       closeAll();
-      suppressNextClick();
       opts.onLongPress(track.topicId);
     }, LONG_PRESS_MS);
     active = track;
@@ -185,6 +191,7 @@ export function createTopicGestures(opts: TopicGesturesOptions): TopicGesturesCo
 
   return {
     closeAll,
+    endPress,
     getOpenId: () => openId,
     consumeSuppressedClick: () => {
       if (Date.now() <= suppressClickUntil) {

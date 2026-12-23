@@ -76,8 +76,18 @@ export function createFilesPlugin(deps: FilesPluginDeps = {}): WebuiPlugin {
         (input?: unknown) => {
           if (!enabled()) return;
           const active = tabStore.getActive()?.input;
-          const target = isRevealRequest(input) ? input : active?.host ? { host: active.host, path: active.path } : null;
-          if (target) tabStore.requestReveal({ host: target.host, path: target.path });
+          const target: RevealInTreeRequest | null = isRevealRequest(input)
+            ? input
+            : active?.host
+              ? { host: active.host, path: active.path }
+              : null;
+          if (target) {
+            tabStore.requestReveal({
+              host: target.host,
+              path: target.path,
+              ...(target.enter === true ? { enter: true } : {}),
+            });
+          }
         },
         { title: ctx.i18n.t('files.revealInTree') },
       );

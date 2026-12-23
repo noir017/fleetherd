@@ -49,6 +49,7 @@ export interface MenuOptions {
   readonly container?: HTMLElement;
   readonly doc?: Document;
   readonly win?: Window;
+  /** Which edge of an anchor element to line up with. At a point, the menu's own corner is there. */
   readonly align?: 'start' | 'end';
   readonly className?: string;
   readonly onClose?: () => void;
@@ -80,14 +81,15 @@ export function computeMenuPosition(
   viewport: { readonly width: number; readonly height: number },
   align: 'start' | 'end' = 'end',
   margin = 8,
+  gap = 4,
 ): MenuPosition {
   const rawLeft = align === 'start' ? anchor.left : anchor.right - menuSize.width;
   const maxLeft = Math.max(margin, viewport.width - margin - menuSize.width);
   const left = Math.max(margin, Math.min(rawLeft, maxLeft));
 
-  let top = anchor.bottom + 4;
+  let top = anchor.bottom + gap;
   if (top + menuSize.height + margin > viewport.height) {
-    top = Math.max(margin, anchor.top - 4 - menuSize.height);
+    top = Math.max(margin, anchor.top - gap - menuSize.height);
   }
   return { left, top };
 }
@@ -190,12 +192,10 @@ export function createMenu(opts: MenuOptions = {}): MenuController {
     const rect = anchorToRect(currentAnchor);
     const width = el.offsetWidth || 200;
     const height = el.offsetHeight || 0;
-    const pos = computeMenuPosition(
-      rect,
-      { width, height },
-      { width: win.innerWidth, height: win.innerHeight },
-      align,
-    );
+    const viewport = { width: win.innerWidth, height: win.innerHeight };
+    const pos = isAnchorElement(currentAnchor)
+      ? computeMenuPosition(rect, { width, height }, viewport, align)
+      : computeMenuPosition(rect, { width, height }, viewport, 'start', undefined, 0);
     el.style.left = `${pos.left}px`;
     el.style.top = `${pos.top}px`;
   };
