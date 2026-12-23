@@ -1433,7 +1433,9 @@ Declaring the capability also adds `_meta.air.asyncTasks.backgrounded` to the Ba
 - **Subagents of the harness's own.** `async_task_*` leaves them out (`isSubagentTask`), so the
   relay for them puts them on this board itself (`SubagentStamp.task`): kind `agent`, by agent id
   whichever run it is on, running from `subagent_spawned` or the SendMessage that resumed it until
-  its own end or the child's. Nothing may keep a second record of which subagents run. One still
+  its own end or the child's. Any tool of one not known to have ended says it runs, too (`heardFrom`):
+  a start missed once is made up for by the next sign of life. Nothing may keep a second record of
+  which subagents run. One still
   running also means the turn is neither a folded prompt (`watchForFoldedPrompt`) nor hung (the
   silence watchdog: a resumed one may report nothing until it ends); `/stop` is what ends such a
   turn early. What a `session/load` replays is not put on the board.

@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A subagent whose start the gateway missed is known to run as soon as it runs a tool.** One started
+  under 3.104.0 or before and handed over by the updates since was on no list: from 3.107.0 it read
+  **Interrupted** while it worked, and the gateway could still end it as idle or hung.
+
 ## [3.107.0] - 2026-12-23
 
 ### Fixed
