@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export type FakeAgentMode = 'ok' | 'rich' | 'slow' | 'prompt-error' | 'refuse' | 'hang';
+export type FakeAgentMode = 'ok' | 'rich' | 'slow' | 'prompt-error' | 'permission' | 'refuse' | 'hang';
 
 export const TEST_SECRET = 'e2e-test-secret-token';
 
@@ -20,6 +20,10 @@ export interface GatewayOptions {
   initialMode?: FakeAgentMode;
   readyTimeoutMs?: number;
   plugins?: readonly GatewayPluginOption[];
+  /** platforms.web.decide */
+  decide?: readonly string[];
+  /** agents[].permissions of both agents: with `ask`, mode `permission` puts its request to the person. */
+  permissions?: string;
 }
 
 export interface GatewayHandle {
@@ -125,6 +129,8 @@ function buildConfigYaml(params: {
   modeFile: string;
   promptLogFile: string;
   plugins?: readonly GatewayPluginOption[];
+  decide?: readonly string[];
+  permissions?: string;
 }): string {
   const quote = (value: string): string => JSON.stringify(value);
   const pluginLines: string[] = [];
@@ -137,6 +143,7 @@ function buildConfigYaml(params: {
       }
     }
   }
+  const permissions = params.permissions ? [`    permissions: ${params.permissions}`] : [];
   return [
     'version: 1',
     'platforms:',
@@ -151,6 +158,7 @@ function buildConfigYaml(params: {
     '      enabled: true',
     '    instructions:',
     '      enabled: true',
+    ...(params.decide ? [`    decide: ${JSON.stringify(params.decide)}`] : []),
     ...pluginLines,
     'agents:',
     '  - id: alpha',
@@ -158,6 +166,7 @@ function buildConfigYaml(params: {
     '    command: node',
     `    args: [${quote(FAKE_AGENT_SCRIPT)}]`,
     `    cwd: ${quote(params.workDir)}`,
+    ...permissions,
     '    env:',
     '      FAKE_AGENT: alpha',
     `      FAKE_MODE: ${quote(params.modeFile)}`,
@@ -167,6 +176,7 @@ function buildConfigYaml(params: {
     '    command: node',
     `    args: [${quote(FAKE_AGENT_SCRIPT)}]`,
     `    cwd: ${quote(params.workDir)}`,
+    ...permissions,
     '    env:',
     '      FAKE_AGENT: beta',
     `      FAKE_MODE: ${quote(params.modeFile)}`,
@@ -260,6 +270,8 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
       modeFile,
       promptLogFile,
       plugins: options.plugins,
+      decide: options.decide,
+      permissions: options.permissions,
     })
   );
 
