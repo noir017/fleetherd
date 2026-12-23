@@ -154,6 +154,15 @@ describe('webui adapter: topics', () => {
     await expect(a.renameThread(address, '[cc] fix the login timeout')).resolves.toBeUndefined();
   });
 
+  it('deletes a topic for the daemon that opened it, once, and says when there was none', async () => {
+    const a = adapter();
+    const { address } = await a.createThread({ address: { channel: CHANNEL }, messageId: '' }, 'an iteration');
+    expect(a.topics?.removeThread?.(address)).toBe(true);
+    expect(a.topics?.hasThread(address)).toBe(false);
+    expect(a.topics?.removeThread?.(address)).toBe(false);
+    expect(a.topics?.removeThread?.({ channel: 'elsewhere', thread: address.thread! })).toBe(false);
+  });
+
   it('refuses an address that is not one of its topics', async () => {
     const a = adapter();
     // A `--channel` override on a reverse command is how this happens. Posting it into

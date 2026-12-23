@@ -37,7 +37,7 @@ import { BookmarkStore } from './bookmarks.js';
 import { loadPlugins } from './plugins/loader.js';
 import { PluginHostManager } from './plugins/host.js';
 import type { WebMessage } from './protocol.js';
-import { readableKind } from './reading.js';
+import { readableKind } from './file-kinds.js';
 import {
   CHANNEL,
   inlineImageType,

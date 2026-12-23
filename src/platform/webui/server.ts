@@ -101,9 +101,10 @@ import {
   type WebEvent,
 } from './protocol.js';
 import { ABSOLUTE_PATH, BOOKMARK_HOST } from './bookmarks.js';
-import { MAX_READ_BYTES, readableKind, renderReading } from './reading.js';
+import { inlineImageType, readableKind } from './file-kinds.js';
+import { MAX_READ_BYTES, renderReading } from './reading.js';
 import { iterateRoutes } from './iterate-routes.js';
-import { inlineImageType, PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, type FilesSelector, type WebRoom, type WebuiInstance } from './room.js';
+import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT, type FilesSelector, type WebRoom, type WebuiInstance } from './room.js';
 import type { SsoRefusal, WebSso } from './sso.js';
 import { proxyRequest, proxyUpgrade, type UpstreamSet } from './terminal-proxy.js';
 import type { TerminalSessions } from './terminal-sessions.js';

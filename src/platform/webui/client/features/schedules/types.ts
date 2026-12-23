@@ -56,19 +56,6 @@ export interface TaskEditPayload {
   target?: ScheduleTargetRequest;
 }
 
-/** `GET /api/models?agent=` — the daemon's ModelPickerList, as much of it as the task page reads. */
-export interface AgentModelsResponse {
-  readonly ok: boolean;
-  readonly reason?: string;
-  readonly options?: readonly { readonly value: string; readonly name?: string }[];
-  readonly text?: string;
-}
-
-/** An agent's models for the task form's model field: its ids with their names, or why there are none. */
-export type AgentModelChoices =
-  | { readonly ok: true; readonly options: readonly { readonly value: string; readonly name: string }[] }
-  | { readonly ok: false; readonly text: string };
-
 export interface SchedulesListResponse {
   readonly enabled?: boolean;
   readonly tasks?: SchedulePanelTask[];

@@ -4,13 +4,14 @@
  * reaches one of these (security invariant 6).
  *
  * An evidence file was written by an agent, so it is served as itself only when it is on a closed
- * list: `inlineImageType`'s pictures and the two video containers below. Anything else is a download,
+ * list: file-kinds.ts's pictures and recordings. Anything else is a download,
  * or source to be read through `reading.ts` (`view=1`).
  */
 import { createReadStream } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { stat } from 'node:fs/promises';
 import type { IteratePanel, IteratePanelError } from '../workbench.js';
+import { inlineImageType, inlineVideoType, readableKind } from './file-kinds.js';
 import {
   IterateEditRequestSchema,
   IterateId,
@@ -19,8 +20,7 @@ import {
   IteratePageRequestSchema,
   type parseBody,
 } from './protocol.js';
-import { MAX_READ_BYTES, readableKind, renderReading } from './reading.js';
-import { inlineImageType } from './room.js';
+import { MAX_READ_BYTES, renderReading } from './reading.js';
 
 interface Rq {
   req: IncomingMessage;
@@ -46,14 +46,9 @@ export interface IterateRoute {
   run: (rq: Rq, ctx: RouteCtx) => Promise<void> | void;
 }
 
-const VIDEO: Readonly<Record<string, string>> = { mp4: 'video/mp4', webm: 'video/webm' };
 const EVIDENCE_FILE = /^\d{1,9}\/\d{1,9}\/(?!\.+$)[\w.-]{1,255}$/;
 /** A record's key: a job's number, or `r<round>`. */
 const RECORD_KEY = /^r?\d{1,9}$/;
-
-function evidenceType(name: string): string | undefined {
-  return inlineImageType(name) ?? VIDEO[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? ''];
-}
 
 /** `bytes=a-b`, `a-` or `-n` of a file `size` bytes long; null when nothing of it can be had. */
 export function parseRange(header: string | undefined, size: number): { start: number; end: number } | null | undefined {
@@ -135,7 +130,7 @@ async function evidence({ req, res, url }: Rq, panel: IteratePanel, id: string, 
   if (url.searchParams.get('view') === '1') return read(req, res, found, tools);
   const size = await stat(found.path).then((s) => s.size, () => undefined);
   if (size === undefined) return tools.send(req, res, 404, { error: 'that file is no longer on disk' });
-  const type = evidenceType(found.name);
+  const type = inlineImageType(found.name) ?? inlineVideoType(found.name);
   const headers = {
     'Content-Type': type ?? 'application/octet-stream',
     'Content-Disposition': tools.disposition(found.name, type !== undefined),

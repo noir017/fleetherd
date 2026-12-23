@@ -164,7 +164,7 @@ import type {
   WebMessage,
   WebPendingItem,
 } from './protocol.js';
-import { readableKind } from './reading.js';
+import { inlineImageType, readableKind } from './file-kinds.js';
 import type { TerminalSessions } from './terminal-sessions.js';
 import { TopicStore, type Topic } from './topics.js';
 
@@ -3773,48 +3773,6 @@ function flagsOf(topics: Topic[]): string {
     .join(',');
 }
 
-/**
- * The image types a published file may be served as itself, instead of as an opaque download.
- *
- * Every other file leaves this daemon as `application/octet-stream; attachment` so that an
- * agent-sent `.html` cannot render on the origin holding this session's cookie — see
- * `server.ts` `download()`. An image has to break that rule to be visible at all, so the set
- * is a closed list of RASTER formats and the decision is made in exactly one place.
- *
- * Two things make the exception safe, and both are load-bearing:
- *
- * - **No SVG.** An `.svg` is XML with `<script>` in it and a browser runs it as a document.
- *   It is the one image format that is also code, and it stays a download.
- * - **The extension is trusted only because `nosniff` pins it.** A file *named* `.png` whose
- *   bytes are HTML is served as `image/png`, and `X-Content-Type-Options: nosniff` forbids the
- *   browser from sniffing a document back out of it. It renders as a broken image, which is
- *   the correct outcome; without `nosniff` the same file would be a stored XSS.
- *
- * Deliberately absent: PDF (a document format with its own scripting, which browsers render),
- * and TIFF (which no browser displays — an inline TIFF would be a broken image where a
- * download was useful).
- */
-export function inlineImageType(name: string): string | undefined {
-  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
-  switch (ext) {
-    case 'png':
-      return 'image/png';
-    case 'jpg':
-    case 'jpeg':
-      return 'image/jpeg';
-    case 'gif':
-      return 'image/gif';
-    case 'webp':
-      return 'image/webp';
-    case 'avif':
-      return 'image/avif';
-    case 'bmp':
-      return 'image/bmp';
-    default:
-      return undefined;
-  }
-}
-
 const UNESCAPES: Readonly<Record<string, string>> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
 
 /** `escapeHtml` undone, for a name read back out of html this file wrote. */
@@ -3917,4 +3875,5 @@ async function listRoot(
   }
 }
 
+export { inlineImageType } from './file-kinds.js';
 export { TopicStore, type Topic } from './topics.js';
