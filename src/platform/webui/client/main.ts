@@ -2909,15 +2909,19 @@ function reactCached(
   });
 }
 
-/** Where the event just delivered for a topic stands against its copy: next to it, in it, or past a gap. */
+/**
+ * Where the event just delivered for a topic stands against its copy: next to it, in it, or past a gap.
+ *
+ * Next is what the stream delivered right after the copy's point, whatever its number: a replay folds a
+ * message's edits into one event (`mergeReplay`), so numbers skip with nothing missed. Read as a gap,
+ * a skip reopened the stream for the same replay, for ever.
+ */
 function followStep(rt: AppRuntime, topic: string, c: CacheCopy): 'next' | 'seen' | 'gap' {
   const [, run, seq] = rt.streamClient.getLastEventId(topic).split('.');
   const [, copyRun, copySeq] = c.last.split('.');
   if (run === undefined || run !== copyRun) return 'gap';
-  const n = Number(seq);
-  const m = Number(copySeq);
-  if (n <= m) return 'seen';
-  return n === m + 1 ? 'next' : 'gap';
+  if (Number(seq) <= Number(copySeq)) return 'seen';
+  return rt.streamClient.eventBefore(topic) === c.last ? 'next' : 'gap';
 }
 
 /**

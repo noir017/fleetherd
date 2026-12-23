@@ -1919,7 +1919,11 @@ few at a time.
 - **An event for a topic no pane shows goes to its copy, never to a screen** (`handlePanelessEvent`).
   The copy moves one numbered event at a time (`followStep`): an event past a gap reopens the stream
   from the copy rather than let the copy claim a point it never reached, and an event at or before
-  the copy is one it already holds. Status and the queue are kept per topic (`topicStatus`,
+  the copy is one it already holds. A gap is an event the stream delivered and the copy did not take
+  (`StreamClient.eventBefore` is not where the copy stands), never a number skipped: a replay folds a
+  message's edits into one event (`mergeReplay`), and the page that asked for consecutive numbers
+  reopened the stream for the same folded replay, several times a second, until that agent next spoke
+  (3.97.0 to 3.100.2). Status and the queue are kept per topic (`topicStatus`,
   `topicPending`) whether a pane shows the topic or not; `typing` moves the row. None of it bumps
   `msgCount` per streamed edit, repaints the list per edit, fires `topic.message` / `topic.turnEnd`
   (those stay about topics on screen), or reaches the settings page. A full `sync` for such a topic

@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WebuiConfigSchema } from '../../config/platform-schemas.js';
+import { WebRoom } from './room.js';
+import { TopicStore } from './topics.js';
 import {
   IDBFactory,
   delivered,
@@ -10,6 +16,7 @@ import {
   within,
   withinAsync,
   type Harness,
+  type Stream,
 } from './page.dom.test-helpers.js';
 
 const A = 'a1b2c3d4';
@@ -158,12 +165,21 @@ describe('webui page: topics the stream follows with no pane', () => {
     });
   });
 
-  it('reopens from the copy when an event arrives past a gap, rather than claim a point it never reached', async () => {
+  it('reopens from the copy, once, when an event reached the page and not the copy', async () => {
     const h = await followingB();
     const streams = h.streams.length;
-    await delivered(h, { t: 'msg', topic: B, msg: message('w4', '<p>after a gap</p>') }, `${B}.1.9`);
+    // Numbered, and nothing the copy takes: the copy stays at 5 while the stream stands at 6.
+    await delivered(h, { t: 'status', topic: B }, `${B}.1.6`);
+    expect(h.streams.length).toBe(streams);
+    await delivered(h, { t: 'msg', topic: B, msg: message('w4', '<p>after a gap</p>') }, `${B}.1.7`);
     await within('the stream reopens', 1000, () => h.streams.length > streams);
     expect(lastsOf(h.live().url)).toContain(`${B}.1.5`);
+    // What was missed, folded into one event as the daemon folds it: numbers skipped are not a gap.
+    await delivered(h, { t: 'msg', topic: B, msg: message('w4', '<p>after a gap, whole</p>') }, `${B}.1.9`);
+    await delivered(h, { t: 'typing', topic: B, on: false }, `${B}.1.10`);
+    expect(h.streams.length).toBe(streams + 1);
+    await withinAsync('the copy is carried to the end', 2000, async () => (await readRecord(h.idb, B))?.last === `${B}.1.10`);
+    expect((await readRecord(h.idb, B))?.list.map((m) => m.html)).toEqual(['<p>question for B</p>', '<p>after a gap, whole</p>']);
   });
 
   it('follows only the panes\' topics across a restart until the new run is heard from', async () => {
@@ -172,5 +188,82 @@ describe('webui page: topics the stream follows with no pane', () => {
     await h.emit({ t: 'bye' });
     await within('the stream reconnects', 3000, () => h.streams.length > streams);
     expect(topicsOf(h, h.live().url)).toEqual([A]);
+  });
+});
+
+describe('webui page: a followed topic that changed while the page was offline, against the real room', () => {
+  let dir = '';
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A page on one topic of a real `WebRoom`, following the other, each stream it opens attached as `api/events` would. */
+  async function live(): Promise<{ h: Harness; room: WebRoom; here: string; busy: string; cut: () => void }> {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-bg-'));
+    const instance = { ...WebuiConfigSchema.parse({ type: 'webui', token: 'secret' }), id: 'webui' };
+    const room = new WebRoom(instance, new TopicStore(path.join(dir, 'topics.json')));
+    const here = room.createTopic('here').id;
+    const busy = room.createTopic('busy').id;
+    room.post(here, { own: false, html: '<p>here</p>' }, 'here');
+    room.setTyping(busy, true);
+    const h = await open({
+      url: `http://localhost:8787/?t=${here}`,
+      idb: new IDBFactory(),
+      replies: Object.defineProperty({}, `api/topic?t=${busy}`, { get: () => JSON.parse(JSON.stringify(room.snapshot(busy))) as unknown }),
+    });
+    const leave = new Map<Stream, () => void>();
+    const attach = (s: Stream): void => {
+      const q = new URL(s.url, 'http://localhost/').searchParams;
+      let id = '';
+      const off = room.subscribeMany(
+        q.getAll('t'),
+        (next, _ev, data) => {
+          if (s.closed) return;
+          // An event with no id of its own is delivered under the last one the stream carried.
+          id = next || id;
+          s.onmessage?.({ data, lastEventId: id });
+        },
+        q.getAll('last'),
+        q.has('tv') ? Number(q.get('tv')) : undefined,
+      );
+      leave.set(s, off);
+    };
+    const push = h.streams.push.bind(h.streams);
+    h.streams.push = (...opened: Stream[]): number => {
+      for (const s of opened) setTimeout(() => attach(s), 0);
+      return push(...opened);
+    };
+    for (const s of h.streams) attach(s);
+    await within('the stream follows the busy topic', 4000, () => topicsOf(h, h.live().url).includes(busy));
+    const cut = (): void => {
+      const s = h.live();
+      leave.get(s)?.();
+      s.readyState = 0;
+      s.onerror?.();
+    };
+    return { h, room, here, busy, cut };
+  }
+
+  it.each([1, 2, 3])('catches up over one new stream when one message was edited %i time(s)', async (edits) => {
+    const { h, room, busy, cut } = await live();
+    const answer = room.post(busy, { own: false, html: '' }, 'begun').id;
+    await tick();
+    const before = h.streams.length;
+    cut();
+    // Buttons, empty or not, send an edit at once instead of holding it to be merged with the next.
+    for (let i = 1; i <= edits; i++) room.revise(busy, answer, `version ${i}`, []);
+
+    await within('the stream comes back', 3000, () => h.streams.length > before);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(h.streams.length).toBe(before + 1);
+
+    // The copy is at the newest edit: the topic opens on it with no stream of its own.
+    await h.click(`[data-topic="${busy}"]`);
+    await tick();
+    expect(h.el('log').textContent).toContain(`version ${edits}`);
+    expect(h.streams.length).toBe(before + 1);
+    room.dispose();
   });
 });

@@ -186,6 +186,43 @@ describe('services/stream', () => {
     client.dispose();
   });
 
+  it('says where the stream stood before the event being handled, from the point it was opened at', () => {
+    const streams: FakeEventSource[] = [];
+    const client = createStreamClient({
+      getTopic: () => 'a1',
+      getTopics: () => ['a1', 'b2'],
+      isLoggedOut: () => false,
+      getBuild: () => 'b1',
+      createEventSource: (url) => {
+        const es = new FakeEventSource(url);
+        streams.push(es);
+        return es;
+      },
+    });
+    const before: string[] = [];
+    client.onEvent(() => before.push(client.eventBefore('b2')));
+    client.setLastEventId('b2.1.5', 'b2');
+    client.connect(true);
+    streams[0]!.emitOpen();
+
+    // A folded replay skips numbers; the event after it follows the one before all the same.
+    streams[0]!.emitMessage({ t: 'msg' }, 'b2.1.9');
+    streams[0]!.emitMessage({ t: 'msg' }, 'a1.1.2');
+    streams[0]!.emitMessage({ t: 'typing' }, 'b2.1.10');
+    // No id of its own: a browser repeats the last one.
+    streams[0]!.emitMessage({ t: 'status' }, 'b2.1.10');
+    expect(before).toEqual(['b2.1.5', 'b2.1.5', 'b2.1.9', 'b2.1.9']);
+
+    // The page moving its resume point is not the stream moving; opening another from it is.
+    client.setLastEventId('b2.1.7', 'b2');
+    streams[0]!.emitMessage({ t: 'msg' }, 'b2.1.11');
+    client.setLastEventId('b2.1.7', 'b2');
+    client.retarget(true);
+    streams[1]!.emitMessage({ t: 'msg' }, 'b2.1.11');
+    expect(before.slice(4)).toEqual(['b2.1.10', 'b2.1.7']);
+    client.dispose();
+  });
+
   it('follows other topics without a word to the page while the stream is up, and speaks once one fails', () => {
     const sources: FakeEventSource[] = [];
     let topics = ['a1'];
