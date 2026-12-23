@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.103.0] - 2026-12-23
+
 ### Added
 
 - **The chat says when the agent compacts its context.** `claude` and `codex` replace the earlier
