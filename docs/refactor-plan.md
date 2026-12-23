@@ -125,7 +125,7 @@ src/platform/webui/
 ### Phase 3：测试稳定性治理与 4.0 清理（持续 / 随大版本推进）
 
 1. **消除高负载时序 flake**：排查依赖短真实墙钟宽限期（如 300ms）的异步测试（如 `agent-acp-pump.test.ts` 等），改为事件同步信号或受控假时钟，恢复每次发版均执行完整本地门禁。
-2. **4.0 移除改名兼容层**：按 `AGENTS.md` 中“Compatibility with the name talkcode”清单，统一删除 `src/legacy-name.ts` 与 `remote/legacy.go` 及其配套兼容测试。
+2. **4.0 移除改名兼容层**：按 [legacy-name.md](legacy-name.md) 的清单，统一删除 `src/legacy-name.ts` 与 `remote/legacy.go` 及其配套兼容测试。
 
 ---
 

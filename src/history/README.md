@@ -6,8 +6,8 @@ sessions` commands read it (`ipc/commands.ts`), and so does `task-read` for a su
 (`daemon/delegation.ts`); `TurnRunner` writes it through one optional `recordHistory` dep
 (`daemon/turn-runner.ts`, enriched in `daemon/conversation-history.ts`).
 
-The module imports nothing from the rest of the project: it is IO plus pure tokenising, and
-its paths are injected. That is what makes it testable without a daemon, and what keeps the
+The module imports nothing from the rest of the project, and only `daemon/` and `commands/` import
+it: it is IO plus pure tokenising, and its paths are injected. That is what makes it testable without a daemon, and what keeps the
 library from reaching into the conversation registry.
 
 ## Files

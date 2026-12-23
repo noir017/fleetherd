@@ -1178,7 +1178,7 @@ whether there is a relay.
                       ▲
             createAcpAgentFactory  (agent-acp.ts)
                       │
-        claude/codex/opencode/gemini/agy/custom
+        claude/codex/opencode/gemini/dsh/agy/custom
 ```
 
 Everything above this boundary — `ConversationRegistry`, `TurnRunner`, `StreamBuffer`,
@@ -1193,6 +1193,25 @@ can implement it without a cycle.
 One agent lives outside this module: `fleetherd api-agent <backend>` (`src/api-agent/`) is an ACP
 **agent**, which the daemon spawns through `custom` like any other executable. Nothing here knows
 it exists — that is how a service with only an HTTP API becomes a harness without a new arm.
+
+### Adding a harness
+
+Add the literal to `Harness` (`src/types.ts`) and `HARNESSES` (`src/config/schema.ts`), then fill in
+four places:
+
+1. `src/daemon/harness/<name>.ts` implementing `HarnessProfile` (launch, required `reviewIsolation`,
+   `doctor`, and skill/instruction/transcript/relay/option/quota hooks), and one line in
+   `HARNESS_PROFILES` (`src/daemon/harness/index.ts`, compiler-enforced).
+2. `HARNESS_FACTS` in `src/core/harness-facts.ts` (compiler-enforced).
+3. `harnessKind` in `src/config/instructions.ts` (compiler-enforced).
+4. `REVIEW_ARGS_HARNESSES` in `src/config/schema.ts` when `reviewIsolation` is `'operator-args'` (not
+   compiler-enforced; caught by `src/daemon/harness/index.test.ts`).
+
+Anything else that differs by harness goes into its profile or `HARNESS_FACTS`, not into an
+`if (def.harness === …)` at the call site: `src/harness-seam.test.ts` fails on a new one. A harness that
+does not speak ACP would need a sibling runtime implementing `AgentFactory`, wired where `start.ts`
+builds the factory — nothing does today. A service with an HTTP API is neither: it is a backend of
+[`src/api-agent/`](../api-agent/README.md).
 
 ### `agent-acp.ts` — the ACP runtime
 
@@ -1845,6 +1864,62 @@ What replaced it:
 - **agy gets the tools over ACP** like the others — `agy acp` takes stdio MCP servers in
   `session/new` and names them `mcp_chat_send_file` (probed 2026-11-06).
 
+#### Why nothing of the gateway's is in the prompt
+
+Decided on 2026-10-09, after the injected hint had already shrunk from thirteen lines to three: any
+text the gateway puts in front of the work tells the model what kind of job this is before it reads
+the job, and no wording avoids that. A change that adds text to what an agent receives needs to say
+why the harness could not carry it.
+
+#### The seven things the person did not type
+
+Each was decided with the operator and is kept to the one place it is for. An eighth is the
+operator's decision, not yours.
+
+1. **What its sub-agents did** (`delegation.ts`, 2026-11-02), in a `[sub-agent updates]` card, because
+   no harness can carry another conversation's state. It goes only to the conversation that opened
+   those topics, and is shown folded there before it is sent. It tells only about turns
+   - it handed them;
+   - the person started or joined by writing in one (2026-11-06), quoting what they wrote above the
+     result: until then the agent that opened the topic went on summarising, reviewing or redoing work
+     from a reply the person had already corrected there;
+   - an update card about their own sub-agents woke in them (2026-12-15): a part carrying its parent's
+     job through parts of its own otherwise finished without the parent hearing;
+   - a one-shot background command the sub-agent started woke in them (2026-12-21): `schedule
+     background` carried the job and the parent heard only that it started.
+2. **`hooks.turnFailed.continue.message`** (2026-11-02), sent after a failed turn: the operator's own
+   words, announced in the chat first, off unless configured.
+3. **`task-send --forward`**: the reply it carries into a topic arrives under a
+   `↳ Forwarded from … · turn N` heading, a source label, because those words are another agent's
+   verdict and without it the agent would take them for the person's instruction.
+4. **The review loop** (`task-new --review-by`, `delegation.ts`, 2026-11-20): the same forward, sent by
+   the gateway instead of a coordinator — a part's reply to its reviewer, the reviewer's reply back to
+   the part — under that heading with the commit range or the verdict added to it, and no words of the
+   gateway's around it. It replaced the hops coordinators only relayed (126 of the 218 turns update
+   cards woke them into, in a week); the reviewer and its text are on the card the person confirms.
+5. **A waking scheduled bash task** (`schedule add --bash … --wake`, `schedule-service.ts`, 2026-11-27):
+   when a run matches its `--wake-on` rule, the run's output tail arrives in the conversation it was
+   registered in under a one-line `↳ Scheduled task "<name>" · exit <code> · <duration>` source label
+   and nothing else from the gateway — no instructions, no explanation — because the agent itself asked
+   to be told that command's result.
+6. **Cross-session delivery** (`fleetherd sessions send`, `cross-session.ts`): a one-way message from
+   another conversation arrives under a one-line
+   `↳ Message from <sourceTitle> (<sourceTopicId> · <agentId>)` source label and nothing else from the
+   gateway. It is gated by `delegation.confirm` (buttons only, `acceptsText: false`), private-agent
+   isolation, external-coordination-topic refusal (`COORDINATION_WRITE_ACTIONS`), internal `handTo`
+   queueing (never interrupts, never parses slash commands), and `CrossSessionGuard` rate/hop limits.
+7. **A `connect` agent's project context** (`project-context.ts`, 2026-12-01), in the session's
+   `_meta.fleetherd`, not in a turn: its harness is a service that does not read the directory it works
+   in, so the gateway reads what a local harness would — `projectInstructions` files from the git root
+   down to the working directory, and the skills they name. The section headings are the gateway's, and
+   two sentences: that a file over 32 KiB was left out and where it is, and which MCP servers a
+   `.mcp.json` defines. Facts only; how to reach them is the operator's instructions' to say.
+
+A sub-agent gets the task text it was handed — and, when one is forwarded, that heading and the reply
+under it — and nothing else; how to split a job and use the updates is the `super` skill's
+(`skill-super/`), read through the harness's own skill mechanism. (A standing dispatcher topic with an
+`AGENTS.md` of its own shipped in 2.18.0 and was removed the same day: see `delegation.ts` for why.)
+
 ### `session/load` replay must not reach the chat
 
 Resuming a stored session replays its whole history as ordinary `session/update`
@@ -1966,7 +2041,7 @@ keeps it as `skills.pre-git`.
 **Resident and library.** A skill's tier is its frontmatter's `metadata.fleetherd-resident`
 (`skillMetaOf`; the Agent Skills spec makes `metadata` strings to strings, so the gateway's keys are
 flat quoted strings; before 3.0.0 they were `talkcode-…`, and both spellings are read as one key,
-either `"true"` making a skill resident — see AGENTS.md, "Compatibility with the name talkcode").
+either `"true"` making a skill resident — see [docs/legacy-name.md](../../docs/legacy-name.md)).
 Delivery copies every skill that reaches the agent (`fleetherd-hosts`,
 `fleetherd-harnesses`, `deliveredTo`) but links only the resident ones; a skill moved to the library
 has its links taken back — on a remote host once per daemon instance, remembered as `absent`. A
@@ -2193,7 +2268,10 @@ strip PATH entirely. So the daemon writes a two-line shim re-executing *exactly*
 runtime it is itself running as (`execPath` + `execArgv` + `argv[1]`) and prepends the
 shim dir to each child's PATH. This also pins the agent to *this* daemon's version when a
 different global one exists. POSIX only; on win32 it returns `null` and the agent falls
-back to whatever PATH offers.
+back to whatever PATH offers. The shim's path is shared with whatever daemon runs on the machine, so
+it is written only when `argv[1]` really is this CLI (`isCliEntry`): before that guard a test run
+repointed a live daemon's shim at vitest's worker entry, and every reverse command of its agents
+failed. If you touch that file, keep the guard and keep `reverse-cli-shim.test.ts` green.
 
 ## Tests
 

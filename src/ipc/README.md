@@ -24,7 +24,7 @@ agent (Bash)                                  agent (native tool, via MCP)
         ▼  {ok: true, data} back as one JSON line → rendered as TOON (stdout, or the tool result)
 ```
 
-This module imports nothing from the project except `types.ts`.
+This module imports nothing from the project except `types.ts` and `legacy-name.ts`.
 
 ## Files
 
@@ -58,6 +58,8 @@ One spec array drives four places, so they cannot drift:
 (`protocol.ts`) and one entry in `REVERSE_COMMANDS`, whose `topic` is required — a command
 has to say which help page an agent will find it on. CLI registration and the help page
 follow automatically, and a missing `handleReverse` arm **fails to compile**.
+Do not make it a native tool (`NATIVE_TOOLS` in `tools.ts`) by default: every tool's schema rides
+along in every request on every harness ([below](#why-exactly-these-three-tools)).
 Do not add a command by hand-registering it in `cli.ts`. (`help` and `mcp` are the commands
 registered there by hand: `help` is local and never reaches the daemon, and `mcp` is the tools'
 front door rather than a command of its own.)

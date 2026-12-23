@@ -39,6 +39,12 @@ Three rules keep this from rotting:
    `getMessageList` are consistent across adapters (verified against the Koishi message
    API). Only genuine differences go through the profile.
 
+What this module may import, held by `src/layering.test.ts`: `core/`, `types.ts`, `legacy-name.ts`,
+and three files of `config/` (`load.ts`, `schema.ts`, `platform-schemas.ts`) — never `daemon/` or
+`ipc/`. From `core/` take only what is pure. Of `config/`, only `webui/` uses anything at runtime:
+`configDir()`, because it keeps its topic list and its plugins' state beside the daemon's own state
+files and the alternative was a second copy of that path, and two limits from `platform-schemas.ts`.
+
 ## Files
 
 | File | Role |
