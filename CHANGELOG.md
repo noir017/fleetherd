@@ -15,6 +15,12 @@ All notable changes to this project are documented here. The format is based on
 - **A subagent still at work when its turn ends is no longer marked done.** Its card took a ✓ with the
   turn, on chat platforms too. It now gets one when it ends, and on a chat platform none if that is
   after the turn.
+- **A topic reads Running while its agent thinks about a background task that just ended.** When a
+  command or a subagent finishes after the turn, Claude goes on by itself, but the topic showed as idle
+  until its first word, as if it had stopped. It now shows as running from that moment, with **Stop**
+  there and working, and goes back to idle when the agent is done. With an older Claude adapter, which
+  does not say when it starts, that is until it answers, or for a minute at most. Chat platforms show
+  their typing indicator meanwhile. A device is not notified again when the agent had nothing to say.
 
 ## [3.106.0] - 2026-12-23
 

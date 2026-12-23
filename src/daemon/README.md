@@ -1592,13 +1592,24 @@ that posts a new one.
   Holds are counted per conversation because a turn and a burst overlap at both ends: `runTurn`
   switches typing on before the runtime seals the previous burst from inside it, and a finishing
   turn's cleanup can run after a new burst opened. Whoever lets go last switches it off.
-- **`/stop` reaches a burst, and only a rendering one.** `stopBackground()` sends `session/cancel`
-  with no prompt in flight — claude-agent-acp's `cancel()` interrupts the SDK query regardless
-  (verified live against 0.81.0: no further output, and the next turn answers normally). It marks
+- **So does the agent before its first word.** The session asks the sink for a hold of its own
+  (`FollowUpSink.holdRunning`), counted with the others, or a topic would read as idle while the
+  agent thinks. Newer claude adapters say when a turn of its own starts and ends (`inOwnTurn`), and
+  the hold is that turn, output or not. For one that never says so it starts when a background task
+  completes or fails with no turn running, and ends when the burst that answers it is sealed, a turn
+  starts, or `TASK_WAKE_GRACE_MS` is up — never by `backgroundActive()`, which can outlast the
+  answer. Once an agent has said so, the task alone starts nothing (`reportsOwnTurns`). `/stop` and
+  the child going away end either at once, `workingAlone()`'s limit one whose end was lost, and an
+  agent taken back after a restart gets it again with its first sink. A sub-agent topic's stage does
+  not read typing (`Delegation.stageOf`).
+- **`/stop` reaches a burst, or the agent while it reads as running without one.**
+  `stopBackground()` sends `session/cancel` with no prompt in flight — claude-agent-acp's `cancel()`
+  interrupts the SDK query regardless (verified live against 0.81.0 and 0.119.2: no further output,
+  and the next turn answers normally). It marks
   the burst's open tools ✗ and seals it at once, and records their ids as wreckage *without*
   setting `aborting`, which would stand until the next turn and drop every later background
-  report's tool bubbles. It answers false for a burst that only ever carried metadata and between
-  bursts, where no model cycle is running and claiming a stop would be untrue.
+  report's tool bubbles. It answers false for a burst that only ever carried metadata and otherwise
+  between bursts, where no model cycle is running and claiming a stop would be untrue.
 - **A burst is told the model and effort when it begins**, the same up-front report `runTurn`
   makes. Both arrive with `session/new` and are never re-sent unless they change, so without it a
   background report's footer fell back to config — which for the `claude` harness names no model.

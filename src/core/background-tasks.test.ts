@@ -239,11 +239,12 @@ describe('BackgroundTaskBoard', () => {
     expect(next.inOwnTurn()).toBe(true);
     expect(next.apply({ kind: 'state', id: turn, state: 'completed' }, 3)).toBe(false);
     expect(next.inOwnTurn()).toBe(false);
+    expect(next.reportsOwnTurns()).toBe(true);
     expect(next.view()).toEqual({ tasks: [], settled: [] });
 
-    // Gone with the child, too.
+    // Gone with the child, too, and the next one may be of a version that never says so.
     expect(board.endAll(4)).toBe(false);
-    expect(board.inOwnTurn()).toBe(false);
+    expect([board.inOwnTurn(), board.reportsOwnTurns()]).toEqual([false, false]);
   });
 
   it('keeps a turn of its own and a subagent apart, whatever the order they start and end in', () => {

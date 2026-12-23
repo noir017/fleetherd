@@ -223,6 +223,8 @@ export class BackgroundTaskBoard {
   private readonly ended = new Map<string, Entry>();
   /** The turn the agent is running by itself (OWN_TURN): it at work, not work it left running, so never in a view. */
   private ownTurn: string | undefined;
+  /** Its harness says when it runs such a turn: from the first one on, nothing else need be guessed from. */
+  private saysOwnTurns = false;
 
   /**
    * Apply one event; true when the board changed. `command` is what a `command` task runs, when the
@@ -251,7 +253,7 @@ export class BackgroundTaskBoard {
   }
 
   private noteOwnTurn(ev: AsyncTaskEvent): boolean {
-    if (ev.kind === 'spawned' && ev.taskType === OWN_TURN) this.ownTurn = ev.id;
+    if (ev.kind === 'spawned' && ev.taskType === OWN_TURN) [this.ownTurn, this.saysOwnTurns] = [ev.id, true];
     else if (ev.id !== this.ownTurn) return false;
     else if (ev.kind === 'state' && isTerminal(ev.state)) this.ownTurn = undefined;
     return true;
@@ -260,6 +262,11 @@ export class BackgroundTaskBoard {
   /** The agent is running a turn nobody prompted, as far as its harness has said. */
   inOwnTurn(): boolean {
     return this.ownTurn !== undefined;
+  }
+
+  /** Whether this agent has ever said so (inOwnTurn): one that has not may be in such a turn all the same. */
+  reportsOwnTurns(): boolean {
+    return this.saysOwnTurns;
   }
 
   private spawned(ev: Extract<AsyncTaskEvent, { kind: 'spawned' }>, now: number, command: string | undefined): boolean {
@@ -355,6 +362,7 @@ export class BackgroundTaskBoard {
     this.live.clear();
     this.ended.clear();
     this.ownTurn = snap.ownTurn;
+    this.saysOwnTurns = snap.ownTurn !== undefined;
     for (const e of snap.live.slice(-MAX_LIVE_TASKS)) this.live.set(e.task.id, copyEntry(e));
     for (const e of snap.ended.slice(-MAX_SETTLED_TASKS)) this.ended.set(e.task.id, copyEntry(e));
   }
@@ -365,6 +373,7 @@ export class BackgroundTaskBoard {
    */
   endAll(now: number): boolean {
     this.ownTurn = undefined;
+    this.saysOwnTurns = false;
     if (this.live.size === 0) return false;
     for (const entry of [...this.live.values()]) {
       entry.task.state = 'stopped';
