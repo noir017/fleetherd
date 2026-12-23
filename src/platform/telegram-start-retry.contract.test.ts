@@ -1,10 +1,15 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Context, Universal } from '@satorijs/core';
 import type { Bot } from '@satorijs/core';
 import TelegramAdapter from '@satorijs/adapter-telegram';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
+import { SecretTable } from '../config/redact.js';
+import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import { installHttpService, resolveDefaultPlugin } from './profile-helpers.js';
 import { createTelegramProfile } from './profiles/telegram.js';
+import { createSatoriAdapter } from './satori-core.js';
 import { describeTelegramStartError, isTransientTelegramStartError } from './telegram-start-retry.js';
 
 /**
@@ -22,6 +27,8 @@ import { describeTelegramStartError, isTransientTelegramStartError } from './tel
  * Verified against adapter-telegram 4.5.11, @satorijs/core 4.6.0, @cordisjs/plugin-http 0.6.3
  * (2026-11-06).
  */
+
+const makeTempDir = useTempDirs();
 
 const TOKEN = '123456:AAE-secret_token';
 const USER = { id: 123456, is_bot: true, first_name: 'Test', username: 'test_bot' };
@@ -263,5 +270,50 @@ describe('describeTelegramStartError', () => {
         Object.assign(new Error(`fetch https://api.telegram.org/bot${TOKEN}/getMe failed`), { cause: new Error('fetch failed') })
       )
     ).toBe('fetch https://api.telegram.org/bot<token>/getMe failed: fetch failed');
+  });
+});
+
+/**
+ * Why config/redact.ts masks `/bot<token>` in everything printed and every error an agent reads:
+ * plugin-http (0.6.3) names the whole URL in a failed fetch, and nothing between it and the daemon
+ * takes the token out. If the first expectation fails, upstream has stopped doing so.
+ */
+describe('a failed call through the adapter', () => {
+  it('names the token, and loses it in redaction', async () => {
+    fakeTelegram({
+      sendMessage: refused,
+      editMessageText: refused,
+      deleteMessage: refused,
+      setMessageReaction: refused,
+      sendDocument: refused,
+    });
+    const adapter = await createSatoriAdapter(createTelegramProfile(), {
+      id: 'tg-main',
+      type: 'telegram',
+      token: TOKEN,
+      slash: false,
+      chat: {},
+    } as never);
+    await adapter.start();
+    await settle();
+    const file = path.join(makeTempDir('fleetherd-tg-'), 'report.bin');
+    fs.writeFileSync(file, 'x');
+    const at = { channel: '42' };
+    const ref = { address: at, messageId: '7' };
+    const calls: Record<string, () => Promise<unknown>> = {
+      sendMessage: () => adapter.sendMessage(at, 'hi'),
+      editMessage: () => adapter.editMessage(ref, 'hi'),
+      deleteMessage: () => adapter.deleteMessage!(ref),
+      addReaction: () => adapter.addReaction(ref, '👍'),
+      sendFile: () => adapter.sendFile(at, { path: file, name: 'report.bin' } as never),
+    };
+    for (const [name, call] of Object.entries(calls)) {
+      const failed = await call().then(
+        () => undefined,
+        (e: unknown) => (e instanceof Error ? e.message : String(e))
+      );
+      expect(failed, name).toContain(`/bot${TOKEN}/`);
+      expect(new SecretTable().redact(failed!), name).toMatch(/^fetch https:\/\/api\.telegram\.org\/bot<token>\/\w+ failed/);
+    }
   });
 });

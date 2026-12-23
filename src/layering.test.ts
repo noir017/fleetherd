@@ -37,8 +37,9 @@ const RULES: readonly LayerRule[] = [
       rel.startsWith('config/') &&
       rel !== 'config/load.js' &&
       rel !== 'config/schema.js' &&
-      rel !== 'config/platform-schemas.js'
-        ? `platform/ may only import config/load.js, config/schema.js, or config/platform-schemas.js, not ${rel}`
+      rel !== 'config/platform-schemas.js' &&
+      rel !== 'config/redact.js'
+        ? `platform/ may only import config/load.js, config/schema.js, config/platform-schemas.js, or config/redact.js, not ${rel}`
         : undefined,
   },
   {

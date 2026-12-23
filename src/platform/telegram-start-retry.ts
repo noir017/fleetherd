@@ -48,6 +48,7 @@
  * upgrade moves what this wraps.
  */
 import type { Bot, Context } from '@satorijs/core';
+import { secrets } from '../config/redact.js';
 
 const INITIAL_RETRY_MS = 5_000;
 const MAX_RETRY_MS = 60_000;
@@ -111,7 +112,7 @@ export function describeTelegramStartError(error: unknown): string {
   const status = statusOf(error);
   let line = parts.join(': ') || String(error);
   if (status !== undefined && !line.includes(String(status))) line = `HTTP ${status} ${line}`;
-  return line.replace(/\/bot\d+:[\w-]+/g, '/bot<token>');
+  return secrets.redact(line);
 }
 
 function asError(error: unknown): Error {

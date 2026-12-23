@@ -79,7 +79,7 @@ Two deliberate choices:
   reaction — must not take down the process. Log and keep running.
 
 `start` also installs the daemon's log file (`log-file.ts`) before anything else: every line
-written to stdout or stderr is copied, timestamped, to `<configDir>/logs/daemon.log` — 10 MB per
+written to stdout or stderr has its secrets masked (`config/redact.ts`), and is copied, timestamped, to `<configDir>/logs/daemon.log` — 10 MB per
 file, five files kept. `docker logs` is the live view but dies with the container, and the incidents
 worth reading about are the ones around a restart (docs/docker.md).
 

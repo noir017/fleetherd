@@ -242,6 +242,8 @@ Other hardening in `server.ts`:
 - `IDLE_TIMEOUT_MS` (30 s) drops connections that hang without sending, avoiding fd
   leaks.
 - Per-connection `error` handlers, so one bad connection cannot take down the server.
+- Secrets are masked in every error answered (`redact`, handed in by the daemon): a platform client's
+  error names the URL it called, bot token included, and the agent keeps what it reads.
 
 Token comparison happens in `SessionTokenRegistry` (`timingSafeEqual`, see
 [`src/daemon/README.md`](../daemon/README.md)), not here — this module delegates both

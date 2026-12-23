@@ -29,7 +29,9 @@ export class IpcServer<TAddress = unknown> {
 
   constructor(
     private readonly socketPath: string,
-    private readonly handler: IpcServerHandler<TAddress>
+    private readonly handler: IpcServerHandler<TAddress>,
+    /** Masks secrets in an error before the agent reads it (config/redact.ts; this layer cannot import it). */
+    private readonly redact: (text: string) => string
   ) {}
 
   async start(): Promise<void> {
@@ -194,7 +196,7 @@ export class IpcServer<TAddress = unknown> {
       if (!parsed.ok) {
         // Validation failure: reply ok:false rather than throw — fits the semantics
         // better and still flows through the unified write-back below.
-        resp = { ok: false, error: parsed.error };
+        resp = { ok: false, error: this.redact(parsed.error) };
       } else {
         const req = parsed.req;
         const rawOverride = 'channelId' in req.action ? req.action.channelId : undefined;
@@ -203,7 +205,7 @@ export class IpcServer<TAddress = unknown> {
         resp = { ok: true, data };
       }
     } catch (err) {
-      resp = { ok: false, error: err instanceof Error ? err.message : String(err) };
+      resp = { ok: false, error: this.redact(err instanceof Error ? err.message : String(err)) };
     } finally {
       // Restore the idle timeout (one connection may carry many requests; keep the
       // next idle one protected).

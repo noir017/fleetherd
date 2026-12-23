@@ -14,6 +14,7 @@ import {
 import { applyDotEnvDelta, dotEnvDelta, expandEnvVars } from './env-expand.js';
 import { isLegacyConfig, migrateLegacyConfig } from './migrate.js';
 import { mergePodAgents, readPods } from './pods.js';
+import { recordingReads, secrets } from './redact.js';
 import { defaultConfigDir, envOf } from '../legacy-name.js';
 
 /**
@@ -137,7 +138,8 @@ export function readConfig(): ReadConfig {
   // (and anything setup/saveConfig touch) keeps the ${VAR} templates, so expanded
   // secrets are never written back to disk (security invariant 4).
   const delta = dotEnvDelta(configDir());
-  const env: NodeJS.ProcessEnv = { ...process.env, ...delta.set };
+  const read = new Set<string | undefined>();
+  const env = recordingReads({ ...process.env, ...delta.set }, read);
   for (const key of delta.unset) delete env[key];
   raw = expandEnvVars(raw, env);
 
@@ -153,6 +155,10 @@ export function readConfig(): ReadConfig {
   const pods = mergePodAgents(raw as Record<string, unknown>, readPods(configDir()));
   for (const s of pods.skipped) console.warn(`[pods] ${s}`);
   raw = pods.raw;
+
+  // Not held back for commitEnv: masking one more value in the log is no change a refused file must
+  // undo, and the reason it was refused may quote it.
+  secrets.add([...read, ...[...delta.owned].map((key) => env[key])]);
 
   const result = ConfigSchema.safeParse(raw);
   const off = ownAgents.flatMap((a, i) => {

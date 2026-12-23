@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { RotatingLog, teeStream, installDaemonLog, type WritableLike } from './log-file.js';
+import { SecretTable } from '../config/redact.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 
 const makeTempDir = useTempDirs();
@@ -129,6 +130,50 @@ describe('teeStream', () => {
   });
 });
 
+describe('teeStream masks secrets', () => {
+  const TOKEN = '123456:AAE-secret_token';
+  const table = new SecretTable();
+  table.add(['s3cret-value']);
+
+  it('in a failed send, wherever the chunk boundary falls, on the stream and in the file alike', () => {
+    for (const method of ['sendMessage', 'editMessageText', 'deleteMessage', 'setMessageReaction', 'sendDocument']) {
+      const line = `[turn] fetch https://api.telegram.org/bot${TOKEN}/${method} failed with s3cret-value\n`;
+      const clean = `[turn] fetch https://api.telegram.org/bot<token>/${method} failed with ***`;
+      for (let at = 0; at <= line.length; at++) {
+        const out = fakeStream();
+        const lines: string[] = [];
+        const restore = teeStream(out, { append: (l) => lines.push(l) }, table.redact);
+        out.write(line.slice(0, at));
+        out.write(Buffer.from(line.slice(at)));
+        restore();
+        expect(out.seen.join('')).toBe(`${clean}\n`);
+        expect(lines).toEqual([clean]);
+      }
+    }
+  });
+
+  it('in a line too long to hold, which is cut only where no secret can be', () => {
+    const out = fakeStream();
+    const restore = teeStream(out, undefined, table.redact);
+    const filler = '"x"'.repeat(22_000);
+    // The part that overflows ends inside the token; the rest of it comes with the next chunk.
+    out.write(`${filler}https://api.telegram.org/bot${TOKEN.slice(0, 12)}`);
+    expect(out.seen.join('')).toBe(filler);
+    out.write(`${TOKEN.slice(12)}/getMe"\n`);
+    restore();
+    expect(out.seen.join('')).toBe(`${filler}https://api.telegram.org/bot<token>/getMe"\n`);
+  });
+
+  it('and still answers a write it is holding back', async () => {
+    const out = fakeStream();
+    const restore = teeStream(out, undefined, table.redact);
+    await new Promise<void>((done) => expect(out.write('no newline yet', done)).toBe(true));
+    expect(out.seen).toEqual([]);
+    restore();
+    expect(out.seen).toEqual(['no newline yet']);
+  });
+});
+
 describe('installDaemonLog', () => {
   it('writes what the process prints and flushes when restored', () => {
     const dir = tmp();
@@ -145,10 +190,21 @@ describe('installDaemonLog', () => {
     expect(log).toContain('no newline');
   });
 
-  it('is a no-op when the directory cannot be created', () => {
-    const dir = tmp();
-    const file = path.join(dir, 'not-a-dir');
+  it('masks what goes to stdout even when the file cannot be created', () => {
+    const file = path.join(tmp(), 'not-a-dir');
     fs.writeFileSync(file, '');
-    expect(() => installDaemonLog(path.join(file, 'logs'))()).not.toThrow();
+    const printed: string[] = [];
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => printed.push(String(chunk)) > 0);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const restore = installDaemonLog(path.join(file, 'logs'));
+      process.stdout.write('GET https://x.example/?access_token=abc failed\n');
+      restore();
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('logging to stdout only'));
+    } finally {
+      write.mockRestore();
+      error.mockRestore();
+    }
+    expect(printed).toEqual(['GET https://x.example/?access_token=*** failed\n']);
   });
 });

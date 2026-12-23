@@ -61,7 +61,7 @@ docker compose up -d
   所以没写 `host:` 的智能体会启动失败，报 "native binary not found"。
 - **日志用 `docker logs fleetherd` 看**（加 `-t` 显示时间）。网关另外在 `config/logs/daemon.log`
   写一份，单文件 10 MB、保留 5 个，容器因更新重建后重启前后的记录还在。`docker logs` 仍是实时视图，
-  文件是活过容器的那份。
+  文件是活过容器的那份。`config.yaml` 从环境变量和 `.env` 取来的值、以及 URL 里带的凭据，在这两处都打成 `***`。
 - **重启容器不会停掉各主机上的智能体。** 更新就是一次重启。它们的轮次由新网关接着跑，发出去还没送到的消息也一起带过去，
   见[更新](#更新)和[网关重启时](remote-hosts.md#网关重启时)。
 - **[网页端](web-ui.md#终端)的终端面板**通过 unix socket 代理到一个 ttyd。ttyd 在某台主机上时，挂一个两个容器
