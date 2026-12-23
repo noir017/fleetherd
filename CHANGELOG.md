@@ -33,6 +33,8 @@ All notable changes to this project are documented here. The format is based on
   end.** Spelled that way it was not recognised as a root, and an empty one inside another went.
 - **Lifting the finger after a long press in the topic list no longer picks from the menu that came up
   under it**, and a right-click menu opens at the pointer instead of to its left, over the bar there.
+- **A scheduled run that waits for you is marked as soon as the page opens.** The dot on **Sessions**
+  came only once that list had been opened, so a question or a proposal from a task waited unseen.
 - **A task's `alerts` topic says so when scheduled sessions are grouped by task.** It read as one more
   run, with a date for its name.
 

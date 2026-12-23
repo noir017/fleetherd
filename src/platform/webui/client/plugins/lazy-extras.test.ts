@@ -5,7 +5,8 @@ import { CommandRegistry } from '../services/commands.js';
 import { KeybindingService } from '../services/keybindings.js';
 import { StorageService, type StorageLike } from '../services/storage.js';
 import type { PanelComponent, PanelInitContext } from '../workbench/contracts.js';
-import { definePlugin, type WebuiPlugin } from './api.js';
+import { SCHEDULE_SESSIONS_VIEW_ID } from '../features/schedules/types.js';
+import { definePlugin, type TopicInfo, type WebuiPlugin } from './api.js';
 import { PluginManager } from './host.js';
 import {
   createExtrasLoader,
@@ -49,7 +50,7 @@ function makePanelInitCtx(): PanelInitContext {
   };
 }
 
-function makeHarness() {
+function makeHarness(topicList: readonly TopicInfo[] = []) {
   const commands = new CommandRegistry();
   const keybindings = new KeybindingService({
     executeCommand: (id, ...a) => commands.execute(id, ...a),
@@ -68,7 +69,7 @@ function makeHarness() {
     },
   };
   const topics: PluginTopicsBridge = {
-    list: () => [],
+    list: () => topicList,
     active: () => undefined,
     open: vi.fn(),
     insertIntoComposer: vi.fn(),
@@ -263,6 +264,34 @@ describe('lazy-extras', () => {
 
     view.dispose();
     panel.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
+
+  it('says that a scheduled run waits for the person before the chunk loads', async () => {
+    const run = (o: Partial<TopicInfo>): TopicInfo => ({ id: 'r', title: 'r', scheduled: true, lastAt: Date.now(), ...o });
+    const list: TopicInfo[] = [];
+    const { registry, events, manager } = makeHarness(list);
+    const importModule = vi.fn(async () => dummyExtras());
+    const loader = createExtrasLoader({ bundleUrl: 'assets/workbench-extras-test.js', importModule, doc: document });
+    manager.register(createLazySchedulesPlugin(loader), { builtin: true });
+    await manager.activateAll();
+    const badge = () => registry.listActivities().find((a) => a.id === SCHEDULE_SESSIONS_VIEW_ID)!.badge!();
+
+    const badges = [
+      run({ stage: 'review' }),
+      run({ stage: 'decide', scheduled: undefined }),
+      run({ stage: 'decide', lastAt: Date.now() - 4 * 86_400_000 }),
+      run({ stage: 'decide' }),
+      run({ asking: true }),
+    ].map((t) => {
+      list.splice(0, 1, t);
+      return badge();
+    });
+    expect(badges).toEqual([null, null, null, 'dot', 'dot']);
+    expect(importModule).not.toHaveBeenCalled();
+
     manager.dispose();
     events.dispose();
     registry.dispose();

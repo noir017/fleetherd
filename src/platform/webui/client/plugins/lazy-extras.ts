@@ -6,6 +6,7 @@ import type { PalettePluginDeps } from '../features/palette/types.js';
 import type { ReaderPluginDeps } from '../features/reader/plugin.js';
 import type { ReviewsPluginDeps } from '../features/reviews/types.js';
 import { createFoldPrefSection } from '../features/schedules/fold-pref.js';
+import { sessionsBadge } from '../features/schedules/sessions-badge.js';
 import { SCHEDULE_SESSIONS_VIEW_ID, type SchedulesPluginDeps } from '../features/schedules/types.js';
 import type { SettingsPluginBridge, SettingsPluginDeps } from '../features/settings/workbench-types.js';
 import type { SkillsPluginDeps } from '../features/skills/types.js';
@@ -283,7 +284,10 @@ interface LazyActivitySpec {
   readonly icon: string;
   readonly view: string;
   readonly order?: number;
+  /** Carries the badge the loaded plugin gives it; nothing before that. */
   readonly hasBadge?: boolean;
+  /** A badge the page script can tell by itself, so it is there before the chunk is. */
+  readonly badge?: (ctx: PluginContext) => number | 'dot' | null;
 }
 
 interface LazyCommandSpec {
@@ -317,6 +321,10 @@ function createLazyPluginShell(spec: LazyPluginSpec): WebuiPlugin {
   };
   const shellCommands = new Set((spec.commands ?? []).map((c) => c.id));
   const shellSettings = new Set<string>();
+  const badgeOf = ({ id, badge, hasBadge }: LazyActivitySpec, ctx: PluginContext): Pick<ActivityContribution, 'badge'> => {
+    if (badge) return { badge: () => badge(ctx) };
+    return hasBadge ? { badge: () => captured.activities.get(id)?.badge?.() ?? null } : {};
+  };
 
   return definePlugin({
     id: spec.id,
@@ -351,7 +359,7 @@ function createLazyPluginShell(spec: LazyPluginSpec): WebuiPlugin {
           icon: act.icon,
           view: act.view,
           order: act.order,
-          ...(act.hasBadge ? { badge: () => captured.activities.get(act.id)?.badge?.() ?? null } : {}),
+          ...badgeOf(act, ctx),
         });
       }
 
@@ -466,7 +474,7 @@ export function createLazySchedulesPlugin(loader: ExtrasLoader, deps?: Schedules
         icon: 'chats',
         view: SCHEDULE_SESSIONS_VIEW_ID,
         order: 21,
-        hasBadge: true,
+        badge: (ctx) => sessionsBadge(ctx.topics.list()),
       },
     ],
     views: [

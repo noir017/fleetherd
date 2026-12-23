@@ -652,7 +652,10 @@ operator last looked. The page moves those topics to the top of the list and col
 (`needsGroup`, `buildTopicRows` in `features/topics/tree.ts`), in three sections: decisions (`answer`,
 `decide`), failures, results — and nothing for a healthy topic, which is the
 point. The badges (`countWaiting`: the activity bar, the phone's menu buttons, the page's title) count
-the first two only. A row there spends its second line on what it needs, and shows no unread count.
+the first two only. Scheduled runs are left to the dot on their own list's icon, which the page script
+computes (`features/schedules/sessions-badge.ts`): that list's code loads only once it is opened, and
+a run can wait long before. A row there spends its second line on what it needs, and shows no unread
+count.
 A fork is let go of its source there (`releaseForks`), or it would cut a section in two. A proposal
 untouched for three days folds at the end of its section, uncounted (`isOlderProposal`). A
 sub-agent's topic counts only for `answer`: its replies and failures are the business of
