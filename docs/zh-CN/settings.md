@@ -19,6 +19,7 @@
 | 整理语音识别结果 | `voice.cleanup` | `on`、`off`（默认 `on`；仅在配了 `voice:` 时出现） | 立即 —— 下一条语音生效 |
 | 自动复盘 | `review.agent` | `off`，或某个智能体的 id | 立即 —— 下一轮扫描，一分钟内 |
 | 复盘模型 | `review.model` | 复盘者上报的模型、任意名字，或 `-` 跟随复盘者自己的模型 | 立即 —— 下一次复盘 |
+| 语言 | `locale` | `en`、`zh-CN` | 立即 |
 
 ```
 /setting                       →  整个设置面板（Web UI 是设置页，其他平台是按钮）
@@ -35,7 +36,7 @@
 
 Web UI 里 `/setting` 是一个设置页：话题列表底部 ⚙ 菜单里的 **All settings** 打开
 它，直接输入 `/setting` 也一样。页面是一列分组 —— Agents、Sub-agents、Conversations、
-Replies、Voice、Reviews —— 每一行用适合它的控件就地修改：
+Replies、Voice、Reviews、General —— 每一行用适合它的控件就地修改：
 
 - **开关类**（确认子代理开跑、流式输出、两个语音开关）是开关，点一下就写入；
 - **短列表**是分段按钮（空闲回收：off、15m、1h、4h、12h）或下拉框（默认智能体、

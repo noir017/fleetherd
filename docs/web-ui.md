@@ -406,9 +406,9 @@ It is off until you set it, and then no reply is read for it. `/reload` applies 
 - **What counts.** Only the last 320 characters of a finished reply are read, and only literally:
   *say* or *reply* (in Chinese 说, 回, 复) followed closely, in the same sentence, by one of your
   words. A sentence that says it is not needed (没, 别, 不用, 不必, 不要, 不需要, 无需, 无须, 未 before
-  the verb) does not count, nor does one that only mentions the word. No model judges it, so an agent
-  that asks some other way is not caught; ask it, in your own instructions, to end a plan with your
-  word.
+  the verb, or with a pronoun or adverb like 跟我, 你 or 再 between them) does not count, nor does one
+  that only mentions the word. No model judges it, so an agent that asks some other way is not caught;
+  ask it, in your own instructions, to end a plan with your word.
 - **Where it shows.** The topic sits under **Needs your decision**, with the sentence before the
   request as its second line, and reading it changes nothing. Under the reply is a card with a
   button for each word and **Not now**. A word is sent as your own message, exactly as if you had

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConversationRegistry } from './conversation.js';
 import { ConversationStore } from './conversation-store.js';
 import { parseConfig, type Config } from '../config/schema.js';
@@ -198,7 +198,7 @@ describe('a turn in the conversation library', () => {
         attachments: [{ type: 'file', url: 'https://example.invalid/report.pdf', name: 'report.pdf' }],
       })
     );
-    await drain();
+    await vi.waitFor(() => expect(store.list({ days: 30 })).toHaveLength(1), { timeout: 5000 });
     const read = store.read(String(store.list({ days: 30 })[0]!.id));
     expect(read.messages[0]!.text).toBe('看这个文件\n[attachments: report.pdf]');
     store.close();

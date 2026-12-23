@@ -20,6 +20,7 @@ and restarting the gateway.
 | clean up voice transcripts | `voice.cleanup` | `on`, `off` (default `on`; only with a `voice:` block) | immediately — the next voice message |
 | auto review | `review.agent` | `off`, or an agent id | immediately — the next sweep, within a minute |
 | review model | `review.model` | the reviewer's reported models, any name, or `-` to follow the reviewer's own | immediately — the next review |
+| language | `locale` | `en`, `zh-CN` | immediately |
 
 ```
 /setting                       →  the whole screen (a settings page in the web UI, buttons elsewhere)
@@ -37,7 +38,7 @@ never advertised (`opusplan`) is taken as typed.
 
 In the web UI `/setting` is a settings page: **All settings** in the ⚙ menu at the
 foot of the topic list opens it, and typing `/setting` does the same. It is one
-column of sections — Agents, Sub-agents, Conversations, Replies, Voice, Reviews — and
+column of sections — Agents, Sub-agents, Conversations, Replies, Voice, Reviews, General — and
 each row is changed in place with the control that fits it:
 
 - **on/off** (sub-agent confirmation, live streaming, the two voice switches) is a
