@@ -59,12 +59,30 @@ const NET_GIT =
   'GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-$(git config core.sshCommand || echo ssh)} -oBatchMode=yes"; export GIT_SSH_COMMAND; exec git "$@"';
 
 /**
+ * What an agent ran can leave directories nobody may write in (Go's module cache is one), and neither
+ * rm nor git gets past those. Directories only: a copy's object files are hard links to the project's own.
+ */
+const OPEN_UP = `
+open_up() {
+  [ -d "$1" ] && [ ! -L "$1" ] || return 0
+  find "$1" -type d \\( ! -perm -500 -exec chmod u+rwx {} \\; -o ! -perm -700 -exec chmod u+rwx {} + \\) 2>/dev/null
+  return 0
+}
+`;
+const DELETE = `${OPEN_UP}
+for p; do open_up "$p"; rm -rf "$p" || exit 1; done
+`;
+
+/**
  * End what an earlier gateway process left running in a copy, and drop the locks and half-done
  * operations left in its repository. By the mark in each process's environment, so a new process that
  * got an old one's pid is not taken for it. Without /proc (not Linux) nothing is found.
+ *
+ * Working trees an agent added to the repository are dropped from it: git moves no branch one of them
+ * has checked out. What was committed in one is still to be known afterwards (`madeIn`), so its reflog stays.
  */
-const SETTLE = `
-mark="${RUN_MARK}=$1"; git=$2; i=0
+const SETTLE = `${OPEN_UP}
+mark="${RUN_MARK}=$1"; copy=$1; git=$2; i=0
 while :; do
   pids=$(grep -lsF -- "$mark" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3 | tr '\\n' ' ')
   [ -n "$pids" ] || break
@@ -78,6 +96,16 @@ done
 [ -d "$git" ] || exit 0
 rm -f "$git"/*.lock "$git"/MERGE_HEAD "$git"/MERGE_MODE "$git"/MERGE_MSG "$git"/CHERRY_PICK_HEAD "$git"/REVERT_HEAD "$git"/BISECT_*
 rm -rf "$git"/rebase-merge "$git"/rebase-apply "$git"/sequencer
+[ -d "$git"/worktrees ] || exit 0
+for w in "$git"/worktrees/*/; do
+  cat "$w/logs/HEAD" >> "$git"/logs/HEAD 2>/dev/null
+  tree=$(cat "$w/gitdir" 2>/dev/null)
+  case $tree in
+    */../*) ;;
+    "$copy"/*/.git) open_up "\${tree%/.git}"; rm -rf "\${tree%/.git}" ;;
+  esac
+done
+rm -rf "$git"/worktrees
 `;
 
 /** `cp -a` keeps a link as a link, and a shared directory of dependencies is what must not happen: npm ci in a copy would empty the person's. */
@@ -344,7 +372,7 @@ export class IterateCopies {
     if (ok.trim() === 'yes') return;
     await this.makeHome();
     const part = `${dir}.part`;
-    await this.sh('rm -rf "$1" "$2" "$3"', [dir, part, `${this.file(name)}.deps`], { what: `${dir} could not be cleared`, timeoutMs: COPY_MS });
+    await this.sh(DELETE, [dir, part, `${this.file(name)}.deps`], { what: `${dir} could not be cleared`, timeoutMs: COPY_MS });
     await this.project(['clone', '-q', '-o', 'origin', '--no-tags', '--single-branch', '--no-checkout', this.o.project.dir, part], { timeoutMs: COPY_MS });
     await this.sh('mv "$1" "$2"', [part, dir], { what: `${dir} could not be put in place` });
     await this.git(name, ['remote', 'remove', 'origin']);
@@ -379,6 +407,7 @@ export class IterateCopies {
 
   /** Everything not committed gone, dependencies and build caches kept. */
   private async wipe(name: CopyName): Promise<void> {
+    await this.sh(`${OPEN_UP}\nopen_up "$1"`, [this.dir(name)], { what: this.dir(name), timeoutMs: COPY_MS });
     await this.git(name, ['reset', '-q', '--hard'], { timeoutMs: COPY_MS });
     await this.git(name, ['clean', '-q', '-ffd'], { timeoutMs: COPY_MS });
   }
@@ -579,7 +608,8 @@ export class IterateCopies {
     if (at !== commit) throw new Error(`${this.dir('check')} is at ${at}, not at ${commit}`);
     const failed = await this.dependencies('check', setup, signal);
     if (failed) console.warn(`[iterate] ${this.o.id}: ${failed.command} failed on ${commit}: ${failed.output.slice(-500)}`);
-    await this.sh('rm -rf "$1" && mkdir -p "$2"', [this.file('evidence'), this.evidenceDir(item.n, item.checks)], { what: 'the evidence directory could not be made' });
+    await this.sh(DELETE, [this.file('evidence')], { what: 'the last evidence could not be cleared away', timeoutMs: COPY_MS });
+    await this.sh('mkdir -p "$1"', [this.evidenceDir(item.n, item.checks)], { what: 'the evidence directory could not be made' });
     const from = await this.fork('check', item.base ?? 'refs/iterate/main', commit);
     const log = (await this.git('check', ['log', '--oneline', '--max-count=50', `${from}..${commit}`])).out.trim();
     const stat = (await this.git('check', ['diff', '--stat=120', '--no-ext-diff', from, commit])).out.trimEnd();
@@ -782,7 +812,7 @@ export class IterateCopies {
       await this.settle(name);
       await this.endStrays(name);
     }
-    await this.sh('rm -rf "$1"', [this.o.home], { what: `${this.o.home} could not be deleted`, timeoutMs: COPY_MS });
+    await this.sh(DELETE, [this.o.home], { what: `${this.o.home} could not be deleted`, timeoutMs: COPY_MS });
     const refs = lines((await this.project(['for-each-ref', '--format=%(refname)', `${this.base}/`], { codes: [0, 128] })).out);
     if (refs.length) await this.project(['update-ref', '--stdin'], { stdin: refs.map((r) => `delete ${r}\n`).join('') });
   }
