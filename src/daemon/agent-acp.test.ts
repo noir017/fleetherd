@@ -319,6 +319,22 @@ describe('translateUpdate subagent attribution (claude adapter _meta)', () => {
     expect(later.started).toEqual([{ name: 'Bash', preview: 'sleep 5; echo probe-ok', agent: '统计各接口的耗时与错误率' }]);
   });
 
+  it('knows the spawning call by its tool name where the adapter marks it elsewhere (0.82.0 and later)', () => {
+    // Recorded from 0.119.2 on 2026-12-23: no `claudeCode.subagent`, the mark is AIR's.
+    const meta = { claudeCode: { toolName: 'Agent' }, jetbrains: { air: { version: 1, subagent: true } } };
+    const { st } = recorder();
+    st.subagents = new Map();
+    const starts: ToolEvent[] = [];
+    st.handlers.onToolStart = (e) => starts.push(e);
+    const rawInput = { description: 'look in front', subagent_type: 'general-purpose', prompt: '…' };
+    feed(st, { _meta: meta, toolCallId: AGENT, sessionUpdate: 'tool_call', rawInput, status: 'pending', title: 'look in front', kind: 'think' });
+    subagentBash(st, 't1', 'ls');
+    expect(starts.map((e) => [e.name, e.spawns, e.agent])).toEqual([
+      ['Task', 'foreground', undefined],
+      ['Bash', undefined, 'look in front'],
+    ]);
+  });
+
   it('tells two parallel subagents apart', () => {
     const { st, started } = toolRecorder();
     spawn(st, 'agent-a', 'fetch prices');
