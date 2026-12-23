@@ -166,8 +166,10 @@ said for a blip; past 10 seconds one ⚠️ line, and a ✅ once it is back. The
 second time on the gateway's own: a service that declares `_meta.fleetherd.promptId` in its
 `initialize` gets an id with every prompt, the same for a Resend of it, and takes each prompt once; one
 that declares only `reconnectTurn` is picked up once the turn showed reply text, and otherwise fails as
-before. Only when the two minutes are over does the turn fail with ❌ and its Reconnect / Resend (or
-Retry) buttons. A message whose dial was refused goes out once the service answers.
+before. The turn fails with ❌ and its Reconnect / Resend (or Retry) buttons only when the two minutes
+are over, or at once when the service is back but cannot start — it answers with an error, or not
+within 30 seconds. What it had written by then stays. A message whose dial was refused goes out once
+the service answers.
 
 ## Pre-launch hook
 
