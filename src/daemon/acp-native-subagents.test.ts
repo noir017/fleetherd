@@ -133,7 +133,13 @@ describe('NativeSubagentRelay', () => {
   });
 
   it('tells the board of each subagent: its start, the call that started it, and its end', () => {
-    expect(tasksIn(RECORDED)).toEqual([
+    // Each later update of one at work says so again (below); here, only what is new.
+    const seen = new Set<string>();
+    const news = tasksIn(RECORDED).filter((ev) => {
+      const { kind, id } = ev as AsyncTaskEvent;
+      return !seen.has(`${kind} ${id}`) && seen.add(`${kind} ${id}`);
+    });
+    expect(news).toEqual([
       { kind: 'spawned', id: SHORT, name: 'short one', taskType: 'agent', description: 'short one', canStop: false },
       { kind: 'spawned', id: LONG, name: 'long one', taskType: 'agent', description: 'long one', canStop: false },
       { kind: 'progress', id: SHORT, toolCallId: SHORT_CALL },
@@ -540,6 +546,22 @@ describe('a resumed subagent, from its SendMessage to its end', () => {
     told([...FIRST, ...RESUME], new NativeSubagentRelay(before));
     const handed = JSON.parse(JSON.stringify([...before])) as Array<[string, SubagentRun]>;
     expect(told(end(AGENT), new NativeSubagentRelay(new Map(handed)))).toEqual([['end', CALL, true, 'resume probe']]);
+  });
+
+  it('is on the board by its next tool when the board never heard it start, and off it once it ended', () => {
+    const before = new Map<string, SubagentRun>();
+    told(FIRST.slice(0, 2), new NativeSubagentRelay(before));
+    const relay = new NativeSubagentRelay(new Map(JSON.parse(JSON.stringify([...before])) as Array<[string, SubagentRun]>));
+    const board = new BackgroundTaskBoard();
+    const hear = (msgs: readonly Message[]): boolean[] => tasksIn(msgs, relay).map((ev) => board.apply(ev as AsyncTaskEvent, 0));
+    const tool = FIRST[1]!;
+    expect(hear([tool])).toEqual([true]);
+    expect(board.view().tasks).toMatchObject([{ id: AGENT, kind: 'agent', name: 'resume probe', toolCallId: CALL }]);
+    // Every tool after that says it again, and changes nothing.
+    expect(hear([tool, tool])).toEqual([false, false]);
+    // One that straggles in after its end does not bring it back.
+    hear([FIRST[2]!, tool]);
+    expect(board.view()).toMatchObject({ tasks: [], settled: [{ id: AGENT, state: 'failed' }] });
   });
 
   it('says nothing for a message that resumed no one, or for a replayed one', () => {
