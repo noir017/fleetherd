@@ -635,6 +635,8 @@ describe('the check', () => {
       expect(text).toContain(part);
     }
     expect(text).not.toContain('trust me');
+    // A server another job left running may hold the port, with other code behind it.
+    expect(text).toContain('Start the application from /i/check yourself');
   });
 });
 
@@ -1217,10 +1219,14 @@ describe('the texts', () => {
 
   it('show both ways to hand in to every agent that has to', () => {
     const l = running().picks().prepared().commits();
-    for (const [role, block] of [['main', '```\niterate next\n'], ['reviewer', '```iterate verdict pass\n']] as const) {
-      const text = messageFor(l.it, { role, kind: 'opening' }, CTX);
-      expect(text).toContain('fleetherd iterate ');
-      expect(text).toContain(block);
+    for (const locale of ['en', 'zh-CN'] as const) {
+      for (const [role, block] of [['main', '```\niterate next\n'], ['reviewer', '```\niterate verdict pass\n']] as const) {
+        const text = messageFor(l.it, { role, kind: 'opening' }, { ...CTX, locale });
+        expect(text).toContain('fleetherd iterate ');
+        expect(text).toContain(block);
+        // The example itself is one that is taken.
+        expect(handInBlock(text)).toMatchObject({ words: role === 'main' ? ['next'] : ['verdict', 'pass'], closed: true });
+      }
     }
   });
 
