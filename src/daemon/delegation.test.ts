@@ -363,6 +363,81 @@ function recordCard(r: ReturnType<typeof rig>, to = P): { to: string; text: stri
   return r.posted.filter((p) => p.to === to && p.text.includes('/setting delegation')).at(-1);
 }
 
+describe('Delegation: an iteration’s topics (security invariant 6)', () => {
+  const MAIN = P;
+  const WORKER = 'web#main#bbbbbbbb';
+  const CHECKER = 'web#main#cccccccc';
+  function iterationRig() {
+    const r = rig({ answer: 'manual' });
+    for (const [key, agent] of [[WORKER, 'cx'], [CHECKER, 'cc']] as const) {
+      r.parents.set(key, MAIN);
+      r.bound.set(key, agent);
+    }
+    const mine = new Set([MAIN, WORKER, CHECKER]);
+    r.deps.iterating = (key) => mine.has(key);
+    return r;
+  }
+  const opened = (r: ReturnType<typeof rig>) => r.calls.filter(([c]) => c === 'openTask');
+
+  it('puts up the card for whatever they or anything under them propose, with the switch off too', async () => {
+    const r = iterationRig();
+    r.deps.config.delegation.confirm = false;
+    const below = 'web#main#dddddddd';
+    r.parents.set(below, MAIN);
+    r.bound.set(below, 'cc');
+    for (const from of [MAIN, WORKER, CHECKER, below]) {
+      void r.d.handle(from, task('cx', 'do it'));
+      await settle();
+      r.clock.advance(PROPOSAL_GATHER_MS);
+      await settle();
+      expect(r.pending.map((p) => p.conversation), from).toContain(from);
+    }
+    expect(opened(r)).toEqual([]);
+    // The same proposal anywhere else starts at once: it is the iteration that makes the difference.
+    r.deps.iterating = () => false;
+    await r.d.handle(MAIN, task('cx', 'do it'));
+    await settle();
+    expect(opened(r)).toHaveLength(1);
+  });
+
+  it('keeps the main agent off the worker and the checker: neither listed nor written to, read or stopped', async () => {
+    const r = iterationRig();
+    expect(((await r.d.handle(MAIN, { kind: 'task-list' })) as TaskListResult).tasks).toEqual([]);
+    for (const topic of ['web:main/bbbbbbbb', 'cccccccc']) {
+      for (const action of [
+        { kind: 'task-send', topic, text: 'pass it' },
+        { kind: 'task-read', topic },
+        { kind: 'task-status', topic },
+        { kind: 'task-stop', topic },
+      ] as const) {
+        await expect(r.d.handle(MAIN, action), action.kind).rejects.toThrow('only through `fleetherd iterate next`');
+      }
+    }
+    expect(r.calls).toEqual([]);
+  });
+
+  it('sends the main agent no card about the other two, whatever woke them', () => {
+    const r = iterationRig();
+    for (const id of [WORKER, CHECKER]) {
+      r.d.carryOn(id);
+      r.d.personWrote(id, { text: 'do it another way', attachments: [] });
+      r.activity.set(id, { outcome: { kind: 'done', at: 5, line: 'the build is through' } });
+      r.d.childChanged(id);
+    }
+    r.clock.advance(CARD_DELAY_MS);
+    expect(r.calls.filter(([c]) => c === 'prompt')).toEqual([]);
+  });
+
+  it('stops only the main agent on /stop there, and all three when the person ends the whole tree', () => {
+    const r = iterationRig();
+    r.busy.add(WORKER);
+    expect(r.d.stopOpened(MAIN)).toBe(0);
+    expect(r.d.hasActiveSubAgents(MAIN)).toBe(false);
+    expect(r.calls).toEqual([]);
+    expect(r.d.endTopic(MAIN).map((t) => t.topic).sort()).toEqual(['aaaaaaaa', 'bbbbbbbb', 'cccccccc']);
+  });
+});
+
 describe('Delegation: where the commands run', () => {
   it('answers task-agents <id> with that agent in full: its row, how busy it is, and what a fresh session offers', async () => {
     const r = rig();
