@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.108.0] - 2026-12-23
+
 ### Changed
 
 - **The bundled Claude adapter is now `claude-agent-acp` 0.119.2 (from 0.81).** This is the one the
