@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A subagent that is gone no longer reads Running.** The page took a subagent's card without an end
+  for one at work, so whenever the gateway or the agent's process stopped before that end was written —
+  a restart, a crash, an agent that was replaced — the row went on spinning for good. A subagent now
+  reads **Running** only while the gateway counts it as running, and otherwise says how it ended, or
+  **Interrupted** when nobody knows. Rows left spinning by earlier versions change with it.
+- **A subagent still at work when its turn ends is no longer marked done.** Its card took a ✓ with the
+  turn, on chat platforms too. It now gets one when it ends, and on a chat platform none if that is
+  after the turn.
+
 ## [3.106.0] - 2026-12-23
 
 ### Fixed

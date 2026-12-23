@@ -62,7 +62,7 @@ export interface AgentStreamHandlers {
    * subagent sessions (acp-native-subagents.ts). Optional: without it a card ends with its call or turn.
    * `since`: it started then, under a previous gateway process, which drew its card.
    */
-  onSubagentEnd?(parent: string, ok: boolean, run?: { name?: string; since?: number }): void;
+  onSubagentEnd?(parent: string, ok: boolean, name?: string): void;
   /**
    * Agent dynamically reports its available-commands list (ACP `available_commands_update`).
    * Optional: not every harness / turn sends it (usually once after first-turn startup, then on change).

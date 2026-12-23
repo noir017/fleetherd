@@ -1,3 +1,5 @@
+import type { SubagentEnd } from '../../../../../../types.js';
+
 export interface ButtonSpec {
   readonly id: string;
   readonly label?: string | null;
@@ -116,6 +118,8 @@ export interface TranscriptMessage {
   readonly kind?: string;
   /** The subagent this message is part of (protocol.ts WebMessage.series). */
   readonly series?: string;
+  /** How that subagent ended, on its newest message (protocol.ts WebMessage.subagentEnd). */
+  readonly subagentEnd?: SubagentEnd;
   readonly turnChanges?: TurnChangeEntry;
   readonly rewindTurn?: number;
   readonly g?: number;

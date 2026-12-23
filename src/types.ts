@@ -1243,6 +1243,12 @@ export interface BackgroundTask {
   holds: boolean;
 }
 
+/** How one of the harness's own subagents ended, and how long that run took. */
+export interface SubagentEnd {
+  state: Extract<BackgroundTaskState, 'completed' | 'failed' | 'stopped'>;
+  ms: number;
+}
+
 /** A conversation's background tasks: the ones still going, and the last few that ended. */
 export interface BackgroundTasksView {
   tasks: BackgroundTask[];

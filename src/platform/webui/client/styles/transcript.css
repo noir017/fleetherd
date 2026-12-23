@@ -268,8 +268,8 @@
 /* A background task in the same bar (subagent-tray.ts taskHtml): its kind's icon, how long it has
    run and its tokens, a state chip, Stop beside the row (a button cannot hold a button), and —
    tapped — the end of its output. A stopped one is neither done nor failed: its edge goes grey. */
-.sa.st-stop{border-left-color:var(--fh-fg-dim)}
-.sa.st-stop .sa-s{background:var(--fh-hover);color:var(--fh-fg-dim)}
+.sa.st-stop,.sa-mark.st-stop,.sa.st-unknown,.sa-mark.st-unknown{border-left-color:var(--fh-fg-dim)}
+.sa.st-stop .sa-s,.sa-mark.st-stop .sa-s{background:var(--fh-hover);color:var(--fh-fg-dim)}
 .bt-row{display:flex;align-items:center;gap:4px;min-width:0}
 .bt-row>.sa-h{flex:1 1 auto;min-width:0}
 .bt .sa-h .ic-terminal,.bt .sa-h .ic-workflow,.bt .sa-h .ic-activity,.bt .sa-h .ic-clock{color:var(--fh-running)}
