@@ -1046,6 +1046,7 @@ class AcpSession implements AgentSession {
     [this.forkSupport, this.forkKnown] = [state.fork, true];
     this.options.captureOpened(state.configOptions, state.modes);
     this.tasks.restore(state.tasks);
+    this.heardAt = Date.now();
     for (const [id, name] of state.subagents) this.subagentNames.set(id, name);
     for (const [id, run] of carriedOver(state.subagentRuns ?? [])) this.subagentRuns.set(id, run);
     const ledger = new RpcLedger(state.rpc);
@@ -2002,7 +2003,7 @@ function worthFinishing(def: AgentDef, handed: HandedOverAgent): boolean {
   if (handed.carriage !== carriageFingerprint(def) || def.host !== handed.hostId) return false;
   // The turn's mark beside the state stays with the registry (ConversationRegistry.handOver).
   const { inTurn, tasks } = handed.state as unknown as HandedOverAcp;
-  return inTurn === true || tasks.live.length > 0;
+  return inTurn === true || tasks.live.length > 0 || tasks.ownTurn !== undefined;
 }
 
 function emitTurnAnchor(state: TurnState, handlers: AgentStreamHandlers): void {

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../config/schema.js';
+import { BackgroundTaskBoard } from '../core/background-tasks.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import { HistoryStore } from '../history/store.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
@@ -29,6 +30,8 @@ function setup(opts: {
   hasActiveSubAgents?: boolean | (() => boolean);
   backgroundActive?: boolean;
   workingAlone?: boolean;
+  /** A subagent of the harness's own is on the board of background work. */
+  subagent?: boolean;
   locale?: 'en' | 'zh-CN';
   rewindFail?: string;
   rewindTopicResult?: boolean;
@@ -118,6 +121,11 @@ function setup(opts: {
           canFork: () => true,
           backgroundActive: () => opts.backgroundActive === true,
           workingAlone: () => opts.workingAlone === true,
+          backgroundTasks: () => {
+            const board = new BackgroundTaskBoard();
+            if (opts.subagent) board.apply({ kind: 'spawned', id: 'a1', name: 'worker', taskType: 'agent', description: '', canStop: false }, 0);
+            return board.view();
+          },
           forkFrom: async (input) => {
             const fp = 'forkPoint' in input ? input.forkPoint : undefined;
             forkCalls.push({ sessionId: input.sessionId, ...(fp ? { forkPoint: fp } : {}) });
@@ -298,7 +306,7 @@ describe('/rewind and /fork <N>', () => {
       withSubs.cleanup();
     }
 
-    for (const atWork of [{ workingAlone: true }]) {
+    for (const atWork of [{ workingAlone: true }, { subagent: true }]) {
       const busy = setup({ harness: 'claude', platform: 'tg', ...atWork });
       try {
         busy.seedTurns(true);

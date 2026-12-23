@@ -90,6 +90,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       }, Number(subs[1]));
       return;
     }
+    // A turn the agent then runs by itself, as claude-agent-acp 0.119.2 says it.
+    if (words === 'OWN TURN') notify(sid, { sessionUpdate: 'async_task_spawned', asyncTaskId: 'autonomous-turn-1', name: 'Claude is working', taskType: 'turn', canStop: true });
     text(sid, 'pid=' + process.pid + ' ' + JSON.stringify(seen) + (words === 'LATER' ? ' later' : ''));
     send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
     // Something it finishes after its turn — while no gateway is there to hear it.
@@ -260,6 +262,21 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     const { agent, hosts } = await midTurn(relayed('http://127.0.0.1:9'), 1500);
     const next = gateway(relayed('http://127.0.0.1:10'), hosts);
     expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(false);
+  }, 60_000);
+
+  it('lets an agent redefined in between finish a turn of its own, which is no task and no turn of a person', async () => {
+    const first = gateway(config());
+    const s1 = first.getOrCreate('conv#1', 'rfake');
+    sessions.push(s1);
+    await turn(s1, 'OWN TURN');
+    expect(s1.workingAlone?.()).toBe(true);
+    const agent = first.handOver!('conv#1')!;
+    const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
+    const next = gateway(config({ CHANGED: '1' }), hosts);
+    expect(next.takeBack!('conv#1', 'rfake', throughTheFile(agent))).toBe(true);
+    const s2 = next.peek('conv#1')!;
+    sessions.push(s2);
+    expect([s2.runsOldDefinition?.(), s2.workingAlone?.(), s2.backgroundTasks?.()?.tasks]).toEqual([true, true, []]);
   }, 60_000);
 
   it('takes back an agent from a gateway that said nothing of folded prompts or of a turn of its own (3.105.0)', async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ConversationRegistry } from './conversation.js';
 import { DRAIN_LIMIT_MS, describeInProgress, whenIdle, type InProgress } from './restart-drain.js';
 import { parseConfig, type Config } from '../config/schema.js';
@@ -10,6 +10,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConversationStore } from './conversation-store.js';
+import { RESPAWN_AFTER_BACKGROUND_MS } from './conversation-turns.js';
 
 /**
  * A SIGTERM (an update recreating the container): what the gateway still waits for, what it hands
@@ -429,6 +430,34 @@ describe('while the gateway waits to restart', () => {
     await next.send('old', 'and now?');
     await next.finish('old');
     expect([next.alive('old'), next.alive('same')]).toEqual([false, true]);
+  });
+
+  it('ends one taken back for a turn of its own once that is over, though no task says so', async () => {
+    const store = new ConversationStore(join(mkdtempSync(join(tmpdir(), 'drain-')), 'conversations.json'));
+    const r = rig(undefined, store);
+    await r.send('own', 'start a timer');
+    await r.finish('own');
+    r.survivors.add('own');
+    await r.send('mid', 'a long job');
+    r.midTurn.add('mid');
+    const { handed, flushed } = r.reg.handOver();
+    await flushed;
+
+    const next = rig(undefined, store);
+    for (const c of ['own', 'mid']) next.outdated.add(c);
+    next.alone.add('own');
+    vi.useFakeTimers();
+    try {
+      next.reg.takeBack(JSON.parse(JSON.stringify(handed)) as typeof handed);
+      vi.advanceTimersByTime(RESPAWN_AFTER_BACKGROUND_MS);
+      // Nor is a turn that waits to be taken over ended: the platforms may take that long to start.
+      expect([next.alive('own'), next.alive('mid')]).toEqual([true, true]);
+      next.alone.clear();
+      vi.advanceTimersByTime(RESPAWN_AFTER_BACKGROUND_MS);
+      expect([next.alive('own'), next.alive('mid')]).toEqual([false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('picks a connect agent\'s cut-off turn up again by itself in a fresh process, with no Reconnect notice', async () => {
