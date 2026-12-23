@@ -40,6 +40,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return reply(msg.id, { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] });
   }
   if (msg.method === 'session/new') return reply(msg.id, { sessionId: 's1' });
+  if (msg.method === 'session/prompt' && /^GENERATION/.test(msg.params.prompt[0].text)) {
+    // One subagent run after another; a run is left going when the prompt says so.
+    const run = (n) => 'agent-1' + (n > 1 ? ':generation:' + n : '');
+    const [, n, end] = msg.params.prompt[0].text.split(' ');
+    notify({ sessionUpdate: 'subagent_spawned', subagentSessionId: run(n), name: 'worker' });
+    if (n === '1') send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: run(n), update: { sessionUpdate: 'tool_call', toolCallId: 'toolu_s',
+      title: 'ls', kind: 'execute', status: 'completed', _meta: { claudeCode: { toolName: 'Bash', parentToolUseId: 'toolu_agent' } } } } });
+    if (end) notify({ sessionUpdate: 'subagent_state_update', subagentSessionId: run(n), state: 'completed' });
+    return reply(msg.id, { stopReason: 'end_turn' });
+  }
   if (msg.method === 'session/prompt') {
     text('started');
     notify({ sessionUpdate: 'tool_call', toolCallId: 'toolu_1', title: 'sleep 40 && echo done', kind: 'execute', status: 'pending',
@@ -192,5 +202,29 @@ describe('background tasks reported by the harness (AIR asyncTasks)', () => {
     live = undefined;
     expect(r.views.at(-1)?.tasks).toEqual([]);
     expect(r.views.at(-1)?.settled.map((t) => t.state)).toEqual(['stopped', 'stopped']);
+  });
+});
+
+describe('a subagent run the agent’s process took with it', () => {
+  it('does not count as going under the next process: the run after it is said to start', async () => {
+    const { session } = rig();
+    const said: string[] = [];
+    const turn = (prompt: string): Promise<void> =>
+      session.runTurn(
+        { prompt, sessionToken: 'tok' },
+        {
+          onText: () => {},
+          onToolStart: () => {},
+          onToolFinish: () => {},
+          onSegmentBreak: () => {},
+          onSubagentResume: (parent, name) => said.push(`${parent} ${name}`),
+        }
+      );
+    await turn('GENERATION 1 end');
+    await turn('GENERATION 2');
+    expect(said).toEqual(['toolu_agent worker']);
+    session.dispose();
+    await turn('GENERATION 3');
+    expect(said).toEqual(['toolu_agent worker', 'toolu_agent worker']);
   });
 });

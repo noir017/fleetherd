@@ -23,6 +23,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- **A subagent Claude sends back to work shows as running with newer adapters too**, on the row it had,
+  also after its agent was started again.
 - **A message with many attachments no longer cuts the connection to a newer Claude adapter.** Pictures
   and files could add up to 47 MB in one message, and newer versions close the connection at 32 MB, so
   the turn failed. Text, pictures and files now share a limit of 22 MB; what does not fit is still

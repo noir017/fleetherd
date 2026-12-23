@@ -1342,19 +1342,26 @@ Shapes recorded by `project-scripts/fleetherd-subagent-end/probe.mjs` (2026-11-2
 A subagent resumed after it ended (the main agent's SendMessage to its agent id) is a new
 generation of the same task, `subagent_spawned` with `<task>:generation:N`; the resumed run's own
 updates keep the first run's call as `parentToolUseId`, so they would land on the first card's key.
-claude-agent-acp 0.81.0 drops them, though: it looks them up under the first run, finds it ended,
-and logs "ignoring late update for terminal subagent", then announces and ends the new generation
-together at the end. Under a later process than the one that first ran it — a reload, an idle
-reclaim — they are dropped as "unattributed", the end names the bare agent id, and neither says which
-call first started it. So the only sign that a resumed run began is the SendMessage result, whose
-`_meta.claudeCode.toolResponse.resumedAgentId` names it (a `session/load` replay carries no
-`toolResponse`, so an old one is not read as new). The relay stamps that update, `onSubagentResume`
-puts the card back to running with no tool under it (`ToolRenderer.setHeader` `alone`), and the end
-finds it by agent id. Until this, twenty subagents resumed after a rate limit worked for two hours
-under a bar that said all had ended (2026-12-22). Its tools stay unreported until the adapter sends
-them (upstream PR #1684). Not covered: a message queued to a running subagent that ends before
-reading it is resumed with no result to read. Recorded by
-`project-scripts/fleetherd-resumed-subagent/probe.mjs` (2026-12-23), replayed in the same test.
+What says that such a run began, and whether its tools come at all, depends on the adapter's version
+and on whether the process that first ran the subagent is still there (recorded 2026-12-23, replayed
+in the same test):
+
+| | says the run began | its tools |
+|---|---|---|
+| 0.81, same process | the SendMessage result's `_meta.claudeCode.toolResponse.resumedAgentId`; the new generation (`subagent_spawned`) comes a moment before it in 0.81.2, only with the end in 0.81.0 | dropped ("ignoring late update for terminal subagent") |
+| 0.81, after a reload or an idle reclaim | the result; the end names the bare agent id | dropped ("unattributed") |
+| 0.119.2, same process | the new generation, as it starts; the result names nobody | dropped, as before |
+| 0.119.2, after a reload or an idle reclaim | the same | sent, under the first run's call (upstream PR #1684) |
+
+Whichever sign comes first is passed on, once (`NativeSubagentRelay`): `onSubagentResume` puts the
+card back to running with no tool under it (`ToolRenderer.setHeader` `alone`), and the end finds it
+by agent id. Before that, twenty subagents resumed after a rate limit worked for two hours under a
+bar that said all had ended (2026-12-22). A run that was going when the agent's process went counts
+as over (`endRuns`), or the next one would not be said to start. Every version must end on one card
+per subagent, so a run whose first call this gateway never learned is announced by nothing of its
+own under 0.119.2: its first tool carries that call, and a card keyed by the agent id beside it
+would be a second row. Under 0.81 no tool ever comes, and the agent id is the key. A `session/load`
+of 0.119.2 replays ends of old runs, which are held with the rest of the replay (`isReplayHeld`).
 
 The runs (`SubagentRun`) belong to the `AcpSession`, not to the connection: they outlive the child,
 so a resumed subagent keeps its name and its first card, and a restart hands them over. A reload

@@ -102,12 +102,15 @@ export function isRenderableUpdate(update: SessionUpdate): boolean {
 /**
  * Whether an update is held back while a `session/load` replays the history (the replay gate):
  * everything renderable, and a thought too — the web UI draws one, and a replayed one is old.
- * A compaction is held for the same reason (ACP makes it part of the replay).
+ * A compaction is held for the same reason (ACP makes it part of the replay), and so are a
+ * subagent's end and resumption, which claude-agent-acp 0.119.2 replays too.
  * A thought is display only: it is NOT renderable, so it neither begins a background burst nor
  * extends its quiet timer, nor disarms the folded-prompt watch (agent-acp-harness.ts).
  */
 export function isReplayHeld(update: SessionUpdate): boolean {
-  return isRenderableUpdate(update) || update.sessionUpdate === 'agent_thought_chunk' || readCompactionStamp(update) !== undefined;
+  if (isRenderableUpdate(update) || update.sessionUpdate === 'agent_thought_chunk') return true;
+  const subagent = readSubagentStamp(update._meta);
+  return readCompactionStamp(update) !== undefined || subagent?.ended !== undefined || subagent?.resumed !== undefined;
 }
 
 /**
@@ -728,7 +731,7 @@ export function translateUpdate(u: SessionUpdate, st: TurnState): void {
   }
 }
 
-/** A failure record, the end of a subagent as acp-native-subagents.ts relays it, or a goal (claude-goal.ts). */
+/** A failure record, a subagent's end or next run as acp-native-subagents.ts relays them, or a goal (claude-goal.ts). */
 function ingestSessionInfo(meta: unknown, st: TurnState): void {
   const failure = readSessionFailure(meta);
   if (failure) st.onSessionFailure?.(failure);
@@ -739,6 +742,7 @@ function ingestSessionInfo(meta: unknown, st: TurnState): void {
       ...(ended.since !== undefined ? { since: ended.since } : {}),
     });
   }
+  reportResumedSubagent(meta, st);
   const goal = readGoal(meta);
   if (goal !== undefined) st.handlers.onGoal?.(goal);
 }
@@ -751,7 +755,7 @@ function ingestCompaction(u: SessionUpdate, st: TurnState): void {
   st.handlers.onCompaction?.({ ...compaction, ...(tokens ? { tokens } : {}) });
 }
 
-/** The SendMessage call that set an ended subagent going again, as acp-native-subagents.ts marks it. */
+/** An ended subagent set going again, on whichever update acp-native-subagents.ts marked. */
 function reportResumedSubagent(meta: unknown, st: TurnState): void {
   const { name, resumed } = readSubagentStamp(meta) ?? {};
   if (resumed) st.handlers.onSubagentResume?.(resumed.parent, name ?? st.subagents?.get(resumed.parent) ?? UNNAMED_SUBAGENT);

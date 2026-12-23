@@ -41,7 +41,7 @@ import { asUndelivered, ForkRefused, SideQuestionDropped, SideQuestionRefused, T
 import { createHash } from 'node:crypto';
 import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
 import { relayCompactions } from './acp-compaction.js';
-import { carriedOver, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
+import { carriedOver, endRuns, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import {
   ASYNC_TASK_STOP_METHOD,
   isStopAcknowledgement,
@@ -600,6 +600,7 @@ class AcpSession implements AgentSession {
     this.wakeBy = 0;
     // The tasks lived in the child; with it gone, none of them runs.
     if (this.tasks.endAll(Date.now())) this.tasksChanged();
+    endRuns(this.subagentRuns);
   }
 
   private canResume(): boolean {

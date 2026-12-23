@@ -14,7 +14,7 @@ export type SubagentEndState = 'completed' | 'failed' | 'cancelled' | 'disconnec
 export interface SubagentStamp {
   /** The subagent's name, on every update the relay moved out of its session. */
   name?: string;
-  /** On the SendMessage call that set an ended subagent going again: its card's key. */
+  /** On the update that says an ended subagent was set going again: its card's key. */
   resumed?: { parent: string };
   /**
    * On the end record: the call that started the subagent (its card's key) and how it ended. `since`
@@ -49,6 +49,15 @@ export function carriedOver(runs: ReadonlyArray<[string, SubagentRun]>): Array<[
   return runs.map(([id, run]) => [id, run.ended ? run : { ...run, carried: true }]);
 }
 
+/** The agent's process is gone, and every run with it: none is going when the next one starts. */
+export function endRuns(runs: ReadonlyMap<string, SubagentRun>): void {
+  for (const run of runs.values()) {
+    run.ended = true;
+    delete run.resumed;
+    delete run.carried;
+  }
+}
+
 /**
  * claude-agent-acp's native subagent sessions (AIR `nativeSubagentSessions`), folded back into what
  * the gateway already reads: a subagent's updates return to the conversation's session stamped with
@@ -62,6 +71,8 @@ export function carriedOver(runs: ReadonlyArray<[string, SubagentRun]>): Array<[
 export class NativeSubagentRelay {
   /** What each SendMessage call in flight says it is for: its result carries no input. */
   private readonly summaries = new Map<string, string>();
+  /** Subagents whose new run was passed on as it was announced: a SendMessage result naming them too is not another. */
+  private readonly announced = new Set<string>();
 
   constructor(
     private readonly runs = new Map<string, SubagentRun>(),
@@ -80,8 +91,8 @@ export class NativeSubagentRelay {
       return this.runs.has(sid) ? { ...msg, params: { ...params, sessionId: this.owner(sid) } } : msg;
     }
     if (update.sessionUpdate === 'subagent_spawned') {
-      this.spawned(sid, update);
-      return undefined;
+      const resumed = this.spawned(sid, update);
+      return resumed && this.record(msg, sid, resumed);
     }
     if (update.sessionUpdate === 'subagent_state_update') return this.ended(msg, sid, update);
     const stamp = this.stampFor(sid, update);
@@ -95,26 +106,33 @@ export class NativeSubagentRelay {
     const child = this.runs.get(sid);
     if (child) child.call ??= parentToolUseId(update._meta);
     const agent = this.resumedAgent(update);
-    if (agent) return this.resume(sid, agent);
+    if (agent && !this.announced.delete(agent.id)) return this.resume(sid, agent);
     return child && (child.name ? { name: child.name } : {});
   }
 
-  private spawned(spawner: string, update: Record<string, unknown>): void {
+  /** Remember an announced run; the stamp to pass on when it is an ended subagent's next one, starting now. */
+  private spawned(spawner: string, update: Record<string, unknown>): SubagentStamp | undefined {
     const id = update.subagentSessionId;
-    if (typeof id !== 'string' || id === '') return;
-    const name = text(update.name);
-    const again = this.runs.get(id.replace(GENERATION, ''));
-    this.remember(id, {
-      ...(again?.resumed ? again : { spawner, startedAt: this.now() }),
-      ...(name ? { name } : {}),
-    });
+    if (typeof id !== 'string' || id === '') return undefined;
+    const agent = id.replace(GENERATION, '');
+    const own = this.runs.get(agent);
+    const name = text(update.name) ?? own?.name;
+    const named = name ? { name } : {};
+    // One whose card's key is not known is left to its first tool, which carries it.
+    const again = agent !== id && own?.call !== undefined && !own.resumed;
+    if (again) {
+      this.remember(agent, { ...own, startedAt: this.now(), resumed: true, ended: false });
+      this.announced.add(agent);
+    }
+    const base = this.runs.get(agent)?.resumed ? this.runs.get(agent) : undefined;
+    this.remember(id, { ...(base ?? { spawner, startedAt: this.now() }), ...named });
+    return again ? { ...named, resumed: { parent: own.call! } } : undefined;
   }
 
   /**
-   * An ended subagent the main agent set going again. ⚠️ claude-agent-acp 0.81.0 says nothing of the
-   * new run until it is over — it drops its tools ("late update for terminal subagent", or
-   * "unattributed" once the process that first ran it is gone) — so the SendMessage result is the
-   * only sign that it started. Recorded 2026-12-23 by project-scripts/fleetherd-resumed-subagent.
+   * An ended subagent the main agent set going again, as claude-agent-acp 0.81 says it: in the
+   * SendMessage result. 0.119.2 leaves the id out of that and only announces the run (spawned), 0.81.2
+   * does both, and 0.81.0 announces it when it is over (daemon README, Native subagent sessions).
    */
   private resumedAgent(update: Record<string, unknown>): { id: string; summary?: string } | undefined {
     const cc = claudeMeta(update._meta);
@@ -151,11 +169,16 @@ export class NativeSubagentRelay {
     const state = endState(update.state);
     if (typeof id === 'string' && child && state) this.settle(id, child);
     // A subagent that never ran a tool has no card to end.
-    if (!child?.call || !state || !('method' in msg)) return undefined;
-    const stamp: SubagentStamp = {
+    if (!child?.call || !state) return undefined;
+    return this.record(msg, sid, {
       ...(child.name ? { name: child.name } : {}),
       ended: { parent: child.call, state, ...(child.carried ? { since: child.startedAt } : {}) },
-    };
+    });
+  }
+
+  /** What the relay has to say on its own, in a shape the SDK takes. */
+  private record(msg: Message, sid: string, stamp: SubagentStamp): Message | undefined {
+    if (!('method' in msg)) return undefined;
     return {
       jsonrpc: '2.0',
       method: msg.method,
