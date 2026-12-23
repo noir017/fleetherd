@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // The 3.0.0 compatibility with the name talkcode (legacy.go). These go with it.
@@ -45,7 +44,7 @@ func TestAgentGetsTheOldNamesToo(t *testing.T) {
 	d := testDaemon(t, "legacy-env")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
 	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sh", Args: []string{"-c", `echo "$TALKCODE_REMOTE_SOCK|$TALKCODE_REMOTE_CLI"`}}, nil)
-	_, _, out := g.until("exit", "p1", 5*time.Second)
+	_, _, out := g.until("exit", "p1")
 	if strings.TrimSpace(out) != d.sockPath+"|"+filepath.Join(binDirFor("v1"), "fleetherd") {
 		t.Fatalf("old names seen by the agent: %q", out)
 	}

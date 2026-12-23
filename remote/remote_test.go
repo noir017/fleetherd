@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -33,6 +34,11 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
+// patience bounds every wait for something that is going to happen. A test goes on the moment it
+// has, so only a failure takes this long: raising it costs nothing, and a short one is a bet on how
+// fast the machine is. What an agent under test sleeps for has to be far longer than this.
+const patience = 30 * time.Second
 
 // ── frame ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -189,16 +195,16 @@ func dialGateway(t *testing.T, sock, epoch string, seq, recv uint64) *gateway {
 	if err := writeFrame(conn, &Header{T: "hello", Proto: protoVersion, Epoch: epoch, Recv: recv}, nil); err != nil {
 		t.Fatal(err)
 	}
-	g.hello = g.raw(2 * time.Second)
+	g.hello = g.raw()
 	if g.hello.T != "welcome" {
 		t.Fatalf("expected welcome, got %+v", g.hello)
 	}
 	return g
 }
 
-func (g *gateway) raw(timeout time.Duration) *Header {
+func (g *gateway) raw() *Header {
 	g.t.Helper()
-	_ = g.conn.SetReadDeadline(time.Now().Add(timeout))
+	_ = g.conn.SetReadDeadline(time.Now().Add(patience))
 	h, _, err := readFrame(g.r)
 	if err != nil {
 		g.t.Fatal(err)
@@ -216,9 +222,13 @@ func (g *gateway) send(h *Header, body []byte) {
 }
 
 // next returns the next sequenced frame, skipping control frames and duplicates.
-func (g *gateway) next(timeout time.Duration) (*Header, []byte) {
+func (g *gateway) next() (*Header, []byte) {
 	g.t.Helper()
-	deadline := time.Now().Add(timeout)
+	return g.nextBy(time.Now().Add(patience))
+}
+
+func (g *gateway) nextBy(deadline time.Time) (*Header, []byte) {
+	g.t.Helper()
 	for {
 		_ = g.conn.SetReadDeadline(deadline)
 		h, body, err := readFrame(g.r)
@@ -234,12 +244,12 @@ func (g *gateway) next(timeout time.Duration) (*Header, []byte) {
 }
 
 // until reads frames until one of type `typ` (optionally with id) arrives, collecting stdout.
-func (g *gateway) until(typ, id string, timeout time.Duration) (*Header, []byte, string) {
+func (g *gateway) until(typ, id string) (*Header, []byte, string) {
 	g.t.Helper()
 	var out strings.Builder
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(patience)
 	for {
-		h, body := g.next(time.Until(deadline))
+		h, body := g.nextBy(deadline)
 		if h.T == "out" && h.Fd == 1 {
 			out.Write(body)
 		}
@@ -253,6 +263,24 @@ func (g *gateway) ack() {
 	_ = writeFrame(g.conn, &Header{T: "ack", A: g.recv}, nil)
 }
 
+// hangUp closes the connection and returns once the daemon is through with it, every frame sent
+// before the close handled. It watches linkConn, which is what the daemon itself goes by (whether a
+// handover is late, whether it is idle): link.connected() says no a moment before linkConn is
+// cleared, and a test that went on from there asked too early.
+func (g *gateway) hangUp(d *daemon) {
+	g.t.Helper()
+	g.conn.Close()
+	if !waitFor(func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.linkConn == nil }) {
+		g.t.Fatal("the daemon did not notice that the connection ended")
+	}
+}
+
+func handoverPending(d *daemon) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.handoverUntil.IsZero()
+}
+
 func TestSpawnEchoAndExit(t *testing.T) {
 	d := testDaemon(t, "spawn")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
@@ -262,7 +290,7 @@ func TestSpawnEchoAndExit(t *testing.T) {
 	g.send(&Header{T: "spawn", ID: "p1", Cmd: "cat", Cwd: "~"}, nil)
 	g.send(&Header{T: "stdin", ID: "p1"}, []byte("hello\n"))
 	g.send(&Header{T: "stdin-end", ID: "p1"}, nil)
-	h, _, out := g.until("exit", "p1", 5*time.Second)
+	h, _, out := g.until("exit", "p1")
 	if out != "hello\n" || h.Code == nil || *h.Code != 0 {
 		t.Fatalf("exit %+v, out %q", h, out)
 	}
@@ -272,7 +300,7 @@ func TestAgentGetsShimOnPathAndSocket(t *testing.T) {
 	d := testDaemon(t, "env")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
 	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sh", Args: []string{"-c", `echo "$PATH|$FLEETHERD_REMOTE_SOCK|$FLEETHERD_REMOTE_CLI|$FOO"`}, Env: map[string]string{"FOO": "bar"}}, nil)
-	_, _, out := g.until("exit", "p1", 5*time.Second)
+	_, _, out := g.until("exit", "p1")
 	parts := strings.Split(strings.TrimSpace(out), "|")
 	// FLEETHERD_REMOTE_CLI is the absolute path of the shim, for the Node CLI that a login shell's
 	// PATH reset can land on instead (remote/README.md, "Agents").
@@ -286,7 +314,7 @@ func TestSpawnFailureIsAnExitWithAReason(t *testing.T) {
 	d := testDaemon(t, "enoent")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
 	g.send(&Header{T: "spawn", ID: "p1", Cmd: "definitely-not-a-command-xyz"}, nil)
-	h, _, _ := g.until("exit", "p1", 5*time.Second)
+	h, _, _ := g.until("exit", "p1")
 	if !strings.Contains(h.Error, "not found") {
 		t.Fatalf("exit: %+v", h)
 	}
@@ -295,21 +323,28 @@ func TestSpawnFailureIsAnExitWithAReason(t *testing.T) {
 func TestOutputSurvivesADroppedConnection(t *testing.T) {
 	d := testDaemon(t, "resume")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
-	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sh", Args: []string{"-c", "echo early; sleep 0.5; echo late"}}, nil)
-	h, _, out := g.until("out", "p1", 5*time.Second)
+	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sh", Cwd: "~", Args: []string{"-c", "echo early; until [ -e dropped ]; do sleep 0.05; done; echo late"}}, nil)
+	h, _, out := g.until("out", "p1")
 	if h.T != "out" || out != "early\n" {
 		t.Fatalf("before the drop: %q", out)
 	}
 	g.ack()
-	time.Sleep(50 * time.Millisecond) // let the ack land before the connection goes
-	g.conn.Close()
-
-	time.Sleep(1 * time.Second) // the process finishes while nobody is connected
+	p := d.lookupProc("p1")
+	g.hangUp(d)
+	// The process finishes while nobody is connected.
+	if err := os.WriteFile(filepath.Join(homeDir(), "dropped"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.exited:
+	case <-time.After(patience):
+		t.Fatal("the process did not finish")
+	}
 	g2 := dialGateway(t, d.sockPath, "E1", g.seq, g.recv)
 	if !g2.hello.Resumed {
 		t.Fatalf("same epoch must resume: %+v", g2.hello)
 	}
-	h, _, out = g2.until("exit", "p1", 5*time.Second)
+	h, _, out = g2.until("exit", "p1")
 	if out != "late\n" || h.Code == nil || *h.Code != 0 {
 		t.Fatalf("after the reconnect: exit %+v, out %q", h, out)
 	}
@@ -319,11 +354,11 @@ func TestUnackedOutputIsResentNotLost(t *testing.T) {
 	d := testDaemon(t, "resend")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
 	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sh", Args: []string{"-c", "echo one"}}, nil)
-	g.until("exit", "p1", 5*time.Second)
+	g.until("exit", "p1")
 	// Read everything but never acknowledge it, then come back claiming to have seen nothing.
 	g.conn.Close()
 	g2 := dialGateway(t, d.sockPath, "E1", g.seq, 0)
-	_, _, out := g2.until("exit", "p1", 5*time.Second)
+	_, _, out := g2.until("exit", "p1")
 	if out != "one\n" {
 		t.Fatalf("resent output: %q", out)
 	}
@@ -337,7 +372,7 @@ func TestGatewayFramesAreDeduplicated(t *testing.T) {
 	// The same frame again, as a gateway resending after a reconnect would.
 	_ = writeFrame(g.conn, &Header{T: "stdin", ID: "p1", S: g.seq}, []byte("a"))
 	g.send(&Header{T: "stdin-end", ID: "p1"}, nil)
-	_, _, out := g.until("exit", "p1", 5*time.Second)
+	_, _, out := g.until("exit", "p1")
 	if out != "a" {
 		t.Fatalf("a duplicate stdin frame must be ignored: %q", out)
 	}
@@ -346,8 +381,8 @@ func TestGatewayFramesAreDeduplicated(t *testing.T) {
 func TestANewGatewayStopsTheOldOnesAgents(t *testing.T) {
 	d := testDaemon(t, "epoch")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
-	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sleep", Args: []string{"30"}}, nil)
-	h, _ := g.next(5 * time.Second)
+	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sleep", Args: []string{"600"}}, nil)
+	h, _ := g.next()
 	if h.T != "spawned" {
 		t.Fatalf("expected spawned, got %+v", h)
 	}
@@ -357,7 +392,7 @@ func TestANewGatewayStopsTheOldOnesAgents(t *testing.T) {
 	if g2.hello.Resumed {
 		t.Fatal("a different epoch must not resume")
 	}
-	if !waitFor(5*time.Second, func() bool { return gone(pid) }) {
+	if !waitFor(func() bool { return gone(pid) }) {
 		t.Fatal("the old gateway's agent is still running")
 	}
 }
@@ -367,17 +402,16 @@ func TestAGatewayBackFromAHandoverResumesItsAgents(t *testing.T) {
 	d := testDaemon(t, "handover")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
 	g.send(&Header{T: "spawn", ID: "p1", Cmd: "cat"}, nil)
-	h, _ := g.next(5 * time.Second)
+	h, _ := g.next()
 	if h.T != "spawned" {
 		t.Fatalf("expected spawned, got %+v", h)
 	}
 	pid := h.Pid
-	_ = writeFrame(g.conn, &Header{T: "handover", TimeoutMs: 60_000}, nil)
+	_ = writeFrame(g.conn, &Header{T: "handover", TimeoutMs: 600_000}, nil)
 	g.ack()
-	time.Sleep(50 * time.Millisecond)
-	g.conn.Close()
-	if !waitFor(2*time.Second, func() bool { return !d.link.connected() }) {
-		t.Fatal("the connection did not end")
+	g.hangUp(d)
+	if !handoverPending(d) {
+		t.Fatal("the handover was not taken in")
 	}
 	if d.expireHandover(time.Now()) {
 		t.Fatal("a handover inside its time must not stop anything")
@@ -387,11 +421,11 @@ func TestAGatewayBackFromAHandoverResumesItsAgents(t *testing.T) {
 		t.Fatalf("resumed %v, agent gone %v", g2.hello.Resumed, gone(pid))
 	}
 	g2.send(&Header{T: "stdin", ID: "p1"}, []byte("still here\n"))
-	h, body := g2.next(5 * time.Second)
+	h, body := g2.next()
 	if h.T != "out" || string(body) != "still here\n" {
 		t.Fatalf("after the handover: %+v %q", h, body)
 	}
-	if !d.handoverUntil.IsZero() {
+	if handoverPending(d) {
 		t.Fatal("a gateway that came back must clear the handover")
 	}
 }
@@ -400,20 +434,17 @@ func TestAGatewayBackFromAHandoverResumesItsAgents(t *testing.T) {
 func TestALateHandoverStopsWhatTheGatewayLeft(t *testing.T) {
 	d := testDaemon(t, "late")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
-	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sleep", Args: []string{"30"}}, nil)
-	h, _ := g.next(5 * time.Second)
+	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sleep", Args: []string{"600"}}, nil)
+	h, _ := g.next()
 	pid := h.Pid
-	_ = writeFrame(g.conn, &Header{T: "handover", TimeoutMs: 1_000}, nil)
+	// Long enough that the daemon's own tick (idleLoop) cannot find it late before this test does.
+	_ = writeFrame(g.conn, &Header{T: "handover", TimeoutMs: 600_000}, nil)
 	g.ack()
-	time.Sleep(50 * time.Millisecond)
-	g.conn.Close()
-	if !waitFor(2*time.Second, func() bool { return !d.link.connected() }) {
-		t.Fatal("the connection did not end")
-	}
-	if !d.expireHandover(time.Now().Add(2 * time.Second)) {
+	g.hangUp(d)
+	if !d.expireHandover(time.Now().Add(601 * time.Second)) {
 		t.Fatal("a late handover must stop what was left")
 	}
-	if !waitFor(5*time.Second, func() bool { return gone(pid) }) {
+	if !waitFor(func() bool { return gone(pid) }) {
 		t.Fatal("the agent is still running")
 	}
 	if g2 := dialGateway(t, d.sockPath, "E1", g.seq, g.recv); g2.hello.Resumed {
@@ -429,16 +460,18 @@ func TestARetiredDaemonLeavesItsSuccessorsSocket(t *testing.T) {
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
 	// It outlives the SIGTERM, so the retired daemon waits killGrace for it before its last step.
 	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sh", Args: []string{"-c", "trap '' TERM; echo ready; while :; do sleep 0.1 || :; done"}}, nil)
-	if _, _, out := g.until("out", "p1", 5*time.Second); out != "ready\n" {
+	if _, _, out := g.until("out", "p1"); out != "ready\n" {
 		t.Fatalf("expected ready, got %q", out)
 	}
 	go d.shutdown("a new version")
-	if !waitFor(2*time.Second, func() bool { return !alive(d.sockPath) }) {
-		t.Fatal("the retired daemon still listens")
+	// Its epoch goes when it begins to stop its agents, and it has stopped listening before that: no
+	// second try here, a path still taken is the failure.
+	if !waitFor(func() bool { return d.currentEpoch() == "" }) {
+		t.Fatal("the daemon did not begin to stop")
 	}
 	ln, err := net.Listen("unix", d.sockPath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the retired daemon still listens: %v", err)
 	}
 	defer ln.Close()
 	pidFile := filepath.Join(filepath.Dir(d.sockPath), "daemon.pid")
@@ -447,11 +480,11 @@ func TestARetiredDaemonLeavesItsSuccessorsSocket(t *testing.T) {
 	}
 	select {
 	case <-d.quit:
-	case <-time.After(10 * time.Second):
+	case <-time.After(patience):
 		t.Fatal("the retired daemon did not finish")
 	}
-	if !alive(d.sockPath) {
-		t.Fatal("the retired daemon removed its successor's socket")
+	if _, err := os.Lstat(d.sockPath); err != nil {
+		t.Fatalf("the retired daemon removed its successor's socket: %v", err)
 	}
 	if b, _ := os.ReadFile(pidFile); string(b) != "424242\n" {
 		t.Fatalf("the retired daemon removed its successor's pid file: %q", b)
@@ -486,19 +519,18 @@ func TestRetireWaitsForTheOldDaemonProcess(t *testing.T) {
 	}
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
-	if !waitFor(2*time.Second, func() bool { return isOurDaemon(cmd.Process.Pid) }) {
+	if !waitFor(func() bool { return isOurDaemon(cmd.Process.Pid) }) {
 		t.Fatal("the stand-in does not look like a daemon")
 	}
-	start := time.Now()
 	if err := retire(filepath.Join(dir, "none.sock"), "ns", "new", &Header{Pid: cmd.Process.Pid}); err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(start) < 800*time.Millisecond {
-		t.Fatalf("retire returned after %s, with the old daemon still running", time.Since(start))
+	if isOurDaemon(cmd.Process.Pid) {
+		t.Fatal("retire returned with the old daemon still running")
 	}
 	select {
 	case <-exited:
-	case <-time.After(time.Second):
+	case <-time.After(patience):
 		t.Fatal("the old daemon is still running")
 	}
 }
@@ -518,9 +550,9 @@ func TestAStoppedDaemonLeavesNothingBehind(t *testing.T) {
 func TestSignalsReachTheProcess(t *testing.T) {
 	d := testDaemon(t, "signal")
 	g := dialGateway(t, d.sockPath, "E1", 0, 0)
-	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sleep", Args: []string{"30"}}, nil)
+	g.send(&Header{T: "spawn", ID: "p1", Cmd: "sleep", Args: []string{"600"}}, nil)
 	g.send(&Header{T: "signal", ID: "p1", Sig: "SIGINT"}, nil) // may land before the start completes
-	h, _, _ := g.until("exit", "p1", 5*time.Second)
+	h, _, _ := g.until("exit", "p1")
 	if h.Signal != "SIGINT" {
 		t.Fatalf("exit: %+v", h)
 	}
@@ -550,7 +582,7 @@ func TestConnectStandsInForAProcess(t *testing.T) {
 	g.send(&Header{T: "spawn", ID: "p1", Connect: ln.Addr().String()}, nil)
 	g.send(&Header{T: "stdin", ID: "p1"}, []byte("session/cancel\n"))
 	g.send(&Header{T: "signal", ID: "p1", Sig: "SIGTERM"}, nil)
-	h, _, out := g.until("exit", "p1", 5*time.Second)
+	h, _, out := g.until("exit", "p1")
 	if out != "hi from the agent\n" || h.Code == nil || *h.Code != 0 || h.Error != "" {
 		t.Fatalf("exit %+v, out %q", h, out)
 	}
@@ -563,7 +595,7 @@ func TestConnectStandsInForAProcess(t *testing.T) {
 	addr := free.Addr().String()
 	free.Close()
 	g.send(&Header{T: "spawn", ID: "p2", Connect: addr}, nil)
-	h, _, _ = g.until("exit", "p2", 15*time.Second)
+	h, _, _ = g.until("exit", "p2")
 	if !strings.Contains(h.Error, "connect "+addr) {
 		t.Fatalf("exit: %+v", h)
 	}
@@ -582,15 +614,15 @@ func TestReverseCommandRoundTrip(t *testing.T) {
 	_ = writeFrame(shim, &Header{T: "in"}, []byte("stdin-bytes"))
 	_ = writeFrame(shim, &Header{T: "in-end"}, nil)
 
-	open, _ := g.next(5 * time.Second)
+	open, _ := g.next()
 	if open.T != "cli-open" || open.Token != "tok" || strings.Join(open.Argv, " ") != "send-message hi" || open.Env["FLEETHERD_CWD"] != "/w" {
 		t.Fatalf("cli-open: %+v", open)
 	}
-	in, body := g.next(5 * time.Second)
+	in, body := g.next()
 	if in.T != "cli-in" || in.Cid != open.Cid || string(body) != "stdin-bytes" {
 		t.Fatalf("cli-in: %+v %q", in, body)
 	}
-	end, _ := g.next(5 * time.Second)
+	end, _ := g.next()
 	if end.T != "cli-in-end" {
 		t.Fatalf("cli-in-end: %+v", end)
 	}
@@ -598,7 +630,7 @@ func TestReverseCommandRoundTrip(t *testing.T) {
 	g.send(&Header{T: "cli-exit", Cid: open.Cid, Code: intPtr(3)}, nil)
 
 	r := bufio.NewReader(shim)
-	_ = shim.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_ = shim.SetReadDeadline(time.Now().Add(patience))
 	h, b, err := readFrame(r)
 	if err != nil || h.T != "out" || string(b) != "sent\n" {
 		t.Fatalf("shim out: %+v %q %v", h, b, err)
@@ -615,7 +647,7 @@ func rpc(t *testing.T, g *gateway, h *Header, body []byte) (*Header, map[string]
 	h.Rid = "r" + itoa(g.seq+1)
 	g.send(h, body)
 	for {
-		r, b := g.next(10 * time.Second)
+		r, b := g.next()
 		if r.Rid != h.Rid {
 			continue
 		}
@@ -1151,14 +1183,18 @@ func TestRunCollectsOutputAndKillsTheGroupOnTimeout(t *testing.T) {
 	if strings.TrimSpace(string(body)) != "204800" || res["code"] != float64(0) {
 		t.Fatalf("large stdin: %v %q", res, body)
 	}
-	marker := filepath.Join(homeDir(), "child-alive")
-	start := time.Now()
-	_, res, _ = rpc(t, g, &Header{Op: "run", Bash: "(sleep 5; touch " + marker + ") & sleep 30", TimeoutMs: 300}, nil)
-	if res["timedOut"] != true || time.Since(start) > 5*time.Second {
-		t.Fatalf("timeout: %v after %v", res, time.Since(start))
+	// Both sleep far past patience, so only the timeout ends them. The output names the background
+	// one; a machine so slow that the time was up before there was any gets more of it.
+	child := 0
+	for limit := int64(300); child == 0; limit *= 4 {
+		_, res, body = rpc(t, g, &Header{Op: "run", Bash: "sleep 600 & echo $!; sleep 600", TimeoutMs: limit}, nil)
+		if res["timedOut"] != true {
+			t.Fatalf("timeout: %v %q", res, body)
+		}
+		child, _ = strconv.Atoi(strings.TrimSpace(string(body)))
 	}
-	time.Sleep(5500 * time.Millisecond)
-	if _, err := os.Stat(marker); err == nil {
+	if !waitFor(func() bool { return gone(child) }) {
+		_ = syscall.Kill(child, syscall.SIGKILL)
 		t.Fatal("the background child of a timed-out run survived")
 	}
 	_, res, _ = rpc(t, g, &Header{Op: "run", Argv: []string{"no-such-command-xyz"}}, nil)
@@ -1201,7 +1237,7 @@ func TestANewVersionRetiresTheOldDaemonAndItsDirectory(t *testing.T) {
 	if err != nil || st2.Version != "v2" || st2.Pid == st1.Pid {
 		t.Fatalf("v2 status: %+v %v", st2, err)
 	}
-	if !waitFor(3*time.Second, func() bool { return gone(st1.Pid) }) {
+	if !waitFor(func() bool { return gone(st1.Pid) }) {
 		t.Fatal("the v1 daemon is still running")
 	}
 	removeUnusedVersions("v2")
@@ -1214,7 +1250,10 @@ func TestANewVersionRetiresTheOldDaemonAndItsDirectory(t *testing.T) {
 	c, _ := net.Dial("unix", sock)
 	_ = writeFrame(c, &Header{T: "ctl", Op: "shutdown"}, nil)
 	c.Close()
-	waitFor(3*time.Second, func() bool { return !alive(sock) })
+	// Gone as a process, not only from its socket: the home it writes to is removed next.
+	if !waitFor(func() bool { return gone(st2.Pid) }) {
+		t.Fatal("the v2 daemon is still running")
+	}
 }
 
 func TestParseDumpEnvIgnoresBanners(t *testing.T) {
@@ -1262,8 +1301,8 @@ func gone(pid int) bool {
 	return len(fields) > 0 && fields[0] == "Z"
 }
 
-func waitFor(d time.Duration, f func() bool) bool {
-	for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+func waitFor(f func() bool) bool {
+	for deadline := time.Now().Add(patience); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if f() {
 			return true
 		}

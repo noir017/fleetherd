@@ -177,3 +177,7 @@ Paths may start with `~/`, resolved against the host's home.
 daemon end to end over its socket, the version replacement with real processes, and the login
 environment capture against a real bash. `src/remote/remote.integration.test.ts` runs the gateway
 side against this binary through a local `sh` standing in for ssh, which is the contract test.
+
+A test waits for a state it can see (`waitFor`, `until`, `hangUp`), never for a while in which the
+other side has surely got there, and it waits for the state that what it checks next goes by. The
+one bound on all of these is `patience`; it is reached only by a failure.
