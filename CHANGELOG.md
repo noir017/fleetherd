@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.107.1] - 2026-12-23
+
 ### Fixed
 
 - **A subagent whose start the gateway missed is known to run as soon as it runs a tool.** One started
