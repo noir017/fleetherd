@@ -30,6 +30,20 @@ describe('components/menu', () => {
     expect(clampedLeft.top).toBe(34);
   });
 
+  it('opens with its corner at a pointer, moving left or above only where it would not fit', () => {
+    const menu = createMenu();
+    Object.defineProperties(menu.el, { offsetWidth: { value: 210 }, offsetHeight: { value: 300 } });
+    const at = (x: number, y: number): [string, string] => {
+      menu.open({ x, y }, [{ id: 'a', label: 'Action' }]);
+      return [menu.el.style.left, menu.el.style.top];
+    };
+    expect([window.innerWidth, window.innerHeight]).toEqual([1024, 768]);
+    expect(at(252, 120)).toEqual(['252px', '120px']);
+    expect(at(900, 120)).toEqual([`${1024 - 8 - 210}px`, '120px']);
+    expect(at(252, 700)).toEqual(['252px', '400px']);
+    menu.dispose();
+  });
+
   it('supports keyboard navigation, separators, shortcuts, and OverlayManager Escape restore', () => {
     const overlays = new OverlayManager();
     const anchor = document.createElement('button');

@@ -54,7 +54,7 @@ describe('row menus', () => {
     h.row.getBoundingClientRect = () => ({ left: 40, right: 240, top: 100, bottom: 126 }) as DOMRect;
     h.row.focus();
     h.row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 0, clientY: 0 }));
-    expect(h.menu()!.style.top).toBe('130px');
+    expect(h.menu()!.style.top).toBe('126px');
     h.menus.dispose();
   });
 
