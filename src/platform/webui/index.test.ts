@@ -47,6 +47,14 @@ describe('webui adapter: what it says it can do', () => {
     expect(caps.renameThread).toBe(true);
   });
 
+  it('declares that only a topic takes a message, which is what it does', async () => {
+    const a = adapter();
+    expect(a.capabilities.topicOnly).toBe(true);
+    await expect(a.sendMessage({ channel: CHANNEL }, 'x')).rejects.toThrow('addresses topics as main/<topic id>');
+    const { address } = await a.createThread({ address: { channel: CHANNEL }, messageId: '' }, 'a topic');
+    await a.sendMessage(address, 'x');
+  });
+
   it('declares the largest menu page core allows', () => {
     // More than the chat platforms' 12 on purpose: the page lays a menu out as a grid, so a page
     // here costs a fraction of the rows it does there. Equal to the ceiling and not past it, or core

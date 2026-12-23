@@ -132,7 +132,7 @@ describe('ScheduleService.editFromPanel', () => {
         defaultTz: 'Asia/Shanghai',
         agents: ['cc', 'remote'],
         from: { key: 'web#main#t0', platform: 'web', agent: 'cc' },
-        target: { platform: 'web', address: { channel: 'main' } },
+        target: { platform: 'web', address: { channel: 'main', thread: 't5' } },
         canOpenTopic: true,
       }
     );
@@ -192,7 +192,7 @@ describe('ScheduleService.editFromPanel', () => {
 
     expect(store.get('b2c3d4')!.run).toMatchObject({ kind: 'agent', prompt: 'brief me on CI' });
     expect(posted).toHaveLength(1);
-    expect(posted[0]!.address).toEqual({ channel: 'main' });
+    expect(posted[0]!.address).toEqual({ channel: 'main', thread: 't5' });
     expect(posted[0]!.platform).toBe('web');
     expect(posted[0]!.text).toContain('brief me on CI');
   });
@@ -284,7 +284,7 @@ describe('ScheduleService.editFromPanel', () => {
     expect(task.target).toEqual({ platform: 'web', channel: 'main', thread: 't9' });
     expect(task.conversation).toBe('web#main#t9');
     expect(task.expiresAt).toBe(NOW + 24 * 3_600_000);
-    expect(posted.map((p) => p.address)).toEqual([{ channel: 'main', thread: 't9' }, { channel: 'main' }]);
+    expect(posted.map((p) => p.address)).toEqual([{ channel: 'main', thread: 't9' }, { channel: 'main', thread: 't5' }]);
   });
 
   it('turns a prompt task into a command on another machine, checking the directory there', async () => {

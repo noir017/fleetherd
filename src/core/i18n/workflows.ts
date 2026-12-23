@@ -79,6 +79,8 @@ const en = {
     '⌛ Scheduled task `#{id}` **{name}** has expired — a fixed-session task lives {hours}h. It ran {runs} time(s). Ask for it again with a new session if it should keep going.',
   'schedule.wakeCap':
     '⏹ Scheduled task `#{id}` **{name}** reached its wake limit ({wakes}/{max}) and ended.',
+  'schedule.alertTopic': '⏰ {name} · alerts',
+  'schedule.undelivered': 'the result was not delivered: {why}',
 
   // Schedule - Bash Result
   'schedule.bash.stopped': 'the gateway stopped while it ran',
@@ -278,6 +280,8 @@ const zhCN: DictOf<typeof en> = {
     '⌛ 定时任务 `#{id}` **{name}** 已过期 — 固定会话任务有效期为 {hours} 小时。共运行了 {runs} 次。如需继续运行，请以新会话模式重新创建。',
   'schedule.wakeCap':
     '⏹ 定时任务 `#{id}` **{name}** 已达到唤醒上限（{wakes}/{max}）并结束。',
+  'schedule.alertTopic': '⏰ {name} · 提醒',
+  'schedule.undelivered': '结果没送到：{why}',
 
   // Schedule - Bash Result
   'schedule.bash.stopped': '网关在运行期间已停止',

@@ -68,6 +68,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `scheduler.ts` | Scheduled tasks' timing: one re-armed timer, what is due, the bookkeeping that keeps a restart from repeating or losing a run |
 | `schedule-store.ts` | `<configDir>/schedules.json`: 0600, atomic writes, a bad entry dropped loudly |
 | `schedule-service.ts` | Scheduled tasks wired to the rest: a run as a bash process or a turn, the agent's `schedule` commands, the cards |
+| `schedule-outbox.ts` | The one way out for what a schedule posts: a card, a result or a notice, to the target or the task's alert topic |
 | `scheduled-runs.ts` | A scheduled bash run, while it goes, as a background task of the topic it posts to (the web UI's tray), and which topic may stop it |
 | `shell-run.ts` | General shell command runner (local and remote): its own process group, a bounded output tail, and the full log on disk. Shared by scheduled `--bash` tasks, `agent-hooks.ts`, and `quota-meter.ts` |
 | `restart-drain.ts` | A SIGTERM with work in progress that cannot cross the restart — a turn of an agent on the gateway's own machine, a reply being put on screen (`ConversationTurns.atWork`), a scheduled bash run on the gateway's own machine (`ScheduleService.runsHoldingRestart`): the bounded wait for it before the daemon stops (`Daemon.beginDrain` refuses new turns and holds the scheduler meanwhile). Everything else is handed over or carried (`handover.ts`), so most restarts do not wait at all |
@@ -720,10 +721,20 @@ What each piece is shaped by, one line each:
   run, the result for a bash one — output that arrives unasked always says which task produced it.
   A run that ended failed, one skipped because the previous run of the task was still going, and
   one missed because the gateway was down each post one line to the task's target (a new/daily run
-  to the topic it opened), deduplicated by REASON — `reportFailure`, keyed on `lastRun.error`, not
+  to the topic it opened; see the next point when there is none), deduplicated by REASON — `reportFailure`, keyed on `lastRun.error`, not
   on its status: the two skip paths record `failed`, so a status comparison let the same skip line
   through every time. A turn that ends failed is the case this exists for: the merger posts nothing
   on its own, so before this the start notice was the last thing the chat ever saw.
+- **Everything a schedule posts goes through `ScheduleOutbox.send`** (`schedule-outbox.ts`), which
+  picks the address by what is posted, because on a `topicOnly` platform (the web UI) `web:main` and a
+  deleted topic take no messages. A `card` is left out there. A `result` or a `notice` goes to the
+  task's alert topic, stored as `alertTopic` and opened with `createThread` directly: no conversation,
+  no agent. Never to `createdBy`: of the tasks it was measured on, most had lost the topic that
+  registered them. `send` answers a note when nobody could be told, which goes first in the run's
+  `error` (`withNote`; the scheduler cuts it at 200 characters), so the reason differs from the next
+  run's and the dedupe lets that one try again. A `fixed` run whose target is unreachable runs as
+  `new` (`sessionNow`), decided at the run, so stored tasks need no migration. On every other platform
+  a failed send is logged and nothing else, as before.
 - **A task keeps its last 20 runs** (`history` on the task, newest first, capped by
   `MAX_RUN_HISTORY` because the whole task is rewritten on every run): time, status, duration,
   exit code, error and the conversation the output went to. Missed and skipped runs are in it too,

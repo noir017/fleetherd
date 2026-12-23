@@ -95,7 +95,8 @@ function adapter(
   const threads: string[] = [];
   const threadOpts: unknown[] = [];
   const shown: Shown[] = [];
-  const alive = opts.alive ?? new Set<string>();
+  // The topics the tests write in from the start; what a run opens joins them.
+  const alive = opts.alive ?? new Set<string>(['t1', 't2', 'tb']);
   const dead = new Set<string>();
   const menus = opts.menus ?? [];
   let createError: string | undefined;
@@ -124,6 +125,7 @@ function adapter(
     capabilities: {
       thread: opts.thread,
       standaloneThread: opts.thread && (opts.standaloneThread ?? true),
+      topicOnly: type === 'webui',
       editMessage: true,
       buttons: opts.buttons ?? false,
       editButtons: opts.buttons ?? false,
@@ -139,6 +141,7 @@ function adapter(
     editButtons: async (_ref: unknown, text: string, buttons: Menu['buttons']) => void menus.push({ text, buttons }),
     sendMessage: async (address: Sent['address'], text: string) => {
       if (address.thread !== undefined && dead.has(address.thread)) throw new Error('no such topic');
+      if (type === 'webui' && address.thread === undefined) throw new Error('addresses topics as main/<topic id>');
       sent.push({ platform: id, address, text });
       return { address, messageId: `${id}-${sent.length}` };
     },

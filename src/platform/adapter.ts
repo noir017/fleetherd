@@ -330,6 +330,12 @@ export interface PlatformCapabilities {
    */
   standaloneThread?: boolean;
   /**
+   * The channel itself takes no messages: everything is said in a topic, and `topics.hasThread`
+   * says whether one still exists. What the gateway posts unasked must find a topic first
+   * (daemon/schedule-outbox.ts). Only the web UI; absent means a bare channel can be posted to.
+   */
+  topicOnly?: boolean;
+  /**
    * Whether an existing lane can be RENAMED (renameThread).
    *
    * Its own flag rather than something read off `thread`, for the reason editButtons is: `thread`
