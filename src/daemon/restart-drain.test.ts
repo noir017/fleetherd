@@ -268,6 +268,19 @@ describe('while the gateway waits to restart', () => {
     expect(r.reg.turnsInProgress()).toBe(0);
   });
 
+  it('counts a turn the agent runs by itself as work before it says anything (the iterations wait for it)', async () => {
+    const r = rig();
+    await r.send('bg', 'start things');
+    await r.finish('bg');
+    const key = r.reg.conversationAt('discord', { channel: 'bg' })!.key;
+    expect(r.reg.backgroundActive(key)).toBe(false);
+    r.alone.add('bg');
+    expect(r.reg.backgroundActive(key)).toBe(true);
+    r.alone.delete('bg');
+    r.background.add('bg');
+    expect(r.reg.backgroundActive(key)).toBe(true);
+  });
+
   it('waits for background work the agent is waiting on, not for what it left running', async () => {
     // T3 Code's rule: a dev server or a watcher would hold every restart for the whole drain limit,
     // while a subagent, a workflow or a `sleep` timer is work whose end the agent will act on.
