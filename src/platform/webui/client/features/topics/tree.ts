@@ -194,8 +194,14 @@ export function turnsBelow(id: string, topics: readonly Topic[]): boolean {
   return subtreeRun(id, topics).turns;
 }
 
+/** An iteration at work, also in the minutes between two agents when the gateway itself prepares or merges. */
+function iterateGoing(t: Topic): boolean {
+  const row = t.iterate?.row;
+  return row?.status === 'running' && row.phase !== 'rest' && row.wait?.until === undefined && row.wait?.why !== 'machine';
+}
+
 export function rowRunning(t: Topic, topics: readonly Topic[]): boolean {
-  return Boolean(t.running) || busyBelow(t.id, topics);
+  return Boolean(t.running) || busyBelow(t.id, topics) || iterateGoing(t);
 }
 
 /** Work still going: a turn here or below, or background tasks the agent left running after its turn. */
@@ -589,7 +595,7 @@ export function idleTopics(topics: readonly Topic[]): Topic[] {
   const starred: Topic[] = [];
   const rest: Topic[] = [];
   for (const t of topics) {
-    if (!t.live || t.running || t.asking || busyBelow(t.id, topics)) continue;
+    if (!t.live || t.asking || rowRunning(t, topics)) continue;
     (t.starred ? starred : rest).push(t);
   }
   return starred.concat(rest);

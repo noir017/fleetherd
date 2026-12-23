@@ -6,6 +6,7 @@ import { createSubagentTray, type SubagentTrayController } from './subagent-tray
 import { btwAsked, createBtwController, seqOf, type BtwController } from './btw.js';
 import { text } from '../../../services/api.js';
 import { createCodeBlocksController, type CodeBlocksController } from './code-blocks.js';
+import { createIterateAskCard, type IterateAskCard, type IterateAskCardDeps } from './iterate-ask-card.js';
 import { createDecisionCard, type DecisionCard, type DecisionCardDeps } from './decision-card.js';
 import { attachLogEvents, postButton, type WorkdirMkdirRequest } from './events.js';
 import { setWorkdirMarkup, unmountWorkdirIndexes } from './workdir-index.js';
@@ -104,6 +105,8 @@ export interface TranscriptDeps {
   readonly onJumpToMessage?: (msgId: string) => void;
   /** What the "needs your decision" card asks of the page; without it no card is drawn. */
   readonly decision?: Pick<DecisionCardDeps, 'isAnswering' | 'notNow' | 'othersWaiting' | 'goNext'>;
+  /** The iterations' part of the page (iterate-ask-card.ts); without it no question of theirs is drawn. */
+  readonly iterate?: Pick<IterateAskCardDeps, 'rowOf' | 'openDirection'>;
 }
 
 export interface OlderPagingState {
@@ -120,6 +123,8 @@ export interface TranscriptController extends Disposable {
   readonly subagents: SubagentTrayController;
   /** The card under a reply that asks for a go-ahead. */
   readonly decision: DecisionCard;
+  /** What an iteration asks the person, at the end of its main topic. */
+  readonly iterateAsks: IterateAskCard;
   getMessage(key: string): TranscriptMessage | undefined;
   isHistory(m: TranscriptMessage | undefined): boolean;
   paint(key: string, before?: Node | null): void;
@@ -184,6 +189,7 @@ class TranscriptControllerImpl implements TranscriptController {
   readonly banners: BannersController;
   readonly subagents: SubagentTrayController;
   readonly decision: DecisionCard;
+  readonly iterateAsks: IterateAskCard;
 
   constructor(deps: TranscriptDeps) {
     this._deps = deps;
@@ -238,6 +244,16 @@ class TranscriptControllerImpl implements TranscriptController {
       notNow: (id, at) => deps.decision?.notNow(id, at) ?? Promise.resolve(false),
       othersWaiting: (id) => deps.decision?.othersWaiting(id) ?? 0,
       goNext: (id) => deps.decision?.goNext(id),
+    });
+    this.iterateAsks = createIterateAskCard({
+      log: deps.log,
+      scroll: this.scroll,
+      getTopic: deps.getTopic,
+      rowOf: (id) => deps.iterate?.rowOf(id),
+      hasMessages: () => this.banners.hasMessages(),
+      send: deps.sendCommand,
+      insert: (words) => deps.quoteToComposer?.(words),
+      openDirection: (id) => deps.iterate?.openDirection(id),
     });
     this.btw = createBtwController({
       btwBox: deps.btwBox,
@@ -327,9 +343,14 @@ class TranscriptControllerImpl implements TranscriptController {
     if (m.kind === 'subagent') this._repaintSubagentLine(key);
   }
 
-  /** What stays after the last message, whatever arrives: the decision card, then the syncing note. */
+  /** The card at the end of the log: a proposal's, or an iteration's questions. A topic has one or the other. */
+  private _card(): HTMLElement | null {
+    return this.decision.element() ?? this.iterateAsks.element();
+  }
+
+  /** What stays after the last message, whatever arrives: the card, then the syncing note. */
   private _tail(): HTMLElement | null {
-    return this.decision.element() ?? this.banners.getSyncingEl();
+    return this._card() ?? this.banners.getSyncingEl();
   }
 
   /** A subagent's later message changed: its line in the transcript is its first message's. */
@@ -450,7 +471,7 @@ class TranscriptControllerImpl implements TranscriptController {
   sinkLocals(): void {
     const data = this._deps.getData();
     const syncingEl = this.banners.getSyncingEl();
-    const card = this.decision.element();
+    const card = this._card();
     const mine: ChildNode[] = [];
     let tail = 0;
     let other = false;
@@ -569,7 +590,7 @@ class TranscriptControllerImpl implements TranscriptController {
     if (!areNodesContiguousInParent(this._deps.log, orderedEls)) {
       for (let i = 0; i < orderedEls.length; i++) {
         const el = orderedEls[i];
-        if (el) this._deps.log.insertBefore(el, this.decision.element());
+        if (el) this._deps.log.insertBefore(el, this._card());
       }
     }
     this.sinkLocals();
@@ -928,6 +949,7 @@ class TranscriptControllerImpl implements TranscriptController {
   refreshI18n(): void {
     this.banners.refreshI18n();
     this.decision.refreshI18n();
+    this.iterateAsks.refreshI18n();
     if (this._olderState.hasMore) this.setOlderState(this._olderState);
   }
 
@@ -950,6 +972,7 @@ class TranscriptControllerImpl implements TranscriptController {
     this.banners.dispose();
     this.subagents.dispose();
     this.decision.dispose();
+    this.iterateAsks.dispose();
     this._disposables.dispose();
   }
 }

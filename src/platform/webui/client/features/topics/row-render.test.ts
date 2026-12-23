@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { icon } from '../../../icons.js';
+import type { IteratePanelRow } from '../../../../workbench.js';
 import { setLocale } from '../../i18n/index.js';
 import { forkFromText, forkMarkHtml, rowHtml, topicDirHtml, treeRowHtml, wbTopicRowHtml } from './row-render.js';
 import type { DraftTopic, Topic, TopicIcons } from './types.js';
@@ -175,6 +176,34 @@ describe('topics/row-render', () => {
     const working = wbTopicRowHtml(row(busy), { attr: 'data-topic', menu: 'sess', runs: true }, ctx);
     expect(working).not.toContain('topic-clock');
     expect(working).toContain('data-age-run="1"');
+  });
+
+  it('says on an iteration’s topics what it is at, and on the main one how many jobs wait to be accepted', () => {
+    const now = 1_700_000_000_000;
+    const row = {
+      id: 'abc123', name: 'sample-app', status: 'running', topics: {}, round: 3, phase: 'check',
+      project: { dir: '/home/me/projects/sample-app', branch: 'main' },
+      wait: { why: 'turn', role: 'reviewer' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 3, asks: [],
+    } as IteratePanelRow;
+    const dir = { name: 'main', path: '/home/me/.copies/main' };
+    const second = (role: 'main' | 'worker' | 'reviewer', change: Partial<IteratePanelRow> = {}, line?: string): string => {
+      const main = makeTopic({ id: 'm', dir, ...(line ? { line } : {}), iterate: { id: 'abc123', role: 'main', row: { ...row, ...change } } });
+      const other = makeTopic({ id: 'o', parent: 'm', dir, iterate: { id: 'abc123', role } });
+      const html = wbTopicRowHtml(
+        { t: role === 'main' ? main : other, depth: 0, kids: 0, shut: false, under: '' },
+        { attr: 'data-topic', menu: 'topic' },
+        { activeTopicId: '', topics: [main, other], rowMenuKey: null, icons: ICONS, unreadOf: () => 0, topicById: () => null, offSince: () => 0, offTitle: () => '', now },
+      );
+      return /<span class="(topic-dir[^>]*)">([^<]*)</.exec(html)!.slice(1).join('|');
+    };
+    expect(second('main')).toBe('topic-dir topic-iterate|Job 9 · Being checked · 3 to accept');
+    expect(second('reviewer')).toBe('topic-dir topic-iterate|Job 9 · Being checked');
+    expect(second('worker')).toBe('topic-dir topic-iterate|Waiting for a job');
+    const ask = { id: 1, at: 1, question: 'Which <one>?', options: [] };
+    expect(second('main', { asks: [ask] }, 'Which <one>?')).toBe('topic-dir topic-iterate needs|Which &lt;one&gt;?');
+    expect(second('main', { status: 'paused', pause: { why: 'foreign', at: 1 }, waiting: 0 }, 'whatever its last turn said')).toBe(
+      'topic-dir topic-iterate needs|Job 9 · Paused: a change got into main around it',
+    );
   });
 
   it('renders mobile swipe actions in Star | Stop | More order without Delete, disabling Stop when no live process exists', () => {

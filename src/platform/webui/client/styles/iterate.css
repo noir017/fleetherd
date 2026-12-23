@@ -1,4 +1,40 @@
-/* The iterations: the list on the right side and an iteration's page. Rows, the page's head and its form are the scheduled tasks' own. */
+/* The iterations: the strip over the composer, the questions in a topic, the list on the right side
+   and an iteration's page. Rows, the page's head and its form are the scheduled tasks' own. */
+
+/* ── The strip over the composer (topic/status/iterate-strip.ts) ─────────── */
+.wb-topic-iterate{display:flex;align-items:center;gap:6px;min-width:0;margin:0 0 8px;padding:2px 4px 2px 0;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-bg-side);font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
+.wb-topic-iterate[hidden]{display:none}
+.it-main{flex:1;display:flex;align-items:center;gap:8px;min-width:0;min-height:28px;padding:2px 6px 2px 10px;border:0;border-radius:var(--fh-radius-card);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.it-main:hover{color:var(--fh-fg)}
+.it-main:focus-visible,.it-btn:focus-visible{outline:1px solid var(--fh-accent);outline-offset:-1px}
+.it-main .it-ic{flex:none;width:16px;height:16px}
+.wb-topic-iterate[data-tone="run"] .it-ic{color:var(--fh-running)}
+.wb-topic-iterate[data-tone="attn"] .it-ic{color:var(--fh-warn)}
+.it-text{flex:1;display:flex;align-items:baseline;gap:10px;min-width:0}
+.it-job{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fh-fg)}
+.it-job b{font-weight:600;color:var(--fh-fg-hi)}
+.it-state{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-topic-iterate[data-tone="attn"] .it-state{color:var(--fh-warn)}
+.it-since{font-variant-numeric:tabular-nums}
+.it-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0;border:0;border-radius:var(--fh-radius-ctrl);background:none;color:var(--fh-fg-dim);font:inherit;cursor:pointer}
+.it-btn:hover{background:var(--fh-act-hover);color:var(--fh-fg-hi)}
+.it-btn .ic{width:15px;height:15px}
+.it-btn.it-wait,.it-btn.it-word{height:24px;padding:0 9px;white-space:nowrap}
+.it-btn.it-wait{background:var(--fh-ok-bg);color:var(--fh-ok)}
+.it-btn.it-word{border:1px solid var(--fh-input-line);background:var(--fh-btn2);color:var(--fh-fg)}
+
+/* ── What it asks, at the end of its main topic (transcript/iterate-ask-card.ts) ── */
+.iterate-asks{display:flex;flex-direction:column;gap:8px}
+.iterate-asks .ask-os{margin-top:8px}
+.ia-q{white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--fh-fs-ui)}
+.iterate-asks .ia-q{max-height:14em;overflow-y:auto}
+.ia-hint{font-size:var(--fh-fs-xs);color:var(--fh-fg-dim)}
+
+/* Every message the gateway hands over there opens with a line that says what it is. */
+.is-iterate .m.dispatch>.sub-k{display:none}
+
+/* ── Its topics in the topic list ───────────────────────────────────────── */
+.topic-iterate.needs{color:var(--fh-warn)}
 
 /* ── The list ───────────────────────────────────────────────────────────── */
 .it-pad{padding:14px}
@@ -137,6 +173,15 @@
 .it-dlg-warn.is-first{margin:0 0 10px}
 .it-dlg-list{text-align:left;margin:6px 0 0;padding-left:18px;max-height:30vh;overflow-y:auto}
 
+@media (max-width:640px){
+  .wb-topic-iterate{margin:-2px 0 6px;font-size:var(--fh-fs-xs)}
+  .it-main{min-height:40px;padding:3px 4px 3px 8px}
+  .it-text{flex-direction:column;align-items:stretch;gap:0}
+  .it-job{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;line-height:1.4}
+  .it-state{max-width:none}
+  .it-btn{min-width:36px;height:36px}
+  .it-btn.it-wait,.it-btn.it-word{height:32px}
+}
 @media (max-width:639px){
   .it-view .it-row{padding:12px 16px}
   .it-tag{padding:4px 12px;font-size:var(--fh-fs-sm)}
