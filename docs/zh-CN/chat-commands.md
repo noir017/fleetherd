@@ -146,7 +146,7 @@
 
 | Harness | `/rewind` 与 `/fork <N>` |
 |---|---|
-| `claude` | 支持（`claude-agent-acp 0.81.0`） |
+| `claude` | 支持（`claude-agent-acp` 0.81.2 和 0.119.2） |
 | `codex` | 支持（`codex-acp 2.5.0`） |
 | `opencode`、`agy`、`gemini`、`dsh`、`custom` | 不支持（直接拒绝并说明原因） |
 

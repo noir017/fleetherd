@@ -4,10 +4,10 @@ import type { BackgroundTaskState } from '../types.js';
 
 type Message = Stream['readable'] extends ReadableStream<infer M> ? M : never;
 
-/** The AIR capability that makes claude-agent-acp report its background tasks (0.81.0 air-extension.d.ts). */
+/** The AIR capability that makes claude-agent-acp report its background tasks (its air-extension.d.ts). */
 export const ASYNC_TASKS_CAPABILITY = 'asyncTasks';
 
-/** The extension request that stops one background task without cancelling the turn (acp-agent.js ASYNC_TASK_STOP_METHOD). */
+/** The extension request that stops one background task without cancelling the turn (its ASYNC_TASK_STOP_METHOD). */
 export const ASYNC_TASK_STOP_METHOD = '_session/async_task/stop';
 
 /** Where the relay leaves the event it read on the update it passes on; read by `readAsyncTaskStamp`. */

@@ -22,7 +22,7 @@ interface Card {
  * - the harness says so (claude's native subagent sessions, acp-native-subagents.ts);
  * - the call that started it finishes, for a foreground subagent (that call lasts as long as it);
  * - the render ends, for a background one. claude-agent-acp holds a turn open until the background
- *   subagents it spawned are done (Turn.deferredSettle, 0.81), so the turn's end is theirs;
+ *   subagents it spawned are done (Turn.deferredSettle), so the turn's end is theirs;
  * - the render is stopped, with ✗.
  * A tool that arrives for a card that has ended opens it again. The cards are per render, so a
  * subagent resumed after its render ended gets a new card in the next one; `make` is handed the

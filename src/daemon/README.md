@@ -1313,8 +1313,9 @@ for a card's placement, and a card is not `ref.lastRef` — it is not the reply.
   the only per-subagent end it sends, and the one that ends a background subagent's card when it
   finishes rather than when the turn does;
 - with the call that started it, for a foreground subagent — that call lasts as long as it does;
-- with the render, for any still open. claude-agent-acp 0.81 holds a turn open until the
-  background subagents it spawned are done (`Turn.deferredSettle`, `turnAwaitingSubagents`), so
+- with the render, for any still open. claude-agent-acp holds a turn open until the background
+  subagents it spawned are done (`Turn.deferredSettle`, `turnAwaitingSubagents`) unless the client
+  declares AIR `backgroundSubagents`, which the gateway does not, so
   their tools arrive inside the turn;
 - with a ✗ when the render is stopped or fails (`Render.abort`): the cards are not aborted there,
   so that ✗ still paints, and `finalize` stops them after its bounded settle.
@@ -1408,7 +1409,7 @@ mark is where the agent did compact, not where it will: a changed setting shows 
 total beside the meter stays the model's window, which is what the harness reports.
 
 **Background tasks** (`acp-async-tasks.ts`, `core/background-tasks.ts`). claude's profile also
-declares AIR `asyncTasks`, under which claude-agent-acp 0.81.0 publishes the life of the work Claude
+declares AIR `asyncTasks`, under which claude-agent-acp publishes the life of the work Claude
 Code leaves running — a background Bash, a Monitor, a workflow; never a subagent, which it leaves to
 the extension above — as `async_task_spawned` / `_progress` / `_state_update`, and accepts
 `_session/async_task/stop` for one task. The same relay pattern carries them: `relayAsyncTasks`
