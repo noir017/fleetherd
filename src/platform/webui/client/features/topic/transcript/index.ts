@@ -6,6 +6,7 @@ import { createSubagentTray, type SubagentTrayController } from './subagent-tray
 import { btwAsked, createBtwController, seqOf, type BtwController } from './btw.js';
 import { text } from '../../../services/api.js';
 import { createCodeBlocksController, type CodeBlocksController } from './code-blocks.js';
+import { createDecisionCard, type DecisionCard, type DecisionCardDeps } from './decision-card.js';
 import { attachLogEvents, postButton, type WorkdirMkdirRequest } from './events.js';
 import { setWorkdirMarkup, unmountWorkdirIndexes } from './workdir-index.js';
 export type { WorkdirMkdirRequest };
@@ -101,6 +102,8 @@ export interface TranscriptDeps {
   readonly onLoadOlder?: () => void;
   readonly onViewportShown?: () => void;
   readonly onJumpToMessage?: (msgId: string) => void;
+  /** What the "needs your decision" card asks of the page; without it no card is drawn. */
+  readonly decision?: Pick<DecisionCardDeps, 'isAnswering' | 'notNow' | 'othersWaiting' | 'goNext'>;
 }
 
 export interface OlderPagingState {
@@ -115,6 +118,8 @@ export interface TranscriptController extends Disposable {
   readonly btw: BtwController;
   readonly banners: BannersController;
   readonly subagents: SubagentTrayController;
+  /** The card under a reply that asks for a go-ahead. */
+  readonly decision: DecisionCard;
   getMessage(key: string): TranscriptMessage | undefined;
   isHistory(m: TranscriptMessage | undefined): boolean;
   paint(key: string, before?: Node | null): void;
@@ -178,6 +183,7 @@ class TranscriptControllerImpl implements TranscriptController {
   readonly btw: BtwController;
   readonly banners: BannersController;
   readonly subagents: SubagentTrayController;
+  readonly decision: DecisionCard;
 
   constructor(deps: TranscriptDeps) {
     this._deps = deps;
@@ -219,6 +225,19 @@ class TranscriptControllerImpl implements TranscriptController {
       getIcons: deps.getIcons,
       ...(deps.getTasks ? { getTasks: deps.getTasks } : {}),
       getTopic: deps.getTopic,
+    });
+    this.decision = createDecisionCard({
+      log: deps.log,
+      scroll: this.scroll,
+      getTopic: deps.getTopic,
+      topicById: deps.topicById,
+      getIcons: deps.getIcons,
+      hasMessages: () => Boolean(deps.decision) && this.banners.hasMessages(),
+      isAnswering: (id) => deps.decision?.isAnswering(id) ?? false,
+      send: deps.sendCommand,
+      notNow: (id, at) => deps.decision?.notNow(id, at) ?? Promise.resolve(false),
+      othersWaiting: (id) => deps.decision?.othersWaiting(id) ?? 0,
+      goNext: (id) => deps.decision?.goNext(id),
     });
     this.btw = createBtwController({
       btwBox: deps.btwBox,
@@ -286,8 +305,7 @@ class TranscriptControllerImpl implements TranscriptController {
       if (batchFrag) {
         batchFrag.appendChild(el);
       } else {
-        const syncingEl = this.banners.getSyncingEl();
-        const at = before && before.parentNode === this._deps.log ? before : syncingEl;
+        const at = before && before.parentNode === this._deps.log ? before : this._tail();
         if (at) this._deps.log.insertBefore(el, at);
         else this._deps.log.appendChild(el);
       }
@@ -307,6 +325,11 @@ class TranscriptControllerImpl implements TranscriptController {
       );
     }
     if (m.kind === 'subagent') this._repaintSubagentLine(key);
+  }
+
+  /** What stays after the last message, whatever arrives: the decision card, then the syncing note. */
+  private _tail(): HTMLElement | null {
+    return this.decision.element() ?? this.banners.getSyncingEl();
   }
 
   /** A subagent's later message changed: its line in the transcript is its first message's. */
@@ -427,11 +450,12 @@ class TranscriptControllerImpl implements TranscriptController {
   sinkLocals(): void {
     const data = this._deps.getData();
     const syncingEl = this.banners.getSyncingEl();
+    const card = this.decision.element();
     const mine: ChildNode[] = [];
     let tail = 0;
     let other = false;
     for (let n: ChildNode | null = this._deps.log.lastChild; n; n = n.previousSibling) {
-      if (n === syncingEl) continue;
+      if (n === syncingEl || n === card) continue;
       const k = n instanceof Element ? n.getAttribute('data-k') : null;
       if (k && data[k] && data[k]._local) {
         mine.unshift(n);
@@ -441,7 +465,7 @@ class TranscriptControllerImpl implements TranscriptController {
       }
     }
     if (tail === mine.length) return;
-    const at = syncingEl && syncingEl.parentNode === this._deps.log ? syncingEl : null;
+    const at = this._tail();
     for (let i = 0; i < mine.length; i++) {
       const node = mine[i];
       if (node) this._deps.log.insertBefore(node, at);
@@ -532,7 +556,7 @@ class TranscriptControllerImpl implements TranscriptController {
       const el = els[key];
       if (el) orderedEls.push(el);
     }
-    this._insertBatch(batchFrag, this.banners.getSyncingEl());
+    this._insertBatch(batchFrag, this._tail());
     this._pruneGone(
       keep,
       epoch,
@@ -545,7 +569,7 @@ class TranscriptControllerImpl implements TranscriptController {
     if (!areNodesContiguousInParent(this._deps.log, orderedEls)) {
       for (let i = 0; i < orderedEls.length; i++) {
         const el = orderedEls[i];
-        if (el) this._deps.log.appendChild(el);
+        if (el) this._deps.log.insertBefore(el, this.decision.element());
       }
     }
     this.sinkLocals();
@@ -581,7 +605,7 @@ class TranscriptControllerImpl implements TranscriptController {
       added++;
     }
     if (added > 0) {
-      this._insertBatch(frag, anchor ?? this.banners.getSyncingEl());
+      this._insertBatch(frag, anchor ?? this._tail());
       this.scroll.adjustForPrepend(log.scrollHeight - prevHeight, prevTop);
       this.banners.placeDivider();
       this.codeBlocks.scheduleSweep();
@@ -686,7 +710,7 @@ class TranscriptControllerImpl implements TranscriptController {
       if (!m || !m.id) continue;
       moved = this._adoptOne(m, synced, anchor, batchFrag, bulk, bulk && i < tailStart) || moved;
     }
-    this._insertBatch(batchFrag, synced ? anchor : this.banners.getSyncingEl());
+    this._insertBatch(batchFrag, synced ? anchor : this._tail());
     if (moved) {
       this._deps.showUnsent(this._deps.getTopic());
       this._deps.cacheSave();
@@ -903,6 +927,7 @@ class TranscriptControllerImpl implements TranscriptController {
 
   refreshI18n(): void {
     this.banners.refreshI18n();
+    this.decision.refreshI18n();
     if (this._olderState.hasMore) this.setOlderState(this._olderState);
   }
 
@@ -924,6 +949,7 @@ class TranscriptControllerImpl implements TranscriptController {
     this.btw.dispose();
     this.banners.dispose();
     this.subagents.dispose();
+    this.decision.dispose();
     this._disposables.dispose();
   }
 }

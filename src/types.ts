@@ -287,9 +287,10 @@ export interface AgentPermissionRequest {
   detail?: string;
   /**
    * The choices the agent offered, in its order. `label` is the button; `optionId` goes back.
-   * `allows` is ACP's option kind as far as a card's colour needs it (allow_* or reject_*).
+   * `allows` is ACP's option kind as far as a card's colour needs it (allow_* or reject_*), and
+   * `always` marks one that also answers the requests after this one (allow_always).
    */
-  options: Array<{ optionId: string; label: string; allows?: boolean }>;
+  options: Array<{ optionId: string; label: string; allows?: boolean; always?: boolean }>;
 }
 
 /**
@@ -788,10 +789,10 @@ export interface TopicActivity {
 }
 
 /**
- * Where a conversation stands, from a person's point of view (core/topic-stage.ts). The first three
- * of the `needs-you` ones are the only ones a list of things to do shows; see `needsPerson`.
+ * Where a conversation stands, from a person's point of view (core/topic-stage.ts). The first four
+ * are the only ones a list of things to do shows; see `needsPerson`.
  */
-export type TopicStage = 'answer' | 'failed' | 'review' | 'retrying' | 'working' | 'monitoring' | 'idle';
+export type TopicStage = 'answer' | 'decide' | 'failed' | 'review' | 'retrying' | 'working' | 'monitoring' | 'idle';
 
 /**
  * One row of the settings screen the web UI draws for `/setting`.
@@ -1143,6 +1144,8 @@ export interface AskCardOption {
   description?: string;
   /** A permission request's option: whether picking it lets the call run. */
   allows?: boolean;
+  /** An allowing option that also answers the requests after this one. */
+  always?: boolean;
 }
 
 export type AskCardState = 'open' | 'answered' | 'timeout' | 'replaced' | 'cancelled';

@@ -180,4 +180,56 @@ describe('composer/unsent', () => {
     ctrl2.settleUnsure();
     expect(msgs['p:r1']?._state).toBe('failed');
   });
+
+  it('counts the person\'s words as an answer from the tap until they fail, are discarded, or arrive; never a command', async () => {
+    const moved: [string, boolean][] = [];
+    const answers: ((ok: boolean) => void)[] = [];
+    const ctrl = createUnsentController({
+      doc: document,
+      storage: localStorage,
+      getTopic: () => 't1',
+      topicById: () => ({ id: 't1', running: false }),
+      getEpoch: () => 3,
+      settleAdopted: vi.fn(),
+      cacheSave: vi.fn(),
+      copyText: (_v, done) => done(true),
+      topicStatus: { addLocalPending: vi.fn(), hasLocalPending: () => false, removeLocalPending: () => false },
+      transcript: {
+        getMessage: () => undefined,
+        setMessage: vi.fn(),
+        deleteMessage: vi.fn(),
+        hasElement: () => false,
+        removeElement: vi.fn(),
+        adoptElement: vi.fn(),
+        paint: vi.fn(),
+        drop: vi.fn(),
+        sinkLocals: vi.fn(),
+        syncEmptyNote: vi.fn(),
+        atBottom: () => true,
+        toBottom: vi.fn(),
+        onBtwAsked: vi.fn(),
+        onClaimKeyMoved: vi.fn(),
+      },
+      postFn: () =>
+        new Promise((resolve, reject) => {
+          answers.push((ok) => (ok ? resolve(new Response('{}')) : reject(new Error('offline'))));
+        }),
+      onSendMoved: (id, accepted) => moved.push([id, accepted]),
+    });
+
+    ctrl.dispatch('/model opus', []);
+    expect(ctrl.isAnswering('t1')).toBe(false);
+    ctrl.dispatch('go', []);
+    expect(ctrl.isAnswering('t1')).toBe(true);
+    expect(ctrl.isAnswering('t2')).toBe(false);
+    answers[1]!(false);
+    await vi.waitFor(() => expect(ctrl.isAnswering('t1')).toBe(false));
+    expect(moved.some(([, accepted]) => accepted)).toBe(false);
+
+    ctrl.dispatch('go', []);
+    const nonce = Object.keys(JSON.parse(localStorage.getItem(UNSENT_STORAGE_KEY)!) as object).at(-1)!;
+    ctrl.claim({ id: '9', nonce, g: 3 });
+    expect(moved.at(-1)).toEqual(['t1', true]);
+    expect(ctrl.isAnswering('t1')).toBe(false);
+  });
 });

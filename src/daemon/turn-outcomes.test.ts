@@ -52,8 +52,9 @@ function manualClock() {
   };
 }
 
-function rig(cfg: Config, store?: ConversationStore) {
+function rig(cfg: Config, store?: ConversationStore, endingChars?: () => number) {
   const clock = manualClock();
+  const calls: unknown[][] = [];
   const said: string[] = [];
   const pushed: Array<TopicActivity | undefined> = [];
   const continued: string[] = [];
@@ -65,9 +66,11 @@ function rig(cfg: Config, store?: ConversationStore) {
       return { address: LANE.address, messageId: 'x' };
     },
     presence: {
-      setActivity: (_a: ConversationAddress, activity: TopicActivity | undefined) => {
-        pushed.push(activity);
+      setActivity: (...args: [ConversationAddress, TopicActivity | undefined, string?]) => {
+        calls.push(args);
+        pushed.push(args[1]);
       },
+      ...(endingChars ? { endingChars } : {}),
     },
   } as unknown as PlatformAdapter;
   const outcomes = new TurnOutcomes({
@@ -84,7 +87,7 @@ function rig(cfg: Config, store?: ConversationStore) {
     onNeedsPerson: (id) => needs.push(id),
     onStopped: (id) => stopped.push(id),
   });
-  return { clock, said, pushed, continued, needs, stopped, outcomes, last: () => pushed[pushed.length - 1] };
+  return { clock, said, calls, pushed, continued, needs, stopped, outcomes, last: () => pushed[pushed.length - 1] };
 }
 
 const fail = (reason: ConstructorParameters<typeof TurnFailure>[1], message = 'upstream 503') => ({
@@ -100,6 +103,25 @@ describe('TurnOutcomes — what a turn leaves for the person', () => {
     r.outcomes.turnEnded(ID, { kind: 'done', text: '**Done:** the bump is green.\n\nmore' });
     expect(r.last()).toEqual({ outcome: { kind: 'done', at: 1_000, line: 'Done: the bump is green.' } });
     expect(r.needs).toEqual([ID]);
+  });
+
+  it('gives a platform the end of the reply only when it asks for one', () => {
+    const reply = 'It touches four files.\n\nSay go ahead and I start.\n';
+    // `platforms.<id>.decide` is empty by default: the page asks for nothing and is given nothing.
+    for (const chars of [undefined, () => 0]) {
+      const r = rig(config(), undefined, chars);
+      r.outcomes.turnEnded(ID, { kind: 'done', text: reply });
+      expect(r.calls).toEqual([[LANE.address, { outcome: { kind: 'done', at: 1_000, line: 'It touches four files.' } }]]);
+    }
+    const r = rig(config(), undefined, () => 13);
+    r.outcomes.turnStarted(ID);
+    r.outcomes.turnEnded(ID, { kind: 'done', text: reply });
+    expect(r.calls.map((c) => c[2])).toEqual([undefined, 'and I start.'.padStart(13)]);
+    // The ending is the platform's to read; nothing here keeps it.
+    expect(JSON.stringify(r.outcomes.activityOf(ID))).not.toContain('and I start');
+    r.outcomes.turnEnded(ID, { kind: 'stopped' });
+    r.outcomes.turnEnded(ID, fail('access'));
+    expect(r.calls.slice(2).map((c) => c.length)).toEqual([2, 2]);
   });
 
   it('a refused turn is a finished one that says it was refused, its explanation kept as the reply', () => {

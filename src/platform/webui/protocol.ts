@@ -184,8 +184,11 @@ export const StarTopicRequestSchema = z.object({ topic: TopicId, starred: z.bool
 /**
  * The operator is looking at a topic. Carries no time: the server stamps its own (WebRoom.markSeen),
  * because what it is compared with — when a turn ended — is the server's time too.
+ *
+ * `notNow` puts the topic's proposal aside as well. It names which: the `outcome.at` on the row the
+ * page showed, so a tap that arrives late never drops a newer one.
  */
-export const SeenRequestSchema = z.object({ topic: TopicId }).strict();
+export const SeenRequestSchema = z.object({ topic: TopicId, notNow: z.number().optional() }).strict();
 /**
  * A device asking to be notified: `PushSubscription.toJSON()` as the browser makes it. Shape only
  * here; whether the endpoint is a push service this server will POST to is webpush.ts's call

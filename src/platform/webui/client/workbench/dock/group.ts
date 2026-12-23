@@ -1,4 +1,4 @@
-import { addDisposableListener, focusSafely } from '../../base/dom.js';
+import { addDisposableListener, focusSafely, setCountBadge } from '../../base/dom.js';
 import { Emitter, type Event } from '../../base/event.js';
 import { icon } from '../../../icons.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
@@ -49,6 +49,8 @@ export interface EditorGroupOptions {
   readonly onTabPointerDown?: (info: EditorGroupTabDragStartEvent) => void;
   /** Appends controls after the tab strip and the active panel's actions (the right activity bar's toggle, the phone's side buttons). */
   readonly renderHeaderEnd?: (end: HTMLElement, groupId: string) => void;
+  /** What the phone's menu button counts: the badge of the list it opens. */
+  readonly menuCount?: () => number;
 }
 
 export interface EditorGroupAddPanelOptions {
@@ -157,6 +159,7 @@ export class EditorGroup implements Disposable {
   private readonly _renderSingleHeader?: EditorGroupOptions['renderSingleHeader'];
   private readonly _onTabPointerDown?: EditorGroupOptions['onTabPointerDown'];
   private readonly _renderHeaderEnd?: EditorGroupOptions['renderHeaderEnd'];
+  private readonly _menuCount?: EditorGroupOptions['menuCount'];
 
   private _panels: ManagedPanel[] = [];
   private _activePanelId: string | undefined;
@@ -191,6 +194,7 @@ export class EditorGroup implements Disposable {
     this._renderSingleHeader = options.renderSingleHeader;
     this._onTabPointerDown = options.onTabPointerDown;
     this._renderHeaderEnd = options.renderHeaderEnd;
+    this._menuCount = options.menuCount;
 
     this.element = this._doc.createElement('div');
     this.element.className = 'wb-editor-group';
@@ -691,6 +695,11 @@ export class EditorGroup implements Disposable {
     }
   }
 
+  refreshMenuCount(): void {
+    const btn = this.headerElement.querySelector<HTMLElement>('.wb-group-mobile-menu');
+    if (btn) setCountBadge(btn, this._menuCount?.() ?? 0);
+  }
+
   private _renderMultiTabStrip(scrollLeft: number): void {
     const menuBtn = this._doc.createElement('button');
     menuBtn.type = 'button';
@@ -701,6 +710,7 @@ export class EditorGroup implements Disposable {
     const menuSvg = this._resolveIcon('menu') || icon('menu');
     menuBtn.innerHTML = menuSvg;
     this.headerElement.appendChild(menuBtn);
+    this.refreshMenuCount();
 
     const strip = this._doc.createElement('div');
     strip.className = 'wb-tab-strip';

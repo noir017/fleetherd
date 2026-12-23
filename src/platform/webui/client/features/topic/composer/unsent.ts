@@ -65,10 +65,13 @@ export function localMsg(nonce: string, r: UnsentRecord): LocalBubbleMessage {
   };
 }
 
+function isCommand(typed: string): boolean {
+  return /^\s*\//.test(typed);
+}
+
 export function shouldQueueOptimistically(typed: string, curTopic: ComposerTopic | undefined): boolean {
   if (!curTopic || !curTopic.running || curTopic.asking) return false;
-  if (/^\s*\//.test(typed)) return false;
-  return true;
+  return !isCommand(typed);
 }
 
 // 4-byte big-endian JSON header length + UTF-8 metadata + raw file bytes (matches server.ts readFramedSend).
@@ -120,6 +123,7 @@ export interface UnsentDeps {
   readonly transcript: ComposerTranscriptBridge;
   readonly postFn?: (path: string, body: unknown, tries?: number, limit?: number) => Promise<Response>;
   readonly now?: () => number;
+  readonly onSendMoved?: (topicId: string, accepted: boolean) => void;
 }
 
 export interface UnsentController {
@@ -137,6 +141,7 @@ export interface UnsentController {
   claim(msg: EchoMessage): void;
   forgetTopic(id: string): void;
   holdsFor(id: string): boolean;
+  isAnswering(id: string): boolean;
   pruneTopics(known: Readonly<Record<string, unknown>>): void;
   keepOnly(keep: Readonly<Record<string, unknown>>): void;
 }
@@ -202,6 +207,7 @@ class UnsentControllerImpl implements UnsentController {
     const r = this.unsent[nonce];
     this.dropUnsent(nonce);
     if (r) this.deps.settleAdopted(r.t, r.x);
+    this.moved(r, true);
     this.deps.transcript.removeElement(pk);
     this.deps.transcript.deleteMessage(pk);
   }
@@ -216,6 +222,7 @@ class UnsentControllerImpl implements UnsentController {
         r.s = state;
       }
       this.writeUnsent(nonce);
+      this.moved(r, state === 'sent');
     }
     if (this.deps.topicStatus.hasLocalPending(nonce)) {
       if (state === 'failed') {
@@ -294,6 +301,7 @@ class UnsentControllerImpl implements UnsentController {
       this.deps.transcript.syncEmptyNote();
       this.deps.transcript.toBottom();
     }
+    this.moved(record, false);
     this.deliver(nonce);
   }
 
@@ -371,8 +379,10 @@ class UnsentControllerImpl implements UnsentController {
 
   discardLocal(nonce: string): void {
     delete this.outbox[nonce];
+    const r = this.unsent[nonce];
     this.dropUnsent(nonce);
     this.deps.transcript.drop(`p:${nonce}`);
+    this.moved(r, false);
     this.deps.cacheSave();
   }
 
@@ -384,6 +394,7 @@ class UnsentControllerImpl implements UnsentController {
     const r = this.unsent[msg.nonce];
     this.dropUnsent(msg.nonce);
     if (r) this.deps.settleAdopted(r.t, r.x);
+    this.moved(r, true);
     if (!this.deps.transcript.hasElement(pk)) return;
     const key = `${msg.g || this.deps.getEpoch()}:${msg.id}`;
     if (this.deps.transcript.hasElement(key)) {
@@ -403,6 +414,14 @@ class UnsentControllerImpl implements UnsentController {
 
   holdsFor(id: string): boolean {
     return Object.values(this.unsent).some((rec) => rec?.t === id);
+  }
+
+  isAnswering(id: string): boolean {
+    return Object.values(this.unsent).some((rec) => rec?.t === id && rec.s !== 'failed' && !isCommand(rec.x));
+  }
+
+  private moved(r: UnsentRecord | undefined, accepted: boolean): void {
+    if (r) this.deps.onSendMoved?.(r.t, accepted && !isCommand(r.x));
   }
 
   pruneTopics(known: Readonly<Record<string, unknown>>): void {

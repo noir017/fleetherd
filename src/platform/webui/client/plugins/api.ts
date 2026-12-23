@@ -34,6 +34,10 @@ export interface TopicInfo {
   readonly forkOf?: string;
   readonly forkTurn?: number;
   readonly stage?: string;
+  /** While `stage` is `decide`: the words a go-ahead can be given in. */
+  readonly decide?: readonly string[];
+  /** How the last turn ended; `at` names it (`api/seen` with `notNow`). */
+  readonly outcome?: { readonly kind: string; readonly at: number };
   readonly scheduled?: boolean;
   readonly task?: string;
 }

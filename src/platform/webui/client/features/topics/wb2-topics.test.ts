@@ -124,7 +124,7 @@ describe('wb2 topics alignment', () => {
     vi.useRealTimers();
   });
 
-  it('renders group headers (Needs you, New, Running, Starred, Idle) and inline harness pills', async () => {
+  it('renders group headers (Needs your decision, New, Running, Starred, Idle) and inline harness pills', async () => {
     const tNeeds = makeTopic({
       id: 'n1',
       title: 'Deploy notes',
@@ -148,7 +148,7 @@ describe('wb2 topics alignment', () => {
     const view = await h.mountView();
 
     const groups = Array.from(view.element.querySelectorAll('.wb-topics-grp')).map((el) => el.textContent);
-    expect(groups).toEqual(['Needs you', 'New', 'Running', 'Starred', 'Idle']);
+    expect(groups).toEqual(['Needs your decision 1', 'New', 'Running 1', 'Starred', 'Idle']);
 
     const needsRow = view.element.querySelector('[data-topic="n1"]')!;
     expect(needsRow.querySelector('.topic-hc.h-claude')?.textContent).toBe('claude');
@@ -180,7 +180,7 @@ describe('wb2 topics alignment', () => {
       return undefined;
     };
 
-    expect(groupOf('b1')).toBe('Running');
+    expect(groupOf('b1')).toBe('Running 1');
     expect(groupOf('i1')).toBe('Idle');
     // Its dot still says what kind of work it is: background tasks, and how many.
     expect(view.element.querySelector('[data-topic="b1"] .topic-dot')?.classList.contains('monitoring')).toBe(true);

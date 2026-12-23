@@ -263,6 +263,7 @@
 .sess-task-head .topic-dot.running{background:var(--fh-running)}
 .sess-task-head .topic-dot.asking{background:var(--fh-warn)}
 .sess-task-head .topic-dot.failed{background:var(--fh-err)}
+.sess-task-head .topic-dot.decide{background:var(--fh-warn)}
 .sess-task-head .topic-dot.review{background:var(--fh-ok)}
 .sess-task-name{display:flex;align-items:baseline;gap:5px;min-width:0;font-weight:600;color:var(--fh-fg-hi)}
 .sess-task-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

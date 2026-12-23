@@ -12,7 +12,13 @@ import { tRuntime } from './i18n/runtime.js';
  * refuses to infer "waiting on a person" from what a reply SAYS: "the classification needs
  * structured facts". So does this. A question is a question because buttons are on screen, a
  * failure is a failure because the turn threw, and a reply wants reviewing because it arrived after
- * the person last looked. Nothing here reads prose to decide anything.
+ * the person last looked.
+ *
+ * `decide` is the one exception, agreed with the operator on 2026-12-23: a proposal that ends by
+ * asking for a go-ahead leaves no structured fact behind, and its topic read as any finished one.
+ * core/decision.ts matches the words the operator configured (`platforms.<id>.decide`) against the
+ * end of the reply; with none configured, the default, no reply is read. This file still reads no
+ * prose: it is handed the answer as a fact.
  *
  * Pure, like the rest of core: the caller supplies every fact, including when the person last
  * looked, so the web UI (which knows that) and the daemon (which asks it) reach the same answer.
@@ -26,6 +32,8 @@ export interface TopicFacts {
   asking: boolean;
   /** Background tasks the harness reports are still going, with no turn running (BackgroundTaskBoard). */
   monitoring?: boolean;
+  /** The last turn's reply asked for a go-ahead nobody has given or put aside (core/decision.ts). */
+  decide?: boolean;
   /** What the gateway pushed about the last turn (see TopicActivity). */
   activity?: TopicActivity;
   /** When the person last looked at this conversation, epoch ms; absent = never, as far as anyone can tell. */
@@ -40,6 +48,7 @@ export interface TopicFacts {
  * | `answer`   | a question is on screen                                                 |
  * | `retrying` | the last turn failed and an automatic continue is scheduled             |
  * | `working`  | a turn is running (a new turn supersedes whatever the last one left)    |
+ * | `decide`   | the last reply asks for a go-ahead the person has not answered          |
  * | `monitoring` | no turn, but background tasks the agent started are still going       |
  * | `failed`   | the last turn failed after the person last looked                       |
  * | `review`   | the last turn finished after the person last looked                     |
@@ -52,6 +61,10 @@ export interface TopicFacts {
  * left: the agent is not done while its background work runs, so the reply or failure it left is
  * shown once that work ends — and the work itself needs nobody (needsPerson is false).
  *
+ * `decide` does not clear by being looked at: a proposal read is still a proposal waiting. Only a new
+ * turn, or the person putting it aside, ends it; it sits over `monitoring` so that background work
+ * left running does not hide it.
+ *
  * Both `failed` and `review` clear once the person has looked (`outcome.at <= seenAt`): once seen,
  * the topic no longer needs attention and returns to `idle`. Callers that omit `seenAt` (such as
  * sub-agent status in `daemon/delegation.ts`) continue to see `failed` until the next turn runs.
@@ -60,8 +73,9 @@ export function topicStage(f: TopicFacts): TopicStage {
   if (f.asking) return 'answer';
   if (f.activity?.retry) return 'retrying';
   if (f.running) return 'working';
-  if (f.monitoring) return 'monitoring';
   const outcome = f.activity?.outcome;
+  if (f.decide && outcome?.kind === 'done') return 'decide';
+  if (f.monitoring) return 'monitoring';
   if (outcome?.kind === 'failed' && outcome.at > (f.seenAt ?? 0)) return 'failed';
   if (outcome?.kind === 'done' && outcome.at > (f.seenAt ?? 0)) return 'review';
   return 'idle';
@@ -69,7 +83,7 @@ export function topicStage(f: TopicFacts): TopicStage {
 
 /** Whether a stage is one a person has to act on — the ones a list of things to do shows. */
 export function needsPerson(stage: TopicStage): boolean {
-  return stage === 'answer' || stage === 'failed' || stage === 'review';
+  return stage === 'answer' || stage === 'decide' || stage === 'failed' || stage === 'review';
 }
 
 /** How long the one line beside a conversation's name may be. A sidebar row, not a summary. */

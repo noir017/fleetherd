@@ -6,6 +6,9 @@ import type {
   FilterBarGroup,
   FilterBarOption,
   FilterBarState,
+  ListView,
+  NeedsGroup,
+  OlderProposals,
   SplitTitleResult,
   Topic,
   TopicAgentDisplay,
@@ -19,12 +22,24 @@ import type {
 
 export const NEEDS_ORDER: Readonly<Record<string, number>> = {
   answer: 0,
-  failed: 1,
-  review: 2,
+  decide: 1,
+  failed: 2,
+  review: 3,
 };
+
+const NEEDS_GROUP: Readonly<Record<string, NeedsGroup>> = {
+  answer: 'decide',
+  decide: 'decide',
+  failed: 'failed',
+  review: 'review',
+};
+
+/** How long a proposal stays in sight and in the badges; older ones fold, or they would only pile up. */
+export const PROPOSAL_FRESH_MS = 3 * 86_400_000;
 
 export const NEEDS_WHAT: Readonly<Record<string, MessageKey>> = {
   answer: 'topic.needsAnswer',
+  decide: 'topic.needsDecide',
   failed: 'topic.needsFailed',
   review: 'topic.needsReview',
 };
@@ -115,16 +130,20 @@ function collectForcedOpen(
   return open;
 }
 
+/** `hidden` topics are never drawn, and count as drawn already for what hangs off them. */
 export function createTreeWalker(
   tree: TopicTree,
   activeTopicId: string,
   folded: Readonly<Record<string, boolean>>,
+  hidden: readonly string[] = [],
 ): TreeWalker {
   const { byId, kids } = tree;
   const forks = tree.forks ?? {};
   const open = collectForcedOpen(activeTopicId, byId);
   const rows: TreeRow[] = [];
   const seen: Record<string, boolean> = {};
+  const veiled = new Set(hidden);
+  for (const id of hidden) seen[id] = true;
 
   function walk(t: Topic, depth: number): void {
     if (seen[t.id]) return;
@@ -148,18 +167,18 @@ export function createTreeWalker(
   function rest(keep?: Readonly<Record<string, unknown>> | null): void {
     for (const item of tree.visible) {
       if (keep && !keep[item.id]) continue;
-      let hidden = false;
+      let under = false;
       let ancestor: Topic | undefined = item;
       let n = 0;
       let by: string | null = null;
       while (ancestor && (by = hangsOff(ancestor, byId)) && n++ < 32) {
-        if (ancestor.parent === by && seen[by] && folded[by] !== false && !open[by]) {
-          hidden = true;
+        if (ancestor.parent === by && seen[by] && (folded[by] !== false || veiled.has(by)) && !open[by]) {
+          under = true;
           break;
         }
         ancestor = byId[by];
       }
-      if (!seen[item.id] && !hidden) walk(item, 0);
+      if (!seen[item.id] && !under) walk(item, 0);
     }
   }
 
@@ -188,19 +207,76 @@ export function isDraftTopic(t: unknown): t is DraftTopic {
   return Boolean(t && typeof t === 'object' && typeof (t as DraftTopic).draft === 'string');
 }
 
-export function needsYou(t: Topic, activeTopicId: string): boolean {
-  if (t.id === activeTopicId || !t.stage || NEEDS_ORDER[t.stage] === undefined) return false;
-  return !t.parent || t.stage === 'answer';
+/**
+ * The section a topic needs the person in, or null. A question and a proposal wait wherever the
+ * person is, the topic in front of them included. A result does not: one on screen is being read, and
+ * one given while the sub-agents under it still run is not the end of anything.
+ */
+export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
+  const group = t.stage ? NEEDS_GROUP[t.stage] : undefined;
+  if (!group) return null;
+  if (t.parent) return t.stage === 'answer' ? group : null;
+  if (group === 'decide') return group;
+  if (view.onScreen.includes(t.id)) return null;
+  return group === 'review' && busyBelow(t.id, view.topics) ? null : group;
 }
 
-export function stateRank(t: Topic, topics: readonly Topic[], activeTopicId: string): number {
-  if (needsYou(t, activeTopicId)) return 0;
-  if (rowBusy(t, topics)) return 1;
+export function needsYou(t: Topic, view: ListView): boolean {
+  return needsGroup(t, view) !== null;
+}
+
+/** A proposal untouched for `PROPOSAL_FRESH_MS`: still listed, folded, and counted nowhere. */
+export function isOlderProposal(t: Topic, now: number): boolean {
+  return t.stage === 'decide' && now - (t.lastAt || t.outcome?.at || 0) > PROPOSAL_FRESH_MS;
+}
+
+/** Topics that need the person, first what waits for a decision, then failures, then results; the latest first. */
+export function byNeed(now: number): (a: Topic, b: Topic) => number {
+  const order = (t: Topic): number => (NEEDS_ORDER[t.stage ?? ''] ?? 99) + (isOlderProposal(t, now) ? 0.5 : 0);
+  return (a, b) => order(a) - order(b) || (b.lastAt || 0) - (a.lastAt || 0);
+}
+
+/** What the badges count: decisions and failures, not results to read nor proposals gone old. */
+export function countWaiting(visible: readonly Topic[], view: ListView): number {
+  let n = 0;
+  for (const t of visible) {
+    const group = needsGroup(t, view);
+    if (group && group !== 'review' && !isOlderProposal(t, view.now)) n++;
+  }
+  return n;
+}
+
+/**
+ * The topics "Next one waiting" goes through, in order: every decision, a scheduled run's included,
+ * then the list's failures.
+ */
+export function waitingTopics(view: ListView): Topic[] {
+  const runs = runOwners(view.topics);
+  return view.topics
+    .filter((t) => {
+      const group = needsGroup(t, view);
+      if (!group || group === 'review' || isOlderProposal(t, view.now)) return false;
+      return group === 'decide' || !runs[t.id];
+    })
+    .sort(byNeed(view.now));
+}
+
+/** The topic after `from` in that order, wrapping round; `from` itself is never the answer. */
+export function nextWaiting(view: ListView, from: string): Topic | null {
+  const list = waitingTopics(view);
+  const at = list.findIndex((t) => t.id === from);
+  const next = list[at + 1] ?? list[0];
+  return next && next.id !== from ? next : null;
+}
+
+export function stateRank(t: Topic, view: ListView): number {
+  if (needsYou(t, view)) return 0;
+  if (rowBusy(t, view.topics)) return 1;
   return t.live ? 2 : 3;
 }
 
-export function listRank(t: Topic, topics: readonly Topic[], activeTopicId: string): number {
-  const r = stateRank(t, topics, activeTopicId);
+export function listRank(t: Topic, view: ListView): number {
+  const r = stateRank(t, view);
   return r === 0 ? 0 : !t.title ? 1 : r + 1;
 }
 
@@ -232,7 +308,8 @@ export function agentTagHtml(t: Topic): string {
   return `<span class="agent-tag${a.harness ? ` h-${text(a.harness)}` : ''}" title="${text(`Agent: ${a.id}`)}">${text(a.label)}</span>`;
 }
 
-export function buildTopicForest(topics: readonly Topic[], activeTopicId: string): TopicForest {
+export function buildTopicForest(view: ListView): TopicForest {
+  const { topics } = view;
   const runs = runOwners(topics);
   const list = topics.filter((t) => !runs[t.id]);
   const tree = topicTree(list);
@@ -245,7 +322,7 @@ export function buildTopicForest(topics: readonly Topic[], activeTopicId: string
     seen[t.id] = true;
     const c = convs[id];
     if (!c) return;
-    const rank = stateRank(t, topics, activeTopicId);
+    const rank = stateRank(t, view);
     c.members.push(t);
     if (rank < c.rank) c.rank = rank;
     if (t.starred) c.starred = true;
@@ -425,39 +502,49 @@ function filterForestConversations(
   return { keep, matched, filtering: true };
 }
 
+/**
+ * The forks of topics that need the person, let go of their source: drawn after it, as forks are,
+ * they would sit in a section they do not belong to and cut its heading in two.
+ */
+function releaseForks(forest: TopicForest, pinned: readonly Topic[]): { forks: TopicForest['forks']; loose: Topic[] } {
+  const forks = { ...forest.forks };
+  const loose: Topic[] = [];
+  for (const p of pinned) {
+    loose.push(...(forks[p.id] ?? []));
+    delete forks[p.id];
+  }
+  return { forks, loose };
+}
+
 export function buildTopicRows(
   forest: TopicForest,
-  topics: readonly Topic[],
-  activeTopicId: string,
+  view: ListView,
   folded: Readonly<Record<string, boolean>>,
   filterState: FilterBarState | null,
+  olderOpen = false,
 ): TopicRowsResult {
   const { keep, matched, filtering } = filterForestConversations(forest, filterState);
-  const walker = createTreeWalker(forest, activeTopicId, folded);
+  const kept = (t: Topic): boolean => !keep || Boolean(keep[t.id]);
   const dividers: Record<number, boolean> = {};
 
-  const pinned = forest.visible
-    .filter((t) => (!keep || Boolean(keep[t.id])) && needsYou(t, activeTopicId))
-    .sort((a, b) => {
-      const oa = a.stage ? (NEEDS_ORDER[a.stage] ?? 99) : 99;
-      const ob = b.stage ? (NEEDS_ORDER[b.stage] ?? 99) : 99;
-      return oa - ob || (b.lastAt || 0) - (a.lastAt || 0);
-    });
-  for (const p of pinned) walker.walk(p, 0);
+  const pinned = forest.visible.filter((t) => kept(t) && needsYou(t, view)).sort(byNeed(view.now));
+  const olderIds = pinned.filter((t) => isOlderProposal(t, view.now)).map((t) => t.id);
+  // A search shows what it found, and the topic the person is in is never hidden from them.
+  const open = olderOpen || filtering;
+  const hidden = open ? [] : olderIds.filter((id) => id !== view.activeTopicId);
+  const { forks, loose } = releaseForks(forest, pinned);
+  const walker = createTreeWalker({ ...forest, forks }, view.activeTopicId, folded, hidden);
+  let older: OlderProposals | null = null;
+  for (const p of pinned) {
+    if (olderIds.length && !filtering && !older && p.id === olderIds[0]) {
+      older = { count: olderIds.length, at: walker.rows.length, open };
+    }
+    walker.walk(p, 0);
+  }
 
   const afterPinned = walker.rows.length;
-  const candidates = keep ? forest.roots.filter((r) => Boolean(keep[r.id])) : forest.roots;
-  const ordered = candidates.slice().sort((a, b) => {
-    const ra = listRank(a, topics, activeTopicId);
-    const rb = listRank(b, topics, activeTopicId);
-    let d = ra - rb;
-    if (d) return d;
-    if (ra === 0) {
-      const oa = a.stage ? (NEEDS_ORDER[a.stage] ?? 99) : 99;
-      const ob = b.stage ? (NEEDS_ORDER[b.stage] ?? 99) : 99;
-      d = oa - ob;
-    }
-    return d || (b.starred ? 1 : 0) - (a.starred ? 1 : 0);
+  const ordered = [...forest.roots, ...loose].filter(kept).sort((a, b) => {
+    return listRank(a, view) - listRank(b, view) || (b.starred ? 1 : 0) - (a.starred ? 1 : 0);
   });
   for (const r of ordered) walker.walk(r, 0);
   walker.rest(keep);
@@ -468,6 +555,7 @@ export function buildTopicRows(
   return {
     rows: walker.rows,
     dividers,
+    older,
     stars,
     matched,
     total: forest.convOrder.length,

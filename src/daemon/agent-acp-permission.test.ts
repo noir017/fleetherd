@@ -270,7 +270,7 @@ describe('permissionResponse', () => {
     // The kind, not the id, is also what colours the card's buttons.
     expect(permissionRequestOf(req).options).toEqual([
       { optionId: 'accept', label: 'Allow', allows: true },
-      { optionId: 'acceptForSession', label: 'Allow for this session', allows: true },
+      { optionId: 'acceptForSession', label: 'Allow for this session', allows: true, always: true },
       { optionId: 'cancel', label: 'Reject', allows: false },
     ]);
   });

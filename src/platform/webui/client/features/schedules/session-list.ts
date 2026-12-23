@@ -13,7 +13,7 @@ import {
   type TreeRowOpts,
   type TreeRowRenderContext,
 } from '../topics/topic-row-list.js';
-import { createTreeWalker, needsYou, rowBusy, rowRunning, splitTitle, subtreeOf } from '../topics/tree.js';
+import { createTreeWalker, isOlderProposal, needsYou, rowBusy, rowRunning, splitTitle, subtreeOf } from '../topics/tree.js';
 import type { Topic, TopicTree } from '../topics/types.js';
 import { formatClockOnly, formatDayLabel, formatShortDay } from './describe.js';
 import {
@@ -38,6 +38,8 @@ export interface SessionListInput {
   readonly below: number | null;
   readonly searching: boolean;
   readonly activeId: string;
+  /** ListView.onScreen: a result in front of the person asks for nothing. */
+  readonly onScreen: readonly string[];
   readonly nowMs: number;
   readonly renderCtx: TreeRowRenderContext;
   readonly folded: Readonly<Record<string, boolean>>;
@@ -242,12 +244,14 @@ type RunState = 'needs' | 'running' | 'idle';
 /**
  * Where a run stands, as the topic list sorts conversations: a question, a failure or an unseen
  * result anywhere in it needs the person; a turn or background work still going is running. A task
- * folded below the priority threshold is lifted only for a question or a failure — its routine
- * results and runs are what the fold is for.
+ * folded below the priority threshold is lifted only for a question, a proposal or a failure — its
+ * routine results and runs are what the fold is for. A proposal gone old (isOlderProposal) lifts nothing.
  */
 function runState(root: Topic, input: SessionListInput, low: boolean): RunState {
   const members = subtreeOf(root.id, input.sessTopics);
-  if (members.some((m) => needsYou(m, input.activeId) && (!low || m.stage !== 'review'))) return 'needs';
+  const view = { topics: input.sessTopics, activeTopicId: input.activeId, onScreen: input.onScreen, now: input.nowMs };
+  const asks = (m: Topic): boolean => needsYou(m, view) && !isOlderProposal(m, input.nowMs) && (!low || m.stage !== 'review');
+  if (members.some(asks)) return 'needs';
   if (!low && rowBusy(root, input.sessTopics)) return 'running';
   return 'idle';
 }
@@ -270,6 +274,7 @@ function groupHeadHtml(key: MessageKey): TemplateResult {
 function stateSectionHtml(key: MessageKey, roots: readonly Topic[], input: SessionListInput): TemplateResult {
   const taskOf = runTaskResolver(input.tasks);
   const top = (t: Topic): Partial<TreeRowOpts> => ({
+    needs: key === 'topics.groupNeeds',
     outcome: { agent: true, empty: bashNote(taskOf(t as unknown as TopicInfo)?.kind === 'bash') },
     ...(rowRunning(t, input.sessTopics) ? {} : { time: `<span class="topic-age topic-clock">${text(runWhen(t, input.nowMs))}</span>` }),
   });

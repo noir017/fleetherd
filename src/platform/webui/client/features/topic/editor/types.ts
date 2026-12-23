@@ -159,6 +159,8 @@ export interface TopicEditorDeps {
   readonly canOpenSideDiff?: () => boolean;
   readonly onBack?: () => void;
   readonly onToggleSidebar?: () => void;
+  /** How many topics wait for the person, on the button that opens the list. */
+  readonly getWaitingCount?: () => number;
   readonly getSideViews?: () => readonly TopicEditorToolDescriptor[];
   readonly onToggleSideView?: (viewId: string) => void;
   readonly getSecondaryToggle?: () => TopicSecondaryToggle | undefined;

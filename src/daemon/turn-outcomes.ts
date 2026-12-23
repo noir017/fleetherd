@@ -223,7 +223,8 @@ export class TurnOutcomes {
         if (text) this.replies.set(id, kept(text, end.turn));
         else this.replies.delete(id);
         const line = replyLine(end.text);
-        this.set(id, { outcome: { kind: 'done', at, ...(line ? { line } : {}), ...(end.refused !== undefined ? { refused: true } : {}) } });
+        const outcome: TurnOutcome = { kind: 'done', at, ...(line ? { line } : {}), ...(end.refused !== undefined ? { refused: true } : {}) };
+        this.set(id, { outcome }, end.text);
         this.deps.onNeedsPerson?.(id);
         // A turn on this agent got through: whatever limit it was under has lifted.
         this.liftCooldown(this.deps.agentIdOf(id), 'a turn on it ended normally');
@@ -665,17 +666,20 @@ export class TurnOutcomes {
     );
   }
 
-  private set(id: ConversationId, activity: TopicActivity): void {
+  private set(id: ConversationId, activity: TopicActivity, reply?: string): void {
     this.activity.set(id, activity);
-    this.push(id, activity);
+    this.push(id, activity, reply);
   }
 
   /** Tell the conversation's platform. Best-effort: a list that is out of date is not worth a turn. */
-  private push(id: ConversationId, activity: TopicActivity | undefined): void {
+  private push(id: ConversationId, activity: TopicActivity | undefined, reply?: string): void {
     const lane = this.deps.laneOf(id);
     if (!lane) return;
     try {
-      this.deps.platforms.get(lane.platformId)?.presence?.setActivity(lane.address, activity);
+      const presence = this.deps.platforms.get(lane.platformId)?.presence;
+      const chars = reply === undefined ? 0 : (presence?.endingChars?.() ?? 0);
+      if (reply !== undefined && chars > 0) presence?.setActivity(lane.address, activity, reply.trimEnd().slice(-chars));
+      else presence?.setActivity(lane.address, activity);
     } catch (e) {
       console.warn('[outcomes] could not push a conversation outcome:', e instanceof Error ? e.message : e);
     }

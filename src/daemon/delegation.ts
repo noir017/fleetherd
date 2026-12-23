@@ -1946,7 +1946,8 @@ export class Delegation {
 
   /**
    * Where a sub-agent topic stands for the agent that opened it. Not read through `seenAt`: that the
-   * person has looked at a finished reply does not mean the agent that is waiting on it has.
+   * person has looked at a finished reply does not mean the agent that is waiting on it has. Never
+   * `decide`: a sub-agent's proposal is a reply for that agent to read, not one for the person.
    */
   private stageOf(c: Place): TopicStage {
     const activity = this.deps.registry.activityOf(c.key);
@@ -3288,6 +3289,8 @@ function describeStage(stage: TopicStage, locale: Locale = 'en'): string {
   switch (stage) {
     case 'answer':
       return tWorkflows(locale, 'delegation.stage.answer');
+    case 'decide':
+      return tWorkflows(locale, 'delegation.stage.decide');
     case 'failed':
       return tWorkflows(locale, 'delegation.stage.failed');
     case 'review':

@@ -1306,7 +1306,8 @@ async function pushUnsubscribe({ req, res }: Req, ctx: Ctx): Promise<void> {
 async function seen({ req, res }: Req, ctx: Ctx): Promise<void> {
   const parsed = await readBody(req, res, SeenRequestSchema);
   if (!parsed) return;
-  ctx.room.markSeen(parsed.topic);
+  if (parsed.notNow === undefined) ctx.room.markSeen(parsed.topic);
+  else ctx.room.putAside(parsed.topic, parsed.notNow);
   send(req, res, 200, { ok: true });
 }
 

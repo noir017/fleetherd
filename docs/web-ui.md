@@ -17,6 +17,7 @@ platforms:
     port: 8787                # default
     title: Chat               # default; the browser tab's title
     maxTopics: 200            # default (10–2000); oldest unstarred topic is evicted past this
+    decide: [Go ahead]        # default empty = off; see "Waiting for your go-ahead"
 
 access:
   allowFrom: ["web:owner"]    # the identity is always <instance id>:owner
@@ -351,11 +352,18 @@ seen, and what was new keeps a dot until you close it; the first time a browser 
 what is already listed counts as seen. The list is read again every five minutes while the page is
 in front, when you come back to the tab, and with the refresh button in its title.
 
-**What needs you.** Every topic waiting on you moves to the top of the list, its title in green,
-with a line under the group: a question to answer first (amber dot), then a turn that failed (red
-dot), then a reply you have not read yet (green dot). Hover a row for what it is — a reply's first
-line, which is usually the conclusion. Both a finished reply and a failed turn go back to their
-place once you have looked at them.
+**What needs you.** Every topic waiting on you moves to the top of the list, its title in green, in
+up to three sections, each headed with how many it holds: **Needs your decision** (amber dot: a
+question, a permission request, or a plan waiting for your go-ahead, below), **Failed** (red dot)
+and **Finished, to read** (green dot). The second line of a row says what it needs: the command a
+permission request wants to run, the question, or the first line of a finished reply, which is
+usually the conclusion. A finished reply and a failed turn go back to their place once they have
+been on screen; a topic behind a file or a settings tab is not on screen. A question stays in its
+section until it is answered, even with its topic open.
+
+The number on **Topics**, on the phone's menu button and in front of the page's title counts the
+first two sections only: a result to read can wait. A reply given while the topic's own sub-agents
+still work is not the end yet, so the topic stays under **Running** until they are done.
 
 A sub-agent's topic is not one of these: its finished replies and failures are the news of the
 agent that opened it, so it is never moved up, and its finished turn keeps the ordinary idle/online
@@ -374,11 +382,42 @@ working itself, even between its own turns. They move up only for a question of 
 agent that opened them reads the rest. A link to a topic in a
 reply opens it in place.
 
+**Waiting for your go-ahead.** Many agents lay out a plan, end with something like *say "go ahead"
+and I start*, and wait. To the list that is a finished reply like any other, gone from the top once
+you have read it. Name the words you use and such a topic waits as a decision instead, until you
+answer it:
+
+```yaml
+platforms:
+  web:
+    decide: ["Go ahead", "As recommended, go ahead"]   # up to 6, each a button; default empty = off
+```
+
+It is off until you set it, and then no reply is read for it. `/reload` applies a change.
+
+- **What counts.** Only the last 320 characters of a finished reply are read, and only literally:
+  *say* or *reply* (in Chinese 说, 回, 复) followed closely, in the same sentence, by one of your
+  words. A sentence that says it is not needed (没, 别, 不用, 无需, 未 before the verb) does not
+  count, nor does one that only mentions the word. No model judges it, so an agent that asks some
+  other way is not caught; ask it, in your own instructions, to end a plan with your word.
+- **Where it shows.** The topic sits under **Needs your decision**, with the sentence before the
+  request as its second line, and reading it changes nothing. Under the reply is a card with a
+  button for each word and **Not now**. A word is sent as your own message, exactly as if you had
+  typed it; to answer anything else, type it. **Not now** starts nothing and only takes the topic
+  out of the section. **Next** goes to the next topic waiting, decisions first, then failures, and
+  stays under the reply after a go-ahead; it is also the command **Next topic waiting for you** in
+  the command palette.
+- **When it ends.** When a new turn starts in the topic, or with **Not now**. A gateway restart keeps
+  it. One untouched for three days folds under a line such as **2 older** at the end of the section
+  and is no longer counted.
+- A sub-agent's plan is its parent agent's to answer and is never listed here; a scheduled run's is,
+  under [Sessions](scheduled-tasks.md).
+
 **Low attention.** With several agents working at once the list keeps moving: every running
 topic's dot pulses, and its unread count climbs in a bright blue pill with each message. Turn on
 **Low attention** in the status bar and that stops: a running
 topic's dot stays bright blue but holds still, and unread counts turn grey. A question waiting on
-you (its amber dot still pulses), a failed turn and a reply you have not read still move to the
+you (its amber dot still pulses), a proposal, a failed turn and a reply you have not read still move to the
 top in green, so they are the only things that stand out. The setting is kept in this browser
 only. **Theme** (`System` / `Dark` / `Light`, applied before first paint and shared with the code
 viewer and syntax highlighting) and **Language** (`English` / `简体中文`, switched in place without
@@ -667,11 +706,17 @@ in between is in both. Two chats on one project at once is the one case this doe
 
 **Notifications** in the **⚙ Menu** at the bottom of the topic list turns on push notifications
 for this device. The browser asks for permission once. After that the device is notified even when the
-page is closed or the phone is locked. Tapping a notification opens the topic. The topic is
+page is closed or the phone is locked. Tapping a notification opens the topic at its last line, in
+the page that is already open if there is one. The topic is
 fetched into the browser when the notification arrives, so it opens on the reply at once.
 
 What notifies: any topic that starts needing you — for a sub-agent's topic, only a question of its
-own. A topic you are reading when it happens does not notify. Turn it on in each browser where you want notifications, and off the same way.
+own. A topic you are reading when it happens does not notify, nor does a reply given while the
+topic's sub-agents still work. The title says what is asked and in which topic (**Needs your
+decision**, **Needs your approval**, **Question for you**, **Failed**, **Done**), the text is the
+thing itself: the command, the question with its choices, the reason, the conclusion. Notifications
+have no buttons: a permission is only ever given in the page, where the whole command shows. Turn it
+on in each browser where you want notifications, and off the same way.
 
 - Chrome, Edge and Firefox on desktop and Android. On iPhone and iPad, only after **Add to Home
   Screen** (iOS 16.4 or later), opened from the home-screen icon.

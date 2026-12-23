@@ -1116,6 +1116,18 @@
   height: 44px;
 }
 
+.wb-topic-menu,
+.wb-group-mobile-menu {
+  position: relative;
+}
+
+.wb-topic-menu .wb-badge,
+.wb-group-mobile-menu .wb-badge {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+}
+
 .wb-root[data-wb-mode="mobile"] .wb-topic-menu svg {
   width: 20px;
   height: 20px;

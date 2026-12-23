@@ -152,6 +152,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
       getTitleMenuGroups: this._deps.getTitleMenuGroups,
       onBack: this._deps.onBack,
       onToggleSidebar: this._deps.onToggleSidebar,
+      getWaitingCount: this._deps.getWaitingCount,
       getSideViews: this._deps.getSideViews,
       onToggleSideView: this._deps.onToggleSideView,
       getSecondaryToggle: this._deps.getSecondaryToggle,
@@ -232,10 +233,12 @@ export class TopicEditorPanel implements TopicEditorHandle {
     const title = topic?.title || tr('common.untitled');
     this._panelCtx?.api.setTitle(title);
     this._header?.refresh(topic, this._streamState);
+    this._transcript?.decision.sync();
     this._syncTabActions(topic);
-    this.els.stopBtn.hidden = !topic?.running;
-    this.els.composerForm.classList.toggle('is-running', Boolean(topic?.running));
-    this._transcript?.syncRewindButtons?.(Boolean(topic?.running || topic?.asking));
+    const running = Boolean(topic?.running);
+    this.els.stopBtn.hidden = !running;
+    this.els.composerForm.classList.toggle('is-running', running);
+    this._transcript?.syncRewindButtons?.(running || Boolean(topic?.asking));
     this._syncStatusRow(topic?.dir, topic?.live, topic?.agent?.harness);
   }
 

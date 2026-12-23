@@ -72,6 +72,7 @@ export interface TreeRowRenderContext {
 function dotClassFor(t: Topic, isRunning: boolean): string {
   if (t.asking) return 'topic-dot asking';
   if (isRunning) return 'topic-dot running';
+  if (t.stage === 'decide') return 'topic-dot decide';
   if (isMonitoring(t)) return 'topic-dot monitoring';
   if (t.stage === 'failed') return 'topic-dot failed';
   if (t.stage === 'review' && !t.parent) return 'topic-dot review';
@@ -194,11 +195,17 @@ function harnessBadgeHtml(t: Topic): string {
   return `<span class="topic-hc${harnessCls}" title="${text(`Agent: ${agent.id}`)}">${text(agent.label)}</span>`;
 }
 
+/** A topic's line as a row says it: a command it wants to run is named as one. */
+function lineOf(t: Topic): string {
+  if (!t.line) return '';
+  return t.asks === 'permission' ? tr('topics.approveLine', { command: t.line }) : t.line;
+}
+
 /** A run's second line: what its last turn came to, or `empty` where it has none. */
 function outcomeDetailHtml(t: Topic, o: NonNullable<TreeRowOpts['outcome']>): string | undefined {
   if (t.line) {
     const failed = t.outcome?.kind === 'failed' && !t.asking;
-    return `<span class="topic-dir topic-outcome${failed ? ' is-failed' : ''}">${text(t.line)}</span>`;
+    return `<span class="topic-dir topic-outcome${failed ? ' is-failed' : ''}">${text(lineOf(t))}</span>`;
   }
   return o.empty ? `<span class="topic-dir topic-outcome is-empty">${text(o.empty)}</span>` : undefined;
 }
@@ -208,13 +215,13 @@ export function topicDotHtml(t: Topic, topics: readonly Topic[], icons: TopicIco
 }
 
 /** The second line's text when nothing more specific is given: a state worth saying, else where it works. */
-function rowDetailHtml(t: Topic, ctx: TreeRowRenderContext, untitled: boolean): string {
+function rowDetailHtml(t: Topic, ctx: TreeRowRenderContext, untitled: boolean, needs: boolean): string {
   if (isDraftTopic(t) && t.draft === 'failed') {
     return `<span class="topic-dir topic-outcome is-failed">${text(tr('topics.draftFailed'))}</span>`;
   }
   if (untitled && !t.dir) return `<span class="topic-dir">${text(tr('topics.chooseAgentHint'))}</span>`;
-  if (t.line && (t.asking || t.stage === 'failed' || t.stage === 'answer')) {
-    return `<span class="topic-dir">${text(t.line)}</span>`;
+  if (t.line && (needs || t.asking || t.stage === 'failed' || t.stage === 'answer')) {
+    return `<span class="topic-dir">${text(lineOf(t))}</span>`;
   }
   return topicDirHtml(t, ctx.offSince, ctx.offTitle, ctx.icons);
 }
@@ -229,7 +236,7 @@ function wbMetaHtml(
   const outcome = o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
   const hc = outcome !== undefined && !o.outcome?.agent ? '' : harnessBadgeHtml(t);
   const fold = foldButtonHtml(row, ctx.icons);
-  const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled);
+  const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled, Boolean(o.needs));
   if (!hc && !fold && !detail) return '';
   const sep = hc && detail ? '<span class="topic-sep" aria-hidden="true">·</span>' : '';
   return `<span class="topic-sub">${fold}${hc}${sep}${detail}</span>`;
@@ -277,7 +284,7 @@ export function wbTopicRowHtml(row: TreeRow, o: TreeRowOpts, ctx: TreeRowRenderC
   const isCur = t.id === ctx.activeTopicId;
   const isRunning = rowRunning(t, ctx.topics);
   const untitled = !t.title;
-  const unread = ctx.unreadOf(t);
+  const unread = o.needs ? 0 : ctx.unreadOf(t);
   const cls = wbTopicRowClasses(row, o, isCur, isRunning, untitled);
   const key = `${o.menu}:${t.id}`;
   const moreTitle = o.moreTitle || tr('topic.topicActions');

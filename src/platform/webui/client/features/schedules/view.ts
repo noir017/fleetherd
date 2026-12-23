@@ -811,6 +811,7 @@ class SchedulesView implements SchedulesViewController {
         below: readFoldBelow(this._ctx.storage),
         searching: q !== '',
         activeId,
+        onScreen: this._deps.getOnScreen?.() ?? [activeId],
         nowMs,
         renderCtx,
         folded: q ? Object.fromEntries(sessTopics.map((t) => [t.id, false])) : this._sessFolded,

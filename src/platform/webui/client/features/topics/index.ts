@@ -33,6 +33,7 @@ import type {
   FilterBar,
   FilterBarOpts,
   RowHtmlOpts,
+  ListView,
   ScheduleTaskLike,
   Topic,
   TopicForest,
@@ -346,8 +347,13 @@ class TopicsFeatureImpl implements TopicsFeature {
     return this.topicById(id) !== null;
   }
 
+  private listView(): ListView {
+    const activeTopicId = this.deps.getTopic();
+    return { topics: this.deps.getTopics(), activeTopicId, onScreen: [activeTopicId], now: Date.now() };
+  }
+
   topicForest(): TopicForest {
-    return buildTopicForest(this.deps.getTopics(), this.deps.getTopic());
+    return buildTopicForest(this.listView());
   }
 
   runOwners(): Record<string, string> {
@@ -522,14 +528,15 @@ class TopicsFeatureImpl implements TopicsFeature {
   paintTopics(): void {
     const topics = this.deps.getTopics();
     const activeId = this.deps.getTopic();
+    const view = this.listView();
     const filter = this.ensureTopicFilter();
     this.deps.refreshHistoryReadOnly();
-    const fullForest = buildTopicForest(topics, activeId);
+    const fullForest = buildTopicForest(view);
     const sbTab = this.deps.getSbTab();
     const forest = buildTabForest(fullForest, sbTab);
     const fg = buildTopicFilterGroups(forest, sbTab);
     filter.setGroups(fg.groups);
-    const painted = buildTopicRows(forest, topics, activeId, this.folded, filter.state());
+    const painted = buildTopicRows(forest, view, this.folded, filter.state());
     filter.setCounts(painted.matched, painted.total);
     this.deps.syncReads(topics, activeId);
     const cur = this.topicById(activeId);
@@ -539,7 +546,7 @@ class TopicsFeatureImpl implements TopicsFeature {
       const row = painted.rows[i];
       if (!row) continue;
       const t = row.t;
-      const needs = needsYou(t, activeId);
+      const needs = needsYou(t, view);
       const whatKey = t.stage ? NEEDS_WHAT[t.stage] : undefined;
       h += this.treeRowHtml(row, {
         attr: 'data-topic',

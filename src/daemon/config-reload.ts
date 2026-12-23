@@ -21,7 +21,7 @@ import type { Config, UserConfig } from '../config/schema.js';
  * - live: read wherever it is used, so replacing it is the whole job.
  * - agents: replaced, and conversations running a changed agent are respawned onto it.
  * - restart: built into objects at startup — the platform adapters connect once, with these
- *   credentials — so a change is reported, not applied.
+ *   credentials — so a change is reported, not applied. Fields in LIVE_PLATFORM_FIELDS excepted.
  * - ignore: carries nothing that can change at runtime.
  */
 const RELOAD_KIND = {
@@ -68,6 +68,11 @@ const RELOAD_KIND = {
   projectInstructions: 'live',
 } as const satisfies Record<keyof UserConfig, 'ignore' | 'restart' | 'agents' | 'live'>;
 
+/** Platform fields a running adapter takes without a restart (Daemon.reloadConfig hands them over). */
+const LIVE_PLATFORM_FIELDS = ['decide'] as const;
+
+type Platforms = Config['platforms'];
+
 type LiveSection = { [K in keyof typeof RELOAD_KIND]: (typeof RELOAD_KIND)[K] extends 'live' ? K : never }[keyof typeof RELOAD_KIND];
 
 const LIVE_SECTIONS = (Object.keys(RELOAD_KIND) as Array<keyof typeof RELOAD_KIND>).filter(
@@ -82,6 +87,8 @@ export interface ConfigDiff {
   agentsChanged: string[];
   /** Live sections that changed. */
   sections: LiveSection[];
+  /** Platform fields that changed and apply now, e.g. `platforms.web.decide`. */
+  platformFields: string[];
   /** What changed but only takes effect after a restart, e.g. `platforms.web`. */
   restartNeeded: string[];
 }
@@ -99,18 +106,40 @@ export function diffConfig(live: Config, next: Config): ConfigDiff {
         (!same(before.get(id), after.get(id)) || !same(hostOf(live, before.get(id)), hostOf(next, after.get(id))))
     ),
     sections: LIVE_SECTIONS.filter((k) => !same(live[k], next[k])),
-    restartNeeded: diffKeys(live.platforms, next.platforms).map((id) => `platforms.${id}`),
+    platformFields: changedPlatformFields(live.platforms, next.platforms),
+    restartNeeded: diffKeys(withLiveFields(live.platforms, next.platforms), next.platforms).map((id) => `platforms.${id}`),
   };
 }
 
 export function isEmptyDiff(d: ConfigDiff): boolean {
-  return [d.agentsAdded, d.agentsRemoved, d.agentsChanged, d.sections, d.restartNeeded].every((l) => l.length === 0);
+  return [d.agentsAdded, d.agentsRemoved, d.agentsChanged, d.sections, d.platformFields, d.restartNeeded].every((l) => l.length === 0);
+}
+
+function changedPlatformFields(live: Platforms, next: Platforms): string[] {
+  return Object.keys(live).flatMap((id) => {
+    const a = live[id] as Record<string, unknown>;
+    const b = next[id] as Record<string, unknown> | undefined;
+    if (!b || a.type !== b.type) return [];
+    return LIVE_PLATFORM_FIELDS.filter((f) => !same(a[f], b[f])).map((f) => `platforms.${id}.${f}`);
+  });
+}
+
+/** `live` with the fields a reload applies taken from `next`; everything else as the adapters were built. */
+function withLiveFields(live: Platforms, next: Platforms): Platforms {
+  return Object.fromEntries(
+    Object.entries(live).map(([id, entry]) => {
+      const to = next[id] as Record<string, unknown> | undefined;
+      if (!to || to.type !== entry.type) return [id, entry];
+      const fields = LIVE_PLATFORM_FIELDS.filter((f) => f in to).map((f) => [f, to[f]]);
+      return [id, { ...entry, ...Object.fromEntries(fields) }];
+    })
+  ) as Platforms;
 }
 
 /**
  * Copy everything a reload applies from `next` into the live config. `platforms` is left alone on
- * purpose (see RELOAD_KIND): the live map is what the running adapters were built from, and the
- * IPC server validates `--channel` instance ids against it.
+ * purpose, LIVE_PLATFORM_FIELDS apart (see RELOAD_KIND): the live map is what the running adapters
+ * were built from, and the IPC server validates `--channel` instance ids against it.
  */
 export function applyConfig(live: Config, next: Config): void {
   // Spliced rather than reassigned: the array itself is shared, not just the Config around it.
@@ -119,6 +148,7 @@ export function applyConfig(live: Config, next: Config): void {
     live[k] = next[k];
   };
   for (const k of LIVE_SECTIONS) copy(k);
+  Object.assign(live.platforms, withLiveFields(live.platforms, next.platforms));
 }
 
 /** What the registry did with the conversations that were running a changed or removed agent. */
@@ -146,7 +176,8 @@ export function describeReload(
     d.agentsRemoved.length ? `removed ${d.agentsRemoved.join(', ')}` : '',
   ].filter(Boolean);
   if (agents.length) lines.push(`- agents: ${agents.join('; ')}`);
-  if (d.sections.length) lines.push(`- applied: ${d.sections.join(', ')}`);
+  const applied = [...d.sections, ...d.platformFields];
+  if (applied.length) lines.push(`- applied: ${applied.join(', ')}`);
   // Names only: a value from .env is usually a secret, and this text goes into a chat.
   if (envChanges.length) lines.push(`- .env: ${envChanges.join(', ')}`);
   const moved = [

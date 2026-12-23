@@ -1,5 +1,5 @@
 // Minimal ACP agent over stdio for Web UI e2e tests.
-// Behavior per request is read from $FAKE_MODE: ok | rich | slow | prompt-error | refuse | hang.
+// Behavior per request is read from $FAKE_MODE: ok | rich | slow | prompt-error | permission | refuse | hang.
 import fs from 'node:fs';
 import readline from 'node:readline';
 
@@ -7,6 +7,7 @@ const agentId = process.env.FAKE_AGENT || 'alpha';
 const modeFile = process.env.FAKE_MODE || '';
 const logFile = process.env.FAKE_LOG || '';
 const activePrompts = new Map();
+const waitingPermissions = new Map();
 
 function readMode() {
   if (!modeFile) return 'ok';
@@ -50,6 +51,26 @@ function handlePrompt(msg, mode) {
   }
   if (mode === 'prompt-error') {
     fail(msg.id, 'synthetic prompt failure');
+    return;
+  }
+  if (mode === 'permission') {
+    // Asks to run the prompt as a command, and says which option came back.
+    const requestId = `perm-${msg.id}`;
+    waitingPermissions.set(requestId, { sessionId, promptId: msg.id });
+    send({
+      jsonrpc: '2.0',
+      id: requestId,
+      method: 'session/request_permission',
+      params: {
+        sessionId,
+        toolCall: { toolCallId: 'p1', title: prompt, kind: 'execute', status: 'pending', rawInput: { command: prompt } },
+        options: [
+          { optionId: 'once', name: 'Allow', kind: 'allow_once' },
+          { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+          { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+        ],
+      },
+    });
     return;
   }
   if (mode === 'rich' || mode === 'slow') {
@@ -96,6 +117,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   const mode = readMode();
+  const permission = msg.method ? undefined : waitingPermissions.get(msg.id);
+  if (permission) {
+    waitingPermissions.delete(msg.id);
+    const chosen = msg.result?.outcome?.optionId ?? 'none';
+    emitUpdate(permission.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `permission: ${chosen}` } });
+    reply(permission.promptId, { stopReason: 'end_turn' });
+    return;
+  }
   if (msg.method === 'initialize') {
     reply(msg.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
     return;

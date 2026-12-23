@@ -98,7 +98,8 @@ config.yaml reloaded.
 ```
 
 - Everything except `platforms` takes effect at once. A `platforms` change (a token, a new
-  instance) is reported as needing a daemon restart.
+  instance) is reported as needing a daemon restart. The one exception is the web UI's
+  [`decide`](web-ui.md) list, which applies at once.
 - A changed agent restarts its process on each conversation's next message and resumes the
   session there. A reply already in progress finishes first. An agent whose harness cannot resume a
   session stays on its old definition in conversations that already use it, until `/new`.

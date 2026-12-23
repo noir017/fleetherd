@@ -404,8 +404,10 @@ describe('topics built-in plugin', () => {
 
     expect(h.registry.getActivityBadge('topics')).toBe(1);
 
-    // Selecting t1 clears its needsYou badge
+    // A question waits for its answer with the topic in front too
     h.setActive('t1');
+    expect(h.registry.getActivityBadge('topics')).toBe(1);
+    h.setTopics([makeTopic({ id: 't1', title: 'First', running: true })]);
     expect(h.registry.getActivityBadge('topics')).toBeNull();
     expect(badgeListener).toHaveBeenCalled();
 
@@ -413,7 +415,7 @@ describe('topics built-in plugin', () => {
     const t2 = makeTopic({ id: 't2', title: 'Second', stage: 'failed' });
     h.setTopics([t1, t2]);
     expect(view.element.querySelector('[data-topic="t2"]')).not.toBeNull();
-    expect(h.registry.getActivityBadge('topics')).toBe(1);
+    expect(h.registry.getActivityBadge('topics')).toBe(2);
 
     // Locale change updates placeholders and menu labels
     setLocale('zh-CN');

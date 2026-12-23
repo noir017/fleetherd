@@ -130,6 +130,9 @@ host: 0.0.0.0             # default; 127.0.0.1 keeps it to an SSH tunnel
 port: 8787                # default
 title: Chat               # default; the browser tab's title
 maxTopics: 200            # default (10–2000); oldest unstarred topic is evicted past this
+decide: []                # default [] = off. Up to 6 words that mean "go ahead" (e.g. ["开工"]): a finished
+                          # reply whose last 320 characters ask the person to say/reply one keeps its topic
+                          # under "Needs your decision", with a button per word. /reload applies it
 sso:                      # optional: identity-aware proxy JWT auth (Cloudflare Access / Teleport)
   header: Cf-Access-Jwt-Assertion   # default (Teleport: Teleport-Jwt-Assertion)
   cookie: CF_Authorization          # optional fallback cookie (recommended for WS terminal)

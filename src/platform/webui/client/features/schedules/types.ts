@@ -101,6 +101,8 @@ export interface SchedulesPluginDeps {
   readonly win?: Window;
   readonly now?: () => number;
   readonly unreadOf?: (topic: TopicInfo) => number;
+  /** The topics in front of the person now; the active one when absent. */
+  readonly getOnScreen?: () => readonly string[];
   readonly markAllRead?: (topics: readonly TopicInfo[]) => void | Promise<void>;
   readonly offSince?: (host: string) => number;
   readonly offTitle?: (host: string) => string;

@@ -1865,13 +1865,14 @@ describe('webui page: what needs you, and sub-agent topics', () => {
     if (width < 640) await h.click('.wb-group-head .wb-group-mobile-menu');
     await until('the list is drawn', () => row() !== null);
     expect(seen()).toEqual([]);
-    expect(row()?.querySelector('.topic-badge')?.textContent).toBe('1');
+    const section = (): string | null | undefined => h.doc.querySelector('#topics .wb-topics-grp')?.textContent;
+    expect(section()).toBe('Finished, to read 1');
     expect(row()?.querySelector('.topic-dot')?.className).toBe('topic-dot review');
 
     await h.click(`#topics [data-topic="${A}"]`);
     await until('the reply is reported read', () => seen().length > 0);
     expect(seen()).toEqual([A]);
-    await until('its count is cleared', () => !row()?.querySelector('.topic-badge'));
+    await until('it leaves the section', () => section() !== 'Finished, to read 1');
   });
 
   it.each([

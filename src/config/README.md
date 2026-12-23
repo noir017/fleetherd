@@ -155,7 +155,8 @@ never dropped: after a reload the adapters keep using the old token until a rest
 
 A new top-level section must also be classified in `RELOAD_KIND` (`daemon/config-reload.ts`):
 applied live, or reported as needing a restart. It is a `satisfies Record` over the schema's keys,
-so leaving it out fails to compile. All missing
+so leaving it out fails to compile. A field of a platform entry that applies live, alone among
+`platforms`, is listed in `LIVE_PLATFORM_FIELDS` there. All missing
 variables are collected and thrown as **one** error listing every config path — the
 user fixes everything in one pass. Keep that aggregate style; it matches the zod error
 report.

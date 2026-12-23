@@ -57,6 +57,30 @@ export interface TopicAgentDisplay {
   readonly harness: string;
 }
 
+/** What a topic list is drawn against. */
+export interface ListView {
+  readonly topics: readonly Topic[];
+  /** The topic the person was last in: its row is marked, and never folded away. */
+  readonly activeTopicId: string;
+  /**
+   * The topics in front of the person at this moment. A result there is being read, so it asks for
+   * nothing; one behind a file or a settings tab, or in a hidden window, is not here.
+   */
+  readonly onScreen: readonly string[];
+  readonly now: number;
+}
+
+/** The three sections of topics that need the person, in the order they are drawn. */
+export type NeedsGroup = 'decide' | 'failed' | 'review';
+
+/** Proposals nobody has touched for days, folded at the end of their section. */
+export interface OlderProposals {
+  readonly count: number;
+  /** The row the fold button is drawn before; the length of the list when it comes last. */
+  readonly at: number;
+  readonly open: boolean;
+}
+
 export interface TopicTree {
   visible: Topic[];
   byId: Record<string, Topic>;
@@ -95,6 +119,7 @@ export interface TreeWalker {
 export interface TopicRowsResult {
   rows: TreeRow[];
   dividers: Record<number, boolean>;
+  older: OlderProposals | null;
   stars: number;
   matched: number;
   total: number;
@@ -139,6 +164,8 @@ export interface TreeRowOpts {
    * `agent` keeps the harness name in front, `empty` stands in for a run with no line at all.
    */
   outcome?: { readonly agent: boolean; readonly empty?: string };
+  /** The row stands in a section that needs the person: its second line says for what, and no unread count is drawn. */
+  needs?: boolean;
 }
 
 export interface FilterBarOption {
