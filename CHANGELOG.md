@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **An answer to a message sent while Claude reports on background work no longer arrives as a
+  background update.** If that answer took more than 30 seconds to begin, the turn had already ended
+  without it. This was a workaround for an adapter bug fixed in 0.97; it is now used with older
+  adapters only.
+- **An agent that has started working by itself is not stopped as idle.** When a task that ran for more
+  than an hour finished, the agent could be ended just as it began to answer. The same went for
+  **Close idle** and `/reload`. Newer adapters say when the agent starts; the gateway goes by that, and
+  no longer lists it as a background task called "Claude is working".
+- **A subagent Claude sends back to work shows as running with newer adapters too**, on the row it had,
+  also after its agent was started again.
+- **Stopping a background task with a newer adapter leaves no stray "Task stopped by user" message.**
+  The task's own row already says it was stopped.
+
+## [3.104.0] - 2026-12-23
+
 ### Added
 
 - **Hosts can run a newer Claude adapter.** A host uses whatever `claude-agent-acp` is installed on
@@ -23,18 +40,6 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
-- **An answer to a message sent while Claude reports on background work no longer arrives as a
-  background update.** If that answer took more than 30 seconds to begin, the turn had already ended
-  without it. This was a workaround for an adapter bug fixed in 0.97; it is now used with older
-  adapters only.
-- **An agent that has started working by itself is not stopped as idle.** When a task that ran for more
-  than an hour finished, the agent could be ended just as it began to answer. The same went for
-  **Close idle** and `/reload`. Newer adapters say when the agent starts; the gateway goes by that, and
-  no longer lists it as a background task called "Claude is working".
-- **A subagent Claude sends back to work shows as running with newer adapters too**, on the row it had,
-  also after its agent was started again.
-- **Stopping a background task with a newer adapter leaves no stray "Task stopped by user" message.**
-  The task's own row already says it was stopped.
 - **A message with many attachments no longer cuts the connection to a newer Claude adapter.** Pictures
   and files could add up to 47 MB in one message, and newer versions close the connection at 32 MB, so
   the turn failed. Text, pictures and files now share a limit of 22 MB; what does not fit is still
