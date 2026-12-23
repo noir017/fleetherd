@@ -9,7 +9,7 @@ import type { ConversationRef } from '../core/conversation.js';
 import type { FilesTarget } from '../platform/workbench.js';
 import { MAX_EDIT_BYTES, buildFilesPanel, lineEndings, parseDirGitStatus, type FilesMachine } from './file-panel.js';
 import type { Workspace } from './workspace.js';
-import { WorkspaceConflictError, localWorkspace } from './workspace.js';
+import { WorkspaceConflictError, WorkspaceReplaceError, localWorkspace } from './workspace.js';
 
 describe('lineEndings', () => {
   it('is silent for a file whose endings a save will keep', () => {
@@ -948,7 +948,6 @@ describe('buildFilesPanel aimed at a machine', () => {
       id: 'local',
       label: 'local',
       up: true,
-      maxUpload: 25 << 20,
       roots: [
         { path: projects, kind: 'agent', label: 'cc, cx' },
         { path: path.join(app, 'src'), kind: 'topic', label: 'Fix the app' },
@@ -962,7 +961,6 @@ describe('buildFilesPanel aimed at a machine', () => {
       id: 'devbox',
       label: 'gpu',
       up: false,
-      maxUpload: 25 << 20,
       roots: [{ path: '/home/me/projects/app', kind: 'agent', label: 'oc' }],
     });
     expect(asked.filter((a) => a[0] !== 'printenv')).toEqual([]);
@@ -1038,14 +1036,18 @@ describe('buildFilesPanel moving files in and out', () => {
     expect(fs.readdirSync(work).sort()).toEqual(['dir', 'full']);
   });
 
-  it("holds an upload to what the machine's own write takes, and lists that limit", async () => {
-    const p = panel(() => ({ ...localWorkspace(base), maxWriteBytes: 10 }));
-    expect(await p.upload(at, path.join(work, 'a'), Buffer.alloc(11), {})).toMatchObject({ ok: false, error: /at most/ });
-    expect((await p.upload(at, path.join(work, 'a'), Buffer.alloc(10), {})).ok).toBe(true);
-    const small = await p.hosts([]);
-    expect(small.ok && small.hosts[0]?.maxUpload).toBe(10);
-    const plain = await panel().hosts([]);
-    expect(plain.ok && plain.hosts[0]?.maxUpload).toBe(LIMIT);
+  it('names the one limit, and passes on that a file this large cannot replace one', async () => {
+    expect(await panel().hosts([])).toMatchObject({ ok: true, maxUpload: LIMIT });
+    const p = panel(() => ({
+      ...localWorkspace(base),
+      writeFile: async () => Promise.reject(new WorkspaceReplaceError('it is there, and this is too large to replace it', 10)),
+    }));
+    expect(await p.upload(at, path.join(work, 'a'), Buffer.alloc(11), { overwrite: true })).toEqual({
+      ok: false,
+      replaceLimit: 10,
+      error: 'it is there, and this is too large to replace it',
+    });
+    expect(logs).toEqual([]);
   });
 
   it('hands out a file in pieces, by name and size, and nothing that is not one inside the roots', async () => {

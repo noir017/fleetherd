@@ -2317,10 +2317,17 @@ directory owns the page, the routes and the bookmarks (`bookmarks.ts`). The deci
 - **An upload is a write that expects nothing there.** The body is the file's raw bytes, one file per
   request, written with `Workspace.writeFile` `{missing: true}`; a taken name is a 409 the page puts
   to the person as replace / keep both / skip, and only "replace" sends `overwrite=1`. The limit is
-  `attachments.maxDownloadBytes`, checked against `Content-Length` first and again while reading; a
-  host takes 8 MiB (`EDIT_WRITE_MAX`), because its write is one frame of the link and a larger one
-  would need a new helper on every host. The page learns each machine's limit from `hosts`
-  (`maxUpload`) and refuses a larger file without sending it.
+  `attachments.maxDownloadBytes`, checked against `Content-Length` first and again while reading;
+  the page learns it from `hosts` (`maxUpload`) and refuses a larger file without sending it.
+- **On a host, more than one frame goes in pieces.** Up to 8 MiB (`EDIT_WRITE_MAX`) an upload is the
+  same checked write as a save. A larger one is written 1 MiB at a time to a hidden
+  `.fleetherd-upload-<uuid>` beside its place, its size checked, and renamed into place — a rename
+  the helper refuses where something is, which is the "nothing there" check (`writeInPieces` in
+  `daemon/workspace.ts`). Each piece has 30 s. Whatever fails, the hidden file is deleted, once the
+  host answers again if the link was down, and a deletion that fails is logged; only a gateway that
+  dies in the middle leaves it behind. These operations neither follow a link nor keep a mode, so
+  they never replace a file: that is refused with `replaceLimit`, and the page says to delete the old
+  one or keep both.
 - **A download is never rendered under this origin.** Always `attachment`, `application/octet-stream`,
   `nosniff` and a CSP that allows nothing, whatever the file is: it is a file an agent may have
   written. It is streamed in pieces (`Workspace.readPieces`), and one that shrinks on the way breaks
@@ -2343,10 +2350,10 @@ so a page older than the config has no button to press):
 - Every route below but `hosts` and `bookmarks` takes exactly one of `topic=<id>` or `host=<id>`
   (query string for a GET, body field for a POST); both or neither is a 400.
 - `GET /api/files/hosts` — the machines with something reachable, each `{id, label, up, roots}`,
-  roots deduplicated by path and labelled with the agents or topic titles working there, and
-  `maxUpload`, the largest file it takes. A host the
-  gateway's probe has marked offline is listed with its directories as configured, and not asked;
-  one that does not answer within a few seconds likewise.
+  roots deduplicated by path and labelled with the agents or topic titles working there — and
+  `maxUpload`, the largest file an upload may be. A host the gateway's probe has marked offline is
+  listed with its directories as configured, and not asked; one that does not answer within a few
+  seconds likewise.
 - `GET /api/files/list?(topic|host)=&path=` — entries, plus `host`, `root` (the outermost root it
   sits under) and `parent` while that is still reachable **for the same selector**: a topic's
   listing ends at the topic's reach, so going above a topic's directory means asking by `host`. A

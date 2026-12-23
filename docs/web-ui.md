@@ -809,7 +809,8 @@ had open, and the directories you visited lately, in the browser.
   about, for that file or for all the rest: replace it, keep both (`report (1).pdf`), or skip it.
   Progress shows above the tree, where it can be stopped, and a file that was refused is named with
   the reason. **Download** is one file at a time, never a folder. Either way a file is at most
-  25 MiB, and an upload to a host under `hosts:` at most 8 MiB.
+  25 MiB, on every machine. On a host under `hosts:`, a file over 8 MiB cannot replace one that is
+  there: delete the old one first, or keep both.
 - **Search** finds file names under the current location — with `git ls-files` inside a
   repository, by a bounded walk elsewhere.
 - **Open in terminal**, with the [terminal](#terminal) on as well and a topic open, opens a new tab

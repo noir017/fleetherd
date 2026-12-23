@@ -39,7 +39,7 @@ function setup(o: {
     send,
     t: (key, vars) => (vars ? `${key} ${JSON.stringify(vars)}` : key),
     errorText: (res) => String(res.body.error),
-    limitOf: () => o.limit,
+    limit: () => o.limit,
     ask: async (q) => {
       questions.push(q);
       return answers.shift() ?? null;
@@ -119,6 +119,12 @@ describe('uploading into a folder', () => {
     await h.upload(['image.jpg', 1], ['image.jpg', 2], ['image.jpg', 3]);
     expect(h.questions).toEqual([]);
     expect(h.sent.map((f) => f.name)).toEqual(['image.jpg', 'image (1).jpg', 'image (2).jpg']);
+  });
+
+  it('says that a file this large cannot replace one, when that is why it was refused', async () => {
+    const h = setup({ there: [['a.bin', false]], answers: [one('overwrite')] });
+    h.send.mockResolvedValueOnce({ status: 400, body: { ok: false, error: 'in English', replaceLimit: 8 << 20 } as never });
+    expect((await h.upload(['a.bin', 5])).failed).toEqual([{ name: 'a.bin', reason: 'files.uploadNoReplace {"max":"8 MB"}' }]);
   });
 
   it('does not send a file over the limit, says so, and goes on past one that failed', async () => {

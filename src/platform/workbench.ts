@@ -619,11 +619,10 @@ export interface FilesPanelHost {
   label: string;
   up: boolean;
   roots: FilesPanelRoot[];
-  /** The largest file an upload to it may be, in bytes. */
-  maxUpload?: number;
 }
 
-export type FilesPanelHostsResult = { ok: true; hosts: FilesPanelHost[] } | FilesPanelError;
+/** `maxUpload`: the largest file an upload may be, in bytes. */
+export type FilesPanelHostsResult = { ok: true; hosts: FilesPanelHost[]; maxUpload?: number } | FilesPanelError;
 
 export interface FilesPanelBookmark {
   host: string;
@@ -677,7 +676,11 @@ export type FilesPanelCreateResult = { ok: true; path: string; dir: boolean } | 
 export type FilesPanelRenameResult = { ok: true; path: string } | FilesPanelError;
 /** `notEmpty`: a directory that still holds something, which the page words itself. */
 export type FilesPanelRemoveResult = { ok: true; removed: boolean } | (FilesPanelError & { notEmpty?: true });
-export type FilesPanelUploadResult = { ok: true; path: string; size: number } | FilesPanelConflict | FilesPanelError;
+/** `replaceLimit`: a file is there, and one of more than these bytes cannot replace it on that machine. */
+export type FilesPanelUploadResult =
+  | { ok: true; path: string; size: number }
+  | FilesPanelConflict
+  | (FilesPanelError & { replaceLimit?: number });
 /** `body` opens nothing until it is read, yields exactly `size` bytes, and throws when it cannot. */
 export type FilesPanelDownloadResult = { ok: true; name: string; size: number; body: AsyncIterable<Uint8Array> } | FilesPanelError;
 
@@ -717,7 +720,7 @@ export interface FilesPanel {
   create(target: FilesTarget, path: string, dir: boolean): Promise<FilesPanelCreateResult>;
   rename(target: FilesTarget, from: string, to: string): Promise<FilesPanelRenameResult>;
   remove(target: FilesTarget, path: string): Promise<FilesPanelRemoveResult>;
-  /** The largest upload or download anywhere; a machine may take less (`FilesPanelHost.maxUpload`). */
+  /** The largest upload or download. */
   readonly maxTransferBytes: number;
   /** A file from the person's device. One already there is a conflict, unless they chose to `overwrite` it. */
   upload(target: FilesTarget, path: string, data: Uint8Array, opts: { overwrite?: boolean }): Promise<FilesPanelUploadResult>;

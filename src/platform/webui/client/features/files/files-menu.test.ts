@@ -11,9 +11,10 @@ const README = `${REPO}/README.md`;
 const HOSTS = {
   ok: true,
   hosts: [
-    { id: 'local', label: 'gateway', up: true, maxUpload: 10, roots: [{ path: '/workspace', kind: 'agent', label: 'main' }] },
+    { id: 'local', label: 'gateway', up: true, roots: [{ path: '/workspace', kind: 'agent', label: 'main' }] },
     { id: 'myhost', label: 'build box', up: true, roots: [{ path: '/srv', kind: 'agent', label: 'box' }] },
   ],
+  maxUpload: 10,
 };
 
 /** The daemon's bookmarks, changed by operation like the real ones. */
@@ -311,7 +312,7 @@ describe('uploading from the menu', () => {
     await h.confirm();
     expect(sent).toEqual([`/api/files/upload?host=local&path=${encodeURIComponent(`${REPO}/src/a.ts`)}&overwrite=1`]);
     expect(h.notice()).toContain('Uploaded 1 file to src');
-    expect(h.notice()).toContain('big.txt (11 B, and this machine takes 10 B at most)');
+    expect(h.notice()).toContain('big.txt (11 B, over the 10 B limit)');
     expect(h.root.querySelector('.fh-files-upload')!.childElementCount).toBe(0);
   });
 

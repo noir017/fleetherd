@@ -255,7 +255,7 @@ class FilesTool {
       send: this.deps.upload ?? xhrUpload,
       t,
       errorText: (res) => fileErrorMessage(this.ctx, res, res.body),
-      limitOf: (host) => this.store.hostInfo(host)?.maxUpload,
+      limit: () => this.store.maxUpload,
       ask: (q) => askSameName(q, { t, overlays: this.deps.overlays, doc: this._doc }),
       onChange: () => this._paintUpload(),
       onEnd: (summary) => this._uploadEnded(summary),

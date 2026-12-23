@@ -50,8 +50,8 @@ export interface UploaderOptions {
   readonly send: UploadTransport;
   readonly t: T;
   readonly errorText: (res: FilesHttpResult) => string;
-  /** The largest file this machine takes, when it is known. */
-  readonly limitOf: (host: string) => number | undefined;
+  /** The largest file the daemon takes, once it is known. */
+  readonly limit: () => number | undefined;
   /** Null: the person closed the question, and with it the upload. */
   readonly ask: (q: SameNameQuestion) => Promise<SameNameAnswer | null>;
   readonly onChange: () => void;
@@ -183,7 +183,7 @@ export class Uploader implements Disposable {
   private async _plan(run: Run): Promise<Planned[]> {
     const plan: Planned[] = [];
     const mine = new Set<string>();
-    const limit = this.o.limitOf(run.batch.host);
+    const limit = this.o.limit();
     const fits = run.batch.files.filter((f) => {
       if (limit === undefined || f.size <= limit) return true;
       run.failed.push({ name: f.name, reason: this.o.t('files.uploadTooBig', { size: sizeText(f.size), max: sizeText(limit) }) });
@@ -248,7 +248,7 @@ export class Uploader implements Disposable {
         return;
       }
       if (res.status !== 409) {
-        run.failed.push({ name: p.name, reason: this.o.errorText(res) });
+        run.failed.push({ name: p.name, reason: this._refusal(res) });
         return;
       }
       // Something took the name since the folder was listed.
@@ -256,6 +256,11 @@ export class Uploader implements Disposable {
       if (!(await this._settle(run, p, 0)) || this._cancelled) return;
       run.taken.set(p.name, false);
     }
+  }
+
+  private _refusal(res: FilesHttpResult): string {
+    const max = res.body.replaceLimit;
+    return typeof max === 'number' ? this.o.t('files.uploadNoReplace', { max: sizeText(max) }) : this.o.errorText(res);
   }
 
   private async _post(

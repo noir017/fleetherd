@@ -39,8 +39,7 @@
  * ── In and out ──────────────────────────────────────────────────────────────
  * An upload is the same checked write with other bytes: `missing: true`, so a file already there is
  * a conflict, and `force` only when the person answered it with "overwrite". It is held whole while
- * it is written, up to `maxTransferBytes` — less on a remote host, whose write is one frame
- * (`Workspace.maxWriteBytes`). A download is read a piece at a time as it is sent.
+ * it is written, up to `maxTransferBytes`. A download is read a piece at a time as it is sent.
  */
 import { createHash } from 'node:crypto';
 
@@ -79,7 +78,7 @@ import {
   type Located,
   type Reach,
 } from './file-reach.js';
-import { WorkspaceConflictError, type Workspace } from './workspace.js';
+import { WorkspaceConflictError, WorkspaceReplaceError, type Workspace } from './workspace.js';
 
 export type { FilesMachine } from './file-reach.js';
 
@@ -176,8 +175,7 @@ export function buildFilesPanel(opts: FilesPanelOptions): FilesPanel {
   return {
     hosts: async (topics) => {
       const r = await panelHosts(env, topics);
-      if (!r.ok) return r;
-      return { ok: true, hosts: r.hosts.map((h) => ({ ...h, maxUpload: uploadLimit(env, opts.machine?.(h.id)) })) };
+      return r.ok ? { ...r, maxUpload: env.maxTransferBytes } : r;
     },
     list: (t, p) => panelList(env, t, p),
     read: (t, p, o) => panelRead(env, t, p, o),
@@ -579,10 +577,6 @@ async function panelRemove(env: PanelEnv, target: FilesTarget, input: string): P
   }
 }
 
-function uploadLimit(env: PanelEnv, ws: Workspace | undefined): number {
-  return Math.min(env.maxTransferBytes, ws?.maxWriteBytes ?? Infinity);
-}
-
 async function panelUpload(
   env: PanelEnv,
   target: FilesTarget,
@@ -592,14 +586,14 @@ async function panelUpload(
 ): Promise<FilesPanelUploadResult> {
   try {
     const { ws, at } = await aim(env, target, input);
-    const limit = uploadLimit(env, ws);
-    if (data.length > limit) {
-      throw new FilesRefusal(`that is ${byteText(data.length)}; an upload to ${ws.host} takes at most ${byteText(limit)}`);
+    if (data.length > env.maxTransferBytes) {
+      throw new FilesRefusal(`that is ${byteText(data.length)}; an upload is at most ${byteText(env.maxTransferBytes)}`);
     }
     const out = await ws.writeFile(at.abs, data, o.overwrite ? { force: true } : { missing: true });
     logWrite(env, ws, 'uploaded', at, ` (${data.length} bytes${o.overwrite ? ', overwriting' : ''})`);
     return { ok: true, path: at.abs, size: out.size };
   } catch (e) {
+    if (e instanceof WorkspaceReplaceError) return { ok: false, replaceLimit: e.limit, error: e.message };
     if (!(e instanceof WorkspaceConflictError)) return fail(e);
     return {
       ok: false,

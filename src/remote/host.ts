@@ -413,19 +413,26 @@ export class RemoteHost extends EventEmitter {
   /**
    * With `atomic`, the file is replaced in one step (remote/ops.go opWriteFileAtomic): for a file
    * an agent may be reading as it changes. That takes a single frame, so it is for small files only.
+   * With `append`, `data` goes at its end. `timeoutMs` bounds each frame.
    */
-  async writeFile(path: string, data: Uint8Array, mode?: number, opts: { atomic?: boolean } = {}): Promise<void> {
+  async writeFile(
+    path: string,
+    data: Uint8Array,
+    mode?: number,
+    opts: { atomic?: boolean; append?: boolean; timeoutMs?: number } = {}
+  ): Promise<void> {
+    const { append = false, timeoutMs } = opts;
     if (opts.atomic) {
       if (data.length > FILE_CHUNK) throw new Error(`an atomic write takes one frame: ${data.length} bytes is over ${FILE_CHUNK}`);
-      await this.rpc('writeFile', { path, mode, atomic: true }, data);
+      await this.rpc('writeFile', { path, mode, atomic: true }, data, { timeoutMs });
       return;
     }
     if (data.length === 0) {
-      await this.rpc('writeFile', { path, mode }, data);
+      await this.rpc('writeFile', { path, mode, append }, data, { timeoutMs });
       return;
     }
     for (let off = 0; off < data.length; off += FILE_CHUNK) {
-      await this.rpc('writeFile', { path, mode, append: off > 0 }, data.subarray(off, off + FILE_CHUNK));
+      await this.rpc('writeFile', { path, mode, append: append || off > 0 }, data.subarray(off, off + FILE_CHUNK), { timeoutMs });
     }
   }
 

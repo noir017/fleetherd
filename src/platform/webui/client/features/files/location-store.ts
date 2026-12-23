@@ -106,6 +106,7 @@ export class FilesLocationStore implements Disposable {
   private readonly _topicCwds = new Map<string, TopicCwd>();
   private readonly _completions = new Map<string, { at: number; dirs: string[] }>();
   private _hosts: FilesPanelHost[] = [];
+  private _maxUpload: number | undefined;
   private _bookmarks: FilesPanelBookmark[] = [];
   private _host = '';
   private _dir = '';
@@ -145,6 +146,9 @@ export class FilesLocationStore implements Disposable {
   }
   get hosts(): readonly FilesPanelHost[] {
     return this._hosts;
+  }
+  get maxUpload(): number | undefined {
+    return this._maxUpload;
   }
   get bookmarks(): readonly FilesPanelBookmark[] {
     return this._bookmarks;
@@ -215,6 +219,7 @@ export class FilesLocationStore implements Disposable {
       const res = await this.deps.http.get('hosts', {});
       if (this._disposed || !res.ok) return;
       this._hosts = Array.isArray(res.body.hosts) ? (res.body.hosts as FilesPanelHost[]) : [];
+      this._maxUpload = typeof res.body.maxUpload === 'number' ? res.body.maxUpload : undefined;
       this._fire();
     } catch {
       // The machine list is a convenience; the window still works on the topic's machine.
