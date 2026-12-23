@@ -12,9 +12,15 @@ import { ASYNC_TASKS_CAPABILITY } from '../acp-async-tasks.js';
 import type { HarnessProfile, SkillHome } from './profile.js';
 import type { CompactionTokens } from '../../types.js';
 
-/** Resolve the bundled `@agentclientprotocol/claude-agent-acp` entry script. Throws if node_modules is incomplete. */
-export function resolveClaudeAdapterEntry(): string {
-  return createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/dist/index.js');
+/** The entry script of the `@agentclientprotocol/claude-agent-acp` installed beside `from`. Throws if node_modules is incomplete. */
+export function resolveClaudeAdapterEntry(from: string = import.meta.url): string {
+  // Through `bin`, not a path inside `dist/`: 0.103.0 on, the package exports only its root and package.json.
+  const require = createRequire(from);
+  const manifest = require.resolve('@agentclientprotocol/claude-agent-acp/package.json');
+  const { bin } = require(manifest) as { bin?: Record<string, string> };
+  const entry = bin?.['claude-agent-acp'];
+  if (!entry) throw new Error(`${manifest} names no claude-agent-acp command`);
+  return path.join(path.dirname(manifest), entry);
 }
 
 /**
@@ -127,7 +133,7 @@ export const claudeProfile: HarnessProfile = {
   supportsTruncatedFork: true,
   doctor: {
     command: () => 'claude-agent-acp',
-    checkLocal: () => adapterResolves(resolveClaudeAdapterEntry),
+    checkLocal: () => adapterResolves(() => resolveClaudeAdapterEntry()),
     authNote: (def, locale) => {
       const hasKey = Boolean(def.env?.ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY);
       return hasKey ? tCli(locale, 'doctor.auth.apiKey') : tCli(locale, 'doctor.auth.claudeLogin');
