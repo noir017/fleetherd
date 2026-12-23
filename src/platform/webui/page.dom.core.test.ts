@@ -772,6 +772,15 @@ describe('webui page: topics', () => {
     expect(h.el('topics').querySelectorAll('.topic-dir')).toHaveLength(1);
   });
 
+  it('counts a compaction in the topic on screen as nothing read, so the reply after it is still badged', async () => {
+    const h = await open({ url: 'http://localhost:8787/?t=a1b2c3d4' });
+    await h.emit(sync('a1b2c3d4', [message('w1', '<p>an answer</p>')], ['a1b2c3d4', 'b2c3d4e5']));
+    await h.emit({ t: 'msg', topic: 'a1b2c3d4', msg: { ...message('w2', '<p>Context compacted</p>'), kind: 'compaction' } });
+    expect(h.doc.querySelector('.m.compaction')?.textContent).toContain('Context compacted');
+    const reads = JSON.parse(h.window.localStorage.getItem('aa_reads') || '{}') as Record<string, number>;
+    expect(reads['a1b2c3d4']).toBe(1);
+  });
+
   it('badges unread messages on a topic that is not the one being read', async () => {    const h = await open({ url: 'http://localhost:8787/?t=a1b2c3d4' });
     await h.emit(sync('a1b2c3d4', [], ['a1b2c3d4', 'b2c3d4e5']));
     expect(h.doc.querySelector('.topic-badge')).toBeNull();

@@ -235,6 +235,38 @@ describe('follow-up rendering (background work reporting after the turn)', () =>
     expect(h.events).not.toContain('typing on');
   });
 
+  // claude-agent-acp 0.101.0 and later compact a session left idle on their own: no turn, no prompt of
+  // the person's, and nothing for them to answer.
+  it('shows an idle compaction as one line and nothing else: no reply, no run, no mark of where it compacts', async () => {
+    const h = rig();
+    h.reg.route(inbound('hello', 'm1'));
+    await drain();
+    h.sent.length = 0;
+    h.events.length = 0;
+    const compactAt: unknown[] = [];
+    (h.reg as unknown as { status: { compacted(id: string, tokens: number): void } }).status.compacted = (_id, tokens) =>
+      void compactAt.push(tokens);
+
+    const handlers = h.sink().handlers();
+    handlers.onCompaction?.({ id: 'c1', status: 'in_progress' });
+    handlers.onCompaction?.({ id: 'c1', status: 'completed' });
+    handlers.onCompaction?.({ id: 'c1', status: 'completed', tokens: { before: 260_022, after: 2533, trigger: 'idle' } });
+    handlers.onUsage?.({ used: 2533, size: 1_000_000 });
+    h.sink().close();
+    await drain();
+
+    expect(h.sent).toHaveLength(1);
+    expect([...h.bodies.values()].at(-1)).toBe(
+      'Context compacted while idle: 260k → 3k; what came earlier is kept only as a summary'
+    );
+    expect(h.events).toEqual([]);
+    expect(compactAt).toEqual([]);
+
+    // One the context forced is where it compacts, and is kept.
+    h.sink().handlers().onCompaction?.({ id: 'c2', status: 'completed', tokens: { before: 369_000, after: 9000, trigger: 'automatic' } });
+    expect(compactAt).toEqual([369_000]);
+  });
+
   // close() is called by every path that can end a burst (result, new turn, quiet timer, a child
   // going away), so it has to be safe to call twice and safe to call having rendered nothing.
   it('is idempotent and safe with nothing open', async () => {

@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { instructionsHome } from '../../config/instructions.js';
 import { tCli } from '../../core/i18n/cli.js';
+import { airMeta } from '../air-meta.js';
 import { readClaudeQuota } from '../claude-quota-probe.js';
 import { claudeProjectsDir, remoteClaudeProjectsDir } from '../claude-transcript.js';
 import { claudeReferences, resolveClaudeReference } from '../instruction-imports.js';
@@ -71,16 +72,18 @@ export function claudeCompactAt(env: Record<string, string> | undefined, size: n
 }
 
 /**
- * `_meta.contextCompaction` on claude-agent-acp's compaction update: its own extension, not ACP
- * (context-compaction.js, read in 0.81.2; the contract test runs the installed adapter's encoder).
+ * The sizes on claude-agent-acp's compaction update: its own extension, not ACP. `_meta.contextCompaction`
+ * in 0.81, `_meta.jetbrains.air.contextCompaction` from 0.82.0 (context-compaction-meta.js, read in
+ * 0.81.2 and 0.119.2; the contract test runs the installed adapter's encoder).
  */
 export function claudeCompactionTokens(meta: unknown): CompactionTokens | undefined {
-  const c = (meta as { contextCompaction?: Record<string, unknown> } | null | undefined)?.contextCompaction;
+  const c = ((meta as { contextCompaction?: unknown } | null | undefined)?.contextCompaction ??
+    airMeta(meta)?.contextCompaction) as Record<string, unknown> | null | undefined;
   if (typeof c !== 'object' || c === null || !isTokens(c.preTokens)) return undefined;
   return {
     before: c.preTokens,
     ...(isTokens(c.postTokens) ? { after: c.postTokens } : {}),
-    automatic: c.trigger === 'automatic',
+    trigger: c.trigger === 'automatic' || c.trigger === 'idle' ? c.trigger : 'manual',
   };
 }
 

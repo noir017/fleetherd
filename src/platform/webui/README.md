@@ -44,6 +44,7 @@ naming it, and they are all of them:
 |---|---|
 | `index.ts` | The `PlatformAdapter`: capability declaration + the outbound methods |
 | `room.ts` | The conversations — per-topic message rings, subscribers, the hold queue, both directions of traffic. No HTTP. |
+| `unread.ts` | Which messages count as news: unread, and moving the topic up the list. A compaction line does neither. Asked by the room and by the page |
 | `topics.ts` | The topic list and its file. Shaped like `daemon/workdir-usage.ts`. |
 | `bookmarks.ts` | The file window's bookmarks (folders and files) and their file: changed by operation, at most 200, labels that grant nothing |
 | `server.ts` | `node:http`: routes, auth gate, SSE, upload, download, the upgrade gate, shutdown |
@@ -2106,7 +2107,7 @@ second, while creating, deleting, clearing and starring still write at once.
 
 **The topic list travels as what changed** (`topic-rows`, since 2.56.0). It used to be the
 whole list after every message posted anywhere, to every client — 34 KB of JSON at 200 topics,
-2.5 KB gzipped, for one row's `msgCount` and `lastAt` — and since a message always moves those two,
+2.5 KB gzipped, for one row's `msgCount` and `lastAt` — and since a message moves those two,
 the "has it changed" check never once found two lists equal. Now the room keeps the list every
 attached client holds (`sent`) and sends the rows that differ, the ids that went, and the order only
 when the page could not work it out: the page re-sorts by `lastAt` with ties left as they were

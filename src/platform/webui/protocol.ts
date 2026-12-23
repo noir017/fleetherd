@@ -705,7 +705,7 @@ export type WebEvent =
       topics?: Topic[];
       /** The version of `topics` (see the `topics` event); omitted when `topics` is omitted. */
       tv?: number;
-      /** Total messages stored in the room ring (may exceed `messages.length` when windowed). */
+      /** Messages stored in the room ring that count as news (unread.ts); may exceed `messages.length` when windowed. */
       totalCount?: number;
       /** True when older messages exist before `messages[0]` and can be paged via `GET /api/messages`. */
       hasMore?: boolean;

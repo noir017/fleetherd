@@ -585,8 +585,11 @@ export interface ContextCompaction {
 export interface CompactionTokens {
   before: number;
   after?: number;
-  /** The harness did it by itself, so `before` is where it compacts; false for a `/compact`. */
-  automatic: boolean;
+  /**
+   * `automatic`: the context filled up, so `before` is where the harness compacts. `idle`: the harness
+   * did it while nobody was using the session, at whatever size it was. `manual`: a `/compact`.
+   */
+  trigger: 'manual' | 'automatic' | 'idle';
 }
 
 /** Where a goal stands, in claude-agent-acp's words (its GoalSnapshot.status). */

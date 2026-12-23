@@ -431,6 +431,9 @@ class AcpSession implements AgentSession {
   /** Until when (epoch ms) a background task that just ended is waiting on the harness's reply. */
   private wakeBy = 0;
 
+  /** Ends the line of a compaction still reported as running, if the agent goes away during it. */
+  private cancelCompaction: (() => void) | undefined;
+
   /** Mid-turn steering & stop coordination. */
   private joinTurn: ((blocks: ContentBlock[]) => Promise<SteerOutcome>) | undefined;
   private promptSent: Promise<void> | undefined;
@@ -588,6 +591,7 @@ class AcpSession implements AgentSession {
     this.pump = undefined;
     this.disposeRelay?.();
     this.disposeRelay = undefined;
+    this.cancelCompaction?.();
     void this.closeFollowUp('stopped');
     this.promptedYet = false;
     this.clearReplayFence();
@@ -1092,7 +1096,19 @@ class AcpSession implements AgentSession {
   private newTranslationState(handlers: AgentStreamHandlers, inTurn: boolean): TurnState {
     const announced = new Set<string>();
     return {
-      handlers,
+      handlers: {
+        ...handlers,
+        onCompaction: (c) => {
+          this.cancelCompaction =
+            c.status === 'in_progress'
+              ? () => {
+                  this.cancelCompaction = undefined;
+                  handlers.onCompaction?.({ id: c.id, status: 'cancelled' });
+                }
+              : undefined;
+          handlers.onCompaction?.(c);
+        },
+      },
       lastSegment: 'none',
       toolLedger: new Map(),
       toolIndexSeq: 0,

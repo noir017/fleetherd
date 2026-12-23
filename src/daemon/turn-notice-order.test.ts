@@ -207,7 +207,7 @@ describe('mid-turn notices and interactive cards preserve chronological message 
 
   it('counts a compaction as what a /compact had to show', async () => {
     const h = rig(async (t) => {
-      t.onCompaction?.({ id: 'c1', status: 'completed', tokens: { before: 50_000, after: 9000, automatic: false } });
+      t.onCompaction?.({ id: 'c1', status: 'completed', tokens: { before: 50_000, after: 9000, trigger: 'manual' } });
     });
     h.reg.route(inbound('/compact'));
     await sleep(200);

@@ -228,6 +228,26 @@ describe('WebRoom: topics are separate conversations', () => {
     expect(list().find((t) => t.id === topic)?.running).toBe(false);
   });
 
+  it('neither counts a compaction as unread nor moves its topic up the list', () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const { room, topic, seen, list } = attached();
+    room.post(topic, { own: false, html: '<p>an answer</p>' }, 'an answer');
+    vi.setSystemTime(2_000_000);
+    const newer = room.createTopic('something newer').id;
+    vi.setSystemTime(3_000_000);
+    seen.length = 0;
+    const line = room.post(topic, { own: false, html: '<p>Compacting…</p>', kind: 'compaction' }, 'Compacting…');
+    room.revise(topic, line.id, 'Context compacted');
+
+    const row = list().find((t) => t.id === topic);
+    expect(row).toMatchObject({ msgCount: 1, lastAt: 1_000_000, running: false });
+    expect(list().map((t) => t.id)).toEqual([newer, topic]);
+    // The line itself is on the page.
+    expect((seen.find((s) => s.ev.t === 'msg')?.ev as { msg: { kind?: string } }).msg.kind).toBe('compaction');
+    // A page that opens the topic is told the same count, or the next reply would look read already.
+    expect(room.snapshot(topic)?.totalCount).toBe(1);
+  });
+
   it('stamps when a run began, sends it with the row, and clears it when typing stops', () => {
     vi.useFakeTimers({ now: 1_000_000 });
     const { room, topic, seen, list } = attached();
@@ -1199,6 +1219,22 @@ describe('WebRoom: a topic keeps its transcript across a restart', () => {
     room.subscribe(topic, (id, ev) => seen.push({ id, ev }));
     return seen[0]!.ev as Extract<WebEvent, { t: 'sync' }>;
   };
+
+  it('does not turn a compaction unread when it comes back', () => {
+    const file = path.join(dir, 'kept.json');
+    const disk = memory();
+    const before = new WebRoom(instance(), new TopicStore(file));
+    before.useTranscripts(disk);
+    const topic = before.topics.create('compacted while idle').id;
+    before.post(topic, { own: false, html: '<p>an answer</p>' }, 'an answer');
+    before.post(topic, { own: false, html: '<p>Context compacted</p>', kind: 'compaction' }, 'Context compacted');
+    before.dispose();
+
+    const after = new WebRoom(instance(), new TopicStore(file));
+    after.useTranscripts(disk);
+    expect(after.topicList().find((t) => t.id === topic)?.msgCount).toBe(1);
+    expect(syncOf(after, topic).messages).toHaveLength(2);
+  });
 
   it('comes back as the run it was said in, with no buttons, and the room is not stale', () => {
     vi.useFakeTimers({ now: 1_000_000 });
