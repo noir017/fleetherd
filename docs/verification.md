@@ -7,7 +7,7 @@ below was run as written on a 4-vCPU Linux container; the times are from there (
 ## 1. Environment and prerequisites
 
 - **Node 22** (`engines` says `>=22`; CI pins 22) and `npm ci` once.
-- **Go**, a supported release (CI uses the current stable, because the binaries in a release are built
+- **Go**, a supported release (CI pins one exact version, because the binaries in a release are built
   by whatever Go builds them; `remote/go.mod` names only the oldest language version):
   `npm run test:remote`, `npm run build`, `npm run release` and
   `src/remote/remote.integration.test.ts` need it. The integration test *skips itself* without Go; the
@@ -72,7 +72,8 @@ npm run typecheck && npm run lint && \
   (umask 0022; env $(env | grep -oE '^(FLEETHERD|TALKCODE)_[A-Z_]+' | sed 's/^/-u /') npm run test:remote) && \
   npm run build
 test -f dist/webui-assets/manifest.json && test -f dist/webui-assets/licenses.txt
-gh run list --workflow ci.yml --limit 3   # the full suite + coverage, on the pushed commit
+gh run list --workflow ci.yml --limit 3          # the full suite + coverage, on the pushed commit
+gh run list --workflow webui-e2e.yml --limit 3   # the browser tests; red in either holds `:latest` back
 
 Then follow [releasing.md](releasing.md). Docs- and tests-only changes get no release.
 

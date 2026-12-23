@@ -18,7 +18,7 @@ a host set up before 3.0.0).
 
 | # | step | who |
 |---|---|---|
-| 1 | `npm run release -- X.Y.Z --push` → pushes `main` + the tag → `release.yml` publishes a GitHub Release (tarball + `SHA256SUMS`) and calls `image.yml`, which publishes `ghcr.io/noir017/fleetherd:X.Y.Z` and `:latest` | **you** |
+| 1 | `npm run release -- X.Y.Z --push` → pushes `main` + the tag → `release.yml` publishes a GitHub Release (tarball + `SHA256SUMS`) and calls `image.yml`, which publishes `ghcr.io/noir017/fleetherd:X.Y.Z`, then moves `:latest` to it once CI and E2E are green on that commit. Done when the whole `release.yml` run is green | **you** |
 | 2 | in the `uniagent` repo: `gh workflow run bump-fleetherd.yml -f version=X.Y.Z` → multi-arch image to GHCR. The gateway no longer runs there, but the `claude-agent-acp` on that host's `PATH` is the one bundled in this package, so the bump keeps the adapter in step with the gateway's contract tests | **you** |
 | 3 | on the gateway host: `fleetherd update` | **you** (since 2026-12-11) |
 
@@ -34,11 +34,13 @@ a host set up before 3.0.0).
   verification — exercise the changed behaviour first ([verification.md](verification.md)). The
   running daemon you can check only after step 3, in a later turn; until you have, say so plainly
   instead of implying it was checked.
-- **CI does not hold a release back.** The full Vitest suite runs in `ci.yml` (pushes to `main`, and
-  pull requests) and again in `build.yml` (every push, tags included), and the browser tests in
-  `webui-e2e.yml` (pushes that touch the web UI). Testing and releasing are decoupled: neither
-  `npm run release` nor `release.yml` blocks on the full suite (2026-11-20). So look at the last runs
-  on `main` yourself before step 1, and at the tag's afterwards: nothing else will.
+- **CI does not hold a release back; it holds `:latest` back.** The full Vitest suite runs in `ci.yml`
+  (pushes to `main`, and pull requests) and again in `build.yml` (every push, tags included), and the
+  browser tests in `webui-e2e.yml` (pushes that touch the web UI, and every tag). Testing and releasing
+  are decoupled: neither `npm run release` nor the Release and the `X.Y.Z` image wait for them
+  (2026-11-20). `:latest`, which the gateway host pulls, does ([below](#when-latest-stays-back)). So
+  look at the last runs on `main` before step 1: released on a red `main`, a version does not reach the
+  host.
 
 ## Step 1: `npm run release`
 
@@ -54,6 +56,25 @@ a host set up before 3.0.0).
   ```bash
   env $(env | grep -oE '^(FLEETHERD|TALKCODE)_[A-Z_]+' | sed 's/^/-u /') npm run release -- X.Y.Z --push
   ```
+
+### When `:latest` stays back
+
+`image.yml`'s last job, `promote`, waits for `ci.yml` and `webui-e2e.yml` on the released commit, up to
+20 minutes, and moves `:latest` only when the newest run of each succeeded. Red, cancelled or no result
+in time: the job fails, and with it the `release.yml` run; its error names the workflow, its run and the
+version `:latest` stays at. The Release and the `X.Y.Z` image are out either way, and `fleetherd update`
+finds nothing new. Do not go on to steps 2 and 3. Then one of:
+
+- **Fix it and release the next number.** The usual way, a test that had only gone stale included. The
+  tag stays.
+- **It was a flake:** `gh run rerun <run> --failed` on the red run, then the same on the `release.yml`
+  run, which waits for the first.
+- **Force it**, for a red you have read and know is not the product:
+  `gh workflow run image.yml -f version=X.Y.Z -f force_latest=true -f reason='…'`. It rebuilds the image
+  and writes the reason into the run's summary; say so in the report.
+
+Only the newest Release ever moves `:latest`, forced or not, so rebuilding an older version by hand
+never rolls the host back to it. `scripts/latest-gate.mjs` is the check, and run by hand it only reads.
 
 ## Step 3: `fleetherd update`
 
@@ -81,9 +102,11 @@ a host set up before 3.0.0).
   left, taken back — and `[handover] delivered what …`, what it carried over.
 - **A release that changes the host's helper stops every agent there once**, mid-background-work
   included. The helper (`fleetherd-remote`) is installed under a hash of its own bytes, so what counts
-  is the binary, not the source: a diff of `remote/` that comes up empty proves nothing, because CI
-  builds with the current stable Go, and a new compiler changes the bytes with no change to the source
-  (3.96.1). Compare the published binaries once step 1 is done:
+  is the binary, not the source: a diff of `remote/` that comes up empty proves nothing, because a new
+  Go compiler changes the bytes with no change to the source (3.96.1). That is why `ci.yml`, `build.yml`
+  and `release.yml` pin one exact Go version. Upgrading it, for a security fix in Go's standard library
+  say, is a release that changes the helper: move all three together, and treat it as one. Compare the
+  published binaries once step 1 is done:
 
   ```bash
   for v in PREV X.Y.Z; do
@@ -114,5 +137,8 @@ what no agent had yet carried along instead of waited for (3.89.0).
 Report what you did in the order it happened, with the version: that step 3 is under way (what the
 wrapper said was in progress), and how and when it will be checked — or, from the later turn, what
 `status` and the `[handover]` line showed.
+
+One line of it is always **CI / E2E**: green, or red in which test (`gh run view <run> --log-failed`
+names it), and then which version `:latest` is at.
 
 If any of this stops being true, fix it here rather than guessing at the call site.
