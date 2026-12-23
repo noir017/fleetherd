@@ -722,8 +722,8 @@ export function createSteerHandler(opts: {
  * the turn's own, before concluding that its prompt was answered inside that cycle.
  *
  * ── The upstream bug this works around ─────────────────────────────────────────────────────────
- * claude-agent-acp issue #1145 (open as of 2026-09-29; the fix, PR #1185, unmerged; still present
- * in 0.84.0). A background task finishes, and Claude Code starts a cycle of its own to report it
+ * claude-agent-acp issue #1145, fixed in FOLDED_PROMPT_FIXED; a host may still run an older version.
+ * A background task finishes, and Claude Code starts a cycle of its own to report it
  * (`origin: {kind: "task-notification"}`). A prompt sent while that cycle runs is FOLDED into it:
  * Claude Code's transcript records `queue-operation remove, reason: "absorbed_mid_turn"`. The model
  * answers both and the cycle ends with one `result`, which names the prompt in
@@ -735,6 +735,23 @@ export function createSteerHandler(opts: {
  * the watchdog does: a fold declared after the turn already failed as hung is no help.
  */
 export const FOLDED_PROMPT_GRACE_MS = 30_000;
+
+/**
+ * The claude-agent-acp that has both upstream fixes (PR #1233 in 0.87.0, #1185 in 0.97.0). Reproduced
+ * 2026-12-23: 0.81.2 never settles a folded prompt; 0.97.0 and 0.119.2 do, with the cycle's result.
+ */
+const FOLDED_PROMPT_FIXED = [0, 97] as const;
+
+/**
+ * Whether the agent needs no watch for folded prompts. With one that does not, the watch is wrong when
+ * it fires: a prompt queued behind the cycle, whose own reply takes longer than the grace to begin.
+ */
+export function settlesFoldedPrompts(agent: { name?: string; version?: string } | null | undefined): boolean {
+  if (agent?.name !== '@agentclientprotocol/claude-agent-acp') return false;
+  const [major = 0, minor = 0] = (agent.version ?? '').split('.').map(Number);
+  const [fixedMajor, fixedMinor] = FOLDED_PROMPT_FIXED;
+  return major > fixedMajor || (major === fixedMajor && minor >= fixedMinor);
+}
 
 /**
  * Watch one turn for the sign that its prompt was folded into an autonomous cycle and answered

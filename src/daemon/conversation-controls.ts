@@ -66,7 +66,7 @@ import {
 import type { HistoryRewindAnchor, HistoryRewindPlan } from '../history/store.js';
 import { forkRefusal, type ForkPoint } from './acp-fork.js';
 import { NO_FORK } from './acp-side-question.js';
-import { ForkRefused, type AgentSession } from './agent.js';
+import { atWorkUnasked, ForkRefused, type AgentSession } from './agent.js';
 import { resolveAgentCwd } from './agent-common.js';
 import type { ConversationContext, ConversationState } from './conversation-context.js';
 import type { ConversationHistory } from './conversation-history.js';
@@ -444,7 +444,10 @@ export class ConversationControls {
   ): string | undefined {
     if (!opts?.ignoreRewinding && this.rewinding.has(key)) return tMenus(locale, 'rewind_busy_turn', { label });
     if (this.ctx.isBusy(key)) return tMenus(locale, 'rewind_busy_turn', { label });
-    if (this.ctx.agents.peek(key)?.backgroundActive?.()) return tMenus(locale, 'rewind_busy_background', { label });
+    const session = this.ctx.agents.peek(key);
+    // Rewinding ends the process, and the harness's own subagents with it.
+    const subagents = (session?.backgroundTasks?.()?.tasks ?? []).some((t) => t.kind === 'agent');
+    if (subagents || atWorkUnasked(session)) return tMenus(locale, 'rewind_busy_background', { label });
     if (this.ctx.hooks?.hasActiveSubAgents?.(key)) return tMenus(locale, 'rewind_busy_subagents');
     return undefined;
   }
@@ -565,7 +568,7 @@ export class ConversationControls {
     const locale = localeOf(this.ctx.config);
     const busy = (): string | undefined => {
       if (this.ctx.isBusy(key)) return tMenus(locale, 'fork_busy_turn', { label });
-      if (session.backgroundActive?.()) return tMenus(locale, 'fork_busy_background', { label });
+      if (atWorkUnasked(session)) return tMenus(locale, 'fork_busy_background', { label });
       return undefined;
     };
     const now = busy();

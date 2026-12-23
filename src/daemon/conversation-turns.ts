@@ -7,6 +7,7 @@ import { formatLaneTitle } from '../core/lane-title.js';
 import { fallbackTitle } from '../core/title-namer.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { BackgroundTasksView, ConversationId, InboundMessage, PendingQueueItem, ToolEvent } from '../types.js';
+import { atWorkUnasked } from './agent.js';
 import { resolveAgentCwd } from './agent-common.js';
 import type { RespawnCounts } from './config-reload.js';
 import type { ConversationContext, ConversationLane, ConversationState } from './conversation-context.js';
@@ -293,6 +294,10 @@ export class ConversationTurns {
             this.reclaimSession(conversationId, 'ask timed out (1h)');
           }
           if (state?.respawnOnIdle && this.backgroundRunning(conversationId) === 0) {
+            if (atWorkUnasked(ctx.agents.peek(conversationId))) {
+              this.scheduleRespawnCheck(conversationId);
+              return;
+            }
             state.respawnOnIdle = false;
             ctx.agents.dispose(conversationId);
             console.log(`[reload] ${conversationId}: turn over — agent "${state.agentId}" restarts on its new definition with the next message`);
@@ -582,7 +587,7 @@ export class ConversationTurns {
     if (!state.merger.isIdle()) return !this.restartCarriesOn(id, state);
     if (session?.backgroundActive?.() === true) return true;
     if (session?.survivesRestart?.() === true) return false;
-    return (session?.backgroundTasks?.()?.tasks ?? []).some((t) => t.holds);
+    return session?.workingAlone?.() === true || (session?.backgroundTasks?.()?.tasks ?? []).some((t) => t.holds);
   }
 
   /** Whether what a busy conversation is doing crosses a restart, handed over or carried. */
@@ -616,6 +621,8 @@ export class ConversationTurns {
     this.runner.watchSession(agent, id);
     const view = agent.backgroundTasks?.();
     if (view && (view.tasks.length > 0 || view.settled.length > 0)) this.backgroundTasksChanged(id, view);
+    // Taken back for a turn of its own, whose end no task reports (atWorkUnasked).
+    if (this.ctx.conversations.get(id)?.respawnOnIdle) this.scheduleRespawnCheck(id);
   }
 
   private backgroundTasksChanged(id: ConversationId, view: BackgroundTasksView): void {
@@ -648,8 +655,10 @@ export class ConversationTurns {
   private respawnAfterBackground(id: ConversationId): void {
     const state = this.ctx.conversations.get(id);
     if (!state?.respawnOnIdle || !state.merger.isIdle() || this.ctx.hooks?.hasPendingWork?.(id)) return;
-    if (this.backgroundRunning(id) > 0) return;
-    if (this.ctx.agents.peek(id)?.backgroundActive?.()) {
+    const session = this.ctx.agents.peek(id);
+    // A turn taken over that has not begun here yet: its end finishes this (onIdle).
+    if (this.backgroundRunning(id) > 0 || session?.takesOverTurn?.() === true) return;
+    if (atWorkUnasked(session)) {
       this.scheduleRespawnCheck(id);
       return;
     }
@@ -699,6 +708,8 @@ export class ConversationTurns {
     }
     const session = this.ctx.agents.peek(id);
     if (!session) return false;
+    // Answering a task that just ended, say: the clock may have run out while that task was running.
+    if (atWorkUnasked(session)) return false;
     const reclaim = session.reclaimState?.() ?? 'unresumable';
     if (reclaim === 'no-child') return false;
     if (reclaim === 'unresumable') {
@@ -739,6 +750,12 @@ export class ConversationTurns {
       }
       if (!state.merger.isIdle() || this.ctx.hooks?.hasPendingWork?.(id) || this.backgroundRunning(id) > 0) {
         state.respawnOnIdle = true;
+        counts.afterTurn++;
+        continue;
+      }
+      if (atWorkUnasked(session)) {
+        state.respawnOnIdle = true;
+        this.scheduleRespawnCheck(id);
         counts.afterTurn++;
         continue;
       }

@@ -5,6 +5,28 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **An answer to a message sent while Claude reports on background work no longer arrives as a
+  background update.** If that answer took more than 30 seconds to begin, the turn had already ended
+  without it. This was a workaround for an adapter bug fixed in 0.97; it is now used with older
+  adapters only.
+- **An agent that has started working by itself is not stopped as idle.** When a task that ran for more
+  than an hour finished, the agent could be ended just as it began to answer. The same went for
+  **Close idle** and `/reload`, and for an agent whose configuration changed just before an update.
+  Newer adapters say when the agent starts; the gateway goes by that, and no longer shows it as one
+  more background task beside the one it answers.
+- **A subagent set going again shows as running with newer Claude adapters too.** Its row and its card
+  kept the ✓ or ✗ of the run before while it worked. They go back to running, and stay the same ones
+  after its agent was started again.
+- **`/rewind` waits for a subagent that still runs**, as a reload does since 3.105.0: rewinding starts
+  the agent anew, which ended it.
+- **An agent whose configuration changed now does finish what it is on when an update comes.** 3.105.0
+  said so, but the new process dropped what it needed to know while reading what the old one left, so
+  the turn and its subagents were still cut off. Updating from 3.105.0 or 3.105.1 is covered.
+- **Stopping a background task with a newer adapter leaves no stray "Task stopped by user" message.**
+  The task's own row already says it was stopped.
+
 ## [3.105.1] - 2026-12-23
 
 ### Fixed
