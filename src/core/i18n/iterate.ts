@@ -140,7 +140,7 @@ const en = {
     'The project\'s rules: {rules}\n' +
     '{previous}\n' +
     '# How to check\n' +
-    '1. Use the finished thing yourself. If it has an interface, open a browser and click through it as a user would (with playwright-cli if it is there: open, snapshot, click, screenshot, video-start <file>, video-stop; name its sessions `-s={session}` and `-s={session}-phone`, because others on this machine use it too and a shared name mixes the pages). If it is a command, run it. If it is neither, write a small script that walks the real flow from the entry point closest to the user. Reading code and running tests do not count as using it.\n' +
+    '1. Use the finished thing yourself. If it has an interface, open a browser and click through it as a user would (with playwright-cli if it is there: open, snapshot, click, screenshot, video-start <file>, video-stop; at phone width give video-start `--size=390x844`; name its sessions `-s={session}` and `-s={session}-phone`, because others on this machine use it too and a shared name mixes the pages). If it is a command, run it. If it is neither, write a small script that walks the real flow from the entry point closest to the user. Reading code and running tests do not count as using it.\n' +
     '2. Do and see every single thing under "Right when" yourself. Then try what ordinary use brings: the same steps again at phone width (390px) for an interface; for anything that changes state, whether it is still there after a reload or a restart; whether what already worked in the same place still works.\n' +
     '3. Confirm the problem is real and ordinary use reaches it: trace it in from an entry point a user or a caller can touch, and look for something on the way that already stops it. Only when reading does not settle it, run the old code: unpack `git archive {base}` into {evidenceDir}/tmp.\n' +
     '4. Read the whole diff: anything that was not asked for; an existing test whose expectation was loosened to suit the code; a fix that only holds down the symptom at hand, so that another common case still fails or something else breaks. Settle a doubt by doing it, not by writing "might".\n' +
@@ -152,7 +152,7 @@ const en = {
     'Not grounds for sending it back, only for the notes: wording, naming, a nicer way to write it, a problem that was there before and was not asked about, a missing changelog entry or version number (written at release).\n' +
     'If the application will not start or the browser will not connect, so that you cannot use it: give no verdict, and reply with where you are stuck.\n\n' +
     '# Rules\n' +
-    'Do not change files in {checkDir}, commit, or switch branches. Temporary files, a HOME for testing and its settings go in {evidenceDir}/tmp. Start things on a free port with settings of their own, and leave the services this machine is using alone. Before you hand in, stop the processes you started (by pid) and close the browser session.',
+    'Do not change files in {checkDir}, commit, or switch branches. Temporary files, a HOME for testing and its settings go in {evidenceDir}/tmp. Start the application from {checkDir} yourself, with settings of its own; that one is what you check. If its port is taken, use another. Whatever was already running is not it: do not check that, and do not end it. Before you hand in, stop the processes you started (by pid) and close the browser session.',
   'reviewer.handIn':
     '# Evidence, and handing it in\n' +
     'Save the evidence as files directly in {evidenceDir}. For an interface: a recording, plus screenshots of the moments that matter. For a command or a script: the command itself and its full output. Every finding needs its file, opened and looked at by you before you hand it in; a stranger should see the finding from the file alone. A pass without evidence of use is not taken.\n\n' +
@@ -164,9 +164,10 @@ const en = {
     'Notes: one per line, or "none"\n' +
     'EOF\n' +
     '```\n' +
-    'pass, redo or drop. After redo, the agent that fixes it is shown only this text. If the command cannot run, end your reply with a block instead:\n' +
+    'pass, redo or drop. After redo, the agent that fixes it is shown only this text. If the command cannot run, end your reply with a block instead: the command\'s words on the first line inside it, the text under them:\n' +
     '~~~\n' +
-    '```iterate verdict pass\n' +
+    '```\n' +
+    'iterate verdict pass\n' +
     'Reason, Done and Notes, written as above\n' +
     '```\n' +
     '~~~',
@@ -424,7 +425,7 @@ const zhCN: DictOf<typeof en> = {
     '项目规矩：{rules}\n' +
     '{previous}\n' +
     '# 怎么验\n' +
-    '1. 亲手操作成品。有界面就开浏览器像用户那样点（有 playwright-cli 就用它：open、snapshot、click、screenshot、video-start <文件>、video-stop；会话名一律写成 `-s={session}`、`-s={session}-phone`，这台机器上别人也在用它，重名会串页面）；命令就真的跑；两样都没有，就写个小脚本，从离用户最近的入口把真实流程走一遍。读代码、跑测试不算操作。\n' +
+    '1. 亲手操作成品。有界面就开浏览器像用户那样点（有 playwright-cli 就用它：open、snapshot、click、screenshot、video-start <文件>、video-stop；手机宽度录屏加 `--size=390x844`；会话名一律写成 `-s={session}`、`-s={session}-phone`，这台机器上别人也在用它，重名会串页面）；命令就真的跑；两样都没有，就写个小脚本，从离用户最近的入口把真实流程走一遍。读代码、跑测试不算操作。\n' +
     '2. “做成什么样算对”里的每一条都亲手做到、亲眼看到。然后再试平常会遇到的情况：界面在手机宽度（390px）下重做一遍；改了状态的，刷新页面或重启后看还在不在；同一处原来能用的功能还能不能用。\n' +
     '3. 确认问题真的有，而且平常走得到：从用户或调用方碰得到的入口一路查进来，看中间有没有已经挡住它的地方。光看拿不准时再跑旧代码，用 `git archive {base}` 解到 {evidenceDir}/tmp 里。\n' +
     '4. 读完整的 diff：有没有要求之外的改动；原有测试的预期有没有被改松，来迁就代码；是不是只压住了眼前这个症状，换一种常见情况照样错，或者弄坏了别的。有疑点就动手证实，别只写“可能”。\n' +
@@ -436,7 +437,7 @@ const zhCN: DictOf<typeof en> = {
     '这些不退回，写进小毛病：措辞、命名、还能更好的写法、以前就有而要求没提的问题、没写更新日志和版本号（发版时才写）。\n' +
     '应用起不来、浏览器连不上，没法操作时：不要判，直接回复卡在哪。\n\n' +
     '# 规矩\n' +
-    '不改 {checkDir} 里的文件，不提交，不切分支。临时文件、测试用的 HOME 和配置都放 {evidenceDir}/tmp。起应用用空闲的端口和自己的配置，不碰这台机器上正在用的服务。交之前停掉你起的进程（按 pid），关掉浏览器会话。',
+    '不改 {checkDir} 里的文件，不提交，不切分支。临时文件、测试用的 HOME 和配置都放 {evidenceDir}/tmp。应用由你自己从 {checkDir} 启动，用自己的配置，要验的只有这一个。端口被占就换一个；已经在跑的都不是它，别拿来验，也别去结束。交之前停掉你起的进程（按 pid），关掉浏览器会话。',
   'reviewer.handIn':
     '# 证据和交结果\n' +
     '证据直接存成 {evidenceDir} 里的文件。界面：录屏，加上关键画面的截图。命令和脚本：命令本身和完整输出。每一条结论都要有对应的文件，交之前自己打开看过，外人只看文件也能看出结论。没有操作证据的 pass 不收。\n\n' +
@@ -448,9 +449,10 @@ const zhCN: DictOf<typeof en> = {
     '小毛病：每行一条，没有就写“无”\n' +
     'EOF\n' +
     '```\n' +
-    'pass、redo、drop 三选一。判 redo 时，去改的人只看得到这段话。命令跑不了，就在回复最后改写成这样一块：\n' +
+    'pass、redo、drop 三选一。判 redo 时，去改的人只看得到这段话。命令跑不了，就在回复最后放一个代码块，块里第一行写命令的词，下面写正文：\n' +
     '~~~\n' +
-    '```iterate verdict pass\n' +
+    '```\n' +
+    'iterate verdict pass\n' +
     '理由、做过、小毛病，写法同上\n' +
     '```\n' +
     '~~~',
