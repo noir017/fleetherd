@@ -50,8 +50,13 @@ export function renderEvidence(
 export function renderPlaying(id: string, files: readonly EvidenceFile[], state: EvidenceState): TemplateResult {
   const playing = files.filter((f) => state.playing.has(f.file) && inlineVideoType(f.name));
   return html`${playing.map(
-    (f) => html`<video class="it-video" src=${evidenceUrl(id, f)} controls autoplay playsinline preload="metadata" aria-label=${f.name}></video>`,
+    (f) => html`<video class="it-video" src=${evidenceUrl(id, f)} controls autoplay playsinline preload="metadata" aria-label=${f.name} @loadedmetadata=${intoView}></video>`,
   )}`;
+}
+
+/** It opens below the buttons, which on a phone is off the screen, and has its height only now. */
+function intoView(ev: Event): void {
+  (ev.currentTarget as HTMLElement).scrollIntoView({ block: 'nearest' });
 }
 
 /** The proof of a job that was dropped is kept for a while only. */

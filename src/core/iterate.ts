@@ -160,6 +160,8 @@ export interface IterateItem {
   done: string;
   /** Never shown to the worker. */
   verify: string;
+  /** What the person told the worker about it since: the one who decides asked for that too. */
+  added?: string[];
   startedAt: number;
   /** The project's commit the work started from, or was last brought up to. */
   base?: string;
@@ -443,6 +445,8 @@ export type IterateEvent =
       files?: string[];
       dirty?: string[];
       reply?: string;
+      /** One line of what it came to in the end: `reply` begins with whatever it said on the way there. */
+      line?: string;
       /** Why the block the reply ended with was not taken; the reminder quotes it. */
       refused?: string;
     }
@@ -556,7 +560,11 @@ const ON: Handlers = {
     d.it.roles = { ...d.it.roles, ...ev.roles };
   },
   said: (d, ev) => {
-    if (ev.role !== 'main') return said(d, { at: d.now, text: ev.text, role: ev.role });
+    if (ev.role !== 'main') {
+      const { item } = d.it;
+      if (item && ev.role === 'worker') item.added = [...(item.added ?? []), clip(ev.text, ITERATE.wordChars)].slice(-ITERATE.records);
+      return said(d, { at: d.now, text: ev.text, role: ev.role });
+    }
     d.it.lastSaidAt = d.now;
     d.it.talk = d.now;
     // The first thing said after a question is its answer; the main agent reads both and may ask again.
@@ -715,6 +723,8 @@ function takeHandIn(d: Draft, hand: HandIn, evidence: EvidenceFile[]): void {
       if (drafted) {
         setDirection(d, hand.direction!, 'main');
         it.asks = [];
+        // Corrected after what the person said, and nothing left to ask.
+        if (!hand.question) return;
       }
       const ask: IterateAsk = {
         id: ++it.askSeq,
@@ -774,7 +784,7 @@ function heard(d: Draft, ev: Ended): void {
   if (it.talk === undefined || it.talk > at) return;
   delete it.talk;
   if (ev.end.kind === 'failed') it.answered = { at, line: failureLine(ev.end.note), failed: true };
-  else if (ev.end.kind === 'done' && ev.reply?.trim()) it.answered = { at, line: replyLine(ev.reply) ?? '' };
+  else if (ev.end.kind === 'done' && ev.reply?.trim()) it.answered = { at, line: ev.line ?? replyLine(ev.reply) ?? '' };
 }
 
 /** Whether the turn owed was cut short, and with that everything there is to do about its end. */
@@ -1343,7 +1353,7 @@ function read(word: 'next' | 'ask' | 'none', text: string): HandIn | { missing: 
   // The page is last and may hold any heading, so nothing after it is read as a part.
   const f = fieldsOf(text, ['question', 'options', 'direction'], 'direction');
   const question = f.question ?? (f.options === undefined && f.direction === undefined ? text : '');
-  if (!question) return { missing: ['question'] };
+  if (!question && !f.direction) return { missing: ['question'] };
   const options = (f.options ?? '')
     .split('\n')
     .map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)、])\s*/, '').trim())
@@ -1428,13 +1438,14 @@ export function refusalOf(
   if (hand.kind === 'verdict') return verdictRefusal(it, role, hand, ctx);
   if (role !== 'main') return tIterate(locale, 'refuse.role.next');
   if (it.status === 'ended') return tIterate(locale, 'refuse.ended');
-  if (it.status === 'draft') return hand.kind === 'ask' && hand.direction !== undefined ? undefined : tIterate(locale, 'refuse.draft');
+  if (it.status === 'draft') return draftRefusal(it, hand, locale);
   switch (hand.kind) {
     case 'next':
       return it.item ? tIterate(locale, 'refuse.itemOpen', { n: it.item.n }) : undefined;
     case 'none':
       return it.phase === 'choose' ? undefined : tIterate(locale, 'refuse.notAsked');
     case 'ask':
+      if (!hand.question) return noQuestion(locale);
       return it.asks.length >= ITERATE.openAsks ? tIterate(locale, 'refuse.asksFull', { count: it.asks.length }) : undefined;
     default: {
       const _exhaustive: never = hand;
@@ -1442,6 +1453,14 @@ export function refusalOf(
     }
   }
 }
+
+/** Only a page of the main agent's own needs no question with it: any other is the person's to say yes to. */
+function draftRefusal(it: Iteration, hand: HandIn, locale: Locale): string | undefined {
+  if (hand.kind !== 'ask' || hand.direction === undefined) return tIterate(locale, 'refuse.draft');
+  return !hand.question && it.direction.text && it.direction.by === 'person' ? noQuestion(locale) : undefined;
+}
+
+const noQuestion = (locale: Locale): string => tIterate(locale, 'refuse.missing', { fields: 'question', example: 'question' });
 
 function verdictRefusal(
   it: Iteration,
@@ -1570,6 +1589,7 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
     section(t('worker.what'), item.what),
     section(t('worker.evidence'), item.evidence),
     section(t('worker.done'), item.done),
+    added(item, t, 1),
     t('worker.how', { branch: ctx.itemBranch, rules: ctx.rules.length ? t('worker.rules', { files: ctx.rules.join(', ') }) : '' }),
   ]);
   if (kind === 'nudge') return t(`worker.${workerNudge(it.turn?.nudge)}`, { note });
@@ -1577,6 +1597,11 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
   if (kind !== 'conflict' && kind !== 'broken') return task;
   // Taken back off the shelf: a clean conversation, which has not seen the job.
   return item.rework ? joined([task, '---', t(`worker.${kind}`, { note })]) : t(`worker.${kind}`, { note });
+}
+
+/** `item.added` for the checker, who would send it back as unasked for, and for a worker that has not seen the conversation. */
+function added(item: IterateItem, t: Say1, level: number): string {
+  return item.added ? section(t('worker.added'), item.added.map((text) => `- ${text.replace(/\n/g, '\n  ')}`).join('\n'), level) : '';
 }
 
 function workerNudge(why: NudgeWhy | undefined): 'commit' | 'dirty' | 'broke' {
@@ -1591,7 +1616,7 @@ function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, 
     return joined([it.turn?.nudge === 'evidence' ? t('reviewer.evidence') : t('reviewer.verdict'), it.turn?.note ?? '', handIn]);
   }
   const body = t('reviewer.body', {
-    task: joined([section(t('worker.what'), item.what, 2), section(t('worker.evidence'), item.evidence, 2), section(t('worker.done'), item.done, 2)]),
+    task: joined([section(t('worker.what'), item.what, 2), section(t('worker.evidence'), item.evidence, 2), section(t('worker.done'), item.done, 2), added(item, t, 2)]),
     direction: it.direction.text || t('main.directionEmpty'),
     change: joined([`${item.base ?? ''}..${item.commit}`, ctx.change ?? '']),
     verify: item.verify,

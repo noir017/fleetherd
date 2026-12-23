@@ -527,7 +527,8 @@ export class IterateService {
     }
     const since = seen.since ?? this.askedAt(it, role);
     const end = this.endOf(key, seen, since);
-    const at = this.outcomeOf(key, since)?.at;
+    const outcome = this.outcomeOf(key, since);
+    const line = outcome?.kind === 'done' ? outcome.line : undefined;
     const reply = since === undefined ? undefined : this.deps.replySince(key, since);
     const refused = end.kind !== 'stopped' && !seen.handed ? await this.takeBlock(it, role, reply, end.kind === 'failed') : undefined;
     if (end.kind === 'done' && !refused && this.carriesOn(this.deps.store.get(it.id) ?? it, role, key, facts)) {
@@ -535,7 +536,7 @@ export class IterateService {
       this.wake(it.id, SWEEP_MS);
       return false;
     }
-    this.dispatch(it.id, { type: 'ended', role, end, ...(at !== undefined ? { at } : {}), ...(reply ? { reply } : {}), ...(refused ? { refused } : {}), ...facts });
+    this.dispatch(it.id, { type: 'ended', role, end, ...(outcome ? { at: outcome.at } : {}), ...(reply ? { reply } : {}), ...(line ? { line } : {}), ...(refused ? { refused } : {}), ...facts });
     return true;
   }
 

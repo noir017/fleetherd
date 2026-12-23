@@ -261,6 +261,10 @@ describe('the main agent hands in nothing', () => {
     expect(l.it.answered).toEqual({ at, line: 'It loses data.' });
     l.after(MIN).send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'Picked the next one.' });
     expect(l.it.answered).toEqual({ at, line: 'It loses data.' });
+    // The turn's own last word, over what it said on the way there.
+    l.send({ type: 'said', role: 'main', text: 'fix the docs' });
+    l.after(MIN).send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'Now the page.\n\nNoted for the first job.', line: 'Noted for the first job.' });
+    expect(l.it.answered?.line).toBe('Noted for the first job.');
   });
 
   it('has answered nothing when it was stopped or said nothing, and says so when it failed', () => {
@@ -404,6 +408,23 @@ describe('the worker', () => {
     expect(text).toContain(NEXT.kind === 'next' ? NEXT.what : '');
     expect(text).not.toContain('open the page');
     expect(text).toContain('AGENTS.md');
+  });
+});
+
+describe('what the person tells the worker', () => {
+  it('is asked for like the rest of the job: its check hears of it, and so does a worker that starts over', () => {
+    const l = running().picks().prepared().commits();
+    const check = (): string => messageFor(l.it, { role: 'reviewer', kind: 'opening' }, CTX);
+    expect(check()).not.toContain('Added by the person');
+    l.send({ type: 'said', role: 'worker', text: 'and make the header red' });
+    expect(l.it.item?.added).toEqual(['and make the header red']);
+    expect(check()).toContain('Added by the person while it was being done');
+    expect(check()).toContain('- and make the header red');
+    expect(messageFor(l.it, { role: 'worker', kind: 'opening' }, CTX)).toContain('- and make the header red');
+    // To the main agent, or to the checker, it is no part of the job.
+    l.send({ type: 'said', role: 'main', text: 'why this one?' }).send({ type: 'said', role: 'reviewer', text: 'look at the phone too' });
+    expect(l.it.item?.added).toHaveLength(1);
+    expect(l.it.words.map((w) => w.role)).toEqual(['worker', undefined, 'reviewer']);
   });
 });
 
@@ -925,6 +946,30 @@ describe('a draft', () => {
     l.send({ type: 'clear', atOnce: false }).deliver().send({ type: 'handIn', hand: drafts('two?') });
     expect(l.it).toMatchObject({ direction: { text: 'about two?' }, asks: [{ question: 'two?' }] });
     expect(l.it.asks).toHaveLength(1);
+  });
+
+  it('is corrected after what the person said, with nothing left to ask', () => {
+    const page = (question: string): HandIn => ({ kind: 'ask', question, options: [], direction: `about ${question}` });
+    const l = new Loop(fresh({ direction: undefined })).deliver().send({ type: 'handIn', hand: page('who?') }).send({ type: 'ended', role: 'main', end: { kind: 'done' } });
+    l.send({ type: 'said', role: 'main', text: 'only me; the docs first' });
+    const parsed = parseHandIn(['ask'], 'direction:\nFor one person');
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(refusalOf(l.it, 'main', parsed.hand, { evidence: 0, evidenceDir: '' })).toBeUndefined();
+    l.say.length = 0;
+    l.send({ type: 'handIn', hand: parsed.hand });
+    expect(l.it).toMatchObject({ direction: { text: 'For one person', by: 'main' }, asks: [] });
+    expect(l.say).toEqual([]);
+    // Over a page of the person's own, and once it runs, what is suggested is put to them with a question.
+    l.send({ type: 'direction', text: 'Mine.' });
+    expect(refusalOf(l.it, 'main', parsed.hand, { evidence: 0, evidenceDir: '' })).toContain('question');
+    l.send({ type: 'start' });
+    expect(refusalOf(l.it, 'main', parsed.hand, { evidence: 0, evidenceDir: '' })).toContain('question');
+  });
+
+  it('is told that it changes nothing itself, and what to do with what the person says', () => {
+    const text = messageFor(new Loop(fresh({ direction: undefined })).it, { role: 'main', kind: 'draft' }, CTX);
+    expect(text).toContain('You do not change the project');
+    expect(text).toContain('hand the whole page in again');
   });
 
   it('is not started again after /stop, until /clear asks for it', () => {

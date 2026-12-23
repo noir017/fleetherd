@@ -52,6 +52,7 @@ The rest is under **More settings**, and can be changed at any time on the itera
 **Direction**. If you left it empty, the main agent reads the project now and the draft appears there. In
 its topic it also lists the commands the project checks itself with; copy the ones you want into
 **Settings**. Read the direction, change what is off, and press **Start**: no job is picked before that.
+You can also say in the main topic what is wrong with the draft, and it hands the page in again.
 If no draft comes, the main topic says why; write the page yourself, or send `/clear` there to have it
 tried again.
 
@@ -150,8 +151,9 @@ An agent anywhere on the gateway can look too, with `fleetherd iterate list` and
 | the main agent to forget a muddle | **Clear the main agent's conversation**: it writes up its status page first. `/clear` in its topic clears at once |
 
 While you talk with the main agent, its conversation is left alone: the next round begins when you have
-been quiet for half an hour. What you write to the worker or the reviewer is passed on to the main agent
-next round, but does not change what counts: the commit, and the verdict.
+been quiet for half an hour. What you write to the worker while it is at a job is part of that job, and
+its check is told of it. The main agent hears next round what you wrote to either of the other two. What
+counts stays the same: the commit, and the verdict.
 
 The status page is the main agent's memory from one round to the next, one page at most. You can edit it
 as well.

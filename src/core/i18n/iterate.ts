@@ -44,7 +44,7 @@ const en = {
     'verify: how to check it, as commands or steps. The agent doing the job is not shown this part\n' +
     'EOF\n' +
     '```\n' +
-    'A question. Someone who read none of this must be able to answer it; options may be left out:\n' +
+    'A question, at any time, also once a job is handed out. Someone who read none of this must be able to answer it; options may be left out:\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
     'question: the question, and what you suggest\n' +
@@ -81,12 +81,15 @@ const en = {
     'Hand it in:\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
-    'question: what you are least sure of\n' +
+    'question: what you are least sure of; leave this line out when there is nothing\n' +
     'direction:\n' +
     'the whole page\n' +
     'EOF\n' +
     '```\n' +
     'If you cannot run that command, end your reply with a ```iterate ask block holding the same text.\n\n' +
+    'You do not change the project: another agent does that once this has started, and what you edit in {mainDir} is cleared away. When the person talks to you here:\n' +
+    '- something they want done goes on the status page, to be handed out after the start; tell them so\n' +
+    '- something that changes this page: hand the whole page in again, corrected\n\n' +
     'Also say in your reply which commands the project checks itself with (types, lint, tests), one per line, so the person can enter them.',
   'main.draftSaid': 'What the person said about it:\n{words}',
 
@@ -103,6 +106,7 @@ const en = {
   'worker.what': 'What to do',
   'worker.evidence': 'Evidence',
   'worker.done': 'Right when',
+  'worker.added': 'Added by the person while it was being done (as much a part of it; where the two differ, this counts)',
   'worker.how':
     '{rules}The working directory is a copy of the project of your own, on branch {branch}, started from the latest {main}.\n' +
     '- Do this one job and nothing beside it.\n' +
@@ -286,7 +290,7 @@ export type IterateMessageKey = keyof typeof en;
 const zhCN: DictOf<typeof en> = {
   'main.intro':
     '你负责让一个项目持续变好，一轮做一件活。这条消息是本轮的全部依据，之前的对话已经清空。\n\n' +
-    '你管三件事：挑出最值得做的一件，写清楚交出去；结果回来后更新现状页；回答人的问题。活由另一个 agent 干，再由第三个 agent 验。你自己不改项目，也不派别的子任务。',
+    '你管三件事：挑出最值得做的一件，写清楚交出去；结果回来后更新现状页；回答人的问题。活由另一个 agent 干，再由第三个 agent 验。你自己不改项目，也不派别的子任务。跟人说话用中文。',
   'main.direction': '方向（人定的，以它为准）',
   'main.directionEmpty': '（空）',
   'main.words': '人说过的话（原话，越靠后越新）',
@@ -321,7 +325,7 @@ const zhCN: DictOf<typeof en> = {
     'verify: 怎么验。写具体的命令或操作，干活的 agent 看不到这一项\n' +
     'EOF\n' +
     '```\n' +
-    '要人定。没看过这段对话的人也要能答；options 可以不写：\n' +
+    '要人定，随时能问，活派出去以后也行。没看过这段对话的人也要能答；options 可以不写：\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
     'question: 问题，和你的建议\n' +
@@ -357,12 +361,15 @@ const zhCN: DictOf<typeof en> = {
     '交上来：\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
-    'question: 你最拿不准的是什么\n' +
+    'question: 你最拿不准的是什么；没有就不写这一行\n' +
     'direction:\n' +
     '整页内容\n' +
     'EOF\n' +
     '```\n' +
     '跑不了这个命令，就在回复最后放一个 ```iterate ask 代码块，写同样的内容。\n\n' +
+    '你不改项目：开始以后由另一个 agent 动手，你在 {mainDir} 里的改动会被清掉。人在这里跟你说话时：\n' +
+    '- 他想做的活，记进现状页，开始以后再派出去，并且告诉他\n' +
+    '- 他说的话改变了这一页，就把改好的整页再交一次\n\n' +
     '另外在回复里列出这个项目自己的检查命令（类型、lint、测试），一行一个，方便人填进去。',
   'main.draftSaid': '人对它说过的话：\n{words}',
 
@@ -378,6 +385,7 @@ const zhCN: DictOf<typeof en> = {
   'worker.what': '做什么',
   'worker.evidence': '证据',
   'worker.done': '做成什么样算对',
+  'worker.added': '做的时候人又说了（同样是要求；和上面不一致时以它为准）',
   'worker.how':
     '{rules}工作目录是项目的一份副本，归你用，在分支 {branch} 上，从最新的 {main} 开始。\n' +
     '- 只做这一件，不顺手改别的。\n' +

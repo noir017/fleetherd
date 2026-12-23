@@ -465,6 +465,10 @@ describe('an iteration’s results', () => {
     expect(p.$('video')).toBeNull();
     await p.tap('.it-file.is-video');
     expect(p.$('video')?.getAttribute('src')).toBe(src('run.webm'));
+    // It opens under the buttons: brought into view once it has its height.
+    const into = vi.fn();
+    Object.assign(p.$('video')!, { scrollIntoView: into }).dispatchEvent(new Event('loadedmetadata'));
+    expect(into).toHaveBeenCalledWith({ block: 'nearest' });
     await p.tap('button.it-file:not(.is-video)');
     expect(r.readers.text).toHaveBeenCalledWith({ viewUrl: `${src('out.txt')}&view=1`, title: 'out.txt', downloadUrl: src('out.txt') });
     expect(p.$('a.it-file')?.getAttribute('href')).toBe(src('dump.bin'));
