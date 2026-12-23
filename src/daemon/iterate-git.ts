@@ -413,9 +413,19 @@ export class IterateCopies {
   }
 
   /**
-   * What the commit a copy is placed at needs installed: by the setup command when there is one, else a copy
-   * of the project's own `node_modules`. The command when it failed.
+   * A copy at a commit, with its dependencies. The setup command when it fails for that commit, which it only
+   * does when it works on the project's latest one now, and then fails here once more: a network or a registry
+   * that is away is the machine's trouble, whatever that commit had installed an hour ago.
    */
+  private async equip(name: CopyName, at: string, main: string, setup: string | undefined, signal: AbortSignal, branch?: string): Promise<CheckRun | undefined> {
+    const failed = await this.dependencies(name, at, setup, signal, branch);
+    if (!failed) return undefined;
+    const without = at === main ? failed : await this.dependencies(name, main, setup, signal);
+    if (without) throw new Error(`the setup command failed on the project's latest commit: ${without.output}`);
+    return this.dependencies(name, at, setup, signal, branch);
+  }
+
+  /** The same, done once: by the setup command when there is one, else a copy of the project's own `node_modules`. The command when it failed. */
   private async dependencies(name: CopyName, at: string, setup: string | undefined, signal: AbortSignal, branch?: string): Promise<CheckRun | undefined> {
     const { key, installed } = await this.place(name, at, setup, branch);
     if (installed) return undefined;
@@ -513,8 +523,11 @@ export class IterateCopies {
   /** The gateway's copy on the project's latest commit, for the main agent to read. */
   async showMain(main: string, setup: string | undefined, signal: AbortSignal): Promise<void> {
     await this.open('main', main);
-    const failed = await this.dependencies('main', main, setup, signal, this.o.project.branch);
-    if (failed) console.warn(`[iterate] ${this.o.id}: ${failed.command} failed in ${this.dir('main')}: ${failed.output.slice(-500)}`);
+    this.warn(await this.dependencies('main', main, setup, signal, this.o.project.branch), 'main');
+  }
+
+  private warn(failed: CheckRun | undefined, name: CopyName): void {
+    if (failed) console.warn(`[iterate] ${this.o.id}: ${failed.command} failed in ${this.dir(name)}: ${failed.output.slice(-500)}`);
   }
 
   /** The pages beside the copies: what an agent changed in them is written over. */
@@ -543,8 +556,8 @@ export class IterateCopies {
     await this.git('work', ['update-ref', `refs/heads/${this.o.project.branch}`, main]);
     const start = item.rework && item.commit ? item.commit : main;
     await this.bring('work', start);
-    const failed = await this.dependencies('work', start, setup, signal, this.branchOf(item.n));
-    if (failed) throw new Error(`the setup command failed on the project's latest commit: ${failed.output}`);
+    // One that is taken back may have broken it: that is for the worker to see to.
+    this.warn(await this.equip('work', start, main, setup, signal, this.branchOf(item.n)), 'work');
   }
 
   /** The latest commit into `work`, as the project's branch, without moving what is checked out. */
@@ -584,10 +597,9 @@ export class IterateCopies {
     await this.ensure('main', main);
     await this.bring('main', commit);
     await this.git('main', ['update-ref', `refs/iterate/item/${item.n}`, commit]);
-    const failed = await this.dependencies('check', commit, setup, signal);
+    this.warn(await this.equip('check', commit, main, setup, signal), 'check');
     const at = (await this.git('check', ['rev-parse', 'HEAD'])).out.trim();
     if (at !== commit) throw new Error(`${this.dir('check')} is at ${at}, not at ${commit}`);
-    if (failed) console.warn(`[iterate] ${this.o.id}: ${failed.command} failed on ${commit}: ${failed.output.slice(-500)}`);
     await this.sh(DELETE, [this.file('evidence')], { what: 'the last evidence could not be cleared away', timeoutMs: COPY_MS });
     await this.sh('mkdir -p "$1"', [this.evidenceDir(item.n, item.checks)], { what: 'the evidence directory could not be made' });
     const from = await this.fork('check', item.base ?? 'refs/iterate/main', commit);
@@ -707,12 +719,8 @@ export class IterateCopies {
    * by what they said some time ago. They say something about the machine too, and that is not the same for ever.
    */
   private async judge(main: string, merged: string, o: MergeOptions): Promise<{ broken: CheckRun[]; old: string[] }> {
-    const after = await this.checkAt(merged, o.checks, o);
-    if ('setup' in after) {
-      // The lock files are part of the change; failing without it too is the machine's trouble, not the job's.
-      await this.checksWithout(main, o.checks, o);
-      return { broken: [after.setup], old: [] };
-    }
+    const after = await this.checkAt(merged, main, o.checks, o);
+    if ('setup' in after) return { broken: [after.setup], old: [] };
     const failed = after.runs.filter((c) => !c.ok).map((c) => c.command);
     if (!failed.length) return { broken: [], old: [] };
     const before = await this.checksWithout(main, failed, o);
@@ -724,14 +732,13 @@ export class IterateCopies {
   /** These, and all that stand before them: what one leaves behind, the next may need, and would fail without. */
   private async checksWithout(main: string, commands: readonly string[], o: MergeOptions): Promise<CheckRun[]> {
     const last = Math.max(...commands.map((c) => o.checks.lastIndexOf(c)));
-    const before = await this.checkAt(main, o.checks.slice(0, last + 1), o);
-    if ('setup' in before) throw new Error(`the setup command failed: ${before.setup.output}`);
-    return before.runs;
+    const before = await this.checkAt(main, main, o.checks.slice(0, last + 1), o);
+    return 'setup' in before ? [] : before.runs;
   }
 
-  private async checkAt(at: string, commands: readonly string[], o: MergeOptions): Promise<{ runs: CheckRun[] } | { setup: CheckRun }> {
+  private async checkAt(at: string, main: string, commands: readonly string[], o: MergeOptions): Promise<{ runs: CheckRun[] } | { setup: CheckRun }> {
     if (!commands.length) return { runs: [] };
-    const setup = await this.dependencies('main', at, o.setup, o.signal);
+    const setup = await this.equip('main', at, main, o.setup, o.signal);
     if (setup) return { setup };
     const runs: CheckRun[] = [];
     for (const command of commands) {

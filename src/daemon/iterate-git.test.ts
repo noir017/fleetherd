@@ -51,6 +51,7 @@ interface Rig {
   home: string;
   bare: string;
   c: IterateCopies;
+  setup?: string;
   /** Where the project was last seen, as the service keeps it. */
   main?: string;
   sync(program?: string[]): Promise<string[]>;
@@ -91,6 +92,7 @@ function rig(o: { remote?: boolean; setup?: string } = {}): Rig {
     home,
     bare,
     c,
+    setup,
     sync: async (program = []) => {
       const s = await c.sync(r.main, program);
       r.main = s.sha;
@@ -770,6 +772,30 @@ describe('dependencies', () => {
     for (const n of [3, 4]) expect(await r.merge(await r.job(n, { [`src/${n}.ts`]: 'x\n' }), { checks, lands: () => false })).toEqual({ kind: 'ready' });
   }, 60_000);
 
+  it.each(['find', 'grep', 'sort', 'comm', 'awk', 'cmp'])('are never taken for untouched on the word of a %s that did not do its work', async (tool) => {
+    const { r } = npm();
+    await r.job(1, { 'src/b.ts': 'x\n' });
+    const bin = path.join(r.root, 'stubs');
+    fs.mkdirSync(bin);
+    const real = process.env.PATH;
+    try {
+      for (const [n, script] of [[2, 'exit 126'], [3, 'exit 1'], [4, 'exit 0']] as const) {
+        fs.mkdirSync(path.join(r.c.dir('check'), 'dist'), { recursive: true });
+        fs.writeFileSync(path.join(r.c.dir('check'), 'node_modules/lib/more'), 'x');
+        fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+        const item = { ...(await r.job(n, { 'src/c.ts': `${n}\n` })), checks: 2 };
+        fs.mkdirSync(path.join(r.c.dir('check'), 'dist'), { recursive: true });
+        fs.writeFileSync(path.join(r.c.dir('check'), 'node_modules/lib/more'), 'x');
+        process.env.PATH = `${bin}:${real}`;
+        const failed = await r.c.check(item, r.main!, r.setup, never).then(() => false, () => true);
+        process.env.PATH = real;
+        if (!failed) expect([fs.existsSync(path.join(r.c.dir('check'), 'dist')), fs.readdirSync(path.join(r.c.dir('check'), 'node_modules/lib'))]).toEqual([false, ['index']]);
+      }
+    } finally {
+      process.env.PATH = real;
+    }
+  }, 60_000);
+
   it('are made for every commit by a command that does more than install, or a project whose install runs scripts of its own', async () => {
     for (const { r } of [npm({ 'src/lib': 'good\n' }, ' && cp src/lib node_modules/lib/built'), npm({ 'src/lib': 'good\n', 'package.json': '{"scripts": {"prepare": "make"}}' })]) {
       const checks = ['[ ! -e node_modules/lib/built ] || cmp src/lib node_modules/lib/built; grep -qx good src/lib'];
@@ -829,6 +855,30 @@ describe('dependencies', () => {
     const bad = await r.job(2, { 'package-lock.json': 'bad' });
     expect(await r.merge(bad, { checks: ['true'] })).toMatchObject({ kind: 'broken' });
   });
+
+  it('that cannot be had for a while are not the job\'s fault, though the project was fine a moment ago', async () => {
+    const { r } = npm();
+    const real = fs.readFileSync(path.join(r.root, 'bin/npm'), 'utf8');
+    const lib = path.join(r.root, 'bin/npm');
+    const o = { checks: ['test -f node_modules/lib/index'], lands: () => false };
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'x\n' }), o)).toEqual({ kind: 'ready' });
+    const job = await r.job(2, { 'package-lock.json': 'two\n' });
+    fs.writeFileSync(lib, '#!/bin/sh\nrm -rf node_modules; echo "network is unreachable"; exit 1\n');
+    await expect(r.merge(job, o)).rejects.toThrow(/setup command[\s\S]*network is unreachable/);
+    // Nor is it checked in a copy without them.
+    fs.rmSync(path.join(r.home, 'check.deps'));
+    await expect(r.c.check(job, r.main!, r.setup, never)).rejects.toThrow(/network is unreachable/);
+    // Gone for a moment only: what works without the job is tried with it once more.
+    for (const down of [1, 2]) {
+      fs.writeFileSync(path.join(r.root, 'down'), 'x'.repeat(down));
+      fs.writeFileSync(lib, real.replace('#!/bin/sh', `#!/bin/sh\nd='${r.root}/down'; if [ -s "$d" ]; then truncate -s -1 "$d"; rm -rf node_modules; echo unreachable; exit 1; fi`));
+      fs.rmSync(path.join(r.home, 'main.deps'), { force: true });
+      if (down === 1) expect(await r.merge(job, o)).toEqual({ kind: 'ready' });
+      else await expect(r.merge(job, o)).rejects.toThrow(/unreachable/);
+    }
+    fs.writeFileSync(lib, real);
+    expect(await r.merge(job, o)).toEqual({ kind: 'ready' });
+  }, 60_000);
 
   it('are made again after a setup that broke off halfway: what it left is not taken for what was there before', async () => {
     // As npm ci does: what is there goes first, and a broken lock file is found out after that.

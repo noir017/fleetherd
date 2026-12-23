@@ -858,6 +858,9 @@ the source, and is run for every commit. Within one run the checks share what th
 is run again is run with those before it, and what one left running is ended before the next commit.
 Nothing outside the copy is cleared: a global cache, a database, `/tmp`. That a check passed once is not
 kept either: whether a failure is the job's is found out by running it without the job, there and then.
+An install that fails is judged the same way (`equip`): it is the commit's doing only when the project
+installs without it at that moment and it fails once more, or a network that was away for a minute would
+cost a job.
 
 **What an agent leaves running** (`iterate-strays.ts`) is ended when its part is over, and again before
 its copy is used. Every agent started in a copy, here or on a host, has a mark in its environment

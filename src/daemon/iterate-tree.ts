@@ -132,14 +132,15 @@ const UNTRACKED = `
 LC_ALL=C; export LC_ALL
 copy=$1; git=$2; deps=$3; key=$4
 cd "$copy" || exit 1
+none() { grep "$@"; [ $? -eq 1 ]; }
 g() { git --git-dir="$git" --work-tree="$copy" -c core.quotePath=false -c core.fsmonitor=false "$@"; }
 untracked() {
   g ls-files -o --directory > "$1.roots" || return 1
-  ! grep -q '^"' "$1.roots" || return 1
+  none -q '^"' "$1.roots" || return 1
   while IFS= read -r p; do
     find "./\${p%/}" -type d -exec printf '%s/\\n' {} + -o -print || return 1
   done < "$1.roots" > "$1.part"
-  ! grep -qv '^\\./.' "$1.part" && ! grep -qE '/\\.\\.?(/|$)' "$1.part" && sort "$1.part" > "$1.list"
+  none -qv '^\\./.' "$1.part" && none -qE '/\\.\\.?(/|$)' "$1.part" && sort "$1.part" > "$1.list"
 }
 `;
 
@@ -149,16 +150,17 @@ export const KEEP = `${UNTRACKED}
 now=$deps.now
 trap 'rm -f "$now" "$now".*' EXIT
 untracked "$now" || exit 0
-comm -13 "$deps.list" "$now.list" | awk '{ up = $0; sub(/\\/$/, "", up); sub(/[^\\/]*$/, "", up); if (!(up in gone)) print; gone[$0] = 1 }' > "$now.part"
+comm -13 "$deps.list" "$now.list" > "$now.new" || exit 0
+awk '{ up = $0; sub(/\\/$/, "", up); sub(/[^\\/]*$/, "", up); if (!(up in gone)) print; gone[$0] = 1 }' "$now.new" > "$now.part" || exit 0
 while IFS= read -r p; do rm -rf "\${p%/}" || exit 0; done < "$now.part"
-comm -23 "$deps.list" "$now.list" > "$now.part"
-[ ! -s "$now.part" ] || exit 0
 # Another copy of a file that has several names (pnpm, uv) comes and goes without this one being touched.
 while IFS= read -r p; do
   find "./\${p%/}" ! -type d -newercc "$deps" ! \\( -links +1 ! -newermc "$deps" \\) -print || exit 0
 done < "$deps.roots" > "$now.part" 2>/dev/null
 [ ! -s "$now.part" ] || exit 0
-echo same
+# The names once more: nothing of it is missing, and nothing is left beside it.
+untracked "$now" && cmp -s "$deps.list" "$now.list" && echo same
+exit 0
 `;
 
 /**
