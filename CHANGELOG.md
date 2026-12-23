@@ -23,9 +23,16 @@ All notable changes to this project are documented here. The format is based on
   the agent anew, which ended it.
 - **An agent whose configuration changed now does finish what it is on when an update comes.** 3.105.0
   said so, but the new process dropped what it needed to know while reading what the old one left, so
-  the turn and its subagents were still cut off. Updating from 3.105.0 is covered.
+  the turn and its subagents were still cut off. Updating from 3.105.0 or 3.105.1 is covered.
 - **Stopping a background task with a newer adapter leaves no stray "Task stopped by user" message.**
   The task's own row already says it was stopped.
+
+## [3.105.1] - 2026-12-23
+
+### Fixed
+
+- **3.105.0 reaches hosts as this version.** Two of its tests failed whenever they ran between 08:00 and
+  11:00 UTC, so its image was published but never became `latest`. The gateway is the same.
 
 ## [3.105.0] - 2026-12-23
 
