@@ -25,8 +25,16 @@ import { envOf } from '../legacy-name.js';
  * reporting "IPC timeout" for a change that had gone through.
  */
 const SLOW_ACTION_TIMEOUT_MS = 60_000;
-// fetch-file: up to the attachment cap, written over a host's link for an agent there.
-const SLOW_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set(['schedule-add', 'schedule-edit', 'task-new', 'reload-config', 'pod-add', 'fetch-file']);
+// fetch-file and iterate-hand-in: up to the attachment cap, over a host's link (a verdict's evidence is copied before it is answered).
+const SLOW_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set([
+  'schedule-add',
+  'schedule-edit',
+  'task-new',
+  'reload-config',
+  'pod-add',
+  'fetch-file',
+  'iterate-hand-in',
+]);
 
 /** The `skills` actions that write — each one ends in a commit, and the repository round trip. */
 const SKILLS_WRITES: ReadonlySet<string> = new Set([

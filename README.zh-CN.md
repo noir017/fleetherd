@@ -57,6 +57,7 @@
 - **精细权限与状态观测** —— 每个智能体可独立设置权限档位（`plan` / `ask` / `edits` / `auto` / `full`）并在聊天或网页端实时修改；支持自定义 `quotaCommand` 配额查询与 `/usage`、状态栏智能体自有选项切换（如账号/推理强度）、上下文与花费显示，以及回复内嵌图片。[→](docs/zh-CN/agents.md)
 - **经 SSH 调度远程主机** —— 通过固定密钥的 SSH 隧道在任意 Linux 主机上跑智能体，支持主机用 `pod.yaml` 自主声明智能体、可选 pod 间 SSH 互联、断网不中断执行，`/agent` 按机器分组切换。[→](docs/zh-CN/remote-hosts.md)
 - **子代理并行编排与自主 Review** —— `/super <任务>` 将任务拆解到挂在当前话题下的多个子话题并行执行（支持三档确认策略、`--model`/`--option` 选配、`task-send --forward` 转发），并支持 `--review-by` 自主完成“执行 ↔ 评审”闭环，无需反复唤醒主控。[→](docs/zh-CN/sub-agents.md)
+- **迭代** —— 指定一个项目，让三个智能体持续改进它：一个挑下一件活，一个动手做，一个真的用一遍并留下录屏或截图。文档直接合进去，其余等你点「收下」。[→](docs/zh-CN/iterations.md)
 - **外部 MCP 入口** —— 为外部网页智能体提供按调用方独立鉴权的 HTTP MCP 入口：默认仅开放只读 `skills`/`sessions` 与需人工确认的 `tasks`；支持通过 `agents:` 直挂智能体话题，也可按调用方显式开启 `trusted: true` 解锁全部 7 组网关工具。[→](docs/zh-CN/external-mcp.md)
 
 ### 共享记忆与自动化
@@ -135,6 +136,7 @@ access:
 | [只能轮询的智能体](docs/zh-CN/mailbox.md) | 轮询型智能体的信箱中继接入 |
 | [远程主机](docs/zh-CN/remote-hosts.md) | SSH 远程主机、`pod.yaml`、pod 互联与断网容错 |
 | [子代理](docs/zh-CN/sub-agents.md) | `/super` 并行子话题、`--review-by` 自主评审闭环与确认档位 |
+| [迭代](docs/zh-CN/iterations.md) | 让项目一件一件持续变好：挑活、干活、带证据的验收、收成果 |
 | [外部调用方](docs/zh-CN/external-mcp.md) | 外部 HTTP MCP 入口、`sessions`、`agents:` 与 `trusted` 模式 |
 | [在容器里运行](docs/zh-CN/docker.md) | 纯网关镜像（`ghcr.io/noir017/fleetherd`）与宿主机包装脚本 |
 | **共享与自动化** | |

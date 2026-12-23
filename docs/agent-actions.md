@@ -37,7 +37,9 @@ you answer in the next message.
 ## Acting in the chat
 
 Plain text streams back automatically. The gateway adds **nothing** to what the agent reads — no
-preamble, no reminder about where it is running; it gets your words and your attachments. What
+preamble, no reminder about where it is running; it gets your words and your attachments. (In the
+three topics of an [iteration](iterations.md) the gateway writes the messages itself, and you can read
+them there.) What
 it can do beyond answering reaches it the way any capability does, through its own harness:
 
 - **Three native tools**, `send_file`, `schedule` and `skills`, on every ACP agent (Claude Code,
@@ -52,14 +54,16 @@ it can do beyond answering reaches it the way any capability does, through its o
   needed, it costs the one line of description every skill costs, which ends with the library
   skills that agent can reach ([how](skills.md#how-it-reaches-an-agent)). Its body points at
   `fleetherd help <topic>` — `files`, `schedule`, `channels`, `history`, `messages`,
-  `threads`, `ask`, `voice`, `sessions`, `tasks` — which prints that topic's commands and rules,
+  `threads`, `ask`, `voice`, `sessions`, `tasks`, `iterate` — which prints that topic's commands and rules,
   the long pages opening with a few lines of the commands used most; `fleetherd help <topic>
   <command>` (`help schedule add`, `help tasks task-read`) prints one command's options and the
   notes about it.
   `sessions` covers both reading past conversations and delivering one-way messages to another
   session's agent (`sessions send <target> <text>`, see [Past conversations](conversation-history.md#sending-to-another-session)). A second
   skill, `super`, is linked beside it: how to split a job across [sub-agents](sub-agents.md) when
-  you write `/super`.
+  you write `/super`. `iterate list` and `iterate show` read how an [iteration](iterations.md)
+  stands; the rest of `iterate` is how its three agents hand in their part. No command starts or
+  changes one.
 
 Antigravity (`agy`) has the tools too, because it runs as `agy acp`. See
 [`src/ipc/README.md`](../src/ipc/README.md) for why exactly these tools, and how the prompt injection

@@ -21,7 +21,7 @@ it imports only `types.ts` and `legacy-name.ts`, never `platform/` or any other 
 
 The config file is built around five sections — `platforms`, `agents`, `routing`, `session`,
 `access` — and everything else in it is optional: `version`, `display`, `stream`, `title`, `voice`,
-`hosts`, `podModels`, `podPermissions`, `review`, `skills`, `delegation`, `mcp`, `workdir`,
+`hosts`, `podModels`, `podPermissions`, `review`, `skills`, `delegation`, `iterate`, `mcp`, `workdir`,
 `workdirSort`, `locale` and `projectInstructions`. Everything else that
 *looks* like config (stream throttling, tool-bubble rendering, inbound merge windows,
 attachment limits, reaction emoji, the IPC socket) is **not** user-configurable. It lives
@@ -85,6 +85,15 @@ and remembers in memory only, and `false` never asks. The card's gather window, 
 talks to the agent directly and in the sub-agents it opens (`SWITCH_DEPTH`) — a sub-agent of a
 sub-agent still confirms. It is the one setting with no
 reverse command behind it: `/setting delegation` and the file are the only writers.
+
+`iterate` names who does what in an iteration (`main`, `worker`, `reviewer`), each an `agent` with an
+optional `model` and `effort`, because which agent is worth which part is a decision about cost and
+quality, like the reviewer's. These are defaults only: an iteration's own choices, its checks and its
+rules for merging are the person's on its page and are kept with its state, not here. A role left out
+goes to `routing.default` (`core/iterate.ts` resolveRole), which is why no agent id is built in. An id
+no agent has loads: a pod's agents come and go, and the iteration that needs it pauses instead. The
+daemon reads the block whenever a role starts a conversation, so `/reload` and `/setting` reach the next
+one and never the one under way.
 
 Two fields were deliberately promoted from `EXPERIENCE` to the user surface when they
 turned out to be per-deployment decisions after all: `freeResponseChannels` and
@@ -195,10 +204,9 @@ Three writers, in increasing order of how much they claim:
 
 `/setting` is the one that changed the assumption that this file is only ever
 hand-edited: config.yaml is now written **while the daemon is running**, from a chat
-message. Eight fields are reachable that way (`routing.default`, `agents[].model`,
-`delegation.confirm`, `session.idleTimeoutMs`, `session.scope`, `stream.enabled`, and
-`voice.confirm` and `voice.cleanup` where a `voice:` block exists) and the rest are refused by
-name — see
+message. What is reachable that way is the table in `core/settings.ts` (the default agent, an agent's
+model and permission level, `delegation.confirm`, the idle window, the scope, streaming, the two voice
+switches, the reviewer, an iteration's roles, the language), and the rest is refused by name — see
 [`core/settings.ts`](../core/README.md#settingsts) for the table and
 [`daemon/settings-store.ts`](../daemon/README.md#settings-storets) for the order the write
 happens in. Two constraints from that path land here:

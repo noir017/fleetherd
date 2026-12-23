@@ -487,15 +487,19 @@ export class ConversationCommands {
     }
     const detail = (): void => reply(settingDetailText(row, this.ctx.config, this.settingsContext(key, fallbackAgent)));
     // Text cannot be redrawn once sent, so it waits for the list (or the modes).
-    const waits =
-      row.target !== undefined &&
-      ((row.id === 'model' && this.ctx.modelCatalog.shouldAsk(row.target)) ||
-        (row.id === 'permissions' && this.ctx.modelCatalog.shouldAskModes(row.target)));
-    if (waits && row.target) {
-      void this.ctx.modelCatalog.ask(row.target).then(detail);
+    const agent = modelListAgent(row, this.ctx.config);
+    if (row.target !== undefined && agent && this.mustAsk(row, agent)) {
+      void this.ctx.modelCatalog.ask(agent).then(detail);
       return;
     }
     detail();
+  }
+
+  /** Whether what this row offers (models, modes or levels) has yet to be asked of its agent. */
+  private mustAsk(row: SettingRow, agentId: string): boolean {
+    if (row.id === 'permissions') return this.ctx.modelCatalog.shouldAskModes(agentId);
+    if (row.id === 'iterate.effort') return this.ctx.modelCatalog.shouldAskEfforts(agentId);
+    return this.ctx.modelCatalog.shouldAsk(agentId);
   }
 
   /** `peek`, never `getOrCreate`: a settings screen must not spawn an agent child to fill a menu. */
@@ -507,6 +511,7 @@ export class ConversationCommands {
       models: this.ctx.agents.peek(key)?.modelSelector?.()?.options ?? [],
       lists: (agentId) => this.ctx.modelCatalog.get(agentId),
       modes: (agentId) => this.ctx.modelCatalog.modes(agentId),
+      efforts: (agentId) => this.ctx.modelCatalog.efforts(agentId),
       pods: this.podModels(),
     };
   }
@@ -552,17 +557,13 @@ export class ConversationCommands {
     let asking: Promise<unknown> | undefined;
     // The review model's list belongs to the reviewer, so the list screen and this agree.
     const listAgent = modelListAgent(row, this.ctx.config);
-    const needs =
-      listAgent === undefined
-        ? false
-        : row.id === 'permissions'
-          ? this.ctx.modelCatalog.shouldAskModes(listAgent)
-          : !(listAgent === ctx.boundAgent && ctx.models.length > 0) && this.ctx.modelCatalog.shouldAsk(listAgent);
-    if (ask && listAgent && needs) {
+    // The models of the agent answering here are read off its own session.
+    const here = ctx.models.length > 0 && listAgent === ctx.boundAgent && row.id !== 'permissions' && row.id !== 'iterate.effort';
+    if (ask && listAgent && !here && this.mustAsk(row, listAgent)) {
       asking = this.ctx.modelCatalog.ask(listAgent);
       ctx = this.settingsContext(id, this.ctx.config.routing.default);
     }
-    const hint = settingTypedOnlyHint(row, this.ctx.config, ctx);
+    const hint = settingTypedOnlyHint(row, this.ctx.config, ctx, locale);
     return { options: settingOptions(row, this.ctx.config, ctx, locale), ...(hint ? { hint } : {}), ...(asking ? { asking } : {}) };
   }
 

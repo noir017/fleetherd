@@ -51,7 +51,7 @@ access:
                     # a full-tool-access agent — fill this in shared deployments
 
 Optional top-level sections (all omitted = off / defaults): `hosts`, `podModels`,
-`podPermissions`, `review`, `skills`, `delegation`, `mcp`, `stream`, `display`, `title`,
+`podPermissions`, `review`, `skills`, `delegation`, `iterate`, `mcp`, `stream`, `display`, `title`,
 `voice`, `workdir` (or shorthand `workdirSort`).
 ```
 
@@ -366,6 +366,12 @@ can execute code on this machine — always fill it for shared deployments.
 ```yaml
 delegation:
   confirm: true            # true (default) | first | false (also /setting delegation)
+
+iterate:                   # who does what in an iteration that names no agent of its own
+  main: { agent: claude }  # each: agent (any configured id), optional model and effort
+  worker: { agent: codex, model: <model-id>, effort: high }
+  # reviewer left out: routing.default. Also /setting iterate.<role>.<agent|model|effort>;
+  # read whenever a role starts a conversation. An id no agent has pauses the iteration, not the gateway
 
 review:                    # automatic skill review of quiet conversations (set agent OR api)
   agent: ag                # any configured agent id

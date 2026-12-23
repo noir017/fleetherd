@@ -28,14 +28,14 @@ every other platform gets: streaming replies, tool bubbles, the `/model`, `/effo
 and `/cd` button menus, `ask` questions, file upload and download. Menus are
 laid out as a grid with the current choice lit, and hold 24 to a page where chat apps hold 12.
 
-**Workbench layout.** The page is assembled as a plugin-driven workbench (13 built-in plugins:
-Topics, Topic editor, History, Scheduled, Reviews, Skills, Notifications, Settings, Changes, Files,
-Terminal, Reader, and Status):
+**Workbench layout.** The page is assembled as a plugin-driven workbench (14 built-in plugins:
+Topics, Topic editor, History, Scheduled, Iterations, Reviews, Skills, Notifications, Settings,
+Changes, Files, Terminal, Reader, and Status):
 
 - **Activity bars** (a rail at each edge, mirror images of each other): the left one switches the
   primary sidebar between **Topics**, **Files** (when the [file window](#files) is on), **Skills**,
   **Reviews**, **History**, and **Settings** (pinned at the bottom); the right one holds **Changes**,
-  **Scheduled** and **Notifications**, each opening and closing the secondary sidebar, so the topic list stays beside
+  **Scheduled**, **Iterations** and **Notifications**, each opening and closing the secondary sidebar, so the topic list stays beside
   them. The right rail and the secondary sidebar show and hide together, never one without the
   other. They start closed; the button at the top-right corner of the editor area, at the end of the
   tab row, opens both on the view you had last (Changes the first time), and then sits at the top of
@@ -46,7 +46,7 @@ Terminal, Reader, and Status):
   the other side bar and its button moves with it.
 - **Primary sidebar, editor area, secondary sidebar, and bottom panel**: lists and the file tree
   live in the primary sidebar, conversations and editors (settings, skills, history, files, diffs,
-  document reader) open in the center editor area, **Changes**, **Scheduled** and
+  document reader) open in the center editor area, **Changes**, **Scheduled**, **Iterations** and
   **Notifications** open in the secondary sidebar on the right — Changes and Scheduled follow the
   topic you are in — and per-topic **Terminal**
   docks in the resizable bottom panel, opened from its button at the right end of the editor's tab
@@ -64,7 +64,7 @@ Terminal, Reader, and Status):
   keeps the topic view as the main screen and slides the sidebar drawer in over it via the header
   menu button or a swipe from the left edge, with a bottom tab bar of the left rail's first four
   (**Topics**, **Files** when it is on, **Skills**, **Reviews**, **History**) and **More** for the
-  rest, **Settings**, device preferences, and gateway status. **Changes**, **Scheduled** and
+  rest, **Settings**, device preferences, and gateway status. **Changes**, **Scheduled**, **Iterations** and
   **Notifications** slide in from the right instead, from the same toggle the desktop has at the right end of the topic header —
   or of the tab strip, when more than one tab is open — into a drawer on the view it last showed,
   with a bottom tab bar of its own to move between them. Picking a topic or a task, tapping outside,
@@ -295,7 +295,8 @@ timeout reclaims it (the dim blue dot). Clicking the **Idle** counter in the sta
 of them at once: it lists the topics it is about to close, asks, and then says which were closed.
 Each conversation is kept, and the next message in a topic starts its agent again where
 it left off. A topic that starts working in the meantime is left running, and starred topics are
-closed like the rest. **Clear all topics** is an icon button beside Topics in the sidebar header.
+closed like the rest. **Clear all topics** is an icon button beside Topics in the sidebar header; it
+leaves the topics of an [iteration](iterations.md) alone, which go with the iteration.
 Beside it, **Mark all read** clears every unread badge in the topic list and tells the daemon the
 finished replies it had not seen have been read, as the Sessions view's button does for scheduled
 runs; it is greyed out while there is nothing to mark.
@@ -352,6 +353,17 @@ the topic it posted into; its **Edit** changes the task in place — see
 **Edit** (both greyed while a run is in flight, with the reason) and **Delete**, which asks once,
 like deleting a topic. The **+** in the panel's head adds a task on the same form **Edit** uses —
 or ask an agent in a topic, which registers one the same way.
+
+**Iterations.** **Iterations** on the right activity bar lists the projects three agents keep
+improving job by job (see [Iterations](iterations.md)), each with the job it is on, where that stands
+and how many finished jobs wait for you; the button counts what is yours to do. A row opens its main
+topic, and **Results and settings** in the row's ⋯ menu its page, where you take or decline the results
+and change its direction and its settings. The **+** in the panel's head is **New iteration**. In its
+three topics a strip over the message box says how it stands; a tap opens the page, and beside it are
+**Pause** or **Go on** (in the other two topics, the way back to the main one) and a ⋯ menu with the
+rest. The main topic moves up under **Needs your decision** for a
+question, and for a pause you did not ask for, and for nothing else: its agents end a turn every few
+minutes, and none of those is news for you.
 
 **Notifications**, the bell on the right activity bar, collects what is worth a look but waits on
 no one: for now the skill library's searches that found nothing and the searches whose hits nobody
@@ -514,7 +526,8 @@ and the task text a sub-agent's topic is handed (the message opening `↳ From �
 told with — one row per sub-agent, folded and opened exactly like a tool bubble — or the reply a
 `task-send --forward` carries into a topic, folded the same way. The mark travels
 with the message, so a reload and a daemon restart keep it; a chat platform shows the same text
-unmarked.
+unmarked. A task text longer than about twelve lines is cut there, with **Show all** under it. The card
+that asks you to start sub-agents never is.
 
 **Quoting a selection.** Select text inside a message and a small bar appears next to it with
 **Quote** and **Copy**: Quote puts the selection into the composer as a `>` quote, Copy copies just
@@ -723,8 +736,9 @@ the page that is already open if there is one. The topic is
 fetched into the browser when the notification arrives, so it opens on the reply at once.
 
 What notifies: any topic that starts needing you — for a sub-agent's topic, only a question of its
-own. A topic you are reading when it happens does not notify, nor does a reply given while the
-topic's sub-agents still work. The title says what is asked and in which topic (**Needs your
+own. An [iteration](iterations.md) notifies for a question and for a pause you did not ask for, never for
+a turn that ended. A topic you are reading when it happens does not notify, nor does a reply given while
+the topic's sub-agents still work. The title says what is asked and in which topic (**Needs your
 decision**, **Needs your approval**, **Question for you**, **Failed**, **Done**), the text is the
 thing itself: the command, the question with its choices, the reason, the conclusion. Notifications
 have no buttons: a permission is only ever given in the page, where the whole command shows. Turn it

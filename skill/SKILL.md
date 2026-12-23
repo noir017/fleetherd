@@ -39,6 +39,7 @@ reference), or `fleetherd help <topic> <command>` for one command's options and 
 | `pods` | the machines agents run on: adding or removing one, the agents it declares, ssh between them |
 | `skills` | the skills the gateway keeps for every agent: reading one, writing or changing one, archiving |
 | `tasks` | handing parts of a job to other agents (sub-agents) that run in parallel — the person confirms starts according to `delegation.confirm` (every time, once per agent per conversation, or never); web UI only |
+| `iterate` | an iteration, the loop in which three agents improve one project job by job: reading how one stands (`iterate list`, `iterate show`), and handing in for the agents that are part of one; a person sets it up and starts it on the web UI |
 
 ### Common commands
 
@@ -46,13 +47,13 @@ reference), or `fleetherd help <topic> <command>` for one command's options and 
 - **`sessions`**: `sessions search "<words>" [-a <agent>] [-d <days>] [-l <n>] [--tools]` · `sessions list [-d <days>] [-l <n>] [--before <id>]` · `sessions read <id|key|8hex> [--reply | --tail <n> --limit <n> --role <r> --turn <w> --turns <n> --since <id> --grep <t> | --around <msg> --window <n>]` · `sessions send <id|key|8hex> <text|->`
 - **`skills`**: `skills search <words>` · `skills show <name> [file] [--again | --raw]` · `skills patch <name> --version <v> (--content <text|-> | --replace <old> <new> | --replace -)`
 
-Commands accepting long text (`task-new`, `task-send`, `sessions send`, `schedule add/edit --prompt`, `skills create --body` / `patch --content` / `write-file --content`, `send-message`, `reply`, `edit-message`) accept `-` to read from stdin (e.g. `fleetherd task-new --title "x" - <<'EOF'`).
+Commands accepting long text (`task-new`, `task-send`, `sessions send`, `schedule add/edit --prompt`, `skills create --body` / `patch --content` / `write-file --content`, `send-message`, `reply`, `edit-message`, `iterate next/ask/none/verdict`) accept `-` to read from stdin (e.g. `fleetherd task-new --title "x" - <<'EOF'`).
 
 ## Output and errors
 
 Most commands print TOON on stdout, failures included (with exit code 1). `skills show`,
-`task-read --reply` and `--turn <n> --full` print a header and then plain text; `ask` prints the
-chosen label.
+`iterate show`, `task-read --reply` and `--turn <n> --full` print a header and then plain text;
+`ask` prints the chosen label.
 
 - `unsupported operation: …` — this platform cannot do that (editing, threads and buttons vary).
   Don't retry; fall back to the nearest thing that works, such as a new message instead of an edit.

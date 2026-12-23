@@ -15,7 +15,7 @@ import {
   renderHelpIndex,
   renderHelpTopic,
 } from './commands.js';
-import type { IpcAction } from './protocol.js';
+import { parseIpcRequest, type IpcAction } from './protocol.js';
 
 /**
  * The catalog as the agent meets it: through `fleetherd help`, and through commander parsing
@@ -99,7 +99,7 @@ describe('help topics', () => {
 
   it('opens the long pages with a quick reference of at most HELP_QUICK_MAX lines', () => {
     // help tasks and help schedule are ~10 KB; agents cut them with `head -60` and missed the rest.
-    for (const name of ['tasks', 'schedule', 'sessions', 'skills']) {
+    for (const name of ['tasks', 'schedule', 'sessions', 'skills', 'iterate']) {
       expect(HELP_TOPICS.find((t) => t.name === name)!.quick?.length, name).toBeGreaterThan(0);
     }
     for (const t of HELP_TOPICS.filter((x) => x.quick)) {
@@ -191,7 +191,7 @@ describe('help topics', () => {
   it('leaves --channel off the pages of the commands that refuse it', () => {
     // Each of these refuses the flag with its own sentence; a page that lists it anyway is the
     // mismatch that made `tasks -c web:main` look supported (reported 11-07).
-    for (const topic of ['tasks', 'pods', 'skills', 'sessions', 'voice', 'channels', 'config']) {
+    for (const topic of ['tasks', 'pods', 'skills', 'sessions', 'voice', 'channels', 'config', 'iterate']) {
       expect(renderHelpTopic(topic), topic).not.toContain('-c, --channel <id>');
     }
     // The ones that do take it still say so.
@@ -692,6 +692,54 @@ describe('schedule <action> [id]', () => {
     [['edit', 'a1b2c3'], { cron: '0 8 * * *', at: '+1h' }, /at most one of --cron/],
   ])('refuses %j %j', (positionals, opts, why) => {
     expect(() => schedule(positionals, opts)).toThrow(why);
+  });
+});
+
+describe('iterate <action> [arg] [text]', () => {
+  const iterate = (positionals: string[], opts: Record<string, unknown> = {}): IpcAction => spec('iterate').build(positionals, opts);
+
+  it('hands in under the words parseHandIn reads, the text whole', () => {
+    const text = 'what: fix the search box\nevidence: it drops every fourth key\n';
+    for (const word of ['next', 'ask', 'none']) {
+      expect(iterate([word, text])).toEqual({ kind: 'iterate-hand-in', words: [word], text });
+    }
+    expect(iterate(['Verdict', 'redo', 'the list still jumps'])).toEqual({
+      kind: 'iterate-hand-in',
+      words: ['verdict', 'redo'],
+      text: 'the list still jumps',
+    });
+    // What a verdict may be is refused in one place, in the iteration's own words (core/iterate.ts).
+    expect(iterate(['verdict', 'maybe', 'x'])).toMatchObject({ words: ['verdict', 'maybe'] });
+    const long = iterate(['verdict', 'a reason given where the word belongs, far too long', 'x']);
+    expect(parseIpcRequest({ token: 't', action: long })).toMatchObject({ ok: true });
+  });
+
+  it('says how the text is given when there is none', () => {
+    expect(() => iterate(['next'])).toThrow(/iterate next needs its text: .*fleetherd iterate next - <<'EOF'/);
+    expect(() => iterate(['none', '  '])).toThrow(/needs its text/);
+    expect(() => iterate(['verdict'])).toThrow(/pass, redo or drop/);
+    expect(() => iterate(['verdict', 'pass'])).toThrow(/then the reason: .*verdict pass - <<'EOF'/);
+    // `-` where the word belongs: the verdict was forgotten, not the text.
+    expect(() => iterate(['verdict', '-'])).toThrow(/pass, redo or drop/);
+  });
+
+  it('lists every iteration, and shows one or the conversation\'s own', () => {
+    expect(iterate(['list'])).toEqual({ kind: 'iterate-list' });
+    expect(iterate(['show'])).toEqual({ kind: 'iterate-show' });
+    expect(iterate(['show', 'a1b2c3'])).toEqual({ kind: 'iterate-show', id: 'a1b2c3' });
+    expect(() => iterate(['list', 'a1b2c3'])).toThrow(/takes no arguments/);
+    expect(() => iterate(['show', 'a', 'b'])).toThrow(/one iteration id/);
+  });
+
+  it('offers nothing that sets up, starts, changes, accepts or deletes one (security invariant 6)', () => {
+    for (const word of ['new', 'create', 'start', 'pause', 'resume', 'end', 'edit', 'accept', 'refuse', 'skip', 'delete', 'rm']) {
+      expect(() => iterate([word, 'a1b2c3']), word).toThrow(/unknown iterate action .*by the person, on the web UI/);
+    }
+    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'verdict', 'list', 'show']);
+  });
+
+  it('refuses --channel', () => {
+    expect(() => iterate(['list'], { channel: 'web:main' })).toThrow(/--channel does not apply/);
   });
 });
 

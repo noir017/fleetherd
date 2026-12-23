@@ -170,6 +170,17 @@ function settingsItemHtml(r: SettingsScreenRow, i: number, topicTitle: string): 
       '"></button></div></div>'
     );
   }
+  if (c.kind === 'fields') {
+    return (
+      '<div class="set-item set-multi" role="group" aria-label="' +
+      text(r.label) +
+      '">' +
+      settingsTextHtml(r, topicTitle) +
+      '<div class="set-fields">' +
+      settingsFieldsHtml(r, c.fields || [], i) +
+      '</div></div>'
+    );
+  }
   if (c.kind === 'choice') {
     return (
       '<div class="set-item">' +
@@ -267,6 +278,9 @@ function settingsFieldHtml(agent: string, f: SettingsScreenField, key: string): 
   if (c.kind === 'choice') {
     return settingsFieldChoiceHtml(agent, f, key, c.options || [], v, unset, tip, note, badge);
   }
+  if (c.kind === 'fixed') {
+    return '<span class="ag-fixed' + unset + '" title="' + text(v) + '">' + text(v) + '</span>' + settingsFieldFootHtml('', note, badge);
+  }
   return (
     '<button type="button" class="ag-open" data-fk="' +
     key +
@@ -285,6 +299,21 @@ function settingsFieldHtml(agent: string, f: SettingsScreenField, key: string): 
     '</span></button>' +
     settingsFieldFootHtml('', note, badge)
   );
+}
+
+function settingsFieldsHtml(r: SettingsScreenRow, fields: readonly SettingsScreenField[], i: number): string {
+  let h = '';
+  for (let n = 0; n < fields.length; n++) {
+    const field = fields[n];
+    if (!field) continue;
+    h +=
+      '<div class="ag-field"><span class="ag-lab">' +
+      text(field.label) +
+      '</span><div class="ag-val">' +
+      settingsFieldHtml(r.label, field, 'r' + i + 'f' + n) +
+      '</div></div>';
+  }
+  return h;
 }
 
 function settingsAgentSummaryHtml(r: SettingsScreenRow, fields: readonly SettingsScreenField[]): string {
@@ -317,18 +346,7 @@ function settingsAgentHtml(r: SettingsScreenRow, i: number, ctx: SettingsRenderC
         text(tr('chat.defaultTag')) +
         '</span>'
       : '');
-  let body = '';
-  for (let n = 0; n < fields.length; n++) {
-    const field = fields[n];
-    if (!field) continue;
-    body +=
-      '<div class="ag-field"><span class="ag-lab">' +
-      text(field.label) +
-      '</span><div class="ag-val">' +
-      settingsFieldHtml(r.label, field, 'r' + i + 'f' + n) +
-      '</div></div>';
-  }
-  body += ctx.renderAgentInstructions(r, i);
+  const body = settingsFieldsHtml(r, fields, i) + ctx.renderAgentInstructions(r, i);
   return (
     '<div class="ag-card' +
     (open ? ' open' : '') +

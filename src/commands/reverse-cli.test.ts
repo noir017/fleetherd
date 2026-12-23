@@ -1,5 +1,7 @@
 import { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
+import { tIterate } from '../core/i18n/iterate.js';
+import { parseHandIn } from '../core/iterate.js';
 import { HELP_TOPICS, REVERSE_COMMANDS } from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { newProgram } from './program.js';
@@ -225,6 +227,38 @@ describe('stdin `-` support for long-text commands', () => {
     } finally {
       if (prev === undefined) delete process.env.FLEETHERD_STDIN_TTY;
       else process.env.FLEETHERD_STDIN_TTY = prev;
+    }
+  });
+});
+
+describe('iterate on the command line', () => {
+  const iterateSpec = REVERSE_COMMANDS.find((c) => c.usage.startsWith('iterate'))!;
+  const piped = (text: string): StdinInput => ({ isTTY: false, read: async () => text });
+
+  it('reads the text from stdin at the place each action has it', async () => {
+    const body = 'what: one\nverify: two\n';
+    for (const word of ['next', 'ask', 'none']) {
+      expect(await parseAsync(['iterate', word, '-'], iterateSpec, piped(body))).toEqual({ kind: 'iterate-hand-in', words: [word], text: body });
+    }
+    expect(await parseAsync(['iterate', 'verdict', 'redo', '-'], iterateSpec, piped(body))).toEqual({
+      kind: 'iterate-hand-in',
+      words: ['verdict', 'redo'],
+      text: body,
+    });
+    await expect(parseAsync(['iterate', 'verdict', '-'], iterateSpec, piped(body))).rejects.toThrow(/pass, redo or drop/);
+    expect(parse(['iterate', 'show'], iterateSpec)).toEqual({ kind: 'iterate-show' });
+  });
+
+  // The agents are told the command in core/i18n/iterate.ts, which cannot see this catalog.
+  it.each(['en', 'zh-CN'] as const)('takes every command the %s messages show, and what they show is a hand-in', async (locale) => {
+    const shown = (['main.handIn', 'main.draft', 'reviewer.handIn'] as const).flatMap((key) => [
+      ...tIterate(locale, key).matchAll(/^fleetherd (iterate .*) - <<'EOF'\n([\s\S]*?)\nEOF$/gm),
+    ]);
+    expect(shown).toHaveLength(5);
+    for (const [, command, body] of shown) {
+      const action = await parseAsync([...command!.split(' '), '-'], iterateSpec, piped(body!));
+      if (action.kind !== 'iterate-hand-in') throw new Error(`${command} built ${action.kind}`);
+      expect(parseHandIn(action.words, action.text), command).toMatchObject({ ok: true });
     }
   });
 });

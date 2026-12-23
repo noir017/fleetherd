@@ -810,6 +810,8 @@ The editable set is deliberately narrow (`model` expands to one row per configur
 | `cleanup` | `voice.cleanup` | `on` / `off` | **now** — read when each voice note's transcription starts. A row only where a `voice:` block exists |
 | `review.agent` | `review.agent` | `off`, or a configured `agy` agent id | **now** — `ReviewService.reviewer()` re-reads it at the start of every sweep (within a minute) |
 | `review.model` | `review.model` | the reviewer's reported list, any name, or `-` to follow its own | **now** — read before each review |
+| `iterate.<role>.agent` | `iterate.<role>.agent` | a configured agent id, or `-` for the default agent | **the role's next conversation** — `resolveRole` reads it when one starts. A new agent takes the model and effort with it |
+| `iterate.<role>.model`, `.effort` | the same path | the agent's reported models or levels, any name, or `-` to clear | the same. A row only once the role has an agent |
 
 `scope` is the one that is written but not applied, and that is the interesting decision.
 The scope decides how `conversationKey` is computed, so changing it live would silently
@@ -841,7 +843,8 @@ change lands where that is not "now", and the control it is changed with (`setti
 switch, choice, or a screen of its own). Rows for the same agent are merged into one row whose
 control is `agent`, with a `SettingsScreenField` per setting — the agent's model and permission
 level today — and the fields keep the `stg:` ids their own rows had, so a tap opens the same
-value screen it did before. Those are presentation, but they are decided here with the
+value screen it did before. An iteration's role is a row of the same kind, control `fields`: its
+`target` is the role and never an agent (`iterateSetting`), since an agent may be called `main`. Those are presentation, but they are decided here with the
 rest of the table so a new setting cannot compile without them. A switch or a choice posts
 `sts:<reqId>:<n>`, an index into the `choices` the list was drawn with, which the daemon freezes
 with the menu exactly as it freezes `stv:` options. A chat platform never builds any of it.

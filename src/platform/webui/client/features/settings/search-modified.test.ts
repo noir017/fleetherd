@@ -9,7 +9,9 @@ import { ContributionRegistry, WebuiEventBus } from '../../plugins/registry.js';
 import { createApiClient } from '../../services/api.js';
 import { StorageService } from '../../services/storage.js';
 import { createSettingsPlugin, type SettingsPluginBridge } from './plugin.js';
+import { renderSettingsScreen } from './render.js';
 import {
+  applyModifiedIndicators,
   captureBaseline,
   computeModifiedMap,
   matchesSearchWords,
@@ -74,6 +76,55 @@ function makeScreen(overrides?: { switchOn?: boolean; perm?: string }): Extract<
 function makeMsg(screen: SettingsScreen, id = 'm1'): SettingsWebMessage {
   return { id, own: false, html: '', at: 0, buttons: [], reactions: [], settings: screen };
 }
+
+describe('a row of several settings', () => {
+  const screen = (agent: string, model: string): Extract<SettingsScreen, { level: 'list' }> => ({
+    level: 'list',
+    groups: [{ name: 'Iterations' }],
+    rows: [
+      {
+        group: 'Iterations',
+        label: 'Worker',
+        buttonId: 'stg:r:0',
+        control: {
+          kind: 'fields',
+          fields: [
+            {
+              label: 'Agent',
+              buttonId: 'stg:r:0',
+              value: agent,
+              control: { kind: 'choice', options: ['cc', 'cx'].map((id) => ({ buttonId: `sts:${id}`, label: id, current: id === agent })) },
+            },
+            { label: 'Model', buttonId: 'stg:r:1', value: model, control: { kind: 'list' } },
+          ],
+        },
+      },
+    ],
+  });
+
+  it('is marked where one of them changed, with a way back for that one', () => {
+    const baseline = new Map<string, SettingBaselineEntry>();
+    captureBaseline(screen('cc', 'opus'), baseline);
+    const now = screen('cx', 'opus');
+    const modified = computeModifiedMap(now, baseline);
+    expect([...modified.values()]).toEqual([
+      { key: 'Iterations::Worker::field::Agent', initialValue: 'cc', currentValue: 'cx', resetButtonId: 'sts:cc' },
+    ]);
+    const body = document.createElement('div');
+    body.innerHTML = renderSettingsScreen(makeMsg(now), {
+      topicTitle: '',
+      errorNote: null,
+      openAgentId: null,
+      renderOrphans: () => '',
+      renderAgentInstructions: () => '',
+    });
+    applyModifiedIndicators(document, body, now, modified, { modifiedBadge: 'Modified', resetLabel: 'Reset', initialTitle: (v) => v });
+    expect(body.querySelector('.set-item')?.classList.contains('is-modified')).toBe(true);
+    const fields = body.querySelectorAll('.ag-field');
+    expect(fields[0]?.querySelector('[data-reset-btn="sts:cc"]')).not.toBeNull();
+    expect(fields[1]?.classList.contains('is-modified')).toBe(false);
+  });
+});
 
 describe('features/settings search & modified indicators', () => {
   afterEach(() => {

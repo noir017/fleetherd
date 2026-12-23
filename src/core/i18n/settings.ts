@@ -23,6 +23,8 @@ export const en = {
   'row.cleanup.label': 'Clean up voice transcripts',
   'row.reviewAgent.label': 'Auto review',
   'row.reviewModel.label': 'Review model',
+  'row.iterate.label': 'Iteration · {role}',
+  'row.iterate.fieldLabel': 'Iteration · {role} · {field}',
   'row.locale.label': 'Language',
 
   // Group names and notes
@@ -32,18 +34,35 @@ export const en = {
   'group.replies': 'Replies',
   'group.voice': 'Voice',
   'group.reviews': 'Reviews',
+  'group.iterate': 'Iterations',
   'group.general': 'General',
   'group.more': 'More',
   'group.note.agents':
     'Each agent’s own settings. A model applies from its next session (`/new`), `/model` changes one topic only; a permission level applies at once.',
   'group.note.reviews':
     'An agent reads a conversation that has gone quiet and writes what it learned into the skill library. The review runs with its tools switched off and every permission refused.',
+  'group.note.iterate':
+    'Who does what in an iteration that names no agent of its own. Change it whenever you like: a conversation under way keeps what it has, and the next one started for that role takes the new choice. All three have to be on the project’s machine. A model and a thinking effort can be set once an agent is chosen, and are cleared when it changes.',
 
   // Screen headers & field labels
   'screen.about':
     'These apply to every conversation. A change applies at once unless its row says when; `/model` and `/agent` change one topic only.',
   'field.model': 'Model',
   'field.permissions': 'Permissions',
+  'field.agent': 'Agent',
+  'field.effort': 'Thinking effort',
+
+  // An iteration's roles
+  'iterate.role.main': 'Main agent',
+  'iterate.role.worker': 'Worker',
+  'iterate.role.reviewer': 'Reviewer',
+  'iterate.gone': 'no agent has this id now',
+  'iterate.shed': 'The model and thinking effort set here were for {agent} and are cleared.',
+  'iterate.effortTyped':
+    '{agent} does not list that level for its own model. Saved as typed: the levels depend on the model, so check it is one the model has.',
+  'iterate.agentFirst': 'Choose an agent for this role first: `/setting {key} <agent>`.',
+  'iterate.keys':
+    'An iteration has three roles, `main`, `worker` and `reviewer`, each with an `agent`, a `model` and an `effort`: `/setting iterate.worker.agent <agent>`.',
 
   // Setting descriptions
   'desc.agent': 'Which agent answers when no routing rule matches.',
@@ -87,6 +106,10 @@ export const en = {
     'The model reviews run with. Unset follows the reviewer’s own model; pick one here to give ' +
     'reviews a different model from the agent’s. A `review.api` endpoint names its own model in ' +
     'config.yaml. A change lands on the next sweep.',
+  'desc.iterate.agent':
+    'Who takes this role in an iteration that names no agent of its own. Unset, it is the default agent. It has to run on the project’s machine.',
+  'desc.iterate.model': 'The model this role’s conversations run on. Unset, whatever the agent is set to.',
+  'desc.iterate.effort': 'How hard the model thinks in this role’s conversations. Unset, whatever the agent is set to.',
   'desc.locale':
     'Language used for settings, system notifications and the Web UI.',
 
@@ -102,6 +125,13 @@ export const en = {
   'hint.reviewAgent':
     'Have an agent review a quiet conversation and write what it learned into the skill library. Off by default.',
   'hint.reviewModel': 'The model reviews run with. Unset follows the reviewer’s own model.',
+  'hint.iterate.main': 'Picks the jobs, writes them up and talks with you.',
+  'hint.iterate.worker': 'Does the job, starting afresh for each one.',
+  'hint.iterate.reviewer': 'Tries the result and shows proof. One from another vendor than the worker finds more.',
+  'hint.effort.list': 'These are the levels of {agent}’s own model. A model of another name may have others; type one.',
+  'hint.effort.loading': 'Asking {agent} for its levels… One can be typed meanwhile.',
+  'hint.effort.none': '{agent} lists no levels for its own model. If the model used here has some, type one.',
+  'hint.effort.error': '{agent} did not start, so it could not be asked for its levels ({reason}). Type one.',
   'hint.locale': 'Interface language for settings and Web UI.',
 
   // Effects
@@ -110,6 +140,8 @@ export const en = {
   'effect.nextSession.label': 'next session',
   'effect.nextSession.text': 'applies to {target}’s next agent session — /new starts one now',
   'effect.nextSession.sentence': 'Takes effect from {target}’s next agent session — `/new` starts one now.',
+  'effect.iterate.text': 'applies to the next conversation an iteration starts for this role',
+  'effect.iterate.sentence': 'Applies to the next conversation an iteration starts for this role.',
   'effect.restart.label': 'after restart',
   'effect.restart.text':
     'takes effect when the daemon restarts; conversations keep their current identity until then',
@@ -120,6 +152,8 @@ export const en = {
   'unset.model': 'harness default',
   'unset.modelParen': '(harness default)',
   'unset.reviewModel': "agent's own",
+  'unset.iterateAgent': 'Default agent ({agent})',
+  'unset.iterate': 'as set for the agent',
   'unset.permissionSession': 'not set · from a running session’s mode',
   'unset.permissionPin': 'not set · from its pinned mode',
   'unset.permissionNone': 'not set',
@@ -164,6 +198,7 @@ export const en = {
     'That settings menu has expired (superseded, or the gateway restarted). Run /setting again for a fresh one.',
   'menu.superseded': 'Settings — superseded by a newer /setting menu.',
   'menu.typeModelPlaceholder': 'Or type a model name',
+  'menu.typeEffortPlaceholder': 'Or type a level',
   'menu.pageNav': 'page {page}/{total}',
   'ack.saved': 'Saved {label} = `{display}` ({effect}).',
   'ack.overridden':
@@ -210,6 +245,8 @@ export const zhCN: DictOf<typeof en> = {
   'row.cleanup.label': '语音口语化修饰清洗',
   'row.reviewAgent.label': '自动复盘代理',
   'row.reviewModel.label': '复盘模型',
+  'row.iterate.label': '迭代 · {role}',
+  'row.iterate.fieldLabel': '迭代 · {role} · {field}',
   'row.locale.label': '语言',
 
   // Group names and notes
@@ -219,18 +256,34 @@ export const zhCN: DictOf<typeof en> = {
   'group.replies': '回复效果',
   'group.voice': '语音转文字',
   'group.reviews': '自动复盘',
+  'group.iterate': '迭代',
   'group.general': '通用',
   'group.more': '更多',
   'group.note.agents':
     '各个代理的独立设置。默认模型自下次会话（`/new`）生效，`/model` 仅覆盖当前话题；权限档位即时生效。',
   'group.note.reviews':
     '由代理阅读已休止的会话，并将沉淀的知识写入技能库。复盘执行时禁用工具并拒绝所有权限申请。',
+  'group.note.iterate':
+    '迭代里没有单独指定 agent 的，就用这里选的。随时可以改，那个角色下一次开新对话时生效，正在进行的不受影响。三个都要和项目在同一台机器上。先选 agent，才能另设模型和思考强度；换 agent 时这两项会清掉。',
 
   // Screen headers & field labels
   'screen.about':
     '这些设置对所有会话生效。修改立即生效（另有说明者除外）；`/model` 与 `/agent` 仅修改当前话题。',
   'field.model': '模型',
   'field.permissions': '权限档位',
+  'field.agent': 'Agent',
+  'field.effort': '思考强度',
+
+  // An iteration's roles
+  'iterate.role.main': '主 agent',
+  'iterate.role.worker': '干活的 agent',
+  'iterate.role.reviewer': '验收的 agent',
+  'iterate.gone': '现在没有这个 agent',
+  'iterate.shed': '这里原来的模型和思考强度是给 {agent} 选的，已一起清掉。',
+  'iterate.effortTyped': '{agent} 自己的模型没有列出这一档，已照写保存。有哪几档要看模型，请确认所用的模型支持。',
+  'iterate.agentFirst': '先给这个角色选 agent：`/setting {key} <agent>`。',
+  'iterate.keys':
+    '迭代有三个角色 `main`、`worker`、`reviewer`，各有 `agent`、`model`、`effort` 三项，例如 `/setting iterate.worker.agent <agent>`。',
 
   // Setting descriptions
   'desc.agent': '未匹配到路由规则时默认响应的代理。',
@@ -251,6 +304,9 @@ export const zhCN: DictOf<typeof en> = {
     '由哪个代理复盘静默的会话并将所学经验沉淀至技能库。任何代理均可：复盘在其所在机器上执行，宿主允许的情况下禁用工具并拒绝所有权限申请。`off` 关闭自动复盘；指定代理将替代 `review.api` 端点。修改将在下次轮巡（一分钟内）生效。',
   'desc.reviewModel':
     '复盘执行时使用的模型。未设置时沿用复盘代理自身的默认模型；在此选择可为复盘指定不同于代理的模型。`/review.api` 端点在 config.yaml 中声明自身模型。修改将在下次轮巡生效。',
+  'desc.iterate.agent': '迭代里没有单独指定时，由谁担任这个角色。不设就用默认代理。要和项目在同一台机器上。',
+  'desc.iterate.model': '这个角色的对话用哪个模型。不设就按 agent 自己的设置。',
+  'desc.iterate.effort': '这个角色的对话里模型想得多深。不设就按 agent 自己的设置。',
   'desc.locale': '设置项、系统通知及 Web UI 所使用的界面语言。',
 
   // Setting hints
@@ -264,6 +320,13 @@ export const zhCN: DictOf<typeof en> = {
   'hint.cleanup': '同时生成口语修饰后的语义清洗版，并发送该版本。',
   'hint.reviewAgent': '由代理复盘休止的会话并沉淀经验至技能库。默认关闭。',
   'hint.reviewModel': '复盘执行所用的模型。未设置时沿用复盘代理自身的模型。',
+  'hint.iterate.main': '挑活，写清楚要做什么，和你说话。',
+  'hint.iterate.worker': '动手改，每件活都从头开始。',
+  'hint.iterate.reviewer': '上手试一遍，留下录屏和截图。和干活的不是同一家的，更容易看出问题。',
+  'hint.effort.list': '这是 {agent} 自己的模型有的几档。这里另选了模型的话，档位可能不一样，可以直接输入。',
+  'hint.effort.loading': '正在问 {agent} 有哪几档……也可以直接输入。',
+  'hint.effort.none': '{agent} 自己的模型没有列出档位。这里用的模型如果有，直接输入。',
+  'hint.effort.error': '{agent} 没能启动，问不到有哪几档（{reason}）。可以直接输入。',
   'hint.locale': '设置页与 Web UI 的界面语言。',
 
   // Effects
@@ -272,6 +335,8 @@ export const zhCN: DictOf<typeof en> = {
   'effect.nextSession.label': '下次会话',
   'effect.nextSession.text': '自 {target} 下次会话生效 —— 现可发送 /new 开启新会话',
   'effect.nextSession.sentence': '自 {target} 下次会话生效 —— 现可发送 `/new` 开启新会话。',
+  'effect.iterate.text': '迭代下一次给这个角色开新对话时生效',
+  'effect.iterate.sentence': '迭代下一次给这个角色开新对话时生效。',
   'effect.restart.label': '重启后',
   'effect.restart.text': '守护进程重启后生效；在此之前现有会话保持当前标识',
   'effect.restart.sentence': '守护进程重启后生效；在此之前现有会话保持当前标识。',
@@ -280,6 +345,8 @@ export const zhCN: DictOf<typeof en> = {
   'unset.model': '宿主默认',
   'unset.modelParen': '(宿主默认)',
   'unset.reviewModel': '代理自身模型',
+  'unset.iterateAgent': '默认代理（{agent}）',
+  'unset.iterate': '按 agent 自己的设置',
   'unset.permissionSession': '未设置 · 取自运行中会话模式',
   'unset.permissionPin': '未设置 · 取自固定模式',
   'unset.permissionNone': '未设置',
@@ -323,6 +390,7 @@ export const zhCN: DictOf<typeof en> = {
   'menu.expired': '该设置菜单已失效（已被新菜单取代或网关已重启）。请重新运行 /setting 获取新菜单。',
   'menu.superseded': '系统设置 —— 已被更新的 /setting 菜单取代。',
   'menu.typeModelPlaceholder': '或直接输入模型名称',
+  'menu.typeEffortPlaceholder': '或直接输入档位',
   'menu.pageNav': '第 {page}/{total} 页',
   'ack.saved': '已保存 {label} = `{display}`（{effect}）。',
   'ack.overridden': '当前话题生效了 `/model` 临时覆盖，将继续使用 `{model}`，直到执行 `/model default` 或 `/new`。',

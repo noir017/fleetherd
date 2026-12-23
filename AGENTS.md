@@ -40,7 +40,7 @@ Go. Not on npm: a release is a GitHub Release with a tarball. The project was `a
 | `src/config/` | config schema, loading, `${VAR}` expansion, migration |
 | `src/core/` | platform-agnostic pure logic: gating, merging, streaming, menus, commands, footer |
 | `src/platform/` | IM adapters and markdown renderers; `webui/` is the browser UI, server and client |
-| `src/daemon/` | the running system: routing, conversations, turns, agent runtimes (all ACP), sub-agents, schedules |
+| `src/daemon/` | the running system: routing, conversations, turns, agent runtimes (all ACP), sub-agents, iterations, schedules |
 | `src/api-agent/` | an ACP agent over an HTTP API, spawned for `harness: custom` |
 | `src/ipc/` | reverse commands over a unix socket (agent → daemon → chat), and the native and external MCP tools made from them |
 | `src/history/` | the conversation library, `<configDir>/history.db` |
@@ -89,9 +89,9 @@ or throws a sentence written for the user. Truncated and dropped items are logge
 the gateway wrote about itself: no preamble, no reminder, no instructions. What it can do here
 reaches it through its harness: three native tools over MCP, and a skill. The exceptions (sub-agent
 update cards, the failed-turn message, `--forward`, the review loop, a waking bash task,
-cross-session messages, a `connect` agent's project context) were each decided with the operator and
-are listed with their labels in `src/daemon/README.md`. A new one is the operator's decision, not
-yours.
+cross-session messages, a `connect` agent's project context, an iteration's messages to its three
+agents) were each decided with the operator and are listed with their labels in
+`src/daemon/README.md`. A new one is the operator's decision, not yours.
 
 **Compaction is the harness's.** When, whether and how a context is compacted is decided by the
 harness and its adapter. The gateway shows what they report and nothing more: it never triggers a
@@ -146,8 +146,8 @@ files named here (under `src/`, except `remote/*.go`).
    whatever writes config works on the raw object. What the daemon prints, and every error the IPC
    server answers, goes through `config/redact.ts`; redact proxy URLs before logging.
 5. **Hosts** (`remote/binaries.ts`, `daemon/remote-hosts.ts`, `daemon/pod-admin.ts`,
-   `daemon/pod-peers.ts`, `daemon/schedule-service.ts`, `daemon/shell-run.ts`, `remote/relay.go`,
-   `remote/proc.go`). ssh is pinned: `-F none`, the
+   `daemon/pod-peers.ts`, `daemon/schedule-service.ts`, `daemon/shell-run.ts`,
+   `daemon/iterate-git.ts`, `remote/relay.go`, `remote/proc.go`). ssh is pinned: `-F none`, the
    gateway's own key and known_hosts, strict host key checking, host certificates refused. The
    helper opens no port of its own accord; a relay the gateway asked for listens on 127.0.0.1 only,
    forwards only to the upstream named, adds no credential, and is told what to change by the
@@ -164,7 +164,11 @@ files named here (under `src/`, except `remote/*.go`).
    `delegation.confirm`. The card shows the task in full. Start is a button; a typed reply is never
    a yes, and nothing an agent says can start one. Whatever the setting, a topic two levels down
    (`SWITCH_DEPTH`) still puts up the card. Only a person changes the setting: no reverse command
-   may reach it. A conversation acts only on the topics it opened (`Delegation.child`).
+   may reach it. A conversation acts only on the topics it opened (`Delegation.child`). An iteration
+   (`daemon/iterate-service.ts`) is the one exception, decided with the operator on 2026-12-23: Start
+   on its page is the yes for the agents chosen there, and for those only. What they propose still waits
+   on the card whatever the setting, no other agent can hand them work, and only the page creates,
+   starts, accepts or deletes.
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds
    a subscription to HTTPS on known push services, when it is made and again before every send.
 8. **Skills are read by every agent** (`daemon/skills-store.ts`, `daemon/review.ts`,
