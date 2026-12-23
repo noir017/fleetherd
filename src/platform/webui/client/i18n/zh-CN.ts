@@ -453,6 +453,17 @@ export const zhCN = {
 
   // Files panel
   'files.title': '文件',
+  'files.favTitle': '收藏',
+  'files.favEmpty': '右键文件或目录就能收藏。',
+  'files.favEmptyTouch': '长按文件或目录就能收藏。',
+  'files.favStarredTitle': '文件和目录',
+  'files.favStarredEmpty': '在文件页收藏的文件和目录会列在这里。',
+  'files.favOpen': '打开',
+  'files.favRename': '改显示名',
+  'files.favRemove': '取消收藏',
+  'files.favName': '显示名',
+  'files.favNameHint': '留空就用文件或目录本来的名字。',
+  'files.rowMenu': '更多操作',
 
   // Instructions panel
   'gate.subtitle': '输入登录密钥',

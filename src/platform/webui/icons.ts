@@ -102,6 +102,9 @@ const PATHS = {
   folderPlus:
     '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>' +
     '<path d="M12 11v5M9.5 13.5h5"/>',
+  // To this device, and from it.
+  download: '<path d="M12 4v11M7 10.5l5 5 5-5M4.5 19.5h15"/>',
+  upload: '<path d="M12 15.5v-11M7 9l5-5 5 5M4.5 19.5h15"/>',
   // The file window's `..` row: a folder with an arrow out of its top.
   folderUp:
     '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>' +

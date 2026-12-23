@@ -24,6 +24,8 @@ export interface FilesStoreDeps {
   /** The daemon's sentence for a refusal, or a generic one. */
   readonly errorText: (res: FilesHttpResult) => string;
   readonly reachError: () => string;
+  /** The daemon answered with the list of bookmarks. */
+  readonly onBookmarks?: (list: readonly FilesPanelBookmark[]) => void;
   readonly now?: () => number;
 }
 
@@ -361,6 +363,7 @@ export class FilesLocationStore implements Disposable {
     const host = this._host;
     const dir = this._dir;
     void this.loadHosts();
+    void this.loadBookmarks();
     if (!host || !dir) {
       await this.goToTopic();
       return;
@@ -370,20 +373,52 @@ export class FilesLocationStore implements Disposable {
     await Promise.all(open.filter((d) => this.listing(host, d)).map((d) => this.loadDir(d, host)));
   }
 
-  async toggleBookmark(host: string, path: string, name?: string): Promise<boolean> {
+  async toggleBookmark(host: string, path: string, kind?: 'file'): Promise<boolean> {
     const op = this.isBookmarked(host, path) ? 'remove' : 'add';
     try {
-      const res = await this.deps.http.post('bookmarks', { op, host, path, ...(name ? { name } : {}) });
-      if (this._disposed) return false;
-      if (!res.ok) {
-        this.setNotice({ text: this.deps.errorText(res), tone: 'err' });
-        return false;
-      }
-      this._setBookmarks(res.body.bookmarks);
+      await this.changeBookmark(op, { host, path, ...(kind ? { kind } : {}) });
       return true;
-    } catch {
-      this.setNotice({ text: this.deps.reachError(), tone: 'err' });
+    } catch (err) {
+      if (!this._disposed) this.setNotice({ text: err instanceof Error ? err.message : '', tone: 'err' });
       return false;
+    }
+  }
+
+  /** One change to the list (`add` on a kept place gives it the name). Throws the reason it was refused. */
+  async changeBookmark(op: 'add' | 'remove', b: FilesPanelBookmark): Promise<void> {
+    const res = await this.deps.http.post('bookmarks', { op, ...b }).catch(() => {
+      throw new Error(this.deps.reachError());
+    });
+    if (this._disposed) return;
+    if (!res.ok) throw new Error(this.deps.errorText(res));
+    this._setBookmarks(res.body.bookmarks);
+  }
+
+  /** The list as another view of it just learned it. */
+  takeBookmarks(list: readonly FilesPanelBookmark[]): void {
+    this._bookmarks = [...list];
+    this._fire();
+  }
+
+  /** Something the window renamed: open folders stay open under their new path. */
+  moved(host: string, from: string, to: string): void {
+    for (const dir of this.expanded(host)) {
+      if (!isInsideDir(from, dir)) continue;
+      this._memory.setExpanded(host, dir, false);
+      this._memory.setExpanded(host, to + dir.slice(from.length), true);
+    }
+    this._forget(host, from);
+  }
+
+  gone(host: string, path: string): void {
+    this._memory.setExpanded(host, path, false);
+    this._forget(host, path);
+  }
+
+  private _forget(host: string, path: string): void {
+    const prefix = `${host}\0`;
+    for (const key of [...this._cache.keys()]) {
+      if (key.startsWith(prefix) && isInsideDir(path, key.slice(prefix.length))) this._cache.delete(key);
     }
   }
 
@@ -475,6 +510,7 @@ export class FilesLocationStore implements Disposable {
     this._bookmarks = Array.isArray(raw)
       ? (raw as FilesPanelBookmark[]).filter((b) => b && typeof b.host === 'string' && typeof b.path === 'string')
       : [];
+    this.deps.onBookmarks?.(this._bookmarks);
     this._fire();
   }
 

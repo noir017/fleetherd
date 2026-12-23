@@ -40,7 +40,25 @@ export interface FileEditorInput {
 export interface RevealInTreeRequest {
   readonly host: string;
   readonly path: string;
+  /** `path` is a folder to go into, not an entry to show in its folder. */
+  readonly enter?: boolean;
 }
+
+/** An agent a new topic can start with: the machine it runs on and its own folder, as configured. */
+export interface TopicAgentPlace {
+  readonly id: string;
+  /** `local` or a configured host id. */
+  readonly host: string;
+  readonly root: string;
+}
+
+/** Sends one file as a request's body, saying how much has gone. Rejects when it could not be sent. */
+export type UploadTransport = (
+  url: string,
+  file: File,
+  onProgress: (loaded: number) => void,
+  signal: AbortSignal,
+) => Promise<{ readonly status: number; readonly body: Record<string, unknown> }>;
 
 export interface FileTreeItemData {
   readonly path: string;
@@ -80,6 +98,15 @@ export interface FilesPluginDeps {
   readonly overlays?: OverlayManager;
   readonly doc?: Document;
   readonly copyText?: (text: string) => Promise<boolean>;
+  /** The agents a new topic can start with, the preferred first; null when there is only one. */
+  readonly topicAgents?: () => readonly TopicAgentPlace[] | null;
+  /** Absent: no "new topic here". */
+  readonly openTopicAt?: (at: { readonly agent?: string; readonly cwd: string }) => void;
+  /** On a phone the file window covers the message box: bring the topic back in front. */
+  readonly showComposer?: () => void;
+  readonly upload?: UploadTransport;
+  readonly pickFiles?: (onPick: (files: readonly File[]) => void) => void;
+  readonly saveUrl?: (url: string) => void;
   readonly now?: () => number;
 }
 

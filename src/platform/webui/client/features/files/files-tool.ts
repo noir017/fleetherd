@@ -1,6 +1,6 @@
 import type { FilesPanelHit } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
-import { addDisposableListener, isEditableTarget } from '../../base/dom.js';
+import { addDisposableListener, focusSafely, isEditableTarget } from '../../base/dom.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore } from '../../base/lifecycle.js';
 import {
@@ -14,9 +14,13 @@ import {
   renderEmptyState,
   renderNotice,
   type MenuController,
+  type TreeNode,
 } from '../../components/index.js';
 import { escapeAttrValue, renderIcon } from '../../components/shared.js';
 import type { PluginContext } from '../../plugins/api.js';
+import { EntryActions, type EntryRef } from './entry-actions.js';
+import { agentForDir, buildEntryMenu, type EntryAction, type EntryTargetKind } from './entry-menu.js';
+import { announceBookmarks, FavoritesSection, onBookmarksAnnounced } from './favorites.js';
 import {
   buildFilesHeadActions,
   buildFilesNewEntries,
@@ -24,11 +28,18 @@ import {
   type FilesHeadCallbacks,
   type FilesHeadModel,
 } from './files-header.js';
-import { buildLocationNodes, createFilesTree, unlistedExpanded, type FilesTree, type FilesViewModel } from './files-view.js';
+import {
+  buildLocationNodes,
+  createFilesTree,
+  findEntry,
+  UP_NODE_ID,
+  unlistedExpanded,
+  type FilesTree,
+  type FilesViewModel,
+} from './files-view.js';
 import {
   ancestorDirs,
   baseName,
-  copyToClipboard,
   createFilesHttpClient,
   dirOf,
   fileErrorMessage,
@@ -46,22 +57,33 @@ import {
 } from './helpers.js';
 import { FilesLocationStore } from './location-store.js';
 import { PathBar } from './path-bar.js';
-import { buildPlacesEntries, type PlaceTarget } from './places-menu.js';
+import { buildPlacesEntries, hostLabel, type PlaceTarget } from './places-menu.js';
+import { RowMenus, type RowMenu } from './row-menu.js';
 import type { FileTabStore } from './tab-store.js';
 import type {
   FeaturePanelComponent,
   FeaturePanelInitContext,
   FileEditorInput,
+  FileTreeItemData,
   FilesPluginDeps,
   RevealInTreeRequest,
 } from './types.js';
+import { askSameName, pickFiles, Uploader, xhrUpload, type UploadSummary } from './upload.js';
 
 export const TERMINAL_NEW_TAB_COMMAND = 'terminal.newTab';
+const FAVORITES_FOLDED_KEY = 'favorites.folded';
 
 interface SearchState {
   query: string;
   hits: readonly FilesPanelHit[] | null;
   truncated: boolean;
+}
+
+interface Creating {
+  readonly dir: boolean;
+  name: string;
+  /** Where it goes, when a folder's menu asked for it; else the selected folder, else the location. */
+  readonly parent?: string;
 }
 
 interface FilesToolDom {
@@ -72,6 +94,9 @@ interface FilesToolDom {
   readonly actsFallback: HTMLElement;
   readonly searchHost: HTMLElement;
   readonly noticeHost: HTMLElement;
+  readonly uploadHost: HTMLElement;
+  /** The rows and the empty area below them: where the menus are. */
+  readonly body: HTMLElement;
   readonly hitsHost: HTMLElement;
   readonly emptyHost: HTMLElement;
   readonly treeWrap: HTMLElement;
@@ -91,13 +116,16 @@ function createDom(doc: Document): FilesToolDom {
   headTop.append(machineHost, actsFallback);
   const searchHost = el('fh-files-search-host');
   const noticeHost = el('fh-files-notice');
+  const uploadHost = el('fh-files-upload');
+  const body = el('fh-files-body');
   const hitsHost = el('fh-files-hits');
   hitsHost.hidden = true;
   const emptyHost = el('fh-files-tree-empty');
   const treeWrap = el('fh-files-tree-wrap');
   header.append(headTop, searchHost);
-  element.append(header, noticeHost, hitsHost, treeWrap, emptyHost);
-  return { element, headTop, machineHost, actsFallback, searchHost, noticeHost, hitsHost, emptyHost, treeWrap };
+  body.append(hitsHost, treeWrap, emptyHost);
+  element.append(header, noticeHost, uploadHost, body);
+  return { element, headTop, machineHost, actsFallback, searchHost, noticeHost, uploadHost, body, hitsHost, emptyHost, treeWrap };
 }
 
 /** The file window's side view: a location (machine + directory) and what is there. */
@@ -110,13 +138,17 @@ class FilesTool {
   private readonly _pathBar: PathBar;
   private readonly _tree: FilesTree;
   private readonly _menu: MenuController;
+  private readonly _entries: EntryActions;
+  private readonly _favorites: FavoritesSection;
+  private readonly _uploader: Uploader;
   private readonly _actions: ActionBarController;
   private _actionsHost: SidebarActionBarHost | null = null;
   private readonly _loadingDirs = new Set<string>();
   private _search: SearchState = { query: '', hits: null, truncated: false };
   private _searchedAt = '';
-  private _creating: { dir: boolean; name: string } | null = null;
+  private _creating: Creating | null = null;
   private _selectedDir = '';
+  private _nodes: readonly TreeNode<FileTreeItemData>[] = [];
   private _revealed = '';
   private _phone = false;
   private _disposed = false;
@@ -136,9 +168,11 @@ class FilesTool {
         storage: ctx.storage,
         errorText: (res) => fileErrorMessage(ctx, res, res.body),
         reachError: () => t('common.reachDaemonError'),
+        onBookmarks: (list) => announceBookmarks(this._doc, list, this),
         now: deps.now,
       }),
     );
+    this._subs.add(onBookmarksAnnounced(this._doc, this, (list) => this.store.takeBookmarks(list)));
     this._pathBar = this._subs.add(
       new PathBar(this._doc, {
         t,
@@ -166,12 +200,75 @@ class FilesTool {
     this._actions = this._subs.add(
       createActionBar({ items: [], compact: true, ariaLabel: t('files.title'), className: 'fh-files-head-acts' }, this._doc),
     );
+    this._entries = new EntryActions({
+      ctx,
+      deps,
+      doc: this._doc,
+      http: this._http,
+      store: this.store,
+      tabs: tabStore,
+      openInEditor: (path, host) => this.openInEditor(path, host),
+      reload: (host, dir) => this._reload(host, dir),
+    });
+    this._favorites = this._subs.add(this._createFavorites(t));
+    this.dom.body.before(this._favorites.el);
+    this._uploader = this._subs.add(this._createUploader(t));
+    this._subs.add(
+      new RowMenus({
+        container: this.dom.body,
+        rowSelector: '[data-tree-id],[data-files-hit]',
+        moreSelector: '[data-files-more]',
+        phone: () => this._phone,
+        menuFor: (row) => this._menuFor(row),
+        className: 'fh-files-menu',
+        overlays: deps.overlays,
+        doc: this._doc,
+      }),
+    );
     this._subs.add(this.store.onDidChange(() => this.paint()));
     this._bindKeys();
   }
 
+  private _createFavorites(t: (key: string, vars?: Record<string, unknown>) => string): FavoritesSection {
+    const { store, ctx } = this;
+    return new FavoritesSection({
+      t,
+      titleKey: 'files.favTitle',
+      emptyKey: () => (this._phone ? 'files.favEmptyTouch' : 'files.favEmpty'),
+      fold: {
+        get: () => ctx.storage.get<boolean>(FAVORITES_FOLDED_KEY) === true,
+        set: (folded) => ctx.storage.set(FAVORITES_FOLDED_KEY, folded),
+      },
+      phone: () => this._phone,
+      machineOf: (b) => (b.host === store.host ? undefined : hostLabel(store.hosts, b.host)),
+      open: (b) => this._goPlace({ kind: b.kind ?? 'dir', host: b.host, path: b.path }),
+      remove: (b) => void store.toggleBookmark(b.host, b.path),
+      rename: ({ host, path }, name) => store.changeBookmark('add', { host, path, ...(name ? { name } : {}) }),
+      overlays: this.deps.overlays,
+      doc: this._doc,
+    });
+  }
+
+  private _createUploader(t: (key: string, vars?: Record<string, unknown>) => string): Uploader {
+    return new Uploader({
+      http: this._http,
+      send: this.deps.upload ?? xhrUpload,
+      t,
+      errorText: (res) => fileErrorMessage(this.ctx, res, res.body),
+      limitOf: (host) => this.store.hostInfo(host)?.maxUpload,
+      ask: (q) => askSameName(q, { t, overlays: this.deps.overlays, doc: this._doc }),
+      onChange: () => this._paintUpload(),
+      onEnd: (summary) => this._uploadEnded(summary),
+    });
+  }
+
   get enabled(): boolean {
     return isFilesFeatureEnabled(this.deps);
+  }
+
+  /** Another device may have changed them since the view was last looked at. */
+  refreshBookmarks(): void {
+    if (this.enabled && this.store.host) void this.store.loadBookmarks();
   }
 
   start(): void {
@@ -275,6 +372,11 @@ class FilesTool {
   async reveal(req: RevealInTreeRequest): Promise<boolean> {
     if (this._disposed || !this.enabled || !req.host || !req.path) return false;
     this._search = { query: '', hits: null, truncated: false };
+    if (req.enter) {
+      this.tabStore?.clearPendingReveal(req);
+      const other = req.host !== this.store.host;
+      return (await this.store.navigate(req.host, req.path, other ? { pin: true } : {})).ok;
+    }
     const dir = dirOf(req.path);
     const store = this.store;
     if (!(await this._locateFor(req, dir))) return false;
@@ -303,14 +405,7 @@ class FilesTool {
   }
 
   private async _copyPath(): Promise<void> {
-    const dir = this.store.dir;
-    if (!dir) return;
-    const ok = await copyToClipboard(this.deps, dir);
-    this.store.setNotice(
-      ok
-        ? { text: this.ctx.i18n.t('files.copiedPath', { path: dir }), tone: 'ok' }
-        : { text: this.ctx.i18n.t('files.copyFailed'), tone: 'err' },
-    );
+    if (this.store.dir) await this._entries.copyPath(this.store.dir);
   }
 
   private _togglePin(): void {
@@ -341,14 +436,17 @@ class FilesTool {
       void this.store.unpin();
       return;
     }
+    if (target.kind === 'file') {
+      this.openInEditor(target.path, target.host);
+      return;
+    }
     const other = target.host !== this.store.host;
     void this.store.navigate(target.host, target.path, other ? { pin: true } : {});
   }
 
-  private _openTerminal(): void {
+  private _openTerminal(host = this.store.host, dir = this.store.dir): void {
     const topic = this.ctx.topics.active();
-    if (!topic || !this.store.host || !this.store.dir) return;
-    const { host, dir } = this.store;
+    if (!topic || !host || !dir) return;
     const name = baseName(dir) || dir;
     // The wrapper behind ttyd gets them as $2 and $3; the daemon never learns what it does with them.
     void this.ctx.commands
@@ -358,6 +456,114 @@ class FilesTool {
         title: host === LOCAL_HOST ? name : `${name} · ${host}`,
       })
       .catch(() => undefined);
+  }
+
+  /** What a new topic in `dir` would start with; null when none can (or the page cannot open one). */
+  private _topicAgent(host: string, dir: string): { readonly agent?: string } | null {
+    const { openTopicAt, topicAgents } = this.deps;
+    if (!openTopicAt || !topicAgents) return null;
+    const roots = (this.store.hostInfo(host)?.roots ?? []).filter((r) => r.kind === 'agent').map((r) => r.path);
+    return agentForDir(topicAgents(), host, dir, roots);
+  }
+
+  private _isRoot(host: string, path: string): boolean {
+    const roots = this.store.hostInfo(host)?.roots ?? [];
+    return samePath(path, this.store.root) || roots.some((r) => samePath(r.path, path));
+  }
+
+  /** A row's entry; the location itself for `..` and the empty area. */
+  private _entryAt(row: HTMLElement | null): (EntryRef & { readonly kind: EntryTargetKind }) | null {
+    const { host, dir } = this.store;
+    if (!host || !dir) return null;
+    const hit = row?.dataset.filesHit;
+    if (hit !== undefined) {
+      const found = this._search.hits?.find((h) => h.path === hit);
+      return found ? { kind: found.dir ? 'dir' : 'file', host, path: hit, name: baseName(hit), dir: found.dir } : null;
+    }
+    const id = row?.dataset.treeId;
+    if (id !== undefined && id !== UP_NODE_ID) {
+      const d = findEntry(this._nodes, id);
+      return d ? { kind: d.dir ? 'dir' : 'file', host, path: d.path, name: d.name, dir: d.dir } : null;
+    }
+    if (this._search.hits) return null;
+    return { kind: 'blank', host, path: dir, name: baseName(dir) || dir, dir: true };
+  }
+
+  private _menuFor(row: HTMLElement | null): RowMenu | null {
+    const e = this.enabled ? this._entryAt(row) : null;
+    if (!e) return null;
+    const topic = Boolean(this.ctx.topics.active());
+    const entries = buildEntryMenu(
+      e.kind,
+      {
+        isRoot: this._isRoot(e.host, e.path),
+        bookmarked: this.store.isBookmarked(e.host, e.path),
+        canTerminal: topic && isTerminalEnabled(this.deps),
+        canNewTopic: e.dir && this._topicAgent(e.host, e.path) !== null,
+        canInsert: topic,
+      },
+      (key, vars) => this.ctx.i18n.t(key, vars),
+      (action) => this._run(action, e),
+    );
+    return { title: e.name, subtitle: e.path, entries };
+  }
+
+  private _run(action: EntryAction, e: EntryRef): void {
+    const does: Record<EntryAction, () => unknown> = {
+      open: () => (e.dir ? this.store.navigate(e.host, e.path) : this.openInEditor(e.path, e.host)),
+      download: () => this._entries.download(e),
+      bookmark: () => this.store.toggleBookmark(e.host, e.path, e.dir ? undefined : 'file'),
+      'new-topic': () => {
+        const at = this._topicAgent(e.host, e.path);
+        if (at) this.deps.openTopicAt?.({ ...at, cwd: e.path });
+      },
+      terminal: () => this._openTerminal(e.host, e.path),
+      'new-file': () => this._startCreate(false, e.path),
+      'new-dir': () => this._startCreate(true, e.path),
+      upload: () => {
+        const add = (files: readonly File[]): void => this._uploader.add(e.host, e.path, files);
+        if (this.deps.pickFiles) this.deps.pickFiles(add);
+        else pickFiles(this._doc, add);
+      },
+      'insert-path': () => this._entries.insertPath(e),
+      'copy-path': () => this._entries.copyPath(e.path),
+      rename: () => this._entries.rename(e),
+      delete: () => this._entries.remove(e),
+      refresh: () => this.store.refresh(),
+    };
+    void does[action]();
+  }
+
+  /** The name field, for something new in `parent`. A phone lists one folder at a time, so it goes there first. */
+  private async _startCreate(dir: boolean, parent?: string): Promise<void> {
+    if (parent && this._phone && !samePath(parent, this.store.dir)) {
+      if (!(await this.store.navigate(this.store.host, parent)).ok) return;
+    }
+    this._creating = { dir, name: '', ...(parent ? { parent } : {}) };
+    this.paint();
+    focusSafely(this.dom.searchHost.querySelector<HTMLElement>('.fh-files-create-input'));
+  }
+
+  /** A folder's contents changed: list it again, and the search over it. */
+  private async _reload(host: string, dir: string): Promise<void> {
+    void this.store.loadBookmarks();
+    const again = this._search.hits !== null;
+    if (this.store.listing(host, dir)) await this.store.loadDir(dir, host);
+    if (again && !this._disposed) await this.runSearch();
+  }
+
+  private _uploadEnded(s: UploadSummary): void {
+    const t = (key: string, vars?: Record<string, unknown>): string => this.ctx.i18n.t(key, vars);
+    const lines: string[] = [];
+    if (s.done > 0) {
+      lines.push(t(s.done === 1 ? 'files.uploadedOne' : 'files.uploadedMany', { count: s.done, dir: baseName(s.dir) || s.dir }));
+    }
+    if (s.failed.length > 0) {
+      const list = s.failed.map((f) => t('files.uploadFailedItem', f)).join(t('files.uploadFailedSep'));
+      lines.push(t('files.uploadFailed', { list }));
+    }
+    if (lines.length > 0) this.store.setNotice({ text: lines.join(' '), tone: s.failed.length > 0 ? 'err' : 'ok' });
+    if (s.done > 0) void this._reload(s.host, s.dir);
   }
 
   async runSearch(): Promise<void> {
@@ -393,7 +599,8 @@ class FilesTool {
       this.store.setNotice({ text: t('files.invalidSegment'), tone: 'err' });
       return;
     }
-    const dir = this._selectedDir && isInsideDir(location, this._selectedDir) ? this._selectedDir : location;
+    const selected = creating.parent ?? this._selectedDir;
+    const dir = selected && isInsideDir(location, selected) ? selected : location;
     const abs = joinPath(dir, name, sepOf(dir));
     const confirmed = await openConfirmDialog({
       title: creating.dir ? t('files.newFolder') : t('files.newFile'),
@@ -410,6 +617,7 @@ class FilesTool {
         return;
       }
       this._creating = null;
+      if (!samePath(dir, location)) this.store.setExpanded(dir, true);
       await this.store.loadDir(dir, host);
       if (!creating.dir) this.openInEditor(abs, host);
       this.paint();
@@ -462,8 +670,32 @@ class FilesTool {
         : nothing,
       this.dom.noticeHost,
     );
+    this._favorites.el.hidden = !this.enabled;
+    if (this.enabled) this._favorites.update(this.store.bookmarks);
     this._paintHits();
     this._paintTree();
+  }
+
+  private _paintUpload(): void {
+    const p = this._uploader.progress;
+    const t = (key: string, vars?: Record<string, unknown>): string => this.ctx.i18n.t(key, vars);
+    render(
+      p
+        ? html`<div class="fh-files-upload-row" role="status">
+            <span class="fh-files-upload-name">${t(p.count > 1 ? 'files.uploadingOf' : 'files.uploading', { name: p.name, index: p.index, count: p.count })}</span>
+            <button
+              type="button"
+              class="fh-btn fh-btn--ghost fh-btn--icon"
+              data-files-upload-cancel
+              title=${t('files.uploadCancel')}
+              aria-label=${t('files.uploadCancel')}
+              @click=${() => this._uploader.cancel()}
+            >${renderIcon(icon('cross'), 'fh-icon')}</button>
+          </div>
+          <progress max=${p.size || 1} .value=${p.size ? Math.min(p.loaded, p.size) : 0}></progress>`
+        : nothing,
+      this.dom.uploadHost,
+    );
   }
 
   private _paintHead(): void {
@@ -484,10 +716,7 @@ class FilesTool {
       togglePin: () => this._togglePin(),
       openPlaces: (anchor) => this._openPlaces(anchor),
       openNew: (anchor) => this._menu.open(anchor, buildFilesNewEntries(model, cb)),
-      newEntry: (dir) => {
-        this._creating = { dir, name: '' };
-        this.paint();
-      },
+      newEntry: (dir) => void this._startCreate(dir),
       openTerminal: () => this._openTerminal(),
       refresh: () => void store.refresh(),
     };
@@ -536,7 +765,7 @@ class FilesTool {
       ${this._creating ? this._renderCreate(t) : nothing}`;
   }
 
-  private _renderCreate(t: (key: string) => string): TemplateResult {
+  private _renderCreate(t: (key: string, vars?: Record<string, unknown>) => string): TemplateResult {
     const creating = this._creating!;
     const close = (): void => {
       this._creating = null;
@@ -547,7 +776,9 @@ class FilesTool {
         type="text"
         class="fh-input fh-files-create-input"
         aria-label=${t('files.nameAria')}
-        placeholder=${t('files.namePlaceholder')}
+        placeholder=${creating.parent && !samePath(creating.parent, this.store.dir)
+          ? t('files.nameInDir', { dir: baseName(creating.parent) })
+          : t('files.namePlaceholder')}
         .value=${creating.name}
         @input=${(ev: Event) => {
           creating.name = (ev.target as HTMLInputElement).value;
@@ -633,6 +864,7 @@ class FilesTool {
     }
     const vm = this._viewModel();
     const nodes = buildLocationNodes(vm);
+    this._nodes = nodes;
     if (nodes.length === 0) {
       this._empty(store.loading ? t('common.loading') : t('files.noLocation'));
       return;
@@ -650,9 +882,8 @@ class FilesTool {
     if (this._disposed) return;
     this._disposed = true;
     this._subs.dispose();
-    for (const host of [this.dom.machineHost, this.dom.searchHost, this.dom.noticeHost, this.dom.hitsHost, this.dom.emptyHost]) {
-      render(nothing, host);
-    }
+    const { machineHost, searchHost, noticeHost, uploadHost, hitsHost, emptyHost } = this.dom;
+    for (const host of [machineHost, searchHost, noticeHost, uploadHost, hitsHost, emptyHost]) render(nothing, host);
     this.dom.element.remove();
   }
 }
@@ -670,7 +901,9 @@ export function createFilesToolPanel(
       if (tabStore) subs.add(tabStore.onReveal((req) => void tool.reveal(req)));
       subs.add(
         initCtx.api.onDidVisibilityChange((visible) => {
-          if (visible) tool.paint();
+          if (!visible) return;
+          tool.paint();
+          tool.refreshBookmarks();
         }),
       );
       tool.hostActions(initCtx.api);
