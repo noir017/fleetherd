@@ -323,6 +323,23 @@ describe('without a remote', () => {
     expect(fs.readFileSync(path.join(r.dir, 'src/b.ts'), 'utf8')).toBe('theirs\n');
   });
 
+  it.each([
+    ['a file', { '.env': 'example\n' }, '.env'],
+    ['a directory', { 'cache': 'a file now\n' }, 'cache/kept.txt'],
+  ])('does not write over an ignored file of theirs, which git takes for worthless (%s)', async (_what, files, theirs) => {
+    const r = rig();
+    fs.mkdirSync(path.join(r.dir, 'cache'));
+    fs.writeFileSync(path.join(r.dir, theirs), 'theirs\n');
+    // Ignored by them alone, so that the worker's copy knows nothing of it.
+    fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), '.env\ncache/\n');
+    const job = await r.job(1, files);
+    expect(await r.merge(job)).toMatchObject({ kind: 'blocked', note: expect.stringContaining(theirs.split('/')[0]!) });
+    expect(fs.readFileSync(path.join(r.dir, theirs), 'utf8')).toBe('theirs\n');
+    expect(git(r.dir, 'log', '-1', '--format=%s', 'main')).toBe('first');
+    fs.rmSync(path.join(r.dir, theirs.split('/')[0]!), { recursive: true });
+    expect(await r.merge(job)).toMatchObject({ kind: 'landed' });
+  });
+
   it('moves a branch nobody has checked out, whatever state their tree is in', async () => {
     const r = rig();
     git(r.dir, 'checkout', '-q', '-b', 'mine');

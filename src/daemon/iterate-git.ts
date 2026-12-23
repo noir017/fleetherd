@@ -746,14 +746,17 @@ export class IterateCopies {
     return tree ? /^worktree (.+)$/m.exec(tree)?.[1] : undefined;
   }
 
-  /** Forward the branch where the person has it checked out: only over a tree without changes, and only forward. */
+  /**
+   * Forward the branch where the person has it checked out: only over a tree without changes, and only
+   * forward. git takes ignored files for worthless and writes over them (a `.env`) unless told not to.
+   */
   private async forwardTree(dir: string, sha: string, branch: string): Promise<{ kind: 'landed' } | { kind: 'moved' } | { kind: 'blocked'; note: string }> {
     const { ws } = this.o;
     if (!(await ws.stat(dir)).dir) return this.blocked('gone', { dir });
     const status = await gitIn(ws, dir, ['status', '--porcelain', '--untracked-files=no']);
     if (status.out.trim()) return this.blocked('dirty', { dir });
     await this.project(['fetch', '-q', ...FETCH, this.dir('main'), `+refs/iterate/landing:${this.base}/landing`]);
-    const r = await gitIn(ws, dir, ['merge', '-q', '--ff-only', '--no-verify', '--no-stat', '--no-autostash', `${this.base}/landing`], { codes: [0, 1, 128], timeoutMs: COPY_MS });
+    const r = await gitIn(ws, dir, ['merge', '-q', '--ff-only', '--no-overwrite-ignore', '--no-verify', '--no-stat', '--no-autostash', `${this.base}/landing`], { codes: [0, 1, 128], timeoutMs: COPY_MS });
     const at = (await this.project(['rev-parse', `refs/heads/${branch}`])).out.trim();
     if (r.code === 0 && at === sha) return { kind: 'landed' };
     if (/fast-forward/i.test(r.err)) return { kind: 'moved' };
