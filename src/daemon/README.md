@@ -885,6 +885,12 @@ mark. The main agent's copy is only cleared of these when the iteration is delet
 own commands left behind a gateway that went away is ended by a mark of theirs, and spares the same
 tunnels and services (`endRuns`).
 
+What is left is only told of: one line in the log for each (`[iterate] … left <pid> running`), the first
+time it is met, with the start of its command line, masked, and the reason. An orphan that names the copy
+and has no mark is in there too, as sshd is, which writes its title over its environment. A detached
+`npm run dev` stays as well and costs a port until somebody ends it, which is the cheaper mistake: what is
+ended is not to be widened by what a command line says.
+
 The machine is only asked what there is; what of it is to end is decided in the gateway (`choose`). An
 older version did both in one script, and on a machine too busy to start a process a list came out
 empty, which a search finds in everything: it ended every orphan there was, other people's services with

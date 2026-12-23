@@ -13,7 +13,8 @@ import type { Workspace, WorkspaceRunResult } from './workspace.js';
  * - it does not serve others. The first agent to need a tunnel, a shared ssh connection or a daemon is
  *   the one it comes up under, with that agent's mark and directory, and every other agent on the
  *   machine uses it from then on. Known by name, by being what an ssh talks through, by calling itself
- *   a daemon, or by having detached itself with nothing of the copy on its command line. In doubt it is left.
+ *   a daemon, or by having detached itself with nothing of the copy on its command line. In doubt it is left,
+ *   and the caller is told what and why (`Left`), for the log: whoever finds a port taken has somewhere to look.
  *
  * What the project's own commands left (`endRuns`) is found by their mark alone, and what serves
  * others is left there too: a check can be the first to need it just as well.
@@ -45,6 +46,7 @@ const MAX_ROUNDS = 40;
 export const MAX_ENDED = 50;
 const LOOK_BYTES = 32 << 20;
 
+const DAEMON = 'it calls itself a daemon, a proxy or a tunnel';
 const SERVICES = 'tmux|screen|SCREEN|ssh|sshd|autossh|ssh-agent|gpg-agent|tsh|gost|chisel|cloudflared|frpc|socat|nc|ncat|dockerd|containerd.*|conmon|adb|watchman';
 
 /** Every step of it by itself, with no pipe and nothing taken from another command's output: one that was not started is noticed. */
@@ -153,8 +155,15 @@ interface Target {
   every: boolean;
 }
 
+/** One that has to do with the copy and stays, and why. Nothing is ended by this list. */
+export interface Left {
+  proc: Proc;
+  why: string;
+}
+
 export interface Choice {
   end: Proc[];
+  left: Left[];
   /** Another look is worth it: something of its is still held by somebody. */
   live: boolean;
 }
@@ -166,14 +175,17 @@ export function choose({ procs, adopter }: Seen, of: Target): Choice {
   const line = (p: Proc): string => p.args.join(' ');
   const named = (p: Proc): boolean => of.dirs.some((d) => line(p).includes(d)) || of.names.some((n) => line(p).includes(n));
   const wired = new Set(all.filter((p) => p.name === 'ssh').flatMap((p) => p.held));
-  const shared = (p: Proc): boolean => {
+  const serves = (p: Proc): string | undefined => {
+    if (service(p)) return 'others use what has this name';
     // What an ssh was given to connect through is an orphan of its own once that ssh has gone to the background, by any name.
-    if (service(p) || (p.std.length === 2 && p.std.every((w) => wired.has(w)))) return true;
-    if (of.every) return p.args.includes('--daemon');
-    if (p.home || named(p) || (inside(p.cwd) && p.file)) return false;
-    if (isShell(p) && p.args.some((a) => /^-[a-z]*c$/.test(a))) return false;
-    return p.leader || /daemon|fork-server|proxy|tunnel/i.test(line(p));
+    if (p.std.length === 2 && p.std.every((w) => wired.has(w))) return 'an ssh connection goes through it';
+    if (of.every) return p.args.includes('--daemon') ? DAEMON : undefined;
+    if (p.home || named(p) || (inside(p.cwd) && p.file)) return undefined;
+    if (isShell(p) && p.args.some((a) => /^-[a-z]*c$/.test(a))) return undefined;
+    if (/daemon|fork-server|proxy|tunnel/i.test(line(p))) return DAEMON;
+    return p.leader ? 'it detached itself, and nothing on its command line is of the copy' : undefined;
   };
+  const shared = (p: Proc): boolean => serves(p) !== undefined;
   const ours = new Set(all.filter((p) => (of.every ? p.marked : p.home || (p.marked && (inside(p.cwd) || named(p))))));
   const up = function* (p: Proc | undefined): Generator<Proc> {
     for (let i = 0; p && p.pid > 1 && i < 200; i++, p = procs.get(p.parent)) yield p;
@@ -192,7 +204,21 @@ export function choose({ procs, adopter }: Seen, of: Target): Choice {
   const under = (p: Proc): boolean => [...up(p)].some((q) => roots.has(q));
   const end = all.filter((p) => (p.marked || p.home) && under(p) && !keep.has(p) && !spared(p));
   const live = !of.every && [...ours].some((p) => !end.includes(p) && !keep.has(p) && !p.terminal && !shared(p));
-  return { end, live };
+  const why = (p: Proc): string | undefined => {
+    // sshd and others write their title over their environment, and the mark with it.
+    if (!p.marked && !p.home) return !of.every && p.parent === adopter && !p.terminal && named(p) ? 'nothing shows that an agent of this copy started it' : undefined;
+    if (p.terminal) return 'it has a terminal';
+    if (keep.has(p)) return 'something others may use runs under it';
+    return serves(p) ?? (p.parent === adopter ? `it works in ${p.cwd || 'a directory that cannot be read'}, and nothing on its command line is of the copy` : 'what started it is still running');
+  };
+  const stays = new Map<Proc, string>();
+  for (const p of all) {
+    const reason = end.includes(p) ? undefined : why(p);
+    if (reason) stays.set(p, reason);
+  }
+  // The topmost stands for what runs under it.
+  const left = [...stays].filter(([p]) => ![...up(procs.get(p.parent))].some((q) => stays.has(q))).map(([proc, reason]) => ({ proc, why: reason }));
+  return { end, left, live };
 }
 
 const base = (s = ''): string => s.slice(s.lastIndexOf('/') + 1);
@@ -213,13 +239,19 @@ export interface Strays {
   names?: readonly string[];
 }
 
-/** End what was left running; what it was, as `name (pid)`. Every agent that worked there has to be ended, or on its way out. */
-export async function endStrays(ws: Workspace, of: Strays, clean?: readonly string[]): Promise<string[]> {
+export interface Ended {
+  /** As `name (pid)`. */
+  ended: string[];
+  left: Left[];
+}
+
+/** End what was left running. Every agent that worked there has to be ended, or on its way out. */
+export async function endStrays(ws: Workspace, of: Strays, clean?: readonly string[]): Promise<Ended> {
   return end(await searchFor(ws, MARK, of, false, clean));
 }
 
 /** End what carries `name` with the copy for its value, wherever it is and whether or not it is an orphan. No command given that mark may still be wanted. */
-export async function endRuns(ws: Workspace, name: string, copy: string, clean?: readonly string[]): Promise<string[]> {
+export async function endRuns(ws: Workspace, name: string, copy: string, clean?: readonly string[]): Promise<Ended> {
   return end(await searchFor(ws, name, { copy, dirs: [copy] }, true, clean));
 }
 
@@ -302,7 +334,8 @@ async function look(s: Search): Promise<Choice | undefined> {
   const self = Number(found.get('self'));
   const [marked, home] = [pidsOf(found.get('mark')), s.every ? new Set<number>([self]) : pidsOf(found.get('home'))];
   if (!self || !marked.delete(self) || !home.delete(self) || lines(found.get('never')).length) throw new Error('the search for what is running does not work here');
-  if (!marked.size && !home.size) return undefined;
+  // Without either nothing can be ended; what names the copy and lost its mark is still told of.
+  if (s.every && !marked.size) return undefined;
   const seen = await everyone(s, marked, home);
   // Its orphans come to it, and cannot be told from its own children.
   if (!s.every && seen.adopter === s.gateway) return undefined;
@@ -363,11 +396,11 @@ async function closer(s: Search, procs: ReadonlyMap<number, Proc>): Promise<void
   }
 }
 
-async function end(s: Search): Promise<string[]> {
+async function end(s: Search): Promise<Ended> {
   const told = new Map<string, { name: string; round: number }>();
   for (let i = 0; i <= MAX_ROUNDS; i++) {
     const found = await look(s);
-    if (!found || (!found.end.length && !(found.live && i < WAIT_ROUNDS))) return [...told].map(([id, p]) => `${p.name} (${id.split(':')[0]})`);
+    if (!found || (!found.end.length && !(found.live && i < WAIT_ROUNDS))) return { ended: [...told].map(([id, p]) => `${p.name} (${id.split(':')[0]})`), left: found?.left ?? [] };
     const idOf = (p: Proc): string => `${p.pid}:${p.start}`;
     const fresh = found.end.filter((p) => !told.has(idOf(p)));
     const deaf = found.end.filter((p) => i - (told.get(idOf(p))?.round ?? i) >= TERM_ROUNDS);

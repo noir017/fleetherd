@@ -1,5 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -35,7 +36,7 @@ async function run(root: string, cwd: string, script: string, o: { orphan?: bool
 const LEFT = 'sleep 300 & echo $! >> "$PIDS"; echo . >> "$PIDS"';
 
 describe.skipIf(process.platform !== 'linux')('what an agent left running', () => {
-  type Rig = { root: string; check: string; evidence: string; mark: Record<string, string>; of: { copy: string; dirs: string[]; names: string[] }; end: () => Promise<string[]> };
+  type Rig = { root: string; check: string; evidence: string; mark: Record<string, string>; of: { copy: string; dirs: string[]; names: string[] }; end: () => Promise<string[]>; /** What the last `end` left, by number: why. */ left: Map<number, string> };
   function rig(): Rig {
     // As an iteration has them, which is what an agent's mark is told by.
     const root = path.join(tmp(), '.fleetherd', 'iterate', 'abc123');
@@ -47,9 +48,12 @@ describe.skipIf(process.platform !== 'linux')('what an agent left running', () =
     const end = async (): Promise<string[]> => {
       const strangers = (await findStrays(localWorkspace(root), of)).filter((p) => !environ(p.pid).includes(root));
       if (strangers.length) throw new Error(`these are not the test's: ${JSON.stringify(strangers)}`);
-      return endStrays(localWorkspace(root), of);
+      const { ended, left } = await endStrays(localWorkspace(root), of);
+      r.left = new Map(left.map(({ proc, why }) => [proc.pid, why]));
+      return ended;
     };
-    return { root, check, evidence, mark: agentMark(check), of, end };
+    const r: Rig = { root, check, evidence, mark: agentMark(check), of, end, left: new Map() };
+    return r;
   }
   /** Of one that is alive and cannot be read, nothing: it is somebody else's. */
   function environ(pid: number): string {
@@ -107,25 +111,58 @@ describe.skipIf(process.platform !== 'linux')('what an agent left running', () =
     const others = await run(r.root, r.check, LEFT, { orphan: true, env: agentMark(path.join(r.root, 'work')) });
     expect(await r.end()).toEqual([]);
     expect([...session, ...terminal, ...elsewhere, ...near, ...wandered, ...unmarked, ...others].every(alive)).toBe(true);
+    // Told of are those with this agent's mark, by the topmost of each.
+    const told = (pids: number[]): (string | undefined)[] => pids.map((p) => r.left.get(p));
+    expect(told([children[0]!.pid!])).toEqual(['what started it is still running']);
+    for (const pid of [...elsewhere, ...near, ...wandered]) expect(r.left.get(pid)).toMatch(/^it works in \/.*, and nothing on its command line is of the copy$/);
+    expect(told([...session, ...unmarked, ...others])).toEqual([undefined, undefined, undefined]);
   }, 30_000);
 
   /** Whatever an agent is the first to need comes up in its directory, with its mark, and serves everybody from then on. */
   it.each([
-    ['a terminal multiplexer', 'tmux', 'new -d', ''],
-    ['a shared ssh connection', 'ssh', '-fN myhost', ''],
-    ['the proxy under one', 'tsh', 'proxy ssh me@myhost', ''],
-    ['a tunnel', 'gost', '-L socks5://127.0.0.1:1081', 'setsid'],
-    ['the other end of it', 'chisel', 'client http://myhost:1 R:1080', ''],
-    ['one that says it is a daemon', 'some-tool', '--daemon', ''],
-    ['one that detached itself, by no name we know', 'some-tool', 'serve', 'setsid'],
-  ])('leaves %s alone, though an agent was the first to start it', async (_what, name, args, by) => {
+    ['a terminal multiplexer', 'tmux', 'new -d', '', 'this name'],
+    ['a shared ssh connection', 'ssh', '-fN myhost', '', 'this name'],
+    ['the proxy under one', 'tsh', 'proxy ssh me@myhost', '', 'this name'],
+    ['a tunnel', 'gost', '-L socks5://127.0.0.1:1081', 'setsid', 'this name'],
+    ['a tunnel with its configuration in the copy', 'gost', '-C COPY/gost.yml', '', 'this name'],
+    ['the other end of it', 'chisel', 'client http://myhost:1 R:1080', '', 'this name'],
+    ['one that says it is a daemon', 'some-tool', '--daemon', '', 'calls itself'],
+    ['one that detached itself, by no name we know', 'some-tool', 'serve', 'setsid', 'detached itself'],
+    ['a script of the project\'s that was detached', 'npm', 'run dev', 'setsid', 'detached itself'],
+    ['one of a name others have too', 'npm', 'run proxy', '', 'calls itself'],
+  ])('leaves %s alone and says so, though an agent was the first to start it', async (_what, name, args, by, why) => {
     const r = rig();
-    const pids = await run(r.root, r.check, `${by} ${program(r.root, name)} ${args} & echo $! >> "$PIDS"; echo . >> "$PIDS"`, { orphan: true, env: r.mark });
+    const pids = await run(r.root, r.check, `${by} ${program(r.root, name)} ${args.replace('COPY', r.check)} & echo $! >> "$PIDS"; echo . >> "$PIDS"`, { orphan: true, env: r.mark });
     // One it does take, so that nothing is spared for having looked too early.
     const other = await run(r.root, r.check, `${program(r.root, 'dev-server')} serve & echo $! >> "$PIDS"; echo . >> "$PIDS"`, { orphan: true, env: r.mark });
     await expect.poll(() => fs.readFileSync(`/proc/${pids[0]}/cmdline`, 'utf8')).toContain(name);
     await r.end();
     expect([...pids, ...other].map(alive)).toEqual([true, false]);
+    // By the one that was started, not by what runs under it.
+    expect([...r.left]).toEqual([[pids[0], expect.stringContaining(why)]]);
+  }, 30_000);
+
+  it.skipIf(!fs.existsSync('/usr/sbin/sshd'))('is told of when it wrote over its own mark, as sshd does, and is not ended', async () => {
+    const r = rig();
+    const [key, config, pidFile] = ['key', 'sshd_config', 'sshd.pid'].map((f) => path.join(r.evidence, f)) as [string, string, string];
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    const port = await new Promise<number>((resolve) => {
+      const s = net.createServer().listen(0, '127.0.0.1', () => {
+        const { port } = s.address() as net.AddressInfo;
+        s.close(() => resolve(port));
+      });
+    });
+    fs.writeFileSync(config, `HostKey ${key}\nPidFile ${pidFile}\nListenAddress 127.0.0.1:${port}\nUsePAM no\nStrictModes no\n`);
+    execFileSync('/usr/sbin/sshd', ['-f', config], { cwd: r.check, env: { ...process.env, ...r.mark } });
+    await expect.poll(() => (fs.existsSync(pidFile) ? fs.readFileSync(pidFile, 'utf8') : '')).toMatch(/\d\n$/);
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    try {
+      expect(await r.end()).toEqual([]);
+      expect(alive(pid)).toBe(true);
+      expect([...r.left]).toEqual([[pid, 'nothing shows that an agent of this copy started it']]);
+    } finally {
+      process.kill(pid, 'SIGKILL');
+    }
   }, 30_000);
 
   it.skipIf(!fs.existsSync('/usr/sbin/sshd'))('leaves what a shared ssh connection goes through, whatever that is called', async () => {
@@ -176,6 +213,7 @@ describe.skipIf(process.platform !== 'linux')('what an agent left running', () =
     const said = await r.end();
     expect(said).toEqual([expect.stringMatching(/^sleep /)]);
     expect(pids.filter(alive)).toHaveLength(2);
+    expect([...r.left]).toEqual([[pids[0], 'something others may use runs under it']]);
   }, 30_000);
 
   it('is ended however it detached itself when it runs something of the copy, or is named after the iteration', async () => {
@@ -287,7 +325,7 @@ describe.skipIf(process.platform !== 'linux')('a search that cannot be relied on
       expect(new Set(sent)).toEqual(new Set([`${found}:${start(found)}`]));
       expect(l.pids.map(alive)).toEqual([true, true, true]);
     }
-    expect(await endStrays(l.ws, l.of)).toEqual([`sleep (${found})`]);
+    expect((await endStrays(l.ws, l.of)).ended).toEqual([`sleep (${found})`]);
     expect(l.pids.map(alive)).toEqual([false, true, true]);
   }, 60_000);
 

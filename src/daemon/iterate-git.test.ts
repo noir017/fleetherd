@@ -1031,9 +1031,20 @@ describe('the project\'s commands', () => {
     const over = new Promise((resolve) => stray.on('exit', (_c, signal) => resolve(signal)));
     const other = spawn('sleep', ['30'], { env: { ...process.env, [RUN_MARK]: r.c.dir('work') }, stdio: 'ignore' });
     // A check was the first to need this one, and everything on the machine goes through it since.
-    const tunnel = spawn(program(r.root, 'gost'), ['-L', 'socks5://127.0.0.1:1081'], { env: { ...process.env, [RUN_MARK]: main }, detached: true, stdio: 'ignore' });
+    const tunnel = spawn(program(r.root, 'gost'), ['-L', 'socks5://me:hunter2@127.0.0.1:1081', '--token', 'hunter3', `--password=${'hunter4'.repeat(30)}`, 'x'.repeat(300)], { env: { ...process.env, [RUN_MARK]: main }, detached: true, stdio: 'ignore' });
     await expect.poll(() => fs.existsSync(path.join(main, 'stray.txt'))).toBe(true);
-    expect(await r.merge(job, { checks: ['test ! -f stray.txt'] })).toMatchObject({ kind: 'landed' });
+    const said = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await r.merge(job, { checks: ['test ! -f stray.txt'] })).toMatchObject({ kind: 'landed' });
+      await r.c.showMain(r.main!, undefined, never);
+      // Said once however often it is met, in a line somebody can read, and without what it was given to keep.
+      const told = said.mock.calls.flat().filter((l) => / left \d/.test(String(l)));
+      expect(told).toEqual([expect.stringMatching(new RegExp(` left ${tunnel.pid} running, of ${main}, since others use what has this name: .*bin/gost -L socks5://\\*\\*\\*@127`))]);
+      expect(told[0]).not.toContain('hunter');
+      expect(told[0].length).toBeLessThan(main.length + 220);
+    } finally {
+      said.mockRestore();
+    }
     expect(await over).toBe('SIGKILL');
     // Another copy's is somebody else's to end.
     const left = [other, tunnel].map((c) => c.exitCode ?? c.signalCode ?? 'running');

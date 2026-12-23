@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { secretEnvNames } from '../config/env-expand.js';
+import { secrets } from '../config/redact.js';
 import { agentFile, docsOnly, foreignCommits, judgeChecks, type AgentRules, type CheckRun, type IterateItem, type IterateProject, type MergeResult } from '../core/iterate.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
-import { endRuns, endStrays } from './iterate-strays.js';
+import { endRuns, endStrays, type Ended, type Left } from './iterate-strays.js';
 import { CLEAR, COPY_DEPS, DELETE, installsOnly, KEEP, LOCK_SPECS, MANIFEST_SPECS, OLD_ONES, OWN_FILES, OWN_PACKAGE, OWN_SCRIPTS, RECORD, SALVAGE, SETTLE, SWAP } from './iterate-tree.js';
 import { commandEnv, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import type { Workspace } from './workspace.js';
@@ -39,6 +40,9 @@ const PUSH_TRIES = 3;
 const MAX_NEW_COMMITS = 1_000;
 const MAX_OWN_COMMITS = 2_000;
 const CHECK_TAIL = 3_000;
+/** Of what is left running, in the log: that many at a time, and that much of each command line. */
+const LEFT_LINES = 10;
+const COMMAND_CHARS = 120;
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 /** Set for the project's own commands, so what an earlier gateway process left running in a copy can be found and ended. */
@@ -85,6 +89,13 @@ export function commandRunner(host: RemoteHost | undefined, logDir: string): Run
 /** No credential of a remote's address reaches a state file, a topic or a log (security invariant 4). */
 export function scrub(text: string): string {
   return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@');
+}
+
+const SECRET_OPTION = /((?:bearer|token|secret|passw(?:or)?d|api-?key)[\w-]*[\s:=]+)\S+/gi;
+/** Masked before it is cut: nothing would know half of a secret for one. */
+function commandOf(p: Left['proc']): string {
+  const text = scrub(secrets.redact(p.args.join(' ') || p.name)).replace(SECRET_OPTION, '$1***').replace(/[\p{Cc}\s]+/gu, ' ').trim();
+  return text.length > COMMAND_CHARS ? `${text.slice(0, COMMAND_CHARS - 1)}…` : text;
 }
 
 /** A command ran and failed in one of the copies, by its name: the copy itself may be what is wrong. */
@@ -235,6 +246,8 @@ export interface MergeOptions {
 export class IterateCopies {
   /** Copies in which something a command had left running was ended since the last install. */
   private readonly disturbed = new Set<CopyName>();
+  /** What was left running and is in the log already, by its number and when it began. */
+  private readonly toldLeft = new Set<string>();
   /** The project's latest commit as it was last given: what a copy is made anew on. */
   private latest = '';
   private seq = 0;
@@ -301,14 +314,15 @@ export class IterateCopies {
 
   /** What a command left running is ended, one of an earlier gateway process too, and git's locks and half-done operations are gone. */
   private async settle(name: CopyName): Promise<void> {
-    let ended: string[];
+    let ended: Ended;
     try {
       ended = await endRuns(this.o.ws, RUN_MARK, this.dir(name), this.clean());
     } catch (e) {
       throw new Error(`what was left running in ${this.dir(name)} could not be ended: ${e instanceof Error ? e.message : String(e)}`);
     }
     await this.sh(SETTLE, [this.dir(name), `${this.dir(name)}/.git`], { what: `${this.dir(name)} could not be cleared of what was left half done`, timeoutMs: COPY_MS, copy: name });
-    if (ended.length) this.disturbed.add(name);
+    if (ended.ended.length) this.disturbed.add(name);
+    this.leftRunning(name, ended.left);
   }
 
   /** End what an agent left running in its copy. Its own process has to be ended before, or be on its way out. */
@@ -316,11 +330,20 @@ export class IterateCopies {
     const dirs = [this.dir(name), ...(name === 'check' ? [this.file('evidence')] : [])];
     try {
       // Named after the iteration: the sessions its checker is told to give a browser that others use too (core messageFor).
-      const ended = await endStrays(this.o.ws, { copy: this.dir(name), dirs, names: [`it-${this.o.id}-`] }, this.clean());
+      const { ended, left } = await endStrays(this.o.ws, { copy: this.dir(name), dirs, names: [`it-${this.o.id}-`] }, this.clean());
+      this.leftRunning(name, left);
       if (ended.length) console.log(`[iterate] ${this.o.id}: ended what was left running in ${this.dir(name)}: ${ended.join(', ')}`);
     } catch (e) {
       console.warn(`[iterate] ${this.o.id}: what was left running in ${this.dir(name)} could not be ended: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  private leftRunning(name: CopyName, left: readonly Left[]): void {
+    const idOf = ({ proc }: Left): string => `${proc.pid}:${proc.start}`;
+    const news = left.filter((l) => !this.toldLeft.has(idOf(l)));
+    for (const l of news) this.toldLeft.add(idOf(l));
+    for (const { proc, why } of news.slice(0, LEFT_LINES)) console.log(`[iterate] ${this.o.id}: left ${proc.pid} running, of ${this.dir(name)}, since ${why}: ${commandOf(proc)}`);
+    if (news.length > LEFT_LINES) console.log(`[iterate] ${this.o.id}: left ${news.length - LEFT_LINES} more running, of ${this.dir(name)}`);
   }
 
   // ── making them ──
