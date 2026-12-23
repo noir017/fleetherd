@@ -45,7 +45,8 @@ direction, change what is off, and press **Start**.
 **Start is your yes to these three agents.** They then start their turns without a card for each job.
 Nobody but you can create, start, change or delete an iteration, or take its work: no command does it.
 Sub-agents one of the three proposes still wait for your tap on
-[the card](sub-agents.md), whatever `delegation.confirm` says.
+[the card](sub-agents.md), whatever `delegation.confirm` says, and so does a message to another
+conversation.
 
 ### Defaults for the three agents
 
