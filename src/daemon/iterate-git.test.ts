@@ -323,6 +323,23 @@ describe('without a remote', () => {
     expect(fs.readFileSync(path.join(r.dir, 'src/b.ts'), 'utf8')).toBe('theirs\n');
   });
 
+  it.each([
+    ['a file', { '.env': 'example\n' }, '.env'],
+    ['a directory', { 'cache': 'a file now\n' }, 'cache/kept.txt'],
+  ])('does not write over an ignored file of theirs, which git takes for worthless (%s)', async (_what, files, theirs) => {
+    const r = rig();
+    fs.mkdirSync(path.join(r.dir, 'cache'));
+    fs.writeFileSync(path.join(r.dir, theirs), 'theirs\n');
+    // Ignored by them alone, so that the worker's copy knows nothing of it.
+    fs.appendFileSync(path.join(r.dir, '.git', 'info', 'exclude'), '.env\ncache/\n');
+    const job = await r.job(1, files);
+    expect(await r.merge(job)).toMatchObject({ kind: 'blocked', note: expect.stringContaining(theirs.split('/')[0]!) });
+    expect(fs.readFileSync(path.join(r.dir, theirs), 'utf8')).toBe('theirs\n');
+    expect(git(r.dir, 'log', '-1', '--format=%s', 'main')).toBe('first');
+    fs.rmSync(path.join(r.dir, theirs.split('/')[0]!), { recursive: true });
+    expect(await r.merge(job)).toMatchObject({ kind: 'landed' });
+  });
+
   it('moves a branch nobody has checked out, whatever state their tree is in', async () => {
     const r = rig();
     git(r.dir, 'checkout', '-q', '-b', 'mine');
@@ -398,6 +415,21 @@ describe('a merge that does not go in', () => {
     expect(git(r.dir, 'log', '-1', '--format=%s', 'main')).toBe('first');
   });
 
+  it.each([
+    // It fails with the job and without it, by chance both times: run once more, it is seen for what it is.
+    [2, 'broken'],
+    // Down for longer than that, so it is not held against the job. What it says later is another matter.
+    [3, 'ready'],
+  ])('lets no job through on a check that failed without it once: later ones are held to it (failing %i times by chance)', async (chance, first) => {
+    const r = rig();
+    const runs = path.join(r.root, 'runs');
+    const check = `echo x >> '${runs}'; [ "$(wc -l < '${runs}')" -gt ${chance} ] && test ! -f src/bad.ts`;
+    const o = { checks: [check], lands: () => false };
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'two\n' }), o)).toMatchObject({ kind: first });
+    expect(await r.merge(await r.job(2, { 'src/bad.ts': 'bad\n' }), o)).toMatchObject({ kind: 'broken' });
+    expect(await r.merge(await r.job(3, { 'src/c.ts': 'good\n' }), o)).toEqual({ kind: 'ready' });
+  });
+
   it('asks with the files the merge changes, a moved one by both names', async () => {
     const r = rig();
     const item = await r.job(1, { 'docs/x.md': 'x\n' });
@@ -409,6 +441,22 @@ describe('a merge that does not go in', () => {
     const asked: string[][] = [];
     await r.merge(item, { lands: (f) => Boolean(asked.push(f)) && false });
     expect(asked).toEqual([['docs/a.md', 'docs/x.md', 'src/a.ts']]);
+  });
+
+  it('says what the project\'s agents go by, as it is with the change in: files known by name, links to one, and what they mention', async () => {
+    const r = rig();
+    commit(r.dir, { 'AGENTS.md': 'Read `docs/rules-of-old.md`.\nNo document here.\n', 'pkg/how/SKILL.md': 'See references/config.md\n', '.claude/commands/go.md': 'as docs/go.md says\n', 'docs/style.md': 'x\n', 'docs/agents.md': 'see docs/plain.md\n' }, 'rules');
+    fs.symlinkSync('docs/style.md', path.join(r.dir, 'CLAUDE.md'));
+    commit(r.dir, {}, 'a link for one');
+    const asked: Array<{ files: string[]; text: string } | undefined> = [];
+    const lands = (_f: string[], rules?: { files: string[]; text: string }): boolean => Boolean(asked.push(rules)) && false;
+    await r.merge(await r.job(1, { 'docs/x.md': 'x\n' }), { lands });
+    expect(asked[0]!.files.sort()).toEqual(['.claude/commands/go.md', 'AGENTS.md', 'CLAUDE.md', 'pkg/how/SKILL.md']);
+    for (const named of ['docs/rules-of-old.md', 'references/config.md', 'docs/go.md', 'docs/style.md']) expect(asked[0]!.text).toContain(named);
+    expect(asked[0]!.text).not.toContain('plain.md');
+    // Not looked for when there is code in it anyway.
+    await r.merge(await r.job(2, { 'src/b.ts': 'x\n' }), { lands });
+    expect(asked[1]).toBeUndefined();
   });
 
   it('puts nothing in once it was called off', async () => {
@@ -487,6 +535,63 @@ describe('the copies', () => {
     await r.prepare(item);
     expect(await r.c.work(item)).toEqual({ head: theirs, files: [], dirty: [] });
     expect(git(work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('iterate-2');
+  });
+
+  it('are not held up by working trees an agent added to them, and what it committed in one is still known', async () => {
+    const r = rig({ remote: true });
+    fs.writeFileSync(path.join(r.dir, '.gitignore'), '.trees\n');
+    commit(r.dir, {}, 'ignore');
+    git(r.dir, 'push', '-q', 'origin', 'main');
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    const work = r.c.dir('work');
+    // One in a place of its own, one the project ignores as many do: on the project's branch and on the next job's.
+    const [outside, inside, loose] = [path.join(r.root, 'tree'), path.join(work, '.trees', 'x'), path.join(r.root, 'loose')];
+    git(work, 'worktree', 'add', '-q', outside, 'main');
+    git(work, 'worktree', 'add', '-q', '-b', 'iterate-2', inside);
+    git(work, 'worktree', 'add', '-q', '--detach', loose, 'main');
+    const sneaked = commit(loose, { 'src/s.ts': 's\n' }, 'sneaked in');
+    git(loose, 'push', '-q', r.bare, 'HEAD:refs/heads/side');
+    const theirs = pushFrom(r, { 'other.txt': 'x' }, 'theirs');
+    const item = { n: 2, checks: 0 } as IterateItem;
+    await r.prepare(item);
+    expect(await r.c.work(item)).toEqual({ head: theirs, files: [], dirty: [] });
+    expect(git(work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('iterate-2');
+    expect(git(work, 'rev-parse', 'main')).toBe(theirs);
+    // What it put elsewhere is not deleted; a whole checkout inside the copy would be there for good.
+    expect([outside, inside, loose].map((d) => fs.existsSync(d))).toEqual([true, false, true]);
+    git(r.bare, 'update-ref', 'refs/heads/main', sneaked);
+    expect(await r.sync()).toEqual([expect.stringContaining('sneaked in')]);
+  });
+
+  it('are cleared of directories nobody may write in, as a Go module cache is, in the evidence and at the end too', async () => {
+    const r = rig();
+    commit(r.dir, { 'data/x.txt': 'x\n' }, 'data');
+    const job = await r.job(1, { 'src/b.ts': 'two\n' });
+    const shut = (dir: string, mode: number): void => {
+      fs.mkdirSync(path.join(dir, 'mod', 'x@v1'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'mod', 'x@v1', 'x.go'), 'x', { mode: 0o444 });
+      fs.chmodSync(path.join(dir, 'mod', 'x@v1'), mode);
+      fs.chmodSync(path.join(dir, 'mod'), mode);
+    };
+    for (const name of ['main', 'work', 'check'] as const) {
+      shut(path.join(r.c.dir(name), 'cache'), name === 'work' ? 0o000 : 0o555);
+      fs.chmodSync(path.join(r.c.dir(name), 'data'), 0o555);
+    }
+    shut(path.join(r.c.evidenceDir(1, 1), 'tmp'), 0o555);
+    const objects = (): string[] => execFileSync('find', [path.join(r.dir, '.git', 'objects'), '-type', 'f', '-printf', '%m %p\n']).toString().trim().split('\n');
+    const before = objects();
+    expect(await r.merge(job)).toMatchObject({ kind: 'landed' });
+    commit(r.dir, { 'data/x.txt': 'y\n' }, 'data moved');
+    const next = await r.job(2, { 'data/x.txt': 'z\n' });
+    expect(fs.existsSync(path.join(r.home, 'evidence', '1-1'))).toBe(false);
+    for (const name of ['main', 'work', 'check'] as const) expect(fs.existsSync(path.join(r.c.dir(name), 'cache'))).toBe(false);
+    expect(await r.merge(next)).toMatchObject({ kind: 'landed' });
+    shut(path.join(r.c.evidenceDir(2, 1), 'tmp'), 0o555);
+    shut(path.join(r.c.dir('work'), 'cache'), 0o555);
+    await r.c.remove();
+    expect(fs.existsSync(r.home)).toBe(false);
+    // The copies' object files are the project's own, by hard links: theirs keep their modes.
+    expect(objects()).toEqual(expect.arrayContaining(before));
   });
 
   it('put a job taken back from the shelf at its own commit, with the new main beside it', async () => {
@@ -589,6 +694,18 @@ describe('dependencies', () => {
     expect(await r.merge(job, { checks: ['test -f node_modules.log'], lands: () => false })).toEqual({ kind: 'ready' });
     const bad = await r.job(2, { 'package-lock.json': 'bad' });
     expect(await r.merge(bad, { checks: ['true'] })).toMatchObject({ kind: 'broken' });
+  });
+
+  it('are made again after a setup that broke off halfway: what it left is not taken for what was there before', async () => {
+    // As npm ci does: what is there goes first, and a broken lock file is found out after that.
+    const r = rig({ setup: 'rm -rf deps && grep -q good package-lock.json && echo ok > deps' });
+    fs.writeFileSync(path.join(r.dir, '.gitignore'), 'deps\n');
+    commit(r.dir, { 'package-lock.json': 'good 1' }, 'lock');
+    const o = { checks: ['test -f deps && test ! -f src/bad.ts'], lands: () => false };
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'two\n' }), o)).toEqual({ kind: 'ready' });
+    expect(await r.merge(await r.job(2, { 'package-lock.json': 'bad' }), o)).toMatchObject({ kind: 'broken' });
+    expect(await r.merge(await r.job(3, { 'src/bad.ts': 'bad\n' }), o)).toMatchObject({ kind: 'broken' });
+    expect(await r.merge(await r.job(4, { 'src/c.ts': 'good\n' }), o)).toEqual({ kind: 'ready' });
   });
 });
 

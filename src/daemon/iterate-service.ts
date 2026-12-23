@@ -210,6 +210,18 @@ export class IterateService {
     return this.keys.get(key);
   }
 
+  /**
+   * The conversation at one of its topics, and since when its agent is on what it is on. What it
+   * arranged for itself before that was for work it has been cleared of, and is not its own any more.
+   */
+  at(platform: string, address: ConversationAddress): { key: ConversationId; since: number } | undefined {
+    const key = this.deps.registry.conversationAt(platform, address)?.key;
+    const at = key === undefined ? undefined : this.keys.get(key);
+    const it = at && this.deps.store.get(at.id);
+    if (key === undefined || !it) return undefined;
+    return { key, since: at.role === 'main' ? it.round.at : (it.item?.startedAt ?? Infinity) };
+  }
+
   /** Whether this is a topic of one that is not over: something will still be posted there. */
   owns(ref: ConversationRef): boolean {
     return this.deps.store
@@ -764,7 +776,7 @@ export class IterateService {
 
   private mergeItem(it: Iteration, item: IterateItem, onHand: boolean, signal: AbortSignal, wanted: () => boolean): Promise<MergeResult> {
     return this.copiesOf(it).merge(item, {
-      lands: (files) => landsItself(this.deps.store.get(it.id) ?? it, { ...item, files }),
+      lands: (files, rules) => landsItself(this.deps.store.get(it.id) ?? it, { ...item, files }, rules),
       setup: it.settings.setup,
       checks: it.settings.checks,
       onHand,

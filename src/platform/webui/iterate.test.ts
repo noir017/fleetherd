@@ -301,6 +301,10 @@ describe('an iteration on the topic rows', () => {
     });
     expect(row(main)).toMatchObject({ stage: 'answer', line: '迭代已暂停：连续 5 件因为机器或 agent 出问题没做成。' });
     panel.change('abc123', (d) => {
+      d.row.pause = { why: 'fruitless', at: 9, note: '- #6 Say why: API Error' };
+    });
+    expect(row(main)).toMatchObject({ stage: 'answer', line: '迭代已暂停：连续 6 件都没做出成果：没改出东西，或者没通过验收。 - #6 Say why: API Error' });
+    panel.change('abc123', (d) => {
       d.asks = [];
       d.row.pause = { why: 'person', at: 10 };
     });

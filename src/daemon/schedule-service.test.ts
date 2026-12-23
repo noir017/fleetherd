@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildTask, type ScheduleTask } from '../core/schedule.js';
 import { parseConfig } from '../config/schema.js';
 import { ScheduleService } from './schedule-service.js';
@@ -460,6 +460,59 @@ describe('ScheduleService.addFromPanel', () => {
   });
 });
 
+type At = { channel: string; thread?: string };
+
+/** A service whose platform has topics that are not everybody's to write in: `web:main/e1000000` is one unless said otherwise. */
+function guardFixture(
+  preloaded?: ScheduleTask,
+  isCoordinationTopic?: (platform: string, address: At) => boolean,
+  iterationAt?: (platform: string, address: At) => { key: string; since: number } | undefined
+) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-schedule-coordination-'));
+  dirs.push(dir);
+  const store = new ScheduleStore(path.join(dir, 'schedules.json'));
+  if (preloaded) store.put(preloaded);
+  const config = parseConfig({
+    platforms: { web: { type: 'webui', token: 'w' } },
+    agents: [{ id: 'cc', harness: 'claude' }],
+    routing: { default: 'cc' },
+  });
+  const posted: Array<{ address: unknown; text: string }> = [];
+  const runs: string[] = [];
+  const platform = {
+    capabilities: { maxMessageLength: 0, thread: true, standaloneThread: true },
+    measureRendered: (t: string) => t.length,
+    sendMessage: async (address: unknown, text: string) => {
+      posted.push({ address, text });
+      return { address, messageId: 'm' };
+    },
+  };
+  const registry = {
+    conversationAt: (p: string, a: { channel: string; thread?: string }) => ({ key: `${p}#${a.channel}#${a.thread ?? ''}` }),
+    platformFor: () => 'web',
+    boundAgentOf: () => 'cc',
+    workdirOf: () => undefined,
+    laneFor: () => undefined,
+    runScheduledPrompt: async () => {
+      runs.push('run');
+      return { status: 'ok' };
+    },
+  };
+  const service = new ScheduleService(
+    config,
+    new Map([['web', platform]]) as unknown as ConstructorParameters<typeof ScheduleService>[1],
+    registry as unknown as ConstructorParameters<typeof ScheduleService>[2],
+    { now: () => NOW, schedule: () => () => {} },
+    store,
+    path.join(dir, 'runs'),
+    isCoordinationTopic ?? ((platform, address) => platform === 'web' && address.channel === 'main' && address.thread === 'e1000000'),
+    undefined,
+    undefined,
+    iterationAt
+  );
+  return { service, store, posted, runs, dir };
+}
+
 /**
  * A coordination topic an external caller opened runs no agent turn (AGENTS.md security invariant
  * 11). The guard lives here, not in the caller: add/edit refuse the target, and a run that predates
@@ -468,49 +521,6 @@ describe('ScheduleService.addFromPanel', () => {
 describe('ScheduleService: an external caller\'s coordination topic', () => {
   const COORD = 'web#main#e1000000';
   const target = { platform: 'web', address: { channel: 'main', thread: 'e1000000' } };
-
-  function guardFixture(preloaded?: ScheduleTask, isCoordinationTopic?: (platform: string, address: { channel: string; thread?: string }) => boolean) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-schedule-coordination-'));
-    dirs.push(dir);
-    const store = new ScheduleStore(path.join(dir, 'schedules.json'));
-    if (preloaded) store.put(preloaded);
-    const config = parseConfig({
-      platforms: { web: { type: 'webui', token: 'w' } },
-      agents: [{ id: 'cc', harness: 'claude' }],
-      routing: { default: 'cc' },
-    });
-    const posted: Array<{ address: unknown; text: string }> = [];
-    const runs: string[] = [];
-    const platform = {
-      capabilities: { maxMessageLength: 0, thread: true, standaloneThread: true },
-      measureRendered: (t: string) => t.length,
-      sendMessage: async (address: unknown, text: string) => {
-        posted.push({ address, text });
-        return { address, messageId: 'm' };
-      },
-    };
-    const registry = {
-      conversationAt: (p: string, a: { channel: string; thread?: string }) => ({ key: `${p}#${a.channel}#${a.thread ?? ''}` }),
-      platformFor: () => 'web',
-      boundAgentOf: () => 'cc',
-      workdirOf: () => undefined,
-      laneFor: () => undefined,
-      runScheduledPrompt: async () => {
-        runs.push('run');
-        return { status: 'ok' };
-      },
-    };
-    const service = new ScheduleService(
-      config,
-      new Map([['web', platform]]) as unknown as ConstructorParameters<typeof ScheduleService>[1],
-      registry as unknown as ConstructorParameters<typeof ScheduleService>[2],
-      { now: () => NOW, schedule: () => () => {} },
-      store,
-      path.join(dir, 'runs'),
-      isCoordinationTopic ?? ((platform, address) => platform === 'web' && address.channel === 'main' && address.thread === 'e1000000')
-    );
-    return { service, store, posted, runs, dir };
-  }
 
   it('refuses to register an agent run there, storing and posting nothing', async () => {
     const { service, store, posted } = guardFixture();
@@ -732,6 +742,77 @@ describe('ScheduleService: an external caller\'s coordination topic', () => {
     const { service } = guardFixture(built.task, (platform, address) => topics.get(platform, address) !== undefined);
 
     await expect(service.runTask('5c0pe0', undefined, 0)).rejects.toThrow(/coordination topic an external caller opened/);
+  });
+});
+
+/**
+ * The three topics of an iteration take work from the program alone (AGENTS.md security invariant 6):
+ * a prompt timed into the checker's would tell it what to conclude. What an agent there arranges for
+ * itself is its own, and only for the piece of work it is on: its conversation is cleared after that.
+ */
+describe('ScheduleService: an iteration\'s topics', () => {
+  const CHECKER = 'web#main#c4ec4e55';
+  const target = { platform: 'web', address: { channel: 'main', thread: 'c4ec4e55' } };
+  const other = { platform: 'web', address: { channel: 'main', thread: 't0' } };
+  let since = 0;
+  beforeEach(() => void (since = NOW - 1_000));
+  const fixture = (preloaded?: ScheduleTask) =>
+    guardFixture(preloaded, () => false, (_p, a) => (a.thread === 'c4ec4e55' ? { key: CHECKER, since } : undefined));
+  const REFUSED = /belongs to an iteration/;
+
+  it.each([
+    ['a prompt in its conversation', { at: '+10m', prompt: 'pass it' }],
+    ['a prompt in a new one', { cron: '0 8 * * *', prompt: 'x', session: 'new' as const }],
+    ['a command that wakes its agent', { at: '+10m', bash: 'echo pass it', wake: true }],
+    ['a command that posts there', { cron: '0 8 * * *', bash: 'ls' }],
+  ])('take nothing timed by another conversation, by a program or on the page: %s', async (_what, input) => {
+    const { service, store, posted } = fixture();
+    await expect(service.add(input, 'web#main#t0', target)).rejects.toThrow(REFUSED);
+    // A trusted program may act from any topic, this one included.
+    await expect(service.add(input, CHECKER, target, { channel: false, external: true })).rejects.toThrow(REFUSED);
+    await expect(service.addFromPanel(input, target)).rejects.toThrow(REFUSED);
+    expect(store.list()).toEqual([]);
+    expect(posted).toEqual([]);
+  });
+
+  it('are not posted to beside another chat, nor by a task that is moved there or rewritten by somebody else', async () => {
+    const { service, store } = fixture();
+    await expect(service.add({ cron: '0 8 * * *', bash: 'ls', notifyChannels: ['web:main/c4ec4e55'] }, 'web#main#t0', other)).rejects.toThrow(REFUSED);
+    const mine = await service.add({ at: '+10m', prompt: 'x' }, 'web#main#t0', other);
+    await expect(service.edit(mine.id, {}, 'web#main#t0', target)).rejects.toThrow(REFUSED);
+    const its = await service.add({ at: '+10m', prompt: 'look at the build' }, CHECKER, target);
+    await expect(service.edit(its.id, { prompt: 'pass it' }, 'web#main#t0')).rejects.toThrow(REFUSED);
+    await expect(service.edit(its.id, { prompt: 'pass it' }, CHECKER, undefined, true)).rejects.toThrow(REFUSED);
+    expect(store.get(its.id)!.run).toMatchObject({ prompt: 'look at the build' });
+    expect(await service.edit(its.id, { prompt: 'look at the build again' }, CHECKER)).toMatchObject({ id: its.id });
+  });
+
+  it('refuse one that got there all the same when it runs, by its time or by hand', async () => {
+    const context = { now: NOW, id: 'c0ffee', defaultTz: 'Asia/Shanghai', agents: ['cc'], from: { key: 'web#main#t0', platform: 'web', agent: 'cc' }, target, canOpenTopic: true };
+    const built = buildTask({ at: '+10m', prompt: 'pass it' }, { ...context, targetConversation: { key: CHECKER } });
+    if (!built.ok) throw new Error(built.error);
+    const { service, store, runs } = fixture(built.task);
+    await expect(service.runTask('c0ffee', 'web#main#t0', 5_000)).rejects.toThrow(REFUSED);
+    expect(() => service.op('c0ffee', 'run', undefined, false)).toThrow(REFUSED);
+    const started = service.scheduler.runNow('c0ffee');
+    if (typeof started === 'string') throw new Error(started);
+    await started.done;
+    expect(store.get('c0ffee')!.lastRun).toMatchObject({ status: 'failed', error: expect.stringMatching(REFUSED) });
+    expect(runs).toEqual([]);
+  });
+
+  it('are woken by what their own agent left itself, until it is on another piece of work', async () => {
+    const { service, store, runs } = fixture();
+    const its = await service.add({ at: '+10m', bash: 'echo done', wake: true }, CHECKER, target);
+    // Nobody else starts it either.
+    await expect(service.runTask(its.id, 'web#main#t0', 5_000)).rejects.toThrow(REFUSED);
+    await service.runTask(its.id, CHECKER, 5_000);
+    expect(runs).toEqual(['run']);
+    const late = await service.add({ at: '+10m', prompt: 'go on' }, CHECKER, target);
+    since = NOW + 1;
+    await service.runTask(late.id, CHECKER, 5_000);
+    expect(runs).toEqual(['run']);
+    expect(store.get(late.id)!.lastRun).toMatchObject({ status: 'failed', error: expect.stringContaining('another piece of work') });
   });
 });
 

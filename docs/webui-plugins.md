@@ -84,7 +84,7 @@ A server module runs inside the fleetherd gateway process (Node.js ESM) and expo
 
 - `host.id`, `host.config`, `host.log(msg)`: Plugin identity, config from `config.yaml`, and prefixed logger (`[webui:plugin:<id>]`).
 - `host.routes.get(path, handler)` / `host.routes.post(path, handler)`: Mount HTTP handlers under `/api/plugins/<id>/<path>`. Routes sit behind the Web UI session/SSO gate and same-origin POST check, and are matched last so plugins can never shadow built-in routes.
-- `host.topics.list()` / `host.topics.get(id)` / `host.topics.send(id, text)`: Inspect topics or post a message into a topic. Messages sent via `host.topics.send` are always prefixed visibly with `[plugin:<id>]` in the conversation transcript.
+- `host.topics.list()` / `host.topics.get(id)` / `host.topics.send(id, text)`: Inspect topics or post a message into a topic. Messages sent via `host.topics.send` are always prefixed visibly with `[plugin:<id>]` in the conversation transcript. The topics of an [iteration](iterations.md) take none: what is written there counts as the person's own words.
 - `host.events.on('topic' | 'message' | 'turn', cb)`: Subscribe to room events (returns a `Disposable`).
 - `host.events.push(type, data)`: Broadcast a `plugin:<id>:<type>` event over the existing SSE stream to connected pages.
 - `host.storage.read()` / `host.storage.write(value)`: Atomic JSON persistence in `<configDir>/plugins/<id>.json` (`0600`).

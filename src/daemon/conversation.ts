@@ -39,7 +39,7 @@ import type {
   WorkdirCreateResult,
 } from '../platform/workbench.js';
 import type { AgentCatalog, AgentHandoffAction, AgentStatus, ConversationId, InboundMessage, QuotaPool, TopicActivity } from '../types.js';
-import type { AgentFactory, AgentSession, QuotaReadout } from './agent.js';
+import { atWorkUnasked, type AgentFactory, type AgentSession, type QuotaReadout } from './agent.js';
 import { resolveAgentCwd, resolveConversationCwd } from './agent-common.js';
 import { isDirectory } from './workdir-scan.js';
 import { runAgyCliCommand } from './agy-cli.js';
@@ -647,9 +647,9 @@ export class ConversationRegistry {
     return tasks.some((t) => t.holds) ? 'awaited' : tasks.length > 0 ? 'left' : undefined;
   }
 
-  /** The agent is putting output out with no turn running, or about to: background work of its own woke it. */
+  /** The agent is at work with no turn running, saying something or not yet: background work of its own woke it. */
   backgroundActive(key: ConversationId): boolean {
-    return this.agents.peek(key)?.backgroundActive?.() === true;
+    return atWorkUnasked(this.agents.peek(key));
   }
 
   progressOf(id: ConversationId): LiveTurn | undefined {

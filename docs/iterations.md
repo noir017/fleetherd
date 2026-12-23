@@ -59,7 +59,8 @@ tried again.
 Nobody but you can create, start, change or delete an iteration, or take its work: no command does it.
 Sub-agents one of the three proposes still wait for your tap on
 [the card](sub-agents.md), whatever `delegation.confirm` says, and so does a message to another
-conversation.
+conversation. Nothing gets through the other way: no other agent, plugin or scheduled task can write to
+the three, not even a task you set up yourself.
 
 ### Defaults for the three agents
 
@@ -101,10 +102,20 @@ the reviewer with its next check. A conversation under way is not switched.
    and the next round begins.
 
 It does one job at a time. When it finds nothing, it looks again after half an hour, then two hours,
-then every six.
+then every six. When jobs keep coming to nothing (nothing was changed, the check threw it away), it takes
+its time: ten minutes after the second in a row, then half an hour, one hour and two, and after the sixth
+it pauses. One that is finished starts the count again, and so does **Go on**.
 
-"Documents" means Markdown and the like. `AGENTS.md`, `CLAUDE.md`, `SKILL.md` and anything in a
-directory whose name starts with a dot always wait for you, because agents act on them.
+"Documents" means what is there for people to read: READMEs and changelogs wherever they are, and Markdown
+(or reStructuredText, AsciiDoc) at the top of the project or in a directory for it, such as `docs`,
+`website` or `blog`. These always wait for you:
+
+- **what agents go by**: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` and the like, every document one of them
+  names, the whole directory a `SKILL.md` is in, and anything in a directory whose name starts with a dot;
+- **what a program may be reading**: Markdown in any other place, `.mdx`, and whatever is called a prompt,
+  rules, instructions, a template or test data.
+
+So where your `AGENTS.md` says to read the `README.md`, a change to a README waits too.
 
 ## Following along
 
@@ -155,7 +166,8 @@ was asked and why, and the files changed.
   - With a remote, it is pushed to that branch. Your own checkout is not touched: pull when you want it.
     Whatever your CI does on a push to that branch, it does on these.
   - Without one, the branch in your repository moves forward. If it is checked out somewhere with
-    uncommitted changes, nothing is done, and the job says so.
+    uncommitted changes, or with a file of yours where the job adds one (a `.env` that git ignores, say),
+    nothing is done, and the job says so.
 - **Decline** asks for a reason. The main agent goes by it.
 - Has newer code got in the way, the worker sorts it out, the result is checked again, and then goes in
   without asking you twice.
@@ -178,7 +190,8 @@ When it cannot go on, it pauses, says why, and notifies you. **Go on** resumes.
 |---|---|
 | a turn was stopped | somebody sent `/stop`. Go on when you are ready |
 | too many finished jobs | take or decline some; it goes on by itself |
-| several jobs in a row failed | five in a row, because of the machine or an agent, not the work: the reviewer could not open the project, say. **Records** says what happened to each |
+| the machine or an agent broke down several jobs in a row | five in a row, and not because of the work: the reviewer could not open the project, say. **Records** says what happened to each |
+| several jobs in a row came to nothing | six in a row changed nothing or did not pass; what came back from each is in the topic. If every one says the same error, the worker's provider or account is the trouble. If each was turned down for a reason of its own, the direction asks for things that are not there: change it |
 | a change got into main around it | see [below](#what-it-does-not-stop). The commits are named in the topic. Look at them, then go on |
 | one of its agents cannot be used | the agent is gone from the configuration, or is on another machine. Choose another in **Settings**, or change the default |
 | its topic was deleted | Go on opens new ones |

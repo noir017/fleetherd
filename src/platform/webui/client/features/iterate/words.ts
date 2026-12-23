@@ -73,6 +73,7 @@ const PAUSES = {
   stopped: 'iter.pause.stopped',
   shelf: 'iter.pause.shelf',
   errors: 'iter.pause.errors',
+  fruitless: 'iter.pause.fruitless',
   foreign: 'iter.pause.foreign',
   agent: 'iter.pause.agent',
   topic: 'iter.pause.topic',
@@ -84,6 +85,7 @@ const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why']
   quiet: 'iter.wait.quiet',
   none: 'iter.wait.none',
   trouble: 'iter.wait.trouble',
+  fruitless: 'iter.wait.fruitless',
 };
 
 export function pauseText(row: IteratePanelRow): string {

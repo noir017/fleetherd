@@ -152,7 +152,11 @@ keeps it that narrow:
   from one waits for the person too: it starts work in another agent's session.
 - `Delegation.child` and `daemon/cross-session.ts` refuse an iteration's topics as a target. Its agents
   get their work from the gateway alone; otherwise the main agent, or any other, could tell the reviewer
-  what to conclude and the check would be worth nothing.
+  what to conclude and the check would be worth nothing. So does `ScheduleService` when a task is added,
+  edited, started by hand or due: nothing timed runs or posts there but what the topic's own agent
+  arranged (a command it waits for), and that only starts a turn while it is still on the same piece of
+  work (`IterateService.at`). An external caller counts as somebody else even where it acts from that
+  topic, and so does a plugin (`PluginHost.topics.send`), whose words would pass for the person's.
 - The gateway merges. The agents' copies have no remote, nothing is pushed by force, and a pass without
   evidence, or about another commit than the one checked, does not merge.
 

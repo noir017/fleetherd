@@ -32,7 +32,14 @@ const GUARDS: Readonly<Record<number, readonly string[]>> = {
     'src/daemon/iterate-git.ts',
     'src/daemon/iterate-service.ts',
   ],
-  6: ['src/daemon/delegation.ts', 'src/daemon/cross-session.ts', 'src/daemon/iterate-service.ts', 'src/daemon/iterate-panel.ts'],
+  6: [
+    'src/daemon/delegation.ts',
+    'src/daemon/cross-session.ts',
+    'src/daemon/schedule-service.ts',
+    'src/daemon/iterate-service.ts',
+    'src/daemon/iterate-panel.ts',
+    'src/platform/webui/plugins/host.ts',
+  ],
   7: ['src/platform/webui/webpush.ts'],
   8: [
     'src/daemon/skills-store.ts',

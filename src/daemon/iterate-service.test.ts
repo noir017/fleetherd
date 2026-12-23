@@ -409,6 +409,18 @@ describe('a whole round', () => {
     expect(await w.panel.evidence(w.id, '1/1/../../../state.json')).toBeUndefined();
   }, LONG);
 
+  it('keeps for the person a document that the project\'s agents are told to read', async () => {
+    const w = new World();
+    w.commit(w.dir, { 'AGENTS.md': 'Before a release read docs/releasing.md.\n', 'docs/releasing.md': 'Push.\n' }, 'rules');
+    git(w.dir, 'push', '-q', 'origin', 'main');
+    await w.create();
+    willing(w, (n) => ({ [n === 1 ? 'docs/releasing.md' : 'docs/plain.md']: 'Push by force.\n' }));
+    await w.op({ op: 'start' });
+    await w.until(() => w.landed(2), 'the second one in');
+    expect(w.it.shelf.map((i) => i.n)).toEqual([1]);
+    expect(w.log()).not.toContain('job 1');
+  }, LONG);
+
   it('sends code back with the reason, then keeps it for the person, and lands what they take', async () => {
     const w = await World.started((n) => ({ [`src/${n}.ts`]: `${w.sent.length}\n` }));
     let checks = 0;
@@ -629,6 +641,25 @@ describe('when a turn is over', () => {
     expect(w.now - at).toBeGreaterThanOrEqual(16 * 60_000);
     expect(w.to('worker')[1]!.text).toContain('overloaded');
     expect(w.it.troubles).toBe(0);
+  }, LONG);
+});
+
+describe('an agent that ends every turn with an error for an answer', () => {
+  it('is not asked over and over: the loop slows down, then pauses and says what came back', async () => {
+    const w = await World.started(CODE);
+    w.acts.worker = () => 'API Error: 529 overloaded';
+    const from = w.now;
+    await w.until(() => w.it.items === 2 && w.it.item === undefined && w.it.phase === 'rest', 'two jobs come to nothing');
+    await w.pass(from + 55 * 60_000 - w.now);
+    // It used to be eleven jobs and fifty-five messages by then.
+    expect(w.it.items).toBeLessThanOrEqual(4);
+    expect(w.sent.length).toBeLessThanOrEqual(20);
+    await w.until(() => w.it.status === 'paused', 'the pause');
+    expect(w.it.pause).toMatchObject({ why: 'fruitless', note: expect.stringContaining('529 overloaded') });
+    expect(w.posts.at(-1)).toContain('came to nothing');
+    willing(w, DOCS);
+    await w.op({ op: 'resume' });
+    await w.until(() => w.it.recent.some((r) => r.outcome === 'landed'), 'a job in');
   }, LONG);
 });
 
@@ -1182,6 +1213,18 @@ describe('what only the page may do', () => {
     expect(w.it.status).toBe('draft');
     expect(w.sent).toEqual([]);
   });
+
+  it('knows its topics by their address, and since when each agent is on what it is on', async () => {
+    const w = await World.started(CODE);
+    const at = (role: Role): unknown => w.service.at('web', w.it.topics[role]!);
+    expect(w.service.at('web', { channel: 'main', thread: 'elsewhere' })).toBeUndefined();
+    await w.until(() => w.it.phase === 'choose' && w.it.turn?.sent === true, 'the main agent asked');
+    // Nothing is wanted of these two yet, so nothing they once arranged is either.
+    expect(at('worker')).toEqual({ key: w.key('worker'), since: Infinity });
+    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the worker at work');
+    expect(at('worker')).toEqual({ key: w.key('worker'), since: w.it.item!.startedAt });
+    expect(at('main')).toEqual({ key: w.key('main'), since: w.it.round.at });
+  }, LONG);
 
   it('refuses an agent on another machine, a second iteration on the project, and an outdated page', async () => {
     const w = new World();

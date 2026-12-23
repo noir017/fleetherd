@@ -37,6 +37,8 @@ export const ITERATE = {
   /** Jobs lost to trouble in a row before the iteration pauses. */
   troubles: 5,
   troubleRestMs: 10 * MINUTE,
+  /** After the first, second and later job in a row that came to nothing, whatever the reason; past the last wait the iteration pauses. */
+  fruitlessMs: [0, 10 * MINUTE, 30 * MINUTE, 60 * MINUTE, 2 * 60 * MINUTE],
   /** After the first, the second and every later round in a row that found nothing. */
   noneMs: [30 * MINUTE, 2 * 60 * MINUTE, 6 * 60 * MINUTE],
   /** How long the person has to be quiet before the main agent's conversation is cleared. */
@@ -259,7 +261,7 @@ export interface IterateTurn {
 }
 
 export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
-export type PauseWhy = 'person' | 'stopped' | 'shelf' | 'errors' | 'foreign' | 'agent' | 'topic';
+export type PauseWhy = 'person' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic';
 
 export interface IteratePage {
   text: string;
@@ -310,6 +312,8 @@ export interface Iteration {
   askSeq: number;
   nones: number;
   troubles: number;
+  /** Jobs in a row that neither reached the shelf nor went in: none when absent. */
+  fruitless?: number;
   /** The project's latest commit when it was last looked at: only `main` and a landing move it, never back. */
   mainSha?: string;
   /** The day (`YYYY-MM-DD`) the last results card was for, and when it was posted. */
@@ -318,7 +322,7 @@ export interface Iteration {
   updatedAt: number;
 }
 
-export type RestWhy = 'none' | 'trouble' | 'quiet';
+export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet';
 
 export interface NewIteration {
   id: string;
@@ -670,6 +674,7 @@ function resume(d: Draft): void {
   delete it.notBefore;
   it.fails = 0;
   it.troubles = 0;
+  delete it.fruitless;
 }
 
 function pause(d: Draft, why: PauseWhy, note?: string, count?: number): void {
@@ -678,11 +683,19 @@ function pause(d: Draft, why: PauseWhy, note?: string, count?: number): void {
   if (why !== 'person') d.say.push({ kind: 'paused', why, ...(note ? { note } : {}), ...(count !== undefined ? { count } : {}) });
 }
 
-/** What holds after every event: the two pauses that come from counting. */
+/** The last `count` jobs that came to nothing and why, for a person who has to make out what is wrong. */
+function lately(it: Iteration, count: number): string {
+  const lost = it.recent.filter((r) => LOST.has(r.outcome)).slice(-count);
+  return lost.map((r) => `- #${r.key} ${r.title}${r.note ? `: ${oneLine(r.note, 200)}` : ''}`).join('\n');
+}
+const LOST: ReadonlySet<Outcome> = new Set(['rejected', 'empty', 'conflict', 'trouble']);
+
+/** What holds after every event: the pauses that come from counting. */
 function settle(d: Draft): void {
   const { it } = d;
   const waiting = waitingItems(it).length;
   if (it.status === 'running' && it.troubles >= ITERATE.troubles) pause(d, 'errors', undefined, it.troubles);
+  if (it.status === 'running' && (it.fruitless ?? 0) > ITERATE.fruitlessMs.length) pause(d, 'fruitless', lately(it, it.fruitless!), it.fruitless);
   if (it.status === 'running' && waiting >= ITERATE.shelfMax && mainPhase(it)) pause(d, 'shelf', undefined, waiting);
   else if (it.status === 'paused' && it.pause?.why === 'shelf' && waiting < ITERATE.shelfMax) resume(d);
 }
@@ -975,8 +988,21 @@ function drop(d: Draft, outcome: 'rejected' | 'empty' | 'skipped' | 'conflict' |
   const item = d.it.item;
   if (!item) return;
   d.it.troubles = outcome === 'trouble' ? d.it.troubles + 1 : outcome === 'skipped' ? d.it.troubles : 0;
+  // Called off by the person, it says nothing about how the others came out.
+  if (outcome !== 'skipped') fruitless(d);
   closeItem(d, item, outcome, note);
   wrap(d, item);
+}
+
+/**
+ * One more that came to nothing. Each looks like an ordinary end by itself, so nothing else stops a loop
+ * in which the worker answers every job with an error of its provider's, for as long as that lasts.
+ */
+function fruitless(d: Draft): void {
+  const { it } = d;
+  it.fruitless = (it.fruitless ?? 0) + 1;
+  const wait = ITERATE.fruitlessMs[it.fruitless - 1];
+  if (wait) it.rest = { until: d.now + wait, why: 'fruitless', at: d.now };
 }
 
 function closeItem(d: Draft, item: IterateItem, outcome: Outcome, note?: string): void {
@@ -994,6 +1020,7 @@ function mergedNow(d: Draft, item: IterateItem, r: MergeResult): void {
     case 'landed':
       if (r.old?.length) item.oldFailures = r.old;
       d.it.troubles = 0;
+      delete d.it.fruitless;
       closeItem(d, item, 'landed');
       landed(d, item, r.sha);
       return wrap(d, item);
@@ -1001,6 +1028,7 @@ function mergedNow(d: Draft, item: IterateItem, r: MergeResult): void {
     case 'blocked':
       if (r.kind === 'ready' && r.old?.length) item.oldFailures = r.old;
       d.it.troubles = 0;
+      delete d.it.fruitless;
       shelve(d, item, r.kind === 'ready' ? 'waiting' : 'blocked', r.kind === 'blocked' ? r.note : undefined);
       return wrap(d, item);
     case 'conflict':
@@ -1097,7 +1125,7 @@ export interface Facts {
   offline?: boolean;
 }
 
-export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'quiet' | 'none' | 'trouble';
+export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | RestWhy;
 
 export type Step =
   /** Nothing to do before `until`, or before something happens. */
@@ -1168,8 +1196,8 @@ function restStep(it: Iteration, facts: Facts, now: number): Step {
   if (facts.busy?.main || it.clear) return { do: 'wait', why: 'busy', role: 'main' };
   const rest = it.rest;
   const spoke = it.lastSaidAt ?? -Infinity;
-  // Anything the person says ends a wait for something to turn up: it may be just that.
-  if (rest && rest.until > now && !(rest.why === 'none' && spoke > rest.at)) return { do: 'wait', why: rest.why, until: rest.until };
+  // Anything the person says ends a wait for something to turn up, or for things to go better: it may be just that.
+  if (rest && rest.until > now && !((rest.why === 'none' || rest.why === 'fruitless') && spoke > rest.at)) return { do: 'wait', why: rest.why, until: rest.until };
   const quiet = spoke >= it.round.at ? spoke + ITERATE.quietMs : 0;
   if (quiet > now && !rest?.full) return { do: 'wait', why: 'quiet', until: quiet };
   return { do: 'next', gen: it.gen };
@@ -1186,17 +1214,52 @@ export function quotaHold(pools: readonly QuotaPool[], floor: number, now: numbe
 
 // ───────────────────────────── merging ─────────────────────────────
 
-/** Markdown an agent is run by: a change to it changes behaviour, so it is not documentation. */
-const AGENT_FILES = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|SKILL|CODEBUDDY)(?:\.[\w-]+)?\.md$|(?:^|\/)\.[^/]+\//i;
-const DOC_FILES = /\.(?:md|mdx|markdown|rst|adoc)$|(?:^|\/)(?:LICENSE|NOTICE|AUTHORS|CHANGELOG)$/i;
+/**
+ * What is documentation is told by where it stands, and in doubt it is not: Markdown elsewhere may be
+ * a prompt, a template or test data that a program reads. mdx is code.
+ */
+const DOC_NAMES = /(?:^|\/)(?:(?:README|CHANGELOG|CHANGES|HISTORY)(?:[._-][\w.-]+)?\.(?:md|markdown|rst|adoc)|README|CHANGELOG|LICEN[SC]E|NOTICE|AUTHORS)$/i;
+const DOC_PLACES = /^(?:[^/]+|(?:.*\/)?(?:docs?|documentation|website|site|blog|wiki)\/.+)\.(?:md|markdown|rst|adoc)$/i;
+/** Named for what a program or an agent is given to go by. */
+const GIVEN = /(?:^|[/_.-])(?:prompts?|instructions|rules|conventions|templates?|fixtures?|testdata)(?:[/_.-]|$)/i;
 
-export function docsOnly(files: readonly string[]): boolean {
-  return files.length > 0 && files.every((f) => DOC_FILES.test(f) && !AGENT_FILES.test(f));
+/** What agents are run by, known by name. CONTRIBUTING is one: the gateway names it to the three (IterateCopies.rules). */
+const AGENT_FILES = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|QWEN|CODEBUDDY|CONTRIBUTING|SKILL)(?:\.[\w-]+)?\.md$|(?:^|\/)\.[^/]+\/.*\.mdc?$/;
+
+export const agentFile = (file: string): boolean => AGENT_FILES.test(file) || (!file.includes('/') && AGENT_FILES.test(file.toUpperCase().replace(/MD$/, 'md')));
+
+/** What the agents of one project go by: its files of that kind, and what those say, in so far as it names documents. */
+export interface AgentRules {
+  files: readonly string[];
+  text: string;
+}
+
+/** Whether a change is documentation alone. Without the project's `rules` only what can be told by a name is. */
+export function docsOnly(files: readonly string[], rules: AgentRules = { files: [], text: '' }): boolean {
+  const skills = rules.files.filter((f) => /(?:^|\/)SKILL\.md$/.test(f)).map((f) => f.slice(0, -'SKILL.md'.length));
+  const isDoc = (f: string): boolean =>
+    (DOC_NAMES.test(f) || DOC_PLACES.test(f)) && !GIVEN.test(f) && !/(?:^|\/)\./.test(f) && !agentFile(f) && !skills.some((dir) => f.startsWith(dir)) && !names(rules.text, f);
+  return files.length > 0 && files.every(isDoc);
+}
+
+/** Whether `text` names `file`: by its path, by the end of that, or by its bare name. */
+function names(text: string, file: string): boolean {
+  const cut = file.lastIndexOf('/') + 1;
+  const [dir, name] = [file.slice(0, cut), file.slice(cut)];
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    if (/^\w/.test(text.slice(at + name.length))) continue;
+    const lead = /[^\s`'"()<>[\]|,;，。；：（）]*$/.exec(text.slice(Math.max(0, at - 300), at))![0];
+    const path = lead.replace(/^@?(?:\.{0,2}\/)*/, '');
+    // The end of another file's name, unless what stands before it is no part of one (`**`, or Chinese, which takes no space).
+    if (path && !path.endsWith('/') && /[\w.-]$/.test(path)) continue;
+    if (!path.endsWith('/') || (dir && (dir.endsWith(path) || path.endsWith(dir)))) return true;
+  }
+  return false;
 }
 
 /** Whether a checked job goes in without the person: they took it already, or it is documentation and that is the rule. */
-export function landsItself(it: Iteration, item: IterateItem): boolean {
-  return item.accepted === true || (it.settings.merge === 'docs' && docsOnly(item.files ?? []));
+export function landsItself(it: Iteration, item: IterateItem, rules?: AgentRules): boolean {
+  return item.accepted === true || (it.settings.merge === 'docs' && docsOnly(item.files ?? [], rules));
 }
 
 export interface CheckRun {

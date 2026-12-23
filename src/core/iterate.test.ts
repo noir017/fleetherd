@@ -171,12 +171,39 @@ describe('a round', () => {
     expect(l.records.at(-1)).toMatchObject({ outcome: 'landed', landed: 'mmm1' });
   });
 
-  it('does not take for documentation what agents are run by, nor a change with code in it', () => {
-    expect(docsOnly(['docs/a.md', 'LICENSE'])).toBe(true);
-    for (const f of ['AGENTS.md', 'pkg/CLAUDE.md', 'CLAUDE.local.md', 'skill/SKILL.md', '.claude/rules/a.md', 'src/a.ts']) {
-      expect(docsOnly(['docs/a.md', f]), f).toBe(false);
-    }
+  it('takes for documentation what stands where documentation does, and nothing an agent or a program goes by', () => {
+    const docs = [
+      ...['LICENSE', 'README.md', 'README.zh-CN.md', 'INSTALL.md', 'packages/core/README.md', 'packages/core/CHANGELOG.md'],
+      ...['docs/a.md', 'docs/zh-CN/a.md', 'docs/agents.md', 'website/docs/intro.md', 'blog/2026/first.md', 'doc/manual.rst'],
+    ];
+    for (const f of docs) expect(docsOnly([f]), f).toBe(true);
+    const others = [
+      ...['AGENTS.md', 'pkg/CLAUDE.md', 'CLAUDE.local.md', 'QWEN.md', 'skill/SKILL.md', '.claude/rules/a.md', '.github/copilot-instructions.md'],
+      // The gateway itself gives this one to the three as the project's rules.
+      'CONTRIBUTING.md',
+      // Read by a program, or nobody can say that it is not.
+      ...['src/prompts/system.md', 'prompts/review.md', 'docs/prompts/review.md', 'PROMPT.md', 'system-prompt.md', 'templates/README.md', 'test/fixtures/README.md', 'src/help.md'],
+      ...['docs/page.mdx', 'src/a.ts', 'license.ts', 'docs/build.sh', 'docs/a.md.ts'],
+    ];
+    for (const f of others) expect(docsOnly(['docs/a.md', f]), f).toBe(false);
     expect(docsOnly([])).toBe(false);
+  });
+
+  it('takes no document for that which the rules of the project\'s agents name, nor anything of a skill\'s', () => {
+    const rules = {
+      files: ['AGENTS.md', 'docs/how/SKILL.md', 'pkg/CLAUDE.md'],
+      text: [
+        'Read [the invariants](docs/security-invariants.md) first, `./docs/releasing.md#steps` before a release, and @docs/style.md.',
+        'Any other module: its `README.md`, whole. 先读docs/发版.md，再动手；另见约定.md。',
+        'See ../docs/pkg/notes.md. More: https://example.com/me/app/blob/main/docs/online.md',
+      ].join('\n'),
+    };
+    const named = [
+      ...['docs/security-invariants.md', 'docs/releasing.md', 'docs/style.md', 'docs/发版.md', 'docs/约定.md', 'docs/pkg/notes.md', 'docs/online.md'],
+      ...['README.md', 'packages/core/README.md', 'docs/how/references/config.md'],
+    ];
+    for (const f of named) expect(docsOnly([f], rules), f).toBe(false);
+    for (const f of ['docs/a.md', 'docs/my-style.md', 'docs/zh-CN/releasing.md', 'docs/notes.md', 'docs/howto.md', 'CHANGELOG.md']) expect(docsOnly([f], rules), f).toBe(true);
   });
 
   it('gives an effect that was overtaken no say', () => {
@@ -697,6 +724,73 @@ describe('waiting', () => {
     expect(l.it.troubles).toBe(1);
     l.wrapped().finish();
     expect(l.it.troubles).toBe(0);
+  });
+});
+
+describe('jobs that come to nothing', () => {
+  /** A worker that ends its turns without a commit, as one does whose every reply is an error of its provider's. */
+  const empty = (l: Loop): Loop => {
+    l.picks().prepared();
+    for (let i = 0; i <= ITERATE.nudges.worker; i++) l.deliver().send({ type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'base1', reply: 'API Error: overloaded' });
+    return l;
+  };
+  const rejected = (l: Loop): Loop => l.picks().prepared().commits().judged('drop', 'nobody meets this');
+  const told = (l: Loop): Loop => l.deliver().send({ type: 'ended', role: 'main', end: { kind: 'done' }, page: PAGE });
+
+  it('are followed by a longer wait each time, whatever became of them, and by a pause that says so', () => {
+    const l = running();
+    for (const [i, ms] of ITERATE.fruitlessMs.entries()) {
+      const at = l.now;
+      told(i % 2 ? rejected(l) : empty(l));
+      if (ms > 0) {
+        expect(l.step()).toEqual({ do: 'wait', why: 'fruitless', until: at + ms });
+        l.after(ms);
+      }
+      expect(l.step()).toMatchObject({ do: 'next' });
+      l.send({ type: 'next', gen: l.it.gen });
+    }
+    expect(l.say).toEqual([]);
+    rejected(l);
+    const count = ITERATE.fruitlessMs.length + 1;
+    expect(l.it).toMatchObject({ status: 'paused', troubles: 0, pause: { why: 'fruitless', note: expect.stringMatching(/#1 [\s\S]*API Error: overloaded[\s\S]*#6 [\s\S]*nobody meets this/) } });
+    expect(l.say).toMatchObject([{ kind: 'paused', why: 'fruitless', count }]);
+    expect(sayText(l.it, l.say[0]!, 'en')).toContain(`${count} jobs in a row came to nothing`);
+    expect(sayText(l.it, l.say[0]!, 'zh-CN')).toContain(`连续 ${count} 件都没做出成果`);
+    // Going on, it counts from the start, and does not wait for what is past.
+    l.send({ type: 'resume' });
+    told(l);
+    expect(l.step()).toMatchObject({ do: 'next' });
+    l.send({ type: 'next', gen: l.it.gen });
+    told(empty(l));
+    expect(l.it.status).toBe('running');
+    expect(l.step()).toMatchObject({ do: 'next' });
+  });
+
+  it('are counted from the last one that got through; one the person called off, or a round without one, is neither', () => {
+    const l = running();
+    const again = (): Loop => l.after(ITERATE.fruitlessMs.at(-1)!).send({ type: 'next', gen: l.it.gen });
+    told(empty(l));
+    again();
+    told(l.picks().send({ type: 'skip', reason: 'not this' }));
+    expect(l.it.fruitless).toBe(1);
+    again().picks({ kind: 'none', looked: 'everywhere' });
+    expect(l.it.fruitless).toBe(1);
+    l.after(ITERATE.noneMs[0]).send({ type: 'next', gen: l.it.gen });
+    told(rejected(l));
+    expect(l.it.fruitless).toBe(2);
+    again().finish();
+    expect(l.it.fruitless).toBeUndefined();
+  });
+
+  it('are waited out no longer once the person says something, or says to go on', () => {
+    for (const how of ['said', 'go'] as const) {
+      const l = running();
+      for (let i = 0; i < 3; i++) told(empty(l)).after(i < 2 ? ITERATE.fruitlessMs[i]! : 0).send(i < 2 ? { type: 'next', gen: l.it.gen } : { type: 'main', sha: 'm' });
+      expect(l.step()).toMatchObject({ do: 'wait', why: 'fruitless' });
+      if (how === 'go') l.send({ type: 'go' });
+      else l.after(1).send({ type: 'said', role: 'main', text: 'the account is topped up' }).send({ type: 'ended', role: 'main', end: { kind: 'done' } });
+      expect(l.step()).toMatchObject(how === 'go' ? { do: 'send', kind: 'opening' } : { do: 'wait', why: 'quiet' });
+    }
   });
 });
 
