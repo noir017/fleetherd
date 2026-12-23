@@ -5,6 +5,26 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **A message sent from the web UI reaches the agent at once.** Every message waited 1.5 s in case it
+  was one part of a longer one, which only chat apps split; the page always sends the whole of it.
+  Platforms now say so (`wholeMessages`): the web UI does, the others wait as before.
+- **AGENTS.md reaches every coding agent whole.** At 61 KB, a `connect` agent got only a note that it
+  was too large, and Codex cut it at 32 KiB without a word. It is now under 20 KB, held there by a
+  test, with the detail in `docs/security-invariants.md`, `docs/releasing.md`, `docs/legacy-name.md`
+  and the module READMEs.
+
+### Fixed
+
+- **A connect agent that came back unable to start no longer passes off half a reply as done.** When
+  it answered the redial but failed to start (an error, or nothing within 30 s), the turn was
+  recorded as finished, because a failed start set the same flag as a `/stop`. It now fails, keeps
+  what was written, and offers Reconnect and Resend.
+- **`/stop` before the agent has your message keeps it.** Pressed while the agent was still starting,
+  it lost the message under an answer saying the reply had got that far. The answer now quotes the
+  message, which goes in with your next one; a slash command is dropped, and the answer says so.
+
 ## [3.100.2] - 2026-12-23
 
 ### Fixed
