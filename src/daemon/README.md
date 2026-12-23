@@ -911,12 +911,14 @@ otherwise that late settlement would end the next turn before its reply was read
 One person watching their agents is the ceiling on how many they can run (the numbers are in
 `delegation.ts`'s header). Three pieces answer it, and all three decide from facts, never from what
 a reply says — core/topic-stage.ts carries the reasoning, borrowed from DeepSeek's Super-agent
-prototype, which refuses to infer "waiting on a person" from prose.
+prototype, which refuses to infer "waiting on a person" from prose. The one exception is a literal
+match on words the operator configured (`core/decision.ts`), off by default.
 
 **TurnOutcomes** (`turn-outcomes.ts`) hears every turn's start and end from TurnRunner
 (`recordTurnStart` / `recordTurnEnd`, exactly one end per start, on every way out) and keeps what
-the last one left: a finished reply in full — its first line for a platform's list, the text for
-the update card — or a failure, its reason and the whole error (`TurnFailure`, thrown by the
+the last one left: a finished reply in full — its first line for a platform's list, its end for one
+that looks for a go-ahead there (`TopicPresence.endingChars`; not even cut out for one that does not),
+the text for the update card — or a failure, its reason and the whole error (`TurnFailure`, thrown by the
 runtimes wherever they know why; anything else is `other`). It pushes that to the platform
 (`TopicPresence.setActivity`) and tells delegation. A start supersedes the last outcome; a
 `/stop` leaves none.

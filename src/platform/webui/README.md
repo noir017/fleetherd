@@ -649,8 +649,13 @@ Each topic in the list carries a `stage` and a `line` (core/topic-stage.ts), com
 from three things: the room's own `typing` and live buttons, the outcome the daemon pushes
 (`setActivity`: how the last turn ended, and any scheduled continue), and `seenAt`, when the
 operator last looked. The page moves those topics to the top of the list and colours them green
-(`needsYou`, `topicRows`): answer, failed, review — and nothing for a healthy topic, which is the
-point. A sub-agent's topic counts only for `answer`: its replies and failures are the business of
+(`needsGroup`, `buildTopicRows` in `features/topics/tree.ts`), in three sections: decisions (`answer`,
+`decide`), failures, results — and nothing for a healthy topic, which is the
+point. The badges (`countWaiting`: the activity bar, the phone's menu buttons, the page's title) count
+the first two only. A row there spends its second line on what it needs, and shows no unread count.
+A fork is let go of its source there (`releaseForks`), or it would cut a section in two. A proposal
+untouched for three days folds at the end of its section, uncounted (`isOlderProposal`). A
+sub-agent's topic counts only for `answer`: its replies and failures are the business of
 the agent that opened it, so its row keeps the idle/live dot rather than the green `review` one,
 and the parent turns green when that agent's report is waiting. Through 2.19.1 they were a separate
 "Needs you" block above the list, which showed each of them twice — the same title in two places
@@ -659,11 +664,31 @@ read as two conversations. The outcome and `seenAt` are persisted in the topic f
 (its timer dies with the daemon).
 
 **`seenAt` is the server's clock, not the page's.** The page only says *now* (`api/seen {topic}`), and
-only when the topic on screen is in `review` or `failed` and the page is visible; the room stamps `Date.now()`.
+only when the topic on screen is in `review`, `failed` or an unread `decide` and the page is visible; the room stamps `Date.now()`.
 A topic behind another tab of its editor group — a file, a settings section — is not on screen
 (`visibleTopicIds`), even when it is the last one the person was in.
 It is compared with a turn's end, which is the daemon's time, and a phone's clock is nothing to
-compare a server's with. Posting only on `review`/`failed` keeps the traffic to one request per outcome read.
+compare a server's with. Posting only on those keeps the traffic to one request per outcome read.
+
+**On screen is what counts as read, not "the topic last in front"** (`readsService.onScreen`, which
+the list is drawn with). A result or a failure in front of the person asks for nothing; one behind a
+file moves to its section the moment the turn ends, and `syncOnScreen` in `main.ts` redraws when what
+is in front changes. A question and a proposal are not excluded even in front: reading does not answer them.
+
+**A proposal waits for its go-ahead** (`platforms.<id>.decide`; the stage `decide`). The daemon hands
+over the end of a finished reply only while words are configured (`endingChars`); `core/decision.ts`
+reads it, literally, and the store keeps the *fact* with the line to show (`proposal` beside
+`outcome`), so a restart keeps it and new words do not bring old replies back. Reading it stamps
+`seenAt` once, which only spares the push. A new turn supersedes it, and `api/seen {topic, notNow}`
+puts it aside — `notNow` names the turn's end, so a tap on a stale card cannot drop a newer proposal.
+A sub-agent's topic never has one: the reply is its parent's to answer.
+The card under the reply (`transcript/decision-card.ts`) is drawn from the topic's row, not stored as
+a message, so there is nothing to settle or cache. A word goes through `composer.command` like
+anything typed: the gateway adds nothing. The card is away while words of the person's are on their
+way (`isAnswering`) and until the row moves on, which is also what makes a second tap send nothing.
+What stays after a go-ahead is its *Next* line alone, until the person leaves the topic; *Not now* leaves nothing.
+Permission requests get no such shortcut anywhere: they are allowed on their own card, which shows
+the whole command.
 
 **A menu is not a question** (`awaitingQuestion`). The room's `awaiting` set is "messages with live
 buttons", which was the same thing while every such message was an ask. Operator control menus —
@@ -1162,7 +1187,12 @@ never a permission prompt nobody asked for.
 - **What notifies** is decided in `room.ts` `watchStages`: a topic entering a needs-you stage, and
   still in it after `NOTIFY_GRACE_MS` (the page marks a reply it is showing as seen within a round
   trip, so the grace is what keeps the phone quiet about what was just read). A sub-agent's topic
-  notifies only for a question of its own (`operatorStage`): its parent agent is told the rest.
+  notifies only for a question of its own (`operatorStage`): its parent agent is told the rest. A
+  result given while sub-agents below still run does not notify: their end wakes the topic again.
+- **What it says** (`noticeOf`): what is asked and in which topic as the title, the thing itself as the
+  text. **No buttons**, and never one that allows a permission: a lock screen does not show a whole command.
+- **A tap reaches the page already open** through `createStatusNotifyBridge`'s `onGotoTopic`
+  (`goToWaiting` in `main.ts`), which opens the topic at its last line, where its card is.
 - **No dependency.** RFC 8291 and RFC 8292 are a hundred lines over `node:crypto`; `webpush.test.ts`
   checks the encryption byte for byte against RFC 8291's Appendix A and decrypts real messages as the
   browser would. Verified end to end on 2026-11-02 in Chromium through FCM to the worker's
