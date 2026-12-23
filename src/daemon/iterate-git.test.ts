@@ -760,7 +760,9 @@ describe('a copy nothing works in any more', () => {
       expect(await r.merge(kept, { onHand: false })).toMatchObject({ kind: 'landed' });
       // Deleted, it says what is still there; the refs in the project are gone.
       const left = await r.c.remove();
-      expect(left).toContain(path.join(r.home, 'main.old-1/data/x'));
+      // The first few of it, in whatever order the directory has them.
+      expect(left).toContain(`${r.home}/`);
+      expect(left).toMatch(/\.old-\d+\/(?:.*\/)?x(?:\n|$)/);
       expect(git(r.dir, 'for-each-ref', 'refs/iterate')).toBe('');
       expect(fs.readdirSync(r.home).every((f) => f.includes('.old-'))).toBe(true);
     } finally {
