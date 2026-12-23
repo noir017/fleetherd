@@ -8,6 +8,7 @@ account per platform.
 
 ```yaml
 version: 1
+locale: en                    # en (default) | zh-CN: gateway UI, chat menus, notifications, CLI
 
 platforms:                    # named instances; the key is the instance id
   discord-main:

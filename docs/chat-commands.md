@@ -11,6 +11,8 @@ Discord, Slack), and equally usable as plain text everywhere else.
 | `/new`, `/clear` | start a fresh conversation (clears context) |
 | `/stop` | stop the current turn — or background work reporting in after one — keeping the conversation |
 | `/kill` | end the agent process, keeping the conversation — the next message resumes it |
+| `/recall [all]` (`/unqueue`) | withdraw the message you sent mid-turn that has not reached the agent yet (`all`: every such message) — see [below](#sending-while-the-agent-works) |
+| `/sendnow` | send the held mid-turn messages to the agent at once (agents that accept mid-turn messages only) — see [below](#sending-while-the-agent-works) |
 | `/cd` | choose the directory this conversation works in — see [Working directory](working-directory.md) |
 | `/agent` | choose which agent answers this topic, by id, grouped by machine — see [Remote hosts](remote-hosts.md#choosing-an-agent-agent) |
 | `/title` | name this topic; it is named automatically otherwise — see [Topic names](topic-names.md) |
@@ -55,6 +57,11 @@ soon as the turn ends — still without stopping anything:
 Every other harness waits too — `custom` is any ACP program, and only one that declares it can take
 a message is the exception. Waiting is not a way to stop or redirect a long turn: if it is urgent,
 send **`/stop`** first — it ends the turn at once — then the message, which starts a fresh turn.
+
+A message that has not reached the agent yet can be withdrawn with **`/recall`** (`/recall all` for
+every one; `/unqueue` is the same). A message the gateway is holding for the running turn can also be
+sent at once with **`/sendnow`**, but only on an agent that accepts messages mid-turn; on any other the
+reply says so and the message runs after the turn. Neither command stops the turn.
 
 Slash commands (`/compact`, …) always wait for the turn to end: a command only runs as one at the
 start of a message. To actually stop the agent, use **`/stop`** — it is the only thing that does.

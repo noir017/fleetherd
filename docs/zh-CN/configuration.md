@@ -7,6 +7,7 @@
 
 ```yaml
 version: 1
+locale: en                    # en（默认）| zh-CN：网关界面、聊天菜单、通知、CLI
 
 platforms:                    # 命名实例；键即实例 id
   discord-main:
