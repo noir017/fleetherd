@@ -23,7 +23,7 @@ const handover = (over: Partial<Handover> = {}): Handover => ({
     },
   },
   conversations: [
-    { conversationId: 'web:t:1', agentId: 'cc', token: 'sess_x', agent: { hostId: 'box', childId: 'p3', def: 'abc', state: { sessionId: 'S' } } },
+    { conversationId: 'web:t:1', agentId: 'cc', token: 'sess_x', agent: { hostId: 'box', childId: 'p3', def: 'abc', carriage: 'c1', state: { sessionId: 'S' } } },
   ],
   ...over,
 });

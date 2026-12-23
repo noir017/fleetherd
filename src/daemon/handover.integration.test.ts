@@ -10,7 +10,7 @@ import type { PermissionAnswer } from '../types.js';
 import { remoteHosts, type HandedOverHost } from './remote-hosts.js';
 import { buildTask } from '../core/schedule.js';
 import { ScheduleService } from './schedule-service.js';
-import type { CarriedRun } from './handover.js';
+import { takeHandover, writeHandover, type CarriedRun } from './handover.js';
 import { ScheduleStore } from './schedule-store.js';
 
 /**
@@ -90,6 +90,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       }, Number(subs[1]));
       return;
     }
+    // A turn the agent then runs by itself, as claude-agent-acp 0.119.2 says it.
+    if (words === 'OWN TURN') notify(sid, { sessionUpdate: 'async_task_spawned', asyncTaskId: 'autonomous-turn-1', name: 'Claude is working', taskType: 'turn', canStop: true });
     text(sid, 'pid=' + process.pid + ' ' + JSON.stringify(seen) + (words === 'LATER' ? ' later' : ''));
     send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
     // Something it finishes after its turn — while no gateway is there to hear it.
@@ -170,6 +172,14 @@ async function turn(session: AgentSession, prompt: string): Promise<string> {
   return c.text();
 }
 
+/** An agent as the next process reads it: apart from the turn's mark (ConversationRegistry.handOver), and through the file. */
+function throughTheFile({ flushed: _flushed, inTurn, ...agent }: HandedOverAgent): HandedOverAgent {
+  const dir = join(home, 'handover');
+  const conversation = { conversationId: 'conv#1', agentId: 'rfake', token: 'tok', agent, ...(inTurn ? { inTurn } : {}) };
+  writeHandover(dir, { v: 1, at: Date.now(), ns: 'ns', hosts: {}, conversations: [conversation] });
+  return takeHandover(dir, 'ns')!.conversations[0]!.agent;
+}
+
 /** Run two turns in a first process and hand the agent over; returns what the next process gets. */
 async function firstProcess(cfg: Config): Promise<{ pid: string; agent: HandedOverAgent; hosts: Record<string, HandedOverHost> }> {
   const first = gateway(cfg);
@@ -182,7 +192,7 @@ async function firstProcess(cfg: Config): Promise<{ pid: string; agent: HandedOv
   expect(agent).toMatchObject({ hostId: 'h' });
   expect(first.peek('conv#1')).toBeUndefined();
   const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
-  return { pid: /pid=(\d+)/.exec(said)![1]!, agent: JSON.parse(JSON.stringify(agent)) as HandedOverAgent, hosts };
+  return { pid: /pid=(\d+)/.exec(said)![1]!, agent: throughTheFile(agent), hosts };
 }
 
 describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
@@ -235,7 +245,62 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     }
   }, 60_000);
 
-  it('does not take back an agent redefined in between; the next message starts it again', async () => {
+  it('lets an agent redefined in between finish its turn, and still knows it runs the old definition', async () => {
+    const { pid, agent, hosts } = await midTurn(config(), 1500, 'SUBAGENTS');
+    const ends: unknown[] = [];
+    const { s2, text, next } = await takeOver(config({ CHANGED: '1' }), agent, hosts, { onSubagentEnd: (parent, ok) => ends.push([parent, ok]) });
+    expect(text).toBe('part2');
+    expect(ends).toEqual([['call-B', true], ['A', true]]);
+    expect(s2.runsOldDefinition?.()).toBe(true);
+    expect(await turn(s2, 'after')).toContain(`pid=${pid} `);
+    // Another restart must not take the new definition for the one its process was started by.
+    expect(next.handOver!('conv#1')!.def).toBe(agent.def);
+  }, 60_000);
+
+  it('does not take back a turn whose process the new definition would cut off from its relay', async () => {
+    const relayed = (upstream: string): Config => config({ FAKE_API: upstream }, { quotaAccountHeader: { header: 'x-account', env: 'FAKE_API' } });
+    const { agent, hosts } = await midTurn(relayed('http://127.0.0.1:9'), 1500);
+    const next = gateway(relayed('http://127.0.0.1:10'), hosts);
+    expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(false);
+  }, 60_000);
+
+  it('lets an agent redefined in between finish a turn with nothing else under way', async () => {
+    const { agent, hosts } = await midTurn(config(), 1000);
+    expect(agent.state['tasks']).toMatchObject({ live: [] });
+    const { s2, text } = await takeOver(config({ CHANGED: '1' }), agent, hosts);
+    expect([text, s2.runsOldDefinition?.()]).toEqual(['part2', true]);
+  }, 60_000);
+
+  it('lets an agent redefined in between finish a turn of its own, which is no task and no turn of a person', async () => {
+    const first = gateway(config());
+    const s1 = first.getOrCreate('conv#1', 'rfake');
+    sessions.push(s1);
+    await turn(s1, 'OWN TURN');
+    expect(s1.workingAlone?.()).toBe(true);
+    const agent = first.handOver!('conv#1')!;
+    const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
+    const next = gateway(config({ CHANGED: '1' }), hosts);
+    expect(next.takeBack!('conv#1', 'rfake', throughTheFile(agent))).toBe(true);
+    const s2 = next.peek('conv#1')!;
+    sessions.push(s2);
+    expect([s2.runsOldDefinition?.(), s2.workingAlone?.(), s2.backgroundTasks?.()?.tasks]).toEqual([true, true, []]);
+  }, 60_000);
+
+  it('takes back an agent from a gateway that said nothing of folded prompts or of a turn of its own (3.105.0)', async () => {
+    const cfg = config({ CLAUDE_ADAPTER: '0.119.2' });
+    const { pid, agent, hosts } = await firstProcess(cfg);
+    delete agent.state['settlesFolded'];
+    expect(agent.state['tasks']).not.toHaveProperty('ownTurn');
+    const next = gateway(cfg, hosts);
+    expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(true);
+    const s2 = next.peek('conv#1')!;
+    sessions.push(s2);
+    remoteHosts.endUntaken();
+    expect(s2.workingAlone?.()).toBe(false);
+    expect(await turn(s2, 'hello again')).toContain(`pid=${pid} `);
+  }, 60_000);
+
+  it('does not take back an idle agent redefined in between; the next message starts it again', async () => {
     const { pid, agent, hosts } = await firstProcess(config());
 
     const cfg = config({ CHANGED: '1' });
@@ -268,8 +333,7 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     const agent = first.handOver!('conv#1')!;
     expect(agent).toMatchObject({ hostId: 'h', inTurn: true });
     const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
-    const { flushed: _f, ...plain } = agent;
-    return { pid: /pid=(\d+)/.exec(said)![1]!, c1, ended: () => ended, agent: JSON.parse(JSON.stringify(plain)) as HandedOverAgent, hosts };
+    return { pid: /pid=(\d+)/.exec(said)![1]!, c1, ended: () => ended, agent: throughTheFile(agent), hosts };
   }
 
   async function takeOver(cfg: Config, agent: HandedOverAgent, hosts: Record<string, HandedOverHost>, more: Partial<AgentStreamHandlers> = {}) {
@@ -281,7 +345,7 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     remoteHosts.endUntaken();
     const c2 = collector();
     await s2.runTurn({ sessionToken: 'tok', prompt: '', reconnect: true }, { ...c2.handlers, ...more });
-    return { s2, text: c2.text() };
+    return { s2, text: c2.text(), next };
   }
 
   it('hands a turn in progress over: the next process shows the rest and ends it on its answer', async () => {

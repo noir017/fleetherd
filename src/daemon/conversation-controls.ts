@@ -444,7 +444,10 @@ export class ConversationControls {
   ): string | undefined {
     if (!opts?.ignoreRewinding && this.rewinding.has(key)) return tMenus(locale, 'rewind_busy_turn', { label });
     if (this.ctx.isBusy(key)) return tMenus(locale, 'rewind_busy_turn', { label });
-    if (atWorkUnasked(this.ctx.agents.peek(key))) return tMenus(locale, 'rewind_busy_background', { label });
+    const session = this.ctx.agents.peek(key);
+    // Rewinding ends the process, and the harness's own subagents with it.
+    const subagents = (session?.backgroundTasks?.()?.tasks ?? []).some((t) => t.kind === 'agent');
+    if (subagents || atWorkUnasked(session)) return tMenus(locale, 'rewind_busy_background', { label });
     if (this.ctx.hooks?.hasActiveSubAgents?.(key)) return tMenus(locale, 'rewind_busy_subagents');
     return undefined;
   }

@@ -185,7 +185,7 @@ describe('background tasks reported by the harness (AIR asyncTasks)', () => {
     // Answered and sealed: nothing left to wait for.
     await until(() => r.session.backgroundActive?.() === false);
     expect(r.session.workingAlone?.()).toBe(false);
-    expect(r.session.backgroundTasks?.()?.settled.map((t) => t.id)).toEqual(['b1']);
+    expect(r.session.backgroundTasks?.()?.settled.map((t) => t.id).sort()).toEqual(['agent-1', 'b1']);
   });
 
   it('stops one task with _session/async_task/stop, and holds back the line the adapter writes for it', async () => {

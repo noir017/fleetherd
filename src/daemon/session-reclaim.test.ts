@@ -490,6 +490,46 @@ describe('background tasks keep the child', () => {
     expect(h.disposed).toEqual([KEY]);
   });
 
+  it('leaves an agent alone while a subagent of its harness runs, and ends it after', async () => {
+    const h = rig({ tasks: liveTasks(['a1', 'agent']) });
+    h.reg.route(inbound('send somebody', 'm1'));
+    await drain();
+    h.advance(IDLE_MS * 3);
+    h.reg.reclaimIdleSessions();
+    expect(h.reg.reclaimIdleForRef({ platform: 'discord', channel: 'c1', kind: 'direct', user: 'u1' })).toBe(false);
+    expect(h.reg.respawnAgents(new Set(['cc']))).toEqual({ now: 0, afterTurn: 1, kept: 0 });
+    expect(h.disposed).toEqual([]);
+    h.setTasks({ tasks: [], settled: [] });
+    h.reg.reclaimIdleSessions();
+    expect(h.disposed).toEqual([KEY]);
+  });
+
+  it('a turn that ends while the agent is at work by itself leaves the respawn a reload asked for to later', async () => {
+    const unasked = { alone: true };
+    const h = rig({ unasked });
+    let end = (): void => {};
+    const s = h.factory.getOrCreate(KEY, 'cc');
+    s.runTurn = () => {
+      h.spawn(KEY);
+      return new Promise<void>((r) => (end = r));
+    };
+    h.reg.route(inbound('and one more thing', 'm1'));
+    await drain();
+    expect(h.reg.respawnAgents(new Set(['cc']))).toEqual({ now: 0, afterTurn: 1, kept: 0 });
+    vi.useFakeTimers();
+    try {
+      end();
+      await vi.advanceTimersByTimeAsync(RESPAWN_AFTER_BACKGROUND_MS);
+      expect(h.reg.isBusy(KEY)).toBe(false);
+      expect(h.factory.peek(KEY)).toBeDefined();
+      unasked.alone = false;
+      await vi.advanceTimersByTimeAsync(RESPAWN_AFTER_BACKGROUND_MS);
+      expect(h.factory.peek(KEY)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a reload that found the agent at work by itself respawns it once that is over', async () => {
     const unasked = { alone: true };
     const h = rig({ unasked });

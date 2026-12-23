@@ -24,12 +24,44 @@ All notable changes to this project are documented here. The format is based on
   adapters only.
 - **An agent that has started working by itself is not stopped as idle.** When a task that ran for more
   than an hour finished, the agent could be ended just as it began to answer. The same went for
-  **Close idle** and `/reload`. Newer adapters say when the agent starts; the gateway goes by that, and
-  no longer lists it as a background task called "Claude is working".
-- **A subagent Claude sends back to work shows as running with newer adapters too**, on the row it had,
-  also after its agent was started again.
+  **Close idle** and `/reload`, and for an agent whose configuration changed just before an update.
+  Newer adapters say when the agent starts; the gateway goes by that, and no longer shows it as one
+  more background task beside the one it answers.
+- **A subagent set going again shows as running with newer Claude adapters too.** Its row and its card
+  kept the ✓ or ✗ of the run before while it worked. They go back to running, and stay the same ones
+  after its agent was started again.
+- **`/rewind` waits for a subagent that still runs**, as a reload does since 3.105.0: rewinding starts
+  the agent anew, which ended it.
+- **An agent whose configuration changed now does finish what it is on when an update comes.** 3.105.0
+  said so, but the new process dropped what it needed to know while reading what the old one left, so
+  the turn and its subagents were still cut off. Updating from 3.105.0 or 3.105.1 is covered.
 - **Stopping a background task with a newer adapter leaves no stray "Task stopped by user" message.**
   The task's own row already says it was stopped.
+
+## [3.105.1] - 2026-12-23
+
+### Fixed
+
+- **3.105.0 reaches hosts as this version.** Two of its tests failed whenever they ran between 08:00 and
+  11:00 UTC, so its image was published but never became `latest`. The gateway is the same.
+
+## [3.105.0] - 2026-12-23
+
+### Fixed
+
+- **The gateway no longer ends Claude Code's subagents while they work.** Claude's adapter does not list
+  subagents among an agent's background tasks, and that list was all the gateway looked at before it
+  stopped an agent. A config reload took a session whose subagent was at work for idle and stopped it,
+  and a turn waiting on a quiet subagent could be ended as answered or as hung. Subagents are now on
+  that list, from their start (or the message that set them going again) to their end, and a reload,
+  the idle timeout, a restart and both of those checks leave an agent alone while one runs. A topic
+  whose subagents go on after the turn shows as **monitoring**, and a subagent's row in the bar says how
+  long it has run.
+- **An update no longer cuts off a turn because the agent's configuration changed while it ran.** A
+  reload waits for the turn before it restarts the agent, but an update after that reload stopped the
+  agent at once, its subagents with it. The new gateway now takes it back, lets it finish, and restarts
+  it on the new configuration afterwards. An idle agent restarts right away, as before, and so does
+  one whose harness, host or relay changed. This applies from the update after this one.
 
 ## [3.104.0] - 2026-12-23
 

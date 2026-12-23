@@ -41,7 +41,7 @@ import { asUndelivered, ForkRefused, SideQuestionDropped, SideQuestionRefused, T
 import { createHash } from 'node:crypto';
 import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
 import { relayCompactions } from './acp-compaction.js';
-import { carriedOver, endRuns, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
+import { carriedOver, endAllRuns, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import {
   ASYNC_TASK_STOP_METHOD,
   isStopAcknowledgement,
@@ -50,7 +50,7 @@ import {
 } from './acp-async-tasks.js';
 import { BackgroundTaskBoard, type AsyncTaskEvent, type BackgroundTaskBoardSnapshot } from '../core/background-tasks.js';
 import { RemoteChild, type RemoteHost } from '../remote/host.js';
-import { openAgentRelay } from './relay.js';
+import { harnessRelay, openAgentRelay } from './relay.js';
 import { RpcLedger, type RpcLedgerState } from './acp-rpc-ledger.js';
 import { readOutputTail } from './background-task-output.js';
 import { workspaceFor } from './workspace.js';
@@ -304,7 +304,8 @@ export function createAcpAgentFactory(
     takeBack(sessionId: string, agentId: string, handed: HandedOverAgent): boolean {
       const def = findAgent(cfg, agentId);
       if (!def || sessions.has(sessionId)) return false;
-      if (agentFingerprint(def) !== handed.def) {
+      const redefined = agentFingerprint(def) !== handed.def;
+      if (redefined && !worthFinishing(def, handed)) {
         console.log(`[handover] ${sessionId}: "${agentId}" was redefined during the restart; its process is not taken back`);
         return false;
       }
@@ -325,7 +326,7 @@ export function createAcpAgentFactory(
         () => cfg.projectInstructions,
         () => callerToolsFor(def.id, cfg.mcp)
       );
-      s.takeBack(handed.state as unknown as HandedOverAcp, child, host);
+      s.takeBack(handed.state as unknown as HandedOverAcp, child, host, redefined ? handed.def : undefined);
       sessions.set(sessionId, s);
       return true;
     },
@@ -425,6 +426,8 @@ class AcpSession implements AgentSession {
   private readonly subagentNames = new Map<string, string>();
   /** The harness's subagents by session id (acp-native-subagents.ts); outlives the child, like their names. */
   private readonly subagentRuns = new Map<string, SubagentRun>();
+  /** The definition its process was started by, when a restart found it changed since (takeBack). */
+  private startedAs: string | undefined;
 
   /** Background tasks the harness reports (AIR asyncTasks): session-scoped, never cleared with a turn. */
   private readonly tasks = new BackgroundTaskBoard();
@@ -603,9 +606,10 @@ class AcpSession implements AgentSession {
     this.options.resetChild();
     this.stopAcks.clear();
     this.wakeBy = 0;
+    this.startedAs = undefined;
     // The tasks lived in the child; with it gone, none of them runs.
+    endAllRuns(this.subagentRuns);
     if (this.tasks.endAll(Date.now())) this.tasksChanged();
-    endRuns(this.subagentRuns);
   }
 
   private canResume(): boolean {
@@ -936,7 +940,8 @@ class AcpSession implements AgentSession {
     return {
       hostId,
       childId: child.id,
-      def: agentFingerprint(this.def),
+      def: this.startedAs ?? agentFingerprint(this.def),
+      carriage: carriageFingerprint(this.def),
       state: state as unknown as Record<string, unknown>,
       ...(turn ? { inTurn: true } : {}),
       ...(flushed ? { flushed } : {}),
@@ -1029,7 +1034,8 @@ class AcpSession implements AgentSession {
   }
 
   /** Carry on with an agent a previous gateway process handed over (handOver): no `initialize`, no load. */
-  takeBack(state: HandedOverAcp, child: RemoteChild, host: RemoteHost): void {
+  takeBack(state: HandedOverAcp, child: RemoteChild, host: RemoteHost, startedAs?: string): void {
+    this.startedAs = startedAs;
     this.cwd = state.cwd;
     this.loadSessionSupported = state.loadSession;
     this.resume = state.resume;
@@ -1040,6 +1046,7 @@ class AcpSession implements AgentSession {
     [this.forkSupport, this.forkKnown] = [state.fork, true];
     this.options.captureOpened(state.configOptions, state.modes);
     this.tasks.restore(state.tasks);
+    this.heardAt = Date.now();
     for (const [id, name] of state.subagents) this.subagentNames.set(id, name);
     for (const [id, run] of carriedOver(state.subagentRuns ?? [])) this.subagentRuns.set(id, run);
     const ledger = new RpcLedger(state.rpc);
@@ -1076,6 +1083,10 @@ class AcpSession implements AgentSession {
   /** A turn handed over is the next process's to end (neverEnds); any other goes on. */
   private async holdIfHandedOff(): Promise<void> {
     if (this.handedOff) await neverEnds();
+  }
+
+  runsOldDefinition(): boolean {
+    return this.startedAs !== undefined;
   }
 
   /** Taken back mid-turn, and that turn has not run here yet (ConversationRegistry.takeBack). */
@@ -1222,11 +1233,7 @@ class AcpSession implements AgentSession {
     this.heardAt = Date.now();
     // Before anything that would pick a destination: a task's lifecycle is not output, so it must
     // never be what opens a follow-up bubble, nor re-arm a turn's silence watchdog.
-    const task = readAsyncTaskStamp(update);
-    if (task) {
-      this.recordAsyncTask(task);
-      return;
-    }
+    if (this.takeTaskEvent(update)) return;
     if (this.stopAcks.size > 0 && isStopAcknowledgement(update)) {
       const first = this.stopAcks.values().next().value;
       if (first !== undefined) this.stopAcks.delete(first);
@@ -1263,6 +1270,16 @@ class AcpSession implements AgentSession {
       return;
     }
     if (isResultUsage(update)) this.armFollowUpQuiet(FOLLOW_UP_SEAL_GRACE_MS);
+  }
+
+  /** Put what an update says of background work on the board; true when that is all it says. */
+  private takeTaskEvent(update: SessionUpdate): boolean {
+    const task = readAsyncTaskStamp(update);
+    // Subagents a session/load replays ended with the process that ran them.
+    const subagent = this.promptedYet ? readSubagentStamp(update._meta)?.task : undefined;
+    const ev = task ?? subagent;
+    if (ev) this.recordAsyncTask(ev);
+    return task !== undefined;
   }
 
   private recordAsyncTask(ev: AsyncTaskEvent): void {
@@ -1394,6 +1411,10 @@ class AcpSession implements AgentSession {
         return;
       }
       if (this.awaitingUser > 0) {
+        arm(waited);
+        return;
+      }
+      if (this.tasks.agents() > 0) {
         arm(waited);
         return;
       }
@@ -1568,7 +1589,13 @@ class AcpSession implements AgentSession {
     let driver = createTurnPromptDriver(this.conversationId);
     const logWatch = watchHarnessLog(this.def, this.conversationId, () => this.active?.sessionId, handlers, this.locale);
     const unwatchLink = watchRemoteLink(host, handlers, watchdog.rearm, this.locale);
-    const fold = watchForFoldedPrompt(this.conversationId, this.turnTimeoutMs, state, () => this.awaitingUser > 0);
+    const fold = watchForFoldedPrompt(
+      this.conversationId,
+      this.turnTimeoutMs,
+      state,
+      () => this.awaitingUser > 0,
+      () => this.tasks.agents() > 0
+    );
     const stopWatch = this.watchStop(state, handlers, watchdog.trigger);
 
     this.turnState = state;
@@ -1933,7 +1960,7 @@ interface HandedOverAcp {
   loadSession: boolean;
   resume: ResumeSupport;
   steering: SteeringMode;
-  /** Absent in a handover from a gateway that did not know of it: the watch for a folded prompt stays on. */
+  /** Absent when it does not, and from 3.105.0 or before: the watch for a folded prompt stays on. */
   settlesFolded?: boolean;
   image: boolean;
   embeddedContext: boolean;
@@ -1955,6 +1982,28 @@ interface HandedOverAcp {
 /** An agent's definition as a fingerprint: a handed-over process is taken back only by the same one. */
 export function agentFingerprint(def: AgentDef): string {
   return createHash('sha256').update(JSON.stringify(def)).digest('hex').slice(0, 16);
+}
+
+/** The part of a definition a process already running still depends on (HandedOverAgent.carriage). */
+function carriageFingerprint(def: AgentDef): string {
+  const relay = harnessRelay(def);
+  const { id, upstream, paths, observeHeaders } = relay?.spec ?? {};
+  return createHash('sha256')
+    .update(JSON.stringify([def.harness, relay?.envVar, id, upstream, paths, observeHeaders]))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/**
+ * Whether a process whose agent was redefined is taken back all the same, to finish what it is on: a
+ * reload lets it (ConversationTurns.respawnAgents), and so does a restart. With nothing under way, the
+ * next message starts the new definition.
+ */
+function worthFinishing(def: AgentDef, handed: HandedOverAgent): boolean {
+  if (handed.carriage !== carriageFingerprint(def) || def.host !== handed.hostId) return false;
+  // The turn's mark beside the state stays with the registry (ConversationRegistry.handOver).
+  const { inTurn, tasks } = handed.state as unknown as HandedOverAcp;
+  return inTurn === true || tasks.live.length > 0 || tasks.ownTurn !== undefined;
 }
 
 function emitTurnAnchor(state: TurnState, handlers: AgentStreamHandlers): void {

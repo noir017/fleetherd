@@ -125,6 +125,20 @@ describe('BackgroundTaskBoard', () => {
     expect(b.running()).toBe(1);
   });
 
+  it('runs a subagent again under its id, and nothing else', () => {
+    const b = new BackgroundTaskBoard();
+    b.apply(spawned('a1', { taskType: 'agent' }), 0);
+    b.apply(spawned('t1'), 0);
+    expect(b.agents()).toBe(1);
+    for (const id of ['a1', 't1']) b.apply({ kind: 'state', id, state: 'failed' }, 5);
+    expect([b.agents(), b.running()]).toEqual([0, 0]);
+
+    expect(b.apply(spawned('a1', { taskType: 'agent' }), 9)).toBe(true);
+    expect(b.apply(spawned('t1'), 9)).toBe(false);
+    expect(b.view().tasks).toMatchObject([{ id: 'a1', kind: 'agent', state: 'running', startedAt: 9, holds: true }]);
+    expect(b.view().settled.map((t) => t.id)).toEqual(['t1']);
+  });
+
   it('takes the adapter correcting a best-effort stopped into the real end', () => {
     const b = new BackgroundTaskBoard();
     b.apply(spawned('t1'), 0);
@@ -230,6 +244,35 @@ describe('BackgroundTaskBoard', () => {
     // Gone with the child, too.
     expect(board.endAll(4)).toBe(false);
     expect(board.inOwnTurn()).toBe(false);
+  });
+
+  it('keeps a turn of its own and a subagent apart, whatever the order they start and end in', () => {
+    const board = new BackgroundTaskBoard();
+    const turn = { kind: 'spawned', id: 'autonomous-turn-1', name: 'Claude is working', taskType: 'turn', description: '', canStop: true } as const;
+    const end = (id: string): boolean => board.apply({ kind: 'state', id, state: 'completed' }, 1);
+    const now = (): unknown[] => [board.inOwnTurn(), board.agents(), board.view().settled.map((t) => t.id)];
+    for (let round = 0; round < 2; round++) {
+      board.apply(turn, 0);
+      board.apply(spawned('a1', { taskType: 'agent' }), 0);
+      expect(now()).toEqual([true, 1, []]);
+      end('a1');
+      expect(now()).toEqual([true, 0, ['a1']]);
+      board.apply(spawned('a1', { taskType: 'agent' }), 0);
+      end(turn.id);
+      expect(now()).toEqual([false, 1, []]);
+      end('a1');
+    }
+  });
+
+  it('ends one that a gateway of 3.105.0 or before had filed as a task, and hands over', () => {
+    const board = new BackgroundTaskBoard();
+    const old = new BackgroundTaskBoard();
+    old.apply(spawned('autonomous-turn-1', { taskType: 'something else' }), 0);
+    const { live, ended } = old.snapshot();
+    board.restore({ live, ended });
+    expect([board.inOwnTurn(), board.running()]).toEqual([false, 1]);
+    board.apply({ kind: 'state', id: 'autonomous-turn-1', state: 'completed' }, 1);
+    expect([board.inOwnTurn(), board.running()]).toEqual([false, 0]);
   });
 
   it('names the live tasks nobody has heard from for a while', () => {
