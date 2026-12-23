@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **3.105.0 reaches hosts as this version.** Two of its tests failed whenever they ran between 08:00 and
+  11:00 UTC, so its image was published but never became `latest`. The gateway is the same.
+
 ## [3.105.0] - 2026-12-23
 
 ### Fixed
