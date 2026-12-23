@@ -641,6 +641,7 @@ export const enExtras = {
   'iterate.agree': 'Agree',
   'iterate.disagree': 'Do not change it',
   'iterate.draftNone': 'Nothing here yet. Write it yourself, or have the main agent draft it again from the ⋯ menu.',
+  'iterate.quotaHint': 'It waits with less than {floor}% left. To have it go on sooner, lower that under Settings.',
   'iterate.moreFiles': '{count} more',
   'iterate.draftUnsure': 'What the main agent is least sure of',
   'iterate.draftingLead': 'The main agent is reading the project and drafts this page. You can also write it yourself.',

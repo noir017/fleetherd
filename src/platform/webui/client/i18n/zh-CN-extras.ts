@@ -641,6 +641,7 @@ export const zhCNExtras = {
   'iterate.agree': '同意',
   'iterate.disagree': '不改',
   'iterate.draftNone': '这页还是空的。自己写，或者从右上角的「⋯」让主 agent 再写一次。',
+  'iterate.quotaHint': '额度剩不到 {floor}% 就等。想让它接着跑，到「设置」里调低。',
   'iterate.moreFiles': '另有 {count} 个文件',
   'iterate.draftUnsure': '主 agent 最拿不准的',
   'iterate.draftingLead': '主 agent 正在读项目，写好会出现在这里。你也可以自己写。',

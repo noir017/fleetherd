@@ -495,6 +495,12 @@ describe('an iteration’s results', () => {
     expect(p.$('[data-it-now]')?.textContent).toContain('sent back 1×');
     await p.tap('[data-it-act="watch"]');
     expect(r.openTopic).toHaveBeenCalledWith('t3');
+    expect(p.$('[data-it-quota]')).toBeNull();
+  });
+
+  it('says where to change it when the quota holds it up', async () => {
+    await start([sampleIteration({ row: { wait: { why: 'quota', role: 'main', until: Date.now() + 86_400_000 } } })]);
+    expect((await r.page()).$('[data-it-quota]')?.textContent).toContain('less than 30% left');
   });
 
   it('has the button for the state it is in', async () => {

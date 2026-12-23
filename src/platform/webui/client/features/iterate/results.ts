@@ -75,6 +75,7 @@ function renderNow({ detail, actions, now }: ResultsView): TemplateResult | type
             ${row.status === 'running' ? html`<button type="button" class="tp-kv-link" data-it-act="skip" @click=${() => actions.skip()}>${tr('iterate.skip')}</button>` : nothing}
           </div>`
       : nothing}
+    ${row.status === 'running' && row.wait?.why === 'quota' ? html`<p class="it-lead" data-it-quota>${tr('iterate.quotaHint', { floor: detail.settings.quotaFloor })}</p>` : nothing}
   </section>`;
 }
 

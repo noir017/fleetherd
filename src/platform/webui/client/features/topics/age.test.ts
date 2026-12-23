@@ -65,6 +65,10 @@ describe('topics/age', () => {
     expect(ageClock(sameDay, now)).toBe('09:05');
     expect(ageClock(otherDay, now)).toContain('3 08:07');
     expect(ageClock(otherYear, now)).toContain('2025 21:00');
+    setLocale('zh-CN');
+    expect(ageClock(otherDay, now)).toBe('10月3日 08:07');
+    expect(ageClock(otherYear, now)).toBe('2025年1月15日 21:00');
+    setLocale('en');
   });
 
   it('computes subtreeRun earliest runningSince across nested children', () => {
