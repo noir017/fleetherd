@@ -240,6 +240,7 @@
 .wb-set-col .set-seg button{min-height:26px;min-width:0;padding:2px 10px;border-radius:2px;font-size:var(--fh-fs-sm);color:var(--fh-fg-dim,var(--dim))}
 .wb-set-col .set-seg button[aria-checked="true"]{background:var(--fh-accent,var(--accent));color:var(--fh-on-accent);font-weight:500}
 .wb-set-col .set-select{min-width:180px;min-height:30px;padding:3px 6px 3px 8px;border:1px solid var(--fh-input-line,var(--line));border-radius:2px;background-color:var(--fh-input,var(--field));color:var(--fh-fg,var(--fg));font-size:var(--fh-fs-sm)}
+.wb-set-col .set-fields .set-select{min-width:0}
 .wb-set-col .ag-card{border-radius:4px;background:var(--fh-card,var(--surface))}
 .wb-set-col .ag-place{margin:16px 2px 6px;font-size:var(--fh-fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--fh-fg-dim,var(--dim))}
 

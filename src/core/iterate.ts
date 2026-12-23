@@ -488,6 +488,8 @@ const ON: Handlers = {
   start: (d) => {
     if (d.it.status !== 'draft' || !d.it.direction.text) return;
     d.it.status = 'running';
+    // What the draft was unsure of: the person has been through the page.
+    d.it.asks = [];
     newRound(d);
   },
   pause: (d) => {
@@ -696,15 +698,17 @@ function takeHandIn(d: Draft, hand: HandIn, evidence: EvidenceFile[]): void {
       return;
     case 'ask': {
       // A page the person has already worked on is theirs to replace.
-      if (it.status === 'draft' && hand.direction !== undefined && (!it.direction.text || it.direction.by === 'main')) {
-        return setDirection(d, hand.direction, 'main');
+      const drafted = it.status === 'draft' && hand.direction !== undefined && (!it.direction.text || it.direction.by === 'main');
+      if (drafted) {
+        setDirection(d, hand.direction!, 'main');
+        it.asks = [];
       }
       const ask: IterateAsk = {
         id: ++it.askSeq,
         at: now,
         question: hand.question,
         options: hand.options,
-        ...(hand.direction !== undefined ? { direction: hand.direction } : {}),
+        ...(hand.direction !== undefined && !drafted ? { direction: hand.direction } : {}),
       };
       it.asks.push(ask);
       d.say.push({ kind: 'ask', ask });
@@ -1437,7 +1441,7 @@ function mainMessage(it: Iteration, kind: MessageKind, t: Say1): string {
   switch (kind) {
     case 'draft':
       return joined([
-        t('main.draft', { max: ITERATE.directionChars }),
+        t('main.draft', { max: ITERATE.directionChars, pageMax: ITERATE.pageChars }),
         it.words.length ? t('main.draftSaid', { words: wordLines(it, t) }) : '',
       ]);
     case 'result':
@@ -1553,7 +1557,7 @@ export function headerFor(it: Iteration, step: { role: Role; kind: MessageKind }
 
 export function sayText(it: Iteration, say: Say, locale: Locale): string {
   if (say.kind === 'ask') {
-    return tIterate(locale, say.ask.direction !== undefined ? 'say.direction' : 'say.ask', {
+    return tIterate(locale, say.ask.direction !== undefined ? 'say.direction' : it.status === 'draft' ? 'say.draft' : 'say.ask', {
       question: joined([say.ask.question, say.ask.options.map((o) => `- ${o}`).join('\n')]),
     });
   }
@@ -1646,10 +1650,13 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/** A job's name: the first line of what is to be done. */
+const TITLE_CHARS = 60;
+
+/** A job's name: the first line of what is to be done, or the first sentence of a line that is too long for one. */
 export function titleOf(what: string): string {
   const line = what.split('\n').map((l) => l.replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+/, '').replace(/\*\*|`/g, '').trim()).find(Boolean) ?? '';
-  return clip(line, 60);
+  const sentence = line.length > TITLE_CHARS ? /^.{4,}?(?:[。！？]|[.!?](?= ))/.exec(line)?.[0].replace(/[。.]$/, '') : undefined;
+  return sentence && sentence.length <= TITLE_CHARS ? sentence : clip(line, TITLE_CHARS);
 }
 
 function short(sha: string | undefined): string {

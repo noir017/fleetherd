@@ -817,10 +817,20 @@ describe('a draft', () => {
     expect(refusalOf(l.it, 'main', NEXT, { evidence: 0, evidenceDir: '' })).toContain('not started');
     l.deliver().send({ type: 'handIn', hand: { kind: 'ask', question: 'who uses it?', options: [], direction: '# For\nus' } });
     l.send({ type: 'ended', role: 'main', end: { kind: 'done' } });
-    expect(l.it).toMatchObject({ status: 'draft', direction: { text: '# For\nus', by: 'main' }, asks: [] });
+    expect(l.it).toMatchObject({ status: 'draft', direction: { text: '# For\nus', by: 'main' }, asks: [{ question: 'who uses it?' }] });
+    // The page is theirs to correct now, and what it is unsure of theirs to hear of.
+    expect(sayText(l.it, l.say[0]!, 'en')).toContain('Least sure of: who uses it?');
     expect(l.step()).toEqual({ do: 'wait', why: 'draft' });
     l.send({ type: 'direction', text: 'For everyone' }).send({ type: 'start' });
-    expect(l.it).toMatchObject({ status: 'running', direction: { text: 'For everyone', by: 'person' } });
+    expect(l.it).toMatchObject({ status: 'running', direction: { text: 'For everyone', by: 'person' }, asks: [] });
+  });
+
+  it('takes the place of the one before, and of what that was unsure of', () => {
+    const drafts = (question: string): HandIn => ({ kind: 'ask', question, options: [], direction: `about ${question}` });
+    const l = new Loop(fresh({ direction: undefined })).deliver().send({ type: 'handIn', hand: drafts('one?') }).send({ type: 'ended', role: 'main', end: { kind: 'done' } });
+    l.send({ type: 'clear', atOnce: false }).deliver().send({ type: 'handIn', hand: drafts('two?') });
+    expect(l.it).toMatchObject({ direction: { text: 'about two?' }, asks: [{ question: 'two?' }] });
+    expect(l.it.asks).toHaveLength(1);
   });
 
   it('is not started again after /stop, until /clear asks for it', () => {
@@ -1001,6 +1011,9 @@ describe('the texts', () => {
   it('name a job by the first line of what is to be done', () => {
     expect(titleOf('\n## **Fix** the `queue`\nmore')).toBe('Fix the queue');
     expect(titleOf('x'.repeat(80))).toHaveLength(60);
+    expect(titleOf(`修掉「改书时把评分弄丢」的问题。src/store.js 的 updateBook 只保留${'几个字段'.repeat(12)}。`)).toBe('修掉「改书时把评分弄丢」的问题');
+    expect(titleOf(`Keep the rating in store.js when a book is changed. ${'More of it. '.repeat(8)}`)).toBe('Keep the rating in store.js when a book is changed');
+    expect(titleOf('Fix a.js. Then b.js')).toBe('Fix a.js. Then b.js');
   });
 
   it('list the whole log newest first', () => {

@@ -38,7 +38,7 @@ const en = {
     'A job, all four parts:\n' +
     '```\n' +
     "fleetherd iterate next - <<'EOF'\n" +
-    'what: what to do\n' +
+    'what: what to do, as a title in one short line; the rest from the next line on\n' +
     'evidence: where you saw it and how to reproduce it\n' +
     'done: what it looks like when it is right; results that can be seen, not how to get there\n' +
     'verify: how to check it, as commands or steps. The agent doing the job is not shown this part\n' +
@@ -77,7 +77,7 @@ const en = {
     '- what "better" means here, most important first\n' +
     '- what to leave alone, and what must be asked first\n' +
     '- where to look for work: where faults get reported, what to run, what to measure\n\n' +
-    'Write what you can tell from the project. Mark what you guessed; the person corrects the page before anything starts.\n\n' +
+    'Write what you can tell from the project. Mark what you guessed; the person corrects the page before anything starts. The page is for the long run, so single faults do not belong on it: they would still stand there once they are mended. What you find, and how to reproduce it, goes on the status page {pageFile} (at most {pageMax} characters); you read it when you pick the first job.\n\n' +
     'Hand it in:\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
@@ -227,6 +227,7 @@ const en = {
   'header.work': '**Iteration · job #{n}**',
   'header.check': '**Iteration · check of #{n}**',
   'say.ask': '**A question for you**\n\n{question}',
+  'say.draft': '**The direction is drafted**\n\nLeast sure of: {question}\n\nCorrect the draft on the iteration\'s page, then press Start. You can also answer here.',
   'say.direction': '**A suggested change of the direction**\n\n{question}\n\nRead it and decide on the iteration\'s page.',
   'say.paused': '**The iteration has paused**: {why}.{note}',
   'say.draftFailed': '**The direction could not be drafted**: {note}\n\nWrite it on the iteration\'s page yourself, or send `/clear` here to have it tried again.',
@@ -313,7 +314,7 @@ const zhCN: DictOf<typeof en> = {
     '派活，四项都要写：\n' +
     '```\n' +
     "fleetherd iterate next - <<'EOF'\n" +
-    'what: 做什么\n' +
+    'what: 做什么。第一行是标题，一句话；细节从下一行写\n' +
     'evidence: 证据。在哪看到的，怎么重现\n' +
     'done: 做成什么样算对。写看得到的结果，不写做法\n' +
     'verify: 怎么验。写具体的命令或操作，干活的 agent 看不到这一项\n' +
@@ -351,7 +352,7 @@ const zhCN: DictOf<typeof en> = {
     '- 在这里什么叫「更好」，最要紧的排前面\n' +
     '- 哪些不要动，哪些要先问\n' +
     '- 去哪里找活：毛病会出现在哪、该跑什么、该量什么\n\n' +
-    '写你从项目里看得出来的。猜的要标明，人会先改过再开始。\n\n' +
+    '写你从项目里看得出来的。猜的要标明，人会先改过再开始。这一页管长远，不记具体的毛病：修好以后它还会留在页上。看到的毛病和怎么重现，写进现状页 {pageFile}（最多 {pageMax} 字），挑第一件活时你会看到。\n\n' +
     '交上来：\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
@@ -494,6 +495,7 @@ const zhCN: DictOf<typeof en> = {
   'header.work': '**迭代 · 第 {n} 件**',
   'header.check': '**迭代 · 验收第 {n} 件**',
   'say.ask': '**要你定**\n\n{question}',
+  'say.draft': '**方向页起草好了**\n\n最拿不准的：{question}\n\n到迭代页面改好，再点「开始」。也可以在这里回答。',
   'say.direction': '**建议修改方向页**\n\n{question}\n\n到迭代页面看改动，再决定同不同意。',
   'say.paused': '**迭代已暂停**：{why}。{note}',
   'say.draftFailed': '**方向页没能起草出来**：{note}\n\n可以在迭代页面自己写，也可以在这里发 `/clear` 让它再试一次。',

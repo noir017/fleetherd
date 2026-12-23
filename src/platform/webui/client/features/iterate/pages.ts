@@ -82,6 +82,7 @@ export function renderDirection(view: DirectionView): TemplateResult {
   const suggested = asks.filter((a) => a.direction !== undefined);
   const by = tr(direction.by === 'person' ? 'iterate.byYou' : 'iterate.byMain', { when: schedAgo(direction.at, now) });
   const empty = row.status === 'draft' && !direction.text && !draft.dirty;
+  const unsure = row.status === 'draft' ? asks.find((a) => a.direction === undefined) : undefined;
   return html`${suggested.map(
       (a) => html`<section class="it-sect it-suggest" data-it-suggest=${a.id}>
         <h3 class="it-h">${tr('iter.askDirection')}</h3>
@@ -93,6 +94,12 @@ export function renderDirection(view: DirectionView): TemplateResult {
         </div>
       </section>`,
     )}
+    ${unsure
+      ? html`<section class="it-sect" data-it-unsure>
+          <h3 class="it-h">${tr('iterate.draftUnsure')}</h3>
+          <p class="it-reason">${unsure.question}</p>
+        </section>`
+      : nothing}
     <section class="it-sect it-grow">
       ${empty ? html`<p class="it-lead">${tr(iterateDrafting(row) ? 'iterate.draftingLead' : 'iterate.draftNone')}</p>` : nothing}
       ${editor('direction', draft, tr('iterate.directionHint'), actions, 8000)}
