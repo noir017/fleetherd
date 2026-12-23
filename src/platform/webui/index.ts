@@ -177,13 +177,14 @@ export function createWebuiAdapter(instance: WebuiInstance, opts?: WebuiAdapterO
   // Per instance rather than one shared file: two web UIs on two ports are two deployments,
   // and merging their topic lists would put one's rooms in the other's switcher.
   const topics = new TopicStore(path.join(configDir(), `webui-topics-${instance.id}.json`), instance.maxTopics);
-  // The page is never without a room to be in, including on a brand-new install.
-  topics.current();
   const room = new WebRoom(instance, topics);
   const uploads = path.join(configDir(), `webui-uploads-${instance.id}`);
   room.useUploads(diskUploadStore(uploads));
   // Before anything can attach: a page that connects first would be handed an empty topic.
   room.useTranscripts(diskTranscriptStore(path.join(configDir(), `webui-transcripts-${instance.id}`)));
+  // The page is never without a room to be in, including on a brand-new install. After the transcripts,
+  // which may have topics to put back: made first, this one would be saved as the whole list.
+  topics.current();
   // After the transcripts: a kept file is served only while a restored message still shows it.
   room.useDownloads(diskDownloadStore(path.join(configDir(), `webui-downloads-${instance.id}.json`), uploads));
   // The file window's bookmarks, per instance like the topic list: kept here so every device shows the same ones.

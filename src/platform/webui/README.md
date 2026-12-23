@@ -268,7 +268,18 @@ renamed) and `useTranscripts` reads them back before anything can attach. Decisi
   topics changing are the ones being read — a topic nobody speaks in is never written. The disk is
   bounded by the 200 topics times 1000 messages. A star now only keeps a topic from eviction and the
   sweep. Deleting, evicting or sweeping a topic removes its file, and a file whose topic is gone when
-  the daemon starts is removed too.
+  the daemon starts is removed too — but only on the word of a topic list that was read whole.
+- **A topic list that cannot be read removes nothing** (`TopicStore.complete`). The rule above, and
+  the one that lets go of a file no message shows, take a missing row for a deleted topic. The list
+  used to start empty on any read error, so together they deleted every transcript and upload at the
+  next start. Now an unreadable file (half written, no permission, a row that is not one) is renamed
+  to `webui-topics-<id>.json.damaged-<time>`, never overwritten; if it cannot even be moved, the list
+  is not saved at all. Each kept transcript whose row is missing gets one back (`restore`: id, last
+  message's time, a title seeded from the first thing the person said); stars, parents, fork and
+  scheduled marks are lost until the operator repairs the copy. While a `.damaged-` copy is beside the
+  list, on this start and later ones, nothing is cleared away and the topic ceiling is doubled, since
+  the topics eviction would pick first are the starred ones. An absent file is treated the same for
+  clearing away, not for the ceiling. The write is a temporary file and a rename.
 - **Written within 3 s of a change, not 3 s after the last one.** The first change arms the write
   and later ones ride along, so a reply streaming for minutes is on disk every few seconds, and a
   kill mid-reply costs at most that much. `dispose` writes whatever is pending on the way out — but
@@ -2588,7 +2599,8 @@ temporary name and renamed) injected by `useDownloads`. Decisions in it:
   from before tables were kept. A part never matches the name pattern, so no table can name one.
 - **A file nothing shows is let go.** `useDownloads` runs after `useTranscripts` and drops every kept
   token no restored message shows — `showsToken`, the rule `publishedIn` reads, so nothing dropped
-  here could ever have been granted — deleting its file through the `UploadStore`. A deleted or
+  here could ever have been granted — deleting its file through the `UploadStore` (not while the topic
+  list is not `complete`, [above](#every-topic-keeps-its-transcript)). A deleted or
   evicted topic's files go this way at the next start, not at the delete. Then the 200 cap, oldest
   first, as at runtime.
 - **The 30 days are counted at start only.** A gateway that runs longer serves a file past them until

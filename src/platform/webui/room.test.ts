@@ -1400,12 +1400,13 @@ describe('WebRoom: a topic keeps its transcript across a restart', () => {
 
   it('throws away a kept transcript whose topic is gone when it comes back, and restores the rest', () => {
     const disk = memory();
-    const store = new TopicStore(path.join(dir, 'orphan.json'));
-    const topic = store.create('never starred').id;
+    const file = path.join(dir, 'orphan.json');
+    const topic = new TopicStore(file).create('never starred').id;
     disk.kept.set(topic, [{ text: 'x', msg: { id: 'w1', own: false, html: '<p>x</p>', at: 1, g: 1, buttons: [], reactions: [] } }]);
     disk.kept.set('deadbeef', [{ text: 'y', msg: { id: 'w2', own: false, html: '<p>y</p>', at: 1, g: 1, buttons: [], reactions: [] } }]);
 
-    const room = new WebRoom(instance(), store);
+    // Read back from disk: only a list that was read says which topics are gone.
+    const room = new WebRoom(instance(), new TopicStore(file));
     room.useTranscripts(disk);
 
     expect([...disk.kept.keys()]).toEqual([topic]);

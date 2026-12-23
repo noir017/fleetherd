@@ -912,3 +912,23 @@ A **starred** topic (a lit star at the end of its row) is never removed to make 
 unstarred topics" leaves it alone. Starred topics also have a list of their own, **Starred**, behind
 the star below **Topics** on the left activity bar (on a phone, a tab of the drawer's bottom bar); one
 whose agent is not running is listed only there.
+
+### If the topic list cannot be read
+
+The list of topics is one file, `webui-topics-<instance>.json` in the config directory. If the gateway
+cannot read it at start — cut short by a full disk, edited wrong by hand, owned by another user — it
+removes nothing: the file is renamed to `webui-topics-<instance>.json.damaged-<time>`, the log says so,
+and every topic with a transcript comes back in the list, named after the first thing you said in it.
+Only the damaged file has the rest: names, stars, which topic opened which, and which ones a scheduled
+task opened. To get those back:
+
+1. Stop the gateway.
+2. Repair the `.damaged-…` file: fix its owner or mode, or complete the JSON. If too little of it is
+   left, take the list from a backup instead.
+3. **Copy** it to `webui-topics-<instance>.json`, leaving the damaged file where it is, and start the
+   gateway. Topics opened in the meantime are added to the repaired list.
+4. Once the list looks right, delete the damaged file.
+
+Do the last step even if you do not repair anything: while a damaged file is there, transcripts and
+uploads that no topic uses are not cleared away, and `maxTopics` allows twice its number, so that no
+topic whose star was lost is evicted before you get to it.
