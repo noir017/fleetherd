@@ -866,7 +866,7 @@ export class Daemon {
     this.availability.configure(this.config.hosts ?? {});
     this.pushOfflineMachines();
     this.registry.warmRemoteScans();
-    for (const adapter of this.platforms.values()) adapter.workbench?.agentsChanged?.();
+    this.tellPlatforms();
 
     if (diff.sections.includes('session')) this.registry.idleTimeoutChanged();
     if (diff.sections.includes('delegation')) {
@@ -895,6 +895,14 @@ export class Daemon {
     const summary = describeReload(diff, respawn, read.envChanges, warnings);
     console.log(`[reload] ${summary.replace(/\n/g, ' | ')}`);
     return { ok: true, summary };
+  }
+
+  /** What a running adapter takes from a reload; everything else in its entry waits for a restart (config-reload.ts). */
+  private tellPlatforms(): void {
+    for (const adapter of this.platforms.values()) adapter.workbench?.agentsChanged?.();
+    for (const [id, p] of Object.entries(this.config.platforms)) {
+      if (p.type === 'webui') this.platforms.get(id)?.presence?.setDecideWords?.(p.decide);
+    }
   }
 
   private podList(): { gatewayKey: string; pods: Array<Record<string, string>> } {

@@ -190,7 +190,11 @@ export function permissionCard(request: AgentPermissionRequest, timeoutMs: numbe
     variant: 'permission',
     prompt: permissionTitle(request.title),
     ...(request.detail ? { detail: fenceSafe(request.detail) } : {}),
-    options: request.options.map((o) => (o.allows === undefined ? { label: o.label } : { label: o.label, allows: o.allows })),
+    options: request.options.map((o) => ({
+      label: o.label,
+      ...(o.allows === undefined ? {} : { allows: o.allows }),
+      ...(o.always ? { always: true } : {}),
+    })),
     multi: false,
     acceptsText: false,
     timeoutMin: Math.round(timeoutMs / 60_000),

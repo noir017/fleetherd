@@ -4120,6 +4120,20 @@ describe('webui server: notifications and what the operator has seen', () => {
     expect(room.topicList().find((t) => t.id === topic)?.stage).toBe('idle');
   });
 
+  it('puts aside the proposal the page showed, and only that one', async () => {
+    const { base, room, topic } = await boot({ decide: ['go ahead'] });
+    const cookie = await signIn(base);
+    const at = Date.now() - 5;
+    room.setActivity(topic, { outcome: { kind: 'done', at } }, 'Say go ahead and I start.');
+    const stage = () => room.topicList().find((t) => t.id === topic)?.stage;
+    expect((await post(base, cookie, '/api/seen', { topic })).status).toBe(200);
+    expect((await post(base, cookie, '/api/seen', { topic, notNow: at - 1 })).status).toBe(200);
+    expect(stage()).toBe('decide');
+    expect((await post(base, cookie, '/api/seen', { topic, notNow: 'yes' })).status).toBe(400);
+    expect((await post(base, cookie, '/api/seen', { topic, notNow: at })).status).toBe(200);
+    expect(stage()).toBe('idle');
+  });
+
   it('deleting a topic that opened others leaves them as topics of their own', async () => {
     const { base, room, topic } = await boot();
     const cookie = await signIn(base);

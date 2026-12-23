@@ -817,7 +817,15 @@ export interface TopicTree {
  */
 export interface TopicPresence {
   setStatus: (address: ConversationAddress, status: AgentStatus | undefined) => void;
-  setActivity: (address: ConversationAddress, activity: TopicActivity | undefined) => void;
+  /** `ending` is the last `endingChars` characters of a finished reply, when this platform asks for them. */
+  setActivity: (address: ConversationAddress, activity: TopicActivity | undefined, ending?: string) => void;
+  /**
+   * How much of a finished reply's end this platform wants beside its outcome, to tell a proposal
+   * waiting for a go-ahead (core/decision.ts). Absent or 0, the default: no reply is read.
+   */
+  endingChars?: () => number;
+  /** The words a go-ahead is given in (`platforms.<id>.decide`), after a reload changed them. */
+  setDecideWords?: (words: readonly string[]) => void;
   setPendingQueue: (address: ConversationAddress, items: readonly PendingQueueItem[]) => void;
   /**
    * The conversation's background tasks changed — its agent's (AgentSession.backgroundTasks), or the

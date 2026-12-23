@@ -180,9 +180,11 @@ export const en = {
   'notice.noAgentNamed': 'No agent named there. Configured agents: {agents}.',
 
   // Push notifications
-  'push.waitingAnswer': 'Waiting on your answer',
-  'push.failed': 'Failed',
-  'push.finished': 'Finished',
+  'push.decide': 'Needs your decision · {topic}',
+  'push.permission': 'Needs your approval · {topic}',
+  'push.question': 'Question for you · {topic}',
+  'push.failed': 'Failed · {topic}',
+  'push.finished': 'Done · {topic}',
 } as const;
 
 export const zhCN: DictOf<typeof en> = {
@@ -334,9 +336,11 @@ export const zhCN: DictOf<typeof en> = {
   'notice.noAgentNamed': '不存在该名称的代理。已配置的代理：{agents}。',
 
   // Push notifications
-  'push.waitingAnswer': '等待你的答复',
-  'push.failed': '执行失败',
-  'push.finished': '已完成',
+  'push.decide': '等你拍板 · {topic}',
+  'push.permission': '要你批准 · {topic}',
+  'push.question': '等你选 · {topic}',
+  'push.failed': '出错了 · {topic}',
+  'push.finished': '做完了 · {topic}',
 };
 
 export type SettingsMessageKey = keyof typeof en;

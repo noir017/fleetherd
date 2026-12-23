@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
+import type { AskCard } from '../../types.js';
 import { WebRoom, type TopicNotice, type WebuiInstance } from './room.js';
 import { TopicStore } from './topics.js';
 
@@ -22,14 +23,14 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function instance(): WebuiInstance {
-  return { ...WebuiConfigSchema.parse({ type: 'webui', token: 'secret' }), id: 'webui' };
+function instance(decide: string[] = []): WebuiInstance {
+  return { ...WebuiConfigSchema.parse({ type: 'webui', token: 'secret', decide }), id: 'webui' };
 }
 
-function rig() {
+function rig(decide: string[] = []) {
   const file = path.join(dir, 'topics.json');
   const store = new TopicStore(file);
-  const room = new WebRoom(instance(), store);
+  const room = new WebRoom(instance(decide), store);
   const topic = store.current().id;
   return { room, store, topic, file, row: (id: string) => room.topicList().find((t) => t.id === id) };
 }
@@ -248,7 +249,7 @@ describe('WebRoom: push notifications', () => {
     vi.advanceTimersByTime(2_999);
     expect(sent).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(sent).toEqual([{ topic, title: 'Untitled', body: 'Finished: All green' }]);
+    expect(sent).toEqual([{ topic, title: 'Done · Untitled', body: 'All green' }]);
   });
 
   it('do not notify about what the operator read within the grace', () => {
@@ -273,5 +274,148 @@ describe('WebRoom: push notifications', () => {
     room.setActivity(topic, { outcome: { kind: 'done', at: Date.now() + 1, line: 'All three finished' } });
     vi.advanceTimersByTime(3_000);
     expect(sent.map((n) => n.topic)).toEqual([topic]);
+  });
+
+  it('say what is asked of the person in the title, and the thing itself under it', () => {
+    vi.useFakeTimers();
+    const { room, store } = rig(['开工']);
+    const sent: TopicNotice[] = [];
+    room.useNotifier((n) => sent.push(n));
+    const open = (title: string): string => store.create(title).id;
+    const ask = (id: string, card: Partial<AskCard>, text = '') =>
+      room.post(id, { own: false, html: '', buttons: [{ id: 'ask:1:0', label: 'a' }], ask: { variant: 'question', prompt: '', options: [], multi: false, acceptsText: true, state: 'open', ...card } }, text);
+
+    const permission = open('release');
+    ask(permission, { variant: 'permission', prompt: 'kubectl  apply -f `cat x`__y__', options: [{ label: 'Allow', allows: true }] }, 'The agent wants to run…');
+    const question = open('login');
+    ask(question, { prompt: 'Where should the **session** live?', options: [{ label: 'Cookie' }, { label: 'Redis' }] });
+    const proposal = open('checkout');
+    room.setActivity(proposal, { outcome: { kind: 'done', at: Date.now() + 1, line: '可以加。' } }, '改 4 个文件。没问题就回「开工」。');
+    const failed = open('import');
+    room.setActivity(failed, { outcome: { kind: 'failed', at: Date.now() + 1, line: 'upstream 529 {"type":"error"}', reason: 'service' } });
+    const odd = open('odd');
+    room.setActivity(odd, { outcome: { kind: 'failed', at: Date.now() + 1, line: 'exit code 3', reason: 'other' } });
+    vi.advanceTimersByTime(3_000);
+    expect(sent).toEqual([
+      { topic: permission, title: 'Needs your approval · release', body: 'kubectl apply -f `cat x`__y__' },
+      { topic: question, title: 'Question for you · login', body: 'Where should the session live? (Cookie / Redis)' },
+      { topic: proposal, title: 'Needs your decision · checkout', body: '改 4 个文件。' },
+      { topic: failed, title: 'Failed · import', body: 'the model provider failed' },
+      { topic: odd, title: 'Failed · odd', body: 'exit code 3' },
+    ]);
+    expect(sent.every((n) => Object.keys(n).sort().join() === 'body,title,topic')).toBe(true);
+    expect(room.topicList().find((t) => t.id === permission)).toMatchObject({ asks: 'permission', line: 'kubectl apply -f `cat x`__y__' });
+    expect(room.topicList().find((t) => t.id === question)?.asks).toBeUndefined();
+  });
+
+  it('are not sent for a proposal read within the grace, though it goes on waiting', () => {
+    vi.useFakeTimers();
+    const { room, topic, row } = rig(['开工']);
+    const sent: TopicNotice[] = [];
+    room.useNotifier((n) => sent.push(n));
+    room.setActivity(topic, { outcome: { kind: 'done', at: Date.now() } }, '没问题就回「开工」。');
+    vi.advanceTimersByTime(1_000);
+    room.markSeen(topic);
+    vi.advanceTimersByTime(5_000);
+    expect(sent).toEqual([]);
+    expect(row(topic)?.stage).toBe('decide');
+  });
+
+  it('wait for the sub-agents: a reply given while they still run is not the end', () => {
+    vi.useFakeTimers();
+    const { room, topic } = rig();
+    const sent: TopicNotice[] = [];
+    room.useNotifier((n) => sent.push(n));
+    const child = room.createTopic('[cx] part', topic);
+    const grandchild = room.createTopic('[cx] sub-part', child.id);
+    room.setTyping(grandchild.id, true);
+    room.setActivity(topic, { outcome: { kind: 'done', at: Date.now() + 1, line: 'Handed out' } });
+    vi.advanceTimersByTime(3_000);
+    expect(sent).toEqual([]);
+    room.setTyping(grandchild.id, false);
+    room.setActivity(topic, {});
+    vi.advanceTimersByTime(10);
+    room.setActivity(topic, { outcome: { kind: 'done', at: Date.now() + 1, line: 'All in' } });
+    vi.advanceTimersByTime(3_000);
+    expect(sent.map((n) => n.body)).toEqual(['All in']);
+  });
+});
+
+describe('WebRoom: a proposal waiting for a go-ahead (platforms.<id>.decide)', () => {
+  const PROPOSAL = '可以加。\n\n改 4 个文件，改完要部署一次。\n\n要我按这个做，请回「开工」。';
+  const done = (at = Date.now() - 1) => ({ outcome: { kind: 'done' as const, at, line: '可以加。' } });
+
+  it('is its own stage, with what is being approved as its line and a button per word', () => {
+    const { room, topic, row } = rig(['开工', '按推荐，开工', '开工']);
+    expect(room.endingChars()).toBe(320);
+    room.setActivity(topic, done(), PROPOSAL);
+    expect(row(topic)).toMatchObject({ stage: 'decide', line: '改 4 个文件，改完要部署一次。', decide: ['开工', '按推荐，开工'] });
+    expect(row(topic)).not.toHaveProperty('proposal');
+  });
+
+  it('is not cleared by being read, and is still there after a restart', () => {
+    const { room, topic, file, row } = rig(['开工']);
+    room.setActivity(topic, done(), PROPOSAL);
+    room.markSeen(topic);
+    expect(row(topic)?.stage).toBe('decide');
+    const again = new WebRoom(instance(['开工']), new TopicStore(file));
+    expect(again.topicList().find((t) => t.id === topic)).toMatchObject({ stage: 'decide', line: '改 4 个文件，改完要部署一次。' });
+  });
+
+  it('goes with the next turn, and with /new', () => {
+    const { room, topic, file, row } = rig(['开工']);
+    room.setActivity(topic, done(), PROPOSAL);
+    room.setActivity(topic, {});
+    expect(row(topic)?.stage).toBe('idle');
+    room.setActivity(topic, done(), 'All done.');
+    expect(row(topic)?.stage).toBe('review');
+    room.setActivity(topic, done(), PROPOSAL);
+    room.setActivity(topic, undefined);
+    expect(new TopicStore(file).get(topic)?.proposal).toBeUndefined();
+  });
+
+  it('is put aside by "Not now", which never drops a newer one', () => {
+    const { room, topic, file, row } = rig(['开工']);
+    const first = Date.now() - 100;
+    room.setActivity(topic, done(first), PROPOSAL);
+    room.setActivity(topic, done(first + 50), PROPOSAL);
+    expect(room.putAside(topic, first)).toBe(false);
+    expect(row(topic)?.stage).toBe('decide');
+    expect(room.putAside(topic, first + 50)).toBe(true);
+    expect(row(topic)?.stage).toBe('idle');
+    expect(row(topic)).not.toHaveProperty('decide');
+    expect(new TopicStore(file).get(topic)?.proposal).toBeUndefined();
+    expect(room.putAside('deadbeef', first)).toBe(false);
+  });
+
+  it('is never a sub-agent’s, whose reply is its parent’s to answer; a scheduled run’s it can be', () => {
+    const { room, topic, row } = rig(['开工']);
+    const child = room.createTopic('[cx] part', topic);
+    room.setActivity(child.id, done(), PROPOSAL);
+    expect(row(child.id)?.stage).toBe('review');
+    const run = room.createTopic('nightly', undefined, { scheduled: true });
+    room.setActivity(run.id, done(), PROPOSAL);
+    expect(row(run.id)?.stage).toBe('decide');
+  });
+
+  it('is nothing at all without words: no reply is asked for, and one given is not read', () => {
+    const { room, topic, file, row } = rig();
+    expect(room.endingChars()).toBe(0);
+    room.setActivity(topic, done(), PROPOSAL);
+    expect(row(topic)).toMatchObject({ stage: 'review', line: '可以加。' });
+    expect(row(topic)).not.toHaveProperty('decide');
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('proposal');
+  });
+
+  it('follows a reload: new words reach the buttons, and none left turns it off', () => {
+    const { room, topic, row } = rig(['开工']);
+    room.setActivity(topic, done(), PROPOSAL);
+    room.setDecideWords(['开工', '改完再说']);
+    expect(row(topic)?.decide).toEqual(['开工', '改完再说']);
+    room.setDecideWords([]);
+    expect(room.endingChars()).toBe(0);
+    expect(row(topic)?.stage).toBe('review');
+    room.markSeen(topic);
+    expect(row(topic)?.stage).toBe('idle');
   });
 });

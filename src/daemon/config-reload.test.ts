@@ -45,6 +45,7 @@ describe('diffConfig', () => {
       agentsRemoved: ['oc'],
       agentsChanged: ['cc'],
       sections: [],
+      platformFields: [],
       restartNeeded: [],
     });
   });
@@ -66,6 +67,32 @@ describe('diffConfig', () => {
     const d = diffConfig(base(), next);
     expect(d.sections).toEqual(['routing', 'access']);
     expect(d.restartNeeded).toEqual(['platforms.tg', 'platforms.web']);
+  });
+});
+
+describe('a platform field that applies without a restart (platforms.<id>.decide)', () => {
+  const web = (over: Record<string, unknown>): Config => base({ platforms: { web: { type: 'webui', token: 'w', ...over } } });
+
+  it('is reported as applied, and copied into the live entry the adapter was built from', () => {
+    const live = web({});
+    const next = web({ decide: ['go ahead'] });
+    const d = diffConfig(live, next);
+    expect(d).toMatchObject({ platformFields: ['platforms.web.decide'], restartNeeded: [] });
+    const out = describeReload(d, { now: 0, afterTurn: 0, kept: 0 }, []);
+    expect(out).toContain('- applied: platforms.web.decide');
+    expect(out).not.toContain('restart');
+    applyConfig(live, next);
+    expect(live.platforms.web).toMatchObject({ token: 'w', decide: ['go ahead'] });
+    expect(diffConfig(live, next).platformFields).toEqual([]);
+  });
+
+  it('does not carry the rest of the entry with it', () => {
+    const live = web({});
+    const next = web({ decide: ['go ahead'], token: 'rotated' });
+    expect(diffConfig(live, next)).toMatchObject({ platformFields: ['platforms.web.decide'], restartNeeded: ['platforms.web'] });
+    applyConfig(live, next);
+    expect(live.platforms.web).toMatchObject({ token: 'w', decide: ['go ahead'] });
+    expect(diffConfig(live, next).restartNeeded).toEqual(['platforms.web']);
   });
 });
 
@@ -374,6 +401,22 @@ describe('fleetherd reload', () => {
     const r = rig();
     edit('harness: opencode', 'harness: nonsense');
     await expect(r.daemon.handleGatewayQuery({ kind: 'reload-config' }, { channel: 'c1' })).rejects.toThrow(/nothing changed/);
+  });
+});
+
+describe('/reload and the words of a go-ahead', () => {
+  it('hands the web UI its new words, with no restart asked for', () => {
+    edit('platforms:\n', 'platforms:\n  web:\n    type: webui\n    token: w\n');
+    const r = rig();
+    const words: string[][] = [];
+    const platforms = (r.daemon as unknown as { platforms: Map<string, PlatformAdapter> }).platforms;
+    platforms.set('web', { ...platforms.get('tg')!, presence: { setDecideWords: (w: string[]) => void words.push([...w]) } } as unknown as PlatformAdapter);
+    edit('token: w\n', 'token: w\n    decide: [go ahead, "as recommended"]\n');
+    const { ok, summary } = r.daemon.reloadConfig();
+    expect(ok).toBe(true);
+    expect(summary).toContain('applied: platforms.web.decide');
+    expect(summary).not.toContain('restart');
+    expect(words).toEqual([['go ahead', 'as recommended']]);
   });
 });
 

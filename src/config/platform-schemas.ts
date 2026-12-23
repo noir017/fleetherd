@@ -233,6 +233,15 @@ export const WebuiConfigSchema = z.object({
     .max(MAX_WEBUI_MAX_TOPICS)
     .default(DEFAULT_WEBUI_MAX_TOPICS),
   /**
+   * The words a go-ahead is given in, e.g. `['go ahead']`. With any set, the last 320 characters of
+   * each finished reply are matched against them: a reply that ends by telling the person to say one
+   * puts its topic under "Waiting for your decision", with a button per word under the reply.
+   *
+   * Empty by default, and then no reply is read: this is the one place the gateway decides anything
+   * from what an agent wrote (core/decision.ts). Applied by `/reload`, unlike the rest of the entry.
+   */
+  decide: z.array(z.string().trim().min(1).max(60)).max(6).default([]),
+  /**
    * Single sign-on: let an identity-aware proxy in front decide who gets in.
    *
    * Absent by default, and worth setting up the moment this page is reachable from anywhere

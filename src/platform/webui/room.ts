@@ -43,7 +43,8 @@ import {
 import { normalizeLocale, type Locale } from '../../core/i18n/index.js';
 import { tSettings } from '../../core/i18n/settings.js';
 import { MessageNotEditableError } from '../../core/outbound-errors.js';
-import { needsPerson, replyLine, topicStage } from '../../core/topic-stage.js';
+import { DECIDE_CHARS, decisionAsked } from '../../core/decision.js';
+import { describeFailureReason, failureLine, needsPerson, replyLine, topicStage } from '../../core/topic-stage.js';
 import { parseAgentButtonId } from '../../core/agent-menu.js';
 import { parsePickButtonId } from '../../core/button-id.js';
 import { parseEffortButtonId } from '../../core/effort-menu.js';
@@ -747,10 +748,15 @@ export class WebRoom {
     turn: new Set(),
   };
 
+  /** `platforms.<id>.decide`, each word once; a reload replaces it (setDecideWords). */
+  private decideWords: string[];
+
   constructor(
     private readonly instance: WebuiInstance,
     readonly topics: TopicStore
-  ) {}
+  ) {
+    this.decideWords = [...new Set(instance.decide)];
+  }
 
   // ── Topics ─────────────────────────────────────────────────────────────────
 
@@ -945,9 +951,23 @@ export class WebRoom {
     return this.topics.children(topicId).map((t) => t.id);
   }
 
-  /** How a topic's last turn ended (TopicPresence.setActivity). */
-  setActivity(topicId: string, activity: TopicActivity | undefined): void {
-    if (!this.topics.setActivity(topicId, activity?.outcome, activity?.retry)) return;
+  /** How much of a finished reply's end this page reads (TopicPresence.endingChars): none without words to look for. */
+  endingChars(): number {
+    return this.decideWords.length > 0 ? DECIDE_CHARS : 0;
+  }
+
+  /** The words changed (`/reload`): every row's buttons follow, and with none left no topic is `decide`. */
+  setDecideWords(words: readonly string[]): void {
+    const next = [...new Set(words)];
+    if (JSON.stringify(next) === JSON.stringify(this.decideWords)) return;
+    this.decideWords = next;
+    this.announceTopics();
+  }
+
+  /** How a topic's last turn ended (TopicPresence.setActivity), and the end of its reply when asked for. */
+  setActivity(topicId: string, activity: TopicActivity | undefined, ending?: string): void {
+    const proposal = ending !== undefined && activity?.outcome?.kind === 'done' ? decisionAsked(ending, this.decideWords) : undefined;
+    if (!this.topics.setActivity(topicId, activity?.outcome, activity?.retry, proposal)) return;
     this.announceTopics();
     this.notifyRoomListeners('turn', { topicId, phase: 'activity', activity });
   }
@@ -959,6 +979,14 @@ export class WebRoom {
    */
   markSeen(topicId: string): boolean {
     if (!this.topics.markSeen(topicId, Date.now())) return false;
+    this.announceTopics();
+    return true;
+  }
+
+  /** "Not now" on a proposal: nothing is said to the agent, the topic just stops waiting (`api/seen` with `notNow`). */
+  putAside(topicId: string, outcomeAt: number): boolean {
+    if (!this.topics.dropProposal(topicId, outcomeAt)) return false;
+    this.topics.markSeen(topicId, Date.now());
     this.announceTopics();
     return true;
   }
@@ -990,11 +1018,11 @@ export class WebRoom {
       if (!this.notifier || this.notifyTimers.has(t.id)) continue;
       const timer = setTimeout(() => {
         this.notifyTimers.delete(t.id);
-        const now = this.topicList().find((x) => x.id === t.id);
-        const nowStage = now ? operatorStage(now) : 'idle';
-        if (!now || !needsPerson(nowStage)) return;
+        const list = this.topicList();
+        const now = list.find((x) => x.id === t.id);
+        if (!now || !worthNotifying(now, list)) return;
         try {
-          this.notifier?.({ topic: now.id, title: now.title || 'Untitled', body: noticeBody(nowStage, now.line, this.locale) });
+          this.notifier?.({ topic: now.id, ...noticeOf(now, this.pendingAsk(this.rooms.get(now.id)), this.locale) });
         } catch (e) {
           console.warn('[webui] could not send a notification:', e instanceof Error ? e.message : e);
         }
@@ -1004,15 +1032,41 @@ export class WebRoom {
     }
   }
 
-  /** The first line of the question a topic is waiting on, for the Needs-you list. */
-  private questionLine(room: Room | undefined): string | undefined {
-    if (!room) return undefined;
-    let questionText: string | undefined;
-    for (const id of room.awaiting) {
-      const rec = room.stored.get(id);
-      if (rec && !isControlMenu(rec.msg)) questionText = rec.text;
+  /** The latest question a topic is waiting on: a permission request says its command, not its sentence. */
+  private pendingAsk(room: Room | undefined): PendingAsk | undefined {
+    let found: PendingAsk | undefined;
+    for (const id of room?.awaiting ?? []) {
+      const rec = room?.stored.get(id);
+      if (!rec || isControlMenu(rec.msg)) continue;
+      const ask = rec.msg.ask;
+      const choices = (ask?.options ?? rec.msg.buttons ?? []).map((o) => o.label);
+      found =
+        ask?.variant === 'permission'
+          ? { permission: true, text: oneLine(ask.prompt), choices }
+          : { permission: false, text: replyLine(ask?.prompt ?? rec.text, NOTICE_CHARS) ?? '', choices };
     }
-    return questionText ? replyLine(questionText) : undefined;
+    return found;
+  }
+
+  /** A topic's stage, and what its row says about it. */
+  private standing(t: Topic, room: Room | undefined, asking: boolean, bg: number): Pick<Topic, 'stage' | 'line' | 'asks' | 'decide'> {
+    const stage = topicStage({
+      running: Boolean(room?.typing),
+      asking,
+      monitoring: bg > 0,
+      // A sub-agent's proposal is its parent agent's to answer (daemon/delegation.ts).
+      decide: t.proposal !== undefined && t.parent === undefined && this.decideWords.length > 0,
+      activity: { ...(t.outcome ? { outcome: t.outcome } : {}), ...(t.retry ? { retry: t.retry } : {}) },
+      ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}),
+    });
+    const ask = stage === 'answer' ? this.pendingAsk(room) : undefined;
+    const said = stage === 'answer' ? ask?.text : ((stage === 'decide' ? t.proposal?.line : undefined) ?? t.outcome?.line);
+    return {
+      stage,
+      ...(said ? { line: failureLine(said) } : {}),
+      ...(ask?.permission ? { asks: 'permission' as const } : {}),
+      ...(stage === 'decide' ? { decide: this.decideWords } : {}),
+    };
   }
 
   /**
@@ -1949,20 +2003,13 @@ export class WebRoom {
   }
 
   topicList(): Topic[] {
-    return this.topics.list().map((t) => {
+    return this.topics.list().map((topic) => {
+      const { proposal: _proposal, ...t } = topic;
       const room = this.rooms.get(t.id);
       const work = this.workOf(t.id);
       const running = Boolean(room?.typing);
       const asking = this.awaitingQuestion(room);
       const bg = liveTasksOf(room);
-      const stage = topicStage({
-        running,
-        asking,
-        monitoring: bg > 0,
-        activity: { ...(t.outcome ? { outcome: t.outcome } : {}), ...(t.retry ? { retry: t.retry } : {}) },
-        ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}),
-      });
-      const line = stage === 'answer' ? this.questionLine(room) : t.outcome?.line;
       return {
         ...t,
         // The event id a page compares its cached copy against. Built from the same number and in
@@ -1978,8 +2025,7 @@ export class WebRoom {
         term: Boolean(this.terminal?.has(t.id)),
         ...(bg > 0 ? { bg } : {}),
         msgCount: room?.msgCount ?? 0,
-        stage,
-        ...(line ? { line } : {}),
+        ...this.standing(topic, room, asking, bg),
         ...work,
       };
     });
@@ -3483,15 +3529,67 @@ export function operatorStage(t: Pick<Topic, 'stage' | 'parent'>): TopicStage {
   return t.parent !== undefined && stage !== 'answer' && needsPerson(stage) ? 'idle' : stage;
 }
 
-/** What a notification says under a topic's name. */
-export function noticeBody(stage: TopicStage, line: string | undefined, locale: Locale = 'en'): string {
-  const what =
-    stage === 'answer'
-      ? tSettings(locale, 'push.waitingAnswer')
-      : stage === 'failed'
-        ? tSettings(locale, 'push.failed')
-        : tSettings(locale, 'push.finished');
-  return line ? `${what}: ${line}` : what;
+interface PendingAsk {
+  permission: boolean;
+  text: string;
+  choices: string[];
+}
+
+/** How long a notification's body may be: what a phone shows of one unfolded. */
+const NOTICE_CHARS = 240;
+
+function oneLine(text: string): string {
+  return failureLine(text, NOTICE_CHARS);
+}
+
+/** Whether anything below a topic is still at work or waiting on the operator. */
+function busyBelow(id: string, topics: readonly Topic[], seen = new Set([id])): boolean {
+  return topics.some((t) => {
+    if (t.parent !== id || seen.has(t.id)) return false;
+    seen.add(t.id);
+    return Boolean(t.running || t.asking || t.bg) || busyBelow(t.id, topics, seen);
+  });
+}
+
+/**
+ * Whether a topic is still worth a notification once NOTIFY_GRACE_MS is up. A proposal read
+ * meanwhile keeps its place in the list and says no more; a reply given while the sub-agents under
+ * it still run is not the end of anything, and the turn their reports start will notify.
+ */
+function worthNotifying(t: Topic, topics: readonly Topic[]): boolean {
+  const stage = operatorStage(t);
+  if (stage === 'decide') return (t.seenAt ?? 0) < (t.outcome?.at ?? 0);
+  if (stage === 'review') return !busyBelow(t.id, topics);
+  return needsPerson(stage);
+}
+
+/**
+ * What a notification says: the title names what is asked of the person and where, the body is the
+ * thing itself. No buttons on any of them, and a permission request above all: approving a command
+ * takes the card that shows it whole.
+ */
+export function noticeOf(
+  t: Pick<Topic, 'title' | 'parent' | 'stage' | 'line' | 'outcome'>,
+  ask: PendingAsk | undefined,
+  locale: Locale = 'en'
+): Pick<TopicNotice, 'title' | 'body'> {
+  const titled = (key: Parameters<typeof tSettings>[1]): string => tSettings(locale, key, { topic: t.title || 'Untitled' });
+  switch (operatorStage(t)) {
+    case 'answer': {
+      if (ask?.permission) return { title: titled('push.permission'), body: ask.text };
+      const choices = ask?.choices.length ? ` (${ask.choices.join(' / ')})` : '';
+      return { title: titled('push.question'), body: oneLine(`${ask?.text ?? ''}${choices}`) };
+    }
+    case 'decide':
+      return { title: titled('push.decide'), body: t.line ?? '' };
+    case 'failed': {
+      const reason = t.outcome?.reason;
+      const named = reason && reason !== 'other' ? describeFailureReason(reason, locale) : t.line;
+      return { title: titled('push.failed'), body: named ?? '' };
+    }
+    default:
+      return { title: titled('push.finished'), body: t.line ?? '' };
+  }
 }
 
 /**

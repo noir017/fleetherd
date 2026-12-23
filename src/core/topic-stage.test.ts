@@ -55,15 +55,27 @@ describe('topicStage — first matching row wins', () => {
     ).toBe('retrying');
   });
 
+  it('a proposal waits for its go-ahead however often it is read, and over background work', () => {
+    const at = { running: false, asking: false, decide: true, activity: done(5) };
+    expect(topicStage(at)).toBe('decide');
+    expect(topicStage({ ...at, seenAt: 9 })).toBe('decide');
+    expect(topicStage({ ...at, monitoring: true })).toBe('decide');
+    expect(topicStage({ ...at, running: true })).toBe('working');
+    expect(topicStage({ ...at, asking: true })).toBe('answer');
+    // Only a finished reply can propose anything.
+    expect(topicStage({ ...at, activity: failed(5) })).toBe('failed');
+    expect(topicStage({ running: false, asking: false, decide: true })).toBe('idle');
+  });
+
   it('nothing known is idle', () => {
     expect(topicStage({ running: false, asking: false })).toBe('idle');
   });
 });
 
 describe('needsPerson', () => {
-  it('is true exactly for answer, failed and review', () => {
-    const all: TopicStage[] = ['answer', 'failed', 'review', 'retrying', 'working', 'monitoring', 'idle'];
-    expect(all.filter(needsPerson)).toEqual(['answer', 'failed', 'review']);
+  it('is true exactly for answer, decide, failed and review', () => {
+    const all: TopicStage[] = ['answer', 'decide', 'failed', 'review', 'retrying', 'working', 'monitoring', 'idle'];
+    expect(all.filter(needsPerson)).toEqual(['answer', 'decide', 'failed', 'review']);
   });
 });
 

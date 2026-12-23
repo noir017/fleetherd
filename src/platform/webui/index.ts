@@ -814,7 +814,9 @@ function buildTopicTree(room: WebRoom): TopicTree {
 function buildTopicPresence(room: WebRoom, topicOf: TopicResolver): TopicPresence {
   return {
     setStatus: (address, status) => room.setStatus(topicOf(address, 'setStatus'), status),
-    setActivity: (address, activity) => room.setActivity(topicOf(address, 'setActivity'), activity),
+    setActivity: (address, activity, ending) => room.setActivity(topicOf(address, 'setActivity'), activity, ending),
+    endingChars: () => room.endingChars(),
+    setDecideWords: (words) => room.setDecideWords(words),
     setPendingQueue: (address, items) => room.setPendingQueue(topicOf(address, 'setPendingQueue'), items),
     setBackgroundTasks: (address, view, source) => room.setBackgroundTasks(topicOf(address, 'setBackgroundTasks'), view, source),
     markPendingDelivered: (address, messageIds) =>

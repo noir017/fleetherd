@@ -170,6 +170,13 @@ export interface Topic {
   seenAt?: number;
   /** How its last turn ended, as the daemon pushed it (TopicActivity.outcome). Persisted, for the same reason. */
   outcome?: TurnOutcome;
+  /**
+   * The last reply asked for a go-ahead (core/decision.ts), and the sentence saying for what. Goes
+   * with `outcome`: a new turn drops both. Persisted, and dropped by nothing the person merely reads.
+   */
+  proposal?: { line?: string };
+  /** The words a go-ahead can be given in here, one button each. Derived, and only while `stage` is `decide`. */
+  decide?: string[];
   /** An automatic continue is scheduled (TopicActivity.retry). Not persisted: the timer dies with the daemon. */
   retry?: { attempt: number; max: number; at: number };
   /**
@@ -178,6 +185,8 @@ export interface Topic {
    */
   stage?: TopicStage;
   line?: string;
+  /** `permission` when what it waits on is leave to run something: `line` is then that command. */
+  asks?: 'permission';
 }
 
 /**
@@ -391,11 +400,13 @@ export class TopicStore {
     return this.list().filter((t) => t.parent === id);
   }
 
-  /** Record how a topic's last turn ended, and any scheduled continue. Persists the outcome only. */
-  setActivity(id: string, outcome: TurnOutcome | undefined, retry: Topic['retry']): boolean {
+  /** Record how a topic's last turn ended, whether it asked for a go-ahead, and any scheduled continue (not persisted). */
+  setActivity(id: string, outcome: TurnOutcome | undefined, retry: Topic['retry'], proposal?: Topic['proposal']): boolean {
     const topic = this.topics.get(id);
     if (!topic) return false;
-    const changed = JSON.stringify(topic.outcome) !== JSON.stringify(outcome);
+    const changed = JSON.stringify([topic.outcome, topic.proposal]) !== JSON.stringify([outcome, proposal]);
+    if (proposal) topic.proposal = proposal;
+    else delete topic.proposal;
     if (outcome) topic.outcome = outcome;
     else delete topic.outcome;
     if (retry) topic.retry = retry;
@@ -409,6 +420,18 @@ export class TopicStore {
     const topic = this.topics.get(id);
     if (!topic || (topic.seenAt ?? 0) >= at) return false;
     topic.seenAt = at;
+    this.flush();
+    return true;
+  }
+
+  /**
+   * The operator put a proposal aside. `outcomeAt` names the turn that made it, so a tap that arrives
+   * late never drops a newer one.
+   */
+  dropProposal(id: string, outcomeAt: number): boolean {
+    const topic = this.topics.get(id);
+    if (!topic?.proposal || topic.outcome?.at !== outcomeAt) return false;
+    delete topic.proposal;
     this.flush();
     return true;
   }
@@ -561,7 +584,7 @@ export class TopicStore {
         ...(t.parent !== undefined ? { parent: t.parent } : {}),
         ...forkFields(t.forkOf, t.forkTurn),
         ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}),
-        ...(t.outcome ? { outcome: t.outcome } : {}),
+        ...endingFields(t.outcome, t.proposal),
       };
     }
     const tmp = `${this.file}.tmp`;
@@ -656,10 +679,10 @@ function toTopic(id: string, value: unknown): Topic | undefined {
     forkTurn?: unknown;
     seenAt?: unknown;
     outcome?: unknown;
+    proposal?: unknown;
   };
   const title = typeof rec.title === 'string' ? rec.title : '';
   const lastAt = typeof rec.lastAt === 'number' && Number.isFinite(rec.lastAt) ? rec.lastAt : 0;
-  const outcome = toOutcome(rec.outcome);
   // `=== true` and nothing looser: a star is what exempts a topic from every sweep, so a file
   // that says `"starred": "no"` must not be read as one.
   return {
@@ -672,8 +695,20 @@ function toTopic(id: string, value: unknown): Topic | undefined {
     ...(typeof rec.parent === 'string' && TOPIC_ID.test(rec.parent) && rec.parent !== id ? { parent: rec.parent } : {}),
     ...forkFields(toTopicRef(rec.forkOf, id), rec.forkTurn),
     ...(typeof rec.seenAt === 'number' && Number.isFinite(rec.seenAt) ? { seenAt: rec.seenAt } : {}),
-    ...(outcome ? { outcome } : {}),
+    ...endingFields(toOutcome(rec.outcome), toProposal(rec.proposal)),
   };
+}
+
+/** How the last turn ended and what it proposed: a proposal means nothing without the turn that made it. */
+function endingFields(outcome: Topic['outcome'], proposal: Topic['proposal']): Pick<Topic, 'outcome' | 'proposal'> {
+  if (!outcome) return {};
+  return { outcome, ...(proposal ? { proposal } : {}) };
+}
+
+function toProposal(v: unknown): Topic['proposal'] {
+  if (!v || typeof v !== 'object') return undefined;
+  const line = (v as { line?: unknown }).line;
+  return typeof line === 'string' ? { line: line.slice(0, 200) } : {};
 }
 
 /** A persisted reference to another topic (`forkOf`), when it is one: a topic id, and not this topic's own. */
