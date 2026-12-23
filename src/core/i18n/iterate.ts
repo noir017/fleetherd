@@ -44,7 +44,7 @@ const en = {
     'verify: how to check it, as commands or steps. The agent doing the job is not shown this part\n' +
     'EOF\n' +
     '```\n' +
-    'A question. Someone who read none of this must be able to answer it; options may be left out:\n' +
+    'A question, at any time, also once a job is handed out. Someone who read none of this must be able to answer it; options may be left out:\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
     'question: the question, and what you suggest\n' +
@@ -324,7 +324,7 @@ const zhCN: DictOf<typeof en> = {
     'verify: 怎么验。写具体的命令或操作，干活的 agent 看不到这一项\n' +
     'EOF\n' +
     '```\n' +
-    '要人定。没看过这段对话的人也要能答；options 可以不写：\n' +
+    '要人定，随时能问，活派出去以后也行。没看过这段对话的人也要能答；options 可以不写：\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
     'question: 问题，和你的建议\n' +
