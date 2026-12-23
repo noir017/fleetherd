@@ -191,9 +191,9 @@ files named here (under `src/`, except `remote/*.go`).
     `trusted: true` only reads and proposes sub-tasks. What is proposed from a topic a caller opened
     always waits on the card, trusted or not and whatever `delegation.confirm` says; only a trusted
     caller inside a conversation of an agent on its `agents:` list follows that setting. A caller
-    acts only from topics it opened (at most `MAX_TOPICS_PER_CALLER`), another caller's topic and a
-    missing one get the same refusal, and it can fetch only a file the web UI shows there, never one
-    an agent's text merely names. No turn runs in a coordination topic, and only the gateway writes
+    acts only from topics it opened (at most `MAX_TOPICS_PER_CALLER`) and from conversations of the
+    agents on that list; another caller's topic and a missing one get the same refusal, and it can
+    fetch only a file the web UI shows there, never one an agent's text merely names. No turn runs in a coordination topic, and only the gateway writes
     there (`COORDINATION_WRITE_ACTIONS`). Do not give an untrusted caller a tool that writes, sends
     into a running turn, or starts anything without the card; do not let the entrance share a
     credential or a port with the web UI.
