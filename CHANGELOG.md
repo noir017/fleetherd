@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.102.0] - 2026-12-23
+
 ### Added
 
 - **A topic whose agent waits for your go-ahead stays on top until you answer it.** A reply that ends
