@@ -14,8 +14,8 @@ All notable changes to this project are documented here. The format is based on
 - **An agent that has started working by itself is not stopped as idle.** When a task that ran for more
   than an hour finished, the agent could be ended just as it began to answer. The same went for
   **Close idle** and `/reload`, and for an agent whose configuration changed just before an update.
-  Newer adapters say when the agent starts; the gateway goes by that, and no longer lists it as a
-  background task called "Claude is working".
+  Newer adapters say when the agent starts; the gateway goes by that, and no longer shows it as one
+  more background task beside the one it answers.
 - **A subagent set going again shows as running with newer Claude adapters too.** Its row and its card
   kept the ✓ or ✗ of the run before while it worked. They go back to running, and stay the same ones
   after its agent was started again.
