@@ -163,7 +163,8 @@ export function decodeDataUrl(url: string): { bytes: Uint8Array; contentType?: s
 }
 
 /**
- * SSRF protection for an attachment download URL (called before download, throws on hit).
+ * SSRF protection for an attachment download URL (called before download and on every redirect hop,
+ * throws on hit). Security invariant 3.
  *
  * Two gates:
  *   1) scheme must be http/https (reject file:/ftp:/data:/gopher: etc. that could be coerced to read local/internal).

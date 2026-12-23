@@ -31,7 +31,7 @@
     - QUEUED_BEHIND 用例（`agent-acp-pump.test.ts:1262`）的 `rig()` 仍然没有传 clock。
     - history-record 是新补的一条，12-19 本地单跑能通过。
     - 新增 `page.dom.bgtasks.test.ts`「draws a scheduled run as one row…」：`NOW` 取文件加载时的 `Date.now()`，任务开始于 `NOW - 65s`，断言要 `1m 0\ds`，文件跑过约 5 s 才到这条就挂。12-19 依赖升级时在负载高的执行节点上挂过一次（`1m 10s`），重跑两次通过。改法同上：注入时钟，或者用假计时器。
-  - [ ] **4.0 移除兼容层的时间**（P2，需你定）：`src/legacy-name.ts`、`remote/legacy.go`、`src/history/import-webui.ts` 到 3.86.0 仍在（12-19：3.95.0 也还在）。出处：AGENTS.md「Compatibility with the name talkcode」
+  - [ ] **4.0 移除兼容层的时间**（P2，需你定）：`src/legacy-name.ts`、`remote/legacy.go`、`src/history/import-webui.ts` 到 3.86.0 仍在（12-19：3.95.0 也还在）。出处：[docs/legacy-name.md](docs/legacy-name.md)
 - [ ] **重新评估「不按行数拆」**（P2，需你定）：`docs/refactor-plan-decoupling.md` §5 定的是不按行数拆 delegation/turn-runner，要拍板的是：
   - 要不要加文件行数棘轮：仿 `src/harness-seam.test.ts`，允许名单记下当前行数，只许变小。
   - 要不要按面板或职责拆 `WebRoom` 和 `Delegation`。
@@ -109,7 +109,7 @@
 
 ## 文档与体验
 
-- [ ] **AGENTS.md 对齐代码**（P2），要改的地方：
+- [x] **AGENTS.md 对齐代码**（P2），要改的地方：
   - Node 版本改成 ≥22（`package.json:98`）。
   - 测试数改成约 6,700 个用例、417 个文件。
   - `handleReverse` 和 `COORDINATION_WRITE_ACTIONS` 现在在 `daemon/daemon-reverse.ts`。
@@ -120,7 +120,8 @@
   12-19 核：一处都还没改。`:24` 仍写 Node ≥ 20；`:220` 仍是 ~5540/~242，3.95.0 的 CI 实际是 6,868 个用例、425 个文件；`:150`、`:530` 仍说这两样在 `daemon/daemon.ts`。
 
   出处：2026-12-12 项目盘点
-- [ ] **AGENTS.md 瘦身**（P2，需你定）：AGENTS.md 现在 59.6 KB（11-12 时 37.9 KB；12-19 是 60.6 KB），每个编码 agent 都会读进上下文。要定的是：要不要把安全不变量的细节和 Shipping 挪到按需读的文档，AGENTS.md 只留硬规则和索引。出处：2026-12-12 项目盘点
+- [x] **AGENTS.md 瘦身**（P2，需你定）：AGENTS.md 现在 59.6 KB（11-12 时 37.9 KB；12-19 是 60.6 KB），每个编码 agent 都会读进上下文。要定的是：要不要把安全不变量的细节和 Shipping 挪到按需读的文档，AGENTS.md 只留硬规则和索引。出处：2026-12-12 项目盘点
+  - 完成（12-23）：AGENTS.md 压到 20 KB 以内，细节搬进 `docs/security-invariants.md`、`docs/releasing.md`、`docs/legacy-name.md` 和各模块 README，由 `src/docs.test.ts` 守住；上一条的过期句子同时改正。
 - [ ] **公开 README 去掉私人项目名和仓库外路径**（P2）：
   - `src/api-agent/README.md:29`、`:218` 有私人项目名，优先处理。
   - 指向仓库外 `project-scripts/`、`project-reports/` 的引用改成中性描述，位置在 `src/ipc/README.md:98`、`src/api-agent/README.md:54,210`、`src/platform/webui/README.md`、`src/daemon/README.md`。

@@ -7,11 +7,13 @@ The pure layer. Every decision here is made from its inputs alone: **no clock, n
 That constraint is the whole point of the module. It means every branch is reachable in
 a unit test without mocking the Satori stack or an agent subprocess, and it is why
 `core/` sits below `platform/` and `daemon/` in the
-[dependency stack](../../AGENTS.md#layering). `core/` imports only `config/schema.ts`
-(for types) and `types.ts`.
+[dependency stack](../../AGENTS.md#layering). `core/` imports only `types.ts` and
+`config/schema.ts` — for types, and in `settings.ts`, `permission-levels.ts` and `i18n/index.ts` for
+its lists and lookups (`PERMISSION_LEVELS`, `LOCALES`, `findAgent`, …). `src/layering.test.ts` holds
+that.
 
-**Do not add an import of `platform/` or `daemon/` here.** If a piece of logic needs a
-platform capability, take it as a parameter or a DI interface — that is how
+**Do not add an import of `platform/`, `daemon/` or any Satori package here.** If a piece of logic
+needs a platform capability, take it as a parameter or a DI interface — that is how
 `StreamBuffer` gets `StreamSink`, `ToolRenderer` gets `BubbleSink`, `InboundMerger` gets
 `MergerDeps`, and `ingestAttachments` gets `AttachmentIngestDeps`.
 
@@ -760,6 +762,11 @@ degradation this project avoids.
 `/setting` as data. One `SETTINGS`-style table drives the menu rows, the text list, value
 validation, the config path that gets patched, and the ack sentence — so a settings screen
 cannot list a field it will not write, or write one it never listed.
+
+Adding an entry is a row in that table plus an arm in `applyToConfig` (`daemon/settings-store.ts`),
+which is exhaustive so the live-apply behavior cannot be left undecided. Only fields where a chat-side
+edit is *safe* belong here; the deliberate exclusions and their reasons are in the same file
+(`NOT_EDITABLE`).
 
 The editable set is deliberately narrow (`model` expands to one row per configured agent):
 

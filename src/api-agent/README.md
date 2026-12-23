@@ -46,8 +46,9 @@ The mailbox backend, one entry per mailbox (user doc: `docs/mailbox.md`):
 | `sse.ts` | The SSE subset that API uses. |
 | `fixtures/` | Redacted recordings the contract tests replay. |
 
-Dependencies: Node built-ins and `@agentclientprotocol/sdk` only. The config path is resolved in
-`commands/api-agent.ts`, so nothing here imports `config/`.
+Dependencies: Node built-ins and `@agentclientprotocol/sdk` only. It is the ACP *agent* side of a
+harness the daemon spawns, so it must not depend on the daemon that spawned it. The config path is
+resolved in `commands/api-agent.ts`, the only place that reads `configDir()`, to name the state file.
 
 ## The ACP surface, and why each piece
 
@@ -135,8 +136,9 @@ Implement `ApiBackend` in a new file: `id`, `defaultModel`, `models` (empty for 
 `turn(request)` (an async generator of `BackendEvent`s, ending with `done` or throwing
 `ApiAgentError`) and `cancel(interactionId, sessionId)` (best-effort; a rejection is only logged).
 Optional: `images: false`, `follow` and `close` (above). Then add one arm to
-`commands/api-agent.ts`, where the model list, the key's environment variable and the state file
-name are decided. Nothing in `server.ts` changes.
+`commands/api-agent.ts`, where the key's environment variable, the state file's name and the operator's
+`--models` are read; the backend's own model list stays in its file (`antigravity.ts`
+`ANTIGRAVITY_MODELS`). Nothing in `server.ts` changes.
 
 `turn` receives the session's stored ids and yields `state` as soon as it has new ones; the server
 persists them and hands them back next turn. Images arrive base64-encoded.

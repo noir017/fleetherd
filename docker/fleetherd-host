@@ -33,8 +33,8 @@
 # The container's compose directory is $FLEETHERD_APP_DIR, by default ~/apps/fleetherd, and the
 # container is $FLEETHERD_CONTAINER, by default fleetherd (what docs/docker.md's compose names it).
 #
-# Until 3.0.0 all of this was named talkcode, and an upgraded host still has it so (AGENTS.md,
-# "Compatibility with the name talkcode"): TALKCODE_APP_DIR and TALKCODE_CONTAINER are read when
+# Until 3.0.0 all of this was named talkcode, and an upgraded host still has it so
+# (docs/legacy-name.md): TALKCODE_APP_DIR and TALKCODE_CONTAINER are read when
 # the FLEETHERD_ ones are unset, ~/apps/talkcode is the directory when ~/apps/fleetherd does not
 # exist, and a container named talkcode is the one when none is named fleetherd. What cannot carry
 # over is the compose file itself: the image moved to ghcr.io/noir017/fleetherd and its home to

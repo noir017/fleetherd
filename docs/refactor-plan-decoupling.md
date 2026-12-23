@@ -215,7 +215,7 @@ src/core/harness-facts.ts   # 纯数据：命令映射、菜单标签、effort/�
 - 不变量 8：每个 harness 的审阅隔离开关原样搬，包括 agy 的 `AGY_NO_TOOLS` 拒绝列表和 codex 关掉的 shell 功能。
   - `HarnessProfile.reviewIsolation` 设为**必填**。`custom`、`gemini`、`dsh` 显式写成 `'operator-args'`，表示由运维通过 `review.args` 自己提供开关。这样新增 harness 时必须对审阅隔离表态，比现在更安全。
 
-**结果：** 新增或裁掉一个 harness，从改 25 个文件变成「一个文件 + 注册表一行」。AGENTS.md 的「Adding things → An agent harness」一节同步改写。
+**结果：** 新增或裁掉一个 harness，从改 25 个文件变成「一个文件 + 注册表一行」。步骤见 `src/daemon/README.md` 的「Adding a harness」。
 
 **验收：**
 - 用 grep 断言 `daemon/harness/` 和 `core/harness-facts.ts` 以外不再出现 harness 名字的分支（允许 `config/instructions.ts` 例外）。
@@ -228,7 +228,7 @@ src/core/harness-facts.ts   # 纯数据：命令映射、菜单标签、effort/�
 - `skills-scan.agentHome` 移到 `agent-common.ts`，或在 WP5 之后归入 harness profile。
 - `acp-side-question.ts` 改为直接从定义处 `agent-acp-translate.ts:492` 取 `TurnState`，不再经过 `agent-acp.ts` 的兼容 re-export。一行改动，解掉环 D。
 - `HarnessRelay` 接口从 `relay.ts` 移到叶子文件 `daemon/relay-types.ts`，`agy-relay.ts` 改从这里取，解掉环 E。WP5 之后 relay 改由 harness profile 提供。
-- `history/import-webui.ts` 是从 2.13.0 起的一次性迁移，导入是幂等的。在 AGENTS.md 的兼容清单里标为「下个大版本删除」，跟 `legacy-name.ts` 一起清掉。
+- `history/import-webui.ts` 是从 2.13.0 起的一次性迁移，导入是幂等的。在 [legacy-name.md](legacy-name.md) 里标为「下个大版本删除」，跟 `legacy-name.ts` 一起清掉。
 - `DaemonContext`、`ConversationHooks` 目前是什么都装的上下文包（30 多个可选回调）。借鉴 `Registry = Pick<…>` 的写法，让每个协作者声明自己用到的子集：`DaemonReverse` 用 `ReverseDeps`，`DaemonMenus` 用 `MenuDeps`。只收窄类型，不改装配方式。
 - 验收：允许名单删去 D、E；跑相关测试。
 
@@ -236,7 +236,7 @@ src/core/harness-facts.ts   # 纯数据：命令映射、菜单标签、effort/�
 
 | 不做 | 理由 |
 |---|---|
-| 拆开 `config/schema.ts` → `platform/config-schemas.ts` | 校验配置本来就要知道各平台的凭据结构，AGENTS.md 也写明了这条依赖。拆开得引入 schema 注册机制，换来的行为收益是零（第四批已改为把文件挪进 `config/`） |
+| 拆开 `config/schema.ts` → `platform/config-schemas.ts` | 校验配置本来就要知道各平台的凭据结构，`src/platform/README.md` 也写明了这条依赖。拆开得引入 schema 注册机制，换来的行为收益是零（第四批已改为把文件挪进 `config/`） |
 | 打散 `REVERSE_COMMANDS` 的整列依赖 | 有意设计的单一真源，处在下三角 |
 | 消除 `daemon.ts` 作为装配根对所有模块的 import | 装配根就该认识一切；WP4 之后它会少掉面板装配那一块 |
 | 按行数拆 `delegation.ts`（2595 行）、`turn-runner.ts`（2254 行） | 行数不等于耦合。WP1 之后如果出现自然的分界再说 |
@@ -312,7 +312,7 @@ WP6 随时可做（解环 D、E 的两项在 WP0 之后做）
   - Web UI 前端 `banners.ts` 的 custom 判断：浏览器端代码 import 不到 daemon。
 - 未做：
   - WP3b 的 `remoteHosts` 单例注入：方案自己标为可选，目前没有测试需要替换它，只有想整块裁掉远程主机时才值得做。
-  - `platform/webui` 不依赖 `config/load.ts`：AGENTS.md 明文接受这条依赖。
+  - `platform/webui` 不依赖 `config/load.ts`：`src/platform/README.md` 明文接受这条依赖。
 
 **验证**
 - 每批都派 cc 审代码，并用隔离网关做新旧对照实测。

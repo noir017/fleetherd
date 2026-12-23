@@ -29,6 +29,8 @@ export const SKILL_READERS: readonly SkillReaderSpec[] = Object.values(HARNESS_P
 /**
  * `def`'s harness's own instruction sources under `home`, or undefined for a harness with none known.
  * Paths are POSIX — every machine an agent runs on here is Linux or macOS.
+ * What the instruction editor may open on an agent's machine starts here and only here (security
+ * invariant 10).
  */
 export function harnessSources(def: InstructionsAgent, home: string): HarnessSources | undefined {
   const profile = HARNESS_PROFILES[def.harness];

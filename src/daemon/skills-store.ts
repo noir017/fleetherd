@@ -1015,7 +1015,10 @@ export interface PatchSkillInput {
   now?: number;
 }
 
-/** Replace SKILL.md, but only from the version the caller read with `show`. */
+/**
+ * Replace SKILL.md, but only from the version the caller read with `show`. Every write the
+ * gateway makes goes through this file: validated, version-checked, a commit (security invariant 8).
+ */
 export function patchSkill(input: PatchSkillInput, dir = configDir()): SkillRecord {
   const name = validateSkillName(input.name);
   requireActive(name, dir);

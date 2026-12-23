@@ -224,8 +224,9 @@ export class RemoteHosts {
    * token the agent holds, this daemon's socket, and the agent's directory and home, which is what
    * its relative and `~` paths mean (commands/reverse.ts resolvePathArg).
    *
-   * Public because it is the security boundary itself: the test drives it directly rather than
-   * asserting on the list it consults, which would stay green with the call removed.
+   * Public because it is the security boundary itself (security invariant 5): the test drives it
+   * directly rather than asserting on the list it consults, which would stay green with the call
+   * removed.
    *
    * Bare `mcp` is the exception to "spawned": served in this process when `serveMcpWith` was given
    * a server — after the same allowlist check, and with the same token on every call it makes.

@@ -49,6 +49,7 @@ export class SessionTokenRegistry {
    * are correct. Defense in depth — tokens are 122-bit random UUIDs and the socket is 0600 — but
    * cheap (the live-session set is small) and removes the foot-gun. Length is compared first
    * (timingSafeEqual requires equal length); leaking only the length is acceptable.
+   * Security invariant 2.
    */
   conversationFor(token: string): ConversationId | undefined {
     const probe = Buffer.from(token);

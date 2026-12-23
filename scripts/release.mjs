@@ -148,6 +148,7 @@ console.log(`release: ${pkg.version} → ${version} committed and tagged v${vers
 if (push) {
   run('git', ['push', 'origin', branch, `v${version}`], { inherit: true });
   console.log('release: pushed — release.yml will run the gates again and publish the Release');
+  console.log('release: step 1 of 3 — steps 2 (bump uniagent) and 3 (fleetherd update) are still to do: docs/releasing.md');
 } else {
   console.log(`release: not pushed. To publish:\n\n    git push origin ${branch} v${version}\n`);
 }

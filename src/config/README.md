@@ -18,9 +18,10 @@ it imports only `types.ts` and `legacy-name.ts`, never `platform/` or any other 
 
 ## The central design decision: a small user surface
 
-The config file has exactly five sections — `platforms`, `agents`, `routing`,
-`session`, `access` — plus the optional `display`, `stream`, `title`, `voice`, `hosts`,
-`podModels`, `review`, `delegation` and `workdir`. Everything else that
+The config file is built around five sections — `platforms`, `agents`, `routing`, `session`,
+`access` — and everything else in it is optional: `version`, `display`, `stream`, `title`, `voice`,
+`hosts`, `podModels`, `podPermissions`, `review`, `skills`, `delegation`, `mcp`, `workdir`,
+`workdirSort`, `locale` and `projectInstructions`. Everything else that
 *looks* like config (stream throttling, tool-bubble rendering, inbound merge windows,
 attachment limits, reaction emoji, the IPC socket) is **not** user-configurable. It lives
 in the frozen `EXPERIENCE` constant in `schema.ts` and is merged into every loaded
@@ -38,7 +39,9 @@ They were removed because nobody tuned them and exposing them only bloated the f
 
 **So before adding a config field, ask which side of that line it falls on.** A
 per-deployment decision (a credential, which agent answers where, who is allowed) goes
-in `ConfigSchema`. A tuning knob for the streaming experience goes in `EXPERIENCE`.
+in `ConfigSchema`. A tuning knob for the streaming experience goes in `EXPERIENCE`. A field in
+`ConfigSchema` also goes into `skill/references/config.md` and `docs/configuration.md` with its
+translation.
 
 `hosts` is on the user side for the same reason `voice` is: an address and a credential (an ssh
 destination, a key, a known_hosts file). The link's tuning — heartbeat, back-off, buffer cap,

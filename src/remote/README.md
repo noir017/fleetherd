@@ -7,7 +7,9 @@ in [remote/README.md](../../remote/README.md); the user docs in
 
 Imports nothing from the rest of the project. `daemon/remote-hosts.ts` builds the hosts from
 config and supplies what is the daemon's to decide (the namespace, the reverse-command bridge, the
-skill); the runtimes reach a host through `daemon/agent-common.ts`.
+skill); the runtimes reach a host through `daemon/agent-common.ts`. Only `daemon/` uses this module,
+with one exception: `commands/doctor.ts` takes its ssh argv, to check hosts the way the daemon will
+reach them.
 
 | File | Responsibility |
 |---|---|

@@ -586,7 +586,7 @@ const GUARDED: Route[] = [
   // Ending a session, as opposed to closing a pane. Guarded like everything else, and refused
   // outright when the operator configured no way to do it — see `terminal-sessions.ts`.
   { method: 'POST', path: '/api/terminal/end', run: endTerminal },
-  // ── The file window (platforms.<id>.files) ────────────────────────────────
+  // ── The file window (platforms.<id>.files), security invariant 9 ──────────
   // Listed as a group, and like the terminal's routes they answer 404 when the feature is off
   // (`filesOn`) — the table stays the complete list of what exists, the answer says whether this
   // deployment has it. Reads are GET with every parameter in the query string; writes are POST
@@ -602,7 +602,7 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/files/remove', run: filesRemove },
   { method: 'GET', path: '/api/files/bookmarks', run: filesBookmarks },
   { method: 'POST', path: '/api/files/bookmarks', run: filesBookmark },
-  // ── The instruction editor (platforms.<id>.instructions) ─────────────────
+  // ── The instruction editor (platforms.<id>.instructions), security invariant 10 ──
   // The settings page's list of instruction files, one agent's referenced files, and a read and a
   // write of one of them. 404 while the feature is off, like the file window. No route takes a free
   // path: a global file is a name, an agent's file is checked against what its harness references.
@@ -611,7 +611,8 @@ const GUARDED: Route[] = [
   { method: 'GET', path: '/api/instructions/read', run: instructionsRead },
   { method: 'POST', path: '/api/instructions/write', run: instructionsWrite },
   // Server-side plugin API routes: strictly namespaced under `/api/plugins/<id>/` behind
-  // GUARDED auth + same-origin checks, listed last so plugins can never shadow built-in routes.
+  // GUARDED auth + same-origin checks, listed last so plugins can never shadow built-in routes
+  // (security invariant 12).
   { method: 'GET', path: '/api/plugins/', prefix: true, run: pluginApi },
   { method: 'POST', path: '/api/plugins/', prefix: true, run: pluginApi },
 ];

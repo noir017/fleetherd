@@ -144,7 +144,7 @@ export interface HarnessSetup {
 /**
  * Harness seam: everything harness-specific in `daemon/` and `commands/` is funneled here.
  * Adding a harness also touches `src/core/harness-facts.ts`, `src/config/instructions.ts`, and
- * (when `reviewIsolation` is `'operator-args'`) `REVIEW_ARGS_HARNESSES` — see `AGENTS.md`.
+ * (when `reviewIsolation` is `'operator-args'`) `REVIEW_ARGS_HARNESSES` — see "Adding a harness" in `src/daemon/README.md`.
  */
 /** What a harness's own quota source answered. */
 export type QuotaReading =

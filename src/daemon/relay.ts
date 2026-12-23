@@ -84,6 +84,9 @@ export interface OpenedRelay {
 }
 
 /**
+ * A relay on a host adds no credential and decides nothing; what it changes is decided here (security
+ * invariant 5).
+ *
  * `tag`: the one an agent already running was given, by the gateway process before a restart — its
  * environment still names it, so the watcher is registered under it again rather than a new one.
  */

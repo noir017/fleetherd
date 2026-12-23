@@ -29,8 +29,8 @@ import path from 'node:path';
  * ── Where a notification may be sent ──────────────────────────────────────────────────────────
  * A subscription's endpoint is a URL the BROWSER chose, delivered to this server in a request body,
  * which this server then POSTs to. Left open, that is a way to make the gateway send requests
- * anywhere (security invariant 3 is the same concern for attachments). So an endpoint must be HTTPS
- * on one of the push services browsers actually use (PUSH_HOSTS) — anything else is refused at
+ * anywhere (security invariant 7, the outbound twin of invariant 3). So an endpoint must be HTTPS
+ * on one of the push services browsers actually use (PUSH_SERVICES) — anything else is refused at
  * subscribe time, and checked again before every send.
  */
 

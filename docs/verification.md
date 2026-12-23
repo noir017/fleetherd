@@ -7,16 +7,19 @@ below was run as written on a 4-vCPU Linux container; the times are from there (
 ## 1. Environment and prerequisites
 
 - **Node 22** (`engines` says `>=22`; CI pins 22) and `npm ci` once.
-- **Go**, a supported release (CI uses the current stable; `remote/go.mod` names only the oldest
-  language version): `npm run test:remote`, `npm run build` and
-  `src/remote/remote.integration.test.ts` need it. The integration test *skips itself* without Go.
+- **Go**, a supported release (CI uses the current stable, because the binaries in a release are built
+  by whatever Go builds them; `remote/go.mod` names only the oldest language version):
+  `npm run test:remote`, `npm run build`, `npm run release` and
+  `src/remote/remote.integration.test.ts` need it. The integration test *skips itself* without Go; the
+  build does not.
 - **Chromium for the E2E suite**: `npx playwright install chromium`, or set `PW_CDP_URL` (and,
   if the endpoint needs them, `PW_CDP_HEADERS` as a JSON object) to attach to a remote Chromium
   over CDP (`test/e2e/webui/fixtures.ts`). Run `npm run build:assets` first, as CI does.
 - **An enclosing agent's environment.** Inside an agent session the shell carries that agent's
   `FLEETHERD_*` / `TALKCODE_*` (turn token, sockets). `vitest.global-setup.ts` and the Playwright
   config drop them, so `npx vitest run …` and `npm run test:e2e` need nothing. Everything else you
-  start by hand needs them dropped, `test:remote` and `release` included:
+  start by hand needs them dropped, `test:remote` and `release` included — both names, because either
+  is read, and a `TALKCODE_REMOTE_SOCK` makes the CLI act as a host's agent:
 
   env $(env | grep -oE '^(FLEETHERD|TALKCODE)_[A-Z_]+' | sed 's/^/-u /') <command>
 
@@ -26,10 +29,12 @@ below was run as written on a 4-vCPU Linux container; the times are from there (
   `buildIsolatedEnv` / `buildConfigYaml`): a throwaway `HOME`, `FLEETHERD_CONFIG_FILE` pointing at
   a config in it, `FLEETHERD_NO_SKILL_LINK=1`, `FLEETHERD_NO_AGY_STATUSLINE=1`, a free port, and
   secrets as `${VAR}` in the config, never literal.
-- **What never runs locally**: `npm test` and `npm run test:coverage`. The full suite runs only in
-  CI (`ci.yml`). `npx vitest related <files> --run` is allowed, but on a hub file (`types.ts`,
-  `daemon/daemon.ts`, anything under `platform/webui/`) it selects most of the suite: name the
-  test files instead.
+- **A HOME per test file.** `vitest.setup.ts` gives each one its own: code under test makes
+  directories under the home it finds, and the suite runs on machines whose home is live.
+- **What never runs locally**: `npm test` and `npm run test:coverage`. The full suite is heavy on
+  shared containers and runs only in CI (`ci.yml`, `build.yml`). `npx vitest related <files> --run` is
+  allowed, but on a hub file (`types.ts`, `daemon/daemon.ts`, anything under `platform/webui/`) it
+  selects most of the suite: name the test files instead.
 - If your machine transparently routes `npm`/`npx` to a remote test runner, files those runs
   write (coverage, snapshots) stay remote, and tests that `skipIf` a local resource show as
   skipped. Turn the routing off for such runs.
@@ -69,7 +74,7 @@ npm run typecheck && npm run lint && \
 test -f dist/webui-assets/manifest.json && test -f dist/webui-assets/licenses.txt
 gh run list --workflow ci.yml --limit 3   # the full suite + coverage, on the pushed commit
 
-Then follow [Shipping](../AGENTS.md#shipping). Docs- and tests-only changes get no release.
+Then follow [releasing.md](releasing.md). Docs- and tests-only changes get no release.
 
 ## 3. Evidence
 
@@ -84,7 +89,30 @@ What counts as proof, and what only looks like it:
 | E2E | `N passed`; on failure, trace and screenshot under `test-results/webui-e2e/`, report under `playwright-report/webui-e2e/` | a spec that never reached your view; assert on what is on screen |
 | Running gateway | `fleetherd status` names the version; `fleetherd logs` shows `[handover] took back N of M`; log prefixes `[daemon]`, `[webui]`, `[schedule]` | checking before the update actually switched (it is detached and drains first) |
 
-Two pitfalls across all of them:
+### What to test, and where
+
+- **Worth a test**: pure functions in `core/`, the parsers and renderers in `platform/*-markdown.ts`,
+  the security guards (`attachment-io.ts` SSRF checks, `ipc/protocol.ts` validation,
+  `conversation-token-registry.ts`), and routing and gating decisions. A rule in
+  [security-invariants.md](security-invariants.md) needs a test that fails when it is broken.
+- **By hand**: Satori adapter plumbing and the live network paths. Contract tests hold what Lark, Slack
+  and Telegram depend on in their adapters (`platform/profiles/*.contract.test.ts`), but no test talks
+  to a chat service.
+- **The web UI's client** arrives with a test. `platform/webui/page.dom.*.test.ts` (sharing
+  `page.dom.test-helpers.ts`) runs the assembled bundle in jsdom — `webui/client/main.ts`, bundled the
+  way the asset build bundles it (`page.test-helpers.ts`) — and `webui/client/**/*.test.ts` tests one
+  feature or component. The whole `webui/client/` tree is under `client/tsconfig.json` and eslint.
+- **Isolation.** Most files run with `isolate: false` (the `unit` project in `vitest.config.ts`); a new
+  test that uses `vi.mock()` must be added to `ISOLATED_TESTS` there. Coverage runs switch `unit` back
+  to `isolate: true`; the config says why.
+- **Coverage thresholds** are enforced only where they earn their keep (`vitest.config.ts`):
+  `src/core/**`, and `daemon/attachment-io.ts` and `ipc/protocol.ts` for their guards. Pure-wiring
+  entry points (`cli.ts`, `types.ts`) are excluded.
+- **Lint rules** are discipline, not suggestions: no `any` outside tests and no unused variables
+  (`_`-prefix to opt out) are errors; `complexity ≤ 18` and `max-lines-per-function ≤ 140` are the
+  warnings the count above caps.
+
+Two pitfalls across all of the checks above:
 
 - **A pipe eats the exit code.** `npx vitest run … | tail` reports `tail`'s. Use
   `set -o pipefail` or read `${PIPESTATUS[0]}`.

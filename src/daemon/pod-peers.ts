@@ -55,7 +55,10 @@ export interface Peer {
 
 const HEADER = '# Written by the fleetherd gateway for the pod-to-pod ssh mesh (peer: in ~/.fleetherd/pod.yaml).\n# Rewritten on every gateway start and /reload — edit pod.yaml, not this.\n';
 
-/** The three files for pod `self`, from every pod in the mesh (`self` included or not). */
+/**
+ * The three files for pod `self`, from every pod in the mesh (`self` included or not). Only pods with
+ * a `peer:` of their own are in it, and only private addresses may log in (security invariant 5).
+ */
 export function peerFiles(self: string, peers: readonly Peer[]): { authorizedKeys: string; knownHosts: string; config: string } {
   const others = peers.filter((p) => p.id !== self);
   const authorizedKeys = others.map((p) => `from="${PRIVATE_SOURCES}" ${p.key} fleetherd-peer@${p.id}\n`).join('');
