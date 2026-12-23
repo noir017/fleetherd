@@ -1144,7 +1144,6 @@ function paintTopicList(rt: AppRuntime): void {
   rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
 }
 
-/** What the plugin API's `topics.open` and a tap on a row reach: a topic, or a draft's row. */
 function listView(rt: AppRuntime): ListView {
   return { topics: rt.state.topics, activeTopicId: rt.state.topic, onScreen: rt.readsService.onScreen(), now: Date.now() };
 }
@@ -1180,6 +1179,7 @@ function buildDecisionDeps(rt: AppRuntime): NonNullable<TranscriptDeps['decision
   };
 }
 
+/** What the plugin API's `topics.open` and a tap on a row reach: a topic, or a draft's row. */
 function openTopicOrDraft(rt: AppRuntime, id: string): void {
   if (id.startsWith(NEW_TOPIC_KEY_PREFIX)) openDraftRow(rt, id);
   else switchTopic(rt, id);
@@ -2247,13 +2247,12 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
 
 function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
   const { boot, icons, overlays, commands, keybindings, registry, shell, storage, state, codeView, api } = rt;
+  const codeBlocks = (root: Element): void => focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
   return {
     ...buildTopicPluginDeps(rt),
     history: {
       getIcons: () => icons.icon,
-      codeBlocks: (root) => {
-        focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
-      },
+      codeBlocks,
       openShot: (img) => {
         if (img instanceof HTMLImageElement) {
           void rt.commands.execute(READER_OPEN_IMAGE_COMMAND, {
@@ -2324,9 +2323,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       filesEnabled: Boolean(boot.files),
       api,
       codeView,
-      codeBlocks: (root) => {
-        focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
-      },
+      codeBlocks,
       overlays,
       topicAgents: () => topicAgentPlaces(rt),
       openTopicAt: (at) => openDraftTopicAt(rt, at),
@@ -2347,9 +2344,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       fetchFn: (input, init) => fetch(input, init),
       overlays,
       codeView,
-      codeBlocks: (root) => {
-        focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
-      },
+      codeBlocks,
     },
     status: {
       storage,
