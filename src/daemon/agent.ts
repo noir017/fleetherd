@@ -251,6 +251,12 @@ export interface FollowUpSink {
    * marker orphaned above both.
    */
   close(reason?: 'done' | 'stopped'): void | Promise<void>;
+  /**
+   * The agent is at work with no turn open and perhaps nothing to show: the conversation reads as
+   * running until the returned release is called. Held beside a burst's own and a turn's, so whichever
+   * ends last is what stops it. Undefined when there is nowhere to show it.
+   */
+  holdRunning?(): (() => void) | undefined;
 }
 
 /** Live context usage from the agent (ACP UsageUpdate: `used` / `size`). */
@@ -371,10 +377,13 @@ export interface AgentSession {
    * interrupts the SDK query whether or not a prompt is in flight (verified in 0.81.0,
    * acp-agent.js `cancel`, 2026-09-24).
    *
-   * False whenever no burst is rendering, including the stretch BETWEEN bursts where the agent is
-   * waiting on a background process: no model cycle is running then, so there is nothing a cancel
-   * could interrupt and saying otherwise would be untrue. Also false while a turn is running —
-   * that is `abort()`'s job, and the merger already routes `/stop` there.
+   * True as well before the first output, for as long as the conversation reads as running for it
+   * (FollowUpSink.holdRunning) or the harness says it is in a turn of its own (workingAlone).
+   *
+   * False otherwise, including the stretch BETWEEN bursts where the agent is waiting on a background
+   * process: no model cycle is running then, so there is nothing a cancel could interrupt and saying
+   * otherwise would be untrue. Also false while a turn is running — that is `abort()`'s job, and the
+   * merger already routes `/stop` there.
    *
    * Optional so a runtime with no out-of-turn output simply omits it; `/stop` then reports idle.
    */

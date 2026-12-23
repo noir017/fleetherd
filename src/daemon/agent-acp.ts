@@ -438,6 +438,9 @@ class AcpSession implements AgentSession {
   private wakeBy = 0;
   /** When the agent last sent anything (epoch ms), for workingAlone. */
   private heardAt = 0;
+  /** Ends holdRunning, while it holds; and what ends it by itself. */
+  private releaseRunning: (() => void) | undefined;
+  private cancelRunningLimit: (() => void) | undefined;
 
   /** Ends the line of a compaction still reported as running, if the agent goes away during it. */
   private cancelCompaction: (() => void) | undefined;
@@ -601,6 +604,7 @@ class AcpSession implements AgentSession {
     this.disposeRelay = undefined;
     this.cancelCompaction?.();
     void this.closeFollowUp('stopped');
+    this.letGoRunning();
     this.promptedYet = false;
     this.clearReplayFence();
     this.options.resetChild();
@@ -935,6 +939,7 @@ class AcpSession implements AgentSession {
     this.disposed = true;
     this.quota.dispose();
     this.cancelFollowUpQuiet?.();
+    this.cancelRunningLimit?.();
     this.disposeRelay?.();
     [this.proc, this.conn, this.active, this.pump, this.disposeRelay] = [undefined, undefined, undefined, undefined, undefined];
     return {
@@ -1186,6 +1191,40 @@ class AcpSession implements AgentSession {
     }, ms);
   }
 
+  /**
+   * Read as running while the agent works with no turn open, output or not: for as long as it says it
+   * runs a turn of its own, or, from one that never says so, while a task that ended is taken to wake it.
+   */
+  private holdRunning(): void {
+    this.releaseRunning ??= this.followUpSink?.holdRunning?.();
+    this.cancelRunningLimit?.();
+    this.cancelRunningLimit = undefined;
+    const left = this.tasks.inOwnTurn() ? this.ownTurnLeft() : TASK_WAKE_GRACE_MS;
+    if (!this.releaseRunning || left === Infinity) return;
+    this.cancelRunningLimit = this.clock.schedule(() => {
+      if (this.tasks.inOwnTurn() && this.ownTurnLeft() > 0) this.holdRunning();
+      else this.letGoRunning();
+    }, left);
+  }
+
+  private letGoRunning(): void {
+    this.cancelRunningLimit?.();
+    this.cancelRunningLimit = undefined;
+    this.releaseRunning?.();
+    this.releaseRunning = undefined;
+  }
+
+  /** The answer a task that ended was to bring is here, or a turn is; the agent's own turn goes on. */
+  private endWakeWait(): void {
+    if (!this.tasks.inOwnTurn()) this.letGoRunning();
+  }
+
+  /** How long the agent's own turn may still be silent before its end is taken for lost. */
+  private ownTurnLeft(): number {
+    if (this.turnTimeoutMs <= 0) return Infinity;
+    return this.heardAt + this.turnTimeoutMs * (1 + TOOL_SILENCE_FACTOR) - Date.now();
+  }
+
   private isWreckage(update: SessionUpdate): boolean {
     if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return false;
     if (this.turnState?.stopped) return false;
@@ -1196,6 +1235,7 @@ class AcpSession implements AgentSession {
   private async closeFollowUp(reason: 'done' | 'stopped' = 'done'): Promise<void> {
     this.cancelFollowUpQuiet?.();
     this.cancelFollowUpQuiet = undefined;
+    this.endWakeWait();
     const burst = this.followUpState;
     this.followUpState = undefined;
     if (this.burstRendering) console.log(`[acp] ${this.conversationId}: follow-up closed (${reason})`);
@@ -1290,8 +1330,17 @@ class AcpSession implements AgentSession {
       ev.kind === 'state' &&
       (ev.state === 'completed' || ev.state === 'failed') &&
       (this.tasks.isLive(ev.id) || this.tasks.endedAs(ev.id) === 'stopped');
-    if (!this.tasks.apply(ev, Date.now(), command)) return;
-    if (wakes && !this.turnState) this.wakeBy = Date.now() + TASK_WAKE_GRACE_MS;
+    const wasInOwnTurn = this.tasks.inOwnTurn();
+    const changed = this.tasks.apply(ev, Date.now(), command);
+    if (this.tasks.inOwnTurn() !== wasInOwnTurn) {
+      if (wasInOwnTurn) this.letGoRunning();
+      else this.holdRunning();
+    }
+    if (!changed) return;
+    if (wakes && !this.turnState) {
+      this.wakeBy = Date.now() + TASK_WAKE_GRACE_MS;
+      if (!this.tasks.reportsOwnTurns()) this.holdRunning();
+    }
     if (ev.kind === 'spawned') {
       console.log(`[acp] ${this.conversationId}: background task ${ev.id} (${ev.taskType}) started: ${JSON.stringify(ev.name)}`);
     } else if (ev.kind === 'state') {
@@ -1599,6 +1648,8 @@ class AcpSession implements AgentSession {
     const stopWatch = this.watchStop(state, handlers, watchdog.trigger);
 
     this.turnState = state;
+    // A task that ended while the turn before it was being sealed: this turn holds for itself.
+    this.endWakeWait();
     this.releaseTakeoverAsks?.();
     this.releaseTakeoverAsks = undefined;
     this.onTurnUpdate = (update) => {
@@ -1713,7 +1764,10 @@ class AcpSession implements AgentSession {
   }
 
   setFollowUpSink(sink: FollowUpSink): void {
+    const first = !this.followUpSink;
     this.followUpSink = sink;
+    // Taken back during a turn of its own (takeBack). Never at a later one, whose turn may have lost its end.
+    if (first && this.tasks.inOwnTurn()) this.holdRunning();
   }
 
   abort(): void {
@@ -1735,8 +1789,7 @@ class AcpSession implements AgentSession {
 
   /** Silent for longer than any turn may be, its end was lost: it must not hold the process for good. */
   workingAlone(): boolean {
-    if (this.turnState || !this.tasks.inOwnTurn()) return false;
-    return this.turnTimeoutMs <= 0 || Date.now() - this.heardAt < this.turnTimeoutMs * (1 + TOOL_SILENCE_FACTOR);
+    return !this.turnState && this.tasks.inOwnTurn() && this.ownTurnLeft() > 0;
   }
 
   supportsReconnect(): boolean {
@@ -1778,12 +1831,16 @@ class AcpSession implements AgentSession {
   }
 
   stopBackground(): boolean {
-    if (this.turnState || !this.burstRendering || !this.followUpState || !this.conn || !this.active) return false;
-    this.cancelledTools = new Set(this.followUpState.state.toolLedger.keys());
+    if (this.turnState || !this.conn || !this.active) return false;
+    if (!this.burstRendering && !this.releaseRunning && !this.workingAlone()) return false;
+    const burst = this.followUpState?.state;
+    if (burst) this.cancelledTools = new Set(burst.toolLedger.keys());
     console.log(`[acp] ${this.conversationId}: stopping background output on request`);
-    void this.conn.agent.notify('session/cancel', { sessionId: this.active.sessionId });
-    flushPendingTools(this.followUpState.state, false);
+    this.conn.agent.notify('session/cancel', { sessionId: this.active.sessionId }).catch(() => {});
+    if (burst) flushPendingTools(burst, false);
+    this.wakeBy = 0;
     void this.closeFollowUp('stopped');
+    this.letGoRunning();
     return true;
   }
 

@@ -178,7 +178,7 @@ platforms, already-sent messages also stay in the chat history).
 
 | Harness | `/rewind` & `/fork <N>` |
 |---|---|
-| `claude` | yes (`claude-agent-acp 0.81.0`) |
+| `claude` | yes (`claude-agent-acp` 0.81.2 and 0.119.2) |
 | `codex` | yes (`codex-acp 2.5.0`) |
 | `opencode`, `agy`, `gemini`, `dsh`, `custom` | not supported (refused with reason) |
 

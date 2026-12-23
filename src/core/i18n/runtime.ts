@@ -124,7 +124,7 @@ const en = {
   stopAckRunning: '⏹ Stopped. The reply above is as far as it got — the conversation is kept, so just send the next message.',
   stopAckCollecting: '⏹ Stopped before the turn started. Nothing reached the agent.',
   stopAckBackground:
-    '⏹ Stopped the background work. The update above is as far as it got — the conversation is kept, so just send the next message.',
+    '⏹ Stopped the background work. The conversation is kept, so just send the next message.',
   stopAckIdle: 'Nothing is running here.',
   stopAckQuestion: '⏹ Called off the question above. Nothing else was running.',
   stopAckVoice: '⏹ Called off the voice transcript — nothing was sent. Nothing else was running.',
@@ -255,7 +255,7 @@ const zhCN: DictOf<typeof en> = {
   stopAckRunning: '⏹ 已停止。上方的回复是目前的全部输出 — 对话记录已保留，直接发送下一条消息即可。',
   stopAckCollecting: '⏹ 在本轮开始前已停止。没有内容进入 Agent。',
   stopAckBackground:
-    '⏹ 已停止后台工作。上方的更新是目前的全部输出 — 对话记录已保留，直接发送下一条消息即可。',
+    '⏹ 已停止后台工作。对话记录已保留，直接发送下一条消息即可。',
   stopAckIdle: '当前没有运行中的任务。',
   stopAckQuestion: '⏹ 已取消上方的提问。没有其他正在运行的任务。',
   stopAckVoice: '⏹ 已取消语音转写 — 未发送任何内容。没有其他正在运行的任务。',

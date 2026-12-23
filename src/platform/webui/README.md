@@ -409,7 +409,7 @@ actually reads that column for:
 |---|---|---|
 | grey | nothing resident — history, or a topic that will have to resume from a session id | the absence of the two below |
 | dim blue | an agent child is up and idle | `WorkbenchHost.useLivenessLookup` |
-| blue, pulsing | the agent is working — a turn, or background work reporting in after one | `startTyping` / `stopTyping` (the daemon holds typing for both) |
+| blue, pulsing | the agent is working — a turn, or work it does by itself after one, from before its first word | `startTyping` / `stopTyping` (the daemon holds typing for both) |
 | amber, pulsing | a question is on screen and nothing moves until it is answered | a message in the room still carrying buttons, posted or re-armed since the operator last wrote |
 
 `asking` is derived HERE rather than asked of the daemon, because the room already holds the
@@ -1196,6 +1196,8 @@ never a permission prompt nobody asked for.
   trip, so the grace is what keeps the phone quiet about what was just read). A sub-agent's topic
   notifies only for a question of its own (`operatorStage`): its parent agent is told the rest. A
   result given while sub-agents below still run does not notify: their end wakes the topic again.
+  The same end notifies once (`notified`): an agent that works by itself and says nothing takes the
+  topic out of its stage and back, with nothing new to tell.
 - **What it says** (`noticeOf`): what is asked and in which topic as the title, the thing itself as the
   text. **No buttons**, and never one that allows a permission: a lock screen does not show a whole command.
 - **A tap reaches the page already open** through `createStatusNotifyBridge`'s `onGotoTopic`

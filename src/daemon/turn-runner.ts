@@ -669,8 +669,8 @@ interface RunningTurn {
  */
 export class TurnRunner {
   /**
-   * How many things are holding each conversation's typing indicator on right now: a turn, a
-   * burst of background output, or — for the moment one hands over to the other — both.
+   * How many things are holding each conversation's typing indicator on right now: a turn, a burst
+   * of background output, the agent at work on its own (FollowUpSink.holdRunning), or several at once.
    *
    * Counted because the two overlap and the indicator is a single switch. runTurn switches typing
    * on first, and only then does the runtime seal the previous burst, from inside the turn (see
@@ -1905,6 +1905,13 @@ export class TurnRunner {
             this.endHistoryTurn(turn?.id, { outcome: reason, at: this.clock.now() });
             return letGo(release);
           });
+      },
+      holdRunning: () => {
+        const target = this.deps.followUpTarget?.(conversationId);
+        const platform = target && this.platforms.get(target.platformId);
+        if (!platform) return undefined;
+        const release = this.holdTyping(conversationId, platform, target.address);
+        return () => void letGo(release);
       },
     };
   }

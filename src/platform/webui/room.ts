@@ -728,6 +728,8 @@ export class WebRoom {
   private readonly lastNews = new Map<string, number>();
   /** Notifications waiting out NOTIFY_GRACE_MS, by topic. */
   private readonly notifyTimers = new Map<string, NodeJS.Timeout>();
+  /** What each topic's last notification stood for: an agent that works by itself and says nothing ends nothing new. */
+  private readonly notified = new Map<string, string>();
   /**
    * The flags of the last topic list actually sent, so the poll can stay silent when nothing
    * moved. Not a cache of the list itself: everything else announces unconditionally, because a
@@ -1040,6 +1042,9 @@ export class WebRoom {
         const list = this.topicList();
         const now = list.find((x) => x.id === t.id);
         if (!now || !worthNotifying(now, list)) return;
+        const end = `${now.stage} ${now.outcome?.at} ${now.msgCount}`;
+        if (now.stage !== 'answer' && this.notified.get(now.id) === end) return;
+        this.notified.set(now.id, end);
         try {
           this.notifier?.({ topic: now.id, ...noticeOf(now, this.pendingAsk(this.rooms.get(now.id)), this.locale) });
         } catch (e) {

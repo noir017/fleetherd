@@ -369,7 +369,7 @@ agents:
 
 ## Claude Code（`claude`）
 
-网关通过适配器 claude-agent-acp 和 Claude Code 对话。网关自带一份给本机用；[远程主机](remote-hosts.md)上装的是哪一版，
+网关通过适配器 claude-agent-acp 和 Claude Code 对话。网关自带 0.119.2，给本机用；[远程主机](remote-hosts.md)上装的是哪一版，
 就用哪一版。新版适配器的几个默认行为变了，网关不替你改：
 
 - **新会话默认是 Auto 模式**（0.101.0 起）。没写 `permissions` 的智能体会进 Claude Code 自己的 Auto 模式，命令能不能跑由它

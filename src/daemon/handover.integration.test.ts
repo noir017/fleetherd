@@ -4,7 +4,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { parseConfig, type Config } from '../config/schema.js';
 import { remoteBinary } from '../remote/binaries.js';
 import { hasGo, localHosts, type LocalHosts } from '../remote/local-host.test-helpers.js';
+import type { PlatformAdapter } from '../platform/adapter.js';
 import { createAcpAgentFactory } from './agent-acp.js';
+import { ConversationStore } from './conversation-store.js';
+import { ConversationRegistry } from './conversation.js';
 import type { AgentFactory, AgentSession, AgentStreamHandlers, HandedOverAgent } from './agent.js';
 import type { PermissionAnswer } from '../types.js';
 import { remoteHosts, type HandedOverHost } from './remote-hosts.js';
@@ -91,11 +94,12 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       return;
     }
     // A turn the agent then runs by itself, as claude-agent-acp 0.119.2 says it.
-    if (words === 'OWN TURN') notify(sid, { sessionUpdate: 'async_task_spawned', asyncTaskId: 'autonomous-turn-1', name: 'Claude is working', taskType: 'turn', canStop: true });
+    if (/^OWN TURN/.test(words)) notify(sid, { sessionUpdate: 'async_task_spawned', asyncTaskId: 'autonomous-turn-1', name: 'Claude is working', taskType: 'turn', canStop: true });
     text(sid, 'pid=' + process.pid + ' ' + JSON.stringify(seen) + (words === 'LATER' ? ' later' : ''));
     send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
     // Something it finishes after its turn — while no gateway is there to hear it.
     if (words === 'LATER') setTimeout(() => text(sid, 'background done'), 1500);
+    if (words === 'OWN TURN, THEN DONE') setTimeout(() => notify(sid, { sessionUpdate: 'async_task_state_update', asyncTaskId: 'autonomous-turn-1', state: 'completed' }), 2000);
   }
 });
 `;
@@ -284,6 +288,61 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     const s2 = next.peek('conv#1')!;
     sessions.push(s2);
     expect([s2.runsOldDefinition?.(), s2.workingAlone?.(), s2.backgroundTasks?.()?.tasks]).toEqual([true, true, []]);
+  }, 60_000);
+
+  it('reads as running again under the next process while the agent is in a turn of its own, until it ends', async () => {
+    const cfg = config();
+    cfg.inbound = { ...cfg.inbound, mergeWindowMs: 1, maxMergeWindowMs: 1 };
+    const lanes = new ConversationStore(join(home, 'conversations.json'));
+    const registry = (factory: AgentFactory) => {
+      const typing: string[] = [];
+      const say = (on: string) => () => Promise.resolve(void (typing.at(-1) !== on && typing.push(on)));
+      const platform = {
+        capabilities: { thread: false, editMessage: true, maxMessageLength: 2000 },
+        measureRendered: (s: string) => s.length,
+        sendMessage: (address: unknown) => Promise.resolve({ address, messageId: 'm' }),
+        editMessage: () => Promise.resolve(),
+        addReaction: () => Promise.resolve(),
+        startTyping: say('on'),
+        stopTyping: say('off'),
+      } as unknown as PlatformAdapter;
+      const clock = {
+        now: () => Date.now(),
+        schedule: (fn: () => void, ms: number) => {
+          const t = setTimeout(fn, ms);
+          return () => clearTimeout(t);
+        },
+      };
+      return { typing, reg: new ConversationRegistry(cfg, new Map([['discord', platform]]), factory, clock, undefined, lanes) };
+    };
+    const until = async (cond: () => boolean): Promise<void> => {
+      for (let i = 0; i < 400 && !cond(); i++) await new Promise((r) => setTimeout(r, 20));
+      expect(cond()).toBe(true);
+    };
+    const id = 'discord#c1#';
+
+    const first = gateway(cfg);
+    const p1 = registry(first);
+    p1.reg.route({
+      conversation: { platform: 'discord', channel: 'c1', kind: 'direct', user: 'u1' },
+      messageId: 'm1',
+      content: 'OWN TURN, THEN DONE',
+      timestamp: 0,
+    });
+    await until(() => first.peek(id)?.workingAlone?.() === true);
+    const { handed, flushed } = p1.reg.handOver();
+    await flushed;
+    expect(handed.map((h) => h.conversationId)).toEqual([id]);
+    const hosts = await remoteHosts.handOverAll((h) => ({ child: (c) => h === 'h' && c === handed[0]!.agent.childId, cli: () => false }), 60_000);
+
+    const next = gateway(cfg, hosts);
+    const p2 = registry(next);
+    expect(p2.reg.takeBack(JSON.parse(JSON.stringify(handed)) as typeof handed)).toBe(1);
+    sessions.push(next.peek(id)!);
+    expect(p2.typing).toEqual(['on']);
+    await until(() => next.peek(id)?.workingAlone?.() === false);
+    expect(p2.typing).toEqual(['on', 'off']);
+    remoteHosts.endUntaken();
   }, 60_000);
 
   it('takes back an agent from a gateway that said nothing of folded prompts or of a turn of its own (3.105.0)', async () => {

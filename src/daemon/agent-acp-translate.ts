@@ -35,7 +35,7 @@ import { customOptionsOf, liveEffortName, liveModelName } from './agent-acp-opti
 
 /**
  * Result origins claude-agent-acp files as AUTONOMOUS — work the model did on its own rather than
- * for the prompt. A copy of the adapter's own AUTONOMOUS_RESULT_ORIGINS (0.81.2 dist/acp-agent.js),
+ * for the prompt. A copy of the adapter's own AUTONOMOUS_RESULT_ORIGINS (dist/result-end.js in 0.119.2),
  * kept in step with it deliberately: an origin the adapter treats as the user's own settles the
  * prompt normally, so listing more here would only arm a wait that the prompt's `stop` cancels.
  */
@@ -53,7 +53,7 @@ const AUTONOMOUS_RESULT_ORIGINS: ReadonlySet<string> = new Set([
  * else, including the ordinary end of a prompt's own cycle.
  *
  * ⚠️ HYRUM'S LAW: `_claude/origin` is claude-agent-acp's private extension, not ACP. Verified in
- * 0.81.2 (2026-09-29), where the result handler sends `usage_update` with
+ * 0.81.2 and 0.119.2, where the result handler sends `usage_update` with
  * `_meta: {"_claude/origin": message.origin}` whenever the SDK result carries an origin. If a
  * release stops sending it, this returns undefined and folded prompts fall back to the silence
  * watchdog — the behaviour before this existed, not a new failure.
@@ -669,7 +669,6 @@ export function translateUpdate(u: SessionUpdate, st: TurnState): void {
     // Sent once per session build (session/new, /load, /resume, /fork) and again on a mid-session
     // `commands_changed` — e.g. skills discovered as the agent moves into a subdirectory. Never on
     // prompt(). Each is a full list, so the upper layer just overwrites.
-    // Verified against @agentclientprotocol/claude-agent-acp dist/acp-agent.js, 2026-09-11.
     case 'available_commands_update': {
       const cmds = (u.availableCommands ?? []).map((c) => ({
         name: c.name,

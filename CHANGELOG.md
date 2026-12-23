@@ -20,6 +20,36 @@ All notable changes to this project are documented here. The format is based on
 - **`fleetherd iterate list` and `iterate show`** tell any agent how the iterations stand. The rest of
   `iterate` is how the three agents hand in their part; no command sets up, starts or changes one.
 
+## [3.108.0] - 2026-12-23
+
+### Changed
+
+- **The bundled Claude adapter is now `claude-agent-acp` 0.119.2 (from 0.81).** This is the one the
+  gateway uses on its own machine; a host keeps the one installed there, and both work. What changes
+  with it: new sessions start in Claude Code's Auto mode unless the agent has `permissions`. A session
+  over 200,000 tokens left idle for about 54 minutes is compacted by the adapter: that is on by
+  default, and `"idleCompaction": false` in Claude Code's own `settings.json` turns it off. After
+  each turn Claude Code sends one more request, to guess your next message. And a background Monitor
+  can no longer be stopped from the topic. See
+  [docs/agents.md](docs/agents.md#claude-code-claude).
+
+### Fixed
+
+- **A topic reads Running while its agent thinks about a background task that just ended.** When a
+  command or a subagent finishes after the turn, Claude goes on by itself, but the topic showed as idle
+  until its first word, as if it had stopped. It now shows as running from that moment, with **Stop**
+  there and working, and goes back to idle when the agent is done. With an older Claude adapter, which
+  does not say when it starts, that is until it answers, or for a minute at most. Chat platforms show
+  their typing indicator meanwhile. A device is not notified again when the agent had nothing to say.
+
+## [3.107.1] - 2026-12-23
+
+### Fixed
+
+- **A subagent whose start the gateway missed is known to run as soon as it runs a tool.** One started
+  under 3.104.0 or before and handed over by the updates since was on no list: from 3.107.0 it read
+  **Interrupted** while it worked, and the gateway could still end it as idle or hung.
+
 ## [3.107.0] - 2026-12-23
 
 ### Fixed

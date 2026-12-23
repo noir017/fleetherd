@@ -33,7 +33,7 @@ const STOP_ACK: Record<StopOutcome, string> = {
   running: '⏹ Stopped. The reply above is as far as it got — the conversation is kept, so just send the next message.',
   collecting: '⏹ Stopped before the turn started. Nothing reached the agent.',
   background:
-    '⏹ Stopped the background work. The update above is as far as it got — the conversation is kept, so just send the next message.',
+    '⏹ Stopped the background work. The conversation is kept, so just send the next message.',
   idle: 'Nothing is running here.',
 };
 

@@ -21,6 +21,7 @@
     - `satori-core`「warn 被调用 2 次」：12-09。
     - `agent-acp-pump.test.ts` 的 QUEUED_BEHIND 仍对着父进程的真计时器，改成用 `AcpFactoryOptions.clock`。
     - `history-record.test.ts`「records attachment names, never their contents」：本地跑偶发失败（`store.list({days:30})` 为空），CI 上还没出现过。**12-23 已修**：附件要先真查一次 DNS，固定等 80 ms 不够，改成等记录出现；6 个满载进程下旧写法 20 次挂 7 次，新写法 30 次全过。
+    - `schedule-service.test.ts`「readLog returns full log…」：12-23 在 3.108.0 的 tag 构建上红过一次，重跑转绿，本机 12 次全过。原因是产品代码：`shell-run.ts` 的 `runBashCommand` 调了 `log.end()` 就返回，没等文件写完，紧接着读日志会读到空文件，显示成「没有输出」。改成等写完再返回即可（S）。
 
     出处：2026-12-12 项目盘点（CI 失败日志）；acp-pump 这条原记在仓库外的旧 backlog。
 
@@ -90,13 +91,7 @@
 
 ## 依赖
 
-- [ ] **claude-agent-acp 0.81 → 0.118**（P2）：12-19 依赖升级时跳过，只用 `package.json` 的 `overrides` 把它钉死的 zod 4.6.5 抬到 4.6.7，修掉 GHSA-mrhx-c7xc-m3w5。没升的原因：
-  - 0.103.0 起深引用 `dist/` 会报 `ERR_PACKAGE_PATH_NOT_EXPORTED`。网关靠 `@agentclientprotocol/claude-agent-acp/dist/index.js` 找入口（`src/daemon/harness/claude.ts:16`），合约测试也直接引 `dist/acp-agent.js`、`goal-extension.js`、`session-failure-extension.js`、`async-tasks.js`。
-  - 0.82–0.90 就改了取消、折进自主循环的 prompt（#1233，网关为 #1145 做的绕行正对着它）、异步任务路由（#1249）、fork 和 steer。网关这一侧的测试是桩，测不到真适配器的这些行为。
-  - 升完要对一遍续跑的子代理：0.81 不上报它们的工具，网关只从 SendMessage 的结果认出续跑（`acp-native-subagents.ts` `resume`），重新加载后用子代理编号当卡片的键；新版会按最初那次调用的编号补上工具，两个键不一致就会多出一行。上游 PR #1684。
-  - 方向：先把入口和合约测试从 `dist/` 深引用改成包公开的入口，再分段升；每段在真 Claude Code 上手测取消、steer、后台任务、fork。升完删掉 `overrides` 里它那一条。
-
-  出处：12-19 依赖升级；变更日志 https://github.com/agentclientprotocol/claude-agent-acp/blob/main/CHANGELOG.md
+- [ ] **ACP SDK 0.29 → 2.15**（P2，S）：网关自己用的这份。`@agentclientprotocol/claude-agent-acp` 自带 2.15，两份并存、互不影响。要改的是 30 处 `from '@agentclientprotocol/sdk'`（分叉和用量字段搬去了 `/unstable`）和几处测试的内部路径。好处：读一条 20 MB 的消息从 2.1 秒降到 0.09 秒。
 - [ ] **删 #1145 的绕行**（P3，S）：等所有主机的 claude-agent-acp 都到 0.97 以上，删掉 `agent-acp-harness.ts` 的 `watchForFoldedPrompt` 和 `settlesFoldedPrompts`，连同测试。现在按适配器版本开关，新版不走它。
 - [ ] **satori 适配器链上的 file-type 中危**（P2）：`npm audit --omit=dev` 剩 19 个中危，全是 `@cordisjs/plugin-http` 0.6 带的 file-type 16（GHSA-5v7r-6r5c-r473，ASF 解析死循环），经 `@satorijs/core` 传到各适配器和 koishi。没修的原因：
   - 修复版要 `@cordisjs/plugin-http` 1.x，它要求 cordis 4（还是 rc）；已发布的 `@satorijs/core` 最新 4.6.1，仍要求 cordis 3 和 plugin-http ^0.6.3。

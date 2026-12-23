@@ -17,7 +17,8 @@ import { airMeta } from './air-meta.js';
  * for the false "hung". Showing them is what tells the user why the turn is slow.
  *
  * ── What else changes once a client asks ────────────────────────────────────────────────────────
- * Read from the 0.81.0 and 0.81.2 dist (identical for this extension) on 2026-10-06:
+ * Read from the 0.81.2 dist on 2026-10-06, and still so in 0.119.2 (which leaves out the record of the
+ * first retry after a 401 or 403, where Claude Code checks the sign-in again):
  * 1. A turn that fails on the provider, ends with no result, or loses its transport no longer
  *    REJECTS `session/prompt`. It resolves with `stopReason: "end_turn"` and puts the failure in
  *    `_meta`, so a client that asks and then does not look reports a failed turn as a success. The

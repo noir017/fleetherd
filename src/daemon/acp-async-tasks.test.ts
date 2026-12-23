@@ -3,8 +3,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { SessionUpdate, Stream } from '@agentclientprotocol/sdk';
-// The adapter's own runtime, so these shapes are what 0.81.0 sends and not a copy of them.
-import { AsyncTaskRuntime } from '@agentclientprotocol/claude-agent-acp/dist/async-tasks.js';
 import { BackgroundTaskBoard } from '../core/background-tasks.js';
 import {
   AsyncTaskRelay,
@@ -13,10 +11,25 @@ import {
   readAsyncTaskUpdate,
   relayAsyncTasks,
 } from './acp-async-tasks.js';
+import { adapterModule } from './claude-adapter.test-helpers.js';
 
 type Message = Stream['readable'] extends ReadableStream<infer M> ? M : never;
 
 const SESSION = 'sess-1';
+
+interface AsyncTaskRuntime {
+  taskStarted(message: unknown): Promise<void>;
+  taskProgress(message: unknown): Promise<void>;
+  taskNotification(message: unknown): Promise<void>;
+  claimStop(taskId: string): boolean;
+  taskStopped(taskId: string): Promise<void>;
+  autonomousTurnStarted(cause?: string): Promise<void>;
+  autonomousTurnEnded(state: string): Promise<void>;
+}
+// The adapter's own runtime, so these shapes are what it sends and not a copy of them.
+const { AsyncTaskRuntime } = await adapterModule<{
+  AsyncTaskRuntime: new (enabled: boolean, sessionId: string, publish: (n: unknown) => Promise<void>) => AsyncTaskRuntime;
+}>('async-tasks.js');
 
 /** What the SDK's session/update handler parses every notification with (acp.js SessionUpdateRouter). */
 async function sdkSchema(): Promise<{ zSessionNotification: { parse(v: unknown): { update: SessionUpdate } } }> {
@@ -27,7 +40,7 @@ async function sdkSchema(): Promise<{ zSessionNotification: { parse(v: unknown):
 /** Drive the installed adapter's AsyncTaskRuntime and collect what it publishes, as wire messages. */
 function adapter(): { runtime: AsyncTaskRuntime; sent: Message[] } {
   const sent: Message[] = [];
-  const runtime = new AsyncTaskRuntime(true, SESSION, async (notification: unknown) => {
+  const runtime = new AsyncTaskRuntime(true, SESSION, async (notification) => {
     sent.push({ jsonrpc: '2.0', method: 'session/update', params: notification } as Message);
   });
   return { runtime, sent };
@@ -45,9 +58,9 @@ describe('async_task_* from the installed claude-agent-acp, through the relay', 
       is_backgrounded: true,
       task_type: 'local_bash',
       output_file: '/tmp/claude-1000/proj/sess/tasks/bash-1.output',
-    } as never);
-    await runtime.taskProgress({ task_id: 'bash-1', summary: 'still sleeping', usage: { total_tokens: 10, tool_uses: 0, duration_ms: 5 } } as never);
-    await runtime.taskNotification({ task_id: 'bash-1', status: 'completed', summary: 'done' } as never);
+    });
+    await runtime.taskProgress({ task_id: 'bash-1', summary: 'still sleeping', usage: { total_tokens: 10, tool_uses: 0, duration_ms: 5 } });
+    await runtime.taskNotification({ task_id: 'bash-1', status: 'completed', summary: 'done' });
     expect(sent.map((m) => ((m as { params: { update: { sessionUpdate: string } } }).params.update.sessionUpdate))).toEqual([
       'async_task_spawned',
       'async_task_progress',
@@ -74,14 +87,45 @@ describe('async_task_* from the installed claude-agent-acp, through the relay', 
 
   it('reads the stop acknowledgement the adapter writes to a client without notices', async () => {
     const { runtime, sent } = adapter();
-    await runtime.taskStarted({ task_id: 'm-1', task_type: 'local_monitor', description: 'watch the log', is_backgrounded: true } as never);
-    expect(runtime.claimStop('m-1')).toBe(true);
-    await runtime.taskStopped('m-1');
+    await runtime.taskStarted({ task_id: 'b-1', tool_use_id: 'toolu_b', task_type: 'local_bash', description: 'watch the log', is_backgrounded: true });
+    expect(runtime.claimStop('b-1')).toBe(true);
+    await runtime.taskStopped('b-1');
     const updates = sent.map((m) => (m as { params: { update: SessionUpdate } }).params.update);
     const ack = updates.find((u) => u.sessionUpdate === 'agent_message_chunk');
     expect(ack).toBeDefined();
     expect(isStopAcknowledgement(ack!)).toBe(true);
     expect(updates.some((u) => (u as { sessionUpdate: string }).sessionUpdate === 'async_task_state_update')).toBe(true);
+  });
+
+  it('says a monitor cannot be stopped by task id (0.119.2; 0.81 stopped one), so no Stop is drawn for it', async () => {
+    const { runtime, sent } = adapter();
+    await runtime.taskStarted({ task_id: 'm-1', tool_use_id: 'toolu_m', task_type: 'local_monitor', description: 'watch the log', is_backgrounded: true });
+    expect(runtime.claimStop('m-1')).toBe(false);
+    const board = new BackgroundTaskBoard();
+    const relayed = new AsyncTaskRelay().inbound(sent[0]!) as { params: { update: SessionUpdate } };
+    board.apply(readAsyncTaskStamp(relayed.params.update)!, 1);
+    expect(board.view().tasks).toMatchObject([{ id: 'm-1', kind: 'monitor', stoppable: false }]);
+  });
+
+  it('files a turn the agent runs by itself as a task, which the board keeps out of sight', async () => {
+    const { runtime, sent } = adapter();
+    const board = new BackgroundTaskBoard();
+    const seen: boolean[] = [];
+    const read = (): void => {
+      for (const msg of sent.splice(0)) {
+        const relayed = new AsyncTaskRelay().inbound(msg) as { params: { update: SessionUpdate } };
+        expect(board.apply(readAsyncTaskStamp(relayed.params.update)!, 1)).toBe(false);
+      }
+      seen.push(board.inOwnTurn());
+      expect(board.view()).toEqual({ tasks: [], settled: [] });
+    };
+    await runtime.autonomousTurnStarted('A scheduled wakeup fired.');
+    read();
+    await runtime.autonomousTurnStarted('Another cause for the turn already open.');
+    read();
+    await runtime.autonomousTurnEnded('completed');
+    read();
+    expect(seen).toEqual([true, true, false]);
   });
 
   it('does not take an ordinary reply for the acknowledgement', () => {

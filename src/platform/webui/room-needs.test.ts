@@ -252,6 +252,28 @@ describe('WebRoom: push notifications', () => {
     expect(sent).toEqual([{ topic, title: 'Done · Untitled', body: 'All green' }]);
   });
 
+  it('do not repeat themselves when the agent works again by itself and says nothing; what it does say is news', () => {
+    vi.useFakeTimers();
+    const { room, topic, row } = rig();
+    const sent: TopicNotice[] = [];
+    room.useNotifier((n) => sent.push(n));
+    room.setActivity(topic, { outcome: { kind: 'done', at: Date.now() + 1, line: 'All green' } });
+    vi.advanceTimersByTime(3_000);
+    const unread = row(topic)?.msgCount;
+    room.setTyping(topic, true);
+    expect(row(topic)?.stage).toBe('working');
+    room.setTyping(topic, false);
+    vi.advanceTimersByTime(10_000);
+    expect([row(topic)?.stage, row(topic)?.msgCount]).toEqual(['review', unread]);
+    expect(sent).toHaveLength(1);
+
+    room.setTyping(topic, true);
+    room.post(topic, { own: false, html: 'And the docs are up.' }, 'And the docs are up.');
+    room.setTyping(topic, false);
+    vi.advanceTimersByTime(3_000);
+    expect(sent).toHaveLength(2);
+  });
+
   it('do not notify about what the operator read within the grace', () => {
     vi.useFakeTimers();
     const { room, topic } = rig();

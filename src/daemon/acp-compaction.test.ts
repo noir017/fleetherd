@@ -3,11 +3,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { SessionUpdate, Stream } from '@agentclientprotocol/sdk';
-import {
-  clientSupportsCompactionUpdates,
-  contextCompactionMetadataFromBoundary,
-  ContextCompactionLifecycle,
-} from '@agentclientprotocol/claude-agent-acp/dist/context-compaction.js';
 import type { AgentDef } from '../config/schema.js';
 import { HARNESSES } from '../config/schema.js';
 import { clientCapabilitiesFor } from './agent-acp-harness.js';
@@ -15,11 +10,22 @@ import { isReplayHeld, translateUpdate, type TurnState } from './agent-acp-trans
 import { compactionInbound, readCompactionStamp } from './acp-compaction.js';
 import { NativeSubagentRelay } from './acp-native-subagents.js';
 import { claudeCompactionTokens } from './harness/claude.js';
+import { adapterModule } from './claude-adapter.test-helpers.js';
 import type { ContextCompaction } from '../types.js';
 
 type Message = Stream['readable'] extends ReadableStream<infer M> ? M : never;
 
 const SESSION = 'sess-1';
+
+const { clientSupportsCompactionUpdates, contextCompactionMetadataFromBoundary, ContextCompactionLifecycle } = await adapterModule<{
+  clientSupportsCompactionUpdates(capabilities: unknown): boolean;
+  contextCompactionMetadataFromBoundary(metadata: unknown, by?: { idleCompaction?: boolean }): unknown;
+  ContextCompactionLifecycle: new (send: (n: { update: unknown }) => Promise<void>, opts: Record<string, unknown>) => {
+    start(id: string): Promise<void>;
+    finish(id: string, status: string, metadata?: unknown, boundary?: boolean): Promise<void>;
+  };
+}>('context-compaction.js');
+const { isAirClient } = await adapterModule<{ isAirClient(capabilities: unknown): boolean }>('air-extension.js');
 
 /** What the SDK's session/update handler parses every notification with (acp.js SessionUpdateRouter). */
 async function sdkSchema(): Promise<{ zSessionNotification: { parse(v: unknown): { update: SessionUpdate } } }> {
@@ -54,16 +60,25 @@ const def = (harness: AgentDef['harness']): AgentDef => ({ id: harness, harness,
 describe('compaction_update from the installed claude-agent-acp, through the relay', () => {
   it('is accepted by the SDK, and reads back with the numbers the adapter adds', async () => {
     const sent: unknown[] = [];
-    const lifecycle = new ContextCompactionLifecycle(async (n: { update: unknown }) => void sent.push(n.update), {
+    // The sizes go to an AIR client alone, which the gateway is.
+    const lifecycle = new ContextCompactionLifecycle(async (n) => void sent.push(n.update), {
       sessionId: SESSION,
       presentation: 'compaction_update',
+      airClient: isAirClient(clientCapabilitiesFor(def('claude'))),
     });
     await lifecycle.start('c1');
     await lifecycle.finish('c1', 'completed');
     await lifecycle.finish(
       'c1',
       'completed',
-      contextCompactionMetadataFromBoundary({ trigger: 'auto', pre_tokens: 369_089, post_tokens: 16_670, duration_ms: 99_470 } as never),
+      contextCompactionMetadataFromBoundary({ trigger: 'auto', pre_tokens: 369_089, post_tokens: 16_670, duration_ms: 99_470 }),
+      true
+    );
+    await lifecycle.start('c2');
+    await lifecycle.finish(
+      'c2',
+      'completed',
+      contextCompactionMetadataFromBoundary({ trigger: 'manual', pre_tokens: 260_022, post_tokens: 2533 }, { idleCompaction: true }),
       true
     );
     const { state, seen } = reader(claudeCompactionTokens);
@@ -72,6 +87,8 @@ describe('compaction_update from the installed claude-agent-acp, through the rel
       { id: 'c1', status: 'in_progress' },
       { id: 'c1', status: 'completed' },
       { id: 'c1', status: 'completed', tokens: { before: 369_089, after: 16_670, trigger: 'automatic' } },
+      { id: 'c2', status: 'in_progress' },
+      { id: 'c2', status: 'completed', tokens: { before: 260_022, after: 2533, trigger: 'idle' } },
     ]);
   });
 
@@ -134,26 +151,15 @@ describe('who is told the client takes compaction updates', () => {
   it('is claude and codex, in the shape the installed claude adapter looks for', () => {
     const told = HARNESSES.filter((h) => 'session' in clientCapabilitiesFor(def(h)));
     expect(told).toEqual(['claude', 'codex']);
-    expect(clientSupportsCompactionUpdates(clientCapabilitiesFor(def('claude')) as never)).toBe(true);
-    expect(clientSupportsCompactionUpdates(clientCapabilitiesFor(def('opencode')) as never)).toBe(false);
+    expect(clientSupportsCompactionUpdates(clientCapabilitiesFor(def('claude')))).toBe(true);
+    expect(clientSupportsCompactionUpdates(clientCapabilitiesFor(def('opencode')))).toBe(false);
   });
 });
 
 describe('claudeCompactionTokens', () => {
-  it('reads an idle compaction off 0.82.0 and later, where the sizes moved under `_meta.jetbrains.air`', async () => {
-    // Recorded from 0.119.2 on 2026-12-23, with CLAUDE_AGENT_ACP_IDLE_COMPACT_DELAY_MS.
-    const contextCompaction = { version: 1, trigger: 'idle', preTokens: 260_022, postTokens: 2533, durationMs: 52 };
-    const { state, seen } = reader(claudeCompactionTokens);
-    translateUpdate(
-      await received({
-        sessionUpdate: 'compaction_update',
-        compactionId: 'c1',
-        status: 'completed',
-        _meta: { jetbrains: { air: { version: 1, contextCompaction } } },
-      }),
-      state
-    );
-    expect(seen).toEqual([{ id: 'c1', status: 'completed', tokens: { before: 260_022, after: 2533, trigger: 'idle' } }]);
+  it('reads the sizes where 0.81 puts them, at the root of `_meta`: a host may still run that', () => {
+    const meta = { contextCompaction: { version: 1, trigger: 'automatic', preTokens: 369_089, postTokens: 16_670 } };
+    expect(claudeCompactionTokens(meta)).toEqual({ before: 369_089, after: 16_670, trigger: 'automatic' });
   });
 
   it('reads a /compact as one the person asked for, and nothing from anything else', () => {

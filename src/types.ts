@@ -1205,7 +1205,7 @@ export type BackgroundTaskKind = 'agent' | 'workflow' | 'command' | 'monitor' | 
 /** Who reported a topic's background tasks: its agent's harness, or the gateway's scheduled runs. */
 export type BackgroundTaskSource = 'agent' | 'schedule';
 
-/** claude-agent-acp's own task states (`AsyncTaskState`, 0.81.0 acp-subagents.d.ts). */
+/** claude-agent-acp's own task states (`AsyncTaskState`, its acp-subagents.d.ts). */
 export type BackgroundTaskState = 'running' | 'paused' | 'completed' | 'failed' | 'stopped';
 
 /**

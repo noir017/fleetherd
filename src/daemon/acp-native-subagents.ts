@@ -10,7 +10,7 @@ export const NATIVE_SUBAGENT_SESSIONS = 'nativeSubagentSessions';
 /** Where the relay leaves what it knows on the updates it passes on; read by `readSubagentStamp`. */
 const STAMP_KEY = 'fleetherd/subagent';
 
-/** How a subagent ended, as the adapter says it (`nativeSubagentState`, claude-agent-acp 0.81). */
+/** How a subagent ended, as the adapter says it (claude-agent-acp's `nativeSubagentState`). */
 export type SubagentEndState = 'completed' | 'failed' | 'cancelled' | 'disconnected';
 
 export interface SubagentStamp {
@@ -102,10 +102,7 @@ export class NativeSubagentRelay {
     // Announced already: the result says it a second time, to the card and to the board.
     if (agent && !this.announced.delete(agent.id)) return this.resume(sid, agent);
     if (!child) return undefined;
-    return {
-      ...(child.name ? { name: child.name } : {}),
-      ...(call ? { task: { kind: 'progress', id: agentOf(sid), toolCallId: call } as const } : {}),
-    };
+    return { ...(child.name ? { name: child.name } : {}), ...heardFrom(agentOf(sid), child, call) };
   }
 
   /** Remember an announced run. Says its start for the board, and for the card that an ended subagent is going again. */
@@ -206,6 +203,16 @@ export class NativeSubagentRelay {
     }
     return at;
   }
+}
+
+/**
+ * What an update from a subagent says for the board: which call started it, once that is known, and
+ * from then on that it is at work. The board counts one it has already once, and learns of one whose
+ * start it never heard: a gateway from before 3.105.0 handed such over.
+ */
+function heardFrom(id: string, run: SubagentRun, learned: string | undefined): Pick<SubagentStamp, 'task'> {
+  if (learned) return { task: { kind: 'progress', id, toolCallId: learned } };
+  return run.ended || !run.call ? {} : { task: startedTask(id, run.name, run.call) };
 }
 
 function startedTask(id: string, name: string | undefined, call: string | undefined): AsyncTaskEvent {

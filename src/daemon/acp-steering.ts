@@ -11,7 +11,7 @@ import type { SteerOutcome } from '../types.js';
  *
  * - `prompt` — send it as another `session/prompt`. claude-agent-acp advertises this as
  *   `agentCapabilities._meta.claudeCode.promptQueueing` and implements it by pushing the message onto
- *   the SDK's input stream (0.81 dist/acp-agent.js `prompt()`: `session.turnQueue.push(turn);
+ *   the SDK's input stream (dist/v1/acp-agent.js, and the same in 0.81: `session.turnQueue.push(turn);
  *   session.input.push(userMessage)`). Claude Code queues it at its default priority, `next`, and
  *   absorbs it at the next tool boundary: the command ran its full thirty seconds, the transcript
  *   recorded a `queued_command` attachment and `queue-operation remove, reason: "absorbed_mid_turn"`,
@@ -74,7 +74,7 @@ export function steeringModeOf(init: Pick<InitializeResponse, '_meta' | 'agentCa
  *
  * `idleBehavior: "promptRequired"` asks a harness that finds no turn running to hand the message back
  * (`{outcome: "promptRequired"}`) instead of starting a detached turn the gateway has no prompt for.
- * claude-agent-acp honours it (0.81 `parseSteerRequest`, which rejects any OTHER value as invalid
+ * claude-agent-acp honours it (`parseSteerRequest`, which rejects any OTHER value as invalid
  * params); codex-acp 2.2.1 ignores `_meta` and starts the turn anyway — read as `detached`.
  */
 export function steerParams(sessionId: string, prompt: ContentBlock[]): Record<string, unknown> {

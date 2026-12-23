@@ -1382,8 +1382,9 @@ for a card's placement, and a card is not `ref.lastRef` — it is not the reply.
   the only per-subagent end it sends, and the one that ends a background subagent's card when it
   finishes rather than when the turn does;
 - with the call that started it, for a foreground subagent — that call lasts as long as it does;
-- with the render, for any still open. claude-agent-acp 0.81 holds a turn open until the
-  background subagents it spawned are done (`Turn.deferredSettle`, `turnAwaitingSubagents`), so
+- with the render, for any still open. claude-agent-acp holds a turn open until the background
+  subagents it spawned are done (`Turn.deferredSettle`, `turnAwaitingSubagents`) unless the client
+  declares AIR `backgroundSubagents`, which the gateway does not, so
   their tools arrive inside the turn;
 - with a ✗ when the render is stopped or fails (`Render.abort`): the cards are not aborted there,
   so that ✗ still paints, and `finalize` stops them after its bounded settle.
@@ -1479,7 +1480,7 @@ mark is where the agent did compact, not where it will: a changed setting shows 
 total beside the meter stays the model's window, which is what the harness reports.
 
 **Background tasks** (`acp-async-tasks.ts`, `core/background-tasks.ts`). claude's profile also
-declares AIR `asyncTasks`, under which claude-agent-acp 0.81.0 publishes the life of the work Claude
+declares AIR `asyncTasks`, under which claude-agent-acp publishes the life of the work Claude
 Code leaves running — a background Bash, a Monitor, a workflow; never a subagent, which it leaves to
 the extension above — as `async_task_spawned` / `_progress` / `_state_update`, and accepts
 `_session/async_task/stop` for one task. The same relay pattern carries them: `relayAsyncTasks`
@@ -1502,7 +1503,9 @@ Declaring the capability also adds `_meta.air.asyncTasks.backgrounded` to the Ba
 - **Subagents of the harness's own.** `async_task_*` leaves them out (`isSubagentTask`), so the
   relay for them puts them on this board itself (`SubagentStamp.task`): kind `agent`, by agent id
   whichever run it is on, running from `subagent_spawned` or the SendMessage that resumed it until
-  its own end or the child's. Nothing may keep a second record of which subagents run. One still
+  its own end or the child's. Any tool of one not known to have ended says it runs, too (`heardFrom`):
+  a start missed once is made up for by the next sign of life. Nothing may keep a second record of
+  which subagents run. One still
   running also means the turn is neither a folded prompt (`watchForFoldedPrompt`) nor hung (the
   silence watchdog: a resumed one may report nothing until it ends); `/stop` is what ends such a
   turn early. What a `session/load` replays is not put on the board.
@@ -1661,13 +1664,24 @@ that posts a new one.
   Holds are counted per conversation because a turn and a burst overlap at both ends: `runTurn`
   switches typing on before the runtime seals the previous burst from inside it, and a finishing
   turn's cleanup can run after a new burst opened. Whoever lets go last switches it off.
-- **`/stop` reaches a burst, and only a rendering one.** `stopBackground()` sends `session/cancel`
-  with no prompt in flight — claude-agent-acp's `cancel()` interrupts the SDK query regardless
-  (verified live against 0.81.0: no further output, and the next turn answers normally). It marks
+- **So does the agent before its first word.** The session asks the sink for a hold of its own
+  (`FollowUpSink.holdRunning`), counted with the others, or a topic would read as idle while the
+  agent thinks. Newer claude adapters say when a turn of its own starts and ends (`inOwnTurn`), and
+  the hold is that turn, output or not. For one that never says so it starts when a background task
+  completes or fails with no turn running, and ends when the burst that answers it is sealed, a turn
+  starts, or `TASK_WAKE_GRACE_MS` is up — never by `backgroundActive()`, which can outlast the
+  answer. Once an agent has said so, the task alone starts nothing (`reportsOwnTurns`). `/stop` and
+  the child going away end either at once, `workingAlone()`'s limit one whose end was lost, and an
+  agent taken back after a restart gets it again with its first sink. A sub-agent topic's stage does
+  not read typing (`Delegation.stageOf`).
+- **`/stop` reaches a burst, or the agent while it reads as running without one.**
+  `stopBackground()` sends `session/cancel` with no prompt in flight — claude-agent-acp's `cancel()`
+  interrupts the SDK query regardless (verified live against 0.81.0 and 0.119.2: no further output,
+  and the next turn answers normally). It marks
   the burst's open tools ✗ and seals it at once, and records their ids as wreckage *without*
   setting `aborting`, which would stand until the next turn and drop every later background
-  report's tool bubbles. It answers false for a burst that only ever carried metadata and between
-  bursts, where no model cycle is running and claiming a stop would be untrue.
+  report's tool bubbles. It answers false for a burst that only ever carried metadata and otherwise
+  between bursts, where no model cycle is running and claiming a stop would be untrue.
 - **A burst is told the model and effort when it begins**, the same up-front report `runTurn`
   makes. Both arrive with `session/new` and are never re-sent unless they change, so without it a
   background report's footer fell back to config — which for the `claude` harness names no model.
