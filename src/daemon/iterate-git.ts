@@ -289,7 +289,7 @@ export class IterateCopies {
   private async settle(name: CopyName): Promise<void> {
     let ended: string[];
     try {
-      ended = await endRuns(this.o.ws, `${RUN_MARK}=${this.dir(name)}`, this.clean());
+      ended = await endRuns(this.o.ws, RUN_MARK, this.dir(name), this.clean());
     } catch (e) {
       throw new Error(`what was left running in ${this.dir(name)} could not be ended: ${e instanceof Error ? e.message : String(e)}`);
     }

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { AgentDef } from '../config/schema.js';
 import type { AgentChild } from './agent-common.js';
@@ -15,8 +16,9 @@ export function alive(pid: number): boolean {
   }
 }
 
-/** Kill everything started with `text` in its environment, for what a failed test would leave. */
+/** Kill everything started with `text`, a directory of the test's, in its environment, for what a failed test would leave. */
 export function killAllWith(text: string): void {
+  if (!text.includes(`${fs.realpathSync(os.tmpdir())}/`) && !text.includes(`${os.tmpdir()}/`)) throw new Error(`that may be in any process: ${JSON.stringify(text)}`);
   for (const pid of fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d) && Number(d) !== process.pid)) {
     try {
       if (fs.readFileSync(`/proc/${pid}/environ`, 'utf8').includes(text)) process.kill(Number(pid), 'SIGKILL');

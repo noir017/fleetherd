@@ -872,6 +872,14 @@ mark. The main agent's copy is only cleared of these when the iteration is delet
 own commands left behind a gateway that went away is ended by a mark of theirs, and spares the same
 tunnels and services (`endRuns`).
 
+The machine is only asked what there is; what of it is to end is decided in the gateway (`choose`). An
+older version did both in one script, and on a machine too busy to start a process a list came out
+empty, which a search finds in everything: it ended every orphan there was, other people's services with
+them (2026-12-23). So a target that is no copy of an iteration's is refused before anything is run, an
+answer that is not complete ends nothing and says so, more than fifty at once is taken for a mistake,
+and each process is asked again right before it is signalled: that it is the same one, and that its own
+environment has the whole mark. A child of a leftover that has neither the mark nor its `HOME` there is therefore left.
+
 **Who may do what** (security invariant 6). Start on the page is the yes for the three agents chosen
 there, whose topics are opened without the card. Whatever those propose waits on the card at any setting
 (`Delegation.underIteration`), no other conversation can write to them (`Delegation.child`,
