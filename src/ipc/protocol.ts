@@ -440,6 +440,7 @@ const IpcRequestSchema = z
   .strict();
 
 /**
+ * Security invariant 2: peer JSON enters only through here, never by a cast.
  * Validate one IPC request from the peer. On success returns a type-safe IpcRequest;
  * on failure returns an error with the offending path (for the server to reply { ok:false }).
  */

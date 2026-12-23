@@ -55,6 +55,8 @@ export function parseDestination(dest: string): { userHost: string; port?: numbe
 }
 
 /**
+ * Security invariant 5: do not loosen an option here.
+ *
  * The ssh argv for one connection. Everything that matters is pinned here rather than read from an
  * ssh config file (`-F none`): the gateway's own key and known_hosts, strict host key checking — a
  * changed host key fails the connection instead of being learned — and keepalives, so a dead route

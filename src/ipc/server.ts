@@ -137,6 +137,7 @@ export class IpcServer<TAddress = unknown> {
           });
           return;
         }
+        // Security invariant 2: the socket is the trust boundary, owner-only from the moment it exists.
         // Tighten umask before bind: the unix socket file is created at listen() time
         // under the current umask, and we only chmod 0600 afterwards — leaving a
         // world-accessible window in between. Setting umask to 0o077 makes the socket

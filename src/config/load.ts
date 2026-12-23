@@ -135,7 +135,7 @@ export function readConfig(): ReadConfig {
   // ${VAR} expansion: .env sidecar fills gaps in process.env first, then every string
   // in the tree is expanded. This happens on a load-time copy only — the raw file
   // (and anything setup/saveConfig touch) keeps the ${VAR} templates, so expanded
-  // secrets are never written back to disk.
+  // secrets are never written back to disk (security invariant 4).
   const delta = dotEnvDelta(configDir());
   const env: NodeJS.ProcessEnv = { ...process.env, ...delta.set };
   for (const key of delta.unset) delete env[key];

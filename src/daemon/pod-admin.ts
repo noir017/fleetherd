@@ -50,7 +50,10 @@ function knownHostsName(ssh: string): string {
   return port && port !== 22 ? `[${host}]:${port}` : host;
 }
 
-/** Add `hosts.<name>` and pin its host key. Throws a sentence for the agent when it cannot. */
+/**
+ * Add `hosts.<name>` and pin its host key, which the caller gives and this never fetches (security
+ * invariant 5). Throws a sentence for the agent when it cannot.
+ */
 export function addPod(name: string, ssh: string, hostKey: string, knownHostsFile = defaultKnownHostsFile()): void {
   if (!HOST_ID.test(name)) throw new Error(`"${name}" cannot name a host: 1-32 letters, digits, _ or -, starting with a letter or digit`);
   const dest = HostDefSchema.shape.ssh.safeParse(ssh);

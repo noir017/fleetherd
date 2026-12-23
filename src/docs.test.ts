@@ -17,29 +17,47 @@ const AGENTS_MAX_BYTES = 20 * 1024;
 /** Invariant number → the files whose guard must cite it. Put the comment beside the guard, not in the file header. */
 const GUARDS: Readonly<Record<number, readonly string[]>> = {
   1: ['src/daemon/agent-acp.ts', 'src/core/permission-levels.ts', 'src/core/settings.ts'],
-  2: [],
-  3: [],
-  4: ['src/daemon/settings-store.ts'],
-  5: ['src/daemon/skills-repo.ts'],
+  2: ['src/ipc/protocol.ts', 'src/ipc/server.ts', 'src/daemon/handover.ts', 'src/daemon/conversation-token-registry.ts'],
+  3: ['src/daemon/attachment-io.ts'],
+  4: ['src/config/load.ts', 'src/daemon/settings-store.ts'],
+  5: [
+    'src/remote/binaries.ts',
+    'src/daemon/remote-hosts.ts',
+    'src/daemon/pod-admin.ts',
+    'src/daemon/pod-peers.ts',
+    'src/daemon/relay.ts',
+    'src/daemon/skills-repo.ts',
+  ],
   6: ['src/daemon/delegation.ts'],
-  7: [],
+  7: ['src/platform/webui/webpush.ts'],
   8: [
+    'src/daemon/skills-store.ts',
     'src/daemon/review.ts',
     'src/daemon/review-run.ts',
     'src/daemon/harness/claude.ts',
     'src/daemon/harness/codex.ts',
     'src/daemon/harness/opencode.ts',
   ],
-  9: ['src/daemon/file-reach.ts', 'src/daemon/file-panel.ts'],
-  10: ['src/daemon/instructions-panel.ts'],
+  9: ['src/daemon/file-reach.ts', 'src/daemon/file-panel.ts', 'src/platform/webui/server.ts'],
+  10: ['src/daemon/instructions-panel.ts', 'src/daemon/harness/index.ts', 'src/platform/webui/server.ts'],
   11: [
     'src/daemon/external-mcp.ts',
+    'src/daemon/external-calls.ts',
     'src/daemon/delegation.ts',
     'src/daemon/daemon-reverse.ts',
     'src/daemon/schedule-service.ts',
     'src/ipc/external-tools.ts',
   ],
-  12: ['src/platform/webui/plugins/loader.ts', 'src/platform/webui/plugins/host.ts'],
+  12: ['src/platform/webui/plugins/loader.ts', 'src/platform/webui/plugins/host.ts', 'src/platform/webui/server.ts'],
+};
+
+/**
+ * Go guards without a citation yet, to be added the next time the helper changes anyway: touching a
+ * file under remote/ can replace the helper on every host, which stops the agents there.
+ */
+const WITH_NEXT_HELPER_CHANGE: Readonly<Record<string, number>> = {
+  'remote/relay.go': 5,
+  'remote/proc.go': 5,
 };
 
 function read(rel: string): string {
@@ -93,5 +111,10 @@ describe('security invariants', () => {
       }
     }
     expect(missing).toEqual([]);
+  });
+
+  it('list a Go guard as pending only until it cites its number', () => {
+    const cited = Object.entries(WITH_NEXT_HELPER_CHANGE).filter(([file, n]) => citedInvariants(read(file)).has(n));
+    expect(cited.map(([file]) => file), 'cited now: move these to GUARDS').toEqual([]);
   });
 });

@@ -191,6 +191,7 @@ const HandoverSchema = z.object({
     .optional(),
 });
 
+/** Owner-only, because it holds the agents' tokens: their one time on disk (security invariant 2). */
 export function writeHandover(dir: string, handover: Handover): void {
   const file = path.join(dir, HANDOVER_FILE);
   const tmp = `${file}.${process.pid}.tmp`;
@@ -201,7 +202,8 @@ export function writeHandover(dir: string, handover: Handover): void {
 
 /**
  * The handover the previous gateway process left, if there is a usable one — read once: the file is
- * gone afterwards whatever it held, so a later start never acts on it a second time.
+ * gone afterwards whatever it held, so a later start never acts on it a second time, and the tokens
+ * in it do not stay on disk (security invariant 2).
  */
 export function takeHandover(dir: string, ns: string, now = Date.now()): Handover | undefined {
   const file = path.join(dir, HANDOVER_FILE);

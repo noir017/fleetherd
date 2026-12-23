@@ -315,6 +315,8 @@ export class ExternalCalls {
   }
 
   /**
+   * Security invariant 11: ownership is the topic, and every refusal here reads the same.
+   *
    * The topic named `topic` that this caller may act from, or the refusal: either a coordination
    * topic it opened itself (`external-topics.json`), or a live topic bound to an agent listed in
    * `caller.agents` (a hosted web agent calling back into its own conversation).
