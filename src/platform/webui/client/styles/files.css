@@ -142,6 +142,8 @@
 .fh-row-more{flex:none;width:24px;height:20px;display:grid;place-items:center;padding:0;border:0;border-radius:3px;background:none;color:var(--fh-fg-dim);cursor:pointer}
 .fh-row-more:hover,.fh-row-more[aria-expanded="true"]{background:var(--fh-act-hover);color:var(--fh-fg-hi)}
 .fh-row-more .ic{width:15px;height:15px}
+/* The git letter keeps the row's edge; the button comes and goes beside it. */
+.fh-files-tree-wrap .fh-files-git{order:1}
 @media(hover:hover){
   .fh-row-more{opacity:0}
   .fh-tree-row:hover .fh-row-more,.fh-tree-row:focus-within .fh-row-more,.fh-favs-row:hover .fh-row-more,.fh-favs-row:focus-within .fh-row-more,.fh-row-more[aria-expanded="true"]{opacity:1}
