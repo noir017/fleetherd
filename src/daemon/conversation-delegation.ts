@@ -5,6 +5,7 @@ import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tWorkflows } from '../core/i18n/workflows.js';
 import type { SoloOutcome } from '../core/inbound-merger.js';
+import { effortChoiceText } from '../core/effort-menu.js';
 import { formatLaneTitle } from '../core/lane-title.js';
 import { matchModels } from '../core/model-menu.js';
 import { fallbackTitle } from '../core/title-namer.js';
@@ -52,6 +53,18 @@ export interface OpenTaskOptions {
   options?: Record<string, string>;
   /** A reply handed over with the task, as `task-send --forward` attaches one (the review loop's first review). */
   forward?: { heading: string; text: string };
+}
+
+/** How an iteration's agent starts its next piece of work (ConversationDelegation.renewTask). */
+export interface RenewTaskOptions {
+  platform: string;
+  address: ConversationAddress;
+  agentId: string;
+  cwd: string;
+  /** The topic's name, when it has none on record. */
+  title: string;
+  model?: string;
+  effort?: string;
 }
 
 /** What a session of an agent offers — its models and its own settings — or why it could not be asked. */
@@ -355,6 +368,48 @@ export class ConversationDelegation {
     // Recorded, unlike a schedule's (re-applied every run): this topic has no next run to apply it at.
     // Settings need no record: the agent keeps them across a reload itself (AgentSession.setOption).
     if (opts.model) this.ctx.store?.setConversationChoice?.(key, opts.agentId, 'model', opts.model);
+  }
+
+  /**
+   * Begin again in a topic an iteration owns: nothing kept of the last piece of work but the topic
+   * and its name, and the agent, directory, model and effort as asked. Each is applied or this
+   * throws; a session that quietly ran on something else would be a different agent's work.
+   */
+  async renewTask(key: ConversationId, o: RenewTaskOptions): Promise<void> {
+    const { store } = this.ctx;
+    if (!findAgent(this.ctx.config, o.agentId)) throw new Error(`no agent "${o.agentId}" is configured`);
+    if (this.turns.draining) throw new Error('the gateway is restarting');
+    const bound = this.ctx.boundAgentOf(key);
+    const title = store?.conversationTitle(key) ?? o.title;
+    const pinned = store?.titlePinned(key);
+    // Before the reset, which keeps a conversation's choices for a person's `/new`.
+    this.forgetChoices(key, bound);
+    this.ctx.resetConversation(key);
+    const state = this.ctx.ensureState(key, o.platform, o.agentId, { fresh: true, opener: 'an iteration' });
+    if (state.agentId !== o.agentId) this.ctx.rebind(key, state, o.agentId, o.platform, o.address, false);
+    // The reset took the name with it, and the next turn would have a model find another.
+    store?.setConversationTitle(key, o.agentId, title, pinned);
+    const moved = this.controls.setWorkdir(key, o.agentId, o.cwd);
+    if (moved.kind === 'missing') throw new Error(`no directory ${o.cwd} on the machine "${o.agentId}" runs on`);
+    if (moved.kind === 'failed') throw new Error(moved.reason);
+    this.ctx.platforms.get(o.platform)?.workbench?.refreshWorkdir(o.address);
+    if (o.model) {
+      const why = await this.applyScheduledModel(key, o.platform, o.agentId, o.model);
+      if (why) throw new Error(why);
+      store?.setConversationChoice(key, o.agentId, 'model', o.model);
+    }
+    if (o.effort) {
+      const set = await this.controls.applyEffortChoice(key, o.agentId, o.effort);
+      if (set.kind !== 'applied') throw new Error(`effort "${o.effort}" on "${o.agentId}": ${effortChoiceText(set, localeOf(this.ctx.config))}`);
+    }
+  }
+
+  private forgetChoices(key: ConversationId, agentId: string | undefined): void {
+    const state = this.ctx.conversations.get(key);
+    if (state) state.modelOverride = undefined;
+    if (!agentId) return;
+    this.ctx.store?.setConversationChoice(key, agentId, 'model', undefined);
+    this.ctx.store?.setConversationChoice(key, agentId, 'effort', undefined);
   }
 
   /**

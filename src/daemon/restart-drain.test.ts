@@ -261,12 +261,16 @@ describe('while the gateway waits to restart', () => {
     const spawn = (id: string, taskType: string, command?: string): void =>
       void board.apply({ kind: 'spawned', id, name: id, taskType, description: id, canStop: true }, 0, command);
 
+    const key = r.reg.conversationAt('discord', { channel: 'bg' })!.key;
+    expect(r.reg.backgroundOf(key)).toBeUndefined();
     spawn('server', 'shell', 'npm run dev');
     spawn('watch', 'monitor');
     expect(r.reg.turnsInProgress()).toBe(0);
+    expect(r.reg.backgroundOf(key)).toBe('left');
 
     spawn('timer', 'shell', 'sleep 40 && echo done');
     expect(r.reg.turnsInProgress()).toBe(1);
+    expect(r.reg.backgroundOf(key)).toBe('awaited');
     board.apply({ kind: 'state', id: 'timer', state: 'completed' }, 1);
     expect(r.reg.turnsInProgress()).toBe(0);
 

@@ -38,7 +38,7 @@ import type {
   WorkdirBrowseResult,
   WorkdirCreateResult,
 } from '../platform/workbench.js';
-import type { AgentCatalog, AgentHandoffAction, AgentStatus, ConversationId, InboundMessage, TopicActivity } from '../types.js';
+import type { AgentCatalog, AgentHandoffAction, AgentStatus, ConversationId, InboundMessage, QuotaPool, TopicActivity } from '../types.js';
 import type { AgentFactory, AgentSession, QuotaReadout } from './agent.js';
 import { resolveAgentCwd, resolveConversationCwd } from './agent-common.js';
 import { isDirectory } from './workdir-scan.js';
@@ -58,6 +58,7 @@ import {
   type AgentLists,
   ConversationDelegation,
   type OpenTaskOptions,
+  type RenewTaskOptions,
   type Resolved,
   type ScheduledConversationOptions,
   type TaskChoice,
@@ -640,6 +641,17 @@ export class ConversationRegistry {
     return this.agents.peek(key)?.backgroundTasks?.()?.tasks.length ?? 0;
   }
 
+  /** Background work of its own still going here: something it waits for (BackgroundTask.holds), or only something it left running. */
+  backgroundOf(key: ConversationId): 'awaited' | 'left' | undefined {
+    const tasks = this.agents.peek(key)?.backgroundTasks?.()?.tasks ?? [];
+    return tasks.some((t) => t.holds) ? 'awaited' : tasks.length > 0 ? 'left' : undefined;
+  }
+
+  /** The agent is putting output out with no turn running, or about to: background work of its own woke it. */
+  backgroundActive(key: ConversationId): boolean {
+    return this.agents.peek(key)?.backgroundActive?.() === true;
+  }
+
   progressOf(id: ConversationId): LiveTurn | undefined {
     return this.progress.progressOf(id);
   }
@@ -1199,6 +1211,22 @@ export class ConversationRegistry {
 
   openTask(opts: OpenTaskOptions): Promise<{ key: ConversationId; address: ConversationAddress; title: string }> {
     return this.delegation.openTask(opts);
+  }
+
+  renewTask(key: ConversationId, opts: RenewTaskOptions): Promise<void> {
+    return this.delegation.renewTask(key, opts);
+  }
+
+  /** Whether the bound agent still has the session its last turn ran in: without one it knows nothing of what it was told. */
+  hasSession(key: ConversationId): boolean {
+    const agent = this.boundAgentOf(key);
+    return agent !== undefined && this.store?.agentSession(key, agent) !== undefined;
+  }
+
+  /** What is left of `agentId`'s quota, as this conversation would be shown it. */
+  quotaOf(key: ConversationId, agentId: string): QuotaPool[] | undefined {
+    const def = findAgent(this.config, agentId);
+    return def ? this.agents.quota?.view(def, key, this.clock.now()) : undefined;
   }
 
   handTo(

@@ -143,6 +143,8 @@ export interface ConversationHooks {
   /** The agent's own background tasks here have all ended (a sub-agent's held end may be news now). */
   onBackgroundSettled?(id: ConversationId): void;
   onPersonWords?(id: ConversationId, words: PersonWords): void;
+  /** `/new` or `/clear` was typed and is done. True: this conversation's directory is not the person's to pick, so no menu asks. */
+  onContextCleared?(id: ConversationId): boolean;
   onCooldownOver?(agentId: string): void;
 }
 

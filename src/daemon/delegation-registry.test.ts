@@ -175,6 +175,12 @@ function rig(
           if (model === opts.modelFailure) throw new Error('the harness refused this model');
           return model;
         },
+        effortSelector: () => (started ? { current: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] } : undefined),
+        setEffort: async (level: string) => {
+          events.push(`effort:${level}`);
+          return level;
+        },
+        conversationId,
         ...(opts.steer ? { steer: async () => 'joined' as const } : {}),
       } as unknown as AgentSession;
     },
@@ -551,6 +557,56 @@ describe('a sub-agent’s topic (openTask, handTo)', () => {
     expect(r.sent.filter((m) => m.kind === 'dispatch').at(-1)).toEqual({ to: 'main/new1', text: loopHeader, kind: 'dispatch' });
     expect(r.prompts.at(-1)!.prompt).toBe(`${heading}\n\nRename the flag.`);
     await expect(r.registry.handTo(opened.key, 'web', opened.address, '', loopHeader)).rejects.toThrow(/nothing to send/);
+  });
+});
+
+describe('an iteration’s topic (renewTask)', () => {
+  const address = { channel: 'main', thread: 'tt' };
+  const key = 'web#main#tt';
+  const other = join(storeDir, 'copy');
+  mkdirSync(other);
+
+  it('begins again: no session, the agent, directory, model and effort as asked, and the name kept', async () => {
+    const store = new ConversationStore(join(storeDir, 'renew.json'));
+    const r = rig({ store });
+    live = r.registry;
+    r.registry.route(inbound('hello'));
+    await vi.waitFor(() => expect(r.registry.activityOf(key)?.outcome?.kind).toBe('done'), WAIT);
+    store.setAgentSession(key, 'cc', 'old-session');
+    store.setConversationTitle(key, 'cc', 'Named by the person', true);
+    store.setConversationChoice(key, 'cc', 'model', 'left-over');
+    r.registry.setModelOverride(key, 'left-over');
+    expect(r.registry.hasSession(key)).toBe(true);
+
+    await r.registry.renewTask(key, { platform: 'web', address, agentId: 'oc', cwd: other, title: 'Work', model: 'fast-model', effort: 'high' });
+    expect(r.registry.boundAgentOf(key)).toBe('oc');
+    expect(r.registry.hasSession(key)).toBe(false);
+    expect(r.registry.workdirOf(key)).toBe(other);
+    expect(r.models).toEqual([{ conversation: key, model: 'fast-model' }]);
+    expect(r.events.slice(-2)).toEqual(['model:fast-model', 'effort:high']);
+    expect(store.conversationTitle(key)).toBe('Named by the person');
+    expect(store.titlePinned(key)).toBe(true);
+    // Nothing is said about the change: the person chose these agents, and the topic is not theirs to hear it in.
+    expect(r.sent.filter((m) => m.text.startsWith('▸'))).toEqual([]);
+
+    // The next one names neither: what the last one ran on does not stay.
+    await r.registry.renewTask(key, { platform: 'web', address, agentId: 'oc', cwd: other, title: 'Work' });
+    expect(store.conversationChoice(key, 'oc', 'model')).toBeUndefined();
+    expect(store.conversationChoice(key, 'oc', 'effort')).toBeUndefined();
+    expect(store.conversationTitle(key)).toBe('Named by the person');
+  });
+
+  it('fails rather than running on something else', async () => {
+    const store = new ConversationStore(join(storeDir, 'renew-fail.json'));
+    const r = rig({ store, modelFailure: 'fast-model' });
+    live = r.registry;
+    const with_ = (over: object) => r.registry.renewTask(key, { platform: 'web', address, agentId: 'cc', cwd: other, title: 'Work', ...over });
+    await expect(with_({ model: 'fast-model' })).rejects.toThrow('the harness refused this model');
+    await expect(with_({ effort: 'extreme' })).rejects.toThrow('effort "extreme" on "cc"');
+    await expect(with_({ agentId: 'gone' })).rejects.toThrow('no agent "gone"');
+    await expect(with_({ cwd: join(storeDir, 'nowhere') })).rejects.toThrow('no directory');
+    expect(store.conversationTitle(key)).toBe('Work');
+    expect(r.prompts).toEqual([]);
   });
 });
 
