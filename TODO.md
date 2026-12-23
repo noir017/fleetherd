@@ -15,9 +15,9 @@
   - [x] `daemon.ts`：已拆为 `daemon.ts`（1,005 行）、`daemon-menus.ts`（8 类待答菜单与按钮回调）、`daemon-reverse.ts`（反向命令分发），共享视图在 `daemon-context.ts`
 - [ ] **Phase 3**：消除高负载下异步测试时序 flake；4.0 大版本移除 `legacy-name` 兼容层
   - [ ] **时序 flake 清单**（P1）：先用 `retry` 隔离，再逐个改成注入时钟或条件等待。
-    - `telegram-start-retry.contract.test.ts`「drops the rejected getMe」20s 超时：12-08、12-10、12-11 都出现过，12-11 Build 终红。
+    - `telegram-start-retry.contract.test.ts`「drops the rejected getMe」20s 超时：12-08、12-10、12-11 都出现过，12-11 Build 终红。**12-23 已修**，见下。
     - `remote.integration.test.ts`「retires the old daemon」：12-02、12-08 重跑后转绿，11-28 有一次终红。
-    - `ask-timeout.test.ts` 四个用例：失败的 run 共 26 个（14 次终红 + 12 次重跑前首次失败），其中 23 个在 build.yml。
+    - `ask-timeout.test.ts` 四个用例：失败的 run 共 26 个（14 次终红 + 12 次重跑前首次失败），其中 23 个在 build.yml。**12-23 已修**，见下。
     - `satori-core`「warn 被调用 2 次」：12-09。
     - `agent-acp-pump.test.ts` 的 QUEUED_BEHIND 仍对着父进程的真计时器，改成用 `AcpFactoryOptions.clock`。
     - `history-record.test.ts`「records attachment names, never their contents」：本地跑偶发失败（`store.list({days:30})` 为空），CI 上还没出现过。
@@ -30,7 +30,11 @@
     - remote.integration 和 satori-core 没再出现。
     - QUEUED_BEHIND 用例（`agent-acp-pump.test.ts:1262`）的 `rig()` 仍然没有传 clock。
     - history-record 是新补的一条，12-19 本地单跑能通过。
-    - 新增 `page.dom.bgtasks.test.ts`「draws a scheduled run as one row…」：`NOW` 取文件加载时的 `Date.now()`，任务开始于 `NOW - 65s`，断言要 `1m 0\ds`，文件跑过约 5 s 才到这条就挂。12-19 依赖升级时在负载高的执行节点上挂过一次（`1m 10s`），重跑两次通过。改法同上：注入时钟，或者用假计时器。
+    - 新增 `page.dom.bgtasks.test.ts`「draws a scheduled run as one row…」：`NOW` 取文件加载时的 `Date.now()`，任务开始于 `NOW - 65s`，断言要 `1m 0\ds`，文件跑过约 5 s 才到这条就挂。12-19 依赖升级时在负载高的执行节点上挂过一次（`1m 10s`），重跑两次通过。12-23 main 51a8810e 的 Build 之后**已修**：页面的时钟固定在 `NOW`，断言写死 `1m 05s`。
+
+    12-23 修掉的，根因都已复现：
+    - ask-timeout、telegram-start-retry、`permission-ask.test.ts` 两条是同一个根因：`delegation-registry.test.ts` 有几条用例的回合永不结束，留下 5 毫秒一次的循环；`unit` 项目不隔离文件，同一个 worker 里后面的文件把假时钟快进 30 分钟，就要逐个触发 36 万次。`vitest.setup.ts` 现在在每个文件结束时收掉它留下的计时器。
+    - `schedule-ipc.test.ts`「is refused outside a scheduled run, and in a person's turn」：断言抢在 socket 往返前面，改成等待。
   - [ ] **4.0 移除兼容层的时间**（P2，需你定）：`src/legacy-name.ts`、`remote/legacy.go`、`src/history/import-webui.ts` 到 3.86.0 仍在（12-19：3.95.0 也还在）。出处：[docs/legacy-name.md](docs/legacy-name.md)
 - [ ] **重新评估「不按行数拆」**（P2，需你定）：`docs/refactor-plan-decoupling.md` §5 定的是不按行数拆 delegation/turn-runner，要拍板的是：
   - 要不要加文件行数棘轮：仿 `src/harness-seam.test.ts`，允许名单记下当前行数，只许变小。

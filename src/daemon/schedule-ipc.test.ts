@@ -971,7 +971,8 @@ describe('schedule fail over IPC', () => {
     const after = await r.callFrom(WEB_KEY, { kind: 'schedule-fail', reason: 'nothing to report' });
     expect(after).toMatchObject({ ok: false, error: expect.stringMatching(/^no scheduled run is going on in this conversation/) });
     await r.inbound(WEB, 'and now?');
-    expect(inPersonTurn).toMatchObject({ ok: false, error: expect.stringMatching(/^no scheduled run is going on/) });
+    // `inbound` returns once the turn has begun; the call it makes over the socket is still out.
+    await vi.waitFor(() => expect(inPersonTurn).toMatchObject({ ok: false, error: expect.stringMatching(/^no scheduled run is going on/) }), WAIT);
   });
 });
 

@@ -9,7 +9,10 @@ name: Image
 # arm64 image under QEMU there would be slow; each architecture builds on its own native runner.
 #
 # The image installs the Release tarball, not this checkout (docker/Dockerfile says why), so the
-# only things taken from the repository are the Dockerfile and its comments.
+# only things taken from the repository are the Dockerfile and scripts/latest-gate.mjs.
+#
+# `X.Y.Z` is published as soon as it is built. `latest`, which deployments pull, moves only once CI
+# and the browser tests are green on the released commit (docs/releasing.md).
 
 on:
   workflow_call:
@@ -23,6 +26,12 @@ on:
       version:
         description: 'Released version to build (X.Y.Z)'
         required: true
+      force_latest:
+        description: 'Move :latest without waiting for CI and E2E (newest Release only)'
+        type: boolean
+        default: false
+      reason:
+        description: 'Why :latest is forced (required with force_latest)'
 
 env:
   REGISTRY: ghcr.io
@@ -30,6 +39,7 @@ env:
 permissions:
   contents: read
   packages: write
+  actions: read # promote reads the CI and E2E runs
 
 jobs:
   resolve:
@@ -39,6 +49,16 @@ jobs:
       sha256: ${{ steps.sums.outputs.sha256 }}
       latest: ${{ steps.sums.outputs.latest }}
     steps:
+      - name: A forced latest needs a reason
+        if: inputs.force_latest
+        env:
+          REASON: ${{ inputs.reason }}
+        run: |
+          if ! [[ "${REASON}" =~ [^[:space:]] ]]; then
+            echo "::error::force_latest skips CI and E2E, so it needs a reason: -f reason='why'"
+            exit 1
+          fi
+
       # The checksum is read from the Release's SHA256SUMS, never computed from a download: a
       # tarball swapped in transit would match a hash taken of itself.
       - name: Read SHA256SUMS
@@ -46,6 +66,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          FORCE: ${{ inputs.force_latest }}
         run: |
           gh release download "v${VERSION}" --repo "${GITHUB_REPOSITORY}" --pattern SHA256SUMS --dir .
           sha="$(awk -v f="fleetherd-${VERSION}.tgz" '{ sub(/^\.\//, "", $2) } $2 == f { print $1 }' SHA256SUMS)"
@@ -55,8 +76,12 @@ jobs:
           fi
           echo "sha256=${sha}" >> "$GITHUB_OUTPUT"
           # `latest` moves only to the newest Release. Rebuilding an older version by hand must
-          # not roll every `docker compose pull` back to it.
+          # not roll every `docker compose pull` back to it, forced or not.
           newest="$(gh release view --repo "${GITHUB_REPOSITORY}" --json tagName --jq .tagName)"
+          if [ "${FORCE}" = true ] && [ "${newest}" != "v${VERSION}" ]; then
+            echo "::error::force_latest skips CI and E2E, not this: the newest Release is ${newest}, and :latest never moves to an older one"
+            exit 1
+          fi
           echo "latest=$([ "${newest}" = "v${VERSION}" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   build:
@@ -92,6 +117,9 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
+          # By default this names the ref the workflow ran on (`main`, when run by hand); promote
+          # reads it to say where `latest` is.
+          labels: org.opencontainers.image.version=${{ inputs.version }}
 
       - name: Build and push by digest
         id: build
@@ -142,18 +170,77 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Explicit tags rather than metadata-action's event-based inference: under workflow_call and
-      # workflow_dispatch that inference is hard to predict, and a `latest` that silently fails to
-      # move is a deployment that silently does not update.
+      # Explicit tags, here and in promote, rather than metadata-action's event-based inference: under
+      # workflow_call and workflow_dispatch that inference is hard to predict, and a `latest` that
+      # silently fails to move is a deployment that silently does not update.
       - name: Create manifest list and push
         working-directory: ${{ runner.temp }}/digests
         env:
           VERSION: ${{ inputs.version }}
-          LATEST: ${{ needs.resolve.outputs.latest }}
         run: |
-          tags=(-t "${IMAGE}:${VERSION}")
-          if [ "${LATEST}" = true ]; then tags+=(-t "${IMAGE}:latest"); fi
-          docker buildx imagetools create "${tags[@]}" $(printf "${IMAGE}@sha256:%s " *)
+          docker buildx imagetools create -t "${IMAGE}:${VERSION}" $(printf "${IMAGE}@sha256:%s " *)
 
       - name: Inspect image
         run: docker buildx imagetools inspect "${IMAGE}:${{ inputs.version }}"
+
+  promote:
+    name: Move latest once CI and E2E are green
+    needs: [resolve, merge]
+    if: needs.resolve.outputs.latest == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Image name
+        run: echo "IMAGE=${REGISTRY}/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Only for the messages below, so not knowing is no reason to stop.
+      - name: Where latest is now
+        id: now
+        run: |
+          at="$(docker buildx imagetools inspect "${IMAGE}:latest" --format '{{json .Image}}' |
+            jq -r '[.. | objects | .["org.opencontainers.image.version"]? // empty][0] // ""')" || at=''
+          echo "version=${at#v}" >> "$GITHUB_OUTPUT"
+
+      # The slowest CI run so far took 7.2 minutes from the push, and about 4 of them have passed.
+      - name: CI and E2E are green on this commit
+        if: ${{ !inputs.force_latest }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST_NOW: ${{ steps.now.outputs.version }}
+          WAIT_MINUTES: 20
+        run: node scripts/latest-gate.mjs "${VERSION}"
+
+      - name: Move latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WAS: ${{ steps.now.outputs.version }}
+          FORCE: ${{ inputs.force_latest }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          # Asked again: a newer Release may have come out during the wait, or before a re-run of
+          # this job, which keeps the answer `resolve` gave the first time.
+          newest="$(gh release view --repo "${GITHUB_REPOSITORY}" --json tagName --jq .tagName)"
+          if [ "${newest}" != "v${VERSION}" ]; then
+            echo "::warning::${newest} came out since; :latest was not moved to ${VERSION}"
+            exit 0
+          fi
+          docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${VERSION}"
+          {
+            echo "\`:latest\` moved from ${WAS:-an unknown version} to ${VERSION}."
+            if [ "${FORCE}" = true ]; then
+              printf '\n**Forced by %s, without waiting for CI and E2E:**\n\n' "${GITHUB_ACTOR}"
+              printf '%s\n' "${REASON}" | sed 's/^/> /'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

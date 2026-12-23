@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { afterAll } from 'vitest';
 
 /**
  * Every test file runs with a HOME of its own. Code under test reaches for the home directory
@@ -18,6 +19,36 @@ import path from 'node:path';
  * Tests that need a particular home still set HOME themselves, as before.
  */
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'h-'));
+
+/**
+ * What a file leaves running stops with it. Under `isolate: false` a timer outlives its file, and one
+ * that re-arms itself is caught by the next file's fake clock: a turn left open in
+ * delegation-registry.test.ts beat every 5 ms, so winding that clock on by half an hour fired it
+ * 360,000 times, and ask-timeout, permission-ask or telegram-start-retry timed out for being next.
+ *
+ * Unref'd timers are left alone: a library's module-level clock (undici's) is one, shared by every
+ * later file, and closing it would switch that library's timeouts off for the rest of the worker.
+ */
+const shared = globalThis as typeof globalThis & { __fileTimers?: Set<NodeJS.Timeout> };
+if (!shared.__fileTimers) {
+  const held = new Set<NodeJS.Timeout>();
+  shared.__fileTimers = held;
+  const holding = <F extends typeof setTimeout | typeof setInterval>(real: F): F => {
+    const start = (...args: Parameters<F>): NodeJS.Timeout => {
+      const timer = Reflect.apply(real, undefined, args) as NodeJS.Timeout;
+      held.add(timer);
+      return timer;
+    };
+    // Its own properties too: `util.promisify(setTimeout)` finds its implementation on one.
+    return Object.assign(start, real) as unknown as F;
+  };
+  globalThis.setTimeout = holding(setTimeout);
+  globalThis.setInterval = holding(setInterval);
+}
+afterAll(() => {
+  for (const timer of shared.__fileTimers ?? []) if (timer.hasRef()) timer.close();
+  shared.__fileTimers?.clear();
+});
 
 /**
  * Custom elements are registered per window, and under `isolate: false` the web UI's modules are

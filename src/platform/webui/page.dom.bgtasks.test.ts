@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { face, message, open, opens, sync, tick, webMessageHtml, within, type Harness } from './page.dom.test-helpers.js';
 
 /**
@@ -10,6 +10,9 @@ import { face, message, open, opens, sync, tick, webMessageHtml, within, type Ha
 describe('webui page: background tasks', () => {
   const T = 'a1b2c3d4';
   const NOW = Date.now();
+  // The page's clock stands still at NOW, or a slow machine reads `1m 10s` where a test says 1m 05s.
+  beforeEach(() => void vi.setSystemTime(NOW));
+  afterEach(() => void vi.useRealTimers());
 
   const task = (id: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
     id,
@@ -46,7 +49,7 @@ describe('webui page: background tasks', () => {
     expect(rows(h)).toEqual(['sleep 40 && echo done', 'watch the log', 'npm run build']);
     const b1 = tray(h).querySelector('[data-sat-k="t:b1"]');
     expect(b1?.querySelector('.ic-terminal')).not.toBeNull();
-    expect(face(b1?.querySelector('.sa-m'))).toMatch(/^command · 1m 0\ds · 1\.5k tokens$/);
+    expect(face(b1?.querySelector('.sa-m'))).toMatch(/^command · 1m 05s · 1\.5k tokens$/);
     expect(face(b1?.querySelector('.sa-s'))).toBe('Waiting');
     expect(tray(h).querySelector('[data-sat-k="t:m1"] .ic-activity')).not.toBeNull();
     expect(face(tray(h).querySelector('[data-sat-k="t:m1"] .sa-s'))).toBe('Running');
@@ -105,7 +108,7 @@ describe('webui page: background tasks', () => {
     await h.click('#subagents .sat-h');
     expect(tray(h).querySelectorAll('.sat-list > .sa')).toHaveLength(1);
     const row = tray(h).querySelector('[data-sat-k="1:m1"]');
-    expect(face(row?.querySelector('.sa-h'))).toMatch(/^\[subagent\]back end1 tool · 1m 0\ds · 2\.0k tokensRunning\[chevronDown\]$/);
+    expect(face(row?.querySelector('.sa-h'))).toMatch(/^\[subagent\]back end1 tool · 1m 05s · 2\.0k tokensRunning\[chevronDown\]$/);
     expect(row?.querySelector('[data-bt-stop="a1"]')).not.toBeNull();
     expect(face(head(h))).toBe('1 built-in subagent running[chevronDown]');
   });
@@ -141,7 +144,7 @@ describe('webui page: background tasks', () => {
     const row = tray(h).querySelector('[data-sat-k="t:schedule:a1"]');
     expect(face(row?.querySelector('.sa-n'))).toBe('nightly build');
     expect(row?.querySelector('.ic-clock')).not.toBeNull();
-    expect(face(row?.querySelector('.sa-m'))).toMatch(/^scheduled task · 1m 0\ds \/ 1h 00m$/);
+    expect(face(row?.querySelector('.sa-m'))).toMatch(/^scheduled task · 1m 05s \/ 1h 00m$/);
 
     await h.click('#subagents [data-sat="t:schedule:a1"]');
     await tick();
@@ -158,7 +161,7 @@ describe('webui page: background tasks', () => {
     await tick();
     const ended = tray(h).querySelector('[data-sat-k="t:schedule:a1"]');
     expect(face(ended?.querySelector('.bt-note'))).toBe('Stopped before it ended; nothing was posted.');
-    expect(face(ended?.querySelector('.sa-m'))).toMatch(/^scheduled task · 1m 0\ds$/);
+    expect(face(ended?.querySelector('.sa-m'))).toMatch(/^scheduled task · 1m 05s$/);
     await h.emit({ t: 'bgtasks', tasks: { tasks: [], settled: [{ ...run, state: 'completed', endedAt: NOW, stoppable: false }] } });
     await tick();
     expect(face(tray(h).querySelector('[data-sat-k="t:schedule:a1"] .bt-note'))).toBe('Its output was posted in this conversation.');
