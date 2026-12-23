@@ -21,6 +21,7 @@
     - `satori-core`「warn 被调用 2 次」：12-09。
     - `agent-acp-pump.test.ts` 的 QUEUED_BEHIND 仍对着父进程的真计时器，改成用 `AcpFactoryOptions.clock`。
     - `history-record.test.ts`「records attachment names, never their contents」：本地跑偶发失败（`store.list({days:30})` 为空），CI 上还没出现过。**12-23 已修**：附件要先真查一次 DNS，固定等 80 ms 不够，改成等记录出现；6 个满载进程下旧写法 20 次挂 7 次，新写法 30 次全过。
+    - `schedule-service.test.ts`「readLog returns full log…」：12-23 在 3.108.0 的 tag 构建上红过一次，重跑转绿，本机 12 次全过。原因是产品代码：`shell-run.ts` 的 `runBashCommand` 调了 `log.end()` 就返回，没等文件写完，紧接着读日志会读到空文件，显示成「没有输出」。改成等写完再返回即可（S）。
 
     出处：2026-12-12 项目盘点（CI 失败日志）；acp-pump 这条原记在仓库外的旧 backlog。
 
