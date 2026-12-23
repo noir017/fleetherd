@@ -104,8 +104,16 @@ the reviewer with its next check. A conversation under way is not switched.
 It does one job at a time. When it finds nothing, it looks again after half an hour, then two hours,
 then every six.
 
-"Documents" means Markdown and the like. `AGENTS.md`, `CLAUDE.md`, `SKILL.md` and anything in a
-directory whose name starts with a dot always wait for you, because agents act on them.
+"Documents" means what is there for people to read: READMEs and changelogs wherever they are, and Markdown
+(or reStructuredText, AsciiDoc) at the top of the project or in a directory for it, such as `docs`,
+`website` or `blog`. These always wait for you:
+
+- **what agents go by**: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` and the like, every document one of them
+  names, the whole directory a `SKILL.md` is in, and anything in a directory whose name starts with a dot;
+- **what a program may be reading**: Markdown in any other place, `.mdx`, and whatever is called a prompt,
+  rules, instructions, a template or test data.
+
+So where your `AGENTS.md` says to read the `README.md`, a change to a README waits too.
 
 ## Following along
 

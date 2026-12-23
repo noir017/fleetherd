@@ -241,6 +241,9 @@ The facts are the few that are not in the state: who is busy, whether the machin
   itself, is asked for.
 - **The command and a block at the end of a reply are one format** (`parseHandIn`, `handInBlock`,
   `refusalOf`), so an agent that can run nothing takes part all the same.
+- **Documentation is told by where a file stands, and in doubt it is not** (`docsOnly`): it goes in without
+  the person, and Markdown is also what agents are run by. The project's own rule files say which
+  documents those are (`AgentRules`, read by `iterate-git.ts` from the merged result).
 - **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
   wording is a change of behaviour: run those again first.
 

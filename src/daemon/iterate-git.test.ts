@@ -443,6 +443,22 @@ describe('a merge that does not go in', () => {
     expect(asked).toEqual([['docs/a.md', 'docs/x.md', 'src/a.ts']]);
   });
 
+  it('says what the project\'s agents go by, as it is with the change in: files known by name, links to one, and what they mention', async () => {
+    const r = rig();
+    commit(r.dir, { 'AGENTS.md': 'Read `docs/rules-of-old.md`.\nNo document here.\n', 'pkg/how/SKILL.md': 'See references/config.md\n', '.claude/commands/go.md': 'as docs/go.md says\n', 'docs/style.md': 'x\n', 'docs/agents.md': 'see docs/plain.md\n' }, 'rules');
+    fs.symlinkSync('docs/style.md', path.join(r.dir, 'CLAUDE.md'));
+    commit(r.dir, {}, 'a link for one');
+    const asked: Array<{ files: string[]; text: string } | undefined> = [];
+    const lands = (_f: string[], rules?: { files: string[]; text: string }): boolean => Boolean(asked.push(rules)) && false;
+    await r.merge(await r.job(1, { 'docs/x.md': 'x\n' }), { lands });
+    expect(asked[0]!.files.sort()).toEqual(['.claude/commands/go.md', 'AGENTS.md', 'CLAUDE.md', 'pkg/how/SKILL.md']);
+    for (const named of ['docs/rules-of-old.md', 'references/config.md', 'docs/go.md', 'docs/style.md']) expect(asked[0]!.text).toContain(named);
+    expect(asked[0]!.text).not.toContain('plain.md');
+    // Not looked for when there is code in it anyway.
+    await r.merge(await r.job(2, { 'src/b.ts': 'x\n' }), { lands });
+    expect(asked[1]).toBeUndefined();
+  });
+
   it('puts nothing in once it was called off', async () => {
     const r = rig({ remote: true });
     const at = git(r.bare, 'rev-parse', 'main');

@@ -21,7 +21,7 @@ const en = {
   'main.shelf': 'Finished, waiting for the person (not in {main} yet: do not do these again, nor what would collide with them)',
   'main.shelfFullTitle': 'The shelf is full: documentation only',
   'main.shelfFull':
-    '{count} finished jobs already wait for the person. This round, pick only a job whose whole change is documentation: that goes in without waiting. If there is none worth doing, hand in none.',
+    '{count} finished jobs already wait for the person. This round, pick only a job whose whole change is documentation: that goes in without waiting. Documentation here is READMEs, changelogs, and Markdown at the top of the project or in its docs directory; what agents go by (AGENTS.md and the like, and every document they name) and Markdown a program reads are not. If there is none worth doing, hand in none.',
   'main.asks': 'Waiting for the person\'s answer (do not ask again; pick what does not depend on it)',
   'main.howTitle': 'How to pick',
   'main.how':
@@ -296,7 +296,7 @@ const zhCN: DictOf<typeof en> = {
   'main.shelf': '做好了在等人收的（还没进 {main}：别重复做，也别做会和它们撞上的）',
   'main.shelfFullTitle': '货架满了，这一轮只挑纯文档的活',
   'main.shelfFull':
-    '已经有 {count} 件做好了在等人收。这一轮只挑改动全在文档里的活，这种不用等人就能合进去。没有值得做的就交 none。',
+    '已经有 {count} 件做好了在等人收。这一轮只挑改动全在文档里的活，这种不用等人就能合进去。这里的文档指 README、更新日志，以及项目最外层和 docs 目录里的 Markdown；智能体照着做事的（AGENTS.md 之类，和它们点到名的每一篇）、程序会读的 Markdown 都不算。没有值得做的就交 none。',
   'main.asks': '在等人回答的（别重复问，挑不依赖它的做）',
   'main.howTitle': '怎么挑',
   'main.how':

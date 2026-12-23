@@ -1182,17 +1182,52 @@ export function quotaHold(pools: readonly QuotaPool[], floor: number, now: numbe
 
 // ───────────────────────────── merging ─────────────────────────────
 
-/** Markdown an agent is run by: a change to it changes behaviour, so it is not documentation. */
-const AGENT_FILES = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|SKILL|CODEBUDDY)(?:\.[\w-]+)?\.md$|(?:^|\/)\.[^/]+\//i;
-const DOC_FILES = /\.(?:md|mdx|markdown|rst|adoc)$|(?:^|\/)(?:LICENSE|NOTICE|AUTHORS|CHANGELOG)$/i;
+/**
+ * What is documentation is told by where it stands, and in doubt it is not: Markdown elsewhere may be
+ * a prompt, a template or test data that a program reads. mdx is code.
+ */
+const DOC_NAMES = /(?:^|\/)(?:(?:README|CHANGELOG|CHANGES|HISTORY)(?:[._-][\w.-]+)?\.(?:md|markdown|rst|adoc)|README|CHANGELOG|LICEN[SC]E|NOTICE|AUTHORS)$/i;
+const DOC_PLACES = /^(?:[^/]+|(?:.*\/)?(?:docs?|documentation|website|site|blog|wiki)\/.+)\.(?:md|markdown|rst|adoc)$/i;
+/** Named for what a program or an agent is given to go by. */
+const GIVEN = /(?:^|[/_.-])(?:prompts?|instructions|rules|conventions|templates?|fixtures?|testdata)(?:[/_.-]|$)/i;
 
-export function docsOnly(files: readonly string[]): boolean {
-  return files.length > 0 && files.every((f) => DOC_FILES.test(f) && !AGENT_FILES.test(f));
+/** What agents are run by, known by name. CONTRIBUTING is one: the gateway names it to the three (IterateCopies.rules). */
+const AGENT_FILES = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|QWEN|CODEBUDDY|CONTRIBUTING|SKILL)(?:\.[\w-]+)?\.md$|(?:^|\/)\.[^/]+\/.*\.mdc?$/;
+
+export const agentFile = (file: string): boolean => AGENT_FILES.test(file) || (!file.includes('/') && AGENT_FILES.test(file.toUpperCase().replace(/MD$/, 'md')));
+
+/** What the agents of one project go by: its files of that kind, and what those say, in so far as it names documents. */
+export interface AgentRules {
+  files: readonly string[];
+  text: string;
+}
+
+/** Whether a change is documentation alone. Without the project's `rules` only what can be told by a name is. */
+export function docsOnly(files: readonly string[], rules: AgentRules = { files: [], text: '' }): boolean {
+  const skills = rules.files.filter((f) => /(?:^|\/)SKILL\.md$/.test(f)).map((f) => f.slice(0, -'SKILL.md'.length));
+  const isDoc = (f: string): boolean =>
+    (DOC_NAMES.test(f) || DOC_PLACES.test(f)) && !GIVEN.test(f) && !/(?:^|\/)\./.test(f) && !agentFile(f) && !skills.some((dir) => f.startsWith(dir)) && !names(rules.text, f);
+  return files.length > 0 && files.every(isDoc);
+}
+
+/** Whether `text` names `file`: by its path, by the end of that, or by its bare name. */
+function names(text: string, file: string): boolean {
+  const cut = file.lastIndexOf('/') + 1;
+  const [dir, name] = [file.slice(0, cut), file.slice(cut)];
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
+    if (/^\w/.test(text.slice(at + name.length))) continue;
+    const lead = /[^\s`'"()<>[\]|,;，。；：（）]*$/.exec(text.slice(Math.max(0, at - 300), at))![0];
+    const path = lead.replace(/^@?(?:\.{0,2}\/)*/, '');
+    // The end of another file's name, unless what stands before it is no part of one (`**`, or Chinese, which takes no space).
+    if (path && !path.endsWith('/') && /[\w.-]$/.test(path)) continue;
+    if (!path.endsWith('/') || (dir && (dir.endsWith(path) || path.endsWith(dir)))) return true;
+  }
+  return false;
 }
 
 /** Whether a checked job goes in without the person: they took it already, or it is documentation and that is the rule. */
-export function landsItself(it: Iteration, item: IterateItem): boolean {
-  return item.accepted === true || (it.settings.merge === 'docs' && docsOnly(item.files ?? []));
+export function landsItself(it: Iteration, item: IterateItem, rules?: AgentRules): boolean {
+  return item.accepted === true || (it.settings.merge === 'docs' && docsOnly(item.files ?? [], rules));
 }
 
 export interface CheckRun {

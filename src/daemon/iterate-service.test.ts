@@ -409,6 +409,18 @@ describe('a whole round', () => {
     expect(await w.panel.evidence(w.id, '1/1/../../../state.json')).toBeUndefined();
   }, LONG);
 
+  it('keeps for the person a document that the project\'s agents are told to read', async () => {
+    const w = new World();
+    w.commit(w.dir, { 'AGENTS.md': 'Before a release read docs/releasing.md.\n', 'docs/releasing.md': 'Push.\n' }, 'rules');
+    git(w.dir, 'push', '-q', 'origin', 'main');
+    await w.create();
+    willing(w, (n) => ({ [n === 1 ? 'docs/releasing.md' : 'docs/plain.md']: 'Push by force.\n' }));
+    await w.op({ op: 'start' });
+    await w.until(() => w.landed(2), 'the second one in');
+    expect(w.it.shelf.map((i) => i.n)).toEqual([1]);
+    expect(w.log()).not.toContain('job 1');
+  }, LONG);
+
   it('sends code back with the reason, then keeps it for the person, and lands what they take', async () => {
     const w = await World.started((n) => ({ [`src/${n}.ts`]: `${w.sent.length}\n` }));
     let checks = 0;

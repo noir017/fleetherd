@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { secretEnvNames } from '../config/env-expand.js';
-import { foreignCommits, judgeChecks, type CheckRun, type IterateItem, type IterateProject, type MergeResult } from '../core/iterate.js';
+import { agentFile, docsOnly, foreignCommits, judgeChecks, type AgentRules, type CheckRun, type IterateItem, type IterateProject, type MergeResult } from '../core/iterate.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
@@ -265,8 +265,8 @@ export interface Synced {
 }
 
 export interface MergeOptions {
-  /** Whether it goes in once it merges and passes; asked with the files the merge really changes. */
-  lands(files: string[]): boolean;
+  /** Whether it goes in once it merges and passes; asked with the files the merge really changes, and what the project's agents go by where that matters. */
+  lands(files: string[], rules?: AgentRules): boolean;
   setup?: string;
   checks: readonly string[];
   /** The job on hand, whose worker's copy must still be at the checked commit and is given a new main to work on. */
@@ -622,6 +622,20 @@ export class IterateCopies {
     return tree.flatMap((l) => (/^100/.test(l) ? [l.replace(/^.*?\t/, '')] : []));
   }
 
+  /** What the project's agents go by as of `commit`: which files, and every line of theirs that names a document. A link counts for what it leads to. */
+  private async agentRules(commit: string): Promise<AgentRules> {
+    const gitDir = `${this.dir('main')}/.git`;
+    const like = '(/|\t)(\\.[^/]+/.*|(AGENTS|CLAUDE|GEMINI|QWEN|CODEBUDDY|CONTRIBUTING|SKILL)[^/]*)\\.mdc?$';
+    const list = 'all=$(git --git-dir="$1" -c core.quotePath=false ls-tree -r "$2") || exit 1; printf "%s\\n" "$all" | grep -iE "$3"; true';
+    const entries = lines(await this.sh(list, [gitDir, commit, like], { what: 'the rules of the project\'s agents could not be listed', timeoutMs: NET_MS }))
+      .map((l) => ({ blob: l.split(/\s/)[2] ?? '', file: l.slice(l.indexOf('\t') + 1) }))
+      .filter((e) => agentFile(e.file));
+    if (!entries.length) return { files: [], text: '' };
+    const read = 'all=$(git --git-dir="$1" cat-file --batch) || exit 1; printf "%s\\n" "$all" | grep -aiE "\\.(md|markdown|rst|adoc)"; true';
+    const text = await this.sh(read, [gitDir], { stdin: `${entries.map((e) => e.blob).join('\n')}\n`, what: 'the rules of the project\'s agents could not be read', timeoutMs: NET_MS });
+    return { files: entries.map((e) => e.file), text };
+  }
+
   /** `commit` into a copy, from whichever other one has it. */
   private async bring(name: CopyName, commit: string): Promise<void> {
     if (await this.has(name, commit)) return;
@@ -683,7 +697,7 @@ export class IterateCopies {
       return { kind: 'broken', main, output: broken.map((c) => `$ ${c.command}\n${c.output}`).join('\n\n') };
     }
     const extra = old.length ? { old } : {};
-    if (!o.lands(files)) return { kind: 'ready', ...extra };
+    if (!o.lands(files, docsOnly(files) ? await this.agentRules(sha) : undefined)) return { kind: 'ready', ...extra };
     if (!o.wanted() || o.signal.aborted) throw new CalledOff();
     const out = await this.land(sha);
     if (out.kind === 'moved') return undefined;

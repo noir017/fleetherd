@@ -171,12 +171,39 @@ describe('a round', () => {
     expect(l.records.at(-1)).toMatchObject({ outcome: 'landed', landed: 'mmm1' });
   });
 
-  it('does not take for documentation what agents are run by, nor a change with code in it', () => {
-    expect(docsOnly(['docs/a.md', 'LICENSE'])).toBe(true);
-    for (const f of ['AGENTS.md', 'pkg/CLAUDE.md', 'CLAUDE.local.md', 'skill/SKILL.md', '.claude/rules/a.md', 'src/a.ts']) {
-      expect(docsOnly(['docs/a.md', f]), f).toBe(false);
-    }
+  it('takes for documentation what stands where documentation does, and nothing an agent or a program goes by', () => {
+    const docs = [
+      ...['LICENSE', 'README.md', 'README.zh-CN.md', 'INSTALL.md', 'packages/core/README.md', 'packages/core/CHANGELOG.md'],
+      ...['docs/a.md', 'docs/zh-CN/a.md', 'docs/agents.md', 'website/docs/intro.md', 'blog/2026/first.md', 'doc/manual.rst'],
+    ];
+    for (const f of docs) expect(docsOnly([f]), f).toBe(true);
+    const others = [
+      ...['AGENTS.md', 'pkg/CLAUDE.md', 'CLAUDE.local.md', 'QWEN.md', 'skill/SKILL.md', '.claude/rules/a.md', '.github/copilot-instructions.md'],
+      // The gateway itself gives this one to the three as the project's rules.
+      'CONTRIBUTING.md',
+      // Read by a program, or nobody can say that it is not.
+      ...['src/prompts/system.md', 'prompts/review.md', 'docs/prompts/review.md', 'PROMPT.md', 'system-prompt.md', 'templates/README.md', 'test/fixtures/README.md', 'src/help.md'],
+      ...['docs/page.mdx', 'src/a.ts', 'license.ts', 'docs/build.sh', 'docs/a.md.ts'],
+    ];
+    for (const f of others) expect(docsOnly(['docs/a.md', f]), f).toBe(false);
     expect(docsOnly([])).toBe(false);
+  });
+
+  it('takes no document for that which the rules of the project\'s agents name, nor anything of a skill\'s', () => {
+    const rules = {
+      files: ['AGENTS.md', 'docs/how/SKILL.md', 'pkg/CLAUDE.md'],
+      text: [
+        'Read [the invariants](docs/security-invariants.md) first, `./docs/releasing.md#steps` before a release, and @docs/style.md.',
+        'Any other module: its `README.md`, whole. 先读docs/发版.md，再动手；另见约定.md。',
+        'See ../docs/pkg/notes.md. More: https://example.com/me/app/blob/main/docs/online.md',
+      ].join('\n'),
+    };
+    const named = [
+      ...['docs/security-invariants.md', 'docs/releasing.md', 'docs/style.md', 'docs/发版.md', 'docs/约定.md', 'docs/pkg/notes.md', 'docs/online.md'],
+      ...['README.md', 'packages/core/README.md', 'docs/how/references/config.md'],
+    ];
+    for (const f of named) expect(docsOnly([f], rules), f).toBe(false);
+    for (const f of ['docs/a.md', 'docs/my-style.md', 'docs/zh-CN/releasing.md', 'docs/notes.md', 'docs/howto.md', 'CHANGELOG.md']) expect(docsOnly([f], rules), f).toBe(true);
   });
 
   it('gives an effect that was overtaken no say', () => {

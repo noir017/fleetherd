@@ -56,7 +56,12 @@ iterate:
 
 它一次只做一件。没找到值得做的，就过半小时再看，再没有就过两小时，之后每六小时看一次。
 
-「文档」指 Markdown 之类的文件。`AGENTS.md`、`CLAUDE.md`、`SKILL.md`，以及点开头的目录里的文件，一律等你收，因为智能体会照着它们做事。
+「文档」指写给人看的：各处的 README 和更新日志，以及放在项目最外层、或者 `docs`、`website`、`blog` 这类专门目录里的 Markdown（reStructuredText、AsciiDoc 也算）。下面这些一律等你收：
+
+- **智能体照着做事的**：`AGENTS.md`、`CLAUDE.md`、`CONTRIBUTING.md` 之类，它们点到名的每一篇文档，`SKILL.md` 所在的整个目录，以及点开头的目录里的文件；
+- **程序可能会读的**：放在别处的 Markdown、`.mdx`，以及名字里写着提示词（prompt）、规则（rules）、指示（instructions）、模板（template）或测试数据（fixture）的。
+
+所以，如果你的 `AGENTS.md` 里写了要读 `README.md`，改 README 也会等你收。
 
 ## 怎么看进度
 
