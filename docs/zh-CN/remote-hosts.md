@@ -164,7 +164,7 @@ Include /home/<用户>/.fleetherd/ssh/config
 | 它发给你的文件（`send_file`、`fleetherd send-file`） | 从主机取回 |
 | 它取的网页文件（`fleetherd fetch-file`） | 写到主机的 `~/.fleetherd/attachments/`，或它在那边给的 `-o` 路径 |
 | 它执行的 `fleetherd …` 命令 | 在主机的 `PATH` 上，再转回网关 |
-| 它添加的 `--bash` 定时任务 | 在主机上执行 |
+| 它添加的 `--bash` 定时任务 | 在主机上执行，[不会在网关自己的机器上](scheduled-tasks.md) |
 | `/cd`、`/skills` | 列出主机上的目录和 skill |
 | `fleetherd` skill | 放进主机上对应 harness 的 skill 目录 |
 

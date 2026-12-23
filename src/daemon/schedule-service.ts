@@ -5,7 +5,6 @@ import { findAgent, type Config } from '../config/schema.js';
 import { formatTarget, parseTarget, type ConversationAddress, type ConversationRef } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tWorkflows } from '../core/i18n/workflows.js';
-import { splitByMeasure } from '../core/stream-buffer.js';
 import {
   bashResultText,
   bashStatus,
@@ -43,7 +42,7 @@ import { cardText, taskCard, type TaskCardVerb } from '../core/schedule-card.js'
 import type { SoloOutcome } from '../core/inbound-merger.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RunResult } from '../remote/host.js';
-import type { ConversationId, ScheduleCard } from '../types.js';
+import type { ConversationId } from '../types.js';
 import type { ScheduleListResult, ScheduleOpResult, ScheduleTaskView } from '../ipc/protocol.js';
 import type { ScheduleLogResult } from '../ipc/protocol.js';
 import type { ConversationRegistry } from './conversation.js';
@@ -51,8 +50,11 @@ import type { CarriedRun } from './handover.js';
 import { resumeRemoteBashCommand, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import { ScheduledRunBoard } from './scheduled-runs.js';
 import { remoteHosts } from './remote-hosts.js';
+import { reachable, ScheduleOutbox, type Destination } from './schedule-outbox.js';
 import type { ScheduleStore } from './schedule-store.js';
-import { Scheduler, ERROR_LIMIT, type ScheduleRunResult } from './scheduler.js';
+import { Scheduler, ERROR_LIMIT, type ScheduleNotice, type ScheduleRunResult } from './scheduler.js';
+
+export type { Destination } from './schedule-outbox.js';
 
 /** Max UTF-8 bytes returned inline by `schedule log`; larger logs return the end with a note. */
 const CLI_LOG_MAX_BYTES = 64 * 1024;
@@ -122,6 +124,8 @@ export class ScheduleService {
   private readonly inFlight = new Map<ConversationId, TurnInFlight[]>();
   /** Bash runs in flight, as background tasks of the topics they post to. */
   private readonly runBoard: ScheduledRunBoard;
+  /** Every card, result and notice leaves through it. */
+  private readonly outbox: ScheduleOutbox;
   /** Tasks whose run in flight a person stopped (stopRun), until that run ends. */
   private readonly stoppedHere = new Set<string>();
   /**
@@ -165,31 +169,39 @@ export class ScheduleService {
         console.warn(`[schedule] could not show a run in ${formatTarget(id, address)}: ${e instanceof Error ? e.message : e}`);
       }
     });
+    this.outbox = new ScheduleOutbox(platforms, store, coordinationTopic, () => localeOf(this.config));
     this.scheduler = new Scheduler(store, clock, {
       run: (task, planned, signal) => this.run(task, planned, signal),
       notify: (task, notice) => {
+        const locale = localeOf(this.config);
         if (notice.event === 'expired') {
-          const locale = localeOf(this.config);
-          this.post(task.target.platform, targetAddress(task), taskExpiredText(task, locale), 'expiry notice');
+          void this.outbox.send(task, destinationOf(task), { kind: 'notice', what: 'expiry notice', text: taskExpiredText(task, locale) });
           return;
         }
         if (notice.event === 'wake-cap') {
-          const locale = localeOf(this.config);
-          this.post(task.target.platform, targetAddress(task), taskWakeCapText(task, locale), 'wake-cap notice');
+          void this.outbox.send(task, destinationOf(task), { kind: 'notice', what: 'wake-cap notice', text: taskWakeCapText(task, locale) });
           return;
         }
         // Skipped and missed: the run that never was. Nothing else in the gateway says a word about
         // it — before this, a trader task could miss a whole slot and the chat only showed the
         // slot's silence, with `last` still reading ok from an earlier run (2026-11-13).
-        void this.reportMissed(task, notice.event, notice.error ?? 'no reason recorded', notice.planned ?? notice.at);
+        void this.reportMissed(task, notice.event, notice.error ?? 'no reason recorded', notice);
       },
     });
   }
 
   // ─────────────────────────────── the agent's commands ───────────────────────────────
 
-  /** `schedule add`. Throws a sentence the agent can act on when the task is refused. */
-  async add(given: NewTaskInput, caller: ConversationId, target: Destination, asked: { channel: boolean } = { channel: true }): Promise<ScheduleTaskView> {
+  /**
+   * `schedule add`. Throws a sentence the agent can act on when the task is refused. `asked.external`:
+   * a program on the external MCP entrance asked, not the conversation's own agent.
+   */
+  async add(
+    given: NewTaskInput,
+    caller: ConversationId,
+    target: Destination,
+    asked: { channel: boolean; external?: boolean } = { channel: true }
+  ): Promise<ScheduleTaskView> {
     const input = withAddDefaults(this.withMachine(given), asked);
     const platform = this.runningPlatform(target.platform);
     const from = {
@@ -209,7 +221,7 @@ export class ScheduleService {
     if (cwdProblem) throw new Error(cwdProblem);
     const dirProblem = await this.dirOnHostProblem(input.host, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    const added = await this.commitAdd(built.task, caller);
+    const added = await this.commitAdd(built.task, { caller, external: asked.external === true });
     return this.viewOf(added, this.clock.now(), { detail: true, here: caller });
   }
 
@@ -244,7 +256,7 @@ export class ScheduleService {
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(undefined, built.task, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    return await this.commitAdd(built.task, undefined);
+    return await this.commitAdd(built.task, PERSON);
   }
 
   /** What `buildTask` needs for a new task: the registering side, the target, and what it can do. */
@@ -315,12 +327,29 @@ export class ScheduleService {
     }
   }
 
+  /**
+   * Refuse a command on the gateway's own machine to anyone but a person and the agents that run
+   * there (AGENTS.md security invariant 5): it would give an agent on a host, or a program on the
+   * external entrance, a shell beside the gateway's own files. Judged by the machine the finished
+   * task names, so an explicit `--host gateway` and every default that ends there are one case.
+   * `before` is the task an edit starts from: a change that leaves what runs, and where, alone passes.
+   */
+  private assertMayRunOnGateway(after: ScheduleTask, by: ChangedBy, before?: ScheduleTask): void {
+    if (after.run.kind !== 'bash' || after.run.host !== undefined || by.caller === undefined) return;
+    const agent = findAgent(this.config, this.registry.boundAgentOf(by.caller) ?? this.config.routing.default);
+    // An agent the config no longer has is refused too: nothing says it ran here.
+    if (!by.external && agent !== undefined && agent.host === undefined) return;
+    if (before && sameCommand(before.run, after.run)) return;
+    throw new Error(gatewayBashRefusal(agent?.host, Object.keys(this.config.hosts ?? {}), before));
+  }
+
   /** The model check, then the write and the card — the end of both adds. */
-  private async commitAdd(given: ScheduleTask, caller: ConversationId | undefined): Promise<ScheduleTask> {
+  private async commitAdd(given: ScheduleTask, by: ChangedBy): Promise<ScheduleTask> {
     this.assertNotCoordinationTopic(given);
-    const task = await this.withListedModel(given, caller);
+    this.assertMayRunOnGateway(given, by);
+    const task = await this.withListedModel(given, by.caller);
     this.scheduler.add(task);
-    this.card(caller, task, 'registered');
+    this.card(by.caller, task, 'registered');
     return task;
   }
 
@@ -342,9 +371,9 @@ export class ScheduleService {
    * what was given and runs it through the same builder), so a change `schedule add` would refuse
    * is refused here in the same words, and nothing is written until it passes — including the
    * model list, which is read only after the shape is valid. `target` is the `--channel` the edit
-   * gave, when it moves the task; without one the task keeps posting where it did.
+   * gave, when it moves the task; without one the task keeps posting where it did. `external` as add's.
    */
-  async edit(id: string, given: EditTaskInput, caller: ConversationId, target?: Destination): Promise<ScheduleTaskView> {
+  async edit(id: string, given: EditTaskInput, caller: ConversationId, target?: Destination, external = false): Promise<ScheduleTaskView> {
     const input = this.withMachine(given);
     const task = this.editableTask(id);
     const built = editTask(task, input, this.editContext(task, target, input.notifyChannels));
@@ -356,7 +385,7 @@ export class ScheduleService {
     if (cwdProblem) throw new Error(cwdProblem);
     const dirProblem = await this.dirOnHostProblem(input.host, cwd);
     if (dirProblem) throw new Error(dirProblem);
-    const saved = await this.commitEdit(task, built.task, input, caller);
+    const saved = await this.commitEdit(task, built.task, input, { caller, external });
     return this.viewOf(saved, this.clock.now(), { detail: true, here: caller });
   }
 
@@ -380,7 +409,7 @@ export class ScheduleService {
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(task, built.task, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    return await this.commitEdit(task, built.task, input, undefined);
+    return await this.commitEdit(task, built.task, input, PERSON);
   }
 
   /**
@@ -402,7 +431,7 @@ export class ScheduleService {
 
   /**
    * The last check, then the write: the model against the agent's own list, the race guard, and the
-   * card. `caller` is the conversation that asked, or undefined for the web UI's page.
+   * card.
    *
    * The model is asked about only when this edit names a model or an agent. It was checked when it
    * was set, and asking means starting a session of that agent — a cold process, an ssh round trip
@@ -413,21 +442,23 @@ export class ScheduleService {
     task: ScheduleTask,
     given: ScheduleTask,
     input: Pick<EditTaskInput, 'model' | 'agent'>,
-    caller: ConversationId | undefined
+    by: ChangedBy
   ): Promise<ScheduleTask> {
     this.assertNotCoordinationTopic(given);
     const named = input.model !== undefined || input.agent !== undefined;
-    const next = named ? await this.withListedModel(given, caller) : given;
+    const next = named ? await this.withListedModel(given, by.caller) : given;
     const current = this.scheduler.get(task.id);
     if (current === undefined) {
       throw new Error(`#${task.id} was removed while this edit was being checked; nothing was changed`);
     }
     const rebased = rebaseEdit(task, next, current);
     if (!rebased.ok) throw new Error(rebased.error);
+    // Against the task as it is now: a person may have moved it off the gateway while the model was asked.
+    this.assertMayRunOnGateway(rebased.task, by, current);
     if (!this.scheduler.update(rebased.task)) {
       throw new Error(`#${task.id} was removed while this edit was being checked; nothing was changed`);
     }
-    this.card(caller, rebased.task, 'updated', task.target, task);
+    this.card(by.caller, rebased.task, 'updated', task.target, task);
     return rebased.task;
   }
 
@@ -916,6 +947,7 @@ export class ScheduleService {
       if (t.state !== 'active' && t.state !== 'paused') return false;
       if (t.target.platform !== ref.platform) return false;
       if (t.target.channel === ref.channel && t.target.thread === ref.thread) return true;
+      if (t.alertTopic?.platform === ref.platform && t.alertTopic.channel === ref.channel && t.alertTopic.thread === ref.thread) return true;
       // A daily task's topic for today is not its target — it is the conversation the day's runs
       // join, and evicting it would lose the day's context (and force a fresh topic next run).
       return (
@@ -1075,23 +1107,24 @@ export class ScheduleService {
       return { status: 'failed', error: dest.error, ...bashOutput };
     }
     try {
+      let lost: string | undefined;
       if (notify) {
         const locale = localeOf(this.config);
         const { text, attach } = bashResultText(task, outcome, run.timeoutMs, locale);
-        await this.deliverBashOutput(task, platform, dest.address, text, attach ? r.logFile : undefined, stamp);
+        lost = await this.deliverBashOutput(task, dest.address, text, attach ? r.logFile : undefined, stamp);
       }
       if (woke) {
-        wake.started = true;
-        const wakeResult = await this.runBashWake(task, run, platform, dest, outcome, planned);
+        wake.started = dest.key === task.conversation;
+        const wakeResult = await this.runBashWake(task, run, dest, outcome, planned);
         if (wakeResult.modelError) {
-          return { status: 'failed', error: wakeResult.modelError, conversation: dest.key, ...bashOutput };
+          return { status: 'failed', error: withNote(lost, wakeResult.modelError), conversation: dest.key, ...bashOutput };
         }
         if (wakeResult.reported !== undefined) {
-          return { status: 'failed', error: wakeResult.reported, conversation: dest.key, woke: true, ...bashOutput };
+          return { status: 'failed', error: withNote(lost, wakeResult.reported), conversation: dest.key, woke: true, ...bashOutput };
         }
         return {
           status,
-          ...optional('error', error),
+          ...optional('error', withNote(lost ?? wakeResult.lost, error)),
           conversation: dest.key,
           woke: true,
           ...bashOutput,
@@ -1099,7 +1132,7 @@ export class ScheduleService {
       }
       return {
         status,
-        ...optional('error', error),
+        ...optional('error', withNote(lost, error)),
         ...optional('conversation', dest.key),
         ...bashOutput,
       };
@@ -1179,20 +1212,9 @@ export class ScheduleService {
     | { address: ConversationAddress; key?: string; ephemeral?: boolean; reusedDay?: ScheduleDaySession }
     | { error: string }
   > {
-    if (run.session === 'new') {
-      const agentId = run.wake?.agent ?? this.config.routing.default;
-      const opened = await this.registry.openScheduledConversation({
-        platform: task.target.platform,
-        address: targetAddress(task),
-        agentId,
-        title: `⏰ ${task.name} · ${formatInZone(planned, task.when.tz)}`,
-        ...optional('cwd', run.cwd),
-        ephemeralKey: `schedule#${task.id}#${planned}`,
-        task: task.id,
-      });
-      return { address: opened.address, key: opened.key, ephemeral: opened.ephemeral };
-    }
-    if (run.session === 'daily') {
+    const session = this.sessionNow(task, platform);
+    if (session === 'new') return this.openRunTopic(task, platform, this.bashTopicAgent(task, run), run.cwd, planned);
+    if (session === 'daily') {
       const day = formatDay(planned, task.when.tz);
       const stored = this.store.get(task.id)?.daySession;
       const reuse = stored?.day === day && (platform.topics?.hasThread(stored.address) ?? true) ? stored : undefined;
@@ -1215,27 +1237,72 @@ export class ScheduleService {
         return { address: opened.address, key: opened.key };
       } catch (e) {
         const why = `could not open a topic for today's session: ${e instanceof Error ? e.message : String(e)}`;
-        await this.reportFailure(task, platform, targetAddress(task), 'failed', why, planned);
-        return { error: why };
+        return { error: withNote(await this.reportFailure(task, targetAddress(task), 'failed', why, planned), why) };
       }
     }
     return { address: targetAddress(task), ...optional('key', task.conversation) };
   }
 
-  private async deliverBashOutput(
+  /**
+   * How a task's run happens now. One bound to a place that takes no messages (`web:main`, a topic
+   * since deleted) runs as `new` instead of talking to nobody; decided at the run, so a task
+   * registered before this needs no change, and one whose topic is there is as it was.
+   */
+  private sessionNow(task: ScheduleTask, platform: PlatformAdapter): 'fixed' | 'new' | 'daily' {
+    const session = task.run.session ?? 'fixed';
+    return session === 'fixed' && !reachable(platform, targetAddress(task)) ? 'new' : session;
+  }
+
+  /** Who answers in a topic a bash run opens: the agent named, else the one a fixed-session wake was for. */
+  private bashTopicAgent(task: ScheduleTask, run: Extract<ScheduleTask['run'], { kind: 'bash' }>): string {
+    const own = run.wake && task.conversation !== undefined ? this.registry.boundAgentOf(task.conversation) : undefined;
+    return run.wake?.agent ?? own ?? this.config.routing.default;
+  }
+
+  /**
+   * A new topic for one run. Where a channel takes messages, a topic that cannot be opened leaves a
+   * throwaway conversation that posts there; where it does not, that would be talking to nobody, so
+   * the run fails and says so.
+   */
+  private async openRunTopic(
     task: ScheduleTask,
     platform: PlatformAdapter,
+    agentId: string,
+    cwd: string | undefined,
+    planned: number
+  ): Promise<{ address: ConversationAddress; key: string; ephemeral: boolean } | { error: string }> {
+    const topicOnly = platform.capabilities.topicOnly === true;
+    try {
+      return await this.registry.openScheduledConversation({
+        platform: task.target.platform,
+        address: targetAddress(task),
+        agentId,
+        title: `⏰ ${task.name} · ${formatInZone(planned, task.when.tz)}`,
+        ...optional('cwd', cwd),
+        ephemeralKey: `schedule#${task.id}#${planned}`,
+        task: task.id,
+        ...(topicOnly ? { mustOpen: true } : {}),
+      });
+    } catch (e) {
+      if (!topicOnly) throw e;
+      const why = `could not open a topic for this run: ${e instanceof Error ? e.message : String(e)}`;
+      return { error: withNote(await this.reportFailure(task, targetAddress(task), 'failed', why, planned), why) };
+    }
+  }
+
+  /** Post a command's result, there and in every `--notify-channel`; answers the note for the record when it reached nobody there. */
+  private async deliverBashOutput(
+    task: ScheduleTask,
     address: ConversationAddress,
     text: string,
     logFile: string | undefined,
     stamp: string
-  ): Promise<void> {
-    const filePayload = logFile ? { path: logFile, name: `${task.id}-${stamp}.log` } : undefined;
-    await platform.sendMessage(address, text).catch((e) => warn('bash result', e));
-    if (filePayload) {
-      await platform.sendFile(address, filePayload).catch((e) => warn('bash log', e));
-    }
-    await this.fanOutNotify(task, text, filePayload);
+  ): Promise<string | undefined> {
+    const file = logFile ? { path: logFile, name: `${task.id}-${stamp}.log` } : undefined;
+    const to = { platform: task.target.platform, address };
+    const lost = await this.outbox.send(task, to, { kind: 'result', what: 'bash result', text, ...(file ? { file } : {}) });
+    await this.fanOutNotify(task, text, file);
+    return lost;
   }
 
   private async fanOutNotify(
@@ -1288,21 +1355,17 @@ export class ScheduleService {
   private async runBashWake(
     task: ScheduleTask,
     run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
-    platform: PlatformAdapter,
     dest: { address: ConversationAddress; key?: string; reusedDay?: ScheduleDaySession },
     outcome: Parameters<typeof bashWakeText>[1],
     planned: number
-  ): Promise<{ modelError?: string; reported?: string }> {
+  ): Promise<{ modelError?: string; reported?: string; lost?: string }> {
     const key = dest.key!;
     const agentId = run.wake?.agent ?? this.registry.boundAgentOf(key) ?? this.config.routing.default;
     if (run.wake?.model && (run.session === 'new' || (run.session === 'daily' && !dest.reusedDay?.personModel))) {
       const why = await this.registry.applyScheduledModel(key, task.target.platform, agentId, run.wake.model);
-      if (why) {
-        await this.reportFailure(task, platform, dest.address, 'failed', why, planned);
-        return { modelError: why };
-      }
+      if (why) return { modelError: withNote(await this.reportFailure(task, dest.address, 'failed', why, planned), why) };
     }
-    if ('at' in task.when && (run.session ?? 'fixed') === 'fixed') this.subAgents?.carryOn(key);
+    if ('at' in task.when && (run.session ?? 'fixed') === 'fixed' && key === task.conversation) this.subAgents?.carryOn(key);
     const { result: turnResult, reported } = await this.runScheduledTurn(task, {
       key,
       platform: task.target.platform,
@@ -1310,8 +1373,8 @@ export class ScheduleService {
       agentId,
       prompt: bashWakeText(task, outcome, run.timeoutMs),
     });
-    await this.reportTurn(task, platform, dest.address, turnResult, planned);
-    return reported !== undefined ? { reported: turnResult.error ?? reported } : {};
+    const lost = await this.reportTurn(task, dest.address, turnResult, planned);
+    return reported !== undefined ? { reported: withNote(lost, turnResult.error ?? reported) } : optional('lost', lost);
   }
 
   private async runAgent(
@@ -1325,14 +1388,14 @@ export class ScheduleService {
     // would be the only text in the conversation the agent did not get from a person or itself.
     // The user is told the run started by its own notice (runNoticeText), outside the agent's view.
     const prompt = run.prompt;
-    if (run.session === 'fixed') {
+    const session = this.sessionNow(task, platform);
+    if (session === 'fixed') {
       const key = task.conversation!;
       const bound = this.registry.boundAgentOf(key);
       if (bound !== undefined && bound !== run.agent) {
         // A topic keeps its agent; after /new the user may have given it another on purpose.
         const why = `this topic is now answered by ${bound}, not ${run.agent}`;
-        await this.reportFailure(task, platform, targetAddress(task), 'skipped', why, planned);
-        return { status: 'failed', error: why };
+        return { status: 'failed', error: withNote(await this.reportFailure(task, targetAddress(task), 'skipped', why, planned), why) };
       }
       const locale = localeOf(this.config);
       await platform.sendMessage(targetAddress(task), runNoticeText(task, planned, locale)).catch((e) => warn('run notice', e));
@@ -1343,21 +1406,15 @@ export class ScheduleService {
         agentId: run.agent,
         prompt,
       });
-      await this.reportTurn(task, platform, targetAddress(task), result, planned);
-      return { ...result, conversation: key };
+      return { ...(await this.reported(task, targetAddress(task), result, planned)), conversation: key };
     }
 
-    if (run.session === 'daily') return this.runDaily(task, run, platform, planned);
+    if (session === 'daily') return this.runDaily(task, run, platform, planned);
 
-    const opened = await this.registry.openScheduledConversation({
-      platform: task.target.platform,
-      address: targetAddress(task),
-      agentId: run.agent,
-      title: `⏰ ${task.name} · ${formatInZone(planned, task.when.tz)}`,
-      ...optional('cwd', run.cwd),
-      ephemeralKey: `schedule#${task.id}#${planned}`,
-      task: task.id,
-    });
+    // A fixed-session task has no directory of its own: it worked in its conversation's.
+    const cwd = run.cwd ?? (run.session === 'fixed' ? this.registry.workdirOf(task.conversation!, run.agent) : undefined);
+    const opened = await this.openRunTopic(task, platform, run.agent, cwd, planned);
+    if ('error' in opened) return { status: 'failed', error: opened.error };
     try {
       if (run.model) {
         // Before the notice: a run that cannot use the model it was given must not announce
@@ -1365,10 +1422,9 @@ export class ScheduleService {
         const locale = localeOf(this.config);
         const why = await this.registry.applyScheduledModel(opened.key, task.target.platform, run.agent, run.model);
         if (why) {
-          await platform
-            .sendMessage(opened.address, tWorkflows(locale, 'schedule.service.failedNotice', { id: task.id, name: task.name, why }))
-            .catch((e) => warn('model failure notice', e));
-          return { status: 'failed', error: why };
+          const text = tWorkflows(locale, 'schedule.service.failedNotice', { id: task.id, name: task.name, why });
+          const to = { platform: task.target.platform, address: opened.address };
+          return { status: 'failed', error: withNote(await this.outbox.send(task, to, { kind: 'notice', what: 'model failure notice', text }), why) };
         }
       }
       const locale = localeOf(this.config);
@@ -1380,8 +1436,7 @@ export class ScheduleService {
         agentId: run.agent,
         prompt,
       });
-      await this.reportTurn(task, platform, opened.address, result, planned);
-      return { ...result, conversation: opened.key };
+      return { ...(await this.reported(task, opened.address, result, planned)), conversation: opened.key };
     } finally {
       if (opened.ephemeral) this.registry.releaseScheduled(opened.key);
     }
@@ -1420,8 +1475,7 @@ export class ScheduleService {
       if (bound !== undefined && bound !== run.agent) {
         // The day's topic was given another agent on purpose; a schedule must not undo that.
         const why = `this topic is now answered by ${bound}, not ${run.agent}`;
-        await this.reportFailure(task, platform, targetAddress(task), 'skipped', why, planned);
-        return { status: 'failed', error: why };
+        return { status: 'failed', error: withNote(await this.reportFailure(task, targetAddress(task), 'skipped', why, planned), why) };
       }
     } else {
       let opened: { key: string; address: ConversationAddress };
@@ -1438,15 +1492,14 @@ export class ScheduleService {
         });
       } catch (e) {
         const why = `could not open a topic for today's session: ${e instanceof Error ? e.message : String(e)}`;
-        await this.reportFailure(task, platform, targetAddress(task), 'failed', why, planned);
-        return { status: 'failed', error: why };
+        return { status: 'failed', error: withNote(await this.reportFailure(task, targetAddress(task), 'failed', why, planned), why) };
       }
       key = opened.key;
       address = opened.address;
       this.rememberDay(task, { day, conversation: key, address });
     }
 
-    const modelWhy = await this.applyDailyModel(task, run, platform, key, address, reuse, planned);
+    const modelWhy = await this.applyDailyModel(task, run, key, address, reuse, planned);
     if (modelWhy) return { status: 'failed', error: modelWhy };
     try {
       const locale = localeOf(this.config);
@@ -1459,12 +1512,10 @@ export class ScheduleService {
       // likely transient than a create that lied.
       const why = `could not post into today's topic: ${e instanceof Error ? e.message : String(e)}`;
       if (reused) this.forgetDay(task.id);
-      await this.reportFailure(task, platform, targetAddress(task), 'failed', why, planned);
-      return { status: 'failed', error: why };
+      return { status: 'failed', error: withNote(await this.reportFailure(task, targetAddress(task), 'failed', why, planned), why) };
     }
     const { result } = await this.runScheduledTurn(task, { key, platform: task.target.platform, address, agentId: run.agent, prompt: run.prompt });
-    await this.reportTurn(task, platform, address, result, planned);
-    return { ...result, conversation: key };
+    return { ...(await this.reported(task, address, result, planned)), conversation: key };
   }
 
   /**
@@ -1477,7 +1528,6 @@ export class ScheduleService {
   private async applyDailyModel(
     task: ScheduleTask,
     run: Extract<ScheduleTask['run'], { kind: 'agent' }>,
-    platform: PlatformAdapter,
     key: string,
     address: ConversationAddress,
     day: ScheduleDaySession | undefined,
@@ -1485,8 +1535,7 @@ export class ScheduleService {
   ): Promise<string | undefined> {
     if (!run.model || day?.personModel) return undefined;
     const why = await this.registry.applyScheduledModel(key, task.target.platform, run.agent, run.model);
-    if (why) await this.reportFailure(task, platform, address, 'failed', why, planned);
-    return why;
+    return why && withNote(await this.reportFailure(task, address, 'failed', why, planned), why);
   }
 
   /**
@@ -1504,25 +1553,19 @@ export class ScheduleService {
    * news again.
    *
    * The time is the planned one where there is one, so a catch-up says when it was meant to run.
+   *
+   * Answers the note for the run's record when nobody could be told. With it in front, the record's
+   * reason is not the next run's, so the next one tries again.
    */
   private async reportFailure(
     task: ScheduleTask,
-    platform: PlatformAdapter,
     address: ConversationAddress,
     verb: 'failed' | 'refused' | 'skipped' | 'missed' | 'interrupted',
     why: string,
     at: number
-  ): Promise<void> {
-    // The run is already recorded in the task's history; the topic itself is the caller's, and
-    // nothing an agent's task says may be written into it.
-    if (this.coordinationTopic(task.target.platform, address)) {
-      console.warn(
-        `[schedule] #${task.id}: not posting its ${verb} notice into ${formatTarget(task.target.platform, address)} — a coordination topic an external caller opened`
-      );
-      return;
-    }
+  ): Promise<string | undefined> {
     const previous = task.lastRun;
-    if (previous?.error !== undefined && previous.error === capError(why)) return;
+    if (previous?.error !== undefined && previous.error === capError(why)) return undefined;
     const locale = localeOf(this.config);
     const verbKey =
       verb === 'failed'
@@ -1532,26 +1575,18 @@ export class ScheduleService {
         : verb === 'skipped'
         ? 'schedule.status.skippedVerb'
         : 'schedule.status.missedVerb';
-    const verbText = tWorkflows(locale, verbKey);
-    await platform
-      .sendMessage(
-        address,
-        tWorkflows(locale, 'schedule.service.missedNotice', {
-          id: task.id,
-          name: task.name,
-          verb: verbText,
-          time: formatInZone(at, task.when.tz),
-          why,
-        })
-      )
-      .catch((e) => warn(`${verb} notice`, e));
+    const time = formatInZone(at, task.when.tz);
+    const text = tWorkflows(locale, 'schedule.service.missedNotice', { id: task.id, name: task.name, verb: tWorkflows(locale, verbKey), time, why });
+    return this.outbox.send(task, { platform: task.target.platform, address }, { kind: 'notice', what: `${verb} notice`, text });
   }
 
   /** A run that did not happen at all (skipped, missed): the scheduler recorded it, the chat hears it. */
-  private async reportMissed(task: ScheduleTask, verb: 'failed' | 'skipped' | 'missed', why: string, at: number): Promise<void> {
-    const platform = this.platforms.get(task.target.platform);
-    if (!platform) return;
-    await this.reportFailure(task, platform, targetAddress(task), verb, why, at);
+  private async reportMissed(task: ScheduleTask, verb: 'failed' | 'skipped' | 'missed', why: string, notice: ScheduleNotice): Promise<void> {
+    const lost = await this.reportFailure(task, targetAddress(task), verb, why, notice.planned ?? notice.at);
+    const current = lost === undefined ? undefined : this.store.get(task.id);
+    if (!current) return;
+    const noted = <R extends { at: number }>(r: R): R => (r.at === notice.at ? { ...r, error: capError(withNote(lost, why)) } : r);
+    this.store.put({ ...current, ...(current.lastRun ? { lastRun: noted(current.lastRun) } : {}), ...(current.history ? { history: current.history.map(noted) } : {}) });
   }
 
   /**
@@ -1560,15 +1595,15 @@ export class ScheduleService {
    * (observed on a trader task whose five tools all failed, 2026-11-11). Say so where its output
    * was expected, in the same words a skipped or missed run uses.
    */
-  private async reportTurn(
-    task: ScheduleTask,
-    platform: PlatformAdapter,
-    address: ConversationAddress,
-    result: ScheduleRunResult,
-    planned: number
-  ): Promise<void> {
-    if (result.status === 'ok') return;
-    await this.reportFailure(task, platform, address, result.status, result.error ?? 'no reason recorded', planned);
+  private async reportTurn(task: ScheduleTask, address: ConversationAddress, result: ScheduleRunResult, planned: number): Promise<string | undefined> {
+    if (result.status === 'ok') return undefined;
+    return this.reportFailure(task, address, result.status, result.error ?? 'no reason recorded', planned);
+  }
+
+  /** A turn's result for the run's record, once the chat was told about it (reportTurn). */
+  private async reported(task: ScheduleTask, address: ConversationAddress, result: ScheduleRunResult, planned: number): Promise<ScheduleRunResult> {
+    const lost = await this.reportTurn(task, address, result, planned);
+    return lost === undefined ? result : { ...result, error: withNote(lost, result.error) };
   }
 
   /**
@@ -1617,6 +1652,9 @@ export class ScheduleService {
    * `was` is where the task posted before an edit that moved it: that conversation stops receiving
    * the task, and is told so by the same card, which names where it posts now. `before` is the task
    * the edit started from, which the card is told against: what changed, and only that in full.
+   *
+   * A target that takes no messages gets no copy and no warning: the conversation the change was
+   * made in has the card, and the web UI's page shows the task itself.
    */
   card(conversation: ConversationId | undefined, task: ScheduleTask, verb: TaskCardVerb, was?: ScheduleTarget, before?: ScheduleTask): void {
     const locale = localeOf(this.config);
@@ -1628,45 +1666,11 @@ export class ScheduleService {
     const postOnce = (to: Destination): void => {
       if (posted.some((p) => p.platform === to.platform && sameAddress(p.address, to.address))) return;
       posted.push(to);
-      this.post(to.platform, to.address, text, `${verb} card`, card);
+      void this.outbox.send(task, to, { kind: 'card', what: `${verb} card`, text, card });
     };
     if (lane) postOnce({ platform: lane.platformId, address: lane.address });
-    postOnce({ platform: task.target.platform, address: targetAddress(task) });
+    postOnce(destinationOf(task));
     if (was) postOnce({ platform: was.platform, address: was.thread ? { channel: was.channel, thread: was.thread } : { channel: was.channel } });
-  }
-
-  /**
-   * Send, chunked to the platform's own limit. A card now carries a whole prompt — the reason for
-   * the change — and an agent's prompt can be longer than one message on every platform here.
-   *
-   * Split by RENDERED length, not characters: the limit counts what the platform renders, and the
-   * renderers do not agree with the raw string — a table becomes bullets (Telegram), and WeCom
-   * counts UTF-8 bytes, where one Chinese character is three. Same rule the stream path uses.
-   *
-   * A task's `card` goes as data, in one message, to a platform that draws it (`scheduleCard`): the
-   * limit measures text that platform does not show, and a card cut in two would be two cards.
-   */
-  private post(platformId: string, address: ConversationAddress, text: string, what: string, card?: ScheduleCard): void {
-    const platform = this.platforms.get(platformId);
-    if (!platform) return;
-    // A coordination topic belongs to the external caller; its own messages and the gateway's
-    // 🔔 updates are the only things that appear there. A task's card or expiry notice stays in
-    // its history and the log.
-    if (this.coordinationTopic(platformId, address)) {
-      console.warn(
-        `[schedule] not posting ${what} into ${formatTarget(platformId, address)} — a coordination topic an external caller opened`
-      );
-      return;
-    }
-    if (card && platform.capabilities.scheduleCard === true) {
-      void platform.sendMessage(address, text, { schedule: card }).catch((e) => warn(what, e));
-      return;
-    }
-    const limit = platform.capabilities.maxMessageLength;
-    const parts = limit > 0 ? splitByMeasure(text, limit, (part) => platform.measureRendered(part)) : [text];
-    void (async () => {
-      for (const part of parts) await platform.sendMessage(address, part);
-    })().catch((e) => warn(what, e));
   }
 
   private newId(): string {
@@ -1687,14 +1691,53 @@ function targetAddress(task: ScheduleTask): ConversationAddress {
   return task.target.thread ? { channel: task.target.channel, thread: task.target.thread } : { channel: task.target.channel };
 }
 
-/** Where a task posts, as add and edit are handed it: a platform instance and an address on it. */
-export type Destination = { platform: string; address: ConversationAddress };
+function destinationOf(task: ScheduleTask): Destination {
+  return { platform: task.target.platform, address: targetAddress(task) };
+}
 
 /**
  * `--host gateway`: the gateway's own machine, which has no `hosts:` id. The same word `task-agents`
  * prints for an agent that runs there.
  */
 export const GATEWAY_MACHINE = 'gateway';
+
+/**
+ * Who asked for a change: the conversation it came from, or none for a person on the web UI's page;
+ * `external` when a program on the external MCP entrance acted from that conversation.
+ */
+interface ChangedBy {
+  caller?: ConversationId;
+  external?: boolean;
+}
+
+/** The web UI's page: a person, held to no rule about which machine a command runs on. */
+const PERSON: ChangedBy = {};
+
+/** Whether two runs are one command in one directory on one machine — its timeout and what hears of it aside. */
+function sameCommand(a: ScheduleTask['run'], b: ScheduleTask['run']): boolean {
+  return a.kind === 'bash' && b.kind === 'bash' && a.command === b.command && a.cwd === b.cwd && a.host === b.host;
+}
+
+/** Why assertMayRunOnGateway refused, and the ways out: another machine, or the person on the web UI's page. */
+function gatewayBashRefusal(callerHost: string | undefined, hosts: readonly string[], before: ScheduleTask | undefined): string {
+  const instead = callerHost
+    ? before
+      ? `With --host ${callerHost} it runs on this conversation's own machine`
+      : `Leave out --host gateway and it runs on ${callerHost}, this conversation's own machine`
+    : hosts.length > 0
+      ? `Name the machine that should run it with --host (${hosts.join(', ')})`
+      : 'No other machine is configured to run it';
+  const kept =
+    before === undefined
+      ? 'Nothing was stored'
+      : before.run.kind === 'bash' && before.run.host === undefined
+        ? `Nothing was changed; #${before.id}'s time, name, notifications, priority and tags can still be changed from here`
+        : 'Nothing was changed';
+  return (
+    `this command would run on the gateway's own machine, where only a person, or an agent that runs on that machine, may put one. ` +
+    `${instead}. If it has to be the gateway's machine, ask the person to ${before ? 'change' : 'add'} the task on the web UI's Scheduled page. ${kept}.`
+  );
+}
 
 /** A daily session needs a topic opened with no message to hang it on. */
 function canOpenTopic(platform: PlatformAdapter): boolean {
@@ -1778,6 +1821,13 @@ function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]
 
 function warn(what: string, e: unknown): void {
   console.warn(`[schedule] failed to post the ${what}:`, e instanceof Error ? e.message : e);
+}
+
+/** A run's error with the note that nobody could be told in front of it, where the record's cap cannot cut it off. */
+function withNote(note: string | undefined, error: string): string;
+function withNote(note: string | undefined, error: string | undefined): string | undefined;
+function withNote(note: string | undefined, error: string | undefined): string | undefined {
+  return note !== undefined && error !== undefined ? `${note}; ${error}` : (note ?? error);
 }
 
 /** The same cap the scheduler puts on an error before storing it (scheduler.ts ERROR_LIMIT). */

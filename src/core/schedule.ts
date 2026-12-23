@@ -341,6 +341,11 @@ export interface ScheduleTask {
   conversation?: string;
   /** A daily-session task's topic for the current day; absent until its first run of a day. */
   daySession?: ScheduleDaySession;
+  /**
+   * The topic this task's failures and notices go to when its target cannot take them; opened the
+   * first time one has nowhere to go (daemon/schedule-outbox.ts).
+   */
+  alertTopic?: ScheduleTarget;
   state: ScheduleState;
   createdAt: number;
   /** Who registered it: the conversation and the platform it was on. */
@@ -602,7 +607,8 @@ export interface NewTaskInput {
  * opens a topic per run (`new`). Posting into the conversation it happened to be registered in, for
  * as long as the task lives, was the old default — five of one week's sixteen active tasks were
  * bound to a topic that way, and the person moved each by hand (2026-12). A task added with
- * --channel still posts straight there; tasks already registered keep what they have.
+ * --channel still posts straight there; tasks already registered keep what they have. (Where the
+ * target takes no messages itself, a run opens a topic all the same: ScheduleService.sessionNow.)
  */
 export function withAddDefaults(input: NewTaskInput, asked: { channel: boolean }): NewTaskInput {
   if (input.bash === undefined || input.session !== undefined || asked.channel || hasWakeFlags(input)) return input;
@@ -1165,7 +1171,7 @@ export function editTask(task: ScheduleTask, input: EditTaskInput, ctx: NewTaskC
 
 /**
  * Rebase an edit onto the task's latest runtime state (runs, history, lastRun, lastPlannedAt,
- * state, daySession) so edits while a run is in flight or finishing never clobber run records.
+ * state, daySession, alertTopic) so edits while a run is in flight or finishing never clobber run records.
  */
 export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: ScheduleTask): Built {
   const locked = editLockOf(current);
@@ -1185,6 +1191,7 @@ export function rebaseEdit(before: ScheduleTask, edited: ScheduleTask, current: 
     ...(current.history !== undefined ? { history: current.history } : {}),
     ...(lastPlannedAt !== undefined ? { lastPlannedAt } : {}),
     ...(current.daySession !== undefined ? { daySession: current.daySession } : {}),
+    ...(current.alertTopic !== undefined ? { alertTopic: current.alertTopic } : {}),
   };
   return { ok: true, task: withoutStaleDayTopic(current, merged) };
 }
@@ -1251,6 +1258,7 @@ function preserveTask(task: ScheduleTask, built: ScheduleTask): ScheduleTask {
     ...(window !== undefined ? { expiresAt: window } : {}),
     ...(task.lastPlannedAt !== undefined ? { lastPlannedAt: task.lastPlannedAt } : {}),
     ...(task.daySession !== undefined ? { daySession: task.daySession } : {}),
+    ...(task.alertTopic !== undefined ? { alertTopic: task.alertTopic } : {}),
   };
 }
 

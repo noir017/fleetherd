@@ -18,15 +18,17 @@ const ENV_REF = /\$(\$?)\{([A-Z_][A-Z0-9_]*)\}/g;
  * Recursively expand `${VAR}` references in every string of a parsed config tree.
  * Non-strings pass through untouched. All missing variables are collected and thrown
  * as ONE error (with their config paths), so the user fixes everything at once —
- * mirrors the aggregate style of loadConfig's zod error report.
+ * mirrors the aggregate style of loadConfig's zod error report. `named` collects the variables the
+ * tree refers to.
  */
-export function expandEnvVars(raw: unknown, env: NodeJS.ProcessEnv = process.env): unknown {
+export function expandEnvVars(raw: unknown, env: NodeJS.ProcessEnv = process.env, named?: Set<string>): unknown {
   const missing: string[] = [];
 
   const walk = (value: unknown, at: string): unknown => {
     if (typeof value === 'string') {
       return value.replace(ENV_REF, (_m, escape: string, name: string) => {
         if (escape) return `\${${name}}`; // $${VAR} → literal ${VAR}
+        named?.add(name);
         const v = env[name];
         if (v === undefined) {
           missing.push(`${at}: \${${name}}`);
@@ -85,6 +87,8 @@ export interface DotEnvDelta {
   unset: string[];
   /** Every key the sidecar supplies once this is applied. */
   owned: Set<string>;
+  /** Every key written in the file, those the process environment overrides included. */
+  names: string[];
 }
 
 /**
@@ -95,7 +99,7 @@ export interface DotEnvDelta {
 export function dotEnvDelta(dir: string, env: NodeJS.ProcessEnv = process.env): DotEnvDelta {
   const before = sidecarKeys.get(env) ?? new Set<string>();
   const entries = readDotEnv(dir);
-  const delta: DotEnvDelta = { set: {}, unset: [], owned: new Set() };
+  const delta: DotEnvDelta = { set: {}, unset: [], owned: new Set(), names: [...entries.keys()] };
   for (const [key, value] of entries) {
     // The process environment still wins, but only over keys it really set.
     if (env[key] !== undefined && !before.has(key)) continue;
@@ -111,6 +115,25 @@ export function applyDotEnvDelta(env: NodeJS.ProcessEnv, delta: DotEnvDelta): vo
   for (const [key, value] of Object.entries(delta.set)) env[key] = value;
   for (const key of delta.unset) delete env[key];
   sidecarKeys.set(env, delta.owned);
+}
+
+/** What a shell and its tools need to work at all: never a secret, even where the config refers to one. */
+const PLAIN_ENV = /^(?:PATH|HOME|USER|LOGNAME|SHELL|PWD|TERM|TZ|TMPDIR|LANG|LANGUAGE|LC_\w+|XDG_\w+|(?:https?|ftp|all|no)_proxy)$/i;
+
+let secretNames: ReadonlySet<string> = new Set();
+
+/** Record which variables the config in force takes its secrets from (load.ts commitEnv, so a reload too). */
+export function setSecretEnvNames(names: Iterable<string>): void {
+  secretNames = new Set([...names].filter((n) => !PLAIN_ENV.test(n)));
+}
+
+/**
+ * The variables that hold the gateway's own secrets: every one written in `.env`, and every one
+ * config.yaml refers to as `${VAR}`. What runs beside the gateway without being part of it is not
+ * handed them (daemon/shell-run.ts).
+ */
+export function secretEnvNames(): ReadonlySet<string> {
+  return secretNames;
 }
 
 /** The sidecar's `KEY=value` pairs, in file order; empty when there is no file. */

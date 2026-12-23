@@ -108,6 +108,7 @@ const TaskSchema = z
       })
       .strict()
       .optional(),
+    alertTopic: TargetSchema.optional(),
     state: z.enum(['active', 'paused', 'expired', 'done']),
     createdAt: z.number().finite(),
     createdBy: z.object({ conversation: z.string(), platform: z.string() }),

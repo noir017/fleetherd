@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { secretEnvNames } from '../config/env-expand.js';
 import type { RemoteHost, RunResult } from '../remote/host.js';
 import { deleteEnv } from '../legacy-name.js';
 
@@ -15,10 +16,10 @@ import { deleteEnv } from '../legacy-name.js';
  * runtimes use for harness children.
  *
  * ── What the command gets ─────────────────────────────────────────────────────────────────────
- * The daemon's environment (or the caller's, when it passes one), minus the reverse-command token:
- * a bash task is not inside any conversation, and a token in the environment of something that
- * cannot use it is a secret spent for nothing (the same reasoning buildHarnessEnv records for agy's
- * one-shot CLI runs).
+ * The daemon's environment without the variables that hold the gateway's secrets (or the caller's,
+ * when it passes one), minus the reverse-command token: a bash task is not inside any conversation,
+ * and a token in the environment of something that cannot use it is a secret spent for nothing (the
+ * same reasoning buildHarnessEnv records for agy's one-shot CLI runs).
  *
  * Also the runner behind an agent's pre-launch hook (agent-hooks.ts), which is why the environment
  * and the moment of settling are options rather than fixed.
@@ -63,6 +64,13 @@ export function shellLaunch(
   return { command: 'bash', args: ['-lc', command], detached: true };
 }
 
+/** The daemon's environment for a command that is not the gateway's: its own secrets left out (AGENTS.md security invariant 5). */
+function commandEnv(): Record<string, string | undefined> {
+  const env = { ...process.env };
+  for (const name of secretEnvNames()) delete env[name];
+  return env;
+}
+
 export function runBashCommand(opts: {
   command: string;
   cwd?: string;
@@ -72,7 +80,7 @@ export function runBashCommand(opts: {
   /** Used in the log file's name. */
   stamp: string;
   signal: AbortSignal;
-  /** Base environment instead of the daemon's own; the reverse-command token is removed either way. */
+  /** Base environment instead of commandEnv()'s; the reverse-command token is removed either way. */
   env?: Record<string, string | undefined>;
   /**
    * Settle when the shell exits rather than when its output pipes close. Those are the same moment
@@ -100,7 +108,7 @@ export function runBashCommand(opts: {
   log?.on('error', () => {
     logFailed = true;
   });
-  const env: Record<string, string | undefined> = { ...(opts.env ?? process.env) };
+  const env: Record<string, string | undefined> = { ...(opts.env ?? commandEnv()) };
   deleteEnv(env, 'TURN_TOKEN');
 
   return new Promise((resolve) => {

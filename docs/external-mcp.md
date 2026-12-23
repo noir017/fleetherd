@@ -103,7 +103,8 @@ For an operator-controlled agent behind a private MCP proxy, set `trusted: true`
 - **Additional tools** (permitted in `tools` only when `trusted: true`):
   - `schedule`: full scheduled-task management (`background`, `add`, `list`, `show`, `edit`, `pause`, `resume`, `run`, `rm`),
     and `fail` for a hosted agent inside a scheduled run of its topic. The entrance has no conversation of
-    its own, so `add`, `edit` and `fail` need `topic` (`web:main/<id>`) or `channel`;
+    its own, so `add`, `edit` and `fail` need `topic` (`web:main/<id>`) or `channel`. A command that would run on
+    the gateway's own machine is refused; name a remote host with `host`;
   - `send_file`: upload a file or image into a `topic` or `channel`;
   - `messages`: `channels`, `send`, `reply`, `edit`, `react`, `delete`, `fetch`, `thread`, `ask`, `voice_log`;
   - `gateway`: `pods`, `pod_add`, `pod_remove`, `reload`.

@@ -18,7 +18,8 @@ Output can go to any chat the gateway has answered in, on any platform (`fleethe
 channels` lists them). A run the gateway missed by less than an hour — it was restarting — is
 made when it comes back; older is recorded as missed. Every change posts a card with the task's
 details, written by the gateway rather than the agent, so what you read is what will run — in the
-conversation the change was made in and in the one the task posts to. A new task's card quotes the
+conversation the change was made in and in the one the task posts to, if that is one that takes
+messages ([below](#when-there-is-no-topic-to-post-in)). A new task's card quotes the
 prompt in full rather than cut at the first 200 characters. An edit's card says what changed —
 `Changed: Prompt, When` under its header — and quotes the prompt in full only when the edit changed
 it; one it left alone is a single `Prompt: unchanged` line, and an edit that changed nothing says
@@ -28,6 +29,27 @@ two columns, and the prompt or command as written, folded to its first five line
 it. On an edit's card each changed detail is marked and shown old → new, the rest dimmed, and a
 changed prompt is shown as a line diff above the new text in full; a prompt the edit left alone is
 folded away.
+
+### When there is no topic to post in
+
+In the web UI only a topic takes messages; `web:main`, the channel itself, does not. A task may still
+be registered there, or post to a topic you have since deleted:
+
+- **Results** get a topic of their own. Each run opens a new one, as `--session new` does, whether the
+  task asked for that or not. With `--wake`, the agent is woken in it.
+- **Failures** that have no topic, runs that were skipped or missed, and a task that expired are said
+  in the task's alert topic, `⏰ <name> · alerts`. It is opened the first time there is something to
+  say, used from then on, and opened again if you delete it. No agent runs in it, and it stays when
+  the task is deleted. You find it under **Sessions**, with the task's runs.
+- **Cards** are not posted there. The conversation the change was made in has the card, and the task's
+  page shows the task.
+
+Nothing is sent to the conversation the task was registered in unless the task posts there. If the
+alert topic cannot be opened either, the run's record says `the result was not delivered`, and why: on
+the task's page, in `schedule show` and in `list`. Chats whose channel takes messages (Telegram,
+Discord, Slack, Lark and the rest) are posted to directly.
+
+### When a run fails
 
 A run that does not deliver says so in the conversation it posts to, as one line:
 `⏰ #id name failed at 09:26 — reason`. That covers a turn that ended failed (which used to leave
@@ -202,6 +224,18 @@ the machine of the agent that registered it, where its directory came from, unle
 another — for a bash task `--host` is the machine that runs the command, on `add` and on `edit`.
 `--host gateway` is the gateway's own machine, so `edit <id> --host gateway --cwd /srv/app` brings a
 command back from a remote host.
+
+Only you, on the web UI's Scheduled page, and the agents that run on the gateway's own machine can
+put a command there. An agent on a remote host, or a program on the [external MCP
+entrance](external-mcp.md), is refused, whether it named `--host gateway` or the command would have
+ended up there by default: it runs commands on its own machine, or on another host it names, as
+before. It can still list, pause, run and delete a task that runs on the gateway's machine, and
+change its time, name, notifications, priority and tags, but not the command, its directory or its
+machine.
+
+A command on the gateway's machine gets the gateway's environment without its secrets: the variables
+in `<configDir>/.env` and those `config.yaml` refers to as `${VAR}` are left out. A command that needs
+a secret reads it itself, from a file or a password store.
 
 On the web UI, the clock in the right activity bar (opened with the button at the top-right corner
 of the editor area) opens **Scheduled** in the side bar on the right,

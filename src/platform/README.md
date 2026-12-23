@@ -79,6 +79,7 @@ Satori adapter chain** and `platform/` only reads downward from `config/`.
 | `reply` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
 | `thread` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | ✓ |
 | `standaloneThread` | – | ✓ | – | – | – | – | – | – | ✓ |
+| `topicOnly` | – | – | – | – | – | – | – | – | ✓ |
 | `renameThread` | – | ✓ | – | – | – | – | – | – | ✓ |
 | `buttons` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
 | `editButtons` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | ✓ |
@@ -107,6 +108,11 @@ The web UI column is what a browser is: everything true. Its topics are lanes, t
 as a Telegram forum topic, which is also why it is the second platform after Telegram that can
 rename one — `retitleLane` refuses any address without a lane, so a design that gave each topic
 a channel of its own would have left `renameThread` permanently inert.
+
+**`topicOnly`: the channel is a list of topics, not a place to write.** A send to the web UI's `main`
+throws, as one to a deleted topic does, so a scheduled task registered for `web:main` has to find or
+open a topic for whatever it says (`daemon/schedule-outbox.ts`). A platform that leaves it out is
+posted to directly, whatever `thread` says.
 
 **Workbench capabilities live on three optional sub-objects (`workbench.ts`), not flat on `PlatformAdapter`.**
 Only the web UI populates `adapter.topics` (`TopicTree`: `parentOf`, `childrenOf`, `hasThread`, `forkThread`),

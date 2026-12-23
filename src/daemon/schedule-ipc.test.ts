@@ -95,7 +95,8 @@ function adapter(
   const threads: string[] = [];
   const threadOpts: unknown[] = [];
   const shown: Shown[] = [];
-  const alive = opts.alive ?? new Set<string>();
+  // The topics the tests write in from the start; what a run opens joins them.
+  const alive = opts.alive ?? new Set<string>(['t1', 't2', 'tb']);
   const dead = new Set<string>();
   const menus = opts.menus ?? [];
   let createError: string | undefined;
@@ -124,6 +125,7 @@ function adapter(
     capabilities: {
       thread: opts.thread,
       standaloneThread: opts.thread && (opts.standaloneThread ?? true),
+      topicOnly: type === 'webui',
       editMessage: true,
       buttons: opts.buttons ?? false,
       editButtons: opts.buttons ?? false,
@@ -139,6 +141,7 @@ function adapter(
     editButtons: async (_ref: unknown, text: string, buttons: Menu['buttons']) => void menus.push({ text, buttons }),
     sendMessage: async (address: Sent['address'], text: string) => {
       if (address.thread !== undefined && dead.has(address.thread)) throw new Error('no such topic');
+      if (type === 'webui' && address.thread === undefined) throw new Error('addresses topics as main/<topic id>');
       sent.push({ platform: id, address, text });
       return { address, messageId: `${id}-${sent.length}` };
     },
@@ -1598,6 +1601,109 @@ describe('schedule --host over IPC', () => {
       expect(saved(r)).toEqual([]);
     } finally {
       vi.restoreAllMocks();
+    }
+  });
+});
+
+/**
+ * Security invariant 5: a command on the gateway's own machine is a shell beside the gateway's
+ * files, so only a person, or an agent that runs there, may schedule one. Judged by where the
+ * finished task runs, whatever put it there.
+ */
+describe('a command on the gateway\'s own machine', () => {
+  const NOT_HERE = /^this command would run on the gateway's own machine, where only a person, or an agent that runs on that machine, may put one\. /;
+  const refused = async (answer: Promise<Awaited<ReturnType<typeof callDaemon>>>): Promise<string> => {
+    const resp = await answer;
+    expect(resp.ok).toBe(false);
+    const error = (resp as { error: string }).error;
+    expect(error).toMatch(NOT_HERE);
+    return error;
+  };
+  /** A rig with a person's topic answered by `cc` (here) and BOX answered by `remote` (on box). */
+  async function both(config: typeof cfg = cfgHosts) {
+    const r = await rig(undefined, undefined, { config });
+    await r.inbound(WEB, 'hello');
+    await onBox(r);
+    return r;
+  }
+
+  it('is refused to an agent on another machine, with the ways out, and stores nothing', async () => {
+    const r = await both();
+    const error = await refused(r.callFrom(BOX_KEY, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'env', host: 'gateway' }));
+    expect(error).toContain("Leave out --host gateway and it runs on box, this conversation's own machine");
+    expect(error).toContain("ask the person to add the task on the web UI's Scheduled page");
+    // `schedule background` is a one-shot waking command.
+    await refused(r.callFrom(BOX_KEY, { kind: 'schedule-add', at: '+1h', bash: 'env', wake: true, host: 'gateway' }));
+    expect(saved(r)).toEqual([]);
+
+    // On its own machine, as before: where a command goes when no machine is named.
+    await addedFrom(r, BOX_KEY, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'df -h' });
+    expect(saved(r)[0]).toMatchObject({ run: { kind: 'bash', command: 'df -h', host: 'box' } });
+  });
+
+  it('is refused to an edit that would put a command there, however it gets there', async () => {
+    const r = await both();
+    const own = await addedFrom(r, BOX_KEY, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'df -h', host: 'box' });
+    expect(await refused(r.callFrom(BOX_KEY, { kind: 'schedule-edit', id: own.id, host: 'gateway' }))).toContain("With --host box it runs on this conversation's own machine");
+    // A prompt task becomes a command on the machine its agent runs on: `cc` runs here.
+    const prompt = await addedFrom(r, WEB_KEY, { kind: 'schedule-add', cron: '0 3 * * *', prompt: 'brief', session: 'new', agent: 'cc' });
+    const before = JSON.stringify(saved(r));
+    await refused(r.callFrom(BOX_KEY, { kind: 'schedule-edit', id: prompt.id, bash: 'env' }));
+    expect(JSON.stringify(saved(r))).toBe(before);
+  });
+
+  it('lets an agent elsewhere change when such a task runs and who hears of it, not what it runs or where', async () => {
+    const r = await both();
+    const task = await addedFrom(r, WEB_KEY, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'df -h', name: 'disk' });
+    const run = saved(r)[0]!['run'];
+    const ok = await r.callFrom(BOX_KEY, {
+      kind: 'schedule-edit',
+      id: task.id,
+      cron: '0 4 * * *',
+      name: 'disk space',
+      notify: 'nonzero',
+      tags: ['ops'],
+      timeoutMs: 30_000,
+    });
+    expect(ok.ok).toBe(true);
+    expect(saved(r)[0]).toMatchObject({ name: 'disk space', tags: ['ops'], when: { cron: '0 4 * * *' }, run: { ...(run as object), notify: 'nonzero', timeoutMs: 30_000 } });
+
+    const before = JSON.stringify(saved(r));
+    expect(await refused(r.callFrom(BOX_KEY, { kind: 'schedule-edit', id: task.id, bash: 'env' }))).toContain(`#${task.id}'s time, name, notifications`);
+    await refused(r.callFrom(BOX_KEY, { kind: 'schedule-edit', id: task.id, cwd: os.tmpdir(), host: 'gateway' }));
+    expect(JSON.stringify(saved(r))).toBe(before);
+    // Taking it off the gateway, to the agent's own machine, is fine.
+    vi.spyOn(remoteHosts, 'get').mockReturnValue({ run: async () => ({ code: 0 }) } as never);
+    try {
+      expect((await r.callFrom(BOX_KEY, { kind: 'schedule-edit', id: task.id, cwd: '/srv/box', host: 'box' })).ok).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(saved(r)[0]).toMatchObject({ run: { command: 'df -h', cwd: '/srv/box', host: 'box' } });
+  });
+
+  it('is refused to every external caller, one acting from a conversation of an agent here included', async () => {
+    const r = await both();
+    const here = { conversationId: WEB_KEY, platformId: 'web', address: { channel: 'main', thread: 't1' } };
+    // No machine named: the default is the machine of the conversation's agent, which is this one.
+    await expect(r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'env' }, here)).rejects.toThrow(/Name the machine that should run it with --host \(box\)/);
+    await expect(r.external({ kind: 'schedule-add', cron: '0 3 * * *', bash: 'env', host: 'gateway' }, here)).rejects.toThrow(NOT_HERE);
+    const task = await added(r, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'df -h' });
+    await expect(r.external({ kind: 'schedule-edit', id: task.id, bash: 'env' }, here)).rejects.toThrow(NOT_HERE);
+    await r.external({ kind: 'schedule-edit', id: task.id, name: 'disk' }, here);
+    expect(saved(r)).toHaveLength(1);
+    expect(saved(r)[0]).toMatchObject({ name: 'disk', run: { command: 'df -h' } });
+  });
+
+  it('is an agent here\'s to schedule and change as ever, `--host gateway` or none, hosts configured or not', async () => {
+    for (const config of [cfg, cfgHosts]) {
+      const r = await rig(undefined, undefined, { config });
+      await r.inbound(WEB, 'hello');
+      const task = await added(r, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'df -h' });
+      await added(r, { kind: 'schedule-add', cron: '0 3 * * *', bash: 'df -h', host: 'gateway' });
+      expect((await r.call({ kind: 'schedule-edit', id: task.id, bash: 'du -sh .', cwd: os.tmpdir() })).ok).toBe(true);
+      expect(saved(r)[0]!['run']).toMatchObject({ command: 'du -sh .', cwd: os.tmpdir() });
+      expect(saved(r).every((t) => (t['run'] as { host?: string }).host === undefined)).toBe(true);
     }
   });
 });

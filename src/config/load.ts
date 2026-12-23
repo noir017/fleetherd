@@ -11,7 +11,7 @@ import {
   type Config,
   type UserConfig,
 } from './schema.js';
-import { applyDotEnvDelta, dotEnvDelta, expandEnvVars } from './env-expand.js';
+import { applyDotEnvDelta, dotEnvDelta, expandEnvVars, setSecretEnvNames } from './env-expand.js';
 import { isLegacyConfig, migrateLegacyConfig } from './migrate.js';
 import { mergePodAgents, readPods } from './pods.js';
 import { defaultConfigDir, envOf } from '../legacy-name.js';
@@ -93,7 +93,7 @@ export class ConfigValidationError extends Error {}
 /** A config read from disk and validated, with the `.env` changes it was read against held back. */
 export interface ReadConfig {
   config: Config;
-  /** Apply the `.env` sidecar's values to process.env. Until this runs, the process is untouched. */
+  /** Apply the `.env` sidecar's values to process.env, and note which variables hold secrets. Until this runs, the process is untouched. */
   commitEnv(): void;
   /** Names (never values) of the variables commitEnv will set, change or remove. */
   envChanges: string[];
@@ -139,7 +139,8 @@ export function readConfig(): ReadConfig {
   const delta = dotEnvDelta(configDir());
   const env: NodeJS.ProcessEnv = { ...process.env, ...delta.set };
   for (const key of delta.unset) delete env[key];
-  raw = expandEnvVars(raw, env);
+  const named = new Set<string>();
+  raw = expandEnvVars(raw, env, named);
 
   // The agents config.yaml itself defines, before the pods' join it. `instructions.off` is the
   // merge's marker (config/pods.ts) and not a setting; the merged parse below cannot tell a
@@ -177,7 +178,10 @@ export function readConfig(): ReadConfig {
   return {
     // The file only carries the slim user surface; merge in the frozen experience defaults.
     config: withExperienceDefaults(result.data),
-    commitEnv: () => applyDotEnvDelta(process.env, delta),
+    commitEnv: () => {
+      applyDotEnvDelta(process.env, delta);
+      setSecretEnvNames([...delta.names, ...named]);
+    },
     envChanges: [...Object.keys(delta.set), ...delta.unset].sort(),
   };
 }

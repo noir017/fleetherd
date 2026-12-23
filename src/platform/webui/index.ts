@@ -85,6 +85,8 @@ const CAPABILITIES: PlatformAdapter['capabilities'] = {
   thread: true,
   /** A topic is made from nothing here, so a scheduled run with no message can open one. */
   standaloneThread: true,
+  /** `main` is the list of topics, not a place to write: makeTopicOf refuses an address without one. */
+  topicOnly: true,
   /**
    * And they can be named, which is the other half of that shape: the harness summarises what
    * a topic turned out to be about and the switcher shows it. This works only because a topic
