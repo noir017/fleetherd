@@ -354,10 +354,12 @@ or ask an agent in a topic, which registers one the same way.
 
 **Iterations.** **Iterations** on the right activity bar lists the projects three agents keep
 improving job by job (see [Iterations](iterations.md)), each with the job it is on, where that stands
-and how many finished jobs wait for you; the button counts what is yours to do. A row opens the
-iteration's page, where you take or decline the results, change its direction and its settings, and
-**New iteration** starts one. In its three topics a strip over the message box says the same and
-holds **Pause**, **Go on** and the rest. The main topic moves up under **Needs your decision** for a
+and how many finished jobs wait for you; the button counts what is yours to do. A row opens its main
+topic, and **Results and settings** in the row's ⋯ menu its page, where you take or decline the results
+and change its direction and its settings. The **+** in the panel's head is **New iteration**. In its
+three topics a strip over the message box says how it stands; a tap opens the page, and beside it are
+**Pause** or **Go on** (in the other two topics, the way back to the main one) and a ⋯ menu with the
+rest. The main topic moves up under **Needs your decision** for a
 question, and for a pause you did not ask for, and for nothing else: its agents end a turn every few
 minutes, and none of those is news for you.
 
@@ -731,10 +733,9 @@ the page that is already open if there is one. The topic is
 fetched into the browser when the notification arrives, so it opens on the reply at once.
 
 What notifies: any topic that starts needing you — for a sub-agent's topic, only a question of its
-own. An [iteration](iterations.md) notifies for a question and for a pause you did not ask for, never for a
-turn that ended.
-A topic you are reading when it happens does not notify, nor does a reply given while the
-topic's sub-agents still work. The title says what is asked and in which topic (**Needs your
+own. An [iteration](iterations.md) notifies for a question and for a pause you did not ask for, never for
+a turn that ended. A topic you are reading when it happens does not notify, nor does a reply given while
+the topic's sub-agents still work. The title says what is asked and in which topic (**Needs your
 decision**, **Needs your approval**, **Question for you**, **Failed**, **Done**), the text is the
 thing itself: the command, the question with its choices, the reason, the conclusion. Notifications
 have no buttons: a permission is only ever given in the page, where the whole command shows. Turn it

@@ -20,27 +20,40 @@ gateway's machine or on a [host](remote-hosts.md) where your agents run.
 
 ## Starting one
 
-**Iterations** on the right activity bar opens the list; **New iteration** opens the form.
+**Iterations** on the right activity bar opens the list, and **New iteration** (the **+** in its head) the
+form. It asks for two things:
 
-- **Project directory**: any directory in the repository. It cannot be changed later, and a project
-  has one running iteration at a time.
+- **Project directory**: any directory in the repository. Where your agents run on several machines, the
+  machine is chosen above it. Neither can be changed later, and a project has one iteration at a time:
+  end it before you start another there.
 - **The three agents**: each follows the default, or is one you choose here, with its model and
   thinking effort. All three have to be on the project's machine, because they work in directories
-  there. A reviewer from another vendor than the worker finds more. An agent whose
+  there. A reviewer from another vendor than the worker finds more; for a project with a web page it
+  also needs a browser it can drive on that machine, such as `playwright-cli`. An agent whose
   [permission level](agents.md#permission-levels) asks you first works too, but waits all night for
   an answer.
-- **Direction**: one page on what the project is for, what "better" means here and in what order,
-  what to leave alone, and what to ask about first. Leave it empty and the main agent drafts it.
+
+The rest is under **More settings**, and can be changed at any time on the iteration's own page:
+
 - **What goes in by itself**: documents (the default), or nothing.
 - **The project's own checks**: types, lint, tests, one command a line. They run before anything goes
-  in. The main agent lists them when it drafts the direction, and you copy in the ones you want: only
-  a person can enter a command here.
-- Under **More settings**: the command that installs what a fresh copy needs (left empty, the
-  project's own `node_modules` is copied), when the daily summary comes, and how little quota an agent
-  may have left before its part waits (30% unless you change it; 0 never waits).
+  in. The reviewer leaves them to the gateway, so with none entered here nobody runs them. Only a person
+  can enter a command, here and in the next field.
+- **Command that installs what it needs**, for a fresh copy of the project. Left empty, the project's own
+  `node_modules` is copied.
+- **Daily summary at**, and **Wait when an agent's quota is under**: 30% unless you change it, and 0
+  never waits.
+- **Direction**: one page on what the project is for, what "better" means here and in what order,
+  what to leave alone, and what to ask about first. The reviewer is shown it too, so it is also the place
+  to say how the project is started, if its own documents do not. Leave it empty and the main agent drafts
+  it.
 
-**Create** opens three topics, the worker's and the reviewer's folded under the main one. Read the
-direction, change what is off, and press **Start**.
+**Create** opens three topics, the worker's and the reviewer's folded under the main one, and shows the
+**Direction**. If you left it empty, the main agent reads the project now and the draft appears there. In
+its topic it also lists the commands the project checks itself with; copy the ones you want into
+**Settings**. Read the direction, change what is off, and press **Start**: no job is picked before that.
+If no draft comes, the main topic says why; write the page yourself, or send `/clear` there to have it
+tried again.
 
 **Start is your yes to these three agents.** They then start their turns without a card for each job.
 Nobody but you can create, start, change or delete an iteration, or take its work: no command does it.
@@ -75,10 +88,12 @@ the reviewer with its next check. A conversation under way is not switched.
    the project of its own. Its commit is its answer.
 3. **Check.** The reviewer gets what was asked, the direction and the commit. It has to use the
    finished thing: click through the page, run the command, and do every single point of what was
-   asked. A pass that comes without files to look at is not taken. It can send the job back twice, and
-   the worker then sees why; the third time the job is thrown away. It also throws away a job whose
-   problem never existed. If the commit changes while it is being checked, that check counts for
-   nothing and a new one starts.
+   asked. Then it tries what ordinary use brings (a phone's width, a reload, what already worked in the
+   same place) and reads the whole change for anything nobody asked for. A pass that comes without files
+   to look at is not taken. It can send the job back twice, and the worker then sees why; the third time
+   the job is thrown away. It also throws away a job whose problem does not exist, or that nobody would
+   run into. If the commit changes while it is being checked, that check counts for nothing and a new one
+   starts.
 4. **Merge.** A job that passed is merged onto the latest main branch and put through the project's own
    checks. One that fails there goes back to the worker. A check that failed before this change too is
    not held against it, and the job says so. Then it goes in, or waits for you.
@@ -94,11 +109,14 @@ directory whose name starts with a dot always wait for you, because agents act o
 ## Following along
 
 - **The topic list and the strip over the message box** say which job is on, where it stands, and how
-  many wait for you.
-- **The iteration's page** (tap the strip, or a row of the list) has **Results**, **Direction**,
-  **Status**, **Records** and **Settings**.
-- **Watch it** opens the topic of the agent at work. All three are ordinary topics: read along, or ask
-  the main agent.
+  many wait for you. When nothing moves they say why, and until when: *Found nothing worth doing, looks
+  again at 14:30*.
+- **The iteration's page** has **Results**, **Direction**, **Status**, **Records** and **Settings**. Tap
+  the strip to open it, or **Results and settings** in the ⋯ menu of its row in the list; a tap on the row
+  opens the main topic. **Results** shows the job on hand and which of its four steps it is at: **Pick**,
+  **Do**, **Check**, **Merge**.
+- **Watch it**, beside that job, opens the topic of the agent at work. All three are ordinary topics: read
+  along, or ask the main agent.
 - **Once a day** the main topic gets a summary: what waits for you, what went in, what you have not
   answered.
 - **[Notifications](web-ui.md#notifications)** come for two things only: a question for you, and a
@@ -111,9 +129,10 @@ An agent anywhere on the gateway can look too, with `fleetherd iterate list` and
 | you want | do this |
 |---|---|
 | a certain job next, or something handled differently | say it in the main topic. It is kept word for word and, where it differs from the direction, the later one counts. The next pick goes by it |
-| a lasting change | edit **Direction**. The main agent may suggest a change of its own; it counts once you press **Agree** |
-| to answer a question | tap an option, or write in the main topic: the first thing you say there answers whatever is open. It does not stand still meanwhile, it picks jobs that do not depend on the answer, and has at most three questions open |
-| the current job stopped | **Drop this job…** in the ⋯ menu |
+| a lasting change | edit **Direction**. The main agent may suggest a change of its own; **See the change** shows it, and it counts once you press **Agree** |
+| to answer a question | tap an option, or write in the main topic: the first thing you say there answers whatever is open. It does not stand still meanwhile, it picks jobs that do not depend on the answer, and has at most three questions open. With several open, a tapped option goes into the message box, so that one message can answer them all |
+| the current job stopped | **Drop this job…** on **Results**, or in the ⋯ menu |
+| another agent, or other rules | **Settings** on its page. A changed agent starts with the next job |
 | a break | **Pause**. Turns under way finish and count, and nothing new starts. `/stop` in the topic of the agent whose turn it is pauses it too |
 | no waiting | **Go on now** |
 | the main agent to forget a muddle | **Clear the main agent's conversation**: it writes up its status page first. `/clear` in its topic clears at once |
@@ -127,8 +146,8 @@ as well.
 
 ## Taking the results
 
-**Results** lists what is finished. Each job shows what was asked and why, the reviewer's reason and
-proof, and the files changed.
+**Results** lists what is finished. Each job shows the reviewer's reason and proof; tap its title for what
+was asked and why, and the files changed.
 
 - **Accept** one, or tick several. It is merged onto the latest main branch, goes through the project's
   checks again, and goes in.
@@ -158,9 +177,9 @@ When it cannot go on, it pauses, says why, and notifies you. **Go on** resumes.
 |---|---|
 | a turn was stopped | somebody sent `/stop`. Go on when you are ready |
 | too many finished jobs | take or decline some; it goes on by itself |
-| several jobs in a row failed | five in a row, because of the machine or an agent, not the work. **Records** says what happened to each |
+| several jobs in a row failed | five in a row, because of the machine or an agent, not the work: the reviewer could not open the project, say. **Records** says what happened to each |
 | a change got into main around it | see [below](#what-it-does-not-stop). The commits are named in the topic. Look at them, then go on |
-| one of its agents cannot be used | the agent is gone from the configuration, or is on another machine. Choose another, or change the default |
+| one of its agents cannot be used | the agent is gone from the configuration, or is on another machine. Choose another in **Settings**, or change the default |
 | its topic was deleted | Go on opens new ones |
 
 A state file that cannot be read is set aside under another name, and the list says so at the top. That
@@ -176,10 +195,11 @@ them, and this matters most for pushing:
   key, a `gh` login) like any other program of that user, and add the remote back.
 - After the fact, it is noticed. Each time the gateway looks at the main branch, it compares the new
   commits with the ones made in its copies. One that came from there and was not merged by the gateway
-  pauses the iteration and tells you.
+  pauses the iteration and tells you. Only that is noticed: not a change that was altered first, nor a push
+  to another branch or another repository.
 - To rule it out you would have to run the agents where those credentials are not, and an iteration
-  cannot do that yet: it pushes from the project's machine itself. A protected branch on the server keeps
-  agents out, but refuses the iteration's own push as well.
+  cannot do that yet: it pushes from the project's machine itself, with the same credentials. For the same
+  reason a protected branch on the server that keeps the agents out refuses the iteration's own push too.
 
 The same goes for everything else that user can do: other directories, running services, the network.
 Give an iteration a project and a machine you would leave any agent alone with.
@@ -187,7 +207,8 @@ Give an iteration a project and a machine you would leave any agent alone with.
 Some more to know:
 
 - **The reviewer is an agent, not a proof.** It has to use the result and show evidence, but it can be
-  wrong. Look at the evidence before you accept what matters.
+  wrong, and nothing stops it from looking up what the worker wrote. Look at the evidence before you accept
+  what matters.
 - **It spends quota around the clock.** The quota line only works for agents that
   [report theirs](agents.md#quota-command).
 - **It takes disk space**: three copies of the project with its dependencies.
@@ -197,7 +218,8 @@ Some more to know:
 
 **End…** stops it. The topics, the records and what waits for you stay; you can still accept, and
 **Start again** later. **Delete…** removes its topics, its copies, its records and both pages, after
-listing what you have not accepted. Code that is in stays in either way.
+listing what you have not accepted; the project's machine has to be reachable for that. Code that is in
+stays in either way.
 
 On the project's machine everything of it is in `~/.fleetherd/iterate/<id>/`; its state, its records and
 the evidence are in `iterate/` in the gateway's configuration directory. Evidence of a job that did not

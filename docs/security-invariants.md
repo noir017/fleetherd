@@ -159,10 +159,11 @@ keeps it that narrow:
 **That last part guards against mistakes, not against intent.** The three run as the same system user
 as every other agent on their machine: any of them can read that user's git credentials and push
 itself. The gateway notices afterwards. Each time it looks at the project's branch it compares the new
-commits, by id and by patch, with what was committed in its copies, and pauses the iteration over one it
-did not merge itself. Nor is the reviewer kept from reading the worker's topic; it is only not told of
-it. Tell the operator so where they start one ([docs/iterations.md](iterations.md#what-it-does-not-stop));
-do not describe any of it as isolation.
+commits, by id and by patch, with what was committed in its copies, and pauses the iteration over one
+it did not merge itself. A change altered first, or pushed to another branch or repository, goes
+unnoticed. Nor is the reviewer kept from reading the worker's topic; it is only not told of it. Tell
+the operator so where they start one ([docs/iterations.md](iterations.md#what-it-does-not-stop)); do
+not describe any of it as isolation.
 
 ## 7. Push endpoints
 
