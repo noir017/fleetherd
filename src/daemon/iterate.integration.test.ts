@@ -1,13 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IterateItem, MergeResult } from '../core/iterate.js';
 import { remoteBinary } from '../remote/binaries.js';
 import { RemoteHost } from '../remote/host.js';
 import { hasGo, localHosts, type LocalHosts } from '../remote/local-host.test-helpers.js';
 import { commandRunner, IterateCopies } from './iterate-git.js';
-import { agentLeaves, alive, killAllWith } from './iterate-strays.test-helpers.js';
+import { agentLeaves, alive, endNoted } from './iterate-strays.test-helpers.js';
 import { remoteWorkspace } from './workspace.js';
 
 /**
@@ -99,24 +99,26 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
     expect(fs.existsSync(path.join(p.home, '.fleetherd/iterate/abc123'))).toBe(false);
   }, 60_000);
 
-  it.skipIf(process.platform !== 'linux')('ends what an agent there left running, nothing while one is at work, and never what others use too', async () => {
+  it.skipIf(process.platform !== 'linux')('says what an agent there left running, nothing while one is at work, and ends none of it', async () => {
     const p = project();
     const host = connect(p.home);
     const c = p.copies(host);
     await job(c);
     const agent = await agentLeaves(p.home, c.dir('check'), { host, welcome: await host.ready() });
+    const said = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const told = (): number => said.mock.calls.flat().filter((l) => String(l).includes(`sleep (${agent.server}) was left running`)).length;
     try {
-      await c.endStrays('check');
-      expect(alive(agent.server)).toBe(true);
+      await c.tellStrays('check');
+      expect(told()).toBe(0);
       const over = new Promise((r) => agent.child.on('exit', r));
       agent.child.kill('SIGTERM');
-      // Not waited for: the gateway has only asked for its end by then.
-      await c.endStrays('check');
       await over;
-      expect(alive(agent.server)).toBe(false);
-      expect([agent.tunnel, agent.proxy].map(alive)).toEqual([true, true]);
+      await c.tellStrays('check');
+      expect(told()).toBe(1);
+      expect(alive(agent.server)).toBe(true);
     } finally {
-      killAllWith(`TEST_ROOT=${p.home}`);
+      said.mockRestore();
+      endNoted([agent.server]);
     }
   }, 60_000);
 
@@ -126,11 +128,11 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
     const c = p.copies(first);
     const item = await job(c);
     const pid = path.join(p.home, 'pid');
-    const slow = `[ -f ${p.home}/again ] || { (trap '' TERM HUP; echo $BASHPID > ${pid}; while :; do echo x >> stray.txt; sleep 0.1; done) & wait; }`;
+    const slow = `[ -f ${p.home}/again ] || { echo $$ > ${pid}; while :; do echo x >> stray.txt; sleep 0.1; done; }`;
     const cut = merge(c, item, [slow]).catch((e: Error) => e);
     await expect.poll(() => fs.existsSync(pid) && fs.readFileSync(pid, 'utf8').endsWith('\n'), { timeout: 20_000 }).toBe(true);
     const running = Number(fs.readFileSync(pid, 'utf8'));
-    // Killed: no goodbye, only a connection that is gone.
+    // Killed: no goodbye, only a connection that is gone. The helper ends the command when the next one connects.
     first.close();
     local.killTransports();
     void cut;

@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSecretEnvNames } from '../config/env-expand.js';
 import type { IterateItem, MergeResult } from '../core/iterate.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
-import { CalledOff, commandRunner, inspectProject, IterateCopies, RUN_MARK, scrub, type CopyName, type MergeOptions } from './iterate-git.js';
-import { killAllWith, program } from './iterate-strays.test-helpers.js';
+import { CalledOff, commandRunner, inspectProject, IterateCopies, scrub, type CopyName, type MergeOptions } from './iterate-git.js';
+import { agentMark } from './iterate-strays.js';
+import { alive, endNoted } from './iterate-strays.test-helpers.js';
+import { beganAt } from './shell-run.js';
 import { snapshotDirOf } from './turn-changes.js';
-import { localWorkspace } from './workspace.js';
+import { localWorkspace, type Workspace } from './workspace.js';
 
 /**
  * The git of an iteration against real repositories in a temporary directory. What matters most is
@@ -64,7 +66,7 @@ interface Rig {
 
 const never = new AbortController().signal;
 
-function rig(o: { remote?: boolean; setup?: string } = {}): Rig {
+function rig(o: { remote?: boolean; setup?: string; ws?: (ws: Workspace) => Workspace } = {}): Rig {
   const root = tmp();
   const dir = path.join(root, 'app');
   const bare = path.join(root, 'remote.git');
@@ -78,7 +80,7 @@ function rig(o: { remote?: boolean; setup?: string } = {}): Rig {
     git(dir, 'push', '-q', '-u', 'origin', 'main');
   }
   const setup = o.setup?.replace('ROOT', root);
-  const ws = localWorkspace(dir);
+  const ws = o.ws ? o.ws(localWorkspace(dir)) : localWorkspace(dir);
   const c = new IterateCopies({
     id: 'abc123',
     ws,
@@ -675,6 +677,8 @@ describe('the copies', () => {
     execFileSync('git', ['clone', '-q', r.dir, outside], { stdio: 'ignore' });
     fs.rmSync(r.c.dir('work'), { recursive: true });
     fs.symlinkSync(outside, r.c.dir('work'));
+    fs.rmSync(path.join(r.c.dir('check'), '.git'), { recursive: true });
+    fs.symlinkSync(path.join(outside, '.git'), path.join(r.c.dir('check'), '.git'));
     const before = snapshot(outside);
     const kept = (dir: string): string => snapshotDirOf(r.root, fs.realpathSync(dir));
     const [theirs, ...ours] = [outside, r.c.dir('main'), r.c.dir('check')].map(kept) as [string, string, string];
@@ -839,21 +843,6 @@ describe('what a check goes by', () => {
     expect(await r.merge(await r.job(2, { 'src/c.ts': 'three\n' }), o)).toEqual({ kind: 'ready' });
     for (const name of ['main', 'work', 'check'] as const) expect(fs.readFileSync(path.join(r.c.dir(name), 'src/lib.sh'), 'utf8')).toBe('answer=1\n');
   });
-
-  it.skipIf(process.platform !== 'linux')('is not a server that the checks of another commit left running', async () => {
-    const r = built();
-    // It answers with the code it was started with, and the next one finds the place taken.
-    const at = path.join(r.root, 'served');
-    const serve = `mkdir '${at}.lock' 2>/dev/null && { cp src/lib.sh '${at}'; (trap "rm -rf '${at}.lock'" EXIT; trap 'exit' TERM; while :; do sleep 0.1; done) >/dev/null 2>&1 & }`;
-    const checks = [`${serve}; sleep 0.2; grep -q answer=1 '${at}'`];
-    try {
-      expect(await r.merge(await r.job(1, broken), { checks, lands: () => false })).toMatchObject({ kind: 'broken' });
-      expect(await r.merge(await r.job(2, { 'src/b.ts': 'two\n' }), { checks, lands: () => false })).toEqual({ kind: 'ready' });
-      expect(await r.merge(await r.job(3, broken), { checks, lands: () => false })).toMatchObject({ kind: 'broken' });
-    } finally {
-      killAllWith(`${RUN_MARK}=${r.home}`);
-    }
-  }, 60_000);
 });
 
 describe('a copy that is put at a commit', () => {
@@ -1133,39 +1122,65 @@ describe('the project\'s commands', () => {
     expect(text).not.toContain('hunter2');
   });
 
-  it.skipIf(process.platform !== 'linux')('are ended first when an earlier gateway process left one running', async () => {
+  it.skipIf(process.platform !== 'linux')('are on record while they run, and only the one on record would be ended', async () => {
     const r = rig();
-    const job = await r.job(1, { 'src/b.ts': 'two\n' });
-    const main = r.c.dir('main');
-    // As a killed gateway leaves it: a shell gone, its child in a session of its own, still writing.
-    const stray = spawn('sh', ['-c', 'trap "" TERM; while :; do echo x > stray.txt; sleep 0.1; done'], {
-      cwd: main,
-      env: { ...process.env, [RUN_MARK]: main },
-      detached: true,
-      stdio: 'ignore',
-    });
-    const over = new Promise((resolve) => stray.on('exit', (_c, signal) => resolve(signal)));
-    const other = spawn('sleep', ['30'], { env: { ...process.env, [RUN_MARK]: r.c.dir('work') }, stdio: 'ignore' });
-    // A check was the first to need this one, and everything on the machine goes through it since.
-    const tunnel = spawn(program(r.root, 'gost'), ['-L', 'socks5://me:hunter2@127.0.0.1:1081', '--token', 'hunter3', `--password=${'hunter4'.repeat(30)}`, 'x'.repeat(300)], { env: { ...process.env, [RUN_MARK]: main }, detached: true, stdio: 'ignore' });
-    await expect.poll(() => fs.existsSync(path.join(main, 'stray.txt'))).toBe(true);
+    const record = path.join(r.home, 'main.run');
+    // The number is another process's by now, which began at another time.
+    const other = spawn('sleep', ['300'], { cwd: r.root, stdio: 'ignore', detached: true });
+    try {
+      const job = await r.job(1, { 'src/b.ts': 'two\n' });
+      fs.writeFileSync(record, `${other.pid} 1@${beganAt(other.pid!)!.split('@')[1]}`);
+      const seen = path.join(r.root, 'seen');
+      expect(await r.merge(job, { checks: [`echo $$ > ${seen}; cat ${record} >> ${seen}`] })).toMatchObject({ kind: 'landed' });
+      const [pid, line] = fs.readFileSync(seen, 'utf8').split('\n');
+      expect(line).toMatch(new RegExp(`^${pid} \\d+@[0-9a-f-]{36}$`));
+      expect(fs.existsSync(record)).toBe(false);
+      expect(alive(other.pid!)).toBe(true);
+    } finally {
+      endNoted([other.pid!]);
+    }
+  });
+});
+
+describe.skipIf(process.platform !== 'linux')('what an agent left running in a copy', () => {
+  it('is said once in the log, masked and in a line somebody can read, and goes on running, even when it is all deleted', async () => {
+    const r = rig();
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    const work = r.c.dir('work');
+    const file = path.join(r.root, 'server');
+    const words = ['https://me:hunter2@example.com/', '--token', 'hunter3', `--password=${'hunter4'.repeat(30)}`, 'x'.repeat(300)];
+    execFileSync('sh', ['-c', `sh -c 'sleep 300; :' ${words.join(' ')} >/dev/null 2>&1 & echo $! > ${file}`], { cwd: work, env: { ...process.env, ...agentMark(work) } });
+    const pid = Number(fs.readFileSync(file, 'utf8'));
     const said = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
-      expect(await r.merge(job, { checks: ['test ! -f stray.txt'] })).toMatchObject({ kind: 'landed' });
-      await r.c.showMain(r.main!, undefined, never);
-      // Said once however often it is met, in a line somebody can read, and without what it was given to keep.
-      const told = said.mock.calls.flat().filter((l) => / left \d/.test(String(l)));
-      expect(told).toEqual([expect.stringMatching(new RegExp(` left ${tunnel.pid} running, of ${main}, since others use what has this name: .*bin/gost -L socks5://\\*\\*\\*@127`))]);
+      await r.job(2, { 'src/c.ts': 'three\n' });
+      await r.c.tellStrays('work');
+      expect(await r.c.remove()).toBeUndefined();
+      const told = said.mock.calls.flat().map(String).filter((l) => l.includes('left running'));
+      expect(told).toEqual([expect.stringContaining(`sh (${pid}) was left running in ${work}: sh -c sleep 300; : https://***@example.com/ --token *** --password=***`)]);
       expect(told[0]).not.toContain('hunter');
-      expect(told[0].length).toBeLessThan(main.length + 220);
+      expect(told[0]!.length).toBeLessThan(work.length + 200);
+      expect(alive(pid)).toBe(true);
     } finally {
       said.mockRestore();
+      // Its child is the only one it has.
+      const child = Number(fs.readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8'));
+      endNoted([pid, child]);
     }
-    expect(await over).toBe('SIGKILL');
-    // Another copy's is somebody else's to end.
-    const left = [other, tunnel].map((c) => c.exitCode ?? c.signalCode ?? 'running');
-    other.kill();
-    killAllWith(`${RUN_MARK}=${main}`);
-    expect(left).toEqual(['running', 'running']);
+  });
+
+  it('costs one warning when it cannot be looked for, and no step waits for it', async () => {
+    const none = { code: null, output: Buffer.alloc(0), stderr: '', truncated: false, timedOut: false, spawnError: 'spawn sh EAGAIN' };
+    const r = rig({ ws: (ws) => ({ ...ws, run: async (argv, o) => (argv.some((a) => a.includes('/proc/')) ? none : ws.run(argv, o)) }) });
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const job = await r.job(1, { 'src/b.ts': 'two\n' });
+      expect(await r.merge(job)).toMatchObject({ kind: 'landed' });
+      expect(await r.c.remove()).toBeUndefined();
+      const told = warned.mock.calls.flat().map(String);
+      expect(told.filter((l) => /left running in \S+\/work could not be looked for: spawn sh EAGAIN$/.test(l))).toHaveLength(2);
+    } finally {
+      warned.mockRestore();
+    }
   });
 });

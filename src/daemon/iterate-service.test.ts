@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig, type Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import type { Iteration, Role } from '../core/iterate.js';
@@ -14,6 +14,7 @@ import { buildIteratePanel } from './iterate-panel.js';
 import { IterateService, type IterateDeps, type IterateRegistry } from './iterate-service.js';
 import { IterateStore } from './iterate-store.js';
 import { agentMark } from './iterate-strays.js';
+import { alive, endNoted } from './iterate-strays.test-helpers.js';
 import { snapshotDirOf } from './turn-changes.js';
 import { localWorkspace } from './workspace.js';
 
@@ -736,14 +737,24 @@ describe('a turn that hangs on something it left running', () => {
 });
 
 describe.skipIf(process.platform !== 'linux')('what its agents left running', () => {
+  const noted: number[] = [];
+  let said: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    said = vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    said.mockRestore();
+    endNoted(noted);
+  });
+  const told = (pid: number): number => said.mock.calls.flat().filter((l: unknown) => String(l).includes(`sleep (${pid}) was left running`)).length;
   /** As the shell of the agent in that copy does it: nothing holds it any more, and it works there. */
   function leave(copy: string, dir = '.'): number {
     const out = execFileSync('sh', ['-c', 'sleep 300 >/dev/null 2>&1 & echo $!'], { cwd: path.join(copy, dir), env: { ...process.env, ...agentMark(copy) } }).toString();
+    noted.push(Number(out));
     return Number(out);
   }
-  const alive = (pid: number): boolean => fs.existsSync(`/proc/${pid}`) && !fs.readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z ');
 
-  it('goes once their part is over: the checker\'s with its verdict, the worker\'s with its job', async () => {
+  it('is said in the log once their part is over, the checker\'s with its verdict, the worker\'s with its job, and is not ended', async () => {
     const w = await World.started(CODE);
     const { worker, reviewer, main } = w.acts;
     const left: Partial<Record<Role, number>> = {};
@@ -753,23 +764,24 @@ describe.skipIf(process.platform !== 'linux')('what its agents left running', ()
     };
     w.acts.reviewer = async (t, n) => {
       // The worker may be sent on with this job yet.
-      expect(alive(left.worker!)).toBe(true);
+      expect(told(left.worker!)).toBe(0);
       left.reviewer ??= leave(w.copy('check'), 'src');
       await reviewer(t, n);
     };
-    // Nothing follows for a while: it is not the next job that clears up.
+    // Nothing follows for a while: it is not the next job that looks.
     const rest = gate();
     w.acts.main = async (t, n) => {
       if (n > 1) await rest.wait;
       return main(t, n);
     };
     await w.until(() => w.it.phase === 'wrap', 'the job done');
-    await expect.poll(() => [left.reviewer, left.worker].map((p) => alive(p!)), { timeout: 20_000 }).toEqual([false, false]);
-    // Their own processes first: what they left hangs under those.
+    await expect.poll(() => [left.reviewer, left.worker].map((p) => told(p!)), { timeout: 20_000 }).toEqual([1, 1]);
+    expect([left.reviewer, left.worker].map((p) => alive(p!))).toEqual([true, true]);
+    // Their own processes are ended first: what they left hangs under those.
     expect(w.killed.slice(-2)).toEqual([w.key('reviewer'), w.key('worker')]);
   }, LONG);
 
-  it('goes too when the job is called off in the middle, once the turn has unwound', async () => {
+  it('is said too when the job is called off in the middle, once the turn has unwound', async () => {
     const w = await World.started(CODE);
     const held = gate();
     let left = 0;
@@ -780,7 +792,8 @@ describe.skipIf(process.platform !== 'linux')('what its agents left running', ()
     await w.until(() => left > 0, 'the worker at work');
     w.acts.main = () => new Promise(() => {});
     await w.op({ op: 'end' });
-    await w.until(() => !alive(left), 'its server ended');
+    await w.until(() => told(left) === 1, 'its server named');
+    expect(alive(left)).toBe(true);
   }, LONG);
 });
 

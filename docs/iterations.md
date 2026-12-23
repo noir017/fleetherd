@@ -230,6 +230,10 @@ Some more to know:
   [report theirs](agents.md#quota-command).
 - **It takes disk space and time**: three copies of the project, and its dependencies are installed anew in
   them for every job.
+- **What an agent leaves running stays running.** The three are told to stop what they started. A server or
+  a browser that one of them forgot is named in the gateway's log (`was left running in …`) and never ended,
+  because it cannot be told from a tunnel or a build daemon that others use by now. End it yourself when it
+  is in the way. The same goes for what your own checks put in the background: let them stop it.
 - **It never releases or deploys anything** beyond that push.
 
 ## Ending and deleting

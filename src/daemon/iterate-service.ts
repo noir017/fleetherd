@@ -763,7 +763,7 @@ export class IterateService {
     return true;
   }
 
-  /** End what an agent whose part is over left running, now rather than before its next one: that can be days away. */
+  /** End the process of an agent whose part is over, now rather than before its next one: that can be days away. What it left running is told of. */
   private tidy(id: string, role: 'worker' | 'reviewer', tries = 10): void {
     const again = (): void => {
       // A turn that was stopped takes a moment to unwind; past that it is the person talking there.
@@ -773,7 +773,7 @@ export class IterateService {
       const it = this.deps.store.get(id);
       // Already on its next piece of work, which began by clearing the last one away.
       if (!it || this.offline(it) || (role === 'worker' ? it.phase === 'prepare' || it.phase === 'work' : it.phase === 'check')) return;
-      if (this.putDown(id, role)) await this.copiesOf(it).endStrays(role === 'worker' ? 'work' : 'check');
+      if (this.putDown(id, role)) await this.copiesOf(it).tellStrays(role === 'worker' ? 'work' : 'check');
       else again();
     }).catch((e) => {
       if (!(e instanceof CalledOff)) console.warn(`[iterate] ${id}: the ${role} could not be cleared away: ${messageOf(e)}`);
