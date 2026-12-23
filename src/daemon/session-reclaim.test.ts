@@ -44,6 +44,8 @@ interface RigOptions {
   idleTimeoutMs?: number;
   /** Background tasks the agent reports (AgentSession.backgroundTasks); a test may change them later. */
   tasks?: BackgroundTasksView;
+  /** The agent is at work with no turn open; a test may change it later. */
+  unasked?: { active?: boolean; alone?: boolean };
 }
 
 /** A view with one live task of each kind given, built the way the runtime builds it. */
@@ -108,6 +110,8 @@ function rig(opts: RigOptions = {}) {
           },
           abort: () => {},
           backgroundTasks: () => bg.view,
+          backgroundActive: () => opts.unasked?.active === true,
+          workingAlone: () => opts.unasked?.alone === true,
           watchBackgroundTasks: (l) => {
             bg.listener = l;
           },
@@ -464,6 +468,43 @@ describe('background tasks keep the child', () => {
       expect(h.disposed).toEqual([KEY]);
     } finally {
       log.mockRestore();
+    }
+  });
+
+  it.each([
+    ['a turn of its own with nothing to show yet', { alone: true }],
+    ['output on screen, or due', { active: true }],
+  ])('leaves an agent at work with no turn open alone, however long ago the last one was: %s', async (_what, unasked: { active?: boolean; alone?: boolean }) => {
+    // A task that ran for hours ends, and the agent starts answering it: nothing touched the clock.
+    const h = rig({ unasked });
+    h.reg.route(inbound('watch the long build', 'm1'));
+    await drain();
+    h.advance(IDLE_MS * 3);
+    h.reg.reclaimIdleSessions();
+    expect(h.reg.reclaimIdleForRef({ platform: 'discord', channel: 'c1', kind: 'direct', user: 'u1' })).toBe(false);
+    expect(h.reg.respawnAgents(new Set(['cc']))).toEqual({ now: 0, afterTurn: 1, kept: 0 });
+    expect(h.disposed).toEqual([]);
+
+    unasked.active = unasked.alone = false;
+    h.reg.reclaimIdleSessions();
+    expect(h.disposed).toEqual([KEY]);
+  });
+
+  it('a reload that found the agent at work by itself respawns it once that is over', async () => {
+    const unasked = { alone: true };
+    const h = rig({ unasked });
+    h.reg.route(inbound('start a timer', 'm1'));
+    await drain();
+    vi.useFakeTimers();
+    try {
+      h.reg.respawnAgents(new Set(['cc']));
+      vi.advanceTimersByTime(RESPAWN_AFTER_BACKGROUND_MS);
+      expect(h.factory.peek(KEY)).toBeDefined();
+      unasked.alone = false;
+      vi.advanceTimersByTime(RESPAWN_AFTER_BACKGROUND_MS);
+      expect(h.factory.peek(KEY)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
     }
   });
 

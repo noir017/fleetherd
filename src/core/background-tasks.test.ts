@@ -208,6 +208,30 @@ describe('BackgroundTaskBoard', () => {
     expect(settled[0]?.id).toBe(`t${MAX_SETTLED_TASKS + 4}`);
   });
 
+  it('keeps a turn the agent runs by itself out of every view and count, and says while it lasts', () => {
+    const board = new BackgroundTaskBoard();
+    const turn = 'autonomous-turn-1';
+    expect(board.inOwnTurn()).toBe(false);
+    expect(
+      board.apply({ kind: 'spawned', id: turn, name: 'Claude is working', taskType: 'turn', description: 'A task ended.', canStop: true }, 1)
+    ).toBe(false);
+    expect(board.apply({ kind: 'progress', id: turn, description: 'A wakeup fired.' }, 2)).toBe(false);
+    expect([board.inOwnTurn(), board.running(), board.holding(), board.isLive(turn), board.isStoppable(turn)]).toEqual([true, 0, 0, false, false]);
+    expect(board.view()).toEqual({ tasks: [], settled: [] });
+
+    // Over a gateway restart, where its end is the next process's to hear.
+    const next = new BackgroundTaskBoard();
+    next.restore(JSON.parse(JSON.stringify(board.snapshot())) as ReturnType<BackgroundTaskBoard['snapshot']>);
+    expect(next.inOwnTurn()).toBe(true);
+    expect(next.apply({ kind: 'state', id: turn, state: 'completed' }, 3)).toBe(false);
+    expect(next.inOwnTurn()).toBe(false);
+    expect(next.view()).toEqual({ tasks: [], settled: [] });
+
+    // Gone with the child, too.
+    expect(board.endAll(4)).toBe(false);
+    expect(board.inOwnTurn()).toBe(false);
+  });
+
   it('names the live tasks nobody has heard from for a while', () => {
     const b = new BackgroundTaskBoard();
     b.apply(spawned('quiet'), 0);

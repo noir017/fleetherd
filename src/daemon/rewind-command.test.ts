@@ -28,6 +28,7 @@ function setup(opts: {
   hasButtons?: boolean;
   hasActiveSubAgents?: boolean | (() => boolean);
   backgroundActive?: boolean;
+  workingAlone?: boolean;
   locale?: 'en' | 'zh-CN';
   rewindFail?: string;
   rewindTopicResult?: boolean;
@@ -116,6 +117,7 @@ function setup(opts: {
           dispose: () => {},
           canFork: () => true,
           backgroundActive: () => opts.backgroundActive === true,
+          workingAlone: () => opts.workingAlone === true,
           forkFrom: async (input) => {
             const fp = 'forkPoint' in input ? input.forkPoint : undefined;
             forkCalls.push({ sessionId: input.sessionId, ...(fp ? { forkPoint: fp } : {}) });
@@ -204,6 +206,7 @@ function setup(opts: {
 
   return {
     reg,
+    agents,
     store,
     history,
     key,
@@ -293,6 +296,17 @@ describe('/rewind and /fork <N>', () => {
       expect(withSubs.sent[0]).toContain('子代理');
     } finally {
       withSubs.cleanup();
+    }
+
+    const alone = setup({ harness: 'claude', platform: 'tg', workingAlone: true });
+    try {
+      alone.seedTurns(true);
+      alone.agents.getOrCreate(alone.key, 'a1');
+      await alone.send('/rewind 2');
+      expect(alone.rewindCalls).toEqual([]);
+      expect(alone.sent.join('\n')).toContain('后台任务');
+    } finally {
+      alone.cleanup();
     }
 
     const preUpgrade = setup({ harness: 'claude', platform: 'tg' });

@@ -1421,16 +1421,27 @@ does that the board must absorb, recorded with a real `claude` on 2026-12-01
 running tasks with no tool call, which a later progress names — so the Bash command, which is what
 says whether it is a `sleep` timer, is looked up whenever a tool call id arrives; the level closes a
 finished task as `stopped` and the real end corrects it a moment later; and after a stop the adapter
-writes `**Task stopped by user:** …` as ordinary reply text to a client without `session.notices`,
-which the session holds back while a stop it asked for is pending. Declaring the capability also
-adds `_meta.air.asyncTasks.backgrounded` to the Bash result's `tool_call_update`; nothing reads it.
+writes `**Task stopped by user:** …` (a blockquote in 0.119.2) as ordinary reply text to a client
+without `session.notices`, which the session holds back while a stop it asked for is pending.
+Declaring the capability also adds `_meta.air.asyncTasks.backgrounded` to the Bash result's
+`tool_call_update`; nothing reads it.
+
+**The agent's own turn is not a task.** 0.119.2 also files a turn Claude Code starts by itself —
+answering a finished task, a wakeup it scheduled — as a task of type `turn`, "Claude is working". That
+is the agent at work, not work it left running: the board keeps it apart (`inOwnTurn`), in no view
+and in no count, and `AgentSession.workingAlone()` says so until the turn ends, or until the agent has
+been silent for longer than a turn may be, so that a lost end holds nothing for good.
 
 What the board feeds: `ConversationTurns` counts a live task toward a restart only when the agent
 waits on it (`holds`: a subagent, a workflow, an unnamed kind, a `sleep` timer — T3 Code's
 `backgroundWorkHoldsCompletion` and `isClaudeSleepTimer`), and `backgroundActive()` stays true for
 up to `TASK_WAKE_GRACE_MS` after a task completes or fails, until Claude Code's answer to it renders;
 idle reclaim, the web UI's Close idle and a reload's respawn refuse any child with a live task, of
-any kind (`respawnOnIdle` is finished `RESPAWN_AFTER_BACKGROUND_MS` after the last one ends). The web
+any kind (`respawnOnIdle` is finished `RESPAWN_AFTER_BACKGROUND_MS` after the last one ends), and any
+that is at work with no turn open (`atWorkUnasked`: `backgroundActive()` or `workingAlone()`). The
+clock alone does not protect that one: a task that ran for hours ends, and the agent has said nothing
+since long before. A restart waits for `workingAlone()` only on this machine: on a host, the agent
+goes on under the next process. The web
 UI gets the view as STATE (`presence.setBackgroundTasks`), and stops a task or reads its output's
 tail through `useBackgroundTasks` by task id alone — the file is the one the harness named, read on
 the agent's machine with `tail` through `Workspace.run` (`background-task-output.ts`).

@@ -46,6 +46,12 @@ export type AsyncTaskEvent =
       toolCallId?: string;
     };
 
+/**
+ * claude-agent-acp's task type for a turn the agent runs with no prompt open ("Claude is working",
+ * async-tasks.js autonomousTurnStarted, read in 0.119.2; 0.81 reports none).
+ */
+const OWN_TURN = 'turn';
+
 /** Ended tasks kept for the page (Orca keeps settled rows apart, bounded; so does this). */
 export const MAX_SETTLED_TASKS = 20;
 /** Live tasks remembered at once; a harness that never ends any cannot grow this without bound. */
@@ -187,6 +193,8 @@ function isTerminal(state: BackgroundTaskState): boolean {
 export interface BackgroundTaskBoardSnapshot {
   live: BackgroundTaskEntry[];
   ended: BackgroundTaskEntry[];
+  /** Absent when there was none, and from a gateway that did not know of it. */
+  ownTurn?: string;
 }
 
 export type BackgroundTaskEntry = Entry;
@@ -213,6 +221,8 @@ export class BackgroundTaskBoard {
   private readonly live = new Map<string, Entry>();
   /** Insertion order is end order: the oldest is the first to go. */
   private readonly ended = new Map<string, Entry>();
+  /** The turn the agent is running by itself (OWN_TURN): it at work, not work it left running, so never in a view. */
+  private ownTurn: string | undefined;
 
   /**
    * Apply one event; true when the board changed. `command` is what a `command` task runs, when the
@@ -221,6 +231,7 @@ export class BackgroundTaskBoard {
    * first announced from its level of running tasks learns its tool call only on a later one.
    */
   apply(ev: AsyncTaskEvent, now: number, command?: string): boolean {
+    if (this.noteOwnTurn(ev)) return false;
     if (ev.kind !== 'spawned' && command !== undefined) {
       const entry = this.live.get(ev.id) ?? this.ended.get(ev.id);
       if (entry?.task.kind === 'command') entry.command = command;
@@ -237,6 +248,18 @@ export class BackgroundTaskBoard {
         return Boolean(_exhaustive);
       }
     }
+  }
+
+  private noteOwnTurn(ev: AsyncTaskEvent): boolean {
+    if (ev.kind === 'spawned' && ev.taskType === OWN_TURN) this.ownTurn = ev.id;
+    else if (ev.id !== this.ownTurn) return false;
+    else if (ev.kind === 'state' && isTerminal(ev.state)) this.ownTurn = undefined;
+    return true;
+  }
+
+  /** The agent is running a turn nobody prompted, as far as its harness has said. */
+  inOwnTurn(): boolean {
+    return this.ownTurn !== undefined;
   }
 
   private spawned(ev: Extract<AsyncTaskEvent, { kind: 'spawned' }>, now: number, command: string | undefined): boolean {
@@ -318,13 +341,18 @@ export class BackgroundTaskBoard {
 
   /** The board as data, for a gateway restart that leaves the child — and its tasks — running. */
   snapshot(): BackgroundTaskBoardSnapshot {
-    return { live: [...this.live.values()].map(copyEntry), ended: [...this.ended.values()].map(copyEntry) };
+    return {
+      live: [...this.live.values()].map(copyEntry),
+      ended: [...this.ended.values()].map(copyEntry),
+      ...(this.ownTurn !== undefined ? { ownTurn: this.ownTurn } : {}),
+    };
   }
 
   /** Take over a board a previous gateway process kept (snapshot), replacing this one's. */
   restore(snap: BackgroundTaskBoardSnapshot): void {
     this.live.clear();
     this.ended.clear();
+    this.ownTurn = snap.ownTurn;
     for (const e of snap.live.slice(-MAX_LIVE_TASKS)) this.live.set(e.task.id, copyEntry(e));
     for (const e of snap.ended.slice(-MAX_SETTLED_TASKS)) this.ended.set(e.task.id, copyEntry(e));
   }
@@ -334,6 +362,7 @@ export class BackgroundTaskBoard {
    * as `stopped`. True when there was one.
    */
   endAll(now: number): boolean {
+    this.ownTurn = undefined;
     if (this.live.size === 0) return false;
     for (const entry of [...this.live.values()]) {
       entry.task.state = 'stopped';

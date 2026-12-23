@@ -108,6 +108,8 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
   const release = new Map<string, () => void>();
   /** Conversations whose agent is reporting in on background work, with no turn running. */
   const background = new Set<string>();
+  /** Conversations whose agent runs a turn of its own, with nothing to show yet (AgentSession.workingAlone). */
+  const alone = new Set<string>();
   /** Each conversation's background tasks, by a substring of its id (AgentSession.backgroundTasks). */
   const tasks = new Map<string, BackgroundTaskBoard>();
   /** Conversations whose agent a restart would hand over (AgentSession.survivesRestart). */
@@ -142,6 +144,7 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
             : {}),
           abort: () => release.get(conversationId)?.(),
           backgroundActive: () => [...background].some((c) => conversationId.includes(c)),
+          workingAlone: () => [...alone].some((c) => conversationId.includes(c)),
           backgroundTasks: () => [...tasks].find(([c]) => conversationId.includes(c))?.[1].view(),
           survivesRestart: () => [...survivors].some((c) => conversationId.includes(c)),
           turnSurvivesRestart: () => [...midTurn].some((c) => conversationId.includes(c)),
@@ -205,7 +208,7 @@ function rig(steer?: SteerOutcome, store?: ConversationStore, defaultAgent?: str
     await settle();
   };
   const said = (channel: string): string[] => sent.filter((s) => s.channel === channel).map((s) => s.text);
-  return { reg, send, finish, prompts, steered, said, background, tasks, survivors, midTurn, unprompted, letGo };
+  return { reg, send, finish, prompts, steered, said, background, alone, tasks, survivors, midTurn, unprompted, letGo };
 }
 
 describe('while the gateway waits to restart', () => {
@@ -247,6 +250,16 @@ describe('while the gateway waits to restart', () => {
     expect(r.said('bg').at(-1)).toMatch(/restarts when this turn is done/);
 
     r.background.delete('bg');
+    expect(r.reg.turnsInProgress()).toBe(0);
+  });
+
+  it('waits for a turn the agent runs by itself on this machine, not for one the restart hands over', async () => {
+    const r = rig();
+    await r.send('bg', 'start things');
+    await r.finish('bg');
+    r.alone.add('bg');
+    expect(r.reg.turnsInProgress()).toBe(1);
+    r.survivors.add('bg');
     expect(r.reg.turnsInProgress()).toBe(0);
   });
 

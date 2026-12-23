@@ -433,6 +433,8 @@ class AcpSession implements AgentSession {
   private readonly stopAcks = new Set<symbol>();
   /** Until when (epoch ms) a background task that just ended is waiting on the harness's reply. */
   private wakeBy = 0;
+  /** When the agent last sent anything (epoch ms), for workingAlone. */
+  private heardAt = 0;
 
   /** Ends the line of a compaction still reported as running, if the agent goes away during it. */
   private cancelCompaction: (() => void) | undefined;
@@ -1217,6 +1219,7 @@ class AcpSession implements AgentSession {
   }
 
   private dispatchPumpUpdate(update: SessionUpdate): void {
+    this.heardAt = Date.now();
     // Before anything that would pick a destination: a task's lifecycle is not output, so it must
     // never be what opens a follow-up bubble, nor re-arm a turn's silence watchdog.
     const task = readAsyncTaskStamp(update);
@@ -1701,6 +1704,12 @@ class AcpSession implements AgentSession {
 
   backgroundActive(): boolean {
     return !this.turnState && (this.burstRendering || Date.now() < this.wakeBy);
+  }
+
+  /** Silent for longer than any turn may be, its end was lost: it must not hold the process for good. */
+  workingAlone(): boolean {
+    if (this.turnState || !this.tasks.inOwnTurn()) return false;
+    return this.turnTimeoutMs <= 0 || Date.now() - this.heardAt < this.turnTimeoutMs * (1 + TOOL_SILENCE_FACTOR);
   }
 
   supportsReconnect(): boolean {
