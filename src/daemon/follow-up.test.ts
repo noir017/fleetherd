@@ -221,6 +221,20 @@ describe('follow-up rendering (background work reporting after the turn)', () =>
     expect(h.events).not.toContain('typing on');
   });
 
+  it('shows a compaction between turns on its own, without opening a background-update message', async () => {
+    const h = rig();
+    h.reg.route(inbound('hello', 'm1'));
+    await drain();
+    h.sent.length = 0;
+    h.events.length = 0;
+
+    h.sink().handlers().onCompaction?.({ id: 'c1', status: 'completed' });
+    await drain();
+
+    expect(h.sent).toEqual(['Context compacted; what came earlier is kept only as a summary']);
+    expect(h.events).not.toContain('typing on');
+  });
+
   // close() is called by every path that can end a burst (result, new turn, quiet timer, a child
   // going away), so it has to be safe to call twice and safe to call having rendered nothing.
   it('is idempotent and safe with nothing open', async () => {

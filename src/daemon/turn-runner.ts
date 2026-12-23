@@ -10,6 +10,7 @@ import type {
   AgentElicitation,
   AgentPermissionRequest,
   BackgroundTasksView,
+  ContextCompaction,
   ConversationId,
   ElicitAnswer,
   PermissionAnswer,
@@ -23,6 +24,7 @@ import type {
 } from '../types.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import { SubagentCards } from './subagent-cards.js';
+import { CompactionNotices } from './compaction-notices.js';
 import { commandSurface } from './delegation-surface.js';
 import type { AgentFactory, AgentFile, AgentImage, AgentSession, AgentStreamHandlers, AgentUsage, FollowUpSink, TurnAnchor, TurnFile, TurnImage } from './agent.js';
 import { promptUndelivered } from './agent.js';
@@ -282,6 +284,8 @@ export interface TurnRunnerDeps {
   recordOptions?(id: ConversationId, options: SessionOption[]): void;
   /** The agent's task list (AgentStreamHandlers.onPlan), for the status strip alone. */
   recordPlan?(id: ConversationId, steps: PlanStep[]): void;
+  /** The agent compacted its context by itself with `tokens` in it: where the strip's meter marks. */
+  recordCompaction?(id: ConversationId, tokens: number): void;
   /** The goal the agent reported (AgentStreamHandlers.onGoal), for the status strip alone. */
   recordGoal?(id: ConversationId, goal: AgentGoal | null): void;
   /**
@@ -530,6 +534,12 @@ function deliverSegment(render: Pick<Render, 'sealSegment' | 'enqueue'>): Promis
   return new Promise<void>((resolve) => render.enqueue(resolve));
 }
 
+/** Send a message below the text before it and above what the agent says next, which waits for it. */
+function sendBetweenText(render: Pick<Render, 'sealSegment' | 'enqueue'>, send: () => Promise<MessageRef>): Promise<MessageRef> {
+  render.sealSegment();
+  return new Promise((resolve, reject) => render.enqueue(() => send().then(resolve, reject)));
+}
+
 /** Ask below the text before the card (deliverSegment); what the agent says next lands below the card. */
 async function askBelowText<T>(render: Pick<Render, 'sealSegment' | 'enqueue'>, ask: () => Promise<T>): Promise<T> {
   try {
@@ -681,6 +691,7 @@ export class TurnRunner {
    * agent than the one doing the work — and the lane it answers in.
    */
   private readonly running = new Map<ConversationId, RunningTurn>();
+  private readonly compactions = new CompactionNotices(() => this.locale);
   /** Each running turn's input, and its agent once it was asked: what unsentInput answers from. */
   private readonly asking = new Map<ConversationId, { batch: InboundMessage[]; agent?: AgentSession }>();
 
@@ -1421,6 +1432,7 @@ export class TurnRunner {
       onOptions: (options) => this.deps.recordOptions?.(conversationId, options),
       onPlan: (steps) => this.deps.recordPlan?.(conversationId, steps),
       onGoal: (goal) => this.deps.recordGoal?.(conversationId, goal),
+      onCompaction: (c) => this.showCompaction(conversationId, platform, address, c, () => ({ ref, sealSegment, enqueue })),
       /**
        * An aside about this turn — the harness logged an error and is retrying.
        *
@@ -2058,6 +2070,17 @@ export class TurnRunner {
       onOptions: (options) => this.deps.recordOptions?.(conversationId, options),
       onPlan: (steps) => this.deps.recordPlan?.(conversationId, steps),
       onGoal: (goal) => this.deps.recordGoal?.(conversationId, goal),
+      // In its place in a burst that is rendering, and — like a notice — never what opens one.
+      onCompaction: (compaction) => {
+        touch();
+        const target = this.deps.followUpTarget?.(conversationId);
+        const platform = target && this.platforms.get(target.platformId);
+        if (!target || !platform) {
+          console.warn(`[follow-up] ${conversationId}: no lane to show a compaction in (${compaction.status})`);
+          return;
+        }
+        this.showCompaction(conversationId, platform, target.address, compaction, peek);
+      },
       // A background cycle's own failure, or a retry inside one (see session-failure.ts). Sent
       // straight to the lane rather than through open(): a notice is not output, and opening the
       // burst's message for it would post a follow-up marker over nothing. Unordered against a
@@ -2091,6 +2114,25 @@ export class TurnRunner {
         }
       },
     };
+  }
+
+  private showCompaction(
+    conversationId: ConversationId,
+    platform: PlatformAdapter,
+    address: ConversationAddress,
+    compaction: ContextCompaction,
+    render: () => Pick<Render, 'ref' | 'sealSegment' | 'enqueue'> | undefined
+  ): void {
+    // On screen like output, so a `/compact` is not also told it had none to show.
+    const shownIn = render();
+    if (shownIn) shownIn.ref.producedOutput = true;
+    if (compaction.status === 'completed' && compaction.tokens?.automatic) {
+      this.deps.recordCompaction?.(conversationId, compaction.tokens.before);
+    }
+    this.compactions.show(conversationId, platform, address, compaction, (send) => {
+      const live = render();
+      return live ? sendBetweenText(live, send) : send();
+    });
   }
 
   /** Put a permission request to the user through the daemon; any failure to ask is an answer too. */

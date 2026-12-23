@@ -380,6 +380,8 @@ export const zhCN = {
   'status.probeRetryTitle': '点击重试探测 Agent 状态',
   'status.probeReachErr': '无法连接守护进程',
   'status.compactTip': '约 {tokens} tokens 时自动压缩',
+  'status.compactIn': '约再 {tokens} 自动压缩',
+  'status.compactSoon': '即将自动压缩',
   'status.liveStep': '第 {n} 步',
   'status.liveWorking': '处理中',
   'status.liveTip': '本轮已运行 {elapsed}',

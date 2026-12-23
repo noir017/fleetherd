@@ -156,6 +156,26 @@ describe('features/topic/status/format', () => {
     expect(opened).toContain('b 3P wk 10% (2h)');
   });
 
+  it('says how far the next compaction is once it is near, against the full window', () => {
+    const strip = (used: number): string =>
+      statusSegments({ agent: 'cc', context: { used, size: 1_000_000, compactAt: 367_000 } }, 0, false, {
+        fallbackOptions: [],
+        openModel: false,
+        openOptId: null,
+      });
+    const far = strip(82_000);
+    expect(far).toContain('8%');
+    expect(far).toContain('82k/1M');
+    expect(far).toContain('left:36.7%');
+    expect(far).not.toContain('st-near');
+    const near = strip(323_000);
+    expect(near).toContain('class="st bad"');
+    expect(near).toContain('32%');
+    expect(near).toContain('323k/1M');
+    expect(near).toContain('<span class="st-near">compacts in ~44k</span>');
+    expect(strip(368_000)).toContain('<span class="st-near">about to compact</span>');
+  });
+
   it('omits quota reset countdown when pool is at 100% and renders expired cache', () => {
     const now = 1_700_000_000_000;
     const pools: QuotaPool[] = [

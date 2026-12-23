@@ -152,6 +152,11 @@
 .m .warn{color:var(--err-warn);font-size:var(--fh-fs-sm);margin-top:7px}
 .m .acts{margin-top:7px;display:flex;flex-wrap:wrap;gap:6px}
 .m .acts button{font-size:var(--fh-fs-sm);padding:4px 10px}
+/* The agent compacted its context: a line across the transcript, not something anyone said. */
+.m.compaction{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;gap:0 8px;padding-top:10px;border-top:1px solid var(--line);text-align:center;color:var(--dim)}
+.m.compaction .b{min-width:0;overflow-wrap:anywhere;font-size:var(--fh-fs-xs);line-height:1.6;color:inherit}
+.m.compaction .b p{margin:0}
+.m.compaction .t{margin:0}
 /* Cached from a daemon that is no longer running. Legible, just half a step back: it is real
    conversation, it is only no longer anything the process on the other end can be asked about. */
 .m.hist{opacity:.9}

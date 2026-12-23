@@ -51,6 +51,9 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `relay.ts` | Relays: a loopback forwarder between an agent and its API that lets a harness's transform replace the responses on paths it names. Here for a local agent; on a host through fleetherd-remote (`remote/relay.go`), which hands those responses back over the link. Which harness uses one, and for what, is `harnessRelay` |
 | `agy-transcript.ts` | agy's context after a turn that ran tools, read off agy's own transcript here or on a host (its prompt usage is a sum over the turn's calls) |
 | `status-board.ts` | Each conversation's live agent status, pushed (deduped, throttled) to a platform that can show one — the web UI's strip |
+| `acp-compaction.ts` | ACP `compaction_update`, carried past an SDK that does not know it yet (see [Compaction](#compaction-acp-compactionts)) |
+| `compaction-notices.ts` | The line a compaction gets in the chat: one message per compaction, edited from running to how it ended |
+| `compaction-points.ts` | Where each agent last compacted by itself, per model (`<configDir>/compaction-points.json`), for the context meter's mark |
 | `claude-transcript.ts` | claude's prompt-cache expiry, read off Claude Code's own transcript (headless Claude Code runs no status line) |
 | `claude-rate-limit.ts` | A Claude subscription's quota windows as `claude-5h` / `claude-weekly` / `claude-<model>-weekly` pools, from claude-agent-acp's `_claude/rateLimit` or from `anthropic-ratelimit-unified-*` response headers — one window table for both (`utilization` a 0–1 fraction, resets in epoch seconds) |
 | `claude-quota-probe.ts` | claude's quota behind a relay: a one-token `/v1/messages` with the agent's own URL and key, run on the agent's machine (`bash` + `curl`, the key on curl's stdin), its headers read by `claude-rate-limit.ts` |
@@ -1135,7 +1138,7 @@ Each harness reports a different subset, and an absent field is shown as nothing
 | cost | `onUsage.cost` — claude and opencode; kept across the mid-stream snapshots that carry none |
 | cache expiry | claude only: `claude-transcript.ts`, read once a moment after each model cycle ends |
 | quota | not reported per conversation: composed at send time from `quota-hub.ts` (`StatusQuota`), and sent again to every conversation on a source when that source changes. Its sources: an agent's `quotaCommand`, else its harness's (`HarnessProfile.quota`: agy's `agy -p=/usage`, claude's relay probe); claude's `_claude/rateLimit` on a `usage_update`, when it comes, replaces the probe (`claude-rate-limit.ts`) |
-| context.compactAt | `HarnessProfile.compactAt`, read at compose time with the window it would mark: agy's measured points or its relay budget; claude's only from the agent's own `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (less 33k). Kept only inside the window |
+| context.compactAt | `HarnessProfile.compactAt`, read at compose time with the window it would mark: agy's measured points or its relay budget; claude's only from the agent's own `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (less 33k). Where that knows nothing, `compaction-points.ts`: the size of the agent's last automatic compaction on this model. Kept only inside the window |
 | plan | `onPlan` — ACP `plan`, the main agent's only (`agent-acp-translate.ts` ingestPlan drops a subagent's), the whole list each time; in-turn and follow-up alike |
 | live | `turn-progress.ts` via `ConversationTurns`: set at `recordTurnStart` and each `recordTool`, cleared at `recordTurnEnd`. A follow-up's tools never set it: the progress board keeps a finished turn's record for `task-status`, and a strip revived from it would never be taken down |
 
@@ -1258,6 +1261,7 @@ back into `AgentStreamHandlers`:
 | `available_commands_update` | `onAvailableCommands` |
 | `usage_update` | `onUsage` (feeds the footer's context segment; its `cost`, when present, feeds a busy `/usage`) |
 | `config_option_update` | `onModel`, `onEffort` |
+| `compaction_update` | `onCompaction` (see [Compaction](#compaction-acp-compactionts)) |
 | `session_info_update` | `onTitle` (renames the chat lane — see below) |
 | `session/request_permission` | **auto-approved** — see below |
 
@@ -1355,6 +1359,26 @@ replaces the session object; the card is then keyed by the agent id and named by
 `summary` until the end gives its name. One still running at a restart is marked `carried`, and its
 end says `since` when it started: the next process has no card for it, so it draws one, ended, in
 the same series — the old message would otherwise read **Running** for good.
+
+#### Compaction (`acp-compaction.ts`)
+
+**What ACP defines is shown for any harness; what it does not define stays in a profile.** ACP v1 has
+`compaction_update` (an id, a status, an error) since 2026-10-09, sent only to a client that declares
+`session.compaction`. It says nothing about sizes or about who asked. So the line in the chat comes
+from the protocol alone, and the sizes come from `HarnessProfile.compactionTokens`, which claude's
+profile reads off claude-agent-acp's own `_meta.contextCompaction`. The capability is declared per
+profile (`compactionUpdates`), and a harness gets it once a real compaction of its has been seen to
+arrive: opencode refuses an `initialize` with a capability it does not know.
+
+`relayCompactions` turns the update into a stamped `session_info_update`, for the reason the relays
+below do: the SDK (0.29) drops an update its schema lacks. The summary itself is not shown, and a
+compaction replayed by `session/load`, or one inside a subagent, is not either. An end may come twice,
+the second time with the sizes. A compaction counts as something the turn showed, so a `/compact` is
+not followed by the "no output" line.
+
+Only an automatic compaction sets the meter's mark. It is where the agent did compact, not where it
+will: a changed setting shows at the next one, and a context seen well past the mark drops it. The
+total beside the meter stays the model's window, which is what the harness reports.
 
 **Background tasks** (`acp-async-tasks.ts`, `core/background-tasks.ts`). claude's profile also
 declares AIR `asyncTasks`, under which claude-agent-acp 0.81.0 publishes the life of the work Claude

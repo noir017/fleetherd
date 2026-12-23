@@ -1,11 +1,15 @@
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ConversationAddress } from '../core/conversation.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentStatus } from '../types.js';
+import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import type { CacheReading } from './claude-transcript.js';
+import { CompactionPoints } from './compaction-points.js';
 import { CACHE_READ_DELAY_MS, MIN_INTERVAL_MS, StatusBoard, type StatusBoardDeps } from './status-board.js';
 
+const makeTempDir = useTempDirs();
 const T0 = 1_791_000_000_000;
 const HOUR = 60 * 60 * 1000;
 const LANE: ConversationAddress = { channel: 'main', thread: 't1' };
@@ -47,6 +51,7 @@ function rig(
     agent?: string;
     permissionsOf?: (id: string) => AgentStatus['permissions'];
     compactAt?: StatusBoardDeps['compactAt'];
+    compactionPoints?: StatusBoardDeps['compactionPoints'];
     quota?: StatusBoardDeps['quota'];
   } = {}
 ) {
@@ -66,6 +71,7 @@ function rig(
     configuredModel: () => 'anthropic/claude-opus-5-5',
     ...(opts.permissionsOf ? { permissionsOf: opts.permissionsOf } : {}),
     ...(opts.compactAt ? { compactAt: opts.compactAt } : {}),
+    ...(opts.compactionPoints ? { compactionPoints: opts.compactionPoints } : {}),
     ...(opts.quota ? { quota: opts.quota } : {}),
     cacheReading,
     clock,
@@ -356,6 +362,28 @@ describe('StatusBoard: plan, live turn, compaction point', () => {
     expect(board.statusOf('c1')?.context).toEqual({ used: 1000, size: 1_000_000 });
     at.value = undefined;
     expect(board.statusOf('c1')?.context).toEqual({ used: 1000, size: 1_000_000 });
+  });
+
+  it('marks where the agent was last seen to compact, per model, unless the harness knows the point', () => {
+    const compactionPoints = new CompactionPoints(path.join(makeTempDir(), 'points.json'));
+    const known = { at: undefined as number | undefined };
+    const { board } = rig({ compactAt: () => known.at, compactionPoints });
+    board.model('c1', 'opus');
+    board.usage('c1', { used: 363_000, size: 1_000_000 });
+    board.compacted('c1', 369_089);
+    board.usage('c1', { used: 16_670, size: 1_000_000 });
+    expect(board.statusOf('c1')?.context).toEqual({ used: 16_670, size: 1_000_000, compactAt: 369_089 });
+    // Another conversation of the same agent and model has it from the start; another model does not.
+    board.model('c2', 'opus');
+    board.usage('c2', { used: 10, size: 1_000_000 });
+    expect(board.statusOf('c2')?.context?.compactAt).toBe(369_089);
+    board.model('c2', 'haiku');
+    expect(board.statusOf('c2')?.context?.compactAt).toBeUndefined();
+    known.at = 167_000;
+    expect(board.statusOf('c1')?.context?.compactAt).toBe(167_000);
+    known.at = undefined;
+    board.usage('c1', { used: 500_000, size: 1_000_000 });
+    expect(board.statusOf('c1')?.context).toEqual({ used: 500_000, size: 1_000_000 });
   });
 });
 

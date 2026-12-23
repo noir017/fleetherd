@@ -12,6 +12,7 @@ import type {
 import type {
   AgentElicitation,
   AgentPermissionRequest,
+  CompactionTokens,
   ElicitOption,
   ElicitQuestion,
   PermissionAnswer,
@@ -25,6 +26,7 @@ import { buildInputPreview, isNonEmptyObject, stripCode, truncateToolName } from
 import { agyAcpToolLabel, agyMcpCall, agyMcpLabel, type AgyTurnWatch } from './agy-acp.js';
 import { readPromptRefusal, readSessionFailure, type PromptRefusal, type SessionFailure } from './session-failure.js';
 import { readSubagentStamp } from './acp-native-subagents.js';
+import { readCompactionStamp } from './acp-compaction.js';
 import { readGoal } from './claude-goal.js';
 import { claudeRateLimitPools } from './claude-rate-limit.js';
 import { customOptionsOf, liveEffortName, liveModelName } from './agent-acp-options.js';
@@ -100,11 +102,12 @@ export function isRenderableUpdate(update: SessionUpdate): boolean {
 /**
  * Whether an update is held back while a `session/load` replays the history (the replay gate):
  * everything renderable, and a thought too — the web UI draws one, and a replayed one is old.
+ * A compaction is held for the same reason (ACP makes it part of the replay).
  * A thought is display only: it is NOT renderable, so it neither begins a background burst nor
  * extends its quiet timer, nor disarms the folded-prompt watch (agent-acp-harness.ts).
  */
 export function isReplayHeld(update: SessionUpdate): boolean {
-  return isRenderableUpdate(update) || update.sessionUpdate === 'agent_thought_chunk';
+  return isRenderableUpdate(update) || update.sessionUpdate === 'agent_thought_chunk' || readCompactionStamp(update) !== undefined;
 }
 
 /**
@@ -576,6 +579,8 @@ export interface TurnState {
    * (agyAcpToolLabel).
    */
   agy?: AgyTurnWatch;
+  /** Reads what a compaction freed off its `_meta` (HarnessProfile.compactionTokens). */
+  compactionTokens?: (meta: unknown) => CompactionTokens | undefined;
   /**
    * The turn was stopped (`/stop`) and has not ended: the harness is still producing output for it.
    * While this stands, its tool calls are shown rather than dropped as the cancel's wreckage (see
@@ -704,6 +709,7 @@ export function translateUpdate(u: SessionUpdate, st: TurnState): void {
     // (see ConversationRegistry.nameConversation) rather than following a title that keeps moving.
     case 'session_info_update':
       ingestSessionInfo(u._meta, st);
+      ingestCompaction(u, st);
       break;
 
     // The agent's task list (claude: TodoWrite, and the Task* tools' shared list). Not rendered into
@@ -735,6 +741,14 @@ function ingestSessionInfo(meta: unknown, st: TurnState): void {
   }
   const goal = readGoal(meta);
   if (goal !== undefined) st.handlers.onGoal?.(goal);
+}
+
+/** A compaction of the main agent's context (acp-compaction.ts); a subagent's own is not the conversation's. */
+function ingestCompaction(u: SessionUpdate, st: TurnState): void {
+  const compaction = readCompactionStamp(u);
+  if (!compaction || readSubagentStamp(u._meta)) return;
+  const tokens = st.compactionTokens?.(u._meta);
+  st.handlers.onCompaction?.({ ...compaction, ...(tokens ? { tokens } : {}) });
 }
 
 /** The SendMessage call that set an ended subagent going again, as acp-native-subagents.ts marks it. */

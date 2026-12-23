@@ -57,6 +57,7 @@ import {
 import type { AgentFactory } from './agent.js';
 import { ConversationRegistry } from './conversation.js';
 import type { ConversationStore } from './conversation-store.js';
+import { CompactionPoints } from './compaction-points.js';
 import type { WorkdirUsageStore } from './workdir-usage.js';
 import { IpcServer } from '../ipc/server.js';
 import { startSkillSweep } from './skill-lifecycle.js';
@@ -225,7 +226,8 @@ export class Daemon {
       store,
       workdirUsage,
       undefined,
-      history
+      history,
+      new CompactionPoints(path.join(configDir(), 'compaction-points.json'))
     );
     this.delegation = this.buildDelegation(config, clock);
     this.crossSessionGuard = new CrossSessionGuard({ now: () => clock.now() });

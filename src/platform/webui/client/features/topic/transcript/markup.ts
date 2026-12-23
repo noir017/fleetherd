@@ -601,10 +601,16 @@ function continuesSubagent(key: string, m: TranscriptMessage, ctx: MsgMarkupCont
   return row !== undefined && row.key !== key;
 }
 
-/** A message whose node stays in #log, empty: an answer read in #btw, a subagent's later message. */
-function heldOut(key: string, m: TranscriptMessage, ctx: MsgMarkupContext): MsgMarkupResult | null {
+/**
+ * A message that is not drawn as one. An answer read in #btw and a subagent's later message keep
+ * their node in #log, empty; a compaction is a line across the transcript.
+ */
+function notABubble(key: string, m: TranscriptMessage, hist: boolean, ctx: MsgMarkupContext): MsgMarkupResult | null {
   if (ctx.isBtwHeld(key, m)) return { cls: 'm aside-held', h: '' };
   if (continuesSubagent(key, m, ctx)) return { cls: 'm sa-cont', h: '' };
+  if (m.kind === 'compaction') {
+    return { cls: `m compaction${hist ? ' hist' : ''}`, h: `<div class="b">${m.html}</div><div class="t">${text(clock(m.at))}</div>` };
+  }
   return null;
 }
 
@@ -616,8 +622,8 @@ export function renderMsgMarkup(
 ): MsgMarkupResult {
   const asked = btwAsked(key, m);
   if (asked !== null) return ctx.btwLineMarkup(key, m, asked, hist);
-  const held = heldOut(key, m, ctx);
-  if (held) return held;
+  const other = notABubble(key, m, hist, ctx);
+  if (other) return other;
 
   const kind = m.kind;
   const folded = kind !== undefined && LINE_KINDS.has(kind);

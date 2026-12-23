@@ -5,6 +5,18 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The chat says when the agent compacts its context.** `claude` and `codex` replace the earlier
+  conversation with a summary when it grows too large, and nothing told you: the context reading fell
+  from 369k to 17k, and it looked as if something had been lost. A line now marks the point, on every
+  platform, first while it runs and then when it is done; for `claude` with the size before and after.
+- **The web UI's context meter shows where `claude` compacts, and how far that is.** Claude Code
+  compacts at about 367k by default even on a 1M window, which the reading `323k/1M` did not suggest.
+  Once an agent has compacted by itself, the meter marks that point, and from 80% of the way there the
+  strip adds how much is left. The total stays the model's window. See
+  [docs/web-ui.md](docs/web-ui.md).
+
 ## [3.102.0] - 2026-12-23
 
 ### Added

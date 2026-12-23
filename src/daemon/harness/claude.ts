@@ -10,6 +10,7 @@ import { SESSION_FAILURE_CAPABILITY } from '../session-failure.js';
 import { NATIVE_SUBAGENT_SESSIONS } from '../acp-native-subagents.js';
 import { ASYNC_TASKS_CAPABILITY } from '../acp-async-tasks.js';
 import type { HarnessProfile, SkillHome } from './profile.js';
+import type { CompactionTokens } from '../../types.js';
 
 /** Resolve the bundled `@agentclientprotocol/claude-agent-acp` entry script. Throws if node_modules is incomplete. */
 export function resolveClaudeAdapterEntry(): string {
@@ -63,6 +64,24 @@ export function claudeCompactAt(env: Record<string, string> | undefined, size: n
   return window - CLAUDE_AUTO_COMPACT_RESERVE;
 }
 
+/**
+ * `_meta.contextCompaction` on claude-agent-acp's compaction update: its own extension, not ACP
+ * (context-compaction.js, read in 0.81.2; the contract test runs the installed adapter's encoder).
+ */
+export function claudeCompactionTokens(meta: unknown): CompactionTokens | undefined {
+  const c = (meta as { contextCompaction?: Record<string, unknown> } | null | undefined)?.contextCompaction;
+  if (typeof c !== 'object' || c === null || !isTokens(c.preTokens)) return undefined;
+  return {
+    before: c.preTokens,
+    ...(isTokens(c.postTokens) ? { after: c.postTokens } : {}),
+    automatic: c.trigger === 'automatic',
+  };
+}
+
+function isTokens(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0;
+}
+
 function adapterResolves(resolve: () => string): boolean {
   try {
     resolve();
@@ -103,6 +122,8 @@ export const claudeProfile: HarnessProfile = {
     build: (_def, base) => ({ ...base, env: {}, meta: CLAUDE_NO_TOOLS_META }),
   },
   compactAt: (def, _model, size) => claudeCompactAt(def.env, size),
+  compactionUpdates: true,
+  compactionTokens: claudeCompactionTokens,
   supportsTruncatedFork: true,
   doctor: {
     command: () => 'claude-agent-acp',

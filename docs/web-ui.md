@@ -189,12 +189,20 @@ appears. While a turn runs,
 the readings start with what it is doing — **Step 12 · Bash (8s)**: how many tools the turn has
 started, the last one, and how long since it started — and that goes when the turn ends. When the
 harness compacts its context before the window is full, a thin mark on the context meter shows
-where, and the meter turns amber and red against that point rather than the window's end. For
-`claude` that is only when the agent's `env:` sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` below the
-model's window (the mark sits 33k short of it) and neither `DISABLE_COMPACT` nor
-`DISABLE_AUTO_COMPACT` is set; Claude Code's default threshold is not guessed, so otherwise there is
-no mark. agy's meter already ends where it compacts, so its mark appears only under a larger
-`contextWindow`. Only the web UI shows these; a chat platform gets none of them.
+where, and the meter turns amber and red against that point rather than the window's end. The
+percentage and the total stay the model's window; from 80% of the way to the mark, the strip adds how
+much is left: **32% 323k/1M compacts in ~44k** (on a phone, tap the readings to see it). For `claude`
+the mark sits where that agent last compacted by itself on that model, so there is none before the
+first time; a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the agent's `env:` below the model's window gives
+it from the start, 33k short of that value. agy's meter already ends where it compacts, so its mark
+appears only under a larger `contextWindow`. Only the web UI shows these; a chat platform gets none of
+them.
+
+**When the context is compacted.** `claude` and `codex` say so in the conversation, on every
+platform: one line reading **Compacting the context…** that becomes **Context compacted** when it is
+done, at the point in the reply where it happened. From there on the agent remembers what came earlier
+only as a summary, and the context reading drops. For `claude` the line also has the size before and
+after — **369k → 17k** — and says whether it was automatic; no other harness reports either.
 
 **Topics.** The sidebar on the left lists parallel conversations and switches between them,
 the same way a Telegram forum topic or a Feishu 话题 does: each has its own agent

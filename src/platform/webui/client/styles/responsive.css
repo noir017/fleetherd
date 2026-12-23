@@ -220,7 +220,7 @@
   /* The status strip's token counts, on a screen with no room for them: the percentage beside the
      meter says the same thing in four characters, and a tap brings the counts back. Without this
      the line clipped before the cache and quota — the parts that change. */
-  #status:not(.open) .st-x{display:none}
+  #status:not(.open) :is(.st-x,.st-near){display:none}
   /* The model switch is a finger target here: 44px tall, which makes the status line that tall —
      the price of a control that can be hit first time. The list is the composer's width. */
   .st-model{min-height:44px;padding:0 8px;margin:-8px -8px -8px -4px}
