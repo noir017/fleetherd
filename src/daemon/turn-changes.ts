@@ -112,6 +112,9 @@ const NO_BUDGET: WorkspaceRunResult = { code: null, output: Buffer.alloc(0), std
  * temporary index — a full scan — for ever.
  */
 const STALE_LOCK_MS = 5 * 60_000;
+/** Why refs are released when their topic was deleted. */
+const DROPPED = 'dropped topic';
+
 /** `gc` runs after this many finished snapshots in one repository, at most once an hour. */
 const GC_EVERY = 20;
 const GC_MIN_GAP_MS = 60 * 60 * 1000;
@@ -388,7 +391,7 @@ export class TurnChanges {
       return;
     }
     for (const [gitDir, list] of byGitDir(turns)) {
-      void this.releaseRefs(ws, gitDir, id, list, 'dropped topic');
+      void this.releaseRefs(ws, gitDir, id, list, DROPPED);
     }
     this.clearMarkIfIdle(id);
   }
@@ -504,8 +507,7 @@ export class TurnChanges {
       this.log(`[changes] cannot read $HOME on ${ws.host}; no turn changes for ${ws.root}`);
       return undefined;
     }
-    const hash = createHash('sha256').update(root).digest('hex').slice(0, 16);
-    const snapDir = `${dir}/.fleetherd/snapshots/${hash}`;
+    const snapDir = snapshotDirOf(dir, root);
     const gitDir = `${snapDir}/.git`;
     // Idempotent, and cheap next to `add -A`; re-running it is what makes a wiped snapshot
     // directory recover without a daemon restart. One at a time, though: see `initSnapshot`.
@@ -808,9 +810,12 @@ export class TurnChanges {
    * "the repository is no longer reachable" a day later.
    */
   private async checkRefs(ws: Workspace, gitDir: string, input: string, why: string): Promise<void> {
-    const r = await git(ws, ['update-ref', '--stdin'], { env: { GIT_DIR: gitDir }, stdin: input });
+    // Not from the work tree: a topic often goes after the directory it worked in.
+    const r = await git(ws, ['update-ref', '--stdin'], { cwd: '/', env: { GIT_DIR: gitDir }, stdin: input });
     if (!r || r.code !== 0) {
-      const said = r ? `${r.stderr}\n${r.output.toString('utf8')}`.trim().split('\n').pop() : 'no answer';
+      const said = r ? `${r.spawnError ?? ''}\n${r.stderr}\n${r.output.toString('utf8')}`.trim().split('\n').pop() : 'no answer';
+      // Deleted with what it was of: nothing is left to release.
+      if (why === DROPPED && said?.includes('not a git repository')) return;
       this.log(`[changes] could not update the snapshot refs in ${gitDir} (${why}): ${said}`);
     }
   }
@@ -1034,6 +1039,11 @@ function reasonOf(e: unknown): string {
 }
 
 /** `git`, with the link's failures turned into "no answer" rather than a rejected turn. */
+/** Where the snapshots of the repository at `root` are, on a machine whose home is `home`. */
+export function snapshotDirOf(home: string, root: string): string {
+  return `${home}/.fleetherd/snapshots/${createHash('sha256').update(root).digest('hex').slice(0, 16)}`;
+}
+
 async function git(
   ws: Workspace,
   argv: string[],

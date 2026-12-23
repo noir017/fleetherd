@@ -241,7 +241,9 @@ The facts are the few that are not in the state: who is busy, whether the machin
   round begins; a finished job goes on the shelf, and from twenty there only documentation, which lands by
   itself, is asked for.
 - **The command and a block at the end of a reply are one format** (`parseHandIn`, `handInBlock`,
-  `refusalOf`), so an agent that can run nothing takes part all the same.
+  `refusalOf`), so an agent that can run nothing takes part all the same. What stands beside the fence
+  may not arrive (Gemini's page drops it), so the command's words are asked for inside the block, and one
+  that begins with a part's name is known by that.
 - **Documentation is told by where a file stands, and in doubt it is not** (`docsOnly`): it goes in without
   the person, and Markdown is also what agents are run by. The project's own rule files say which
   documents those are (`AgentRules`, read by `iterate-git.ts` from the merged result, understood by

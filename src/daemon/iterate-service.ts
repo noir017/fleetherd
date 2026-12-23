@@ -7,6 +7,7 @@ import {
   cardDue,
   cardText,
   committed,
+  endsUnnamed,
   handedIn,
   handInBlock,
   headerFor,
@@ -538,7 +539,8 @@ export class IterateService {
       this.wake(it.id, SWEEP_MS);
       return false;
     }
-    this.dispatch(it.id, { type: 'ended', role, end, ...(outcome ? { at: outcome.at } : {}), ...(reply ? { reply } : {}), ...(line ? { line } : {}), ...(refused ? { refused } : {}), ...facts });
+    const why = refused ?? (seen.handed ? undefined : this.unnamedBlock(this.deps.store.get(it.id) ?? it, role, reply));
+    this.dispatch(it.id, { type: 'ended', role, end, at: outcome?.at, reply, line, refused: why, ...facts });
     return true;
   }
 
@@ -595,6 +597,13 @@ export class IterateService {
       (r) => r.refused,
       (e: unknown) => messageOf(e)
     );
+  }
+
+  /** What to tell an agent that owes a hand-in and ended with a block nobody can name; without it the reminder brings the same again. */
+  private unnamedBlock(it: Iteration, role: Role, reply: string | undefined): string | undefined {
+    if (!reply || role === 'worker' || handedIn(it, role) || !endsUnnamed(reply)) return undefined;
+    const example = role === 'reviewer' ? 'verdict pass' : it.status === 'draft' ? 'ask' : 'next';
+    return tIterate(localeOf(this.deps.config), 'refuse.unnamed', { example });
   }
 
   private async mainFacts(it: Iteration, key: ConversationId): Promise<Pick<EndedEvent, 'context' | 'page'>> {

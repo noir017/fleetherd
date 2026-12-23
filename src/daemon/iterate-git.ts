@@ -9,6 +9,7 @@ import type { RemoteHost } from '../remote/host.js';
 import { endRuns, endStrays, type Ended, type Left } from './iterate-strays.js';
 import { CLEAR, COPY_DEPS, DELETE, installsOnly, KEEP, LOCK_SPECS, MANIFEST_SPECS, OLD_ONES, OWN_FILES, OWN_PACKAGE, OWN_SCRIPTS, RECORD, SALVAGE, SETTLE, SWAP } from './iterate-tree.js';
 import { commandEnv, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
+import { snapshotDirOf } from './turn-changes.js';
 import type { Workspace } from './workspace.js';
 
 /**
@@ -912,9 +913,19 @@ export class IterateCopies {
       await this.settle(name).catch(tried);
       await this.endStrays(name);
     }
-    const left = lines(await this.sh(DELETE, [home], { what: `${home} could not be deleted`, timeoutMs: COPY_MS }));
+    const left = lines(await this.sh(DELETE, [home, ...(await this.snapshots())], { what: `${home} could not be deleted`, timeoutMs: COPY_MS }));
     if ((await this.o.ws.stat(project.dir)).dir) await this.removeRefs().catch(tried);
     return left.length ? left.join('\n') : undefined;
+  }
+
+  /** What the page's turn changes keep of each copy, by where git says it is; one that leads out of `home` is somebody else's. */
+  private async snapshots(): Promise<string[]> {
+    const { home } = this.o;
+    const at = lines(
+      await this.sh('for d; do (cd "$d" 2>/dev/null && pwd -P) || :; done', [home, ...COPIES.map((n) => this.dir(n))], { what: 'the copies could not be looked at' })
+    );
+    const base = home.replace(/\/\.fleetherd\/iterate\/[a-z0-9]{6}$/, '');
+    return at.slice(1).filter((top) => top.startsWith(`${at[0]}/`)).map((top) => snapshotDirOf(base, top));
   }
 
   private async removeRefs(): Promise<void> {

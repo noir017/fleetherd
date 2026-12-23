@@ -60,9 +60,10 @@ const en = {
     'where you looked, and why none of it is worth doing\n' +
     'EOF\n' +
     '```\n' +
-    'If you cannot run that command, end your reply with a block that has the command\'s words on its first line and the same text in it:\n' +
+    'If you cannot run that command, end your reply with a block. The first line in it is the command\'s words, the same text comes under it:\n' +
     '~~~\n' +
-    '```iterate next\n' +
+    '```\n' +
+    'iterate next\n' +
     'what: …\n' +
     '```\n' +
     '~~~',
@@ -86,7 +87,7 @@ const en = {
     'the whole page\n' +
     'EOF\n' +
     '```\n' +
-    'If you cannot run that command, end your reply with a ```iterate ask block holding the same text.\n\n' +
+    'If you cannot run that command, end your reply with a code block: `iterate ask` on the first line in it, the same text under it.\n\n' +
     'You do not change the project: another agent does that once this has started, and what you edit in {mainDir} is cleared away. When the person talks to you here:\n' +
     '- something they want done goes on the status page, to be handed out after the start; tell them so\n' +
     '- something that changes this page: hand the whole page in again, corrected\n\n' +
@@ -180,6 +181,8 @@ const en = {
   'refuse.role.verdict': 'only the agent checking the job hands in a verdict',
   'refuse.role.worker': 'the job is handed in by committing it with git; there is nothing to run',
   'refuse.draft': 'the iteration has not started; hand in the direction with `fleetherd iterate ask`, the whole page after `direction:`',
+  'refuse.unnamed':
+    'Your reply ends with a code block, but not what it is: what stands beside its opening fence did not arrive. Write the command\'s words as the first line inside the block, for example `iterate {example}`.',
   'refuse.ended': 'the iteration has ended',
   'refuse.itemOpen': 'job #{n} is still under way; hand in the next one once its result is in',
   'refuse.notAsked': 'no result is due right now',
@@ -343,9 +346,10 @@ const zhCN: DictOf<typeof en> = {
     '看过哪些地方，为什么都不值得做\n' +
     'EOF\n' +
     '```\n' +
-    '跑不了这个命令，就在回复最后放一个代码块，第一行写命令的词，里面写同样的内容：\n' +
+    '跑不了这个命令，就在回复最后放一个代码块，块里第一行写命令的词，下面写同样的内容：\n' +
     '~~~\n' +
-    '```iterate next\n' +
+    '```\n' +
+    'iterate next\n' +
     'what: …\n' +
     '```\n' +
     '~~~',
@@ -368,7 +372,7 @@ const zhCN: DictOf<typeof en> = {
     '整页内容\n' +
     'EOF\n' +
     '```\n' +
-    '跑不了这个命令，就在回复最后放一个 ```iterate ask 代码块，写同样的内容。\n\n' +
+    '跑不了这个命令，就在回复最后放一个代码块，块里第一行写 `iterate ask`，下面写同样的内容。\n\n' +
     '你不改项目：开始以后由另一个 agent 动手，你在 {mainDir} 里的改动会被清掉。人在这里跟你说话时：\n' +
     '- 他想做的活，记进现状页，开始以后再派出去，并且告诉他\n' +
     '- 他说的话改变了这一页，就把改好的整页再交一次\n\n' +
@@ -459,6 +463,7 @@ const zhCN: DictOf<typeof en> = {
   'refuse.role.verdict': '判定只由验收的 agent 交',
   'refuse.role.worker': '用 git 提交就是交活，不用跑别的命令',
   'refuse.draft': '迭代还没开始；用 `fleetherd iterate ask` 交方向页，整页写在 `direction:` 后面',
+  'refuse.unnamed': '你的回复最后有一个代码块，但看不出是什么：写在开头那行 ``` 旁边的字没有传过来。把命令的词写成代码块里面的第一行，比如 `iterate {example}`。',
   'refuse.ended': '这个迭代已经结束',
   'refuse.itemOpen': '第 {n} 件还在做，等它有结果再交下一件',
   'refuse.notAsked': '现在不需要交结果',

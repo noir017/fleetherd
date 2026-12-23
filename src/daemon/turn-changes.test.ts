@@ -820,6 +820,19 @@ describe('turn changes: the repository it keeps', () => {
     expect((await b.changes.status(ID, REF, 1)).ok).toBe(false);
     await within(() => refs(b.repo).length === 0);
   });
+
+  it('releases them too when the directory went before its topic', async () => {
+    const handle = await begin(b);
+    fs.writeFileSync(path.join(b.repo, 'a.txt'), 'changed\n');
+    b.changes.finish(handle);
+    await b.next();
+    const store = `${snapRoot(b.repo)}/.git`;
+    const kept = (): string => execFileSync('git', ['--git-dir', store, 'for-each-ref', 'refs/turns'], { cwd: '/', encoding: 'utf8' });
+    await within(() => kept().trim().split('\n').length === 2);
+    fs.rmSync(b.repo, { recursive: true });
+    b.changes.forget(ID, REF);
+    await within(() => kept() === '');
+  });
 });
 
 describe('turn changes: the records', () => {

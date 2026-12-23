@@ -6,6 +6,7 @@ import {
   cardText,
   docsOnly,
   foreignCommits,
+  endsUnnamed,
   handInBlock,
   headerFor,
   ITERATE,
@@ -1134,6 +1135,27 @@ describe('what is handed in', () => {
     expect(handInBlock('I would iterate on it.\n```sh\nfleetherd iterate next\n```')).toBeUndefined();
   });
 
+  it('finds it without what stood beside the fence, which a web page may drop', () => {
+    const body = 'what: a\nevidence:\n```\nlog\n```\ndone: c\nverify: d';
+    // As a Gemini page handed on "```iterate next" (2026-12-23).
+    expect(handInBlock(`Picked.\n\n\`\`\`\n${body}\n\`\`\``)).toEqual({ words: ['next'], body, closed: true });
+    expect(handInBlock('```\nquestion: which?\n```')).toMatchObject({ words: ['ask'], body: 'question: which?' });
+    // The way it is asked for: the words inside.
+    expect(handInBlock(`\`\`\`\niterate next\n${body}\n\`\`\``)).toEqual({ words: ['next'], body, closed: true });
+    expect(handInBlock('```text\n\niterate verdict pass\nfine\n```')).toMatchObject({ words: ['verdict', 'pass'], body: 'fine' });
+    // Or the command written out, which it could not run.
+    expect(handInBlock("```\nfleetherd iterate none - <<'EOF'\nlooked around\nEOF\n```")).toMatchObject({ body: 'looked around' });
+    expect(handInBlock('Tests pass:\n```\nok 5\n```')).toBeUndefined();
+    expect(endsUnnamed('Reason: fine\n\n```\nReason: it works\n```\n')).toBe(true);
+    expect(endsUnnamed('```\nok 5\n```\nI am still at it.')).toBe(false);
+    expect(endsUnnamed(`\`\`\`\n${body}\n\`\`\``)).toBe(false);
+  });
+
+  it('reads a value folded the way YAML has it', () => {
+    const text = 'what: |\n  Tags\n    - one\nevidence: |-\n  seen\ndone: c\nverify: a | b';
+    expect(parseHandIn(['next'], text)).toEqual({ ok: true, hand: { kind: 'next', what: 'Tags\n  - one', evidence: 'seen', done: 'c', verify: 'a | b' } });
+  });
+
   it('is taken only from the agent whose turn it is', () => {
     const l = running();
     const ctx = { evidence: 1, evidenceDir: '' };
@@ -1189,10 +1211,10 @@ describe('the texts', () => {
 
   it('show both ways to hand in to every agent that has to', () => {
     const l = running().picks().prepared().commits();
-    for (const step of [{ role: 'main', kind: 'opening' }, { role: 'reviewer', kind: 'opening' }] as const) {
-      const text = messageFor(l.it, step, CTX);
+    for (const [role, block] of [['main', '```\niterate next\n'], ['reviewer', '```iterate verdict pass\n']] as const) {
+      const text = messageFor(l.it, { role, kind: 'opening' }, CTX);
       expect(text).toContain('fleetherd iterate ');
-      expect(text).toContain('```iterate ');
+      expect(text).toContain(block);
     }
   });
 

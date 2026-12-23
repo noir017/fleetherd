@@ -14,6 +14,7 @@ import { buildIteratePanel } from './iterate-panel.js';
 import { IterateService, type IterateDeps, type IterateRegistry } from './iterate-service.js';
 import { IterateStore } from './iterate-store.js';
 import { agentMark } from './iterate-strays.js';
+import { snapshotDirOf } from './turn-changes.js';
 import { localWorkspace } from './workspace.js';
 
 /**
@@ -443,6 +444,22 @@ describe('a whole round', () => {
     await w.until(() => w.landed(1), 'the accepted job to land');
     expect(w.log()).toContain('Merge: job 1');
     expect(await w.panel.op(w.id, { op: 'accept', items: [1] })).toMatchObject({ ok: false, conflict: true });
+  }, LONG);
+
+  it('takes them from an agent whose page drops what stands beside a fence, once it is told where to write it', async () => {
+    const w = await World.started(DOCS);
+    w.acts.main = () => {
+      w.page(`p${w.sent.length}\n`);
+      return w.it.phase === 'choose' ? `Found one.\n\n\`\`\`\n${JOB}\n\`\`\`` : 'noted';
+    };
+    w.acts.reviewer = () => {
+      w.evidence();
+      return w.to('reviewer').length === 1 ? '```\nReason: it reads well\n```' : '```\niterate verdict pass\nReason: it reads well\n```';
+    };
+    await w.until(() => w.landed(1), 'the job in');
+    expect(w.to('main').filter((m) => m.text.includes('not what it is'))).toHaveLength(0);
+    expect(w.to('reviewer')).toHaveLength(2);
+    expect(w.to('reviewer')[1]!.text).toContain('for example `iterate verdict pass`');
   }, LONG);
 
   it('takes the block at the end of a reply from an agent that cannot run the command', async () => {
@@ -1283,9 +1300,14 @@ describe('what only the page may do', () => {
     expect(w.posts.at(-1)).toContain('paused');
     const { home, id } = w.it;
     const waiting = w.it.shelf.map((i) => i.n);
+    // The page's turn changes keep a repository of every directory an agent works in.
+    const kept = path.join(w.root, '.fleetherd', 'snapshots', 'somebody-elses');
+    const ofCopies = (['main', 'work'] as const).map((n) => snapshotDirOf(w.root, fs.realpathSync(w.copy(n))));
+    for (const dir of [kept, ...ofCopies]) fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
     expect(await w.panel.op(id, { op: 'delete', waiting: [99] })).toMatchObject({ ok: false, conflict: true });
     expect(await w.panel.op(id, { op: 'delete', waiting })).toEqual({ ok: true, deleted: true });
     expect(fs.existsSync(home)).toBe(false);
+    expect([kept, ...ofCopies].filter((dir) => fs.existsSync(dir))).toEqual([kept]);
     expect(w.topics.size).toBe(0);
     expect(git(w.dir, 'for-each-ref', 'refs/iterate')).toBe('');
     expect(w.panel.list().rows).toEqual([]);

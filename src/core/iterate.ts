@@ -1377,8 +1377,17 @@ function fieldsOf(text: string, names: readonly Field[], last?: Field): Partial<
       out[current] = `${out[current] ?? ''}\n${line}`;
     }
   }
-  for (const name of names) if (out[name] !== undefined) out[name] = out[name].trim();
+  for (const name of names) if (out[name] !== undefined) out[name] = unfolded(out[name]);
   return out;
+}
+
+/** Written as YAML would have it, a value begins with `|` and stands indented. */
+function unfolded(value: string): string {
+  const lines = value.trim().split('\n');
+  if (!/^[|>][+-]?$/.test(lines[0]!)) return value.trim();
+  const rest = lines.slice(1);
+  const indent = Math.min(...rest.filter((l) => l.trim()).map((l) => l.length - l.trimStart().length));
+  return rest.map((l) => l.slice(indent)).join('\n').trim();
 }
 
 function fieldStart(line: string, names: readonly Field[], seen: Partial<Record<Field, string>>): { name: Field; rest: string } | undefined {
@@ -1390,22 +1399,47 @@ function fieldStart(line: string, names: readonly Field[], seen: Partial<Record<
   return name && seen[name] === undefined ? { name, rest: m[4]! } : undefined;
 }
 
+const OPENS = /^\s*(`{3,}|~{3,})\s*(?:fleetherd\s+)?iterate\b[ \t]*(.*)$/i;
+/** A web page an agent answers through may drop what stands beside the fence (Gemini's does, 2026-12-23). */
+const OPENS_PLAIN = /^\s*(`{3,}|~{3,})\s*(?:text|txt|plain|plaintext|ya?ml|md|markdown)?\s*$/i;
+const COMMAND = /^\s*(?:fleetherd\s+)?iterate\s+((?:next|ask|none|verdict)\b.*)$/i;
+
+/** The command's words of a block whose fence does not have them: on its first line, or told by the part it begins with. */
+function wordsWithin(lines: readonly string[], fence: number): { words: string[]; from: number } | undefined {
+  if (!OPENS_PLAIN.test(lines[fence]!)) return undefined;
+  const at = lines.findIndex((l, i) => i > fence && l.trim());
+  const first = lines[at] ?? '';
+  const command = COMMAND.exec(first)?.[1];
+  if (command) return { words: command.trim().split(/\s+/), from: at + 1 };
+  const part = fieldStart(first, ['what', 'question'], {})?.name;
+  return part && { words: [part === 'what' ? 'next' : 'ask'], from: at };
+}
+
+/** The text of a command written out whole, without the line its here-document ends on. */
+function hereText(words: readonly string[], body: readonly string[]): string {
+  const mark = /<<-?\s*['"]?(\w+)/.exec(words.join(' '))?.[1];
+  const end = mark === undefined ? -1 : body.findIndex((l) => l.trim() === mark);
+  return (end < 0 ? body : body.slice(0, end)).join('\n').trim();
+}
+
 /**
  * The hand-in at the end of a reply, for an agent that cannot run commands: the last block opened
  * with `iterate`, closed by the last bare fence at least as long, so a value may hold blocks itself.
  */
 export function handInBlock(reply: string): { words: string[]; body: string; closed: boolean } | undefined {
   const lines = reply.replace(/\r/g, '').split('\n');
-  const opens = /^\s*(`{3,}|~{3,})\s*(?:fleetherd\s+)?iterate\b[ \t]*(.*)$/i;
   let start = -1;
-  for (let i = 0; i < lines.length; i++) if (opens.test(lines[i]!)) start = i;
+  for (let i = 0; i < lines.length; i++) if (OPENS.test(lines[i]!)) start = i;
+  let within: ReturnType<typeof wordsWithin>;
+  for (let i = lines.length - 1; i >= 0 && start < 0; i--) if ((within = wordsWithin(lines, i))) start = i;
   if (start < 0) return undefined;
-  const [, fence = '', info = ''] = opens.exec(lines[start]!)!;
+  const [, fence = '', info = ''] = (within ? OPENS_PLAIN : OPENS).exec(lines[start]!)!;
   let end: number | undefined;
   for (let i = start + 1; i < lines.length; i++) {
     const l = lines[i]!.trim();
     if (l.length >= fence.length && l === fence[0]!.repeat(l.length)) end = i;
   }
+  if (within) return { words: within.words, body: hereText(within.words, lines.slice(within.from, end)), closed: end !== undefined };
   let body = lines.slice(start + 1, end);
   let words = info.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) {
@@ -1415,6 +1449,9 @@ export function handInBlock(reply: string): { words: string[]; body: string; clo
   }
   return { words, body: body.join('\n').trim(), closed: end !== undefined };
 }
+
+/** Whether a reply ends with a block that says nothing of what it is: most likely a hand-in whose first line got lost. */
+export const endsUnnamed = (reply: string): boolean => /(?:^|\n)\s*(?:`{3,}|~{3,})\s*$/.test(reply) && handInBlock(reply) === undefined;
 
 /** Why `role` may not hand this in now, or undefined. Checked for the command and the block alike. */
 export function refusalOf(
