@@ -78,6 +78,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `iterate-service.ts` | [Iterations](#iterations): asks `core/iterate.ts` what is due, does it, feeds the answer back; the hooks that tell it a turn is over, the messages to its three agents, their hand-ins |
 | `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands |
 | `iterate-git.ts` | The three copies an iteration works in on the project's machine, merging, the project's own checks, landing, and commits that went around it |
+| `iterate-tree.ts` | What stands in one of those copies besides the commit: the scripts that keep what was installed for it and clear away the rest, and which setup command only installs |
 | `iterate-strays.ts` | Ending what an agent left running in its copy, and nothing else |
 | `iterate-evidence.ts` | What a check left as proof, copied to the gateway: only what got here counts |
 | `iterate-panel.ts`, `iterate-view.ts` | The web UI's page: the only way to create, start, change, accept or delete one (security invariant 6). One iteration as a line, also for `fleetherd iterate list` and `show` |
@@ -844,6 +845,19 @@ over changes, never through a hook or a setting of theirs. Everything else happe
 without a remote under `~/.fleetherd/iterate/<id>/` on the project's machine. An agent there can still
 read the machine's git credentials. The clones keep it from pushing by accident; commits that came from
 one and went in around the program are found afterwards, and pause it.
+
+**A copy holds a commit, what was installed for it, and nothing else** (`IterateCopies.place`), in all
+three and each time anew: what a check says, or the checker sees, must not depend on what the copy was
+used for before. A build directory of the job before made a broken job pass and a good one fail
+(2026-12-23). So whatever git ignores goes as well, caches of incremental tools too, since one that finds
+its record says there is nothing to do. What was installed stays while its lock files are the same *and*
+every file of it is untouched since, by ctime; what was added to it goes, and anything else means
+installing again. That holds only for a setup command that does nothing but install (`installsOnly`, an
+npm or pip command by itself, in a project without install scripts of its own). Any other may build from
+the source, and is run for every commit. Within one run the checks share what they make, so a check that
+is run again is run with those before it, and what one left running is ended before the next commit.
+Nothing outside the copy is cleared: a global cache, a database, `/tmp`. That a check passed once is not
+kept either: whether a failure is the job's is found out by running it without the job, there and then.
 
 **What an agent leaves running** (`iterate-strays.ts`) is ended when its part is over, and again before
 its copy is used. Every agent started in a copy, here or on a host, has a mark in its environment
