@@ -86,12 +86,14 @@ import type {
   FilesPanel,
   FilesPanelBookmarksResult,
   FilesPanelCreateResult,
+  FilesPanelDownloadResult,
   FilesPanelHostsResult,
   FilesPanelListResult,
   FilesPanelReadResult,
   FilesPanelRemoveResult,
   FilesPanelRenameResult,
   FilesPanelSearchResult,
+  FilesPanelUploadResult,
   FilesPanelWriteResult,
   FilesTarget,
   HistoryPanel,
@@ -1697,12 +1699,33 @@ export class WebRoom {
 
   async filesRename(sel: FilesSelector, from: string, to: string): Promise<FilesPanelRenameResult> {
     const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.rename(aim.target, from, to) : aim;
+    if (!('target' in aim)) return aim;
+    const r = await aim.panel.rename(aim.target, from, to);
+    if (r.ok && 'host' in sel) this.bookmarks.moved(sel.host, from, r.path);
+    return r;
   }
 
   async filesRemove(sel: FilesSelector, path: string): Promise<FilesPanelRemoveResult> {
     const aim = this.filesAim(sel);
-    return 'target' in aim ? aim.panel.remove(aim.target, path) : aim;
+    if (!('target' in aim)) return aim;
+    const r = await aim.panel.remove(aim.target, path);
+    if (r.ok && 'host' in sel) this.bookmarks.gone(sel.host, path);
+    return r;
+  }
+
+  /** The most an upload's body may be, for the server to stop reading at. 0 with no panel. */
+  filesMaxTransfer(): number {
+    return this.filesPanel?.maxTransferBytes ?? 0;
+  }
+
+  async filesUpload(sel: FilesSelector, path: string, data: Uint8Array, overwrite: boolean): Promise<FilesPanelUploadResult> {
+    const aim = this.filesAim(sel);
+    return 'target' in aim ? aim.panel.upload(aim.target, path, data, overwrite ? { overwrite } : {}) : aim;
+  }
+
+  async filesDownload(sel: FilesSelector, path: string): Promise<FilesPanelDownloadResult> {
+    const aim = this.filesAim(sel);
+    return 'target' in aim ? aim.panel.download(aim.target, path) : aim;
   }
 
   async filesSearch(

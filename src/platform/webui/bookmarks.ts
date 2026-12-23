@@ -1,5 +1,5 @@
 /**
- * The file window's bookmarks: a machine and a directory, with an optional name, kept here rather
+ * The file window's bookmarks: a machine and a directory or file, with an optional name, kept here rather
  * than in a browser so a phone and a desktop show the same ones. Changed by operation (add, remove),
  * never by replacing the list, so two devices editing at once do not undo each other.
  *
@@ -26,6 +26,8 @@ export interface BookmarkOp {
   host: string;
   path: string;
   name?: string;
+  /** What is there. Absent: a directory when added, unchanged when the place is already kept. */
+  kind?: 'dir' | 'file';
 }
 
 export class BookmarkStore {
@@ -52,7 +54,7 @@ export class BookmarkStore {
 
   /** One change, answered with the whole list after it — what the page redraws from. */
   apply(op: BookmarkOp): FilesPanelBookmarksResult {
-    const b = toBookmark({ host: op.host, path: op.path, ...(op.name !== undefined ? { name: op.name } : {}) });
+    const b = toBookmark(op);
     if (!b) return { ok: false, error: 'that is not a bookmark: a machine id and an absolute path' };
     const have = this.find(b.host, b.path);
     if (op.op === 'remove') {
@@ -60,9 +62,9 @@ export class BookmarkStore {
       this.bookmarks = this.bookmarks.filter((x) => x !== have);
     } else if (have) {
       // The same place again renames it rather than adding a second row.
-      if (b.name === have.name) return this.list();
-      if (b.name !== undefined) have.name = b.name;
-      else delete have.name;
+      const kind = op.kind === undefined ? have.kind : b.kind;
+      if (b.name === have.name && kind === have.kind) return this.list();
+      this.bookmarks = this.bookmarks.map((x) => (x === have ? { ...b, ...(kind ? { kind } : {}) } : x));
     } else {
       if (this.bookmarks.length >= MAX_BOOKMARKS) {
         return { ok: false, error: `there are already ${MAX_BOOKMARKS} bookmarks; remove one first` };
@@ -71,6 +73,23 @@ export class BookmarkStore {
     }
     this.save();
     return this.list();
+  }
+
+  /** The window renamed `from`: what is kept at it, or inside it, goes along. */
+  moved(host: string, from: string, to: string): void {
+    this.rewrite((b) => (b.host === host && within(b.path, from) ? { ...b, path: to + b.path.slice(from.length) } : b));
+  }
+
+  /** The window deleted `p` (a file, or an empty directory). */
+  gone(host: string, p: string): void {
+    this.rewrite((b) => (b.host === host && b.path === p ? undefined : b));
+  }
+
+  private rewrite(change: (b: FilesPanelBookmark) => FilesPanelBookmark | undefined): void {
+    const next = this.bookmarks.map(change).filter((b): b is FilesPanelBookmark => b !== undefined);
+    if (next.length === this.bookmarks.length && next.every((b, i) => b === this.bookmarks[i])) return;
+    this.bookmarks = next;
+    this.save();
   }
 
   private find(host: string, p: string): FilesPanelBookmark | undefined {
@@ -95,14 +114,20 @@ export class BookmarkStore {
 /** One entry checked field by field; anything malformed is dropped rather than trusted. */
 function toBookmark(value: unknown): FilesPanelBookmark | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  const { host, path: p, name } = value as Record<string, unknown>;
+  const { host, path: p, name, kind } = value as Record<string, unknown>;
   if (typeof host !== 'string' || !BOOKMARK_HOST.test(host)) return undefined;
   if (typeof p !== 'string' || p.length > MAX_BOOKMARK_PATH || !ABSOLUTE_PATH.test(p) || p.includes('\0')) return undefined;
   // `/a/b/` and `/a/b` are one place; a root (`/`, `C:\`) keeps its separator.
   const stripped = p.replace(/[\\/]+$/, '');
   const at = ABSOLUTE_PATH.test(stripped) ? stripped : p;
   if (name !== undefined && typeof name !== 'string') return undefined;
+  // Absent is a directory: all there was before files could be kept (3.100.2 and older).
+  if (![undefined, 'dir', 'file'].includes(kind as string | undefined)) return undefined;
   const label = typeof name === 'string' ? name.trim() : '';
   if (label.length > MAX_BOOKMARK_NAME) return undefined;
-  return { host, path: at, ...(label ? { name: label } : {}) };
+  return { host, path: at, ...(label ? { name: label } : {}), ...(kind === 'file' ? { kind } : {}) };
+}
+
+function within(p: string, dir: string): boolean {
+  return p === dir || (p.startsWith(dir) && /[\\/]/.test(p[dir.length] ?? ''));
 }

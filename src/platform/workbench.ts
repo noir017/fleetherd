@@ -619,6 +619,8 @@ export interface FilesPanelHost {
   label: string;
   up: boolean;
   roots: FilesPanelRoot[];
+  /** The largest file an upload to it may be, in bytes. */
+  maxUpload?: number;
 }
 
 export type FilesPanelHostsResult = { ok: true; hosts: FilesPanelHost[] } | FilesPanelError;
@@ -627,6 +629,8 @@ export interface FilesPanelBookmark {
   host: string;
   path: string;
   name?: string;
+  /** Absent: a directory. */
+  kind?: 'file';
 }
 
 export type FilesPanelBookmarksResult = { ok: true; bookmarks: FilesPanelBookmark[] } | FilesPanelError;
@@ -671,7 +675,11 @@ export type FilesPanelWriteResult =
   | FilesPanelError;
 export type FilesPanelCreateResult = { ok: true; path: string; dir: boolean } | FilesPanelError;
 export type FilesPanelRenameResult = { ok: true; path: string } | FilesPanelError;
-export type FilesPanelRemoveResult = { ok: true; removed: boolean } | FilesPanelError;
+/** `notEmpty`: a directory that still holds something, which the page words itself. */
+export type FilesPanelRemoveResult = { ok: true; removed: boolean } | (FilesPanelError & { notEmpty?: true });
+export type FilesPanelUploadResult = { ok: true; path: string; size: number } | FilesPanelConflict | FilesPanelError;
+/** `body` opens nothing until it is read, yields exactly `size` bytes, and throws when it cannot. */
+export type FilesPanelDownloadResult = { ok: true; name: string; size: number; body: AsyncIterable<Uint8Array> } | FilesPanelError;
 
 export interface FilesPanelHit {
   path: string;
@@ -709,6 +717,11 @@ export interface FilesPanel {
   create(target: FilesTarget, path: string, dir: boolean): Promise<FilesPanelCreateResult>;
   rename(target: FilesTarget, from: string, to: string): Promise<FilesPanelRenameResult>;
   remove(target: FilesTarget, path: string): Promise<FilesPanelRemoveResult>;
+  /** The largest upload or download anywhere; a machine may take less (`FilesPanelHost.maxUpload`). */
+  readonly maxTransferBytes: number;
+  /** A file from the person's device. One already there is a conflict, unless they chose to `overwrite` it. */
+  upload(target: FilesTarget, path: string, data: Uint8Array, opts: { overwrite?: boolean }): Promise<FilesPanelUploadResult>;
+  download(target: FilesTarget, path: string): Promise<FilesPanelDownloadResult>;
   /** File names under `under` (a topic's working directory when absent; required for a machine). */
   search(target: FilesTarget, query: string, under?: string): Promise<FilesPanelSearchResult | FilesPanelError>;
 }

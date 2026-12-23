@@ -4,7 +4,7 @@ import type { Stats } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentDef } from '../config/schema.js';
-import type { RemoteHost } from '../remote/host.js';
+import { EDIT_WRITE_MAX, type RemoteHost } from '../remote/host.js';
 import { remoteHosts } from './remote-hosts.js';
 
 /**
@@ -40,6 +40,8 @@ export const DEFAULT_RUN_TIMEOUT_MS = 30_000;
 export const LINK_GRACE_MS = 5_000;
 /** The bound on a remote file operation's round trip, for the same reason. */
 export const REMOTE_OP_TIMEOUT_MS = 30_000;
+/** Bytes of a local file read at a time by `readPieces`. */
+const LOCAL_PIECE = 1 << 20;
 /** Stderr kept from a command, from its end — the host's own cap (ops.go). */
 const STDERR_MAX = 64 << 10;
 
@@ -130,6 +132,13 @@ export interface Workspace {
   /** A whole file; throws for one larger than `maxBytes` rather than handing back part of it. */
   readFile(p: string, maxBytes: number): Promise<Buffer>;
   /**
+   * The first `max` bytes of a file, a piece at a time: what a download sends without holding the
+   * file whole. Opens nothing until it is iterated; ends early where the file does.
+   */
+  readPieces(p: string, max: number): AsyncIterable<Uint8Array>;
+  /** The largest `data` one `writeFile` takes here; absent where the machine sets none. */
+  readonly maxWriteBytes?: number;
+  /**
    * Replace a file atomically, if it is still what `expect` says: a temporary beside it, fsynced,
    * then renamed over it. A symlink is followed and the file it points at is written — the link
    * stays a link. The file's permission bits are kept; a new file gets the umask's default.
@@ -173,7 +182,7 @@ export function workspaceOn(host: string, root: string): Workspace | undefined {
 
 type HostOps = Pick<
   RemoteHost,
-  'id' | 'run' | 'stat' | 'listDir' | 'readFile' | 'editWrite' | 'mkdirp' | 'renameEntry' | 'removeEntry'
+  'id' | 'run' | 'stat' | 'listDir' | 'readFile' | 'readPieces' | 'editWrite' | 'mkdirp' | 'renameEntry' | 'removeEntry'
 >;
 
 export function remoteWorkspace(host: HostOps, root: string): Workspace {
@@ -214,6 +223,8 @@ export function remoteWorkspace(host: HostOps, root: string): Workspace {
     stat: (p) => host.stat(p, REMOTE_OP_TIMEOUT_MS),
     listDir: (p) => host.listDir(p, REMOTE_OP_TIMEOUT_MS),
     readFile: (p, maxBytes) => host.readFile(p, maxBytes, REMOTE_OP_TIMEOUT_MS),
+    readPieces: (p, max) => host.readPieces(p, max, REMOTE_OP_TIMEOUT_MS),
+    maxWriteBytes: EDIT_WRITE_MAX,
     async writeFile(p, data, expect) {
       const r = await host.editWrite(p, data, expect, REMOTE_OP_TIMEOUT_MS);
       if (r.ok) return { mtimeMs: r.mtimeMs, size: r.size };
@@ -267,6 +278,20 @@ export function localWorkspace(root: string): Workspace {
       if (st.isDirectory()) throw new Error(`${p} is a directory`);
       if (st.size > maxBytes) throw new Error(`${p} is ${st.size} bytes, over the ${maxBytes}-byte limit`);
       return fs.promises.readFile(p);
+    },
+    async *readPieces(p, max) {
+      if (max <= 0) return;
+      const fh = await fs.promises.open(p, 'r');
+      try {
+        for (let at = 0; at < max; ) {
+          const { bytesRead, buffer } = await fh.read(Buffer.allocUnsafe(Math.min(LOCAL_PIECE, max - at)), 0, null, at);
+          if (bytesRead === 0) return;
+          at += bytesRead;
+          yield buffer.subarray(0, bytesRead);
+        }
+      } finally {
+        await fh.close();
+      }
     },
     /**
      * The same three rules the host keeps (remote/ops.go opEditWrite), because the editor must not

@@ -619,6 +619,7 @@ export const FilesBookmarkRequestSchema = z
       .max(MAX_BOOKMARK_PATH)
       .refine((p) => ABSOLUTE_PATH.test(p) && !p.includes('\0'), 'not an absolute path'),
     name: z.string().max(MAX_BOOKMARK_NAME).optional(),
+    kind: z.enum(['dir', 'file']).optional(),
   })
   .strict();
 export type FilesBookmarkRequest = z.infer<typeof FilesBookmarkRequestSchema>;

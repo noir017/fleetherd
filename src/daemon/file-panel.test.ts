@@ -358,6 +358,10 @@ describe('buildFilesPanel against a remote host (a fake workspace)', () => {
         calls.push(['readFile', p]);
         return Buffer.from('abc');
       },
+      async *readPieces(p, max) {
+        calls.push(['readPieces', p, String(max)]);
+        yield Buffer.from('abc');
+      },
       async writeFile(p, data, expect) {
         calls.push(['writeFile', p, JSON.stringify(expect), Buffer.from(data).toString()]);
         return { mtimeMs: 8, size: data.length };
@@ -547,6 +551,7 @@ describe('buildFilesPanel against a remote host (a fake workspace)', () => {
     const panel = buildFilesPanel({ instance: 'webui', roots: [], workspaceForRef: () => ws });
     expect(await panel.remove(T, 'sub')).toEqual({
       ok: false,
+      notEmpty: true,
       error: 'That folder is not empty. Delete its contents first.',
     });
   });
@@ -864,6 +869,39 @@ describe('buildFilesPanel aimed at a machine', () => {
     expect(logs.at(-1)).toBe(`[webui] files: owner@webui renamed local:${path.join(projects, 'tmp')} to ${path.join(projects, 'tmp2')}`);
   });
 
+  it('never moves or deletes a root however its path is spelled', async () => {
+    const bare = path.join(projects, 'bare');
+    fs.mkdirSync(bare);
+    topicDirs.set('t3', bare);
+    const p = panel({ roots: [`${path.join(projects, 'shared')}/`] });
+    fs.mkdirSync(path.join(projects, 'shared'));
+    for (const spelled of [`${bare}/`, `${bare}//`, `${bare}/.`, `${bare}/x/..`, path.join(projects, 'shared'), `${projects}/shared/`]) {
+      expect(await p.remove(onLocal('t3'), spelled), spelled).toMatchObject({ ok: false, error: 'a root itself cannot be deleted' });
+      expect(await p.rename(onLocal('t3'), spelled, path.join(projects, 'moved')), spelled).toMatchObject({
+        ok: false,
+        error: 'a root itself cannot be moved',
+      });
+    }
+    expect(fs.existsSync(bare)).toBe(true);
+    expect(fs.existsSync(path.join(projects, 'shared'))).toBe(true);
+    expect(logs).toEqual([]);
+  });
+
+  it('takes a name with a space at either end as it is written', async () => {
+    fs.writeFileSync(path.join(app, 'a.txt'), 'plain');
+    fs.writeFileSync(path.join(app, 'a.txt '), 'spaced');
+    const p = panel();
+    expect(await p.read(onLocal(), path.join(app, 'a.txt '))).toMatchObject({ ok: true, text: 'spaced' });
+    expect(await p.remove(onLocal(), path.join(app, 'a.txt '))).toMatchObject({ ok: true, removed: true });
+    expect(fs.readdirSync(app).sort()).toEqual(['a.txt', 'src']);
+  });
+
+  it('says that a folder is not empty as a flag, for the page to word', async () => {
+    const r = await panel().remove(onLocal(), path.join(app, 'src'));
+    expect(r).toMatchObject({ ok: false, notEmpty: true });
+    expect(fs.existsSync(path.join(app, 'src', 'x.ts'))).toBe(true);
+  });
+
   it('lists the machines with their roots, labelled and deduplicated, skipping one with nothing reachable', async () => {
     try {
       execFileSync('git', ['init', '-q'], { cwd: app });
@@ -882,6 +920,7 @@ describe('buildFilesPanel aimed at a machine', () => {
       stat: async () => ({ exists: false }),
       listDir: async () => [],
       readFile: async () => Buffer.alloc(0),
+      readPieces: async function* () {},
       writeFile: async () => ({ mtimeMs: 0, size: 0 }),
       mkdirp: async () => {},
       rename: async () => {},
@@ -909,6 +948,7 @@ describe('buildFilesPanel aimed at a machine', () => {
       id: 'local',
       label: 'local',
       up: true,
+      maxUpload: 25 << 20,
       roots: [
         { path: projects, kind: 'agent', label: 'cc, cx' },
         { path: path.join(app, 'src'), kind: 'topic', label: 'Fix the app' },
@@ -922,9 +962,125 @@ describe('buildFilesPanel aimed at a machine', () => {
       id: 'devbox',
       label: 'gpu',
       up: false,
+      maxUpload: 25 << 20,
       roots: [{ path: '/home/me/projects/app', kind: 'agent', label: 'oc' }],
     });
     expect(asked.filter((a) => a[0] !== 'printenv')).toEqual([]);
+  });
+});
+
+describe('buildFilesPanel moving files in and out', () => {
+  let base: string;
+  let work: string;
+  const logs: string[] = [];
+  const at: FilesTarget = { kind: 'host', host: 'local', topics: [] };
+  const LIMIT = 1_000;
+
+  function panel(machine: () => Workspace = () => localWorkspace(base)) {
+    return buildFilesPanel({
+      instance: 'webui',
+      roots: [],
+      workspaceForRef: () => localWorkspace(work),
+      machines: () => [{ id: 'local', label: 'local', up: true, agents: [{ id: 'cc', dir: work }] }],
+      machine: () => machine(),
+      maxTransferBytes: LIMIT,
+      log: (line) => logs.push(line),
+    });
+  }
+  async function bytes(body: AsyncIterable<Uint8Array>): Promise<Buffer> {
+    const parts: Uint8Array[] = [];
+    for await (const part of body) parts.push(part);
+    return Buffer.concat(parts);
+  }
+
+  beforeEach(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fp-transfer-')));
+    work = path.join(base, 'work');
+    fs.mkdirSync(work);
+    fs.writeFileSync(path.join(base, 'outside.txt'), 'outside');
+    logs.length = 0;
+  });
+  afterEach(() => {
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  it('writes an upload only where nothing is, and over a file only when told to', async () => {
+    const p = panel();
+    const file = path.join(work, 'photo.bin');
+    expect(await p.upload(at, file, Buffer.from([0, 1, 2]), {})).toEqual({ ok: true, path: file, size: 3 });
+    expect(logs.at(-1)).toBe(`[webui] files: owner@webui uploaded local:${file} (3 bytes)`);
+
+    const again = await p.upload(at, file, Buffer.from('second'), {});
+    expect(again).toMatchObject({ ok: false, conflict: true, exists: true, size: 3 });
+    expect([...fs.readFileSync(file)]).toEqual([0, 1, 2]);
+    expect(logs).toHaveLength(1);
+
+    expect(await p.upload(at, file, Buffer.from('second'), { overwrite: true })).toMatchObject({ ok: true, size: 6 });
+    expect(fs.readFileSync(file, 'utf8')).toBe('second');
+    expect(logs.at(-1)).toBe(`[webui] files: owner@webui uploaded local:${file} (6 bytes, overwriting)`);
+  });
+
+  it('refuses an upload outside the roots, over a folder, into a missing one, and over the limit', async () => {
+    const p = panel();
+    for (const escape of [path.join(base, 'in.txt'), `${work}/../in.txt`, `${work}/sub/../../in.txt`, '/etc/in.txt', 'in.txt']) {
+      const r = await p.upload(at, escape, Buffer.from('x'), { overwrite: true });
+      expect(r.ok, escape).toBe(false);
+    }
+    expect((await p.upload({ kind: 'topic', ref: REF }, '../in.txt', Buffer.from('x'), {})).ok).toBe(false);
+    expect(fs.readdirSync(base).sort()).toEqual(['outside.txt', 'work']);
+
+    fs.mkdirSync(path.join(work, 'dir'));
+    expect(await p.upload(at, path.join(work, 'dir'), Buffer.from('x'), { overwrite: true })).toMatchObject({ ok: false, error: /directory/ });
+    expect((await p.upload(at, path.join(work, 'nope', 'x'), Buffer.from('x'), {})).ok).toBe(false);
+    const big = await p.upload(at, path.join(work, 'big'), Buffer.alloc(LIMIT + 1), {});
+    expect(big).toMatchObject({ ok: false, error: /at most/ });
+    expect((await p.upload(at, path.join(work, 'full'), Buffer.alloc(LIMIT), {})).ok).toBe(true);
+    expect(fs.readdirSync(work).sort()).toEqual(['dir', 'full']);
+  });
+
+  it("holds an upload to what the machine's own write takes, and lists that limit", async () => {
+    const p = panel(() => ({ ...localWorkspace(base), maxWriteBytes: 10 }));
+    expect(await p.upload(at, path.join(work, 'a'), Buffer.alloc(11), {})).toMatchObject({ ok: false, error: /at most/ });
+    expect((await p.upload(at, path.join(work, 'a'), Buffer.alloc(10), {})).ok).toBe(true);
+    const small = await p.hosts([]);
+    expect(small.ok && small.hosts[0]?.maxUpload).toBe(10);
+    const plain = await panel().hosts([]);
+    expect(plain.ok && plain.hosts[0]?.maxUpload).toBe(LIMIT);
+  });
+
+  it('hands out a file in pieces, by name and size, and nothing that is not one inside the roots', async () => {
+    const p = panel();
+    const data = Buffer.from(Array.from({ length: 900 }, (_, i) => i % 256));
+    fs.writeFileSync(path.join(work, 'clip.bin'), data);
+    const r = await p.download(at, path.join(work, 'clip.bin'));
+    expect(r).toMatchObject({ ok: true, name: 'clip.bin', size: 900 });
+    if (r.ok) expect((await bytes(r.body)).equals(data)).toBe(true);
+    fs.writeFileSync(path.join(work, 'empty'), '');
+    const empty = await p.download(at, path.join(work, 'empty'));
+    expect(empty).toMatchObject({ ok: true, size: 0 });
+    if (empty.ok) expect((await bytes(empty.body)).length).toBe(0);
+
+    for (const escape of [path.join(base, 'outside.txt'), `${work}/../outside.txt`, '/etc/hostname', 'clip.bin']) {
+      expect((await p.download(at, escape)).ok, escape).toBe(false);
+    }
+    expect((await p.download({ kind: 'topic', ref: REF }, '../outside.txt')).ok).toBe(false);
+    expect(await p.download(at, work)).toMatchObject({ ok: false, error: /directory/ });
+    expect(await p.download(at, path.join(work, 'gone'))).toMatchObject({ ok: false, error: /does not exist/ });
+    fs.writeFileSync(path.join(work, 'big'), Buffer.alloc(LIMIT + 1));
+    expect(await p.download(at, path.join(work, 'big'))).toMatchObject({ ok: false, error: /at most/ });
+  });
+
+  it('sends the size it promised of a file that grows, and fails one that shrank', async () => {
+    const file = path.join(work, 'log');
+    fs.writeFileSync(file, 'line one\n');
+    const p = panel();
+    const grows = await p.download(at, file);
+    fs.appendFileSync(file, 'line two\n');
+    if (grows.ok) expect((await bytes(grows.body)).toString()).toBe('line one\n');
+    const shrinks = await p.download(at, file);
+    fs.writeFileSync(file, 'x');
+    expect(shrinks.ok).toBe(true);
+    if (shrinks.ok) await expect(bytes(shrinks.body)).rejects.toThrow(/changed while/);
   });
 });
 
@@ -983,6 +1139,9 @@ describe('buildFilesPanel aimed at a remote machine (a fake workspace)', () => {
       stat: async () => ({ exists: true, dir: true }),
       listDir: async () => [{ name: 'a.txt', dir: false }],
       readFile: async () => Buffer.from('abc'),
+      readPieces: async function* () {
+        yield Buffer.from('abc');
+      },
       writeFile: async (_p, data) => ({ mtimeMs: 1, size: data.length }),
       mkdirp: async () => {},
       rename: async () => {},

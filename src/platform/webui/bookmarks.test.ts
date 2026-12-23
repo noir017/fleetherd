@@ -40,6 +40,42 @@ describe('BookmarkStore', () => {
     expect(fs.readdirSync(dir)).toEqual(['webui-bookmarks-web.json']);
   });
 
+  it('knows a file from a directory, and takes a list from before that for directories', () => {
+    fs.writeFileSync(file, JSON.stringify({ v: 1, bookmarks: [{ host: 'local', path: '/srv/app', name: 'App' }, { host: 'local', path: '/x', kind: 'socket' }] }));
+    const store = new BookmarkStore(file);
+    expect(store.list()).toEqual({ ok: true, bookmarks: [{ host: 'local', path: '/srv/app', name: 'App' }] });
+    store.apply({ op: 'add', host: 'local', path: '/srv/app/README.md', kind: 'file' });
+    // Renaming either leaves what it is alone.
+    store.apply({ op: 'add', host: 'local', path: '/srv/app/README.md', name: 'Read me' });
+    store.apply({ op: 'add', host: 'local', path: '/srv/data', kind: 'dir' });
+    expect(new BookmarkStore(file).list()).toEqual({
+      ok: true,
+      bookmarks: [
+        { host: 'local', path: '/srv/app', name: 'App' },
+        { host: 'local', path: '/srv/app/README.md', name: 'Read me', kind: 'file' },
+        { host: 'local', path: '/srv/data' },
+      ],
+    });
+  });
+
+  it('follows what the window renames, and drops what it deletes', () => {
+    const store = new BookmarkStore(file);
+    store.apply({ op: 'add', host: 'local', path: '/srv/app', name: 'App' });
+    store.apply({ op: 'add', host: 'local', path: '/srv/app/README.md', kind: 'file' });
+    store.apply({ op: 'add', host: 'local', path: '/srv/apple' });
+    store.apply({ op: 'add', host: 'devbox', path: '/srv/app' });
+    store.moved('local', '/srv/app', '/srv/site');
+    store.gone('local', '/srv/apple');
+    expect(new BookmarkStore(file).list()).toEqual({
+      ok: true,
+      bookmarks: [
+        { host: 'local', path: '/srv/site', name: 'App' },
+        { host: 'local', path: '/srv/site/README.md', kind: 'file' },
+        { host: 'devbox', path: '/srv/app' },
+      ],
+    });
+  });
+
   it(`holds at most ${MAX_BOOKMARKS}, and says so instead of dropping one`, () => {
     const store = new BookmarkStore(file);
     for (let i = 0; i < MAX_BOOKMARKS; i++) expect(store.apply({ op: 'add', host: 'local', path: `/d/${i}` }).ok).toBe(true);

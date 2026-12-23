@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RemoteHost } from '../remote/host.js';
 import { LINK_GRACE_MS, WorkspaceConflictError, localWorkspace, remoteWorkspace, sameContent, workspaceOn } from './workspace.js';
 
 describe('localWorkspace', () => {
@@ -63,6 +64,15 @@ describe('localWorkspace', () => {
     expect((await ws.readFile(path.join(dir, 'a.txt'), 5)).toString()).toBe('hello');
     await expect(ws.readFile(path.join(dir, 'a.txt'), 4)).rejects.toThrow(/over the 4-byte limit/);
     await expect(ws.readFile(path.join(dir, 'sub'), 4)).rejects.toThrow(/is a directory/);
+  });
+
+  it('reads a file in pieces, up to the bytes asked for', async () => {
+    const data = Buffer.alloc(5 << 20, 7);
+    fs.writeFileSync(path.join(dir, 'big'), data);
+    const sizes: number[] = [];
+    for await (const part of localWorkspace(dir).readPieces(path.join(dir, 'big'), data.length - 1)) sizes.push(part.length);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(data.length - 1);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(1 << 20);
   });
 
   /**
@@ -191,6 +201,7 @@ describe('remoteWorkspace', () => {
         stat: async () => ({ exists: false }),
         listDir: async () => [],
         readFile: async () => Buffer.alloc(0),
+        readPieces: async function* () {},
         editWrite: async () => ({ ok: true as const, mtimeMs: 1, size: 2 }),
         mkdirp: async () => {},
         renameEntry: async () => {},
@@ -213,6 +224,7 @@ describe('remoteWorkspace', () => {
       stat: async () => ({ exists: false }),
       listDir: async () => [],
       readFile: async () => Buffer.alloc(0),
+      readPieces: async function* () {},
       editWrite: async () => ({ ok: true as const, mtimeMs: 1, size: 2 }),
       mkdirp: async () => {},
       renameEntry: async () => {},
@@ -250,6 +262,7 @@ describe('remoteWorkspace', () => {
         stat: async () => ({ exists: true, dir: false, size: 3, mtimeMs: 7, mode: 0o640 }),
         listDir: async () => [],
         readFile: async () => Buffer.alloc(0),
+        readPieces: async function* () {},
         editWrite: async (p, data, expect) => {
           calls.push({ p, data: Buffer.from(data).toString(), expect });
           return answer;
@@ -290,6 +303,32 @@ describe('remoteWorkspace', () => {
     // An extra root is passed through as the fence.
     expect(await ws.remove('/mnt/other/x', '/mnt/other')).toEqual({ removed: true });
     expect(calls.at(-1)).toEqual({ remove: ['/mnt/other/x', '/mnt/other'] });
+  });
+});
+
+describe('RemoteHost.readPieces', () => {
+  it('asks for a file a megabyte at a time, and never for more than was wanted', async () => {
+    const asked: Array<{ offset: number; max: number }> = [];
+    const file = Buffer.alloc((2 << 20) + 5, 3);
+    const host = Object.create(RemoteHost.prototype) as RemoteHost;
+    Object.assign(host, {
+      rpc: async (_op: string, a: { offset: number; max: number }) => {
+        asked.push({ offset: a.offset, max: a.max });
+        return { res: { size: file.length }, body: file.subarray(a.offset, a.offset + a.max) };
+      },
+    });
+    const read = async (max: number): Promise<number> => {
+      let n = 0;
+      for await (const part of host.readPieces('/srv/f', max)) n += part.length;
+      return n;
+    };
+    expect(await read((1 << 20) + 1)).toBe((1 << 20) + 1);
+    expect(asked).toEqual([
+      { offset: 0, max: 1 << 20 },
+      { offset: 1 << 20, max: 1 },
+    ]);
+    // Shorter than it was when it was asked about: what is there, and the end of it.
+    expect(await read(file.length + 10)).toBe(file.length);
   });
 });
 

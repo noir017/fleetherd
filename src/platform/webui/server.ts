@@ -43,6 +43,7 @@ import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { brotliCompress, constants as zlibConstants, createGzip, gzip, gzipSync } from 'node:zlib';
 import { promisify } from 'node:util';
 
@@ -600,6 +601,9 @@ const GUARDED: Route[] = [
   { method: 'POST', path: '/api/files/create', run: filesCreate },
   { method: 'POST', path: '/api/files/rename', run: filesRename },
   { method: 'POST', path: '/api/files/remove', run: filesRemove },
+  // A file from the person's device as raw bytes, its place in the query string; and one to it.
+  { method: 'POST', path: '/api/files/upload', run: filesUpload },
+  { method: 'GET', path: '/api/files/download', run: filesDownload },
   { method: 'GET', path: '/api/files/bookmarks', run: filesBookmarks },
   { method: 'POST', path: '/api/files/bookmarks', run: filesBookmark },
   // ── The instruction editor (platforms.<id>.instructions) ─────────────────
@@ -2104,6 +2108,51 @@ async function filesRemove({ req, res }: Req, ctx: Ctx): Promise<void> {
   send(req, res, r.ok ? 200 : 400, r);
 }
 
+/**
+ * One uploaded file: the body is its bytes. 409 when something is already there, for the page to ask
+ * the person; `overwrite=1` is their answer. The octet-stream type is what a cross-site form cannot
+ * send (`readFramedSend`).
+ */
+async function filesUpload({ req, res, url }: Req, ctx: Ctx): Promise<void> {
+  if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
+  if (!isOctetStream(req)) return send(req, res, 415, { error: 'expected application/octet-stream' });
+  const q = filesQuery(url);
+  if ('error' in q) return send(req, res, 400, q);
+  if (!q.path) return send(req, res, 400, { error: 'an upload needs a path' });
+  const data = await readRaw(req, res, (why) => logRefused(req, `refused — ${why}`), ctx.room.filesMaxTransfer());
+  if (!data) return;
+  const r = await ctx.room.filesUpload(q.sel, q.path, data, url.searchParams.get('overwrite') === '1');
+  send(req, res, r.ok ? 200 : 'conflict' in r ? 409 : 400, r);
+}
+
+/**
+ * One file, always as an attachment and never as its own type: rendered on this origin, an .html or
+ * .svg would hold this session (as `download`). `check=1` answers whether it can be had and sends
+ * nothing: a browser saves a failed download's error as the file, or says only "failed".
+ */
+async function filesDownload({ req, res, url }: Req, ctx: Ctx): Promise<void> {
+  if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
+  const q = filesQuery(url);
+  if ('error' in q) return send(req, res, 400, q);
+  const r = await ctx.room.filesDownload(q.sel, q.path);
+  if (!r.ok) return send(req, res, 400, r);
+  if (url.searchParams.get('check') === '1') return send(req, res, 200, { ok: true, name: r.name, size: r.size });
+  res.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Content-Length': r.size,
+    'Content-Disposition': disposition(r.name),
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cache-Control': 'no-store',
+  });
+  try {
+    await pipeline(r.body, res);
+  } catch (e) {
+    // The headers are gone, so the only honest end is a broken connection, which `pipeline` has made.
+    console.warn(`[webui] files: a download of ${r.name} stopped: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 /** The bookmarks, every machine's, as the server keeps them for every device. */
 function filesBookmarks({ req, res }: Req, ctx: Ctx): void {
   if (!filesOn(ctx)) return send(req, res, 404, { error: 'no such route' });
@@ -2120,6 +2169,7 @@ async function filesBookmark({ req, res }: Req, ctx: Ctx): Promise<void> {
     host: parsed.host,
     path: parsed.path,
     ...(parsed.name !== undefined ? { name: parsed.name } : {}),
+    ...(parsed.kind !== undefined ? { kind: parsed.kind } : {}),
   });
   send(req, res, r.ok ? 200 : 400, r);
 }
@@ -2356,13 +2406,14 @@ async function readBody<T>(
 }
 
 /**
- * Read a whole body up to `MAX_BODY_BYTES`, answering the request itself when it is over that or
+ * Read a whole body up to `max`, answering the request itself when it is over that or
  * the client goes away. `undefined` means "already answered (or nobody to answer), stop".
  */
 async function readRaw(
   req: IncomingMessage,
   res: ServerResponse,
-  refused: (why: string) => void
+  refused: (why: string) => void,
+  max = MAX_BODY_BYTES
 ): Promise<Buffer | undefined> {
   const declared = req.headers['content-length'] ?? '?';
   const chunks: Buffer[] = [];
@@ -2371,8 +2422,8 @@ async function readRaw(
     for await (const chunk of req) {
       const buf = chunk as Buffer;
       size += buf.length;
-      if (size > MAX_BODY_BYTES) {
-        refused(`the body passed ${MAX_BODY_BYTES} bytes (Content-Length ${declared})`);
+      if (size > max) {
+        refused(`the body passed ${max} bytes (Content-Length ${declared})`);
         send(req, res, 413, { error: 'that is too large to send' });
         req.destroy();
         return undefined;
