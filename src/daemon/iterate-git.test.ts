@@ -859,6 +859,57 @@ describe('what a check goes by', () => {
 describe('a copy that is put at a commit', () => {
   const lands = (): boolean => false;
 
+  /** What a setup makes goes by more than the files that say what it installs. */
+  it.each<[string, { tool: string; setup: string; files: Record<string, string>; from: string }]>([
+    // As npm ci does with a binding.gyp in the project, whatever its package.json says.
+    ['code of the project\'s own that an install builds', {
+      tool: 'rm -rf node_modules && mkdir node_modules && { [ ! -e binding.gyp ] || { mkdir -p build && cp src/addon.c build/made; }; }',
+      setup: 'ROOT/bin/npm ci',
+      files: { '.gitignore': 'node_modules\nbuild\n', 'package.json': '{"name": "app"}\n', 'package-lock.json': '{}\n', 'binding.gyp': '{}\n' },
+      from: 'src/addon.c',
+    }],
+    ['a list that the one it is given names', {
+      tool: 'mkdir -p build && cp "$(sed -n "s/^-r //p" "$3")" build/made',
+      setup: 'ROOT/bin/pip install -r requirements.txt',
+      files: { '.gitignore': 'build\n', 'requirements.txt': '-r base.txt\n' },
+      from: 'base.txt',
+    }],
+  ])('has everything made for that one: %s', async (_what, { tool, setup, files, from }) => {
+    const r = rig({ setup });
+    const bin = path.join(r.root, setup.split(' ')[0]!.replace('ROOT/', ''));
+    fs.mkdirSync(path.dirname(bin));
+    fs.writeFileSync(bin, `#!/bin/sh\n${tool}\n`, { mode: 0o755 });
+    commit(r.dir, { ...files, [from]: '1\n', 'src/expected': '1\n' }, 'app');
+    const o = { checks: ['cmp build/made src/expected'], lands };
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'x\n' }), o)).toEqual({ kind: 'ready' });
+    expect(await r.merge(await r.job(2, { [from]: '2\n' }), o)).toMatchObject({ kind: 'broken' });
+    expect(await r.merge(await r.job(3, { [from]: '3\n', 'src/expected': '3\n' }), o)).toEqual({ kind: 'ready' });
+  }, 60_000);
+
+  it('has nothing left in a submodule by the job before', async () => {
+    const lib = path.join(tmp(), 'lib');
+    fs.mkdirSync(lib);
+    git(lib, 'init', '-q', '-b', 'main');
+    commit(lib, { '.gitignore': 'out\n', 'lib.txt': 'lib\n' }, 'lib');
+    const r = rig({ setup: 'git -c protocol.file.allow=always submodule update -q --init' });
+    git(r.dir, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', lib, 'sub');
+    commit(r.dir, { 'src/lib.sh': 'answer=1\n', 'src/lib.test.sh': '. src/lib.sh; [ "$answer" = 1 ]\n' }, 'tests');
+    const o = { checks: ['test -e sub/lib.txt && mkdir -p sub/out && cp src/*.test.sh sub/out/ && for t in sub/out/*; do sh "$t" || { echo "$t failed"; exit 1; }; done'], lands };
+    expect(await r.merge(await r.job(1, { 'src/new.sh': 'new=1\n', 'src/new.test.sh': '. src/new.sh; [ "$new" = 1 ]\n' }), o)).toEqual({ kind: 'ready' });
+    expect(await r.merge(await r.job(2, { 'src/lib.sh': 'answer=2\n' }), o)).toMatchObject({ kind: 'broken', output: expect.stringContaining('lib.test.sh failed') });
+    expect(await r.merge(await r.job(3, { 'src/b.ts': 'x\n' }), o)).toEqual({ kind: 'ready' });
+  }, 60_000);
+
+  it('has its setup run though that left nothing there: what it started is gone after the machine was', async () => {
+    const r = rig({ setup: 'echo up > ROOT/service' });
+    const service = path.join(r.root, 'service');
+    const o = { checks: [`test -e '${service}'`], lands };
+    const job = await r.job(1, { 'src/b.ts': 'x\n' });
+    expect(await r.merge(job, o)).toEqual({ kind: 'ready' });
+    fs.rmSync(service);
+    expect(await r.merge(job, o)).toEqual({ kind: 'ready' });
+  });
+
   /** Every file of the person's repository, byte for byte, but its objects and the refs that are ours. */
   function repository(dir: string): Record<string, string> {
     const at = path.join(dir, '.git');
@@ -933,75 +984,55 @@ describe('a copy that is put at a commit', () => {
 
 describe('dependencies', () => {
   /** A package manager that installs what the lock file says, and keeps count. */
-  function npm(files: Record<string, string> = {}, more = ''): { r: Rig; runs: () => number; installed: (name: 'main' | 'work' | 'check') => string } {
+  function npm(files: Record<string, string> = {}, more = ''): { r: Rig; runs: () => number } {
     const r = rig({ setup: `ROOT/bin/npm ci${more}` });
     const bin = path.join(r.root, 'bin', 'npm');
     fs.mkdirSync(path.dirname(bin));
-    fs.writeFileSync(bin, `#!/bin/sh\nrm -rf node_modules && mkdir -p node_modules/lib && cp package-lock.json node_modules/lib/index && echo run >> '${r.root}/runs'\n`, { mode: 0o755 });
+    fs.writeFileSync(bin, `#!/bin/sh\nmkdir node_modules node_modules/lib && cp package-lock.json node_modules/lib/index && echo run >> '${r.root}/runs'\n`, { mode: 0o755 });
     commit(r.dir, { '.gitignore': 'node_modules\ndist\n', 'package-lock.json': 'one\n', ...files }, 'lock');
-    const runs = (): number => (fs.existsSync(path.join(r.root, 'runs')) ? fs.readFileSync(path.join(r.root, 'runs'), 'utf8').split('\n').length - 1 : 0);
-    return { r, runs, installed: (name) => fs.readFileSync(path.join(r.c.dir(name), 'node_modules/lib/index'), 'utf8') };
+    return { r, runs: () => (fs.existsSync(path.join(r.root, 'runs')) ? fs.readFileSync(path.join(r.root, 'runs'), 'utf8').split('\n').length - 1 : 0) };
   }
 
-  it('are installed once in each copy for as long as nobody touches them, and what is written beside them goes', async () => {
+  it('are installed in an empty copy, once for the worker, once for the reviewer and once for each run of the checks', async () => {
     const { r, runs } = npm();
-    const o = { checks: ['test ! -e node_modules/.cache && test ! -e node_modules/lib/more && mkdir -p node_modules/.cache/a node_modules/lib/more && touch node_modules/.cache/a/b "node_modules/lib/more/c d"'], lands: () => false };
-    for (let n = 1; n <= 3; n++) expect(await r.merge(await r.job(n, { [`src/${n}.ts`]: 'x\n' }), o)).toEqual({ kind: 'ready' });
+    // What a check leaves in them is not there for the next one, nor for the same one without the job.
+    const spoils = 'test ! -e node_modules/lib/more && touch node_modules/lib/more && echo other > node_modules/lib/index';
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'x\n' }), { checks: [spoils], lands: () => false })).toEqual({ kind: 'ready' });
     expect(runs()).toBe(3);
-    // Another lock file in one job alone: for its check and its merge, and again for what comes after it.
-    expect(await r.merge(await r.job(4, { 'package-lock.json': 'two\n' }), { ...o, checks: ['grep -q two node_modules/lib/index'] })).toEqual({ kind: 'ready' });
-    expect(runs()).toBe(5);
-    expect(await r.merge(await r.job(5, { 'src/5.ts': 'x\n' }), { ...o, checks: ['grep -q one node_modules/lib/index'] })).toEqual({ kind: 'ready' });
+    const o = { checks: [`grep -qx one node_modules/lib/index && ${spoils} && test ! -e src/bad.ts`], lands: () => false };
+    expect(await r.merge(await r.job(2, { 'src/bad.ts': 'x\n' }), o)).toMatchObject({ kind: 'broken' });
     expect(runs()).toBe(7);
   }, 60_000);
 
-  it.each([
-    ['written over', 'echo other > node_modules/lib/index'],
-    ['written over, with its time and length kept', 'touch -r node_modules/lib/index t && printf "two\\n" > node_modules/lib/index && touch -r t node_modules/lib/index'],
-    ['deleted', 'rm node_modules/lib/index'],
-    ['put in the place of a directory', 'rm -r node_modules/lib && echo one > node_modules/lib'],
-  ])('are installed again after they were %s', async (_how, by) => {
-    const { r, runs, installed } = npm();
-    await r.job(1, { 'src/b.ts': 'x\n' });
-    for (const name of ['work', 'check'] as const) execFileSync('sh', ['-c', by], { cwd: r.c.dir(name) });
-    await r.job(2, { 'src/c.ts': 'x\n' });
-    expect([installed('work'), installed('check'), runs()]).toEqual(['one\n', 'one\n', 4]);
-    const checks = [`grep -qx one node_modules/lib/index && ${by}`];
-    for (const n of [3, 4]) expect(await r.merge(await r.job(n, { [`src/${n}.ts`]: 'x\n' }), { checks, lands: () => false })).toEqual({ kind: 'ready' });
+  it('are not installed again to show the main agent the commit it has in front of it, or the one that has just gone in', async () => {
+    const { r, runs } = npm({ 'src/lib': 'good\n' });
+    const main = r.c.dir('main');
+    const show = async (setup = r.setup): Promise<number> => {
+      const before = runs();
+      await r.sync();
+      await r.c.showMain(r.main!, setup, never);
+      expect([git(main, 'rev-parse', 'HEAD'), git(main, 'symbolic-ref', '--short', 'HEAD'), git(main, 'status', '--porcelain')]).toEqual([r.main, 'main', '']);
+      return runs() - before;
+    };
+    expect(await show()).toBe(1);
+    fs.writeFileSync(path.join(main, 'src/lib'), 'edited\n');
+    fs.writeFileSync(path.join(main, 'src/tried'), 'x');
+    expect(await show()).toBe(0);
+    expect(fs.existsSync(path.join(main, 'node_modules/lib/index'))).toBe(true);
+    expect(await show(`${r.setup} && true`)).toBe(1);
+    const o = { checks: ['test -e node_modules/lib/index'] };
+    expect(await r.merge(await r.job(1, { 'src/b.ts': 'x\n' }), o)).toMatchObject({ kind: 'landed' });
+    expect(await show()).toBe(0);
+    // One that did not go in was merged there, and is not what is shown.
+    expect(await r.merge(await r.job(2, { 'src/c.ts': 'x\n' }), { ...o, lands: () => false })).toEqual({ kind: 'ready' });
+    expect(fs.existsSync(path.join(main, 'src/c.ts'))).toBe(false);
+    expect(await show()).toBe(1);
+    // Judged it is anew, whatever is there.
+    fs.writeFileSync(path.join(main, 'node_modules/lib/index'), 'spoilt\n');
+    const before = runs();
+    expect(await r.merge(await r.job(3, { 'src/d.ts': 'x\n' }), { checks: ['grep -qx one node_modules/lib/index'], lands: () => false })).toEqual({ kind: 'ready' });
+    expect(runs() - before).toBe(3);
   }, 60_000);
-
-  it.each(['find', 'grep', 'sort', 'comm', 'awk', 'cmp'])('are never taken for untouched on the word of a %s that did not do its work', async (tool) => {
-    const { r } = npm();
-    await r.job(1, { 'src/b.ts': 'x\n' });
-    const bin = path.join(r.root, 'stubs');
-    fs.mkdirSync(bin);
-    const real = process.env.PATH;
-    try {
-      for (const [n, script] of [[2, 'exit 126'], [3, 'exit 1'], [4, 'exit 0']] as const) {
-        fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
-        const item = { ...(await r.job(n, { 'src/c.ts': `${n}\n` })), checks: 2 };
-        fs.mkdirSync(path.join(r.c.dir('check'), 'dist'), { recursive: true });
-        fs.writeFileSync(path.join(r.c.dir('check'), 'node_modules/lib/more'), 'x');
-        process.env.PATH = `${bin}:${real}`;
-        const failed = await r.c.check(item, r.main!, r.setup, never).then(() => false, () => true);
-        process.env.PATH = real;
-        if (!failed) expect([fs.existsSync(path.join(r.c.dir('check'), 'dist')), fs.readdirSync(path.join(r.c.dir('check'), 'node_modules/lib'))]).toEqual([false, ['index']]);
-      }
-    } finally {
-      process.env.PATH = real;
-    }
-  }, 60_000);
-
-  it('are made for every commit by a command that does more than install, or a project whose install runs scripts of its own', async () => {
-    for (const { r } of [npm({ 'src/lib': 'good\n' }, ' && cp src/lib node_modules/lib/built'), npm({ 'src/lib': 'good\n', 'package.json': '{"scripts": {"prepare": "make"}}' })]) {
-      const checks = ['[ ! -e node_modules/lib/built ] || cmp src/lib node_modules/lib/built; grep -qx good src/lib'];
-      const before = fs.existsSync(path.join(r.root, 'runs')) ? fs.readFileSync(path.join(r.root, 'runs'), 'utf8').length : 0;
-      expect(await r.merge(await r.job(1, { 'src/lib': 'bad\n' }), { checks, lands: () => false })).toMatchObject({ kind: 'broken', output: expect.not.stringContaining('differ') });
-      expect(await r.merge(await r.job(2, { 'src/x.ts': 'x\n' }), { checks, lands: () => false })).toEqual({ kind: 'ready' });
-      // In the worker's copy once, both jobs beginning at the same commit; each in the checker's and merged; and without the first.
-      expect(fs.readFileSync(path.join(r.root, 'runs'), 'utf8').length - before).toBe('run\n'.length * 6);
-    }
-  }, 90_000);
 
   it('may come with a hook the setup links into the repository: that makes no copy a broken one', async () => {
     const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1023,7 +1054,7 @@ describe('dependencies', () => {
     expect(await r.merge(job, { checks, lands: () => false })).toEqual({ kind: 'ready' });
   });
 
-  it('are a copy of the project\'s own, never a link to them, and copied again when the lock file changes', async () => {
+  it('are a copy of the project\'s own as they are now, never a link to them', async () => {
     const r = rig();
     fs.writeFileSync(path.join(r.dir, '.gitignore'), 'node_modules\n');
     commit(r.dir, { 'package-lock.json': '1' }, 'lock');
@@ -1035,18 +1066,8 @@ describe('dependencies', () => {
     const own = path.join(r.c.dir('work'), 'node_modules');
     expect(fs.lstatSync(own).isSymbolicLink()).toBe(false);
     expect(fs.readFileSync(path.join(own, 'lib/x.js'), 'utf8')).toBe('x');
-    // Kept from job to job, and taken again once the lock file is another, or the person has installed anew.
-    const which = (): number => fs.statSync(path.join(own, 'lib/x.js')).ctimeMs;
-    const first = which();
-    await r.job(2, { 'src/c.ts': 'x' });
-    expect(which()).toBe(first);
-    commit(r.dir, { 'package-lock.json': '2' }, 'lock 2');
-    await r.job(3, { 'src/d.ts': 'x' });
-    const second = which();
-    expect(second).not.toBe(first);
     fs.writeFileSync(path.join(real, 'lib', 'x.js'), 'y');
-    fs.writeFileSync(path.join(real, '.package-lock.json'), '2');
-    await r.job(4, { 'src/e.ts': 'x' });
+    await r.job(2, { 'src/c.ts': 'x' });
     expect(fs.readFileSync(path.join(own, 'lib/x.js'), 'utf8')).toBe('y');
     fs.rmSync(path.join(own, 'lib'), { recursive: true });
     expect(fs.existsSync(path.join(real, 'lib/x.js'))).toBe(true);
@@ -1073,31 +1094,17 @@ describe('dependencies', () => {
     fs.writeFileSync(lib, '#!/bin/sh\nrm -rf node_modules; echo "network is unreachable"; exit 1\n');
     await expect(r.merge(job, o)).rejects.toThrow(/setup command[\s\S]*network is unreachable/);
     // Nor is it checked in a copy without them.
-    fs.rmSync(path.join(r.home, 'check.deps'));
     await expect(r.c.check(job, r.main!, r.setup, never)).rejects.toThrow(/network is unreachable/);
     // Gone for a moment only: what works without the job is tried with it once more.
     for (const down of [1, 2]) {
       fs.writeFileSync(path.join(r.root, 'down'), 'x'.repeat(down));
       fs.writeFileSync(lib, real.replace('#!/bin/sh', `#!/bin/sh\nd='${r.root}/down'; if [ -s "$d" ]; then truncate -s -1 "$d"; rm -rf node_modules; echo unreachable; exit 1; fi`));
-      fs.rmSync(path.join(r.home, 'main.deps'), { force: true });
       if (down === 1) expect(await r.merge(job, o)).toEqual({ kind: 'ready' });
       else await expect(r.merge(job, o)).rejects.toThrow(/unreachable/);
     }
     fs.writeFileSync(lib, real);
     expect(await r.merge(job, o)).toEqual({ kind: 'ready' });
   }, 60_000);
-
-  it('are made again after a setup that broke off halfway: what it left is not taken for what was there before', async () => {
-    // As npm ci does: what is there goes first, and a broken lock file is found out after that.
-    const r = rig({ setup: 'rm -rf deps && grep -q good package-lock.json && echo ok > deps' });
-    fs.writeFileSync(path.join(r.dir, '.gitignore'), 'deps\n');
-    commit(r.dir, { 'package-lock.json': 'good 1' }, 'lock');
-    const o = { checks: ['test -f deps && test ! -f src/bad.ts'], lands: () => false };
-    expect(await r.merge(await r.job(1, { 'src/b.ts': 'two\n' }), o)).toEqual({ kind: 'ready' });
-    expect(await r.merge(await r.job(2, { 'package-lock.json': 'bad' }), o)).toMatchObject({ kind: 'broken' });
-    expect(await r.merge(await r.job(3, { 'src/bad.ts': 'bad\n' }), o)).toMatchObject({ kind: 'broken' });
-    expect(await r.merge(await r.job(4, { 'src/c.ts': 'good\n' }), o)).toEqual({ kind: 'ready' });
-  });
 });
 
 describe('the project\'s commands', () => {

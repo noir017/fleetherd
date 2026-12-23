@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { secretEnvNames } from '../config/env-expand.js';
 import { secrets } from '../config/redact.js';
@@ -7,7 +6,7 @@ import type { Locale } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
 import { endRuns, endStrays, type Ended, type Left } from './iterate-strays.js';
-import { CLEAR, COPY_DEPS, DELETE, FIT, GUARD, installsOnly, KEEP, LOCK_SPECS, MANIFEST_SPECS, NOT_OWN, OLD_ONES, OWN_FILES, OWN_PACKAGE, OWN_SCRIPTS, RECORD, SALVAGE, SETTLE, SWAP } from './iterate-tree.js';
+import { CLEAR, COPY_DEPS, DELETE, EMPTY, FIT, GUARD, INSTALLED, NOT_OWN, OLD_ONES, SALVAGE, SETTLE, SWAP } from './iterate-tree.js';
 import { commandEnv, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import { snapshotDirOf } from './turn-changes.js';
 import type { Workspace } from './workspace.js';
@@ -246,12 +245,12 @@ export interface MergeOptions {
 }
 
 export class IterateCopies {
-  /** Copies in which something a command had left running was ended since the last install. */
-  private readonly disturbed = new Set<CopyName>();
   /** What was left running and is in the log already, by its number and when it began. */
   private readonly toldLeft = new Set<string>();
   /** The project's latest commit as it was last given: what a copy is made anew on. */
   private latest = '';
+  /** The commit and the setup command `main` was last put at and got through; none while it is anything else. */
+  private shown?: string;
   private seq = 0;
 
   constructor(private readonly o: CopiesOptions) {}
@@ -329,7 +328,6 @@ export class IterateCopies {
       throw new Error(`what was left running in ${this.dir(name)} could not be ended: ${e instanceof Error ? e.message : String(e)}`);
     }
     await this.sh(SETTLE, [this.dir(name), `${this.dir(name)}/.git`], { what: `${this.dir(name)} could not be cleared of what was left half done`, timeoutMs: COPY_MS, copy: name });
-    if (ended.ended.length) this.disturbed.add(name);
     this.leftRunning(name, ended.left);
   }
 
@@ -406,6 +404,7 @@ export class IterateCopies {
    * along: the jobs that wait on the shelf, and what was committed there, to be known if it turns up elsewhere.
    */
   private async make(name: CopyName, main: string): Promise<void> {
+    if (name === 'main') this.shown = undefined;
     await this.makeHome();
     const [dir, part] = [this.dir(name), `${name}.part` as const];
     const old = lines(await this.sh(OLD_ONES, [dir], { what: dir }));
@@ -458,58 +457,39 @@ export class IterateCopies {
   }
 
   /**
-   * The copy at a commit, and nothing else in it but what is installed for that: what is checked, by a command
-   * or an agent, must not depend on what the copy was used for before. Whatever git ignores goes too, built
-   * files and caches above all: they may be of another commit, and tell a tool that nothing is left to do.
-   * With `branch`, that branch is moved there and checked out.
+   * The copy at a commit, and nothing else in it: what is checked, by a command or an agent, must not depend
+   * on what the copy was used for before. Everything goes, what was installed too: whether that is still what
+   * this commit's would be, nothing but installing it says. With `branch`, that branch is moved there and checked out.
    */
-  private place(name: CopyName, at: string, setup: string | undefined, branch?: string): Promise<{ key: string; installed: boolean }> {
-    return this.mended(name, () => this.placeOnce(name, at, setup, branch));
+  private place(name: CopyName, at: string, branch?: string): Promise<void> {
+    return this.mended(name, async () => {
+      if (name === 'main') this.shown = undefined;
+      await this.settle(name);
+      // One made anew has only what the last one still gave.
+      await this.bring(name, at);
+      await this.sh(EMPTY, [this.dir(name)], { what: `${this.dir(name)} could not be cleared`, timeoutMs: COPY_MS, copy: name });
+      await this.checkOut(name, at, branch);
+    });
   }
 
-  private async placeOnce(name: CopyName, at: string, setup: string | undefined, branch?: string): Promise<{ key: string; installed: boolean }> {
-    await this.settle(name);
-    // One made anew has only what the last one still gave.
-    await this.bring(name, at);
+  private async checkOut(name: CopyName, at: string, branch?: string): Promise<void> {
     await this.git(name, ['checkout', '-q', '-f', ...(branch ? ['--no-track', '-B', branch] : ['--detach']), at], { timeoutMs: COPY_MS });
-    const { key, whole } = await this.installKey(name, setup);
-    // A setup that is more than an install may have been what started that.
-    if (!(whole && this.disturbed.has(name))) {
-      const kept = await this.sh(KEEP, this.installArgs(name, key), { what: `${this.dir(name)} could not be cleared`, timeoutMs: COPY_MS, copy: name });
-      if (kept.trim() === 'same') return { key, installed: true };
-    }
-    await this.git(name, ['clean', '-q', '-ffdx'], { timeoutMs: COPY_MS });
-    return { key, installed: false };
   }
 
-  private installArgs(name: CopyName, key: string): string[] {
-    return [this.dir(name), `${this.dir(name)}/.git`, `${this.file(name)}.deps`, key];
-  }
-
-  /** What is installed goes by: the files that name it, or the `whole` commit for a setup command that may do more than install. */
-  private async installKey(name: CopyName, setup: string | undefined): Promise<{ key: string; whole: boolean }> {
-    const files = async (specs: readonly string[]): Promise<string> => (await this.git(name, ['ls-files', '-s', '--', ...specs])).out;
-    let by: string;
-    let whole = false;
-    if (!setup) {
-      // What the package manager itself has on record: the person's own install may be behind the lock file, and catch up later.
-      const theirs = await this.sh('cd "$1/node_modules" 2>/dev/null && cat .package-lock.json .yarn-integrity .modules.yaml 2>/dev/null | cksum; true', [this.o.project.dir], { what: this.o.project.dir });
-      by = `${await files(LOCK_SPECS)}\0${theirs}`;
-    } else if (installsOnly(setup) && !(await this.installsItself(name, setup))) {
-      by = await files(MANIFEST_SPECS);
-    } else {
-      whole = true;
-      by = (await this.git(name, ['rev-parse', 'HEAD^{tree}'])).out;
-    }
-    return { key: createHash('sha256').update(`${setup ?? ''}\0${by}`).digest('hex'), whole };
-  }
-
-  /** Whether an install runs scripts of the project's own or copies its code in, by what its files say. */
-  private async installsItself(name: CopyName, setup: string): Promise<boolean> {
-    const says = async (what: string, ...files: string[]): Promise<boolean> =>
-      (await this.git(name, ['grep', '-qE', what, 'HEAD', '--', ...files.map((f) => `:(glob)**/${f}`)], { codes: [0, 1] })).code === 0;
-    if (await says(/--ignore-scripts/.test(setup) ? OWN_FILES : `${OWN_SCRIPTS}|${OWN_FILES}`, 'package.json')) return true;
-    return says(OWN_PACKAGE, '*requirements*', '*requirements*/**');
+  /**
+   * Whether `main` was last put at this commit, with what this setup installs. Then the commit's files are put right
+   * and the rest stays, for its agent only reads there. What is judged there is put there by `place`, always.
+   */
+  private async stands(at: string, setup: string | undefined): Promise<boolean> {
+    if (this.shown !== shownAs(at, setup)) return false;
+    await this.mended('main', async () => {
+      await this.settle('main');
+      await this.bring('main', at);
+      await this.checkOut('main', at, this.o.project.branch);
+      await this.git('main', ['clean', '-q', '-ffd'], { timeoutMs: COPY_MS });
+    });
+    // Not when it had to be made anew for that.
+    return this.shown !== undefined;
   }
 
   /**
@@ -527,12 +507,7 @@ export class IterateCopies {
 
   /** The same, done once: by the setup command when there is one, else a copy of the project's own `node_modules`. The command when it failed. */
   private async dependencies(name: CopyName, at: string, setup: string | undefined, signal: AbortSignal, branch?: string): Promise<CheckRun | undefined> {
-    const { key, installed } = await this.place(name, at, setup, branch);
-    if (installed) return undefined;
-    const file = `${this.file(name)}.deps`;
-    this.disturbed.delete(name);
-    // Not true from here on until it is done: what breaks off halfway may have deleted what was there.
-    await this.sh('rm -f "$1"', [file], { what: file });
+    await this.place(name, at, branch);
     if (setup) {
       const r = await this.bash(setup, name, signal);
       if (r.exitCode !== 0 || r.timedOut) return { command: setup, ok: false, output: outputOf(r) };
@@ -543,7 +518,8 @@ export class IterateCopies {
         if (r.exitCode !== 0 || r.timedOut) throw new Error(`node_modules could not be copied: ${outputOf(r)}`);
       }
     }
-    await this.sh(RECORD, this.installArgs(name, key), { what: `what was installed in ${this.dir(name)} could not be put on record`, timeoutMs: COPY_MS, copy: name });
+    await this.sh(INSTALLED, [this.dir(name)], { what: `what was installed in ${this.dir(name)} could not be told from the commit`, timeoutMs: COPY_MS, copy: name });
+    if (name === 'main') this.shown = shownAs(at, setup);
     return undefined;
   }
 
@@ -629,6 +605,7 @@ export class IterateCopies {
   /** The gateway's copy on the project's latest commit, for the main agent to read. */
   async showMain(main: string, setup: string | undefined, signal: AbortSignal): Promise<void> {
     await this.open('main', main);
+    if (await this.stands(main, setup)) return;
     this.warn(await this.dependencies('main', main, setup, signal, this.o.project.branch), 'main');
   }
 
@@ -767,7 +744,10 @@ export class IterateCopies {
       } finally {
         // The main agent reads this copy: not half a merge, and not a job that is not in.
         const show = r?.kind === 'landed' ? r.sha : main;
-        if (!o.signal.aborted) await this.place('main', show, o.setup, this.o.project.branch).catch((e: Error) => console.warn(`[iterate] ${this.o.id}: ${e.message}`));
+        const put = async (): Promise<void> => {
+          if (!(await this.stands(show, o.setup))) await this.place('main', show, this.o.project.branch);
+        };
+        if (!o.signal.aborted) await put().catch((e: Error) => console.warn(`[iterate] ${this.o.id}: ${e.message}`));
       }
       if (r) return r;
     }
@@ -777,7 +757,7 @@ export class IterateCopies {
   /** One try against `main`; undefined when the project's branch moved on before it was in. */
   private async mergeOnce(item: IterateItem, main: string, o: MergeOptions): Promise<MergeResult | undefined> {
     const commit = item.commit ?? '';
-    await this.place('main', main, o.setup);
+    await this.place('main', main);
     await this.mended('main', () => this.bring('main', commit));
     if ((await this.git('main', ['merge-base', '--is-ancestor', commit, main], { codes: [0, 1] })).code === 0) {
       return { kind: 'landed', sha: await this.mergeOf(commit, main) };
@@ -947,6 +927,8 @@ export class IterateCopies {
 
 /** Only the refs named: no tags, no pruning, no FETCH_HEAD, whatever the person's configuration adds. */
 const FETCH = ['--no-tags', '--no-write-fetch-head', '--no-prune', '--no-prune-tags', '--no-recurse-submodules'];
+
+const shownAs = (at: string, setup: string | undefined): string => `${at}\0${setup ?? ''}`;
 
 function outputOf(r: BashRunResult): string {
   const tail = scrub(r.tail.trim()).slice(-CHECK_TAIL);

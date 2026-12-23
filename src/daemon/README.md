@@ -846,21 +846,25 @@ without a remote under `~/.fleetherd/iterate/<id>/` on the project's machine. An
 read the machine's git credentials. The clones keep it from pushing by accident; commits that came from
 one and went in around the program are found afterwards, and pause it.
 
-**A copy holds a commit, what was installed for it, and nothing else** (`IterateCopies.place`), in all
-three and each time anew: what a check says, or the checker sees, must not depend on what the copy was
+**A copy holds a commit, what was installed for it, and nothing else** (`IterateCopies.place`). Each time
+one is put at a commit, everything in it but `.git` is deleted, the commit is checked out, and the setup
+command runs from its start: what a check says, or the checker sees, must not depend on what the copy was
 used for before. A build directory of the job before made a broken job pass and a good one fail
-(2026-12-23). So whatever git ignores goes as well, caches of incremental tools too, since one that finds
-its record says there is nothing to do. What was installed stays while its lock files are the same *and*
-every file of it is untouched since, by ctime; what was added to it goes, and anything else means
-installing again. That holds only for a setup command that does nothing but install (`installsOnly`, an
-npm or pip command by itself, in a project without install scripts of its own). Any other may build from
-the source, and is run for every commit. Within one run the checks share what they make, so a check that
-is run again is run with those before it, and what one left running is ended before the next commit.
-Nothing outside the copy is cleared: a global cache, a database, `/tmp`. That a check passed once is not
-kept either: whether a failure is the job's is found out by running it without the job, there and then.
-An install that fails is judged the same way (`equip`): it is the commit's doing only when the project
-installs without it at that moment and it fails once more, or a network that was away for a minute would
-cost a job.
+(2026-12-23). What was installed is no exception. An older version kept it for as long as it could tell that
+nothing had changed, and was wrong in one more way each time it was looked at: `npm ci` builds a
+`binding.gyp` from the project's own code, a requirements file names another one, `git clean` does not look
+into a submodule, and a setup that only starts something leaves no file to go by. So do not bring that back;
+what makes an install quick is the package manager's own cache. A job has it run three times (worker,
+checker, merged result), and once more for each time its checks are run without it. The one that is not done
+over is for the main agent to read `main/` at the commit it is at already (`stands`), a job that has just
+gone in above all; what is judged there always begins with `place`.
+
+Within one run the checks share what they make, so a check that is run again is run with those before it,
+and what one left running is ended before the next commit. Nothing outside the copy is cleared: a global
+cache, a database, `/tmp`. That a check passed once is not kept either: whether a failure is the job's is
+found out by running it without the job, there and then. An install that fails is judged the same way
+(`equip`): it is the commit's doing only when the project installs without it at that moment and it fails
+once more, or a network that was away for a minute would cost a job.
 
 **Nothing goes into a copy that is none** (`guarded`). An agent can put a link to the project in the place of
 its copy, of the `.git` in there, or of something git writes to in that, and `commondir` does the same without

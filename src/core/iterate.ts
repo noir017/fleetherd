@@ -126,7 +126,7 @@ export interface IterateSettings {
   cardAt: string;
   /** The project's own checks, one command each. Only a person writes these. */
   checks: string[];
-  /** Run in a fresh copy, and again when the project's lock files change. Only a person writes it. */
+  /** Run each time a copy is put at a commit. Only a person writes it. */
   setup?: string;
 }
 
