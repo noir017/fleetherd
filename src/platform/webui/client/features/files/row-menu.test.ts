@@ -95,6 +95,29 @@ describe('row menus', () => {
     h.menus.dispose();
   });
 
+  it('does not pick from the sheet that came up under the finger, until the next press', () => {
+    const h = setup(true);
+    h.row.dispatchEvent(pointer('pointerdown', { clientX: 10, clientY: 10 }));
+    vi.advanceTimersByTime(900);
+    const option = h.sheet()!.querySelector<HTMLButtonElement>('.fh-sheet-option')!;
+    // The browser aims the click of the lift at whatever is under the finger by then.
+    h.row.dispatchEvent(pointer('pointerup'));
+    option.click();
+    expect(h.picked).not.toHaveBeenCalled();
+    expect(h.sheet()).not.toBeNull();
+    h.menus.dispose();
+
+    const quick = setup(true);
+    quick.row.dispatchEvent(pointer('pointerdown', { clientX: 10, clientY: 10 }));
+    vi.advanceTimersByTime(900);
+    quick.row.dispatchEvent(pointer('pointerup'));
+    const chosen = quick.sheet()!.querySelector<HTMLButtonElement>('.fh-sheet-option')!;
+    chosen.dispatchEvent(pointer('pointerdown'));
+    chosen.click();
+    expect(quick.picked).toHaveBeenCalledWith('a');
+    quick.menus.dispose();
+  });
+
   it('is not a long press when the finger moves away or lifts, or the pointer is a mouse', () => {
     const h = setup(true);
     h.row.dispatchEvent(pointer('pointerdown', { clientX: 10, clientY: 10 }));

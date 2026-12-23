@@ -35,6 +35,8 @@ const file = (path: string): Record<string, unknown> => ({
   ok: true, host: 'local', path, name: path.slice(path.lastIndexOf('/') + 1), kind: 'text', text: 'x', mtimeMs: 1, size: 1, sha256: 'h', eol: 'lf',
 });
 
+const opened: Array<() => void> = [];
+
 async function open(o: { deps?: Partial<FilesPluginDeps>; table?: Record<string, Route>; topic?: null; phone?: boolean } = {}) {
   const table = { ...TABLE, 'GET hosts': HOSTS, ...bookmarks(), ...o.table };
   const h = setup({ terminalEnabled: true, ...o.deps }, table, o.topic === null ? null : BETA);
@@ -42,6 +44,8 @@ async function open(o: { deps?: Partial<FilesPluginDeps>; table?: Record<string,
   if (o.phone) shell.dataset.wbMode = 'mobile';
   document.body.appendChild(shell);
   const panel = await h.openView(shell);
+  // Its listeners are on the document every test shares.
+  opened.push(() => panel.dispose());
   await settle();
   const root = panel.element;
   const row = (path: string): HTMLElement => h.q(root, `[data-tree-id="${path}"]`);
@@ -85,6 +89,7 @@ async function open(o: { deps?: Partial<FilesPluginDeps>; table?: Record<string,
 }
 
 afterEach(() => {
+  for (const close of opened.splice(0)) close();
   document.body.innerHTML = '';
 });
 

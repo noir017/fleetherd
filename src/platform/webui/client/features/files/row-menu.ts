@@ -74,6 +74,9 @@ export class RowMenus implements Disposable {
     this._subs.add(addDisposableListener(c, 'click', (ev) => this._onClick(ev), true));
     this._subs.add(addDisposableListener(c, 'keydown', (ev) => this._onKeydown(ev), true));
     this._subs.add(addDisposableListener(c, 'pointerdown', (ev) => this._onPointerDown(ev)));
+    // Document-wide: by the time the finger lifts, the sheet is under it, and the click is aimed there.
+    this._subs.add(addDisposableListener(doc, 'click', (ev) => this._dropEcho(ev), true));
+    this._subs.add(addDisposableListener(doc, 'pointerdown', () => this._newPress(), true));
     this._subs.add(addDisposableListener(doc, 'pointermove', (ev) => this._onPointerMove(ev)));
     for (const type of ['pointerup', 'pointercancel'] as const) {
       this._subs.add(addDisposableListener(doc, type, () => this._lift()));
@@ -112,13 +115,20 @@ export class RowMenus implements Disposable {
     this._endPress();
   }
 
+  private _dropEcho(ev: MouseEvent): void {
+    if (!this._echo()) return;
+    this._quietUntil = 0;
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+
+  /** A click after another press is that press's own, however soon it comes. */
+  private _newPress(): void {
+    this._held = false;
+    this._quietUntil = 0;
+  }
+
   private _onClick(ev: MouseEvent): void {
-    if (this._echo()) {
-      this._quietUntil = 0;
-      ev.preventDefault();
-      ev.stopPropagation();
-      return;
-    }
     const more = asElement(ev.target)?.closest<HTMLElement>(this.o.moreSelector);
     if (!more) return;
     ev.preventDefault();
@@ -137,7 +147,6 @@ export class RowMenus implements Disposable {
 
   private _onPointerDown(ev: PointerEvent): void {
     this._endPress();
-    this._held = false;
     const el = asElement(ev.target);
     if (!el || ev.button !== 0 || (ev.pointerType === 'mouse' && !this.o.phone())) return;
     if (isEditableTarget(el) || el.closest(this.o.moreSelector)) return;
