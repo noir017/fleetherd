@@ -440,7 +440,9 @@ conversation is touched: state, binding, reverse-command token and stored sessio
 stay, and `AgentSession.dispose()` is called rather than `AgentFactory.dispose()` so the
 session HANDLE survives too — which is what keeps the conversation's runtime `/model`
 choice across the respawn. The only thing a user can perceive is that the next message
-waits a few seconds for the child to come back.
+waits a few seconds for the child to come back. So a disposed session is not a finished one:
+the next start clears `disposed` (`ensureStarted`), and work that ends later on behalf of one
+child compares `this.proc` with it instead of reading that flag.
 
 That earlier paragraph in this file claiming reclaim would "silently drop the agent's
 context" predates `conversations.json`. It was true when the daemon held the only copy of

@@ -370,6 +370,20 @@ describe('a side question queued behind the running turn', () => {
     expect(session.stopSideQuestions?.()).toBe(0);
   });
 
+  it('is still asked in a conversation whose agent was reclaimed and started again', async () => {
+    const { session } = rig();
+    await session.runTurn({ prompt: 'hello', sessionToken: 'tok' }, collector().handlers);
+    session.dispose(); // what the idle sweeper does
+    const turn = session.runTurn({ prompt: 'slow work', sessionToken: 'tok' }, collector().handlers);
+    await new Promise((r) => setTimeout(r, 400));
+    let queued = 0;
+    const side = collector();
+    expect(await askQueued(session, 'q', side, () => queued++)).toBe('done');
+    expect(queued).toBe(1);
+    expect(side.text()).toBe('side knows [slow work]');
+    await turn;
+  });
+
   it('is dropped when the session ends before the turn does', async () => {
     const { session } = rig();
     await session.runTurn({ prompt: 'hello', sessionToken: 'tok' }, collector().handlers);

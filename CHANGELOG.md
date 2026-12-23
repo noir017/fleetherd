@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **An update no longer waits for, or cuts off, a topic you came back to after an hour.** On a host, a
+  turn in progress carries on through a gateway restart, except in a topic whose agent had been
+  stopped once, for being idle or by `/kill`: there the restart waited for the turn, up to half an
+  hour, and then ended it. The session was marked as ended when its agent was stopped, and the mark
+  stayed when the next message started the agent again. It also dropped a `/btw` waiting for the turn
+  to end, and kept the topic's turns from refreshing its quota and, on agy, its context reading. The
+  restart that installs this version is still done by the old one.
+
 ## [3.103.1] - 2026-12-23
 
 ### Fixed

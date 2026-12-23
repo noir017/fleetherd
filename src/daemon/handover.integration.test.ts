@@ -122,11 +122,11 @@ afterEach(() => {
   local?.killTransports();
 });
 
-function config(env: Record<string, string> = {}, permissions?: 'ask'): Config {
+function config(env: Record<string, string> = {}, more: { permissions?: 'ask'; quotaAccountHeader?: { header: string; env: string } } = {}): Config {
   return parseConfig({
     platforms: { discord: { type: 'discord', token: 't' } },
     agents: [
-      { id: 'rfake', harness: 'custom', command: process.execPath, args: [script], host: 'h', cwd: home, env, ...(permissions ? { permissions } : {}) },
+      { id: 'rfake', harness: 'custom', command: process.execPath, args: [script], host: 'h', cwd: home, env, ...more },
     ],
     hosts: { h: { ssh: 'me@127.0.0.1' } },
     routing: { default: 'rfake', pipeline: [] },
@@ -205,6 +205,23 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     expect(await turn(s2, 'still')).toContain(`pid=${pid} `);
   }, 60_000);
 
+  it('keeps the relay its agent runs behind through one restart after another', async () => {
+    const cfg = config({ FAKE_API: 'http://127.0.0.1:9' }, { quotaAccountHeader: { header: 'x-account', env: 'FAKE_API' } });
+    const { agent, hosts } = await firstProcess(cfg);
+    const tag = agent.state['relayTag'];
+    expect(tag).toMatch(/^[0-9a-f]{16}$/);
+
+    const next = gateway(cfg, hosts);
+    expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(true);
+    const s2 = next.peek('conv#1')!;
+    sessions.push(s2);
+    remoteHosts.endUntaken();
+    // It is opened again beside everything else, and nothing outside the session says when.
+    const relayed = s2 as unknown as { relayTag?: string };
+    for (let i = 0; i < 100 && !relayed.relayTag; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(next.handOver!('conv#1')!.state['relayTag']).toBe(tag);
+  }, 60_000);
+
   it('does not take back an agent redefined in between; the next message starts it again', async () => {
     const { pid, agent, hosts } = await firstProcess(config());
 
@@ -220,10 +237,15 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
   }, 60_000);
 
   /** Start a slow turn in a first process and hand it over mid-way; returns what the next process gets. */
-  async function midTurn(cfg: Config, delayMs: number, verb: 'SLOW' | 'SUBAGENTS' = 'SLOW') {
+  async function midTurn(cfg: Config, delayMs: number, verb: 'SLOW' | 'SUBAGENTS' = 'SLOW', opts: { reclaimedFirst?: boolean } = {}) {
     const first = gateway(cfg);
     const s1 = first.getOrCreate('conv#1', 'rfake');
     sessions.push(s1);
+    if (opts.reclaimedFirst) {
+      await turn(s1, 'an hour ago');
+      s1.dispose(); // what the idle sweeper and /kill do: the agent goes, the session stays
+      expect(s1.survivesRestart?.()).toBe(false);
+    }
     const said = await turn(s1, 'hello');
     const c1 = collector();
     let ended = false;
@@ -262,6 +284,15 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     const said = await turn(s2, 'after');
     expect(said).toContain(`pid=${pid} `);
     expect(said).toMatch(/"initialize":1,"session\/new":1,"session\/load":0,"session\/prompt":3/);
+  }, 60_000);
+
+  it('hands over the turn of a topic whose agent was reclaimed while it sat idle', async () => {
+    const cfg = config();
+    const { pid, c1, agent, hosts } = await midTurn(cfg, 1500, 'SLOW', { reclaimedFirst: true });
+    expect(c1.text()).toBe('part1 [handed over]');
+    const { s2, text } = await takeOver(cfg, agent, hosts);
+    expect(text).toBe('part2');
+    expect(await turn(s2, 'after')).toContain(`pid=${pid} `);
   }, 60_000);
 
   it('ends a turn handed over whose answer came while no gateway was there', async () => {
@@ -304,7 +335,7 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     expect(s2.takesOverTurn?.()).toBe(false);
   }, 60_000);
   it('a permission the agent waits on is asked again by the next process, and only its answer reaches the agent', async () => {
-    const cfg = config({}, 'ask');
+    const cfg = config({}, { permissions: 'ask' });
     const first = gateway(cfg);
     const s1 = first.getOrCreate('conv#1', 'rfake');
     sessions.push(s1);
