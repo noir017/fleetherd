@@ -1054,6 +1054,20 @@ describe('features/schedules plugin', () => {
       expect(ids()).toEqual(['old-1', 'old-2', 'old-3']);
       expect(group().querySelector('[data-archive-more]')).toBeNull();
 
+      // Found by a search, it is a match like any other.
+      const search = view.element.querySelector<HTMLInputElement>('input[placeholder="Search tasks"]')!;
+      const find = (q: string) => {
+        search.value = q;
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const none = () => view.element.querySelector('.sched-none');
+      const summary = () => view.element.querySelector('.fh-fb-sumtext')?.textContent;
+      find('old build 3');
+      expect([ids(), summary(), none()]).toEqual([['old-3'], 'Showing 1 of 4', null]);
+      find('nothing like it');
+      expect([summary(), none() !== null]).toEqual(['Showing 0 of 4', true]);
+      find('');
+
       // Deleted from its row, it goes from the group and from the count.
       group().querySelector<HTMLButtonElement>('[data-task-menu="old-2"]')!.click();
       Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) => el.textContent?.includes('Delete'))!.click();

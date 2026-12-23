@@ -573,20 +573,11 @@ class SchedulesView implements SchedulesViewController {
     const topics = this._ctx.topics.list();
     const fs = this._filterBar.state();
     const filtered = filterAndSortTasks(snap.tasks, fs, topics);
-    this._filterBar.setCounts(filtered.length, snap.tasks.length);
-
     const archived = archivedGroup(snap.archive, fs, topics);
-    let empty: TemplateResult | typeof nothing = nothing;
-    if (snap.tasks.length === 0) {
-      empty = html`<div class="sched-empty">${snap.enabled ? tr('sched.noTasksEnabled') : tr('sched.noTasksDisabled')}</div>`;
-    } else if (filtered.length === 0) {
-      empty = html`<div class="sched-empty sched-none">
-        <span>${tr('sched.noMatchingTasks')}</span>
-        <button type="button" class="fb-clear" data-sched-clear="1" @click=${() => this._filterBar.clear()}>
-          ${tr('common.clear')}
-        </button>
-      </div>`;
-    }
+    const shown = filtered.length + (archived?.items.length ?? 0);
+    this._filterBar.setCounts(shown, snap.tasks.length + snap.archive.count);
+
+    const empty = this._emptyNote(snap, shown);
     if (filtered.length === 0 && !archived) {
       render(empty, this._listHost);
       this._indexBar?.setKeys([]);
@@ -657,6 +648,19 @@ class SchedulesView implements SchedulesViewController {
     this._indexBar?.setKeys(allGroups.map((g) => g.indexKey));
     this._syncOpenMenu();
     if (archived && isGroupOpen(archived) && !snap.archive.asked) void this._store.loadArchive();
+  }
+
+  private _emptyNote(snap: ReturnType<SchedulesStore['snapshot']>, shown: number): TemplateResult | typeof nothing {
+    if (snap.tasks?.length === 0) {
+      return html`<div class="sched-empty">${snap.enabled ? tr('sched.noTasksEnabled') : tr('sched.noTasksDisabled')}</div>`;
+    }
+    if (shown > 0 || snap.archive.loading) return nothing;
+    return html`<div class="sched-empty sched-none">
+      <span>${tr('sched.noMatchingTasks')}</span>
+      <button type="button" class="fb-clear" data-sched-clear="1" @click=${() => this._filterBar.clear()}>
+        ${tr('common.clear')}
+      </button>
+    </div>`;
   }
 
   private _archiveFoot(archive: ArchiveSnapshot): TemplateResult | typeof nothing {

@@ -394,6 +394,7 @@
 .fh-task-form .tp-quick-num{width:76px}
 
 @media(max-width:639px){
+  .sched-archive-more{min-height:44px}
   .fh-schedules-view{background:var(--fh-bg)}
   .fh-schedules-sess-search{padding:0 16px 10px;background:var(--fh-bg-side);border-bottom:1px solid var(--fh-line)}
   .fh-search-box{height:38px;border-radius:10px;padding:0 10px;font-size:var(--fh-fs-body)}
