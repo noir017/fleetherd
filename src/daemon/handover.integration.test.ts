@@ -43,7 +43,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   if (msg.method === 'initialize') {
-    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] } });
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [],
+      ...(process.env.CLAUDE_ADAPTER ? { agentInfo: { name: '@agentclientprotocol/claude-agent-acp', version: process.env.CLAUDE_ADAPTER } } : {}) } });
   } else if (msg.method === 'session/new') {
     send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'S1' } });
   } else if (msg.method === 'session/prompt') {
@@ -220,6 +221,18 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     const relayed = s2 as unknown as { relayTag?: string };
     for (let i = 0; i < 100 && !relayed.relayTag; i++) await new Promise((r) => setTimeout(r, 50));
     expect(next.handOver!('conv#1')!.state['relayTag']).toBe(tag);
+  }, 60_000);
+
+  it('still knows that its agent settles a folded prompt itself, which only `initialize` says', async () => {
+    for (const [version, settlesFolded] of [['0.119.2', true], ['0.81.2', undefined]] as const) {
+      const cfg = config({ CLAUDE_ADAPTER: version });
+      const { agent, hosts } = await firstProcess(cfg);
+      expect(agent.state['settlesFolded']).toBe(settlesFolded);
+      const next = gateway(cfg, hosts);
+      expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(true);
+      expect(next.handOver!('conv#1')!.state['settlesFolded']).toBe(settlesFolded);
+      remoteHosts.closeAll();
+    }
   }, 60_000);
 
   it('does not take back an agent redefined in between; the next message starts it again', async () => {

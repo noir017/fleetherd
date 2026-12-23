@@ -97,6 +97,7 @@ import {
   placeOnHost,
   promptBlocks,
   reconnectBlocks,
+  settlesFoldedPrompts,
   startupFailure,
   startupSlot,
   StartupTimeout,
@@ -408,6 +409,8 @@ class AcpSession implements AgentSession {
   private loadSessionSupported = false;
   private resume: ResumeSupport = NO_RESUME;
   private steeringMode: SteeringMode = 'none';
+  /** The agent ends a prompt folded into a cycle of its own by itself (settlesFoldedPrompts). */
+  private settlesFolded = false;
   private imagePrompts = false;
   private embeddedContext = false;
   private forkSupport: ForkSupport = NO_FORK;
@@ -781,6 +784,7 @@ class AcpSession implements AgentSession {
     this.loadSessionSupported = initResult.agentCapabilities?.loadSession === true;
     this.resume = readResumeSupport(initResult.agentCapabilities);
     this.steeringMode = steeringModeOf(initResult, Boolean(HARNESS_PROFILES[this.def.harness].takesPromptMidTurn));
+    this.settlesFolded = settlesFoldedPrompts(initResult.agentInfo);
     this.imagePrompts = initResult.agentCapabilities?.promptCapabilities?.image === true;
     this.embeddedContext = initResult.agentCapabilities?.promptCapabilities?.embeddedContext === true;
     [this.forkSupport, this.forkKnown] = [forkSupportOf(initResult), true];
@@ -945,6 +949,7 @@ class AcpSession implements AgentSession {
       loadSession: this.loadSessionSupported,
       resume: this.resume,
       steering: this.steeringMode,
+      ...(this.settlesFolded ? { settlesFolded: true } : {}),
       image: this.imagePrompts,
       embeddedContext: this.embeddedContext,
       fork: this.forkSupport,
@@ -1027,6 +1032,7 @@ class AcpSession implements AgentSession {
     this.loadSessionSupported = state.loadSession;
     this.resume = state.resume;
     this.steeringMode = state.steering;
+    this.settlesFolded = state.settlesFolded === true;
     this.imagePrompts = state.image;
     this.embeddedContext = state.embeddedContext;
     [this.forkSupport, this.forkKnown] = [state.fork, true];
@@ -1567,7 +1573,7 @@ class AcpSession implements AgentSession {
     this.releaseTakeoverAsks = undefined;
     this.onTurnUpdate = (update) => {
       watchdog.rearm();
-      if (driver.promptDone()) fold.observe(update);
+      if (driver.promptDone() && !this.settlesFolded) fold.observe(update);
     };
     watchdog.rearm();
 
@@ -1918,6 +1924,8 @@ interface HandedOverAcp {
   loadSession: boolean;
   resume: ResumeSupport;
   steering: SteeringMode;
+  /** Absent in a handover from a gateway that did not know of it: the watch for a folded prompt stays on. */
+  settlesFolded?: boolean;
   image: boolean;
   embeddedContext: boolean;
   fork: ForkSupport;

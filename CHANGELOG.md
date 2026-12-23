@@ -23,6 +23,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- **An answer to a message sent while Claude reports on background work no longer arrives as a
+  background update.** If that answer took more than 30 seconds to begin, the turn had already ended
+  without it. This was a workaround for an adapter bug fixed in 0.97; it is now used with older
+  adapters only.
 - **A subagent Claude sends back to work shows as running with newer adapters too**, on the row it had,
   also after its agent was started again.
 - **A message with many attachments no longer cuts the connection to a newer Claude adapter.** Pictures

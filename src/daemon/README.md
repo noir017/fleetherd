@@ -927,17 +927,22 @@ bounds either. This lane does not overlap agy's: its warning failures arrive on 
 agy's own reason.
 
 One more silence is not a hang at all: claude-agent-acp's **folded prompt** (upstream
-#1145, unfixed as of 0.84.0). A prompt sent while Claude Code is reporting a finished
-background task on its own is folded into that cycle and answered there, but the cycle's
-result is filed as autonomous and `session/prompt` never returns. The adapter still says
-the cycle ended — the result-tied `usage_update` carries `_meta["_claude/origin"]` — so a
-turn that sees an autonomous cycle end and then hears nothing of its own for
-`FOLDED_PROMPT_GRACE_MS` (30 s, or half the watchdog if that is less) ends normally with
-what it rendered. It sends no cancel, because a prompt merely *queued* behind that cycle
-looks the same until its own output starts; if that output is later than the grace, it
-still arrives, as a background update. The abandoned prompt is settled by the adapter at
-the next prompt, so a turn only ends on a `stop` carrying **its own** prompt's response —
-otherwise that late settlement would end the next turn before its reply was read.
+#1145, fixed in 0.97.0). With an older one, which a host may run, a prompt sent while
+Claude Code is reporting a finished background task on its own is folded into that cycle
+and answered there, but the cycle's result is filed as autonomous and `session/prompt`
+never returns. The adapter still says the cycle ended — the result-tied `usage_update`
+carries `_meta["_claude/origin"]` — so a turn that sees an autonomous cycle end and then
+hears nothing of its own for `FOLDED_PROMPT_GRACE_MS` (30 s, or half the watchdog if that
+is less) ends normally with what it rendered. It sends no cancel, because a prompt merely
+*queued* behind that cycle looks the same until its own output starts; if that output is
+later than the grace, it still arrives, as a background update. The abandoned prompt is
+settled by the adapter at the next prompt, so a turn only ends on a `stop` carrying **its
+own** prompt's response — otherwise that late settlement would end the next turn before
+its reply was read. With 0.97.0 or later, as `initialize` names it
+(`settlesFoldedPrompts`), the watch is off: that adapter settles a folded prompt with the
+cycle's result (0.119.2: 1 ms after it), and the guess was wrong for a prompt queued
+behind the cycle whose own reply began after the grace — the turn ended without its
+answer.
 
 ## What needs the person: outcomes and sub-agents
 

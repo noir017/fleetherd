@@ -96,6 +96,7 @@
   - 方向：先把入口和合约测试从 `dist/` 深引用改成包公开的入口，再分段升；每段在真 Claude Code 上手测取消、steer、后台任务、fork。升完删掉 `overrides` 里它那一条。
 
   出处：12-19 依赖升级；变更日志 https://github.com/agentclientprotocol/claude-agent-acp/blob/main/CHANGELOG.md
+- [ ] **删 #1145 的绕行**（P3，S）：等所有主机的 claude-agent-acp 都到 0.97 以上，删掉 `agent-acp-harness.ts` 的 `watchForFoldedPrompt` 和 `settlesFoldedPrompts`，连同测试。现在按适配器版本开关，新版不走它。
 - [ ] **satori 适配器链上的 file-type 中危**（P2）：`npm audit --omit=dev` 剩 19 个中危，全是 `@cordisjs/plugin-http` 0.6 带的 file-type 16（GHSA-5v7r-6r5c-r473，ASF 解析死循环），经 `@satorijs/core` 传到各适配器和 koishi。没修的原因：
   - 修复版要 `@cordisjs/plugin-http` 1.x，它要求 cordis 4（还是 rc）；已发布的 `@satorijs/core` 最新 4.6.1，仍要求 cordis 3 和 plugin-http ^0.6.3。
   - `npm audit fix --force` 给的是把各适配器降级，不可取。
