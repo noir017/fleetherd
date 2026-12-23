@@ -231,9 +231,18 @@ default), and refuses a save whose size, mtime or SHA-256 is not the one the pag
 immediately before the rename, but still a check BEFORE the write, not an atomic compare-and-swap: a
 writer landing between that check and the rename is overwritten, and the dialog is the most this
 design offers. Say so where the operator reads it; do not describe it as locking. The person's
-overwrite is an explicit `force`. Every write is logged with who, which machine and which file. Do
-not add a route that writes without that check, a second root rule that resolves links, or a
-page-side path check standing in for the daemon's.
+overwrite is an explicit `force`. Every write is logged with who, which machine and which file.
+
+An upload is such a write: it expects no file at the path (`{missing: true}`), and only the person's
+explicit "replace" overwrites. Its size is capped before and while the body is read. To a host, one
+over the link's 8 MiB frame goes in pieces to a hidden file beside its place and is renamed there,
+which the helper refuses when something has the name; neither step follows a link or keeps a mode, so
+an upload that large never replaces a file on a host. A download is always an attachment
+(`application/octet-stream`, `nosniff`, a CSP that allows nothing), streamed in pieces, never rendered
+under this origin.
+
+Do not add a route that writes without that check or serves a file's bytes under a type of its own, a
+second root rule that resolves links, or a page-side path check standing in for the daemon's.
 
 ## 10. The instruction editor
 

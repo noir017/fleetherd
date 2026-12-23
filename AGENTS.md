@@ -178,9 +178,11 @@ files named here (under `src/`, except `remote/*.go`).
    404. The daemon alone decides reach; a `..` that climbs out is refused, never clamped, and a root
    is never renamed or deleted. Symlinks are followed on purpose. Every write goes through
    `Workspace.writeFile` with the version the page read, is logged, and is overridden only by an
-   explicit `force`. It is a check before the write: never describe it as locking. Do not add a route
-   that writes without that check, a second root rule that resolves links, or a page-side path check
-   standing in for the daemon's.
+   explicit `force`. An upload is such a write that expects no file at its path, and its size is
+   capped before and while it is read; a download is always an attachment. It is a check before the
+   write: never describe it as locking. Do not add a route that writes without that check or serves a
+   file's bytes under a type of its own, a second root rule that resolves links, or a page-side path
+   check standing in for the daemon's.
 10. **The instruction editor** (`daemon/instructions-panel.ts`, `daemon/harness/index.ts`
     `harnessSources`) writes what every agent reads, so it is off by default like the file window.
     The daemon fixes the reach: the gateway's own files by plain layer name (`isInstructionLayer`),

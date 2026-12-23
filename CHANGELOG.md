@@ -5,6 +5,37 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **A topic whose agent waits for your go-ahead stays on top until you answer it.** A reply that ends
+  with "say *go* and I start" left **Needs you** as soon as it was read, so proposals were hunted for
+  or forgotten. List your words in `platforms.<id>.decide` (empty by default, which is off): such a
+  topic now has a section of its own, and a card under the reply sends a word in one tap, puts it
+  aside, or goes to the next one waiting. See [docs/web-ui.md](docs/web-ui.md).
+- **The file window's bookmarks are in sight, and its entries have menus.** Bookmarks existed behind a
+  small star nobody found. They now have a section above the tree and a group in **Starred**, and hold
+  files as well as folders. Right-click, the menu key, `…` or a long press opens an entry's menu, which
+  brings back rename and delete (lost in the workbench redesign) and adds new topic here, upload and
+  download. An upload takes files up to 25 MiB on every machine and never replaces one unless you say
+  so.
+
+### Changed
+
+- **Needs you is three sections: your decision, failed, finished to read.** It put a question the
+  agent is blocked on beside replies that only wait to be read. The badges now count the first two, so
+  a number means something is blocked, and a notification says what is asked and opens the topic there.
+
+### Fixed
+
+- **A permission request shows its whole command**, wrapped, and **Always allow** is no longer a main
+  button. A long command was cut, so it could be approved without being read.
+- **A root of the file window can no longer be deleted by asking for its path with a slash at the
+  end.** Spelled that way it was not recognised as a root, and an empty one inside another went.
+- **Lifting the finger after a long press in the topic list no longer picks from the menu that came up
+  under it**, and a right-click menu opens at the pointer instead of to its left, over the bar there.
+- **A task's `alerts` topic says so when scheduled sessions are grouped by task.** It read as one more
+  run, with a date for its name.
+
 ## [3.101.0] - 2026-12-23
 
 ### Changed
