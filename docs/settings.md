@@ -20,6 +20,7 @@ and restarting the gateway.
 | clean up voice transcripts | `voice.cleanup` | `on`, `off` (default `on`; only with a `voice:` block) | immediately — the next voice message |
 | auto review | `review.agent` | `off`, or an agent id | immediately — the next sweep, within a minute |
 | review model | `review.model` | the reviewer's reported models, any name, or `-` to follow the reviewer's own | immediately — the next review |
+| who does what in an [iteration](iterations.md) | `iterate.main`, `iterate.worker`, `iterate.reviewer`, each with `agent`, `model` and `effort` | any configured agent id, that agent's models and effort levels, any name, or `-` to clear | the next conversation an iteration starts for that role |
 | language | `locale` | `en`, `zh-CN` | immediately |
 
 ```
@@ -28,6 +29,7 @@ and restarting the gateway.
 /setting idle 4h               →  set it, on any platform
 /setting model.cc opus         →  the model an agent starts its sessions with
 /setting permissions.cx ask    →  how much an agent may do without you
+/setting iterate.worker.agent cx   →  who does the work in an iteration
 ```
 
 Where buttons can be posted *and* replaced (Discord, Telegram, Slack, Lark) the
@@ -38,7 +40,7 @@ never advertised (`opusplan`) is taken as typed.
 
 In the web UI `/setting` is a settings page: **All settings** in the ⚙ menu at the
 foot of the topic list opens it, and typing `/setting` does the same. It is one
-column of sections — Agents, Sub-agents, Conversations, Replies, Voice, Reviews, General — and
+column of sections — Agents, Sub-agents, Conversations, Replies, Voice, Reviews, Iterations, General — and
 each row is changed in place with the control that fits it:
 
 - **on/off** (sub-agent confirmation, live streaming, the two voice switches) is a
@@ -110,6 +112,14 @@ reviewer is checked against the agents config.yaml and each host's pod.yaml
 actually declare, not only against the running config, so a row left behind by a
 failed `/reload` is refused instead of being written into a file the next start
 would reject. See [auto review](skills.md#auto-review).
+
+**Iterations** has a row for each of the three agents of an [iteration](iterations.md): the main
+agent, the worker and the reviewer, each with its agent, its model and its thinking effort side by
+side. They apply to every iteration that follows the default for that role. A role with no agent
+chosen goes to the default agent; choose one to be able to set its model and effort, which are cleared
+again when you change the agent, since they were chosen for the other one. The effort levels listed are
+those of the agent's own model, asked for with its models, and any other can be typed. The key is the
+one in config.yaml: `/setting iterate.reviewer.effort high`.
 
 Each answer says **when** the change lands, because they differ: the scope is
 written but not applied until a restart, since changing what counts as one
