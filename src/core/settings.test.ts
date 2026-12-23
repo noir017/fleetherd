@@ -1358,7 +1358,7 @@ describe('who does what in an iteration', () => {
     const rows = screen.rows.filter((r) => r.group === '迭代');
     expect(rows.map((r) => r.label)).toEqual(['主 agent', '干活的 agent', '验收的 agent']);
     if (rows[0]?.control.kind !== 'fields') throw new Error('not a row of fields');
-    expect(rows[0].control.fields.map((f) => f.label)).toEqual(['agent', '模型', '思考强度']);
+    expect(rows[0].control.fields.map((f) => f.label)).toEqual(['Agent', '模型', '思考强度']);
   });
 });
 

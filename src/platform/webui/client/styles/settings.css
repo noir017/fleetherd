@@ -51,8 +51,8 @@
 .set-badge.here{color:var(--accent-soft);background:var(--accent-tint-2)}
 .set-ctl{justify-self:end;display:flex;align-items:center;min-width:0}
 /* A row with several settings of its own (one role of an iteration): side by side under its name. */
-.set-item.set-multi{grid-template-columns:minmax(0,1fr);gap:8px}
-.set-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px;align-items:start}
+.set-item.set-multi{grid-template-columns:minmax(0,1fr)}
+.set-fields{margin-top:6px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px;align-items:start}
 .set-fields>.ag-field{grid-template-columns:minmax(0,1fr);row-gap:3px}
 .set-fields .ag-lab{padding-top:0;font-size:var(--fh-fs-xs)}
 /* The switch: a 36×20 track in a 44px-tall hit area. aria-checked is the state, so the page's

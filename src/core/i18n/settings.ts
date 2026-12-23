@@ -264,14 +264,14 @@ export const zhCN: DictOf<typeof en> = {
   'group.note.reviews':
     '由代理阅读已休止的会话，并将沉淀的知识写入技能库。复盘执行时禁用工具并拒绝所有权限申请。',
   'group.note.iterate':
-    '迭代里没有单独指定 agent 的，就用这里选的。随时可以改：正在进行的不受影响，那个角色下一次开新对话时生效。三个都要和项目在同一台机器上。选了 agent 才能另设模型和思考强度，换 agent 时这两项会清掉。',
+    '迭代里没有单独指定 agent 的，就用这里选的。随时可以改，那个角色下一次开新对话时生效，正在进行的不受影响。三个都要和项目在同一台机器上。先选 agent，才能另设模型和思考强度；换 agent 时这两项会清掉。',
 
   // Screen headers & field labels
   'screen.about':
     '这些设置对所有会话生效。修改立即生效（另有说明者除外）；`/model` 与 `/agent` 仅修改当前话题。',
   'field.model': '模型',
   'field.permissions': '权限档位',
-  'field.agent': 'agent',
+  'field.agent': 'Agent',
   'field.effort': '思考强度',
 
   // An iteration's roles
