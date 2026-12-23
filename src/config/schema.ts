@@ -516,6 +516,15 @@ export const RouteUseSchema = z.object({
 export const RouteRuleSchema = z.object({ when: RouteWhenSchema, use: RouteUseSchema });
 export type RouteRule = z.infer<typeof RouteRuleSchema>;
 
+/** One role's default in `iterate:`: an agent, and the model and effort its sessions run at. */
+const IterateRoleSchema = z
+  .object({
+    agent: z.string().min(1),
+    model: z.string().min(1).optional(),
+    effort: z.string().min(1).optional(),
+  })
+  .strict();
+
 /**
  * ── Experience params (NOT user-configurable) ─────────────────────────────────
  * These were previously config sections; they are now frozen constants merged into
@@ -947,6 +956,20 @@ export const ConfigSchema = z
         confirm: z.union([z.boolean(), z.literal('first')]).default(true),
       })
       .prefault({}),
+
+    /**
+     * Who does what in an iteration that names no agent of its own (core/iterate.ts resolveRole). A
+     * role left out goes to `routing.default`. An id no agent has is not refused here but when the
+     * role is next needed: a pod's agents come and go, and that must not stop the gateway.
+     */
+    iterate: z
+      .object({
+        main: IterateRoleSchema.optional(),
+        worker: IterateRoleSchema.optional(),
+        reviewer: IterateRoleSchema.optional(),
+      })
+      .strict()
+      .optional(),
 
     /**
      * The external MCP entrance (daemon/external-mcp.ts, docs/external-mcp.md): an MCP server over

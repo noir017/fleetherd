@@ -21,38 +21,7 @@
  * worth it for the first version; they stay downloads.
  */
 import { escapeHtml, renderWebMarkdown } from '../web-markdown.js';
-
-/** How a readable file is shown: through the markdown renderer, or as its text verbatim. */
-export type ReadableKind = 'markdown' | 'text';
-
-const MARKDOWN = new Set(['md', 'markdown']);
-
-/**
- * Text an agent writes and sends, shown as it is. A closed list rather than "anything that decodes
- * as UTF-8", so the page can offer the button before anyone has read a byte — the decision rides on
- * the message (`WebMessage.file.view`), made here, the way `inlineImageType` makes the picture one.
- * Source formats a browser would execute (html, svg, js) are here on purpose: see the module doc.
- */
-const TEXT = new Set([
-  // prose and data
-  'txt', 'text', 'log', 'out', 'csv', 'tsv', 'json', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'ini',
-  'cfg', 'conf', 'properties', 'xml', 'rst', 'adoc', 'org', 'tex', 'diff', 'patch',
-  // markup and styles, as source
-  'html', 'htm', 'svg', 'css', 'scss', 'less', 'vue',
-  // code
-  'js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'kts',
-  'scala', 'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'cs', 'swift', 'php', 'pl', 'lua', 'r', 'sql',
-  'graphql', 'proto', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'tf', 'hcl', 'nix', 'gradle', 'cmake',
-]);
-
-/** Whether a file of this name can be read on the page, and how. By extension only, like the pictures. */
-export function readableKind(name: string): ReadableKind | undefined {
-  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
-  if (ext === undefined) return undefined;
-  if (MARKDOWN.has(ext)) return 'markdown';
-  if (TEXT.has(ext)) return 'text';
-  return undefined;
-}
+import type { ReadableKind } from './file-kinds.js';
 
 /**
  * How much of a file is read for the page. Past this the reader shows the head and says so, and

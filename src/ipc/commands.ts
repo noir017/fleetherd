@@ -86,7 +86,8 @@ export type HelpTopicName =
   | 'config'
   | 'pods'
   | 'skills'
-  | 'tasks';
+  | 'tasks'
+  | 'iterate';
 
 export interface HelpTopic {
   name: HelpTopicName;
@@ -288,6 +289,27 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`task-new --review-by <agent> --review "<what to check>"` gives a part that changes code a review that runs without you: whenever one of its turns ends with new commits in its directory, the reviewer gets your --review text (the first time), the author\'s reply and the commit range, in a topic of its own beside it. The reviewer ends its turn with `fleetherd task-verdict pass|nits|changes`: pass ends the loop; nits sends its reply to the author to fix, with no further review; changes sends it back, and the author\'s fix returns to the same reviewer — at most --rounds times (default 3). You are told once, when it passes or when the loop stops: a turn that ends with no new commits, a review with no verdict, the rounds used up, a failure or question, the person writing in either topic, task-stop. Leave --review-by out for parts that change nothing or need no review. The reviewer must be on the author\'s machine; the person confirms both on one card.',
       '`task-new --worktree [name]` asks the gateway to create `<repo>/.worktrees/<name>` on a new branch from HEAD on the agent\'s machine when the part starts (nothing is created at proposal time; the card shows the path and branch). `<name>` defaults to a slug of `--title`. The directory (`--cwd` or the agent\'s root) must be inside a git repository, and an existing worktree or branch name is refused. Merged, clean worktrees are removed automatically once idle for 1h; unmerged or dirty ones, and ones holding ignored files no build makes again, stay and appear in `tasks` with the reason.',
       'A reply that says it will carry on is not a finished job: the update card says `turn ended`, not done. A turn that ends while the sub-agent\'s background work still runs is not reported until that work wakes it and the woken turn ends; after 30 minutes the card says its background tasks are still running.',
+    ],
+  },
+  {
+    name: 'iterate',
+    summary: 'Iterations: agents that improve one project job by job — what their agents hand in, and how one stands',
+    quick: [
+      ["fleetherd iterate next - <<'EOF'", 'main agent: the job of this round, as what: evidence: done: verify:'],
+      ["fleetherd iterate ask - <<'EOF'", 'main agent: something for the person to decide, as question: and options:'],
+      ["fleetherd iterate none - <<'EOF'", 'main agent: nothing worth doing, and where it looked'],
+      ["fleetherd iterate verdict pass - <<'EOF'", 'the agent checking a job: pass, redo or drop, and the reason'],
+      ['fleetherd iterate list', 'every iteration: its project, what it is doing, what waits for the person'],
+      ['fleetherd iterate show', 'the iteration this conversation belongs to, whole; show <id> for another'],
+    ],
+    notes: [
+      'An iteration has three agents, each in a topic of its own: the main one picks a job and writes it up, a second does it, a third checks it. The gateway starts each turn with a message that says what is due and how to hand it in; that message is enough, and this page only repeats it.',
+      '`next` takes four parts, each starting on a line of its own: `what:` to do, `evidence:` of the problem (something seen, not guessed), `done:` for what it looks like when it is right, `verify:` for how to check it. The agent doing the job is shown the first three; `verify:` goes to the one checking it.',
+      '`ask` takes `question:` and, if there are any, `options:`, one a line. `direction:` last, with the whole new page after it, suggests a change to the direction; it takes effect once the person agrees. An answer reaches the main agent at the start of a later round, so pick something else meanwhile.',
+      '`none` takes prose: where you looked, and why none of it is worth doing.',
+      '`verdict` is about the commit under check. Put what you saw (a recording, screenshots, command output) into the evidence directory your message names first: a pass with that directory empty is refused. The reason is all the agent fixing it is shown on a redo.',
+      'The agent doing the job hands in by committing with git; there is no command for it. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, verdict pass) on the first line in it, the same text under it.',
+      'Only the person sets up, starts, pauses, changes or deletes an iteration, and takes its finished jobs, on the web UI. No command does any of that: say what you would change, and leave it to them.',
     ],
   },
   {
@@ -1240,6 +1262,47 @@ function buildSessions(p: string[], opts: Record<string, unknown>): IpcAction {
 }
 
 /**
+ * `iterate …`. Only the shape is checked here: which words there are, whose they are and what the
+ * text must hold is core/iterate.ts's to say (parseHandIn, refusalOf), the same for a command and
+ * for a block at the end of a reply.
+ */
+function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
+  refuseChannel('iterate', opts);
+  const args = p.filter((v): v is string => typeof v === 'string');
+  const action = pos(args, 0, 'action').toLowerCase();
+  const onStdin = (typed: string): string => `write it on stdin (\`fleetherd iterate ${typed} - <<'EOF'\`) or quote it as the last argument`;
+  switch (action) {
+    case 'next':
+    case 'ask':
+    case 'none': {
+      const text = args.slice(1).join(' ');
+      if (!text.trim()) throw new Error(`iterate ${action} needs its text: ${onStdin(action)}`);
+      return { kind: 'iterate-hand-in', words: [action], text };
+    }
+    case 'verdict': {
+      const [, word = '', ...rest] = args;
+      const text = rest.join(' ');
+      if (!word.trim() || !text.trim()) {
+        throw new Error(`iterate verdict takes pass, redo or drop, then the reason: ${onStdin('verdict pass')}`);
+      }
+      return { kind: 'iterate-hand-in', words: ['verdict', word.slice(0, 40)], text };
+    }
+    case 'list':
+    case 'ls':
+      if (args.length > 1) throw new Error('iterate list takes no arguments; `iterate show <id>` is one iteration');
+      return { kind: 'iterate-list' };
+    case 'show':
+      if (args.length > 2) throw new Error('iterate show takes one iteration id, or none for the one this conversation belongs to');
+      return { kind: 'iterate-show', ...(args[1] ? { id: args[1] } : {}) };
+    default:
+      throw new Error(
+        `unknown iterate action "${action}"; use next <text> | ask <text> | none <text> | verdict pass|redo|drop <text> | list | show [id]. ` +
+          'An iteration is set up, started and changed by the person, on the web UI'
+      );
+  }
+}
+
+/**
  * A row bound above the schema's own maximum is refused here, in the words of the command.
  *
  * The IPC boundary would answer `malformed action: action.limit Number must be less than or equal
@@ -1944,6 +2007,19 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
       refuseChannel('task-stop', opts);
       return { kind: 'task-stop', topic: pos(positionals, 0, 'topic') };
     },
+  },
+  {
+    usage: 'iterate <action> [arg] [text]',
+    topic: 'iterate',
+    channel: false,
+    description:
+      'An iteration, the loop that improves one project job by job: next <text> | ask <text> | none <text> | verdict (pass | redo | drop) <text> | list | show [id]',
+    stdin: [
+      { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none'] },
+      { kind: 'positional', index: 2, label: '<text>', actions: ['verdict'] },
+    ],
+    options: [],
+    build: buildIterate,
   },
   {
     usage: 'pods',

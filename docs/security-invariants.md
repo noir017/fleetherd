@@ -109,6 +109,12 @@ proxy variables: `PLAIN_ENV`) stays even where the config refers to it, and so d
 the operator exported. It keeps secrets out of output and logs; it is not a wall around them, since a
 command running as the gateway's user can still read its files.
 
+**Both hold for an iteration's own commands** (`daemon/iterate-git.ts`): the project's checks and the
+command that sets up a fresh copy. They are written on the iteration's page and nowhere else, so by a
+person; the agent that drafts the direction only lists the ones it found in its reply. On the gateway's
+machine they run through `commandEnv` like a scheduled command, never through `Workspace.run`, which
+would hand them the gateway's environment, since what they print reaches a topic and an agent.
+
 ## 6. Sub-agents and the Start card
 
 **No sub-agent starts without the person — unless the operator lowered the gate.**
@@ -130,6 +136,38 @@ command reaches it. That is an interface boundary, not code enforcement: an agen
 own machine as the same user can edit config.yaml, which is invariant 1's existing trust boundary.
 Either way a conversation acts only on the topics it opened (`Delegation.child`), so one agent
 cannot steer or stop another's.
+
+**An iteration is the one exception** (`daemon/iterate-service.ts`, decided with the operator on
+2026-12-23). It starts turns of its three agents for days with no card, so the yes is given once, for
+all of it: pressing Start on its page. That covers the agents chosen for its three roles and nothing
+else, and only the person can change who they are, on the page or as the default in `/setting`. What
+keeps it that narrow:
+
+- Creating, starting, changing, going on, accepting and deleting come from the page's routes only
+  (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result or read
+  (`iterate next | ask | none | verdict | list | show`). A tool that did more would be an agent saying
+  yes for the person.
+- `Delegation.startsAtOnce` answers no for a conversation of an iteration and for every one under it, so
+  a sub-agent proposed there waits on the card at every tier of `delegation.confirm`. A `sessions send`
+  from one waits for the person too: it starts work in another agent's session.
+- `Delegation.child` and `daemon/cross-session.ts` refuse an iteration's topics as a target. Its agents
+  get their work from the gateway alone; otherwise the main agent, or any other, could tell the reviewer
+  what to conclude and the check would be worth nothing. So does `ScheduleService` when a task is added,
+  edited, started by hand or due: nothing timed runs or posts there but what the topic's own agent
+  arranged (a command it waits for), and that only starts a turn while it is still on the same piece of
+  work (`IterateService.at`). An external caller counts as somebody else even where it acts from that
+  topic, and so does a plugin (`PluginHost.topics.send`), whose words would pass for the person's.
+- The gateway merges. The agents' copies have no remote, nothing is pushed by force, and a pass without
+  evidence, or about another commit than the one checked, does not merge.
+
+**That last part guards against mistakes, not against intent.** The three run as the same system user
+as every other agent on their machine: any of them can read that user's git credentials and push
+itself. The gateway notices afterwards. Each time it looks at the project's branch it compares the new
+commits, by id and by patch, with what was committed in its copies, and pauses the iteration over one
+it did not merge itself. A change altered first, or pushed to another branch or repository, goes
+unnoticed. Nor is the reviewer kept from reading the worker's topic; it is only not told of it. Tell
+the operator so where they start one ([docs/iterations.md](iterations.md#what-it-does-not-stop)); do
+not describe any of it as isolation.
 
 ## 7. Push endpoints
 
@@ -240,6 +278,12 @@ which the helper refuses when something has the name; neither step follows a lin
 an upload that large never replaces a file on a host. A download is always an attachment
 (`application/octet-stream`, `nosniff`, a CSP that allows nothing), streamed in pieces, never rendered
 under this origin.
+
+An iteration's page writes one file by this rule without the window being on: the status page, `status.md`
+in the iteration's own directory (`daemon/iterate-panel.ts`). The daemon names the path, no part of it
+comes from the request, and it goes through `Workspace.writeFile` with the version the page read. The
+evidence a reviewer leaves is served from the gateway's copy, by a closed list of types: pictures and two
+kinds of video, everything else as an attachment.
 
 Do not add a route that writes without that check or serves a file's bytes under a type of its own, a
 second root rule that resolves links, or a page-side path check standing in for the daemon's.

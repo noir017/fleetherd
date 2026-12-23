@@ -23,6 +23,8 @@ import { buildGitPanel } from './git-panel.js';
 import { buildHistoryPanel } from './history-panel.js';
 import { standingInstructions } from './instructions.js';
 import { buildInstructionsPanel } from './instructions-panel.js';
+import { buildIteratePanel } from './iterate-panel.js';
+import type { IterateService } from './iterate-service.js';
 import type { ReviewService } from './review.js';
 import { remoteHosts } from './remote-hosts.js';
 import { buildReviewPanel } from './review-panel.js';
@@ -44,6 +46,7 @@ export interface WorkbenchWiringDeps {
   readonly config: () => Config;
   readonly registry: ConversationRegistry;
   readonly schedules: ScheduleService | undefined;
+  readonly iterates?: IterateService;
   readonly history: HistoryStore | undefined;
   readonly reviews: ReviewService | undefined;
   readonly reviewState: ReviewStateStore | undefined;
@@ -67,7 +70,9 @@ export function attachWorkbench(wb: WorkbenchHost, deps: WorkbenchWiringDeps): v
   wb.useBackgroundTasks?.(buildBackgroundTasksPanel((ref) => deps.registry.sessionForRef(ref), deps.schedules));
   wb.useTopicKill((ref, confirmed) => deps.killTopicTree(ref, confirmed));
   wb.useTopicPromote((ref) => deps.promoteTopic(ref));
-  wb.useScheduleLookup((ref) => deps.schedules?.targets(ref) ?? false);
+  // A topic something will still post to is not one to push out of the list.
+  wb.useScheduleLookup((ref) => (deps.schedules?.targets(ref) ?? false) || (deps.iterates?.owns(ref) ?? false));
+  if (deps.iterates) wb.useIteratePanel?.(buildIteratePanel(deps.iterates, deps.instance));
 
   const schedulePanel = buildSchedulePanel(deps);
   if (schedulePanel) wb.useSchedulePanel(schedulePanel);

@@ -55,6 +55,8 @@ const RELOAD_KIND = {
   // Live: Delegation.propose reads it per task-new, so a /reload that flips it lands on the next
   // proposal — the same place /setting applies it.
   delegation: 'live',
+  // Live: read whenever one of an iteration's agents starts a session.
+  iterate: 'live',
   // Live: the external MCP entrance reads its callers on every request, so a caller removed by a
   // reload is refused on its next call; a moved host or port re-binds the listener
   // (Daemon.reloadConfig → ExternalMcp.configure).

@@ -1,0 +1,43 @@
+import { ITERATE } from '../../core/iterate.js';
+import type { Locale } from '../../core/i18n/index.js';
+import { tIterate } from '../../core/i18n/iterate.js';
+import type { TopicStage } from '../../types.js';
+import type { IterateMark, IteratePanelRow } from '../workbench.js';
+
+/** The newest thing an iteration waits for the person with, or undefined: a question, or a pause that is not their own. */
+function newest(row: IteratePanelRow | undefined): { at: number; ask?: string; pause?: IteratePanelRow['pause'] } | undefined {
+  const pause = row?.status === 'paused' && row.pause?.why !== 'person' ? row.pause : undefined;
+  const ask = row?.asks.reduce<IteratePanelRow['asks'][number] | undefined>((a, b) => (a && a.at >= b.at ? a : b), undefined);
+  if (pause && (!ask || pause.at >= ask.at)) return { at: pause.at, pause };
+  return ask ? { at: ask.at, ask: ask.question } : undefined;
+}
+
+/** When that came up: a later one is news even while an earlier one still waits. */
+export function iterateNewsAt(mark: IterateMark | undefined): number {
+  return newest(mark?.row)?.at ?? 0;
+}
+
+/**
+ * Where an iteration's topic stands. Its agents finish a turn every few minutes with nobody meant to
+ * read it, so what waits for a person there is a question, a pause, and what the main agent answered
+ * them until they looked. Only the first two are pushed (`worthNotifying`).
+ */
+export function iterateStanding(
+  mark: IterateMark,
+  own: { stage: TopicStage; seenAt?: number },
+  locale: Locale
+): { stage: TopicStage; line?: string } {
+  const due = newest(mark.row);
+  if (due) return { stage: 'answer', line: due.ask ?? pausedLine(mark.row!, due.pause!, locale) };
+  const { stage } = own;
+  if (stage !== 'review' && stage !== 'failed' && stage !== 'decide' && stage !== 'idle') return { stage };
+  const said = mark.row?.answered;
+  if (!said || said.at <= (own.seenAt ?? 0)) return { stage: 'idle' };
+  return { stage: said.failed ? 'failed' : 'review', ...(said.line ? { line: said.line } : {}) };
+}
+
+function pausedLine(row: IteratePanelRow, pause: NonNullable<IteratePanelRow['pause']>, locale: Locale): string {
+  const count = pause.why === 'shelf' ? row.waiting : pause.why === 'fruitless' ? ITERATE.fruitlessMs.length + 1 : ITERATE.troubles;
+  const why = tIterate(locale, `pause.${pause.why}`, { count, main: row.project.branch });
+  return tIterate(locale, 'say.paused', { why, note: pause.note ? ` ${pause.note}` : '' }).replace(/\*\*/g, '');
+}

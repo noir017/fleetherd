@@ -252,6 +252,27 @@ function createRig(opts: RigOptions = {}) {
 }
 
 describe('deliverCrossSession', () => {
+  it('writes to none of an iteration’s agents, and from one only with a tap, whatever the switch says (security invariant 6)', async () => {
+    const send = { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'pass it' } as const;
+    for (const confirm of [false, 'first', true] as const) {
+      const to = createRig({ confirm });
+      const iterates = { roleOf: (key: string) => (key === to.targetKey ? 'reviewer' : undefined) };
+      await expect(deliverCrossSession({ ...to.ctx, iterates }, send, to.source)).rejects.toThrow('belongs to an iteration');
+      expect(to.askCalls).toEqual([]);
+      expect(to.handToCalls).toEqual([]);
+    }
+    const from = createRig({ confirm: 'first' });
+    const iterates = { roleOf: (key: string) => (key === from.sourceKey ? 'main' : undefined) };
+    from.crossSessionGuard.markConfirmedOnce(from.sourceKey, 'first');
+    await deliverCrossSession({ ...from.ctx, iterates }, send, from.source);
+    await deliverCrossSession({ ...from.ctx, iterates }, send, from.source);
+    expect(from.askCalls).toHaveLength(2);
+    from.ctx.config.delegation.confirm = false;
+    const no = { ...from.ctx, iterates, askButtons: async () => ({ kind: 'timeout' as const }) };
+    await expect(deliverCrossSession(no, send, from.source)).rejects.toThrow('timed out');
+    expect(from.handToCalls).toHaveLength(2);
+  });
+
   it('delivers to full topic id, 8-char short id, and #sessionId with clean source labels and queue: true', async () => {
     const r = createRig({ confirm: false, withHistory: true, handToResult: 'queued' });
     const res1 = await deliverCrossSession(r.ctx, { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'Hello B' }, r.source);

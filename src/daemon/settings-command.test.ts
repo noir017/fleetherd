@@ -10,7 +10,7 @@ import { loadConfig } from '../config/load.js';
 import { parseConfig, type Config } from '../config/schema.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession } from './agent.js';
-import type { ButtonInteraction, InboundMessage, MessageRef, ModelSelector, SessionModeSelector, SettingsScreen } from '../types.js';
+import type { ButtonInteraction, EffortSelector, InboundMessage, MessageRef, ModelSelector, SessionModeSelector, SettingsScreen } from '../types.js';
 
 /**
  * `/setting` end to end: both surfaces, the file it writes, and what actually changes in the
@@ -132,6 +132,8 @@ interface RigOptions {
   pod?: { model?: string; gateway?: string; agy?: boolean };
   /** Every session's warm-up fails with this (an agent that will not start). */
   ensureFails?: string;
+  /** The effort levels every session reports; absent: sessions report none. */
+  effort?: EffortSelector;
   /** The modes every session reports (permission rows); absent: sessions report none. */
   modes?: SessionModeSelector;
 }
@@ -214,6 +216,7 @@ function rig(opts: RigOptions = {}) {
           modelSelector: () => (opts.slowModels ? undefined : selector.value),
           setModel: async (value: string) => value,
           permissionModes: () => opts.modes,
+          effortSelector: () => opts.effort,
           applyPermissions: async () => void applied.push(conversationId),
           ...(opts.slowModels
             ? { ensureSession: () => new Promise<void>(() => {}) }
@@ -659,7 +662,7 @@ describe('the button menu', () => {
     expect(r.buttonSends).toHaveLength(1);
     expect(r.replies()).toEqual([]); // the text surface must not also fire
     expect(r.menu().text).toContain('saved to config.yaml');
-    expect(r.ids('stg:')).toHaveLength(12); // agent + 2 models + 2 permissions + 4 rows + auto review's 2 + locale
+    expect(r.ids('stg:')).toHaveLength(15); // agent + 2 models + 2 permissions + 4 rows + auto review's 2 + locale
   });
 
   it('labels each row with its current value', async () => {
@@ -753,7 +756,7 @@ describe('the button menu', () => {
     await r.click(r.ids('stg:')[7]!);
     await r.click(r.ids('stb:')[0]!);
     expect(r.screen().text).toContain('saved to config.yaml');
-    expect(r.ids('stg:')).toHaveLength(12);
+    expect(r.ids('stg:')).toHaveLength(15);
     expect(text()).toBe(before);
   });
 
@@ -1255,6 +1258,80 @@ describe('auto review', () => {
     await r.click(reviewer.control.options[3]!.buttonId);
     expect(onDisk()['review']).toEqual({ agent: 'ag' });
     expect(r.cfg.review?.agent).toBe('ag');
+  });
+});
+
+describe('an iteration\'s roles', () => {
+  it('writes a role\'s agent, model and effort, and the running config has them at once', async () => {
+    const r = textRig();
+    await r.send('/setting iterate.worker.agent cc');
+    expect(r.replies().at(-1)).toContain('Iteration · Worker → cc · claude');
+    expect(r.replies().at(-1)).toContain('the next conversation an iteration starts for this role');
+    await r.send('/setting iterate.worker.model opus-next');
+    await r.send('/setting iterate.worker.effort max');
+    const worker = { agent: 'cc', model: 'opus-next', effort: 'max' };
+    expect(onDisk()['iterate']).toEqual({ worker });
+    expect(r.cfg.iterate).toEqual({ worker });
+    expect(loadConfig().iterate).toEqual({ worker });
+    expect(text()).toContain('# my deployment');
+  });
+
+  it('drops the model and effort with the agent they were chosen for, in the file too', async () => {
+    const r = textRig();
+    await r.send('/setting iterate.worker.agent cc');
+    await r.send('/setting iterate.worker.model opus-next');
+    await r.send('/setting iterate.worker.effort max');
+    await r.send('/setting iterate.worker.agent cc');
+    expect(r.replies().at(-1)).toContain('already');
+    expect(r.cfg.iterate?.worker?.model).toBe('opus-next');
+    await r.send('/setting iterate.worker.agent oc');
+    expect(r.replies().at(-1)).toContain('were for cc and are cleared');
+    expect(onDisk()['iterate']).toEqual({ worker: { agent: 'oc' } });
+    expect(r.cfg.iterate).toEqual({ worker: { agent: 'oc' } });
+  });
+
+  it('clears one field, then the role, then the whole block', async () => {
+    const r = textRig();
+    await r.send('/setting iterate.main.agent cc');
+    await r.send('/setting iterate.main.effort max');
+    await r.send('/setting iterate.reviewer.agent oc');
+    await r.send('/setting iterate.main.effort -');
+    expect(onDisk()['iterate']).toEqual({ main: { agent: 'cc' }, reviewer: { agent: 'oc' } });
+    await r.send('/setting iterate.main.agent -');
+    expect(onDisk()['iterate']).toEqual({ reviewer: { agent: 'oc' } });
+    await r.send('/setting iterate.reviewer.agent default');
+    expect(onDisk()['iterate']).toBeUndefined();
+    expect(r.cfg.iterate).toBeUndefined();
+    expect(loadConfig().iterate).toBeUndefined();
+  });
+
+  it('refuses a model with no agent chosen, and writes nothing', async () => {
+    const r = textRig();
+    const before = text();
+    await r.send('/setting iterate.main.model opus-next');
+    expect(r.replies().at(-1)).toContain('/setting iterate.main.agent');
+    expect(text()).toBe(before);
+  });
+
+  it('asks a cold agent for its levels, and writes the one tapped', async () => {
+    const r = rig({
+      caps: { settingsScreen: true },
+      effort: { id: 'effort', current: 'high', options: [{ value: 'high', name: 'High' }, { value: 'max', name: 'Max' }] },
+    });
+    await r.send('/setting iterate.reviewer.agent cc');
+    await r.send('/setting iterate.reviewer.effort');
+    expect(r.menu().text).toContain('Asking cc for its levels');
+    await drain();
+    const s = r.screen().screen;
+    if (s?.level !== 'values') throw new Error('not a value screen');
+    expect(s.options.map((o) => o.label)).toEqual(['high', 'max']);
+    await r.click(s.options[1]!.buttonId);
+    expect(onDisk()['iterate']).toEqual({ reviewer: { agent: 'cc', effort: 'max' } });
+    const back = r.screen().screen;
+    if (back?.level !== 'list') throw new Error('not back on the list');
+    const role = back.rows.find((x) => x.label === 'Reviewer')!;
+    if (role.control.kind !== 'fields') throw new Error('not a row of fields');
+    expect(role.control.fields.map((f) => f.value)).toEqual(['cc · claude', 'as set for the agent', 'max']);
   });
 });
 

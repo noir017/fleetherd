@@ -150,6 +150,11 @@ const PATHS = {
     '<circle cx="12" cy="19.2" r="1.3" fill="currentColor" stroke="none"/><path d="M4 3.5 20 20.5"/>',
   // The goal the agent is pursuing (the banner over the status strip): a target.
   goal: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
+  // An iteration (jobs picked, done and checked over and over): a loop without an end.
+  iterate:
+    '<path d="M12 12c-2-2.7-3.4-4-5.3-4a4 4 0 0 0 0 8c1.9 0 3.3-1.3 5.3-4s3.4-4 5.3-4a4 4 0 0 1 0 8c-1.9 0-3.3-1.3-5.3-4z"/>',
+  // A recording a check left as proof.
+  video: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z" fill="currentColor"/>',
   bulb:
     '<path d="M9 17.5h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2v1.5h5V16c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>',
   expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',

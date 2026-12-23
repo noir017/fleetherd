@@ -103,6 +103,8 @@ describe('services/reads', () => {
     // b has 3 unread messages.
     expect(reads.unreadOf(topics[1]!)).toBe(3);
     expect(reads.needsRead(topics[1]!)).toBe(true);
+    // An iteration's agents talk all day: none of it is counted as unread.
+    expect(reads.unreadOf({ ...topics[1]!, iterate: { id: 'abc123', role: 'worker' } })).toBe(0);
 
     // c has 0 unread messages, but stage=review with no parent => unseenReply & needsRead.
     expect(reads.unreadOf(topics[2]!)).toBe(0);

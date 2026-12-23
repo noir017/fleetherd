@@ -1,5 +1,5 @@
 import type { AgentDef } from '../config/schema.js';
-import type { AgentModelList, AgentModes } from '../core/settings.js';
+import type { AgentEfforts, AgentModelList, AgentModes } from '../core/settings.js';
 import type { EffortSelector, ModelSelector, SessionModeSelector, SessionOption } from '../types.js';
 import type { AgentFactory } from './agent.js';
 
@@ -237,6 +237,23 @@ export class ModelCatalog {
     if (this.probed.has(def)) return this.knownEffort.get(def) ?? null;
     const live = this.deps.liveEffort?.(agentId);
     return live ? { ...(live.id ? { id: live.id } : {}), options: live.options } : undefined;
+  }
+
+  /** The levels as far as known now, without asking: `modes` for a setting whose value is one of them. */
+  efforts(agentId: string): AgentEfforts | undefined {
+    const def = this.deps.defOf(agentId);
+    if (!def) return undefined;
+    const known = this.effort(agentId);
+    if (known !== undefined) return known ? { kind: 'list', options: known.options } : { kind: 'none' };
+    if (this.asking.has(def)) return { kind: 'loading' };
+    const failed = this.known.get(def);
+    return failed?.kind === 'error' ? failed : undefined;
+  }
+
+  /** Whether opening a setting whose value is a level should ask: `shouldAsk` for the efforts. */
+  shouldAskEfforts(agentId: string): boolean {
+    const known = this.efforts(agentId);
+    return known === undefined || known.kind === 'error';
   }
 
   /** `effort`, asking when no ask has run yet — once per definition, like `learnOptions`. Never rejects. */

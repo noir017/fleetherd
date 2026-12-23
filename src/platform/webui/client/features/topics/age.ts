@@ -58,7 +58,8 @@ export function ageClock(at: number, now = new Date()): string {
   }
   const monthKey = MONTH_KEYS[d.getMonth()] ?? 'age.month0';
   const mn = tr(monthKey);
-  const day = `${getLocale() === 'zh-CN' ? mn : mn.slice(0, 3)} ${d.getDate()}`;
+  if (getLocale() === 'zh-CN') return `${d.getFullYear() === now.getFullYear() ? '' : `${d.getFullYear()}年`}${mn}${d.getDate()}日 ${hm}`;
+  const day = `${mn.slice(0, 3)} ${d.getDate()}`;
   return `${d.getFullYear() === now.getFullYear() ? day : `${day}, ${d.getFullYear()}`} ${hm}`;
 }
 

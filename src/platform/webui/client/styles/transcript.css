@@ -109,6 +109,8 @@
 .m.report{background:var(--rep);border-left:3px solid var(--rep-edge);border-radius:0 6px 6px 0;padding:9px 12px}
 .sub-k{display:inline-block;margin:0 0 6px;padding:1px 8px;border:1px solid;border-radius:9px;font-size:var(--fh-fs-2xs);line-height:1.6;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
 .m.dispatch .sub-k{color:var(--disp-tag-fg);background:var(--disp-tag-bg);border-color:var(--disp-tag-edge)}
+/* A long one, folded: as many lines as markup.ts TASK_LINES. */
+.b.cut{max-height:calc(12 * var(--fh-lh-body,1.6) * 1em);overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,black 72%,transparent);mask-image:linear-gradient(to bottom,black 72%,transparent)}
 .m.report .sub-k{color:var(--rep-tag-fg);background:var(--rep-tag-bg);border-color:var(--rep-tag-edge)}
 /* The answer to a side question (/btw): asked of a copy of the conversation and kept out of it, so
    it must not read as the next step of the reply it may land in the middle of. The same rail and

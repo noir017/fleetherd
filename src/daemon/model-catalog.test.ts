@@ -330,4 +330,25 @@ describe('ModelCatalog: the reasoning effort', () => {
     expect(await t.catalog.learnEffort('oc')).toBeUndefined();
     expect(t.created).toEqual(['models:oc→oc']);
   });
+
+  it('answers a setting whose value is a level: unknown, being asked, the list, none, or why not', async () => {
+    const t = setup({ effort: EFFORT, selector: SELECTOR, ensure: async () => {} });
+    expect(t.catalog.efforts('oc')).toBeUndefined();
+    expect(t.catalog.shouldAskEfforts('oc')).toBe(true);
+    const asking = t.catalog.ask('oc');
+    expect(t.catalog.efforts('oc')).toEqual({ kind: 'loading' });
+    expect(t.catalog.shouldAskEfforts('oc')).toBe(false);
+    await asking;
+    expect(t.catalog.efforts('oc')).toEqual({ kind: 'list', options: EFFORT.options });
+
+    const plain = setup({ selector: SELECTOR, ensure: async () => {} });
+    await plain.catalog.ask('oc');
+    expect(plain.catalog.efforts('oc')).toEqual({ kind: 'none' });
+    expect(plain.catalog.shouldAskEfforts('oc')).toBe(false);
+
+    const broken = setup({ ensure: async () => Promise.reject(new Error('host offline')) });
+    await broken.catalog.ask('oc');
+    expect(broken.catalog.efforts('oc')).toEqual({ kind: 'error', reason: 'host offline' });
+    expect(broken.catalog.shouldAskEfforts('oc')).toBe(true);
+  });
 });

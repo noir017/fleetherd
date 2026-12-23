@@ -101,6 +101,9 @@ describe('the settings screen', () => {
       'review.agent',
       'review.model',
       'locale',
+      'iterate.main.agent',
+      'iterate.worker.agent',
+      'iterate.reviewer.agent',
     ]);
   });
 
@@ -163,6 +166,9 @@ describe('the settings screen', () => {
       ['Live streaming', undefined, 'Replies'],
       ['Auto review', undefined, 'Reviews'],
       ['Review model', undefined, 'Reviews'],
+      ['Main agent', undefined, 'Iterations'],
+      ['Worker', undefined, 'Iterations'],
+      ['Reviewer', undefined, 'Iterations'],
       ['Language', undefined, 'General'],
       ['⏰ Scheduled tasks · 2 active', undefined, 'More'],
     ]);
@@ -172,6 +178,7 @@ describe('the settings screen', () => {
       'Conversations',
       'Replies',
       'Reviews',
+      'Iterations',
       'General',
       'More',
     ]);
@@ -264,7 +271,7 @@ describe('the settings screen', () => {
         ? [r.control.set]
         : r.control.kind === 'choice'
           ? r.control.options.map((o) => o.buttonId)
-          : r.control.kind === 'agent'
+          : r.control.kind === 'agent' || r.control.kind === 'fields'
             ? r.control.fields.flatMap((f) =>
                 f.control.kind === 'choice' ? f.control.options.map((o) => o.buttonId) : []
               )
@@ -288,9 +295,10 @@ describe('the settings screen', () => {
     if (view.screen?.level !== 'list') throw new Error('no list screen');
     expect(view.buttons.filter((b) => b.id.startsWith('stg:'))).toHaveLength(20);
     // Each of the 24 agents is one row now (model and permission merged), plus the default agent
-    // and the seven global rows — every row, past the chat menu's 20-button cap.
-    expect(view.screen.rows).toHaveLength(1 + 24 + 7);
-    expect(view.screen.rows.at(-1)?.buttonId).toBe(`stg:r9:${settingsRows(many).length - 1}`);
+    // the seven global rows and an iteration's three roles — every row, past the chat menu's
+    // 20-button cap.
+    expect(view.screen.rows).toHaveLength(1 + 24 + 7 + 3);
+    expect(view.screen.rows.at(-2)?.buttonId).toBe(`stg:r9:${settingsRows(many).length - 1}`);
   });
 
   it('carries the outcome of the last tap as a banner with its tone', () => {
@@ -1177,8 +1185,8 @@ describe('the voice-confirmation switch', () => {
     expect(settingsRows(cfg).some((r) => r.id === 'cleanup')).toBe(false);
     const rows = settingsRows(withVoice);
     // After the always-present rows, so every row above them keeps its menu index whether or not
-    // the feature is on (the two review rows and locale follow, last of all).
-    expect(rows.slice(-5, -3)).toMatchObject([
+    // the feature is on (the two review rows, locale and an iteration's roles follow).
+    expect(rows.slice(-8, -6)).toMatchObject([
       { id: 'voice', value: 'on', effect: 'live' },
       { id: 'cleanup', value: 'on', effect: 'live' },
     ]);
@@ -1219,6 +1227,138 @@ describe('the voice-confirmation switch', () => {
     expect(resolveSettingKey('voice.vocabulary', withVoice, voiceCtx).kind).toBe('refused');
     expect(resolveSettingKey('voice', cfg, ctx).kind).toBe('refused');
     expect(resolveSettingKey('cleanup', cfg, ctx).kind).toBe('refused');
+  });
+});
+
+describe('who does what in an iteration', () => {
+  const LEVELS = [
+    { value: 'high', name: 'High' },
+    { value: 'max', name: 'Max' },
+  ];
+  // An agent named as a role is: a row's role must never be read as that agent.
+  const roles = (iterate?: Record<string, unknown>): Config =>
+    parseConfig({
+      platforms: { tg: { type: 'telegram', token: 't' } },
+      agents: [
+        { id: 'cc', harness: 'claude' },
+        { id: 'main', harness: 'opencode' },
+      ],
+      routing: { default: 'cc' },
+      ...(iterate ? { iterate } : {}),
+    });
+  const known: SettingsContext = {
+    boundAgent: 'main',
+    models: [],
+    lists: (id) => (id === 'cc' ? { kind: 'list', options: [{ value: 'opus', name: 'Opus' }] } : undefined),
+    efforts: (id) => (id === 'cc' ? { kind: 'list', options: LEVELS } : undefined),
+  };
+  const at = (key: string, c: Config): SettingRow => {
+    const resolved = resolveSettingKey(key, c, known);
+    if (resolved.kind !== 'row') throw new Error(`${key} did not resolve to a row: ${resolved.kind}`);
+    return resolved.row;
+  };
+  const listScreen = (c: Config, locale?: 'zh-CN') => {
+    const rows = settingsRows(c, undefined, undefined, locale);
+    const view = buildSettingsMenu({
+      reqId: 'r1',
+      rows,
+      screen: { cfg: c, options: (r) => settingOptions(r, c, known, locale), here: 'main', ...(locale ? { locale } : {}) },
+    });
+    if (view.screen?.level !== 'list') throw new Error('no list screen');
+    return { rows, choices: view.choices ?? [], screen: view.screen };
+  };
+
+  it('draws a role as one row of three, its model and effort without a control until it has an agent', () => {
+    const { screen } = listScreen(roles({ worker: { agent: 'cc', effort: 'max' } }));
+    const [main, worker] = screen.rows.filter((r) => r.group === 'Iterations');
+    if (main?.control.kind !== 'fields' || worker?.control.kind !== 'fields') throw new Error('not rows of fields');
+    expect(main.control.fields.map((f) => [f.label, f.value, f.control.kind])).toEqual([
+      ['Agent', 'Default agent (cc)', 'choice'],
+      ['Model', 'as set for the agent', 'fixed'],
+      ['Thinking effort', 'as set for the agent', 'fixed'],
+    ]);
+    expect(worker.control.fields.map((f) => [f.label, f.value, f.control.kind, f.unset])).toEqual([
+      ['Agent', 'cc · claude', 'choice', undefined],
+      ['Model', 'as set for the agent', 'list', true],
+      ['Thinking effort', 'max', 'list', undefined],
+    ]);
+    // The row is a role: not the agent called `main`, which is the one answering here.
+    expect(main).not.toHaveProperty('here');
+    expect(main).not.toHaveProperty('targetKind');
+    expect(screen.groups.find((g) => g.name === 'Iterations')?.note).toMatch(/project’s machine/);
+  });
+
+  it('offers the default agent and every agent, each option writing the role it stands under', () => {
+    const { screen, rows, choices } = listScreen(roles({ worker: { agent: 'main' } }));
+    const worker = screen.rows.find((r) => r.label === 'Worker')!;
+    if (worker.control.kind !== 'fields') throw new Error('not a row of fields');
+    const agent = worker.control.fields[0]!.control;
+    if (agent.kind !== 'choice') throw new Error('not a choice');
+    expect(agent.options.map((o) => [o.label, o.current])).toEqual([
+      ['Default agent (cc)', false],
+      ['cc · claude', false],
+      ['main · opencode', true],
+    ]);
+    const writes = agent.options.map((o) => choices[Number(o.buttonId.split(':').at(-1))]!);
+    expect(writes.map((c) => [settingKeyOf(rows[c.row]!), c.raw])).toEqual([
+      ['iterate.worker.agent', '-'],
+      ['iterate.worker.agent', 'cc'],
+      ['iterate.worker.agent', 'main'],
+    ]);
+  });
+
+  it('takes the config path as the key, and says to choose an agent before its model', () => {
+    const c = roles({ worker: { agent: 'cc' } });
+    expect(settingLocation(at('iterate.worker.model', c))).toEqual({ kind: 'path', path: ['iterate', 'worker', 'model'] });
+    expect(at('iterate.reviewer', c)).toMatchObject({ id: 'iterate.agent', target: 'reviewer' });
+    const early = resolveSettingKey('iterate.main.model', c, known);
+    expect(early).toMatchObject({ kind: 'refused', text: expect.stringContaining('/setting iterate.main.agent') });
+    for (const key of ['iterate', 'iterate.boss.agent', 'iterate.main.cwd']) {
+      expect(resolveSettingKey(key, c, known), key).toMatchObject({ kind: 'refused', text: expect.stringContaining('`reviewer`') });
+    }
+  });
+
+  it('says a new agent clears the model and effort chosen for the old one, and only then', () => {
+    const c = roles({ worker: { agent: 'cc', model: 'opus' }, reviewer: { agent: 'cc' } });
+    const parsed = parseSettingValue(at('iterate.worker.agent', c), 'main', c, known);
+    expect(parsed).toMatchObject({ kind: 'value', value: 'main', note: expect.stringContaining('were for cc') });
+    expect(parseSettingValue(at('iterate.worker.agent', c), '-', c, known)).toMatchObject({ value: undefined, note: expect.any(String) });
+    expect(parseSettingValue(at('iterate.worker.agent', c), 'cc', c, known)).not.toHaveProperty('note');
+    expect(parseSettingValue(at('iterate.reviewer.agent', c), 'main', c, known)).not.toHaveProperty('note');
+    expect(parseSettingValue(at('iterate.worker.agent', c), 'nope', c, known)).toMatchObject({ kind: 'invalid' });
+  });
+
+  it('lists the levels of the role\'s agent, and takes one that is not listed, saying so', () => {
+    const c = roles({ worker: { agent: 'cc', model: 'opus', effort: 'max' }, reviewer: { agent: 'main' } });
+    const effort = at('iterate.worker.effort', c);
+    expect(settingOptions(effort, c, known).map((o) => o.raw)).toEqual(['high', 'max', '-']);
+    expect(settingCurrentRaw(effort)).toBe('max');
+    expect(settingTypedOnlyHint(effort, c, known)).toMatch(/levels of cc’s own model/);
+    expect(parseSettingValue(effort, 'High', c, known)).toEqual({ kind: 'value', value: 'high', display: 'high' });
+    expect(parseSettingValue(effort, 'ultra', c, known)).toMatchObject({ value: 'ultra', note: expect.stringContaining('depend on the model') });
+    expect(parseSettingValue(effort, '-', c, known)).toMatchObject({ value: undefined });
+    const cold = at('iterate.reviewer.effort', c);
+    expect(settingOptions(cold, c, known)).toEqual([]);
+    expect(settingTypedOnlyHint(cold, c, known)).toMatch(/type one/);
+    const view = buildSettingValueMenu({ reqId: 'r1', row: cold, options: [], page: 0, screen: { cfg: c } });
+    if (view.screen?.level !== 'values') throw new Error('no value screen');
+    expect(view.screen.typed?.placeholder).toBe('Or type a level');
+    expect(view.screen.head).toMatchObject({ target: 'main', targetKind: 'OpenCode', effect: expect.stringContaining('an iteration starts') });
+  });
+
+  it('keeps a role on an agent that is gone, and says so', () => {
+    const { screen } = listScreen(roles({ main: { agent: 'gone@box' } }));
+    const main = screen.rows.find((r) => r.label === 'Main agent')!;
+    if (main.control.kind !== 'fields') throw new Error('not a row of fields');
+    expect(main.control.fields[0]).toMatchObject({ value: 'gone@box', valueNote: 'no agent has this id now' });
+  });
+
+  it('reads in Chinese too', () => {
+    const { screen } = listScreen(roles(), 'zh-CN');
+    const rows = screen.rows.filter((r) => r.group === '迭代');
+    expect(rows.map((r) => r.label)).toEqual(['主 agent', '干活的 agent', '验收的 agent']);
+    if (rows[0]?.control.kind !== 'fields') throw new Error('not a row of fields');
+    expect(rows[0].control.fields.map((f) => f.label)).toEqual(['Agent', '模型', '思考强度']);
   });
 });
 

@@ -268,6 +268,12 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   goalEl.setAttribute('role', 'button');
   goalEl.setAttribute('aria-expanded', 'false');
 
+  const iterateEl = el(doc, 'div', 'wb-topic-iterate');
+  assignIdIfAbsent(doc, iterateEl, 'iterate-strip');
+  iterateEl.hidden = true;
+  iterateEl.setAttribute('role', 'group');
+  iterateEl.setAttribute('aria-label', tr('iter.title'));
+
   const statusRowEl = el(doc, 'div', 'wb-topic-status-row');
   const statusEl = el(doc, 'div', 'wb-topic-status status');
   assignIdIfAbsent(doc, statusEl, 'status');
@@ -296,6 +302,7 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
   barEl.append(
     pendingQueueEl,
     machineNoteEl,
+    iterateEl,
     goalEl,
     planEl,
     subagentTrayEl,
@@ -320,6 +327,7 @@ export function buildTopicEditorDom(doc: Document, icons: TopicEditorIcons): Top
     pendingQueueEl,
     machineNoteEl,
     subagentTrayEl,
+    iterateEl,
     goalEl,
     planEl,
     statusRowEl,

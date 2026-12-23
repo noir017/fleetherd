@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { MAX_READ_BYTES, readableKind, renderReading } from './reading.js';
+import { readableKind } from './file-kinds.js';
+import { MAX_READ_BYTES, renderReading } from './reading.js';
 
 describe('readableKind', () => {
   it.each([

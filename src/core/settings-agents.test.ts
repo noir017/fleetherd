@@ -74,6 +74,9 @@ describe('the Agents group', () => {
       ['Live streaming', undefined, 'Replies'],
       ['Auto review', undefined, 'Reviews'],
       ['Review model', undefined, 'Reviews'],
+      ['Main agent', undefined, 'Iterations'],
+      ['Worker', undefined, 'Iterations'],
+      ['Reviewer', undefined, 'Iterations'],
       ['Language', undefined, 'General'],
     ]);
     // The model rows' order, which is config order, is the agent rows' order too.

@@ -43,6 +43,8 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `conversation.ts` | Conversation identity: `ConversationRef` / `ConversationAddress`, the key function, the address parser, and the platform-qualified target (`tg:586/8068`) `--channel` accepts |
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
+| `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, what an agent hands in, every message and rule of the loop |
+| `named-docs.ts` | Which documents a project's agents are sent to by what their rule files say: by path, name, a list in braces, a pattern or a directory |
 | `schedule-card.ts` | The card a task's change posts: built once as data (`taskCard`), said as chat text (`cardText`) or handed whole to a platform that draws it |
 | `schedule-menu.ts` | `/setting` → ⏰ Scheduled tasks: the list, one task, the delete confirmation, their button ids |
 | `inbound-gate.ts` | "Should we respond to this message?" — a pure decision tree |
@@ -221,6 +223,35 @@ which task and where without it.
 
 `schedule-menu.ts` is the `/setting` → ⏰ task menu: list, one task, the delete confirmation,
 and the append-only `sca:` action indices (a posted menu's buttons carry them).
+
+## `iterate.ts`
+
+The iteration loop (daemon README, *Iterations*) without the daemon. `reduce(state, event, now)` returns
+the next state, the records for the log and what to say, and is the only thing that changes a state.
+`stepOf(state, facts, now)` names the one thing that is due, or what is being waited for and until when.
+The facts are the few that are not in the state: who is busy, whether the machine is away, a quota.
+
+- **What is stored is what should happen, never what is going on.** A message that is owed is
+  `turn: { sent: false }` and an effect has no entry of its own, so a restart needs no recovery: the same
+  state gives the same step. At worst a message goes out twice, and each that begins a piece of work
+  clears its conversation first.
+- **`gen` moves whenever what is due changes.** An effect answers with the one it was started under, so a
+  merge that was called off half-way cannot land on the next job.
+- **The loop never waits for the person** except in a pause. A question goes on the page and the next
+  round begins; a finished job goes on the shelf, and from twenty there only documentation, which lands by
+  itself, is asked for.
+- **The command and a block at the end of a reply are one format** (`parseHandIn`, `handInBlock`,
+  `refusalOf`), so an agent that can run nothing takes part all the same. What stands beside the fence
+  may not arrive (Gemini's page drops it), so the command's words are asked for inside the block, and one
+  that begins with a part's name is known by that.
+- **Documentation is told by where a file stands, and in doubt it is not** (`docsOnly`): it goes in without
+  the person, and Markdown is also what agents are run by. The project's own rule files say which
+  documents those are (`AgentRules`, read by `iterate-git.ts` from the merged result, understood by
+  `named-docs.ts`). A directory or a pattern there stands for all it covers, but the documentation as a
+  whole (`docs/`, a translation's directory, `docs/*.md`) only in a sentence that says to read or follow
+  it: this repository's own AGENTS.md says that `docs/` is for users, and is the test for that.
+- **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
+  wording is a change of behaviour: run those again first.
 
 ## `stream-buffer.ts`
 
@@ -788,6 +819,8 @@ The editable set is deliberately narrow (`model` expands to one row per configur
 | `cleanup` | `voice.cleanup` | `on` / `off` | **now** — read when each voice note's transcription starts. A row only where a `voice:` block exists |
 | `review.agent` | `review.agent` | `off`, or a configured `agy` agent id | **now** — `ReviewService.reviewer()` re-reads it at the start of every sweep (within a minute) |
 | `review.model` | `review.model` | the reviewer's reported list, any name, or `-` to follow its own | **now** — read before each review |
+| `iterate.<role>.agent` | `iterate.<role>.agent` | a configured agent id, or `-` for the default agent | **the role's next conversation** — `resolveRole` reads it when one starts. A new agent takes the model and effort with it |
+| `iterate.<role>.model`, `.effort` | the same path | the agent's reported models or levels, any name, or `-` to clear | the same. A row only once the role has an agent |
 
 `scope` is the one that is written but not applied, and that is the interesting decision.
 The scope decides how `conversationKey` is computed, so changing it live would silently
@@ -819,7 +852,8 @@ change lands where that is not "now", and the control it is changed with (`setti
 switch, choice, or a screen of its own). Rows for the same agent are merged into one row whose
 control is `agent`, with a `SettingsScreenField` per setting — the agent's model and permission
 level today — and the fields keep the `stg:` ids their own rows had, so a tap opens the same
-value screen it did before. Those are presentation, but they are decided here with the
+value screen it did before. An iteration's role is a row of the same kind, control `fields`: its
+`target` is the role and never an agent (`iterateSetting`), since an agent may be called `main`. Those are presentation, but they are decided here with the
 rest of the table so a new setting cannot compile without them. A switch or a choice posts
 `sts:<reqId>:<n>`, an index into the `choices` the list was drawn with, which the daemon freezes
 with the menu exactly as it freezes `stv:` options. A chat platform never builds any of it.

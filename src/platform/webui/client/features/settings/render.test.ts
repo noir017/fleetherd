@@ -81,6 +81,49 @@ describe('features/settings/render', () => {
     expect(sel).toContain('<option value="" selected disabled>custom-90m</option>');
   });
 
+  it('draws a row of several settings side by side, one that cannot be set yet as its value alone', () => {
+    const html = renderSettingsScreen(
+      webMsg('m1', {
+        level: 'list',
+        groups: [{ name: 'Iterations' }],
+        rows: [
+          {
+            group: 'Iterations',
+            label: 'Worker',
+            hint: 'Does the job',
+            buttonId: 'stg:r:7',
+            control: {
+              kind: 'fields',
+              fields: [
+                {
+                  label: 'Agent',
+                  buttonId: 'stg:r:7',
+                  value: 'cc · claude',
+                  control: {
+                    kind: 'choice',
+                    options: [
+                      { buttonId: 'sts:r:0', label: 'Default agent (cc)', current: false },
+                      { buttonId: 'sts:r:1', label: 'cc · claude', current: true },
+                    ],
+                  },
+                },
+                { label: 'Model', buttonId: 'stg:r:8', value: 'opus', control: { kind: 'list' } },
+                { label: 'Thinking effort', buttonId: 'stg:r:7', value: 'as set for the agent', unset: true, control: { kind: 'fixed' } },
+              ],
+            },
+          },
+        ],
+      }),
+      baseCtx(),
+    );
+    expect(html).toContain('<div class="set-item set-multi" role="group" aria-label="Worker">');
+    expect(html).toContain('data-fk="r0f0" aria-label="Worker \u00b7 Agent"');
+    expect(html).toContain('<option value="sts:r:1" selected>cc \u00b7 claude</option>');
+    expect(html).toContain('data-fk="r0f1" data-btn="stg:r:8"');
+    expect(html).toContain('<span class="ag-fixed unset" title="as set for the agent">as set for the agent</span>');
+    expect(html).not.toContain('ag-card');
+  });
+
   it('renders list screen with groups, plain controls, agent cards by place, and orphan instructions', () => {
     const screen: SettingsScreen = {
       level: 'list',

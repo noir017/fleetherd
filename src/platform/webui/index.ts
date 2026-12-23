@@ -37,7 +37,7 @@ import { BookmarkStore } from './bookmarks.js';
 import { loadPlugins } from './plugins/loader.js';
 import { PluginHostManager } from './plugins/host.js';
 import type { WebMessage } from './protocol.js';
-import { readableKind } from './reading.js';
+import { readableKind } from './file-kinds.js';
 import {
   CHANNEL,
   inlineImageType,
@@ -809,6 +809,7 @@ function buildTopicTree(room: WebRoom): TopicTree {
         ? room.childrenOf(address.thread).map((thread) => ({ channel: CHANNEL, thread }))
         : [],
     hasThread: (address) => hasTopic(room.topics, address),
+    removeThread: (address) => hasTopic(room.topics, address) && room.deleteTopic(address.thread!),
     forkThread: async (source, opts) => {
       const topic = source.channel === CHANNEL && source.thread ? room.forkTopic(source.thread, opts.turn) : undefined;
       if (!topic) throw new Error('the topic to fork is gone');
@@ -848,6 +849,7 @@ function buildWorkbenchHost(room: WebRoom): WorkbenchHost {
     useGitPanel: (panel) => room.useGitPanel(panel),
     useScheduleLookup: (lookup) => room.useScheduleLookup(lookup),
     useSchedulePanel: (panel) => room.useSchedulePanel(panel),
+    useIteratePanel: (panel) => room.useIteratePanel(panel),
     useSkillsPanel: (panel) => room.useSkillsPanel(panel),
     useReviewPanel: (panel) => room.useReviewPanel(panel),
     useHistoryPanel: (panel) => room.useHistoryPanel(panel),

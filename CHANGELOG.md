@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Iterations: point three agents at a project and it keeps getting better, job by job.** The main
+  agent finds what is most worth doing and writes it up, a second does it in a copy of the project, and
+  a third uses the result like a user would and leaves a recording, screenshots or command output as
+  proof; without proof a job does not pass. The gateway wakes them, clears their conversations between
+  jobs, and merges. Documentation goes in by itself, except what agents go by, such as `AGENTS.md` and
+  the pages it names; that and the rest waits for your **Accept**. You steer it by writing in its topic
+  or editing one page. It sums up once a day, and notifies you only when it has a question or cannot go
+  on. **Iterations** on the web UI's right activity bar; which agents take the three parts is on the
+  settings page and in `iterate:` in config.yaml. Pressing Start is the yes for those three agents, so
+  their jobs start without a card each. They run as the same user as your other agents, so read
+  [what it does not stop](docs/iterations.md#what-it-does-not-stop) before giving it a project.
+- **`fleetherd iterate list` and `iterate show`** tell any agent how the iterations stand. The rest of
+  `iterate` is how the three agents hand in their part; no command sets up, starts or changes one.
+
 ## [3.108.0] - 2026-12-23
 
 ### Changed

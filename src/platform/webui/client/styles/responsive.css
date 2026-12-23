@@ -144,6 +144,8 @@
   .set-item.sw{grid-template-columns:minmax(0,1fr) auto}
   .set-item>.set-ctl{justify-self:stretch}
   .set-item.sw>.set-ctl{justify-self:end}
+  .set-fields{grid-template-columns:minmax(0,1fr)}
+  .set-fields>.ag-field{grid-template-columns:72px minmax(0,1fr);align-items:center}
   /* An open card puts each label above its control, which then has the card's whole width. */
   .ag-top{min-height:56px;padding:10px 12px}
   .ag-field{grid-template-columns:minmax(0,1fr);row-gap:6px}

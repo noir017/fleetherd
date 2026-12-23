@@ -1,5 +1,19 @@
 import type { ConversationAddress, ConversationRef } from '../core/conversation.js';
 import type {
+  EvidenceFile,
+  IterateAsk,
+  IterateRecord,
+  IterateSettings,
+  IterateStatus,
+  PauseWhy,
+  Phase,
+  Role,
+  RoleChoice,
+  RoleDefault,
+  ShelfState,
+  WaitWhy,
+} from '../core/iterate.js';
+import type {
   AgentCatalog,
   AgentStatus,
   BackgroundTaskOutput,
@@ -816,6 +830,140 @@ export interface InstructionsPanel {
   write(target: InstructionsTarget, text: string, expect: FilesPanelExpect): Promise<InstructionsWriteResult>;
 }
 
+// ── Iterations (`core/iterate.ts`, `daemon/iterate-panel.ts`) ──
+
+/** A question on the topic row: a suggested direction is read on the iteration's page. */
+export type IteratePanelAsk = Omit<IterateAsk, 'direction'> & { direction?: true };
+
+/** One iteration as the list, the topic list and the strip over the composer draw it. Codes and times, no sentences: the page says them in its own language. */
+export interface IteratePanelRow {
+  id: string;
+  name: string;
+  /** `host` is absent for the gateway's own machine. */
+  project: { host?: string; dir: string; branch: string };
+  status: IterateStatus;
+  /** Topic ids; one is absent until it is opened, and once it was deleted. */
+  topics: Partial<Record<Role, string>>;
+  round: number;
+  phase: Phase;
+  /** Why nothing moves, and until when. `turn` is an agent at work: `role` says whose. */
+  wait?: { why: WaitWhy; role?: Role; until?: number };
+  pause?: { why: PauseWhy; note?: string; at: number };
+  item?: { n: number; title: string; sentBack: number; since: number };
+  /** Finished jobs waiting for the person. */
+  waiting: number;
+  /** The main agent's last answer to something the person said; its other turns are nobody's to read. */
+  answered?: { at: number; line: string; failed?: true };
+  asks: IteratePanelAsk[];
+}
+
+/** What a topic is to an iteration, on its row (`Topic.iterate`). `row` is on the main topic's only. */
+export interface IterateMark {
+  id: string;
+  role: Role;
+  row?: IteratePanelRow;
+}
+
+/** The status page as it is on the project's machine now, or the copy last read when that cannot be asked. */
+export type IteratePanelPage =
+  | { ok: true; text: string; mtimeMs?: number; size?: number; sha256?: string; missing?: true }
+  | { ok: false; error: string; text?: string; at?: number };
+
+/** A finished job, waiting for the person or on its way in. */
+export interface IteratePanelItem {
+  n: number;
+  title: string;
+  what: string;
+  evidence: string;
+  done: string;
+  verify: string;
+  state: ShelfState;
+  note?: string;
+  /** The checking agent's words, and what it left as proof. */
+  reason: string;
+  files: EvidenceFile[];
+  commit: string;
+  base: string;
+  changed: string[];
+  sentBack: number;
+  oldFailures?: string[];
+  doneAt: number;
+}
+
+export interface IteratePanelDetail {
+  row: IteratePanelRow;
+  direction: { text: string; version: number; at: number; by: 'person' | 'main' };
+  page: IteratePanelPage;
+  settings: IterateSettings;
+  /** `now` is who the role would go to at this moment; `problem` why nobody. */
+  roles: Record<Role, { choice: RoleChoice; now?: RoleDefault; problem?: string }>;
+  shelf: IteratePanelItem[];
+  asks: IterateAsk[];
+  recent: IterateRecord[];
+  createdAt: number;
+}
+
+export interface IteratePanelForm {
+  /** `asks`: its permission level puts requests to a person. The agent may allow them by itself, which is not known here. */
+  agents: Array<{ id: string; host?: string; asks?: true }>;
+  defaults: Record<Role, RoleDefault>;
+  settings: IterateSettings;
+}
+
+export interface IteratePanelNew {
+  name?: string;
+  /** Absent for the gateway's own machine. */
+  host?: string;
+  /** Any directory in the repository, absolute on that machine. */
+  dir: string;
+  roles?: Partial<Record<Role, RoleChoice>>;
+  settings?: Partial<IterateSettings>;
+  /** Left out, the main agent drafts it. */
+  direction?: string;
+}
+
+export interface IteratePanelEdit {
+  name?: string;
+  roles?: Partial<Record<Role, RoleChoice>>;
+  settings?: Partial<IterateSettings>;
+}
+
+export type IteratePanelOp =
+  | { op: 'start' | 'pause' | 'resume' | 'go' | 'clear' | 'end' }
+  | { op: 'skip'; reason?: string }
+  | { op: 'accept'; items: number[] }
+  | { op: 'refuse'; item: number; reason: string }
+  /** `version` is the one the person edited; a newer one is a conflict. */
+  | { op: 'direction'; text: string; version: number }
+  | { op: 'dismiss'; ask: number; agree: boolean }
+  /** `waiting` lists the unaccepted jobs the person was shown; any other list is a conflict. */
+  | { op: 'delete'; waiting: number[] };
+
+export type IteratePanelError = { ok: false; error: string; conflict?: true };
+export type IteratePanelResult = { ok: true; detail: IteratePanelDetail } | IteratePanelError;
+export type IteratePanelPageResult = { ok: true; page: IteratePanelPage } | IteratePanelError;
+
+/** Every write here is a person's: no reverse command reaches one (security invariant 6). */
+export interface IteratePanel {
+  /** `problems` names state files that could not be read. */
+  list(): { rows: IteratePanelRow[]; problems: string[] };
+  detail(id: string): Promise<IteratePanelDetail | undefined>;
+  form(): IteratePanelForm;
+  create(input: IteratePanelNew): Promise<IteratePanelResult>;
+  edit(id: string, change: IteratePanelEdit): Promise<IteratePanelResult>;
+  /** `left` says what of a deleted one could not be deleted, and where it is. */
+  op(id: string, op: IteratePanelOp): Promise<IteratePanelResult | { ok: true; deleted: true; left?: string }>;
+  /** The one file a page may write here, at a place the daemon names; `expect` as the file window's (security invariant 9). */
+  writePage(id: string, text: string, expect: FilesPanelExpect): Promise<IteratePanelPageResult>;
+  /** Older records than `before` (a record's key), newest first. */
+  records(id: string, before?: string): { records: IterateRecord[]; more: boolean };
+  /** Where on the gateway an evidence file is; `file` as an `EvidenceFile` names it. */
+  evidence(id: string, file: string): Promise<{ path: string; name: string; size: number } | undefined>;
+  markOf(ref: ConversationRef): IterateMark | undefined;
+  /** Something a topic row or the list shows has changed. */
+  onChange(listener: () => void): () => void;
+}
+
 export type TopicSetupResult = { ok: true; agent: string; cwd: string } | { ok: false; error: string };
 export type WorkdirBrowseResult = { ok: true; screen: WorkdirScreen } | { ok: false; error: string };
 export type WorkdirCreateResult = { ok: true; path: string; screen: WorkdirScreen } | { ok: false; error: string };
@@ -831,6 +979,8 @@ export interface TopicTree {
   childrenOf: (address: ConversationAddress) => ConversationAddress[];
   /** Whether the lane still exists. When `adapter.topics` is absent, the daemon assumes the lane is still there. */
   hasThread: (address: ConversationAddress) => boolean;
+  /** Deletes the lane as its × does. Only for a person's own "delete" of what opened it. */
+  removeThread?: (address: ConversationAddress) => boolean;
   forkThread: (
     source: ConversationAddress,
     opts: { turn?: number }
@@ -885,6 +1035,7 @@ export interface WorkbenchHost {
   useGitPanel: (panel: GitPanel) => void;
   useScheduleLookup: (lookup: (ref: ConversationRef) => boolean) => void;
   useSchedulePanel: (panel: SchedulePanel) => void;
+  useIteratePanel?: (panel: IteratePanel) => void;
   useSkillsPanel: (panel: SkillsPanel) => void;
   /** No write of its own: never runs or edits reviews; only dismisses pending suggestions (`reviews.json`) or reverts applied skill changes via `skills-store` (security invariant 8). */
   useReviewPanel: (panel: ReviewPanel) => void;

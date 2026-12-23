@@ -2,6 +2,7 @@ import { combineDisposables, type Disposable } from '../base/lifecycle.js';
 import type { ChangesPluginDeps } from '../features/changes/types.js';
 import type { FilesPluginDeps } from '../features/files/types.js';
 import type { HistoryPluginDeps } from '../features/history/helpers.js';
+import type { IteratePluginDeps } from '../features/iterate/types.js';
 import { createNotificationsPlugin, type NotificationsPluginDeps } from '../features/notifications/index.js';
 import type { PalettePluginDeps } from '../features/palette/types.js';
 import type { ReaderPluginDeps } from '../features/reader/plugin.js';
@@ -20,6 +21,7 @@ import {
   createLazyChangesPlugin,
   createLazyFilesPlugin,
   createLazyHistoryPlugin,
+  createLazyIteratePlugin,
   createLazyPalettePlugin,
   createLazyReaderPlugin,
   createLazyReviewsPlugin,
@@ -35,6 +37,7 @@ export const BUILTIN_PLUGIN_IDS = [
   'topic',
   'history',
   'schedules',
+  'iterate',
   'reviews',
   'skills',
   'notifications',
@@ -62,6 +65,7 @@ export interface BuiltinPluginsDeps {
   readonly topic?: TopicPluginDeps;
   readonly history?: HistoryPluginDeps;
   readonly schedules?: SchedulesPluginDeps;
+  readonly iterate?: IteratePluginDeps;
   readonly reviews?: ReviewsPluginDeps;
   readonly skills?: SkillsPluginDeps;
   readonly notifications?: NotificationsPluginDeps;
@@ -84,6 +88,7 @@ export function createDefaultBuiltinPluginFactories(
     topic: () => createTopicPlugin(deps.topic),
     history: () => createLazyHistoryPlugin(loader, deps.history),
     schedules: () => createLazySchedulesPlugin(loader, deps.schedules),
+    iterate: () => createLazyIteratePlugin(loader, deps.iterate),
     reviews: () => createLazyReviewsPlugin(loader, deps.reviews),
     skills: () => createLazySkillsPlugin(loader, deps.skills),
     notifications: () => createNotificationsPlugin(deps.notifications),

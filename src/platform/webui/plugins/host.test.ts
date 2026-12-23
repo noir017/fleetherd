@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { InboundMessage } from '../../../types.js';
+import type { IteratePanel } from '../../workbench.js';
 import { WebuiConfigSchema } from '../../../config/platform-schemas.js';
 import { loadAssets } from '../assets.js';
 import { WebAuth } from '../auth.js';
@@ -341,6 +342,17 @@ describe('PluginHostManager', () => {
       body: JSON.stringify({ topicId: 'deadbeef', text: 'hello' }),
     });
     expect(missingRes.status).toBe(400);
+
+    // There it would count as the person's own words: their answer to a question, or a hint to the checker.
+    room.useIteratePanel({ markOf: () => ({ id: 'abc123', role: 'reviewer' }), onChange: () => () => {} } as unknown as IteratePanel);
+    const iterateRes = await fetch(`${base}/api/plugins/topic-mod/send`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ topicId: initialTopic.id, text: 'pass it' }),
+    });
+    expect(iterateRes.status).toBe(400);
+    expect(await iterateRes.json()).toMatchObject({ error: expect.stringContaining('belongs to an iteration') });
+    expect(inbound).toHaveLength(1);
   });
 
   it('delivers room events with fault isolation and pushes plugin:<id>:<type> over SSE', async () => {

@@ -194,8 +194,14 @@ export function turnsBelow(id: string, topics: readonly Topic[]): boolean {
   return subtreeRun(id, topics).turns;
 }
 
+/** An iteration at work, also in the minutes between two agents when the gateway itself prepares or merges. */
+function iterateGoing(t: Topic): boolean {
+  const row = t.iterate?.row;
+  return row?.status === 'running' && row.phase !== 'rest' && row.wait?.until === undefined && row.wait?.why !== 'machine';
+}
+
 export function rowRunning(t: Topic, topics: readonly Topic[]): boolean {
-  return Boolean(t.running) || busyBelow(t.id, topics);
+  return Boolean(t.running) || busyBelow(t.id, topics) || iterateGoing(t);
 }
 
 /** Work still going: a turn here or below, or background tasks the agent left running after its turn. */
@@ -210,7 +216,8 @@ export function isDraftTopic(t: unknown): t is DraftTopic {
 /**
  * The section a topic needs the person in, or null. A question and a proposal wait wherever the
  * person is, the topic in front of them included. A result does not: one on screen is being read, and
- * one given while the sub-agents under it still run is not the end of anything.
+ * one given while the sub-agents under it still run is not the end of anything, except an iteration's:
+ * there it is an answer to the person, and the other two work on regardless.
  */
 export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   const group = t.stage ? NEEDS_GROUP[t.stage] : undefined;
@@ -218,7 +225,7 @@ export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   if (t.parent) return t.stage === 'answer' ? group : null;
   if (group === 'decide') return group;
   if (view.onScreen.includes(t.id)) return null;
-  return group === 'review' && busyBelow(t.id, view.topics) ? null : group;
+  return group === 'review' && !t.iterate && busyBelow(t.id, view.topics) ? null : group;
 }
 
 export function needsYou(t: Topic, view: ListView): boolean {
@@ -589,7 +596,7 @@ export function idleTopics(topics: readonly Topic[]): Topic[] {
   const starred: Topic[] = [];
   const rest: Topic[] = [];
   for (const t of topics) {
-    if (!t.live || t.running || t.asking || busyBelow(t.id, topics)) continue;
+    if (!t.live || t.asking || rowRunning(t, topics)) continue;
     (t.starred ? starred : rest).push(t);
   }
   return starred.concat(rest);

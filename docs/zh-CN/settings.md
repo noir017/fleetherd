@@ -19,6 +19,7 @@
 | 整理语音识别结果 | `voice.cleanup` | `on`、`off`（默认 `on`；仅在配了 `voice:` 时出现） | 立即 —— 下一条语音生效 |
 | 自动复盘 | `review.agent` | `off`，或某个智能体的 id | 立即 —— 下一轮扫描，一分钟内 |
 | 复盘模型 | `review.model` | 复盘者上报的模型、任意名字，或 `-` 跟随复盘者自己的模型 | 立即 —— 下一次复盘 |
+| [迭代](iterations.md)里谁做什么 | `iterate.main`、`iterate.worker`、`iterate.reviewer`，各有 `agent`、`model`、`effort` | 任一已配置的 agent id，该智能体的模型和思考强度，任意名字，或 `-` 清空 | 迭代下一次给那个角色开新对话时 |
 | 语言 | `locale` | `en`、`zh-CN` | 立即 |
 
 ```
@@ -27,6 +28,7 @@
 /setting idle 4h               →  直接设，所有平台都能用
 /setting model.cc opus         →  某个智能体开新会话时用的模型
 /setting permissions.cx ask    →  智能体不经你同意能做多少事
+/setting iterate.worker.agent cx   →  迭代里由谁干活
 ```
 
 在既能发按钮、又能改按钮的平台（Discord、Telegram、Slack、飞书），单独发
@@ -36,7 +38,7 @@
 
 Web UI 里 `/setting` 是一个设置页：话题列表底部 ⚙ 菜单里的 **All settings** 打开
 它，直接输入 `/setting` 也一样。页面是一列分组 —— Agents、Sub-agents、Conversations、
-Replies、Voice、Reviews、General —— 每一行用适合它的控件就地修改：
+Replies、Voice、Reviews、Iterations、General —— 每一行用适合它的控件就地修改：
 
 - **开关类**（确认子代理开跑、流式输出、两个语音开关）是开关，点一下就写入；
 - **短列表**是分段按钮（空闲回收：off、15m、1h、4h、12h）或下拉框（默认智能体、
@@ -85,6 +87,12 @@ harness 默认。
 会按 config.yaml 和各主机 pod.yaml 里实际声明的智能体核对，而不只看运行中的配置——`/reload`
 失败后残留的旧行会被拒绝，不会写进一份下次启动加载不了的文件。详见
 [自动复盘](skills.md#自动复盘)。
+
+**迭代**一组里，[迭代](iterations.md)的三个 agent 各占一行：主 agent、干活的、验收的，每行并排放着
+agent、模型和思考强度。所有「跟随默认」的迭代都用这里选的。没选 agent 的角色用默认智能体；选了
+agent 才能另设模型和思考强度，换 agent 时这两项会清掉，因为它们是给原来那个选的。列出来的思考强度是
+该智能体自己的模型有的几档，和模型列表一起问来的，别的可以直接输入。键名和 config.yaml 里一样：
+`/setting iterate.reviewer.effort high`。
 
 每条回执都会说清**这次改动什么时候生效**，因为它们并不一样：会话粒度只写文件、
 重启后才应用 —— 在会话还开着的时候换掉「什么算一个会话」，会悄悄把所有现存会话

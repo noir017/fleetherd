@@ -1,0 +1,345 @@
+import type { IterateSettings, Role, RoleChoice } from '../../../../../core/iterate.js';
+import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew } from '../../../../workbench.js';
+import { html, nothing, type TemplateResult } from '../../base/html.js';
+import type { FhDropdownElement } from '../../components/index.js';
+import { t as tr, type MessageKey } from '../../i18n/index.js';
+import type { AgentModelChoices } from '../../services/agent-models.js';
+
+/** What the form holds: strings as they are typed, `agent` empty for a role that follows the default. */
+export interface IterateFormValues {
+  readonly host: string;
+  readonly dir: string;
+  readonly name: string;
+  readonly direction: string;
+  readonly roles: Readonly<Record<Role, { readonly agent: string; readonly model: string; readonly effort: string }>>;
+  readonly merge: IterateSettings['merge'];
+  readonly quotaFloor: string;
+  readonly cardAt: string;
+  readonly checks: string;
+  readonly setup: string;
+}
+
+// Types only from core/iterate.ts: its values would bring the config, and node's modules, into the page.
+const ROLES: readonly Role[] = ['main', 'worker', 'reviewer'];
+export const LOCAL = '';
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+const roleValues = (choice: RoleChoice): IterateFormValues['roles'][Role] =>
+  choice.follow ? { agent: '', model: '', effort: '' } : { agent: choice.agent, model: choice.model ?? '', effort: choice.effort ?? '' };
+
+const settingValues = (s: IterateSettings): Pick<IterateFormValues, 'merge' | 'quotaFloor' | 'cardAt' | 'checks' | 'setup'> => ({
+  merge: s.merge,
+  quotaFloor: String(s.quotaFloor),
+  cardAt: s.cardAt,
+  checks: s.checks.join('\n'),
+  setup: s.setup ?? '',
+});
+
+/** A new iteration's form, on the machine the main agent's default runs on. */
+export function newValues(form: IteratePanelForm): IterateFormValues {
+  const follow: RoleChoice = { follow: true };
+  return {
+    host: hostOf(form, form.defaults.main.agent) ?? LOCAL,
+    dir: '',
+    name: '',
+    direction: '',
+    roles: { main: roleValues(follow), worker: roleValues(follow), reviewer: roleValues(follow) },
+    ...settingValues(form.settings),
+  };
+}
+
+export function valuesOf(detail: IteratePanelDetail): IterateFormValues {
+  const { row, roles, settings, direction } = detail;
+  return {
+    host: row.project.host ?? LOCAL,
+    dir: row.project.dir,
+    name: row.name,
+    direction: direction.text,
+    roles: { main: roleValues(roles.main.choice), worker: roleValues(roles.worker.choice), reviewer: roleValues(roles.reviewer.choice) },
+    ...settingValues(settings),
+  };
+}
+
+const hostOf = (form: IteratePanelForm, agent: string): string | undefined => form.agents.find((a) => a.id === agent)?.host;
+
+/** A role's default as the person knows it: `cc · opus · high`. */
+export function defaultName(form: IteratePanelForm, role: Role): string {
+  const { agent, model, effort } = form.defaults[role];
+  return [agent, model, effort].filter(Boolean).join(' · ');
+}
+
+export function machinesOf(form: IteratePanelForm): string[] {
+  return [...new Set(form.agents.map((a) => a.host ?? LOCAL))];
+}
+
+/** The default of a role, when an iteration on `host` can use it: all three work in directories there. */
+export function defaultFor(form: IteratePanelForm, role: Role, host: string): string | undefined {
+  const agent = form.agents.find((a) => a.id === form.defaults[role].agent);
+  return agent && (agent.host ?? LOCAL) === host ? agent.id : undefined;
+}
+
+const agentOf = (form: IteratePanelForm, v: IterateFormValues, role: Role): string | undefined =>
+  v.roles[role].agent || defaultFor(form, role, v.host);
+
+function rolesOf(v: IterateFormValues): Record<Role, RoleChoice> {
+  const choice = ({ agent, model, effort }: IterateFormValues['roles'][Role]): RoleChoice =>
+    agent
+      ? { follow: false, agent, ...(model.trim() ? { model: model.trim() } : {}), ...(effort.trim() ? { effort: effort.trim() } : {}) }
+      : { follow: true };
+  return { main: choice(v.roles.main), worker: choice(v.roles.worker), reviewer: choice(v.roles.reviewer) };
+}
+
+function settingsOf(v: IterateFormValues): IterateSettings {
+  return {
+    merge: v.merge,
+    quotaFloor: Math.max(0, Math.min(90, Math.round(Number(v.quotaFloor)) || 0)),
+    cardAt: v.cardAt || '09:00',
+    checks: v.checks.split('\n').map((l) => l.trim()).filter(Boolean),
+    setup: v.setup.trim(),
+  };
+}
+
+/** What is wrong with the form, if anything is, in one sentence. */
+export function formProblem(form: IteratePanelForm, v: IterateFormValues): string | undefined {
+  if (!v.dir.trim()) return tr('iterate.needDir');
+  const role = ROLES.find((r) => !agentOf(form, v, r));
+  return role ? tr('iterate.needAgent', { role: tr(ROLE_NAME[role]) }) : undefined;
+}
+
+export function newRequest(v: IterateFormValues): IteratePanelNew {
+  const { setup, ...settings } = settingsOf(v);
+  return {
+    dir: v.dir.trim(),
+    ...(v.host ? { host: v.host } : {}),
+    ...(v.name.trim() ? { name: v.name.trim() } : {}),
+    ...(v.direction.trim() ? { direction: v.direction.trim() } : {}),
+    roles: rolesOf(v),
+    settings: { ...settings, ...(setup ? { setup } : {}) },
+  };
+}
+
+export function editRequest(v: IterateFormValues): IteratePanelEdit {
+  return { ...(v.name.trim() ? { name: v.name.trim() } : {}), roles: rolesOf(v), settings: settingsOf(v) };
+}
+
+export const ROLE_NAME = { main: 'iterate.role.main', worker: 'iterate.role.worker', reviewer: 'iterate.role.reviewer' } as const satisfies Record<Role, MessageKey>;
+const ROLE_HINT = { main: 'iterate.role.mainHint', worker: 'iterate.role.workerHint', reviewer: 'iterate.role.reviewerHint' } as const satisfies Record<Role, MessageKey>;
+
+export interface IterateFormView {
+  /** The iteration, empty for a new one: several forms can be on the page, and a label finds its field by id. */
+  readonly id: string;
+  readonly form: IteratePanelForm;
+  readonly values: IterateFormValues;
+  /** Directories to suggest for the project, best first. */
+  readonly dirs: readonly { readonly path: string; readonly detail?: string }[];
+  readonly models: (agent: string) => AgentModelChoices | 'loading' | undefined;
+  readonly wantModels: (agent: string) => void;
+  readonly wantDirs: (typed: string) => void;
+  readonly patch: (change: Partial<IterateFormValues>) => void;
+}
+
+export const fieldId = (iteration: string, name: string): string => `it-${iteration || 'new'}-${name}`;
+
+const valueOf = (ev: Event): string => (ev.currentTarget as HTMLInputElement).value;
+
+function comboField(
+  id: string,
+  value: string,
+  placeholder: string,
+  options: readonly { readonly value: string; readonly name?: string }[],
+  onInput: (value: string) => void,
+  onFocus?: () => void,
+): TemplateResult {
+  return html`<fh-combobox>
+    <input
+      id=${id}
+      class="skill-field"
+      type="text"
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+      placeholder=${placeholder}
+      .value=${value}
+      @focus=${() => onFocus?.()}
+      @input=${(ev: Event) => onInput(valueOf(ev))}
+    />
+    <datalist>${options.map((o) => html`<option value=${o.value}>${o.name ?? ''}</option>`)}</datalist>
+  </fh-combobox>`;
+}
+
+function roleFields(view: IterateFormView, role: Role): TemplateResult {
+  const { form, values, patch } = view;
+  const id = (name: string): string => fieldId(view.id, name);
+  const own = values.roles[role];
+  const set = (change: Partial<typeof own>): void => patch({ roles: { ...values.roles, [role]: { ...own, ...change } } });
+  const byDefault = defaultFor(form, role, values.host);
+  const agents = form.agents.filter((a) => (a.host ?? LOCAL) === values.host);
+  const used = agentOf(form, values, role);
+  const models = own.agent ? view.models(own.agent) : undefined;
+  const options = models && models !== 'loading' && models.ok ? models.options : [];
+  const asks = form.agents.find((a) => a.id === used)?.asks === true;
+  const alike = role === 'reviewer' && used !== undefined && used === agentOf(form, values, 'worker');
+  return html`<div class="fh-fld it-role" data-role=${role}>
+    <label class="fh-fld-label" for=${id(role)}>${tr(ROLE_NAME[role])}</label>
+    <div class="tp-hint it-lead">${tr(ROLE_HINT[role])}</div>
+    <fh-dropdown
+      id=${id(role)}
+      class="skill-field"
+      .value=${own.agent}
+      @change=${(ev: Event) => {
+        const agent = (ev.currentTarget as FhDropdownElement).value;
+        set({ agent, model: '', effort: '' });
+        if (agent) view.wantModels(agent);
+      }}
+    >
+      <option value="" ?disabled=${!byDefault} ?selected=${!own.agent}>
+        ${tr(byDefault ? 'iterate.follow' : 'iterate.followElsewhere', { agent: defaultName(form, role) })}
+      </option>
+      ${agents.map((a) => html`<option value=${a.id} ?selected=${a.id === own.agent}>${a.id}</option>`)}
+    </fh-dropdown>
+    ${own.agent
+      ? html`<div class="tp-row2">
+          <div>
+            <label class="tp-label" for=${id(`${role}-model`)}>${tr('taskPage.model')}</label>
+            ${comboField(id(`${role}-model`), own.model, tr('iterate.asSet'), options, (model) => set({ model }), () => view.wantModels(own.agent))}
+          </div>
+          <div>
+            <label class="tp-label" for=${id(`${role}-effort`)}>${tr('iterate.effort')}</label>
+            ${comboField(id(`${role}-effort`), own.effort, tr('iterate.asSet'), EFFORTS.map((value) => ({ value })), (effort) => set({ effort }))}
+          </div>
+        </div>
+        ${models === 'loading' ? html`<div class="tp-hint">${tr('taskPage.modelLoading')}</div>` : nothing}`
+      : nothing}
+    ${asks ? html`<div class="tp-hint it-warn">${tr('iterate.agentAsks', { agent: used ?? '' })}</div>` : nothing}
+    ${alike ? html`<div class="tp-hint">${tr('iterate.agentsAlike')}</div>` : nothing}
+  </div>`;
+}
+
+export function projectFields(view: IterateFormView): TemplateResult {
+  const { form, values, patch } = view;
+  const id = (name: string): string => fieldId(view.id, name);
+  const machines = machinesOf(form);
+  return html`<div class="fh-fld">
+    ${machines.length > 1
+      ? html`<label class="fh-fld-label" for=${id('host')}>${tr('taskPage.machine')}</label>
+          <fh-dropdown
+            id=${id('host')}
+            class="skill-field it-host"
+            .value=${values.host}
+            @change=${(ev: Event) => {
+              const own = { agent: '', model: '', effort: '' };
+              patch({ host: (ev.currentTarget as FhDropdownElement).value, dir: '', roles: { main: own, worker: own, reviewer: own } });
+            }}
+          >
+            ${machines.map((m) => html`<option value=${m} ?selected=${m === values.host}>${m || tr('taskPage.gatewayMachineCap')}</option>`)}
+          </fh-dropdown>`
+      : nothing}
+    <label class="fh-fld-label" for=${id('dir')}>${tr('iterate.dir')}</label>
+    ${comboField(
+      id('dir'),
+      values.dir,
+      '/home/me/projects/app',
+      view.dirs.map((d) => ({ value: d.path, name: d.detail })),
+      (dir) => {
+        patch({ dir });
+        view.wantDirs(dir);
+      },
+      () => view.wantDirs(values.dir),
+    )}
+    <div class="tp-hint">${tr('iterate.dirHint')}</div>
+  </div>`;
+}
+
+export function agentFields(view: IterateFormView): TemplateResult {
+  return html`${ROLES.map((role) => roleFields(view, role))}`;
+}
+
+export function nameField(view: IterateFormView): TemplateResult {
+  const id = fieldId(view.id, 'name');
+  return html`<div class="fh-fld">
+    <label class="fh-fld-label" for=${id}>${tr('taskPage.name')}</label>
+    <input
+      id=${id}
+      class="skill-field"
+      type="text"
+      autocomplete="off"
+      maxlength="100"
+      placeholder=${tr('iterate.nameHint')}
+      .value=${view.values.name}
+      @input=${(ev: Event) => view.patch({ name: valueOf(ev) })}
+    />
+  </div>`;
+}
+
+export function settingFields(view: IterateFormView): TemplateResult {
+  const { values, patch } = view;
+  const id = (name: string): string => fieldId(view.id, name);
+  return html`<div class="fh-fld">
+      <label class="fh-fld-label" for=${id('merge')}>${tr('iterate.merge')}</label>
+      <fh-dropdown
+        id=${id('merge')}
+        class="skill-field"
+        .value=${values.merge}
+        @change=${(ev: Event) => patch({ merge: (ev.currentTarget as FhDropdownElement).value === 'ask' ? 'ask' : 'docs' })}
+      >
+        <option value="docs" ?selected=${values.merge === 'docs'}>${tr('iterate.mergeDocs')}</option>
+        <option value="ask" ?selected=${values.merge === 'ask'}>${tr('iterate.mergeAsk')}</option>
+      </fh-dropdown>
+    </div>
+    <div class="fh-fld">
+      <label class="fh-fld-label" for=${id('checks')}>${tr('iterate.checks')}</label>
+      <textarea
+        id=${id('checks')}
+        class="tp-text it-code"
+        rows="3"
+        spellcheck="false"
+        autocapitalize="off"
+        placeholder="npm test"
+        .value=${values.checks}
+        @input=${(ev: Event) => patch({ checks: valueOf(ev) })}
+      ></textarea>
+      <div class="tp-hint">${tr('iterate.checksHint')}</div>
+      <label class="tp-label" for=${id('setup')}>${tr('iterate.setup')}</label>
+      <input
+        id=${id('setup')}
+        class="skill-field tp-mono"
+        type="text"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        placeholder="npm ci"
+        .value=${values.setup}
+        @input=${(ev: Event) => patch({ setup: valueOf(ev) })}
+      />
+      <div class="tp-hint">${tr('iterate.setupHint')}</div>
+    </div>
+    <div class="fh-fld it-pair">
+      <div>
+        <label class="fh-fld-label" for=${id('card')}>${tr('iterate.cardAt')}</label>
+        <input id=${id('card')} class="skill-field" type="time" .value=${values.cardAt} @input=${(ev: Event) => patch({ cardAt: valueOf(ev) })} />
+      </div>
+      <div>
+        <label class="fh-fld-label" for=${id('quota')}>${tr('iterate.quota')}</label>
+        <span class="it-unit">
+          <input
+            id=${id('quota')}
+            class="skill-field"
+            type="number"
+            min="0"
+            max="90"
+            .value=${values.quotaFloor}
+            @input=${(ev: Event) => patch({ quotaFloor: valueOf(ev) })}
+          /><span>%</span>
+        </span>
+      </div>
+    </div>`;
+}
+
+/** The new form's folded settings in one line, so a person knows what they accept without opening them. */
+export function settingsLine(v: IterateFormValues): string {
+  return [
+    tr(v.merge === 'docs' ? 'iterate.mergeDocs' : 'iterate.mergeAsk'),
+    tr('iterate.cardLine', { time: v.cardAt }),
+    ...(Number(v.quotaFloor) > 0 ? [tr('iterate.quotaLine', { percent: v.quotaFloor })] : []),
+  ].join(' · ');
+}

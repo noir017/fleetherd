@@ -48,8 +48,8 @@ import {
 import type { RunStatusFilter } from './runs-table.js';
 import type { SchedulesStore } from './store.js';
 import { measurePromptFold, renderTaskView } from './task-view.js';
+import type { AgentModelChoices } from '../../services/agent-models.js';
 import type {
-  AgentModelChoices,
   ScheduleEditorInput,
   ScheduleEditorMode,
   SchedulePanelComponent,

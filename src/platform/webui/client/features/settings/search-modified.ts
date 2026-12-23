@@ -28,9 +28,15 @@ export function fieldBaselineKey(row: SettingsScreenRow, field: SettingsScreenFi
   return `${row.group ?? ''}::${row.target ?? row.label}::field::${field.label}`;
 }
 
+/** The settings inside a row that has several; undefined for a row that is one. */
+function fieldsOf(row: SettingsScreenRow): readonly SettingsScreenField[] | undefined {
+  const c = row.control;
+  return c?.kind === 'agent' || c?.kind === 'fields' ? c.fields || [] : undefined;
+}
+
 function readRowValue(row: SettingsScreenRow): SettingBaselineEntry | null {
   const c = row.control || { kind: 'list' as const };
-  if (c.kind === 'agent' || c.kind === 'link') return null;
+  if (c.kind === 'agent' || c.kind === 'fields' || c.kind === 'link') return null;
   const key = rowBaselineKey(row);
   if (c.kind === 'switch') {
     return { key, kind: 'switch', value: c.on ? 'on' : 'off', on: Boolean(c.on) };
@@ -63,8 +69,9 @@ export function captureBaseline(
   baseline: Map<string, SettingBaselineEntry>,
 ): void {
   for (const row of screen.rows || []) {
-    if (row.control?.kind === 'agent') {
-      for (const field of row.control.fields || []) {
+    const fields = fieldsOf(row);
+    if (fields) {
+      for (const field of fields) {
         const entry = readFieldValue(row, field);
         if (!baseline.has(entry.key)) baseline.set(entry.key, entry);
       }
@@ -83,13 +90,13 @@ function resolveChoiceResetButton(
   return options.find((o) => o.label === initialLabel)?.buttonId;
 }
 
-function collectAgentFieldModifications(
+function collectFieldModifications(
   row: SettingsScreenRow,
+  fields: readonly SettingsScreenField[],
   baseline: ReadonlyMap<string, SettingBaselineEntry>,
   out: Map<string, SettingModifiedInfo>,
 ): void {
-  if (row.control?.kind !== 'agent') return;
-  for (const field of row.control.fields || []) {
+  for (const field of fields) {
     const current = readFieldValue(row, field);
     const init = baseline.get(current.key);
     if (!init || init.value === current.value) continue;
@@ -124,8 +131,9 @@ export function computeModifiedMap(
 ): Map<string, SettingModifiedInfo> {
   const out = new Map<string, SettingModifiedInfo>();
   for (const row of screen.rows || []) {
-    if (row.control?.kind === 'agent') {
-      collectAgentFieldModifications(row, baseline, out);
+    const fields = fieldsOf(row);
+    if (fields) {
+      collectFieldModifications(row, fields, baseline, out);
       continue;
     }
     const current = readRowValue(row);
@@ -200,31 +208,30 @@ function findAgentCard(gatewayBodyEl: HTMLElement, agId: string): HTMLElement | 
   return null;
 }
 
-function decorateAgentCard(
+/** Marks the changed settings inside `host`, an agent's card or a row of several, and `host` itself. */
+function decorateFields(
   doc: Document,
-  gatewayBodyEl: HTMLElement,
+  host: HTMLElement | null,
   row: SettingsScreenRow,
+  fields: readonly SettingsScreenField[],
   modified: ReadonlyMap<string, SettingModifiedInfo>,
   labels: { modifiedBadge: string; resetLabel: string; initialTitle: (v: string) => string },
 ): void {
-  if (row.control?.kind !== 'agent') return;
-  const card = findAgentCard(gatewayBodyEl, String(row.target || row.label));
-  if (!card) return;
-  let agentModified = false;
-  const fields = row.control.fields || [];
-  const fieldEls = card.querySelectorAll<HTMLElement>('.ag-field:not(.ag-instr)');
+  if (!host) return;
+  let anyModified = false;
+  const fieldEls = host.querySelectorAll<HTMLElement>('.ag-field:not(.ag-instr)');
   for (let fIdx = 0; fIdx < fields.length; fIdx++) {
     const field = fields[fIdx];
     const fieldEl = fieldEls[fIdx];
     if (!field || !fieldEl) continue;
     const info = modified.get(fieldBaselineKey(row, field));
     if (!info) continue;
-    agentModified = true;
+    anyModified = true;
     attachModifiedChrome(doc, fieldEl, info, labels);
   }
-  if (agentModified) {
-    card.classList.add('is-modified');
-    card.setAttribute('data-modified', 'true');
+  if (anyModified) {
+    host.classList.add('is-modified');
+    host.setAttribute('data-modified', 'true');
   }
 }
 
@@ -242,8 +249,13 @@ export function applyModifiedIndicators(
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (!row) continue;
-    if (row.control?.kind === 'agent') {
-      decorateAgentCard(doc, gatewayBodyEl, row, modified, labels);
+    const fields = fieldsOf(row);
+    if (fields) {
+      const host =
+        row.control.kind === 'agent'
+          ? findAgentCard(gatewayBodyEl, String(row.target || row.label))
+          : (gatewayBodyEl.querySelector<HTMLElement>(`[data-fk^="r${i}f"]`)?.closest<HTMLElement>('.set-item') ?? null);
+      decorateFields(doc, host, row, fields, modified, labels);
       continue;
     }
     const info = modified.get(rowBaselineKey(row));

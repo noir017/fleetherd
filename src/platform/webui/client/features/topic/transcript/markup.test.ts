@@ -11,6 +11,7 @@ import {
   renderMenu,
   renderMsgMarkup,
   stuck,
+  TASK_LINES,
   turnChangeRow,
   workdirPicker,
   workdirPickerHtml,
@@ -199,5 +200,19 @@ describe('markup helpers', () => {
       h: `<div class="b"><p>Compacting the context…</p></div><div class="t">${clock(0)}</div>`,
     });
     expect(renderMsgMarkup('1:m4', m, true, ctx).cls).toBe('m compaction hist');
+  });
+
+  it('folds a long task handed to an agent, never one a person is asked to start', () => {
+    const lines = (n: number): string => Array.from({ length: n }, (_, i) => `<p>line ${i}</p>`).join('');
+    const ctx = { icons: ICONS, opened: {}, canOpenGit: false, hasOutbox: () => false, isBtwHeld: () => false, btwLineMarkup: () => ({ cls: '', h: '' }) };
+    const draw = (over: Partial<TranscriptMessage>, opened = {}): string =>
+      renderMsgMarkup('1:m5', { id: 'm5', kind: 'dispatch', html: lines(TASK_LINES + 1), at: 0, ...over }, false, { ...ctx, opened }).h;
+    expect(draw({})).toContain('<div class="b cut">');
+    expect(draw({})).toContain('data-tl-all="1:m5"');
+    expect(draw({ html: `<p>${'word '.repeat(300)}</p>` })).toContain('class="b cut"');
+    expect(draw({}, { '1:m5': { all: true, lines: {} } })).toMatch(/<div class="b">.*data-tl-all/s);
+    for (const whole of [{ html: lines(TASK_LINES) }, { kind: undefined }, { buttons: [{ id: 'start', label: 'Start' }] }]) {
+      expect(draw(whole)).not.toMatch(/b cut|data-tl-all/);
+    }
   });
 });

@@ -4,6 +4,7 @@ import { t as tr } from '../../../i18n/index.js';
 import { hasCountdown, renderBareStatus, statusSegments, stElapsed } from './format.js';
 import { renderPlanCard, planSummary } from './plan-card.js';
 import { createGoalBanner, type GoalBanner } from './goal.js';
+import { createIterateStrip, type IterateStrip, type IterateStripActions, type IterateStripDeps } from './iterate-strip.js';
 import { createModelPopController, EFFORT_OPT_ID, PERM_OPT_ID, type ModelPopElements } from './model-pop.js';
 import { createPendingQueueController } from './pending-queue.js';
 import type {
@@ -37,6 +38,8 @@ export interface TopicStatusDeps {
   readonly planEl?: HTMLElement | null;
   /** The goal banner above the strip (status/goal.ts); absent where the layout has none. */
   readonly goalEl?: HTMLElement | null;
+  /** The strip of an iteration's topics (status/iterate-strip.ts); absent where the page has none. */
+  readonly iterate?: Pick<IterateStripDeps, 'el' | 'rowOf'> & { readonly actions: IterateStripActions };
   readonly pendingQueueEl: HTMLElement | null;
   readonly modelPopEls: ModelPopElements;
   readonly doc?: Document;
@@ -76,6 +79,8 @@ export interface TopicStatusController extends Disposable {
   closeModelPop(): void;
   setPending(items: readonly WebPendingItem[] | null | undefined): void;
   paintPending(): void;
+  /** The topic rows changed: draw the iteration's strip as they say. */
+  syncIterate(): void;
   addLocalPending(item: LocalPendingItem): void;
   hasLocalPending(nonce: string): boolean;
   removeLocalPending(nonce: string): boolean;
@@ -103,6 +108,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   private readonly pop: ReturnType<typeof createModelPopController>;
   private readonly pendingQueue: ReturnType<typeof createPendingQueueController>;
   private readonly goal: GoalBanner;
+  private readonly iterate: IterateStrip | undefined;
 
   private agentStatus: AgentStatus | null = null;
   private statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -171,6 +177,9 @@ class TopicStatusControllerImpl implements TopicStatusController {
       now: this.nowFn,
       icon: () => deps.getIcons().goal ?? '',
     });
+    this.iterate = deps.iterate
+      ? createIterateStrip({ ...deps.iterate, doc: this.doc, now: this.nowFn, getTopic: deps.getTopic })
+      : undefined;
     this.pendingQueue = createPendingQueueController({
       pendingQueueEl: deps.pendingQueueEl,
       getTopic: deps.getTopic,
@@ -454,6 +463,10 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.pendingQueue.paint();
   }
 
+  syncIterate(): void {
+    this.iterate?.sync();
+  }
+
   addLocalPending(item: LocalPendingItem): void {
     this.pendingQueue.addLocal(item);
   }
@@ -472,6 +485,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.paintStatus();
     this.paintPlan();
     this.goal.repaint();
+    this.iterate?.repaint();
     this.pop.refreshI18n();
   }
 
@@ -555,6 +569,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
         if (this.doc.visibilityState !== 'hidden') this.paintStatus();
         this.armStatusTick();
         this.goal.repaint();
+        this.iterate?.sync();
       }),
     );
   }
@@ -562,6 +577,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   dispose(): void {
     this.listeners.dispose();
     this.goal.dispose();
+    this.iterate?.dispose();
     if (this.statusTimer) {
       clearInterval(this.statusTimer);
       this.statusTimer = null;

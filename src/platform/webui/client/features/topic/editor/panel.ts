@@ -233,13 +233,21 @@ export class TopicEditorPanel implements TopicEditorHandle {
     const title = topic?.title || tr('common.untitled');
     this._panelCtx?.api.setTitle(title);
     this._header?.refresh(topic, this._streamState);
-    this._transcript?.decision.sync();
+    this._syncFromRows();
     this._syncTabActions(topic);
     const running = Boolean(topic?.running);
     this.els.stopBtn.hidden = !running;
     this.els.composerForm.classList.toggle('is-running', running);
     this._transcript?.syncRewindButtons?.(running || Boolean(topic?.asking));
     this._syncStatusRow(topic?.dir, topic?.live, topic?.agent?.harness);
+  }
+
+  /** What is drawn from the topic rows rather than from the stream: the cards under the log, an iteration's strip. */
+  private _syncFromRows(): void {
+    this._transcript?.decision.sync();
+    this._transcript?.iterateAsks?.sync();
+    this._status?.syncIterate?.();
+    this.els.log.classList.toggle('is-iterate', !this.els.iterateEl.hidden);
   }
 
   // The tab strip carries the topic's tools wherever it shows; the header row is hidden there (workbench.css).

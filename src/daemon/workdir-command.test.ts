@@ -77,7 +77,9 @@ interface WorkdirMenuCall {
   current: string;
 }
 
-function rig(opts: { buttons?: boolean; usage?: WorkdirUsageStore; config?: Config; clock?: typeof clock } = {}) {
+function rig(
+  opts: { buttons?: boolean; usage?: WorkdirUsageStore; config?: Config; clock?: typeof clock; onContextCleared?: (id: string) => boolean } = {}
+) {
   const buttons = opts.buttons ?? true;
   const sent: string[] = [];
   const prompts: string[] = [];
@@ -137,6 +139,7 @@ function rig(opts: { buttons?: boolean; usage?: WorkdirUsageStore; config?: Conf
       onPickerRequest: (_id, agentId) => void pickers.push(agentId),
       onWorkdirMenuRequest: (id, agentId, _msg, menu) =>
         void menus.push({ id, agentId, options: menu.options, current: menu.current }),
+      ...(opts.onContextCleared ? { onContextCleared: opts.onContextCleared } : {}),
     },
     store,
     usage
@@ -216,6 +219,16 @@ describe('when the directory question is asked', () => {
     await send('/new');
     expect(replies().at(-1)).toContain('Context cleared');
     expect(menus).toHaveLength(1);
+  });
+
+  it('does not ask after /new in a conversation whose directory is not the person\'s to pick', async () => {
+    const cleared: string[] = [];
+    const { send, menus, replies, key } = rig({ onContextCleared: (id) => Boolean(cleared.push(id)) });
+    await send('/cc hello');
+    await send('/new');
+    expect(cleared).toEqual([key]);
+    expect(replies().at(-1)).toContain('Context cleared');
+    expect(menus).toEqual([]);
   });
 
   it('never interrupts a command that carries a prompt', async () => {

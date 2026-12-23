@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { renderResult, runReverse } from './reverse.js';
-import type { ScheduleTaskView, SessionListResult, SessionReadResult, SessionSearchResult, TaskReadResult } from '../ipc/protocol.js';
+import type { IterateRow, ScheduleTaskView, SessionListResult, SessionReadResult, SessionSearchResult, TaskReadResult } from '../ipc/protocol.js';
 import { SkillLibrary } from '../daemon/skill-library.js';
 import { createSkill, writeSkillFile } from '../daemon/skills-store.js';
 
@@ -401,6 +401,45 @@ describe('schedule run --wait output', () => {
     const out = renderResult({ kind: 'schedule-op', id: 'a1b2c3', op: 'run', waitMs: 600_000 }, { task, note }).stdout;
     expect(out).toContain(note);
     expect(out).not.toContain('run:');
+  });
+});
+
+describe('iterate output', () => {
+  const iteration: IterateRow = {
+    id: 'a1b2c3',
+    name: 'app',
+    project: 'local:/home/me/projects/app',
+    status: 'running',
+    now: 'job #12 is being checked',
+    job: '#12 Fix the search box',
+    waiting: 3,
+    asks: 1,
+    topic: 'web:main/0c1d2e3f',
+  };
+
+  it('prints a hand-in\'s answer as the sentence it is', () => {
+    const out = renderResult({ kind: 'iterate-hand-in', words: ['none'], text: 'x' }, { text: 'noted; end your turn' });
+    expect(out.stdout).toBe('noted; end your turn');
+  });
+
+  it('prints the list as a table, and says so when there is none', () => {
+    const out = renderResult({ kind: 'iterate-list' }, { iterations: [iteration] }).stdout;
+    expect(out).toContain('count: 1');
+    expect(out).toContain('#12 Fix the search box');
+    expect(renderResult({ kind: 'iterate-list' }, { iterations: [] }).stdout).toMatch(/count: 0\n.*sets one up on the web UI/);
+  });
+
+  it('prints one as a header and its pages verbatim', () => {
+    const out = renderResult(
+      { kind: 'iterate-show' },
+      { iteration, direction: '# Goals\n- search first', page: '', shelf: ['#9 Faster start'], records: ['- #8 Dark mode (in main)'] }
+    ).stdout;
+    expect(out).toMatch(/^iteration: a1b2c3 · app\nproject: local:/);
+    expect(out).toContain('waiting: 3');
+    expect(out).toContain('# Direction\n# Goals\n- search first');
+    expect(out).toContain('# Status page\n(empty)');
+    expect(out).toContain('# Finished, waiting for the person\n- #9 Faster start');
+    expect(out).toContain('# Latest records\n- #8 Dark mode (in main)');
   });
 });
 

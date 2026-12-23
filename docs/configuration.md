@@ -58,6 +58,10 @@ review:                       # optional; off unless a reviewer is named
   agent: ag                   # any agent; or api: {url, key, model} for an OpenAI-compatible endpoint
   model: gemini-3.8-flash-high
 
+iterate:                      # optional; who does what in an iteration that names no agent of its own
+  worker: { agent: codex }    # main | worker | reviewer; left out: routing.default
+  reviewer: { agent: ag, model: gemini-3.8-flash-high, effort: high }
+
 skills:                       # optional; the managed skills' shared git repository
   repo: ssh://git@git.example:22/you/agent-skills.git
 
@@ -79,7 +83,7 @@ UI's `terminal:` and `sso:` in [Web UI](web-ui.md), `title:` in [Topic names](to
 `voice:` in [Voice messages](voice.md), `hosts:` with `agents[].host` in
 [Remote hosts](remote-hosts.md), `agents[].hooks` in [Agents](agents.md#pre-launch-hook),
 `review:` and `skills:` in [Skills](skills.md), `delegation:` in
-[Sub-agents](sub-agents.md), and `mcp:` in [Callers from outside](external-mcp.md). A handful of fields can also be changed from chat, without a
+[Sub-agents](sub-agents.md), `iterate:` in [Iterations](iterations.md), and `mcp:` in [Callers from outside](external-mcp.md). A handful of fields can also be changed from chat, without a
 restart — see [Settings from chat](settings.md).
 
 ## Changing it while the daemon runs
