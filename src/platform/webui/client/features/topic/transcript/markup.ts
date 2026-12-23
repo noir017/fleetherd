@@ -203,9 +203,23 @@ export function subagentMarker(key: string, m: TranscriptMessage, icons: Transcr
   );
 }
 
-/** "Show all" under a line-based message whose rows are its lines. */
-function linesToggle(key: string, kind: string | undefined, opened: Readonly<Record<string, ToolOpenState | undefined>>): string {
-  return kind !== undefined && ALL_KINDS.has(kind) ? allToggle(key, opened) : '';
+/** Past this a task handed to an agent is folded; the stylesheet cuts it at the same count (`.b.cut`). */
+export const TASK_LINES = 12;
+const TASK_CHARS = 900;
+
+/**
+ * Whether a task handed to an agent is long enough to fold. Never while it has buttons: that is the
+ * card a person starts a sub-agent from, which shows the task in full (security invariant 6).
+ */
+function foldsTask(m: TranscriptMessage): boolean {
+  if (m.kind !== 'dispatch' || m.buttons?.length || m.ask) return false;
+  const lines = (m.html.match(/<\/(?:p|li|h[1-6]|tr|blockquote)>|<br>|\n/g) ?? []).length;
+  return lines > TASK_LINES || m.html.replace(/<[^>]*>/g, '').length > TASK_CHARS;
+}
+
+/** "Show all" under a line-based message whose rows are its lines, and under a long task. */
+function linesToggle(key: string, m: TranscriptMessage, opened: Readonly<Record<string, ToolOpenState | undefined>>): string {
+  return (m.kind !== undefined && ALL_KINDS.has(m.kind)) || foldsTask(m) ? allToggle(key, opened) : '';
 }
 
 export function stuck(m: TranscriptMessage | null | undefined): boolean {
@@ -611,6 +625,12 @@ function msgClassName(m: TranscriptMessage, hist: boolean, tag: string, isStuck:
   );
 }
 
+function bubbleHtml(key: string, m: TranscriptMessage, folded: boolean, ctx: MsgMarkupContext): string {
+  if (m.kind === 'subagent') return `<div class="b">${subagentMarker(key, m, ctx.icons, ctx.subagentRow?.(key)?.p)}</div>`;
+  const cut = foldsTask(m) && !ctx.opened[key]?.all;
+  return `<div class="b${cut ? ' cut' : ''}">${folded ? foldLines(key, m.html, ctx.opened) : m.html}</div>`;
+}
+
 function msgBodyHtml(
   key: string,
   m: TranscriptMessage,
@@ -621,9 +641,7 @@ function msgBodyHtml(
   if (!hist && m.workdir) return workdirPicker(m, ctx.icons);
   const card = m.ask ? askCard(m, m.ask, !hist && Boolean(m.buttons?.length), ctx.icons) : null;
   if (card !== null) return card;
-  let body = folded ? foldLines(key, m.html, ctx.opened) : m.html;
-  if (m.kind === 'subagent') body = subagentMarker(key, m, ctx.icons, ctx.subagentRow?.(key)?.p);
-  let h = `<div class="b">${body}</div>`;
+  let h = bubbleHtml(key, m, folded, ctx);
   if (m.file) h += renderFileAttachment(m);
   if (m.turnChanges) h += turnChangeRow(m, ctx.icons, ctx.canOpenGit, Boolean(ctx.canOpenSideDiff));
   if (!hist && m.buttons && m.buttons.length) h += renderMenu(m, ctx.icons);
@@ -683,7 +701,7 @@ export function renderMsgMarkup(
     m.reactions && m.reactions.length
       ? '  ' + m.reactions.map((e) => reactionMark(e, ctx.icons)).join(' ')
       : '';
-  h += `<div class="t">${text(clock(m.at))}${reactions}${linesToggle(key, kind, ctx.opened)}</div>`;
+  h += `<div class="t">${text(clock(m.at))}${reactions}${linesToggle(key, m, ctx.opened)}</div>`;
   if (ctx.showMessageActions !== false && !(!hist && m.workdir)) {
     h += messageActionsMarkup(key, m, ctx.icons, hist, Boolean(ctx.topicBusy));
   }

@@ -316,3 +316,54 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
     stop,
   };
 }
+
+export interface IteratePageHandle {
+  readonly baseUrl: string;
+  readonly secret: string;
+  readonly topics: { readonly main: string; readonly worker: string; readonly reviewer: string };
+  /** Change what the panel says of the seeded iteration, as the daemon would: its questions, or its row. */
+  change(patch: { asks?: unknown[]; row?: Record<string, unknown> }): void;
+  /** What the panel was asked to do, `<op> <id> <json>` each, and the messages the topics were sent. */
+  told(): { calls: string[]; heard: Array<{ topic: string; text: string }> };
+  stop(): Promise<void>;
+}
+
+/** The page over an in-memory `IteratePanel` (iterate-server.mjs): an iteration in every state, with no agents behind it. */
+export async function startIteratePage(readyTimeoutMs = 20_000): Promise<IteratePageHandle> {
+  registerProcessCleanup();
+  const port = await findFreePort();
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleetherd-e2e-'));
+  const script = path.join(THIS_DIR, 'iterate-server.mjs');
+  const child = spawn(process.execPath, ['--import', 'tsx', script, String(port), rootDir, TEST_SECRET], {
+    cwd: REPO_ROOT,
+    env: buildIsolatedEnv(rootDir, path.join(rootDir, 'config.yaml')),
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const logs: string[] = [];
+  child.stdout.on('data', (chunk: Buffer) => logs.push(chunk.toString('utf8')));
+  child.stderr.on('data', (chunk: Buffer) => logs.push(chunk.toString('utf8')));
+  const tracked = { child, rootDir };
+  activeChildren.add(tracked);
+  const stop = async (): Promise<void> => {
+    activeChildren.delete(tracked);
+    await stopChild(child);
+    fs.rmSync(rootDir, { recursive: true, force: true });
+  };
+  const seeded = (): string | undefined => /^READY (.*)$/m.exec(logs.join(''))?.[1];
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    await waitForReady(baseUrl, child, () => logs.join(''), readyTimeoutMs);
+    for (let i = 0; i < 50 && !seeded(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    return {
+      baseUrl,
+      secret: TEST_SECRET,
+      topics: JSON.parse(seeded() ?? '') as IteratePageHandle['topics'],
+      change: (patch) => void child.stdin.write(`${JSON.stringify(patch)}\n`),
+      told: () => JSON.parse(fs.readFileSync(path.join(rootDir, 'told.json'), 'utf8')) as ReturnType<IteratePageHandle['told']>,
+      stop,
+    };
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+}

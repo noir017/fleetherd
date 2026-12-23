@@ -243,12 +243,13 @@ describe('PluginManager', () => {
 });
 
 describe('builtin plugins manifest', () => {
-  it('defines all 14 built-in plugin IDs and supports partial factory overrides', async () => {
+  it('defines all 15 built-in plugin IDs and supports partial factory overrides', async () => {
     expect(BUILTIN_PLUGIN_IDS).toEqual([
       'topics',
       'topic',
       'history',
       'schedules',
+      'iterate',
       'reviews',
       'skills',
       'notifications',

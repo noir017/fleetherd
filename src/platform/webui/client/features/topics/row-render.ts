@@ -1,5 +1,6 @@
 import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
+import { iterateJob, iterateLine, iterateNeeds, iterateRowOf, iterateState } from '../iterate/words.js';
 import { ageHtml } from './age.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
@@ -226,6 +227,24 @@ function rowDetailHtml(t: Topic, ctx: TreeRowRenderContext, untitled: boolean, n
   return topicDirHtml(t, ctx.offSince, ctx.offTitle, ctx.icons);
 }
 
+/**
+ * What an iteration's topic says under its name. The main one: what it asks, else the job, where that
+ * stands and how many wait. The other two: the job while it is theirs. Their directory is a copy the
+ * gateway made, which tells a person nothing.
+ */
+function iterateDetailHtml(t: Topic, ctx: TreeRowRenderContext): string | undefined {
+  const row = iterateRowOf(t, ctx.topics);
+  if (!row) return undefined;
+  const now = ctx.now ?? Date.now();
+  if (t.iterate?.role === 'main') {
+    const line = row.asks.length > 0 && t.line ? t.line : iterateLine(row, now);
+    return `<span class="topic-dir topic-iterate${iterateNeeds(row) ? ' needs' : ''}">${text(line)}</span>`;
+  }
+  const theirs = row.status === 'running' && row.phase === (t.iterate?.role === 'worker' ? 'work' : 'check');
+  const line = theirs ? `${iterateJob(row)} · ${iterateState(row, now).text}` : tr('iter.standby');
+  return `<span class="topic-dir topic-iterate">${text(line)}</span>`;
+}
+
 function wbMetaHtml(
   row: TreeRow,
   o: TreeRowOpts,
@@ -233,8 +252,8 @@ function wbMetaHtml(
   untitled: boolean,
 ): string {
   const t = row.t;
-  const outcome = o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
-  const hc = outcome !== undefined && !o.outcome?.agent ? '' : harnessBadgeHtml(t);
+  const outcome = t.iterate ? iterateDetailHtml(t, ctx) : o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
+  const hc = outcome !== undefined && (t.iterate || !o.outcome?.agent) ? '' : harnessBadgeHtml(t);
   const fold = foldButtonHtml(row, ctx.icons);
   const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled, Boolean(o.needs));
   if (!hc && !fold && !detail) return '';

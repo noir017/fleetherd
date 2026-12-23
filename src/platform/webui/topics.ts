@@ -29,6 +29,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_WEBUI_MAX_TOPICS } from '../../config/platform-schemas.js';
 import type { TopicStage, TurnOutcome } from '../../types.js';
+import type { IterateMark } from '../workbench.js';
 
 /** One topic, as the page lists it. */
 export interface Topic {
@@ -187,6 +188,8 @@ export interface Topic {
   line?: string;
   /** `permission` when what it waits on is leave to run something: `line` is then that command. */
   asks?: 'permission';
+  /** One of an iteration's three topics (`IteratePanel.markOf`). Derived like `running`, never persisted. */
+  iterate?: IterateMark;
 }
 
 /**
@@ -495,7 +498,7 @@ export class TopicStore {
   }
 
   /**
-   * Forget every topic that is not starred, in one write. Returns how many went.
+   * Forget every topic that is neither starred nor `held`, in one write. Returns how many went.
    *
    * Starred ones stay because a star means "never clean this up", and the sweep is the most
    * thorough cleaning there is — one that also took the starred topics would make the star a
@@ -508,10 +511,10 @@ export class TopicStore {
    * dropped here, exactly as `delete` leaves them. This clears the list, it does not end the
    * sessions.
    */
-  clear(): number {
+  clear(held: (id: string) => boolean = () => false): number {
     let gone = 0;
     for (const [id, topic] of this.topics) {
-      if (topic.starred) continue;
+      if (topic.starred || held(id)) continue;
       this.topics.delete(id);
       gone += 1;
     }

@@ -1,0 +1,162 @@
+import type { Page } from '@playwright/test';
+import { expect, loginViaUi, openRightView, test } from './fixtures.js';
+import { startIteratePage, type IteratePageHandle } from './harness.js';
+
+let web: IteratePageHandle;
+
+/** The operations the panel was asked for since the test began, without the ids. */
+let before = 0;
+const asked = (): string[] => web.told().calls.slice(before).map((c) => c.replace(/^(\S+) \S+ /, '$1 '));
+
+const open = async (page: Page, topic: string, phone = false): Promise<void> => {
+  await page.setViewportSize(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await loginViaUi(page, `${web.baseUrl}/?t=${topic}`, web.secret);
+  await expect(page.locator('.wb-topic-iterate')).toBeVisible();
+};
+
+test.describe('Iterations', () => {
+  test.describe.configure({ timeout: 60_000 });
+  test.beforeAll(async () => {
+    web = await startIteratePage();
+  });
+  test.beforeEach(() => {
+    before = web.told().calls.length;
+  });
+  test.afterAll(async () => {
+    await web?.stop();
+  });
+
+  test('says where it stands in the topic list and over the composer, and folds its long opening', async ({ page }) => {
+    await open(page, web.topics.main);
+    await expect(page.locator(`.wb-sidebar [data-topic="${web.topics.main}"] .topic-iterate`)).toHaveText('Job 9 · Being checked · 2 to accept');
+    const strip = page.locator('.wb-topic-iterate');
+    await expect(strip.locator('.it-job')).toHaveText('Job 9 Say why a run was skipped');
+    await expect(strip.locator('.it-state')).toHaveText(/^Being checked · 1\d min$/);
+
+    const opening = page.locator('#log .m.dispatch').first();
+    await expect(opening.locator('.b')).toHaveClass(/\bcut\b/);
+    const folded = (await opening.boundingBox())!.height;
+    await opening.locator('[data-tl-all]').click();
+    await expect(opening.locator('.b')).not.toHaveClass(/\bcut\b/);
+    expect((await opening.boundingBox())!.height).toBeGreaterThan(folded * 2);
+
+    // The two other agents' topics are for watching: from there the strip leads back.
+    await page.goto(`${web.baseUrl}/?t=${web.topics.reviewer}`);
+    await strip.locator('[data-it="main"]').click();
+    await expect(page).toHaveURL(new RegExp(`t=${web.topics.main}`));
+  });
+
+  test('shows the proof of a finished job, takes one with its tick and turns one down with a reason', async ({ page }) => {
+    await open(page, web.topics.main);
+    await page.locator('.wb-topic-iterate .it-wait').click();
+    const item = (n: number) => page.locator(`.it-item[data-it-item="${n}"]`);
+    await expect(item(7)).toBeVisible();
+
+    await item(7).locator('.it-shot').click();
+    const viewer = page.locator('.fh-lightbox, #lightbox, [class*="lightbox"]').first();
+    await expect(viewer).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(viewer).toBeHidden();
+    await item(7).locator('.it-file.is-video').click();
+    await expect(item(7).locator('video')).toHaveAttribute('src', /evidence\?id=abc123&file=7%2F1%2Frun\.webm$/);
+
+    await expect(item(7).locator('.it-reason')).toHaveText('Ran it twice; both got to the end.');
+    await item(7).locator('.it-item-title').click();
+    await expect(item(7).locator('.it-details')).toContainText('The run gets past step 3.');
+
+    await item(8).locator('[data-it-act="no"]').click();
+    await expect(item(8).locator('[data-it-act="refuse"]')).toBeDisabled();
+    await page.keyboard.type('Keep the old wording.');
+    await item(8).locator('[data-it-act="refuse"]').click();
+    await expect(item(8)).toHaveCount(0);
+
+    await item(7).locator('input.it-check').check();
+    await page.locator('[data-it-act="accept-picked"]').click();
+    await expect(item(7)).toContainText('Going into main');
+    await expect.poll(asked).toEqual(['refuse {"op":"refuse","item":8,"reason":"Keep the old wording."}', 'accept {"op":"accept","items":[7]}']);
+    // It lands by itself, and the page hears of it.
+    await expect(item(7)).toHaveCount(0);
+    await expect(page.locator('.wb-topic-iterate .it-wait')).toHaveCount(0);
+
+    await page.locator('.it-editor [data-tab-id="records"]').click();
+    await expect(page.locator('.it-rec')).toHaveCount(2);
+  });
+
+  test('answers a question with a tap, and changes the direction only on a yes to what is shown', async ({ page }) => {
+    await open(page, web.topics.main);
+    web.change({
+      asks: [
+        { id: 1, at: Date.now(), question: 'Use the paid API?', options: ['Yes, up to 5 a day', 'No'] },
+        { id: 2, at: Date.now(), question: 'Payments have been left alone three times. Write that down?', options: [], direction: '# Direction\n\nLeave payments alone.' },
+      ],
+    });
+    const asks = page.locator('.iterate-asks');
+    await expect(asks.locator('.ask')).toHaveCount(2);
+    await expect(page.locator('.wb-sidebar .wb-topics-grp').first()).toHaveText('Needs your decision 1');
+    await asks.getByRole('button', { name: 'Yes, up to 5 a day' }).click();
+    await expect.poll(() => web.told().heard.at(-1)).toEqual({ topic: web.topics.main, text: 'Yes, up to 5 a day' });
+    await expect(asks.locator('.ask')).toHaveCount(1);
+
+    await asks.locator('[data-ia-direction]').click();
+    await expect(page.locator('.it-diff .d-del')).toHaveText('Keep the first run short.');
+    await expect(page.locator('.it-diff .d-add')).toHaveText('Leave payments alone.');
+    expect(asked()).toEqual([]);
+    await page.locator('[data-it-act="agree"]').click();
+    await expect(page.locator('textarea[name=direction]')).toHaveValue('# Direction\n\nLeave payments alone.');
+    await expect.poll(asked).toEqual(['dismiss {"op":"dismiss","ask":2,"agree":true}']);
+    web.change({ asks: [] });
+  });
+
+  test('makes one from a directory alone, and deletes it again', async ({ page }) => {
+    await open(page, web.topics.main);
+    await openRightView(page, 'iterate');
+    await expect(page.locator('.it-view .it-row')).toHaveCount(1);
+    await page.locator('.wb-secondary [data-action-id="iterate.new"]').click();
+    const dir = page.locator('#it-new-dir');
+    await dir.click();
+    await page.locator('.fh-dd-opt', { hasText: 'not-a-repo' }).click();
+    await page.locator('[data-it-act="create"]').click();
+    await expect(page.locator('.it-noticebar')).toContainText('is not in a git repository');
+    await dir.fill('/home/me/projects/other-app');
+    await page.keyboard.press('Escape');
+    await page.locator('[data-it-act="create"]').click();
+    await expect(page.locator('.it-editor .fh-tab-btn[aria-selected="true"]')).toHaveText('Direction');
+    await expect(page.locator('[data-it-act="start"]')).toBeDisabled();
+    await page.locator('textarea[name=direction]').fill('Make search faster.');
+    await page.locator('[data-it-act="start"]').click();
+    await expect(page.locator('.it-view .it-row', { hasText: 'other-app' })).toContainText('Picking a job');
+
+    await page.locator('.it-view .it-row', { hasText: 'other-app' }).locator('[data-it-menu]').click();
+    await page.locator('.fh-menu [data-menu-id="iterate.delete"]').click();
+    await page.locator('[data-dialog-action="confirm"]').click();
+    await expect(page.locator('.it-view .it-row')).toHaveCount(1);
+    expect(asked().map((c) => c.split(' ')[0])).toEqual(['new', 'new', 'direction', 'start', 'delete']);
+  });
+
+  test('does it all on a phone, in Chinese, with nothing wider than the screen and no key for a word', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('fh_lang', 'zh-CN'));
+    web.change({ row: { status: 'running', phase: 'rest', wait: { why: 'none', until: Date.now() + 1_800_000 } } });
+    await open(page, web.topics.main, true);
+    const fits = async (what: string): Promise<void> => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), what).toBeLessThanOrEqual(0);
+      expect(await page.evaluate(() => /\biter(ate)?\.[a-z]/.exec(document.body.innerText)?.[0] ?? null), what).toBeNull();
+    };
+    const strip = page.locator('.wb-topic-iterate');
+    await expect(strip.locator('.it-state')).toHaveText(/^没找到值得做的，\d\d:\d\d 再看$/);
+    await strip.locator('[data-it="go"]').click();
+    await expect.poll(asked).toEqual(['go {"op":"go"}']);
+    await expect(strip.locator('[data-it="go"]')).toHaveCount(0);
+    await strip.locator('[data-it="pause"]').click();
+    await expect(strip.locator('[data-it="resume"]')).toHaveText('继续');
+    await fits('the topic');
+    await strip.locator('.it-more').click();
+    await expect(page.locator('.fh-menu [data-menu-id="iterate.end"]')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await strip.locator('[data-it="open"]').first().click();
+    for (const tab of ['results', 'direction', 'status', 'records', 'settings']) {
+      await page.locator(`.it-editor [data-tab-id="${tab}"]`).click();
+      await expect(page.locator('.it-editor .fh-tab-btn[aria-selected="true"]')).toHaveAttribute('data-tab-id', tab);
+      await fits(tab);
+    }
+  });
+});

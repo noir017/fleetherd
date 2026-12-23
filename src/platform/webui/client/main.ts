@@ -20,7 +20,8 @@ import { NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer
 import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
 import type { TopicEditorElements, TopicEditorHandle, TopicEditorToolDescriptor } from './features/topic/editor/index.js';
 import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.js';
-import { stClock } from './features/topic/status/index.js';
+import { iterateRowOf } from './features/iterate/words.js';
+import { stClock, type TopicStatusDeps } from './features/topic/status/index.js';
 import type {
   HandoffAction,
   LaunchChoice,
@@ -1180,6 +1181,20 @@ function buildDecisionDeps(rt: AppRuntime): NonNullable<TranscriptDeps['decision
   };
 }
 
+function iterateStripDeps(rt: AppRuntime, el: HTMLElement): NonNullable<TopicStatusDeps['iterate']> {
+  const run = (command: string, ...args: unknown[]): void => void rt.commands.execute(command, ...args);
+  return {
+    el,
+    rowOf: (id) => iterateRowOf(topicById(rt.state, id), rt.state.topics),
+    actions: {
+      open: (id, tab) => run('iterate.open', id, tab),
+      op: (id, op) => run('iterate.op', id, op),
+      menu: (id, anchor) => run('iterate.menu', id, anchor),
+      goTopic: (id) => switchTopic(rt, id),
+    },
+  };
+}
+
 /** What the plugin API's `topics.open` and a tap on a row reach: a topic, or a draft's row. */
 function openTopicOrDraft(rt: AppRuntime, id: string): void {
   if (id.startsWith(NEW_TOPIC_KEY_PREFIX)) openDraftRow(rt, id);
@@ -2011,6 +2026,10 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
       void jumpToMessage(rt, session, msgId);
     },
     decision: buildDecisionDeps(rt),
+    iterate: {
+      rowOf: (id: string) => topicById(state, id)?.iterate?.row,
+      openDirection: (id: string) => void rt.commands.execute('iterate.open', id, 'direction'),
+    },
   };
 }
 
@@ -2021,6 +2040,7 @@ function buildStatusDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId: (
     statusEl: els.statusEl,
     planEl: els.planEl,
     goalEl: els.goalEl,
+    iterate: iterateStripDeps(rt, els.iterateEl),
     pendingQueueEl: els.pendingQueueEl,
     modelPopEls: {
       modelPop: els.modelPop,
@@ -2078,8 +2098,10 @@ function buildComposerDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId:
     },
     onSendMoved: (id: string, accepted: boolean) => {
       for (const s of sessionsForTopic(state, id)) {
-        if (accepted) s.editor?.transcript?.decision.accepted(id);
-        else s.editor?.transcript?.decision.sync();
+        const cards = s.editor?.transcript;
+        if (accepted) cards?.decision.accepted(id);
+        else cards?.decision.sync();
+        if (accepted) cards?.iterateAsks.accepted(id);
       }
     },
     draftKey: () => (isDraft(session) ? session.pending.key : ''),
@@ -2287,6 +2309,10 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
         await post('api/topics/kill', { topic: id, topics: ids }, 0);
       },
       onBadgeChange: () => registry.refreshActivityBadges(),
+    },
+    iterate: {
+      overlays,
+      notify: (msg) => shell.notify(msg),
     },
     reviews: {
       overlays,

@@ -264,4 +264,15 @@ describe('topics/tree', () => {
     expect(turnsBelow('p', all)).toBe(false);
     expect(idleTopics(all)).toEqual([]);
   });
+
+  it('keeps an iteration’s topic among the running ones from one agent to the next, and not while it waits for a time', () => {
+    const going = (row: Record<string, unknown>): Topic =>
+      makeTopic({ id: 'i', live: true, iterate: { id: 'abc123', role: 'main', row: { status: 'running', phase: 'merge', ...row } } as unknown as Topic['iterate'] });
+    const running = (t: Topic): boolean => rowRunning(t, [t]) && rowBusy(t, [t]) && idleTopics([t]).length === 0;
+    expect(running(going({}))).toBe(true);
+    expect(running(going({ phase: 'check', wait: { why: 'turn', role: 'reviewer' } }))).toBe(true);
+    expect(running(going({ phase: 'choose', wait: { why: 'quota', role: 'main', until: 5 } }))).toBe(false);
+    expect(running(going({ phase: 'rest' }))).toBe(false);
+    expect(running(going({ status: 'paused' }))).toBe(false);
+  });
 });

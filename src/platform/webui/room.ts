@@ -101,6 +101,8 @@ import type {
   FilesTarget,
   HistoryPanel,
   InstructionsPanel,
+  IterateMark,
+  IteratePanel,
   HistoryPanelHit,
   HistoryPanelPage,
   HistoryPanelRead,
@@ -149,6 +151,7 @@ import {
   renderWebToolLines,
   withoutThoughts,
 } from '../web-markdown.js';
+import { iterateNewsAt, iterateStanding } from './iterate-stage.js';
 import { BookmarkStore, type BookmarkOp } from './bookmarks.js';
 import { toolGlyph } from './icons.js';
 import type {
@@ -163,7 +166,7 @@ import type {
   WebMessage,
   WebPendingItem,
 } from './protocol.js';
-import { readableKind } from './reading.js';
+import { inlineImageType, readableKind } from './file-kinds.js';
 import type { TerminalSessions } from './terminal-sessions.js';
 import { TopicStore, type Topic } from './topics.js';
 import { countsAsNews } from './unread.js';
@@ -661,6 +664,8 @@ export class WebRoom {
   private scheduled: ((ref: ConversationRef) => boolean) | null = null;
   /** The daemon's task list and its four operations — see `useSchedulePanel`. */
   private schedulePanel: SchedulePanel | null = null;
+  /** The iterations, for their list, pages and topic rows — see `useIteratePanel`. */
+  private iteratePanel: IteratePanel | null = null;
   /** The model switch for a topic's conversation — see `useModelPicker`. */
   private modelPicker: ModelPicker | null = null;
   /** The agent's own settings for a topic's conversation — see `useOptionPicker`. */
@@ -719,6 +724,8 @@ export class WebRoom {
   private notifier: ((notice: TopicNotice) => void) | null = null;
   /** The stage each topic was last announced in, to notice the moment one starts needing the operator. */
   private readonly lastStage = new Map<string, TopicStage>();
+  /** The latest question or pause of an iteration that was noticed, by topic (`iterateNewsAt`). */
+  private readonly lastNews = new Map<string, number>();
   /** Notifications waiting out NOTIFY_GRACE_MS, by topic. */
   private readonly notifyTimers = new Map<string, NodeJS.Timeout>();
   /**
@@ -907,7 +914,7 @@ export class WebRoom {
 
   /**
    * Forget every topic that is not starred and open a fresh one, announcing once rather than once
-   * per topic.
+   * per topic. An iteration's topics stay: its page deletes them, with the rest of it.
    *
    * The sweep for a sidebar grown long: before every topic kept its transcript, every topic older
    * than this process opened onto nothing (see `syncEvent`'s `stale`), and some from before that
@@ -920,15 +927,16 @@ export class WebRoom {
    * happened. The exception is a list that is all stars, where there is no room to open one.
    */
   clearTopics(): Topic {
+    const held = (id: string): boolean => this.iterateMark(id) !== undefined;
     // The rooms as well as the list: a room is made on demand, so one can outlive its topic's row.
     for (const id of new Set([...this.rooms.keys(), ...this.topics.list().map((t) => t.id)])) {
       const kept = this.topics.get(id);
-      if (kept?.starred) continue;
+      if (kept && (kept.starred || held(id))) continue;
       this.disposeRoom(id);
       this.forgetKept(id);
       this.forgetTurnChanges(id);
     }
-    this.topics.clear();
+    this.topics.clear(held);
     const fresh = this.topics.full() ? this.topics.current() : this.topics.create();
     this.announceTopics();
     this.notifyRoomListeners('topic', { action: 'cleared', topicId: fresh.id, topic: fresh });
@@ -1022,7 +1030,10 @@ export class WebRoom {
       const stage = operatorStage(t);
       const was = this.lastStage.get(t.id);
       this.lastStage.set(t.id, stage);
-      if (stage === was || !needsPerson(stage)) continue;
+      const news = iterateNewsAt(t.iterate);
+      const heard = this.lastNews.get(t.id) ?? 0;
+      if (news > heard) this.lastNews.set(t.id, news);
+      if ((stage === was && news <= heard) || !needsPerson(stage)) continue;
       if (!this.notifier || this.notifyTimers.has(t.id)) continue;
       const timer = setTimeout(() => {
         this.notifyTimers.delete(t.id);
@@ -1056,8 +1067,13 @@ export class WebRoom {
     return found;
   }
 
-  /** A topic's stage, and what its row says about it. */
-  private standing(t: Topic, room: Room | undefined, asking: boolean, bg: number): Pick<Topic, 'stage' | 'line' | 'asks' | 'decide'> {
+  /** A topic's stage, and what its row says about it. An iteration's topic waits for the person only over what the iteration asks. */
+  private standing(t: Topic, room: Room | undefined, asking: boolean, bg: number, mark: IterateMark | undefined): Standing {
+    const own = this.ownStanding(t, room, asking, bg);
+    return mark && !asking ? iterateStanding(mark, own.stage, this.locale) : own;
+  }
+
+  private ownStanding(t: Topic, room: Room | undefined, asking: boolean, bg: number): Standing {
     const stage = topicStage({
       running: Boolean(room?.typing),
       asking,
@@ -1145,6 +1161,25 @@ export class WebRoom {
    */
   useSchedulePanel(panel: SchedulePanel): void {
     this.schedulePanel = panel;
+  }
+
+  /** Accept the daemon's iterations. The routes call it as it is (iterate-routes.ts); the topic rows carry its marks. */
+  useIteratePanel(panel: IteratePanel): void {
+    this.iteratePanel = panel;
+    panel.onChange(() => this.scheduleTopics());
+  }
+
+  iterates(): IteratePanel | null {
+    return this.iteratePanel;
+  }
+
+  private iterateMark(topicId: string): IterateMark | undefined {
+    try {
+      return this.iteratePanel?.markOf(this.conversation(topicId));
+    } catch (e) {
+      console.warn('[webui] could not tell whether a topic is an iteration\'s:', e instanceof Error ? e.message : e);
+      return undefined;
+    }
   }
 
   /**
@@ -2051,6 +2086,7 @@ export class WebRoom {
       const running = Boolean(room?.typing);
       const asking = this.awaitingQuestion(room);
       const bg = liveTasksOf(room);
+      const mark = this.iterateMark(t.id);
       return {
         ...t,
         // The event id a page compares its cached copy against. Built from the same number and in
@@ -2066,8 +2102,9 @@ export class WebRoom {
         term: Boolean(this.terminal?.has(t.id)),
         ...(bg > 0 ? { bg } : {}),
         msgCount: room?.msgCount ?? 0,
-        ...this.standing(topic, room, asking, bg),
+        ...this.standing(topic, room, asking, bg, mark),
         ...work,
+        ...(mark ? { iterate: mark } : {}),
       };
     });
   }
@@ -3613,6 +3650,8 @@ export function operatorStage(t: Pick<Topic, 'stage' | 'parent'>): TopicStage {
   return t.parent !== undefined && stage !== 'answer' && needsPerson(stage) ? 'idle' : stage;
 }
 
+type Standing = Pick<Topic, 'line' | 'asks' | 'decide'> & { stage: TopicStage };
+
 interface PendingAsk {
   permission: boolean;
   text: string;
@@ -3665,9 +3704,11 @@ export function noticeOf(
   const titled = (key: Parameters<typeof tSettings>[1]): string => tSettings(locale, key, { topic: t.title || 'Untitled' });
   switch (operatorStage(t)) {
     case 'answer': {
-      if (ask?.permission) return { title: titled('push.permission'), body: ask.text };
-      const choices = ask?.choices.length ? ` (${ask.choices.join(' / ')})` : '';
-      return { title: titled('push.question'), body: oneLine(`${ask?.text ?? ''}${choices}`) };
+      // No message asks it: an iteration's question or its pause, which only its row says.
+      if (!ask) return { title: titled('push.decide'), body: oneLine(t.line ?? '') };
+      if (ask.permission) return { title: titled('push.permission'), body: ask.text };
+      const choices = ask.choices.length ? ` (${ask.choices.join(' / ')})` : '';
+      return { title: titled('push.question'), body: oneLine(`${ask.text}${choices}`) };
     }
     case 'decide':
       return { title: titled('push.decide'), body: t.line ?? '' };
@@ -3785,48 +3826,6 @@ function flagsOf(topics: Topic[]): string {
     .join(',');
 }
 
-/**
- * The image types a published file may be served as itself, instead of as an opaque download.
- *
- * Every other file leaves this daemon as `application/octet-stream; attachment` so that an
- * agent-sent `.html` cannot render on the origin holding this session's cookie — see
- * `server.ts` `download()`. An image has to break that rule to be visible at all, so the set
- * is a closed list of RASTER formats and the decision is made in exactly one place.
- *
- * Two things make the exception safe, and both are load-bearing:
- *
- * - **No SVG.** An `.svg` is XML with `<script>` in it and a browser runs it as a document.
- *   It is the one image format that is also code, and it stays a download.
- * - **The extension is trusted only because `nosniff` pins it.** A file *named* `.png` whose
- *   bytes are HTML is served as `image/png`, and `X-Content-Type-Options: nosniff` forbids the
- *   browser from sniffing a document back out of it. It renders as a broken image, which is
- *   the correct outcome; without `nosniff` the same file would be a stored XSS.
- *
- * Deliberately absent: PDF (a document format with its own scripting, which browsers render),
- * and TIFF (which no browser displays — an inline TIFF would be a broken image where a
- * download was useful).
- */
-export function inlineImageType(name: string): string | undefined {
-  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
-  switch (ext) {
-    case 'png':
-      return 'image/png';
-    case 'jpg':
-    case 'jpeg':
-      return 'image/jpeg';
-    case 'gif':
-      return 'image/gif';
-    case 'webp':
-      return 'image/webp';
-    case 'avif':
-      return 'image/avif';
-    case 'bmp':
-      return 'image/bmp';
-    default:
-      return undefined;
-  }
-}
-
 const UNESCAPES: Readonly<Record<string, string>> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
 
 /** `escapeHtml` undone, for a name read back out of html this file wrote. */
@@ -3929,4 +3928,5 @@ async function listRoot(
   }
 }
 
+export { inlineImageType } from './file-kinds.js';
 export { TopicStore, type Topic } from './topics.js';
