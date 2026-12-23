@@ -49,7 +49,7 @@ export interface IngestedAttachments {
   images: PromptImage[];
   /** Non-image (or held-back) persisted files that can go to an agent claiming `embeddedContext`. */
   promptFiles: PromptFile[];
-  /** Pictures that did not make `images`, and why — for the daemon to log, since none of this is visible to anyone. */
+  /** Attachments that go by path alone, and why — for the daemon to log, since none of this is visible to anyone. */
   heldBack: Array<{ name: string; reason: string }>;
 }
 
@@ -69,6 +69,14 @@ export interface PromptImage {
   name: string;
   /** Read off the bytes (see `sniffImageType`), never taken from what the platform declared. */
   mimeType: PromptImageType;
+  bytes: Uint8Array;
+}
+
+interface SavedAttachment {
+  name: string;
+  path: string;
+  type: AttachmentInput['type'];
+  mime?: string;
   bytes: Uint8Array;
 }
 
@@ -103,6 +111,14 @@ export const MAX_PROMPT_IMAGE_BYTES = 3_750_000;
 export const MAX_PROMPT_IMAGE_TOTAL_BYTES = 15_000_000;
 
 /**
+ * Most attachment bytes one prompt carries inline: text documents, pictures and files together. The
+ * ACP SDK in newer claude-agent-acp versions closes the connection on a message over 32 MiB, and the
+ * turn is lost with it (46 MB, 2026-12-23: 0.81.2 takes it, 0.90.0 and 0.119.2 do not). This is
+ * 29.3 MB once base64'd, with room left for the text.
+ */
+export const MAX_PROMPT_INLINE_TOTAL_BYTES = 22_000_000;
+
+/**
  * What the bytes ARE, from their magic numbers; `undefined` for anything outside PromptImageType.
  *
  * Not the declared mime, and that is load-bearing rather than tidy. Anthropic's API answers 400
@@ -121,59 +137,82 @@ export function sniffImageType(bytes: Uint8Array): PromptImageType | undefined {
 }
 
 /**
- * Pick, in order, the pictures that go in as pictures, within both caps.
+ * Pick, in order, the pictures that go in as pictures, within both caps and `room`, the bytes the
+ * message has left.
  *
  * Only what was sent AS a picture — the element said `image`, or its type did. A PNG sent as a
  * document is a file the user wanted handled as one, and showing it would spend a few thousand
  * tokens of context on something nobody asked to be looked at.
  */
 function pickImages(
-  saved: Array<{ name: string; path: string; type: AttachmentInput['type']; mime?: string; bytes: Uint8Array }>
-): Pick<IngestedAttachments, 'images' | 'heldBack'> & { pickedIndices: Set<number> } {
+  saved: readonly SavedAttachment[],
+  room: number
+): { images: PromptImage[]; bytes: number; picked: Set<number>; heldBack: Map<number, string> } {
   const images: PromptImage[] = [];
-  const heldBack: IngestedAttachments['heldBack'] = [];
-  const pickedIndices = new Set<number>();
+  const heldBack = new Map<number, string>();
+  const picked = new Set<number>();
+  const cap = Math.min(MAX_PROMPT_IMAGE_TOTAL_BYTES, room);
   let total = 0;
-  for (let i = 0; i < saved.length; i++) {
-    const f = saved[i]!;
+  for (const [i, f] of saved.entries()) {
     if (f.type !== 'image' && !f.mime?.toLowerCase().startsWith('image/')) continue;
     const mimeType = sniffImageType(f.bytes);
     if (!mimeType) {
-      heldBack.push({ name: f.name, reason: 'not png/jpeg/gif/webp' });
+      heldBack.set(i, 'not png/jpeg/gif/webp');
     } else if (f.bytes.length > MAX_PROMPT_IMAGE_BYTES) {
-      heldBack.push({ name: f.name, reason: `${f.bytes.length} bytes, over ${MAX_PROMPT_IMAGE_BYTES}` });
-    } else if (total + f.bytes.length > MAX_PROMPT_IMAGE_TOTAL_BYTES) {
-      heldBack.push({ name: f.name, reason: `the message's pictures pass ${MAX_PROMPT_IMAGE_TOTAL_BYTES} bytes` });
+      heldBack.set(i, `${f.bytes.length} bytes, over ${MAX_PROMPT_IMAGE_BYTES}`);
+    } else if (total + f.bytes.length > cap) {
+      heldBack.set(i, `the message's pictures pass ${cap} bytes`);
     } else {
       total += f.bytes.length;
       images.push({ name: f.name, mimeType, bytes: f.bytes });
-      pickedIndices.add(i);
+      picked.add(i);
     }
   }
-  return { images, heldBack, pickedIndices };
+  return { images, bytes: total, picked, heldBack };
 }
 
-/** Pick persisted non-image (or held-back) files within size caps for agents claiming `embeddedContext`. */
+/** Pick persisted non-image (or held-back) files, within the caps and `room`, for agents claiming `embeddedContext`. */
 function pickPromptFiles(
-  saved: Array<{ name: string; path: string; type: AttachmentInput['type']; mime?: string; bytes: Uint8Array }>,
-  pickedImages: ReadonlySet<number>
-): PromptFile[] {
-  const out: PromptFile[] = [];
+  saved: readonly SavedAttachment[],
+  pictures: ReadonlySet<number>,
+  room: number
+): { promptFiles: PromptFile[]; heldBack: Map<number, string> } {
+  const promptFiles: PromptFile[] = [];
+  const heldBack = new Map<number, string>();
+  const cap = Math.min(MAX_PROMPT_FILE_TOTAL_BYTES, room);
   let total = 0;
-  for (let i = 0; i < saved.length; i++) {
-    if (pickedImages.has(i)) continue;
-    const f = saved[i]!;
-    if (f.bytes.length === 0 || f.bytes.length > MAX_PROMPT_FILE_BYTES) continue;
-    if (total + f.bytes.length > MAX_PROMPT_FILE_TOTAL_BYTES) continue;
+  for (const [i, f] of saved.entries()) {
+    if (pictures.has(i) || f.bytes.length === 0) continue;
+    if (f.bytes.length > MAX_PROMPT_FILE_BYTES) {
+      heldBack.set(i, `${f.bytes.length} bytes, over ${MAX_PROMPT_FILE_BYTES}`);
+      continue;
+    }
+    if (total + f.bytes.length > cap) {
+      heldBack.set(i, `the message's files pass ${cap} bytes`);
+      continue;
+    }
     total += f.bytes.length;
-    out.push({
+    promptFiles.push({
       name: f.name,
       path: f.path,
       mimeType: f.mime?.split(';')[0]?.trim() || 'application/octet-stream',
       bytes: f.bytes,
     });
   }
-  return out;
+  return { promptFiles, heldBack };
+}
+
+/** What of the saved attachments goes in the message itself, in the room the inlined text left. */
+function pickInline(saved: readonly SavedAttachment[], room: number): Pick<IngestedAttachments, 'images' | 'promptFiles' | 'heldBack'> {
+  const pictures = pickImages(saved, room);
+  const { promptFiles, heldBack } = pickPromptFiles(saved, pictures.picked, room - pictures.bytes);
+  // One line each, and a picture's own reason says more than the one it then met as a file.
+  const why = new Map([...heldBack, ...pictures.heldBack]);
+  return {
+    images: pictures.images,
+    promptFiles,
+    heldBack: saved.flatMap((f, i) => (why.has(i) ? [{ name: f.name, reason: why.get(i)! }] : [])),
+  };
 }
 
 // ============================================================================
@@ -276,7 +315,8 @@ function displayUrl(url: string): string {
  *  - A single download error doesn't stop the rest; degrades to a "download failed" line.
  *  - Empty array → promptText is ''.
  *  - Of what was saved, each picture in a format and size a model takes is also returned in
- *    `images`; the rest are listed in `heldBack` with the reason (see pickImages).
+ *    `images`, and each other file that fits in `promptFiles`; whatever misses a cap is listed in
+ *    `heldBack` with the reason.
  */
 export async function ingestAttachments(
   atts: AttachmentInput[],
@@ -285,7 +325,13 @@ export async function ingestAttachments(
 ): Promise<IngestedAttachments> {
   const lines: string[] = [];
   const files: IngestedAttachments['files'] = [];
-  const saved: Parameters<typeof pickImages>[0] = [];
+  const saved: SavedAttachment[] = [];
+  let room = MAX_PROMPT_INLINE_TOTAL_BYTES;
+  const inlines = (bytes: Uint8Array): boolean => {
+    if (bytes.length > Math.min(cfg.maxInjectBytes, room)) return false;
+    room -= bytes.length;
+    return true;
+  };
 
   for (const att of atts) {
     const name = displayName(att);
@@ -296,13 +342,13 @@ export async function ingestAttachments(
       // unknown, still try inlining and decide by byte length after download.
       if (readable && (att.size === undefined || att.size <= cfg.maxInjectBytes)) {
         const { bytes } = await deps.download(att.url);
-        if (bytes.length <= cfg.maxInjectBytes) {
+        if (inlines(bytes)) {
           const text = decoder.decode(bytes);
           const lang = fenceLang(att.name);
           lines.push(`Attachment ${name}:\n\`\`\`${lang}\n${text}\n\`\`\``);
           continue;
         }
-        // Exceeded maxInjectBytes after download: persist and give the path.
+        // Over maxInjectBytes after download, or no room left: persist and give the path.
         const savedPath = await saveAndRecord(att, name, bytes, deps, files, lines);
         saved.push({ name, path: savedPath, type: att.type, mime: att.mime, bytes });
         continue;
@@ -325,7 +371,7 @@ export async function ingestAttachments(
       if (
         !readable &&
         isReadableText(resolvedMime, resolvedName) &&
-        got.bytes.length <= cfg.maxInjectBytes
+        inlines(got.bytes)
       ) {
         const text = decoder.decode(got.bytes);
         lines.push(`Attachment ${display}:\n\`\`\`${fenceLang(resolvedName)}\n${text}\n\`\`\``);
@@ -346,9 +392,7 @@ export async function ingestAttachments(
     }
   }
 
-  const { images, heldBack, pickedIndices } = pickImages(saved);
-  const promptFiles = pickPromptFiles(saved, pickedIndices);
-  return { promptText: lines.join('\n'), files, images, promptFiles, heldBack };
+  return { promptText: lines.join('\n'), files, ...pickInline(saved, room) };
 }
 
 /**
