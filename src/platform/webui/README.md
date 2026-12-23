@@ -2310,7 +2310,8 @@ directory owns the page, the routes and the bookmarks (`bookmarks.ts`). The deci
   item that cannot be used is left out, not greyed, and a root has no rename or delete (the daemon
   refuses both anyway, however the path is spelled). `row-menu.ts` opens it the ways the topic list
   does. On a phone the sheet comes up under a finger that is still down and the browser aims the
-  click of the lift at the sheet, so that click is dropped document-wide until the next press. A
+  click of the lift at the sheet, so that click is dropped document-wide until the next press
+  (`base/lift-click.ts`, which the topic list's long press uses too). A
   folder is deleted only when it is empty: the daemon answers `notEmpty` and the page says why. A
   rename or delete that would close an editor tab with unsaved changes, a folder's included, asks
   before anything is sent.

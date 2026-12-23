@@ -353,6 +353,7 @@ class TopicRowInteraction implements TopicRowInteractionController {
     if (!id) return;
     e.preventDefault();
     if (this.isMobileMode()) {
+      this.gestures.endPress();
       this.openRowSheet(id);
       return;
     }

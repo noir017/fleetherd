@@ -1,4 +1,5 @@
 import { addDisposableListener, isEditableTarget } from '../../base/dom.js';
+import { LiftClick } from '../../base/lift-click.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
 import { createMenu, type MenuAnchor, type MenuController, type MenuEntry } from '../../components/index.js';
 import type { OverlayManager } from '../../services/overlays.js';
@@ -6,8 +7,6 @@ import { createTopicRowSheet, type TopicRowSheetController } from '../topics/row
 
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_MOVE_PX = 10;
-/** How long after the finger lifts from a long press a `click` for it may still arrive. */
-const PRESS_ECHO_MS = 400;
 
 export interface RowMenu {
   /** The bottom sheet's heading on a phone. */
@@ -48,10 +47,8 @@ export class RowMenus implements Disposable {
   private readonly _subs = new DisposableStore();
   private readonly _menu: MenuController;
   private readonly _sheet: TopicRowSheetController;
+  private readonly _lift: LiftClick;
   private _press: Press | null = null;
-  /** A long press opened a menu and the finger is still down. */
-  private _held = false;
-  private _quietUntil = 0;
   private _anchor: HTMLElement | null = null;
 
   constructor(private readonly o: RowMenusOptions) {
@@ -69,17 +66,15 @@ export class RowMenus implements Disposable {
       }),
     );
     this._sheet = this._subs.add(createTopicRowSheet({ doc, overlays: o.overlays }));
+    this._lift = this._subs.add(new LiftClick(doc));
     this._subs.add(addDisposableListener(c, 'contextmenu', (ev) => this._onContextMenu(ev)));
     // In the capture phase: a row acts on its own clicks and keys, and these are not the row's.
     this._subs.add(addDisposableListener(c, 'click', (ev) => this._onClick(ev), true));
     this._subs.add(addDisposableListener(c, 'keydown', (ev) => this._onKeydown(ev), true));
     this._subs.add(addDisposableListener(c, 'pointerdown', (ev) => this._onPointerDown(ev)));
-    // Document-wide: by the time the finger lifts, the sheet is under it, and the click is aimed there.
-    this._subs.add(addDisposableListener(doc, 'click', (ev) => this._dropEcho(ev), true));
-    this._subs.add(addDisposableListener(doc, 'pointerdown', () => this._newPress(), true));
     this._subs.add(addDisposableListener(doc, 'pointermove', (ev) => this._onPointerMove(ev)));
     for (const type of ['pointerup', 'pointercancel'] as const) {
-      this._subs.add(addDisposableListener(doc, type, () => this._lift()));
+      this._subs.add(addDisposableListener(doc, type, () => this._endPress()));
     }
   }
 
@@ -103,7 +98,7 @@ export class RowMenus implements Disposable {
   private _onContextMenu(ev: MouseEvent): void {
     const el = asElement(ev.target);
     if (!el || isEditableTarget(el)) return;
-    if (this._echo()) {
+    if (this._lift.pending) {
       ev.preventDefault();
       return;
     }
@@ -111,21 +106,8 @@ export class RowMenus implements Disposable {
     if (!this._open(row, anchorOf(ev, row))) return;
     ev.preventDefault();
     // Android sends this for a long press, sometimes before our own timer is due.
-    if (this._press) this._held = true;
+    if (this._press) this._lift.arm();
     this._endPress();
-  }
-
-  private _dropEcho(ev: MouseEvent): void {
-    if (!this._echo()) return;
-    this._quietUntil = 0;
-    ev.preventDefault();
-    ev.stopPropagation();
-  }
-
-  /** A click after another press is that press's own, however soon it comes. */
-  private _newPress(): void {
-    this._held = false;
-    this._quietUntil = 0;
   }
 
   private _onClick(ev: MouseEvent): void {
@@ -154,7 +136,7 @@ export class RowMenus implements Disposable {
     press.timer = setTimeout(() => {
       if (this._press !== press) return;
       this._press = null;
-      if (this._open(this._row(el), { x: press.x, y: press.y })) this._held = true;
+      if (this._open(this._row(el), { x: press.x, y: press.y })) this._lift.arm();
     }, LONG_PRESS_MS);
     this._press = press;
   }
@@ -163,16 +145,6 @@ export class RowMenus implements Disposable {
     const p = this._press;
     if (!p || ev.pointerId !== p.pointerId) return;
     if (Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > LONG_PRESS_MOVE_PX) this._endPress();
-  }
-
-  private _echo(): boolean {
-    return this._held || Date.now() < this._quietUntil;
-  }
-
-  private _lift(): void {
-    this._endPress();
-    if (this._held) this._quietUntil = Date.now() + PRESS_ECHO_MS;
-    this._held = false;
   }
 
   private _endPress(): void {
