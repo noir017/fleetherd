@@ -1070,7 +1070,7 @@ export class WebRoom {
   /** A topic's stage, and what its row says about it. An iteration's topic waits for the person only over what the iteration asks. */
   private standing(t: Topic, room: Room | undefined, asking: boolean, bg: number, mark: IterateMark | undefined): Standing {
     const own = this.ownStanding(t, room, asking, bg);
-    return mark && !asking ? iterateStanding(mark, own.stage, this.locale) : own;
+    return mark && !asking ? iterateStanding(mark, { stage: own.stage, ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}) }, this.locale) : own;
   }
 
   private ownStanding(t: Topic, room: Room | undefined, asking: boolean, bg: number): Standing {
@@ -3686,6 +3686,8 @@ function busyBelow(id: string, topics: readonly Topic[], seen = new Set([id])): 
  */
 function worthNotifying(t: Topic, topics: readonly Topic[]): boolean {
   const stage = operatorStage(t);
+  // An iteration pushes its questions and its pauses, and nothing else (iterate-stage.ts).
+  if (t.iterate && stage !== 'answer') return false;
   if (stage === 'decide') return (t.seenAt ?? 0) < (t.outcome?.at ?? 0);
   if (stage === 'review') return !busyBelow(t.id, topics);
   return needsPerson(stage);

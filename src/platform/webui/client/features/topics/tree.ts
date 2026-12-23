@@ -216,7 +216,8 @@ export function isDraftTopic(t: unknown): t is DraftTopic {
 /**
  * The section a topic needs the person in, or null. A question and a proposal wait wherever the
  * person is, the topic in front of them included. A result does not: one on screen is being read, and
- * one given while the sub-agents under it still run is not the end of anything.
+ * one given while the sub-agents under it still run is not the end of anything, except an iteration's:
+ * there it is an answer to the person, and the other two work on regardless.
  */
 export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   const group = t.stage ? NEEDS_GROUP[t.stage] : undefined;
@@ -224,7 +225,7 @@ export function needsGroup(t: Topic, view: ListView): NeedsGroup | null {
   if (t.parent) return t.stage === 'answer' ? group : null;
   if (group === 'decide') return group;
   if (view.onScreen.includes(t.id)) return null;
-  return group === 'review' && busyBelow(t.id, view.topics) ? null : group;
+  return group === 'review' && !t.iterate && busyBelow(t.id, view.topics) ? null : group;
 }
 
 export function needsYou(t: Topic, view: ListView): boolean {

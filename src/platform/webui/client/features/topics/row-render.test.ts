@@ -186,8 +186,8 @@ describe('topics/row-render', () => {
       wait: { why: 'turn', role: 'reviewer' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 3, asks: [],
     } as IteratePanelRow;
     const dir = { name: 'main', path: '/home/me/.copies/main' };
-    const second = (role: 'main' | 'worker' | 'reviewer', change: Partial<IteratePanelRow> = {}, line?: string): string => {
-      const main = makeTopic({ id: 'm', dir, ...(line ? { line } : {}), iterate: { id: 'abc123', role: 'main', row: { ...row, ...change } } });
+    const second = (role: 'main' | 'worker' | 'reviewer', change: Partial<IteratePanelRow> = {}, line?: string, stage?: Topic['stage']): string => {
+      const main = makeTopic({ id: 'm', dir, ...(line ? { line } : {}), ...(stage ? { stage } : {}), iterate: { id: 'abc123', role: 'main', row: { ...row, ...change } } });
       const other = makeTopic({ id: 'o', parent: 'm', dir, iterate: { id: 'abc123', role } });
       const html = wbTopicRowHtml(
         { t: role === 'main' ? main : other, depth: 0, kids: 0, shut: false, under: '' },
@@ -204,6 +204,7 @@ describe('topics/row-render', () => {
     expect(second('main', { status: 'paused', pause: { why: 'foreign', at: 1 }, waiting: 0 }, 'whatever its last turn said')).toBe(
       'topic-dir topic-iterate needs|Job 9 · Paused: a change got into main around it',
     );
+    expect(second('main', {}, 'It loses data.', 'review')).toBe('topic-dir topic-iterate|It loses data.');
   });
 
   it('renders mobile swipe actions in Star | Stop | More order without Delete, disabling Stop when no live process exists', () => {

@@ -224,6 +224,43 @@ describe('the main agent hands in nothing', () => {
     expect(l.step()).toMatchObject({ do: 'send', kind: 'nudge' });
   });
 
+  it('has answered the person once the turn they spoke in is over, and by none of its own turns', () => {
+    const l = running().deliver();
+    l.send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'Looking around.' });
+    expect(l.it.answered).toBeUndefined();
+    l.after(MIN).send({ type: 'said', role: 'main', text: 'why this one?' });
+    const at = l.after(MIN).now;
+    l.after(5_000).send({ type: 'ended', role: 'main', end: { kind: 'done' }, at, reply: '## Why\n\n**It loses data.**\nThe rest can wait.' });
+    expect(l.it.answered).toEqual({ at, line: 'It loses data.' });
+    l.after(MIN).send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'Picked the next one.' });
+    expect(l.it.answered).toEqual({ at, line: 'It loses data.' });
+  });
+
+  it('has answered nothing when it was stopped or said nothing, and says so when it failed', () => {
+    const asked = (): Loop => running().deliver().send({ type: 'said', role: 'main', text: 'why?' });
+    expect(asked().send({ type: 'ended', role: 'main', end: { kind: 'stopped' }, reply: 'Be' }).it).not.toHaveProperty('answered');
+    const silent = asked().send({ type: 'ended', role: 'main', end: { kind: 'done' } });
+    silent.send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'its own' });
+    expect(silent.it).not.toHaveProperty('answered');
+    const failed = asked().send({ type: 'ended', role: 'main', end: { kind: 'failed', note: 'overloaded' } });
+    expect(failed.it.answered).toEqual({ at: failed.now, line: 'overloaded', failed: true });
+  });
+
+  it('does not take a turn that was over before they spoke for the answer', () => {
+    const l = running().deliver();
+    const at = l.now;
+    l.after(2_000).send({ type: 'said', role: 'main', text: 'why?' }).send({ type: 'ended', role: 'main', end: { kind: 'done' }, at, reply: 'its own' });
+    expect(l.it.answered).toBeUndefined();
+    l.after(MIN).send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'Because.' });
+    expect(l.it.answered?.line).toBe('Because.');
+  });
+
+  it('still answers once it is over', () => {
+    const l = running().send({ type: 'end' }).send({ type: 'said', role: 'main', text: 'what was the best of it?' });
+    l.send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'The header.' });
+    expect(l.it).toMatchObject({ status: 'ended', answered: { line: 'The header.' } });
+  });
+
   it('hears of the same end only once', () => {
     const l = running().deliver();
     l.send({ type: 'ended', role: 'main', end: { kind: 'done' } }).send({ type: 'ended', role: 'main', end: { kind: 'done' } });
@@ -388,6 +425,16 @@ describe('an end that is not the whole story', () => {
     const l = running().picks().prepared().commits();
     while (l.it.phase === 'check') l.after(20 * MIN).deliver().send({ type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'aaa1', reply: 'The app does not start: port 80 is refused.' });
     expect(l.records.at(-1)).toMatchObject({ outcome: 'trouble', note: 'The app does not start: port 80 is refused.' });
+  });
+
+  it('does not press a checker that cannot use the thing for a verdict: it may say again where it is stuck', () => {
+    const l = running().picks().prepared().commits().deliver();
+    l.send({ type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'aaa1', reply: 'The browser does not connect.' });
+    expect(l.step()).toMatchObject({ do: 'send', role: 'reviewer', kind: 'nudge', fresh: false });
+    const en = messageFor(l.it, { role: 'reviewer', kind: 'nudge' }, CTX);
+    expect(en).toContain('do not guess a verdict');
+    expect(en).toContain('fleetherd iterate verdict pass');
+    expect(messageFor(l.it, { role: 'reviewer', kind: 'nudge' }, { ...CTX, locale: 'zh-CN' })).toContain('不要猜一个判定');
   });
 
   it('keeps a job that was handed in on the turn that writes the page before a clearing', () => {

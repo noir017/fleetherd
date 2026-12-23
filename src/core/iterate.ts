@@ -2,6 +2,7 @@ import type { ConversationAddress, QuotaPool } from '../types.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { formatDay, zonedToEpoch } from './schedule.js';
+import { failureLine, replyLine } from './topic-stage.js';
 
 /**
  * The iteration loop as data: one agent picks a job, a second does it, a third checks it, the
@@ -300,6 +301,10 @@ export interface Iteration {
   asks: IterateAsk[];
   words: IterateWord[];
   lastSaidAt?: number;
+  /** When they last spoke to the main agent, until the turn that heard it is over. */
+  talk?: number;
+  /** What the main agent last told the person, for them to read. Every other turn of its is the loop's own. */
+  answered?: { at: number; line: string; failed?: true };
   /** Numbers given out so far. */
   items: number;
   askSeq: number;
@@ -424,6 +429,8 @@ export type IterateEvent =
       type: 'ended';
       role: Role;
       end: TurnEndFact;
+      /** When it ended, which is a little before it is reported here. */
+      at?: number;
       /** main: the share of its context in use, and its page when that could be read. */
       context?: number;
       page?: { text: string; changed: boolean };
@@ -500,6 +507,7 @@ const ON: Handlers = {
     if (d.it.status === 'running' && d.it.phase === 'rest') newRound(d);
   },
   clear: (d, ev) => {
+    if (ev.atOnce) delete d.it.talk;
     if (d.it.status === 'draft') d.it.turn = turnFor('main', 'draft');
     else if (d.it.status === 'ended') return;
     else if (!ev.atOnce) d.it.clear = { state: 'page', sent: false };
@@ -544,6 +552,7 @@ const ON: Handlers = {
   said: (d, ev) => {
     if (ev.role !== 'main') return said(d, { at: d.now, text: ev.text, role: ev.role });
     d.it.lastSaidAt = d.now;
+    d.it.talk = d.now;
     // The first thing said after a question is its answer; the main agent reads both and may ask again.
     const question = d.it.asks.filter((a) => a.direction === undefined).map((a) => a.question).join(' / ');
     d.it.asks = d.it.asks.filter((a) => a.direction !== undefined);
@@ -553,6 +562,8 @@ const ON: Handlers = {
   ended,
   opened: (d, ev) => {
     d.it.topics = { ...d.it.topics, ...ev.topics };
+    // What was said in the topic before it is not in this one.
+    if (ev.topics.main) delete d.it.answered;
   },
   sent: (d, ev) => {
     // The clearing runs beside a job, whose own steps move `gen`.
@@ -726,6 +737,7 @@ type Ended = Extract<IterateEvent, { type: 'ended' }>;
 function ended(d: Draft, ev: Ended): void {
   const { it } = d;
   if (ev.page) it.page = { text: ev.page.text, at: d.now };
+  if (ev.role === 'main') heard(d, ev);
   if (it.status === 'ended') return;
   if (ev.role === 'main' && it.clear?.sent) return clearedEnded(d);
   const turn = it.turn;
@@ -736,6 +748,16 @@ function ended(d: Draft, ev: Ended): void {
   if (!mine || !it.item) return;
   if (ev.role === 'worker') workerEnded(d, ev, turn, it.item);
   else reviewerEnded(d, ev, turn, it.item);
+}
+
+/** A turn the person had spoken in is over: what it said is theirs to read, whatever else the turn was for. */
+function heard(d: Draft, ev: Ended): void {
+  const { it } = d;
+  const at = ev.at ?? d.now;
+  if (it.talk === undefined || it.talk > at) return;
+  delete it.talk;
+  if (ev.end.kind === 'failed') it.answered = { at, line: failureLine(ev.end.note), failed: true };
+  else if (ev.end.kind === 'done' && ev.reply?.trim()) it.answered = { at, line: replyLine(ev.reply) ?? '' };
 }
 
 /** Whether the turn owed was cut short, and with that everything there is to do about its end. */

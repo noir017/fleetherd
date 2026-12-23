@@ -19,16 +19,21 @@ export function iterateNewsAt(mark: IterateMark | undefined): number {
 
 /**
  * Where an iteration's topic stands. Its agents finish a turn every few minutes with nobody meant to
- * read it, so what a person hears of it is a question and a pause, and nothing else (`noticeOf`).
+ * read it, so what waits for a person there is a question, a pause, and what the main agent answered
+ * them until they looked. Only the first two are pushed (`worthNotifying`).
  */
 export function iterateStanding(
   mark: IterateMark,
-  stage: TopicStage,
+  own: { stage: TopicStage; seenAt?: number },
   locale: Locale
 ): { stage: TopicStage; line?: string } {
   const due = newest(mark.row);
   if (due) return { stage: 'answer', line: due.ask ?? pausedLine(mark.row!, due.pause!, locale) };
-  return { stage: stage === 'review' || stage === 'failed' || stage === 'decide' ? 'idle' : stage };
+  const { stage } = own;
+  if (stage !== 'review' && stage !== 'failed' && stage !== 'decide' && stage !== 'idle') return { stage };
+  const said = mark.row?.answered;
+  if (!said || said.at <= (own.seenAt ?? 0)) return { stage: 'idle' };
+  return { stage: said.failed ? 'failed' : 'review', ...(said.line ? { line: said.line } : {}) };
 }
 
 function pausedLine(row: IteratePanelRow, pause: NonNullable<IteratePanelRow['pause']>, locale: Locale): string {

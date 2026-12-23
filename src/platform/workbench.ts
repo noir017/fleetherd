@@ -852,6 +852,8 @@ export interface IteratePanelRow {
   item?: { n: number; title: string; sentBack: number; since: number };
   /** Finished jobs waiting for the person. */
   waiting: number;
+  /** The main agent's last answer to something the person said; its other turns are nobody's to read. */
+  answered?: { at: number; line: string; failed?: true };
   asks: IteratePanelAsk[];
 }
 

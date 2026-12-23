@@ -42,7 +42,7 @@ import {
 import type { IterateHandInResult, IterateListResult, IterateShowResult, IpcAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';
-import type { ConversationId, ConversationRef } from '../types.js';
+import type { ConversationId, ConversationRef, TurnOutcome } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
@@ -137,8 +137,6 @@ interface Seen {
   end?: 'ended' | 'stopped';
   /** Handed in by command: a block at the end of the reply only repeats it. */
   handed?: true;
-  /** The person is talking there; the turn is not the loop's, or not only. */
-  talking?: true;
 }
 
 /** Where a message goes, and who gets it. */
@@ -187,8 +185,8 @@ export class IterateService {
     const sweep = (): void => {
       this.stopSweep = this.deps.clock.schedule(sweep, SWEEP_MS);
       for (const it of this.deps.store.list()) {
-        // One that is over still lands what the person takes.
-        if (it.status !== 'ended' || it.shelf.some((i) => i.shelf === 'accepted')) this.poke(it.id);
+        // One that is over still lands what the person takes, and answers them.
+        if (it.status !== 'ended' || it.talk !== undefined || it.shelf.some((i) => i.shelf === 'accepted')) this.poke(it.id);
         this.card(it);
       }
     };
@@ -234,7 +232,7 @@ export class IterateService {
     if (!at) return false;
     if (at.role === 'main') {
       const { end: _over, ...seen } = this.seen.get(key) ?? {};
-      this.seen.set(key, { ...seen, since: seen.since ?? this.deps.clock.now(), talking: true });
+      this.seen.set(key, { ...seen, since: seen.since ?? this.deps.clock.now() });
     }
     const text = [words.text.trim(), ...words.attachments.map((a) => `[${a}]`)].filter(Boolean).join('\n');
     if (text) this.dispatch(at.id, { type: 'said', role: at.role, text });
@@ -458,10 +456,10 @@ export class IterateService {
   /** Do one thing. False: there is nothing to do until something happens. */
   private async advance(id: string): Promise<boolean> {
     const it = this.deps.store.get(id);
-    if (!it || it.status === 'ended') return false;
+    if (!it) return false;
     const over = this.offline(it) ? undefined : ROLES.find((role) => this.ended(it, role));
     if (over) return this.collect(it, over);
-    if (this.held) return false;
+    if (this.held || it.status === 'ended') return false;
     if (it.status === 'running' && this.lostTopic(it)) {
       this.dispatch(id, { type: 'problem', why: 'topic' });
       return true;
@@ -490,9 +488,11 @@ export class IterateService {
     if (!key) return false;
     const seen = this.seen.get(key);
     const owed = (it.turn?.sent === true && it.turn.role === role) || (role === 'main' && it.clear?.sent === true);
-    // Handed in while it talked with the person, by a turn that began under an earlier process.
+    const talked = role === 'main' && it.talk !== undefined;
+    // Handed in by a turn nobody asked for: one of its own background tasks woke it.
     const picked = role === 'main' && it.status !== 'draft' && mainPhase(it) && it.round.result !== undefined;
-    if (!owed && !picked && !seen?.talking) return false;
+    // Over, it still answers the person.
+    if (it.status === 'ended' ? !talked : !owed && !picked && !talked) return false;
     if (this.busy(it, role)) return false;
     return seen?.since === undefined || seen.end !== undefined || this.deps.clock.now() - seen.since > STARTING_MS;
   }
@@ -508,8 +508,9 @@ export class IterateService {
       this.wake(it.id, SWEEP_MS);
       return false;
     }
-    const since = seen.since ?? (it.turn?.role === role ? it.turn.at : undefined);
+    const since = seen.since ?? (it.turn?.role === role ? it.turn.at : undefined) ?? (role === 'main' ? it.talk : undefined);
     const end = this.endOf(key, seen, since);
+    const at = this.outcomeOf(key, since)?.at;
     const reply = since === undefined ? undefined : this.deps.replySince(key, since);
     const refused = end.kind !== 'stopped' && !seen.handed ? await this.takeBlock(it, role, reply, end.kind === 'failed') : undefined;
     if (end.kind === 'done' && !refused && this.carriesOn(this.deps.store.get(it.id) ?? it, role, key, facts)) {
@@ -517,7 +518,7 @@ export class IterateService {
       this.wake(it.id, SWEEP_MS);
       return false;
     }
-    this.dispatch(it.id, { type: 'ended', role, end, ...(reply ? { reply } : {}), ...(refused ? { refused } : {}), ...facts });
+    this.dispatch(it.id, { type: 'ended', role, end, ...(at !== undefined ? { at } : {}), ...(reply ? { reply } : {}), ...(refused ? { refused } : {}), ...facts });
     return true;
   }
 
@@ -547,10 +548,15 @@ export class IterateService {
 
   private endOf(key: ConversationId, seen: Seen, since: number | undefined): TurnEndFact {
     if (seen.end === 'stopped') return { kind: 'stopped' };
-    const outcome = this.deps.registry.activityOf(key)?.outcome;
-    // An older turn's failure is not this one's.
-    if (outcome?.kind !== 'failed' || (since !== undefined && outcome.at < since)) return { kind: 'done' };
+    const outcome = this.outcomeOf(key, since);
+    if (outcome?.kind !== 'failed') return { kind: 'done' };
     return { kind: 'failed', note: outcome.line ?? '', ...(outcome.reason === 'limit' ? { limit: true } : {}) };
+  }
+
+  /** How the turn that began then came out; an older one's end is not this one's. */
+  private outcomeOf(key: ConversationId, since: number | undefined): TurnOutcome | undefined {
+    const outcome = this.deps.registry.activityOf(key)?.outcome;
+    return outcome && (since === undefined || outcome.at >= since) ? outcome : undefined;
   }
 
   /** The block a reply ended with, taken as the command would have; or why it was not. Half a block is none when the turn broke off. */

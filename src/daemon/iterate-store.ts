@@ -163,6 +163,8 @@ const IterationSchema = z
     ),
     words: z.array(WordSchema),
     lastSaidAt: z.number().optional(),
+    talk: z.number().optional(),
+    answered: z.object({ at: z.number(), line: z.string(), failed: z.literal(true).optional() }).strict().optional(),
     items: z.number().int(),
     askSeq: z.number().int(),
     nones: z.number().int(),

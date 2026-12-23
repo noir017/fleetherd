@@ -756,6 +756,30 @@ describe('the person in its topics', () => {
     await w.until(() => w.landed(1), 'the job in');
   }, LONG);
 
+  it('has the main agent\'s answer to read, beside a job, across a restart, and once it is over', async () => {
+    const w = await World.started(CODE);
+    const held = gate();
+    w.acts.worker = () => held.wait;
+    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the worker at work');
+    const said = () => w.panel.list().rows[0]!.answered?.line;
+    expect(said()).toBeUndefined();
+    w.says('main', 'why this one?', () => 'It loses data.');
+    await w.until(() => said() !== undefined, 'the answer on the row');
+    expect(said()).toBe('It loses data.');
+    const slow = gate();
+    w.now += 1_000;
+    w.says('main', 'and next?', () => slow.wait.then(() => 'The header.'));
+    w.boot();
+    slow.open();
+    await w.until(() => said() === 'The header.', 'the answer to a turn that outlived the gateway');
+    await w.op({ op: 'end' });
+    await w.until(() => w.running.size === 0, 'the turns stopped');
+    w.now += 1_000;
+    w.says('main', 'what was the best of it?', () => 'The first one.');
+    await w.until(() => said() === 'The first one.', 'the answer of one that is over');
+    held.open();
+  }, LONG);
+
   it('is not cut off by the round\'s own message, and is read before it', async () => {
     const w = await World.started(DOCS);
     const talk = gate();

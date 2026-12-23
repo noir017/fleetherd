@@ -31,6 +31,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     ...(it.pause ? { pause: it.pause } : {}),
     ...(it.item ? { item: { n: it.item.n, title: it.item.title, sentBack: it.item.sentBack, since: it.item.startedAt } } : {}),
     waiting: waitingItems(it).length,
+    ...(it.answered ? { answered: it.answered } : {}),
     asks: it.asks.map(({ direction, ...a }) => ({ ...a, ...(direction !== undefined ? { direction: true as const } : {}) })),
   };
 }

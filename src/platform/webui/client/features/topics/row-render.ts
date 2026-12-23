@@ -237,7 +237,7 @@ function iterateDetailHtml(t: Topic, ctx: TreeRowRenderContext): string | undefi
   if (!row) return undefined;
   const now = ctx.now ?? Date.now();
   if (t.iterate?.role === 'main') {
-    const line = row.asks.length > 0 && t.line ? t.line : iterateLine(row, now);
+    const line = t.line && (row.asks.length > 0 || t.stage === 'review' || t.stage === 'failed') ? t.line : iterateLine(row, now);
     return `<span class="topic-dir topic-iterate${iterateNeeds(row) ? ' needs' : ''}">${text(line)}</span>`;
   }
   const theirs = row.status === 'running' && row.phase === (t.iterate?.role === 'worker' ? 'work' : 'check');
