@@ -364,7 +364,7 @@ describe('a new iteration', () => {
     p.type('#it-new-dir', '/home/me/projects/app');
     expect(p.$('#it-new-worker-model')).toBeNull();
     await choose(p, '#it-new-worker', 'beta');
-    expect(p.$('[data-role="worker"]')?.textContent).toContain('beta asks before it does things.');
+    expect(p.$('[data-role="worker"]')?.textContent).toContain('beta is set to ask before it acts; ignore this if');
     expect(p.$('[data-role="reviewer"]')?.textContent).toContain('The same agent as the worker.');
     p.type('#it-new-worker-model', 'large');
     p.type('#it-new-worker-effort', 'high');

@@ -670,7 +670,7 @@ export const zhCNExtras = {
   'iterate.followElsewhere': '默认的 {agent} 在别的机器上',
   'iterate.asSet': '按 agent 自己的设置',
   'iterate.effort': '思考强度',
-  'iterate.agentAsks': '{agent} 做事前会先问你，夜里没人回答就会一直等。',
+  'iterate.agentAsks': '{agent} 设置成动手前要问人；如果它自己已设成自动允许，可以忽略。',
   'iterate.agentsAlike': '和干活的是同一个，换一个更容易看出问题。',
   'iterate.dir': '项目目录',
   'iterate.dirHint': '要在一个 git 仓库里。',

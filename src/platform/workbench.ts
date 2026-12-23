@@ -904,7 +904,7 @@ export interface IteratePanelDetail {
 }
 
 export interface IteratePanelForm {
-  /** `asks`: its permission level puts requests to a person, which nobody answers at night. */
+  /** `asks`: its permission level puts requests to a person. The agent may allow them by itself, which is not known here. */
   agents: Array<{ id: string; host?: string; asks?: true }>;
   defaults: Record<Role, RoleDefault>;
   settings: IterateSettings;

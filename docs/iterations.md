@@ -31,7 +31,7 @@ form. It asks for two things:
   there. A reviewer from another vendor than the worker finds more; for a project with a web page it
   also needs a browser it can drive on that machine, such as `playwright-cli`. An agent whose
   [permission level](agents.md#permission-levels) asks you first works too, but waits all night for
-  an answer.
+  an answer, unless the agent is set to allow everything on its own side.
 
 The rest is under **More settings**, and can be changed at any time on the iteration's own page:
 

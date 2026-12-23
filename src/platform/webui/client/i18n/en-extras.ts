@@ -670,7 +670,7 @@ export const enExtras = {
   'iterate.followElsewhere': 'The default ({agent}) is on another machine',
   'iterate.asSet': 'As set for the agent',
   'iterate.effort': 'Thinking effort',
-  'iterate.agentAsks': '{agent} asks before it does things. At night nobody answers, and it waits.',
+  'iterate.agentAsks': '{agent} is set to ask before it acts; ignore this if it is set to allow everything on its own side.',
   'iterate.agentsAlike': 'The same agent as the worker. Another one finds more.',
   'iterate.dir': 'Project directory',
   'iterate.dirHint': 'A directory in a git repository.',
