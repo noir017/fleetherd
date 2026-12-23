@@ -160,6 +160,8 @@ export interface IterateItem {
   done: string;
   /** Never shown to the worker. */
   verify: string;
+  /** What the person told the worker about it since: the one who decides asked for that too. */
+  added?: string[];
   startedAt: number;
   /** The project's commit the work started from, or was last brought up to. */
   base?: string;
@@ -558,7 +560,11 @@ const ON: Handlers = {
     d.it.roles = { ...d.it.roles, ...ev.roles };
   },
   said: (d, ev) => {
-    if (ev.role !== 'main') return said(d, { at: d.now, text: ev.text, role: ev.role });
+    if (ev.role !== 'main') {
+      const { item } = d.it;
+      if (item && ev.role === 'worker') item.added = [...(item.added ?? []), clip(ev.text, ITERATE.wordChars)].slice(-ITERATE.records);
+      return said(d, { at: d.now, text: ev.text, role: ev.role });
+    }
     d.it.lastSaidAt = d.now;
     d.it.talk = d.now;
     // The first thing said after a question is its answer; the main agent reads both and may ask again.
@@ -1583,6 +1589,7 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
     section(t('worker.what'), item.what),
     section(t('worker.evidence'), item.evidence),
     section(t('worker.done'), item.done),
+    added(item, t, 1),
     t('worker.how', { branch: ctx.itemBranch, rules: ctx.rules.length ? t('worker.rules', { files: ctx.rules.join(', ') }) : '' }),
   ]);
   if (kind === 'nudge') return t(`worker.${workerNudge(it.turn?.nudge)}`, { note });
@@ -1590,6 +1597,11 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
   if (kind !== 'conflict' && kind !== 'broken') return task;
   // Taken back off the shelf: a clean conversation, which has not seen the job.
   return item.rework ? joined([task, '---', t(`worker.${kind}`, { note })]) : t(`worker.${kind}`, { note });
+}
+
+/** `item.added` for the checker, who would send it back as unasked for, and for a worker that has not seen the conversation. */
+function added(item: IterateItem, t: Say1, level: number): string {
+  return item.added ? section(t('worker.added'), item.added.map((text) => `- ${text.replace(/\n/g, '\n  ')}`).join('\n'), level) : '';
 }
 
 function workerNudge(why: NudgeWhy | undefined): 'commit' | 'dirty' | 'broke' {
@@ -1604,7 +1616,7 @@ function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, 
     return joined([it.turn?.nudge === 'evidence' ? t('reviewer.evidence') : t('reviewer.verdict'), it.turn?.note ?? '', handIn]);
   }
   const body = t('reviewer.body', {
-    task: joined([section(t('worker.what'), item.what, 2), section(t('worker.evidence'), item.evidence, 2), section(t('worker.done'), item.done, 2)]),
+    task: joined([section(t('worker.what'), item.what, 2), section(t('worker.evidence'), item.evidence, 2), section(t('worker.done'), item.done, 2), added(item, t, 2)]),
     direction: it.direction.text || t('main.directionEmpty'),
     change: joined([`${item.base ?? ''}..${item.commit}`, ctx.change ?? '']),
     verify: item.verify,

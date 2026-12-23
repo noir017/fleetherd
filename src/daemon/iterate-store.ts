@@ -33,6 +33,7 @@ const ItemSchema = z
     evidence: z.string(),
     done: z.string(),
     verify: z.string(),
+    added: z.array(z.string()).optional(),
     startedAt: z.number(),
     base: z.string().optional(),
     commit: z.string().optional(),

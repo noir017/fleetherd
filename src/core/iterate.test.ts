@@ -411,6 +411,23 @@ describe('the worker', () => {
   });
 });
 
+describe('what the person tells the worker', () => {
+  it('is asked for like the rest of the job: its check hears of it, and so does a worker that starts over', () => {
+    const l = running().picks().prepared().commits();
+    const check = (): string => messageFor(l.it, { role: 'reviewer', kind: 'opening' }, CTX);
+    expect(check()).not.toContain('Added by the person');
+    l.send({ type: 'said', role: 'worker', text: 'and make the header red' });
+    expect(l.it.item?.added).toEqual(['and make the header red']);
+    expect(check()).toContain('Added by the person while it was being done');
+    expect(check()).toContain('- and make the header red');
+    expect(messageFor(l.it, { role: 'worker', kind: 'opening' }, CTX)).toContain('- and make the header red');
+    // To the main agent, or to the checker, it is no part of the job.
+    l.send({ type: 'said', role: 'main', text: 'why this one?' }).send({ type: 'said', role: 'reviewer', text: 'look at the phone too' });
+    expect(l.it.item?.added).toHaveLength(1);
+    expect(l.it.words.map((w) => w.role)).toEqual(['worker', undefined, 'reviewer']);
+  });
+});
+
 describe('an end that is not the whole story', () => {
   it('leaves standing what was handed in before the turn failed, but not a commit, which may be half the job', () => {
     const l = running().deliver().send({ type: 'handIn', hand: NEXT }).send({ type: 'ended', role: 'main', end: { kind: 'failed', note: 'overloaded' } });

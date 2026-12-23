@@ -106,6 +106,7 @@ const en = {
   'worker.what': 'What to do',
   'worker.evidence': 'Evidence',
   'worker.done': 'Right when',
+  'worker.added': 'Added by the person while it was being done (as much a part of it; where the two differ, this counts)',
   'worker.how':
     '{rules}The working directory is a copy of the project of your own, on branch {branch}, started from the latest {main}.\n' +
     '- Do this one job and nothing beside it.\n' +
@@ -289,7 +290,7 @@ export type IterateMessageKey = keyof typeof en;
 const zhCN: DictOf<typeof en> = {
   'main.intro':
     '你负责让一个项目持续变好，一轮做一件活。这条消息是本轮的全部依据，之前的对话已经清空。\n\n' +
-    '你管三件事：挑出最值得做的一件，写清楚交出去；结果回来后更新现状页；回答人的问题。活由另一个 agent 干，再由第三个 agent 验。你自己不改项目，也不派别的子任务。',
+    '你管三件事：挑出最值得做的一件，写清楚交出去；结果回来后更新现状页；回答人的问题。活由另一个 agent 干，再由第三个 agent 验。你自己不改项目，也不派别的子任务。跟人说话用中文。',
   'main.direction': '方向（人定的，以它为准）',
   'main.directionEmpty': '（空）',
   'main.words': '人说过的话（原话，越靠后越新）',
@@ -384,6 +385,7 @@ const zhCN: DictOf<typeof en> = {
   'worker.what': '做什么',
   'worker.evidence': '证据',
   'worker.done': '做成什么样算对',
+  'worker.added': '做的时候人又说了（同样是要求；和上面不一致时以它为准）',
   'worker.how':
     '{rules}工作目录是项目的一份副本，归你用，在分支 {branch} 上，从最新的 {main} 开始。\n' +
     '- 只做这一件，不顺手改别的。\n' +
