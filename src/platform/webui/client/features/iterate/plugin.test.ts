@@ -1,0 +1,605 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeIteratePanel, sampleItem, sampleIteration } from '../../../iterate.test-helpers.js';
+import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew, IteratePanelOp } from '../../../../workbench.js';
+import type { FilesPanelExpect } from '../../../../workbench.js';
+import { Emitter } from '../../base/event.js';
+import type { FhDropdownElement } from '../../components/index.js';
+import { setLocale } from '../../i18n/index.js';
+import type { TopicInfo } from '../../plugins/api.js';
+import { PluginManager } from '../../plugins/host.js';
+import { ContributionRegistry, WebuiEventBus } from '../../plugins/registry.js';
+import { ApiError, type ApiClient } from '../../services/api.js';
+import { StorageService } from '../../services/storage.js';
+import { READER_OPEN_COMMAND, READER_OPEN_IMAGE_COMMAND } from '../reader/plugin.js';
+import { createIteratePlugin } from './plugin.js';
+import type { IteratePanelComponent, IteratePanelInitContext } from './types.js';
+
+const NOW = 1_700_000_000_000;
+const MIN = 60_000;
+
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+/** The plugin over the fake daemon panel, with the routes' answers: a refusal is a 400, a conflict a 409. */
+async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean } = {}) {
+  const panel = fakeIteratePanel({ evidenceDir: '/evidence', now: () => NOW, ...(opts.form ? { form: opts.form } : {}) });
+  let topics: Array<TopicInfo & { iterate?: unknown }> = [];
+  let reachable = true;
+  const answer = (r: { ok: boolean; conflict?: true; error?: string }): unknown => {
+    if (r.ok) return r;
+    throw new ApiError('refused', r.conflict ? 409 : 400, r);
+  };
+  const getJson = vi.fn(async (path: string): Promise<unknown> => {
+    if (!reachable) throw new Error('offline');
+    const url = new URL(path, 'http://page');
+    const id = url.searchParams.get('id') ?? '';
+    switch (url.pathname) {
+      case '/api/iterate':
+        return opts.off ? { enabled: false, rows: [], problems: [] } : { enabled: true, ...panel.list() };
+      case '/api/iterate/form':
+        return { ok: true, form: panel.form() };
+      case '/api/iterate/one': {
+        const detail = await panel.detail(id);
+        return detail ? { ok: true, detail } : answer({ ok: false, error: 'no such iteration' });
+      }
+      case '/api/iterate/records':
+        return { ok: true, ...panel.records(id, url.searchParams.get('before') ?? undefined) };
+      case '/api/models':
+        return { ok: true, options: [{ value: 'large', name: 'Large' }] };
+      default:
+        return { entries: [{ path: '/home/me/projects/listed' }] };
+    }
+  });
+  const postJson = vi.fn(async (path: string, body: unknown): Promise<unknown> => {
+    const { id, ...rest } = body as { id: string };
+    if (path === '/api/iterate/new') return answer(await panel.create(body as IteratePanelNew));
+    if (path === '/api/iterate/edit') return answer(await panel.edit(id, rest as IteratePanelEdit));
+    if (path === '/api/iterate/op') return answer(await panel.op(id, rest as unknown as IteratePanelOp));
+    const page = body as { text: string; expect: FilesPanelExpect };
+    return answer(await panel.writePage(id, page.text, page.expect));
+  });
+  const openEditor = vi.fn();
+  const openTopic = vi.fn();
+  const notify = vi.fn();
+  const registry = new ContributionRegistry({ openEditor });
+  const events = new WebuiEventBus();
+  const manager = new PluginManager({
+    registry,
+    events,
+    storage: new StorageService('', { getItem: () => null, setItem: () => {}, removeItem: () => {} }),
+    api: { getJson, postJson } as unknown as ApiClient,
+    topics: { list: () => topics, active: () => topics[0], open: openTopic, insertIntoComposer: vi.fn() },
+  });
+  manager.register(createIteratePlugin({ now: () => NOW, notify }), { builtin: true });
+  await manager.activateAll();
+  const readers = { image: vi.fn(), text: vi.fn() };
+  registry.commands.register(READER_OPEN_IMAGE_COMMAND, readers.image);
+  registry.commands.register(READER_OPEN_COMMAND, readers.text);
+
+  const mounted: IteratePanelComponent[] = [];
+  const mount = async (component: IteratePanelComponent, params?: unknown) => {
+    const close = vi.fn();
+    const api = {
+      id: 'p',
+      group: 'main',
+      params,
+      isVisible: true,
+      onDidVisibilityChange: new Emitter<boolean>().event,
+      onDidDimensionsChange: new Emitter<{ width: number; height: number }>().event,
+      setTitle: vi.fn(),
+      setBadge: vi.fn(),
+      focus: vi.fn(),
+      close,
+    };
+    mounted.push(component);
+    document.body.appendChild(component.element);
+    component.init(params, { id: 'p', api } as unknown as IteratePanelInitContext);
+    await settle();
+    const el = component.element;
+    const $ = <T extends HTMLElement = HTMLElement>(sel: string): T | null => el.querySelector<T>(sel);
+    const tap = async (sel: string): Promise<void> => {
+      const target = $(sel);
+      if (!target) throw new Error(`nothing at ${sel} in ${el.innerHTML.slice(0, 2000)}`);
+      target.click();
+      await settle();
+    };
+    const type = (sel: string, value: string): void => {
+      const input = $<HTMLInputElement>(sel)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    return { el, $, tap, type, close, all: (sel: string) => [...el.querySelectorAll<HTMLElement>(sel)] };
+  };
+  return {
+    panel,
+    registry,
+    events,
+    openEditor,
+    openTopic,
+    notify,
+    readers,
+    setTopics: (list: typeof topics) => {
+      topics = list;
+      events.emit('topic.list', { topics: list });
+    },
+    cutOff: () => (reachable = false),
+    view: () => mount(registry.getView('iterate')!.component()),
+    page: (params: unknown = { id: 'abc123' }) => mount(registry.getEditor('iterate')!.component(), params),
+    stop: () => {
+      for (const c of mounted) c.dispose();
+      manager.dispose();
+      events.dispose();
+      registry.dispose();
+    },
+  };
+}
+type Rig = Awaited<ReturnType<typeof rig>>;
+
+let r: Rig;
+const start = async (details: IteratePanelDetail[] = [sampleIteration()], opts?: Parameters<typeof rig>[0]): Promise<Rig> => {
+  r = await rig(opts);
+  for (const d of details) r.panel.put(d);
+  return r;
+};
+const said = (sel: string): string[] =>
+  [...document.querySelectorAll(sel)].map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
+const menu = (): string[] => said('.fh-menu [data-menu-id]');
+const pick = async (id: string): Promise<void> => {
+  document.querySelector<HTMLButtonElement>(`[data-menu-id="iterate.${id}"]`)!.click();
+  await settle();
+};
+const confirm = async (): Promise<void> => {
+  document.querySelector<HTMLButtonElement>('[data-dialog-action="confirm"]')!.click();
+  await settle();
+};
+const job = { n: 9, title: 'Say why a run was skipped', sentBack: 1, since: NOW - 26 * MIN };
+
+beforeEach(() => setLocale('en'));
+afterEach(() => {
+  r.stop();
+  document.body.innerHTML = '';
+  vi.restoreAllMocks();
+});
+
+describe('the list of iterations', () => {
+  it('says of each what it is at, for how long, and what waits; what needs the person comes first', async () => {
+    await start([
+      sampleIteration({ row: { id: 'ended1', name: 'over', status: 'ended' } }),
+      sampleIteration({ row: { id: 'work01', name: 'busy', phase: 'check', wait: { why: 'turn', role: 'reviewer' }, item: job }, shelf: [sampleItem(7), sampleItem(8, { state: 'accepted' })] }),
+      sampleIteration({ row: { id: 'ask001', name: 'asks', phase: 'work' }, asks: [{ id: 1, at: 1, question: 'Which one?', options: [] }] }),
+      sampleIteration({ row: { id: 'none01', name: 'waits', phase: 'rest', wait: { why: 'none', until: NOW + 30 * MIN } } }),
+      sampleIteration({ row: { id: 'paused', name: 'stuck', status: 'paused', pause: { why: 'errors', at: 1 } } }),
+      sampleIteration({ row: { id: 'draft1', name: 'fresh', status: 'draft', wait: { why: 'draft' } } }),
+    ]);
+    const v = await r.view();
+    const rows = v.all('.it-row').map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
+    expect(rows.map((t) => t.split(' ')[0])).toEqual(['asks', 'stuck', 'busy', 'waits', 'fresh', 'over']);
+    expect(rows[2]).toBe('busy Job 9Say why a run was skipped Being checked · 26 min 1 to accept');
+    expect(rows[0]).toContain('1 for you to decide');
+    expect(rows[1]).toBe('stuck Paused: several jobs in a row failed');
+    expect(rows[3]).toMatch(/^waits Found nothing worth doing, looks again at \d/);
+    expect(rows[4]).toBe('fresh Settle the direction, then start it');
+  });
+
+  it('opens the topic from a row, and what waits to be accepted from its count', async () => {
+    await start([sampleIteration({ row: { topics: { main: 't1' } }, shelf: [sampleItem(7)] })]);
+    const v = await r.view();
+    await v.tap('.it-row');
+    expect(r.openTopic).toHaveBeenCalledWith('t1');
+    await v.tap('.it-tag.is-wait');
+    expect(r.openTopic).toHaveBeenCalledTimes(1);
+    expect(r.openEditor).toHaveBeenCalledWith('iterate', { id: 'abc123', tab: 'results', title: 'sample-app' }, { id: 'iterate:abc123' });
+  });
+
+  it('offers a first one when there is none, says when the daemon has none to offer, and names what it could not read', async () => {
+    await start([]);
+    r.panel.problems = ['old.json: line 3 is not JSON'];
+    const v = await r.view();
+    expect(v.el.textContent).toContain('No iterations yet');
+    expect(v.$('.fh-notice--err')?.textContent).toContain('old.json: line 3 is not JSON');
+    v.all('button').find((b) => b.textContent?.trim() === 'New iteration')!.click();
+    expect(r.openEditor).toHaveBeenCalledWith('iterate', {}, { id: 'iterate:new' });
+    r.stop();
+    document.body.innerHTML = '';
+    await start([], { off: true });
+    expect((await r.view()).el.textContent).toContain('not available on this gateway');
+  });
+
+  it('keeps what it had when the daemon cannot be reached, and says so', async () => {
+    await start();
+    const v = await r.view();
+    r.cutOff();
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+    expect(v.all('.it-row')).toHaveLength(1);
+    expect(v.$('.fh-notice--warn')?.textContent).toContain('offline');
+  });
+
+  it.each([
+    [{ status: 'running' as const, item: job }, ['Pause', 'Drop this job…', 'Clear the main agent’s conversation', 'Results and settings', 'End…', 'Delete…']],
+    [{ status: 'running' as const, phase: 'rest' as const, wait: { why: 'none' as const, until: NOW + MIN } }, ['Go on now', 'Pause', 'Clear the main agent’s conversation', 'Results and settings', 'End…', 'Delete…']],
+    [{ status: 'paused' as const, pause: { why: 'person' as const, at: 1 } }, ['Go on', 'Results and settings', 'End…', 'Delete…']],
+    [{ status: 'ended' as const }, ['Start again', 'Results and settings', 'Delete…']],
+    [{ status: 'draft' as const }, ['Results and settings', 'End…', 'Delete…']],
+    [{ status: 'draft' as const, wait: { why: 'draft' as const } }, ['Have the main agent draft the direction again', 'Results and settings', 'End…', 'Delete…']],
+  ])('offers on a row what can be done to it now: %j', async (row, want) => {
+    await start([sampleIteration({ row })]);
+    const v = await r.view();
+    await v.tap('[data-it-menu]');
+    expect(menu()).toEqual(want);
+  });
+
+  it('runs a menu entry at once, and says why when it was refused', async () => {
+    await start();
+    const v = await r.view();
+    await v.tap('[data-it-menu]');
+    await pick('pause');
+    expect(r.panel.calls).toEqual(['pause abc123 {"op":"pause"}']);
+    expect(v.$('.it-row')?.textContent).toContain('Paused: you paused it');
+    vi.spyOn(r.panel, 'op').mockResolvedValue({ ok: false, error: 'not in this state' });
+    await v.tap('[data-it-menu]');
+    await pick('resume');
+    expect(r.notify).toHaveBeenCalledWith('not in this state');
+  });
+
+  it('drops the job a person meant, with their reason, and not the one that came after it', async () => {
+    await start([sampleIteration({ row: { item: job } })]);
+    const v = await r.view();
+    await v.tap('[data-it-menu]');
+    await pick('skip');
+    expect(said('.fh-dialog').join()).toContain('Say why a run was skipped');
+    const why = document.querySelector<HTMLTextAreaElement>('#it-skip-why')!;
+    why.value = ' not worth it ';
+    why.dispatchEvent(new Event('input', { bubbles: true }));
+    r.panel.change('abc123', (d) => (d.row.item = { ...job, n: 10 }));
+    await r.registry.executeCommand('iterate.refresh');
+    await confirm();
+    expect(r.panel.calls).toEqual([]);
+    expect(said('.fh-dialog').join()).toContain('Job 9 is over already.');
+    r.panel.change('abc123', (d) => (d.row.item = job));
+    await r.registry.executeCommand('iterate.refresh');
+    await confirm();
+    expect(r.panel.calls).toEqual(['skip abc123 {"op":"skip","reason":"not worth it"}']);
+    expect(document.querySelector('.fh-dialog')).toBeNull();
+  });
+
+  it('lists what a delete takes with it, and asks again when that has changed since', async () => {
+    await start([sampleIteration({ shelf: [sampleItem(7, { title: 'Shorter start' }), sampleItem(8, { state: 'accepted' })] })]);
+    const v = await r.view();
+    await v.tap('[data-it-menu]');
+    await pick('delete');
+    expect(said('.it-dlg-list li')).toEqual(['Job 7 Shorter start']);
+    expect(said('.fh-dialog').join()).toContain('1 accepted and not in main yet');
+    r.panel.change('abc123', (d) => d.shelf.push(sampleItem(9, { title: 'One more' })));
+    await confirm();
+    expect(r.panel.all.size).toBe(1);
+    expect(said('.fh-dialog').join()).toContain('It has changed since.');
+    expect(said('.it-dlg-list li')).toEqual(['Job 7 Shorter start', 'Job 9 One more']);
+    await confirm();
+    expect(r.panel.calls.at(-1)).toBe('delete abc123 {"op":"delete","waiting":[7,9]}');
+    expect(r.panel.all.size).toBe(0);
+    expect(v.all('.it-row')).toHaveLength(0);
+  });
+
+  it('ends one only after a yes', async () => {
+    await start([sampleIteration({ row: { item: job } })]);
+    const v = await r.view();
+    await v.tap('[data-it-menu]');
+    await pick('end');
+    expect(said('.fh-dialog').join()).toContain('Job 9 is dropped');
+    expect(r.panel.calls).toEqual([]);
+    await confirm();
+    expect(r.panel.calls).toEqual(['end abc123 {"op":"end"}']);
+  });
+
+  it('reads the list again when a topic row of an iteration moves, and only then', async () => {
+    await start();
+    const v = await r.view();
+    const row = (n: number) => ({ id: 't1', title: 'x', lastAt: 0, iterate: { id: 'abc123', role: 'main', row: { round: n } } });
+    r.setTopics([row(3)]);
+    await settle();
+    r.panel.change('abc123', (d) => (d.row.name = 'renamed'));
+    r.setTopics([{ ...row(3), title: 'another title' }]);
+    await settle();
+    expect(v.$('.topic-title')?.textContent).toBe('sample-app');
+    r.setTopics([row(4)]);
+    await settle();
+    expect(v.$('.topic-title')?.textContent).toBe('renamed');
+  });
+});
+
+describe('a new iteration', () => {
+  const FORM: Partial<IteratePanelForm> = {
+    agents: [{ id: 'alpha' }, { id: 'beta', asks: true }, { id: 'gamma', host: 'myhost' }],
+    defaults: { main: { agent: 'alpha', model: 'large' }, worker: { agent: 'alpha' }, reviewer: { agent: 'beta' } },
+  };
+  const choose = async (p: Awaited<ReturnType<Rig['page']>>, id: string, value: string): Promise<void> => {
+    const d = p.$<FhDropdownElement>(id)!;
+    d.value = value;
+    d.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+  };
+
+  it('needs only a directory: everything else is filled in and follows the defaults', async () => {
+    await start([], { form: FORM });
+    const p = await r.page({});
+    expect(p.$('#it-new-main option')?.textContent?.trim()).toBe('Follow the default (alpha · large)');
+    expect(p.$('.it-rest summary')?.textContent).toContain('Documents go in, the rest waits for you');
+    await p.tap('[data-it-act="create"]');
+    expect(p.$('.it-noticebar')?.textContent).toContain('Choose the project directory.');
+    p.type('#it-new-dir', ' /home/me/projects/app ');
+    await p.tap('[data-it-act="create"]');
+    const [made] = r.panel.calls;
+    expect(JSON.parse(made!.slice('new - '.length))).toEqual({
+      dir: '/home/me/projects/app',
+      roles: { main: { follow: true }, worker: { follow: true }, reviewer: { follow: true } },
+      settings: { merge: 'docs', quotaFloor: r.panel.form().settings.quotaFloor, cardAt: '09:00', checks: [] },
+    });
+    expect(p.close).toHaveBeenCalled();
+    expect(r.openEditor).toHaveBeenCalledWith('iterate', { id: 'new000', tab: 'direction', title: 'app' }, { id: 'iterate:new000' });
+  });
+
+  it('takes an agent of its own for a role, with a model and an effort', async () => {
+    await start([], { form: FORM });
+    const p = await r.page({});
+    p.type('#it-new-dir', '/home/me/projects/app');
+    expect(p.$('#it-new-worker-model')).toBeNull();
+    await choose(p, '#it-new-worker', 'beta');
+    expect(p.$('[data-role="worker"]')?.textContent).toContain('beta asks before it does things.');
+    expect(p.$('[data-role="reviewer"]')?.textContent).toContain('The same agent as the worker.');
+    p.type('#it-new-worker-model', 'large');
+    p.type('#it-new-worker-effort', 'high');
+    await p.tap('[data-it-act="create"]');
+    expect(JSON.parse(r.panel.calls[0]!.slice('new - '.length)).roles.worker).toEqual({ follow: false, agent: 'beta', model: 'large', effort: 'high' });
+  });
+
+  it('asks for agents on the project’s machine when the default is on another', async () => {
+    await start([], { form: FORM });
+    const p = await r.page({});
+    await choose(p, '#it-new-host', 'myhost');
+    expect(p.$<HTMLOptionElement>('#it-new-main option')?.disabled).toBe(true);
+    expect(p.$('#it-new-main option')?.textContent).toContain('is on another machine');
+    p.type('#it-new-dir', '/srv/app');
+    await p.tap('[data-it-act="create"]');
+    expect(p.$('.it-noticebar')?.textContent).toContain('Main agent: choose one on the project’s machine.');
+    for (const role of ['main', 'worker', 'reviewer']) await choose(p, `#it-new-${role}`, 'gamma');
+    await p.tap('[data-it-act="create"]');
+    expect(JSON.parse(r.panel.calls[0]!.slice('new - '.length))).toMatchObject({ host: 'myhost', dir: '/srv/app' });
+  });
+
+  it('suggests the directories topics work in, then what is in the folder typed', async () => {
+    await start([], { form: FORM });
+    r.setTopics([
+      { id: 't1', title: 'x', lastAt: 0, dir: { name: 'used', path: '/home/me/projects/used' } } as TopicInfo,
+      { id: 't2', title: 'x', lastAt: 0, dir: { name: 'far', path: '/srv/far', host: 'myhost' } } as TopicInfo,
+    ]);
+    const p = await r.page({});
+    p.$('#it-new-dir')!.dispatchEvent(new Event('focus'));
+    await settle();
+    expect(p.all('fh-combobox:has(#it-new-dir) option').map((o) => (o as HTMLOptionElement).value)).toEqual(['/home/me/projects/used', '/home/me/projects/listed']);
+  });
+
+  it('stays as it was when the daemon refuses, with the reason in sight', async () => {
+    await start([], { form: FORM });
+    const p = await r.page({});
+    p.type('#it-new-dir', '/home/me/not-a-repo');
+    await p.tap('[data-it-act="create"]');
+    expect(p.$('.it-noticebar')?.textContent).toContain('/home/me/not-a-repo is not in a git repository');
+    expect(p.$<HTMLInputElement>('#it-new-dir')?.value).toBe('/home/me/not-a-repo');
+    expect(p.close).not.toHaveBeenCalled();
+  });
+});
+
+describe('an iteration’s results', () => {
+  const file = (name: string) => ({ file: `7/1/${name}`, name, size: 3 });
+  const SHELF = [
+    sampleItem(7, { title: 'Shorter start', doneAt: 5, files: ['a.png', 'run.webm', 'out.txt', 'dump.bin'].map(file) }),
+    sampleItem(8, { title: 'Clearer error', doneAt: 9, oldFailures: ['npm run lint'] }),
+    sampleItem(6, { state: 'blocked', doneAt: 1, note: 'src/a.ts has changes that are not committed.' }),
+    sampleItem(5, { state: 'accepted', doneAt: 20 }),
+  ];
+  const titles = (p: Awaited<ReturnType<Rig['page']>>): string[] => p.all('.it-item').map((e) => e.getAttribute('data-it-item')!);
+
+  it('puts what waits first, the newest of it on top, and says what stands in the way of one', async () => {
+    await start([sampleIteration({ shelf: SHELF })]);
+    const p = await r.page();
+    expect(titles(p)).toEqual(['8', '7', '6', '5']);
+    expect(p.$('[data-it-item="8"]')?.textContent).toContain('failed before this change too: npm run lint');
+    expect(p.$('[data-it-item="6"]')?.textContent).toContain('Did not get into main');
+    expect(p.$('[data-it-item="6"] [data-it-act="accept"]')?.textContent?.trim()).toBe('Try again');
+    expect(p.$('[data-it-item="5"] [data-it-act]')).toBeNull();
+    expect(p.$('[data-it-item="5"]')?.textContent).toContain('Going into main');
+  });
+
+  it('takes one, or all that are ticked in one go', async () => {
+    await start([sampleIteration({ shelf: SHELF })]);
+    const p = await r.page();
+    await p.tap('[data-it-item="8"] [data-it-act="accept"]');
+    expect(r.panel.calls).toEqual(['accept abc123 {"op":"accept","items":[8]}']);
+    expect(p.$('[data-it-act="accept-picked"]')).toBeNull();
+    await p.tap('#it-abc123-all');
+    expect(p.$('[data-it-act="accept-picked"]')?.textContent?.trim()).toBe('Accept 2');
+    await p.tap('[data-it-item="6"] input.it-check');
+    await p.tap('[data-it-act="accept-picked"]');
+    expect(r.panel.calls.at(-1)).toBe('accept abc123 {"op":"accept","items":[7]}');
+    expect(p.$('.it-bar')?.textContent).toContain('Waiting for you: 1');
+  });
+
+  it('turns one down only with a reason', async () => {
+    await start([sampleIteration({ shelf: SHELF })]);
+    const p = await r.page();
+    await p.tap('[data-it-item="7"] [data-it-act="no"]');
+    const refuse = '[data-it-item="7"] [data-it-act="refuse"]';
+    expect(document.activeElement?.id).toBe('it-abc123-why-7');
+    expect(p.$<HTMLButtonElement>(refuse)?.disabled).toBe(true);
+    p.type('#it-abc123-why-7', '  ');
+    expect(p.$<HTMLButtonElement>(refuse)?.disabled).toBe(true);
+    p.type('#it-abc123-why-7', ' leave the timeout ');
+    await p.tap(refuse);
+    expect(r.panel.calls).toEqual(['refuse abc123 {"op":"refuse","item":7,"reason":"leave the timeout"}']);
+    expect(titles(p)).toEqual(['8', '6', '5']);
+  });
+
+  it('reads the page again when one was decided elsewhere meanwhile', async () => {
+    await start([sampleIteration({ shelf: SHELF })]);
+    const p = await r.page();
+    r.panel.change('abc123', (d) => d.shelf.splice(0, 1));
+    vi.spyOn(r.panel, 'op').mockResolvedValue({ ok: false, error: 'Job 7 does not wait for you any more.', conflict: true });
+    await p.tap('[data-it-item="7"] [data-it-act="accept"]');
+    expect(p.$('.it-noticebar')?.textContent).toContain('does not wait for you any more');
+    expect(titles(p)).toEqual(['8', '6', '5']);
+  });
+
+  it('shows the proof in one tap: a picture in the viewer, a recording in place, text in the reader, the rest to download', async () => {
+    await start([sampleIteration({ shelf: SHELF })]);
+    const p = await r.page();
+    const src = (name: string): string => `api/iterate/evidence?id=abc123&file=${encodeURIComponent(`7/1/${name}`)}`;
+    await p.tap('.it-shot');
+    expect(r.readers.image).toHaveBeenCalledWith(expect.objectContaining({ src: src('a.png'), alt: 'a.png' }));
+    expect(p.$('video')).toBeNull();
+    await p.tap('.it-file.is-video');
+    expect(p.$('video')?.getAttribute('src')).toBe(src('run.webm'));
+    await p.tap('button.it-file:not(.is-video)');
+    expect(r.readers.text).toHaveBeenCalledWith({ viewUrl: `${src('out.txt')}&view=1`, title: 'out.txt', downloadUrl: src('out.txt') });
+    expect(p.$('a.it-file')?.getAttribute('href')).toBe(src('dump.bin'));
+    expect(p.$('a.it-file')?.getAttribute('download')).toBe('dump.bin');
+  });
+
+  it('opens into what was asked and what changed, words only', async () => {
+    await start([sampleIteration({ shelf: [sampleItem(7, { what: '<img src=x>', changed: ['src/a.ts', 'src/b.ts'] })] })]);
+    const p = await r.page();
+    expect(p.$('.it-details')).toBeNull();
+    await p.tap('.it-item-title');
+    expect(p.$('.it-details')?.textContent).toContain('<img src=x>');
+    expect(p.$('.it-details img')).toBeNull();
+    expect(p.all('.it-files code').map((c) => c.textContent)).toEqual(['src/a.ts', 'src/b.ts']);
+  });
+
+  it('shows the job in hand by its four steps, and leads to the agent at it', async () => {
+    await start([sampleIteration({ row: { phase: 'check', item: job, topics: { main: 't1', reviewer: 't3' } } })]);
+    const p = await r.page();
+    expect(p.all('.it-steps li').map((li) => `${li.textContent}${li.className ? `:${li.className}` : ''}`)).toEqual(['Pick:is-done', 'Do:is-done', 'Check:is-now', 'Merge']);
+    expect(p.$('[data-it-now]')?.textContent).toContain('sent back 1×');
+    await p.tap('[data-it-act="watch"]');
+    expect(r.openTopic).toHaveBeenCalledWith('t3');
+  });
+
+  it('has the button for the state it is in', async () => {
+    await start([sampleIteration({ row: { phase: 'rest', wait: { why: 'none', until: NOW + MIN } } })]);
+    const p = await r.page();
+    await p.tap('[data-it-act="go"]');
+    await p.tap('[data-it-act="pause"]');
+    await p.tap('[data-it-act="resume"]');
+    expect(r.panel.calls.map((c) => c.split(' ')[0])).toEqual(['go', 'pause', 'resume']);
+  });
+
+  it('closes when the iteration is deleted', async () => {
+    await start();
+    const p = await r.page();
+    r.panel.all.clear();
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+    expect(p.close).toHaveBeenCalled();
+  });
+});
+
+describe('an iteration’s two pages', () => {
+  it('saves the direction with the version it was read at, and starts with what is typed', async () => {
+    await start([sampleIteration({ row: { status: 'draft', wait: { why: 'draft' } } })]);
+    const p = await r.page();
+    const box = 'textarea[name=direction]';
+    expect(p.$<HTMLTextAreaElement>(box)?.value).toContain('Keep the first run short.');
+    expect(p.$<HTMLButtonElement>('[data-it-act="save"]')?.disabled).toBe(true);
+    p.type(box, 'Faster search first.');
+    await p.tap('[data-it-act="start"]');
+    expect(r.panel.calls).toEqual(['direction abc123 {"op":"direction","text":"Faster search first.","version":1}', 'start abc123 {"op":"start"}']);
+  });
+
+  it('does not start on an empty direction', async () => {
+    await start([sampleIteration({ row: { status: 'draft' }, direction: { text: '' } })]);
+    const p = await r.page();
+    expect(p.$<HTMLButtonElement>('[data-it-act="start"]')?.disabled).toBe(true);
+    expect(p.el.textContent).toContain('The main agent is reading the project');
+  });
+
+  it('leaves a choice when somebody else wrote it meanwhile, and loses nothing typed', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'direction' });
+    const box = 'textarea[name=direction]';
+    p.type(box, 'mine');
+    r.panel.change('abc123', (d) => (d.direction = { text: 'theirs', version: 2, at: NOW, by: 'main' }));
+    await p.tap('[data-it-act="save"]');
+    expect(p.el.textContent).toContain('It was changed while you were writing.');
+    expect(p.$<HTMLTextAreaElement>(box)?.value).toBe('mine');
+    await p.tap('[data-it-act="force"]');
+    expect(r.panel.all.get('abc123')?.direction).toMatchObject({ text: 'mine', version: 3 });
+    p.type(box, 'mine again');
+    r.panel.change('abc123', (d) => (d.direction = { text: 'theirs again', version: 9, at: NOW, by: 'main' }));
+    await p.tap('[data-it-act="save"]');
+    await p.tap('[data-it-act="reload"]');
+    expect(p.$<HTMLTextAreaElement>(box)?.value).toBe('theirs again');
+  });
+
+  it('shows what a suggested direction changes, and changes it on a yes only', async () => {
+    await start([sampleIteration({ asks: [{ id: 4, at: 1, question: 'Payments last?', options: [], direction: '# Direction\n\nKeep payments alone.' }] })]);
+    const p = await r.page({ id: 'abc123', tab: 'direction' });
+    expect(p.all('.it-diff .d-del').map((e) => e.textContent)).toEqual(['Keep the first run short.']);
+    expect(p.all('.it-diff .d-add').map((e) => e.textContent)).toEqual(['Keep payments alone.']);
+    expect(p.$<HTMLTextAreaElement>('textarea[name=direction]')?.value).toContain('Keep the first run short.');
+    expect(r.panel.calls).toEqual([]);
+    await p.tap('[data-it-act="agree"]');
+    expect(r.panel.calls).toEqual(['dismiss abc123 {"op":"dismiss","ask":4,"agree":true}']);
+    expect(p.$<HTMLTextAreaElement>('textarea[name=direction]')?.value).toContain('Keep payments alone.');
+    expect(p.$('.it-suggest')).toBeNull();
+  });
+
+  it('saves the status page against the copy it read, and shows an old one that cannot be edited', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'status' });
+    p.type('textarea[name=status]', 'All good.');
+    await p.tap('[data-it-act="save"]');
+    expect(r.panel.calls).toEqual([`page abc123 ${JSON.stringify({ text: 'All good.', expect: { mtimeMs: 1, size: 30, sha256: '0'.repeat(64) } })}`]);
+    r.panel.change('abc123', (d) => {
+      d.page = { ok: false, error: 'myhost cannot be reached.', text: 'as of yesterday', at: 5 };
+      d.row.round++;
+    });
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+    expect(p.el.textContent).toContain('myhost cannot be reached.');
+    expect(p.$('.it-page.is-read')?.textContent).toBe('as of yesterday');
+    expect(p.$('textarea')).toBeNull();
+  });
+});
+
+describe('the records and the settings', () => {
+  it('lists what was done, newest first, and older ones on request', async () => {
+    await start();
+    r.panel.older.set('abc123', [
+      { key: 'r40', at: NOW, outcome: 'none', title: 'Read the issues', note: 'Read the issues and the logs.' },
+      ...Array.from({ length: 31 }, (_, i) => ({ key: String(31 - i), at: NOW, outcome: 'landed' as const, title: `Done ${31 - i}` })),
+    ]);
+    const p = await r.page({ id: 'abc123', tab: 'records' });
+    expect(p.all('.it-rec')).toHaveLength(30);
+    expect(p.$('[data-it-rec="r40"]')?.textContent).toContain('Found nothing');
+    expect(p.$('[data-it-rec="r40"] .it-rec-title')?.textContent?.trim()).toBe('');
+    expect(p.$('[data-it-rec="31"]')?.textContent).toContain('In main');
+    await p.tap('.it-older');
+    expect(p.all('.it-rec')).toHaveLength(32);
+    expect(p.$('.it-older')).toBeNull();
+  });
+
+  it('saves a changed setting, and says when a new agent takes over', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    expect(p.$('.it-savenote')?.textContent).toBe('A changed agent starts with the next job.');
+    expect(p.$<HTMLButtonElement>('[data-it-act="save"]')?.disabled).toBe(true);
+    p.type('#it-abc123-checks', 'npm test\n\n npm run lint ');
+    p.type('#it-abc123-quota', '95');
+    await p.tap('[data-it-act="save"]');
+    const sent = JSON.parse(r.panel.calls[0]!.slice('edit abc123 '.length)) as IteratePanelEdit;
+    expect(sent.settings).toMatchObject({ checks: ['npm test', 'npm run lint'], quotaFloor: 90, setup: '' });
+    expect(p.$('.it-noticebar')?.textContent).toContain('Saved.');
+  });
+});

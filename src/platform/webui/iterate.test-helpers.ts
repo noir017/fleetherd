@@ -114,7 +114,8 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     settle(d);
     tell();
   };
-  const put = (detail: IteratePanelDetail): void => {
+  const put = (given: IteratePanelDetail): void => {
+    const detail = structuredClone(given);
     settle(detail);
     all.set(detail.row.id, detail);
     tell();
@@ -178,8 +179,12 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       return undefined;
     },
     delete: (d, op) => {
-      const waiting = d.shelf.filter((i) => i.state !== 'accepted').map((i) => i.n);
+      const waiting = d.shelf.filter((i) => i.state === 'waiting' || i.state === 'blocked').map((i) => i.n);
       return waiting.join() === [...op.waiting].join() ? undefined : 'conflict';
+    },
+    clear: (d) => {
+      if (d.row.status === 'draft') d.row.wait = { why: 'turn', role: 'main' };
+      return undefined;
     },
     pause: (d) => {
       Object.assign(d.row, { status: 'paused', pause: { why: 'person', at: now() }, wait: { why: 'paused' } });
@@ -277,7 +282,9 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       return { records: list.slice(from, from + RECORDS_PAGE), more: list.length > from + RECORDS_PAGE };
     },
     async evidence(id, file) {
-      const known = all.has(id) && [...(all.get(id)?.shelf ?? []).flatMap((i) => i.files), ...(all.get(id)?.recent ?? []).flatMap((r) => r.evidence ?? [])];
+      const known =
+        all.has(id) &&
+        [...all.get(id)!.shelf.map((i) => i.files), ...[...all.get(id)!.recent, ...(older.get(id) ?? [])].map((r) => r.evidence ?? [])].flat();
       const hit = known ? known.find((f) => f.file === file) : undefined;
       return hit ? { path: path.join(opts.evidenceDir, file), name: hit.name, size: hit.size } : undefined;
     },

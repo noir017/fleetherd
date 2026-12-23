@@ -2287,6 +2287,10 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       },
       onBadgeChange: () => registry.refreshActivityBadges(),
     },
+    iterate: {
+      overlays,
+      notify: (msg) => shell.notify(msg),
+    },
     reviews: {
       overlays,
       createTopic: (seed) => createTopic(rt, seed),

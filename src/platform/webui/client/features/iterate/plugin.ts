@@ -1,0 +1,78 @@
+import { toDisposable } from '../../base/lifecycle.js';
+import { createMenu } from '../../components/index.js';
+import { onLocaleChange, t as tr } from '../../i18n/index.js';
+import { definePlugin, type WebuiPlugin } from '../../plugins/api.js';
+import { createIterateActions } from './actions.js';
+import { createIterateEditor } from './editor.js';
+import { IterateStore } from './store.js';
+import { ITERATE_EDITOR_KIND, ITERATE_VIEW_ID, type IterateButton, type IterateEditorInput, type IteratePanelComponent, type IteratePluginDeps, type IterateTab } from './types.js';
+import { createIterateView } from './view.js';
+
+/** The iterations: their list on the right side, one's page, and what the strip over the composer runs. */
+export function createIteratePlugin(deps: IteratePluginDeps = {}): WebuiPlugin {
+  const drawn = new Set<IteratePanelComponent & { refreshLocale(): void }>();
+
+  return definePlugin({
+    id: 'iterate',
+    activate(ctx) {
+      const doc = deps.doc ?? document;
+      const store = new IterateStore(ctx);
+      const actions = createIterateActions(ctx, store, deps);
+      const menu = createMenu({ overlays: deps.overlays, doc, win: deps.win ?? window });
+      ctx.subscriptions.add(store);
+      ctx.subscriptions.add(menu);
+
+      const kept = <T extends IteratePanelComponent & { refreshLocale(): void }>(made: T): T => {
+        drawn.add(made);
+        const dispose = made.dispose.bind(made);
+        made.dispose = () => {
+          drawn.delete(made);
+          dispose();
+        };
+        return made;
+      };
+
+      ctx.activity.register({ id: ITERATE_VIEW_ID, title: tr('iter.title'), icon: 'iterate', view: ITERATE_VIEW_ID, order: 22 });
+      ctx.views.register({
+        id: ITERATE_VIEW_ID,
+        title: tr('iter.title'),
+        icon: 'iterate',
+        part: 'secondary',
+        component: () => kept(createIterateView(ctx, store, actions, deps)),
+      });
+      ctx.editors.register({
+        kind: ITERATE_EDITOR_KIND,
+        title: (input) => {
+          const { id, title } = (input ?? {}) as IterateEditorInput;
+          return id ? (store.row(id)?.name ?? title ?? tr('iter.title')) : tr('iter.new');
+        },
+        component: () => kept(createIterateEditor(ctx, store, actions, deps)),
+      });
+
+      ctx.commands.register('iterate.new', () => ctx.editors.open(ITERATE_EDITOR_KIND, {}, { id: 'iterate:new' }), { title: tr('iter.new') });
+      ctx.commands.register('iterate.refresh', () => store.load(), { title: tr('common.refresh') });
+      ctx.commands.register('iterate.open', (id, tab) => actions.open(String(id), tab as IterateTab | undefined));
+      ctx.commands.register('iterate.op', (id, op) => actions.say(String(id), { op: op as IterateButton }));
+      ctx.commands.register('iterate.menu', async (id, anchor) => {
+        if (!store.row(String(id))) await store.load();
+        const row = store.row(String(id));
+        const at = anchor as HTMLElement;
+        if (row && at.isConnected) menu.open(at, actions.menu(row));
+      });
+
+      const repaint = (): void => {
+        for (const part of drawn) part.refreshLocale();
+      };
+      ctx.subscriptions.add(toDisposable(onLocaleChange(repaint)));
+      ctx.events.on('topic.list', ({ topics }) => store.follow(topics));
+      ctx.events.on('topic.active', repaint);
+      ctx.events.on('stream.state', ({ state }) => {
+        if (state === 'open') void store.load();
+      });
+      store.follow(ctx.topics.list());
+    },
+    deactivate() {
+      drawn.clear();
+    },
+  });
+}
