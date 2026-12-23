@@ -14,12 +14,16 @@ import { fakeIteratePanel, sampleItem, sampleIteration } from '../../../src/plat
 
 export { sampleItem, sampleIteration };
 
-/** @returns the adapter, the panel, and `say`/`topic` to put things on the page with. */
-export async function serveIterates({ port, dir, token, title = 'iterates', panel: panelOptions = {}, agents = ['alpha', 'beta'], folders = [] }) {
+/**
+ * `onTold` gets every call the panel was made and every message heard, each time there is one more.
+ * @returns the adapter, the panel, and `say`/`topic` to put things on the page with.
+ */
+export async function serveIterates({ port, dir, token, title = 'iterates', panel: panelOptions = {}, agents = ['alpha', 'beta'], folders = [], onTold }) {
   const evidenceDir = path.join(dir, 'evidence');
   fs.mkdirSync(evidenceDir, { recursive: true });
   const adapter = createWebuiAdapter({ ...WebuiConfigSchema.parse({ type: 'webui', token }), id: 'web', host: '127.0.0.1', port, title });
-  const panel = fakeIteratePanel({ evidenceDir, landMs: 1500, ...panelOptions });
+  const heard = [];
+  const panel = fakeIteratePanel({ evidenceDir, landMs: 1500, onCall: (calls) => onTold?.({ calls, heard }), ...panelOptions });
   adapter.workbench.useIteratePanel(panel);
   adapter.workbench.useWorkdirLookup(() => undefined);
   adapter.workbench.useModelPicker({
@@ -40,8 +44,10 @@ export async function serveIterates({ port, dir, token, title = 'iterates', pane
       truncated: 0,
     },
   }));
-  const heard = [];
-  adapter.onMessage((m) => heard.push({ topic: m.conversation.thread, text: m.content }));
+  adapter.onMessage((m) => {
+    heard.push({ topic: m.conversation.thread, text: m.content });
+    onTold?.({ calls: panel.calls, heard });
+  });
   adapter.onButton(() => {});
   await adapter.start();
   const topic = async (name, under) => (await adapter.createThread(undefined, name, under ? { under: { channel: 'main', thread: under } } : {})).address.thread;
@@ -91,7 +97,15 @@ async function seed({ panel, topic, say, proof }) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [port, dir, token] = process.argv.slice(2);
-  const page = await serveIterates({ port: Number(port), dir, token, folders: ['other-app', 'not-a-repo'] });
+  // Written before the page is answered, never on a timer: what the page shows of a call, the spec can
+  // read here. Renamed into place, because the spec reads it whenever it likes.
+  const file = path.join(dir, 'told.json');
+  const onTold = (told) => {
+    fs.writeFileSync(`${file}.new`, JSON.stringify(told));
+    fs.renameSync(`${file}.new`, file);
+  };
+  onTold({ calls: [], heard: [] });
+  const page = await serveIterates({ port: Number(port), dir, token, folders: ['other-app', 'not-a-repo'], onTold });
   const ids = await seed(page);
   // The spec changes what the panel says, and reads what it was told, one JSON line at a time.
   process.stdin.on('data', (data) => {
@@ -103,14 +117,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       });
     }
   });
-  // Renamed into place: the spec reads it whenever it likes.
-  const told = path.join(dir, 'told.json');
-  const tell = () => {
-    fs.writeFileSync(`${told}.new`, JSON.stringify({ calls: page.panel.calls, heard: page.heard }));
-    fs.renameSync(`${told}.new`, told);
-  };
-  tell();
-  setInterval(tell, 200).unref();
   console.log(`READY ${JSON.stringify(ids)}`);
   process.on('SIGTERM', () => void page.adapter.stop().finally(() => process.exit(0)));
 }

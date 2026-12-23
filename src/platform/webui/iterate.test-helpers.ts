@@ -83,6 +83,8 @@ export interface FakeIterateOptions {
   readonly now?: () => number;
   /** How long an accepted job takes to land; it stays on its way in when absent. */
   readonly landMs?: number;
+  /** Told of each call as it is made, before it is answered. */
+  readonly onCall?: (calls: readonly string[]) => void;
 }
 
 const RECORDS_PAGE = 30;
@@ -93,6 +95,10 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
   const all = new Map<string, IteratePanelDetail>();
   const older = new Map<string, IterateRecord[]>();
   const calls: string[] = [];
+  const called = (call: string): void => {
+    calls.push(call);
+    opts.onCall?.(calls);
+  };
   const form: IteratePanelForm = {
     agents: [{ id: 'alpha' }, { id: 'beta' }],
     defaults: { main: { agent: 'alpha' }, worker: { agent: 'alpha' }, reviewer: { agent: 'beta' } },
@@ -218,7 +224,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     },
     form: () => structuredClone(form),
     async create(input) {
-      calls.push(`new - ${JSON.stringify(input)}`);
+      called(`new - ${JSON.stringify(input)}`);
       if (input.dir.includes('not-a-repo')) return { ok: false, error: `${input.dir} is not in a git repository` };
       const id = `new${String(all.size).padStart(3, '0')}`;
       const detail = sampleIteration({
@@ -242,7 +248,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       return copy(id);
     },
     async edit(id, edit) {
-      calls.push(`edit ${id} ${JSON.stringify(edit)}`);
+      called(`edit ${id} ${JSON.stringify(edit)}`);
       change(id, (d) => {
         if (edit.name) d.row.name = edit.name;
         d.settings = { ...d.settings, ...edit.settings };
@@ -253,7 +259,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       return copy(id);
     },
     async op(id, op) {
-      calls.push(`${op.op} ${id} ${JSON.stringify(op)}`);
+      called(`${op.op} ${id} ${JSON.stringify(op)}`);
       const d = all.get(id);
       if (!d) return { ok: false, error: 'no such iteration' };
       const refused = (OPS[op.op] as ((d: IteratePanelDetail, op: IteratePanelOp) => string | undefined) | undefined ?? go)(d, op);
@@ -268,7 +274,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       return copy(id);
     },
     async writePage(id, text, expect) {
-      calls.push(`page ${id} ${JSON.stringify({ text, expect })}`);
+      called(`page ${id} ${JSON.stringify({ text, expect })}`);
       const d = all.get(id);
       if (!d) return { ok: false, error: 'no such iteration' };
       const held = d.page.ok && !d.page.missing ? d.page.sha256 : undefined;
