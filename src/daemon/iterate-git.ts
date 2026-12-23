@@ -5,7 +5,7 @@ import { agentFile, docsOnly, foreignCommits, judgeChecks, type AgentRules, type
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
-import { endStrays } from './iterate-strays.js';
+import { endRuns, endStrays } from './iterate-strays.js';
 import { commandEnv, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import type { Workspace } from './workspace.js';
 
@@ -74,25 +74,13 @@ for p; do open_up "$p"; rm -rf "$p" || exit 1; done
 `;
 
 /**
- * End what an earlier gateway process left running in a copy, and drop the locks and half-done
- * operations left in its repository. By the mark in each process's environment, so a new process that
- * got an old one's pid is not taken for it. Without /proc (not Linux) nothing is found.
+ * Drop the locks and half-done operations left in a copy's repository, once what left them has been ended.
  *
  * Working trees an agent added to the repository are dropped from it: git moves no branch one of them
  * has checked out. What was committed in one is still to be known afterwards (`madeIn`), so its reflog stays.
  */
 const SETTLE = `${OPEN_UP}
-mark="${RUN_MARK}=$1"; copy=$1; git=$2; i=0
-while :; do
-  pids=$(grep -lsF -- "$mark" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3 | tr '\\n' ' ')
-  [ -n "$pids" ] || break
-  if [ "$i" = 0 ]; then kill -TERM $pids 2>/dev/null
-  elif [ "$i" -ge 10 ]; then kill -KILL $pids 2>/dev/null
-  fi
-  i=$((i+1))
-  if [ "$i" -gt 40 ]; then echo "still running: $pids" >&2; exit 1; fi
-  sleep 0.3
-done
+copy=$1; git=$2
 [ -d "$git" ] || exit 0
 rm -f "$git"/*.lock "$git"/MERGE_HEAD "$git"/MERGE_MODE "$git"/MERGE_MSG "$git"/CHERRY_PICK_HEAD "$git"/REVERT_HEAD "$git"/BISECT_*
 rm -rf "$git"/rebase-merge "$git"/rebase-apply "$git"/sequencer
@@ -343,15 +331,22 @@ export class IterateCopies {
     return r;
   }
 
-  private settle(name: CopyName): Promise<string> {
-    return this.sh(SETTLE, [this.dir(name), `${this.dir(name)}/.git`], { what: `what was left running in ${this.dir(name)} could not be ended` });
+  /** After a gateway process that went away in the middle of something: its command may still be running, and git's locks still be there. */
+  private async settle(name: CopyName): Promise<void> {
+    try {
+      await endRuns(this.o.ws, `${RUN_MARK}=${this.dir(name)}`, this.clean());
+    } catch (e) {
+      throw new Error(`what was left running in ${this.dir(name)} could not be ended: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    await this.sh(SETTLE, [this.dir(name), `${this.dir(name)}/.git`], { what: `${this.dir(name)} could not be cleared of what was left half done` });
   }
 
   /** End what an agent left running in its copy. Its own process has to be ended before, or be on its way out. */
   async endStrays(name: CopyName): Promise<void> {
     const dirs = [this.dir(name), ...(name === 'check' ? [this.file('evidence')] : [])];
     try {
-      const ended = await endStrays(this.o.ws, dirs, this.clean());
+      // Named after the iteration: the sessions its checker is told to give a browser that others use too (core messageFor).
+      const ended = await endStrays(this.o.ws, { copy: this.dir(name), dirs, names: [`it-${this.o.id}-`] }, this.clean());
       if (ended.length) console.log(`[iterate] ${this.o.id}: ended what was left running in ${this.dir(name)}: ${ended.join(', ')}`);
     } catch (e) {
       console.warn(`[iterate] ${this.o.id}: what was left running in ${this.dir(name)} could not be ended: ${e instanceof Error ? e.message : String(e)}`);

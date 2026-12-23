@@ -6,6 +6,7 @@ import { setSecretEnvNames } from '../config/env-expand.js';
 import type { IterateItem, MergeResult } from '../core/iterate.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import { CalledOff, commandRunner, inspectProject, IterateCopies, RUN_MARK, scrub, type MergeOptions } from './iterate-git.js';
+import { killAllWith, program } from './iterate-strays.test-helpers.js';
 import { localWorkspace } from './workspace.js';
 
 /**
@@ -748,11 +749,15 @@ describe('the project\'s commands', () => {
     });
     const over = new Promise((resolve) => stray.on('exit', (_c, signal) => resolve(signal)));
     const other = spawn('sleep', ['30'], { env: { ...process.env, [RUN_MARK]: r.c.dir('work') }, stdio: 'ignore' });
+    // A check was the first to need this one, and everything on the machine goes through it since.
+    const tunnel = spawn(program(r.root, 'gost'), ['-L', 'socks5://127.0.0.1:1081'], { env: { ...process.env, [RUN_MARK]: main }, detached: true, stdio: 'ignore' });
     await expect.poll(() => fs.existsSync(path.join(main, 'stray.txt'))).toBe(true);
     expect(await r.merge(job, { checks: ['test ! -f stray.txt'] })).toMatchObject({ kind: 'landed' });
     expect(await over).toBe('SIGKILL');
     // Another copy's is somebody else's to end.
-    expect(other.exitCode).toBeNull();
+    const left = [other, tunnel].map((c) => c.exitCode ?? c.signalCode ?? 'running');
     other.kill();
+    killAllWith(`${RUN_MARK}=${main}`);
+    expect(left).toEqual(['running', 'running']);
   });
 });

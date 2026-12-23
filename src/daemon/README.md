@@ -846,10 +846,17 @@ read the machine's git credentials. The clones keep it from pushing by accident;
 one and went in around the program are found afterwards, and pause it.
 
 **What an agent leaves running** (`iterate-strays.ts`) is ended when its part is over, and again before
-its copy is used: by the directory it works in, its command line or its `HOME`, and only when nobody
-alive holds it. It leaves alone whatever has a live parent or a terminal, terminal multiplexers and
-shared ssh connections, and whatever left the copy for good (`cd /tmp && server &`), which cannot be told
-from somebody else's. The main agent's copy is only cleared of these when the iteration is deleted.
+its copy is used. Every agent started in a copy, here or on a host, has a mark in its environment
+(`agentMark`) that whatever it starts inherits; a leftover carries that mark and works in the copy or
+names it, or has its `HOME` in there, and nobody alive holds it. The mark alone is no reason: the first
+agent to need a tunnel, a shared ssh connection or a daemon is the one it comes up under, and everybody
+on the machine uses it from then on. So these are left: known tunnels and services by name, whatever an
+ssh connects through (by the pipes between the two), what calls itself a daemon, and what detached itself
+with nothing of the copy on its command line. Left as well are whatever has a live parent or a terminal,
+what left the copy for good (`cd /tmp && server &`), and all a `connect` agent started, which gets no
+mark. The main agent's copy is only cleared of these when the iteration is deleted. What the project's
+own commands left behind a gateway that went away is ended by a mark of theirs, and spares the same
+tunnels and services (`endRuns`).
 
 **Who may do what** (security invariant 6). Start on the page is the yes for the three agents chosen
 there, whose topics are opened without the card. Whatever those propose waits on the card at any setting
