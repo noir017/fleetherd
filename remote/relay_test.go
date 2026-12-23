@@ -118,7 +118,7 @@ func TestRelayHandsANamedPathToTheGateway(t *testing.T) {
 
 	got := make(chan string, 1)
 	go func() { got <- get(t, url+"/v1internal:fetchAvailableModels") }()
-	h, body, _ := g.until("relay-req", "agy.t2", 5*time.Second)
+	h, body, _ := g.until("relay-req", "agy.t2")
 	if h.Path != "/v1internal:fetchAvailableModels" || string(body) != `{"limit":"256000"}` {
 		t.Fatalf("relay-req %+v body %q (the gateway must see the body uncompressed)", h, body)
 	}
@@ -130,7 +130,7 @@ func TestRelayHandsANamedPathToTheGateway(t *testing.T) {
 	// Declined (empty answer) and failed (an error): the original, unchanged.
 	for _, answer := range []*Header{{T: "relay-res"}, {T: "relay-res", Error: "boom"}} {
 		go func() { got <- get(t, url+"/v1internal:fetchAvailableModels") }()
-		h, _, _ := g.until("relay-req", "agy.t2", 5*time.Second)
+		h, _, _ := g.until("relay-req", "agy.t2")
 		answer.Xid = h.Xid
 		g.send(answer, nil)
 		if s := <-got; s != `{"limit":"256000"}` {
@@ -206,7 +206,7 @@ func TestRelayStripsSessionTagAndObservesHeaders(t *testing.T) {
 	if body != "path=/agy-gw/v1beta/models/gemini-4-neon:generateContent?alt=sse" {
 		t.Fatalf("forwarded path = %q", body)
 	}
-	h, _, _ := g.until("relay-hdr", "agy.hdr", 5*time.Second)
+	h, _, _ := g.until("relay-hdr", "agy.hdr")
 	if h.Tag != "sess42" || h.Headers["x-cpa-trace-id"] != "20261128-79275454af114a4a-req1" {
 		t.Fatalf("relay-hdr = %+v", h)
 	}
