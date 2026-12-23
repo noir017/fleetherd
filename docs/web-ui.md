@@ -802,9 +802,9 @@ had open, and the directories you visited lately, in the browser.
   path into the message, copy path, rename, delete. The empty area — or the `..` row, when the list
   fills the screen — has the ones for the folder you are in: new file, new folder, upload here,
   bookmark this folder, refresh. What cannot be used is left out: the terminal while it is off,
-  the message box without a topic open, a new topic where no agent runs on that machine, and rename
-  and delete on an agent's or a topic's own directory. **New topic here** starts one in that folder
-  with an agent of that machine: the one whose directory holds the folder, if there is one.
+  the message box without a topic open, a new topic in a folder no agent's directory holds, and
+  rename and delete on an agent's or a topic's own directory. **New topic here** starts one in that
+  folder, with the agent whose directory holds it.
 - **Upload** takes several files at once into the folder you asked on. A name already taken is asked
   about, for that file or for all the rest: replace it, keep both (`report (1).pdf`), or skip it.
   Progress shows above the tree, where it can be stopped, and a file that was refused is named with
