@@ -458,6 +458,24 @@ describe('agy over ACP: a turn', () => {
     expect(quota()?.map((p) => p.id)).toEqual(['3p-weekly', 'gemini-weekly']);
   });
 
+  it('still reads the quota and its context after the agent was reclaimed and started again', async () => {
+    const { session, quota, quotaRuns } = rig();
+    await turn(session, 'plain', record());
+    expect(quotaRuns()).toBe(1);
+    session.dispose(); // what the idle sweeper does
+    const real = Date.now;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + 3_600_000);
+    try {
+      const r = record();
+      await turn(session, 'tool', r);
+      expect(r.usage.at(-1)).toEqual({ used: 2801 + 9176, size: 256_000 });
+      expect(quotaRuns()).toBe(2);
+      expect(quota()?.map((p) => p.id)).toEqual(['3p-weekly', 'gemini-weekly']);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('reads the quota once for turns close together: at the first output, the turn ends reuse it', async () => {
     const { session, quotaRuns } = rig();
     await turn(session, 'plain', record());

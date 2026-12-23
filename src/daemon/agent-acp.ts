@@ -636,6 +636,8 @@ class AcpSession implements AgentSession {
   private async ensureStarted(sessionToken: string, topic?: string): Promise<void> {
     if (this.active) return;
     this.starting ??= (async () => {
+      // An idle reclaim and `/kill` dispose the session but keep it: from here on it is in use again.
+      this.disposed = false;
       const slot = startupSlot(remoteHosts.hostFor(this.def)?.id ?? 'local');
       await slot.acquire();
       try {
@@ -1040,7 +1042,7 @@ class AcpSession implements AgentSession {
     // as it came. A header watcher goes back under the tag the agent's URL names.
     const onHeaders = this.def.quotaAccountHeader ? (h: Record<string, string>) => this.quota.observeRelayHeaders(h) : undefined;
     void openAgentRelay(this.def, host, onHeaders, state.relayTag).then((r) => {
-      if (this.disposed) r.dispose();
+      if (this.proc !== child) r.dispose();
       else [this.disposeRelay, this.relayTag] = [r.dispose, r.tag];
     });
     const { connection } = this.connectChild(child, ledger);
