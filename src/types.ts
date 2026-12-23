@@ -880,16 +880,19 @@ export interface SettingsScreenRow {
  * - `agent`: the row is one agent, and every setting it has is a `SettingsScreenField` inside it
  *   (its model and permission level today). `buttonId` is the first field's, so a tap on the row
  *   opens the same setting it always did.
+ * - `fields`: a row that is not an agent and has several settings of its own, side by side: one role
+ *   of an iteration, with its agent, model and effort.
  */
 export type SettingsScreenControl =
   | { kind: 'switch'; on: boolean; set: string }
   | { kind: 'choice'; options: SettingsScreenOption[] }
   | { kind: 'list' }
   | { kind: 'link' }
-  | { kind: 'agent'; fields: SettingsScreenField[] };
+  | { kind: 'agent'; fields: SettingsScreenField[] }
+  | { kind: 'fields'; fields: SettingsScreenField[] };
 
 /**
- * One setting of a single agent, drawn inside that agent's row (`SettingsScreenControl`'s `agent`).
+ * One setting of a row that has several (`SettingsScreenControl`'s `agent` and `fields`).
  *
  * The same facts a top-level row carries, without the group: the field's own label names the
  * setting, and the group's note says when a change lands. `buttonId` is the `stg:` id the setting
@@ -916,12 +919,13 @@ export interface SettingsScreenField {
 }
 
 /**
- * How a field is changed: the subset of `SettingsScreenControl` a per-agent setting can have. A
- * switch or a link belongs to a row of its own, never inside an agent's row.
+ * How a field is changed: the subset of `SettingsScreenControl` that fits beside others. A switch or
+ * a link belongs to a row of its own. `fixed`: nothing changes it here yet, only `value` is shown.
  */
 export type SettingsScreenFieldControl =
   | { kind: 'choice'; options: SettingsScreenOption[] }
-  | { kind: 'list' };
+  | { kind: 'list' }
+  | { kind: 'fixed' };
 
 /** A section of the list: its heading, and a sentence that applies to every row in it. */
 export interface SettingsScreenGroup {

@@ -1,6 +1,7 @@
 import type { AgentDef, Config, PermissionLevel, SessionScope } from '../config/schema.js';
 import { agentDisplayName, findAgent, PERMISSION_LEVELS, REVIEW_ARGS_HARNESSES } from '../config/schema.js';
 import type {
+  EffortSelector,
   SessionModeSelector,
   SettingsScreen,
   SettingsScreenControl,
@@ -10,6 +11,7 @@ import type {
   SettingsScreenNotice,
   SettingsScreenOption,
   SettingsScreenRow,
+  SettingsScreenTyped,
 } from '../types.js';
 import { agentGroupOf, agentKindOf } from './agent-menu.js';
 import { formatButtonId, parseButtonId } from './button-id.js';
@@ -22,6 +24,7 @@ import {
   type Locale,
 } from './i18n/index.js';
 import { tSettings } from './i18n/settings.js';
+import { ROLES, type Role } from './iterate.js';
 import { matchModels, type ModelOption } from './model-menu.js';
 import { pageCount, pageOf, pageSlice, truncateLabel, wrapPage } from './paging.js';
 import {
@@ -94,6 +97,12 @@ import {
  * be put to anyone, or that nobody answers, is declined, never approved. Like `delegation.confirm`,
  * this is an interface boundary, not code enforcement: an agent on the gateway's own machine as the
  * same user can edit config.yaml.
+ *
+ * ── Why an iteration's roles are in this table ────────────────────────────────
+ * `iterate.<role>` is who does what in an iteration that names no agent of its own (core/iterate.ts
+ * resolveRole). A row of these is named by its ROLE (`target`), and an agent may well be called
+ * `main`: iterateSetting tells the two apart. A model and an effort belong to the agent they were
+ * chosen for, so their rows exist only while the role has one, and go when it changes.
  */
 
 /** The settings this gateway can write. Everything else is refused by name. */
@@ -109,7 +118,26 @@ export type SettingId =
   | 'cleanup'
   | 'review.agent'
   | 'review.model'
+  | 'iterate.agent'
+  | 'iterate.model'
+  | 'iterate.effort'
   | 'locale';
+
+/** One field of a role's default in `iterate:`. */
+type IterateField = 'agent' | 'model' | 'effort';
+const ITERATE_FIELDS: readonly IterateField[] = ['agent', 'model', 'effort'];
+
+/** The settings whose `target` is a role. Tested ahead of a switch over the rest, which stays exhaustive. */
+export function isIterateId(id: SettingId): id is `iterate.${IterateField}` {
+  return ITERATE_FIELDS.some((f) => id === `iterate.${f}`);
+}
+
+/** The role and field an `iterate.*` row is about; undefined for every other row. */
+export function iterateSetting(row: Pick<SettingRow, 'id' | 'target'>): { role: Role; field: IterateField } | undefined {
+  const role = ROLES.find((r) => r === row.target);
+  const field = ITERATE_FIELDS.find((f) => row.id === `iterate.${f}`);
+  return role && field ? { role, field } : undefined;
+}
 
 /**
  * When a change reaches the running daemon.
@@ -149,7 +177,7 @@ export interface SettingOption {
  */
 export interface SettingRow {
   id: SettingId;
-  /** The agent a per-agent setting applies to; absent for global ones. */
+  /** The agent a per-agent setting applies to, or the role an `iterate.*` one does; absent for global ones. */
   target?: string;
   /**
    * On a per-agent row: the agent is one a host's pod declares (config/pods.ts), so the value is
@@ -161,6 +189,8 @@ export interface SettingRow {
   label: string;
   /** Current value, already formatted for display. */
   value: string;
+  /** The option that value is, where it cannot be read back off `value` (settingCurrentRaw). */
+  raw?: string;
   /**
    * Nothing is set, and `value` is what that means rather than a stored value: a permission row
    * with no `agents[].permissions` shows the level its mode implies (unsetLevel). A screen draws
@@ -198,6 +228,8 @@ export interface SettingsContext {
    * none and asks for one to be typed.
    */
   modes?: (agentId: string) => AgentModes | undefined;
+  /** What the gateway knows of an agent's effort levels (the same catalog). Absent: a level can only be typed. */
+  efforts?: (agentId: string) => AgentEfforts | undefined;
   /** The pods' agents and the model each pod gives, so a key resolves to a row that knows it. */
   pods?: PodModels;
 }
@@ -224,6 +256,14 @@ export type AgentModes =
   | { kind: 'list'; options: SessionModeSelector['options']; current?: string }
   | { kind: 'loading' }
   /** Asked, and the harness reports no mode selector. */
+  | { kind: 'none' }
+  | { kind: 'error'; reason: string };
+
+/** What is known of the effort levels an agent offers, on the model it starts with. */
+export type AgentEfforts =
+  | { kind: 'list'; options: EffortSelector['options'] }
+  | { kind: 'loading' }
+  /** Asked, and its model offers none. */
   | { kind: 'none' }
   | { kind: 'error'; reason: string };
 
@@ -548,9 +588,47 @@ export function settingsRows(
       label: tSettings(locale, 'row.locale.label'),
       value: localeLabel(cfg.locale),
       effect: 'live',
-    }
+    },
+    ...ROLES.flatMap((role) => iterateRows(cfg, role, locale))
   );
   return rows;
+}
+
+/** One role of an iteration: its agent, and once that is chosen, the model and effort it runs at. */
+function iterateRows(cfg: Config, role: Role, locale: Locale): SettingRow[] {
+  const own = cfg.iterate?.[role];
+  const name = tSettings(locale, `iterate.role.${role}`);
+  const rows: SettingRow[] = [
+    {
+      id: 'iterate.agent',
+      target: role,
+      label: tSettings(locale, 'row.iterate.label', { role: name }),
+      value: own ? agentLabel(cfg, own.agent) : iterateFallback(cfg, locale),
+      raw: own?.agent ?? '-',
+      // Not refused at load (config/schema.ts): a pod's agents come and go.
+      ...(own && !findAgent(cfg, own.agent) ? { valueNote: tSettings(locale, 'iterate.gone') } : {}),
+      effect: 'next-session',
+    },
+  ];
+  if (!own) return rows;
+  for (const field of ['model', 'effort'] as const) {
+    const value = own[field];
+    rows.push({
+      id: `iterate.${field}`,
+      target: role,
+      label: tSettings(locale, 'row.iterate.fieldLabel', { role: name, field: tSettings(locale, `field.${field}`) }),
+      value: value ?? tSettings(locale, 'unset.iterate'),
+      raw: value ?? '-',
+      ...(value === undefined ? { unset: true } : {}),
+      effect: 'next-session',
+    });
+  }
+  return rows;
+}
+
+/** What a role with no agent chosen goes to (core/iterate.ts resolveRole's `fallback`). */
+function iterateFallback(cfg: Config, locale: Locale): string {
+  return tSettings(locale, 'unset.iterateAgent', { agent: cfg.routing.default });
 }
 
 /**
@@ -598,7 +676,9 @@ function unsetNote(from: UnsetLevelSource, locale: Locale = 'en'): string {
 
 /** One sentence on what a setting decides — the detail screen's subtitle. */
 export function settingDescription(row: SettingRow, locale: Locale = 'en'): string {
-  switch (row.id) {
+  const { id } = row;
+  if (isIterateId(id)) return tSettings(locale, `desc.${id}`);
+  switch (id) {
     case 'agent':
       return tSettings(locale, 'desc.agent');
     case 'model':
@@ -624,7 +704,7 @@ export function settingDescription(row: SettingRow, locale: Locale = 'en'): stri
     case 'locale':
       return tSettings(locale, 'desc.locale');
     default: {
-      const _exhaustive: never = row.id;
+      const _exhaustive: never = id;
       return String(_exhaustive);
     }
   }
@@ -632,6 +712,7 @@ export function settingDescription(row: SettingRow, locale: Locale = 'en'): stri
 
 /** How the ack describes when the change lands. */
 function effectText(row: SettingRow, locale: Locale = 'en'): string {
+  if (iterateSetting(row)) return tSettings(locale, 'effect.iterate.text');
   switch (row.effect) {
     case 'live':
       return tSettings(locale, 'effect.live.text');
@@ -648,6 +729,7 @@ function effectText(row: SettingRow, locale: Locale = 'en'): string {
 
 /** effectText as a sentence of its own, for a screen's head. */
 function effectSentence(row: SettingRow, locale: Locale = 'en'): string {
+  if (iterateSetting(row)) return tSettings(locale, 'effect.iterate.sentence');
   switch (row.effect) {
     case 'live':
       return tSettings(locale, 'effect.live.sentence');
@@ -711,6 +793,10 @@ function settingGroup(row: SettingRow, locale: Locale = 'en'): string {
     case 'review.agent':
     case 'review.model':
       return tSettings(locale, 'group.reviews');
+    case 'iterate.agent':
+    case 'iterate.model':
+    case 'iterate.effort':
+      return tSettings(locale, 'group.iterate');
     case 'locale':
       return tSettings(locale, 'group.general');
     default: {
@@ -731,6 +817,9 @@ function settingGroupNote(row: SettingRow, locale: Locale = 'en'): string | unde
   if (row.id === 'review.agent') {
     return tSettings(locale, 'group.note.reviews');
   }
+  if (row.id === 'iterate.agent') {
+    return tSettings(locale, 'group.note.iterate');
+  }
   return undefined;
 }
 
@@ -740,7 +829,9 @@ function settingGroupNote(row: SettingRow, locale: Locale = 'en'): string | unde
  * its group says it.
  */
 function settingHint(row: SettingRow, locale: Locale = 'en'): string | undefined {
-  switch (row.id) {
+  const { id } = row;
+  if (isIterateId(id)) return id === 'iterate.agent' ? tSettings(locale, `hint.iterate.${iterateSetting(row)!.role}`) : undefined;
+  switch (id) {
     case 'agent':
       return tSettings(locale, 'hint.agent');
     case 'model':
@@ -765,7 +856,7 @@ function settingHint(row: SettingRow, locale: Locale = 'en'): string | undefined
     case 'locale':
       return tSettings(locale, 'hint.locale');
     default: {
-      const _exhaustive: never = row.id;
+      const _exhaustive: never = id;
       return String(_exhaustive);
     }
   }
@@ -794,10 +885,14 @@ export function settingControl(row: SettingRow): 'switch' | 'choice' | 'list' {
     case 'idle':
     case 'scope':
     case 'review.agent':
+    case 'iterate.agent':
     case 'locale':
       return 'choice';
     case 'model':
     case 'review.model':
+    case 'iterate.model':
+    // Not a choice, though its list is short: the levels are the model's, and a role may name another.
+    case 'iterate.effort':
       return 'list';
     default: {
       const _exhaustive: never = row.id;
@@ -864,6 +959,7 @@ export function resolveSettingKey(
     const row = rows.find((r) => r.id === perAgent.id && r.target === perAgent.target);
     if (row) return { kind: 'row', row };
   }
+  if (norm === 'iterate' || norm.startsWith('iterate.')) return iterateKey(norm, rows, locale);
 
   const id = KEY_ALIASES[norm];
   if (id === 'model' || id === 'permissions') {
@@ -880,6 +976,15 @@ export function resolveSettingKey(
     return { kind: 'refused', text: refusalText(group, key, locale) };
   }
   return { kind: 'unknown', key };
+}
+
+/** `iterate.<role>.<field>`, as in config.yaml; `iterate.<role>` alone is its agent. */
+function iterateKey(norm: string, rows: readonly SettingRow[], locale: Locale): KeyResolution {
+  const [, role, field = 'agent', ...rest] = norm.split('.');
+  const named = role !== undefined && rest.length === 0 ? iterateSetting({ id: `iterate.${field}` as SettingId, target: role }) : undefined;
+  if (!named) return { kind: 'refused', text: tSettings(locale, 'iterate.keys') };
+  const row = rows.find((r) => r.id === `iterate.${named.field}` && r.target === named.role);
+  return row ? { kind: 'row', row } : { kind: 'refused', text: tSettings(locale, 'iterate.agentFirst', { key: `iterate.${named.role}.agent` }) };
 }
 
 /**
@@ -902,6 +1007,12 @@ function perAgentTarget(
 
 // ─────────────────────────────── values ───────────────────────────────
 
+/** A chat button shows the name; a screen shows the id, which is what the status line and `/model` print, with the name under it when they differ. */
+function modelOption(m: { value: string; name: string }): SettingOption {
+  const name = m.name.trim();
+  return { raw: m.value, label: name || m.value, ...(name && name !== m.value ? { title: m.value, detail: name } : {}) };
+}
+
 function reviewModelOptions(
   row: SettingRow,
   cfg: Config,
@@ -910,14 +1021,24 @@ function reviewModelOptions(
 ): SettingOption[] {
   if (!cfg.review?.agent) return [];
   return [
-    ...modelList(row, cfg, ctx).map((m) => {
-      const name = m.name.trim();
-      return { raw: m.value, label: name || m.value, ...(name && name !== m.value ? { title: m.value, detail: name } : {}) };
-    }),
+    ...modelList(row, cfg, ctx).map(modelOption),
     ...(cfg.review.model !== undefined
       ? [{ raw: '-', label: clearedReviewModelLabel(cfg, locale) }]
       : []),
   ];
+}
+
+function iterateOptions(row: SettingRow, cfg: Config, ctx: SettingsContext, locale: Locale): SettingOption[] {
+  if (row.id === 'iterate.agent') {
+    return [{ raw: '-', label: iterateFallback(cfg, locale) }, ...cfg.agents.map((a) => ({ raw: a.id, label: agentLabel(cfg, a.id) }))];
+  }
+  const listed = row.id === 'iterate.model' ? modelList(row, cfg, ctx) : effortList(row, cfg, ctx);
+  return [...listed.map(modelOption), ...(row.unset ? [] : [{ raw: '-', label: tSettings(locale, 'unset.iterate') }])];
+}
+
+function effortList(row: SettingRow, cfg: Config, ctx: SettingsContext): EffortSelector['options'] {
+  const known = ctx.efforts?.(modelListAgent(row, cfg) ?? '');
+  return known?.kind === 'list' ? known.options : [];
 }
 
 function delegationOptions(locale: Locale): SettingOption[] {
@@ -951,6 +1072,10 @@ export function settingOptions(
   locale: Locale = localeOf(cfg)
 ): SettingOption[] {
   switch (row.id) {
+    case 'iterate.agent':
+    case 'iterate.model':
+    case 'iterate.effort':
+      return iterateOptions(row, cfg, ctx, locale);
     case 'locale':
       return SUPPORTED_LOCALES.map((l) => ({
         raw: l.code,
@@ -964,12 +1089,7 @@ export function settingOptions(
       // Only the bound agent has a live list to offer (see SettingsContext.models). The clear
       // option is offered whenever a value is set, list or no list.
       return [
-        // A chat button shows the name; a screen shows the id, which is what the status line and
-        // `/model` print, with the name under it when they differ.
-        ...modelList(row, cfg, ctx).map((m) => {
-          const name = m.name.trim();
-          return { raw: m.value, label: name || m.value, ...(name && name !== m.value ? { title: m.value, detail: name } : {}) };
-        }),
+        ...modelList(row, cfg, ctx).map(modelOption),
         ...(readSettingValue(row, cfg) !== undefined ? [{ raw: '-', label: clearedModelLabel(row, locale) }] : []),
       ];
     case 'permissions':
@@ -1139,7 +1259,8 @@ export function modelListAgent(row: SettingRow, cfg: Config): string | undefined
   // A permission row's levels come from the same session as the model list — its modes.
   if (row.id === 'model' || row.id === 'permissions') return row.target;
   if (row.id === 'review.model') return cfg.review?.agent;
-  return undefined;
+  const iterate = iterateSetting(row);
+  return iterate && iterate.field !== 'agent' ? cfg.iterate?.[iterate.role]?.agent : undefined;
 }
 
 /**
@@ -1241,6 +1362,10 @@ export function parseSettingValue(
       return parseReviewAgentValue(input, cfg);
     case 'review.model':
       return parseReviewModelValue(input, row, cfg, ctx, locale);
+    case 'iterate.agent':
+    case 'iterate.model':
+    case 'iterate.effort':
+      return parseIterateValue(input, row, cfg, ctx, locale);
     case 'delegation':
       return parseDelegationValue(input);
     case 'idle':
@@ -1365,6 +1490,35 @@ function parseReviewAgentValue(input: string, cfg: Config): ParsedSettingValue {
     display: agentLabel(cfg, match.id),
     ...(notes.length ? { note: notes.join(' ') } : {}),
   };
+}
+
+/** A role's agent, model or effort. A new agent takes the model and effort with it (daemon/settings-store.ts). */
+function parseIterateValue(
+  input: string,
+  row: SettingRow,
+  cfg: Config,
+  ctx: SettingsContext,
+  locale: Locale
+): ParsedSettingValue {
+  const iterate = iterateSetting(row);
+  const own = iterate && cfg.iterate?.[iterate.role];
+  const cleared = { kind: 'value', value: undefined, display: tSettings(locale, 'unset.iterate') } as const;
+  if (row.id === 'iterate.agent') {
+    const parsed: ParsedSettingValue = CLEAR_TOKENS.has(input.toLowerCase())
+      ? { ...cleared, display: iterateFallback(cfg, locale) }
+      : parseAgentSetting(input, cfg);
+    const sheds = parsed.kind === 'value' && parsed.value !== own?.agent && (own?.model ?? own?.effort) !== undefined;
+    return sheds ? { ...parsed, note: tSettings(locale, 'iterate.shed', { agent: own!.agent }) } : parsed;
+  }
+  // The row was drawn while the role had an agent; the file may have been reloaded since.
+  if (!own) return { kind: 'invalid', reason: tSettings(locale, 'iterate.agentFirst', { key: `iterate.${row.target}.agent` }) };
+  if (row.id === 'iterate.model') return parseModelName(input, modelList(row, cfg, ctx), own.agent, cleared.display);
+  if (CLEAR_TOKENS.has(input.toLowerCase())) return cleared;
+  const wanted = input.toLowerCase();
+  const listed = effortList(row, cfg, ctx);
+  const level = listed.find((o) => o.value.toLowerCase() === wanted) ?? listed.find((o) => o.name.toLowerCase() === wanted);
+  if (level) return { kind: 'value', value: level.value, display: level.value };
+  return { kind: 'value', value: input, display: input, note: tSettings(locale, 'iterate.effortTyped', { agent: own.agent }) };
 }
 
 /** Why the review model is not set here when reviews go to an endpoint. */
@@ -1501,6 +1655,10 @@ export function settingLocation(row: SettingRow): SettingLocation {
       return { kind: 'path', path: ['review', 'agent'] };
     case 'review.model':
       return { kind: 'path', path: ['review', 'model'] };
+    case 'iterate.agent':
+    case 'iterate.model':
+    case 'iterate.effort':
+      return { kind: 'path', path: ['iterate', row.target!, row.id.slice('iterate.'.length)] };
     case 'locale':
       return { kind: 'path', path: ['locale'] };
     default: {
@@ -1555,6 +1713,11 @@ function storedModel(row: SettingRow, cfg: Config): string | undefined {
   return cfgModel(cfg, row.target);
 }
 
+function storedIterate(row: SettingRow, cfg: Config): string | undefined {
+  const at = iterateSetting(row);
+  return at && cfg.iterate?.[at.role]?.[at.field];
+}
+
 function readVoiceSetting(id: 'voice' | 'cleanup', cfg: Config): boolean | undefined {
   const voice = cfg.voice;
   if (!voice) return undefined;
@@ -1589,6 +1752,10 @@ export function readSettingValue(row: SettingRow, cfg: Config): string | number 
       return storedReviewer(cfg);
     case 'review.model':
       return cfg.review ? cfg.review.model : undefined;
+    case 'iterate.agent':
+    case 'iterate.model':
+    case 'iterate.effort':
+      return storedIterate(row, cfg);
     case 'locale':
       return cfg.locale ?? 'en';
     default: {
@@ -1705,6 +1872,8 @@ export function settingsListText(cfg: Config, modes?: (agentId: string) => Agent
 
 /** The key to type for a row (what settingsListText prints and resolveSettingKey accepts back). */
 export function settingKeyOf(row: SettingRow): string {
+  const iterate = iterateSetting(row);
+  if (iterate) return `iterate.${iterate.role}.${iterate.field}`;
   return row.target ? `${row.id}.${row.target}` : row.id;
 }
 
@@ -1724,9 +1893,11 @@ export function settingKeyOf(row: SettingRow): string {
 export function settingTypedOnlyHint(
   row: SettingRow,
   cfg: Config,
-  ctx: SettingsContext
+  ctx: SettingsContext,
+  locale: Locale = 'en'
 ): string | undefined {
-  if (row.id === 'model') return modelListHint(row, cfg, ctx);
+  if (row.id === 'model' || row.id === 'iterate.model') return modelListHint(row, cfg, ctx);
+  if (row.id === 'iterate.effort') return effortHint(row, cfg, ctx, locale);
   if (row.id === 'permissions') return permissionsHint(row, cfg, ctx);
   if (row.id === 'review.model') {
     if (cfg.review?.api) return REVIEW_API_MODEL;
@@ -1760,6 +1931,28 @@ function modelListHint(row: SettingRow, cfg: Config, ctx: SettingsContext): stri
       return agentId === ctx.boundAgent
         ? `No model list from ${agentId} yet — it arrives with the agent's first reply. Any name still works: ${typed}.`
         : `${agentId} is not answering this conversation, so its model list is not available here. Type a name: ${typed}.`;
+    default: {
+      const _exhaustive: never = known;
+      return String(_exhaustive);
+    }
+  }
+}
+
+/** What an effort row's list leaves unsaid: the levels are the ones of the agent's own model. */
+function effortHint(row: SettingRow, cfg: Config, ctx: SettingsContext, locale: Locale): string | undefined {
+  const agent = modelListAgent(row, cfg);
+  if (!agent) return undefined;
+  const known = ctx.efforts?.(agent);
+  switch (known?.kind) {
+    case 'list':
+      return tSettings(locale, 'hint.effort.list', { agent });
+    case 'loading':
+      return tSettings(locale, 'hint.effort.loading', { agent });
+    case 'error':
+      return tSettings(locale, 'hint.effort.error', { agent, reason: known.reason });
+    case 'none':
+    case undefined:
+      return tSettings(locale, 'hint.effort.none', { agent });
     default: {
       const _exhaustive: never = known;
       return String(_exhaustive);
@@ -2034,8 +2227,11 @@ function settingsListScreen(
   );
   const agentRows: SettingsScreenRow[] = [];
   const byTarget = new Map<string, SettingsScreenRow>();
-  const tail: Array<{ screen: SettingsScreenRow; note?: string }> = [];
-  let defaultAgent: { screen: SettingsScreenRow; note?: string } | undefined;
+  const tail: Placed[] = [];
+  // Last on a chat menu, whose buttons run out; above General on a screen.
+  const roles: Placed[] = [];
+  const general: Placed[] = [];
+  let defaultAgent: Placed | undefined;
   for (const [i, row] of rows.entries()) {
     const screen = drawn[i]!;
     // The per-agent settings there are today. A new one is added here and given a name in
@@ -2054,8 +2250,13 @@ function settingsListScreen(
       }
       continue;
     }
+    if (isIterateId(id)) {
+      placeRole(roles, row, screen, locale);
+      continue;
+    }
     const placed = { screen, note: settingGroupNote(row, locale) };
     if (row.id === 'agent') defaultAgent = placed;
+    else if (row.id === 'locale') general.push(placed);
     else tail.push(placed);
   }
   const groups: SettingsScreenGroup[] = [];
@@ -2068,7 +2269,7 @@ function settingsListScreen(
   // the row a person learned to find does not move when a setting is added to it.
   if (defaultAgent) place(defaultAgent.screen, defaultAgent.note);
   for (const agentRow of agentRows) place(agentRow);
-  for (const placed of tail) place(placed.screen, placed.note);
+  for (const placed of [...tail, ...roles, ...general]) place(placed.screen, placed.note);
   if (extra) {
     const moreGroup = tSettings(locale, 'group.more');
     groups.push({ name: moreGroup });
@@ -2084,6 +2285,39 @@ function settingsListScreen(
     },
     choices,
   };
+}
+
+type Placed = { screen: SettingsScreenRow; note?: string };
+
+/**
+ * One role of an iteration as a row, its three settings side by side. The rows of a role come agent
+ * first; until it has one, its model and effort are drawn without a control, so the row says they exist.
+ */
+function placeRole(roles: Placed[], row: SettingRow, screen: SettingsScreenRow, locale: Locale): void {
+  const { role, field } = iterateSetting(row)!;
+  const drawn = settingsScreenField(tSettings(locale, `field.${field}`), screen);
+  if (field !== 'agent') {
+    const control = roles.at(-1)?.screen.control;
+    if (control?.kind === 'fields') control.fields = control.fields.map((f) => (f.label === drawn.label ? drawn : f));
+    return;
+  }
+  const fixed = (other: 'model' | 'effort'): SettingsScreenField => ({
+    label: tSettings(locale, `field.${other}`),
+    buttonId: screen.buttonId,
+    value: tSettings(locale, 'unset.iterate'),
+    unset: true,
+    control: { kind: 'fixed' },
+  });
+  roles.push({
+    note: settingGroupNote(row, locale),
+    screen: {
+      buttonId: screen.buttonId,
+      label: tSettings(locale, `iterate.role.${role}`),
+      ...(screen.hint ? { hint: screen.hint } : {}),
+      group: screen.group,
+      control: { kind: 'fields', fields: [drawn, fixed('model'), fixed('effort')] },
+    },
+  });
 }
 
 /** The field a per-agent row becomes inside its agent's row. */
@@ -2124,14 +2358,14 @@ function agentScreenRow(
   };
 }
 
-/** A field is changed by a choice or by its own value screen; nothing else fits in an agent's row. */
+/** A field is changed by a choice or by its own value screen; nothing else fits in a row of several. */
 function fieldControl(control: SettingsScreenControl): SettingsScreenFieldControl {
   switch (control.kind) {
     case 'choice':
     case 'list':
       return control;
     default:
-      throw new Error(`a ${control.kind} control cannot be drawn as an agent field`);
+      throw new Error(`a ${control.kind} control cannot be drawn as a field of a row`);
   }
 }
 
@@ -2146,19 +2380,21 @@ function settingsScreenRow(
   locale: Locale = 'en'
 ): SettingsScreenRow {
   const hint = settingHint(row, locale);
-  // A model row's "next session" is said once, in its group's note, rather than on every row.
-  const effect = row.id === 'model' ? undefined : effectLabel(row, locale);
-  const def = row.target ? findAgent(input.cfg, row.target) : undefined;
+  // A model row's "next session" is said once, in its group's note, rather than on every row; so is a role's.
+  const role = iterateSetting(row) !== undefined;
+  const effect = row.id === 'model' || role ? undefined : effectLabel(row, locale);
+  const target = role ? undefined : row.target;
+  const def = target ? findAgent(input.cfg, target) : undefined;
   const unset = rowUnset(row);
   const note = rowValueNote(row, input.cfg, locale);
   return {
     buttonId: settingRowButtonId(reqId, index),
     // `Default model · cc` is two facts in one chat label. On a screen the group heading is the
     // first, so the row is named by the second.
-    label: row.target ?? row.label,
-    ...(row.target ? { target: row.target } : {}),
+    label: target ?? row.label,
+    ...(target ? { target } : {}),
     ...(def ? { targetKind: agentKindOf(def) } : {}),
-    ...(row.target && row.target === input.here ? { here: true } : {}),
+    ...(target && target === input.here ? { here: true } : {}),
     // `harness default`, not `(harness default)`: the parentheses were a chat label's way of saying
     // "not a model name", which a screen says by drawing it as a placeholder. A permission row's
     // unset value is a real level (`full` / `auto`) and keeps its own words.
@@ -2335,6 +2571,14 @@ export function buildSettingValueMenu(menu: {
   };
 }
 
+/** A model is taken by any name the harness accepts, listed or not (parseModelValue), and an effort by any level. */
+function typedControl(reqId: string, row: SettingRow, locale: Locale): { typed?: SettingsScreenTyped } {
+  const effort = row.id === 'iterate.effort';
+  if (!effort && row.id !== 'model' && row.id !== 'review.model' && row.id !== 'iterate.model') return {};
+  const placeholder = tSettings(locale, effort ? 'menu.typeEffortPlaceholder' : 'menu.typeModelPlaceholder');
+  return { typed: { buttonId: settingTypeButtonId(reqId), placeholder } };
+}
+
 /** A per-agent row's screen is titled by its group; the agent is named beside it (`target`). */
 function valueScreenLabel(id: SettingId, locale: Locale): string | undefined {
   if (id === 'model') return locale === 'zh-CN' ? '默认模型' : 'Default model';
@@ -2364,7 +2608,7 @@ function settingsValueScreen(
     ...(o.detail ? { detail: o.detail } : {}),
     current: o.raw === current,
   }));
-  const def = row.target ? findAgent(extra.cfg, row.target) : undefined;
+  const def = row.target && !iterateSetting(row) ? findAgent(extra.cfg, row.target) : undefined;
   const unset = rowUnset(row);
   const source = valueSource(row, extra.cfg, locale);
   // The review model's list is the reviewer's, so the header names that agent the way a per-agent
@@ -2374,10 +2618,7 @@ function settingsValueScreen(
   return {
     level: 'values',
     ...(extra.loading ? { loading: true } : {}),
-    // A model is taken by any name the harness accepts, listed or not (parseModelValue).
-    ...(row.id === 'model' || row.id === 'review.model'
-      ? { typed: { buttonId: settingTypeButtonId(reqId), placeholder: tSettings(locale, 'menu.typeModelPlaceholder') } }
-      : {}),
+    ...typedControl(reqId, row, locale),
     head: {
       label: valueScreenLabel(row.id, locale) ?? row.label,
       ...(listAgent ? { target: listAgent } : {}),
@@ -2431,6 +2672,7 @@ export function settingValuePage(
  * parser takes (`cc`, `-`).
  */
 export function settingCurrentRaw(row: SettingRow): string {
+  if (row.raw !== undefined) return row.raw;
   switch (row.id) {
     case 'agent':
       return row.value.split(' · ')[0] ?? row.value;

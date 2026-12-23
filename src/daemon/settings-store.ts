@@ -4,6 +4,8 @@ import { readPods, mergePodAgents } from '../config/pods.js';
 import { POD_FILE } from './pods.js';
 import { parseLevel } from '../core/permission-levels.js';
 import {
+  isIterateId,
+  iterateSetting,
   parseSettingValue,
   readSettingValue,
   settingLocation,
@@ -112,6 +114,7 @@ export class SettingsStore {
       saveConfigPatch([
         emptied(path, parsed.value, this.config) ?? { path, value: parsed.value },
         ...reviewCompanions(row, parsed.value, this.config),
+        ...iterateCompanions(row, parsed.value, this.config),
       ]);
     } catch (e) {
       return { kind: 'failed', row, reason: e instanceof Error ? e.message : String(e) };
@@ -222,7 +225,9 @@ export class SettingsStore {
  * behavior being considered at the same time.
  */
 function applyToConfig(cfg: Config, row: SettingRow, value: string | number | boolean | undefined): void {
-  switch (row.id) {
+  const { id } = row;
+  if (isIterateId(id)) return applyIterate(cfg, row, value);
+  switch (id) {
     case 'agent':
       cfg.routing.default = String(value);
       return;
@@ -267,18 +272,13 @@ function applyToConfig(cfg: Config, row: SettingRow, value: string | number | bo
       applyReviewAgent(cfg, value);
       return;
     case 'review.model':
-      // Live for the same reason: runOne reads `review.model` per review, so a review that starts
-      // after this write uses it. parseSettingValue refuses this when no reviewer is set, so the
-      // block exists; an undefined value deletes only the optional key, keeping the reviewer.
-      if (!cfg.review) return;
-      if (value === undefined) delete cfg.review.model;
-      else cfg.review = { ...cfg.review, model: String(value) };
+      applyReviewModel(cfg, value);
       return;
     case 'locale':
       cfg.locale = value as Locale;
       return;
     default: {
-      const _exhaustive: never = row.id;
+      const _exhaustive: never = id;
       throw new Error(`no config location for setting ${String(_exhaustive)}`);
     }
   }
@@ -301,6 +301,52 @@ function applyReviewAgent(cfg: Config, value: string | number | boolean | undefi
   delete next.api;
   if (!reviewTakesArgs(cfg, String(value))) delete next.args;
   cfg.review = next;
+}
+
+/**
+ * A `review.model` write. Live for the same reason: runOne reads it per review, so a review that
+ * starts after this write uses it. parseSettingValue refuses this when no reviewer is set, so the
+ * block exists; an undefined value deletes only the optional key, keeping the reviewer.
+ */
+function applyReviewModel(cfg: Config, value: string | number | boolean | undefined): void {
+  if (!cfg.review) return;
+  if (value === undefined) delete cfg.review.model;
+  else cfg.review = { ...cfg.review, model: String(value) };
+}
+
+/**
+ * One field of a role's default. Live: an iteration resolves its roles from this object each time it
+ * starts a conversation for one (core/iterate.ts resolveRole). Replaced, not mutated, so the
+ * candidate shares nothing with the running config. Another agent takes the model and effort with it.
+ */
+function applyIterate(cfg: Config, row: SettingRow, value: string | number | boolean | undefined): void {
+  const at = iterateSetting(row);
+  if (!at) return;
+  const next = { ...cfg.iterate };
+  const own = next[at.role];
+  if (at.field === 'agent') {
+    if (value === undefined) delete next[at.role];
+    else next[at.role] = { agent: String(value) };
+  } else if (own) {
+    const { [at.field]: _old, ...rest } = own;
+    next[at.role] = value === undefined ? rest : { ...rest, [at.field]: String(value) };
+  }
+  if (Object.keys(next).length > 0) cfg.iterate = next;
+  else delete cfg.iterate;
+}
+
+/** The model and effort a new agent takes with it, deleted from the file beside its own write. */
+function iterateCompanions(
+  row: SettingRow,
+  value: unknown,
+  cfg: Config
+): Array<{ path: Array<string | number>; value: undefined }> {
+  const at = iterateSetting(row);
+  if (at?.field !== 'agent' || value === undefined) return [];
+  const own = cfg.iterate?.[at.role];
+  return (['model', 'effort'] as const)
+    .filter((field) => own?.[field] !== undefined)
+    .map((field) => ({ path: ['iterate', at.role, field], value: undefined }));
 }
 
 /**
@@ -382,11 +428,12 @@ function reviewTakesArgs(cfg: Config, agentId: string): boolean {
 }
 
 /**
- * A patch that has to replace the row's own path. Two cases: clearing the last `podModels` entry
+ * A patch that has to replace the row's own path. Three cases: clearing the last `podModels` entry
  * writes the whole map rather than its one key, so a file is not left holding `podModels: {}`; and
  * turning auto review off deletes `review:` whole, because `review.agent` is required whenever the
- * block exists and a file left with a lone `review.model` would not load. Undefined for every
- * other write.
+ * block exists and a file left with a lone `review.model` would not load; and a role of an iteration
+ * with no agent goes whole, for the same reason, with `iterate:` after the last one. Undefined for
+ * every other write.
  */
 function emptied(
   path: Array<string | number>,
@@ -396,6 +443,10 @@ function emptied(
   if (value !== undefined) return undefined;
   if (path.length === 2 && path[0] === 'review' && path[1] === 'agent') {
     return { path: ['review'], value: undefined };
+  }
+  if (path[0] === 'iterate' && path[2] === 'agent') {
+    const others = Object.keys(cfg.iterate ?? {}).filter((role) => role !== path[1]);
+    return { path: others.length > 0 ? path.slice(0, 2) : ['iterate'], value: undefined };
   }
   if (path[0] !== 'podModels' || path.length !== 2) return undefined;
   const left = Object.keys(cfg.podModels ?? {}).filter((k) => k !== path[1]);
