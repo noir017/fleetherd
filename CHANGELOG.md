@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.103.1] - 2026-12-23
+
 ### Fixed
 
 - **3.103.0 never became `:latest`; this is the same gateway.** A test still looked for the phone rule
