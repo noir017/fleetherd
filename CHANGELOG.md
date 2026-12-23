@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.101.0] - 2026-12-23
+
 ### Changed
 
 - **A message sent from the web UI reaches the agent at once.** Every message waited 1.5 s in case it
