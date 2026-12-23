@@ -1,11 +1,16 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PERMISSION_LEVELS, REVIEW_ARGS_HARNESSES, type AgentDef } from '../../config/schema.js';
 import { HARNESS_FACTS } from '../../core/harness-facts.js';
 import { levelMode } from '../../core/permission-levels.js';
+import { useTempDirs } from '../../test-utils/temp-dir.test-helpers.js';
 import type { Harness } from '../../types.js';
 import { AGY_NO_TOOLS } from './agy.js';
-import { CLAUDE_AUTO_COMPACT_RESERVE, CLAUDE_NO_TOOLS_META } from './claude.js';
+import { CLAUDE_AUTO_COMPACT_RESERVE, CLAUDE_NO_TOOLS_META, resolveClaudeAdapterEntry } from './claude.js';
 import { HARNESS_PROFILES } from './index.js';
+
+const makeTempDir = useTempDirs();
 
 const ALL_HARNESSES: readonly Harness[] = ['claude', 'codex', 'agy', 'opencode', 'gemini', 'dsh', 'custom'];
 
@@ -103,6 +108,34 @@ describe('HARNESS_PROFILES registry', () => {
       expect(levelMode(level, codexModes)).not.toBe('agent');
     }
     expect(HARNESS_FACTS.agy.ignoresSessionModes).toBe(true);
+  });
+});
+
+describe('the bundled claude adapter', () => {
+  it('is found in the installed package', () => {
+    expect(fs.existsSync(resolveClaudeAdapterEntry())).toBe(true);
+  });
+
+  /** A package shaped like 0.103.0 and later, which export nothing under `dist/`. */
+  function install(bin: Record<string, string>): string {
+    const root = fs.realpathSync(makeTempDir('claude-entry-'));
+    const pkg = path.join(root, 'node_modules', '@agentclientprotocol', 'claude-agent-acp');
+    fs.mkdirSync(path.join(pkg, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(pkg, 'dist', 'index.js'), '');
+    const exports = { '.': { import: './dist/lib.js' }, './package.json': './package.json' };
+    fs.writeFileSync(
+      path.join(pkg, 'package.json'),
+      JSON.stringify({ name: '@agentclientprotocol/claude-agent-acp', type: 'module', bin, exports })
+    );
+    return root;
+  }
+
+  it('is found through its command, not by a path the package may keep private', () => {
+    const root = install({ 'claude-agent-acp': 'dist/index.js' });
+    expect(resolveClaudeAdapterEntry(path.join(root, 'main.js'))).toBe(
+      path.join(root, 'node_modules', '@agentclientprotocol', 'claude-agent-acp', 'dist', 'index.js')
+    );
+    expect(() => resolveClaudeAdapterEntry(path.join(install({}), 'main.js'))).toThrow(/names no claude-agent-acp command/);
   });
 });
 

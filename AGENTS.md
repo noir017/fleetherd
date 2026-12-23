@@ -93,6 +93,11 @@ cross-session messages, a `connect` agent's project context) were each decided w
 are listed with their labels in `src/daemon/README.md`. A new one is the operator's decision, not
 yours.
 
+**Compaction is the harness's.** When, whether and how a context is compacted is decided by the
+harness and its adapter. The gateway shows what they report and nothing more: it never triggers a
+compaction, times one, or configures it. agy's `contextBudget` is older than this rule and its only
+exception.
+
 **Best-effort side effects don't break turns.** Reactions, headers, receipts and menu edits are
 `void`-and-`catch`: logged, and the turn goes on.
 

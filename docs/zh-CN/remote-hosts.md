@@ -50,6 +50,9 @@ agents:
    `npm i -g @agentclientprotocol/claude-agent-acp`（网关自带的那份只给网关本机用），`codex` 要
    `npm i -g @agentclientprotocol/codex-acp`，`opencode` 和 `agy` 要装 OpenCode 或 Antigravity 的 CLI。
 
+   claude-agent-acp 0.101.0 起，新会话默认进 Claude Code 的 Auto 模式，命令可能不问任何人就被拒绝。想保持全权限，
+   就在智能体定义里写 `permissions: auto`；这一条和其他变了的默认行为见 [Claude Code](agents.md#claude-codeclaude)。
+
 5. **检查：** `fleetherd doctor` 会连上每台主机，并在那边查找各智能体的命令。
 
 主机必须是 x86-64 或 arm64 的 Linux，并且有 POSIX `sh`。其他什么都不用装。

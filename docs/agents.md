@@ -336,6 +336,8 @@ files without asking.
 - `fleetherd api-agent` (`harness: custom`, `args: [api-agent, …]`) is the one agent with a single
   level. It only calls a cloud API, runs nothing on this machine and never sends a permission
   request, so `auto` is the only level it offers; any other is refused with that reason.
+- Claude Code can also start in a mode that decides by itself rather than asking; see
+  [Claude Code](#claude-code-claude).
 - Each request appears in the chat as a message with the command and the agent's own options as
   buttons ("Allow", "Reject", …). An edit or a write also shows what it will change — the diff, or
   the text that goes into the file — so the answer is about the change and not only its name. A
@@ -437,6 +439,36 @@ agents:
       header: X-CPA-TRACE-ID
       pattern: '^[^-]+-([^-]+)-'
 ```
+
+## Claude Code (`claude`)
+
+The gateway talks to Claude Code through an adapter, claude-agent-acp. It bundles one for its own
+machine; a [remote host](remote-hosts.md) runs whichever version is installed there. Newer versions
+start with other defaults, and the gateway leaves them as they are:
+
+- **Auto mode for new sessions** (0.101.0 and later). An agent with no `permissions` then starts in
+  Claude Code's own Auto mode, which decides about commands by itself instead of asking the gateway.
+  Behind a model relay that does not pass its safety check through, 0.101 to 0.116 refuse commands
+  with side effects and subagents, and later versions add a warning to the reply. To keep full
+  access, set the level, which puts the session in `default` mode and approves every request:
+
+  ```yaml
+  agents:
+    - id: cc
+      harness: claude
+      permissions: auto
+  ```
+
+  The status line may read `auto` without it; that is the level an unset agent adds up to, not one
+  that was set.
+- **A guess at your next message** (0.92.0 and later). After each turn Claude Code sends one more
+  request, with the whole context, to predict what you will type. Nothing here shows it. To turn it
+  off, add `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"` to the agent's `env:`.
+- **Compacting while idle** (0.101.0 and later). A session with more than 200,000 tokens and a
+  one-hour prompt cache is compacted after about 54 minutes without a message, just before the cache
+  expires. The topic gets [one line](web-ui.md) about it: no reply, no notification, nothing unread.
+  When to compact is the harness's to decide, so the gateway has no setting for it; to turn it off,
+  put `"idleCompaction": false` in Claude Code's own `settings.json` on the agent's machine.
 
 ## Antigravity (`agy`)
 

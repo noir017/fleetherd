@@ -431,6 +431,30 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       reply(msg.id, { stopReason: 'end_turn' });
       return;
     }
+    if (asked.includes('GOES_IDLE')) {
+      // The adapter's own /compact, sent between prompts; the person's next prompt queues behind it.
+      text(sessionId, 'done for now');
+      resultUsage(sessionId, 260022);
+      reply(msg.id, { stopReason: 'end_turn' });
+      setTimeout(() => notify(sessionId, { sessionUpdate: 'compaction_update', compactionId: 'idle-1', status: 'in_progress' }), 40);
+      return;
+    }
+    if (asked.includes('BEHIND_COMPACTION')) {
+      setTimeout(() => {
+        const contextCompaction = { version: 1, trigger: 'idle', preTokens: 260022, postTokens: 2533 };
+        notify(sessionId, {
+          sessionUpdate: 'compaction_update',
+          compactionId: 'idle-1',
+          status: 'completed',
+          _meta: { jetbrains: { air: { version: 1, contextCompaction } } },
+        });
+        resultUsage(sessionId, 2533);
+        text(sessionId, 'here is your answer');
+        resultUsage(sessionId, 2600);
+        reply(msg.id, { stopReason: 'end_turn' });
+      }, 60);
+      return;
+    }
     if (asked.includes('ECHO_CAPS')) {
       text(sessionId, initCaps && initCaps._meta ? 'asked for records' : 'did not ask');
       resultUsage(sessionId, 1000);
@@ -1237,6 +1261,50 @@ describe('compaction updates over the wire', () => {
     });
     expect(seen).toEqual(['c1 in_progress after "before. "', 'c1 completed after "before. "']);
     expect(turn.turn.join('')).toBe('before. after.');
+  });
+
+  it('takes one the agent starts between turns as no turn, and answers a message sent during it', async () => {
+    const { session } = rig();
+    const seen: string[] = [];
+    let said = '';
+    session.setFollowUpSink?.({
+      handlers: () => ({
+        ...collector().handlers,
+        onText: (d) => void (said += d),
+        onCompaction: (c) => void seen.push(`between turns: ${c.id} ${c.status}`),
+      }),
+      close: () => {},
+    });
+    await session.runTurn({ prompt: 'GOES_IDLE', sessionToken: 'tok' }, collector().handlers);
+    await until(() => seen.length > 0);
+    // Not work in flight: nothing reads as running, and /stop has nothing to stop.
+    expect(session.backgroundActive?.()).toBe(false);
+    expect(session.stopBackground?.()).toBe(false);
+
+    const turn = collector();
+    await session.runTurn({ prompt: 'BEHIND_COMPACTION', sessionToken: 'tok' }, {
+      ...turn.handlers,
+      onCompaction: (c) => void seen.push(`in the turn: ${c.id} ${c.status}`),
+    });
+    expect(turn.turn.join('')).toBe('here is your answer');
+    expect(seen).toEqual(['between turns: idle-1 in_progress', 'in the turn: idle-1 completed']);
+    expect(said).toBe('');
+  });
+
+  it('calls one off when the agent goes away in the middle, and only then', async () => {
+    const seen: string[] = [];
+    const sink = { handlers: () => ({ ...collector().handlers, onCompaction: (c: { status: string }) => void seen.push(c.status) }), close: () => {} };
+    const { session } = rig();
+    session.setFollowUpSink?.(sink);
+    await session.runTurn({ prompt: 'GOES_IDLE', sessionToken: 'tok' }, collector().handlers);
+    await until(() => seen.length > 0);
+    session.dispose();
+    expect(seen).toEqual(['in_progress', 'cancelled']);
+
+    const { session: other } = rig();
+    await other.runTurn({ prompt: 'COMPACTS', sessionToken: 'tok' }, sink.handlers());
+    other.dispose();
+    expect(seen.slice(2)).toEqual(['in_progress', 'completed']);
   });
 
   it('does not repeat one replayed from the history by session/load', async () => {

@@ -202,7 +202,9 @@ them.
 platform: one line reading **Compacting the context…** that becomes **Context compacted** when it is
 done, at the point in the reply where it happened. From there on the agent remembers what came earlier
 only as a summary, and the context reading drops. For `claude` the line also has the size before and
-after — **369k → 17k** — and says whether it was automatic; no other harness reports either.
+after — **369k → 17k** — and says whether it was automatic, or done while nobody was using the session;
+no other harness reports either. The line is not a reply: it marks nothing unread, does not move the
+topic up the list, and sends no notification. A message sent while it runs is answered right after.
 
 **Topics.** The sidebar on the left lists parallel conversations and switches between them,
 the same way a Telegram forum topic or a Feishu 话题 does: each has its own agent

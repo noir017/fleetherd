@@ -51,6 +51,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `relay.ts` | Relays: a loopback forwarder between an agent and its API that lets a harness's transform replace the responses on paths it names. Here for a local agent; on a host through fleetherd-remote (`remote/relay.go`), which hands those responses back over the link. Which harness uses one, and for what, is `harnessRelay` |
 | `agy-transcript.ts` | agy's context after a turn that ran tools, read off agy's own transcript here or on a host (its prompt usage is a sum over the turn's calls) |
 | `status-board.ts` | Each conversation's live agent status, pushed (deduped, throttled) to a platform that can show one — the web UI's strip |
+| `air-meta.ts` | `_meta.jetbrains.air`, where claude-agent-acp puts what it tells an AIR client; since 0.82.0 that includes the goal and the compaction sizes |
 | `acp-compaction.ts` | ACP `compaction_update`, carried past an SDK that does not know it yet (see [Compaction](#compaction-acp-compactionts)) |
 | `compaction-notices.ts` | The line a compaction gets in the chat: one message per compaction, edited from running to how it ended |
 | `compaction-points.ts` | Where each agent last compacted by itself, per model (`<configDir>/compaction-points.json`), for the context meter's mark |
@@ -1368,7 +1369,8 @@ the same series — the old message would otherwise read **Running** for good.
 `compaction_update` (an id, a status, an error) since 2026-10-09, sent only to a client that declares
 `session.compaction`. It says nothing about sizes or about who asked. So the line in the chat comes
 from the protocol alone, and the sizes come from `HarnessProfile.compactionTokens`, which claude's
-profile reads off claude-agent-acp's own `_meta.contextCompaction`. The capability is declared per
+profile reads off claude-agent-acp's own `contextCompaction` (at the root of `_meta` in 0.81, under
+`jetbrains.air` from 0.82.0). The capability is declared per
 profile (`compactionUpdates`), and a harness gets it once a real compaction of its has been seen to
 arrive: opencode refuses an `initialize` with a capability it does not know.
 
@@ -1378,8 +1380,19 @@ compaction replayed by `session/load`, or one inside a subagent, is not either. 
 the second time with the sizes. A compaction counts as something the turn showed, so a `/compact` is
 not followed by the "no output" line.
 
-Only an automatic compaction sets the meter's mark. It is where the agent did compact, not where it
-will: a changed setting shows at the next one, and a context seen well past the mark drops it. The
+**When to compact is the harness's and its adapter's to decide.** The gateway shows what they report; it
+never sends a `/compact` of its own, keeps no timer and has no setting for it (agy's `contextBudget`
+predates the rule). claude-agent-acp 0.101.0 and later compact a session left idle on their own: a
+`/compact` that is no turn here, reported with `trigger: "idle"`. It arrives through the follow-up
+sink and opens nothing there: one line in the chat, no reply, no typing, no history turn, and in the
+web UI no unread count (`platform/webui/unread.ts`). A message sent meanwhile is a prompt like any
+other, which the adapter answers after the compaction; the line's end then arrives inside that turn
+and is still the same line, by its id. An agent that goes away in the middle never reports an end, so
+`AcpSession` calls the line off itself (`cancelCompaction`). Not covered: a gateway restart in the
+middle, after which the end arrives in a new line, since the ids shown are kept in memory.
+
+Only a compaction the full context forced sets the meter's mark: an idle one happens at any size. The
+mark is where the agent did compact, not where it will: a changed setting shows at the next one, and a context seen well past the mark drops it. The
 total beside the meter stays the model's window, which is what the harness reports.
 
 **Background tasks** (`acp-async-tasks.ts`, `core/background-tasks.ts`). claude's profile also

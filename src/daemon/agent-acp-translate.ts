@@ -981,7 +981,7 @@ function ingestTool(st: TurnState, id: string, f: ToolFields, meta?: unknown): v
  * - `parentToolUseId` — on everything a SUBAGENT produces: the id of the Agent/Task call that
  *   spawned it. Without reading it, a subagent's tool calls render exactly like the main agent's,
  *   and a half-hour background run reads as the main agent doing eighty things it never did.
- * - `subagent: true` — on that Agent/Task call itself.
+ * - `subagent: true` (0.81 only) and `toolName` — on that Agent/Task call itself.
  *
  * A subagent's own text is attributed too, and arrives since the client declared native subagent
  * sessions (acp-native-subagents.ts); ingestText keeps it out of the reply, so the main agent's
@@ -999,7 +999,8 @@ function claudeAttribution(meta: unknown): { parent?: string; spawnsSubagent: bo
   const cc = isRecord(meta) && isRecord(meta.claudeCode) ? meta.claudeCode : undefined;
   if (!cc) return { spawnsSubagent: false };
   const parent = typeof cc.parentToolUseId === 'string' && cc.parentToolUseId ? cc.parentToolUseId : undefined;
-  return { parent, spawnsSubagent: cc.subagent === true };
+  // From 0.82.0 the mark is under `_meta.jetbrains.air`; the tool's own name is here in every version.
+  return { parent, spawnsSubagent: cc.subagent === true || cc.toolName === 'Agent' || cc.toolName === 'Task' };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

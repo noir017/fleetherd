@@ -1,10 +1,12 @@
 import type { AgentGoal, GoalStatus } from '../types.js';
+import { airMeta } from './air-meta.js';
 
 const STATUSES: ReadonlySet<string> = new Set<GoalStatus>(['active', 'paused', 'blocked', 'limited', 'complete']);
 
 /**
- * The goal a `session_info_update` reports, read off its `_meta.goal`: an AgentGoal, `null` when the
- * goal was cleared, or undefined when the update says nothing about one (or something unreadable).
+ * The goal a `session_info_update` reports, read off its `_meta.goal` (claude-agent-acp 0.81) or
+ * `_meta.jetbrains.air.goal` (0.82.0 on, #1153): an AgentGoal, `null` when the goal was cleared, or
+ * undefined when the update says nothing about one (or something unreadable).
  *
  * ⚠️ HYRUM'S LAW: claude-agent-acp's goal extension, not ACP. In 0.81.0 (dist/goal-extension.js,
  * acp-agent.js publishGoal) it sends `{sessionUpdate: "session_info_update", _meta: {goal}}` with a
@@ -14,8 +16,9 @@ const STATUSES: ReadonlySet<string> = new Set<GoalStatus>(['active', 'paused', '
  * a renamed field fails there; at runtime a change degrades to no banner, never a wrong one.
  */
 export function readGoal(meta: unknown): AgentGoal | null | undefined {
-  if (!isRecord(meta) || !('goal' in meta)) return undefined;
-  const goal = meta.goal;
+  const from = isRecord(meta) && 'goal' in meta ? meta : airMeta(meta);
+  if (!from || !('goal' in from)) return undefined;
+  const goal = from.goal;
   if (goal === null) return null;
   if (!isRecord(goal)) return undefined;
   const objective = typeof goal.objective === 'string' ? goal.objective.trim() : '';

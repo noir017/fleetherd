@@ -4,6 +4,7 @@ import {
   isReadableText,
   MAX_PROMPT_IMAGE_BYTES,
   MAX_PROMPT_IMAGE_TOTAL_BYTES,
+  MAX_PROMPT_INLINE_TOTAL_BYTES,
   sniffImageType,
   type AttachmentInput,
   type AttachmentIngestConfig,
@@ -398,5 +399,60 @@ describe('ingestAttachments · pictures the agent is shown', () => {
     expect(res.promptFiles).toEqual([
       { name: 'report.pdf', path: '/cache/report.pdf', mimeType: 'application/pdf', bytes: pdf },
     ]);
+  });
+});
+
+describe('ingestAttachments · what one message may carry', () => {
+  /** What the message is on the wire: every inline byte base64'd, the text as it is. */
+  const wireBytes = (res: Awaited<ReturnType<typeof ingestAttachments>>): number =>
+    [...res.images, ...res.promptFiles].reduce((n, f) => n + Math.ceil(f.bytes.length / 3) * 4, 0) + res.promptText.length;
+
+  it('keeps pictures and files together under the 32 MiB an adapter accepts, and says what goes by path', async () => {
+    const atts: AttachmentInput[] = [];
+    const contents: Record<string, { bytes: Uint8Array }> = {};
+    for (let i = 1; i <= 4; i++) {
+      atts.push({ type: 'image', url: `p${i}`, name: `shot-${i}.png` });
+      contents[`p${i}`] = { bytes: picture(MAGIC.png, 3_700_000) };
+    }
+    for (let i = 1; i <= 4; i++) {
+      atts.push({ type: 'file', url: `f${i}`, name: `data-${i}.bin`, mime: 'application/octet-stream' });
+      contents[`f${i}`] = { bytes: new Uint8Array(4_900_000) };
+    }
+    const res = await ingestAttachments(atts, { maxInjectBytes: 100, maxDownloadBytes: 50_000_000 }, makeDeps({ contents }));
+
+    // 14.8 MB of pictures leave 7.2: one file, where 19.6 MB of files used to follow them.
+    expect(res.images).toHaveLength(4);
+    expect(res.promptFiles.map((f) => f.name)).toEqual(['data-1.bin']);
+    expect(res.heldBack).toEqual(
+      ['data-2.bin', 'data-3.bin', 'data-4.bin'].map((name) => ({
+        name,
+        reason: `the message's files pass ${MAX_PROMPT_INLINE_TOTAL_BYTES - 4 * 3_700_000} bytes`,
+      }))
+    );
+    expect(wireBytes(res)).toBeLessThan(32 * 1024 * 1024);
+    // Nothing is lost: each one still has its path line.
+    for (const a of atts) expect(res.promptText).toContain(`[Attachment ${a.name}: /cache/${a.name}`);
+  });
+
+  it('names a file too big to go inline, which used to go by path without a word', async () => {
+    const att: AttachmentInput = { type: 'file', url: 'z', name: 'dump.zip', mime: 'application/zip' };
+    const deps = makeDeps({ contents: { z: { bytes: new Uint8Array(10_000_001) } } });
+    const res = await ingestAttachments([att], { maxInjectBytes: 100, maxDownloadBytes: 50_000_000 }, deps);
+    expect(res.promptFiles).toEqual([]);
+    expect(res.heldBack).toEqual([{ name: 'dump.zip', reason: '10000001 bytes, over 10000000' }]);
+  });
+
+  it('counts the text it puts in the prompt too, and saves what no longer fits', async () => {
+    const half = 12_000_000;
+    const contents = { a: { bytes: new Uint8Array(half).fill(97) }, b: { bytes: new Uint8Array(half).fill(98) } };
+    const atts: AttachmentInput[] = [
+      { type: 'file', url: 'a', name: 'a.log' },
+      { type: 'file', url: 'b', name: 'b.log' },
+    ];
+    const res = await ingestAttachments(atts, { maxInjectBytes: half, maxDownloadBytes: 50_000_000 }, makeDeps({ contents }));
+    expect(res.promptText).toContain('Attachment a.log:');
+    expect(res.promptText).toContain('[Attachment b.log: /cache/b.log]');
+    expect(res.heldBack.map((h) => h.name)).toEqual(['b.log']);
+    expect(wireBytes(res)).toBeLessThan(32 * 1024 * 1024);
   });
 });

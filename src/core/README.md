@@ -926,6 +926,12 @@ bytes (`sniffImageType`), never the platform's label: a mismatched `media_type` 
 prompt already in the harness's history is re-sent on every later turn of that session. Whatever
 misses a cap or the format list is reported in `heldBack` for the daemon to log.
 
+**Other files are returned as bytes too** (`promptFiles`, ≤ 10 MB each and 20 MB together), for a
+harness that takes embedded resources. Inlined text, pictures and files share one more cap,
+`MAX_PROMPT_INLINE_TOTAL_BYTES` (22 MB raw, 29.3 MB as base64): newer claude-agent-acp versions close
+the connection on an ACP message over 32 MiB. What does not fit goes by path, which costs nothing on
+the wire, and is in `heldBack`.
+
 ## `runtime-footer.ts`
 
 Renders the trailing tagline from `FooterField`s, joined by ` · `, empty when no field is

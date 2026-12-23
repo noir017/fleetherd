@@ -164,6 +164,7 @@ import type {
 import { readableKind } from './reading.js';
 import type { TerminalSessions } from './terminal-sessions.js';
 import { TopicStore, type Topic } from './topics.js';
+import { countsAsNews } from './unread.js';
 
 /** A `platforms.<id>` entry of type `webui`, plus its map key. */
 export type WebuiInstance = WebuiPlatformConfig & { id: string };
@@ -2433,7 +2434,7 @@ export class WebRoom {
       messages: slice.map((s) => s.msg),
       hasMore: start > 0,
       ...(oldestSeq !== undefined ? { oldestSeq } : {}),
-      totalCount: all.length,
+      totalCount: newsIn(all),
     };
   }
 
@@ -2493,7 +2494,7 @@ export class WebRoom {
       // and `nextId` restarts at `w1` every process, so without this a cached `w3` and a fresh
       // `w3` are indistinguishable to it — see the field's comment in `protocol.ts`.
       epoch: this.startedAt,
-      totalCount: all.length,
+      totalCount: newsIn(all),
       ...(hasMore ? { hasMore: true } : {}),
       ...(oldestSeq !== undefined ? { oldestSeq } : {}),
       ...(recentNonces ? { recentNonces } : {}),
@@ -2676,9 +2677,10 @@ export class WebRoom {
     // commands a user actually reaches for there, end the ask themselves.
     if (msg.own) room.awaiting.clear();
     if (msg.buttons.length > 0) room.awaiting.add(msg.id);
-    room.msgCount += 1;
+    const news = countsAsNews(msg);
+    if (news) room.msgCount += 1;
     this.emit(topicId, { t: 'msg', msg });
-    this.topics.touch(topicId, msg.at);
+    if (news) this.topics.touch(topicId, msg.at);
     this.keep(topicId);
     this.announceTopics();
     this.notifyRoomListeners('message', { topicId, message: msg, text });
@@ -3219,7 +3221,7 @@ export class WebRoom {
         const n = /^w(\d+)$/.exec(k.msg.id);
         if (n) top = Math.max(top, Number(n[1]));
       }
-      room.msgCount = room.stored.size;
+      room.msgCount = newsIn([...room.stored.values()]);
     }
     this.seqId = top;
   }
@@ -3576,6 +3578,11 @@ const NOTICE_CHARS = 240;
 
 function oneLine(text: string): string {
   return failureLine(text, NOTICE_CHARS);
+}
+
+/** How many of these messages the unread count is taken against (Topic.msgCount). */
+function newsIn(stored: readonly { readonly msg: WebMessage }[]): number {
+  return stored.filter((s) => countsAsNews(s.msg)).length;
 }
 
 /** Whether anything below a topic is still at work or waiting on the operator. */

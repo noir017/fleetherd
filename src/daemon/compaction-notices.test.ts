@@ -4,7 +4,7 @@ import type { ContextCompaction, MessageRef } from '../types.js';
 import { compactionLine, CompactionNotices, type PlaceNotice } from './compaction-notices.js';
 
 const ADDRESS = { channel: 'c1' };
-const TOKENS = { before: 369_089, after: 16_670, automatic: true };
+const TOKENS = { before: 369_089, after: 16_670, trigger: 'automatic' } as const;
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
 
 function rig(opts: { edits?: boolean; editFails?: boolean } = {}) {
@@ -81,10 +81,13 @@ describe('compactionLine', () => {
     expect(compactionLine({ id: 'a', status: 'completed', tokens: TOKENS }, 'zh-CN')).toBe(
       '上下文已自动压缩：369k → 17k，较早的内容只保留摘要'
     );
-    expect(compactionLine({ id: 'a', status: 'completed', tokens: { ...TOKENS, automatic: false } }, 'zh-CN')).toBe(
+    expect(compactionLine({ id: 'a', status: 'completed', tokens: { ...TOKENS, trigger: 'manual' } }, 'zh-CN')).toBe(
       '上下文已压缩：369k → 17k，较早的内容只保留摘要'
     );
-    expect(compactionLine({ id: 'a', status: 'completed', tokens: { before: 5000, automatic: true } }, 'en')).toBe(DONE);
+    expect(compactionLine({ id: 'a', status: 'completed', tokens: { ...TOKENS, trigger: 'idle' } }, 'zh-CN')).toBe(
+      '上下文已在闲置时自动压缩：369k → 17k，较早的内容只保留摘要'
+    );
+    expect(compactionLine({ id: 'a', status: 'completed', tokens: { before: 5000, trigger: 'automatic' } }, 'en')).toBe(DONE);
   });
 
   it('keeps a failure to one bounded line', () => {

@@ -71,7 +71,7 @@ describe('compaction_update from the installed claude-agent-acp, through the rel
     expect(seen).toEqual([
       { id: 'c1', status: 'in_progress' },
       { id: 'c1', status: 'completed' },
-      { id: 'c1', status: 'completed', tokens: { before: 369_089, after: 16_670, automatic: true } },
+      { id: 'c1', status: 'completed', tokens: { before: 369_089, after: 16_670, trigger: 'automatic' } },
     ]);
   });
 
@@ -140,9 +140,25 @@ describe('who is told the client takes compaction updates', () => {
 });
 
 describe('claudeCompactionTokens', () => {
+  it('reads an idle compaction off 0.82.0 and later, where the sizes moved under `_meta.jetbrains.air`', async () => {
+    // Recorded from 0.119.2 on 2026-12-23, with CLAUDE_AGENT_ACP_IDLE_COMPACT_DELAY_MS.
+    const contextCompaction = { version: 1, trigger: 'idle', preTokens: 260_022, postTokens: 2533, durationMs: 52 };
+    const { state, seen } = reader(claudeCompactionTokens);
+    translateUpdate(
+      await received({
+        sessionUpdate: 'compaction_update',
+        compactionId: 'c1',
+        status: 'completed',
+        _meta: { jetbrains: { air: { version: 1, contextCompaction } } },
+      }),
+      state
+    );
+    expect(seen).toEqual([{ id: 'c1', status: 'completed', tokens: { before: 260_022, after: 2533, trigger: 'idle' } }]);
+  });
+
   it('reads a /compact as one the person asked for, and nothing from anything else', () => {
     const meta = (c: unknown): unknown => ({ contextCompaction: c });
-    expect(claudeCompactionTokens(meta({ trigger: 'manual', preTokens: 50_000 }))).toEqual({ before: 50_000, automatic: false });
+    expect(claudeCompactionTokens(meta({ trigger: 'manual', preTokens: 50_000 }))).toEqual({ before: 50_000, trigger: 'manual' });
     for (const none of [undefined, null, {}, meta(null), meta({ version: 1 }), meta({ preTokens: '5' }), meta({ preTokens: 0 })]) {
       expect(claudeCompactionTokens(none)).toBeUndefined();
     }

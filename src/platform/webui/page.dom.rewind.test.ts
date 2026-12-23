@@ -333,6 +333,17 @@ describe('webui page: message rewind', () => {
     expect(h.doc.querySelector('#log')?.textContent).not.toContain('topic T message');
   });
 
+  it('leaves a compaction out of what a rewind counts as read', async () => {
+    const h = await open();
+    const line = { ...message('w3', '<p>Context compacted</p>'), kind: 'compaction' };
+    const before = [ownMsg('w1', 'first', { rewindTurn: 1 }), message('w2', '<p>first reply</p>'), line];
+    const later = [ownMsg('w4', 'second', { rewindTurn: 2 }), message('w5', '<p>second reply</p>')];
+    await h.emit(sync(T, [...before, ...later], [T, T2], { epoch: 100, totalCount: 4 }));
+    await h.emit({ t: 'rewound', topic: T, fromKey: '100:w4', turn: 2, text: 'second' });
+    const reads = JSON.parse(h.doc.defaultView!.localStorage.getItem('aa_reads') || '{}') as Record<string, number>;
+    expect(reads[T]).toBe(2);
+  });
+
   it('clears actions-open state on truncated message and lowers read watermark so new replies count as unread', async () => {
     const h = await open();
     await h.emit(

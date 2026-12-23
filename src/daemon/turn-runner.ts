@@ -2126,7 +2126,7 @@ export class TurnRunner {
     // On screen like output, so a `/compact` is not also told it had none to show.
     const shownIn = render();
     if (shownIn) shownIn.ref.producedOutput = true;
-    if (compaction.status === 'completed' && compaction.tokens?.automatic) {
+    if (compaction.status === 'completed' && compaction.tokens?.trigger === 'automatic') {
       this.deps.recordCompaction?.(conversationId, compaction.tokens.before);
     }
     this.compactions.show(conversationId, platform, address, compaction, (send) => {
@@ -2511,7 +2511,7 @@ export class TurnRunner {
         deps
       );
       for (const h of heldBack) {
-        console.log(`[turn] picture ${h.name} goes to the agent by path only: ${h.reason}`);
+        console.log(`[turn] attachment ${h.name} goes to the agent by path only: ${h.reason}`);
       }
       const turnImages = images.map((img) => ({
         name: img.name,

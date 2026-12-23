@@ -56,6 +56,11 @@ agents:
    its own machine), `npm i -g @agentclientprotocol/codex-acp` for `codex`, the OpenCode or
    Antigravity CLI for `opencode` and `agy`.
 
+   claude-agent-acp 0.101.0 and later start new sessions in Claude Code's Auto mode, where commands
+   can be refused without anyone being asked. To keep full access, write `permissions: auto` in the
+   agent's definition; see [Claude Code](agents.md#claude-code-claude) for this and the other
+   defaults that changed.
+
 5. **Check it:** `fleetherd doctor` connects to every host and looks for the agents' commands there.
 
 The host must be Linux on x86-64 or arm64, with a POSIX `sh`. Nothing else is needed on it.
