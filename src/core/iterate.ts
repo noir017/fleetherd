@@ -1430,6 +1430,7 @@ export function messageFor(it: Iteration, step: { role: Role; kind: MessageKind 
       recordsFile: ctx.recordsFile,
       mainDir: ctx.mainDir,
       evidenceDir: ctx.evidenceDir,
+      session: `it-${it.id}-main`,
       ...params,
     });
   if (step.role === 'worker') return workerMessage(it, step.kind, ctx, t);

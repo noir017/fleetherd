@@ -25,7 +25,7 @@ const en = {
   'main.asks': 'Waiting for the person\'s answer (do not ask again; pick what does not depend on it)',
   'main.howTitle': 'How to pick',
   'main.how':
-    'The project\'s latest code is in {mainDir}. Read it and run it as you like; whatever you change there is wiped every round.\n' +
+    'The project\'s latest code is in {mainDir}. Read it and run it as you like; whatever you change there is wiped every round. To see a page, use playwright-cli if it is there (`-s={session}`; close it when you are done). Keep temporary files in one directory made with `mktemp -d`, and delete it.\n' +
     '- Only what the direction asks for. What the person said lately is newer than the direction; where they differ, follow the later one.\n' +
     '- Evidence has to be something to see: a fault you can reproduce, a number you measured, words the person wrote. See it yourself before you write it down; a guess does not count.\n' +
     '- One job is what one agent finishes in one go and what can be checked by itself. Split a bigger one and start with the most useful part.\n' +
@@ -301,7 +301,7 @@ const zhCN: DictOf<typeof en> = {
   'main.asks': '在等人回答的（别重复问，挑不依赖它的做）',
   'main.howTitle': '怎么挑',
   'main.how':
-    '项目的最新代码在 {mainDir}，随便看、随便跑；你在那里的改动每轮都会被清掉。\n' +
+    '项目的最新代码在 {mainDir}，随便看、随便跑；你在那里的改动每轮都会被清掉。要看网页，有 playwright-cli 就用它（写 `-s={session}`，用完关掉）。临时文件放在一个 `mktemp -d` 建的目录里，用完删掉。\n' +
     '- 只做方向页要的。人最近说的话比方向页新，两者不一致时听后说的。\n' +
     '- 证据要看得见：能重现的毛病、量出来的数字、人写过的话。先亲自看到再写，猜的不算。\n' +
     '- 一件活要让一个 agent 一次做完，而且能单独验。大的拆开，先做最有用的一块。\n' +

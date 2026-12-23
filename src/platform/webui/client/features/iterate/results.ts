@@ -130,6 +130,11 @@ function renderRefusal(id: string, item: IteratePanelItem, reason: string, busy:
   </div>`;
 }
 
+function renderNotes(item: IteratePanelItem): TemplateResult {
+  return html`${item.note && item.state !== 'accepted' ? html`<p class="it-note">${item.note}</p>` : nothing}
+  ${item.oldFailures?.length ? html`<p class="it-note">${tr('iterate.oldFailures', { checks: item.oldFailures.join(', ') })}</p>` : nothing}`;
+}
+
 function renderDetails(item: IteratePanelItem): TemplateResult {
   return html`<div class="it-details">
     ${detailRow('iterate.f.what', item.what)}${detailRow('iterate.f.evidence', item.evidence)}${detailRow('iterate.f.done', item.done)}
@@ -182,9 +187,7 @@ function renderItem(view: ResultsView, item: IteratePanelItem): TemplateResult {
           : nothing}
       </div>
       ${refusing ? renderRefusal(refusalId(detail.row.id, item.n), item, refusing.reason, busy, actions) : nothing}${renderPlaying(detail.row.id, item.files, state)}
-      ${item.note && item.state !== 'accepted' ? html`<p class="it-note">${item.note}</p>` : nothing}
-      ${item.oldFailures?.length ? html`<p class="it-note">${tr('iterate.oldFailures', { checks: item.oldFailures.join(', ') })}</p>` : nothing}
-      ${open ? renderDetails(item) : nothing}
+      ${renderNotes(item)}${open ? renderDetails(item) : nothing}
     </div>
   </article>`;
 }
