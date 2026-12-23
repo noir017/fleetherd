@@ -49,6 +49,7 @@ import {
   removeWorktree,
   resolveWorktreeName,
   rollbackWorktree,
+  waitsForIdle,
   WORKTREE_SWEEP_MS,
   type WorktreePlan,
 } from './worktree-git.js';
@@ -627,6 +628,8 @@ export class Delegation {
   /** Persisted worktrees created by `task-new --worktree`, or an in-memory map when no file is given. */
   private readonly worktreesStore?: WorktreeStore;
   private readonly worktreesMem = new Map<ConversationId, ManagedWorktree>();
+  /** Why the last sweep kept a worktree that was otherwise due, for `tasks`. */
+  private readonly worktreeKept = new Map<ConversationId, string>();
   private worktreeSweepCancel?: () => void;
   private sweepingWorktrees = false;
   private disposed = false;
@@ -2822,6 +2825,7 @@ export class Delegation {
   }
 
   private deleteWorktree(id: ConversationId): void {
+    this.worktreeKept.delete(id);
     if (this.worktreesStore) this.worktreesStore.remove(id);
     else this.worktreesMem.delete(id);
   }
@@ -2835,13 +2839,29 @@ export class Delegation {
 
   private worktreeLine(id: ConversationId): string {
     const wt = this.getWorktree(id);
-    return wt ? `${shortenHome(wt.path)} (${wt.branch})` : '';
+    if (!wt) return '';
+    const kept = this.worktreeKept.get(id);
+    return `${shortenHome(wt.path)} (${wt.branch}${kept ? `; kept: ${kept}` : ''})`;
   }
 
-  /**
-   * Check every gateway-created worktree and remove only those whose branch is merged into its base
-   * branch, whose tree is clean, whose topic is idle, and whose last turn ended at least 1h ago.
-   */
+  /** Record why a worktree stays, and log it once: the sweep comes round every 15 minutes. */
+  private noteWorktreeKept(wt: ManagedWorktree, reason: string): void {
+    if (waitsForIdle(reason)) {
+      this.worktreeKept.delete(wt.topicKey);
+      return;
+    }
+    if (this.worktreeKept.get(wt.topicKey) === reason) return;
+    this.worktreeKept.set(wt.topicKey, reason);
+    console.log(`[delegation] kept worktree ${wt.path} (topic ${wt.topic}): ${reason}`);
+  }
+
+  private backgroundIn(key: ConversationId): boolean {
+    const lane = this.deps.registry.laneFor(key);
+    if (!lane) return false;
+    return this.deps.waitingOnBackground?.({ key, platform: lane.platformId, address: lane.address }) === true;
+  }
+
+  /** Check every gateway-created worktree and remove those `checkWorktreeCleanup` finds nothing to lose in. */
   async sweepWorktrees(): Promise<{ removed: string[]; kept: Array<{ path: string; reason: string }>; pruned: string[] }> {
     const out: { removed: string[]; kept: Array<{ path: string; reason: string }>; pruned: string[] } = {
       removed: [],
@@ -2872,7 +2892,9 @@ export class Delegation {
     }
     const def = findAgent(this.deps.config, wt.agent);
     if (wt.host && (!def || def.host !== wt.host)) {
-      out.kept.push({ path: wt.path, reason: `host ${wt.host} not configured` });
+      const reason = `host ${wt.host} not configured`;
+      out.kept.push({ path: wt.path, reason });
+      this.noteWorktreeKept(wt, reason);
       return;
     }
     const targetDef: AgentDef = def ?? ({ id: wt.agent, harness: 'claude' } as AgentDef);
@@ -2880,6 +2902,7 @@ export class Delegation {
     const decision = await checkWorktreeCleanup(ws, wt, {
       busy: this.deps.registry.isBusy(wt.topicKey),
       asking: this.deps.registry.isAsking(wt.topicKey),
+      background: this.backgroundIn(wt.topicKey),
       lastEndedAt: liveEnded ?? wt.lastEndedAt,
       now,
     });
@@ -2891,6 +2914,7 @@ export class Delegation {
     }
     if (decision.action === 'keep') {
       out.kept.push({ path: wt.path, reason: decision.reason });
+      this.noteWorktreeKept(wt, decision.reason);
       return;
     }
     const res = await removeWorktree(ws, wt);
@@ -2900,7 +2924,9 @@ export class Delegation {
       const branchNote = res.branchDeleted ? ' deleted' : ` kept: ${res.error ?? 'not deleted'}`;
       console.log(`[delegation] removed worktree ${wt.path} (branch ${wt.branch}${branchNote}, merged into ${wt.baseBranch}, topic ${wt.topic})`);
     } else {
-      out.kept.push({ path: wt.path, reason: res.error ?? 'git worktree remove failed' });
+      const reason = res.error ?? 'git worktree remove failed';
+      out.kept.push({ path: wt.path, reason });
+      this.worktreeKept.set(wt.topicKey, reason);
       console.warn(`[delegation] could not remove worktree ${wt.path}: ${res.error ?? 'unknown error'}`);
     }
   }

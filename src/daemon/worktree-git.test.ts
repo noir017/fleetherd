@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { localWorkspace } from './workspace.js';
+import { localWorkspace, type WorkspaceRunResult } from './workspace.js';
 import {
   checkWorktreeCleanup,
   createWorktree,
@@ -234,6 +234,120 @@ describe('worktree cleanup rules', () => {
     expect(await checkWorktreeCleanup(ws, wt, { busy: false, asking: false, lastEndedAt: endedAt, now: nowAfter1h })).toEqual({
       action: 'prune-missing',
     });
+  });
+});
+
+describe('worktree cleanup keeps the only copy of a result', () => {
+  const ENDED = 1_000_000;
+  const IDLE = { busy: false, asking: false, lastEndedAt: ENDED, now: ENDED + WORKTREE_CLEANUP_AGE_MS };
+
+  /** A worktree with nothing committed on it: its branch counts as merged, its tree is clean. */
+  async function idleWorktree(ignore: string): Promise<{ ws: ReturnType<typeof localWorkspace>; wt: ManagedWorktree }> {
+    const repo = makeRepo();
+    fs.writeFileSync(path.join(repo, '.gitignore'), ignore);
+    git(repo, 'add', '.gitignore');
+    git(repo, 'commit', '-m', 'ignore');
+    const ws = localWorkspace(repo);
+    const made = await createWorktree(ws, await inspectWorktreePlan(ws, 'part-a'));
+    const wt: ManagedWorktree = {
+      topicKey: 'web#main#c1000000',
+      topic: 'web:main/c1000000',
+      agent: 'local',
+      repoRoot: made.repoRoot,
+      path: made.path,
+      name: 'part-a',
+      branch: made.branch,
+      baseBranch: made.baseBranch,
+      baseSha: made.baseSha,
+      createdAt: ENDED - 10_000,
+    };
+    return { ws, wt };
+  }
+
+  function put(wt: ManagedWorktree, file: string): void {
+    const full = path.join(wt.path, file);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, 'x\n');
+  }
+
+  it('keeps commits made on a detached HEAD, though the branch itself is merged', async () => {
+    const { ws, wt } = await idleWorktree('');
+    git(wt.path, 'checkout', '--detach');
+    put(wt, 'work.txt');
+    git(wt.path, 'add', 'work.txt');
+    git(wt.path, 'commit', '-m', 'on no branch');
+    expect(await checkWorktreeCleanup(ws, wt, IDLE)).toEqual({
+      action: 'keep',
+      reason: 'its checked-out commit is not merged into main',
+    });
+    git(wt.repoRoot, 'merge', git(wt.path, 'rev-parse', 'HEAD'));
+    expect(await checkWorktreeCleanup(ws, wt, IDLE)).toEqual({ action: 'remove' });
+  });
+
+  it('keeps ignored files nothing makes again, and names them', async () => {
+    const { ws, wt } = await idleWorktree('reports/\n.env\n*.log\n');
+    put(wt, 'reports/result.md');
+    expect(await checkWorktreeCleanup(ws, wt, IDLE)).toEqual({ action: 'keep', reason: 'ignored files only here: reports/' });
+    put(wt, '.env');
+    put(wt, 'runs/a 1.log');
+    put(wt, 'runs/b.log');
+    expect(await checkWorktreeCleanup(ws, wt, IDLE)).toEqual({
+      action: 'keep',
+      reason: 'ignored files only here: .env, reports/, runs/a 1.log and 1 more',
+    });
+  });
+
+  it('removes a worktree whose ignored files a build makes again, at any depth', async () => {
+    const { ws, wt } = await idleWorktree('node_modules/\ndist/\n.cache/\n__pycache__/\n*.pyc\n*.tsbuildinfo\n.DS_Store\n');
+    for (const f of [
+      'node_modules/a/index.js',
+      'packages/web/node_modules/b/index.js',
+      'packages/web/dist/app.js',
+      'packages/web/.DS_Store',
+      '.cache/x',
+      'py/__pycache__/m.pyc',
+      'py/old.pyc',
+      'tsconfig.tsbuildinfo',
+    ]) {
+      put(wt, f);
+    }
+    expect(await checkWorktreeCleanup(ws, wt, IDLE)).toEqual({ action: 'remove' });
+  });
+
+  it('keeps everything while background work of its topic is running', async () => {
+    const { ws, wt } = await idleWorktree('');
+    expect(await checkWorktreeCleanup(ws, wt, { ...IDLE, background: true })).toEqual({
+      action: 'keep',
+      reason: 'background work still running',
+    });
+    expect(await checkWorktreeCleanup(ws, wt, { ...IDLE, background: false })).toEqual({ action: 'remove' });
+  });
+
+  it('keeps the worktree when the ignored files cannot be read or are too many to list', async () => {
+    const { ws, wt } = await idleWorktree('');
+    const answering = (over: Partial<WorkspaceRunResult>): typeof ws => ({
+      ...ws,
+      run: async (argv, o) => ({ ...(await ws.run(argv, o)), ...(argv[1] === 'status' ? over : {}) }),
+    });
+    expect(await checkWorktreeCleanup(answering({ timedOut: true }), wt, IDLE)).toEqual({
+      action: 'keep',
+      reason: 'could not check for ignored files (git command timed out)',
+    });
+    expect(await checkWorktreeCleanup(answering({ code: 128, stderr: 'fatal: bad index\n' }), wt, IDLE)).toEqual({
+      action: 'keep',
+      reason: 'could not check for ignored files (fatal: bad index)',
+    });
+    expect(await checkWorktreeCleanup(answering({ truncated: true }), wt, IDLE)).toEqual({
+      action: 'keep',
+      reason: 'too many changed or ignored files to check',
+    });
+  });
+
+  it('sees untracked files in a repository configured to hide them', async () => {
+    const { ws, wt } = await idleWorktree('');
+    git(wt.repoRoot, 'config', 'status.showUntrackedFiles', 'no');
+    put(wt, 'notes.md');
+    expect(await checkWorktreeCleanup(ws, wt, IDLE)).toEqual({ action: 'keep', reason: 'uncommitted or untracked changes' });
   });
 });
 

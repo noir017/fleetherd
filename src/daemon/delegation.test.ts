@@ -3390,6 +3390,54 @@ describe('Delegation: managed git worktrees (task-new --worktree)', () => {
     const afterList = (await d.handle(P, { kind: 'task-list' })) as TaskListResult;
     expect(afterList.tasks[0]?.worktree).toBe('');
   });
+
+  it('leaves a worktree with something to lose, says why in `tasks`, and logs it once', async () => {
+    const repo = makeLocalRepo();
+    fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'reports/\n');
+    const r = rig();
+    const d = new Delegation({ ...r.deps, workspaceFor: (_def, root) => localWorkspace(root) });
+    await d.handle(P, { kind: 'task-new', agent: 'local', cwd: repo, title: 'Study', worktree: true, text: 'look into it' });
+    r.clock.advance(PROPOSAL_GATHER_MS);
+    const wt = path.join(repo, '.worktrees', 'study');
+    await vi.waitFor(() => expect(r.calls.some(([c]) => c === 'openTask')).toBe(true));
+    await settle();
+
+    const child = 'web#main#c1000000';
+    const column = async (): Promise<string | undefined> =>
+      ((await d.handle(P, { kind: 'task-list' })) as TaskListResult).tasks[0]?.worktree;
+    r.activity.set(child, { outcome: { kind: 'done', at: r.clock.now(), line: 'done' } });
+    d.childChanged(child);
+
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const keptLines = (): string[] => log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('kept worktree'));
+    try {
+      // Only waiting for the hour to pass: nothing to report.
+      expect((await d.sweepWorktrees()).kept).toHaveLength(1);
+      expect(await column()).toBe(`${wt} (study)`);
+
+      r.clock.advance(WORKTREE_CLEANUP_AGE_MS + 1);
+      r.waiting.add(child);
+      expect((await d.sweepWorktrees()).removed).toEqual([]);
+      expect(await column()).toBe(`${wt} (study; kept: background work still running)`);
+
+      r.waiting.delete(child);
+      fs.mkdirSync(path.join(wt, 'reports'));
+      fs.writeFileSync(path.join(wt, 'reports', 'result.md'), 'found it\n');
+      await d.sweepWorktrees();
+      expect((await d.sweepWorktrees()).removed).toEqual([]);
+      expect(fs.readFileSync(path.join(wt, 'reports', 'result.md'), 'utf8')).toBe('found it\n');
+      expect(await column()).toBe(`${wt} (study; kept: ignored files only here: reports/)`);
+      expect(keptLines()).toEqual([
+        `[delegation] kept worktree ${wt} (topic web:main/c1000000): background work still running`,
+        `[delegation] kept worktree ${wt} (topic web:main/c1000000): ignored files only here: reports/`,
+      ]);
+
+      fs.rmSync(path.join(wt, 'reports'), { recursive: true });
+      expect((await d.sweepWorktrees()).removed).toEqual([wt]);
+    } finally {
+      log.mockRestore();
+    }
+  });
 });
 
 describe('Delegation: persisted review loops across restarts', () => {
