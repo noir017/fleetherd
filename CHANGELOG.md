@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **"No need to tell me 开工" is no longer read as waiting for your word.** With `decide` words set, a
+  reply saying 不用跟我说开工, 无需你回个开工 or 别再跟我说开工 put its topic under **Needs your
+  decision**: the check looked for the negation right before the verb, and a word or two between them
+  hid it.
+
 ## [3.103.2] - 2026-12-23
 
 ### Fixed
