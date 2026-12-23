@@ -1,6 +1,5 @@
-import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { adapterSource } from './claude-adapter.test-helpers.js';
 import { readSteerOutcome, STEER_METHOD, steeringModeOf, steerParams } from './acp-steering.js';
 
 describe('steeringModeOf', () => {
@@ -61,10 +60,7 @@ describe('the steering request', () => {
  * `_claude/origin` contract test in agent-acp-pump.test.ts does.
  */
 describe('claude-agent-acp contract (installed dist)', () => {
-  const dist = readFileSync(
-    createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/dist/acp-agent.js'),
-    'utf8'
-  );
+  const dist = adapterSource('v1/acp-agent.js');
 
   it('still advertises promptQueueing and the steering extension', () => {
     expect(dist).toMatch(/claudeCode:\s*\{\s*promptQueueing:\s*true/);
@@ -72,7 +68,7 @@ describe('claude-agent-acp contract (installed dist)', () => {
   });
 
   it('still names the extension method the runtime sends', () => {
-    expect(dist).toContain(`"${STEER_METHOD}"`);
+    expect(adapterSource('v1/steering.js')).toContain(`"${STEER_METHOD}"`);
   });
 
   it('still accepts the promptRequired opt-out and answers with the outcomes read above', () => {

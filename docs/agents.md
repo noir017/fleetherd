@@ -442,7 +442,7 @@ agents:
 
 ## Claude Code (`claude`)
 
-The gateway talks to Claude Code through an adapter, claude-agent-acp. It bundles one for its own
+The gateway talks to Claude Code through an adapter, claude-agent-acp. It bundles 0.119.2 for its own
 machine; a [remote host](remote-hosts.md) runs whichever version is installed there. Newer versions
 start with other defaults, and the gateway leaves them as they are:
 

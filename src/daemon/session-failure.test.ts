@@ -1,11 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  sessionFailureMeta,
-  supportsAirSessionFailures,
-} from '@agentclientprotocol/claude-agent-acp/dist/session-failure-extension.js';
+import { adapterModule, adapterSource } from './claude-adapter.test-helpers.js';
 import {
   describeSessionFailure,
   failureNoticeKey,
@@ -210,6 +206,12 @@ describe('readPromptRefusal', () => {
  * the case where the gateway would otherwise lose the records without noticing, and a retry loop
  * would read as a hang again.
  */
+const { apiRetryWarning, sessionFailureMeta, supportsAirSessionFailures } = await adapterModule<{
+  apiRetryWarning(message: unknown): { title: string; details: string };
+  sessionFailureMeta(failure: unknown): unknown;
+  supportsAirSessionFailures(capabilities: unknown): boolean;
+}>('session-failure-extension.js');
+
 describe('the installed claude-agent-acp (contract)', () => {
   it('accepts the capability the gateway advertises', () => {
     // The whole object runtime sends at initialize, not just the `_meta` part.
@@ -233,7 +235,7 @@ describe('the installed claude-agent-acp (contract)', () => {
       title: 'API Error: 503',
       details: 'no available channel',
       actions: ['retry'],
-    } as Parameters<typeof sessionFailureMeta>[0]);
+    });
     expect(readSessionFailure(encoded)).toEqual({
       id: 'p1:error',
       severity: 'error',
@@ -244,14 +246,16 @@ describe('the installed claude-agent-acp (contract)', () => {
   });
 
   it('still sends retries as records, and settles a failed turn as end_turn with one', () => {
-    const dist = readFileSync(
-      createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/dist/acp-agent.js'),
-      'utf8'
-    );
-    // The fix for the false "hung": each api_retry becomes a warning record.
+    const dist = adapterSource('v1/acp-agent.js');
+    // The fix for the false "hung": each api_retry becomes a warning record. Not the first after a
+    // 401 or 403 (0.119.2): Claude Code checks the sign-in again there, and says so if it is gone.
     const retry = dist.indexOf('case "api_retry"');
     expect(retry).toBeGreaterThan(0);
-    expect(dist.slice(retry, retry + 2500)).toContain('publishSessionFailure(kind, { title, severity: "warning" })');
+    const body = dist.slice(retry, dist.indexOf('case "', retry + 10));
+    expect(body).toMatch(/publishSessionFailure\(kind, \{\s*turnId: [^}]*\.\.\.apiRetryWarning\(message\),\s*severity: "warning",/);
+    expect(apiRetryWarning({ attempt: 1, max_retries: 10, error_status: 503, retry_delay_ms: 500, error: 'overloaded_error' }).title).toBe(
+      'Retrying Claude, attempt 1 of 10.'
+    );
     // The reason runTurn must read the prompt response: a failed turn RESOLVES once a client asks
     // for records. If this ever goes back to a rejection, the read is harmless; if the shape moves,
     // failed turns would be reported as successes.
