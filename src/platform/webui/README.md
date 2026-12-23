@@ -52,13 +52,15 @@ naming it, and they are all of them:
 | `terminal-proxy.ts` | Byte-for-byte reverse proxy to the terminal's ttyd over a unix socket. Speaks no WebSocket. |
 | `terminal-sessions.ts` | The bookkeeping either side of those bytes: who is attached, and the operator's command for ending a session |
 | `protocol.ts` | `.strict()` zod schemas for every inbound body; the outbound event union |
-| `reading.ts` | Which files the page can read in place, and the HTML it is given for one. Pure. |
+| `file-kinds.ts` | By a file's name: what may be served as itself (pictures, recordings) and what the page can read in place. Closed lists, shared by the server and the page's script |
+| `reading.ts` | The HTML the page is given for a file it reads in place. Pure. |
+| `iterate-routes.ts`, `iterate-stage.ts` | The iterations: the routes behind their page, and where their topics stand in the list — see [Iterations](#iterations) |
 | `codeview/` | The CodeMirror bundle the page loads on demand: the editor and the diff — see [The code view](#the-code-view) |
 | `assets.ts` | Where the built assets are, and the three names the page links: its script, its stylesheet, the code view's entry |
 | `page.ts` | The page's HTML shell: head, gate, the `boot-config` JSON, and the links to its script and stylesheet |
 | `page-body.ts` | The page's markup — every element the script finds by id — as a template |
 | `page-body.ts` | Minimal body shell (`#workbench-root`) paired with the login gate in `page.ts` |
-| `client/main.ts` | Typed client entrypoint wiring `WorkbenchShell`, `ContributionRegistry`, `PluginManager`, all 14 built-in plugins, SSE stream, cache, and reads, bundled into `dist/webui-assets/app-<hash>.js` — see below |
+| `client/main.ts` | Typed client entrypoint wiring `WorkbenchShell`, `ContributionRegistry`, `PluginManager`, all 15 built-in plugins, SSE stream, cache, and reads, bundled into `dist/webui-assets/app-<hash>.js` — see below |
 | `client/base/` | Typed foundation primitives: `lifecycle.ts` (`DisposableStore`, `MutableDisposable`), `event.ts` (`Emitter`), `html.ts` (`lit-html` re-exports + `escapeHtml`), `dom.ts` (disposable listeners, focus/class/attr/ResizeObserver helpers) |
 | `client/services/` | Typed client services: `boot.ts`, `storage.ts`, `store.ts`, `commands.ts`, `keybindings.ts`, `overlays.ts` (LIFO Esc stack), `api.ts` (`post`/`text`/`wait`/`sendLimit`), `stream.ts` (SSE lifecycle, backoff, parking, watchdog, `applyTopicRows`), `cache.ts` (two-layer memory + IndexedDB transcript cache wrapping `CACHE_CORE`), `reads.ts` (unread watermarks, `aa_reads` persistence/merging, `markAllRead`, `reportSeen`) |
 | `client/components/` | Reusable accessible `lit-html` + `--fh-*` workbench UI component library (only imports `base/`, `services/`, `i18n/`): `list/` (grouped list, keyboard nav, row `⋯` menu, empty state, multi-select), `filterbar/` (search, pinned/panel chips, sort, persistence, i18n), `actionbar/`, `tabs/` (permanent tab strip + `nav`/`value` segmented control), `menu/` (fixed viewport-clamped context menu + `OverlayManager`), `dropdown/` (`<fh-dropdown>` and `<fh-combobox>`, see [Dropdowns](#dropdowns)), `dialog/` (focus-trapped modal & async confirm dialog), `sheet/` (mobile bottom action sheet), `quickpick/` (live fuzzy filter & grouped picker), `form/` (field rows, text input, switch, select, value segmented, grouped list, radio group), `tree/` (collapsible keyboard-navigable tree), `badge/` (capsule badge, harness/status tag, pulsing status dot), `notice/` (`Notice` & `EmptyState`), `splitter/` (pointer/keyboard resize handle), `indexbar/` (A–Z jump column beside a grouped list — click, drag or arrow keys; hides while its list does not scroll; `indexKeyOf` files Han labels under their pinyin initial through the `zh` collator's CLDR index boundaries, and `compareIndexLabels` orders a list to match), and barrel `index.ts` |
@@ -71,11 +73,12 @@ naming it, and they are all of them:
 | `client/plugins/api.ts` | Frozen `WebuiPlugin`, `definePlugin`, `PluginContext`, `MenuItem`, `TopicInfo`, and `WebuiEvents` contracts |
 | `client/plugins/registry.ts` | `ContributionRegistry` (views, editors, topicTools, activity, statusBar, commands, menus, device-only settings), `WebuiEventBus`, `PluginI18nRegistry`, external-plugin API path allowlist/traversal guard (`assertPluginApiPath`), and unified `createPluginContext` factory |
 | `client/plugins/host.ts` | `PluginManager` lifecycle host: registration, async `activate`/`deactivate`, per-plugin error isolation with partial-registration rollback and status-bar error reporting, and automatic `DisposableStore` cleanup |
-| `client/plugins/builtin.ts` | Built-in plugin manifest (`BUILTIN_PLUGIN_IDS`, `createBuiltinPlugins`, `createDefaultBuiltinPluginFactories`, `registerBuiltinPlugins`) wiring all 14 built-in feature plugins |
+| `client/plugins/builtin.ts` | Built-in plugin manifest (`BUILTIN_PLUGIN_IDS`, `createBuiltinPlugins`, `createDefaultBuiltinPluginFactories`, `registerBuiltinPlugins`) wiring all 15 built-in feature plugins |
 | `client/features/topics/` | Built-in `topics` plugin (`plugin.ts`, `index.ts`, `age.ts`, `tree.ts`, `row-render.ts`, `filter-bar.ts`, `row-menu.ts`, `row-sheet.ts`, `gestures.ts`, `prefetch.ts`, `idle-dialog.ts`, `types.ts`): activity bar item, primary sidebar topic list, tree/folding, filter bar, row menu, mobile left-swipe/long-press gestures and action sheet, prefetch queue, and close-idle dialog |
 | `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
 | `client/features/history/` | Built-in `history` plugin (`plugin.ts`, `view.ts`, `editor.ts`, `helpers.ts`): conversation library sidebar view and read-only transcript editor |
 | `client/features/schedules/` | Built-in `schedules` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `helpers.ts`, `types.ts`): scheduled Tasks/Sessions sidebar view and task detail/edit/create editor |
+| `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `results.ts`, `evidence.ts`, `pages.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
 | `client/features/reviews/` | Built-in `reviews` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `types.ts`): auto-review sidebar view, review detail editor (`review`), and pending preference suggestions editor (`review-prefs`) with Adopt/Dismiss |
 | `client/features/skills/` | Built-in `skills` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `filtering.ts`, `new-dialog.ts`, `types.ts`): managed skills sidebar view and `SKILL.md` / file / history editor; `searches-source.ts` hands the library's missed and unread searches (`/api/skills/searches`) to the notifications view |
 | `client/features/notifications/` | Built-in `notifications` plugin (`plugin.ts`, `store.ts`, `view.ts`, `types.ts`), loaded eagerly so its badge counts from the first paint: a right-side view of the groups its `NotificationSource`s answer (wired in `main.ts`), polled while the page is in front, with a per-device seen set and a `quietBadge` that stays off the hidden-bar toggle |
@@ -87,9 +90,9 @@ naming it, and they are all of them:
 | `client/features/status/` | Built-in `status` plugin (`plugin.ts`, `device-settings.ts`, `idle-dialog.ts`, `notify-bridge.ts`, `topics-stats.ts`, `i18n.ts`, `icons.ts`, `types.ts`): status bar items (connection, running/idle agents, plugin errors, notifications, low attention, language, theme, version) |
 | `client/features/notify/index.ts` | Web Push subscription controller (`createNotifyController`), VAPID key decoding, permission/toggle flow, and Service Worker `message` listener (`cached` → `cacheService.noteVersion`, `goto` → topic switch) |
 | `client/features/palette/` | Built-in `palette` plugin (`plugin.ts`, `format.ts`, `keybindings-dialog.ts`): `Mod+K` topic quick-open, `Mod+Shift+P` command palette, and `Mod+/` keyboard shortcuts overview |
-| `client/plugins/lazy-extras.ts` | On-demand ESM loader (`workbench-extras-<hash>.js`) and lightweight shells for lower-frequency built-in plugins (`history`, `schedules`, `reviews`, `skills`, `settings`, `changes`, `files`, `reader`, `palette`) to keep `app-*.js` gzip under 160 KiB |
+| `client/plugins/lazy-extras.ts` | On-demand ESM loader (`workbench-extras-<hash>.js`) and lightweight shells for lower-frequency built-in plugins (`history`, `schedules`, `iterate`, `reviews`, `skills`, `settings`, `changes`, `files`, `reader`, `palette`) to keep `app-*.js` gzip under 160 KiB |
 | `client/i18n/` | `t()`, locale detection and `applyDomI18n` (`index.ts`). `en.ts` / `zh-CN.ts` hold the strings `app-*.js` itself shows; `en-extras.ts` / `zh-CN-extras.ts` the ones only the extras chunk shows. `app-*.js` is built with the extras pair emptied (`scripts/webui-client.mjs`) and receives them from the chunk when it loads (`extrasMessages` → `extendMessages`, which `ctx.i18n` falls back to). A new string goes in `en-extras.ts` unless something in `app-*.js` names it; `page.test.ts` fails when the page script names an extras key, and `test/e2e/webui/i18n-extras.spec.ts` opens every lazily loaded view in both locales looking for a bare key |
-| `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (default VS Code Dark Modern / Light Modern `--fh-*` semantic tokens and legacy aliases), 18 modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `reviews`, `git`, `history`, `skills`, `transcript`, `settings`, `composer`, `overlays`, `status`, `files`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
+| `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (default VS Code Dark Modern / Light Modern `--fh-*` semantic tokens and legacy aliases), 19 modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `reviews`, `git`, `history`, `skills`, `transcript`, `settings`, `composer`, `overlays`, `status`, `files`, `iterate`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
 | `manifest.ts` | The web app manifest and the icon, as strings, for the same reason `page.ts` is a module |
 | `icons.ts` | The page's icons, hand-drawn inline SVG, and which emoji each one replaces — see [Icons](#icons) |
 | `webpush.ts` | Web Push, server half: the VAPID key, the subscribed devices, RFC 8291 encryption, the endpoint allowlist |
@@ -1464,6 +1467,59 @@ prompt or command as escaped text, never markdown, so what is shown is what the 
   card's do; only the toggle follows the page's language.
 - **The History tab has no card.** The conversation library records turns, and a card is not one.
 
+## Iterations
+
+An iteration (`core/iterate.ts`, `daemon/iterate-panel.ts`) picks, does and checks one job after
+another in three topics of its own. The page talks to the daemon's `IteratePanel`
+(`platform/workbench.ts`) and knows nothing of how a round goes: it is sent codes and times, and
+`features/iterate/words.ts` alone turns those into words, for the topic row, the strip, the list and
+the page alike.
+
+**Its state rides on the topic rows** (`Topic.iterate`, asked of `panel.markOf` whenever the list is
+built, never stored). There is no event of its own: `panel.onChange` announces the topics, and rows
+already have versions, deltas and a resumed stream. The main topic's mark carries the whole
+`IteratePanelRow`; the list and the page read `/api/iterate*` again when that row changes
+(`IterateStore.follow`), and the open page asks every 10 seconds for the two things no row tells: a
+job on its way in, and the status page.
+
+**What a person hears of it is a question and a pause** (`iterate-stage.ts`). Its agents finish a turn
+every few minutes with nobody meant to read it, so `iterateStanding` turns *finished*, *failed* and
+*waiting for a go-ahead* into `idle`, and a question or a pause that is not the person's own into
+`answer` with the words in `line`. The push follows from the stage; `iterateNewsAt` makes a second
+question news while the first still waits. A permission request of one of its agents stays what it is.
+The main row counts as running from one agent to the next (`rowRunning`), or it would change section
+every time the gateway prepares or merges. *Clear all topics* leaves its topics alone.
+
+**The routes are a person's** (`iterate-routes.ts`, security invariant 6). *Start* there is the yes
+for the three agents chosen on the page, so none of these is reachable from a reverse command, and
+every body is a `.strict()` schema with its limits in `protocol.ts`. The one file the page writes is
+the status page, at a path the daemon names and with the version the page read (invariant 9); a
+direction carries its version the same way, and a delete the list of jobs the person was shown. Each
+of the three answers 409 when that is no longer what is there.
+
+**Proof is written by an agent.** `GET /api/iterate/evidence` serves pictures and `mp4`/`webm` as
+themselves, by the closed lists of `file-kinds.ts`, with `nosniff` and a `sandbox` CSP; everything
+else is a download, or escaped source through `reading.ts` (`view=1`). `parseRange` answers `206`,
+because Safari plays nothing from a server that ignores `Range`, and the page's CSP has `media-src
+'self'` for this alone.
+
+**The strip over the composer** (`topic/status/iterate-strip.ts`) and **the questions under the log**
+(`topic/transcript/iterate-ask-card.ts`) are drawn from the row and are in `app-*.js`: they are there
+before the feature's own code is, which their buttons load. Whatever the person says in the main topic
+answers every open question (`core/iterate.ts` `said`). So an option is sent as it is when one question
+is open, and goes into the message box beside its question when there are more. A suggested direction
+has no yes on the card: the page shows what it changes, and the yes is there.
+
+**A long task handed to an agent is folded** at 12 lines (`markup.ts` `foldsTask`), an iteration's
+openings and `/super`'s tasks alike. Never while it has buttons: that is the card a person starts a
+sub-agent from, which shows the task in full.
+
+**A refusal is shown above what scrolls** (`it-noticebar`): the button that was pressed can be at the
+end of a long form.
+
+Tests and screenshots need no daemon: `iterate.test-helpers.ts` is an `IteratePanel` in memory,
+`test/e2e/webui/iterate-server.mjs` serves the page over it, and `wb2-iterate.spec.ts` drives that.
+
 ## Side questions
 
 A `/btw` and its answer are not drawn as messages. The question stays where it was asked as one line
@@ -2567,11 +2623,11 @@ shared secret is what stands in its place.
 
 ### Showing a picture instead of a download
 
-Point 5 has an exception, and it is the only place in this directory where a file leaves the
-daemon as its own type. An agent that takes a screenshot is expecting it to be *looked at*, and
+Point 5 has an exception, and with an iteration's proof ([Iterations](#iterations)) it is the only
+place in this directory where a file leaves the daemon as its own type. An agent that takes a screenshot is expecting it to be *looked at*, and
 a download that has to be found in a folder and opened in another application is not that.
 
-`room.ts` `inlineImageType` is the whole of the decision — one closed list of raster formats,
+`file-kinds.ts` `inlineImageType` is the whole of the decision — one closed list of raster formats,
 read by both ends so the tag the page writes and the headers the server sends cannot disagree
 about the same file. `server.ts` uses it to pick `Content-Type` and `inline`; `index.ts` uses it
 to set `file.image`, which is what makes the page draw an `<img>` instead of only a link.
@@ -2703,7 +2759,7 @@ same CSP. The page gives `text` to [the code view](#the-code-view) when it has o
 keeps the `<pre>`; both are the same cut of the same file. An `.html` or an `.svg` is on that list
 *as source*: the browser never receives the file, so there is nothing that could render it.
 
-- **`reading.ts` `readableKind` is the closed list, read by both ends** — the arrangement
+- **`file-kinds.ts` `readableKind` is the closed list, read by both ends** — the arrangement
   `inlineImageType` has. `index.ts` sets `file.view` (the URL, from `WebRoom.viewUrl`, next to where
   `f/<token>` is minted) only for a name it accepts, and the page makes the name a preview only
   where `view` is set. PDF and office formats are absent on purpose: their text is not in their
