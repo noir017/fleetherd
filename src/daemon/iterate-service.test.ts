@@ -444,6 +444,22 @@ describe('a whole round', () => {
     expect(await w.panel.op(w.id, { op: 'accept', items: [1] })).toMatchObject({ ok: false, conflict: true });
   }, LONG);
 
+  it('takes them from an agent whose page drops what stands beside a fence, once it is told where to write it', async () => {
+    const w = await World.started(DOCS);
+    w.acts.main = () => {
+      w.page(`p${w.sent.length}\n`);
+      return w.it.phase === 'choose' ? `Found one.\n\n\`\`\`\n${JOB}\n\`\`\`` : 'noted';
+    };
+    w.acts.reviewer = () => {
+      w.evidence();
+      return w.to('reviewer').length === 1 ? '```\nReason: it reads well\n```' : '```\niterate verdict pass\nReason: it reads well\n```';
+    };
+    await w.until(() => w.landed(1), 'the job in');
+    expect(w.to('main').filter((m) => m.text.includes('not what it is'))).toHaveLength(0);
+    expect(w.to('reviewer')).toHaveLength(2);
+    expect(w.to('reviewer')[1]!.text).toContain('for example `iterate verdict pass`');
+  }, LONG);
+
   it('takes the block at the end of a reply from an agent that cannot run the command', async () => {
     const w = await World.started(DOCS);
     w.acts.main = () => {
