@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.105.0] - 2026-12-23
+
 ### Fixed
 
 - **The gateway no longer ends Claude Code's subagents while they work.** Claude's adapter does not list
