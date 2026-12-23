@@ -44,6 +44,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
 | `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, what an agent hands in, every message and rule of the loop |
+| `named-docs.ts` | Which documents a project's agents are sent to by what their rule files say: by path, name, a list in braces, a pattern or a directory |
 | `schedule-card.ts` | The card a task's change posts: built once as data (`taskCard`), said as chat text (`cardText`) or handed whole to a platform that draws it |
 | `schedule-menu.ts` | `/setting` → ⏰ Scheduled tasks: the list, one task, the delete confirmation, their button ids |
 | `inbound-gate.ts` | "Should we respond to this message?" — a pure decision tree |
@@ -243,7 +244,10 @@ The facts are the few that are not in the state: who is busy, whether the machin
   `refusalOf`), so an agent that can run nothing takes part all the same.
 - **Documentation is told by where a file stands, and in doubt it is not** (`docsOnly`): it goes in without
   the person, and Markdown is also what agents are run by. The project's own rule files say which
-  documents those are (`AgentRules`, read by `iterate-git.ts` from the merged result).
+  documents those are (`AgentRules`, read by `iterate-git.ts` from the merged result, understood by
+  `named-docs.ts`). A directory or a pattern there stands for all it covers, but the documentation as a
+  whole (`docs/`, a translation's directory, `docs/*.md`) only in a sentence that says to read or follow
+  it: this repository's own AGENTS.md says that `docs/` is for users, and is the test for that.
 - **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
   wording is a change of behaviour: run those again first.
 

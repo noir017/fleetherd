@@ -687,7 +687,7 @@ export class IterateCopies {
     return tree.flatMap((l) => (/^100/.test(l) ? [l.replace(/^.*?\t/, '')] : []));
   }
 
-  /** What the project's agents go by as of `commit`: which files, and every line of theirs that names a document. A link counts for what it leads to. */
+  /** What the project's agents go by as of `commit`: which files, and every line of theirs that may name a document, with the one before it. A link counts for what it leads to. */
   private async agentRules(commit: string): Promise<AgentRules> {
     const gitDir = `${this.dir('main')}/.git`;
     const like = '(/|\t)(\\.[^/]+/.*|(AGENTS|CLAUDE|GEMINI|QWEN|CODEBUDDY|CONTRIBUTING|SKILL)[^/]*)\\.mdc?$';
@@ -696,7 +696,7 @@ export class IterateCopies {
       .map((l) => ({ blob: l.split(/\s/)[2] ?? '', file: l.slice(l.indexOf('\t') + 1) }))
       .filter((e) => agentFile(e.file));
     if (!entries.length) return { files: [], text: '' };
-    const read = 'all=$(git --git-dir="$1" cat-file --batch) || exit 1; printf "%s\\n" "$all" | grep -aiE "\\.(md|markdown|rst|adoc)"; true';
+    const read = 'all=$(git --git-dir="$1" cat-file --batch) || exit 1; printf "%s\\n" "$all" | grep -aiE -B1 "\\.(md|markdown|rst|adoc)|[/{*]"; true';
     const text = await this.sh(read, [gitDir], { stdin: `${entries.map((e) => e.blob).join('\n')}\n`, what: 'the rules of the project\'s agents could not be read', timeoutMs: NET_MS });
     return { files: entries.map((e) => e.file), text };
   }

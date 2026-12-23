@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { tIterate } from './i18n/iterate.js';
 import {
@@ -204,6 +205,52 @@ describe('a round', () => {
     ];
     for (const f of named) expect(docsOnly([f], rules), f).toBe(false);
     for (const f of ['docs/a.md', 'docs/my-style.md', 'docs/zh-CN/releasing.md', 'docs/notes.md', 'docs/howto.md', 'CHANGELOG.md']) expect(docsOnly([f], rules), f).toBe(true);
+  });
+
+  it('knows a document that is named by a list in braces, by a pattern, or by the directory it is in', () => {
+    const waits = (text: string, file: string): boolean => !docsOnly([file], { files: ['AGENTS.md'], text });
+    const named: Array<[string, string[]]> = [
+      ['`docs/{a,b-*,sub/{c,d}}.md`, whole', ['docs/a.md', 'docs/b-1.md', 'docs/sub/c.md', 'docs/sub/d.md']],
+      ['See docs/{one, two}.md and {README,docs/three}.md', ['docs/one.md', 'docs/two.md', 'README.md', 'docs/three.md']],
+      ['docs/{first,\nsecond}.md', ['docs/first.md', 'docs/second.md']],
+      ['先读docs/{发版,回滚}.md，再动手', ['docs/发版.md', 'docs/回滚.md']],
+      ['docs/refactor-plan*.md', ['docs/refactor-plan.md', 'docs/refactor-plan-2.md']],
+      ['**docs/how/*.md**', ['docs/how/x.md']],
+      ['./docs/**/plan-?.md', ['docs/plan-1.md', 'docs/a/b/plan-2.md']],
+      ['`*-plan.md` and `README*`', ['docs/big-plan.md', 'README.zh-CN.md', 'README.md']],
+      ['Architecture decisions are in docs/adr/.', ['docs/adr/0001.md', 'docs/adr/old/0002.md']],
+      ['[how we work](docs/how-we-work/)', ['docs/how-we-work/reviews.md']],
+      ['| style | `docs/style/**` |', ['docs/style/a.md', 'docs/style/b/c.md']],
+      ['规范都在docs/standards/下面', ['docs/standards/go.md']],
+      ['the pages under docs/style, and docs/testing', ['docs/style/a.md', 'docs/testing.md', 'docs/testing/e2e.md']],
+      // All there is: when they are told to read it, not when it is only spoken of.
+      ['Read everything in `docs/` before you begin.', ['docs/a.md', 'docs/zh-CN/a.md']],
+      ['Read all of\n`docs/**/*.md` first', ['docs/a.md', 'docs/b/c.md']],
+      ['动手之前先把 docs/ 读一遍', ['docs/a.md']],
+      ['遵守 docs/zh-CN/ 里的规定', ['docs/zh-CN/a.md']],
+    ];
+    for (const [text, files] of named) for (const f of files) expect(waits(text, f), `${text} → ${f}`).toBe(true);
+    const free: Array<[string, string[]]> = [
+      ['`docs/{a,b}.md` and docs/refactor-plan*.md', ['docs/c.md', 'docs/ab.md', 'docs/zh-CN/a.md', 'docs/refactor.md', 'docs/x/refactor-plan.txt.md']],
+      ['`docs/` is for users, its translation in `docs/zh-CN/`. Read AGENTS.md first.', ['docs/a.md', 'docs/zh-CN/a.md', 'README.md']],
+      ['See docs/ for more. Every `docs/*.md` has at most 200 lines; `**/*.md` is linted.', ['docs/a.md', 'docs/b/c.md', 'README.md']],
+      ['- Read the code\n- `docs/` is generated', ['docs/a.md']],
+      ['Images go to docs/assets/, the API is in src/api/ and `api/`', ['docs/api/a.md', 'docs/a.md']],
+      ['**Never** do *this*, and/or `{ a, b }`; use `a * b` and foo(*args)', ['docs/Never.md', 'docs/this.md', 'docs/a.md', 'docs/b.md', 'docs/args.md']],
+      ['docs/style-guide/ and docs/adr/', ['docs/style.md', 'docs/adr-tools.md', 'website/docs/a.md']],
+    ];
+    for (const [text, files] of free) for (const f of files) expect(waits(text, f), `${text} → ${f}`).toBe(false);
+  });
+
+  it('leaves most pages of a project like this one to go in by themselves, and keeps those its AGENTS.md sends agents to', () => {
+    const root = new URL('../../', import.meta.url);
+    const rules = { files: ['AGENTS.md'], text: fs.readFileSync(new URL('AGENTS.md', root), 'utf8') };
+    const goesIn = (f: string): boolean => docsOnly([f], rules);
+    const kept = ['security-invariants', 'releasing', 'verification', 'legacy-name', 'refactor-plan', 'refactor-plan-2026', 'webui-workbench-plan', 'configuration'];
+    for (const f of [...kept.map((n) => `docs/${n}.md`), 'README.md', 'README.zh-CN.md', 'AGENTS.md']) expect(goesIn(f), f).toBe(false);
+    for (const f of ['docs/iterations.md', 'docs/zh-CN/iterations.md', 'docs/web-ui.md', 'docs/zh-CN/settings.md', 'docs/sub-agents.md', 'docs/agents.md']) expect(goesIn(f), f).toBe(true);
+    const pages = fs.readdirSync(new URL('docs/', root), { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`);
+    expect(pages.filter(goesIn).length / pages.length).toBeGreaterThan(0.6);
   });
 
   it('gives an effect that was overtaken no say', () => {

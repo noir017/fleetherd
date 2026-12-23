@@ -1,6 +1,7 @@
 import type { ConversationAddress, QuotaPool } from '../types.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { namedIn } from './named-docs.js';
 import { formatDay, zonedToEpoch } from './schedule.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
@@ -1250,24 +1251,10 @@ export interface AgentRules {
 /** Whether a change is documentation alone. Without the project's `rules` only what can be told by a name is. */
 export function docsOnly(files: readonly string[], rules: AgentRules = { files: [], text: '' }): boolean {
   const skills = rules.files.filter((f) => /(?:^|\/)SKILL\.md$/.test(f)).map((f) => f.slice(0, -'SKILL.md'.length));
+  const named = namedIn(rules.text);
   const isDoc = (f: string): boolean =>
-    (DOC_NAMES.test(f) || DOC_PLACES.test(f)) && !GIVEN.test(f) && !/(?:^|\/)\./.test(f) && !agentFile(f) && !skills.some((dir) => f.startsWith(dir)) && !names(rules.text, f);
+    (DOC_NAMES.test(f) || DOC_PLACES.test(f)) && !GIVEN.test(f) && !/(?:^|\/)\./.test(f) && !agentFile(f) && !skills.some((dir) => f.startsWith(dir)) && !named(f);
   return files.length > 0 && files.every(isDoc);
-}
-
-/** Whether `text` names `file`: by its path, by the end of that, or by its bare name. */
-function names(text: string, file: string): boolean {
-  const cut = file.lastIndexOf('/') + 1;
-  const [dir, name] = [file.slice(0, cut), file.slice(cut)];
-  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + 1)) {
-    if (/^\w/.test(text.slice(at + name.length))) continue;
-    const lead = /[^\s`'"()<>[\]|,;，。；：（）]*$/.exec(text.slice(Math.max(0, at - 300), at))![0];
-    const path = lead.replace(/^@?(?:\.{0,2}\/)*/, '');
-    // The end of another file's name, unless what stands before it is no part of one (`**`, or Chinese, which takes no space).
-    if (path && !path.endsWith('/') && /[\w.-]$/.test(path)) continue;
-    if (!path.endsWith('/') || (dir && (dir.endsWith(path) || path.endsWith(dir)))) return true;
-  }
-  return false;
 }
 
 /** Whether a checked job goes in without the person: they took it already, or it is documentation and that is the rule. */
