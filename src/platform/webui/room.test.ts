@@ -2879,6 +2879,22 @@ describe('WebRoom: a full topic list makes room instead of refusing', () => {
     expect(store.list()).toHaveLength(MAX_TOPICS);
   });
 
+  it('opens a topic when the list is several past the ceiling, giving up the oldest down to it', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const file = path.join(dir, 'lowered.json');
+    const roomy = new TopicStore(file, 20);
+    const ids = Array.from({ length: 13 }, (_, i) => {
+      const { id } = roomy.create(`t${i}`);
+      roomy.touch(id, 1_000 + i);
+      return id;
+    });
+    roomy.star(ids[0]!, true);
+
+    const store = new TopicStore(file, 10);
+    const fresh = new WebRoom(instance(), store).createTopic('new');
+    expect(store.list().map((t) => t.id).sort()).toEqual([ids[0]!, ...ids.slice(5), fresh.id].sort());
+  });
+
   it('evicts and reports against a custom maxTopics ceiling', () => {
     const customStore = new TopicStore(path.join(dir, 'custom-topics.json'), 10);
     const customRoom = new WebRoom(instance(), customStore);
