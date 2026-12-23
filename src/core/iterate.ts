@@ -37,6 +37,8 @@ export const ITERATE = {
   /** Jobs lost to trouble in a row before the iteration pauses. */
   troubles: 5,
   troubleRestMs: 10 * MINUTE,
+  /** After the first, second and later job in a row that came to nothing, whatever the reason; past the last wait the iteration pauses. */
+  fruitlessMs: [0, 10 * MINUTE, 30 * MINUTE, 60 * MINUTE, 2 * 60 * MINUTE],
   /** After the first, the second and every later round in a row that found nothing. */
   noneMs: [30 * MINUTE, 2 * 60 * MINUTE, 6 * 60 * MINUTE],
   /** How long the person has to be quiet before the main agent's conversation is cleared. */
@@ -259,7 +261,7 @@ export interface IterateTurn {
 }
 
 export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
-export type PauseWhy = 'person' | 'stopped' | 'shelf' | 'errors' | 'foreign' | 'agent' | 'topic';
+export type PauseWhy = 'person' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic';
 
 export interface IteratePage {
   text: string;
@@ -310,6 +312,8 @@ export interface Iteration {
   askSeq: number;
   nones: number;
   troubles: number;
+  /** Jobs in a row that neither reached the shelf nor went in: none when absent. */
+  fruitless?: number;
   /** The project's latest commit when it was last looked at: only `main` and a landing move it, never back. */
   mainSha?: string;
   /** The day (`YYYY-MM-DD`) the last results card was for, and when it was posted. */
@@ -318,7 +322,7 @@ export interface Iteration {
   updatedAt: number;
 }
 
-export type RestWhy = 'none' | 'trouble' | 'quiet';
+export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet';
 
 export interface NewIteration {
   id: string;
@@ -668,6 +672,7 @@ function resume(d: Draft): void {
   delete it.notBefore;
   it.fails = 0;
   it.troubles = 0;
+  delete it.fruitless;
 }
 
 function pause(d: Draft, why: PauseWhy, note?: string, count?: number): void {
@@ -676,11 +681,19 @@ function pause(d: Draft, why: PauseWhy, note?: string, count?: number): void {
   if (why !== 'person') d.say.push({ kind: 'paused', why, ...(note ? { note } : {}), ...(count !== undefined ? { count } : {}) });
 }
 
-/** What holds after every event: the two pauses that come from counting. */
+/** The last `count` jobs that came to nothing and why, for a person who has to make out what is wrong. */
+function lately(it: Iteration, count: number): string {
+  const lost = it.recent.filter((r) => LOST.has(r.outcome)).slice(-count);
+  return lost.map((r) => `- #${r.key} ${r.title}${r.note ? `: ${oneLine(r.note, 200)}` : ''}`).join('\n');
+}
+const LOST: ReadonlySet<Outcome> = new Set(['rejected', 'empty', 'conflict', 'trouble']);
+
+/** What holds after every event: the pauses that come from counting. */
 function settle(d: Draft): void {
   const { it } = d;
   const waiting = waitingItems(it).length;
   if (it.status === 'running' && it.troubles >= ITERATE.troubles) pause(d, 'errors', undefined, it.troubles);
+  if (it.status === 'running' && (it.fruitless ?? 0) > ITERATE.fruitlessMs.length) pause(d, 'fruitless', lately(it, it.fruitless!), it.fruitless);
   if (it.status === 'running' && waiting >= ITERATE.shelfMax && mainPhase(it)) pause(d, 'shelf', undefined, waiting);
   else if (it.status === 'paused' && it.pause?.why === 'shelf' && waiting < ITERATE.shelfMax) resume(d);
 }
@@ -971,8 +984,21 @@ function drop(d: Draft, outcome: 'rejected' | 'empty' | 'skipped' | 'conflict' |
   const item = d.it.item;
   if (!item) return;
   d.it.troubles = outcome === 'trouble' ? d.it.troubles + 1 : outcome === 'skipped' ? d.it.troubles : 0;
+  // Called off by the person, it says nothing about how the others came out.
+  if (outcome !== 'skipped') fruitless(d);
   closeItem(d, item, outcome, note);
   wrap(d, item);
+}
+
+/**
+ * One more that came to nothing. Each looks like an ordinary end by itself, so nothing else stops a loop
+ * in which the worker answers every job with an error of its provider's, for as long as that lasts.
+ */
+function fruitless(d: Draft): void {
+  const { it } = d;
+  it.fruitless = (it.fruitless ?? 0) + 1;
+  const wait = ITERATE.fruitlessMs[it.fruitless - 1];
+  if (wait) it.rest = { until: d.now + wait, why: 'fruitless', at: d.now };
 }
 
 function closeItem(d: Draft, item: IterateItem, outcome: Outcome, note?: string): void {
@@ -990,6 +1016,7 @@ function mergedNow(d: Draft, item: IterateItem, r: MergeResult): void {
     case 'landed':
       if (r.old?.length) item.oldFailures = r.old;
       d.it.troubles = 0;
+      delete d.it.fruitless;
       closeItem(d, item, 'landed');
       landed(d, item, r.sha);
       return wrap(d, item);
@@ -997,6 +1024,7 @@ function mergedNow(d: Draft, item: IterateItem, r: MergeResult): void {
     case 'blocked':
       if (r.kind === 'ready' && r.old?.length) item.oldFailures = r.old;
       d.it.troubles = 0;
+      delete d.it.fruitless;
       shelve(d, item, r.kind === 'ready' ? 'waiting' : 'blocked', r.kind === 'blocked' ? r.note : undefined);
       return wrap(d, item);
     case 'conflict':
@@ -1093,7 +1121,7 @@ export interface Facts {
   offline?: boolean;
 }
 
-export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'quiet' | 'none' | 'trouble';
+export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | RestWhy;
 
 export type Step =
   /** Nothing to do before `until`, or before something happens. */
@@ -1164,8 +1192,8 @@ function restStep(it: Iteration, facts: Facts, now: number): Step {
   if (facts.busy?.main || it.clear) return { do: 'wait', why: 'busy', role: 'main' };
   const rest = it.rest;
   const spoke = it.lastSaidAt ?? -Infinity;
-  // Anything the person says ends a wait for something to turn up: it may be just that.
-  if (rest && rest.until > now && !(rest.why === 'none' && spoke > rest.at)) return { do: 'wait', why: rest.why, until: rest.until };
+  // Anything the person says ends a wait for something to turn up, or for things to go better: it may be just that.
+  if (rest && rest.until > now && !((rest.why === 'none' || rest.why === 'fruitless') && spoke > rest.at)) return { do: 'wait', why: rest.why, until: rest.until };
   const quiet = spoke >= it.round.at ? spoke + ITERATE.quietMs : 0;
   if (quiet > now && !rest?.full) return { do: 'wait', why: 'quiet', until: quiet };
   return { do: 'next', gen: it.gen };

@@ -644,6 +644,25 @@ describe('when a turn is over', () => {
   }, LONG);
 });
 
+describe('an agent that ends every turn with an error for an answer', () => {
+  it('is not asked over and over: the loop slows down, then pauses and says what came back', async () => {
+    const w = await World.started(CODE);
+    w.acts.worker = () => 'API Error: 529 overloaded';
+    const from = w.now;
+    await w.until(() => w.it.items === 2 && w.it.item === undefined && w.it.phase === 'rest', 'two jobs come to nothing');
+    await w.pass(from + 55 * 60_000 - w.now);
+    // It used to be eleven jobs and fifty-five messages by then.
+    expect(w.it.items).toBeLessThanOrEqual(4);
+    expect(w.sent.length).toBeLessThanOrEqual(20);
+    await w.until(() => w.it.status === 'paused', 'the pause');
+    expect(w.it.pause).toMatchObject({ why: 'fruitless', note: expect.stringContaining('529 overloaded') });
+    expect(w.posts.at(-1)).toContain('came to nothing');
+    willing(w, DOCS);
+    await w.op({ op: 'resume' });
+    await w.until(() => w.it.recent.some((r) => r.outcome === 'landed'), 'a job in');
+  }, LONG);
+});
+
 describe('a turn that hangs on something it left running', () => {
   const HUNG = 'agent "beta" sent no update for 600000ms; treating it as hung and aborting this turn';
 

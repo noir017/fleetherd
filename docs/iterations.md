@@ -102,7 +102,9 @@ the reviewer with its next check. A conversation under way is not switched.
    and the next round begins.
 
 It does one job at a time. When it finds nothing, it looks again after half an hour, then two hours,
-then every six.
+then every six. When jobs keep coming to nothing (nothing was changed, the check threw it away), it takes
+its time: ten minutes after the second in a row, then half an hour, one hour and two, and after the sixth
+it pauses. One that is finished starts the count again, and so does **Go on**.
 
 "Documents" means what is there for people to read: READMEs and changelogs wherever they are, and Markdown
 (or reStructuredText, AsciiDoc) at the top of the project or in a directory for it, such as `docs`,
@@ -188,7 +190,8 @@ When it cannot go on, it pauses, says why, and notifies you. **Go on** resumes.
 |---|---|
 | a turn was stopped | somebody sent `/stop`. Go on when you are ready |
 | too many finished jobs | take or decline some; it goes on by itself |
-| several jobs in a row failed | five in a row, because of the machine or an agent, not the work: the reviewer could not open the project, say. **Records** says what happened to each |
+| the machine or an agent broke down several jobs in a row | five in a row, and not because of the work: the reviewer could not open the project, say. **Records** says what happened to each |
+| several jobs in a row came to nothing | six in a row changed nothing or did not pass; what came back from each is in the topic. If every one says the same error, the worker's provider or account is the trouble. If each was turned down for a reason of its own, the direction asks for things that are not there: change it |
 | a change got into main around it | see [below](#what-it-does-not-stop). The commits are named in the topic. Look at them, then go on |
 | one of its agents cannot be used | the agent is gone from the configuration, or is on another machine. Choose another in **Settings**, or change the default |
 | its topic was deleted | Go on opens new ones |

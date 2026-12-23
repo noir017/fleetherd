@@ -37,7 +37,7 @@ export function iterateStanding(
 }
 
 function pausedLine(row: IteratePanelRow, pause: NonNullable<IteratePanelRow['pause']>, locale: Locale): string {
-  const count = pause.why === 'shelf' ? row.waiting : ITERATE.troubles;
+  const count = pause.why === 'shelf' ? row.waiting : pause.why === 'fruitless' ? ITERATE.fruitlessMs.length + 1 : ITERATE.troubles;
   const why = tIterate(locale, `pause.${pause.why}`, { count, main: row.project.branch });
   return tIterate(locale, 'say.paused', { why, note: pause.note ? ` ${pause.note}` : '' }).replace(/\*\*/g, '');
 }

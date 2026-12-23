@@ -727,6 +727,73 @@ describe('waiting', () => {
   });
 });
 
+describe('jobs that come to nothing', () => {
+  /** A worker that ends its turns without a commit, as one does whose every reply is an error of its provider's. */
+  const empty = (l: Loop): Loop => {
+    l.picks().prepared();
+    for (let i = 0; i <= ITERATE.nudges.worker; i++) l.deliver().send({ type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'base1', reply: 'API Error: overloaded' });
+    return l;
+  };
+  const rejected = (l: Loop): Loop => l.picks().prepared().commits().judged('drop', 'nobody meets this');
+  const told = (l: Loop): Loop => l.deliver().send({ type: 'ended', role: 'main', end: { kind: 'done' }, page: PAGE });
+
+  it('are followed by a longer wait each time, whatever became of them, and by a pause that says so', () => {
+    const l = running();
+    for (const [i, ms] of ITERATE.fruitlessMs.entries()) {
+      const at = l.now;
+      told(i % 2 ? rejected(l) : empty(l));
+      if (ms > 0) {
+        expect(l.step()).toEqual({ do: 'wait', why: 'fruitless', until: at + ms });
+        l.after(ms);
+      }
+      expect(l.step()).toMatchObject({ do: 'next' });
+      l.send({ type: 'next', gen: l.it.gen });
+    }
+    expect(l.say).toEqual([]);
+    rejected(l);
+    const count = ITERATE.fruitlessMs.length + 1;
+    expect(l.it).toMatchObject({ status: 'paused', troubles: 0, pause: { why: 'fruitless', note: expect.stringMatching(/#1 [\s\S]*API Error: overloaded[\s\S]*#6 [\s\S]*nobody meets this/) } });
+    expect(l.say).toMatchObject([{ kind: 'paused', why: 'fruitless', count }]);
+    expect(sayText(l.it, l.say[0]!, 'en')).toContain(`${count} jobs in a row came to nothing`);
+    expect(sayText(l.it, l.say[0]!, 'zh-CN')).toContain(`连续 ${count} 件都没做出成果`);
+    // Going on, it counts from the start, and does not wait for what is past.
+    l.send({ type: 'resume' });
+    told(l);
+    expect(l.step()).toMatchObject({ do: 'next' });
+    l.send({ type: 'next', gen: l.it.gen });
+    told(empty(l));
+    expect(l.it.status).toBe('running');
+    expect(l.step()).toMatchObject({ do: 'next' });
+  });
+
+  it('are counted from the last one that got through; one the person called off, or a round without one, is neither', () => {
+    const l = running();
+    const again = (): Loop => l.after(ITERATE.fruitlessMs.at(-1)!).send({ type: 'next', gen: l.it.gen });
+    told(empty(l));
+    again();
+    told(l.picks().send({ type: 'skip', reason: 'not this' }));
+    expect(l.it.fruitless).toBe(1);
+    again().picks({ kind: 'none', looked: 'everywhere' });
+    expect(l.it.fruitless).toBe(1);
+    l.after(ITERATE.noneMs[0]).send({ type: 'next', gen: l.it.gen });
+    told(rejected(l));
+    expect(l.it.fruitless).toBe(2);
+    again().finish();
+    expect(l.it.fruitless).toBeUndefined();
+  });
+
+  it('are waited out no longer once the person says something, or says to go on', () => {
+    for (const how of ['said', 'go'] as const) {
+      const l = running();
+      for (let i = 0; i < 3; i++) told(empty(l)).after(i < 2 ? ITERATE.fruitlessMs[i]! : 0).send(i < 2 ? { type: 'next', gen: l.it.gen } : { type: 'main', sha: 'm' });
+      expect(l.step()).toMatchObject({ do: 'wait', why: 'fruitless' });
+      if (how === 'go') l.send({ type: 'go' });
+      else l.after(1).send({ type: 'said', role: 'main', text: 'the account is topped up' }).send({ type: 'ended', role: 'main', end: { kind: 'done' } });
+      expect(l.step()).toMatchObject(how === 'go' ? { do: 'send', kind: 'opening' } : { do: 'wait', why: 'quiet' });
+    }
+  });
+});
+
 describe('clearing the main agent', () => {
   it('waits until the person has been quiet for half an hour', () => {
     const l = running().picks().prepared().commits().judged('pass').merged({ kind: 'ready' });

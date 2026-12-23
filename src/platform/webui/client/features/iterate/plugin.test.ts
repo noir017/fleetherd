@@ -172,15 +172,19 @@ describe('the list of iterations', () => {
       sampleIteration({ row: { id: 'none01', name: 'waits', phase: 'rest', wait: { why: 'none', until: NOW + 30 * MIN } } }),
       sampleIteration({ row: { id: 'paused', name: 'stuck', status: 'paused', pause: { why: 'errors', at: 1 } } }),
       sampleIteration({ row: { id: 'draft1', name: 'fresh', status: 'draft', wait: { why: 'draft' } } }),
+      sampleIteration({ row: { id: 'slow01', name: 'slow', phase: 'rest', wait: { why: 'fruitless', until: NOW + 30 * MIN } } }),
+      sampleIteration({ row: { id: 'lost01', name: 'lost', status: 'paused', pause: { why: 'fruitless', at: 1 } } }),
     ]);
     const v = await r.view();
     const rows = v.all('.it-row').map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
-    expect(rows.map((t) => t.split(' ')[0])).toEqual(['asks', 'stuck', 'busy', 'waits', 'fresh', 'over']);
-    expect(rows[2]).toBe('busy Job 9Say why a run was skipped Being checked · 26 min 1 to accept');
+    expect(rows.map((t) => t.split(' ')[0])).toEqual(['asks', 'stuck', 'lost', 'busy', 'waits', 'slow', 'fresh', 'over']);
+    expect(rows[2]).toBe('lost Paused: several jobs in a row came to nothing');
+    expect(rows[5]).toMatch(/^slow The last jobs came to nothing, picks again at \d/);
+    expect(rows[3]).toBe('busy Job 9Say why a run was skipped Being checked · 26 min 1 to accept');
     expect(rows[0]).toContain('1 for you to decide');
-    expect(rows[1]).toBe('stuck Paused: several jobs in a row failed');
-    expect(rows[3]).toMatch(/^waits Found nothing worth doing, looks again at \d/);
-    expect(rows[4]).toBe('fresh Settle the direction, then start it');
+    expect(rows[1]).toBe('stuck Paused: the machine or an agent broke down several jobs in a row');
+    expect(rows[4]).toMatch(/^waits Found nothing worth doing, looks again at \d/);
+    expect(rows[6]).toBe('fresh Settle the direction, then start it');
   });
 
   it('opens the topic from a row, and what waits to be accepted from its count', async () => {

@@ -121,7 +121,7 @@ const IterationSchema = z
     status: z.enum(['draft', 'running', 'paused', 'ended']),
     pause: z
       .object({
-        why: z.enum(['person', 'stopped', 'shelf', 'errors', 'foreign', 'agent', 'topic']),
+        why: z.enum(['person', 'stopped', 'shelf', 'errors', 'fruitless', 'foreign', 'agent', 'topic']),
         note: z.string().optional(),
         at: z.number(),
       })
@@ -148,7 +148,7 @@ const IterationSchema = z
     fails: z.number().int(),
     notBefore: z.number().optional(),
     rest: z
-      .object({ until: z.number(), why: z.enum(['none', 'trouble', 'quiet']), at: z.number(), full: z.literal(true).optional() })
+      .object({ until: z.number(), why: z.enum(['none', 'trouble', 'fruitless', 'quiet']), at: z.number(), full: z.literal(true).optional() })
       .strict()
       .optional(),
     clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean() }).strict().optional(),
@@ -169,6 +169,7 @@ const IterationSchema = z
     askSeq: z.number().int(),
     nones: z.number().int(),
     troubles: z.number().int(),
+    fruitless: z.number().int().optional(),
     mainSha: z.string().optional(),
     card: z.object({ day: z.string(), at: z.number() }).strict().optional(),
     createdAt: z.number(),
