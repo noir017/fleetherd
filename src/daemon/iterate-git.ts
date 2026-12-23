@@ -6,9 +6,9 @@ import { agentFile, docsOnly, foreignCommits, judgeChecks, type AgentRules, type
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
-import { endRuns, endStrays, type Ended, type Left } from './iterate-strays.js';
+import { findStrays } from './iterate-strays.js';
 import { CLEAR, COPY_DEPS, DELETE, installsOnly, KEEP, LOCK_SPECS, MANIFEST_SPECS, OLD_ONES, OWN_FILES, OWN_PACKAGE, OWN_SCRIPTS, RECORD, SALVAGE, SETTLE, SWAP } from './iterate-tree.js';
-import { commandEnv, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
+import { commandEnv, endUnfinished, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import { snapshotDirOf } from './turn-changes.js';
 import type { Workspace } from './workspace.js';
 
@@ -46,9 +46,6 @@ const LEFT_LINES = 10;
 const COMMAND_CHARS = 120;
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
-/** Set for the project's own commands, so what an earlier gateway process left running in a copy can be found and ended. */
-export const RUN_MARK = 'FLEETHERD_ITERATE_RUN';
-
 const RULE_FILES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'CODEBUDDY.md', 'CONTRIBUTING.md'];
 
 /** Set in the gateway's own environment (it was started from a git hook), these would aim every command at another repository. */
@@ -70,6 +67,8 @@ export interface CommandRun {
   stamp: string;
   signal: AbortSignal;
   env?: Record<string, string>;
+  /** On the gateway's machine: where the command is on record while it runs (runBashCommand). */
+  record?: string;
 }
 export type RunCommand = (o: CommandRun) => Promise<BashRunResult>;
 
@@ -83,7 +82,7 @@ export function commandRunner(host: RemoteHost | undefined, logDir: string): Run
     if (host) return runRemoteBashCommand(host, { ...base, env: { ...o.env } });
     const env = { ...commandEnv(), ...o.env };
     for (const name of GIT_LOCATION) delete env[name];
-    return runBashCommand({ ...base, env });
+    return runBashCommand({ ...base, env, record: o.record });
   };
 }
 
@@ -94,8 +93,8 @@ export function scrub(text: string): string {
 
 const SECRET_OPTION = /((?:bearer|token|secret|passw(?:or)?d|api-?key)[\w-]*[\s:=]+)\S+/gi;
 /** Masked before it is cut: nothing would know half of a secret for one. */
-function commandOf(p: Left['proc']): string {
-  const text = scrub(secrets.redact(p.args.join(' ') || p.name)).replace(SECRET_OPTION, '$1***').replace(/[\p{Cc}\s]+/gu, ' ').trim();
+function commandOf(p: { name: string; command: string }): string {
+  const text = scrub(secrets.redact(p.command || p.name)).replace(SECRET_OPTION, '$1***').replace(/[\p{Cc}\s]+/gu, ' ').trim();
   return text.length > COMMAND_CHARS ? `${text.slice(0, COMMAND_CHARS - 1)}…` : text;
 }
 
@@ -305,7 +304,7 @@ export class IterateCopies {
 
   private async bash(command: string, name: CopyName, signal: AbortSignal, env: Record<string, string> = {}): Promise<BashRunResult> {
     const stamp = `${new Date().toISOString().replace(/[:.]/g, '-')}-${name}-${++this.seq}`;
-    const r = await this.o.run({ command, cwd: this.dir(name), stamp, signal, env: { ...env, [RUN_MARK]: this.dir(name) } });
+    const r = await this.o.run({ command, cwd: this.dir(name), stamp, signal, env, record: this.recordOf(name) });
     if (signal.aborted) throw new CalledOff();
     // Cut off by the machine, not by us: that says nothing about the project.
     if (r.aborted) throw new Error('a command was cut off before it finished');
@@ -313,38 +312,30 @@ export class IterateCopies {
     return r;
   }
 
-  /** What a command left running is ended, one of an earlier gateway process too, and git's locks and half-done operations are gone. */
+  /** On the gateway's machine only: a host's helper ends what it ran for a gateway that is gone (remote/daemon.go resetAll). */
+  private recordOf(name: CopyName): string | undefined {
+    return this.o.ws.host === 'local' ? `${this.file(name)}.run` : undefined;
+  }
+
+  /** A command an earlier gateway process did not see the end of is ended, and git's locks and half-done operations are gone. */
   private async settle(name: CopyName): Promise<void> {
-    let ended: Ended;
-    try {
-      ended = await endRuns(this.o.ws, RUN_MARK, this.dir(name), this.clean());
-    } catch (e) {
-      throw new Error(`what was left running in ${this.dir(name)} could not be ended: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    await this.sh(SETTLE, [this.dir(name), `${this.dir(name)}/.git`], { what: `${this.dir(name)} could not be cleared of what was left half done`, timeoutMs: COPY_MS, copy: name });
-    if (ended.ended.length) this.disturbed.add(name);
-    this.leftRunning(name, ended.left);
+    const record = this.recordOf(name);
+    if (record) await endUnfinished(record);
+    // An agent can have put a link to somebody else's repository in its place, whose index is not ours to drop.
+    await this.sh(`[ ! -L "$1" ] && [ ! -L "$2" ] || exit 0\n${SETTLE}`, [this.dir(name), `${this.dir(name)}/.git`], { what: `${this.dir(name)} could not be cleared of what was left half done`, timeoutMs: COPY_MS, copy: name });
   }
 
-  /** End what an agent left running in its copy. Its own process has to be ended before, or be on its way out. */
-  async endStrays(name: CopyName): Promise<void> {
-    const dirs = [this.dir(name), ...(name === 'check' ? [this.file('evidence')] : [])];
+  /** Say in the log what an agent left running in its copy. None of it is ended (iterate-strays.ts), and a look that fails stops nothing. */
+  async tellStrays(name: CopyName): Promise<void> {
+    const dir = this.dir(name);
     try {
-      // Named after the iteration: the sessions its checker is told to give a browser that others use too (core messageFor).
-      const { ended, left } = await endStrays(this.o.ws, { copy: this.dir(name), dirs, names: [`it-${this.o.id}-`] }, this.clean());
-      this.leftRunning(name, left);
-      if (ended.length) console.log(`[iterate] ${this.o.id}: ended what was left running in ${this.dir(name)}: ${ended.join(', ')}`);
+      const news = (await findStrays(this.o.ws, dir, this.clean())).filter((p) => !this.toldLeft.has(`${p.pid}:${p.start}`));
+      for (const p of news) this.toldLeft.add(`${p.pid}:${p.start}`);
+      for (const p of news.slice(0, LEFT_LINES)) console.log(`[iterate] ${this.o.id}: ${p.name} (${p.pid}) was left running in ${dir}: ${commandOf(p)}`);
+      if (news.length > LEFT_LINES) console.log(`[iterate] ${this.o.id}: ${news.length - LEFT_LINES} more were left running in ${dir}`);
     } catch (e) {
-      console.warn(`[iterate] ${this.o.id}: what was left running in ${this.dir(name)} could not be ended: ${e instanceof Error ? e.message : String(e)}`);
+      console.warn(`[iterate] ${this.o.id}: what was left running in ${dir} could not be looked for: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }
-
-  private leftRunning(name: CopyName, left: readonly Left[]): void {
-    const idOf = ({ proc }: Left): string => `${proc.pid}:${proc.start}`;
-    const news = left.filter((l) => !this.toldLeft.has(idOf(l)));
-    for (const l of news) this.toldLeft.add(idOf(l));
-    for (const { proc, why } of news.slice(0, LEFT_LINES)) console.log(`[iterate] ${this.o.id}: left ${proc.pid} running, of ${this.dir(name)}, since ${why}: ${commandOf(proc)}`);
-    if (news.length > LEFT_LINES) console.log(`[iterate] ${this.o.id}: left ${news.length - LEFT_LINES} more running, of ${this.dir(name)}`);
   }
 
   // ── making them ──
@@ -646,7 +637,7 @@ export class IterateCopies {
 
   /** `work` on a branch for this job: from the latest commit, or for one taken back from the shelf at its own. */
   async prepare(item: IterateItem, main: string, setup: string | undefined, signal: AbortSignal): Promise<void> {
-    await this.endStrays('work');
+    await this.tellStrays('work');
     await this.open('work', main);
     await this.mended('work', () => this.git('work', ['update-ref', `refs/heads/${this.o.project.branch}`, main]));
     const start = item.rework && item.commit ? item.commit : main;
@@ -685,7 +676,7 @@ export class IterateCopies {
   /** `check` at exactly the commit under check, and its evidence directory empty. What changed, and the project's rule files. */
   async check(item: IterateItem, main: string, setup: string | undefined, signal: AbortSignal): Promise<{ change: string; rules: string[] }> {
     const commit = item.commit ?? '';
-    await this.endStrays('check');
+    await this.tellStrays('check');
     await this.open('check', main);
     // Kept there too: a job can wait on the shelf for weeks, and `work` is the worker's to do as it likes with.
     // Nothing else is touched there, the main agent may be reading it.
@@ -911,7 +902,7 @@ export class IterateCopies {
     const tried = (e: Error): void => console.warn(`[iterate] ${this.o.id}: while it was deleted: ${e.message}`);
     for (const name of COPIES) {
       await this.settle(name).catch(tried);
-      await this.endStrays(name);
+      await this.tellStrays(name);
     }
     const left = lines(await this.sh(DELETE, [home, ...(await this.snapshots())], { what: `${home} could not be deleted`, timeoutMs: COPY_MS }));
     if ((await this.o.ws.stat(project.dir)).dir) await this.removeRefs().catch(tried);

@@ -1,10 +1,11 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSecretEnvNames } from '../config/env-expand.js';
 import { loadConfig, readConfig } from '../config/load.js';
-import { runBashCommand } from './shell-run.js';
+import { beganAt, endUnfinished, runBashCommand } from './shell-run.js';
 
 /**
  * A scheduled command that runs on the gateway's own machine gets the gateway's environment, minus
@@ -103,5 +104,54 @@ describe('the environment of a command on the gateway', () => {
     write({ env: [], webToken: 'plain' });
     loadConfig();
     expect(await envOfCommand({ PATH: process.env.PATH, HOME: process.env.HOME, BOT_TOKEN: 'given' })).toMatchObject({ BOT_TOKEN: 'given' });
+  });
+});
+
+describe.skipIf(process.platform !== 'linux')('a command that a gateway process did not see the end of', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-shell-record-'));
+  const record = path.join(dir, 'main.run');
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('is on record by its process and when that began, while it runs', async () => {
+    const o = { cwd: dir, timeoutMs: 20_000, logDir: path.join(dir, 'runs'), stamp: 'one', signal: new AbortController().signal, record };
+    expect((await runBashCommand({ ...o, command: 'echo $$ > pid; cp main.run seen; exit 3' })).exitCode).toBe(3);
+    const [pid, began] = fs.readFileSync(path.join(dir, 'seen'), 'utf8').split(' ');
+    expect(`${pid}\n`).toBe(fs.readFileSync(path.join(dir, 'pid'), 'utf8'));
+    expect(began).toMatch(/^\d+@[0-9a-f-]{36}$/);
+    expect(fs.existsSync(record)).toBe(false);
+  });
+
+  it('is ended by its own process group, and only while the process on record is still that one', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const child = spawn('sleep', ['300'], { stdio: 'ignore', detached: true });
+    const over = new Promise((r) => child.on('exit', r));
+    const pid = child.pid!;
+    const [ticks, boot] = beganAt(pid)!.split('@') as [string, string];
+    const sent: [number, string][] = [];
+    // Stands in for the signal to the group: no test sends one to a process by a number it read.
+    const kill = (to: number, signal: string): void => {
+      sent.push([to, signal]);
+      child.kill('SIGKILL');
+    };
+    try {
+      for (const line of ['', String(pid), `${pid} `, `${pid} undefined`, `${pid} ${Number(ticks) + 1}@${boot}`, `${pid} ${ticks}@another-boot`, `-1 ${ticks}@${boot}`, `0 ${ticks}@${boot}`, `1 ${beganAt(1) ?? `${ticks}@${boot}`}`, `x${pid} ${ticks}@${boot}`]) {
+        fs.writeFileSync(record, line);
+        await endUnfinished(record, kill);
+        expect([line, sent]).toEqual([line, []]);
+        expect(fs.existsSync(record)).toBe(false);
+      }
+      await endUnfinished(record, kill);
+      expect(sent).toEqual([]);
+
+      fs.writeFileSync(record, `${pid} ${ticks}@${boot}`);
+      await endUnfinished(record, kill);
+      expect(sent).toEqual([[-pid, 'SIGKILL']]);
+      expect(beganAt(pid)).toBeUndefined();
+      expect(fs.existsSync(record)).toBe(false);
+    } finally {
+      child.kill('SIGKILL');
+      await over;
+      vi.restoreAllMocks();
+    }
   });
 });

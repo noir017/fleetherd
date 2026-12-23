@@ -113,6 +113,7 @@ const en = {
     '- Do this one job and nothing beside it.\n' +
     '- Run it and look at it yourself before you hand it in.\n' +
     '- Commit with git and leave nothing uncommitted. The commit is how you hand in; there is no remote and nothing to push.\n' +
+    '- Before you hand in, stop the servers and close the browsers you started. If a port is taken, use another one; do not end a process you did not start.\n' +
     '- If the evidence does not hold, or this should not be done, commit nothing and say why in your reply.',
   'worker.rules': 'Read the project\'s rules first: {files}.\n',
   'worker.redo': 'The check did not pass. What has to change:\n\n{note}\n\nFix it on the same branch and commit.',
@@ -397,6 +398,7 @@ const zhCN: DictOf<typeof en> = {
     '- 只做这一件，不顺手改别的。\n' +
     '- 自己先跑过、看过再交。\n' +
     '- 用 git 提交，不留没提交的改动。提交就是交活；这里没有远端，不用推送。\n' +
+    '- 交活前关掉自己启动的服务和浏览器。端口被占就换一个，不要去结束不是自己启动的进程。\n' +
     '- 证据对不上，或者这件不该做，就不要提交，在回复里说明原因。',
   'worker.rules': '先读项目的规矩：{files}。\n',
   'worker.redo': '验收没过，要改的是：\n\n{note}\n\n在同一个分支上改好，提交。',

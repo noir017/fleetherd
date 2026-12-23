@@ -228,6 +228,10 @@ Some more to know:
 - **It spends quota around the clock.** The quota line only works for agents that
   [report theirs](agents.md#quota-command).
 - **It takes disk space**: three copies of the project with its dependencies.
+- **What an agent leaves running stays running.** The three are told to stop what they started. A server or
+  a browser that one of them forgot is named in the gateway's log (`was left running in …`) and never ended,
+  because it cannot be told from a tunnel or a build daemon that others use by now. End it yourself when it
+  is in the way. The same goes for what your own checks put in the background: let them stop it.
 - **It never releases or deploys anything** beyond that push.
 
 ## Ending and deleting

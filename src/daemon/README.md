@@ -79,7 +79,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands |
 | `iterate-git.ts` | The three copies an iteration works in on the project's machine, merging, the project's own checks, landing, and commits that went around it |
 | `iterate-tree.ts` | What stands in one of those copies besides the commit: the scripts that keep what was installed for it and clear away the rest, and which setup command only installs |
-| `iterate-strays.ts` | Ending what an agent left running in its copy, and nothing else |
+| `iterate-strays.ts` | What an agent left running in its copy, for the log; none of it is ended |
 | `iterate-evidence.ts` | What a check left as proof, copied to the gateway: only what got here counts |
 | `iterate-panel.ts`, `iterate-view.ts` | The web UI's page: the only way to create, start, change, accept or delete one (security invariant 6). One iteration as a line, also for `fleetherd iterate list` and `show` |
 | `shell-run.ts` | General shell command runner (local and remote): its own process group, a bounded output tail, and the full log on disk. Shared by scheduled `--bash` tasks, `agent-hooks.ts`, `quota-meter.ts` and an iteration's checks |
@@ -855,8 +855,8 @@ every file of it is untouched since, by ctime; what was added to it goes, and an
 installing again. That holds only for a setup command that does nothing but install (`installsOnly`, an
 npm or pip command by itself, in a project without install scripts of its own). Any other may build from
 the source, and is run for every commit. Within one run the checks share what they make, so a check that
-is run again is run with those before it, and what one left running is ended before the next commit.
-Nothing outside the copy is cleared: a global cache, a database, `/tmp`. That a check passed once is not
+is run again is run with those before it. Nothing outside the copy is cleared: a global cache, a
+database, `/tmp`, a server that a check left running. That a check passed once is not
 kept either: whether a failure is the job's is found out by running it without the job, there and then.
 An install that fails is judged the same way (`equip`): it is the commit's doing only when the project
 installs without it at that moment and it fails once more, or a network that was away for a minute would
@@ -872,32 +872,23 @@ no other can be made the step fails with a sentence for the person (`copy.stuck`
 the pause after five of those show. Deleting an iteration never waits for a file it cannot delete, nor for
 a project that is gone: the page says what is left, and where.
 
-**What an agent leaves running** (`iterate-strays.ts`) is ended when its part is over, and again before
-its copy is used. Every agent started in a copy, here or on a host, has a mark in its environment
-(`agentMark`) that whatever it starts inherits; a leftover carries that mark and works in the copy or
-names it, or has its `HOME` in there, and nobody alive holds it. The mark alone is no reason: the first
-agent to need a tunnel, a shared ssh connection or a daemon is the one it comes up under, and everybody
-on the machine uses it from then on. So these are left: known tunnels and services by name, whatever an
-ssh connects through (by the pipes between the two), what calls itself a daemon, and what detached itself
-with nothing of the copy on its command line. Left as well are whatever has a live parent or a terminal,
-what left the copy for good (`cd /tmp && server &`), and all a `connect` agent started, which gets no
-mark. The main agent's copy is only cleared of these when the iteration is deleted. What the project's
-own commands left behind a gateway that went away is ended by a mark of theirs, and spares the same
-tunnels and services (`endRuns`).
+**What an agent leaves running** (`iterate-strays.ts`) is written to the log and left alone. The gateway sends
+no signal to a process it found by looking. The first agent to need a tunnel, a build daemon or a terminal
+multiplexer is the one it comes up under, with that agent's environment and directory, and everybody on
+the machine uses it from then on; a search that ended what it found took other people's services with it
+(2026-12-23), and no rule by name, parent or command line made that safe. So the agents are told to stop
+what they started. When a part is over, and again before its copy is used, there is one line for each process
+that has the mark of an agent of this copy (`agentMark`), works in the copy and has lost its parent, the
+first time it is met, with its command line masked. A look that fails is one warning.
 
-What is left is only told of: one line in the log for each (`[iterate] … left <pid> running`), the first
-time it is met, with the start of its command line, masked, and the reason. An orphan that names the copy
-and has no mark is in there too, as sshd is, which writes its title over its environment. A detached
-`npm run dev` stays as well and costs a port until somebody ends it, which is the cheaper mistake: what is
-ended is not to be widened by what a command line says.
-
-The machine is only asked what there is; what of it is to end is decided in the gateway (`choose`). An
-older version did both in one script, and on a machine too busy to start a process a list came out
-empty, which a search finds in everything: it ended every orphan there was, other people's services with
-them (2026-12-23). So a target that is no copy of an iteration's is refused before anything is run, an
-answer that is not complete ends nothing and says so, more than fifty at once is taken for a mistake,
-and each process is asked again right before it is signalled: that it is the same one, and that its own
-environment has the whole mark. A child of a leftover that has neither the mark nor its `HOME` there is therefore left.
+What the gateway does end is what it started and can name. An agent's process and a command that is called
+off or runs too long are ended as ever, by their own process group. A check that a gateway did not see the
+end of would go on in the copy where it is run again: on this machine its process and when it began are on
+record beside the copy while it runs (`<copy>.run`), and the next gateway process ends that process group,
+if its shell is still that very one, before it touches the copy (`endUnfinished`). A host's helper does it by
+itself as soon as another gateway process connects (`remote/daemon.go` `resetAll`). It asks with SIGTERM, as
+a gateway that stops in good order does here: a program that ignores that, under a shell that does not, can
+outlive its check in both cases, and is not looked for.
 
 **Who may do what** (security invariant 6). Start on the page is the yes for the three agents chosen
 there, whose topics are opened without the card. Whatever those propose waits on the card at any setting
