@@ -17,10 +17,34 @@ export interface EvidenceState {
   toggle(file: string): void;
 }
 
-/** What a check left as proof: pictures as thumbnails, recordings played below (`renderPlaying`), text in the reader, the rest to download. */
-export function renderEvidence(ctx: PluginContext, id: string, files: readonly EvidenceFile[], state: EvidenceState): TemplateResult | typeof nothing {
+const FOLDED_FILES = 4;
+
+/** What says it at a glance first: recordings, then pictures, then text and the rest. */
+function inOrder(files: readonly EvidenceFile[]): { seen: EvidenceFile[]; read: EvidenceFile[] } {
+  const videos = files.filter((f) => inlineVideoType(f.name));
+  const pictures = files.filter((f) => inlineImageType(f.name));
+  return { seen: [...videos, ...pictures], read: files.filter((f) => !videos.includes(f) && !pictures.includes(f)) };
+}
+
+/**
+ * What a check left as proof: pictures as thumbnails, recordings played below (`renderPlaying`), text in
+ * the reader, the rest to download. With `more`, only what is seen at a glance, and a way to the rest.
+ */
+export function renderEvidence(
+  ctx: PluginContext,
+  id: string,
+  files: readonly EvidenceFile[],
+  state: EvidenceState,
+  more?: () => void
+): TemplateResult | typeof nothing {
   if (files.length === 0) return nothing;
-  return html`<div class="it-proof">${files.map((f) => evidenceItem(ctx, evidenceUrl(id, f), f, state))}</div>`;
+  const { seen, read } = inOrder(files);
+  const shown = !more || files.length <= FOLDED_FILES ? [...seen, ...read] : seen.length ? seen : read.slice(0, FOLDED_FILES);
+  const left = files.length - shown.length;
+  return html`<div class="it-proof">
+    ${shown.map((f) => evidenceItem(ctx, evidenceUrl(id, f), f, state))}
+    ${left > 0 && more ? html`<button type="button" class="it-file is-more" data-it-act="more-files" @click=${more}>${tr('iterate.moreFiles', { count: left })}</button>` : nothing}
+  </div>`;
 }
 
 export function renderPlaying(id: string, files: readonly EvidenceFile[], state: EvidenceState): TemplateResult {

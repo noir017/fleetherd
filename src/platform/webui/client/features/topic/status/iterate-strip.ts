@@ -11,7 +11,7 @@ export const ITERATE_TICK_MS = 15_000;
 
 /** What the strip asks of the page: `iterate.open`, `iterate.op` and `iterate.menu` (features/iterate/plugin.ts). */
 export interface IterateStripActions {
-  open(id: string, tab?: 'direction'): void;
+  open(id: string, tab?: 'direction' | 'results'): void;
   op(id: string, op: IterateButton): void;
   menu(id: string, anchor: HTMLElement): void;
   goTopic(id: string): void;
@@ -49,7 +49,7 @@ export function iterateStripHtml(row: IteratePanelRow, topicId: string, now: num
     `<button type="button" class="it-btn${cls}" data-it="${act}" title="${text(label)}" aria-label="${text(label)}">${glyph}</button>`;
   const stopped = row.status === 'paused' || row.status === 'ended';
   const acts = main
-    ? (waiting ? word('open', waiting, 'it-wait') : '') +
+    ? (waiting ? word('results', waiting, 'it-wait') : '') +
       (row.status === 'draft' ? word('direction', tr('iter.readDirection')) : '') +
       (stopped ? word('resume', tr(row.status === 'ended' ? 'iter.restart' : 'iter.resume')) : '') +
       // One of the two: a phone has no room for both, and the menu has the other.
@@ -96,7 +96,7 @@ export function createIterateStrip(deps: IterateStripDeps): IterateStrip {
     const r = row();
     if (!r) return;
     if (what === 'open') actions.open(r.id);
-    else if (what === 'direction') actions.open(r.id, 'direction');
+    else if (what === 'direction' || what === 'results') actions.open(r.id, what);
     else if (what === 'pause' || what === 'resume' || what === 'go') actions.op(r.id, what);
     else if (what === 'main' && r.topics.main) actions.goTopic(r.topics.main);
     else if (what === 'menu') actions.menu(r.id, btn);

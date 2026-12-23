@@ -130,6 +130,15 @@ function renderRefusal(id: string, item: IteratePanelItem, reason: string, busy:
   </div>`;
 }
 
+function renderDetails(item: IteratePanelItem): TemplateResult {
+  return html`<div class="it-details">
+    ${detailRow('iterate.f.what', item.what)}${detailRow('iterate.f.evidence', item.evidence)}${detailRow('iterate.f.done', item.done)}
+    ${detailRow('iterate.f.verify', item.verify)}
+    <div class="it-dt">${tr('iterate.f.changed')}</div>
+    <div class="it-dd it-files">${item.changed.map((f) => html`<code>${f}</code>`)}<span class="it-commit">${tr('iterate.commit', { sha: item.commit.slice(0, 9) })}</span></div>
+  </div>`;
+}
+
 function renderItem(view: ResultsView, item: IteratePanelItem): TemplateResult {
   const { ctx, detail, state, actions, now } = view;
   const waits = isWaiting(item);
@@ -160,7 +169,7 @@ function renderItem(view: ResultsView, item: IteratePanelItem): TemplateResult {
     <div class="it-item-body">
       <p class="it-reason">${item.reason}</p>
       <div class="it-foot">
-        ${renderEvidence(ctx, detail.row.id, item.files, state)}
+        ${renderEvidence(ctx, detail.row.id, item.files, state, open ? undefined : () => actions.open(item.n))}
         ${waits && !refusing
           ? html`<div class="it-acts">
               <button type="button" class="fh-btn fh-btn--secondary" data-it-act="no" ?disabled=${busy} @click=${() => actions.reason({ n: item.n, reason: '' })}>
@@ -175,14 +184,7 @@ function renderItem(view: ResultsView, item: IteratePanelItem): TemplateResult {
       ${refusing ? renderRefusal(refusalId(detail.row.id, item.n), item, refusing.reason, busy, actions) : nothing}${renderPlaying(detail.row.id, item.files, state)}
       ${item.note && item.state !== 'accepted' ? html`<p class="it-note">${item.note}</p>` : nothing}
       ${item.oldFailures?.length ? html`<p class="it-note">${tr('iterate.oldFailures', { checks: item.oldFailures.join(', ') })}</p>` : nothing}
-      ${open
-        ? html`<div class="it-details">
-            ${detailRow('iterate.f.what', item.what)}${detailRow('iterate.f.evidence', item.evidence)}${detailRow('iterate.f.done', item.done)}
-            ${detailRow('iterate.f.verify', item.verify)}
-            <div class="it-dt">${tr('iterate.f.changed')}</div>
-            <div class="it-dd it-files">${item.changed.map((f) => html`<code>${f}</code>`)}<span class="it-commit">${tr('iterate.commit', { sha: item.commit.slice(0, 9) })}</span></div>
-          </div>`
-        : nothing}
+      ${open ? renderDetails(item) : nothing}
     </div>
   </article>`;
 }

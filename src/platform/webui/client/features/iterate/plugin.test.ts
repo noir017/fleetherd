@@ -467,6 +467,17 @@ describe('an iteration’s results', () => {
     expect(p.$('a.it-file')?.getAttribute('download')).toBe('dump.bin');
   });
 
+  it('shows what is seen at a glance first when a check left many files, and the rest once opened', async () => {
+    const file = (name: string) => ({ file: `7/1/${name}`, name, size: 1 });
+    await start([sampleIteration({ shelf: [sampleItem(7, { files: ['1.txt', '2.png', '3.txt', '4.json', '5.webm'].map(file) }), sampleItem(6, { files: ['1.txt', '2.txt', '3.txt', '4.txt', '5.txt'].map(file) })] })]);
+    const p = await r.page();
+    const shown = (n: number): string[] => p.all(`[data-it-item="${n}"] .it-proof > *`).map((e) => e.getAttribute('title') ?? e.textContent!.trim());
+    expect(shown(7)).toEqual(['5.webm', '2.png', '3 more']);
+    expect(shown(6)).toEqual(['1.txt', '2.txt', '3.txt', '4.txt', '1 more']);
+    await p.tap('[data-it-item="7"] [data-it-act="more-files"]');
+    expect(shown(7)).toEqual(['5.webm', '2.png', '1.txt', '3.txt', '4.json']);
+  });
+
   it('opens into what was asked and what changed, words only', async () => {
     await start([sampleIteration({ shelf: [sampleItem(7, { what: '<img src=x>', changed: ['src/a.ts', 'src/b.ts'] })] })]);
     const p = await r.page();

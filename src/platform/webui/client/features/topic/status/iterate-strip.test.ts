@@ -61,7 +61,7 @@ describe('the strip over the composer', () => {
   });
 
   it.each([
-    ['running', {}, ['open', 'pause', 'menu']],
+    ['running', {}, ['results', 'pause', 'menu']],
     ['short of quota, which no press brings back', { wait: { why: 'quota', role: 'worker', until: NOW + MIN }, phase: 'work', waiting: 0 }, ['pause', 'menu']],
     ['waiting for a time', { item: undefined, phase: 'rest', wait: { why: 'none', until: NOW + 30 * MIN }, waiting: 0 }, ['go', 'menu']],
     ['paused', { status: 'paused', pause: { why: 'person', at: 1 }, waiting: 0 }, ['resume', 'menu']],
@@ -73,10 +73,12 @@ describe('the strip over the composer', () => {
 
   it('asks the page to do what was pressed', () => {
     const h = setup();
+    h.tap('results');
+    expect(h.actions.open).toHaveBeenLastCalledWith('abc123', 'results');
     h.tap('open');
     h.tap('pause');
     h.tap('menu');
-    expect(h.actions.open).toHaveBeenCalledWith('abc123');
+    expect(h.actions.open).toHaveBeenLastCalledWith('abc123');
     expect(h.actions.op).toHaveBeenCalledWith('abc123', 'pause');
     expect(h.actions.menu).toHaveBeenCalledWith('abc123', h.el.querySelector('.it-more'));
     h.page.row = { ...ROW, phase: 'rest', wait: { why: 'quiet', until: NOW + MIN } };
