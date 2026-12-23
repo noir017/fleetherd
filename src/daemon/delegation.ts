@@ -350,6 +350,8 @@ export interface DelegationDeps {
    * bash run posting there: what the web UI counts as running (`bg`). Absent = never.
    */
   waitingOnBackground?(at: { key: ConversationId; platform: string; address: ConversationAddress }): boolean;
+  /** This conversation is one of an iteration's three agents (iterate-service.ts), whose work only the iteration hands out. */
+  iterating?(key: ConversationId): boolean;
   /** Path to `<configDir>/worktrees.json` for persisting gateway-created worktrees; in-memory when omitted. */
   worktreesFile?: string;
   /** Path to `<configDir>/review-loops.json` for persisting active/ended review loops; in-memory when omitted. */
@@ -1070,6 +1072,16 @@ export class Delegation {
     return out;
   }
 
+  private underIteration(here: Place): boolean {
+    const { iterating, registry } = this.deps;
+    if (!iterating) return false;
+    if (iterating(here.key)) return true;
+    return this.ancestors(here).some((a) => {
+      const key = registry.conversationAt(here.platformId, a)?.key;
+      return key !== undefined && iterating(key);
+    });
+  }
+
   /** The conversation at the top of this one's tree: itself, for the person's own. */
   private rootOf(here: Place): ConversationId {
     const top = this.ancestors(here).at(-1);
@@ -1083,9 +1095,11 @@ export class Delegation {
    * Never at SWITCH_DEPTH or deeper, whatever the switch says (AGENTS.md invariant 6): a chain of
    * agents cannot spend the operator's machines without a tap. Nor in an external caller's topic
    * (invariant 11): the switch is about agents the person already talks to, and a caller outside the
-   * gateway reads pages and mail nobody vetted.
+   * gateway reads pages and mail nobody vetted. Nor anywhere under an iteration (invariant 6): Start
+   * on its page was the yes for its own three agents, and it runs with nobody watching.
    */
   private startsAtOnce(here: Place, agent: string): boolean {
+    if (this.underIteration(here)) return false;
     if (this.externalOf(here) || this.ancestors(here, SWITCH_DEPTH).length >= SWITCH_DEPTH) return false;
     const confirm = this.deps.config.delegation.confirm;
     if (confirm === false) return true;
@@ -1758,7 +1772,7 @@ export class Delegation {
       seen.add(p.key);
       places.push(p);
       if (parent !== undefined) parentOf.set(p.key, parent);
-      for (const child of this.childrenOf(p)) walk(child, p.key);
+      for (const child of this.topicsUnder(p)) walk(child, p.key);
     };
     walk(here);
     return { places, parentOf };
@@ -1887,11 +1901,20 @@ export class Delegation {
     }
     const conv = this.deps.registry.conversationAt(here.platformId, address);
     if (!conv?.agent) throw new Error(`nothing has happened in "${topic}" yet`);
+    // Through here the main agent would brief the worker and the checker past the program (invariant 6).
+    if (this.deps.iterating?.(conv.key)) {
+      throw new Error(`"${topic}" is one of the iteration's own agents: a job reaches it only through \`fleetherd iterate next\``);
+    }
     return { key: conv.key, platformId: here.platformId, address, adapter: here.adapter };
   }
 
-  /** The topics a conversation opened, as places. */
+  /** The topics a conversation opened, as places; not an iteration's own, which no command here acts on. */
   private childrenOf(here: Place): Place[] {
+    return this.topicsUnder(here).filter((c) => !this.deps.iterating?.(c.key));
+  }
+
+  /** Every topic under this one, an iteration's included: for what the person does to the whole tree. */
+  private topicsUnder(here: Place): Place[] {
     const out: Place[] = [];
     for (const address of here.adapter.topics?.childrenOf(here.address) ?? []) {
       const conv = this.deps.registry.conversationAt(here.platformId, address);

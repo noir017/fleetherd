@@ -120,6 +120,8 @@ export interface CrossSessionDeps {
   readonly history: HistoryStore | undefined;
   readonly externalTopics: ExternalTopics;
   readonly crossSessionGuard: CrossSessionGuard;
+  /** Which part a conversation has in an iteration, if any (iterate-service.ts). */
+  readonly iterates?: { roleOf(key: ConversationId): unknown };
   askButtons: (
     platform: PlatformAdapter,
     address: ConversationAddress,
@@ -169,12 +171,14 @@ export async function deliverCrossSession(
 
   const { target, targetId, targetAgentId, sourceAgentId, guardSourceKey } = validateCrossSession(ctx, action, source);
   const targetTitle = titleFor(ctx, target.key, target.platformId, target.address);
-  const needsConfirm = shouldConfirm(ctx, guardSourceKey, source.external);
+  // A message starts work in another agent's session: from an iteration that waits for a person, as its sub-agents do.
+  const fromIteration = source.conversationId !== undefined && ctx.iterates?.roleOf(source.conversationId) !== undefined;
+  const needsConfirm = fromIteration || shouldConfirm(ctx, guardSourceKey, source.external);
   if (needsConfirm) {
     await confirmDelivery(ctx, source, { targetId, targetTitle, targetAgentId, text: action.text });
     const recheck = ctx.crossSessionGuard.check(guardSourceKey, target.key);
     if (recheck) throw new Error(recheck);
-    if (!source.external && ctx.config.delegation.confirm === 'first') {
+    if (!source.external && !fromIteration && ctx.config.delegation.confirm === 'first') {
       ctx.crossSessionGuard.markConfirmedOnce(guardSourceKey, 'first');
     }
   }
@@ -204,6 +208,12 @@ export async function deliverCrossSession(
   return { target: targetId, status, ...(messageId ? { messageId } : {}) };
 }
 
+/** An iteration's agents take work from it alone: words passed to its checker here would defeat the check (security invariant 6). */
+function refuseIteration(ctx: CrossSessionDeps, key: ConversationId, id: string): void {
+  if (!ctx.iterates?.roleOf(key)) return;
+  throw new Error(`"${id}" belongs to an iteration, and no other agent may write there; its main agent hands out jobs with \`fleetherd iterate next\``);
+}
+
 function validateCrossSession(
   ctx: CrossSessionDeps,
   action: Extract<IpcAction, { kind: 'sessions-send' }>,
@@ -227,6 +237,7 @@ function validateCrossSession(
   if (!target.key) {
     throw new Error(`cannot resolve a conversation for "${action.session}" under this deployment's scope`);
   }
+  refuseIteration(ctx, target.key, targetId);
   const targetAgentId = ctx.registry.boundAgentOf(target.key);
   const targetAgentDef = targetAgentId ? findAgent(ctx.config, targetAgentId) : undefined;
   if (!targetAgentId || !targetAgentDef) {

@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 import type { AgentDef, Config, HostDef } from '../config/schema.js';
 import { accessUnrestricted, agentDisplayName, findAgent } from '../config/schema.js';
@@ -68,6 +69,8 @@ import { selfInvocation } from './reverse-cli-shim.js';
 import type { SkillRecord } from './skills-store.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { VoiceIntake } from './voice.js';
+import { IterateService, type IterateMachine } from './iterate-service.js';
+import type { IterateStore } from './iterate-store.js';
 import { ScheduleService } from './schedule-service.js';
 import { readHead } from './git-head.js';
 import { attachWorkbench } from './workbench-wiring.js';
@@ -85,6 +88,7 @@ import type { ScheduleStore } from './schedule-store.js';
 import { DRAIN_LIMIT_MS, describeInProgress, nothingInProgress, whenIdle, type InProgress } from './restart-drain.js';
 import { envOf } from '../legacy-name.js';
 import { RELOAD_POD_TIMEOUT_MS, type AskOutcome, type DaemonContext } from './daemon-context.js';
+import { localWorkspace, remoteWorkspace } from './workspace.js';
 import {
   agentCommandToSpec,
   buildAskButtons,
@@ -125,15 +129,23 @@ export function buildRegisteredSpecs(cfg: Pick<Config, 'agents' | 'routing'>, su
   return specs.filter((s) => (seen.has(s.name) ? false : (seen.add(s.name), true)));
 }
 
-/** The reply a conversation's last turn ended on, from the library; undefined when there is none. */
-function lastReplyIn(history: HistoryStore, key: string): string | undefined {
+/** The reply a conversation's last turn ended on, from the library; undefined when there is none, or none since then. */
+function lastReplyIn(history: HistoryStore, key: string, since = 0): string | undefined {
   try {
     if (!history.sessionOf(key)) return undefined;
-    return history.read(key, { turn: 'last', role: 'agent' }).messages.at(-1)?.text;
+    const last = history.read(key, { turn: 'last', role: 'agent' }).messages.at(-1);
+    return last && Date.parse(last.at) >= since ? last.text : undefined;
   } catch (e) {
     console.warn(`[schedule] could not read the reply of ${key}:`, e instanceof Error ? e.message : e);
     return undefined;
   }
+}
+
+/** A machine an iteration works on, `local` for the gateway's own. */
+function iterateMachine(host: string): IterateMachine | undefined {
+  if (host === 'local') return { ws: (root) => localWorkspace(root), home: () => Promise.resolve(os.homedir()) };
+  const remote = remoteHosts.get(host);
+  return remote && { ws: (root) => remoteWorkspace(remote, root), home: async () => (await remote.ready()).home, remote };
 }
 
 /** Main daemon: wires platform, session registry, menus, reverse dispatch, and IPC server together. */
@@ -176,6 +188,7 @@ export class Daemon {
   private readonly pacer: OutboundPacer;
   private readonly voice: VoiceIntake;
   private readonly schedules?: ScheduleService;
+  private readonly iterates?: IterateService;
   private readonly reviews?: ReviewService;
   private readonly reviewState?: ReviewStateStore;
   private readonly socketPath: string;
@@ -196,7 +209,8 @@ export class Daemon {
     private readonly store?: ConversationStore,
     workdirUsage?: WorkdirUsageStore,
     schedules?: { store: ScheduleStore; runsDir: string },
-    private readonly history?: HistoryStore
+    private readonly history?: HistoryStore,
+    iterateStore?: IterateStore
   ) {
     const clock = {
       now: () => Date.now(),
@@ -248,6 +262,7 @@ export class Daemon {
         }
       );
     }
+    if (iterateStore) this.iterates = this.buildIterates(iterateStore, clock);
     if (history) {
       this.reviewState = new ReviewStateStore(path.join(configDir(), 'reviews.json'));
       this.reviews = new ReviewService({
@@ -355,17 +370,47 @@ export class Daemon {
       takeVoice: (id: ConversationId, msg: InboundMessage) => this.voice.take(id, msg),
       supersedeVoice: (id: ConversationId) => this.voice.supersede(id),
       cancelPendingVoice: (id: ConversationId, reason: string) => this.voice.cancel(id, reason),
-      onNeedsPerson: (id: ConversationId) => this.delegation.childChanged(id),
-      onTurnStopped: (id: ConversationId) => this.delegation.childStopped(id),
-      onBackgroundSettled: (id: ConversationId) => this.delegation.backgroundSettled(id),
+      onNeedsPerson: (id: ConversationId) => {
+        this.delegation.childChanged(id);
+        this.iterates?.changed(id);
+      },
+      onTurnStopped: (id: ConversationId) => {
+        this.delegation.childStopped(id);
+        this.iterates?.changed(id, 'stopped');
+      },
+      onBackgroundSettled: (id: ConversationId) => {
+        this.delegation.backgroundSettled(id);
+        this.iterates?.changed(id);
+      },
+      onContextCleared: (id: ConversationId) => this.iterates?.contextCleared(id) ?? false,
       onPersonWords: (
         id: ConversationId,
         words: Parameters<Delegation['personWrote']>[1]
-      ) => this.delegation.personWrote(id, words),
+      ) => {
+        // An iteration's main agent hears of it in its next round, not on a sub-agent card.
+        if (!this.iterates?.personWrote(id, words)) this.delegation.personWrote(id, words);
+      },
       stopSubAgents: (id: ConversationId) => this.delegation.stopOpened(id),
       hasActiveSubAgents: (id: ConversationId) => this.delegation.hasActiveSubAgents(id),
       onCooldownOver: (agentId: string) => this.delegation.cooldownOver(agentId),
     };
+  }
+
+  private buildIterates(store: IterateStore, clock: { now(): number; schedule(fn: () => void, ms: number): () => void }): IterateService {
+    const { history } = this;
+    return new IterateService({
+      config: this.config,
+      platforms: this.platforms,
+      registry: this.registry,
+      clock,
+      store,
+      machine: iterateMachine,
+      hostUp: (id) => !this.availability.offline().has(id),
+      replySince: (key, since) => (history ? lastReplyIn(history, key, since) : this.registry.replyOf(key)?.text),
+      // A command of the gateway's posting there wakes the agent when it ends.
+      backgroundOf: ({ key, platform, address }) => ((this.schedules?.runsIn(platform, address) ?? 0) > 0 ? 'awaited' : this.registry.backgroundOf(key)),
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    });
   }
 
   private buildDelegation(
@@ -384,6 +429,7 @@ export class Daemon {
         return { agent, generation: this.store?.conversationGeneration(id) ?? 0 };
       },
       questionOf: (id) => this.menus.questionOf(id),
+      iterating: (id) => this.iterates?.roleOf(id) !== undefined,
       externalOf: (platform, address) => this.externalOwner(platform, address),
       headOf: async (id) => {
         const ws = this.registry.workspaceOf(id);
@@ -415,6 +461,7 @@ export class Daemon {
       history: this.history,
       voice: this.voice,
       schedules: this.schedules,
+      iterates: this.iterates,
       delegation: this.delegation,
       crossSessionGuard: this.crossSessionGuard,
       externalTopics: this.externalTopics,
@@ -483,6 +530,7 @@ export class Daemon {
           config: () => this.config,
           registry: this.registry,
           schedules: this.schedules,
+          iterates: this.iterates,
           history: this.history,
           reviews: this.reviews,
           reviewState: this.reviewState,
@@ -524,6 +572,7 @@ export class Daemon {
     // The carried runs first, so a time falling due while one goes on is skipped, not run beside it.
     this.schedules?.resumeCarried();
     this.schedules?.scheduler.start();
+    this.iterates?.start();
     this.reviews?.start();
     // Skip the daily managed-skill sweep in test workers (non-CLI entrypoints must not touch the operator's config dir).
     if (selfInvocation() && !envOf('NO_SKILL_LINK')) {
@@ -620,6 +669,7 @@ export class Daemon {
     if (nothingInProgress(now)) return false;
     this.registry.beginDrain();
     this.schedules?.scheduler.hold();
+    this.iterates?.hold();
     console.log(
       `[daemon] received SIGTERM with ${describeInProgress(now)} in progress: stopping once ${now.turns + now.runs === 1 ? 'it finishes' : 'they finish'}, at most ${DRAIN_LIMIT_MS / 60_000} min. Another SIGTERM, or SIGINT, stops now.`
     );
@@ -672,6 +722,7 @@ export class Daemon {
     // Stop reviews and scheduler first so no new work starts or posts to platforms about to shut down.
     // A bash run on a host is left going when handing over (letGoOfRuns): the next process gets its answer.
     this.reviews?.stop();
+    this.iterates?.stop();
     const schedules = this.schedules;
     schedules?.scheduler.stop(this.handOverOnStop ? (id) => schedules.crossesRestart(id) : undefined);
     await this.externalMcp.stop();
@@ -929,7 +980,9 @@ export class Daemon {
   private reviewCandidates(): ReviewCandidate[] {
     const now = Date.now();
     const live = this.registry.reviewFacts(now);
-    return reviewCandidatesFrom(this.store?.entries() ?? [], live, (key) => this.history?.sessionOf(key), now);
+    return reviewCandidatesFrom(this.store?.entries() ?? [], live, (key) => this.history?.sessionOf(key), now)
+      // Its agents are told what to do by the gateway, one job after another: there is no person's way of working to learn from.
+      .filter((c) => this.iterates?.roleOf(c.key) === undefined);
   }
 
   private async notifyReview(lane: ReviewLane, text: string): Promise<void> {

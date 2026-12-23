@@ -122,6 +122,17 @@ const CTX: MessageContext = {
   locale: 'en',
 };
 
+describe('a second check', () => {
+  it('is told why the first one sent the job back', () => {
+    const it0 = running().it;
+    const item = { n: 1, title: 'a', what: 'a', evidence: 'b', done: 'c', verify: 'd', startedAt: 0, base: 'aaa', commit: 'bbb', checks: 2, sentBack: 1, conflicts: 0, rechecks: 0 };
+    const say = (redo?: string): string =>
+      messageFor({ ...it0, phase: 'check', item: { ...item, ...(redo ? { redo } : {}) } }, { role: 'reviewer', kind: 'opening' }, CTX);
+    expect(say('the button is cut off on a phone')).toContain('the button is cut off on a phone');
+    expect(say()).not.toContain('sent back last time');
+  });
+});
+
 describe('a round', () => {
   it('goes from a pick to the shelf, and clears the main agent only for the next round', () => {
     const l = running();
@@ -332,6 +343,98 @@ describe('the worker', () => {
   });
 });
 
+describe('an end that is not the whole story', () => {
+  it('leaves standing what was handed in before the turn failed, but not a commit, which may be half the job', () => {
+    const l = running().deliver().send({ type: 'handIn', hand: NEXT }).send({ type: 'ended', role: 'main', end: { kind: 'failed', note: 'overloaded' } });
+    expect(l.it).toMatchObject({ phase: 'prepare', item: { n: 1 }, fails: 0 });
+    l.prepared().deliver().send({ type: 'ended', role: 'worker', end: { kind: 'failed', note: 'overloaded' }, head: 'aaa1' });
+    expect(l.it).toMatchObject({ phase: 'work', turn: { kind: 'nudge', nudge: 'broke', sent: false }, fails: 1 });
+    l.after(MIN).commits().deliver();
+    l.send({ type: 'handIn', hand: { kind: 'verdict', verdict: 'pass', reason: 'seen' }, evidence: PROOF });
+    l.send({ type: 'ended', role: 'reviewer', end: { kind: 'failed', note: 'overloaded' }, head: 'aaa1' });
+    expect(l.it.phase).toBe('merge');
+  });
+
+  it('has a commit checked when the worker\'s turns keep failing after it, and drops the job when there is none', () => {
+    // It hangs on something it left running, each time, with the work long committed.
+    const hang = (l: Loop, facts: { head: string; dirty?: string[] }): Loop => {
+      for (let i = 0; i < 4 && l.it.phase === 'work'; i++) {
+        l.after(20 * MIN)
+          .deliver()
+          .send({ type: 'ended', role: 'worker', end: { kind: 'failed', note: 'sent no update for 600000ms' }, files: ['src/header.ts'], ...facts });
+      }
+      return l;
+    };
+    const l = hang(running().picks().prepared(), { head: 'aaa1' });
+    expect(l.it).toMatchObject({ phase: 'check', item: { commit: 'aaa1', files: ['src/header.ts'] }, troubles: 0 });
+    for (const facts of [{ head: 'base1' }, { head: 'aaa1', dirty: ['src/half.ts'] }]) {
+      const lost = hang(running().picks().prepared(), facts);
+      expect(lost.it).toMatchObject({ phase: 'wrap', troubles: 1 });
+      expect(lost.records.at(-1)).toMatchObject({ outcome: 'trouble', note: 'sent no update for 600000ms' });
+    }
+  });
+
+  it('checks what was committed when the reminders are used up, whatever still lies about', () => {
+    const l = running().picks().prepared();
+    for (let i = 0; i < 2; i++) l.commits('base1');
+    expect(l.commits('aaa1').it.phase).toBe('check');
+    const again = running().picks().prepared();
+    for (let i = 0; i < 2; i++) again.commits('base1');
+    again.deliver().send({ type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'aaa1', files: [], dirty: ['junk.txt'] });
+    expect(again.it.phase).toBe('check');
+  });
+
+  it('keeps what a checker said instead of a verdict as the reason, when none ever comes', () => {
+    const l = running().picks().prepared().commits();
+    while (l.it.phase === 'check') l.after(20 * MIN).deliver().send({ type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'aaa1', reply: 'The app does not start: port 80 is refused.' });
+    expect(l.records.at(-1)).toMatchObject({ outcome: 'trouble', note: 'The app does not start: port 80 is refused.' });
+  });
+
+  it('keeps a job that was handed in on the turn that writes the page before a clearing', () => {
+    const l = running().deliver().send({ type: 'clear', atOnce: false });
+    l.send({ type: 'ended', role: 'main', end: { kind: 'done' } });
+    expect(l.step()).toMatchObject({ do: 'send', kind: 'beforeClear', clear: true });
+    l.deliver().send({ type: 'handIn', hand: NEXT }).send({ type: 'ended', role: 'main', end: { kind: 'done' }, page: PAGE });
+    expect(l.it).toMatchObject({ phase: 'prepare', item: { n: 1 }, clear: { state: 'open', sent: false } });
+    const none = running().deliver().send({ type: 'clear', atOnce: false }).send({ type: 'ended', role: 'main', end: { kind: 'done' } });
+    none.deliver().send({ type: 'handIn', hand: { kind: 'none', looked: 'everywhere' } }).send({ type: 'ended', role: 'main', end: { kind: 'done' }, page: PAGE });
+    expect(none.it).toMatchObject({ phase: 'rest', rest: { why: 'none' } });
+    expect(none.it.clear).toBeUndefined();
+  });
+
+  it('sends the message again when the agent\'s conversation was cleared by hand, and counts it as no failure', () => {
+    const l = running().picks().prepared().deliver();
+    const { gen } = l.it;
+    l.send({ type: 'forgot', role: 'reviewer' });
+    expect(l.it.turn?.sent).toBe(true);
+    l.send({ type: 'forgot', role: 'worker' });
+    expect(l.it).toMatchObject({ gen: gen + 1, fails: 0, turn: { role: 'worker', kind: 'opening', sent: false, nudges: 0 } });
+    expect(l.it.turn?.at).toBeUndefined();
+  });
+
+  it('has the log say that a job is in when it was called off a moment too late', () => {
+    const l = running().picks().prepared().commits('aaa1', ['README.md']).judged('pass');
+    const { gen, item } = l.it;
+    l.send({ type: 'skip', reason: 'no' }).send({ type: 'merged', n: item!.n, gen, result: { kind: 'landed', sha: 'm1' } });
+    expect(l.records.at(-1)).toMatchObject({ key: '1', outcome: 'landed', landed: 'm1' });
+    expect(l.it).toMatchObject({ mainSha: 'm1', phase: 'wrap' });
+    // Anything else that comes that late is nobody's business any more.
+    const late = running().picks().prepared().commits().judged('pass');
+    late.send({ type: 'skip' }).send({ type: 'merged', n: 1, gen: late.it.gen - 1, result: { kind: 'ready' } });
+    expect(late.records.at(-1)).toMatchObject({ outcome: 'skipped' });
+  });
+});
+
+describe('the settings', () => {
+  it('take an emptied setup command for none and drop blank checks: a state that breaks its own rules would not load again', () => {
+    const l = running({ settings: { setup: 'npm ci', checks: ['npm test', ' '] } });
+    expect(l.it.settings).toMatchObject({ setup: 'npm ci', checks: ['npm test'] });
+    l.send({ type: 'settings', settings: { setup: '  ', checks: ['', ' npm run lint '] } });
+    expect(l.it.settings.checks).toEqual(['npm run lint']);
+    expect('setup' in l.it.settings).toBe(false);
+  });
+});
+
 describe('the check', () => {
   it('gives no verdict: reminded twice, then done again in a clean conversation', () => {
     const l = running().picks().prepared().commits();
@@ -426,6 +529,14 @@ describe('merging', () => {
     expect(l.it.shelf).toMatchObject([{ shelf: 'blocked', note: 'main is checked out with changes' }]);
   });
 
+  it('tells a person who had paused it of commits that went around it', () => {
+    const l = running().send({ type: 'pause' }).send({ type: 'problem', why: 'foreign', note: 'abc sneak' });
+    expect(l.it.pause).toMatchObject({ why: 'foreign', note: 'abc sneak' });
+    expect(l.say.at(-1)).toMatchObject({ kind: 'paused', why: 'foreign' });
+    // Any other trouble can wait until it goes on.
+    expect(running().send({ type: 'pause' }).send({ type: 'problem', why: 'agent' }).it.pause).toMatchObject({ why: 'person' });
+  });
+
   it('spots commits that got in from the copies without it', () => {
     const known = { landed: new Set(['m1']), own: new Set(['a1', 'm1']), ownPatches: new Set(['p1']) };
     expect(foreignCommits([{ sha: 'm1' }, { sha: 'x1', patch: 'p9' }, { sha: 'a1' }, { sha: 'x2', patch: 'p1' }], known)).toEqual(['a1', 'x2']);
@@ -465,11 +576,26 @@ describe('the shelf', () => {
     expect(landsItself(l.it, l.it.item!)).toBe(true);
   });
 
-  it('pauses at twenty, says so, and goes on by itself once there is room', () => {
+  it('asks for documentation only from twenty on, and does not stop for that', () => {
     const l = running();
-    for (let i = 0; i < ITERATE.shelf; i++) l.finish(`c${i}`);
+    const opening = (): string => messageFor(l.it, { role: 'main', kind: 'opening' }, CTX);
+    for (let i = 0; i < ITERATE.shelf - 1; i++) l.finish(`c${i}`);
+    expect(opening()).not.toContain('The shelf is full');
+    l.finish('last');
+    expect(l.it.status).toBe('running');
+    expect(opening()).toContain('20 finished jobs already wait for the person');
+    // Where documentation waits for the person too, picking it would not help.
+    l.send({ type: 'settings', settings: { merge: 'ask' } });
+    expect(opening()).not.toContain('The shelf is full');
+    l.send({ type: 'settings', settings: { merge: 'docs' } }).send({ type: 'accept', n: 1 });
+    expect(opening()).not.toContain('The shelf is full');
+  });
+
+  it('pauses at twenty-five, says so, and goes on by itself once there is room', () => {
+    const l = running();
+    for (let i = 0; i < ITERATE.shelfMax; i++) l.finish(`c${i}`);
     expect(l.it).toMatchObject({ status: 'paused', pause: { why: 'shelf' } });
-    expect(sayText(l.it, l.say.at(-1)!, 'en')).toContain('20 finished jobs');
+    expect(sayText(l.it, l.say.at(-1)!, 'en')).toContain('25 finished jobs');
     l.send({ type: 'accept', n: 1 });
     expect(l.it.status).toBe('running');
     expect(l.step()).toMatchObject({ do: 'send', role: 'main', kind: 'result' });
@@ -485,6 +611,8 @@ describe('waiting', () => {
     expect(quotaHold([{ id: 'a', remaining: 0.05 }], 10, T0)).toBe(T0 + ITERATE.quotaRecheckMs);
     expect(quotaHold([{ id: 'a', remaining: 0.05, active: false }, { id: 'b', remaining: 0.1 }], 10, T0)).toBeUndefined();
     expect(quotaHold([{ id: 'a', remaining: 0 }], 0, T0)).toBeUndefined();
+    // Nothing but a turn reads it again: an old reading without a reset time does not hold for ever.
+    expect(quotaHold([{ id: 'a', remaining: 0, readAt: T0 - ITERATE.quotaRecheckMs }], 10, T0)).toBeUndefined();
   });
 
   it('waits for the machine, for a busy agent, and for the copy the main agent reads', () => {
@@ -648,6 +776,20 @@ describe('a draft', () => {
     expect(l.it).toMatchObject({ status: 'running', direction: { text: 'For everyone', by: 'person' } });
   });
 
+  it('is not started again after /stop, until /clear asks for it', () => {
+    const l = new Loop(fresh({ direction: undefined })).deliver().send({ type: 'ended', role: 'main', end: { kind: 'stopped' } });
+    expect(l.step()).toEqual({ do: 'wait', why: 'draft' });
+    l.send({ type: 'clear', atOnce: true });
+    expect(l.step()).toMatchObject({ do: 'send', kind: 'draft' });
+  });
+
+  it('is given up aloud when the main agent never hands one in', () => {
+    const l = new Loop(fresh({ direction: '' }));
+    for (let i = 0; i < 4; i++) l.deliver().send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'I would rather talk about it.' });
+    expect(l.it.turn).toBeUndefined();
+    expect(l.say).toEqual([{ kind: 'draftFailed', note: 'I would rather talk about it.' }]);
+  });
+
   it('does not write over a page the person has worked on', () => {
     const l = new Loop(fresh()).send({ type: 'handIn', hand: { kind: 'ask', question: 'better?', options: [], direction: 'Mine.' } });
     expect(l.it.direction.text).toBe('Make the queue easy to follow.');
@@ -730,10 +872,10 @@ describe('what is handed in', () => {
 
   it('finds the block an agent without the command ends its reply with', () => {
     const body = 'what: a\nevidence:\n```\nlog\n```\ndone: c\nverify: d';
-    expect(handInBlock(`Here it is.\n\n\`\`\`iterate next\n${body}\n\`\`\`\n`)).toEqual({ words: ['next'], body });
-    expect(handInBlock('~~~ fleetherd iterate verdict pass\nfine\n~~~')).toEqual({ words: ['verdict', 'pass'], body: 'fine' });
-    expect(handInBlock('```iterate\nnone\nlooked around\n```')).toEqual({ words: ['none'], body: 'looked around' });
-    expect(handInBlock('```iterate next\nwhat: first\n```\nno, this:\n```iterate none\nnothing')).toEqual({ words: ['none'], body: 'nothing' });
+    expect(handInBlock(`Here it is.\n\n\`\`\`iterate next\n${body}\n\`\`\`\n`)).toEqual({ words: ['next'], body, closed: true });
+    expect(handInBlock('~~~ fleetherd iterate verdict pass\nfine\n~~~')).toMatchObject({ words: ['verdict', 'pass'], body: 'fine' });
+    expect(handInBlock('```iterate\nnone\nlooked around\n```')).toMatchObject({ words: ['none'], body: 'looked around' });
+    expect(handInBlock('```iterate next\nwhat: first\n```\nno, this:\n```iterate none\nnothing')).toEqual({ words: ['none'], body: 'nothing', closed: false });
     expect(handInBlock('I would iterate on it.\n```sh\nfleetherd iterate next\n```')).toBeUndefined();
   });
 
@@ -774,6 +916,7 @@ describe('the texts', () => {
   it('leave no placeholder unfilled and no dictionary entry behind, in either language', () => {
     const l = running().finish().picks({ kind: 'ask', question: 'q', options: [] }).send({ type: 'go' }).picks().prepared().commits();
     l.send({ type: 'said', role: 'main', text: 'faster' });
+    l.it.shelf = Array.from({ length: ITERATE.shelf }, () => l.it.shelf[0]!);
     const all: Array<Parameters<typeof messageFor>[1]> = [
       ...(['draft', 'opening', 'busy', 'nudge', 'result', 'page', 'beforeClear'] as const).map((kind) => ({ role: 'main' as const, kind })),
       ...(['opening', 'nudge', 'redo', 'conflict', 'broken'] as const).map((kind) => ({ role: 'worker' as const, kind })),

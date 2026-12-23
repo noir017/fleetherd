@@ -18,8 +18,10 @@ export type Role = (typeof ROLES)[number];
 const MINUTE = 60_000;
 
 export const ITERATE = {
-  /** Finished jobs waiting for the person before no new one is started. */
+  /** Finished jobs waiting for the person from which on only documentation is picked, since that lands by itself. */
   shelf: 20,
+  /** Finished jobs waiting for the person at which the iteration pauses. */
+  shelfMax: 25,
   /** Times a job may be sent back (by its check, or by the project's own checks) before it is dropped. */
   sentBack: 2,
   conflicts: 2,
@@ -124,7 +126,7 @@ export interface IterateSettings {
   setup?: string;
 }
 
-export const DEFAULT_ITERATE_SETTINGS: IterateSettings = { merge: 'docs', quotaFloor: 10, cardAt: '09:00', checks: [] };
+export const DEFAULT_ITERATE_SETTINGS: IterateSettings = { merge: 'docs', quotaFloor: 30, cardAt: '09:00', checks: [] };
 
 export interface EvidenceFile {
   /** Under the iteration's evidence directory on the gateway: `<job>/<check>/<name>`. */
@@ -169,6 +171,8 @@ export interface IterateItem {
   rechecks: number;
   /** What the worker is told next, or why the person cannot have it yet. */
   note?: string;
+  /** Why it was last sent back: its next check starts from a clean conversation and looks there too. */
+  redo?: string;
   /** Checks of the project that failed on the merged result and had failed before the change too. */
   oldFailures?: string[];
   /** The person took it: it lands once it can, without asking again. */
@@ -248,6 +252,8 @@ export interface IterateTurn {
   /** What a reminder quotes: a refusal, the files left uncommitted, why the last turn broke off. */
   note?: string;
   sent: boolean;
+  /** When it went out: a reply from before then answers something else. */
+  at?: number;
   nudges: number;
 }
 
@@ -299,7 +305,7 @@ export interface Iteration {
   askSeq: number;
   nones: number;
   troubles: number;
-  /** The project's latest commit when it was last looked at. */
+  /** The project's latest commit when it was last looked at: only `main` and a landing move it, never back. */
   mainSha?: string;
   /** The day (`YYYY-MM-DD`) the last results card was for, and when it was posted. */
   card?: { day: string; at: number };
@@ -333,7 +339,7 @@ export function newIteration(input: NewIteration, now: number): Iteration {
     platform: input.platform,
     topics: {},
     roles: { main: input.roles?.main ?? follow, worker: input.roles?.worker ?? follow, reviewer: input.roles?.reviewer ?? follow },
-    settings: { ...DEFAULT_ITERATE_SETTINGS, ...input.settings },
+    settings: settingsWith(DEFAULT_ITERATE_SETTINGS, input.settings),
     status: 'draft',
     direction: { text: input.direction?.trim() ?? '', version: 1, at: now, by: 'person' },
     round: { n: 0, at: now },
@@ -354,6 +360,12 @@ export function newIteration(input: NewIteration, now: number): Iteration {
   };
 }
 
+/** An emptied setup command is none at all, and a blank line is no check. */
+function settingsWith(now: IterateSettings, change: Partial<IterateSettings> = {}): IterateSettings {
+  const { setup, checks, ...rest } = { ...now, ...change };
+  return { ...rest, checks: checks.map((c) => c.trim()).filter(Boolean), ...(setup?.trim() ? { setup: setup.trim() } : {}) };
+}
+
 /** The phases in which the main agent is the one at work, or nobody is. */
 export function mainPhase(it: Iteration): boolean {
   return it.phase === 'choose' || it.phase === 'wrap' || it.phase === 'rest';
@@ -362,6 +374,11 @@ export function mainPhase(it: Iteration): boolean {
 /** Jobs that wait for the person. */
 export function waitingItems(it: Iteration): IterateItem[] {
   return it.shelf.filter((i) => i.shelf === 'waiting' || i.shelf === 'blocked');
+}
+
+/** The shelf is full and there is still work that does not end up on it: only that is picked. */
+function onlyDocs(it: Iteration): boolean {
+  return it.settings.merge === 'docs' && waitingItems(it).length >= ITERATE.shelf;
 }
 
 // ───────────────────────────── events ─────────────────────────────
@@ -420,7 +437,9 @@ export type IterateEvent =
     }
   // The gateway's own.
   | { type: 'opened'; topics: Partial<Record<Role, ConversationAddress>> }
-  | { type: 'sent'; gen: number; clear?: true }
+  /** The conversation of an agent that owes an answer was cleared by hand: it no longer knows what it was told. */
+  | { type: 'forgot'; role: 'worker' | 'reviewer' }
+  | { type: 'sent'; gen: number; at?: number; clear?: true }
   | { type: 'next'; gen: number }
   | { type: 'prepared'; gen: number; base: string }
   | { type: 'merged'; n: number; gen?: number; result: MergeResult }
@@ -431,7 +450,11 @@ export type IterateEvent =
   | { type: 'carded'; day: string };
 
 /** What the topic is told, in words made by `sayText`. */
-export type Say = { kind: 'ask'; ask: IterateAsk } | { kind: 'paused'; why: PauseWhy; note?: string; count?: number };
+export type Say =
+  | { kind: 'ask'; ask: IterateAsk }
+  | { kind: 'paused'; why: PauseWhy; note?: string; count?: number }
+  /** Nobody is waited for any more: the person writes the direction, or asks again. */
+  | { kind: 'draftFailed'; note: string };
 
 export interface Reduced {
   it: Iteration;
@@ -515,7 +538,7 @@ const ON: Handlers = {
   },
   settings: (d, ev) => {
     if (ev.name) d.it.name = ev.name;
-    d.it.settings = { ...d.it.settings, ...ev.settings };
+    d.it.settings = settingsWith(d.it.settings, ev.settings);
     d.it.roles = { ...d.it.roles, ...ev.roles };
   },
   said: (d, ev) => {
@@ -535,7 +558,15 @@ const ON: Handlers = {
     // The clearing runs beside a job, whose own steps move `gen`.
     if (ev.clear) {
       if (d.it.clear) d.it.clear.sent = true;
-    } else if (ev.gen === d.it.gen && d.it.turn) d.it.turn.sent = true;
+    } else if (ev.gen === d.it.gen && d.it.turn) {
+      d.it.turn = { ...d.it.turn, sent: true, at: ev.at ?? d.now };
+    }
+  },
+  forgot: (d, ev) => {
+    const turn = d.it.turn;
+    if (turn?.role !== ev.role || !turn.sent) return;
+    d.it.turn = resend(turn);
+    d.it.gen += 1;
   },
   next: (d, ev) => {
     if (ev.gen === d.it.gen && d.it.phase === 'rest') newRound(d);
@@ -544,14 +575,18 @@ const ON: Handlers = {
     const item = d.it.item;
     if (ev.gen !== d.it.gen || !item) return;
     item.base = ev.base;
-    d.it.mainSha = ev.base;
     enter(d, 'work', turnFor('worker', item.rework ?? 'opening'));
   },
   merged: (d, ev) => {
     const item = d.it.item;
     if (item?.n === ev.n && d.it.phase === 'merge' && ev.gen === d.it.gen) return mergedNow(d, item, ev.result);
     const shelved = d.it.shelf.find((i) => i.n === ev.n && i.shelf === 'accepted');
-    if (shelved) mergedLater(d, shelved, ev.result);
+    if (shelved) return mergedLater(d, shelved, ev.result);
+    // Called off in the moment between the push and its answer: it is in all the same, and the log has to say so.
+    const rec = d.it.recent.find((r) => r.key === String(ev.n));
+    if (ev.result.kind !== 'landed' || !rec || rec.outcome === 'landed') return;
+    log(d, { ...rec, at: d.now, outcome: 'landed', landed: ev.result.sha });
+    d.it.mainSha = ev.result.sha;
   },
   trouble: (d, ev) => {
     // Not worth a retry: the next round's opening clears the main agent anyway.
@@ -559,7 +594,8 @@ const ON: Handlers = {
     else if (ev.gen === d.it.gen) troubled(d, ev.note, ev.limit === true);
   },
   problem: (d, ev) => {
-    if (d.it.status === 'running') pause(d, ev.why, ev.note);
+    // Paused already, the person still has to hear of commits that went around it: they are reported once.
+    if (d.it.status === 'running' || (d.it.status === 'paused' && ev.why === 'foreign')) pause(d, ev.why, ev.note);
   },
   main: (d, ev) => {
     d.it.mainSha = ev.sha;
@@ -634,8 +670,8 @@ function settle(d: Draft): void {
   const { it } = d;
   const waiting = waitingItems(it).length;
   if (it.status === 'running' && it.troubles >= ITERATE.troubles) pause(d, 'errors', undefined, it.troubles);
-  if (it.status === 'running' && waiting >= ITERATE.shelf && mainPhase(it)) pause(d, 'shelf', undefined, waiting);
-  else if (it.status === 'paused' && it.pause?.why === 'shelf' && waiting < ITERATE.shelf) resume(d);
+  if (it.status === 'running' && waiting >= ITERATE.shelfMax && mainPhase(it)) pause(d, 'shelf', undefined, waiting);
+  else if (it.status === 'paused' && it.pause?.why === 'shelf' && waiting < ITERATE.shelfMax) resume(d);
 }
 
 // ── What is handed in ──
@@ -694,33 +730,70 @@ function ended(d: Draft, ev: Ended): void {
   if (ev.role === 'main' && it.clear?.sent) return clearedEnded(d);
   const turn = it.turn;
   const mine = turn?.sent === true && turn.role === ev.role;
-  if (mine && ev.end.kind === 'stopped') return stopped(d, turn);
-  if (mine && ev.end.kind === 'failed') return troubled(d, ev.end.note, ev.end.limit === true);
-  if (it.status === 'draft') return mine ? draftEnded(d, turn, ev.refused) : undefined;
+  if (mine && brokeOff(d, ev, turn)) return;
+  if (it.status === 'draft') return mine ? draftEnded(d, ev, turn) : undefined;
   if (ev.role === 'main') return mainEnded(d, ev, mine);
   if (!mine || !it.item) return;
   if (ev.role === 'worker') workerEnded(d, ev, turn, it.item);
   else reviewerEnded(d, ev, turn, it.item);
 }
 
+/** Whether the turn owed was cut short, and with that everything there is to do about its end. */
+function brokeOff(d: Draft, ev: Ended, turn: IterateTurn): boolean {
+  if (ev.end.kind === 'stopped') {
+    stopped(d, turn);
+    return true;
+  }
+  // What was handed in stands, whatever became of the words after it.
+  if (ev.end.kind === 'done' || handedIn(d.it, ev.role)) return false;
+  // A turn can hang on something it left running, long after the work itself was committed: its check decides.
+  if (ev.role === 'worker' && !ev.end.limit && spentRetries(d.it) && committed(d.it, ev) && !ev.dirty?.length) return false;
+  troubled(d, ev.end.note, ev.end.limit === true);
+  return true;
+}
+
+const spentRetries = (it: Iteration): boolean => it.fails >= ITERATE.retryMs.length;
+
+/** The worker's copy is past where this turn began. */
+export const committed = (it: Iteration, ev: { head?: string }): boolean => ev.head !== undefined && ev.head !== it.item?.base && ev.head !== it.item?.commit;
+
+/** What was due from it is on record. Never for the worker: what it committed before its turn broke off may be half of the job. */
+export function handedIn(it: Iteration, role: Role): boolean {
+  if (role === 'main') return mainPhase(it) && it.round.result !== undefined;
+  return role === 'reviewer' && it.item?.verdict !== undefined && it.item.verdict.commit === it.item.commit;
+}
+
 function clearedEnded(d: Draft): void {
   const state = d.it.clear?.state;
   delete d.it.clear;
   if (state !== 'page') return;
+  // Picked in that same turn: the round goes on with it, and is not opened again over it.
+  const result = d.it.round.result;
+  if (result && mainPhase(d.it)) {
+    delete d.it.round.result;
+    picked(d, result, true);
+    if (mainPhase(d.it)) return;
+  }
   if (mainPhase(d.it)) reopen(d);
   else d.it.clear = { state: 'open', sent: false };
 }
 
 /** Somebody stopped the turn: the loop does not start it again behind their back. */
 function stopped(d: Draft, turn: IterateTurn): void {
-  d.it.turn = again(d.it, turn, '/stop');
   d.it.gen += 1;
+  // A draft has no pause: its next one is asked for with /clear.
+  if (d.it.status === 'draft') {
+    delete d.it.turn;
+    return;
+  }
+  d.it.turn = again(d.it, turn, '/stop');
   if (d.it.status === 'running') pause(d, 'stopped');
 }
 
-function draftEnded(d: Draft, turn: IterateTurn, refused: string | undefined): void {
-  if (d.it.direction.text || turn.nudges >= ITERATE.nudges.main) delete d.it.turn;
-  else remind(d, turn, 'result', refused);
+function draftEnded(d: Draft, ev: Ended, turn: IterateTurn): void {
+  if (d.it.direction.text) delete d.it.turn;
+  else if (turn.nudges >= ITERATE.nudges.main) giveUp(d, ev.reply?.trim() || 'nothing was handed in');
+  else remind(d, turn, 'result', ev.refused);
 }
 
 function mainEnded(d: Draft, ev: Ended, mine: boolean): void {
@@ -781,12 +854,12 @@ function picked(d: Draft, result: NonNullable<Iteration['round']['result']>, pag
 
 function workerEnded(d: Draft, ev: Ended, turn: IterateTurn, item: IterateItem): void {
   if (ev.head === undefined) return troubled(d, 'the working copy could not be read', false);
-  if (ev.head === item.base || ev.head === item.commit) {
+  if (!committed(d.it, ev)) {
     if (turn.nudges >= ITERATE.nudges.worker) return drop(d, 'empty', ev.reply);
     return remind(d, turn, 'commit');
   }
   // Reminded once: what is still lying about then is not part of the commit under check.
-  if (ev.dirty?.length && turn.nudge !== 'dirty') return remind(d, turn, 'dirty', ev.dirty.slice(0, 20).join('\n'));
+  if (ev.dirty?.length && turn.nudge !== 'dirty' && turn.nudges < ITERATE.nudges.worker) return remind(d, turn, 'dirty', ev.dirty.slice(0, 20).join('\n'));
   toCheck(d, item, ev.head, ev.files);
 }
 
@@ -803,7 +876,7 @@ function toCheck(d: Draft, item: IterateItem, commit: string, files: string[] | 
 function reviewerEnded(d: Draft, ev: Ended, turn: IterateTurn, item: IterateItem): void {
   if (ev.head !== undefined && ev.head !== item.commit) return checkAgain(d, item, ev.head, ev.files);
   const v = item.verdict?.commit === item.commit ? item.verdict : undefined;
-  if (!v) return remind(d, turn, 'verdict', ev.refused);
+  if (!v) return remind(d, turn, 'verdict', ev.refused, ev.reply);
   if (v.verdict === 'drop') return drop(d, 'rejected', v.reason);
   if (v.verdict === 'redo') return sendBack(d, item, 'redo', v.reason);
   if (v.evidence.length > 0) return enter(d, 'merge');
@@ -822,19 +895,25 @@ function sendBack(d: Draft, item: IterateItem, kind: 'redo' | 'broken', note: st
   if (item.sentBack >= ITERATE.sentBack) return drop(d, 'rejected', note);
   item.sentBack += 1;
   item.note = clip(note, ITERATE.noteChars);
+  item.redo = item.note;
   enter(d, 'work', turnFor('worker', kind));
 }
 
-/** A reminder in the same conversation; past the last one, trouble. */
-function remind(d: Draft, turn: IterateTurn, why: NudgeWhy, note?: string): void {
-  if (turn.nudges >= ITERATE.nudges[turn.role]) return troubled(d, 'nothing was handed in', false);
+/** A reminder in the same conversation; past the last one, trouble, with what it said instead of handing in. */
+function remind(d: Draft, turn: IterateTurn, why: NudgeWhy, note?: string, said?: string): void {
+  if (turn.nudges >= ITERATE.nudges[turn.role]) return troubled(d, said?.trim() || 'nothing was handed in', false);
   d.it.turn = turnFor(turn.role, 'nudge', { nudge: why, nudges: turn.nudges + 1, ...(note ? { note } : {}) });
   d.it.gen += 1;
 }
 
+function resend(turn: IterateTurn): IterateTurn {
+  const { at: _at, ...rest } = turn;
+  return { ...rest, sent: false };
+}
+
 /** The turn to send when the last one broke off: the worker goes on, the others begin again. */
 function again(it: Iteration, turn: IterateTurn, note: string): IterateTurn {
-  if (!turn.sent || turn.kind === 'draft') return { ...turn, sent: false };
+  if (!turn.sent || turn.kind === 'draft') return resend(turn);
   if (turn.role === 'worker') return turnFor('worker', 'nudge', { nudge: 'broke', note, nudges: turn.nudges });
   if (it.phase === 'wrap') return turnFor('main', turn.kind === 'page' ? 'page' : 'result');
   return turnFor(turn.role, 'opening');
@@ -843,7 +922,7 @@ function again(it: Iteration, turn: IterateTurn, note: string): IterateTurn {
 /** A step failed. It is tried again after a wait, and given up after the last. */
 function troubled(d: Draft, note: string, limit: boolean): void {
   const { it } = d;
-  if (!limit && it.fails >= ITERATE.retryMs.length) return giveUp(d, note);
+  if (!limit && spentRetries(it)) return giveUp(d, note);
   it.notBefore = d.now + (limit ? ITERATE.limitMs : ITERATE.retryMs[it.fails]!);
   if (!limit) it.fails += 1;
   if (it.turn) it.turn = again(it, it.turn, note);
@@ -854,6 +933,7 @@ function giveUp(d: Draft, note: string): void {
   const { it } = d;
   if (it.status === 'draft') {
     delete it.turn;
+    d.say.push({ kind: 'draftFailed', note: clip(note, ITERATE.noteChars) });
     return;
   }
   if (it.item) return drop(d, 'trouble', note);
@@ -1071,7 +1151,9 @@ function restStep(it: Iteration, facts: Facts, now: number): Step {
 
 /** Until when a role waits for its agent's quota: undefined when every pool it spends from has more than `floor` percent left. */
 export function quotaHold(pools: readonly QuotaPool[], floor: number, now: number): number | undefined {
-  const spent = pools.filter((p) => p.active !== false && p.remaining * 100 < floor);
+  // Only a turn reads a quota again, so an old reading that names no reset must not hold the turn that would.
+  const known = (p: QuotaPool): boolean => p.resetsAt !== undefined || p.readAt === undefined || now - p.readAt < ITERATE.quotaRecheckMs;
+  const spent = pools.filter((p) => p.active !== false && p.remaining * 100 < floor && known(p));
   if (floor <= 0 || spent.length === 0) return undefined;
   return Math.max(...spent.map((p) => (p.resetsAt !== undefined && p.resetsAt > now ? p.resetsAt : now + ITERATE.quotaRecheckMs)));
 }
@@ -1223,14 +1305,14 @@ function fieldStart(line: string, names: readonly Field[], seen: Partial<Record<
  * The hand-in at the end of a reply, for an agent that cannot run commands: the last block opened
  * with `iterate`, closed by the last bare fence at least as long, so a value may hold blocks itself.
  */
-export function handInBlock(reply: string): { words: string[]; body: string } | undefined {
+export function handInBlock(reply: string): { words: string[]; body: string; closed: boolean } | undefined {
   const lines = reply.replace(/\r/g, '').split('\n');
   const opens = /^\s*(`{3,}|~{3,})\s*(?:fleetherd\s+)?iterate\b[ \t]*(.*)$/i;
   let start = -1;
   for (let i = 0; i < lines.length; i++) if (opens.test(lines[i]!)) start = i;
   if (start < 0) return undefined;
   const [, fence = '', info = ''] = opens.exec(lines[start]!)!;
-  let end = lines.length;
+  let end: number | undefined;
   for (let i = start + 1; i < lines.length; i++) {
     const l = lines[i]!.trim();
     if (l.length >= fence.length && l === fence[0]!.repeat(l.length)) end = i;
@@ -1242,7 +1324,7 @@ export function handInBlock(reply: string): { words: string[]; body: string } | 
     words = (body[at] ?? '').trim().split(/\s+/).filter(Boolean);
     body = body.slice(at + 1);
   }
-  return { words, body: body.join('\n').trim() };
+  return { words, body: body.join('\n').trim(), closed: end !== undefined };
 }
 
 /** Why `role` may not hand this in now, or undefined. Checked for the command and the block alike. */
@@ -1373,6 +1455,7 @@ function openingMessage(it: Iteration, busy: boolean, t: Say1): string {
     ),
     section(t('main.records'), it.recent.map((r) => recordLine(r, t)).join('\n') || t('main.recordsEmpty')),
     shelf ? section(t('main.shelf'), shelf) : '',
+    onlyDocs(it) ? section(t('main.shelfFullTitle'), t('main.shelfFull', { count: waitingItems(it).length })) : '',
     asks ? section(t('main.asks'), asks) : '',
     now,
   ]);
@@ -1413,7 +1496,7 @@ function workerNudge(why: NudgeWhy | undefined): 'commit' | 'dirty' | 'broke' {
 function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t: Say1): string {
   const item = it.item;
   if (!item?.commit) throw new Error('no commit to check');
-  const handIn = t('reviewer.handIn', { checkDir: ctx.checkDir, commit: item.commit, base: item.base ?? '' });
+  const handIn = t('reviewer.handIn');
   if (kind === 'nudge') {
     return joined([it.turn?.nudge === 'evidence' ? t('reviewer.evidence') : t('reviewer.verdict'), it.turn?.note ?? '', handIn]);
   }
@@ -1423,6 +1506,11 @@ function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, 
     change: joined([`${item.base ?? ''}..${item.commit}`, ctx.change ?? '']),
     verify: item.verify,
     rules: ctx.rules.join(', ') || t('reviewer.noRules'),
+    checkDir: ctx.checkDir,
+    base: item.base ?? '',
+    // Named after the iteration and the job: a browser command shared by the machine keeps sessions by name.
+    session: `it-${it.id}-${item.n}`,
+    previous: item.redo ? t('reviewer.previous', { note: item.redo }) : '',
   });
   return joined([body, handIn]);
 }
@@ -1447,6 +1535,7 @@ export function sayText(it: Iteration, say: Say, locale: Locale): string {
       question: joined([say.ask.question, say.ask.options.map((o) => `- ${o}`).join('\n')]),
     });
   }
+  if (say.kind === 'draftFailed') return tIterate(locale, 'say.draftFailed', { note: say.note });
   const why = tIterate(locale, `pause.${say.why}`, { count: say.count ?? 0, main: it.project.branch });
   return tIterate(locale, 'say.paused', { why, note: say.note ? `\n\n${say.note}` : '' });
 }
