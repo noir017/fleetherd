@@ -770,7 +770,8 @@ export class WebRoom {
     parent?: string,
     opts: { scheduled?: boolean; task?: string; forkOf?: string; forkTurn?: number } = {}
   ): Topic {
-    if (this.topics.full()) this.makeRoom();
+    // More than one when the ceiling came down: the config's, or the one a repaired list goes back to.
+    while (this.topics.full()) this.makeRoom();
     const topic = this.topics.create(title, parent, opts);
     this.announceTopics();
     this.notifyRoomListeners('topic', { action: 'created', topicId: topic.id, topic });
@@ -3032,7 +3033,8 @@ export class WebRoom {
     for (const k of kept) {
       // The store never hands one over twice; a second entry is not a reason to delete a file.
       if (this.downloads.has(k.token)) continue;
-      if (!shown.has(k.token)) {
+      // Not while the topic list is incomplete: the message showing it may be in a transcript nothing named.
+      if (this.topics.complete && !shown.has(k.token)) {
         this.uploads?.discard(k.path);
         unshown += 1;
         continue;
@@ -3107,7 +3109,8 @@ export class WebRoom {
    *
    * Called once, before anyone can attach. A kept topic the store no longer has — evicted, deleted
    * or swept by a run that failed to remove its file — is dropped: nothing will write it again, and
-   * nothing should read it.
+   * nothing should read it. Unless the list itself was not read whole (`TopicStore.complete`): then a
+   * missing row says nothing, and every kept topic is put back in the list instead.
    *
    * Restored messages keep their ids and their run (`g`), which is what lets the page match them to
    * what its own cache already holds — and add what it never received, which is the point (see
@@ -3119,9 +3122,11 @@ export class WebRoom {
   useTranscripts(store: TranscriptStore): void {
     this.transcripts = store;
     let top = this.seqId;
-    for (const [topicId, kept] of store.load()) {
+    const loaded = store.load();
+    if (!this.topics.complete) this.restoreTopics(loaded);
+    for (const [topicId, kept] of loaded) {
       if (!this.topics.has(topicId)) {
-        store.drop(topicId);
+        if (this.topics.complete) store.drop(topicId);
         continue;
       }
       const room = this.roomOf(topicId);
@@ -3135,6 +3140,21 @@ export class WebRoom {
       room.msgCount = room.stored.size;
     }
     this.seqId = top;
+  }
+
+  /** Rows for the kept topics the list lost, named from what was said in them — the person's words first. */
+  private restoreTopics(loaded: ReadonlyMap<string, Kept[]>): void {
+    if (loaded.size === 0) return;
+    const added = this.topics.restore(
+      [...loaded].map(([id, kept]) => ({
+        id,
+        lastAt: kept.reduce((at, k) => Math.max(at, k.msg.at), 0),
+        said: [...kept.filter((k) => k.msg.own), ...kept.filter((k) => !k.msg.own)].map((k) => k.text),
+      }))
+    );
+    if (added > 0) {
+      console.warn(`[webui] "${this.instance.id}": put ${added} topic(s) back in the list from their transcripts, without their stars, parents or full titles`);
+    }
   }
 
   /** Note that a topic's ring changed; it is written within `KEEP_MS`. */

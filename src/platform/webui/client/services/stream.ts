@@ -137,6 +137,8 @@ export interface StreamClient extends Disposable {
   getLastEventId(topicId?: string): string;
   setLastEventId(id: string, topicId?: string): void;
   clearLastEventId(topicId?: string): void;
+  /** Where this stream stood in a topic just before the event being handled: the one it delivered last, or the point it was opened from. */
+  eventBefore(topicId: string): string;
   getTopicsVersion(): number;
   setTopicsVersion(tv: number): void;
   isParked(): boolean;
@@ -184,6 +186,8 @@ class StreamClientImpl implements StreamClient {
   private _hiddenAt = 0;
   private _lastEv = '';
   private readonly _lastByTopic = new Map<string, string>();
+  /** Per topic, the last event the stream now open delivered and the one before it; `_lastByTopic` also moves for reasons of the page's. */
+  private readonly _heard = new Map<string, { at: string; before: string }>();
   private _lastActivityAt = 0;
   private _docRef: Document | undefined = typeof document !== 'undefined' ? document : undefined;
 
@@ -322,7 +326,10 @@ class StreamClientImpl implements StreamClient {
   private _handleMessage(es: EventSourceLike, e: MessageEvent): void {
     if (es === this._stream) {
       this._lastActivityAt = this._now();
-      if (e.lastEventId) this.setLastEventId(e.lastEventId);
+      if (e.lastEventId) {
+        this._hear(e.lastEventId);
+        this.setLastEventId(e.lastEventId);
+      }
     }
     let parsed: StreamEventPayload | undefined;
     try {
@@ -341,6 +348,13 @@ class StreamClientImpl implements StreamClient {
     this._onEvent.fire(parsed);
   }
 
+  private _hear(id: string): void {
+    const topic = id.slice(0, Math.max(0, id.indexOf('.')));
+    const at = this._heard.get(topic)?.at ?? '';
+    // An event with no id of its own arrives under the last one again.
+    if (id !== at) this._heard.set(topic, { at: id, before: at });
+  }
+
   connect(resume = false, quiet = false): void {
     this._open(resume, quiet, false);
   }
@@ -357,6 +371,8 @@ class StreamClientImpl implements StreamClient {
     if (!silent) this._deps.onBeforeConnect?.();
     const es = this._createES(this._eventsUrl(resume));
     this._stream = es;
+    this._heard.clear();
+    for (const [topic, at] of this._lastByTopic) this._heard.set(topic, { at, before: '' });
     // Unsaid only while nothing goes wrong: once the page has been told of a failure, it is told the stream is back.
     let unsaid = silent;
 
@@ -516,6 +532,10 @@ class StreamClientImpl implements StreamClient {
     }
     this._lastEv = '';
     this._lastByTopic.clear();
+  }
+
+  eventBefore(topicId: string): string {
+    return this._heard.get(topicId)?.before ?? '';
   }
 
   getTopicsVersion(): number {

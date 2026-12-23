@@ -717,6 +717,166 @@ describe('webui adapter: where a topic keeps its transcript', () => {
   });
 });
 
+describe('webui adapter: a topic list that cannot be read', () => {
+  const STARRED = 'aaaaaaa1';
+  const QUIET = 'aaaaaaa2';
+  const TORN = 'aaaaaaa3';
+  const listFile = (): string => path.join(dir, 'webui-topics-webui.json');
+  const list = (): Record<string, { title: string; lastAt: number; starred?: boolean }> =>
+    JSON.parse(fs.readFileSync(listFile(), 'utf8')) as ReturnType<typeof list>;
+  /** Every transcript and upload on disk, with its bytes. */
+  const kept = (): Record<string, string> =>
+    Object.fromEntries(
+      ['webui-transcripts-webui', 'webui-uploads-webui'].flatMap((d) =>
+        fs.readdirSync(path.join(dir, d)).map((name) => [`${d}/${name}`, fs.readFileSync(path.join(dir, d, name), 'utf8')])
+      )
+    );
+  /** Uploads are discarded without waiting: give a delete that should not happen the time to. */
+  const settled = (): Promise<void> => new Promise((r) => setTimeout(r, 30));
+  const copies = (): string[] => fs.readdirSync(dir).filter((n) => n.startsWith('webui-topics-webui.json.damaged-'));
+
+  let logged = '';
+  let good = '';
+  beforeEach(() => {
+    logged = '';
+    for (const level of ['log', 'warn', 'error'] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void (logged += `${args.join(' ')}\n`));
+    }
+    const transcripts = path.join(dir, 'webui-transcripts-webui');
+    const uploads = path.join(dir, 'webui-uploads-webui');
+    const files = [STARRED, QUIET, TORN].map((_, i) => ({
+      token: String(i).repeat(32),
+      file: `${String(i).repeat(8)}-0000-4000-8000-000000000000.png`,
+      name: `shot-${i}.png`,
+      at: Date.now(),
+    }));
+    fs.mkdirSync(uploads, { recursive: true });
+    for (const f of files) fs.writeFileSync(path.join(uploads, f.file), `bytes of ${f.name}`);
+    fs.writeFileSync(path.join(dir, 'webui-downloads-webui.json'), JSON.stringify({ v: 1, files }));
+    const say = (n: number, own: boolean, text: string, at: number): Kept => ({
+      text,
+      msg: { id: `w${n}`, own, html: `<p>${text}</p>`, at, g: 1, buttons: [], reactions: [], file: { name: files[n % 3]!.name, url: `f/${files[n % 3]!.token}` } },
+    });
+    const disk = diskTranscriptStore(transcripts);
+    disk.saveNow(STARRED, [say(3, true, '/agent cc', 9), say(6, true, 'plan the release', 10), say(9, false, 'a plan', 20)]);
+    disk.saveNow(QUIET, [say(4, false, 'a report nobody asked for', 30)]);
+    // One transcript is torn too: the only message showing the third upload is in it.
+    fs.writeFileSync(path.join(transcripts, `${TORN}.json`), '[{"text":"half of i');
+    good = JSON.stringify(
+      {
+        [STARRED]: { title: 'Release plan', lastAt: 20, starred: true },
+        [QUIET]: { title: 'Report', lastAt: 30, parent: STARRED },
+        [TORN]: { title: 'Torn', lastAt: 40 },
+      },
+      null,
+      2
+    );
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const damages: Array<[string, () => void]> = [
+    ['cut short', () => fs.writeFileSync(listFile(), good.slice(0, 90))],
+    ['empty', () => fs.writeFileSync(listFile(), '')],
+    ['null', () => fs.writeFileSync(listFile(), 'null')],
+    ['an array', () => fs.writeFileSync(listFile(), '[]')],
+    ['rows of the wrong type', () => fs.writeFileSync(listFile(), JSON.stringify({ [STARRED]: 'Release plan', [QUIET]: 7, [TORN]: null }))],
+    ['fields of the wrong type', () => fs.writeFileSync(listFile(), JSON.stringify({ [STARRED]: { title: 7, lastAt: 'soon', starred: true } }))],
+    ['something that is not a file', () => fs.mkdirSync(listFile())],
+    ['not readable by the gateway', () => fs.writeFileSync(listFile(), good, { mode: 0o000 })],
+  ];
+
+  it.each(damages)('keeps every transcript and upload when it is %s, sets it aside, and lists the topics again', async (what, damage) => {
+    // Root reads a file of any mode.
+    if (what.startsWith('not readable') && process.getuid?.() === 0) return;
+    damage();
+    const before = kept();
+    expect(Object.keys(before)).toHaveLength(6);
+
+    const first = adapter();
+    await settled();
+    expect(kept()).toEqual(before);
+    expect(copies()).toHaveLength(1);
+    expect(logged).toContain(`could not read the topic list ${listFile()}`);
+    expect(logged).toContain(copies()[0]!);
+    // Named from the person's first words that are not a command, else from what was said to them.
+    expect(list()).toMatchObject({ [STARRED]: { title: 'plan the release', lastAt: 20 }, [QUIET]: { title: 'a report nobody asked for', lastAt: 30 } });
+    const history = await first.fetchHistory!({ channel: CHANNEL, thread: STARRED }, { limit: 10 });
+    expect(history.map((m) => m.content)).toContain('a plan');
+    // And the page goes on working: a new topic, a message in it, and the list saved.
+    const where = await somewhere(first);
+    await first.sendMessage(where, 'after the damage');
+    await first.stop();
+    expect(list()).toHaveProperty(where.thread!);
+
+    // The next start reads a good list, and still removes nothing: the damaged copy is not dealt with.
+    const second = adapter();
+    await second.stop();
+    await settled();
+    expect(kept()).toMatchObject(before);
+    expect(copies()).toHaveLength(1);
+  });
+
+  it('gets the stars and names back when the repaired copy is put back, without losing what was opened since', async () => {
+    fs.writeFileSync(listFile(), good, { mode: 0o000 });
+    if (process.getuid?.() === 0) return;
+    const first = adapter();
+    const where = await somewhere(first);
+    await first.sendMessage(where, 'after the damage');
+    await first.stop();
+    const before = kept();
+
+    // docs/web-ui.md, "If the topic list cannot be read": copied back, the damaged copy left in place.
+    const copy = path.join(dir, copies()[0]!);
+    fs.chmodSync(copy, 0o600);
+    fs.copyFileSync(copy, listFile());
+    const second = adapter();
+    await second.stop();
+    expect(list()).toMatchObject({ [STARRED]: { title: 'Release plan', starred: true }, [QUIET]: { title: 'Report', parent: STARRED } });
+    expect(list()).toHaveProperty(where.thread!);
+    await settled();
+    expect(kept()).toEqual(before);
+
+    // The copy removed, an upload no message shows is cleared away at start again.
+    fs.rmSync(copy);
+    await adapter().stop();
+    await settled();
+    expect(Object.keys(before).filter((f) => !(f in kept()))).toEqual(['webui-uploads-webui/22222222-0000-4000-8000-000000000000.png']);
+  });
+
+  it('puts topics back from their transcripts when the list is not there at all', async () => {
+    const before = kept();
+    await adapter().stop();
+    await settled();
+    expect(kept()).toEqual(before);
+    expect(Object.keys(list()).sort()).toEqual([STARRED, QUIET]);
+  });
+
+  it('never writes over a list it could neither read nor move', async () => {
+    if (process.getuid?.() === 0) return;
+    fs.writeFileSync(listFile(), 'half a li');
+    const before = kept();
+    const rename = fs.renameSync;
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (from === listFile()) throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' });
+      rename(from, to);
+    });
+    const first = adapter();
+    const where = await somewhere(first);
+    await first.sendMessage(where, 'still talking');
+    await settled();
+    expect(fs.readFileSync(listFile(), 'utf8')).toBe('half a li');
+    expect(kept()).toEqual(before);
+    expect(logged.match(/nor move it aside/g)).toHaveLength(1);
+
+    // Movable again: the next change sets it aside and saves.
+    vi.mocked(fs.renameSync).mockImplementation(rename);
+    await somewhere(first);
+    expect(fs.readFileSync(path.join(dir, copies()[0]!), 'utf8')).toBe('half a li');
+    expect(list()).toHaveProperty(where.thread!);
+    await first.stop();
+  });
+});
+
 describe('webui adapter: files outlive a restart', () => {
   const freePort = (): Promise<number> =>
     new Promise((resolve, reject) => {

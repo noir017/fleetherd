@@ -308,9 +308,55 @@ describe('TopicStore', () => {
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).aaaaaaaa.scheduled).toBe(true);
   });
 
-  it('starts empty on a corrupt file rather than taking the daemon down', () => {
+  it('starts empty on a corrupt file rather than taking the daemon down, and keeps the file', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     fs.writeFileSync(file, 'not json at all');
-    expect(new TopicStore(file).list()).toEqual([]);
+    const store = new TopicStore(file);
+    expect(store.list()).toEqual([]);
+    expect(store.complete).toBe(false);
+    store.create();
+    const [copy, ...more] = fs.readdirSync(path.dirname(file)).filter((n) => n.includes('.damaged-'));
+    expect(more).toEqual([]);
+    expect(fs.readFileSync(path.join(path.dirname(file), copy!), 'utf8')).toBe('not json at all');
+  });
+
+  it('keeps the list it had when a write is cut short by a full disk', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = new TopicStore(file);
+    const kept = store.create('kept');
+    const write = fs.writeFileSync;
+    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((to, data) => {
+      write(to, String(data).slice(0, 20));
+      throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+    });
+    store.create('lost');
+    expect(warn).toHaveBeenCalledWith('[webui] could not save the topic list:', expect.stringContaining('ENOSPC'));
+    expect(new TopicStore(file).list().map((t) => t.id)).toEqual([kept.id]);
+    // Nothing half-written is left beside it, and only the operator reads it.
+    expect(fs.readdirSync(path.dirname(file))).toEqual([path.basename(file)]);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it('gives up no topic at the usual ceiling while a damaged list waits to be repaired', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // A first start is not a damaged one.
+    const first = new TopicStore(file, 10);
+    for (let i = 0; i < 10; i++) first.create();
+    expect(first.full()).toBe(true);
+
+    fs.writeFileSync(file, '{');
+    const store = new TopicStore(file, 10);
+    for (let i = 0; i < 19; i++) store.create();
+    expect(store.full()).toBe(false);
+    store.create();
+    expect(store.full()).toBe(true);
+    // Still so after a restart, until the copy is gone.
+    expect(new TopicStore(file, 11).full()).toBe(false);
+    for (const n of fs.readdirSync(path.dirname(file))) {
+      if (n.includes('.damaged-')) fs.rmSync(path.join(path.dirname(file), n));
+    }
+    expect(new TopicStore(file, 11).full()).toBe(true);
   });
 
   it('drops malformed entries rather than trusting them', () => {

@@ -19,11 +19,13 @@
  * is "which rooms does the page have", and a topic created a second ago with nothing said in
  * it has to be in it. Do not try to merge them.
  *
- * Shape and failure behaviour copied from `daemon/workdir-usage.ts`: write-through, a missing
- * or corrupt file degrades to empty, and it is never worth a crash. The one exception to
- * write-through is `touch`, which is gathered for `TOUCH_WRITE_MS` — see there.
+ * Write-through, by a temporary file and a rename, and never worth a crash: a file that cannot be
+ * read is set aside and the list starts from what the transcripts can give back (`complete`,
+ * `restore`). The one exception to write-through is `touch`, which is gathered for
+ * `TOUCH_WRITE_MS` — see there.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_WEBUI_MAX_TOPICS } from '../../config/platform-schemas.js';
 import type { TopicStage, TurnOutcome } from '../../types.js';
@@ -215,23 +217,79 @@ export class TopicStore {
   /** A touch waiting to be written; see `TOUCH_WRITE_MS`. */
   private touched: NodeJS.Timeout | null = null;
   readonly maxTopics: number;
+  /**
+   * Whether a topic missing from this list is one that was deleted. False when the file was absent or
+   * unreadable at this start, and for as long as a copy an earlier start set aside is still beside it.
+   * While false, nothing on disk may be removed because no topic here names it (`WebRoom.useTranscripts`,
+   * `useDownloads`): one unreadable list used to delete every transcript and upload at the next start.
+   */
+  readonly complete: boolean;
+  /** `complete` is false because a list was there and was lost, not because this is a first start. */
+  private readonly damaged: boolean;
+  /** The file could not be read and could not be set aside either: writing would destroy it, so nothing does. */
+  private unmoved = false;
 
   constructor(
     private readonly file: string,
     maxTopics = MAX_TOPICS
   ) {
     this.maxTopics = maxTopics;
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Record<string, unknown>;
-      for (const [id, value] of Object.entries(raw)) {
-        const topic = toTopic(id, value);
-        if (topic) this.topics.set(id, topic);
-      }
-      this.orphan();
-      this.adoptScheduledRuns();
-    } catch {
-      /* first run or corrupt file: start with no topics, and create() makes the first one */
+    const read = readTopics(this.file);
+    for (const topic of read.topics) this.topics.set(topic.id, topic);
+    const earlier = damagedCopies(this.file);
+    this.damaged = read.damage !== undefined || earlier.length > 0;
+    this.complete = !read.missing && !this.damaged;
+    if (read.damage !== undefined) this.setAside(read.damage);
+    else if (earlier.length > 0) {
+      console.warn(
+        `[webui] ${earlier.join(', ')} is still beside the topic list: until it is removed, no transcript or upload is ` +
+          `cleared away at start (docs/web-ui.md, "If the topic list cannot be read")`
+      );
     }
+    this.orphan();
+    this.adoptScheduledRuns();
+  }
+
+  /** Move the unreadable file out of the way of the next write. False when it is still there. */
+  private setAside(damage: string): boolean {
+    const kept = `${this.file}${DAMAGED}${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    const tried = this.unmoved;
+    try {
+      fs.renameSync(this.file, kept);
+      this.unmoved = false;
+      console.error(
+        `[webui] could not read the topic list ${this.file} (${damage}); kept it as ${kept}. No transcript or upload was ` +
+          `removed. To repair it, see "If the topic list cannot be read" in docs/web-ui.md`
+      );
+    } catch (e) {
+      this.unmoved = true;
+      if (!tried) {
+        console.error(
+          `[webui] could not read the topic list ${this.file} (${damage}), nor move it aside (${e instanceof Error ? e.message : e}); ` +
+            `leaving it as it is, so no change to the topic list is saved. No transcript or upload was removed`
+        );
+      }
+    }
+    return !this.unmoved;
+  }
+
+  /**
+   * Put back a row for each topic whose transcript is on disk and whose row this start did not have
+   * (`complete`). Only the id, the order and a name from the first thing said can be told from a
+   * transcript; the star, the parent and the scheduled mark went with the file. Returns how many.
+   */
+  restore(kept: Iterable<{ id: string; lastAt: number; said: readonly string[] }>): number {
+    let added = 0;
+    for (const { id, lastAt, said } of kept) {
+      if (!TOPIC_ID.test(id)) continue;
+      const held = this.topics.get(id);
+      if (!held) added += 1;
+      // A row whose own fields were unreadable reads as '' and 0 (`toTopic`), and is filled in too.
+      const title = held?.title || said.map(seedTitle).find((t) => t) || '';
+      this.topics.set(id, { ...held, id, title, lastAt: held?.lastAt || lastAt });
+    }
+    this.flush();
+    return added;
   }
 
   /**
@@ -275,9 +333,14 @@ export class TopicStore {
     return this.list()[0] ?? this.create();
   }
 
-  /** Whether `create` would refuse, i.e. whether the caller has to make room first. */
+  /**
+   * Whether `create` would refuse, i.e. whether the caller has to make room first.
+   *
+   * Twice the ceiling while a damaged list is waiting to be repaired: its stars are lost here, so
+   * giving up the oldest topic would delete exactly the ones the operator meant to keep.
+   */
   full(): boolean {
-    return this.topics.size >= this.maxTopics;
+    return this.topics.size >= (this.damaged ? this.maxTopics * 2 : this.maxTopics);
   }
 
   /**
@@ -451,9 +514,9 @@ export class TopicStore {
   seed(id: string, text: string): boolean {
     const topic = this.topics.get(id);
     if (!topic || topic.title) return false;
-    const line = text.replace(/\s+/g, ' ').trim();
-    if (!line || line.startsWith('/')) return false;
-    topic.title = line.length > SEED_CHARS ? `${line.slice(0, SEED_CHARS)}…` : line;
+    const title = seedTitle(text);
+    if (!title) return false;
+    topic.title = title;
     this.flush();
     return true;
   }
@@ -486,6 +549,7 @@ export class TopicStore {
     // Every write is the whole list, so a touch still waiting goes out with this one.
     if (this.touched) clearTimeout(this.touched);
     this.touched = null;
+    if (this.unmoved && !this.setAside('still unreadable')) return;
     const out: Record<string, Omit<Topic, 'id'>> = {};
     for (const [id, t] of this.topics) {
       out[id] = {
@@ -500,10 +564,19 @@ export class TopicStore {
         ...(t.outcome ? { outcome: t.outcome } : {}),
       };
     }
+    const tmp = `${this.file}.tmp`;
     try {
       if (make) fs.mkdirSync(dirOf(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(out, null, 2));
+      // Renamed over once whole: written in place, a full disk or a kill leaves half a list. 0600 like
+      // conversations.json, since titles are taken from what people wrote.
+      fs.writeFileSync(tmp, JSON.stringify(out, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, this.file);
     } catch (e) {
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        /* the next write goes over it */
+      }
       if (!make && (e as NodeJS.ErrnoException).code === 'ENOENT') return;
       // Losing the write costs the topic list on the next restart, which is bad but survivable;
       // throwing here would take down the message that triggered it, which is worse.
@@ -520,6 +593,49 @@ const TASK_ID = /^[a-z0-9]{4,16}$/;
 
 /** A topic id as `create` makes them; a `parent` or `forkOf` in a hand-edited file holding anything else is dropped. */
 const TOPIC_ID = /^[0-9a-f]{8}$/;
+
+/** What a list that could not be read is renamed to, before the time it was. */
+const DAMAGED = '.damaged-';
+
+/** The copies `setAside` left beside `file`. */
+function damagedCopies(file: string): string[] {
+  try {
+    return fs.readdirSync(dirOf(file)).filter((name) => name.startsWith(`${path.basename(file)}${DAMAGED}`));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The rows of the list on disk. `damage` says why some or all of it could not be read — including a
+ * row whose title or time is not one, which is kept with a default but has lost what the file said.
+ */
+function readTopics(file: string): { topics: Topic[]; missing?: true; damage?: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { topics: [], missing: true };
+    return { topics: [], damage: e instanceof Error ? e.message : String(e) };
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { topics: [], damage: 'not a list of topics' };
+  const topics: Topic[] = [];
+  let bad = 0;
+  for (const [id, value] of Object.entries(raw)) {
+    const topic = toTopic(id, value);
+    if (topic) topics.push(topic);
+    const { title, lastAt } = (value ?? {}) as { title?: unknown; lastAt?: unknown };
+    if (!topic || typeof title !== 'string' || typeof lastAt !== 'number') bad += 1;
+  }
+  return { topics, ...(bad > 0 ? { damage: `${bad} of its ${Object.keys(raw).length} rows malformed` } : {}) };
+}
+
+/** The placeholder name a message gives an unnamed topic, or '' when it gives none (`TopicStore.seed`). */
+function seedTitle(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  if (!line || line.startsWith('/')) return '';
+  return line.length > SEED_CHARS ? `${line.slice(0, SEED_CHARS)}…` : line;
+}
 
 function dirOf(file: string): string {
   const at = file.lastIndexOf('/');

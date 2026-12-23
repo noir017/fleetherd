@@ -102,10 +102,8 @@ class ReadsServiceImpl implements ReadsService {
   }
 
   private _visibleTopicIds(): string[] {
-    if (this._deps.getVisibleTopics) {
-      const list = [...new Set(this._deps.getVisibleTopics().filter(Boolean))];
-      if (list.length > 0) return list;
-    }
+    // None is an answer too: every topic may be behind another tab.
+    if (this._deps.getVisibleTopics) return [...new Set(this._deps.getVisibleTopics().filter(Boolean))];
     const active = this._deps.getActiveTopic();
     return active ? [active] : [];
   }

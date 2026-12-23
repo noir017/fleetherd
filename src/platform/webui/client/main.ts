@@ -424,13 +424,16 @@ function scheduleStreamPlan(rt: AppRuntime): void {
 
 function visibleTopicIds(rt: AppRuntime): string[] {
   const out: string[] = [];
+  let laidOut = false;
   for (const group of rt.shell.dock.getGroups()) {
     const panelId = group.activePanelId;
     if (!panelId) continue;
+    laidOut = true;
     const session = rt.state.sessions.get(panelId);
     if (session?.topicId && !out.includes(session.topicId)) out.push(session.topicId);
   }
-  if (out.length === 0 && rt.state.topic) out.push(rt.state.topic);
+  // Before the first panel only: a topic behind a file or a settings tab is not on screen.
+  if (!laidOut && rt.state.topic) out.push(rt.state.topic);
   return out;
 }
 
@@ -2909,15 +2912,19 @@ function reactCached(
   });
 }
 
-/** Where the event just delivered for a topic stands against its copy: next to it, in it, or past a gap. */
+/**
+ * Where the event just delivered for a topic stands against its copy: next to it, in it, or past a gap.
+ *
+ * Next is what the stream delivered right after the copy's point, whatever its number: a replay folds a
+ * message's edits into one event (`mergeReplay`), so numbers skip with nothing missed. Read as a gap,
+ * a skip reopened the stream for the same replay, for ever.
+ */
 function followStep(rt: AppRuntime, topic: string, c: CacheCopy): 'next' | 'seen' | 'gap' {
   const [, run, seq] = rt.streamClient.getLastEventId(topic).split('.');
   const [, copyRun, copySeq] = c.last.split('.');
   if (run === undefined || run !== copyRun) return 'gap';
-  const n = Number(seq);
-  const m = Number(copySeq);
-  if (n <= m) return 'seen';
-  return n === m + 1 ? 'next' : 'gap';
+  if (Number(seq) <= Number(copySeq)) return 'seen';
+  return rt.streamClient.eventBefore(topic) === c.last ? 'next' : 'gap';
 }
 
 /**
