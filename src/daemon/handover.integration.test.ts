@@ -10,7 +10,7 @@ import type { PermissionAnswer } from '../types.js';
 import { remoteHosts, type HandedOverHost } from './remote-hosts.js';
 import { buildTask } from '../core/schedule.js';
 import { ScheduleService } from './schedule-service.js';
-import type { CarriedRun } from './handover.js';
+import { takeHandover, writeHandover, type CarriedRun } from './handover.js';
 import { ScheduleStore } from './schedule-store.js';
 
 /**
@@ -170,6 +170,14 @@ async function turn(session: AgentSession, prompt: string): Promise<string> {
   return c.text();
 }
 
+/** An agent as the next process reads it: apart from the turn's mark (ConversationRegistry.handOver), and through the file. */
+function throughTheFile({ flushed: _flushed, inTurn, ...agent }: HandedOverAgent): HandedOverAgent {
+  const dir = join(home, 'handover');
+  const conversation = { conversationId: 'conv#1', agentId: 'rfake', token: 'tok', agent, ...(inTurn ? { inTurn } : {}) };
+  writeHandover(dir, { v: 1, at: Date.now(), ns: 'ns', hosts: {}, conversations: [conversation] });
+  return takeHandover(dir, 'ns')!.conversations[0]!.agent;
+}
+
 /** Run two turns in a first process and hand the agent over; returns what the next process gets. */
 async function firstProcess(cfg: Config): Promise<{ pid: string; agent: HandedOverAgent; hosts: Record<string, HandedOverHost> }> {
   const first = gateway(cfg);
@@ -182,7 +190,7 @@ async function firstProcess(cfg: Config): Promise<{ pid: string; agent: HandedOv
   expect(agent).toMatchObject({ hostId: 'h' });
   expect(first.peek('conv#1')).toBeUndefined();
   const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
-  return { pid: /pid=(\d+)/.exec(said)![1]!, agent: JSON.parse(JSON.stringify(agent)) as HandedOverAgent, hosts };
+  return { pid: /pid=(\d+)/.exec(said)![1]!, agent: throughTheFile(agent), hosts };
 }
 
 describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
@@ -301,8 +309,7 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     const agent = first.handOver!('conv#1')!;
     expect(agent).toMatchObject({ hostId: 'h', inTurn: true });
     const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
-    const { flushed: _f, ...plain } = agent;
-    return { pid: /pid=(\d+)/.exec(said)![1]!, c1, ended: () => ended, agent: JSON.parse(JSON.stringify(plain)) as HandedOverAgent, hosts };
+    return { pid: /pid=(\d+)/.exec(said)![1]!, c1, ended: () => ended, agent: throughTheFile(agent), hosts };
   }
 
   async function takeOver(cfg: Config, agent: HandedOverAgent, hosts: Record<string, HandedOverHost>, more: Partial<AgentStreamHandlers> = {}) {

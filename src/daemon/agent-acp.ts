@@ -2000,8 +2000,9 @@ function carriageFingerprint(def: AgentDef): string {
  */
 function worthFinishing(def: AgentDef, handed: HandedOverAgent): boolean {
   if (handed.carriage !== carriageFingerprint(def) || def.host !== handed.hostId) return false;
-  const { tasks } = handed.state as unknown as HandedOverAcp;
-  return handed.inTurn === true || tasks.live.length > 0;
+  // The turn's mark beside the state stays with the registry (ConversationRegistry.handOver).
+  const { inTurn, tasks } = handed.state as unknown as HandedOverAcp;
+  return inTurn === true || tasks.live.length > 0;
 }
 
 function emitTurnAnchor(state: TurnState, handlers: AgentStreamHandlers): void {

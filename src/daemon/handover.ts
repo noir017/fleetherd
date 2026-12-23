@@ -159,7 +159,13 @@ const HandoverSchema = z.object({
       conversationId: z.string(),
       agentId: z.string(),
       token: z.string().min(1),
-      agent: z.object({ hostId: z.string(), childId: z.string(), def: z.string(), state: z.record(z.string(), z.unknown()) }),
+      agent: z.object({
+        hostId: z.string(),
+        childId: z.string(),
+        def: z.string(),
+        carriage: z.string().optional(),
+        state: z.record(z.string(), z.unknown()),
+      }),
       inTurn: z.literal(true).optional(),
     })
   ),

@@ -18,6 +18,9 @@ All notable changes to this project are documented here. The format is based on
 - **A subagent set going again shows as running with newer Claude adapters too.** Its row and its card
   kept the ✓ or ✗ of the run before while it worked. They go back to running, and stay the same ones
   after its agent was started again.
+- **An agent whose configuration changed now does finish what it is on when an update comes.** 3.105.0
+  said so, but the new process dropped what it needed to know while reading what the old one left, so
+  the turn and its subagents were still cut off. Updating from 3.105.0 is covered.
 - **Stopping a background task with a newer adapter leaves no stray "Task stopped by user" message.**
   The task's own row already says it was stopped.
 
