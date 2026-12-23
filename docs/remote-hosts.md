@@ -184,7 +184,7 @@ the config.yaml entry and `/reload`.
 | Files it sends you (`send_file`, `fleetherd send-file`) | fetched from the host |
 | Web UI files it fetches (`fleetherd fetch-file`) | written to `~/.fleetherd/attachments/` on the host, or its `-o` path there |
 | `fleetherd …` commands it runs | on the host's `PATH`, carried back to the gateway |
-| A `--bash` task it schedules | on the host |
+| A `--bash` task it schedules | on the host; [never on the gateway's own machine](scheduled-tasks.md) |
 | `/cd`, `/skills` | list the host's directories and skills |
 | The `fleetherd` skill | placed in the harness's skill directory on the host |
 

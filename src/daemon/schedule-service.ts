@@ -188,8 +188,16 @@ export class ScheduleService {
 
   // ─────────────────────────────── the agent's commands ───────────────────────────────
 
-  /** `schedule add`. Throws a sentence the agent can act on when the task is refused. */
-  async add(given: NewTaskInput, caller: ConversationId, target: Destination, asked: { channel: boolean } = { channel: true }): Promise<ScheduleTaskView> {
+  /**
+   * `schedule add`. Throws a sentence the agent can act on when the task is refused. `asked.external`:
+   * a program on the external MCP entrance asked, not the conversation's own agent.
+   */
+  async add(
+    given: NewTaskInput,
+    caller: ConversationId,
+    target: Destination,
+    asked: { channel: boolean; external?: boolean } = { channel: true }
+  ): Promise<ScheduleTaskView> {
     const input = withAddDefaults(this.withMachine(given), asked);
     const platform = this.runningPlatform(target.platform);
     const from = {
@@ -209,7 +217,7 @@ export class ScheduleService {
     if (cwdProblem) throw new Error(cwdProblem);
     const dirProblem = await this.dirOnHostProblem(input.host, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    const added = await this.commitAdd(built.task, caller);
+    const added = await this.commitAdd(built.task, { caller, external: asked.external === true });
     return this.viewOf(added, this.clock.now(), { detail: true, here: caller });
   }
 
@@ -244,7 +252,7 @@ export class ScheduleService {
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(undefined, built.task, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    return await this.commitAdd(built.task, undefined);
+    return await this.commitAdd(built.task, PERSON);
   }
 
   /** What `buildTask` needs for a new task: the registering side, the target, and what it can do. */
@@ -315,12 +323,29 @@ export class ScheduleService {
     }
   }
 
+  /**
+   * Refuse a command on the gateway's own machine to anyone but a person and the agents that run
+   * there (AGENTS.md security invariant 5): it would give an agent on a host, or a program on the
+   * external entrance, a shell beside the gateway's own files. Judged by the machine the finished
+   * task names, so an explicit `--host gateway` and every default that ends there are one case.
+   * `before` is the task an edit starts from: a change that leaves what runs, and where, alone passes.
+   */
+  private assertMayRunOnGateway(after: ScheduleTask, by: ChangedBy, before?: ScheduleTask): void {
+    if (after.run.kind !== 'bash' || after.run.host !== undefined || by.caller === undefined) return;
+    const agent = findAgent(this.config, this.registry.boundAgentOf(by.caller) ?? this.config.routing.default);
+    // An agent the config no longer has is refused too: nothing says it ran here.
+    if (!by.external && agent !== undefined && agent.host === undefined) return;
+    if (before && sameCommand(before.run, after.run)) return;
+    throw new Error(gatewayBashRefusal(agent?.host, Object.keys(this.config.hosts ?? {}), before));
+  }
+
   /** The model check, then the write and the card — the end of both adds. */
-  private async commitAdd(given: ScheduleTask, caller: ConversationId | undefined): Promise<ScheduleTask> {
+  private async commitAdd(given: ScheduleTask, by: ChangedBy): Promise<ScheduleTask> {
     this.assertNotCoordinationTopic(given);
-    const task = await this.withListedModel(given, caller);
+    this.assertMayRunOnGateway(given, by);
+    const task = await this.withListedModel(given, by.caller);
     this.scheduler.add(task);
-    this.card(caller, task, 'registered');
+    this.card(by.caller, task, 'registered');
     return task;
   }
 
@@ -342,9 +367,9 @@ export class ScheduleService {
    * what was given and runs it through the same builder), so a change `schedule add` would refuse
    * is refused here in the same words, and nothing is written until it passes — including the
    * model list, which is read only after the shape is valid. `target` is the `--channel` the edit
-   * gave, when it moves the task; without one the task keeps posting where it did.
+   * gave, when it moves the task; without one the task keeps posting where it did. `external` as add's.
    */
-  async edit(id: string, given: EditTaskInput, caller: ConversationId, target?: Destination): Promise<ScheduleTaskView> {
+  async edit(id: string, given: EditTaskInput, caller: ConversationId, target?: Destination, external = false): Promise<ScheduleTaskView> {
     const input = this.withMachine(given);
     const task = this.editableTask(id);
     const built = editTask(task, input, this.editContext(task, target, input.notifyChannels));
@@ -356,7 +381,7 @@ export class ScheduleService {
     if (cwdProblem) throw new Error(cwdProblem);
     const dirProblem = await this.dirOnHostProblem(input.host, cwd);
     if (dirProblem) throw new Error(dirProblem);
-    const saved = await this.commitEdit(task, built.task, input, caller);
+    const saved = await this.commitEdit(task, built.task, input, { caller, external });
     return this.viewOf(saved, this.clock.now(), { detail: true, here: caller });
   }
 
@@ -380,7 +405,7 @@ export class ScheduleService {
     if (hostProblem) throw new Error(hostProblem);
     const dirProblem = await this.panelDirProblem(task, built.task, input.cwd);
     if (dirProblem) throw new Error(dirProblem);
-    return await this.commitEdit(task, built.task, input, undefined);
+    return await this.commitEdit(task, built.task, input, PERSON);
   }
 
   /**
@@ -402,7 +427,7 @@ export class ScheduleService {
 
   /**
    * The last check, then the write: the model against the agent's own list, the race guard, and the
-   * card. `caller` is the conversation that asked, or undefined for the web UI's page.
+   * card.
    *
    * The model is asked about only when this edit names a model or an agent. It was checked when it
    * was set, and asking means starting a session of that agent — a cold process, an ssh round trip
@@ -413,21 +438,23 @@ export class ScheduleService {
     task: ScheduleTask,
     given: ScheduleTask,
     input: Pick<EditTaskInput, 'model' | 'agent'>,
-    caller: ConversationId | undefined
+    by: ChangedBy
   ): Promise<ScheduleTask> {
     this.assertNotCoordinationTopic(given);
     const named = input.model !== undefined || input.agent !== undefined;
-    const next = named ? await this.withListedModel(given, caller) : given;
+    const next = named ? await this.withListedModel(given, by.caller) : given;
     const current = this.scheduler.get(task.id);
     if (current === undefined) {
       throw new Error(`#${task.id} was removed while this edit was being checked; nothing was changed`);
     }
     const rebased = rebaseEdit(task, next, current);
     if (!rebased.ok) throw new Error(rebased.error);
+    // Against the task as it is now: a person may have moved it off the gateway while the model was asked.
+    this.assertMayRunOnGateway(rebased.task, by, current);
     if (!this.scheduler.update(rebased.task)) {
       throw new Error(`#${task.id} was removed while this edit was being checked; nothing was changed`);
     }
-    this.card(caller, rebased.task, 'updated', task.target, task);
+    this.card(by.caller, rebased.task, 'updated', task.target, task);
     return rebased.task;
   }
 
@@ -1695,6 +1722,44 @@ export type Destination = { platform: string; address: ConversationAddress };
  * prints for an agent that runs there.
  */
 export const GATEWAY_MACHINE = 'gateway';
+
+/**
+ * Who asked for a change: the conversation it came from, or none for a person on the web UI's page;
+ * `external` when a program on the external MCP entrance acted from that conversation.
+ */
+interface ChangedBy {
+  caller?: ConversationId;
+  external?: boolean;
+}
+
+/** The web UI's page: a person, held to no rule about which machine a command runs on. */
+const PERSON: ChangedBy = {};
+
+/** Whether two runs are one command in one directory on one machine — its timeout and what hears of it aside. */
+function sameCommand(a: ScheduleTask['run'], b: ScheduleTask['run']): boolean {
+  return a.kind === 'bash' && b.kind === 'bash' && a.command === b.command && a.cwd === b.cwd && a.host === b.host;
+}
+
+/** Why assertMayRunOnGateway refused, and the ways out: another machine, or the person on the web UI's page. */
+function gatewayBashRefusal(callerHost: string | undefined, hosts: readonly string[], before: ScheduleTask | undefined): string {
+  const instead = callerHost
+    ? before
+      ? `With --host ${callerHost} it runs on this conversation's own machine`
+      : `Leave out --host gateway and it runs on ${callerHost}, this conversation's own machine`
+    : hosts.length > 0
+      ? `Name the machine that should run it with --host (${hosts.join(', ')})`
+      : 'No other machine is configured to run it';
+  const kept =
+    before === undefined
+      ? 'Nothing was stored'
+      : before.run.kind === 'bash' && before.run.host === undefined
+        ? `Nothing was changed; #${before.id}'s time, name, notifications, priority and tags can still be changed from here`
+        : 'Nothing was changed';
+  return (
+    `this command would run on the gateway's own machine, where only a person, or an agent that runs on that machine, may put one. ` +
+    `${instead}. If it has to be the gateway's machine, ask the person to ${before ? 'change' : 'add'} the task on the web UI's Scheduled page. ${kept}.`
+  );
+}
 
 /** A daily session needs a topic opened with no message to hang it on. */
 function canOpenTopic(platform: PlatformAdapter): boolean {

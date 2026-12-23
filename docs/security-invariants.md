@@ -85,6 +85,19 @@ own `peer:`; the gateway then lets every member log in to every other, from priv
 vouching for each with the host key it pins itself. Opening one host to another is never the
 gateway's own initiative.
 
+**A command runs on the gateway's own machine only for a person or an agent that runs there**
+(`daemon/schedule-service.ts` assertMayRunOnGateway, since 2026-12-23). The scheduler runs a `--bash`
+task's command itself, so before that an agent on a host needed only `schedule add --bash … --host
+gateway` for a shell beside the gateway's config and keys, which every other rule in this section
+keeps it from. The check sits where a task is written, for `add` and `edit` alike, and looks at the
+machine the finished task names, not at how it was asked: `--host gateway`, a default that ends there,
+and a prompt task turned into a command are one case. A program on the external MCP entrance counts
+as elsewhere, `trusted` or not and whatever agent's conversation it acts from (section 11), and so
+does a conversation whose agent the config no longer has. An edit from elsewhere that leaves the
+command, its directory and its machine alone passes, so such an agent can still move the time or the
+notifications of a task that runs here. The web UI's task page is a person and is not checked. Do not
+add another way to write a task, or to start a command here, that skips it.
+
 ## 6. Sub-agents and the Start card
 
 **No sub-agent starts without the person — unless the operator lowered the gate.**

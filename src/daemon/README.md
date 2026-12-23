@@ -745,7 +745,9 @@ What each piece is shaped by, one line each:
   message instead of posting a second one.
 - **Trust.** Registering needs a reverse-command token — an agent the operator already runs with
   full tool access — so a bash task grants nothing that agent could not have written into crontab
-  itself. What IS new is persistence past the session: a prompt-injected agent's task outlives the
+  itself, on its own machine. On the gateway's it would, so `commitAdd` and `commitEdit` refuse a
+  command there to anyone but a person or an agent that runs there (`assertMayRunOnGateway`,
+  [security invariant #5](../../AGENTS.md#security-invariants)). What IS new is persistence past the session: a prompt-injected agent's task outlives the
   conversation that planted it. That is what the cards and the `/setting` list are for — nothing
   is scheduled that the user was not shown — and why the task file is 0600. `access.allowFrom`
   remains the gate ([security invariant #1](../../AGENTS.md#security-invariants)).

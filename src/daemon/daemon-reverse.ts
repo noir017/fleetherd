@@ -376,15 +376,15 @@ export class DaemonReverse {
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
         const { kind: _kind, channelId, ...input } = action;
-        return { task: await schedules.add(input, caller, { platform, address }, { channel: channelId !== undefined }) };
+        return { task: await schedules.add(input, caller, { platform, address }, { channel: channelId !== undefined, external }) };
       }
       case 'schedule-edit': {
         if (!caller) throw noConversation(external);
         const { kind: _kind, id: taskId, channelId, ...input } = action;
-        if (channelId === undefined) return { task: await schedules.edit(taskId, input, caller) };
+        if (channelId === undefined) return { task: await schedules.edit(taskId, input, caller, undefined, external) };
         const platform = this.lastResolvedPlatform ?? this.ctx.registry.platformFor(caller);
         if (!platform) throw new Error('cannot resolve the platform for this conversation');
-        return { task: await schedules.edit(taskId, input, caller, { platform, address }) };
+        return { task: await schedules.edit(taskId, input, caller, { platform, address }, external) };
       }
       case 'schedule-list':
         return schedules.list(caller, action.id);

@@ -203,6 +203,14 @@ another — for a bash task `--host` is the machine that runs the command, on `a
 `--host gateway` is the gateway's own machine, so `edit <id> --host gateway --cwd /srv/app` brings a
 command back from a remote host.
 
+Only you, on the web UI's Scheduled page, and the agents that run on the gateway's own machine can
+put a command there. An agent on a remote host, or a program on the [external MCP
+entrance](external-mcp.md), is refused, whether it named `--host gateway` or the command would have
+ended up there by default: it runs commands on its own machine, or on another host it names, as
+before. It can still list, pause, run and delete a task that runs on the gateway's machine, and
+change its time, name, notifications, priority and tags, but not the command, its directory or its
+machine.
+
 On the web UI, the clock in the right activity bar (opened with the button at the top-right corner
 of the editor area) opens **Scheduled** in the side bar on the right,
 beside the topic list, and the same clock closes it; on a phone the right side opens from the toggle
