@@ -257,8 +257,10 @@ const en = {
   'blocked.forward': '{main} could not be moved forward: {why}',
   'blocked.refused': '{remote} did not take the push: {why}',
   'blocked.trouble': 'it could not be merged: {why}',
+  'copy.stuck': 'the copy {dir} cannot be used, and no other could be made in its place: {why}\nIt was made anew because of this: {first}\nOnce that is put right on the project\'s machine, or the directory is deleted there, it goes on by itself.',
 
   // ── What the page answers when something cannot be done ──
+  'left': 'These files could not be deleted. They probably belong to another user, as those a container makes do:\n{files}\n\nEverything else is gone. Delete this directory yourself, with sudo: {dir}',
   'err.gone': 'this iteration no longer exists',
   'err.noDir': 'there is no directory {dir}',
   'err.absolute': 'give the project\'s directory as an absolute path',
@@ -530,7 +532,9 @@ const zhCN: DictOf<typeof en> = {
   'blocked.forward': '{main} 没能往前移：{why}',
   'blocked.refused': '{remote} 没有收下推送：{why}',
   'blocked.trouble': '没能合并：{why}',
+  'copy.stuck': '副本 {dir} 用不了，换一份新的也没换成：{why}\n要换是因为：{first}\n到项目那台机器上把这个问题解决掉，或者直接删掉这个目录，它会自己接着做。',
 
+  'left': '有几个文件没删掉，多半是别的用户的，比如容器里生成的：\n{files}\n\n其余的都删了。这个目录要你自己用 sudo 删：{dir}',
   'err.gone': '这个迭代不在了',
   'err.noDir': '没有目录 {dir}',
   'err.absolute': '项目目录要写绝对路径',

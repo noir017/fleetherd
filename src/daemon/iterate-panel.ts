@@ -379,18 +379,19 @@ function accept(service: IterateService, it: Iteration, items: readonly number[]
   return undefined;
 }
 
-async function remove(service: IterateService, it: Iteration, shown: readonly number[], say: SayErr): Promise<IteratePanelError | { ok: true; deleted: true }> {
+async function remove(service: IterateService, it: Iteration, shown: readonly number[], say: SayErr): Promise<IteratePanelError | { ok: true; deleted: true; left?: string }> {
   const waiting = waitingItems(it).map((i) => i.n);
   if (waiting.length !== shown.length || waiting.some((n) => !shown.includes(n))) return { ok: false, error: say('err.stale'), conflict: true };
   // One whose machine is no longer configured can still go: nothing else would ever let it.
   if (service.offline(it) && service.deps.machine(it.project.host)) return { ok: false, error: say('err.machine', { host: it.project.host }) };
+  let files: string | undefined;
   try {
-    await service.remove(it);
+    files = await service.remove(it);
   } catch (e) {
     return { ok: false, error: scrub(message(e)) };
   }
-  console.log(`[iterate] ${it.id} (${it.name}) was deleted from the web UI`);
-  return { ok: true, deleted: true };
+  console.log(`[iterate] ${it.id} (${it.name}) was deleted from the web UI${files ? `; left in ${it.home}: ${files.replace(/\n/g, ', ')}` : ''}`);
+  return { ok: true, deleted: true, ...(files ? { left: say('left', { files, dir: it.project.host === 'local' ? it.home : `${it.project.host}:${it.home}` }) } : {}) };
 }
 
 function freeId(service: IterateService): string {

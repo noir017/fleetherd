@@ -594,6 +594,7 @@ export const zhCNExtras = {
   'iterate.deleteBody': '它的话题、记录、方向页和现状页都会删掉。已经进 {branch} 的代码不受影响。',
   'iterate.deleteChanged': '刚刚又有变化，再看一眼要删掉什么。',
   'iterate.deleteWaiting': '还有 {count} 件做好没收，会一起删掉：',
+  'iterate.deleteLeft': '已删除，但有些文件没删掉',
   'iterate.deleteTaken': '还有 {count} 件收了但还没进 {branch}，也会一起删掉。',
   'iterate.round': '第 {n} 轮',
   'iterate.start': '开始',

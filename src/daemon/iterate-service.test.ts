@@ -962,6 +962,18 @@ describe('the copies', () => {
     expect(w.panel.records(w.id).records.find((r) => r.key === '1')).toMatchObject({ outcome: 'skipped' });
   }, LONG);
 
+  it('are made anew under an agent that is told so: its process is ended, the directory it works in is another', async () => {
+    const w = await World.started(CODE, { settings: { checks: ['true'] } });
+    const { reviewer } = w.acts;
+    w.acts.reviewer = async (t, n) => {
+      await reviewer(t, n);
+      if (n === 1) fs.appendFileSync(path.join(w.copy('main'), '.git', 'config'), '[\n');
+      w.killed.length = 0;
+    };
+    await w.until(() => w.it.shelf.length > 0, 'the job done all the same');
+    expect(w.killed).toContain(w.key('main'));
+  }, LONG);
+
   it('finish a merge that is under way when the person pauses, and begin nothing after it', async () => {
     const w = await World.started(DOCS, { settings: { checks: ['check'] } });
     const held = gate();
@@ -1278,6 +1290,30 @@ describe('what only the page may do', () => {
     expect(git(w.dir, 'for-each-ref', 'refs/iterate')).toBe('');
     expect(w.panel.list().rows).toEqual([]);
     expect(fs.readdirSync(path.join(w.root, 'config', 'iterate'))).toEqual([]);
+  }, LONG);
+
+  it('deletes one whose files cannot all be deleted, or whose project is gone, and says what is still there', async () => {
+    let root = true;
+    try {
+      execFileSync('sudo', ['-n', 'true'], { stdio: 'ignore' });
+    } catch {
+      root = false;
+    }
+    const w = await World.started(CODE);
+    await w.until(() => w.it.shelf.length > 0, 'a finished job');
+    const { home, id } = w.it;
+    w.service.hold();
+    try {
+      if (root) execFileSync('sudo', ['-n', 'sh', '-c', 'mkdir data && echo x > data/x'], { cwd: w.copy('check') });
+      fs.rmSync(w.dir, { recursive: true });
+      const left = root ? { left: expect.stringContaining(path.join(home, 'check/data/x')) } : {};
+      expect(await w.panel.op(id, { op: 'delete', waiting: w.it.shelf.map((i) => i.n) })).toEqual({ ok: true, deleted: true, ...left });
+      expect(w.panel.list().rows).toEqual([]);
+      expect(w.topics.size).toBe(0);
+      expect(fs.existsSync(home)).toBe(root);
+    } finally {
+      if (root) execFileSync('sudo', ['-n', 'rm', '-rf', home]);
+    }
   }, LONG);
 
   it('deletes one in the middle of its checks, and nothing of it comes back', async () => {

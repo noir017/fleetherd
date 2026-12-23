@@ -6,7 +6,7 @@ import type { Locale } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
 import { endRuns, endStrays } from './iterate-strays.js';
-import { COPY_DEPS, DELETE, installsOnly, KEEP, LOCK_SPECS, MANIFEST_SPECS, OWN_FILES, OWN_PACKAGE, OWN_SCRIPTS, RECORD, SETTLE } from './iterate-tree.js';
+import { CLEAR, COPY_DEPS, DELETE, installsOnly, KEEP, LOCK_SPECS, MANIFEST_SPECS, OLD_ONES, OWN_FILES, OWN_PACKAGE, OWN_SCRIPTS, RECORD, SALVAGE, SETTLE, SWAP } from './iterate-tree.js';
 import { commandEnv, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import type { Workspace } from './workspace.js';
 
@@ -26,6 +26,8 @@ import type { Workspace } from './workspace.js';
  */
 
 export type CopyName = 'main' | 'work' | 'check';
+/** One that is being made, and takes the place of that name when it is whole. */
+type AnyCopy = CopyName | `${CopyName}.part`;
 const COPIES: readonly CopyName[] = ['main', 'work', 'check'];
 
 const GIT_MS = 60_000;
@@ -85,9 +87,16 @@ export function scrub(text: string): string {
   return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@');
 }
 
-export class GitError extends Error {
-  constructor(what: string, readonly code: number | null, why: string) {
-    super(`git ${what}: ${scrub(why).slice(0, 1_000)}`);
+/** A command ran and failed in one of the copies, by its name: the copy itself may be what is wrong. */
+class CopyError extends Error {
+  constructor(text: string, readonly copy?: string) {
+    super(text);
+  }
+}
+
+export class GitError extends CopyError {
+  constructor(what: string, readonly code: number | null, why: string, copy?: string) {
+    super(`git ${what}: ${scrub(why).slice(0, 1_000)}`, code === null ? undefined : copy);
     this.name = 'GitError';
   }
 }
@@ -112,6 +121,7 @@ interface GitOpts {
   stdin?: string;
   /** Exit codes that are an answer; any other one throws. */
   codes?: readonly number[];
+  copy?: string;
 }
 
 /**
@@ -135,7 +145,7 @@ function finish(args: readonly string[], r: Awaited<ReturnType<Workspace['run']>
   if (r.timedOut) throw new GitError(what, null, 'it did not finish in time');
   const out = r.output.toString('utf8');
   if (r.code === null || !(o.codes ?? [0]).includes(r.code)) {
-    throw new GitError(what, r.code, r.stderr.trim() || out.trim() || `exit ${r.code}`);
+    throw new GitError(what, r.code, r.stderr.trim() || out.trim() || `exit ${r.code}`, o.copy);
   }
   return { code: r.code, out, err: r.stderr };
 }
@@ -189,6 +199,8 @@ export interface CopiesOptions {
   home: string;
   run: RunCommand;
   locale: () => Locale;
+  /** A copy was put aside and another is in its place: whatever works in it is in a directory that is gone. */
+  replaced?: (name: CopyName) => void;
 }
 
 /** Where the worker's copy stands. */
@@ -223,11 +235,13 @@ export interface MergeOptions {
 export class IterateCopies {
   /** Copies in which something a command had left running was ended since the last install. */
   private readonly disturbed = new Set<CopyName>();
+  /** The project's latest commit as it was last given: what a copy is made anew on. */
+  private latest = '';
   private seq = 0;
 
   constructor(private readonly o: CopiesOptions) {}
 
-  dir(name: CopyName): string {
+  dir(name: AnyCopy): string {
     return path.posix.join(this.o.home, name);
   }
 
@@ -250,10 +264,10 @@ export class IterateCopies {
   // ── running things ──
 
   /** git in one of the copies: never with the gateway's secrets, since an agent may have configured filters there. */
-  private async git(name: CopyName, args: readonly string[], o: GitOpts = {}): Promise<Out> {
+  private async git(name: AnyCopy, args: readonly string[], o: GitOpts = {}): Promise<Out> {
     const dir = this.dir(name);
     const argv = [...this.clean(), 'git', `--git-dir=${dir}/.git`, `--work-tree=${dir}`, ...GIT_FLAGS, ...args];
-    return finish(args, await this.o.ws.run(argv, { cwd: dir, env: COPY_ENV, timeoutMs: o.timeoutMs ?? GIT_MS, stdin: o.stdin }), o);
+    return finish(args, await this.o.ws.run(argv, { cwd: dir, env: COPY_ENV, timeoutMs: o.timeoutMs ?? GIT_MS, stdin: o.stdin }), { ...o, copy: name });
   }
 
   private project(args: readonly string[], o: GitOpts = {}): Promise<Out> {
@@ -264,15 +278,15 @@ export class IterateCopies {
     return withoutLocation(this.o.ws.host === 'local' ? [...secretEnvNames()] : []);
   }
 
-  private async sh(script: string, args: readonly string[], o: { timeoutMs?: number; stdin?: string; what: string }): Promise<string> {
+  private async sh(script: string, args: readonly string[], o: { timeoutMs?: number; stdin?: string; what: string; copy?: CopyName }): Promise<string> {
     const r = await this.o.ws.run([...this.clean(), 'sh', '-c', script, 'sh', ...args], {
-      cwd: this.o.project.dir,
+      cwd: '/',
       env: GIT_ENV,
       timeoutMs: o.timeoutMs ?? GIT_MS,
       stdin: o.stdin,
     });
     if (r.code === 0 && !r.timedOut) return r.output.toString('utf8');
-    throw new Error(`${o.what}: ${scrub(r.spawnError ?? (r.timedOut ? 'it did not finish in time' : r.stderr.trim() || `exit ${r.code}`)).slice(0, 1_000)}`);
+    throw new CopyError(`${o.what}: ${scrub(r.spawnError ?? (r.timedOut ? 'it did not finish in time' : r.stderr.trim() || `exit ${r.code}`)).slice(0, 1_000)}`, r.code === null || r.timedOut ? undefined : o.copy);
   }
 
   private async bash(command: string, name: CopyName, signal: AbortSignal, env: Record<string, string> = {}): Promise<BashRunResult> {
@@ -293,7 +307,7 @@ export class IterateCopies {
     } catch (e) {
       throw new Error(`what was left running in ${this.dir(name)} could not be ended: ${e instanceof Error ? e.message : String(e)}`);
     }
-    await this.sh(SETTLE, [this.dir(name), `${this.dir(name)}/.git`], { what: `${this.dir(name)} could not be cleared of what was left half done`, timeoutMs: COPY_MS });
+    await this.sh(SETTLE, [this.dir(name), `${this.dir(name)}/.git`], { what: `${this.dir(name)} could not be cleared of what was left half done`, timeoutMs: COPY_MS, copy: name });
     if (ended.length) this.disturbed.add(name);
   }
 
@@ -315,38 +329,81 @@ export class IterateCopies {
     await this.sh('umask 077; mkdir -p "$1" && chmod 700 "$1"', [this.o.home], { what: `${this.o.home} could not be made` });
   }
 
+  /** The copy, made on `main` if it is not there or no longer a repository of its own. */
+  private async ensure(name: CopyName, main: string): Promise<void> {
+    this.latest = main;
+    // The mark is written last: a copy that was cut off while being made is made again.
+    const ok = await this.sh('[ -d "$1" ] && [ ! -L "$1" ] && [ -d "$1/.git" ] && [ ! -L "$1/.git" ] && [ -f "$1/.git/fleetherd-copy" ] && echo yes; true', [this.dir(name)], { what: this.dir(name) });
+    if (ok.trim() !== 'yes') await this.make(name, main);
+  }
+
   /** The copy, there and fit to be worked in, with `main` in it. */
   private async open(name: CopyName, main: string): Promise<void> {
     await this.ensure(name, main);
-    await this.settle(name);
-    await this.takeMain(name, main);
+    await this.mended(name, async () => {
+      await this.settle(name);
+      await this.takeMain(name, main);
+    });
   }
 
-  /** The copy, made on `main` if it is not there or no longer a repository of its own. */
-  private async ensure(name: CopyName, main: string): Promise<void> {
-    const dir = this.dir(name);
-    // The mark is written last: a copy that was cut off while being made is made again.
-    const ok = await this.sh('[ -d "$1" ] && [ ! -L "$1" ] && [ -d "$1/.git" ] && [ ! -L "$1/.git" ] && [ -f "$1/.git/fleetherd-copy" ] && echo yes; true', [dir], { what: dir });
-    if (ok.trim() === 'yes') return;
+  /**
+   * `step`, a thing done in a copy that can be done again from its start. Where git or a deletion fails there,
+   * another copy is made and it is done in that: an agent can leave one in more ways than could be put right
+   * one by one, and what cannot be used today cannot be used tomorrow either.
+   */
+  private async mended<T>(name: CopyName, step: () => Promise<T>): Promise<T> {
+    const broken = (e: unknown): e is CopyError => e instanceof CopyError && e.copy === name;
+    try {
+      return await step();
+    } catch (e) {
+      if (!broken(e)) throw e;
+      console.warn(`[iterate] ${this.o.id}: ${this.dir(name)} cannot be used and is made anew: ${e.message}`);
+      const stuck = (why: Error): Error => new Error(tIterate(this.o.locale(), 'copy.stuck', { dir: this.dir(name), why: why.message, first: e.message }));
+      await this.make(name, this.latest).catch((why: Error) => Promise.reject(stuck(why)));
+      return step().catch((why: unknown) => Promise.reject(broken(why) ? stuck(why) : why));
+    }
+  }
+
+  /**
+   * A new copy on `main`, whole before it takes the place of the one there is. What only that one had comes
+   * along: the jobs that wait on the shelf, and what was committed there, to be known if it turns up elsewhere.
+   */
+  private async make(name: CopyName, main: string): Promise<void> {
     await this.makeHome();
-    const part = `${dir}.part`;
-    await this.sh(DELETE, [dir, part, `${this.file(name)}.deps`], { what: `${dir} could not be cleared`, timeoutMs: COPY_MS });
-    await this.project(['clone', '-q', '-o', 'origin', '--no-tags', '--single-branch', '--no-checkout', this.o.project.dir, part], { timeoutMs: COPY_MS });
-    await this.sh('mv "$1" "$2"', [part, dir], { what: `${dir} could not be put in place` });
-    await this.git(name, ['remote', 'remove', 'origin']);
-    await this.takeMain(name, main);
-    await this.identify(name);
-    await this.git(name, ['checkout', '-q', '-f', '--detach', 'refs/iterate/main'], { timeoutMs: COPY_MS });
+    const [dir, part] = [this.dir(name), `${name}.part` as const];
+    const old = lines(await this.sh(OLD_ONES, [dir], { what: dir }));
+    await this.clear([this.dir(part)]);
+    await this.project(['clone', '-q', '-o', 'origin', '--no-tags', '--single-branch', '--no-checkout', this.o.project.dir, this.dir(part)], { timeoutMs: COPY_MS });
+    await this.git(part, ['remote', 'remove', 'origin']);
+    for (const [i, from] of old.entries()) {
+      await this.sh(SALVAGE, [`${from}/.git`, `${this.dir(part)}/.git`, main], { what: from, timeoutMs: COPY_MS });
+      for (const refs of ['+refs/iterate/*:refs/iterate/*', `+refs/heads/*:refs/iterate/was/${i}/*`]) {
+        await this.git(part, ['fetch', '-q', ...FETCH, from, refs], { timeoutMs: NET_MS }).catch((e: Error) => console.warn(`[iterate] ${this.o.id}: not everything in ${from} could be kept: ${e.message}`));
+      }
+    }
+    await this.takeMain(part, main);
+    await this.identify(part);
+    await this.git(part, ['checkout', '-q', '-f', '--detach', 'refs/iterate/main'], { timeoutMs: COPY_MS });
     // Branches and reflog of the person's own repository: seen here later, they would read as the agents' work (foreignIn).
-    const heads = lines((await this.git(name, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).out);
-    if (heads.length) await this.git(name, ['update-ref', '--stdin'], { stdin: heads.map((h) => `delete ${h}\n`).join('') });
-    await this.git(name, ['checkout', '-q', '-f', '-B', this.o.project.branch, 'refs/iterate/main'], { timeoutMs: COPY_MS });
-    await this.git(name, ['reflog', 'expire', '--expire=now', '--all']);
-    await this.sh('mkdir -p "$1/info" && printf "\\n/node_modules\\n" >> "$1/info/exclude" && : > "$1/fleetherd-copy"', [`${dir}/.git`], { what: dir });
+    const heads = lines((await this.git(part, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'])).out);
+    if (heads.length) await this.git(part, ['update-ref', '--stdin'], { stdin: heads.map((h) => `delete ${h}\n`).join('') });
+    await this.git(part, ['checkout', '-q', '-f', '-B', this.o.project.branch, 'refs/iterate/main'], { timeoutMs: COPY_MS });
+    await this.git(part, ['reflog', 'expire', '--expire=now', '--all']);
+    await this.sh('mkdir -p "$1/info" && printf "\\n/node_modules\\n" >> "$1/info/exclude" && : > "$1/fleetherd-copy"', [`${this.dir(part)}/.git`], { what: dir });
+    const aside = lines(await this.sh(SWAP, [dir, this.dir(part)], { what: `${dir} could not be put in place` }));
+    if (!aside.length) return;
+    this.o.replaced?.(name);
+    await this.clear(aside);
+  }
+
+  /** Delete these, and put aside what cannot be deleted of them, a container's files for one. */
+  private async clear(paths: readonly string[]): Promise<void> {
+    const left = lines(await this.sh(CLEAR, paths, { what: `${paths.join(', ')} could not be cleared`, timeoutMs: COPY_MS }));
+    if (left.length) console.warn(`[iterate] ${this.o.id}: not everything could be deleted; the rest is in ${left.join(', ')}`);
   }
 
   /** Who the person's repository commits as; a name of our own where git knows none, or no agent could commit. */
-  private async identify(name: CopyName): Promise<void> {
+  private async identify(name: AnyCopy): Promise<void> {
     for (const [key, own] of [['user.name', 'fleetherd'], ['user.email', 'fleetherd@localhost']] as const) {
       const theirs = (await this.project(['config', '--get', key], { codes: [0, 1] })).out.trim();
       await this.git(name, ['config', key, theirs || own]);
@@ -354,12 +411,12 @@ export class IterateCopies {
   }
 
   /** `main`, a commit of the project's, into a copy. Named, never "the latest": only one already on record is no surprise there (foreignIn). */
-  private async takeMain(name: CopyName, main: string): Promise<void> {
+  private async takeMain(name: AnyCopy, main: string): Promise<void> {
     if (await this.has(name, main)) await this.git(name, ['update-ref', 'refs/iterate/main', main]);
     else await this.git(name, ['fetch', '-q', ...FETCH, this.o.project.dir, `+${main}:refs/iterate/main`], { timeoutMs: NET_MS });
   }
 
-  private async has(name: CopyName, commit: string): Promise<boolean> {
+  private async has(name: AnyCopy, commit: string): Promise<boolean> {
     return (await this.inCopy(name, ['cat-file', '-e', `${commit}^{commit}`])) !== undefined;
   }
 
@@ -369,13 +426,19 @@ export class IterateCopies {
    * files and caches above all: they may be of another commit, and tell a tool that nothing is left to do.
    * With `branch`, that branch is moved there and checked out.
    */
-  private async place(name: CopyName, at: string, setup: string | undefined, branch?: string): Promise<{ key: string; installed: boolean }> {
+  private place(name: CopyName, at: string, setup: string | undefined, branch?: string): Promise<{ key: string; installed: boolean }> {
+    return this.mended(name, () => this.placeOnce(name, at, setup, branch));
+  }
+
+  private async placeOnce(name: CopyName, at: string, setup: string | undefined, branch?: string): Promise<{ key: string; installed: boolean }> {
     await this.settle(name);
+    // One made anew has only what the last one still gave.
+    await this.bring(name, at);
     await this.git(name, ['checkout', '-q', '-f', ...(branch ? ['--no-track', '-B', branch] : ['--detach']), at], { timeoutMs: COPY_MS });
     const { key, whole } = await this.installKey(name, setup);
     // A setup that is more than an install may have been what started that.
     if (!(whole && this.disturbed.has(name))) {
-      const kept = await this.sh(KEEP, this.installArgs(name, key), { what: `${this.dir(name)} could not be cleared`, timeoutMs: COPY_MS });
+      const kept = await this.sh(KEEP, this.installArgs(name, key), { what: `${this.dir(name)} could not be cleared`, timeoutMs: COPY_MS, copy: name });
       if (kept.trim() === 'same') return { key, installed: true };
     }
     await this.git(name, ['clean', '-q', '-ffdx'], { timeoutMs: COPY_MS });
@@ -471,10 +534,17 @@ export class IterateCopies {
     const own = new Set<string>();
     const ownPatches = new Set<string>();
     for (const name of ['work', 'check'] as const) {
-      const made = await this.madeIn(name, program);
-      made.program.forEach((c) => landed.add(c));
-      made.all.forEach((c) => own.add(c));
-      for (const p of (await this.patches(name, made.all)).values()) ownPatches.add(p);
+      try {
+        const made = await this.madeIn(name, program);
+        const patches = await this.patches(name, made.all);
+        made.program.forEach((c) => landed.add(c));
+        made.all.forEach((c) => own.add(c));
+        for (const p of patches.values()) ownPatches.add(p);
+      } catch (e) {
+        // It is made anew before it is used again, and the project's latest commit cannot wait for that.
+        if (!(e instanceof CopyError) || e.copy !== name) throw e;
+        console.warn(`[iterate] ${this.o.id}: what was committed in ${this.dir(name)} cannot be read: ${e.message}`);
+      }
     }
     if (!own.size) return [];
     const patches = await this.patches(undefined, added);
@@ -489,7 +559,7 @@ export class IterateCopies {
     const ref = await this.inCopy(name, ['rev-parse', '-q', '--verify', 'refs/iterate/main']);
     if (!ref) return { all: [], program: [] };
     const all = lines(
-      (await this.git(name, ['rev-list', `--max-count=${MAX_OWN_COMMITS}`, '--all', '--reflog', 'HEAD', '--not', 'refs/iterate/main'])).out
+      (await this.git(name, ['rev-list', `--max-count=${MAX_OWN_COMMITS}`, '--all', '--reflog', '--not', 'refs/iterate/main'])).out
     );
     const ours: string[] = [];
     for (const commit of program) {
@@ -500,8 +570,9 @@ export class IterateCopies {
   }
 
   /** git in a copy that may not be there: undefined for no answer. */
-  private async inCopy(name: CopyName, args: readonly string[]): Promise<string | undefined> {
-    if (!(await this.o.ws.stat(`${this.dir(name)}/.git`)).dir) return undefined;
+  private async inCopy(name: AnyCopy, args: readonly string[]): Promise<string | undefined> {
+    const there = await this.o.ws.stat(this.dir(name));
+    if (!there.dir || !(await this.o.ws.stat(`${this.dir(name)}/.git`)).dir) return undefined;
     const r = await this.git(name, args, { codes: [0, 1, 128] });
     return r.code === 0 ? r.out : undefined;
   }
@@ -513,7 +584,7 @@ export class IterateCopies {
     const out = await this.sh(
       'git --git-dir="$1" -c core.hooksPath=/dev/null diff-tree --stdin --root -r -p -U3 --no-renames --no-ext-diff --no-textconv | git patch-id --stable',
       [gitDir],
-      { stdin: `${commits.join('\n')}\n`, timeoutMs: NET_MS, what: 'the new commits could not be compared' }
+      { stdin: `${commits.join('\n')}\n`, timeoutMs: NET_MS, what: 'the new commits could not be compared', ...(name ? { copy: name } : {}) }
     );
     return new Map(lines(out).map((l) => l.split(/\s+/)).flatMap(([patch, sha]) => (patch && sha ? [[sha, patch] as const] : [])));
   }
@@ -553,9 +624,8 @@ export class IterateCopies {
   async prepare(item: IterateItem, main: string, setup: string | undefined, signal: AbortSignal): Promise<void> {
     await this.endStrays('work');
     await this.open('work', main);
-    await this.git('work', ['update-ref', `refs/heads/${this.o.project.branch}`, main]);
+    await this.mended('work', () => this.git('work', ['update-ref', `refs/heads/${this.o.project.branch}`, main]));
     const start = item.rework && item.commit ? item.commit : main;
-    await this.bring('work', start);
     // One that is taken back may have broken it: that is for the worker to see to.
     this.warn(await this.equip('work', start, main, setup, signal, this.branchOf(item.n)), 'work');
   }
@@ -570,7 +640,8 @@ export class IterateCopies {
   }
 
   async work(item: IterateItem): Promise<WorkState> {
-    const head = (await this.git('work', ['rev-parse', 'HEAD'])).out.trim();
+    // On a branch without a commit it has committed nothing.
+    const head = (await this.git('work', ['rev-parse', '-q', '--verify', 'HEAD'], { codes: [0, 1] })).out.trim() || (item.base ?? '');
     const status = await this.git('work', ['status', '--porcelain', '-z', '--untracked-files=normal']);
     const dirty = nulls(status.out).filter((e) => /^.. /.test(e)).map((e) => e.slice(3));
     return { head, dirty, files: item.base ? await this.changed('work', item.base, head) : [] };
@@ -592,15 +663,17 @@ export class IterateCopies {
     const commit = item.commit ?? '';
     await this.endStrays('check');
     await this.open('check', main);
-    await this.bring('check', commit);
     // Kept there too: a job can wait on the shelf for weeks, and `work` is the worker's to do as it likes with.
+    // Nothing else is touched there, the main agent may be reading it.
     await this.ensure('main', main);
-    await this.bring('main', commit);
-    await this.git('main', ['update-ref', `refs/iterate/item/${item.n}`, commit]);
+    await this.mended('main', async () => {
+      await this.bring('main', commit);
+      await this.git('main', ['update-ref', `refs/iterate/item/${item.n}`, commit]);
+    });
     this.warn(await this.equip('check', commit, main, setup, signal), 'check');
     const at = (await this.git('check', ['rev-parse', 'HEAD'])).out.trim();
     if (at !== commit) throw new Error(`${this.dir('check')} is at ${at}, not at ${commit}`);
-    await this.sh(DELETE, [this.file('evidence')], { what: 'the last evidence could not be cleared away', timeoutMs: COPY_MS });
+    await this.clear([this.file('evidence')]);
     await this.sh('mkdir -p "$1"', [this.evidenceDir(item.n, item.checks)], { what: 'the evidence directory could not be made' });
     const from = await this.fork('check', item.base ?? 'refs/iterate/main', commit);
     const log = (await this.git('check', ['log', '--oneline', '--max-count=50', `${from}..${commit}`])).out.trim();
@@ -670,7 +743,7 @@ export class IterateCopies {
   private async mergeOnce(item: IterateItem, main: string, o: MergeOptions): Promise<MergeResult | undefined> {
     const commit = item.commit ?? '';
     await this.place('main', main, o.setup);
-    await this.bring('main', commit);
+    await this.mended('main', () => this.bring('main', commit));
     if ((await this.git('main', ['merge-base', '--is-ancestor', commit, main], { codes: [0, 1] })).code === 0) {
       return { kind: 'landed', sha: await this.mergeOf(commit, main) };
     }
@@ -804,14 +877,24 @@ export class IterateCopies {
 
   // ── the end ──
 
-  /** The copies and pages on the project's machine, and the refs in the project. */
-  async remove(): Promise<void> {
-    if (!/\/\.fleetherd\/iterate\/[a-z0-9]{6}$/.test(this.o.home)) throw new Error(`refusing to delete ${this.o.home}`);
+  /**
+   * The copies and pages on the project's machine, and the refs in the project. What could not be deleted is
+   * the answer, not a reason to keep the rest: a project that is gone, or a file that is another user's, stays so.
+   */
+  async remove(): Promise<string | undefined> {
+    const { home, project } = this.o;
+    if (!/\/\.fleetherd\/iterate\/[a-z0-9]{6}$/.test(home)) throw new Error(`refusing to delete ${home}`);
+    const tried = (e: Error): void => console.warn(`[iterate] ${this.o.id}: while it was deleted: ${e.message}`);
     for (const name of COPIES) {
-      await this.settle(name);
+      await this.settle(name).catch(tried);
       await this.endStrays(name);
     }
-    await this.sh(DELETE, [this.o.home], { what: `${this.o.home} could not be deleted`, timeoutMs: COPY_MS });
+    const left = lines(await this.sh(DELETE, [home], { what: `${home} could not be deleted`, timeoutMs: COPY_MS }));
+    if ((await this.o.ws.stat(project.dir)).dir) await this.removeRefs().catch(tried);
+    return left.length ? left.join('\n') : undefined;
+  }
+
+  private async removeRefs(): Promise<void> {
     const refs = lines((await this.project(['for-each-ref', '--format=%(refname)', `${this.base}/`], { codes: [0, 128] })).out);
     if (refs.length) await this.project(['update-ref', '--stdin'], { stdin: refs.map((r) => `delete ${r}\n`).join('') });
   }

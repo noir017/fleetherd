@@ -157,9 +157,9 @@ export function renderRecords(view: RecordsView): TemplateResult {
   return html`<section class="it-sect it-records">
     ${records.map((r) => {
       const out = OUTCOME[r.outcome];
-      // A round that found nothing is titled with the start of its own note: one of the two is enough.
+      // A round without a job is titled with the start of its own note: one of the two is enough.
       const note = r.note?.trim() === r.title ? '' : (r.note ?? '');
-      const title = r.outcome === 'none' && note ? '' : r.title;
+      const title = !/^\d+$/.test(r.key) && note ? '' : r.title;
       return html`<div class="it-rec" data-it-rec=${r.key}>
         <div class="it-rec-head">
           <span class=${`it-out ${out.cls}`}>${tr(out.label, { branch })}</span>

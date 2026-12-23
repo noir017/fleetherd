@@ -862,6 +862,16 @@ An install that fails is judged the same way (`equip`): it is the commit's doing
 installs without it at that moment and it fails once more, or a network that was away for a minute would
 cost a job.
 
+**A copy that cannot be used is made anew** (`mended`), the first time git or a deletion fails in it: a
+branch without a commit, a configuration nobody can read, files of root's that a container left. Trying
+again later would meet the same, and the ways an agent can leave one in are more than can be put right
+one by one. The new one is whole before it takes the old one's place, so a project that cannot be cloned
+at the moment costs nothing. It takes along what only the old one had (the jobs on the shelf are kept in
+`main/`), and what cannot be deleted of that stays beside it as `<copy>.old-<n>`, named in the log. When
+no other can be made the step fails with a sentence for the person (`copy.stuck`), which its record and
+the pause after five of those show. Deleting an iteration never waits for a file it cannot delete, nor for
+a project that is gone: the page says what is left, and where.
+
 **What an agent leaves running** (`iterate-strays.ts`) is ended when its part is over, and again before
 its copy is used. Every agent started in a copy, here or on a host, has a mark in its environment
 (`agentMark`) that whatever it starts inherits; a leftover carries that mark and works in the copy or

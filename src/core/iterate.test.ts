@@ -734,9 +734,21 @@ describe('waiting', () => {
       expect(l.records.at(-1)).toMatchObject({ key: String(job), outcome: 'trouble', note: 'git: disk full' });
       if (job < ITERATE.troubles) l.wrapped();
     }
-    expect(l.it).toMatchObject({ status: 'paused', pause: { why: 'errors' } });
+    // Said in the topic too: the count alone tells nobody what to put right.
+    expect(l.it).toMatchObject({ status: 'paused', pause: { why: 'errors', note: expect.stringMatching(/^- #1 .*: git: disk full\n[\s\S]*\n- #5 .*: git: disk full$/) } });
+    expect(sayText(l.it, l.say.at(-1)!, 'en')).toContain('git: disk full');
     l.send({ type: 'resume' });
     expect(l.it).toMatchObject({ status: 'running', troubles: 0 });
+  });
+
+  it('says what was wrong when not even a job could be picked', () => {
+    const l = running();
+    for (let round = 1; round <= ITERATE.troubles; round++) {
+      for (const ms of [...ITERATE.retryMs, 0]) l.send({ type: 'trouble', gen: l.it.gen, note: 'the copy /i/main cannot be used' }).after(ms);
+      expect(l.records.at(-1)).toMatchObject({ key: `r${round}`, outcome: 'trouble', note: 'the copy /i/main cannot be used' });
+      if (round < ITERATE.troubles) l.after(ITERATE.troubleRestMs).send({ type: 'next', gen: l.it.gen });
+    }
+    expect(l.it).toMatchObject({ status: 'paused', pause: { why: 'errors', note: expect.stringMatching(/^(- the copy \/i\/main cannot be used\n?){5}$/) } });
   });
 
   it('starts the count again after a job that got through', () => {

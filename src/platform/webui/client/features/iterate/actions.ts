@@ -73,6 +73,11 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     if (yes) await say(row.id, { op: 'end' });
   };
 
+  /** To be read and copied: the files are the person's to delete now. */
+  const leftBehind = (left: string | undefined): void => {
+    if (left) openDialog({ ...dialog, title: tr('iterate.deleteLeft'), body: html`<p class="it-dlg-text it-dlg-left">${left}</p>`, confirmLabel: tr('common.close'), showCancel: false });
+  };
+
   /** `changed`: what was listed before is not what would go any more. */
   const remove = async (row: IteratePanelRow, changed = false): Promise<void> => {
     // Read now, not from the list: what is listed here is what goes.
@@ -100,7 +105,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
       danger: true,
       onConfirm: async () => {
         const result = await store.op(row.id, { op: 'delete', waiting: jobs.map((i) => i.n) });
-        if (result.ok) return;
+        if (result.ok) return leftBehind(result.left);
         if (!result.conflict) throw new Error(result.error);
         void remove(row, true);
       },

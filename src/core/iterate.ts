@@ -694,7 +694,7 @@ function pause(d: Draft, why: PauseWhy, note?: string, count?: number): void {
 /** The last `count` jobs that came to nothing and why, for a person who has to make out what is wrong. */
 function lately(it: Iteration, count: number): string {
   const lost = it.recent.filter((r) => LOST.has(r.outcome)).slice(-count);
-  return lost.map((r) => `- #${r.key} ${r.title}${r.note ? `: ${oneLine(r.note, 200)}` : ''}`).join('\n');
+  return lost.map((r) => `- ${r.key.startsWith('r') ? '' : `#${r.key} ${r.title}: `}${oneLine(r.note ?? '', 200)}`.replace(/: $/, '')).join('\n');
 }
 const LOST: ReadonlySet<Outcome> = new Set(['rejected', 'empty', 'conflict', 'trouble']);
 
@@ -702,7 +702,7 @@ const LOST: ReadonlySet<Outcome> = new Set(['rejected', 'empty', 'conflict', 'tr
 function settle(d: Draft): void {
   const { it } = d;
   const waiting = waitingItems(it).length;
-  if (it.status === 'running' && it.troubles >= ITERATE.troubles) pause(d, 'errors', undefined, it.troubles);
+  if (it.status === 'running' && it.troubles >= ITERATE.troubles) pause(d, 'errors', lately(it, it.troubles), it.troubles);
   if (it.status === 'running' && (it.fruitless ?? 0) > ITERATE.fruitlessMs.length) pause(d, 'fruitless', lately(it, it.fruitless!), it.fruitless);
   if (it.status === 'running' && waiting >= ITERATE.shelfMax && mainPhase(it)) pause(d, 'shelf', undefined, waiting);
   else if (it.status === 'paused' && it.pause?.why === 'shelf' && waiting < ITERATE.shelfMax) resume(d);
@@ -987,6 +987,9 @@ function giveUp(d: Draft, note: string): void {
   }
   if (it.item) return drop(d, 'trouble', note);
   it.troubles += 1;
+  // No job to say it of, and a pause that comes of this has to say what was wrong.
+  const key = `r${it.round.n}`;
+  if (!it.recent.some((r) => r.key === key)) log(d, { key, at: d.now, outcome: 'trouble', title: titleOf(note), note: clip(note, ITERATE.noteChars) });
   it.rest = { until: d.now + ITERATE.troubleRestMs, why: 'trouble', at: d.now };
   enter(d, 'rest');
 }

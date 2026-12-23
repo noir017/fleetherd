@@ -594,6 +594,7 @@ export const enExtras = {
   'iterate.deleteBody': 'Its topics, records, direction and status page are deleted. What is already in {branch} stays.',
   'iterate.deleteChanged': 'It has changed since. This is what goes now.',
   'iterate.deleteWaiting': '{count} finished and not accepted yet, deleted too:',
+  'iterate.deleteLeft': 'Deleted, but not all of its files',
   'iterate.deleteTaken': '{count} accepted and not in {branch} yet, deleted too.',
   'iterate.round': 'round {n}',
   'iterate.start': 'Start',

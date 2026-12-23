@@ -287,6 +287,19 @@ describe('the list of iterations', () => {
     expect(v.all('.it-row')).toHaveLength(0);
   });
 
+  it('says what of it could not be deleted, for the person to do', async () => {
+    await start();
+    const v = await r.view();
+    const { op } = r.panel;
+    r.panel.op = async (id, o) => ({ ...(await op(id, o)), left: 'These files could not be deleted:\n/i/check/data/x' }) as Awaited<ReturnType<typeof op>>;
+    await v.tap('[data-it-menu]');
+    await pick('delete');
+    await confirm();
+    expect(said('.fh-dialog').join()).toContain('/i/check/data/x');
+    await confirm();
+    expect(said('.fh-dialog')).toEqual([]);
+  });
+
   it('ends one only after a yes', async () => {
     await start([sampleIteration({ row: { item: job } })]);
     const v = await r.view();

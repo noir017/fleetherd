@@ -99,7 +99,7 @@ export class IterateStore implements Disposable {
     return this._write(() => this._ctx.api.post<PageResult>('/api/iterate/page', { id, text, expect }));
   }
 
-  op(id: string, op: IteratePanelOp): Promise<Done<{ detail?: IteratePanelDetail; deleted?: true }>> {
+  op(id: string, op: IteratePanelOp): Promise<Done<{ detail?: IteratePanelDetail; deleted?: true; left?: string }>> {
     return this._write(() => this._ctx.api.post('/api/iterate/op', { id, ...op }));
   }
 

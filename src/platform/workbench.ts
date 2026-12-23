@@ -951,7 +951,8 @@ export interface IteratePanel {
   form(): IteratePanelForm;
   create(input: IteratePanelNew): Promise<IteratePanelResult>;
   edit(id: string, change: IteratePanelEdit): Promise<IteratePanelResult>;
-  op(id: string, op: IteratePanelOp): Promise<IteratePanelResult | { ok: true; deleted: true }>;
+  /** `left` says what of a deleted one could not be deleted, and where it is. */
+  op(id: string, op: IteratePanelOp): Promise<IteratePanelResult | { ok: true; deleted: true; left?: string }>;
   /** The one file a page may write here, at a place the daemon names; `expect` as the file window's (security invariant 9). */
   writePage(id: string, text: string, expect: FilesPanelExpect): Promise<IteratePanelPageResult>;
   /** Older records than `before` (a record's key), newest first. */

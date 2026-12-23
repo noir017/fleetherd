@@ -168,6 +168,7 @@
 .it-rest[open]>summary{margin-bottom:14px}
 
 .it-dlg-text{margin:0}
+.it-dlg-left{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .it-dlg-what{margin:0 0 10px;color:var(--fh-fg-hi)}
 .it-dlg-warn{margin:10px 0 0;color:var(--fh-warn)}
 .it-dlg-warn.is-first{margin:0 0 10px}

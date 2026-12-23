@@ -324,6 +324,8 @@ export class IterateService {
       // Commands only a person wrote, run without the gateway's secrets (security invariant 5).
       run: this.deps.runner?.(it) ?? commandRunner(machine.remote, path.join(this.deps.store.dirOf(it.id), 'commands')),
       locale: () => localeOf(this.deps.config),
+      // Its process works in the directory that was put aside: it is started again with its next message.
+      replaced: (name) => void this.putDown(it.id, name === 'main' ? 'main' : name === 'work' ? 'worker' : 'reviewer'),
     });
     this.copies.set(it.id, { made, remote: machine.remote });
     return made;
@@ -1027,8 +1029,8 @@ export class IterateService {
     this.seen.delete(key);
   }
 
-  /** Everything of it: its topics, its copies on the project's machine, its files here. */
-  async remove(it: Iteration): Promise<void> {
+  /** Everything of it: its topics, its copies on the project's machine, its files here. What there could not be deleted, if anything. */
+  async remove(it: Iteration): Promise<string | undefined> {
     const { id } = it;
     this.dispatch(id, { type: 'end' });
     this.removing.add(id);
@@ -1037,9 +1039,11 @@ export class IterateService {
       this.aborts.get(id)?.ctl.abort();
       await (this.locks.get(id) ?? Promise.resolve()).catch(() => undefined);
       await this.letGo(it);
-      if (this.deps.machine(it.project.host)) await this.copiesOf(it).remove();
+      let left: string | undefined;
+      if (this.deps.machine(it.project.host)) left = await this.copiesOf(it).remove();
       else console.warn(`[iterate] ${id}: no machine "${it.project.host}" is configured any more; ${it.home} stays there`);
       this.forget(it);
+      return left;
     } finally {
       this.removing.delete(id);
     }

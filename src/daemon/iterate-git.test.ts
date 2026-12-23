@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSecretEnvNames } from '../config/env-expand.js';
 import type { IterateItem, MergeResult } from '../core/iterate.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
@@ -666,6 +666,104 @@ describe('the copies', () => {
   });
 });
 
+/** Whether files of another user's can be made here, which is what a container run as root leaves behind. */
+const sudo = ((): boolean => {
+  try {
+    execFileSync('sudo', ['-n', 'true'], { stdio: 'ignore' });
+    return process.getuid?.() !== 0;
+  } catch {
+    return false;
+  }
+})();
+const asRoot = (script: string, cwd: string): Buffer => execFileSync('sudo', ['-n', 'sh', '-c', script], { cwd });
+
+describe('a copy nothing works in any more', () => {
+  const o = { checks: ['test ! -e data'], lands: () => false };
+  const names = ['main', 'work', 'check'] as const;
+  const olds = (r: Rig): string[] => fs.readdirSync(r.home).filter((f) => f.includes('.old-')).sort();
+
+  it.each<[string, string]>([
+    ['on a branch with no commit', 'git checkout -q --orphan nowhere'],
+    ['on the project\'s branch, which is gone', 'git checkout -q --detach; git branch -q -D main 2>/dev/null; git symbolic-ref HEAD refs/heads/main'],
+    ['with locks nobody holds', 'mkdir -p .git/refs/iterate/item; for l in refs/heads/main refs/heads/iterate-2 refs/iterate/main refs/iterate/item/2 packed-refs HEAD index config; do : > .git/$l.lock; done'],
+    ['with a branch in the way of the next one', 'git checkout -q --detach; git branch -q -D main; git branch -q main/x; git branch -q iterate-2/x'],
+    ['with half an index', 'echo x > .git/index'],
+    ['with no HEAD', ': > .git/HEAD'],
+    ['with a configuration nobody can read', 'echo "[" >> .git/config'],
+    ['with references that lead nowhere', 'rm -f .git/packed-refs; echo x > .git/refs/heads/main; echo 1111111111111111111111111111111111111111 > .git/refs/heads/iterate-2; echo x > .git/refs/iterate/main'],
+    ['that is a file', 'd=$PWD; cd ..; rm -rf "$d"; echo x > "$d"'],
+  ])('is worked in again %s', async (_how, by) => {
+    const r = rig({ remote: true });
+    const kept = await r.job(1, { 'src/b.ts': 'two\n' });
+    expect(await r.merge(kept, o)).toEqual({ kind: 'ready' });
+    for (const name of names) execFileSync('bash', ['-c', by], { cwd: r.c.dir(name) });
+    // The project has moved on as well, which has the copies looked through for where it came from.
+    pushFrom(r, { 'other.txt': 'x' }, 'theirs');
+    expect(await r.merge(await r.job(2, { 'src/c.ts': 'three\n' }), o)).toEqual({ kind: 'ready' });
+    await r.c.showMain(r.main!, undefined, never);
+    for (const name of names) expect(git(r.c.dir(name), 'status', '--porcelain')).toBe('');
+    expect(olds(r)).toEqual([]);
+    if (!by.startsWith('d=')) expect(await r.merge(kept, { onHand: false })).toMatchObject({ kind: 'landed' });
+  }, 60_000);
+
+  it.skipIf(!sudo)('is put aside with what cannot be deleted in it, and what waits on the shelf is not lost with it', async () => {
+    const r = rig({ remote: true });
+    fs.writeFileSync(path.join(r.dir, '.gitignore'), 'cache\n');
+    commit(r.dir, {}, 'ignore');
+    git(r.dir, 'push', '-q', 'origin', 'main');
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const kept = await r.job(1, { 'src/b.ts': 'two\n' });
+      expect(await r.merge(kept, o)).toEqual({ kind: 'ready' });
+      // As a database in a container leaves it: beside the code, in what git ignores, in the proof.
+      for (const name of names) asRoot('mkdir -p data cache/db && echo x > data/x && echo x > cache/db/x && chmod 700 cache/db', r.c.dir(name));
+      asRoot('mkdir -p tmp && echo x > tmp/x', r.c.evidenceDir(1, 1));
+      const job = await r.job(2, { 'src/c.ts': 'three\n' });
+      expect(await r.merge(job, o)).toEqual({ kind: 'ready' });
+      expect(fs.readdirSync(r.c.evidenceDir(2, 1))).toEqual([]);
+      expect(olds(r)).toEqual(['check.old-1', 'evidence.old-1', 'main.old-1', 'work.old-1']);
+      // What is left there is what nobody but root can delete, not a whole copy.
+      expect(fs.readdirSync(path.join(r.home, 'main.old-1')).sort()).toEqual(['cache', 'data']);
+      expect(said.mock.calls.flat().join('\n')).toContain('main.old-1');
+      // The project's checks can leave it too, in the middle of a merge.
+      const by = { checks: ['sudo -n sh -c "mkdir data; echo x > data/x"; false'], lands: () => false };
+      expect(await r.merge(await r.job(3, { 'src/d.ts': 'x\n' }), by)).toEqual({ kind: 'ready', old: by.checks });
+      expect(await r.merge(kept, { onHand: false })).toMatchObject({ kind: 'landed' });
+      // Deleted, it says what is still there; the refs in the project are gone.
+      const left = await r.c.remove();
+      expect(left).toContain(path.join(r.home, 'main.old-1/data/x'));
+      expect(git(r.dir, 'for-each-ref', 'refs/iterate')).toBe('');
+      expect(fs.readdirSync(r.home).every((f) => f.includes('.old-'))).toBe(true);
+    } finally {
+      asRoot(`rm -rf '${r.home}'`, '/');
+      said.mockRestore();
+    }
+  }, 90_000);
+
+  it('is kept while no other can be made, and says in one sentence what is wrong and where', async () => {
+    const r = rig();
+    const kept = await r.job(1, { 'src/b.ts': 'two\n' });
+    expect(await r.merge(kept, o)).toEqual({ kind: 'ready' });
+    fs.appendFileSync(path.join(r.c.dir('main'), '.git/config'), '[\n');
+    fs.renameSync(path.join(r.dir, '.git'), path.join(r.dir, '.git-away'));
+    await expect(r.c.showMain(r.main!, undefined, never)).rejects.toThrow(/^the copy .*\/main cannot be used, and no other could be made in its place: git clone/);
+    fs.renameSync(path.join(r.dir, '.git-away'), path.join(r.dir, '.git'));
+    fs.rmSync(r.c.dir('work'), { recursive: true });
+    fs.rmSync(r.c.dir('check'), { recursive: true });
+    const config = path.join(r.c.dir('main'), '.git/config');
+    fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace(/\[\n$/, ''));
+    expect(await r.merge(kept, { onHand: false })).toMatchObject({ kind: 'landed' });
+  });
+
+  it('is deleted without the project, when that is gone', async () => {
+    const r = rig();
+    await r.job(1, { 'src/b.ts': 'two\n' });
+    fs.rmSync(r.dir, { recursive: true });
+    expect(await r.c.remove()).toBeUndefined();
+    expect(fs.existsSync(r.home)).toBe(false);
+  });
+});
+
 describe('what a check goes by', () => {
   /** A build that leaves what it made for files that are gone since, as tsc does, and tests run from there. */
   const BUILD = 'mkdir -p dist && for f in src/*.sh; do [ ! -e "$f" ] || cp "$f" dist/; done';
@@ -780,8 +878,6 @@ describe('dependencies', () => {
     const real = process.env.PATH;
     try {
       for (const [n, script] of [[2, 'exit 126'], [3, 'exit 1'], [4, 'exit 0']] as const) {
-        fs.mkdirSync(path.join(r.c.dir('check'), 'dist'), { recursive: true });
-        fs.writeFileSync(path.join(r.c.dir('check'), 'node_modules/lib/more'), 'x');
         fs.writeFileSync(path.join(bin, tool), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
         const item = { ...(await r.job(n, { 'src/c.ts': `${n}\n` })), checks: 2 };
         fs.mkdirSync(path.join(r.c.dir('check'), 'dist'), { recursive: true });

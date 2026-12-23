@@ -83,8 +83,62 @@ open_up() {
 }
 `;
 
+/** `aside PATH`: a name of its own for what is there, in the same directory, where nothing in it is needed to move it. */
+const ASIDE = `
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+aside() {
+  n=1; while there "$1.old-$n"; do n=$((n+1)); done
+  mv "$1" "$1.old-$n"
+}
+`;
+
+/**
+ * Deletes each of these as far as it can be: files of another user's, as a container run as root leaves them,
+ * cannot. Such a rest is put aside, so that its place is free, and the names of all rests are printed.
+ */
+export const CLEAR = `${OPEN_UP}${ASIDE}
+for p; do
+  there "$p" || continue
+  open_up "$p"; rm -rf "$p" 2>/dev/null
+  there "$p" || continue
+  case \${p##*/} in *.old-*) printf '%s\\n' "$p" ;; *) aside "$p" && printf '%s\\n' "$p.old-$n" || exit 1 ;; esac
+done
+`;
+
+/** Deletes a directory and prints what is still there after that, the first of it. */
 export const DELETE = `${OPEN_UP}
-for p; do open_up "$p"; rm -rf "$p" || exit 1; done
+open_up "$1"; rm -rf "$1" 2>/dev/null
+[ -e "$1" ] || exit 0
+find "$1" ! -type d 2>/dev/null | head -n 5
+[ -n "$(find "$1" ! -type d 2>/dev/null | head -n 1)" ] || printf '%s\\n' "$1"
+`;
+
+/**
+ * Makes a repository that is given up readable enough to fetch from: with the configuration of a sound one,
+ * on a commit that is there, and without references that lead nowhere.
+ */
+export const SALVAGE = `
+old=$1; good=$2; at=$3
+cat "$good/config" > "$old/config" 2>/dev/null
+printf '%s\\n' "$at" > "$old/HEAD" 2>/dev/null
+git --git-dir="$old" for-each-ref >/dev/null 2>&1 || rm -f "$old/packed-refs"
+find "$old/refs" -type f -print | while IFS= read -r f; do
+  git --git-dir="$old" cat-file -e "$(cat "$f")^{commit}" 2>/dev/null || rm -f "$f"
+done
+exit 0
+`;
+
+/** Puts a new copy in the place of the old one, which is put aside whole. Prints all that were ever put aside. */
+export const SWAP = `${ASIDE}
+rm -rf "$1.deps" "$1.deps".*
+if there "$1"; then aside "$1" || exit 1; fi
+mv "$2" "$1" || exit 1
+for p in "$1".old-*; do ! there "$p" || printf '%s\\n' "$p"; done
+`;
+
+/** Copies of this name that were put aside, and the one there is: what of their own they have is still wanted. */
+export const OLD_ONES = `
+for p in "$1" "$1".old-*; do [ ! -d "$p/.git" ] || printf '%s\\n' "$p"; done
 `;
 
 /**
@@ -98,7 +152,8 @@ export const SETTLE = `${OPEN_UP}
 copy=$1; git=$2
 [ -d "$git" ] || exit 0
 open_up "$copy"
-rm -f "$git"/index "$git"/*.lock "$git"/MERGE_HEAD "$git"/MERGE_MODE "$git"/MERGE_MSG "$git"/CHERRY_PICK_HEAD "$git"/REVERT_HEAD "$git"/BISECT_*
+find "$git" -path "$git/objects" -prune -o -name '*.lock' ! -type d -exec rm -f {} + || exit 1
+rm -f "$git"/index "$git"/MERGE_HEAD "$git"/MERGE_MODE "$git"/MERGE_MSG "$git"/CHERRY_PICK_HEAD "$git"/REVERT_HEAD "$git"/BISECT_*
 rm -rf "$git"/rebase-merge "$git"/rebase-apply "$git"/sequencer
 [ -d "$git"/worktrees ] || exit 0
 for w in "$git"/worktrees/*/; do
@@ -140,6 +195,7 @@ untracked() {
   while IFS= read -r p; do
     find "./\${p%/}" -type d -exec printf '%s/\\n' {} + -o -print || return 1
   done < "$1.roots" > "$1.part"
+  [ -s "$1.part" ] || [ ! -s "$1.roots" ] || return 1
   none -qv '^\\./.' "$1.part" && none -qE '/\\.\\.?(/|$)' "$1.part" && sort "$1.part" > "$1.list"
 }
 `;
