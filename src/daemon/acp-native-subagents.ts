@@ -10,7 +10,7 @@ export const NATIVE_SUBAGENT_SESSIONS = 'nativeSubagentSessions';
 /** Where the relay leaves what it knows on the updates it passes on; read by `readSubagentStamp`. */
 const STAMP_KEY = 'fleetherd/subagent';
 
-/** How a subagent ended, as the adapter says it (`nativeSubagentState`, claude-agent-acp 0.81). */
+/** How a subagent ended, as the adapter says it (claude-agent-acp's `nativeSubagentState`). */
 export type SubagentEndState = 'completed' | 'failed' | 'cancelled' | 'disconnected';
 
 export interface SubagentStamp {

@@ -57,7 +57,7 @@ export const MAX_SETTLED_TASKS = 20;
 /** Live tasks remembered at once; a harness that never ends any cannot grow this without bound. */
 export const MAX_LIVE_TASKS = 64;
 
-/** The adapter's task type (`friendlyTaskType`, claude-agent-acp 0.81.0 async-tasks.js) as a kind. */
+/** The adapter's task type (`friendlyTaskType` in claude-agent-acp's async-tasks.js) as a kind. */
 export function taskKindOf(taskType: string): BackgroundTaskKind {
   switch (taskType) {
     case 'shell':

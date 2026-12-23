@@ -8,9 +8,9 @@ const STATUSES: ReadonlySet<string> = new Set<GoalStatus>(['active', 'paused', '
  * `_meta.jetbrains.air.goal` (0.82.0 on, #1153): an AgentGoal, `null` when the goal was cleared, or
  * undefined when the update says nothing about one (or something unreadable).
  *
- * ⚠️ HYRUM'S LAW: claude-agent-acp's goal extension, not ACP. In 0.81.0 (dist/goal-extension.js,
- * acp-agent.js publishGoal) it sends `{sessionUpdate: "session_info_update", _meta: {goal}}` with a
- * GoalSnapshot — `{objective, status, iterations?, lastReason?, createdAt?, …}` — when a prompt
+ * ⚠️ HYRUM'S LAW: claude-agent-acp's goal extension, not ACP (dist/v1/goal-extension.js, acp-agent.js
+ * publishGoal): a `session_info_update` with a GoalSnapshot —
+ * `{objective, status, iterations?, lastReason?, createdAt?, …}` — when a prompt
  * opens with `/goal …` and again when Claude Code reports the goal (`active_goal`), and `goal: null`
  * when it is cleared. claude-goal.test.ts runs the adapter's own snapshot builders through this, so
  * a renamed field fails there; at runtime a change degrades to no banner, never a wrong one.

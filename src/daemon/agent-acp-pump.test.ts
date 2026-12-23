@@ -1,5 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
@@ -14,6 +13,7 @@ import {
 import { parseConfig, type Config } from '../config/schema.js';
 import { settlesFoldedPrompts } from './agent-acp-harness.js';
 import type { AgentSession, AgentStreamHandlers } from './agent.js';
+import { adapterSource } from './claude-adapter.test-helpers.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 
 const makeTempDir = useTempDirs();
@@ -1498,10 +1498,7 @@ describe('autonomousResultOrigin', () => {
   it('reads the field the installed claude-agent-acp actually sends (contract)', () => {
     // Hyrum's Law guard for a private extension: if the adapter stops forwarding the result's
     // origin, folded prompts silently fall back to the ten-minute watchdog. Fail here instead.
-    const dist = readFileSync(
-      createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/dist/acp-agent.js'),
-      'utf8'
-    );
+    const dist = adapterSource('v1/acp-agent.js');
     const send = dist.indexOf('_meta: { "_claude/origin": message.origin }');
     expect(send).toBeGreaterThan(0);
     // ...and it is the result-tied usage_update that carries it, cost and all.

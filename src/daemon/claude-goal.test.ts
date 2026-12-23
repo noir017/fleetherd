@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-// The installed adapter's own snapshot builders (dist/goal-extension.js, 0.81.0): what it puts in
-// `_meta.goal` is run through readGoal, so a renamed field fails here rather than in the browser.
-import { goalUpdateFromPrompt, toGoalSnapshot } from '@agentclientprotocol/claude-agent-acp/dist/goal-extension.js';
+import { adapterModule, adapterSource } from './claude-adapter.test-helpers.js';
 import { readGoal } from './claude-goal.js';
 import { ConversationRegistry } from './conversation.js';
 import { promptBlocks } from './agent-acp.js';
@@ -10,9 +8,25 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession, RunTurnInput } from './agent.js';
 import type { InboundMessage } from '../types.js';
 
+// The installed adapter's own snapshot builders, and the call it puts a snapshot in `_meta` with:
+// what they make is run through readGoal, so a renamed or moved field fails here, not in the browser.
+const { goalUpdateFromPrompt, toGoalSnapshot } = await adapterModule<{
+  goalUpdateFromPrompt(prompt: string): unknown;
+  toGoalSnapshot(message: unknown): unknown;
+}>('v1/goal-extension.js');
+const { AIR_GOAL_KEY, withAirMeta } = await adapterModule<{
+  AIR_GOAL_KEY: string;
+  withAirMeta(meta: unknown, key: string, payload: unknown): unknown;
+}>('air-extension.js');
+const sent = (goal: unknown): unknown => withAirMeta(undefined, AIR_GOAL_KEY, goal);
+
 describe('readGoal', () => {
+  it('is given what the adapter publishes, where it publishes it', () => {
+    expect(adapterSource('v1/acp-agent.js')).toContain('_meta: withAirMeta(undefined, AIR_GOAL_KEY, goal)');
+  });
+
   it("reads the snapshot claude-agent-acp announces for a `/goal` prompt", () => {
-    expect(readGoal({ goal: goalUpdateFromPrompt('/goal  every test passes ') })).toEqual({ objective: 'every test passes', status: 'active' });
+    expect(readGoal(sent(goalUpdateFromPrompt('/goal  every test passes ')))).toEqual({ objective: 'every test passes', status: 'active' });
   });
 
   it("reads the snapshot it builds from Claude Code's active_goal", () => {
@@ -21,8 +35,8 @@ describe('readGoal', () => {
       value: { condition: ' ship it ', iterations: 3, set_at: 1_790_000_000_000, tokens_at_start: 0, last_reason: 'lint is red' },
       uuid: '00000000-0000-0000-0000-000000000000',
       session_id: 's',
-    } as Parameters<typeof toGoalSnapshot>[0]);
-    expect(readGoal({ goal: snapshot })).toEqual({
+    });
+    expect(readGoal(sent(snapshot))).toEqual({
       objective: 'ship it',
       status: 'active',
       iterations: 3,
@@ -32,18 +46,17 @@ describe('readGoal', () => {
   });
 
   it('reads a cleared goal as null, both ways the adapter clears one', () => {
-    expect(readGoal({ goal: goalUpdateFromPrompt('/goal clear') })).toBeNull();
-    expect(readGoal({ goal: null })).toBeNull();
+    expect(readGoal(sent(goalUpdateFromPrompt('/goal clear')))).toBeNull();
+    expect(readGoal(sent(null))).toBeNull();
   });
 
-  it('reads it where 0.82.0 and later put it, under `_meta.jetbrains.air`', () => {
-    const air = (goal: unknown): unknown => ({ jetbrains: { air: { version: 1, goal } } });
-    expect(readGoal(air({ objective: 'ship it', status: 'active', iterations: 2 }))).toEqual({
+  it('reads it where 0.81 puts it, at the root of `_meta`: a host may still run that', () => {
+    expect(readGoal({ goal: { objective: 'ship it', status: 'active', iterations: 2 } })).toEqual({
       objective: 'ship it',
       status: 'active',
       iterations: 2,
     });
-    expect(readGoal(air(null))).toBeNull();
+    expect(readGoal({ goal: null })).toBeNull();
     expect(readGoal({ jetbrains: { air: { version: 1, sessionFailure: {} } } })).toBeUndefined();
   });
 
@@ -110,7 +123,7 @@ describe('a /goal typed in the chat', () => {
     expect(inputs.map((i) => i.prompt)).toEqual(['/goal every test passes']);
     const first = promptBlocks(inputs[0]!, true, true)[0];
     expect(first).toEqual({ type: 'text', text: '/goal every test passes' });
-    expect(readGoal({ goal: goalUpdateFromPrompt(first?.type === 'text' ? first.text : '') })).toEqual({
+    expect(readGoal(sent(goalUpdateFromPrompt(first?.type === 'text' ? first.text : '')))).toEqual({
       objective: 'every test passes',
       status: 'active',
     });

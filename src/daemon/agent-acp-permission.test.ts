@@ -1,11 +1,11 @@
 import { readFileSync, existsSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RequestError, type RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { createAcpAgentFactory, decidePermission, PERMISSION_DECLINED_CODE, permissionResponse, permissionRequestOf } from './agent-acp.js';
 import { parseConfig, type Config } from '../config/schema.js';
 import type { AgentSession, AgentStreamHandlers } from './agent.js';
+import { adapterSource } from './claude-adapter.test-helpers.js';
 import type { AgentPermissionRequest, PermissionAnswer } from '../types.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 
@@ -305,12 +305,9 @@ describe('contracts the unanswered message depends on', () => {
 
   it('the installed claude-agent-acp rethrows a failed permission request to the model (not a fixed "aborted")', () => {
     // Hyrum's Law guard: measured 2026-10-28 against 0.81.2, the model read our error message
-    // verbatim. If the adapter starts swallowing it, unanswered requests become anonymous
-    // failures again — fail here, and re-measure, instead.
-    const dist = readFileSync(
-      createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/dist/acp-agent.js'),
-      'utf8'
-    );
+    // verbatim, and 0.119.2 has the same rethrow. If the adapter starts swallowing it, unanswered
+    // requests become anonymous failures again — fail here, and re-measure, instead.
+    const dist = adapterSource('v1/acp-agent.js');
     const at = dist.indexOf('async requestPermissionFromClient(');
     expect(at).toBeGreaterThan(0);
     const body = dist.slice(at, at + 2500);

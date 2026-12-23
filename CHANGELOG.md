@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The bundled Claude adapter is now `claude-agent-acp` 0.119.2 (from 0.81).** This is the one the
+  gateway uses on its own machine; a host keeps the one installed there, and both work. What changes
+  with it: new sessions start in Claude Code's Auto mode unless the agent has `permissions`. A session
+  over 200,000 tokens left idle for about 54 minutes is compacted by the adapter: that is on by
+  default, and `"idleCompaction": false` in Claude Code's own `settings.json` turns it off. After
+  each turn Claude Code sends one more request, to guess your next message. And a background Monitor
+  can no longer be stopped from the topic. See
+  [docs/agents.md](docs/agents.md#claude-code-claude).
+
 ## [3.107.1] - 2026-12-23
 
 ### Fixed
