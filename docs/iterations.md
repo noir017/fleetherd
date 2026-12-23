@@ -134,7 +134,7 @@ An agent anywhere on the gateway can look too, with `fleetherd iterate list` and
 | the current job stopped | **Drop this job…** on **Results**, or in the ⋯ menu |
 | another agent, or other rules | **Settings** on its page. A changed agent starts with the next job |
 | a break | **Pause**. Turns under way finish and count, and nothing new starts. `/stop` in the topic of the agent whose turn it is pauses it too |
-| no waiting | **Go on now** |
+| no waiting | **Go on now**, there while it says until when it waits |
 | the main agent to forget a muddle | **Clear the main agent's conversation**: it writes up its status page first. `/clear` in its topic clears at once |
 
 While you talk with the main agent, its conversation is left alone: the next round begins when you have
