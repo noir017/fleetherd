@@ -1846,6 +1846,46 @@ describe('webui page: what needs you, and sub-agent topics', () => {
     expect(seen()).toBe(2);
   });
 
+  it.each([
+    ['a desktop', 1280, 800],
+    ['a phone', 390, 844],
+  ])('leaves a reply unread while another tab covers its topic on %s, and reads it once the topic is back', async (_on, width, height) => {
+    const h = await open({ url: `http://localhost:8787/?t=${A}`, width, height });
+    const seen = (): unknown[] => h.calls.filter((c) => c.path === 'api/seen').map((c) => c.body.topic);
+    const plan = { ...message('m1', ''), file: { name: 'plan.md', url: 'f/aa', view: 'view/aa' } };
+    await h.emit(sync(A, [plan], [A], { topics: list({ [A]: { stage: 'working', running: true, msgCount: 1 } }) }));
+    const row = (): Element | null => h.doc.querySelector(`#topics [data-topic="${A}"]`);
+
+    await h.click('#log a[data-view]');
+    await until('the file covers the topic', () => Boolean(h.doc.querySelector('.wb-reader-editor')));
+    await h.emit({ t: 'msg', topic: A, msg: message('m2', '<p>done</p>') });
+    await h.emit({ t: 'topics', topics: list({ [A]: { stage: 'review', msgCount: 2 } }) });
+    expect(seen()).toEqual([]);
+    // A phone draws the list when its drawer opens, from the button on the file's tab.
+    if (width < 640) await h.click('.wb-group-head .wb-group-mobile-menu');
+    await until('the list is drawn', () => row() !== null);
+    expect(seen()).toEqual([]);
+    expect(row()?.querySelector('.topic-badge')?.textContent).toBe('1');
+    expect(row()?.querySelector('.topic-dot')?.className).toBe('topic-dot review');
+
+    await h.click(`#topics [data-topic="${A}"]`);
+    await until('the reply is reported read', () => seen().length > 0);
+    expect(seen()).toEqual([A]);
+    await until('its count is cleared', () => !row()?.querySelector('.topic-badge'));
+  });
+
+  it.each([
+    ['a desktop', 1280, 800],
+    ['a phone', 390, 844],
+  ])('reads a reply that ends while its topic is on screen on %s', async (_on, width, height) => {
+    const h = await open({ url: `http://localhost:8787/?t=${A}`, width, height });
+    await h.emit(sync(A, [message('m1', '<p>hi</p>')], [A], { topics: list({ [A]: { stage: 'working', running: true, msgCount: 1 } }) }));
+    await h.emit({ t: 'msg', topic: A, msg: message('m2', '<p>done</p>') });
+    await h.emit({ t: 'topics', topics: list({ [A]: { stage: 'review', msgCount: 2 } }) });
+    expect(h.calls.filter((c) => c.path === 'api/seen').map((c) => c.body)).toEqual([{ topic: A }]);
+    expect(h.doc.querySelector(`#topics [data-topic="${A}"] .topic-badge`)).toBeNull();
+  });
+
   it('switches to a topic a message links to, in place', async () => {
     const h = await open({ url: `http://localhost:8787/?t=${D}` });
     await h.emit(

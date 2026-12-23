@@ -85,7 +85,7 @@ Terminal, Reader, and Status):
   editor stays live over a single multiplexed `/api/events` stream — streaming replies, typing,
   status, pending queue, unsent/outbox retries, and scroll position stay independent per editor,
   focus chooses where keyboard shortcuts and global commands apply, every visible topic counts as
-  seen, and pinned tabs restore after a reload. Tablet and mobile remain single-topic.
+  seen (one behind a file or settings tab does not), and pinned tabs restore after a reload. Tablet and mobile remain single-topic.
 - **Busy topics stay current without being open**: on every screen size, the same stream also
   follows the topics that are running, waiting on you, or were active recently — up to 16 topics
   together with the open ones, open ones first. Their replies, status and queue are kept in this

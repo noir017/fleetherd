@@ -424,13 +424,16 @@ function scheduleStreamPlan(rt: AppRuntime): void {
 
 function visibleTopicIds(rt: AppRuntime): string[] {
   const out: string[] = [];
+  let laidOut = false;
   for (const group of rt.shell.dock.getGroups()) {
     const panelId = group.activePanelId;
     if (!panelId) continue;
+    laidOut = true;
     const session = rt.state.sessions.get(panelId);
     if (session?.topicId && !out.includes(session.topicId)) out.push(session.topicId);
   }
-  if (out.length === 0 && rt.state.topic) out.push(rt.state.topic);
+  // Before the first panel only: a topic behind a file or a settings tab is not on screen.
+  if (!laidOut && rt.state.topic) out.push(rt.state.topic);
   return out;
 }
 

@@ -660,6 +660,8 @@ read as two conversations. The outcome and `seenAt` are persisted in the topic f
 
 **`seenAt` is the server's clock, not the page's.** The page only says *now* (`api/seen {topic}`), and
 only when the topic on screen is in `review` or `failed` and the page is visible; the room stamps `Date.now()`.
+A topic behind another tab of its editor group — a file, a settings section — is not on screen
+(`visibleTopicIds`), even when it is the last one the person was in.
 It is compared with a turn's end, which is the daemon's time, and a phone's clock is nothing to
 compare a server's with. Posting only on `review`/`failed` keeps the traffic to one request per outcome read.
 

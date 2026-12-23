@@ -289,4 +289,24 @@ describe('services/reads', () => {
     reads.reportSeen();
     expect(posted).toEqual(['t1', 't2']);
   });
+
+  it('takes nothing on screen for nothing read, whatever topic was last in front', () => {
+    const { storage } = createMemoryStorage();
+    const posted: string[] = [];
+    const topics: ReadTopicLike[] = [{ id: 't1', msgCount: 5, stage: 'review' }];
+    const reads = createReadsService({
+      storage,
+      getActiveTopic: () => 't1',
+      getVisibleTopics: () => [],
+      getTopics: () => topics,
+      postSeen: async (id) => {
+        posted.push(id);
+        return { ok: true };
+      },
+    });
+    reads.reportSeen();
+    expect(posted).toEqual([]);
+    expect(reads.unreadOf(topics[0]!)).toBe(5);
+    expect(reads.needsRead(topics[0]!)).toBe(true);
+  });
 });
