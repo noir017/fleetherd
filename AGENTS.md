@@ -136,18 +136,22 @@ files named here (under `src/`, except `remote/*.go`).
 3. **Attachment URLs are user-controlled** (`daemon/attachment-io.ts`). Check the scheme, refuse
    loopback, internal and cloud-metadata addresses, check every redirect hop again
    (`redirect: 'manual'`), and enforce size caps before downloading.
-4. **Secrets never round-trip to disk** (`config/load.ts`, `daemon/settings-store.ts`). `${VAR}` is
-   expanded once, after parsing and before validation; whatever writes config works on the raw
-   object. Redact proxy URLs before logging.
+4. **Secrets never round-trip to disk** (`config/load.ts`, `config/redact.ts`,
+   `daemon/settings-store.ts`). `${VAR}` is expanded once, after parsing and before validation;
+   whatever writes config works on the raw object. What the daemon prints, and every error the IPC
+   server answers, goes through `config/redact.ts`; redact proxy URLs before logging.
 5. **Hosts** (`remote/binaries.ts`, `daemon/remote-hosts.ts`, `daemon/pod-admin.ts`,
-   `daemon/pod-peers.ts`, `remote/relay.go`, `remote/proc.go`). ssh is pinned: `-F none`, the
+   `daemon/pod-peers.ts`, `daemon/schedule-service.ts`, `daemon/shell-run.ts`, `remote/relay.go`,
+   `remote/proc.go`). ssh is pinned: `-F none`, the
    gateway's own key and known_hosts, strict host key checking, host certificates refused. The
    helper opens no port of its own accord; a relay the gateway asked for listens on 127.0.0.1 only,
    forwards only to the upstream named, adds no credential, and is told what to change by the
    gateway (`daemon/relay.ts`). The one connection it makes is a `connect` agent's, to the address
    in that agent's definition. A host's agent can run back here only what `isBridgedCommand` allows,
    never `start`, `setup` or other administration, and what it runs passes the same token check and
-   validation as a local agent's. `pod.yaml` text is never `${VAR}`-expanded, and its agents are
+   validation as a local agent's. A scheduled command on the gateway's own machine is registered only
+   by a person or an agent that runs there, never by a host's agent or an external MCP caller, and is
+   not given the gateway's secret variables. `pod.yaml` text is never `${VAR}`-expanded, and its agents are
    always `<id>@<host>`. A host key is given by the person adding the host, never fetched. A host
    joins the ssh mesh only by its own `peer:`; opening one host to another is never the gateway's
    own initiative.

@@ -16,6 +16,12 @@ All notable changes to this project are documented here. The format is based on
   both on the released commit and otherwise stays at the previous version; the Release and the
   `X.Y.Z` image still come out at once. The helper for hosts is built with a pinned Go, so a new
   compiler no longer replaces it, and stops every agent there, without a change of its own.
+- **A scheduled command runs on the gateway's own machine only for a person or an agent that runs
+  there.** `schedule add --bash … --host gateway` gave an agent on any host, and any program on the
+  external MCP entrance, a shell beside the gateway's config and keys. From elsewhere it is now
+  refused, for `add` and `edit` alike, and the answer says what to use instead; tasks that run on an
+  agent's own machine are untouched. A command that does run there no longer gets the variables the
+  gateway takes its secrets from (`.env`, and every `${VAR}` in the config).
 - **AGENTS.md reaches every coding agent whole.** At 61 KB, a `connect` agent got only a note that it
   was too large, and Codex cut it at 32 KiB without a word. It is now under 20 KB, held there by a
   test, with the detail in `docs/security-invariants.md`, `docs/releasing.md`, `docs/legacy-name.md`
@@ -23,6 +29,16 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- **A scheduled task on the web UI no longer loses what it has to say.** `web:main` and a deleted topic
+  take no messages, so results and failures sent there vanished while the run read `ok`. Each result
+  now opens a topic, a failure goes to the task's own `⏰ <name> · alerts` topic, and a run nobody could
+  be told about says so in its record.
+- **Agents see the names of the library's skills again.** Past 40 skills the list became a count per
+  category, and sessions opening one by name fell from 25% to 1%. It now names up to 80, the most used
+  first, and says how many more there are; the bundled skill's description names as many as fit.
+- **A sub-agent's worktree is not cleaned up while it holds the only copy of something.** A report in
+  an ignored directory, commits on a detached HEAD, or the output of a job still running went with it.
+  It now stays, and `fleetherd tasks` says why.
 - **A topic list that cannot be read no longer deletes every transcript and upload.** The gateway took
   an unreadable list for an empty one, and at that start cleared away whatever it did not name. The
   file is now set aside as `.damaged-<time>`, topics come back from their transcripts (without their
@@ -41,6 +57,13 @@ All notable changes to this project are documented here. The format is based on
 - **`/stop` before the agent has your message keeps it.** Pressed while the agent was still starting,
   it lost the message under an answer saying the reply had got that far. The answer now quotes the
   message, which goes in with your next one; a slash command is dropped, and the answer says so.
+
+### Security
+
+- **Bot tokens and other secrets no longer show up in the gateway's log, or in errors agents read.**
+  HTTP clients put the whole URL in an error, and Telegram's carries the token. Values the config takes
+  from the environment or `.env`, and credentials in URLs, now print as `***`; hosts, paths and numbers
+  stay readable. A token that was already logged is still in the old log: rotate it, or delete the file.
 
 ## [3.100.2] - 2026-12-23
 
