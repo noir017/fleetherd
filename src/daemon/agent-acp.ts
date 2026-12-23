@@ -40,6 +40,7 @@ import type {
 import { asUndelivered, ForkRefused, SideQuestionDropped, SideQuestionRefused, TurnFailure } from './agent.js';
 import { createHash } from 'node:crypto';
 import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
+import { relayCompactions } from './acp-compaction.js';
 import { carriedOver, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import {
   ASYNC_TASK_STOP_METHOD,
@@ -865,14 +866,16 @@ class AcpSession implements AgentSession {
       () => this.resetHandles()
     );
     const stream = relayAsyncTasks(
-      relayNativeSubagents(
-        ledger.wrap(
-          ndJsonStream(
-            Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
-            Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
-          )
-        ),
-        this.subagentRuns
+      relayCompactions(
+        relayNativeSubagents(
+          ledger.wrap(
+            ndJsonStream(
+              Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
+              Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
+            )
+          ),
+          this.subagentRuns
+        )
       )
     );
     const app = client()
@@ -1108,6 +1111,7 @@ class AcpSession implements AgentSession {
           announced,
         }),
       contextWindow: this.def.contextWindow,
+      compactionTokens: HARNESS_PROFILES[this.def.harness].compactionTokens,
       subagents: this.subagentNames,
       agy:
         HARNESS_PROFILES[this.def.harness].usesAgyTurnWatch

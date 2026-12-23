@@ -1,4 +1,5 @@
 import { shortModelName } from '../core/runtime-footer.js';
+import type { CompactionPoints } from './compaction-points.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { TopicPresence } from '../platform/workbench.js';
@@ -70,6 +71,8 @@ export interface StatusBoardDeps {
    * (HarnessProfile.compactAt); undefined when it cannot be known. Absent = never known.
    */
   compactAt?(id: ConversationId, model: string | undefined, size: number): number | undefined;
+  /** Where each agent was last seen to compact, for one whose `compactAt` is not known. */
+  compactionPoints?: Pick<CompactionPoints, 'at' | 'record' | 'seen'>;
   /** The agent's quota as this conversation shows it (quota-hub.ts). Absent = none shown. */
   quota?: StatusQuota;
   clock: { now(): number; schedule(fn: () => void, ms: number): () => void };
@@ -132,12 +135,20 @@ export class StatusBoard {
   usage(id: ConversationId, usage: AgentUsage): void {
     const e = this.entryOf(id);
     e.context = { used: usage.used, size: usage.size };
+    this.deps.compactionPoints?.seen(this.deps.agentOf(id), this.modelOf(id, e), usage.used);
     if (usage.cost) e.cost = usage.cost;
     if (e.cacheTtlMs !== undefined) e.cacheExpiresAt = this.deps.clock.now() + e.cacheTtlMs;
     this.publish(id, e);
     // A cost rides only on the snapshot that ends a model cycle (see AgentUsage.cost), which is
     // exactly when the transcript has a finished request to read.
     if (usage.cost) this.settled(id);
+  }
+
+  /** The agent compacted by itself with `tokens` in context (AgentStreamHandlers.onCompaction). */
+  compacted(id: ConversationId, tokens: number): void {
+    const e = this.entryOf(id);
+    this.deps.compactionPoints?.record(this.deps.agentOf(id), this.modelOf(id, e), tokens);
+    this.publish(id, e);
   }
 
   model(id: ConversationId, model: string): void {
@@ -311,8 +322,12 @@ export class StatusBoard {
     if (this.send(id, status)) e.sent = key;
   }
 
+  private modelOf(id: ConversationId, e: Entry): string | undefined {
+    return e.model ?? this.deps.configuredModel(id);
+  }
+
   private compose(id: ConversationId, e: Entry): AgentStatus {
-    const model = e.model ?? this.deps.configuredModel(id);
+    const model = this.modelOf(id, e);
     const short = model ? shortModelName(model) : undefined;
     const permissions = this.deps.permissionsOf?.(id);
     const quota = this.deps.quota?.of(id, this.deps.clock.now());
@@ -334,7 +349,7 @@ export class StatusBoard {
 
   /** The context with its compaction point, drawn only when it falls inside the window. */
   private withCompactAt(id: ConversationId, context: { used: number; size: number }, model: string | undefined): AgentStatus['context'] {
-    const at = this.deps.compactAt?.(id, model, context.size);
+    const at = this.deps.compactAt?.(id, model, context.size) ?? this.deps.compactionPoints?.at(this.deps.agentOf(id), model);
     return at !== undefined && at > 0 && at < context.size ? { ...context, compactAt: at } : context;
   }
 

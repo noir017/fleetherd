@@ -16,6 +16,7 @@ export const codexProfile: HarnessProfile = {
   // PATH command (@agentclientprotocol/codex-acp), not bundled (~284 MB native binary).
   launch: (def) => ({ command: 'codex-acp', args: [...def.args] }),
   supportsTruncatedFork: true,
+  compactionUpdates: true,
   reviewIsolation: {
     kind: 'acp',
     build: (def, base) => {

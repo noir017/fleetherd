@@ -142,6 +142,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       for (let i = 0; i < 300; i++) text(sessionId, 'REPLAYED LINE ' + i);
     }
     // A usage-limit failure from the stored history, which the real adapter re-publishes on load.
+    if (sessionId.includes('compacted')) {
+      notify(sessionId, { sessionUpdate: 'compaction_update', compactionId: 'old', status: 'completed' });
+    }
     if (sessionId.includes('failrec')) {
       failureRecord(sessionId, {
         id: sessionId + ':history-error:u1',
@@ -415,6 +418,17 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         () => failureRecord(sessionId, { id: 's1:session-error:e:1', severity: 'error', category: 'service', title: 'API Error: 500 Database error' }),
         40
       );
+      return;
+    }
+    if (asked.includes('COMPACTS')) {
+      const compaction = (status, extra = {}) =>
+        notify(sessionId, { sessionUpdate: 'compaction_update', compactionId: 'c1', status, ...extra });
+      text(sessionId, 'before. ');
+      compaction('in_progress');
+      notify(sessionId, { sessionUpdate: 'compaction_summary_chunk', compactionId: 'c1', content: { type: 'text', text: 'SUMMARY' } });
+      compaction('completed');
+      text(sessionId, 'after.');
+      reply(msg.id, { stopReason: 'end_turn' });
       return;
     }
     if (asked.includes('ECHO_CAPS')) {
@@ -1209,6 +1223,33 @@ describe('failure records from the harness', () => {
     const turn = collector();
     await session.runTurn({ prompt: 'ECHO_CAPS', sessionToken: 'tok' }, turn.handlers);
     expect(turn.turn.join('')).toBe('did not ask');
+  });
+});
+
+describe('compaction updates over the wire', () => {
+  it('hands each report of a compaction to the turn, and none of its summary', async () => {
+    const { session } = rig();
+    const turn = collector();
+    const seen: string[] = [];
+    await session.runTurn({ prompt: 'COMPACTS', sessionToken: 'tok' }, {
+      ...turn.handlers,
+      onCompaction: (c) => void seen.push(`${c.id} ${c.status} after "${turn.turn.join('')}"`),
+    });
+    expect(seen).toEqual(['c1 in_progress after "before. "', 'c1 completed after "before. "']);
+    expect(turn.turn.join('')).toBe('before. after.');
+  });
+
+  it('does not repeat one replayed from the history by session/load', async () => {
+    const { session } = rig({ resumeFrom: 'compacted-1' });
+    const sink = sinkSpy();
+    sink.install(session);
+    const seen: string[] = [];
+    await session.runTurn({ prompt: 'an ordinary question', sessionToken: 'tok' }, {
+      ...collector().handlers,
+      onCompaction: (c) => void seen.push(c.id),
+    });
+    await until(() => sink.text.join('') === BACKGROUND_REPORT);
+    expect(seen).toEqual([]);
   });
 });
 

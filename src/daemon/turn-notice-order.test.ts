@@ -187,6 +187,35 @@ describe('mid-turn notices and interactive cards preserve chronological message 
     expect(editsToBeforeAfterNotice).toEqual([]);
   });
 
+  it.each([false, true])('puts a compaction between the text before it and the text right after it (stream: %s)', async (stream) => {
+    const h = rig(
+      async (t) => {
+        t.onText('Before.');
+        t.onCompaction?.({ id: 'c1', status: 'in_progress' });
+        t.onCompaction?.({ id: 'c1', status: 'completed' });
+        t.onText('After.');
+        t.onToolStart({ name: 'Read', inputPreview: 'a.ts', index: 0, id: 't1' });
+        t.onToolFinish({ name: 'Read', index: 0, id: 't1', ok: true, durationMs: 1 });
+      },
+      { stream }
+    );
+    h.reg.route(inbound('go'));
+    await sleep(200);
+    expect(h.messages.map((m) => m.kind ?? m.text)).toEqual(['Before.', 'compaction', 'After.', 'tools']);
+    expect(h.messages[1]!.text).toBe('Context compacted; what came earlier is kept only as a summary');
+  });
+
+  it('counts a compaction as what a /compact had to show', async () => {
+    const h = rig(async (t) => {
+      t.onCompaction?.({ id: 'c1', status: 'completed', tokens: { before: 50_000, after: 9000, automatic: false } });
+    });
+    h.reg.route(inbound('/compact'));
+    await sleep(200);
+    expect(h.messages.map((m) => m.text)).toEqual([
+      'Context compacted: 50k → 9k; what came earlier is kept only as a summary',
+    ]);
+  });
+
   it('places post-permission tool updates and reply below the permission card', async () => {
     const h = rig(
       async (t) => {

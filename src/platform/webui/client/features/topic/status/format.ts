@@ -175,6 +175,10 @@ function clampPct(n: number): number {
   return Math.min(100, Math.max(0, Math.round(n * 100)));
 }
 
+function compactsIn(left: number): string {
+  return left >= 1000 ? tr('status.compactIn', { tokens: stTokens(left) }) : tr('status.compactSoon');
+}
+
 /**
  * The meter fills against the window, as the footer counts it; with a compaction point inside the
  * window (T3 Code's ThreadDetailsContext) a tick marks it, and warn/bad measure against it instead,
@@ -186,6 +190,7 @@ function renderContextSegment(context: NonNullable<AgentStatus['context']>): str
   const load = clampPct(context.used / (at || context.size));
   const cls = load >= 80 ? 'bad' : load >= 50 ? 'warn' : '';
   const tick = at ? `<span class="st-tick" style="left:${((at / context.size) * 100).toFixed(1)}%"></span>` : '';
+  const near = at && load >= 80 ? `<span class="st-near">${text(compactsIn(at - context.used))}</span>` : '';
   const tip =
     tr('status.contextTip', { used: context.used.toLocaleString(), size: context.size.toLocaleString() }) +
     (at ? `\n${tr('status.compactTip', { tokens: at.toLocaleString() })}` : '');
@@ -193,7 +198,7 @@ function renderContextSegment(context: NonNullable<AgentStatus['context']>): str
     cls,
     tip,
     `<i class="st-meter"><i style="width:${pct}%"></i>${tick}</i>${pct}%` +
-      `<span class="st-x">${stTokens(context.used)}/${stWindow(context.size)}</span>`,
+      `<span class="st-x">${stTokens(context.used)}/${stWindow(context.size)}</span>${near}`,
   );
 }
 

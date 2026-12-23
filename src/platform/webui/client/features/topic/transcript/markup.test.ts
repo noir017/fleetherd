@@ -190,4 +190,14 @@ describe('markup helpers', () => {
     expect(hist.h).toContain('data-view="/v/a.png"');
     expect(hist.h).not.toContain('data-btn=');
   });
+
+  it('draws a compaction as a line across the transcript: its words and the time, no actions', () => {
+    const m: TranscriptMessage = { id: 'm4', kind: 'compaction', html: '<p>Compacting the context…</p>', at: 0 };
+    const ctx = { icons: ICONS, opened: {}, canOpenGit: false, hasOutbox: () => false, isBtwHeld: () => false, btwLineMarkup: () => ({ cls: '', h: '' }) };
+    expect(renderMsgMarkup('1:m4', m, false, ctx)).toEqual({
+      cls: 'm compaction',
+      h: `<div class="b"><p>Compacting the context…</p></div><div class="t">${clock(0)}</div>`,
+    });
+    expect(renderMsgMarkup('1:m4', m, true, ctx).cls).toBe('m compaction hist');
+  });
 });

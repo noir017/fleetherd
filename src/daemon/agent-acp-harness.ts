@@ -194,14 +194,17 @@ export function capabilityMetaOf(def: AgentDef): Record<string, unknown> {
 /**
  * Client capabilities sent in `initialize`: fs/terminal stay off (agents use their own tools),
  * `elicitation.form` is `{}` (must be an object, not `true`, because opencode validates strictly),
- * and harness-specific `_meta` flags are attached only where supported.
+ * and harness-specific `_meta` flags are attached only where supported. `session.compaction` is ACP v1
+ * (acp-compaction.ts) but newer than the SDK's type, and named only to a harness known to take it.
  */
 export function clientCapabilitiesFor(def: AgentDef): ClientCapabilities {
   const meta = capabilityMetaOf(def);
+  const session = HARNESS_PROFILES[def.harness].compactionUpdates ? { session: { compaction: {} } } : {};
   return {
     fs: { readTextFile: false, writeTextFile: false },
     terminal: false,
     elicitation: { form: {} },
+    ...session,
     ...(Object.keys(meta).length > 0 ? { _meta: meta } : {}),
   };
 }

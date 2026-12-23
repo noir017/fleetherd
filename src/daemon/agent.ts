@@ -3,6 +3,7 @@ import type {
   AgentElicitation,
   AgentGoal,
   AgentPermissionRequest,
+  ContextCompaction,
   EffortSelector,
   ElicitAnswer,
   ModelSelector,
@@ -166,6 +167,11 @@ export interface AgentStreamHandlers {
    * absent, a thought is dropped where it is read and nothing else about the turn changes.
    */
   onThought?(delta: string): void;
+  /**
+   * The agent is compacting its context, or that ended (ACP `compaction_update`). Every report of
+   * one compaction has the same id; an end may come twice, the second time with its numbers.
+   */
+  onCompaction?(compaction: ContextCompaction): void;
   /** Main agent's last text message anchor for rewind / truncated fork, emitted at turn end. */
   onTurnAnchor?(anchor: TurnAnchor): void;
   /**

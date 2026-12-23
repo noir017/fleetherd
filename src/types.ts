@@ -571,6 +571,24 @@ export interface AgentStatus {
   goal?: StatusGoal;
 }
 
+/** One compaction of an agent's context, as ACP's `compaction_update` reports it (daemon/acp-compaction.ts). */
+export interface ContextCompaction {
+  id: string;
+  status: 'in_progress' | 'completed' | 'failed' | 'cancelled';
+  /** Why it failed. */
+  error?: string;
+  /** ACP has no field for these: only from a harness whose profile reads them (HarnessProfile.compactionTokens). */
+  tokens?: CompactionTokens;
+}
+
+/** What one compaction freed. */
+export interface CompactionTokens {
+  before: number;
+  after?: number;
+  /** The harness did it by itself, so `before` is where it compacts; false for a `/compact`. */
+  automatic: boolean;
+}
+
 /** Where a goal stands, in claude-agent-acp's words (its GoalSnapshot.status). */
 export type GoalStatus = 'active' | 'paused' | 'blocked' | 'limited' | 'complete';
 

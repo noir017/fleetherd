@@ -306,6 +306,16 @@ describe('webui adapter: outbound', () => {
     expect(restored[1]?.msg.html).toContain('<p>feat/x</p>');
   });
 
+  it('keeps a compaction a compaction through its edit and a restart', async () => {
+    const a = adapter();
+    const address = await somewhere(a);
+    const line = await a.sendMessage(address, 'Compacting the context…', { kind: 'compaction' });
+    await a.editMessage(line, 'Context compacted: 369k → 17k');
+    await a.stop();
+    const restored = diskTranscriptStore(path.join(dir, 'webui-transcripts-webui')).load().get(address.thread ?? '') ?? [];
+    expect(restored[0]?.msg).toMatchObject({ kind: 'compaction', html: expect.stringContaining('369k → 17k') });
+  });
+
   it('takes reactions and typing without complaint, since nothing gates them', async () => {
     // The daemon never reads capabilities.reaction or .typing — it calls these unconditionally
     // and swallows failures. So the real obligation is that they are safe to call.

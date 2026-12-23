@@ -182,6 +182,7 @@ export class ConversationTurns {
       recordOptions: (id, options) => ctx.status.options(id, options),
       recordPlan: (id, steps) => ctx.status.plan(id, steps),
       recordGoal: (id, goal) => ctx.status.goal(id, goal),
+      recordCompaction: (id, tokens) => ctx.status.compacted(id, tokens),
       recordTool: (id, evt) => this.recordTool(id, evt),
       onToolActivity: (id, activeCount, finished) => {
         ctx.conversations.get(id)?.merger.setActiveTools(activeCount, finished);

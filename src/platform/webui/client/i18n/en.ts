@@ -378,6 +378,8 @@ export const en = {
   'status.probeRetryTitle': 'Click to retry checking the agent',
   'status.probeReachErr': 'could not reach daemon',
   'status.compactTip': 'Compacts automatically at about {tokens} tokens',
+  'status.compactIn': 'compacts in ~{tokens}',
+  'status.compactSoon': 'about to compact',
   'status.liveStep': 'Step {n}',
   'status.liveWorking': 'Working',
   'status.liveTip': 'Turn running for {elapsed}',

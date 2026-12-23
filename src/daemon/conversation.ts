@@ -74,6 +74,7 @@ import { StatusBoard, type StatusQuota } from './status-board.js';
 import { TurnChanges } from './turn-changes.js';
 import type { KeptText } from './turn-outcomes.js';
 import { TurnProgressBoard, type LiveTurn } from './turn-progress.js';
+import type { CompactionPoints } from './compaction-points.js';
 import type { WorkdirUsageStore } from './workdir-usage.js';
 import { workspaceFor, type Workspace } from './workspace.js';
 
@@ -136,7 +137,8 @@ export class ConversationRegistry {
     /** Injected so a test can pin that a CLI-answered name never reaches the agent, without spawning one. */
     private readonly runHarnessCli: typeof runAgyCliCommand = runAgyCliCommand,
     /** The conversation library; absent is supported (every write is best-effort). */
-    private readonly history?: HistoryStore
+    private readonly history?: HistoryStore,
+    compactionPoints?: CompactionPoints
   ) {
     this.progress = new TurnProgressBoard(this.clock);
     this.modelCatalog = this.makeModelCatalog();
@@ -153,6 +155,7 @@ export class ConversationRegistry {
         const def = findAgent(this.config, this.agentIdOf(id));
         return def ? HARNESS_PROFILES[def.harness].compactAt?.(def, model, size) : undefined;
       },
+      ...(compactionPoints ? { compactionPoints } : {}),
       ...(this.agents.quota ? { quota: this.statusQuota(this.agents.quota) } : {}),
       clock: this.clock,
     });

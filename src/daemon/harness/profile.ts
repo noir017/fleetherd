@@ -5,7 +5,7 @@ import type { AgentDef, Config } from '../../config/schema.js';
 import type { Locale } from '../../core/i18n/index.js';
 import type { Welcome } from '../../remote/connection.js';
 import type { RemoteHost } from '../../remote/host.js';
-import type { Harness, QuotaPool } from '../../types.js';
+import type { CompactionTokens, Harness, QuotaPool } from '../../types.js';
 import { expandEnv, expandHome } from '../agent-common.js';
 import type { HarnessRelay } from '../relay-types.js';
 
@@ -201,6 +201,10 @@ export interface HarnessProfile {
    * on the web UI's context meter. Undefined when it is not known: no tick rather than a guess.
    */
   readonly compactAt?: (def: AgentDef, model: string | undefined, size: number) => number | undefined;
+  /** The harness reports compactions as ACP `compaction_update`, once told the client takes them. */
+  readonly compactionUpdates?: true;
+  /** What a compaction freed, from the `_meta` this harness puts on that update; ACP has no field for it. */
+  readonly compactionTokens?: (meta: unknown) => CompactionTokens | undefined;
   /** Log probe for diagnosing silent turns (e.g. opencode rate-limit retries). */
   readonly logProbe?: HarnessLogProbe;
   /** Loopback API relay transform for this harness, if the agent's settings require one. */
