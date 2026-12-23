@@ -353,7 +353,7 @@ describe('a subagent resumed after it ended', () => {
         const changed = board.apply(ev as AsyncTaskEvent, 0);
         const all = [...board.view().tasks, ...board.view().settled];
         expect(all).toHaveLength(1);
-        return changed ? [all[0]!.state] : [];
+        return changed ? [`${all[0]!.state} ${all[0]!.toolCallId}`] : [];
       });
     const once = { resumes: [`${CALL} resume probe`], ends: [[CALL, true]] };
     translate(FIRST_RUN, cards);
@@ -361,7 +361,7 @@ describe('a subagent resumed after it ended', () => {
     // In whichever order: 0.119.2 leaves the result out, and it may come after the end.
     for (const run of [[announced!, result, end!], [result, announced!, end!], [announced!, end!, result], [announced!, end!]]) {
       expect(translate(run, cards)).toMatchObject(once);
-      expect(states(run)).toEqual(['running', 'completed']);
+      expect(states(run)).toEqual([`running ${CALL}`, `completed ${CALL}`]);
       expect(board.agents()).toBe(0);
     }
   });

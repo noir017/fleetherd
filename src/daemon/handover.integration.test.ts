@@ -264,6 +264,13 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     expect(next.takeBack!('conv#1', 'rfake', agent)).toBe(false);
   }, 60_000);
 
+  it('lets an agent redefined in between finish a turn with nothing else under way', async () => {
+    const { agent, hosts } = await midTurn(config(), 1000);
+    expect(agent.state['tasks']).toMatchObject({ live: [] });
+    const { s2, text } = await takeOver(config({ CHANGED: '1' }), agent, hosts);
+    expect([text, s2.runsOldDefinition?.()]).toEqual(['part2', true]);
+  }, 60_000);
+
   it('lets an agent redefined in between finish a turn of its own, which is no task and no turn of a person', async () => {
     const first = gateway(config());
     const s1 = first.getOrCreate('conv#1', 'rfake');

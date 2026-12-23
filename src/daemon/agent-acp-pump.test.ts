@@ -143,6 +143,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     if (sessionId.includes('long')) {
       for (let i = 0; i < 300; i++) text(sessionId, 'REPLAYED LINE ' + i);
     }
+    // Its subagents too (0.119.2): whatever is not said to have ended, ended with the process that ran it.
+    if (sessionId.includes('subagents')) {
+      notify(sessionId, { sessionUpdate: 'subagent_spawned', subagentSessionId: 'sa0', name: 'from an earlier process' });
+    }
     // A usage-limit failure from the stored history, which the real adapter re-publishes on load.
     if (sessionId.includes('compacted')) {
       notify(sessionId, { sessionUpdate: 'compaction_update', compactionId: 'old', status: 'completed' });
@@ -1352,6 +1356,12 @@ describe('compaction updates over the wire', () => {
 });
 
 describe('a subagent on the board of background work', () => {
+  it('is not one that session/load replays: it would run there for good', async () => {
+    const { session } = rig({ resumeFrom: 'subagents-1' });
+    await session.runTurn({ prompt: 'SUBAGENT_LEFT', sessionToken: 'tok' }, collector().handlers);
+    expect(session.backgroundTasks?.()?.tasks.map((t) => t.id)).toEqual(['sa1']);
+  });
+
   it('runs until its process is gone, and is stopped with it', async () => {
     const { session } = rig();
     await session.runTurn({ prompt: 'SUBAGENT_LEFT', sessionToken: 'tok' }, collector().handlers);
