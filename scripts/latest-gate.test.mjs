@@ -121,4 +121,15 @@ describe('the workflows', () => {
     // not touch the web UI would then wait for a run that never comes.
     expect(Object.keys(load('webui-e2e.yml').on.push)).toEqual(['paths']);
   });
+
+  it('build with one exact Go version: another one replaces the helper on every host', () => {
+    const versions = ['ci.yml', 'build.yml', 'release.yml'].flatMap((file) =>
+      Object.values(load(file).jobs).flatMap((job) =>
+        (job.steps ?? []).filter((s) => s.uses?.startsWith('actions/setup-go@')).map((s) => s.with['go-version']),
+      ),
+    );
+    expect(versions).toHaveLength(3);
+    expect(new Set(versions).size).toBe(1);
+    expect(versions[0]).toMatch(/^\d+\.\d+\.\d+$/);
+  });
 });
