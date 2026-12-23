@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.104.0] - 2026-12-23
+
 ### Added
 
 - **Hosts can run a newer Claude adapter.** A host uses whatever `claude-agent-acp` is installed on
