@@ -20,6 +20,8 @@ describe('decisionAsked', () => {
     ['nothing told to say it', '方案定了就能开工。'],
     ['not said yet', '你没说开工，所以我只写了方案。'],
     ['no need to say it', '这类小改动不用说开工，我直接做完了。'],
+    ['no need to reply it', '这条只是汇报，不用回复开工。'],
+    ['no need, said otherwise', '不需要回复「开工」，也不必说开工。'],
     ['someone told not to', '先别回「开工」，我再查一处。'],
     ['the wait reported', '等你说开工再动手。'],
     ['the wait reported, longer', '你回开工后再动线上。'],

@@ -13,7 +13,7 @@ import { replyLine } from './topic-stage.js';
 /** How much of a reply's end is read. */
 export const DECIDE_CHARS = 320;
 
-const ASKS = '(?<!没|别|不用|无需|未)(?:说|回|复|say|reply)[^。！？!?\\n]{0,6}?';
+const ASKS = '(?<!没|别|不用|不必|不要|不需要|无需|无须|未)(?:说|回|(?<!回)复|say|reply)[^。！？!?\\n]{0,6}?';
 const NOT_AN_ASK = '(?!后?再动|再做|才做|再说|了)';
 
 /** The word itself; one that begins or ends in a Latin letter or digit does not match inside a longer word. */
