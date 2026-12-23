@@ -39,8 +39,9 @@ The rest is under **More settings**, and can be changed at any time on the itera
 - **The project's own checks**: types, lint, tests, one command a line. They run before anything goes
   in. The reviewer leaves them to the gateway, so with none entered here nobody runs them. Only a person
   can enter a command, here and in the next field.
-- **Command that installs what it needs**, for a fresh copy of the project. Left empty, the project's own
-  `node_modules` is copied.
+- **Command that installs what it needs**. It runs about three times for each job: for the worker, for the
+  reviewer, and before the project's checks. Each time the copy is emptied first, so that nothing an earlier
+  job left there counts for this one. Left empty, the project's own `node_modules` is copied each time.
 - **Daily summary at**, and **Wait when an agent's quota is under**: 30% unless you change it, and 0
   never waits.
 - **Direction**: one page on what the project is for, what "better" means here and in what order,
@@ -227,7 +228,8 @@ Some more to know:
   what matters.
 - **It spends quota around the clock.** The quota line only works for agents that
   [report theirs](agents.md#quota-command).
-- **It takes disk space**: three copies of the project with its dependencies.
+- **It takes disk space and time**: three copies of the project, and its dependencies are installed anew in
+  them for every job.
 - **It never releases or deploys anything** beyond that push.
 
 ## Ending and deleting
