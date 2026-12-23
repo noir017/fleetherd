@@ -8,6 +8,9 @@ import { publishedFileToken } from '../ipc/protocol.js';
 import type {
   FetchFileResult,
   IpcAction,
+  IterateHandInResult,
+  IterateListResult,
+  IterateShowResult,
   ListChannelsResult,
   ScheduleListResult,
   ScheduleLogResult,
@@ -650,6 +653,10 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'task-status': renderTaskStatus,
   'task-stop': renderTaskAction,
   'task-verdict': renderTaskAction,
+  // Already a sentence: what to do now that it was taken.
+  'iterate-hand-in': (data) => (data as Partial<IterateHandInResult> | undefined)?.text ?? toon({ ok: true }),
+  'iterate-list': renderIterateList,
+  'iterate-show': renderIterateShow,
   // Both need the action: the empty note depends on which agent was asked for, and the cut note on
   // the limit that was applied.
   'sessions-search': (data, action) =>
@@ -660,6 +667,34 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'sessions-list': renderSessionList,
   'sessions-send': renderSessionSend,
 };
+
+function renderIterateList(data: unknown): string {
+  const rows = (data as Partial<IterateListResult> | undefined)?.iterations ?? [];
+  if (rows.length === 0) return toon({ count: 0, note: 'no iterations; the person sets one up on the web UI' });
+  return toon({
+    count: rows.length,
+    iterations: rows,
+    help: ['waiting: finished jobs for the person to take. asks: questions for them to answer. show <id> prints one with its direction, status page and records.'],
+  });
+}
+
+/** iterate show: its row as a header, then the pages as they are written. */
+function renderIterateShow(data: unknown): string {
+  const result = data as IterateShowResult | undefined;
+  if (!result) return toon({ ok: true });
+  const { id, name, ...row } = result.iteration;
+  const section = (title: string, body: string): string => `# ${title}\n${body.trim() || '(empty)'}`;
+  const list = (lines: string[]): string => lines.map((l) => (l.startsWith('- ') ? l : `- ${l}`)).join('\n');
+  return verbatim(
+    [`iteration: ${id} · ${name}`, ...Object.entries(row).map(([key, value]) => `${key}: ${value}`)],
+    [
+      section('Direction', result.direction),
+      section('Status page', result.page),
+      section('Finished, waiting for the person', list(result.shelf)),
+      section('Latest records', list(result.records)),
+    ].join('\n\n')
+  );
+}
 
 /** sessions send: target, delivery status (`started` | `queued`), and optional messageId. */
 function renderSessionSend(data: unknown): string {

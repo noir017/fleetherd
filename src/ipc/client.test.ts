@@ -24,6 +24,11 @@ describe('clientTimeoutFor', () => {
     expect(clientTimeoutFor({ kind: 'task-agents' })).toBeUndefined();
   });
 
+  it('gives an iteration hand-in time to copy a verdict\'s evidence off the machine', () => {
+    expect(clientTimeoutFor({ kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'fine' })).toBe(60_000);
+    expect(clientTimeoutFor({ kind: 'iterate-list' })).toBeUndefined();
+  });
+
   it('gives a skills write the repository round trip, and leaves its reads on the default', () => {
     // The write answers only after the skills repository has been pulled and the commit pushed;
     // 19 of 55 writes in a week timed out at 10 s after the write had already landed.
