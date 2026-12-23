@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.103.2] - 2026-12-23
+
 ### Fixed
 
 - **An update no longer waits for, or cuts off, a topic you came back to after an hour.** On a host, a
