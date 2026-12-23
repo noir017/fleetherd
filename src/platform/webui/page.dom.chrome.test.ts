@@ -732,7 +732,7 @@ describe('webui page: the agent status strip', () => {
 
 describe('webui page: tool bubbles fold and open', () => {
   const T = 'a1b2c3d4';
-  const CMD = 'cd /home/user/workspace/project-scripts/dividend-backtest && python3 fetch_prices.py --since 2018';
+  const CMD = 'cd /home/user/workspace/tools/report-builder && python3 fetch_data.py --since 2018';
 
   /** A tool bubble in the shape `index.ts` posts one: the server's own line markup, and the kind. */
   function bubble(id: string, lines: string[]): Record<string, unknown> {

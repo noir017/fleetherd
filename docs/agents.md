@@ -122,10 +122,10 @@ agents:
   - id: gemini-task
     harness: custom
     connect:
-      url: tcp://wad:7790          # dialled from the agent's machine: this one, or its host
-      tokenFile: ~/.wad/token      # optional; read there, sent in initialize _meta
+      url: tcp://driver:7790       # dialled from the agent's machine: this one, or its host
+      tokenFile: ~/.driver/token   # optional; read there, sent in initialize _meta
       meta:                        # optional; sent in initialize _meta as written
-        wad: { site: gemini-task, profile: main }
+        driver: { site: gemini-task, profile: main }
     permissions: ask
 ```
 

@@ -63,7 +63,7 @@ describe('parseAgyUsagePools', () => {
   });
 
   it('names a monthly window, and any other window after its own words', () => {
-    // `wad quota --site aws-quick` (2026-12-10): a monthly allowance whose metric names no window.
+    // A web agent's own quota command (2026-12-10): a monthly allowance whose metric names no window.
     const pools = parseAgyUsagePools(
       [
         'Mystery Pool\tMonthly Limit Remaining\t50%\t2026-11-01T00:00:00Z',

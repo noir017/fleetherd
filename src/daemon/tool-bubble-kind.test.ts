@@ -17,7 +17,7 @@ import type { InboundMessage } from '../types.js';
  * that a platform's `toolPreviewLimit` is what the renderer actually cuts at.
  */
 
-const LONG = `cd /home/user/workspace/project-scripts/dividend-backtest && python3 run.py ${'--flag '.repeat(40)}--end`;
+const LONG = `cd /home/user/workspace/tools/report-builder && python3 run.py ${'--flag '.repeat(40)}--end`;
 
 function inbound(content: string, messageId = 'm1'): InboundMessage {
   return {

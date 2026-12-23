@@ -77,14 +77,14 @@ describe('what a connect agent is told in initialize', () => {
     writeFileSync(join(configDir, 'instructions', 'web.md'), 'Say where.');
     process.env.FLEETHERD_CONFIG_DIR = configDir;
     cleanup.push(() => delete process.env.FLEETHERD_CONFIG_DIR);
-    const connect = { url: 'tcp://127.0.0.1:1', tokenFile: token, meta: { wad: { site: 'gemini-task', profile: 'main' } } };
+    const connect = { url: 'tcp://127.0.0.1:1', tokenFile: token, meta: { driver: { site: 'gemini-task', profile: 'main' } } };
     const def = parseConfig({
       platforms: { discord: { type: 'discord', token: 't' } },
       agents: [{ id: 'web', harness: 'custom', connect }],
       routing: { default: 'web', pipeline: [] },
     }).agents[0]!;
     expect(await connectMeta(def, connect, undefined, allProvisions)).toEqual({
-      wad: { site: 'gemini-task', profile: 'main' },
+      driver: { site: 'gemini-task', profile: 'main' },
       fleetherd: { token: 's3cret-token', host: hostname(), instructions: 'Be brief.\n\nSay where.\n' },
     });
     // A pod's agent gets the layer of its own id, without the host.
@@ -251,13 +251,13 @@ describe('the config of a connect agent', () => {
     parseConfig({ platforms: { discord: { type: 'discord', token: 't' } }, agents: [{ id: 'web', harness: 'custom', ...a }], routing: { default: 'web', pipeline: [] } });
 
   it('takes connect in place of command, and nothing that needs a process or a file', () => {
-    expect(() => agents({ connect: { url: 'tcp://wad:7790' } })).not.toThrow();
-    expect(() => agents({ connect: { url: 'tcp://[::1]:7790', tokenFile: '~/.wad/token' } })).not.toThrow();
+    expect(() => agents({ connect: { url: 'tcp://driver:7790' } })).not.toThrow();
+    expect(() => agents({ connect: { url: 'tcp://[::1]:7790', tokenFile: '~/.driver/token' } })).not.toThrow();
     expect(() => agents({})).toThrow('command (or connect) is required');
-    expect(() => agents({ command: 'wad', connect: { url: 'tcp://wad:7790' } })).toThrow('in place of command');
-    expect(() => agents({ connect: { url: 'http://wad:7790' } })).toThrow('connect.url is tcp://host:port');
-    expect(() => agents({ connect: { url: 'tcp://wad:7790', tokenFile: 'token' } })).toThrow('connect.tokenFile');
-    expect(() => agents({ connect: { url: 'tcp://wad:7790' }, instructions: { file: '~/x.md' } })).toThrow('initialize _meta');
+    expect(() => agents({ command: 'driver', connect: { url: 'tcp://driver:7790' } })).toThrow('in place of command');
+    expect(() => agents({ connect: { url: 'http://driver:7790' } })).toThrow('connect.url is tcp://host:port');
+    expect(() => agents({ connect: { url: 'tcp://driver:7790', tokenFile: 'token' } })).toThrow('connect.tokenFile');
+    expect(() => agents({ connect: { url: 'tcp://driver:7790' }, instructions: { file: '~/x.md' } })).toThrow('initialize _meta');
   });
 });
 
@@ -314,7 +314,7 @@ describe('a connect agent as a conversation', () => {
     const dir = makeTempDir('fh-connect-');
     const cfg: Config = parseConfig({
       platforms: { web: { type: 'webui', token: 'a'.repeat(32) } },
-      agents: [{ id: 'web', harness: 'custom', cwd: dir, connect: { url: `tcp://127.0.0.1:${agent.port}`, meta: { wad: { site: 'x', profile: 'p' } } } }],
+      agents: [{ id: 'web', harness: 'custom', cwd: dir, connect: { url: `tcp://127.0.0.1:${agent.port}`, meta: { driver: { site: 'x', profile: 'p' } } } }],
       routing: { default: 'web', pipeline: [] },
       mcp: { callers: [{ name: 'proxy', tokenEnv: 'PROXY_TOKEN', tools: ['tasks'], agents: ['web'] }] },
     });
@@ -332,7 +332,7 @@ describe('a connect agent as a conversation', () => {
 
     await session.runTurn({ prompt: 'hi', sessionToken: 'tok', topic: 'web:main/3a9f0c12' }, quiet);
     expect(agent.meta()).toEqual({
-      wad: { site: 'x', profile: 'p' },
+      driver: { site: 'x', profile: 'p' },
       fleetherd: { host: hostname(), instructions: 'x', topic: 'web:main/3a9f0c12' },
     });
     expect(agent.prompts[0]).toContain('"topic":"web:main/3a9f0c12"');

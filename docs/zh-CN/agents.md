@@ -109,10 +109,10 @@ agents:
   - id: gemini-task
     harness: custom
     connect:
-      url: tcp://wad:7790          # 从智能体所在机器拨号：本机，或它的 host
-      tokenFile: ~/.wad/token      # 可选；在那台机器上读，放进 initialize 的 _meta
+      url: tcp://driver:7790       # 从智能体所在机器拨号：本机，或它的 host
+      tokenFile: ~/.driver/token   # 可选；在那台机器上读，放进 initialize 的 _meta
       meta:                        # 可选；原样放进 initialize 的 _meta
-        wad: { site: gemini-task, profile: main }
+        driver: { site: gemini-task, profile: main }
     permissions: ask
 ```
 

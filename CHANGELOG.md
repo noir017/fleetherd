@@ -622,8 +622,8 @@ All notable changes to this project are documented here. The format is based on
 
 - **A `quotaCommand` row whose window the status line has no name for is shown, not dropped.** Only
   weekly, five-hour, one-hour and daily windows were understood, and any other row was left out of
-  the quota — so a pool billed by the month, like the agent hours `wad quota --site aws-quick`
-  prints as `Agent Hours Remaining`, vanished from the status line with only a debug log to say so.
+  the quota — so a pool billed by the month, like the agent hours a web agent's own command prints as
+  `Agent Hours Remaining`, vanished from the status line with only a debug log to say so.
   A monthly window is now `mo`, and any other is named in its own words (`aws quick agent hours`).
 
 ## [3.82.1] - 2026-12-10
@@ -633,8 +633,8 @@ All notable changes to this project are documented here. The format is based on
 - **What the agent wrote before a question or permission request now shows before it.** Replies go
   out whole at each segment's end (`stream.enabled: false`, the default), and a question or a
   permission request ended the segment only once it was answered. An agent that asks right after
-  explaining why — with no tool call in between to end the segment, as web agents driven through
-  `wad` do — had its card shown alone, and the explanation appeared only after the person had
+  explaining why — with no tool call in between to end the segment, as agents that live on a web
+  page do — had its card shown alone, and the explanation appeared only after the person had
   answered. The text before the card is now sent first, and the card waits for it.
 
 ## [3.82.0] - 2026-12-10
@@ -2526,7 +2526,7 @@ moves up into it, and More stops listing it a second time. The layout
 
 - **An agent that is already running is connected to instead of started: `connect` on a `custom`
   agent.** A service that speaks ACP over TCP — such as a daemon driving web AI
-  agents in a browser — used to need a relay process per session to reach it: `wad acp`, a Node
+  agents in a browser — used to need a relay process per session to reach it: a Node
   process that did nothing but copy bytes and cost 15–60 MB each. `connect: { url: tcp://host:port }`
   takes the place of `command`: each session dials the address — from the agent's host when it has
   one, through fleetherd-remote, so an address only that machine reaches (a container on its private
@@ -5773,7 +5773,7 @@ spends its memory and its event loop on. Each item was measured before it was ch
 - **The web UI shows the whole tool command, folded until you ask for it.** A tool bubble's line
   carried the first 40 characters of a command on every platform (`tools.previewLimit`), which on
   a phone keeps a run of tools one line each — and also cut almost every command before the part
-  that told two of them apart: a dozen rows of `cd /home/user/workspace/project-scripts...`. The
+  that told two of them apart: a dozen rows of `cd /home/user/workspace/tools/report...`. The
   web UI now receives up to 2000 characters per line and does the cutting itself, at the edge of
   the bubble, so a wide screen shows as much as fits and the ✓ and duration at the end of a line
   stay in view. Click a row to read it in full, and again to fold it; **Show all** under the bubble

@@ -31,7 +31,7 @@ describe('mergePodAgents', () => {
   });
 
   it("keeps a connect agent's address, token file and meta as the pod wrote them", () => {
-    const connect = { url: 'tcp://wad:7790', tokenFile: '~/.wad/token', meta: { wad: { site: 'gemini-task', profile: 'a,b' } } };
+    const connect = { url: 'tcp://driver:7790', tokenFile: '~/.driver/token', meta: { driver: { site: 'gemini-task', profile: 'a,b' } } };
     const { raw: out, skipped } = mergePodAgents(raw, { a: record([{ id: 'web', harness: 'custom', connect, permissions: 'ask' }]) });
     expect(skipped).toEqual([]);
     expect((out.agents as Array<Record<string, unknown>>).find((a) => a.id === 'web@a')).toMatchObject({ host: 'a', connect });
