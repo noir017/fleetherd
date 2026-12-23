@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.109.0] - 2026-12-24
+
 ### Added
 
 - **Iterations: point three agents at a project and it keeps getting better, job by job.** The main
