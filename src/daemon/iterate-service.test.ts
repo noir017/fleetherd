@@ -1183,6 +1183,18 @@ describe('what only the page may do', () => {
     expect(w.sent).toEqual([]);
   });
 
+  it('knows its topics by their address, and since when each agent is on what it is on', async () => {
+    const w = await World.started(CODE);
+    const at = (role: Role): unknown => w.service.at('web', w.it.topics[role]!);
+    expect(w.service.at('web', { channel: 'main', thread: 'elsewhere' })).toBeUndefined();
+    await w.until(() => w.it.phase === 'choose' && w.it.turn?.sent === true, 'the main agent asked');
+    // Nothing is wanted of these two yet, so nothing they once arranged is either.
+    expect(at('worker')).toEqual({ key: w.key('worker'), since: Infinity });
+    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the worker at work');
+    expect(at('worker')).toEqual({ key: w.key('worker'), since: w.it.item!.startedAt });
+    expect(at('main')).toEqual({ key: w.key('main'), since: w.it.round.at });
+  }, LONG);
+
   it('refuses an agent on another machine, a second iteration on the project, and an outdated page', async () => {
     const w = new World();
     expect(await w.panel.create({ dir: w.dir, roles: { worker: { follow: false, agent: 'elsewhere' } } })).toMatchObject({ ok: false, error: expect.stringContaining('not on the machine') });

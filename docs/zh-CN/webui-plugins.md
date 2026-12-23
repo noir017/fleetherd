@@ -84,7 +84,7 @@ platforms:
 
 - `host.id`、`host.config`、`host.log(msg)`：插件 ID、`config.yaml` 传入的配置及带 `[webui:plugin:<id>]` 前缀的日志函数。
 - `host.routes.get(path, handler)` / `host.routes.post(path, handler)`：挂载在 `/api/plugins/<id>/<path>` 下，复用网页端登录/SSO 鉴权与 POST 同源检查，且排在路由表末尾，不能覆盖或遮蔽内置路由。
-- `host.topics.list()` / `host.topics.get(id)` / `host.topics.send(id, text)`：读取话题列表/快照，或向话题发消息；通过 `host.topics.send` 发送的文字在对话记录里始终可见并自动带上 `[plugin:<id>]` 前缀。
+- `host.topics.list()` / `host.topics.get(id)` / `host.topics.send(id, text)`：读取话题列表/快照，或向话题发消息；通过 `host.topics.send` 发送的文字在对话记录里始终可见并自动带上 `[plugin:<id>]` 前缀。[迭代](iterations.md)的几个话题不收：在那里写的话算用户本人说的。
 - `host.events.on('topic' | 'message' | 'turn', cb)`：订阅房间事件（返回 `Disposable`）。
 - `host.events.push(type, data)`：复用现有 SSE 连接向已连接页面推送 `plugin:<id>:<type>` 事件。
 - `host.storage.read()` / `host.storage.write(value)`：原子读写 `<configDir>/plugins/<id>.json`（权限 `0600`）。

@@ -854,7 +854,8 @@ from somebody else's. The main agent's copy is only cleared of these when the it
 **Who may do what** (security invariant 6). Start on the page is the yes for the three agents chosen
 there, whose topics are opened without the card. Whatever those propose waits on the card at any setting
 (`Delegation.underIteration`), no other conversation can write to them (`Delegation.child`,
-`cross-session.ts`), and no reverse command creates, starts, resumes, accepts or deletes one.
+`cross-session.ts`) nor time anything into them (`ScheduleService.assertNotIteration`), and no reverse
+command creates, starts, resumes, accepts or deletes one.
 
 `iterate-service.test.ts` runs the loop against real repositories with scripted agents, and takes the
 gateway away in every phase. `iterate.integration.test.ts` does the copies through the real helper.

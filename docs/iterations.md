@@ -59,7 +59,8 @@ tried again.
 Nobody but you can create, start, change or delete an iteration, or take its work: no command does it.
 Sub-agents one of the three proposes still wait for your tap on
 [the card](sub-agents.md), whatever `delegation.confirm` says, and so does a message to another
-conversation.
+conversation. Nothing gets through the other way: no other agent, plugin or scheduled task can write to
+the three, not even a task you set up yourself.
 
 ### Defaults for the three agents
 
@@ -155,7 +156,8 @@ was asked and why, and the files changed.
   - With a remote, it is pushed to that branch. Your own checkout is not touched: pull when you want it.
     Whatever your CI does on a push to that branch, it does on these.
   - Without one, the branch in your repository moves forward. If it is checked out somewhere with
-    uncommitted changes, nothing is done, and the job says so.
+    uncommitted changes, or with a file of yours where the job adds one (a `.env` that git ignores, say),
+    nothing is done, and the job says so.
 - **Decline** asks for a reason. The main agent goes by it.
 - Has newer code got in the way, the worker sorts it out, the result is checked again, and then goes in
   without asking you twice.

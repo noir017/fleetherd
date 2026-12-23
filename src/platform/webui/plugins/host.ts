@@ -272,6 +272,10 @@ export class PluginHostManager {
         send: async (id, text) => {
           const trimmed = text.trim();
           if (!trimmed) throw new Error('plugin topic message must not be empty');
+          // There it would stand for the person's own words, and tell the checker what to conclude (AGENTS.md security invariant 6).
+          if (this.room.topicList().some((t) => t.id === id && t.iterate)) {
+            throw new Error(`topic ${id} belongs to an iteration, where only the person writes`);
+          }
           // Security invariant 12: plugin messages are always visible and explicitly attributed
           // to the plugin in the conversation transcript; never hidden or injected into prompts.
           const visibleText = `[plugin:${plugin.id}] ${trimmed}`;

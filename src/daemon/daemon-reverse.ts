@@ -401,7 +401,7 @@ export class DaemonReverse {
       case 'schedule-log':
         return schedules.readLog(action.id, action.run);
       case 'schedule-op':
-        if (action.op === 'run' && action.waitMs !== undefined) return schedules.runTask(action.id, caller, action.waitMs);
+        if (action.op === 'run') return schedules.runTask(action.id, caller, action.waitMs, external);
         return { task: schedules.op(action.id, action.op, caller) };
       case 'schedule-fail':
         if (!caller) throw noConversation(external);
