@@ -10,6 +10,12 @@ All notable changes to this project are documented here. The format is based on
 - **A message sent from the web UI reaches the agent at once.** Every message waited 1.5 s in case it
   was one part of a longer one, which only chat apps split; the page always sends the whole of it.
   Platforms now say so (`wholeMessages`): the web UI does, the others wait as before.
+- **`:latest` moves only to a version whose tests passed.** A release pushes `main` and its tag
+  together, so the image tag deployments pull used to move about two minutes before CI and the
+  browser tests had answered, and five of 24 releases in ten days reached it red. It now waits for
+  both on the released commit and otherwise stays at the previous version; the Release and the
+  `X.Y.Z` image still come out at once. The helper for hosts is built with a pinned Go, so a new
+  compiler no longer replaces it, and stops every agent there, without a change of its own.
 - **AGENTS.md reaches every coding agent whole.** At 61 KB, a `connect` agent got only a note that it
   was too large, and Codex cut it at 32 KiB without a word. It is now under 20 KB, held there by a
   test, with the detail in `docs/security-invariants.md`, `docs/releasing.md`, `docs/legacy-name.md`

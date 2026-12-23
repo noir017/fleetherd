@@ -241,4 +241,5 @@ reach, and say where you stopped.
 - Read [docs/releasing.md](docs/releasing.md) before step 1. Step 3 restarts the gateway that serves
   your own conversation. Never `--force`, and never `uniagent update`, unless the operator asks.
 - Verify before releasing; after step 3, check `fleetherd status` and the `[handover]` lines, and
-  report the version and what you saw.
+  report the version, what you saw, and a CI / E2E line: green, or red in which test. Red leaves
+  `:latest` at the previous version, and steps 2 and 3 wait.

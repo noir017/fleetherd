@@ -52,15 +52,7 @@
 
 ## 发版与 CI
 
-- [ ] **发版前等 CI 绿**（P1）：`scripts/release.mjs` 打 tag 前先查 HEAD 的 `ci.yml` 结论，红了或还没跑完就拒绝，留一个 `--allow-red` 逃生口。为什么：
-  - 发版门禁（`release.mjs:112-114`）不跑 vitest。
-  - 11-12 以来 ci.yml 238 次里红了 54 次；11-28 以来终红 11 次，其中 10 次是真坏的提交。
-  - 3.77.0–3.80.0 五个版本发在红的 main 上：`server.test.ts` 的 `promptHtml` 断言红了约 18 小时。
-  - 12-12 以后又有两次在 CI 红着的时候发了版，都是代码真坏了，不是 flake：
-    - 3.91.0（2f57a5bf）：`page.test.ts`「accepts the sync for a topic it did not name」，3.92.0 才修好。
-    - 3.94.0（5d2c4b86）：`page.dom.topics.test.ts` 的新话题用例，3.94.1 才修好。
-
-  出处：2026-12-12 项目盘点
+- [x] **发版前等 CI 绿**（P1）：12-23 改成挡 `:latest`，不挡发版：Release 和 `X.Y.Z` 镜像照常出，`:latest` 等同一提交的 `ci.yml` 和 `webui-e2e.yml` 都绿才动，见 [docs/releasing.md](docs/releasing.md)。
 - [ ] **发布提交不再跑三遍全量测试**（P2）：同一个发布提交，现在在 main 上由 `ci.yml`（test:coverage）和 `build.yml`（`npm test`）各跑一遍，tag 上 `build.yml` 再跑一遍。两种做法，二选一：
   - `build.yml` 在 main 和 tag 上跳过全量测试，分支上保留。
   - 先把 `ci.yml` 扩到所有分支，再从 `build.yml` 删掉 `npm test`。
