@@ -373,6 +373,7 @@ export class WorkbenchShell implements Disposable {
       },
       resolveIcon: this._resolveIcon,
       renderGroupHeaderEnd: (head, groupId) => this._renderGroupHeaderEnd(head, groupId),
+      menuCount: () => this._topicsCount(),
       parts: {
         sidebar: this.sidebar,
         secondary: this.secondary,
@@ -506,6 +507,7 @@ export class WorkbenchShell implements Disposable {
     store.add(
       registry.onDidChangeActivityBadges(() => {
         this.activity.refreshBadges();
+        this.dock.refreshMenuCounts();
       }),
     );
     store.add(registry.onDidChangeViews(syncViews));
@@ -1263,6 +1265,13 @@ export class WorkbenchShell implements Disposable {
     this.activityBar.setOpenViews(this._openSideViews(secVisible));
     if (this._mobileNavSignature() !== this._mobileNavSig) this._syncMobileTabs();
     this._refreshGroupSideButtons();
+  }
+
+  /** The Topics badge: on a phone the menu button, which opens that list, is the only place for it. */
+  private _topicsCount(): number {
+    if (!this._dockReady || this._solo) return 0;
+    const badge = this.activityBar.getItems().find((item) => item.view === 'topics')?.badge?.();
+    return typeof badge === 'number' ? badge : 0;
   }
 
   private _renderGroupHeaderEnd(head: HTMLElement, groupId: string): void {

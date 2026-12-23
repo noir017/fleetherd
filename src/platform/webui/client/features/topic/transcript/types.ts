@@ -155,6 +155,9 @@ export interface TranscriptTopicLike {
   readonly title?: string;
   readonly running?: boolean;
   readonly asking?: boolean;
+  readonly stage?: string;
+  readonly decide?: readonly string[];
+  readonly outcome?: { readonly at: number };
   readonly forkOf?: string;
   readonly forkTurn?: number;
   readonly dir?: { readonly host?: string; readonly path?: string } | null;

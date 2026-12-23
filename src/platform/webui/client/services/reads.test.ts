@@ -309,4 +309,40 @@ describe('services/reads', () => {
     expect(reads.unreadOf(topics[0]!)).toBe(5);
     expect(reads.needsRead(topics[0]!)).toBe(true);
   });
+
+  it('reports a proposal read once per turn that made one, and says what is on screen', () => {
+    const { storage } = createMemoryStorage();
+    const posted: string[] = [];
+    let topics: ReadTopicLike[] = [{ id: 't1', msgCount: 5, stage: 'decide', outcome: { at: 100 }, seenAt: 50 }];
+    let now = 10_000;
+    let covered = false;
+    const reads = createReadsService({
+      storage,
+      getActiveTopic: () => 't1',
+      getVisibleTopics: () => (covered ? [] : ['t1']),
+      getTopics: () => topics,
+      postSeen: async (id) => {
+        posted.push(id);
+        return { ok: true };
+      },
+      now: () => now,
+      seenThrottleMs: 2000,
+    });
+    expect(reads.onScreen()).toEqual(['t1']);
+    reads.reportSeen();
+    expect(posted).toEqual(['t1']);
+    // Read, and still waiting for a decision: nothing more to report however long it stays open.
+    topics = [{ id: 't1', msgCount: 5, stage: 'decide', outcome: { at: 100 }, seenAt: 120 }];
+    now += 60_000;
+    reads.reportSeen();
+    expect(posted).toEqual(['t1']);
+    topics = [{ id: 't1', msgCount: 7, stage: 'decide', outcome: { at: 900 }, seenAt: 120 }];
+    covered = true;
+    expect(reads.onScreen()).toEqual([]);
+    reads.reportSeen();
+    expect(posted).toEqual(['t1']);
+    covered = false;
+    reads.reportSeen();
+    expect(posted).toEqual(['t1', 't1']);
+  });
 });

@@ -368,7 +368,13 @@ button.ask-o.deny:hover:not(:disabled){border-color:var(--fh-err)}
 .ask-done:hover:not(:disabled){border-color:var(--fh-accent-hover);background:var(--fh-accent-hover)}
 .ask-done.empty{border-color:var(--fh-input-line);background:var(--fh-btn2);color:var(--fh-fg)}
 .ask-done.empty:hover:not(:disabled){background:var(--fh-btn2-hover)}
-@media(hover:none){.ask-o{padding:10px 12px}.ask-os.row .ask-o{padding:8px 18px}.ask-done{padding:8px 18px}}
+/* The card under a reply that waits for a go-ahead (decision-card.ts). */
+.decide-card{margin:2px 0 14px}
+.decide-card .ask-os{margin-top:0}
+.ask-next{display:inline-flex;align-items:center;gap:2px;margin-left:auto;padding:4px 0;border:0;background:none;color:var(--fh-accent);font:inherit;cursor:pointer}
+.ask-next:hover{text-decoration:underline}
+.ask-next .ic{width:14px;height:14px}
+@media(hover:none){.ask-o{padding:10px 12px}.ask-os.row .ask-o{min-height:40px;align-items:center;padding:8px 18px}.ask-done{padding:8px 18px}.ask-next{min-height:40px}}
 /* Interactive directory browser for `/cd` and post-`/agent` placement (`WorkdirScreen`). */
 .wd-picker,.agent-picker{margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden;font-size:var(--fh-fs-ui)}
 .wd-head,.ap-head{padding:11px 14px 9px;border-bottom:1px solid var(--line)}

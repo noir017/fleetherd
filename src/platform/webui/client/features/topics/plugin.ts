@@ -44,13 +44,27 @@ import {
   buildTopicFilterGroups,
   buildTopicForest,
   buildTopicRows,
+  countWaiting,
   isDraftTopic,
+  isOlderProposal,
   NEEDS_WHAT,
+  needsGroup,
   needsYou,
+  nextWaiting,
   rowBusy,
   subtreeOf,
 } from './tree.js';
-import type { FilterBarGroup, Topic, TopicForest, TopicIcons, TreeRow } from './types.js';
+import type {
+  FilterBarGroup,
+  ListView,
+  NeedsGroup,
+  OlderProposals,
+  Topic,
+  TopicForest,
+  TopicIcons,
+  TopicRowsResult,
+  TreeRow,
+} from './types.js';
 
 export type TopicsPluginTab = 'topics' | 'starred';
 
@@ -70,11 +84,15 @@ export interface TopicsPluginDeps {
   readonly getIcons?: () => Partial<TopicIcons>;
   readonly getTopics?: () => readonly Topic[];
   readonly getActiveTopicId?: () => string;
+  /** The topics in front of the person now (ListView.onScreen); the active one when absent. */
+  readonly getOnScreen?: () => readonly string[];
   readonly unreadOf?: (t: Topic) => number;
   readonly needsRead?: (t: Topic) => boolean;
   readonly offSince?: (host: string) => number;
   readonly offTitle?: (host: string) => string;
   readonly onSelectTopic?: (id: string) => void;
+  /** Open a topic at what it waits on: the end of its transcript, whatever the scroll was left at. */
+  readonly onGoToWaiting?: (id: string) => void;
   readonly canOpenInNewTab?: () => boolean;
   readonly canOpenInNewWindow?: () => boolean;
   readonly onOpenInNewWindow?: (id: string) => void;
@@ -147,8 +165,9 @@ interface TopicsRuntime {
   getTopics(): readonly Topic[];
   getActiveTopicId(): string;
   topicById(id: string): Topic | null;
+  view(): ListView;
   getFullForest(): TopicForest;
-  countNeedsYou(): number;
+  olderOpen: boolean;
   toggleFold(topicId: string): void;
   paintAll(): void;
   refreshLocale(): void;
@@ -181,7 +200,7 @@ function buildToolbarActions(
   const icons = rt.getIcons();
   let stars = 0;
   let toRead = 0;
-  const needsRead = rt.deps.needsRead ?? ((t: Topic) => needsYou(t, rt.getActiveTopicId()));
+  const needsRead = rt.deps.needsRead ?? ((t: Topic) => needsYou(t, rt.view()));
   for (const v of fullForest.visible) {
     if (v.starred) stars++;
     if (needsRead(v)) toRead++;
@@ -266,18 +285,46 @@ async function confirmAction(
   });
 }
 
-function groupKeyForRow(
-  row: TreeRow,
-  topics: readonly Topic[],
-  activeId: string,
-  tab: TopicsPluginTab,
-): MessageKey {
+const NEEDS_TITLE: Readonly<Record<NeedsGroup, MessageKey>> = {
+  decide: 'topics.groupDecide',
+  failed: 'topics.groupFailed',
+  review: 'topics.groupReview',
+};
+
+/** The sections whose heading says how many are in it. */
+const COUNTED: ReadonlySet<MessageKey> = new Set<MessageKey>([...Object.values(NEEDS_TITLE), 'topics.groupRunning']);
+
+function groupKeyForRow(row: TreeRow, view: ListView, tab: TopicsPluginTab): MessageKey {
   const t = row.t;
-  if (needsYou(t, activeId)) return 'topics.groupNeeds';
+  const needs = needsGroup(t, view);
+  if (needs) return NEEDS_TITLE[needs];
   if (!t.title) return 'topics.groupNew';
-  if (rowBusy(t, topics)) return 'topics.groupRunning';
+  if (rowBusy(t, view.topics)) return 'topics.groupRunning';
   if (tab === 'starred' || t.starred) return 'topics.groupStarred';
   return 'topics.groupIdle';
+}
+
+/** How many rows each counted section holds; proposals under the "older" fold are on its own line. */
+function countGroups(painted: TopicRowsResult, view: ListView, tab: TopicsPluginTab): Map<MessageKey, number> {
+  const counts = new Map<MessageKey, number>();
+  for (const row of painted.rows) {
+    if (row.depth > 0 || (painted.older && isOlderProposal(row.t, view.now))) continue;
+    const key = groupKeyForRow(row, view, tab);
+    if (COUNTED.has(key)) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function groupHeadHtml(key: MessageKey, count: number | undefined): string {
+  return `<div class="wb-topics-grp" role="presentation">${text(tr(key))}${count ? ` ${count}` : ''}</div>`;
+}
+
+function olderHtml(older: OlderProposals, icons: TopicIcons): string {
+  return (
+    `<button type="button" class="wb-topics-older" data-older="1" aria-expanded="${older.open ? 'true' : 'false'}"` +
+    ` title="${text(tr('topics.olderTitle'))}">` +
+    `${older.open ? icons.chevronDown : icons.chevronRight}<span>${text(tr('topics.older', { count: older.count }))}</span></button>`
+  );
 }
 
 interface RenderedTopicItem {
@@ -288,20 +335,21 @@ function renderTopicRowsHtml(
   rt: TopicsRuntime,
   tab: TopicsPluginTab,
   tabForest: TopicForest,
-  topics: readonly Topic[],
-  activeId: string,
+  view: ListView,
   icons: TopicIcons,
   openKey: string | null,
   filterState: ReturnType<FilterBarController['state']>,
 ): { readonly html: string; readonly items: readonly RenderedTopicItem[]; readonly matched: number; readonly total: number } {
-  const painted = buildTopicRows(tabForest, topics, activeId, rt.folded, filterState);
+  const { topics } = view;
+  const painted = buildTopicRows(tabForest, view, rt.folded, filterState, rt.olderOpen);
+  const counts = countGroups(painted, view, tab);
   const unreadOf = rt.deps.unreadOf ?? (() => 0);
   const offSince = rt.deps.offSince ?? (() => 0);
   const offTitle = rt.deps.offTitle ?? ((host: string) => host);
   const byId = new Map<string, Topic>();
   for (const item of topics) byId.set(item.id, item);
   const ctx = {
-    activeTopicId: activeId,
+    activeTopicId: view.activeTopicId,
     topics,
     rowMenuKey: openKey,
     icons,
@@ -309,25 +357,27 @@ function renderTopicRowsHtml(
     topicById: (id: string) => byId.get(id) ?? null,
     offSince,
     offTitle,
-    now: rt.nowFn(),
+    now: view.now,
   };
-  let h = '';
   const items: RenderedTopicItem[] = [];
   let currentGroup: MessageKey | null = null;
+  const head = (key: MessageKey): void => {
+    if (key === currentGroup) return;
+    currentGroup = key;
+    items.push({ html: groupHeadHtml(key, counts.get(key)) });
+  };
+  const olderAt = (i: number): void => {
+    if (painted.older?.at !== i) return;
+    head(NEEDS_TITLE.decide);
+    items.push({ html: olderHtml(painted.older, icons) });
+  };
   for (let i = 0; i < painted.rows.length; i++) {
     const row = painted.rows[i];
     if (!row) continue;
     const t = row.t;
-    if (row.depth === 0) {
-      const nextGroup = groupKeyForRow(row, topics, activeId, tab);
-      if (nextGroup !== currentGroup) {
-        currentGroup = nextGroup;
-        const grpHtml = `<div class="wb-topics-grp" role="presentation">${text(tr(nextGroup))}</div>`;
-        h += grpHtml;
-        items.push({ html: grpHtml });
-      }
-    }
-    const needs = needsYou(t, activeId);
+    olderAt(i);
+    if (row.depth === 0) head(groupKeyForRow(row, view, tab));
+    const needs = needsYou(t, view);
     const whatKey = t.stage ? NEEDS_WHAT[t.stage] : undefined;
     const attrs = needs && whatKey ? ` title="${text(`${tr(whatKey)}${t.line ? `: ${t.line}` : ''}`)}"` : '';
     const rowHtml = wbTopicRowHtml(
@@ -339,14 +389,15 @@ function renderTopicRowsHtml(
         tail: needs ? ' needs' : '',
         attrs,
         moreTitle: tr('topic.topicActions'),
+        needs,
       },
       ctx,
     );
-    h += rowHtml;
     items.push({ html: rowHtml });
   }
+  olderAt(painted.rows.length);
   return {
-    html: h || renderEmptyTopicsHtml(painted.filtering, tab),
+    html: items.map((it) => it.html).join('') || renderEmptyTopicsHtml(painted.filtering, tab),
     items,
     matched: painted.matched,
     total: painted.total,
@@ -582,7 +633,7 @@ class TopicsViewPanel implements TopicsViewInstance {
       batchBarHost: this.batchBarHost,
       rowSelector: '[data-topic]',
       getRowId: (row) => row.getAttribute('data-topic'),
-      ignoreSelector: '[data-rm],[data-fold],[data-filter-clear],[data-swipe-act]',
+      ignoreSelector: '[data-rm],[data-fold],[data-older],[data-filter-clear],[data-swipe-act]',
       ctrlSelect: false,
       getBatchActions: (ids) => buildTopicsBatchActions(this.rt, ids, () => this.listNav.clearSelection()),
       onActivate: (id) => {
@@ -597,6 +648,11 @@ class TopicsViewPanel implements TopicsViewInstance {
         if (el?.closest('[data-filter-clear]')) {
           e.stopPropagation();
           this.filterBar.clear();
+        }
+        if (el?.closest('[data-older]')) {
+          e.stopPropagation();
+          this.rt.olderOpen = !this.rt.olderOpen;
+          this.rt.paintAll();
         }
       }),
     );
@@ -650,9 +706,8 @@ class TopicsViewPanel implements TopicsViewInstance {
       return;
     }
     this.dirty = false;
-    const topics = this.rt.getTopics();
-    const activeId = this.rt.getActiveTopicId();
-    const fullForest = buildTopicForest(topics, activeId);
+    const view = this.rt.view();
+    const fullForest = buildTopicForest(view);
     const toolbarItems = buildToolbarActions(this.rt, fullForest, this.tab);
     const actSig = actionItemsSig(toolbarItems);
     if (actSig !== this.lastActSig) {
@@ -675,8 +730,7 @@ class TopicsViewPanel implements TopicsViewInstance {
       this.rt,
       this.tab,
       tabForest,
-      topics,
-      activeId,
+      view,
       currentIcons,
       openKey,
       this.filterBar.state(),
@@ -978,6 +1032,18 @@ function registerTopicCommands(rt: TopicsRuntime): void {
   );
 
   rt.ctx.commands.register(
+    'topics.nextWaiting',
+    (from) => {
+      const next = nextWaiting(rt.view(), typeof from === 'string' ? from : rt.getActiveTopicId());
+      if (!next) return false;
+      if (rt.deps.onGoToWaiting) rt.deps.onGoToWaiting(next.id);
+      else rt.openTopic(next.id);
+      return true;
+    },
+    { title: tr('topics.nextWaiting') },
+  );
+
+  rt.ctx.commands.register(
     'topics.clearUnstarred',
     async () => {
       const topics = rt.getTopics();
@@ -1040,7 +1106,7 @@ function registerTopicsViews(rt: TopicsRuntime): void {
     view: 'topics',
     order: 10,
     badge: () => {
-      const count = rt.countNeedsYou();
+      const count = countWaiting(rt.getFullForest().visible, rt.view());
       return count > 0 ? count : null;
     },
   });
@@ -1085,15 +1151,12 @@ export function createTopicsPlugin(deps: TopicsPluginDeps = {}): WebuiPlugin {
         getTopics: () => (deps.getTopics ? deps.getTopics() : rt.topics),
         getActiveTopicId: () => (deps.getActiveTopicId ? deps.getActiveTopicId() : rt.activeTopicId),
         topicById: (id) => rt.getTopics().find((t) => t.id === id) ?? null,
-        getFullForest: () => buildTopicForest(rt.getTopics(), rt.getActiveTopicId()),
-        countNeedsYou: () => {
-          const activeId = rt.getActiveTopicId();
-          let count = 0;
-          for (const t of rt.getFullForest().visible) {
-            if (needsYou(t, activeId)) count++;
-          }
-          return count;
+        view: () => {
+          const activeTopicId = rt.getActiveTopicId();
+          return { topics: rt.getTopics(), activeTopicId, onScreen: deps.getOnScreen?.() ?? [activeTopicId], now: nowFn() };
         },
+        getFullForest: () => buildTopicForest(rt.view()),
+        olderOpen: false,
         toggleFold(topicId) {
           rt.folded[topicId] = rt.folded[topicId] === false;
           ctx.storage.set('folded', rt.folded);

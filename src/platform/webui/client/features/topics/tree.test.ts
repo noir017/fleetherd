@@ -8,10 +8,14 @@ import {
   buildTopicForest,
   buildTopicRows,
   convMatch,
+  countWaiting,
   createTreeWalker,
   idleTopics,
   listRank,
+  needsGroup,
   needsYou,
+  nextWaiting,
+  PROPOSAL_FRESH_MS,
   rowBusy,
   rowRunning,
   runOwners,
@@ -20,8 +24,9 @@ import {
   subtreeOf,
   topicTree,
   turnsBelow,
+  waitingTopics,
 } from './tree.js';
-import type { Topic } from './types.js';
+import type { ListView, Topic } from './types.js';
 
 function makeTopic(overrides: Partial<Topic> & { id: string }): Topic {
   return {
@@ -29,6 +34,12 @@ function makeTopic(overrides: Partial<Topic> & { id: string }): Topic {
     lastAt: 1000,
     ...overrides,
   };
+}
+
+const NOW = 1_700_000_000_000;
+
+function viewOf(topics: Topic[], over: Partial<ListView> = {}): ListView {
+  return { topics, activeTopicId: 'other', onScreen: [], now: NOW, ...over };
 }
 
 describe('topics/tree', () => {
@@ -119,17 +130,89 @@ describe('topics/tree', () => {
     const tNone = makeTopic({ id: 'x', title: 'None', lastAt: 500 });
     const all = [tNeeds, tUntitled, tRun, tLive, tStar, tNone];
 
-    expect(needsYou(tNeeds, 'other')).toBe(true);
-    expect(needsYou(tNeeds, 'n')).toBe(false);
-    expect(stateRank(tNeeds, all, 'other')).toBe(0);
-    expect(listRank(tUntitled, all, 'other')).toBe(1);
-    expect(listRank(tRun, all, 'other')).toBe(2);
+    const view = viewOf(all);
+    expect(needsYou(tNeeds, view)).toBe(true);
+    expect(stateRank(tNeeds, view)).toBe(0);
+    expect(listRank(tUntitled, view)).toBe(1);
+    expect(listRank(tRun, view)).toBe(2);
 
-    const forest = buildTopicForest(all, 'other');
-    const painted = buildTopicRows(forest, all, 'other', {}, null);
+    const painted = buildTopicRows(buildTopicForest(view), view, {}, null);
     expect(painted.rows.map((r) => r.t.id)).toEqual(['n', 'u', 'r', 's', 'l', 'x']);
     expect(painted.dividers[1]).toBe(true);
     expect(painted.stars).toBe(1);
+  });
+
+  describe('what needs the person', () => {
+    const ask = makeTopic({ id: 'ask', title: 'Ask', stage: 'answer', asking: true, lastAt: NOW - 50 });
+    const plan = makeTopic({ id: 'plan', title: 'Plan', stage: 'decide', decide: ['Go'], lastAt: NOW - 10 });
+    const broke = makeTopic({ id: 'broke', title: 'Broke', stage: 'failed', lastAt: NOW - 5 });
+    const done = makeTopic({ id: 'done', title: 'Done', stage: 'review', live: true, lastAt: NOW - 1 });
+    const ids = (view: ListView, olderOpen = false): string[] =>
+      buildTopicRows(buildTopicForest(view), view, {}, null, olderOpen).rows.map((r) => r.t.id);
+
+    it('is drawn as decisions, then failures, then results, and only the first two are counted', () => {
+      const view = viewOf([done, broke, plan, ask]);
+      expect(view.topics.map((t) => needsGroup(t, view))).toEqual(['review', 'failed', 'decide', 'decide']);
+      expect(ids(view)).toEqual(['ask', 'plan', 'broke', 'done']);
+      expect(countWaiting(view.topics, view)).toBe(3);
+    });
+
+    it('keeps a question and a proposal while they are read; a result or a failure on screen is read', () => {
+      const all = [ask, plan, broke, done];
+      const front = (id: string): ListView => viewOf(all, { activeTopicId: id, onScreen: [id] });
+      expect(needsGroup(ask, front('ask'))).toBe('decide');
+      expect(needsGroup(plan, front('plan'))).toBe('decide');
+      expect(needsGroup(broke, front('broke'))).toBeNull();
+      expect(needsGroup(done, front('done'))).toBeNull();
+      // The topic last in front, behind a file or a settings tab: nobody is reading it.
+      const covered = (id: string): ListView => viewOf(all, { activeTopicId: id });
+      expect(needsGroup(broke, covered('broke'))).toBe('failed');
+      expect(needsGroup(done, covered('done'))).toBe('review');
+    });
+
+    it('leaves a result with sub-agents still running under it to Running', () => {
+      const kid = makeTopic({ id: 'kid', title: 'Kid', parent: 'done', running: true });
+      const view = viewOf([done, kid]);
+      expect(needsGroup(done, view)).toBeNull();
+      expect(stateRank(done, view)).toBe(1);
+    });
+
+    it("never lists a sub-agent's proposal, whatever stage its row says", () => {
+      const kid = makeTopic({ id: 'kid', title: 'Kid', parent: 'plan', stage: 'decide' });
+      expect(needsGroup(kid, viewOf([plan, kid]))).toBeNull();
+    });
+
+    it('folds proposals untouched for three days at the end of their section and counts them nowhere', () => {
+      const old = makeTopic({ id: 'old', title: 'Old', stage: 'decide', lastAt: NOW - PROPOSAL_FRESH_MS - 1 });
+      const edge = makeTopic({ id: 'edge', title: 'Edge', stage: 'decide', lastAt: NOW - PROPOSAL_FRESH_MS });
+      const all = [old, edge, plan, broke];
+      const view = viewOf(all);
+      const shut = buildTopicRows(buildTopicForest(view), view, {}, null);
+      expect(shut.rows.map((r) => r.t.id)).toEqual(['plan', 'edge', 'broke']);
+      expect(shut.older).toEqual({ count: 1, at: 2, open: false });
+      expect(ids(view, true)).toEqual(['plan', 'edge', 'old', 'broke']);
+      expect(countWaiting(all, view)).toBe(3);
+      expect(waitingTopics(view).map((t) => t.id)).toEqual(['plan', 'edge', 'broke']);
+      // The one the person is in is not folded away from them.
+      expect(ids(viewOf(all, { activeTopicId: 'old' }))).toContain('old');
+    });
+
+    it('goes to the next one in order, a scheduled run proposing something included, and wraps round', () => {
+      const run = makeTopic({ id: 'run', title: 'Run', stage: 'decide', scheduled: true, lastAt: NOW - 20 });
+      const runBroke = makeTopic({ id: 'rb', title: 'Run', stage: 'failed', scheduled: true, lastAt: NOW });
+      const view = viewOf([done, broke, run, runBroke, plan, ask]);
+      expect(waitingTopics(view).map((t) => t.id)).toEqual(['ask', 'plan', 'run', 'broke']);
+      expect(nextWaiting(view, 'ask')?.id).toBe('plan');
+      expect(nextWaiting(view, 'broke')?.id).toBe('ask');
+      expect(nextWaiting(view, 'done')?.id).toBe('ask');
+      expect(nextWaiting(viewOf([plan, done]), 'plan')).toBeNull();
+    });
+
+    it('draws a fork of a topic that needs the person in the section of its own state', () => {
+      const fork = makeTopic({ id: 'fork', title: 'Fork', forkOf: 'plan' });
+      const view = viewOf([plan, fork, broke]);
+      expect(ids(view)).toEqual(['plan', 'broke', 'fork']);
+    });
   });
 
   it('splits topics vs starred tabs and builds filter groups and matches', () => {
@@ -138,7 +221,7 @@ describe('topics/tree', () => {
     const plain = makeTopic({ id: 'p', title: '[codex] Plain', dir: { name: 'app', path: '/app', host: 'dev' } });
     const all = [activeStar, coldStar, plain];
 
-    const full = buildTopicForest(all, 'other');
+    const full = buildTopicForest(viewOf(all));
     const topicsTab = buildTabForest(full, 'topics');
     const starredTab = buildTabForest(full, 'starred');
 

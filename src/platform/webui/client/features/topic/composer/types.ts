@@ -138,6 +138,8 @@ export interface ComposerDeps {
    * (or `restoreHeld()`) — the message is shown as sending meanwhile and the box emptied.
    */
   readonly holdSend?: () => boolean;
+  /** A message to `topicId` changed state: `accepted` once the server has one that is not a command. */
+  readonly onSendMoved?: (topicId: string, accepted: boolean) => void;
   /** The editor shows a new topic not opened yet: the key what is typed is kept under, else ''. */
   readonly draftKey?: () => string;
   readonly getTopics: () => readonly ComposerTopic[];
@@ -192,6 +194,8 @@ export interface ComposerController extends Disposable {
   moveDraft(from: string, to: string): void;
   /** Anything of `id`'s not yet in it: a draft, or a message still on its way. */
   holdsFor(id: string): boolean;
+  /** Whether words of the person's, not a command, are on their way to this topic. */
+  isAnswering(id: string): boolean;
   command(cmdText: string): void;
   dispatch(typed: string, attached: readonly ComposerAttachment[]): void;
   deliver(nonce: string): void;

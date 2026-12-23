@@ -7,8 +7,11 @@ import {
   definePlugin,
   type MenuItem,
   type PluginContext,
+  type TopicInfo,
   type WebuiPlugin,
 } from '../../plugins/api.js';
+import { isOlderProposal } from '../topics/tree.js';
+import type { Topic } from '../topics/types.js';
 import { createScheduleEditorComponent, type ScheduleEditorController } from './editor.js';
 import { createFoldPrefSection } from './fold-pref.js';
 import { scheduledSessions } from './helpers.js';
@@ -20,6 +23,11 @@ import {
   type ScheduleSubtab,
 } from './types.js';
 import { createSchedulesViewComponent, type SchedulesViewController } from './view.js';
+
+/** A run stopped on a question, or on a proposal not yet old enough to fold. */
+function waitsForDecision(t: TopicInfo): boolean {
+  return Boolean(t.asking) || t.stage === 'answer' || (t.stage === 'decide' && !isOlderProposal(t as unknown as Topic, Date.now()));
+}
 
 const SCHEDULES_EN_STRINGS: Record<string, string> = {
   'wb.sched.activityTitle': 'Tasks',
@@ -246,7 +254,7 @@ export function createSchedulesPlugin(deps: SchedulesPluginDeps = {}): WebuiPlug
         icon: 'chats',
         view: SCHEDULE_SESSIONS_VIEW_ID,
         order: 21,
-        badge: () => (scheduledSessions(ctx.topics.list()).some((t) => t.asking || t.stage === 'answer') ? 'dot' : null),
+        badge: () => (scheduledSessions(ctx.topics.list()).some(waitsForDecision) ? 'dot' : null),
       });
 
       const viewOf = (subtab: ScheduleSubtab) => () => {

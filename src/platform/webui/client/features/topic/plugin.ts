@@ -66,6 +66,7 @@ export interface TopicPluginDeps {
   readonly copyText?: (text: string) => void;
   readonly onBack?: () => void;
   readonly onToggleSidebar?: () => void;
+  readonly getWaitingCount?: () => number;
   readonly getSideViews?: () => readonly TopicEditorToolDescriptor[];
   readonly onToggleSideView?: (viewId: string) => void;
   readonly getSecondaryToggle?: () => TopicSecondaryToggle | undefined;
@@ -514,6 +515,7 @@ function registerTopicEditor(
         canOpenSideDiff,
         onBack: deps.onBack,
         onToggleSidebar: deps.onToggleSidebar,
+        getWaitingCount: deps.getWaitingCount,
         getSideViews: deps.getSideViews,
         onToggleSideView: deps.onToggleSideView,
         getSecondaryToggle: deps.getSecondaryToggle,

@@ -685,6 +685,8 @@ describe('features/schedules plugin', () => {
       { id: 'r-kid', title: '[coder] training', lastAt: at, parent: 'r-parent', stage: 'monitoring', bg: 1 },
       run('r-low-review', 'log', { stage: 'review' }),
       run('r-low-failed', 'log', { stage: 'failed', outcome: { kind: 'failed', at, line: 'exit 1' } }),
+      run('r-low-plan', 'log', { stage: 'decide', decide: ['Go'], line: 'Rebalance to 40/60.' }),
+      run('r-old-plan', 'mid', { stage: 'decide', decide: ['Go'], lastAt: at - 4 * 86_400_000 }),
       run('r-quiet', 'mid', { lastAt: at - 10 }),
     ] as unknown as TopicInfo[];
     const { registry, events, manager } = makeHarness({
@@ -704,8 +706,9 @@ describe('features/schedules plugin', () => {
     try {
       const heads = Array.from(view.element.querySelectorAll('.fh-schedules-session-list > .sess-state > .wb-topics-grp, .fh-schedules-session-list > .wb-topics-grp')).map((h) => h.textContent);
       expect(heads).toEqual(['Needs you', 'Running', 'Idle']);
-      // A question, a failure and an unseen result; a low-priority task's routine result stays folded.
-      expect(section('topics.groupNeeds').sort()).toEqual(['r-ask', 'r-done', 'r-low-failed']);
+      // A question, a proposal, a failure and an unseen result; a low-priority task's routine result
+      // stays folded, and a proposal nobody took up in days lifts nothing.
+      expect(section('topics.groupNeeds').sort()).toEqual(['r-ask', 'r-done', 'r-low-failed', 'r-low-plan']);
       // A turn running, and a run whose sub-agent waits on its own background command.
       expect(section('topics.groupRunning').sort()).toEqual(['r-parent', 'r-run']);
       const done = view.element.querySelector<HTMLElement>('[data-sess-state="topics.groupNeeds"] .wb-topic-row[data-topic="r-done"]')!;
@@ -714,13 +717,29 @@ describe('features/schedules plugin', () => {
       // The rest keep their task groups below.
       const groups = Array.from(view.element.querySelectorAll<HTMLElement>('[data-sgroup]')).map((el) => el.getAttribute('data-sgroup'));
       expect(groups).toEqual(['task:mid', 'low']);
-      expect(view.element.querySelector('[data-sgroup="task:mid"] .sess-group-count')?.textContent).toBe('1');
+      expect(view.element.querySelector('[data-sgroup="task:mid"] .sess-group-count')?.textContent).toBe('2');
     } finally {
       view.dispose();
       manager.dispose();
       events.dispose();
       registry.dispose();
     }
+  });
+
+  it('puts a dot on Sessions for a run that proposed something, until the proposal is old', async () => {
+    const { registry, events, manager, topicsData } = makeHarness({
+      getJson: async (path) => (path === '/api/schedules' ? { enabled: true, tasks: [SAMPLE_TASK] } : {}),
+    });
+    manager.register(createSchedulesPlugin(), { builtin: true });
+    await manager.activateAll();
+    const plan = { id: 'sess-plan', title: 'Plan', scheduled: true, stage: 'decide', decide: ['Go'] };
+    topicsData.push({ ...plan, lastAt: Date.now() - 4 * 86_400_000 });
+    expect(registry.getActivityBadge('schedule-sessions')).toBeNull();
+    topicsData.push({ ...plan, id: 'sess-new', lastAt: Date.now() });
+    expect(registry.getActivityBadge('schedule-sessions')).toBe('dot');
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
   });
 
   it('puts a dot on Sessions for a session awaiting the user, and none on Scheduled for a running task', async () => {

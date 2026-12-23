@@ -76,6 +76,7 @@ class ComposerControllerImpl implements ComposerController {
     });
     this.unsent = createUnsentController({
       doc: this.doc,
+      onSendMoved: (id, accepted) => deps.onSendMoved?.(id, accepted),
       storage,
       getTopic: deps.getTopic,
       topicById: deps.topicById,
@@ -347,6 +348,10 @@ class ComposerControllerImpl implements ComposerController {
 
   holdsFor(id: string): boolean {
     return this.drafts.has(id) || this.unsent.holdsFor(id);
+  }
+
+  isAnswering(id: string): boolean {
+    return this.unsent.isAnswering(id);
   }
 
   command(cmdText: string): void {

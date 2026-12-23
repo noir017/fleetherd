@@ -240,4 +240,42 @@ describe('topics/row-render', () => {
     expect(failed).toContain('<span class="topic-dot failed"></span>');
     expect(failed).toContain('<span class="topic-dir topic-outcome is-failed">Could not be opened — tap to try again</span>');
   });
+
+  describe('a row that needs the person', () => {
+    const draw = (t: Topic, needs: boolean): string =>
+      wbTopicRowHtml(
+        { t, depth: 0, kids: 0, shut: false, under: '' },
+        { attr: 'data-topic', menu: 'topic', tail: '', attrs: '', moreTitle: '', needs },
+        {
+          activeTopicId: '',
+          topics: [t],
+          rowMenuKey: null,
+          icons: ICONS,
+          unreadOf: () => 3,
+          topicById: () => null,
+          offSince: () => 0,
+          offTitle: () => '',
+          now: 1_700_000_000_000,
+        },
+      );
+
+    it('says the command to allow, the line before the go-ahead, or how the reply begins, and no unread count', () => {
+      const ask = draw(makeTopic({ id: 'a', stage: 'answer', asking: true, asks: 'permission', line: 'npm <run> build' }), true);
+      expect(ask).toContain('Approve: npm &lt;run&gt; build');
+      const plan = draw(makeTopic({ id: 'p', stage: 'decide', line: 'Three files change.' }), true);
+      expect(plan).toContain('Three files change.');
+      expect(plan).toContain('topic-dot decide');
+      const done = draw(makeTopic({ id: 'd', stage: 'review', line: 'All green.', dir: { name: 'repo', path: '/repo' } }), true);
+      expect(done).toContain('All green.');
+      expect(done).not.toContain('repo');
+      for (const html of [ask, plan, done]) expect(html).not.toContain('topic-badge');
+    });
+
+    it('elsewhere keeps the folder and the count', () => {
+      const html = draw(makeTopic({ id: 'd', stage: 'review', line: 'All green.', dir: { name: 'repo', path: '/repo' } }), false);
+      expect(html).toContain('repo');
+      expect(html).not.toContain('All green.');
+      expect(html).toContain('topic-badge');
+    });
+  });
 });

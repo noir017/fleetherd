@@ -232,6 +232,7 @@
 /* A failed last turn, when nothing else is going on: the one state that stays until something runs
    again, so the dot keeps saying it after the reply has been read. */
 .topic-dot.failed{background:var(--err)}
+.topic-dot.decide{background:var(--warn)}
 /* What needs the person — a question waiting, a failure, a reply not yet read — is the topic's own
    row, first in the list and green (page script: needsYou). The dot still says which of the three. */
 #topics .topic-item.needs{--row-bg:var(--needs-bg)}
@@ -293,6 +294,8 @@
 .wb-topics-list{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:0;padding:2px 0 8px;contain:layout style}
 #topics.wb-topics-list{gap:0;padding:2px 0 8px}
 .wb-topics-grp{flex:none;font-size:var(--fh-fs-xs);font-weight:600;color:var(--fh-fg-dim);padding:10px 14px 4px;text-transform:uppercase;letter-spacing:.05em}
+.wb-topics-older{flex:none;display:flex;align-items:center;gap:6px;width:100%;padding:6px 14px;border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);text-align:left;cursor:pointer}
+.wb-topics-older:hover{background:var(--fh-hover)}
 .wb-topic-swipe-wrap{position:relative;flex:none}
 .wb-topic-swipe-actions{display:none}
 
@@ -317,6 +320,7 @@
 .wb-topics-list .wb-topic-row .topic-dot.running{background:var(--fh-running);box-shadow:0 0 6px var(--fh-running-glow);animation:pulse 1.6s ease-in-out infinite}
 .wb-topics-list .wb-topic-row .topic-dot.asking{background:var(--fh-warn);box-shadow:none;animation:pulse 1.6s ease-in-out infinite}
 .wb-topics-list .wb-topic-row .topic-dot.failed{background:var(--fh-err);box-shadow:none}
+.wb-topics-list .wb-topic-row .topic-dot.decide{background:var(--fh-warn);box-shadow:none}
 .wb-topics-list .wb-topic-row .topic-dot.review{background:var(--fh-ok);box-shadow:none}
 /* `monitoring` (Orca's AgentStateDot): no turn, background tasks still going — a pulse glyph in the
    running colour in place of the dot, with how many beside it. Not animated: nothing needs a look. */
@@ -381,6 +385,7 @@
 .wb-root[data-wb-mode="mobile"] .wb-topics-mobile-title{display:none}
 .wb-root[data-wb-mode="mobile"] .wb-topics-list{background:var(--fh-bg);padding:0 0 12px}
 .wb-root[data-wb-mode="mobile"] .wb-topics-grp{position:sticky;top:0;z-index:1;background:var(--fh-bg);padding:14px 16px 6px;font-size:var(--fh-fs-sm)}
+.wb-root[data-wb-mode="mobile"] .wb-topics-older{min-height:44px;padding:0 16px;font-size:var(--fh-fs-ui)}
 .wb-root[data-wb-mode="mobile"] .wb-topic-swipe-wrap{overflow:hidden;border-bottom:1px solid var(--fh-line)}
 .wb-root[data-wb-mode="mobile"] .wb-topic-swipe-actions{display:flex;position:absolute;top:0;right:0;bottom:0;z-index:1}
 .wb-root[data-wb-mode="mobile"] .wb-topic-swipe-wrap:not(.is-swiped) .wb-topic-swipe-actions{visibility:hidden}

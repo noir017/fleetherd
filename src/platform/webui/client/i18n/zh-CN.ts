@@ -58,6 +58,7 @@ export const zhCN = {
   'sidebar.markAllReadTopicsPlural': '全部标为已读（{count} 个话题）',
   'sidebar.newTopic': '新建话题',
   'sidebar.showTopics': '显示话题',
+  'sidebar.showTopicsWaiting': '显示话题，{count} 个等你',
   'sidebar.searchTopics': '搜索话题',
   'sidebar.noMatchingTopics': '没有匹配的话题',
   'sidebar.noStarredTopics': '暂无收藏话题',
@@ -111,6 +112,7 @@ export const zhCN = {
 
   // Topics & row menu
   'topic.needsAnswer': '等待您的回复',
+  'topic.needsDecide': '等你拍板',
   'topic.needsFailed': '失败',
   'topic.needsReview': '已完成',
   'topic.awaitingYou': '等待回复',
@@ -262,6 +264,11 @@ export const zhCN = {
   'msg.askQuestion': '提问',
   'msg.askPermission': '权限请求',
   'msg.askWaiting': '等待回复',
+  'decide.title': '等你拍板',
+  'decide.notNow': '先不做',
+  'decide.orType': '有补充就直接在输入框写',
+  'decide.next': '还有 {count} 个等你 · 下一个',
+  'decide.notNowFailed': '没能记下「先不做」，连上后再试一次。',
   'msg.askAnswered': '已回答',
   'msg.askTimedOut': '已超时',
   'msg.askReplaced': '已撤回',
@@ -488,6 +495,13 @@ export const zhCN = {
 
   // Topics workbench view, menu, confirm, and mobile sheet
   'topics.groupNeeds': '需要处理',
+  'topics.groupDecide': '等你拍板',
+  'topics.groupFailed': '失败',
+  'topics.groupReview': '做完待看',
+  'topics.older': '更早 {count} 个',
+  'topics.olderTitle': '超过 3 天没动的方案，不计入角标',
+  'topics.approveLine': '要批准：{command}',
+  'topics.nextWaiting': '下一个等你的话题',
   'topics.groupNew': '新建',
   'topics.groupRunning': '进行中',
   'topics.groupStarred': '收藏',

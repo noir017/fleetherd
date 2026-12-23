@@ -78,6 +78,7 @@ export interface DynamicDockOptions {
   readonly alwaysShowTabs?: boolean;
   readonly renderSingleHeader?: EditorGroupOptions['renderSingleHeader'];
   readonly renderGroupHeaderEnd?: EditorGroupOptions['renderHeaderEnd'];
+  readonly menuCount?: EditorGroupOptions['menuCount'];
   readonly resolveTopicId?: (panel: PanelRef, componentName: string) => string | undefined;
   readonly defaultLayout?: () => LayoutState;
 }
@@ -232,6 +233,7 @@ export class DynamicDockEngine implements DockEngine {
         alwaysShowTabs: this._alwaysShowTabs,
         renderSingleHeader: this._renderSingleHeader,
         renderHeaderEnd: options.renderGroupHeaderEnd,
+        menuCount: options.menuCount,
         onTabPointerDown: (info) => this._onGroupTabPointerDown(info),
       }),
     });
@@ -263,6 +265,10 @@ export class DynamicDockEngine implements DockEngine {
 
   refreshGroupHeaders(): void {
     for (const group of this.getGroups()) group.refreshHeader();
+  }
+
+  refreshMenuCounts(): void {
+    for (const group of this.getGroups()) group.refreshMenuCount();
   }
 
   getGroup(groupId: string): EditorGroup | undefined {

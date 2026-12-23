@@ -89,3 +89,15 @@ export function observeResize(el: Element, cb: (size: ElementSize) => void): Dis
     ro.disconnect();
   });
 }
+
+/** The number a button carries in its corner, or none at zero. */
+export function setCountBadge(host: HTMLElement, count: number): void {
+  let badge = host.querySelector('.wb-badge');
+  if (count <= 0) {
+    badge?.remove();
+    return;
+  }
+  badge ??= host.appendChild(host.ownerDocument.createElement('span'));
+  badge.className = 'wb-badge';
+  badge.textContent = count > 99 ? '99+' : String(count);
+}

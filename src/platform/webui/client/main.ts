@@ -23,13 +23,14 @@ import { stClock } from './features/topic/status/index.js';
 import type {
   HandoffAction,
   LaunchChoice,
+  TranscriptDeps,
   TranscriptMessage,
   WorkdirMkdirRequest,
   WorkdirScreen,
 } from './features/topic/transcript/index.js';
 import { isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
-import { subtreeOf } from './features/topics/tree.js';
-import type { DraftTopic } from './features/topics/types.js';
+import { countWaiting, runOwners, subtreeOf, waitingTopics } from './features/topics/tree.js';
+import type { DraftTopic, ListView } from './features/topics/types.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
 import { applyDomI18n, getLocale, initLocale, onLocaleChange, setLocale, t as tr } from './i18n/index.js';
 import { getTheme, setTheme } from './theme.js';
@@ -170,6 +171,8 @@ interface AppState {
   insertHandler: ((topicId: string, text: string) => boolean) | null;
   settingsBridge: SettingsPluginBridge | null;
   streamConnected: boolean;
+  /** The topics that were on screen when the lists were last drawn (`syncOnScreen`). */
+  onScreenSig: string;
   pendingJumpMsgId: string;
 }
 
@@ -457,6 +460,22 @@ function markVisibleTopicsRead(rt: AppRuntime): void {
     rt.readsService.markTopicFromList(id, rt.state.topics);
   }
   rt.readsService.reportSeen();
+}
+
+/**
+ * Which topics are in front of the person decides what the lists and badges say needs them: draw them
+ * again. After the caller is done: the dock tells of a change in the middle of a switch, when the
+ * topic it goes to is not the active one yet.
+ */
+function syncOnScreen(rt: AppRuntime): void {
+  queueMicrotask(() => {
+    if (!rt.state.bootstrapped) return;
+    const sig = rt.readsService.onScreen().join();
+    if (sig === rt.state.onScreenSig) return;
+    rt.state.onScreenSig = sig;
+    rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
+    rt.registry.refreshActivityBadges();
+  });
 }
 
 function ensureTopicEditorOpen(rt: AppRuntime, topicId: string): void {
@@ -1083,6 +1102,41 @@ function paintTopicList(rt: AppRuntime): void {
 }
 
 /** What the plugin API's `topics.open` and a tap on a row reach: a topic, or a draft's row. */
+function listView(rt: AppRuntime): ListView {
+  return { topics: rt.state.topics, activeTopicId: rt.state.topic, onScreen: rt.readsService.onScreen(), now: Date.now() };
+}
+
+/** What the badges say: the topic list's own count, scheduled runs left to their own list. */
+function waitingCount(rt: AppRuntime): number {
+  const runs = runOwners(rt.state.topics);
+  return countWaiting(rt.state.topics.filter((t) => !runs[t.id]), listView(rt));
+}
+
+/** Open a topic where it waits for the person: at its last line, wherever the reading was left. */
+function goToWaiting(rt: AppRuntime, id: string): void {
+  if (!topicById(rt.state, id)) return;
+  closeMobileSidebar(rt);
+  const scroll = () => mainSession(rt.state)?.editor?.transcript?.scroll;
+  scroll()?.forgetView(id);
+  const here = mainSession(rt.state)?.topicId === id;
+  switchTopic(rt, id);
+  if (here) scroll()?.toBottom();
+}
+
+/** The card under a proposal: what it asks of the page (transcript/decision-card.ts). */
+function buildDecisionDeps(rt: AppRuntime): NonNullable<TranscriptDeps['decision']> {
+  return {
+    isAnswering: (id) => sessionsForTopic(rt.state, id).some((s) => Boolean(s.editor?.composer?.isAnswering(id))),
+    notNow: async (topic, at) => {
+      const ok = await post('api/seen', { topic, notNow: at }, 1).then((r) => r.ok, () => false);
+      if (!ok) rt.shell.notify(tr('decide.notNowFailed'));
+      return ok;
+    },
+    othersWaiting: (id) => waitingTopics(listView(rt)).filter((t) => t.id !== id).length,
+    goNext: (id) => void rt.commands.execute('topics.nextWaiting', id),
+  };
+}
+
 function openTopicOrDraft(rt: AppRuntime, id: string): void {
   if (id.startsWith(NEW_TOPIC_KEY_PREFIX)) openDraftRow(rt, id);
   else switchTopic(rt, id);
@@ -1912,6 +1966,7 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
     onJumpToMessage: (msgId: string) => {
       void jumpToMessage(rt, session, msgId);
     },
+    decision: buildDecisionDeps(rt),
   };
 }
 
@@ -1977,6 +2032,12 @@ function buildComposerDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId:
       void sendFromDraft(rt, session);
       return true;
     },
+    onSendMoved: (id: string, accepted: boolean) => {
+      for (const s of sessionsForTopic(state, id)) {
+        if (accepted) s.editor?.transcript?.decision.accepted(id);
+        else s.editor?.transcript?.decision.sync();
+      }
+    },
     draftKey: () => (isDraft(session) ? session.pending.key : ''),
     getTopics: () => state.topics,
     topicById: (id: string) => topicById(state, id),
@@ -2041,11 +2102,13 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
         return isDraft(focused) ? focused.pending.key : state.topic;
       },
       onDiscardDraft: (key) => discardDraft(rt, key),
+      getOnScreen: () => rt.readsService.onScreen(),
       unreadOf: (t) => rt.readsService.unreadOf(t),
       needsRead: (t) => rt.readsService.needsRead(t),
       canOpenInNewTab: () => shell.getMode() === 'desktop',
       canOpenInNewWindow: () => canOpenTopicWindow(shell),
       onOpenInNewWindow: (id) => openTopicWindow(rt, id),
+      onGoToWaiting: (id) => goToWaiting(rt, id),
       onCreateTopic: () => createTopic(rt),
       prefetchDeps: {
         isDbAvailable: () => rt.cacheService.isDbAvailable(),
@@ -2108,6 +2171,7 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       onToggleSidebar: () => {
         shell.setPartVisible('sidebar', !shell.isPartVisible('sidebar'));
       },
+      getWaitingCount: () => waitingCount(rt),
       getSideViews: () => sideViewDescriptors(shell),
       onToggleSideView: (viewId) => {
         shell.toggleView(viewId);
@@ -2161,6 +2225,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       registry,
       getIcons: () => icons.icon,
       unreadOf: (t) => rt.readsService.unreadOf(t as unknown as Topic),
+      getOnScreen: () => rt.readsService.onScreen(),
       markAllRead: async (list) => {
         await rt.readsService.markAllRead(list as unknown as Topic[], tr('topic.nounPlural'), (msg) =>
           console.warn('[schedules]', msg),
@@ -3249,8 +3314,22 @@ function canOpenTopicWindow(shell: WorkbenchShell): boolean {
   return !shell.isSolo() && shell.getMode() === 'desktop';
 }
 
+/** The page's own title, with how many topics wait in front: what another tab shows of this one. */
+function wireWaitingTitle(rt: AppRuntime): void {
+  const doc = document;
+  const pageTitle = doc.title;
+  const sync = (): void => {
+    const n = waitingCount(rt);
+    doc.title = n > 0 ? `(${n}) ${pageTitle}` : pageTitle;
+  };
+  rt.registry.onDidChangeActivityBadges(sync);
+}
+
 function wireSoloTitle(rt: AppRuntime): void {
-  if (!rt.shell.isSolo()) return;
+  if (!rt.shell.isSolo()) {
+    wireWaitingTitle(rt);
+    return;
+  }
   const pageTitle = document.title;
   const sync = (): void => {
     document.title = soloWindowTitle(topicById(rt.state, rt.state.topic)?.title ?? '', pageTitle);
@@ -3371,10 +3450,17 @@ function bootstrap(): void {
     insertHandler: null,
     settingsBridge: null,
     streamConnected: false,
+    onScreenSig: '',
     pendingJumpMsgId: readInitialJumpMsgId(),
   };
 
-  const notifyBridge = createStatusNotifyBridge({ doc: document, win: window, postFn: post });
+  const notifyBridge = createStatusNotifyBridge({
+    doc: document,
+    win: window,
+    postFn: post,
+    onGotoTopic: (id) => goToWaiting(rt, id),
+    onCachedMessage: (id, last, epoch) => rt.cacheService.noteVersion(id, last, epoch),
+  });
 
   const rt = {
     boot,
@@ -3574,12 +3660,19 @@ function wireSideViewButtons(rt: AppRuntime): void {
 
 function wireShellEventsAndLocale(rt: AppRuntime): void {
   const { shell, state, events } = rt;
+  // The switch itself draws the lists again; the layout events after it need not.
+  events.on('topic.active', () => {
+    state.onScreenSig = rt.readsService.onScreen().join();
+  });
   shell.dock.onDidActivePanelChange((ref) => {
     if (ref && state.sessions.has(ref.id)) setFocusedTopicSession(rt, ref.id);
+    syncOnScreen(rt);
   });
   shell.dock.onDidLayoutChange(() => {
     if (state.bootstrapped) markVisibleTopicsRead(rt);
+    syncOnScreen(rt);
   });
+  document.addEventListener('visibilitychange', () => syncOnScreen(rt));
   shell.onDidModeChange(() => dropPinnedIfNonDesktop(rt));
   onLocaleChange((locale) => {
     applyDomI18n(document);

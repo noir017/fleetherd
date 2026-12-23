@@ -69,6 +69,7 @@ function makeMockSubControllers() {
   const transcript = {
     resetForTopicSwitch,
     subagents: { reset: trayReset },
+    decision: { sync: vi.fn() },
     dispose: transcriptDispose,
   } as unknown as TranscriptController;
 

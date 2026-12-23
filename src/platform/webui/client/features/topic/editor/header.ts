@@ -1,4 +1,4 @@
-import { addDisposableListener } from '../../../base/dom.js';
+import { addDisposableListener, setCountBadge } from '../../../base/dom.js';
 import { html, nothing, render } from '../../../base/html.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
 import {
@@ -33,6 +33,7 @@ export interface TopicHeaderDeps {
   readonly getTitleMenuGroups?: (topic: TopicInfo) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly onBack?: () => void;
   readonly onToggleSidebar?: () => void;
+  readonly getWaitingCount?: () => number;
   readonly getSideViews?: () => readonly TopicEditorToolDescriptor[];
   readonly onToggleSideView?: (viewId: string) => void;
   readonly getSecondaryToggle?: () => TopicSecondaryToggle | undefined;
@@ -118,6 +119,12 @@ function renderSecondaryToggle(deps: TopicHeaderDeps, state: TopicSecondaryToggl
     ${renderIcon(iconMarkup, 'wb-topic-side-icon')}
     ${state.badge ? renderBadge({ dot: true }) : nothing}
   </button>`;
+}
+
+// The badge the phone's list button carries, as the activity bar's Topics does on a desktop.
+function renderWaiting(menuBtn: HTMLElement, n: number): void {
+  setCountBadge(menuBtn, n);
+  menuBtn.setAttribute('aria-label', n > 0 ? tr('sidebar.showTopicsWaiting', { count: n }) : tr('sidebar.showTopics'));
 }
 
 export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderController {
@@ -211,6 +218,7 @@ export function createTopicHeaderController(deps: TopicHeaderDeps): TopicHeaderC
 
   const refresh = (topic: TopicInfo | undefined, streamState: TopicStreamState): void => {
     currentTopic = topic;
+    renderWaiting(deps.els.menuBtn, deps.getWaitingCount?.() ?? 0);
     deps.els.titleEl.innerHTML = topicTitleHtml(topic?.title || tr('common.untitled'));
     deps.els.titleEl.title = topic?.title || '';
 

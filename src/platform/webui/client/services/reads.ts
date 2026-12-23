@@ -9,6 +9,8 @@ export interface ReadTopicLike {
   readonly msgCount?: number;
   readonly stage?: string;
   readonly parent?: string | null;
+  readonly seenAt?: number;
+  readonly outcome?: { readonly at: number };
 }
 
 export interface ReadsServiceDeps {
@@ -43,6 +45,8 @@ export interface ReadsService extends Disposable {
     noun: string,
     say: (msg: string) => void,
   ): Promise<number>;
+  /** The topics in front of the person right now: none while the window is hidden. */
+  onScreen(): readonly string[];
   reportSeen(): void;
   attachWindowEvents(doc?: Document, win?: Window): Disposable;
 }
@@ -248,11 +252,20 @@ class ReadsServiceImpl implements ReadsService {
     return markOneAt(0);
   }
 
+  onScreen(): readonly string[] {
+    if (this._docRef?.visibilityState === 'hidden' || this._deps.isOverlayBlocking?.()) return [];
+    return this._visibleTopicIds();
+  }
+
+  /** A result to read, or a proposal not read yet: that one stays waiting, but no push need announce it. */
+  private _reportable(topic: ReadTopicLike): boolean {
+    if (topic.stage === 'decide') return (topic.seenAt ?? 0) < (topic.outcome?.at ?? 0);
+    return topic.stage === 'review' || topic.stage === 'failed';
+  }
+
   reportSeen(): void {
-    const visibleIds = this._visibleTopicIds();
+    const visibleIds = this.onScreen();
     if (visibleIds.length === 0) return;
-    if (this._docRef && this._docRef.visibilityState === 'hidden') return;
-    if (this._deps.isOverlayBlocking?.()) return;
     const topics = this._deps.getTopics();
     const now = this._now();
     for (const topicId of visibleIds) {
@@ -264,7 +277,7 @@ class ReadsServiceImpl implements ReadsService {
           break;
         }
       }
-      if (!cur || (cur.stage !== 'review' && cur.stage !== 'failed')) continue;
+      if (!cur || !this._reportable(cur)) continue;
       const last = this._seenPosted[topicId];
       if (last !== undefined && now - last < this._seenThrottleMs) continue;
       this._seenPosted[topicId] = now;

@@ -56,6 +56,7 @@ export const en = {
   'sidebar.markAllReadTopicsPlural': 'Mark all read ({count} topics)',
   'sidebar.newTopic': 'New topic',
   'sidebar.showTopics': 'Show topics',
+  'sidebar.showTopicsWaiting': 'Show topics, {count} waiting for you',
   'sidebar.searchTopics': 'Search topics',
   'sidebar.noMatchingTopics': 'No matching topics',
   'sidebar.noStarredTopics': 'No starred topics',
@@ -109,6 +110,7 @@ export const en = {
 
   // Topics & row menu
   'topic.needsAnswer': 'Waiting on your answer',
+  'topic.needsDecide': 'Waiting for your go-ahead',
   'topic.needsFailed': 'Failed',
   'topic.needsReview': 'Finished',
   'topic.awaitingYou': 'awaiting you',
@@ -260,6 +262,11 @@ export const en = {
   'msg.askQuestion': 'Question',
   'msg.askPermission': 'Permission request',
   'msg.askWaiting': 'Waiting for you',
+  'decide.title': 'Needs your decision',
+  'decide.notNow': 'Not now',
+  'decide.orType': 'Anything to add? Type it in the message box.',
+  'decide.next': '{count} more waiting · Next',
+  'decide.notNowFailed': 'Could not put this aside. Try again once the connection is back.',
   'msg.askAnswered': 'Answered',
   'msg.askTimedOut': 'Timed out',
   'msg.askReplaced': 'Withdrawn',
@@ -486,6 +493,13 @@ export const en = {
 
   // Topics workbench view, menu, confirm, and mobile sheet
   'topics.groupNeeds': 'Needs you',
+  'topics.groupDecide': 'Needs your decision',
+  'topics.groupFailed': 'Failed',
+  'topics.groupReview': 'Finished, to read',
+  'topics.older': '{count} older',
+  'topics.olderTitle': 'Proposals untouched for more than 3 days; the badge does not count them',
+  'topics.approveLine': 'Approve: {command}',
+  'topics.nextWaiting': 'Next topic waiting for you',
   'topics.groupNew': 'New',
   'topics.groupRunning': 'Running',
   'topics.groupStarred': 'Starred',
