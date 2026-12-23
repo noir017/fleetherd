@@ -308,7 +308,7 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`ask` takes `question:` and, if there are any, `options:`, one a line. `direction:` last, with the whole new page after it, suggests a change to the direction; it takes effect once the person agrees. An answer reaches the main agent at the start of a later round, so pick something else meanwhile.',
       '`none` takes prose: where you looked, and why none of it is worth doing.',
       '`verdict` is about the commit under check. Put what you saw (a recording, screenshots, command output) into the evidence directory your message names first: a pass with that directory empty is refused. The reason is all the agent fixing it is shown on a redo.',
-      'The agent doing the job hands in by committing with git; there is no command for it. One that cannot run commands ends its reply with a block opened as ```iterate next (or ask, none, verdict pass) holding the same text.',
+      'The agent doing the job hands in by committing with git; there is no command for it. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, verdict pass) on the first line in it, the same text under it.',
       'Only the person sets up, starts, pauses, changes or deletes an iteration, and takes its finished jobs, on the web UI. No command does any of that: say what you would change, and leave it to them.',
     ],
   },
