@@ -1432,18 +1432,14 @@ export function refusalOf(
   if (hand.kind === 'verdict') return verdictRefusal(it, role, hand, ctx);
   if (role !== 'main') return tIterate(locale, 'refuse.role.next');
   if (it.status === 'ended') return tIterate(locale, 'refuse.ended');
-  if (it.status === 'draft' && (hand.kind !== 'ask' || hand.direction === undefined)) return tIterate(locale, 'refuse.draft');
-  // Only a draft of its own needs no question with it: any other page is put to the person.
-  if (hand.kind === 'ask' && !hand.question && (it.status !== 'draft' || (it.direction.text && it.direction.by === 'person'))) {
-    return tIterate(locale, 'refuse.missing', { fields: 'question', example: 'question' });
-  }
-  if (it.status === 'draft') return undefined;
+  if (it.status === 'draft') return draftRefusal(it, hand, locale);
   switch (hand.kind) {
     case 'next':
       return it.item ? tIterate(locale, 'refuse.itemOpen', { n: it.item.n }) : undefined;
     case 'none':
       return it.phase === 'choose' ? undefined : tIterate(locale, 'refuse.notAsked');
     case 'ask':
+      if (!hand.question) return noQuestion(locale);
       return it.asks.length >= ITERATE.openAsks ? tIterate(locale, 'refuse.asksFull', { count: it.asks.length }) : undefined;
     default: {
       const _exhaustive: never = hand;
@@ -1451,6 +1447,14 @@ export function refusalOf(
     }
   }
 }
+
+/** Only a page of the main agent's own needs no question with it: any other is the person's to say yes to. */
+function draftRefusal(it: Iteration, hand: HandIn, locale: Locale): string | undefined {
+  if (hand.kind !== 'ask' || hand.direction === undefined) return tIterate(locale, 'refuse.draft');
+  return !hand.question && it.direction.text && it.direction.by === 'person' ? noQuestion(locale) : undefined;
+}
+
+const noQuestion = (locale: Locale): string => tIterate(locale, 'refuse.missing', { fields: 'question', example: 'question' });
 
 function verdictRefusal(
   it: Iteration,
