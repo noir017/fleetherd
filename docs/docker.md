@@ -65,7 +65,9 @@ docker compose up -d
 - **The log is `docker logs fleetherd`** (`-t` adds timestamps). The gateway also writes a copy to
   `config/logs/daemon.log`, rotated at 10 MB with five files kept, so a container recreated by an
   update does not take the account of what happened around the restart with it. `docker logs` is
-  still the live view; the file is the one that outlives the container.
+  still the live view; the file is the one that outlives the container. In both, the values
+  `config.yaml` takes from the environment and from `.env` are printed as `***`, and so are
+  credentials in a URL.
 - **Restarting the container leaves the agents on the hosts running.** An update is a restart.
   Their turns carry on under the new gateway, and what was sent and not yet delivered goes with
   them, as described under [Updating](#updating). See

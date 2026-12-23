@@ -120,7 +120,7 @@ function rig(
         return { query, results: [] };
       },
       show: (name) => ({ name }),
-      categories: () => ({ total: 0, library: 0, categories: [] }),
+      categories: () => ({ total: 0, library: 0, names: [], categories: [] }),
     },
     ...(opts.sessions ? { sessions: opts.sessions } : {}),
     ...(opts.reverse ? { reverse: opts.reverse } : {}),

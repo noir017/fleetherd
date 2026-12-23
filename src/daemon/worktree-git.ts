@@ -24,11 +24,38 @@ export const WORKTREE_CLEANUP_AGE_MS = 60 * 60 * 1000;
 /** How often the daemon checks tracked worktrees for automatic cleanup. */
 export const WORKTREE_SWEEP_MS = 15 * 60 * 1000;
 
+const TURN_RUNNING = 'turn running';
+const NOT_IDLE_YET = 'less than 1h since last turn ended';
+
 const GIT_TIMEOUT_MS = 15_000;
 const GIT_ENV_RO = { GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
 const GIT_ENV_RW = { LC_ALL: 'C' };
 const WORKTREE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const SLUG_MAX = 60;
+
+/** Ignored paths a build or a tool makes again: anything else ignored may be the only copy of a result. */
+const REBUILDABLE = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'target',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.cache',
+  '.vite',
+  '.vitest-cache',
+  'coverage',
+  '.next',
+  '.turbo',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.DS_Store',
+]);
+const REBUILDABLE_SUFFIX = /\.(?:pyc|tsbuildinfo)$/;
+/** Ignored paths named in a keep reason. */
+const IGNORED_SHOWN = 3;
 
 /** Turn a `--title` string into a safe worktree/branch slug; empty if no ASCII alphanumerics exist. */
 export function slugifyWorktreeName(title: string): string {
@@ -73,7 +100,7 @@ async function runGit(
   ws: Workspace,
   args: readonly string[],
   opts: { cwd?: string; readonly?: boolean } = {}
-): Promise<{ ok: boolean; stdout: string; stderr: string; code: number | null; error?: string }> {
+): Promise<{ ok: boolean; stdout: string; stderr: string; code: number | null; truncated?: boolean; error?: string }> {
   const r = await ws.run(['git', ...args], {
     cwd: opts.cwd,
     env: opts.readonly ? GIT_ENV_RO : GIT_ENV_RW,
@@ -83,7 +110,7 @@ async function runGit(
   const stdout = r.output.toString('utf8');
   if (r.timedOut) return { ok: false, stdout, stderr: r.stderr, code: null, error: 'git command timed out' };
   if (r.spawnError) return { ok: false, stdout, stderr: r.stderr, code: null, error: r.spawnError };
-  return { ok: r.code === 0, stdout, stderr: r.stderr, code: r.code };
+  return { ok: r.code === 0, stdout, stderr: r.stderr, code: r.code, truncated: r.truncated };
 }
 
 async function readRepoHead(ws: Workspace, cwd: string): Promise<{ sha: string; branch?: string }> {
@@ -192,21 +219,47 @@ export async function rollbackWorktree(ws: Workspace, repoRoot: string, wtPath: 
   }
 }
 
+function rebuildable(p: string): boolean {
+  return p.split('/').some((part) => REBUILDABLE.has(part) || REBUILDABLE_SUFFIX.test(part));
+}
+
+/** Why the files in the worktree keep it: a change git would lose, or an ignored file nothing makes again. */
+async function filesToKeep(ws: Workspace, wt: ManagedWorktree): Promise<string | undefined> {
+  // `matching` names an ignored directory without walking it, and lists ignored files one by one in a
+  // directory that is not itself ignored; `-unormal` because it fails under `status.showUntrackedFiles=no`.
+  const r = await runGit(ws, ['status', '--porcelain', '-z', '-unormal', '--ignored=matching'], { cwd: wt.path, readonly: true });
+  if (!r.ok) return `could not check for ignored files (${r.error ?? (r.stderr.trim().split('\n')[0] || `exit ${r.code}`)})`;
+  if (r.truncated) return 'too many changed or ignored files to check';
+  const entries = r.stdout.split('\0').filter(Boolean);
+  if (entries.some((e) => !e.startsWith('!! '))) return 'uncommitted or untracked changes';
+  const kept = entries.map((e) => e.slice(3)).filter((p) => !rebuildable(p));
+  if (kept.length === 0) return undefined;
+  const more = kept.length > IGNORED_SHOWN ? ` and ${kept.length - IGNORED_SHOWN} more` : '';
+  return `ignored files only here: ${kept.slice(0, IGNORED_SHOWN).join(', ')}${more}`;
+}
+
+/** Whether a kept worktree is only waiting for its topic to go quiet, as opposed to holding something. */
+export function waitsForIdle(reason: string): boolean {
+  return reason === TURN_RUNNING || reason === NOT_IDLE_YET;
+}
+
 /**
  * Decide whether a tracked worktree is eligible for automatic removal.
- * Removes ONLY when ALL hold: branch merged into baseBranch, clean tree (no uncommitted or untracked
- * changes), no turn running/asking, and at least 1 h since the last turn ended.
+ * Removes ONLY when ALL hold: no turn running/asking, at least 1 h since the last turn ended, no
+ * background work, branch and checked-out HEAD both merged into baseBranch, clean tree (no uncommitted
+ * or untracked changes), and no ignored file that is not rebuildable. A check that fails keeps it.
  */
 export async function checkWorktreeCleanup(
   ws: Workspace,
   wt: ManagedWorktree,
-  state: { busy: boolean; asking: boolean; lastEndedAt?: number; now: number }
+  state: { busy: boolean; asking: boolean; background?: boolean; lastEndedAt?: number; now: number }
 ): Promise<WorktreeCleanupDecision> {
-  if (state.busy || state.asking) return { action: 'keep', reason: 'turn running' };
+  if (state.busy || state.asking) return { action: 'keep', reason: TURN_RUNNING };
   const endedAt = state.lastEndedAt ?? wt.lastEndedAt;
   if (endedAt === undefined || state.now - endedAt < WORKTREE_CLEANUP_AGE_MS) {
-    return { action: 'keep', reason: 'less than 1h since last turn ended' };
+    return { action: 'keep', reason: NOT_IDLE_YET };
   }
+  if (state.background) return { action: 'keep', reason: 'background work still running' };
   let st;
   try {
     st = await ws.stat(wt.path);
@@ -215,19 +268,21 @@ export async function checkWorktreeCleanup(
   }
   if (!st.exists) return { action: 'prune-missing' };
   if (!wt.baseBranch) return { action: 'keep', reason: 'created from detached HEAD' };
-  const merged = await runGit(
-    ws,
-    ['merge-base', '--is-ancestor', `refs/heads/${wt.branch}`, `refs/heads/${wt.baseBranch}`],
-    { cwd: wt.repoRoot, readonly: true }
-  );
+  const base = `refs/heads/${wt.baseBranch}`;
+  const merged = await runGit(ws, ['merge-base', '--is-ancestor', `refs/heads/${wt.branch}`, base], {
+    cwd: wt.repoRoot,
+    readonly: true,
+  });
   if (merged.code !== 0) {
     return { action: 'keep', reason: `branch ${wt.branch} not merged into ${wt.baseBranch}` };
   }
-  const dirty = await runGit(ws, ['status', '--porcelain'], { cwd: wt.path, readonly: true });
-  if (!dirty.ok || dirty.stdout.trim().length > 0) {
-    return { action: 'keep', reason: 'uncommitted or untracked changes' };
+  // Not the same as the branch: commits made on a detached HEAD belong to no branch at all.
+  const head = await runGit(ws, ['merge-base', '--is-ancestor', 'HEAD', base], { cwd: wt.path, readonly: true });
+  if (head.code !== 0) {
+    return { action: 'keep', reason: `its checked-out commit is not merged into ${wt.baseBranch}` };
   }
-  return { action: 'remove' };
+  const files = await filesToKeep(ws, wt);
+  return files ? { action: 'keep', reason: files } : { action: 'remove' };
 }
 
 /** Remove an eligible worktree (`git worktree remove`, no `--force`) and delete its branch (`-d`, never `-D`). */

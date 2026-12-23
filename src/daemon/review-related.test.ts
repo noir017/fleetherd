@@ -3,7 +3,7 @@ import { quotable, rankFiles, relatedSkillNames, reviewQuery } from './review-re
 
 const skills = [
   { name: 'antigravity-config', description: '配置或维护 Antigravity CLI (agy) 的网关与额度' },
-  { name: 'sbox', description: '通过 sbox 命令行操作 Simular Box 云端桌面', category: '自动化' },
+  { name: 'dbox', description: '通过 dbox 命令行操作 Demo Box 云端桌面', category: '自动化' },
   { name: 'deploy-check', description: '部署前检查' },
 ];
 
@@ -24,8 +24,8 @@ describe('reviewQuery', () => {
 describe('relatedSkillNames', () => {
   it('finds skills by name, description or category, leaving out the excluded', () => {
     expect(relatedSkillNames('agy 上下文 256k', skills, new Set())).toEqual(['antigravity-config']);
-    expect(relatedSkillNames('Simular Box 截屏', skills, new Set())).toEqual(['sbox']);
-    expect(relatedSkillNames('Simular Box 截屏', skills, new Set(['sbox']))).toEqual([]);
+    expect(relatedSkillNames('Demo Box 截屏', skills, new Set())).toEqual(['dbox']);
+    expect(relatedSkillNames('Demo Box 截屏', skills, new Set(['dbox']))).toEqual([]);
   });
 
   it('answers nothing for a conversation no description speaks to', () => {

@@ -14,6 +14,7 @@ import {
 import { applyDotEnvDelta, dotEnvDelta, expandEnvVars, setSecretEnvNames } from './env-expand.js';
 import { isLegacyConfig, migrateLegacyConfig } from './migrate.js';
 import { mergePodAgents, readPods } from './pods.js';
+import { secrets } from './redact.js';
 import { defaultConfigDir, envOf } from '../legacy-name.js';
 
 /**
@@ -139,8 +140,9 @@ export function readConfig(): ReadConfig {
   const delta = dotEnvDelta(configDir());
   const env: NodeJS.ProcessEnv = { ...process.env, ...delta.set };
   for (const key of delta.unset) delete env[key];
-  const named = new Set<string>();
-  raw = expandEnvVars(raw, env, named);
+  // Where the gateway's secrets come from: every name in `.env`, and every `${VAR}` in the config.
+  const secretNames = new Set(delta.names);
+  raw = expandEnvVars(raw, env, secretNames);
 
   // The agents config.yaml itself defines, before the pods' join it. `instructions.off` is the
   // merge's marker (config/pods.ts) and not a setting; the merged parse below cannot tell a
@@ -154,6 +156,10 @@ export function readConfig(): ReadConfig {
   const pods = mergePodAgents(raw as Record<string, unknown>, readPods(configDir()));
   for (const s of pods.skipped) console.warn(`[pods] ${s}`);
   raw = pods.raw;
+
+  // Not held back for commitEnv: masking one more value in the log is no change a refused file must
+  // undo, and the reason it was refused may quote it.
+  secrets.add([...secretNames].map((name) => env[name]));
 
   const result = ConfigSchema.safeParse(raw);
   const off = ownAgents.flatMap((a, i) => {
@@ -180,7 +186,7 @@ export function readConfig(): ReadConfig {
     config: withExperienceDefaults(result.data),
     commitEnv: () => {
       applyDotEnvDelta(process.env, delta);
-      setSecretEnvNames([...delta.names, ...named]);
+      setSecretEnvNames(secretNames);
     },
     envChanges: [...Object.keys(delta.set), ...delta.unset].sort(),
   };

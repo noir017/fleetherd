@@ -138,9 +138,12 @@
   `<仓库根目录>/.worktrees/<名称>`，再让子代理在那里启动。提议时只做只读校验（非 git 目录、已存在的 worktree
   或分支都会当场拒绝），真正开跑时才创建；确认卡片会提前列出计划的路径和分支。若 `.worktrees/` 尚未被忽略，
   网关会写入 `.git/info/exclude`，绝不改受版本控制的 `.gitignore`。已创建的 worktree 持久化在
-  `<configDir>/worktrees.json`，每 15 分钟定期巡检一次：只有当分支已合入来源分支、工作区无未提交或未跟踪改动、
-  该话题当前没有轮次在跑或等提问、且上一轮结束已满 1 小时这四个条件同时满足时，才会执行不带 `--force` 的
-  `git worktree remove` 和 `git branch -d` 并记录日志；其余一律保留，并在 `fleetherd tasks` 的 `worktree` 列展示。
+  `<configDir>/worktrees.json`，每 15 分钟定期巡检一次：只有当分支已合入来源分支、worktree 里当前检出的提交也已合入
+  （游离 HEAD 上的提交不属于任何分支）、工作区无未提交或未跟踪改动、除了能重新生成的东西（`node_modules`、`dist`、
+  `build`、`target`、`coverage`、虚拟环境、各种缓存）之外没有被忽略的文件、该话题当前没有轮次或后台任务在跑、也没有在等提问、
+  且上一轮结束已满 1 小时，这些条件同时满足时，才会执行不带 `--force` 的 `git worktree remove` 和 `git branch -d`
+  并记录日志；检查失败或超时按「还有东西会丢」处理。其余一律保留，并在 `fleetherd tasks` 的 `worktree` 列展示，
+  同时写明上次巡检为什么留下它（`kept: ignored files only here: reports/`）。
 - 智能体提议前可以先查某一个智能体：`task-agents <智能体>` 列出它的模型（标出默认的那个）、每个设置的全部取值和它对每个取值的说明、
   它的权限级别、此刻有几轮正在它上面跑，以及它是否正因用量上限在冷却。查询要起一个它的会话来问（不跑任何提示词），
   冷启动的智能体要等几秒；不带参数的 `task-agents` 只读配置，列出全部智能体，再按机器把各自的项目目录

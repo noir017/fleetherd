@@ -134,7 +134,7 @@ const InstructionsSchema = z.union([InstructionsOffSchema, InstructionsObjectSch
 
 /**
  * `agents[].connect`: an agent that is already running and is reached instead of started — a
- * service that speaks ACP over TCP, such as web-agent-driver's daemon. Each session dials `url`
+ * service that speaks ACP over TCP, such as a daemon that drives web pages. Each session dials `url`
  * from the agent's machine (this one, or its `host`, whose fleetherd-remote does the dialling, so
  * an address only that machine can reach works) and the connection stands in for the process:
  * stdin and stdout, ended by half-closing it once what was queued is written. Nothing is started,

@@ -205,9 +205,13 @@ by a restart is handled as any cut-off turn is today.
   editing a tracked `.gitignore`. Created worktrees are persisted in `<configDir>/worktrees.json`
   and checked by a periodic 15-minute sweep: a worktree is removed (`git worktree remove` without
   `--force`, then `git branch -d`) only when its branch is merged into the branch it was made from,
-  its tree has no uncommitted or untracked changes, no turn is running or waiting on a question, and
-  at least 1 hour has passed since its last turn ended. Everything else is left untouched and shown
-  in the `worktree` column of `fleetherd tasks`.
+  the commit checked out in it is too (commits on a detached HEAD belong to no branch), its tree has
+  no uncommitted or untracked changes, it holds no ignored file except what a build or a tool makes
+  again (`node_modules`, `dist`, `build`, `target`, `coverage`, virtual environments, caches), no
+  turn of its topic is running or waiting on a question, no background work of the topic is still
+  going, and at least 1 hour has passed since its last turn ended. A check that fails or takes too
+  long counts as something to lose. Everything else is left untouched and shown in the `worktree`
+  column of `fleetherd tasks`, with why the last sweep kept it (`kept: ignored files only here: reports/`).
 - An agent can look one agent up before it proposes: `task-agents <agent>` lists that agent's
   models (marking the default), every setting with its values and the agent's note on each, its
   permission level, how many turns are running on it right now, and whether it is waiting out a

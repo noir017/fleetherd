@@ -26,11 +26,11 @@ nothing from the agents' container. The key is read from `GEMINI_API_KEY` and no
 The mailbox backend, one entry per mailbox (user doc: `docs/mailbox.md`):
 
 ```yaml
-  - id: muse
+  - id: poller
     harness: custom
     command: fleetherd
     args: [api-agent, mailbox, --url, "https://mailbox.example.com"]   # or MAILBOX_URL
-    env: { MAILBOX_TOKEN: "${MUSE_MAILBOX_TOKEN}" }                  # the client token, env only
+    env: { MAILBOX_TOKEN: "${POLLER_MAILBOX_TOKEN}" }                # the client token, env only
 ```
 
 ## Files
@@ -216,8 +216,7 @@ reported as it is, with the session kept.
 - `mailbox.test.ts` — the mailbox backend against an in-memory relay and a moved clock: a turn,
   both deadlines, retry, `/stop` before and after pickup, attachments (with the separator pinned
   to turn-runner.ts), late replies at the next turn, the between-turn follower. The end-to-end run
-  against a real relay, a fake Muse and a gateway is outside the repository
-  (`project-scripts/muse-mailbox/e2e.mjs`).
+  against a real relay, a scripted polling agent and a gateway is outside the repository.
 - `server.test.ts` — a real ACP client (`@agentclientprotocol/sdk`'s in-process `connectWith`)
   driving the app with a fake backend: capabilities, menu, updates, cancel, expiry, load; and a
   backend with no menu, no pictures and a `follow` that sends between turns.

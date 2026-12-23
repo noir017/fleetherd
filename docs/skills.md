@@ -17,6 +17,7 @@ write one when you say "remember this as a skill", and every agent reads it from
       scripts/
   archive/                           archived skills, whole and unmodified
 <config dir>/skills-usage.json       source, created, last use, uses, agents, status, pin
+<config dir>/skills-order.json       the skills' names by use, taken once a day
 ```
 
 Every change is a commit, so a skill's history is the repository's log. Anything else in the
@@ -123,13 +124,14 @@ metadata:
 - **Library** skills are everything else. They are delivered to every host like a resident one but
   linked nowhere, so they cost no context until an agent looks one up with the `skills` tool. A
   skill an agent or the review creates starts here.
-- **Category** groups skills; the `skills` tool's description ends with the library skills that
-  reach that agent, by category (`In the library: 协作: grilling, siyuan-notes; other: email-reader.`),
-  which is what tells an agent there is something worth a `show` before it starts. Past 40 names it
-  says how many each category holds instead (`In the library: 运维 6, 开发 2, other 3.`), so a
-  large library does not grow every request. The bundled `fleetherd` skill's description ends with
-  the same line, because Codex, OpenCode, Antigravity and CodeBuddy list their skills before the
-  first turn but not a tool's description — see [how it reaches an agent](#how-it-reaches-an-agent).
+- **Category** groups skills on the web UI's page and in `categories`. The `skills` tool's
+  description ends with the library skills that reach that agent, the most used first (`In the
+  library: deploy-check, siyuan-notes, email-reader.`), which is what tells an agent there is
+  something worth a `show` before it starts. Past 80 names the rest are a number at the end
+  (`…, +12 more, search.`), so a large library does not grow every request. The bundled
+  `fleetherd` skill's description ends with the same line, because Codex, OpenCode, Antigravity and
+  CodeBuddy list their skills before the first turn but not a tool's description — see
+  [how it reaches an agent](#how-it-reaches-an-agent).
   **Hosts** and **harnesses** (a host is a `hosts:` id,
   or `local`; a harness is `claude`, `codex`, `opencode`, `agy` or `codebuddy`) keep a skill off
   the agents it would only mislead.
@@ -148,7 +150,7 @@ runs `fleetherd skills search` / `show`, which is the same thing):
   and body, the description weighted above a passing mention in a body; Chinese is matched by
   two-character words, so 「部署检查」 finds a skill about 「检查部署」. Only skills that reach the
   asking agent (its host and harness) are searched. When nothing matches, the answer names the
-  library skills that do reach it, by category — the same line as the tool's description — so the
+  library skills that do reach it — the same line as the tool's description — so the
   agent can pick one or stop looking.
 - **show** — one skill: `SKILL.md` whole, with the list of its other files, which `file` reads.
   Reading counts as a use. A version this conversation already read comes back as "unchanged"
@@ -228,12 +230,14 @@ keeps its copy.
 
 The bundled `fleetherd` skill is linked the same way, but to a copy the gateway renders: its
 `description` ends with the library skills that reach every harness reading that directory on that
-machine (`In the library: 运维: deploy-check; other: email-reader.`) — one copy for
+machine (`In the library: deploy-check, email-reader.`) — one copy for
 `~/.agents/skills`, which Codex and OpenCode share. It is kept in `~/.fleetherd/bundled/` (on a
 remote host, beside that version's own files), rewritten only when the line changes, and left as
-shipped when nothing in the library reaches that machine. Past 40 names it counts instead, and past
-the Agent Skills spec's 1,024-character description it drops the line rather than risk a harness
-refusing the skill. The package's own `skill/SKILL.md` is never edited.
+shipped when nothing in the library reaches that machine. It names as many skills as the Agent
+Skills spec's 1,024-character description has room for — about thirty — and ends with how many more
+there are. Both lines put the skills used in the last 28 days first, by number of uses; that order is
+taken once a day (`skills-order.json` in the config directory), so an agent starting does not find
+the line changed by every use. The package's own `skill/SKILL.md` is never edited.
 
 ## When a skill counts as used
 

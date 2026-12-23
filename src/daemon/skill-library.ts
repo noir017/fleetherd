@@ -1,5 +1,6 @@
 import { configDir } from '../config/load.js';
 import { libraryLine } from '../ipc/tools.js';
+import { skillOrder } from './skill-order.js';
 import { SkillIndex, skillBody, type SearchableSkill } from './skill-index.js';
 import { missesOf, readQueryEvents, recordQueryEvent } from './skill-queries.js';
 import {
@@ -159,10 +160,12 @@ export class SkillLibrary {
    * Each category also names its library skills — the ones not already in the agent's own skill
    * list — that reach every one of `askers` (all of them, when none is given): a name is what makes
    * an agent look a skill up. More than one asker is a skill directory several harnesses read.
+   * `names` is those same skills across the categories, the most used first (skill-order.ts).
    */
   categories(...askers: LibraryAsker[]): {
     total: number;
     library: number;
+    names: string[];
     categories: Array<{ name: string; count: number; library: string[] }>;
   } {
     const { skills } = this.library();
@@ -184,7 +187,10 @@ export class SkillLibrary {
       .map(([name, e]) => ({ name, count: e.count, library: e.library.sort() }))
       // The uncategorized last whatever their number: "other 12" first would say nothing about the library.
       .sort((a, b) => Number(a.name === 'other') - Number(b.name === 'other') || b.count - a.count || a.name.localeCompare(b.name));
-    return { total: skills.size, library, categories };
+    const rank = new Map(skillOrder(this.dir()).map((name, i) => [name, i]));
+    const rankOf = (name: string): number => rank.get(name) ?? rank.size;
+    const names = categories.flatMap((c) => c.library).sort().sort((a, b) => rankOf(a) - rankOf(b));
+    return { total: skills.size, library, names, categories };
   }
 
   /**

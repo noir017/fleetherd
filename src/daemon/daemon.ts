@@ -29,6 +29,7 @@ import { hostsWithConfiguredAgents, refreshPods } from './pods.js';
 import { peerName, readKnownHosts, syncPeers } from './pod-peers.js';
 import { gatewayKeyLine } from './pod-admin.js';
 import { readPods } from '../config/pods.js';
+import { secrets } from '../config/redact.js';
 import {
   scanRemoteSkillDirs,
   scanSkillDirs,
@@ -276,7 +277,7 @@ export class Daemon {
         return this.registry.resolveAddress(token, override?.address);
       },
       handle: (action, address) => this.reverse.handleReverse(action, address),
-    });
+    }, secrets.redact);
   }
 
   private buildRegistryHooks() {

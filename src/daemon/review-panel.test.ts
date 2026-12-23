@@ -231,10 +231,10 @@ describe('the pending preference list', () => {
 
   it('drops a dismissed suggestion for good, whatever review suggests it again', () => {
     const state = new ReviewStateStore(path.join(dir, 'reviews.json'), () => {});
-    suggested(1, '部署', ['回答先给结论', '代码只推送到自建 Gitea']);
-    const after = panel({ state }).dismiss('代码只推送到自建 Gitea。');
+    suggested(1, '部署', ['回答先给结论', '提交前先跑 Lint']);
+    const after = panel({ state }).dismiss('提交前先跑 Lint。');
     expect(after.pending.map((p) => p.text)).toEqual(['回答先给结论']);
-    suggested(2, '又一次', ['代码只推送到自建 Gitea']);
+    suggested(2, '又一次', ['提交前先跑 Lint']);
     // A new store over the same file: the dismissal is on disk, not in this process.
     const fresh = new ReviewStateStore(path.join(dir, 'reviews.json'), () => {});
     expect(panel({ state: fresh }).list().pending.map((p) => p.text)).toEqual(['回答先给结论']);
@@ -256,31 +256,31 @@ describe('the pending preference list', () => {
   });
 
   it('lists an archive suggestion until the skill is archived, and dismisses it like a preference', () => {
-    const archive: HistoryReviewChange = { action: 'archive', name: 'simular-box', into: 'sbox', reason: '同一件事', suggested: true };
-    suggested(1, 'Simular Box', [], 't1', [archive]);
-    suggested(2, 'mcpmux', [], 't2', [archive]);
-    const active = new Set(['simular-box', 'sbox']);
+    const archive: HistoryReviewChange = { action: 'archive', name: 'pdf-merge', into: 'pdf-tools', reason: '同一件事', suggested: true };
+    suggested(1, 'PDF Merge', [], 't1', [archive]);
+    suggested(2, 'Invoices', [], 't2', [archive]);
+    const active = new Set(['pdf-merge', 'pdf-tools']);
     const list = panel({ activeSkills: () => active }).list();
     expect(list.pending).toEqual([
       {
-        text: 'Archive simular-box, merged into sbox',
-        archive: { name: 'simular-box', into: 'sbox' },
+        text: 'Archive pdf-merge, merged into pdf-tools',
+        archive: { name: 'pdf-merge', into: 'pdf-tools' },
         reason: '同一件事',
         count: 2,
         at: now + 2 * 60_000,
         from: [
-          { title: 'mcpmux', topic: 't2' },
-          { title: 'Simular Box', topic: 't1' },
+          { title: 'Invoices', topic: 't2' },
+          { title: 'PDF Merge', topic: 't1' },
         ],
       },
     ]);
-    expect(list.reviews[0]!.changes[0]).toMatchObject({ suggested: true, command: 'fleetherd skills archive simular-box' });
+    expect(list.reviews[0]!.changes[0]).toMatchObject({ suggested: true, command: 'fleetherd skills archive pdf-merge' });
     expect(list.reviews[0]!.summary).toBe('1 archive suggestion');
     // Archived since, or the skill to merge into is gone: dealt with either way.
-    expect(panel({ activeSkills: () => new Set(['sbox']) }).list().pending).toEqual([]);
-    expect(panel({ activeSkills: () => new Set(['simular-box']) }).list().pending).toEqual([]);
+    expect(panel({ activeSkills: () => new Set(['pdf-tools']) }).list().pending).toEqual([]);
+    expect(panel({ activeSkills: () => new Set(['pdf-merge']) }).list().pending).toEqual([]);
     const state = new ReviewStateStore(path.join(dir, 'reviews.json'), () => {});
-    expect(panel({ state, activeSkills: () => active }).dismiss('Archive simular-box, merged into sbox').pending).toEqual([]);
+    expect(panel({ state, activeSkills: () => active }).dismiss('Archive pdf-merge, merged into pdf-tools').pending).toEqual([]);
   });
 
   it('exposes reviewer, model, messagesRead, durationMs, inline diff, and reverts a skill commit via skills-store', async () => {

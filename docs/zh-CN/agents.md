@@ -101,7 +101,7 @@ agents:
 
 ## 已经在运行的智能体（`connect`）
 
-已经在运行、在 TCP 上讲 ACP 的服务（比如 web-agent-driver 的守护进程）是连过去而不是启动：`custom`
+已经在运行、在 TCP 上讲 ACP 的服务（比如一个驱动网页的守护进程）是连过去而不是启动：`custom`
 智能体用 `connect` 代替 `command`。
 
 ```yaml

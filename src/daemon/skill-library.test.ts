@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LIBRARY_NAMES_MAX } from '../ipc/tools.js';
 import { SkillLibrary, type LibraryAsker } from './skill-library.js';
 import { readQueryEvents } from './skill-queries.js';
-import { activeSkillFiles, createSkill, listSkills, patchSkill, setResident, setResidentAgents, showSkill, writeSkillFile } from './skills-store.js';
+import { activeSkillFiles, createSkill, listSkills, patchSkill, recordSkillUse, setResident, setResidentAgents, showSkill, writeSkillFile } from './skills-store.js';
 
 // Counted, not replaced: what the index tests ask is how often the library read every skill whole.
 vi.mock('./skills-store.js', async (importOriginal) => {
@@ -76,7 +76,7 @@ describe('search', () => {
     const answer = library.search('quantum chromodynamics', codex, T0);
     expect(answer.results).toEqual([]);
     // agy-only is limited to agy: a name codex could not search for is not offered to it.
-    expect(answer.note).toBe('no skill matched. In the library: other: deploy-check.');
+    expect(answer.note).toBe('no skill matched. In the library: deploy-check.');
     library.search('检查部署', codex, T0 + 1);
     expect(readQueryEvents(dir).map((e) => (e.kind === 'search' ? [e.query, e.hits] : e.kind))).toEqual([
       ['quantum chromodynamics', []],
@@ -87,18 +87,18 @@ describe('search', () => {
 
   it('names what reaches each asker on a miss: another harness, and a caller outside the gateway', () => {
     expect(library.search('quantum chromodynamics', { ...codex, harness: 'agy' }, T0).note).toBe(
-      'no skill matched. In the library: 运维: agy-only; other: deploy-check.'
+      'no skill matched. In the library: agy-only, deploy-check.'
     );
-    expect(library.search('quantum chromodynamics', outside, T0).note).toBe('no skill matched. In the library: other: deploy-check.');
+    expect(library.search('quantum chromodynamics', outside, T0).note).toBe('no skill matched. In the library: deploy-check.');
   });
 
-  it('goes back to counts on a miss past LIBRARY_NAMES_MAX names, as the tool description does', () => {
+  it('still names skills on a miss past LIBRARY_NAMES_MAX of them, as the tool description does', () => {
     for (let i = 0; i < LIBRARY_NAMES_MAX; i++) {
       const added = path.join(dir, 'skills', 'skills', `extra-${i}`);
       fs.mkdirSync(added);
       fs.writeFileSync(path.join(added, 'SKILL.md'), `---\nname: extra-${i}\ndescription: "Use when doing chore ${i}"\n---\n\nbody\n`);
     }
-    expect(library.search('quantum chromodynamics', codex, T0).note).toBe('no skill matched. In the library: 运维 1, other 42.');
+    expect(library.search('quantum chromodynamics', codex, T0).note).toMatch(/^no skill matched\. In the library: deploy-check, extra-0, .*, \+1 more, search\.$/);
   });
 
   it('says only that nothing matched when no library skill reaches the asker', () => {
@@ -117,6 +117,7 @@ describe('categories', () => {
     expect(library.categories()).toEqual({
       total: 3,
       library: 2,
+      names: ['agy-only', 'deploy-check'],
       categories: [
         { name: '运维', count: 1, library: ['agy-only'] },
         { name: 'other', count: 2, library: ['deploy-check'] },
@@ -129,6 +130,14 @@ describe('categories', () => {
       { name: '运维', count: 1, library: [] },
       { name: 'other', count: 2, library: ['deploy-check'] },
     ]);
+  });
+
+  it('puts the most used first in `names`, and what nobody has used last by name', () => {
+    createSkill({ name: 'aaa-new', description: 'Use when new', now: T0 }, dir);
+    for (let i = 0; i < 3; i++) recordSkillUse('deploy-check', 'cx', 'read', dir);
+    recordSkillUse('agy-only', 'ag', 'read', dir);
+    expect(library.categories().names).toEqual(['deploy-check', 'agy-only', 'aaa-new']);
+    expect(library.categories(codex).names).toEqual(['deploy-check', 'aaa-new']);
   });
 
   it('with several askers, names only what reaches every one of them', () => {

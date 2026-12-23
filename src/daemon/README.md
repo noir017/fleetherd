@@ -88,6 +88,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `skills-repo.ts` | `skills.repo`: moving an old store into a repository, and fetch → rebase → push around every write and every five minutes |
 | `skill-library.ts` | The `skills` tool's search and show for one asking agent: what reaches it, the resident note, "unchanged" for a version this conversation read. A caller outside the gateway gets no path and no resident note, and search points at `show` |
 | `skill-index.ts` | BM25 over a skill's name, description, category and body, Chinese split into two-character words — pure, handed the skills |
+| `skill-order.ts` | The library's names by use, for the line that names them to every agent: used in the last 28 days first, then by number of uses. Taken once a day and kept in `skills-order.json`, because that line is in a prompt the harness caches |
 | `skill-queries.ts` | The search log (`skills-queries.jsonl`): searches that found nothing, hits nobody opened, and one conversation's misses for the review |
 | `skills-panel.ts` | The web UI's skills page: store records → the page's shape, every operation forwarded to `skills-store.ts`, and the archive notice the reverse command sends |
 | `skill-usage.ts` | What counts as using a managed skill — a `Skill` tool call, `/<name>`, a file under its directory — once per turn, with `fleetherd skills` excluded |
@@ -1774,15 +1775,17 @@ them but hands them to the model as a question.
 ### An agent that goes away mid-turn (`agent-reconnect.ts`)
 
 A `connect` agent's connection is the agent, and the service behind it carries on when it drops —
-web-agent-driver restarting its container, a network blip. Until 3.27.0 every such drop was a ❌: on
-2026-11-21 a wad restart failed three turns at once with `connect ECONNREFUSED`, including one that
-was only queued there, and each needed a person to send "continue". Now the runtime waits it out.
+it restarts its container, or the network blips. Until 3.27.0 every such drop was a ❌: on
+2026-11-21 one such restart failed three turns at once with `connect ECONNREFUSED`, including one
+that was only queued there, and each needed a person to send "continue". Now the runtime waits it
+out.
 
 - **Which agents.** The dial is tried again for a `connect` agent, and for any agent whose
-  `initialize` declared `agentCapabilities._meta.fleetherd.reconnectTurn` or `.promptId` (a
-  `wad acp` relay is a process standing for the same service). A dial is "unreachable" when it is
-  refused or the connection closes before the agent answers (`AgentUnreachable`); an answer the agent
-  gave — a bad token, a missing setting — fails at once, as before. Other harnesses are untouched.
+  `initialize` declared `agentCapabilities._meta.fleetherd.reconnectTurn` or `.promptId` (a relay
+  run as the agent's `command` is a process standing for the same service). A dial is "unreachable"
+  when it is refused or the connection closes before the agent answers (`AgentUnreachable`); an
+  answer the agent gave — a bad token, a missing setting — fails at once, as before. Other harnesses
+  are untouched.
 - **The window.** `RECONNECT_WINDOW_MS` (2 minutes) from the moment the connection was lost, tries
   after 1, 2, 4, 8 and then every 15 s. A container restart takes `docker stop`'s 10 s plus a few to
   start, a recreate after `compose up --build` the same again: two minutes covers that with room,

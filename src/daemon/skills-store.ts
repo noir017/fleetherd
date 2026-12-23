@@ -61,8 +61,8 @@ export const USAGE_FILE = 'skills-usage.json';
 
 /**
  * `SKILL.md` is read into an agent's context when the skill is used. 64 KB rather than the 20 KB
- * this started with: agent-skills' own `hindsight-ops` is 44 KB and `server-ops` 26 KB, both
- * written by hand and in daily use (raised 2026-11-06).
+ * this started with: the largest skills written by hand and in daily use are 44 KB and 26 KB
+ * (raised 2026-11-06).
  */
 export const MAX_SKILL_BYTES = 64 * 1024;
 
@@ -607,6 +607,11 @@ function readUsage(dir = configDir()): UsageFile {
     }
     return emptyUsage();
   }
+}
+
+/** How each skill has been used so far, archived ones included. */
+export function usageRecords(dir = configDir()): Record<string, SkillUsage> {
+  return readUsage(dir).skills;
 }
 
 function writeAtomic(file: string, data: string | Buffer, mode: number): void {

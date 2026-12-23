@@ -56,7 +56,9 @@ check, loopback/internal/cloud-metadata rejection, and re-validation of *every* 
 
 **Secrets never round-trip to disk.** `${VAR}` expansion happens once at load, after parse and
 before validation; `setup`/`saveConfig` operate on the raw unexpanded object. Proxy URLs are
-redacted before logging.
+redacted before logging, and everything the daemon prints goes through `config/redact.ts`, as does
+every error the IPC server answers: HTTP clients name the whole URL in an error, and Telegram's
+carries the bot token.
 
 ## 5. Hosts
 

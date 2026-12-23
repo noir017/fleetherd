@@ -310,13 +310,13 @@ describe('translateUpdate subagent attribution (claude adapter _meta)', () => {
   it('names a background subagent whose tools arrive in a later turn, through the session-wide map', () => {
     const names = new Map<string, string>();
     const first = toolRecorder(names);
-    spawn(first.st, AGENT, '回测按分红选股的收益与回撤');
+    spawn(first.st, AGENT, '统计各接口的耗时与错误率');
     // The call completes as soon as the subagent is launched, and the turn ends with it.
     feed(first.st, { _meta: { claudeCode: { toolName: 'Agent' } }, toolCallId: AGENT, sessionUpdate: 'tool_call_update', status: 'completed' });
 
     const later = toolRecorder(names); // a fresh TurnState: new ledger, same session
     subagentBash(later.st, 'toolu_01Wbf38cV3mYb9WFfphZ63Lb', 'sleep 5; echo probe-ok');
-    expect(later.started).toEqual([{ name: 'Bash', preview: 'sleep 5; echo probe-ok', agent: '回测按分红选股的收益与回撤' }]);
+    expect(later.started).toEqual([{ name: 'Bash', preview: 'sleep 5; echo probe-ok', agent: '统计各接口的耗时与错误率' }]);
   });
 
   it('tells two parallel subagents apart', () => {

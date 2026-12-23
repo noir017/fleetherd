@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadConfig, saveConfigPatch } from './load.js';
+import { loadConfig, readConfig, saveConfigPatch } from './load.js';
+import { secrets } from './redact.js';
 
 /**
  * End-to-end file behavior of the new load/save pipeline:
@@ -20,6 +21,7 @@ beforeEach(() => {
   file = path.join(dir, 'config.yaml');
   savedEnv.FLEETHERD_CONFIG_FILE = process.env.FLEETHERD_CONFIG_FILE;
   savedEnv.MY_TEST_TOKEN = process.env.MY_TEST_TOKEN;
+  for (const k of ['REDACT_TEST_TOKEN', 'NOT_IN_CONFIG', 'THE_HOST']) savedEnv[k] = process.env[k];
   process.env.FLEETHERD_CONFIG_FILE = file;
 });
 
@@ -61,6 +63,18 @@ describe('loadConfig', () => {
     const cfg = loadConfig();
     const inst = Object.values(cfg.platforms)[0]!;
     expect(inst.type === 'discord' && inst.token).toBe('tok-from-dotenv');
+  });
+
+  it('masks what it took from the environment and .env, and follows a reload without forgetting the value in use', () => {
+    fs.writeFileSync(file, V1_YAML.replace('MY_TEST_TOKEN', 'REDACT_TEST_TOKEN'));
+    process.env.REDACT_TEST_TOKEN = 'first-7f3a9c';
+    fs.writeFileSync(path.join(dir, '.env'), 'NOT_IN_CONFIG=dotenv-5c1f0a\nTHE_HOST=gw.example.com\n');
+    loadConfig();
+    const said = 'first-7f3a9c again-2b8e1d dotenv-5c1f0a gw.example.com';
+    expect(secrets.redact(said)).toBe('*** again-2b8e1d *** gw.example.com');
+    process.env.REDACT_TEST_TOKEN = 'again-2b8e1d';
+    readConfig();
+    expect(secrets.redact(said)).toBe('*** *** *** gw.example.com');
   });
 
   it('reports ALL missing ${VAR}s with paths in one error', () => {

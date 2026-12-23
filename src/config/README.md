@@ -12,6 +12,7 @@ it imports only `types.ts` and `legacy-name.ts`, never `platform/` or any other 
 | `platform-schemas.ts` | Per-platform credential schemas (+ `ChatGateSchema`), kept free of Satori imports |
 | `load.ts` | Path resolution (`configDir`/`configPath`/`defaultSocketPath`), `loadConfig`, `readConfig` (validate without committing, for a live reload), `saveConfig`, `saveConfigPatch` |
 | `env-expand.ts` | `${VAR}` expansion over the parsed tree + the `.env` sidecar loader |
+| `redact.ts` | What is masked in the daemon's log and in the errors agents read: the values the config took from the environment, and credentials in URLs |
 | `migrate.ts` | v0 (`platform:` object) → v1 (`platforms:` map). Disposable by design. |
 | `pods.ts` | `pods.json` — the agents each host's pod declared, as the daemon last read them (daemon/pods.ts) — and how they join `agents`: `<id>@<host>`, in the order of `hosts:`, never over an id config.yaml defines, a bad entry left out rather than failing the load, `podModels` folded into their `model` |
 | `instructions.ts` | Where each harness reads its user-level instruction file, and the layer it gets — the table `daemon/instructions.ts` delivers by, kept here so loading can refuse two config.yaml agents that would overwrite each other's link (`instructionClashes`) |
@@ -145,6 +146,12 @@ was. Which keys came from the sidecar is remembered (`dotEnvDelta`), so a reload
 a value `.env` supplied while the process's own environment still wins over it.
 The same commit records which variables hold the gateway's secrets (`secretEnvNames`: every name in
 `.env` and every `${VAR}` in the file, less what any shell needs), for a scheduled command not to get.
+
+Every value taken that way is also a value that must not be printed: `readConfig` adds it to `secrets`
+(`redact.ts`), which everything the daemon prints (`commands/log-file.ts`) and every error the IPC
+server answers goes through, together with patterns for credentials in URLs. Values that are plainly
+settings (under 8 characters, numbers, hosts, URLs, paths) are left readable. Values are only added,
+never dropped: after a reload the adapters keep using the old token until a restart.
 
 A new top-level section must also be classified in `RELOAD_KIND` (`daemon/config-reload.ts`):
 applied live, or reported as needing a restart. It is a `satisfies Record` over the schema's keys,

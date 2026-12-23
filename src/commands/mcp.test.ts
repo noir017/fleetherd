@@ -82,30 +82,12 @@ describe('tools/list', () => {
     expect((wire.result as { tools: { _meta: unknown }[] }).tools[2]!._meta).toEqual({ 'anthropic/alwaysLoad': true });
   });
 
-  it('ends the skills tool\'s description with what the library holds, asked of the daemon', async () => {
-    const d = deps({ ok: true, data: { total: 9, library: 7, categories: [{ name: '运维', count: 6 }, { name: 'other', count: 3 }] } });
+  it('ends the skills tool\'s description with the names the library holds, asked of the daemon', async () => {
+    const d = deps({ ok: true, data: { total: 6, library: 4, names: ['vpn-edge-join', 'email-reader'], categories: [] } });
     const r = await result(req('tools/list'), d);
     const skills = (r.tools as { name: string; description: string }[]).find((t) => t.name === 'skills')!;
-    expect(skills.description).toMatch(/In the library: 运维 6, other 3\.$/);
+    expect(skills.description).toMatch(/ In the library: vpn-edge-join, email-reader\.$/);
     expect(d.sent).toEqual([{ kind: 'skills', action: 'categories' }]);
-  });
-
-  it('names the library skills by category when the daemon sends names', async () => {
-    const d = deps({
-      ok: true,
-      data: {
-        total: 6,
-        library: 4,
-        categories: [
-          { name: '运维', count: 3, library: ['easytier-edge-join'] },
-          { name: '开发', count: 1, library: [] },
-          { name: 'other', count: 2, library: ['antigravity-config', 'email-reader'] },
-        ],
-      },
-    });
-    const r = await result(req('tools/list'), d);
-    const skills = (r.tools as { name: string; description: string }[]).find((t) => t.name === 'skills')!;
-    expect(skills.description).toMatch(/In the library: 运维: easytier-edge-join; other: antigravity-config, email-reader\.$/);
   });
 
   it('keeps the description as written when the daemon cannot say', async () => {
@@ -185,25 +167,29 @@ describe('the rest of JSON-RPC', () => {
 });
 
 describe('libraryLine', () => {
-  const named = (n: number) => ({
-    total: n,
-    library: n,
-    categories: [{ name: 'other', count: n, library: Array.from({ length: n }, (_, i) => `s-${i}`) }],
+  const named = (n: number) => ({ names: Array.from({ length: n }, (_, i) => `s-${i}`) });
+
+  it('names the skills in the order given', () => {
+    expect(libraryLine({ names: ['vlt', 'deploy-check'] })).toBe('In the library: vlt, deploy-check.');
   });
 
-  it('goes back to counts past the name limit, so a large library does not grow the tool', () => {
-    expect(libraryLine(named(LIBRARY_NAMES_MAX))).toMatch(/^In the library: other: s-0, s-1, /);
-    expect(libraryLine(named(LIBRARY_NAMES_MAX + 1))).toBe(`In the library: other ${LIBRARY_NAMES_MAX + 1}.`);
+  it('still names them past the limit, and says how many more there are — never the numbers alone', () => {
+    expect(libraryLine(named(LIBRARY_NAMES_MAX))).toMatch(new RegExp(`, s-${LIBRARY_NAMES_MAX - 1}\\.$`));
+    const past = libraryLine(named(LIBRARY_NAMES_MAX + 5));
+    expect(past).toMatch(/^In the library: s-0, s-1, /);
+    expect(past).toMatch(new RegExp(`, s-${LIBRARY_NAMES_MAX - 1}, \\+5 more, search\\.$`));
+  });
+
+  it('names as many as fit in a caller\'s room', () => {
+    const full = 'In the library: s-0, s-1, s-2.';
+    expect(libraryLine(named(3), full.length)).toBe(full);
+    expect(libraryLine(named(30), 50)).toBe('In the library: s-0, s-1, s-2, +27 more, search.');
+    expect(libraryLine(named(3), 10)).toBe('');
   });
 
   it('says nothing when no library skill reaches this agent', () => {
-    expect(libraryLine({ total: 2, library: 1, categories: [{ name: '运维', count: 2, library: [] }] })).toBe('');
-  });
-
-  it('takes a lower name limit from a caller with less room, and 0 for counts alone', () => {
-    expect(libraryLine(named(3), 2)).toBe('In the library: other 3.');
-    expect(libraryLine(named(3), 0)).toBe('In the library: other 3.');
-    expect(libraryLine(named(0), 0)).toBe('');
+    expect(libraryLine({ total: 2, library: 1, names: [], categories: [{ name: '运维', count: 2, library: [] }] })).toBe('');
+    expect(libraryLine(undefined)).toBe('');
   });
 });
 

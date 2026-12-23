@@ -4,7 +4,6 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import type { AgentDef } from '../config/schema.js';
-import { LIBRARY_NAMES_MAX } from '../ipc/tools.js';
 import type { Welcome } from '../remote/connection.js';
 import { DESCRIPTION_MAX, appendToDescription, renderBundledSkill, withLibraryLine } from './bundled-skill.js';
 import type { HostFiles } from './provision.js';
@@ -25,8 +24,8 @@ const bodyOf = (md: string): string => md.slice(FM.exec(md)![0].length);
 /** A `skills categories` answer naming `named` per category. */
 function cats(named: Record<string, string[]>): unknown {
   const categories = Object.entries(named).map(([name, library]) => ({ name, count: library.length, library }));
-  const library = categories.reduce((n, c) => n + c.count, 0);
-  return { total: library, library, categories };
+  const names = Object.values(named).flat();
+  return { total: names.length, library: names.length, names, categories };
 }
 
 const FOLDED = [
@@ -103,35 +102,42 @@ describe('appendToDescription', () => {
 describe('withLibraryLine', () => {
   it('leaves the skill byte for byte as it was when the library has nothing for these readers', () => {
     expect(withLibraryLine(FOLDED, { total: 0, library: 0, categories: [] })).toBe(FOLDED);
-    expect(withLibraryLine(FOLDED, { total: 2, library: 1, categories: [{ name: 'ops', count: 2, library: [] }] })).toBe(FOLDED);
+    expect(withLibraryLine(FOLDED, { total: 2, library: 1, names: [], categories: [{ name: 'ops', count: 2, library: [] }] })).toBe(FOLDED);
     expect(withLibraryLine(FOLDED, undefined)).toBe(FOLDED);
   });
 
-  it('names the skills, and past LIBRARY_NAMES_MAX names counts them', () => {
+  const lengthOf = (md: string): number => [...String(yamlOf(md).description)].length;
+
+  it('names the skills', () => {
     expect(yamlOf(withLibraryLine(FOLDED, cats({ ops: ['deploy-check'], other: ['email-reader'] }))).description).toMatch(
-      / In the library: ops: deploy-check; other: email-reader\.$/
+      / In the library: deploy-check, email-reader\.$/
     );
-    const many = cats({ other: Array.from({ length: LIBRARY_NAMES_MAX + 1 }, (_, i) => `s-${i}`) });
-    expect(yamlOf(withLibraryLine(FOLDED, many)).description).toMatch(new RegExp(` In the library: other ${LIBRARY_NAMES_MAX + 1}\\.$`));
   });
 
-  it('steps down to counts, then to nothing, to stay within the spec\'s description limit', () => {
+  it('names as many as the spec\'s description limit has room for, and nothing when not one fits', () => {
     const near = (room: number): string => `---\nname: demo\ndescription: ${'w '.repeat((DESCRIPTION_MAX - room) / 2).trim()}\n---\n`;
     const named = cats({ other: ['a-long-skill-name', 'another-long-skill-name'] });
-    const fits = (md: string): number => [...String(yamlOf(md).description)].length;
-    // Room for counts (`In the library: other 2.`, 24) but not the names.
-    const counts = withLibraryLine(near(30), named);
-    expect(yamlOf(counts).description).toMatch(/ In the library: other 2\.$/);
-    expect(fits(counts)).toBeLessThanOrEqual(DESCRIPTION_MAX);
-    // Room for neither.
-    expect(withLibraryLine(near(10), named)).toBe(near(10));
+    const one = withLibraryLine(near(56), named);
+    expect(yamlOf(one).description).toMatch(/ In the library: a-long-skill-name, \+1 more, search\.$/);
+    expect(lengthOf(one)).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    expect(withLibraryLine(near(30), named)).toBe(near(30));
+  });
+
+  it('leaves room in the shipped description for the thirty skills most used of a library of eighty', () => {
+    const shipped = fs.readFileSync(path.join(bundledSkillDir(), 'SKILL.md'), 'utf8');
+    // 14 characters is the average of a real library's names.
+    const names = Array.from({ length: 80 }, (_, i) => `skill-named-${String(i).padStart(2, '0')}`);
+    const out = withLibraryLine(shipped, cats({ other: names }));
+    expect(lengthOf(out)).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    expect(yamlOf(out).description).toContain(names.slice(0, 30).join(', '));
+    expect(yamlOf(out).description).toMatch(/, \+\d+ more, search\.$/);
   });
 
   it('renders the shipped skill/SKILL.md — a change to its frontmatter must keep this green', () => {
     const shipped = fs.readFileSync(path.join(bundledSkillDir(), 'SKILL.md'), 'utf8');
     const out = withLibraryLine(shipped, cats({ 运维: ['vpn-edge-join'], other: ['antigravity-config'] }));
     const [before, after] = [yamlOf(shipped), yamlOf(out)];
-    expect(after.description).toBe(`${String(before.description)} In the library: 运维: vpn-edge-join; other: antigravity-config.`);
+    expect(after.description).toBe(`${String(before.description)} In the library: vpn-edge-join, antigravity-config.`);
     expect({ ...after, description: undefined }).toEqual({ ...before, description: undefined });
     expect(bodyOf(out)).toBe(bodyOf(shipped));
   });
@@ -154,7 +160,7 @@ describe('renderBundledSkill', () => {
     expect(r.key).toBe('codex+opencode');
     expect([...r.files.keys()]).toEqual(['SKILL.md', 'references/config.md']);
     expect(r.files.get('references/config.md')!.toString()).toBe('# config\n');
-    expect(yamlOf(r.files.get('SKILL.md')!.toString()).description).toMatch(/In the library: ops: deploy-check\.$/);
+    expect(yamlOf(r.files.get('SKILL.md')!.toString()).description).toMatch(/In the library: deploy-check\.$/);
     // The package's own file is never touched.
     expect(fs.readFileSync(path.join(source, 'SKILL.md'), 'utf8')).toBe(FOLDED);
   });
@@ -240,7 +246,7 @@ describe('the rendered copy on this machine (skill-link.ts placeRendered)', () =
     expect(first.value).toBe(path.join(bundledSkillsHome(home), 'codex+opencode'));
     expect(first.logged.some((l) => l.includes('wrote'))).toBe(true);
     const description = (): string => String(yamlOf(fs.readFileSync(path.join(first.value, 'SKILL.md'), 'utf8')).description);
-    expect(description()).toMatch(/ In the library: other: deploy-check\.$/);
+    expect(description()).toMatch(/ In the library: deploy-check\.$/);
 
     // The other reader of that directory, and the same agent again: same copy, nothing written.
     const again = quiet(() => placeRendered(source, opencode, home));
@@ -249,7 +255,7 @@ describe('the rendered copy on this machine (skill-link.ts placeRendered)', () =
 
     cfg.add('log-check');
     expect(quiet(() => placeRendered(source, codex, home)).logged.some((l) => l.includes('wrote'))).toBe(true);
-    expect(description()).toMatch(/ In the library: other: deploy-check, log-check\.$/);
+    expect(description()).toMatch(/ In the library: deploy-check, log-check\.$/);
   });
 
   it('names only what reaches the host: a skill for another host stays out of the local copy', () => {
@@ -310,7 +316,7 @@ describe('the rendered copy on a host (bundledSkillProvision.remote)', () => {
     expect([...host.writes.keys()].some((p) => p.startsWith(`${base}/skill/`))).toBe(false);
     const md = host.writes.get(`${base}/bundled/codex+opencode/SKILL.md`)!;
     // The host's own reach: a skill for h2 is not named on h1.
-    expect(String(yamlOf(md).description)).toMatch(/ In the library: other: deploy-check\.$/);
+    expect(String(yamlOf(md).description)).toMatch(/ In the library: deploy-check\.$/);
   });
 
   it('sends the copy again only when the library line changed', async () => {

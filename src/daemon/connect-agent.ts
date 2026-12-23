@@ -1,8 +1,8 @@
 /**
  * `connect` agents (config/schema.ts ConnectSchema): an ACP agent that is already running — a
- * service, such as web-agent-driver's daemon — reached over TCP instead of started. Each session
- * dials it once, and the connection stands in for the process: the runtime holds an `AgentChild`
- * either way, so nothing past the spawn has to know which it has.
+ * service, such as a daemon that drives web pages — reached over TCP instead of started. Each
+ * session dials it once, and the connection stands in for the process: the runtime holds an
+ * `AgentChild` either way, so nothing past the spawn has to know which it has.
  *
  * Why not one connection for every session: a session's end is its process ending (`/kill`, End
  * agent, an idle reclaim), and the agent learns a session is over the way a process would — its

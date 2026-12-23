@@ -133,9 +133,9 @@ describe('cacheExpiryFromLines', () => {
 
 describe('locating the transcript', () => {
   it('files a directory the way Claude Code does — every non-alphanumeric becomes "-"', () => {
-    // Both are directory names that exist under ~/.claude/projects on this machine.
+    // The shape of the names Claude Code itself made under ~/.claude/projects.
     expect(projectSlug('/home/user/workspace/fleetherd')).toBe('-home-user-workspace-fleetherd');
-    expect(projectSlug('/home/user/workspace/AutoAnything')).toBe('-home-user-workspace-AutoAnything');
+    expect(projectSlug('/home/user/workspace/DemoApp')).toBe('-home-user-workspace-DemoApp');
   });
 
   it('finds it under the slug, and by scanning when the slug misses', async () => {
