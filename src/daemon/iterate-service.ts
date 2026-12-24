@@ -745,7 +745,7 @@ export class IterateService {
     if (external) throw new Error(tIterate(locale, 'refuse.notHere'));
     const at = conversation === undefined ? undefined : this.topics.of(conversation);
     if (action.kind === 'iterate-list') return listResult(this);
-    if (action.kind === 'iterate-show' || action.kind === 'iterate-page' || action.kind === 'iterate-records') return this.look(at, action);
+    if (action.kind === 'iterate-show' || action.kind === 'iterate-page' || action.kind === 'iterate-records' || action.kind === 'iterate-jobs') return this.look(at, action);
     return this.takeFrom(conversation, at, action);
   }
 
@@ -783,14 +783,15 @@ export class IterateService {
    */
   private async look(
     at: { id: string; role: Role } | undefined,
-    action: Extract<IterateAction, { kind: 'iterate-show' | 'iterate-page' | 'iterate-records' }>
+    action: Extract<IterateAction, { kind: 'iterate-show' | 'iterate-page' | 'iterate-records' | 'iterate-jobs' }>
   ): Promise<IterateTextResult | IterateShowResult> {
     const locale = localeOf(this.deps.config);
     const it = this.deps.store.get(action.id ?? at?.id ?? '');
     if (!it) throw new Error(tIterate(locale, action.id ? 'err.gone' : 'refuse.notHere'));
     const role = at?.id === it.id ? at.role : undefined;
     if (action.kind === 'iterate-show') return showResult(this, it, role === 'worker' ? tIterate(locale, 'show.withheld') : undefined);
-    if (role === 'worker') throw new Error(tIterate(locale, 'refuse.role.reader'));
+    if (role === 'worker') throw new Error(tIterate(locale, action.kind === 'iterate-jobs' ? 'refuse.role.jobs' : 'refuse.role.reader'));
+    if (action.kind === 'iterate-jobs') throw new Error(tIterate(locale, 'refuse.notYet', { what: '`iterate jobs`' }));
     return action.kind === 'iterate-page' ? pageResult(this, it, role === 'main') : recordsResult(this, it, action);
   }
 

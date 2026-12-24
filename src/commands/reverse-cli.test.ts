@@ -246,11 +246,22 @@ describe('iterate on the command line', () => {
       text: body,
     });
     await expect(parseAsync(['iterate', 'verdict', '-'], iterateSpec, piped(body))).rejects.toThrow(/pass, redo or drop/);
+    for (const word of ['decline', 'add', 'pause', 'unneeded']) {
+      expect(await parseAsync(['iterate', word, '-'], iterateSpec, piped(body))).toEqual({ kind: 'iterate-hand-in', words: [word], text: body });
+    }
+    for (const word of ['next', 'decline']) {
+      expect(await parseAsync(['iterate', word, '12', '-'], iterateSpec, piped(body))).toEqual({ kind: 'iterate-hand-in', words: [word, '12'], text: body });
+    }
+    // A number on stdin is the text, not the entry.
+    expect(await parseAsync(['iterate', 'add', '-'], iterateSpec, piped('12\n'))).toEqual({ kind: 'iterate-hand-in', words: ['add'], text: '12\n' });
     expect(await parseAsync(['iterate', 'page', '-'], iterateSpec, piped('# Now\n'))).toEqual({ kind: 'iterate-page-write', text: '# Now\n' });
     // A heredoc ends its text with a newline: one word of it is still a text, not an id.
     expect(await parseAsync(['iterate', 'page', '-'], iterateSpec, piped('abc123\n'))).toEqual({ kind: 'iterate-page-write', text: 'abc123\n' });
     expect(parse(['iterate', 'show'], iterateSpec)).toEqual({ kind: 'iterate-show' });
     expect(parse(['iterate', 'page'], iterateSpec)).toEqual({ kind: 'iterate-page' });
+    expect(parse(['iterate', 'jobs', '12'], iterateSpec)).toEqual({ kind: 'iterate-jobs', n: 12 });
+    expect(parse(['iterate', 'pause'], iterateSpec)).toEqual({ kind: 'iterate-hand-in', words: ['pause'], text: '' });
+    expect(parse(['iterate', 'move', '12', 'before', '7'], iterateSpec)).toEqual({ kind: 'iterate-hand-in', words: ['move', '12', 'before', '7'], text: '' });
     expect(parse(['iterate', 'records', '--all'], iterateSpec)).toEqual({ kind: 'iterate-records', all: true });
   });
 

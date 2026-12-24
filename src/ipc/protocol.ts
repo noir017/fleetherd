@@ -375,12 +375,12 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       reply: z.boolean().optional(),
     })
     .strict(),
-  // An iteration's agent hands in: `words` are the command's (`next`, `verdict pass`), read with the
+  // An iteration's agent hands in: `words` are the command's (`next`, `verdict pass`, `move 12 before 7`), read with the
   // text by core/iterate-hand-in.ts parseHandIn, as a block at the end of a reply is.
   z
     .object({
       kind: z.literal('iterate-hand-in'),
-      words: z.array(z.string().min(1).max(40)).min(1).max(2),
+      words: z.array(z.string().min(1).max(40)).min(1).max(4),
       text: z.string().max(60_000),
     })
     .strict(),
@@ -398,6 +398,7 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
       all: z.boolean().optional(),
     })
     .strict(),
+  z.object({ kind: z.literal('iterate-jobs'), id: z.string().min(1).max(40).optional(), n: z.number().int().positive().max(99_999).optional() }).strict(),
   z.object({ kind: z.literal('task-status'), topic: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('task-stop'), topic: z.string().min(1).max(200) }).strict(),
   // The conversation library (history/store.ts). A search query is words, not SQL; the bounds
@@ -609,6 +610,7 @@ export type IpcAction =
   | { kind: 'iterate-page'; id?: string }
   | { kind: 'iterate-page-write'; text: string }
   | { kind: 'iterate-records'; id?: string; job?: string; all?: boolean }
+  | { kind: 'iterate-jobs'; id?: string; n?: number }
   | { kind: 'task-status'; topic: string }
   | { kind: 'task-stop'; topic: string }
   | { kind: 'sessions-search'; query: string; agent?: string; days?: number; limit?: number; tools?: boolean }
@@ -850,7 +852,7 @@ export interface TaskRow {
  */
 export type TaskVerdict = 'pass' | 'nits' | 'changes';
 
-/** Response body for iterate-hand-in, iterate-page, iterate-page-write and iterate-records: what to print, as it is. */
+/** Response body for iterate-hand-in, iterate-page, iterate-page-write, iterate-records and iterate-jobs: what to print, as it is. */
 export interface IterateTextResult {
   text: string;
   /** Nothing was saved: the command fails, though what it prints is more than an error's one line. */
