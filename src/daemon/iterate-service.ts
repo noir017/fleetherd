@@ -82,7 +82,6 @@ const UNREAD_MS = 5 * 60_000;
 const MAX_STEPS = 40;
 /** How long a deletion waits for the turns it stopped to unwind. */
 const UNWIND_MS = 10_000;
-const PAGE_BYTES = 64 * 1024;
 
 /** A machine by the name an iteration keeps for it. */
 export interface IterateMachine {
@@ -609,12 +608,12 @@ export class IterateService {
   private async mainFacts(it: Iteration, key: ConversationId): Promise<Pick<EndedEvent, 'context' | 'page'>> {
     const ctx = this.deps.registry.statusOf(key)?.context;
     const size = ctx ? (ctx.compactAt ?? ctx.size) : 0;
-    const text = await this.copiesOf(it).readPage('status.md', PAGE_BYTES);
+    const { text, version } = await this.copiesOf(it).statusPage();
     // As it was last seen by now: the person may have saved it from the page meanwhile.
     const before = this.deps.store.get(it.id)?.page?.text ?? '';
     return {
       ...(ctx && size > 0 ? { context: ctx.used / size } : {}),
-      ...(text !== undefined ? { page: { text, changed: text !== before } } : {}),
+      ...('missing' in version ? {} : { page: { text, changed: text !== before } }),
     };
   }
 
