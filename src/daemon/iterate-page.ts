@@ -1,0 +1,117 @@
+import path from 'node:path';
+import type { Config } from '../config/schema.js';
+import { localeOf } from '../core/i18n/index.js';
+import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
+import { ITERATE, knownPage, pageRefusal, recordsText, recordText, staleText, type IterateEvent, type Iteration } from '../core/iterate.js';
+import { formatInZone } from '../core/schedule.js';
+import type { IterateTextResult } from '../ipc/protocol.js';
+import { scrub, type StatusPage } from './iterate-git.js';
+import type { IterateStore } from './iterate-store.js';
+import { WorkspaceConflictError, type WorkspaceWriteExpect } from './workspace.js';
+
+/** The status page and the records, as `fleetherd iterate page` and `records` show them, and the page as the main agent writes it. */
+
+export interface PageSource {
+  readonly deps: { readonly config: Config; readonly store: IterateStore; readonly tz: string };
+  offline(it: Iteration): boolean;
+  copiesOf(it: Iteration): { statusPage(): Promise<StatusPage>; writeStatusPage(text: string, expect: WorkspaceWriteExpect): Promise<void> };
+  dispatch(id: string, ev: IterateEvent): Iteration | undefined;
+}
+
+/** Times the page is read again when it changed between the look and the write. */
+const WRITE_TRIES = 3;
+
+type Say = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
+
+const sayer = (source: PageSource): Say => (key, params) => tIterate(localeOf(source.deps.config), key, params);
+const messageOf = (e: unknown): string => scrub(e instanceof Error ? e.message : String(e));
+
+/** `now`: what is on the page instead of what the agent took to be there. */
+export type SavedPage = { ok: true; text: string } | { ok: false; why: string; now?: string };
+
+/**
+ * The main agent's page, over the one it last saw and no other. The person can save theirs at any
+ * moment of this: the write expects the version that was compared here (security invariant 9), so it
+ * then fails, and what they saved is found by the next comparison.
+ */
+export async function savePage(source: PageSource, id: string, body: string): Promise<SavedPage> {
+  const say = sayer(source);
+  const text = body.trim();
+  const wrong = pageRefusal(text, localeOf(source.deps.config));
+  if (wrong) return { ok: false, why: wrong };
+  const it = source.deps.store.get(id);
+  if (!it) return { ok: false, why: say('err.gone') };
+  if (source.offline(it)) return { ok: false, why: say('refuse.page.failed', { why: say('err.machine', { host: it.project.host }) }) };
+  const stale = (now: string): SavedPage => {
+    source.dispatch(id, { type: 'page', text: now });
+    return { ok: false, why: say('refuse.page.unseen'), now };
+  };
+  const copies = source.copiesOf(it);
+  try {
+    for (let tries = 1, saved = false; !saved; tries++) {
+      const was = await copies.statusPage();
+      // Compared once the file is read: what the person saves from here on has another version.
+      if (was.text !== knownPage(source.deps.store.get(id) ?? it) && was.text.trim() !== text) return stale(was.text);
+      saved = await copies.writeStatusPage(text, was.version).then(
+        () => true,
+        (e: unknown) => {
+          if (e instanceof WorkspaceConflictError && tries < WRITE_TRIES) return false;
+          throw e;
+        }
+      );
+    }
+  } catch (e) {
+    return { ok: false, why: say('refuse.page.failed', { why: messageOf(e) }) };
+  }
+  console.log(`[iterate] ${id}: the status page was written by the main agent`);
+  source.dispatch(id, { type: 'wrote', text });
+  return { ok: true, text: say('took.page', { length: text.length, max: ITERATE.pageChars }) };
+}
+
+/** `iterate page` with a text, from the main agent. */
+export async function writePageResult(source: PageSource, id: string, body: string): Promise<IterateTextResult> {
+  const saved = await savePage(source, id, body);
+  if (saved.ok) return { text: saved.text };
+  if (saved.now === undefined) throw new Error(saved.why);
+  // It has it now: the next one is over this.
+  source.dispatch(id, { type: 'saw', text: saved.now });
+  return { text: staleText(saved.now, localeOf(source.deps.config)), refused: true };
+}
+
+/** `iterate page`: the file as it is, or what was last read of it. `main`: whoever looks is the one who writes it. */
+export async function pageResult(source: PageSource, it: Iteration, main: boolean): Promise<IterateTextResult> {
+  const say = sayer(source);
+  const shown = (text: string, head: string): IterateTextResult => {
+    if (main && knownPage(source.deps.store.get(it.id) ?? it) !== text) source.dispatch(it.id, { type: 'saw', text });
+    return { text: `${head}\n\n${text.trim() || say('main.pageEmpty')}` };
+  };
+  let why: string;
+  try {
+    if (!source.offline(it)) {
+      const { text, cut } = await source.copiesOf(it).statusPage();
+      return shown(text, say('page.head', { name: it.name, length: `${text.length}${cut ? '+' : ''}`, max: ITERATE.pageChars }));
+    }
+    why = say('err.machine', { host: it.project.host });
+  } catch (e) {
+    why = messageOf(e);
+  }
+  if (!it.page) throw new Error(why);
+  const { tz } = source.deps;
+  return shown(it.page.text, say('page.last', { why, at: `${formatInZone(it.page.at, tz)} (${tz})` }));
+}
+
+/** `iterate records`: the list, or everything there is about `job`. `id`: the one that was asked for by it. */
+export function recordsResult(source: PageSource, it: Iteration, o: { id?: string; job?: string; all?: boolean }): IterateTextResult {
+  const locale = localeOf(source.deps.config);
+  const records = source.deps.store.records(it.id);
+  const { branch } = it.project;
+  if (o.job === undefined) return { text: recordsText(records, { branch, locale, all: o.all, id: o.id }) };
+  const record = records.find((r) => r.key === o.job);
+  if (!record) {
+    const key = o.job.startsWith('r') ? o.job : `#${o.job}`;
+    throw new Error(sayer(source)('records.missing', { key, id: o.id ? ` ${o.id}` : '' }));
+  }
+  // The checker's words are kept with the job for as long as that waits.
+  const reason = it.shelf.find((i) => String(i.n) === o.job)?.verdict?.reason;
+  return { text: recordText(record, { branch, locale, tz: source.deps.tz, evidenceDir: path.join(source.deps.store.dirOf(it.id), 'evidence'), reason }) };
+}

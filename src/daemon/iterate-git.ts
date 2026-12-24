@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { secretEnvNames } from '../config/env-expand.js';
 import { secrets } from '../config/redact.js';
@@ -9,7 +10,7 @@ import { findStrays } from './iterate-strays.js';
 import { CLEAR, COPY_DEPS, DELETE, EMPTY, FIT, GUARD, INSTALLED, NOT_OWN, OLD_ONES, SALVAGE, SETTLE, SWAP } from './iterate-tree.js';
 import { commandEnv, endUnfinished, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import { snapshotDirOf } from './turn-changes.js';
-import type { Workspace } from './workspace.js';
+import type { Workspace, WorkspaceWriteExpect } from './workspace.js';
 
 /**
  * The git of an iteration (iterate-service.ts), on whichever machine the project is.
@@ -44,6 +45,7 @@ const CHECK_TAIL = 3_000;
 /** Of what is left running, in the log: that many at a time, and that much of each command line. */
 const LEFT_LINES = 10;
 const COMMAND_CHARS = 120;
+const STATUS_BYTES = 64 * 1024;
 const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 const RULE_FILES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'CODEBUDDY.md', 'CONTRIBUTING.md'];
@@ -212,6 +214,15 @@ export interface CopiesOptions {
   locale: () => Locale;
   /** A copy was put aside and another is in its place: whatever works in it is in a directory that is gone. */
   replaced?: (name: CopyName) => void;
+}
+
+/** The status page as it was read. */
+export interface StatusPage {
+  text: string;
+  /** What a write that replaces exactly this expects (Workspace.writeFile). */
+  version: { missing: true } | { mtimeMs?: number; size?: number; sha256?: string };
+  /** The file is longer than what was read of it. */
+  cut?: true;
 }
 
 /** Where the worker's copy stands. */
@@ -614,12 +625,26 @@ export class IterateCopies {
     await this.o.ws.writeFile(this.file(name), Buffer.from(text, 'utf8'), { force: true });
   }
 
-  /** The first `max` bytes of a page; undefined when there is none. */
-  async readPage(name: string, max: number): Promise<string | undefined> {
-    if (!(await this.o.ws.stat(this.file(name))).exists) return undefined;
+  /** The main agent's page, which the person edits too. */
+  async statusPage(): Promise<StatusPage> {
+    const file = this.file('status.md');
+    const { exists, mtimeMs, size } = await this.o.ws.stat(file);
+    if (!exists) return { text: '', version: { missing: true } };
     const parts: Uint8Array[] = [];
-    for await (const piece of this.o.ws.readPieces(this.file(name), max)) parts.push(piece);
-    return Buffer.concat(parts).toString('utf8');
+    for await (const piece of this.o.ws.readPieces(file, STATUS_BYTES)) parts.push(piece);
+    const bytes = Buffer.concat(parts);
+    const cut = size !== undefined && size > bytes.length;
+    return {
+      text: bytes.toString('utf8'),
+      version: { mtimeMs, size, ...(cut ? {} : { sha256: createHash('sha256').update(bytes).digest('hex') }) },
+      ...(cut ? { cut } : {}),
+    };
+  }
+
+  /** The one way the status page is written, by either of them: over the version they read, and no other (security invariant 9). */
+  async writeStatusPage(text: string, expect: WorkspaceWriteExpect): Promise<void> {
+    await this.makeHome();
+    await this.o.ws.writeFile(this.file('status.md'), Buffer.from(text, 'utf8'), expect);
   }
 
   // ── a job ──

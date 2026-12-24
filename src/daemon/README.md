@@ -81,6 +81,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `iterate-tree.ts` | What stands in one of those copies besides the commit: the scripts that keep what was installed for it and clear away the rest, and which setup command only installs |
 | `iterate-strays.ts` | What an agent left running in its copy, for the log; none of it is ended |
 | `iterate-evidence.ts` | What a check left as proof, copied to the gateway: only what got here counts |
+| `iterate-page.ts` | `fleetherd iterate page` and `records`: the main agent's status page, written over what it last saw only, and what both print |
 | `iterate-panel.ts`, `iterate-view.ts` | The web UI's page: the only way to create, start, change, accept or delete one (security invariant 6). One iteration as a line, also for `fleetherd iterate list` and `show` |
 | `shell-run.ts` | General shell command runner (local and remote): its own process group, a bounded output tail, and the full log on disk. Shared by scheduled `--bash` tasks, `agent-hooks.ts`, `quota-meter.ts` and an iteration's checks |
 | `restart-drain.ts` | A SIGTERM with work in progress that cannot cross the restart — a turn of an agent on the gateway's own machine, a reply being put on screen (`ConversationTurns.atWork`), a scheduled bash run on the gateway's own machine (`ScheduleService.runsHoldingRestart`): the bounded wait for it before the daemon stops (`Daemon.beginDrain` refuses new turns and holds the scheduler meanwhile). Everything else is handed over or carried (`handover.ts`), so most restarts do not wait at all |
@@ -902,11 +903,24 @@ itself as soon as another gateway process connects (`remote/daemon.go` `resetAll
 a gateway that stops in good order does here: a program that ignores that, under a shell that does not, can
 outlive its check in both cases, and is not looked for.
 
+**The status page has one copy**, `status.md` beside the copies, and two writers: the person on the web
+page (`iterate-panel.ts`) and the main agent (`iterate-page.ts`, by `iterate page` or a block at the end of
+its reply). Both go through `IterateCopies.writeStatusPage` with the version they read (security invariant
+9). For the main agent that version is only half of it: the gateway reads the file and first compares it
+with what this agent last saw (`core/iterate.ts` `knownPage`), so what the person saved an hour ago is
+noticed like what they save between that look and the write. The agent never handles a version. What a block
+could not save is asked for again in the next message, before a clearing too: the agent was not there to
+read the refusal. The file is not hidden from an agent that writes it itself, and a turn that ends with it
+changed counts as having written it. The records are only in the gateway's log (`log.jsonl`), and
+`iterate records` reads them from there.
+
 **Who may do what** (security invariant 6). Start on the page is the yes for the three agents chosen
 there, whose topics are opened without the card. Whatever those propose waits on the card at any setting
 (`Delegation.underIteration`), no other conversation can write to them (`Delegation.child`,
 `cross-session.ts`) nor time anything into them (`ScheduleService.assertNotIteration`), and no reverse
-command creates, starts, resumes, accepts or deletes one.
+command creates, starts, resumes, accepts or deletes one. The status page is written by its own main agent
+alone. The worker is not shown the direction, the page or the records (`look`): that spares it what the
+person wrote there for the check, and stops nobody, since the files are its own user's.
 
 `iterate-service.test.ts` runs the loop against real repositories with scripted agents, and takes the
 gateway away in every phase. `iterate.integration.test.ts` does the copies through the real helper.
@@ -2172,7 +2186,8 @@ operator's decision, not yours.
 
 8. **An iteration's messages to its three agents** (`iterate-service.ts` `deliver`, 2026-12-23): the
    gateway drives that loop, so each message is the whole of what an agent there goes by — what its
-   part is, the job, how to hand in. All of the words are in `core/i18n/iterate.ts` and nowhere else.
+   part is, the job, how to hand in, the command that writes the status page. All of the words are in
+   `core/i18n/iterate.ts` and nowhere else.
    Each goes out through `handTo`, so the topic shows it whole, under a header the agent is not sent.
    No other conversation gets any of it.
 

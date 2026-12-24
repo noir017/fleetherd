@@ -26,6 +26,7 @@ describe('clientTimeoutFor', () => {
 
   it('gives an iteration hand-in time to copy a verdict\'s evidence off the machine', () => {
     expect(clientTimeoutFor({ kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'fine' })).toBe(60_000);
+    expect(clientTimeoutFor({ kind: 'iterate-page-write', text: 'x' })).toBe(60_000);
     expect(clientTimeoutFor({ kind: 'iterate-list' })).toBeUndefined();
   });
 

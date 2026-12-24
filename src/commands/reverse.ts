@@ -8,9 +8,9 @@ import { publishedFileToken } from '../ipc/protocol.js';
 import type {
   FetchFileResult,
   IpcAction,
-  IterateHandInResult,
   IterateListResult,
   IterateShowResult,
+  IterateTextResult,
   ListChannelsResult,
   ScheduleListResult,
   ScheduleLogResult,
@@ -52,6 +52,8 @@ function toon(value: unknown): string {
 export interface ReverseOutput {
   stdout: string;
   stderr?: string;
+  /** The command did not do what it was asked: a shell sees that in the exit code. */
+  failed?: true;
 }
 
 /**
@@ -128,6 +130,7 @@ export async function runReverse(rawAction: IpcAction): Promise<void> {
   const out = renderResult(action, resp.data);
   console.log(out.stdout);
   if (out.stderr) console.error(out.stderr);
+  if (out.failed) process.exitCode = 1;
 }
 
 /**
@@ -138,7 +141,7 @@ export async function runReverse(rawAction: IpcAction): Promise<void> {
 export function renderResult(action: IpcAction, data: unknown): ReverseOutput {
   // Commands whose answer depends only on the data, not on the options that asked for it.
   const tabular = DATA_PRINTERS[action.kind];
-  if (tabular) return { stdout: tabular(data, action) };
+  if (tabular) return withOutcome({ stdout: tabular(data, action) }, action, data);
   switch (action.kind) {
     case 'skills':
       return renderSkills(action, data);
@@ -653,8 +656,10 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'task-status': renderTaskStatus,
   'task-stop': renderTaskAction,
   'task-verdict': renderTaskAction,
-  // Already a sentence: what to do now that it was taken.
-  'iterate-hand-in': (data) => (data as Partial<IterateHandInResult> | undefined)?.text ?? toon({ ok: true }),
+  'iterate-hand-in': renderIterateText,
+  'iterate-page': renderIterateText,
+  'iterate-page-write': renderIterateText,
+  'iterate-records': renderIterateText,
   'iterate-list': renderIterateList,
   'iterate-show': renderIterateShow,
   // Both need the action: the empty note depends on which agent was asked for, and the cut note on
@@ -667,6 +672,17 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'sessions-list': renderSessionList,
   'sessions-send': renderSessionSend,
 };
+
+/** A page that was not saved prints more than an error's one line, and has failed all the same. */
+function withOutcome(out: ReverseOutput, action: IpcAction, data: unknown): ReverseOutput {
+  const refused = action.kind === 'iterate-page-write' && (data as Partial<IterateTextResult> | undefined)?.refused;
+  return refused ? { ...out, failed: true } : out;
+}
+
+/** Written for the agent already, prose and all. */
+function renderIterateText(data: unknown): string {
+  return (data as Partial<IterateTextResult> | undefined)?.text ?? toon({ ok: true });
+}
 
 function renderIterateList(data: unknown): string {
   const rows = (data as Partial<IterateListResult> | undefined)?.iterations ?? [];
@@ -688,8 +704,7 @@ function renderIterateShow(data: unknown): string {
   return verbatim(
     [`iteration: ${id} · ${name}`, ...Object.entries(row).map(([key, value]) => `${key}: ${value}`)],
     [
-      section('Direction', result.direction),
-      section('Status page', result.page),
+      ...(result.withheld ? [section('Direction, status page', result.withheld)] : [section('Direction', result.direction ?? ''), section('Status page', result.page ?? '')]),
       section('Finished, waiting for the person', list(result.shelf)),
       section('Latest records', list(result.records)),
     ].join('\n\n')

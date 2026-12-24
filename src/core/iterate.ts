@@ -2,7 +2,7 @@ import type { ConversationAddress, QuotaPool } from '../types.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { namedIn } from './named-docs.js';
-import { formatDay, zonedToEpoch } from './schedule.js';
+import { formatDay, formatInZone, zonedToEpoch } from './schedule.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
 /**
@@ -50,6 +50,8 @@ export const ITERATE = {
   contextShare: 0.6,
   openAsks: 3,
   records: 20,
+  /** How many `iterate records` lists without `--all`. */
+  recordsListed: 50,
   words: 30,
   wordsChars: 4_000,
   wordChars: 1_500,
@@ -286,9 +288,12 @@ export interface Iteration {
   pause?: { why: PauseWhy; note?: string; at: number };
   /** The one that counts; the file beside the copies is written from it every round. */
   direction: { text: string; version: number; at: number; by: 'person' | 'main' };
-  /** The status page as it was last read. The file is the main agent's. */
+  /** The status page as it was last read. The file is the only copy that counts. */
   page?: IteratePage;
-  round: { n: number; at: number; result?: Extract<HandIn, { kind: 'next' | 'none' }> | { kind: 'ask' } };
+  /** The page as the main agent last saw it, by whatever way: what it writes may replace only this. */
+  pageSeen?: string;
+  /** `paged`: when the main agent last wrote its page in this round, since there was something new to write. */
+  round: { n: number; at: number; result?: Extract<HandIn, { kind: 'next' | 'none' }> | { kind: 'ask' }; paged?: number };
   phase: Phase;
   turn?: IterateTurn;
   /** Moves whenever what is due changes. */
@@ -297,7 +302,7 @@ export interface Iteration {
   notBefore?: number;
   rest?: { until: number; why: RestWhy; at: number; full?: true };
   /** The main agent's conversation is being cleared outside the round's own order. */
-  clear?: { state: 'page' | 'open'; sent: boolean };
+  clear?: { state: 'page' | 'open'; sent: boolean; note?: string };
   item?: IterateItem;
   /** The record the main agent is told of in `wrap`. */
   told?: string;
@@ -450,6 +455,8 @@ export type IterateEvent =
       line?: string;
       /** Why the block the reply ended with was not taken; the reminder quotes it. */
       refused?: string;
+      /** main: why the page in its reply was not saved, which it has to be told. */
+      unsaved?: string;
     }
   // The gateway's own.
   | { type: 'opened'; topics: Partial<Record<Role, ConversationAddress>> }
@@ -462,7 +469,12 @@ export type IterateEvent =
   | { type: 'trouble'; gen: number; note: string; limit?: boolean; clear?: true }
   | { type: 'problem'; why: 'foreign' | 'agent' | 'topic'; note?: string }
   | { type: 'main'; sha: string }
+  /** The status page was changed, and not by the main agent. */
   | { type: 'page'; text: string }
+  /** … written by the main agent, with the command or in a block. */
+  | { type: 'wrote'; text: string }
+  /** The main agent was shown the page, whole. */
+  | { type: 'saw'; text: string }
   | { type: 'carded'; day: string };
 
 /** What the topic is told, in words made by `sayText`. */
@@ -627,7 +639,16 @@ const ON: Handlers = {
     d.it.mainSha = ev.sha;
   },
   page: (d, ev) => {
+    d.it.pageSeen = knownPage(d.it);
     d.it.page = { text: ev.text, at: d.now };
+  },
+  wrote: (d, ev) => {
+    d.it.page = { text: ev.text, at: d.now };
+    d.it.pageSeen = ev.text;
+    d.it.round.paged = d.now;
+  },
+  saw: (d, ev) => {
+    d.it.pageSeen = ev.text;
   },
   carded: (d, ev) => {
     d.it.card = { day: ev.day, at: d.now };
@@ -668,6 +689,7 @@ function reopen(d: Draft): void {
   delete d.it.clear;
   if (d.it.phase === 'rest') return newRound(d);
   delete d.it.round.result;
+  delete d.it.round.paged;
   enter(d, 'choose', turnFor('main', 'opening'));
 }
 
@@ -764,10 +786,10 @@ type Ended = Extract<IterateEvent, { type: 'ended' }>;
 
 function ended(d: Draft, ev: Ended): void {
   const { it } = d;
-  if (ev.page) it.page = { text: ev.page.text, at: d.now };
+  if (ev.page) pageLeft(d, ev.page);
   if (ev.role === 'main') heard(d, ev);
   if (it.status === 'ended') return;
-  if (ev.role === 'main' && it.clear?.sent) return clearedEnded(d);
+  if (ev.role === 'main' && it.clear?.sent) return clearedEnded(d, ev);
   const turn = it.turn;
   const mine = turn?.sent === true && turn.role === ev.role;
   if (mine && brokeOff(d, ev, turn)) return;
@@ -776,6 +798,35 @@ function ended(d: Draft, ev: Ended): void {
   if (!mine || !it.item) return;
   if (ev.role === 'worker') workerEnded(d, ev, turn, it.item);
   else reviewerEnded(d, ev, turn, it.item);
+}
+
+// ── The status page ──
+
+/** The page the main agent goes by. A state of before 2026-12-24 does not say what it saw: then what was last read. */
+export const knownPage = (it: Iteration): string => it.pageSeen ?? it.page?.text ?? '';
+
+/** The page as it is after a turn of the main agent's. Changed there, it was the agent, straight in the file. */
+function pageLeft(d: Draft, page: NonNullable<Ended['page']>): void {
+  const { it } = d;
+  if (!page.changed) {
+    if (it.page?.text === page.text) it.page.at = d.now;
+    return;
+  }
+  it.page = { text: page.text, at: d.now };
+  it.pageSeen = page.text;
+  if (page.text.length <= ITERATE.pageChars) it.round.paged = d.now;
+  else delete it.round.paged;
+}
+
+/** Whether the main agent has written the page this round; what it wrote while it had not been told of a job's result does not count for that. */
+function pageWritten(it: Iteration): boolean {
+  const since = it.phase === 'wrap' ? (it.turn?.at ?? 0) : 0;
+  return it.round.paged !== undefined && it.round.paged >= since;
+}
+
+/** Asks for the page alone: `note` is why the one before was not saved. */
+function pageTurn(note: string | undefined, nudges = 0): IterateTurn {
+  return turnFor('main', 'page', { nudges, ...(note ? { note } : {}) });
 }
 
 /** A turn the person had spoken in is over: what it said is theirs to read, whatever else the turn was for. */
@@ -813,10 +864,15 @@ export function handedIn(it: Iteration, role: Role): boolean {
   return role === 'reviewer' && it.item?.verdict !== undefined && it.item.verdict.commit === it.item.commit;
 }
 
-function clearedEnded(d: Draft): void {
-  const state = d.it.clear?.state;
+function clearedEnded(d: Draft, ev: Ended): void {
+  const clear = d.it.clear;
   delete d.it.clear;
-  if (state !== 'page') return;
+  if (clear?.state !== 'page') return;
+  if (ev.unsaved && !clear.note) {
+    // Cleared now, what it wrote would be gone with the conversation.
+    d.it.clear = { state: 'page', sent: false, note: ev.unsaved };
+    return;
+  }
   // Picked in that same turn: the round goes on with it, and is not opened again over it.
   const result = d.it.round.result;
   if (result && mainPhase(d.it)) {
@@ -841,25 +897,41 @@ function stopped(d: Draft, turn: IterateTurn): void {
 }
 
 function draftEnded(d: Draft, ev: Ended, turn: IterateTurn): void {
-  if (d.it.direction.text) delete d.it.turn;
-  else if (turn.nudges >= ITERATE.nudges.main) giveUp(d, ev.reply?.trim() || 'nothing was handed in');
-  else remind(d, turn, 'result', ev.refused);
+  const spent = turn.nudges >= ITERATE.nudges.main;
+  if (d.it.direction.text) {
+    delete d.it.turn;
+    if (!ev.unsaved || spent) return;
+    d.it.turn = pageTurn(ev.unsaved, turn.nudges + 1);
+    d.it.gen += 1;
+  } else if (spent) giveUp(d, ev.reply?.trim() || 'nothing was handed in');
+  else remind(d, turn, 'result', whyNot(ev));
 }
+
+/** What was not taken from a reply, for the reminder to quote. */
+const whyNot = (ev: Ended): string => joined([ev.unsaved ?? '', ev.refused ?? '']);
 
 function mainEnded(d: Draft, ev: Ended, mine: boolean): void {
   const { it } = d;
   const result = it.round.result;
-  const paged = ev.page?.changed === true && ev.page.text.length <= ITERATE.pageChars;
+  const paged = pageWritten(it) && !ev.unsaved;
   if (result && mainPhase(it)) {
     delete it.round.result;
-    picked(d, result, paged);
+    picked(d, result, paged, ev.unsaved);
   } else if (mine && it.phase === 'choose') {
-    remind(d, it.turn!, 'result', ev.refused);
+    remind(d, it.turn!, 'result', whyNot(ev));
   } else if (mine && it.phase === 'wrap') {
-    if (paged || it.turn?.kind === 'page') enter(d, 'rest');
-    else enter(d, 'wrap', turnFor('main', 'page'));
+    wrapped(d, it.turn!, paged, ev.unsaved);
   }
   crowded(d, ev, paged);
+  // Whatever is said while it rests comes after this page.
+  if (it.phase === 'rest') delete it.round.paged;
+}
+
+/** Reminded once of a page that was not written, and as often as of anything else of one that could not be saved. */
+function wrapped(d: Draft, turn: IterateTurn, paged: boolean, unsaved: string | undefined): void {
+  const asked = turn.kind === 'page';
+  if (paged || (asked && (!unsaved || turn.nudges >= ITERATE.nudges.main))) enter(d, 'rest');
+  else enter(d, 'wrap', pageTurn(unsaved, asked ? turn.nudges + 1 : 0));
 }
 
 /** Clear the main agent early once its conversation is long, unless a clean one is due anyway. */
@@ -871,7 +943,7 @@ function crowded(d: Draft, ev: Ended, paged: boolean): void {
   else it.clear = { state: 'page', sent: false };
 }
 
-function picked(d: Draft, result: NonNullable<Iteration['round']['result']>, paged: boolean): void {
+function picked(d: Draft, result: NonNullable<Iteration['round']['result']>, paged: boolean, unsaved?: string): void {
   const { it } = d;
   if (result.kind === 'next') {
     it.nones = 0;
@@ -899,7 +971,7 @@ function picked(d: Draft, result: NonNullable<Iteration['round']['result']>, pag
     log(d, { key: `r${it.round.n}`, at: d.now, outcome: 'none', title: titleOf(result.looked), note: clip(result.looked, ITERATE.noteChars) });
   }
   if (paged) enter(d, 'rest');
-  else enter(d, 'wrap', turnFor('main', 'page'));
+  else enter(d, 'wrap', pageTurn(unsaved));
 }
 
 function workerEnded(d: Draft, ev: Ended, turn: IterateTurn, item: IterateItem): void {
@@ -963,9 +1035,9 @@ function resend(turn: IterateTurn): IterateTurn {
 
 /** The turn to send when the last one broke off: the worker goes on, the others begin again. */
 function again(it: Iteration, turn: IterateTurn, note: string): IterateTurn {
-  if (!turn.sent || turn.kind === 'draft') return resend(turn);
+  if (!turn.sent || it.status === 'draft') return resend(turn);
   if (turn.role === 'worker') return turnFor('worker', 'nudge', { nudge: 'broke', note, nudges: turn.nudges });
-  if (it.phase === 'wrap') return turnFor('main', turn.kind === 'page' ? 'page' : 'result');
+  if (it.phase === 'wrap') return turn.kind === 'page' ? pageTurn(turn.note, turn.nudges) : turnFor('main', 'result');
   return turnFor(turn.role, 'opening');
 }
 
@@ -982,8 +1054,9 @@ function troubled(d: Draft, note: string, limit: boolean): void {
 function giveUp(d: Draft, note: string): void {
   const { it } = d;
   if (it.status === 'draft') {
+    // The direction is there when only its page is still asked for.
+    if (it.turn?.kind !== 'page') d.say.push({ kind: 'draftFailed', note: clip(note, ITERATE.noteChars) });
     delete it.turn;
-    d.say.push({ kind: 'draftFailed', note: clip(note, ITERATE.noteChars) });
     return;
   }
   if (it.item) return drop(d, 'trouble', note);
@@ -1026,6 +1099,8 @@ function closeItem(d: Draft, item: IterateItem, outcome: Outcome, note?: string)
 
 function wrap(d: Draft, item: IterateItem): void {
   d.it.told = String(item.n);
+  // The page does not have this result yet.
+  delete d.it.round.paged;
   enter(d, 'wrap', turnFor('main', 'result'));
 }
 
@@ -1402,17 +1477,46 @@ function fieldStart(line: string, names: readonly Field[], seen: Partial<Record<
 const OPENS = /^\s*(`{3,}|~{3,})\s*(?:fleetherd\s+)?iterate\b[ \t]*(.*)$/i;
 /** A web page an agent answers through may drop what stands beside the fence (Gemini's does, 2026-12-23). */
 const OPENS_PLAIN = /^\s*(`{3,}|~{3,})\s*(?:text|txt|plain|plaintext|ya?ml|md|markdown)?\s*$/i;
-const COMMAND = /^\s*(?:fleetherd\s+)?iterate\s+((?:next|ask|none|verdict)\b.*)$/i;
+const COMMAND = /^\s*(?:fleetherd\s+)?iterate\s+((?:next|ask|none|verdict|page)\b.*)$/i;
 
-/** The command's words of a block whose fence does not have them: on its first line, or told by the part it begins with. */
-function wordsWithin(lines: readonly string[], fence: number): { words: string[]; from: number } | undefined {
-  if (!OPENS_PLAIN.test(lines[fence]!)) return undefined;
-  const at = lines.findIndex((l, i) => i > fence && l.trim());
-  const first = lines[at] ?? '';
-  const command = COMMAND.exec(first)?.[1];
-  if (command) return { words: command.trim().split(/\s+/), from: at + 1 };
-  const part = fieldStart(first, ['what', 'question'], {})?.name;
+interface Opening {
+  /** The command's words. */
+  words: string[];
+  /** The line its text begins on. */
+  from: number;
+}
+
+const wordsOf = (line: string): string[] => line.trim().split(/\s+/).filter(Boolean);
+
+/** The block of `iterate`'s that line `i` opens, by the command's words: beside the fence, or first inside it. */
+function named(lines: readonly string[], i: number): Opening | undefined {
+  const info = OPENS.exec(lines[i]!)?.[2];
+  if (info === undefined && !OPENS_PLAIN.test(lines[i]!)) return undefined;
+  if (info?.trim()) return { words: wordsOf(info), from: i + 1 };
+  const at = lines.findIndex((l, j) => j > i && l.trim());
+  const words = info === undefined ? COMMAND.exec(lines[at] ?? '')?.[1] : (lines[at] ?? '');
+  return words === undefined ? undefined : { words: wordsOf(words), from: at < 0 ? lines.length : at + 1 };
+}
+
+/** … or, where they are missing, by the part it begins with. */
+function openingAt(lines: readonly string[], i: number): Opening | undefined {
+  const byName = named(lines, i);
+  if (byName || !OPENS_PLAIN.test(lines[i]!)) return byName;
+  const at = lines.findIndex((l, j) => j > i && l.trim());
+  const part = fieldStart(lines[at] ?? '', ['what', 'question'], {})?.name;
   return part && { words: [part === 'what' ? 'next' : 'ask'], from: at };
+}
+
+const FENCE = /^\s*(`{3,}|~{3,})/;
+
+/** The last bare fence before `until` that can close the one on line `start`: a value may hold blocks itself. */
+function closing(lines: readonly string[], start: number, until: number): number | undefined {
+  const fence = FENCE.exec(lines[start]!)![1]!;
+  for (let i = until - 1; i > start; i--) {
+    const l = lines[i]!.trim();
+    if (l.length >= fence.length && l === fence[0]!.repeat(l.length)) return i;
+  }
+  return undefined;
 }
 
 /** The text of a command written out whole, without the line its here-document ends on. */
@@ -1422,32 +1526,61 @@ function hereText(words: readonly string[], body: readonly string[]): string {
   return (end < 0 ? body : body.slice(0, end)).join('\n').trim();
 }
 
+const linesOf = (reply: string): string[] => reply.replace(/\r/g, '').split('\n');
+
+function lastWhere(lines: readonly string[], fits: (i: number) => boolean): number {
+  for (let i = lines.length - 1; i >= 0; i--) if (fits(i)) return i;
+  return -1;
+}
+
 /**
  * The hand-in at the end of a reply, for an agent that cannot run commands: the last block opened
- * with `iterate`, closed by the last bare fence at least as long, so a value may hold blocks itself.
+ * with `iterate`, closed by the last bare fence at least as long.
  */
 export function handInBlock(reply: string): { words: string[]; body: string; closed: boolean } | undefined {
-  const lines = reply.replace(/\r/g, '').split('\n');
-  let start = -1;
-  for (let i = 0; i < lines.length; i++) if (OPENS.test(lines[i]!)) start = i;
-  let within: ReturnType<typeof wordsWithin>;
-  for (let i = lines.length - 1; i >= 0 && start < 0; i--) if ((within = wordsWithin(lines, i))) start = i;
+  const lines = linesOf(reply);
+  let start = lastWhere(lines, (i) => OPENS.test(lines[i]!));
+  if (start < 0) start = lastWhere(lines, (i) => openingAt(lines, i) !== undefined);
   if (start < 0) return undefined;
-  const [, fence = '', info = ''] = (within ? OPENS_PLAIN : OPENS).exec(lines[start]!)!;
-  let end: number | undefined;
-  for (let i = start + 1; i < lines.length; i++) {
-    const l = lines[i]!.trim();
-    if (l.length >= fence.length && l === fence[0]!.repeat(l.length)) end = i;
+  const { words, from } = openingAt(lines, start)!;
+  const end = closing(lines, start, lines.length);
+  return { words, body: hereText(words, lines.slice(from, end)), closed: end !== undefined };
+}
+
+/** Every block of `iterate`'s in a reply. One quoted in the text of another is part of that: an even number of fences lies between the two. */
+function namedBlocks(lines: readonly string[]): Array<Opening & { start: number; end?: number; until: number }> {
+  const out: ReturnType<typeof namedBlocks> = [];
+  for (let start = 0; start < lines.length; start++) {
+    const found = named(lines, start);
+    if (!found) continue;
+    let until = start + 1;
+    for (let fences = 0; until < lines.length; until++) {
+      if (fences % 2 === 1 && named(lines, until)) break;
+      if (FENCE.test(lines[until]!)) fences++;
+    }
+    const end = closing(lines, start, until);
+    out.push({ ...found, start, until, ...(end !== undefined ? { end } : {}) });
+    start = until - 1;
   }
-  if (within) return { words: within.words, body: hereText(within.words, lines.slice(within.from, end)), closed: end !== undefined };
-  let body = lines.slice(start + 1, end);
-  let words = info.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) {
-    const at = body.findIndex((l) => l.trim());
-    words = (body[at] ?? '').trim().split(/\s+/).filter(Boolean);
-    body = body.slice(at + 1);
-  }
-  return { words, body: body.join('\n').trim(), closed: end !== undefined };
+  return out;
+}
+
+/**
+ * The status page at the end of a reply, for an agent that cannot run `iterate page`, and the reply
+ * without it: a hand-in has a block of its own, before or after. One with other text after it is not
+ * taken, or a reply that shows somebody the command would overwrite the page with the example.
+ */
+export function pageBlock(reply: string): { page?: { body: string; closed: boolean }; rest: string } {
+  const lines = linesOf(reply);
+  const blocks = namedBlocks(lines);
+  const pages = blocks.filter((b) => b.words[0]?.toLowerCase() === 'page');
+  const last = pages.at(-1);
+  if (!last) return { rest: reply };
+  const cut = new Set(pages.flatMap((p) => Array.from({ length: (p.end ?? p.until - 1) - p.start + 1 }, (_, i) => p.start + i)));
+  const rest = lines.filter((_, i) => !cut.has(i)).join('\n');
+  const after = lines.slice((last.end ?? last.until) + 1, last.until);
+  if (last === blocks.at(-1) && after.some((l) => l.replace(FENCE, '').trim())) return { rest };
+  return { page: { body: hereText(last.words, lines.slice(last.from, last.end ?? last.until)), closed: last.end !== undefined }, rest };
 }
 
 /** Whether a reply ends with a block that says nothing of what it is: most likely a hand-in whose first line got lost. */
@@ -1501,6 +1634,12 @@ function verdictRefusal(
   return undefined;
 }
 
+/** Why `text` is no status page, or undefined. */
+export function pageRefusal(text: string, locale: Locale = 'en'): string | undefined {
+  if (!text) return tIterate(locale, 'refuse.page.empty');
+  return text.length > ITERATE.pageChars ? tIterate(locale, 'refuse.page.long', { length: text.length, max: ITERATE.pageChars }) : undefined;
+}
+
 /** What the command prints for a hand-in that was taken. */
 export function tookText(it: Iteration, hand: HandIn, locale: Locale = 'en'): string {
   if (hand.kind === 'verdict') return tIterate(locale, 'took.verdict', { commit: short(it.item?.commit) });
@@ -1516,8 +1655,6 @@ export interface MessageContext {
   mainDir: string;
   checkDir: string;
   evidenceDir: string;
-  pageFile: string;
-  recordsFile: string;
   /** The worker's branch for this job. */
   itemBranch: string;
   /** Files at the project's root that hold its rules. */
@@ -1535,8 +1672,6 @@ export function messageFor(it: Iteration, step: { role: Role; kind: MessageKind 
     tIterate(ctx.locale, key, {
       main: it.project.branch,
       max: ITERATE.pageChars,
-      pageFile: ctx.pageFile,
-      recordsFile: ctx.recordsFile,
       mainDir: ctx.mainDir,
       evidenceDir: ctx.evidenceDir,
       session: `it-${it.id}-main`,
@@ -1553,28 +1688,61 @@ function mainMessage(it: Iteration, kind: MessageKind, t: Say1): string {
       return joined([
         t('main.draft', { max: ITERATE.directionChars, pageMax: ITERATE.pageChars }),
         it.words.length ? t('main.draftSaid', { words: wordLines(it, t) }) : '',
+        it.page?.text.trim() ? pageSection(it, t) : '',
       ]);
     case 'result':
-      return resultMessage(it, t);
+      return joined([resultMessage(it, t), rewrite(it, t)]);
     case 'page': {
       const length = it.page?.text.length ?? 0;
-      return length > ITERATE.pageChars ? t('main.pageLong', { length }) : t('main.pageMissing');
+      return joined([it.turn?.note ?? (length > ITERATE.pageChars ? t('main.pageLong', { length }) : t('main.pageMissing')), rewrite(it, t)]);
     }
     case 'beforeClear':
-      return t('main.pageBeforeClear');
+      return joined([t('main.pageBeforeClear'), it.clear?.note ?? '', rewrite(it, t)]);
     case 'nudge':
-      return joined([
-        it.status === 'draft' ? t('refuse.draft') : t('main.nudge'),
-        it.turn?.note ?? '',
-        it.status === 'draft' ? '' : section(t('main.handInTitle'), t('main.handIn')),
-      ]);
+      return nudgeMessage(it, t);
     default:
       return openingMessage(it, kind === 'busy', t);
   }
 }
 
-function openingMessage(it: Iteration, busy: boolean, t: Say1): string {
+function nudgeMessage(it: Iteration, t: Say1): string {
+  const drafts = it.status === 'draft';
+  const what = drafts ? '' : section(t('main.handInTitle'), t('main.handIn'));
+  return joined([t(drafts ? 'refuse.draft' : 'main.nudge'), it.turn?.note ?? '', what, unseenPage(it, t)]);
+}
+
+/** How the page is written, and what is new on it: without that, writing it would be refused first. */
+function rewrite(it: Iteration, t: Say1): string {
+  return joined([t('main.pageHow'), unseenPage(it, t)]);
+}
+
+function unseenPage(it: Iteration, t: Say1): string {
+  return it.page && it.page.text !== knownPage(it) ? changedPage(it.page.text, t) : '';
+}
+
+function changedPage(text: string, t: Say1): string {
+  return `${t('main.pageChanged')}\n\n${text.trim() || t('main.pageEmpty')}`;
+}
+
+/** The answer to a page that would have replaced what the main agent has not seen. */
+export function staleText(now: string, locale: Locale): string {
+  const t: Say1 = (key, params) => tIterate(locale, key, params);
+  return `${t('refuse.page.stale')}\n\n${changedPage(now, t)}`;
+}
+
+/** The page as a message of this kind shows it to the main agent; undefined when it shows none, or only a part. */
+export function shownPage(it: Iteration, kind: MessageKind): string | undefined {
+  const text = it.page?.text ?? '';
+  if (kind === 'opening' || kind === 'busy' || kind === 'draft') return text.trim().length > ITERATE.pageChars ? undefined : text;
+  return text;
+}
+
+function pageSection(it: Iteration, t: Say1): string {
   const page = it.page?.text.trim() ?? '';
+  return section(t('main.page'), page.length > ITERATE.pageChars ? `${page.slice(0, ITERATE.pageChars)}\n${t('main.pageCut')}` : page || t('main.pageEmpty'));
+}
+
+function openingMessage(it: Iteration, busy: boolean, t: Say1): string {
   const shelf = it.shelf.map((i) => `- #${i.n} ${i.title}${i.note ? ` (${oneLine(i.note, 160)})` : ''}`).join('\n');
   const asks = it.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n');
   const now =
@@ -1585,10 +1753,7 @@ function openingMessage(it: Iteration, busy: boolean, t: Say1): string {
     t('main.intro'),
     section(t('main.direction'), it.direction.text || t('main.directionEmpty')),
     it.words.length ? section(t('main.words'), wordLines(it, t)) : '',
-    section(
-      t('main.page'),
-      page.length > ITERATE.pageChars ? `${page.slice(0, ITERATE.pageChars)}\n${t('main.pageCut')}` : page || t('main.pageEmpty')
-    ),
+    pageSection(it, t),
     section(t('main.records'), it.recent.map((r) => recordLine(r, t)).join('\n') || t('main.recordsEmpty')),
     shelf ? section(t('main.shelf'), shelf) : '',
     onlyDocs(it) ? section(t('main.shelfFullTitle'), t('main.shelfFull', { count: waitingItems(it).length })) : '',
@@ -1682,17 +1847,38 @@ export function sayText(it: Iteration, say: Say, locale: Locale): string {
   return tIterate(locale, 'say.paused', { why, note: say.note ? `\n\n${say.note}` : '' });
 }
 
-/** One record as the main agent's opening and `records.md` show it. */
-function recordLine(r: IterateRecord, t: Say1): string {
-  const name = r.key.startsWith('r') ? '' : `#${r.key} `;
+/** `#12` for a job, `r3` for a round that found none. */
+const nameOf = (r: IterateRecord): string => (r.key.startsWith('r') ? r.key : `#${r.key}`);
+
+/** One record as the main agent's opening and `iterate records` show it. */
+function recordLine(r: IterateRecord, t: Say1, name = r.key.startsWith('r') ? '' : `#${r.key} `): string {
   const note = r.note && oneLine(r.note, 200) !== r.title ? `: ${oneLine(r.note, 200)}` : '';
   return `- ${name}${r.title} (${t(`outcome.${r.outcome}`)})${note}`;
 }
 
-/** The whole log as the file the opening points at, newest first. */
-export function recordsText(records: readonly IterateRecord[], branch: string, locale: Locale): string {
-  const t: Say1 = (key, params) => tIterate(locale, key, { main: branch, ...params });
-  return `${[...records].reverse().map((r) => recordLine(r, t)).join('\n')}\n`;
+/** `iterate records`: one line each, newest first; the older ones only with `all`. `id` is what the command was given. */
+export function recordsText(records: readonly IterateRecord[], o: { branch: string; locale: Locale; all?: boolean; id?: string }): string {
+  const t: Say1 = (key, params) => tIterate(o.locale, key, { main: o.branch, ...params });
+  const newest = [...records].reverse();
+  const listed = o.all ? newest : newest.slice(0, ITERATE.recordsListed);
+  const left = newest.length - listed.length;
+  const more = left ? t('records.more', { count: left, id: o.id ? ` ${o.id}` : '' }) : '';
+  return listed.length ? joined([listed.map((r) => recordLine(r, t, `${nameOf(r)} `)).join('\n'), more]) : t('main.recordsEmpty');
+}
+
+/** `iterate records 12`: everything there is about one. */
+export function recordText(r: IterateRecord, o: { branch: string; locale: Locale; tz: string; evidenceDir: string; reason?: string }): string {
+  const t: Say1 = (key, params) => tIterate(o.locale, key, { main: o.branch, ...params });
+  const reason = r.note ?? o.reason ?? '';
+  const facts = [
+    t('record.outcome', { outcome: t(`outcome.${r.outcome}`) }),
+    t('record.at', { at: `${formatInZone(r.at, o.tz)} (${o.tz})` }),
+    r.commit ? t('record.commit', { commit: r.commit }) : '',
+    r.landed ? t('record.landed', { commit: r.landed }) : '',
+    r.key.startsWith('r') ? '' : t('record.sentBack', { count: r.sentBack ?? 0 }),
+    r.evidence?.length ? `${t('record.evidence', { dir: o.evidenceDir })}\n${r.evidence.map((e) => `- ${e.file} (${e.size} B)`).join('\n')}` : '',
+  ];
+  return joined([`${nameOf(r)} ${r.title}`, facts.filter(Boolean).join('\n'), reason ? `${t('record.reason')}\n${reason}` : '']);
 }
 
 /** Newest last, as many of the newest as fit. */

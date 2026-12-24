@@ -299,6 +299,9 @@ export const HELP_TOPICS: HelpTopic[] = [
       ["fleetherd iterate ask - <<'EOF'", 'main agent: something for the person to decide, as question: and options:'],
       ["fleetherd iterate none - <<'EOF'", 'main agent: nothing worth doing, and where it looked'],
       ["fleetherd iterate verdict pass - <<'EOF'", 'the agent checking a job: pass, redo or drop, and the reason'],
+      ["fleetherd iterate page - <<'EOF'", 'main agent: the status page written anew, whole'],
+      ['fleetherd iterate page', 'the status page as it is now; page <id> for another iteration\'s'],
+      ['fleetherd iterate records', 'its latest jobs, a line each; --all for every one, records 12 for all about #12'],
       ['fleetherd iterate list', 'every iteration: its project, what it is doing, what waits for the person'],
       ['fleetherd iterate show', 'the iteration this conversation belongs to, whole; show <id> for another'],
     ],
@@ -308,7 +311,10 @@ export const HELP_TOPICS: HelpTopic[] = [
       '`ask` takes `question:` and, if there are any, `options:`, one a line. `direction:` last, with the whole new page after it, suggests a change to the direction; it takes effect once the person agrees. An answer reaches the main agent at the start of a later round, so pick something else meanwhile.',
       '`none` takes prose: where you looked, and why none of it is worth doing.',
       '`verdict` is about the commit under check. Put what you saw (a recording, screenshots, command output) into the evidence directory your message names first: a pass with that directory empty is refused. The reason is all the agent fixing it is shown on a redo.',
-      'The agent doing the job hands in by committing with git; there is no command for it. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, verdict pass) on the first line in it, the same text under it.',
+      '`page` with a text replaces the whole status page, at most 4000 characters; only the main agent writes it. If it was changed since the main agent last saw it, by the person on the web UI say, nothing is saved and the answer holds the page as it is now: work the change in and send it again.',
+      '`records` prints one line per job, newest first, the latest 50 unless `--all` is given (which goes well with grep). `records 12` is everything about job #12: how it ended, the reason in full, its commits, how often it was sent back, the evidence. `r3` stands for the third round, where that found nothing to do.',
+      'The agents of an iteration leave the id out of `page`, `records` and `show`; any other conversation gives it, as in `records <id> 12`. The agent doing the job is not shown the direction, the status page or the records: what only its check goes by may be on them.',
+      'The agent doing the job hands in by committing with git; there is no command for it. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, verdict pass, page) on the first line in it, the same text under it.',
       'Only the person sets up, starts, pauses, changes or deletes an iteration, and takes its finished jobs, on the web UI. No command does any of that: say what you would change, and leave it to them.',
     ],
   },
@@ -1270,6 +1276,7 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
   refuseChannel('iterate', opts);
   const args = p.filter((v): v is string => typeof v === 'string');
   const action = pos(args, 0, 'action').toLowerCase();
+  if (opts.all && action !== 'records') throw new Error('--all is for `iterate records`');
   const onStdin = (typed: string): string => `write it on stdin (\`fleetherd iterate ${typed} - <<'EOF'\`) or quote it as the last argument`;
   switch (action) {
     case 'next':
@@ -1279,14 +1286,8 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
       if (!text.trim()) throw new Error(`iterate ${action} needs its text: ${onStdin(action)}`);
       return { kind: 'iterate-hand-in', words: [action], text };
     }
-    case 'verdict': {
-      const [, word = '', ...rest] = args;
-      const text = rest.join(' ');
-      if (!word.trim() || !text.trim()) {
-        throw new Error(`iterate verdict takes pass, redo or drop, then the reason: ${onStdin('verdict pass')}`);
-      }
-      return { kind: 'iterate-hand-in', words: ['verdict', word.slice(0, 40)], text };
-    }
+    case 'verdict':
+      return buildVerdict(args.slice(1), onStdin('verdict pass'));
     case 'list':
     case 'ls':
       if (args.length > 1) throw new Error('iterate list takes no arguments; `iterate show <id>` is one iteration');
@@ -1294,12 +1295,51 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
     case 'show':
       if (args.length > 2) throw new Error('iterate show takes one iteration id, or none for the one this conversation belongs to');
       return { kind: 'iterate-show', ...(args[1] ? { id: args[1] } : {}) };
+    case 'page':
+      return buildIteratePage(args.slice(1));
+    case 'records':
+      return buildIterateRecords(args.slice(1), opts.all === true);
     default:
       throw new Error(
-        `unknown iterate action "${action}"; use next <text> | ask <text> | none <text> | verdict pass|redo|drop <text> | list | show [id]. ` +
+        `unknown iterate action "${action}"; use next <text> | ask <text> | none <text> | verdict pass|redo|drop <text> | page [id | text] | records [id] [n] | list | show [id]. ` +
           'An iteration is set up, started and changed by the person, on the web UI'
       );
   }
+}
+
+function buildVerdict([word = '', ...rest]: string[], how: string): IpcAction {
+  const text = rest.join(' ');
+  if (!word.trim() || !text.trim()) throw new Error(`iterate verdict takes pass, redo or drop, then the reason: ${how}`);
+  return { kind: 'iterate-hand-in', words: ['verdict', word.slice(0, 40)], text };
+}
+
+/** A single word is an iteration's id, never a page: `iterate page <id>` must not write the id over the caller's own. */
+const ITERATE_WORD = /^[\w-]{1,40}$/;
+
+function buildIteratePage(args: string[]): IpcAction {
+  const [first] = args;
+  if (first === undefined) return { kind: 'iterate-page' };
+  if (!ITERATE_WORD.test(first)) return { kind: 'iterate-page-write', text: args.join(' ') };
+  if (args.length > 1) {
+    throw new Error('iterate page takes an iteration\'s id, to read its page, or the whole new text of your own: on stdin (`fleetherd iterate page - <<\'EOF\'`) or quoted as one argument');
+  }
+  return { kind: 'iterate-page', id: first };
+}
+
+/** An id has six characters, one of a job's number is at most five. */
+function buildIterateRecords(args: string[], all: boolean): IpcAction {
+  const usage = 'iterate records takes an iteration\'s id and a job\'s number, either or both: `records`, `records 12`, `records <id> 12`';
+  const jobs = args.filter((a) => /^#?r?\d{1,5}$/i.test(a));
+  const ids = args.filter((a) => !jobs.includes(a));
+  if (jobs.length > 1 || ids.length > 1 || ids.some((id) => !ITERATE_WORD.test(id))) throw new Error(usage);
+  if (all && jobs.length) throw new Error('--all lists every job; leave it out to see one');
+  const [job] = jobs;
+  return {
+    kind: 'iterate-records',
+    ...(ids[0] ? { id: ids[0] } : {}),
+    ...(job ? { job: job.replace('#', '').toLowerCase() } : {}),
+    ...(all ? { all } : {}),
+  };
 }
 
 /**
@@ -2013,12 +2053,12 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     topic: 'iterate',
     channel: false,
     description:
-      'An iteration, the loop that improves one project job by job: next <text> | ask <text> | none <text> | verdict (pass | redo | drop) <text> | list | show [id]',
+      'An iteration, the loop that improves one project job by job: next <text> | ask <text> | none <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | list | show [id]',
     stdin: [
-      { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none'] },
+      { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none', 'page'] },
       { kind: 'positional', index: 2, label: '<text>', actions: ['verdict'] },
     ],
-    options: [],
+    options: [{ flags: '--all', description: 'records: every job, not only the latest 50' }],
     build: buildIterate,
   },
   {

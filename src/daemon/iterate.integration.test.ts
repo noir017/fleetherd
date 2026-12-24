@@ -8,7 +8,7 @@ import { RemoteHost } from '../remote/host.js';
 import { hasGo, localHosts, type LocalHosts } from '../remote/local-host.test-helpers.js';
 import { commandRunner, IterateCopies } from './iterate-git.js';
 import { agentLeaves, alive, endNoted } from './iterate-strays.test-helpers.js';
-import { remoteWorkspace } from './workspace.js';
+import { remoteWorkspace, WorkspaceConflictError } from './workspace.js';
 
 /**
  * An iteration's copies on another machine, through the real fleetherd-remote: the project, its
@@ -97,6 +97,28 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
     expect(git(p.dir, 'status', '--porcelain')).toBe('M README.md');
     await c.remove();
     expect(fs.existsSync(path.join(p.home, '.fleetherd/iterate/abc123'))).toBe(false);
+  }, 60_000);
+
+  it('writes the status page there over the version it read, and over no other', async () => {
+    const p = project();
+    const c = p.copies(connect(p.home));
+    const none = await c.statusPage();
+    expect(none).toEqual({ text: '', version: { missing: true } });
+    await c.writeStatusPage('# 现状\n', none.version);
+    const first = await c.statusPage();
+    expect(first.text).toBe('# 现状\n');
+    // As long as the one before it, and as old as far as anybody can tell.
+    const file = c.file('status.md');
+    const { mtime } = fs.statSync(file);
+    fs.writeFileSync(file, '# 改过\n');
+    fs.utimesSync(file, mtime, mtime);
+    await expect(c.writeStatusPage('mine\n', first.version)).rejects.toBeInstanceOf(WorkspaceConflictError);
+    await expect(c.writeStatusPage('mine\n', none.version)).rejects.toBeInstanceOf(WorkspaceConflictError);
+    expect((await c.statusPage()).text).toBe('# 改过\n');
+    await c.writeStatusPage('mine\n', (await c.statusPage()).version);
+    expect(fs.readFileSync(file, 'utf8')).toBe('mine\n');
+    fs.writeFileSync(file, 'x'.repeat(70 * 1024));
+    expect(await c.statusPage()).toMatchObject({ cut: true, text: 'x'.repeat(64 * 1024) });
   }, 60_000);
 
   it.skipIf(process.platform !== 'linux')('says what an agent there left running, nothing while one is at work, and ends none of it', async () => {

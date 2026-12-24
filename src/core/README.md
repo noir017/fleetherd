@@ -240,8 +240,18 @@ The facts are the few that are not in the state: who is busy, whether the machin
 - **The loop never waits for the person** except in a pause. A question goes on the page and the next
   round begins; a finished job goes on the shelf, and from twenty there only documentation, which lands by
   itself, is asked for.
+- **The status page is written over what the main agent last saw, and nothing else** (`knownPage`).
+  `pageSeen` moves with every way it gets to see the page: a message that shows it whole (`shownPage`), the
+  command, a refusal that has it, its own writing. The person's save (`page`) leaves it where it was, and
+  where a state does not have it, what was last read stands in. A message that asks for the page shows it
+  when it was changed since, or an agent that can run nothing would be refused first.
+- **Whether the page was written is recorded when it is written** (`round.paged`), because by the end of the
+  turn the file and the state agree. A clearing, a new round and a job's result each ask for it anew. An
+  agent that writes the file itself is still noticed by the difference (`pageLeft`).
 - **The command and a block at the end of a reply are one format** (`parseHandIn`, `handInBlock`,
-  `refusalOf`), so an agent that can run nothing takes part all the same. What stands beside the fence
+  `refusalOf`, and `pageBlock` for the page, which may stand beside a hand-in), so an agent that can run
+  nothing takes part all the same. A page block counts only at the reply's end: a reply that shows somebody
+  the command must not replace the page with the example. What stands beside the fence
   may not arrive (Gemini's page drops it), so the command's words are asked for inside the block, and one
   that begins with a part's name is known by that.
 - **Documentation is told by where a file stands, and in doubt it is not** (`docsOnly`): it goes in without
