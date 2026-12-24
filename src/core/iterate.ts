@@ -1,11 +1,14 @@
 import type { ConversationAddress, QuotaPool, TurnUsage } from '../types.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { addUp, jobUsageText, meterTurn, NO_TURNS, type JobSpent, type MeteredSession, type SpentStep, type Tally, type TotalSpent } from './iterate-usage.js';
+import { briefOf, clip, kept, NOTE_CHARS, stepsText, withMore, type AskedJob, type JobStep } from './iterate-record.js';
+import { addUp, jobUsageText, meterTurn, NO_TURNS, type JobSpent, type MeteredSession, type Tally, type TotalSpent } from './iterate-usage.js';
 import { namedIn } from './named-docs.js';
 import { projectPath } from './project-path.js';
 import { formatDay, formatInZone, zonedToEpoch } from './schedule.js';
 import { failureLine, replyLine } from './topic-stage.js';
+
+export type { JobStep } from './iterate-record.js';
 
 /**
  * The iteration loop as data: one agent picks a job, a second does it, a third checks it, the
@@ -59,11 +62,12 @@ export const ITERATE = {
   words: 30,
   wordsChars: 4_000,
   wordChars: 1_500,
+  /** How much of a reason a card goes by. */
   stepChars: 600,
   pageChars: 4_000,
   directionChars: 8_000,
   fieldChars: 8_000,
-  noteChars: 4_000,
+  noteChars: NOTE_CHARS,
   quotaRecheckMs: 30 * MINUTE,
 } as const;
 
@@ -165,20 +169,6 @@ export type ShelfState = 'waiting' | 'accepted' | 'blocked' | 'rework';
 /** The two agents that work on one job. */
 export type JobRole = Exclude<Role, 'main'>;
 
-/** One stage of a job, as its card in the main topic tells it (`iterate-cards.ts`). */
-export interface JobStep {
-  what: 'work' | 'check' | 'merge';
-  /** When its agent was first asked. */
-  at?: number;
-  /** When it was over; absent while it goes on. */
-  end?: number;
-  /** What was wrong with it: absent for one that went well. `cut` is a job that ended in the middle of it. */
-  bad?: 'redo' | 'drop' | 'moved' | 'conflict' | 'broken' | 'cut';
-  why?: string;
-  /** What its agent used in it so far; absent on a merge, which has none. */
-  spent?: Tally;
-}
-
 export interface IterateItem {
   n: number;
   title: string;
@@ -217,7 +207,7 @@ export interface IterateItem {
   topics?: JobPlaces;
   /** Those are the two every job had before: they go with this one, also when it waits for the person. */
   fixed?: true;
-  /** For its card; absent for a job that has none, as those from before cards. */
+  /** For its card and its record; absent for a job from before cards, which has neither. */
   steps?: JobStep[];
   /** What picking it took. Absent on a job from before turns were counted. */
   picked?: Tally;
@@ -260,7 +250,8 @@ export type JobTopics = Partial<Record<'worker' | 'reviewer', string>>;
 
 /**
  * One line of the log, with what it took. Written again under the same key when the person decides on a
- * waiting job, and when a turn that was stopped for its end reports what it used.
+ * waiting job, and when a turn that was stopped for its end reports what it used. The latest are in the
+ * state too, as `briefOf` has them.
  */
 export interface IterateRecord extends JobSpent {
   /** The job's number, or `r<round>` for a round that found nothing. */
@@ -269,6 +260,11 @@ export interface IterateRecord extends JobSpent {
   outcome: Outcome;
   title: string;
   note?: string;
+  /** How many characters of that were too many to keep. */
+  noteMore?: number;
+  /** Absent on a record of a version that did not keep it, and on one from the state. */
+  asked?: AskedJob;
+  steps?: JobStep[];
   commit?: string;
   /** The merge on the project's branch. */
   landed?: string;
@@ -553,6 +549,8 @@ export type IterateEvent =
   | { type: 'sent'; gen: number; at?: number; clear?: true }
   | { type: 'next'; gen: number }
   | { type: 'prepared'; gen: number; base: string }
+  /** Job `n` is being put on the latest commit: the one on hand, or without a `gen` one the person took. */
+  | { type: 'merging'; n: number; gen?: number }
   | { type: 'merged'; n: number; gen?: number; result: MergeResult }
   | { type: 'trouble'; gen: number; note: string; limit?: boolean; clear?: true }
   | { type: 'problem'; why: 'foreign' | 'agent' | 'topic'; note?: string }
@@ -574,7 +572,7 @@ export type Say =
 
 export interface Reduced {
   it: Iteration;
-  /** For the log, before the state is saved: the same key written twice is one record. */
+  /** For the log, before the state is saved: the same key written twice is one record. One that was in the state is short, and has to be `refilled`. */
   records: IterateRecord[];
   say: Say[];
 }
@@ -635,6 +633,7 @@ const ON: Handlers = {
   accept: (d, ev) => {
     const item = waitingItems(d.it).find((i) => i.n === ev.n);
     if (!item) return;
+    waitOver(item, d.now);
     item.shelf = 'accepted';
     item.accepted = true;
     delete item.note;
@@ -643,6 +642,7 @@ const ON: Handlers = {
     const item = waitingItems(d.it).find((i) => i.n === ev.n);
     if (!item) return;
     said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: item.n } });
+    waitOver(item, d.now);
     unshelve(d, item);
     record(d, item, 'refused', ev.reason);
     finished(d, item, 'refused', ev.reason);
@@ -727,14 +727,24 @@ const ON: Handlers = {
     item.base = ev.base;
     enter(d, 'work', turnFor('worker', item.rework ?? 'opening'));
   },
+  merging: (d, ev) => {
+    const item = mergingNow(d.it, ev) ?? accepted(d.it, ev.n);
+    // Tried again it is still the same one.
+    if (item && openStep(item)?.what !== 'merge') item.steps?.push({ what: 'merge', at: d.now });
+  },
   merged: (d, ev) => {
-    const item = d.it.item;
-    if (item?.n === ev.n && d.it.phase === 'merge' && ev.gen === d.it.gen) return mergedNow(d, item, ev.result);
-    const shelved = d.it.shelf.find((i) => i.n === ev.n && i.shelf === 'accepted');
+    const item = mergingNow(d.it, ev);
+    if (item) return mergedNow(d, item, ev.result);
+    const shelved = accepted(d.it, ev.n);
     if (shelved) return mergedLater(d, shelved, ev.result);
     // Called off in the moment between the push and its answer: it is in all the same, and the log has to say so.
     const rec = d.it.recent.find((r) => r.key === String(ev.n));
     if (ev.result.kind !== 'landed' || !rec || rec.outcome === 'landed') return;
+    const merge = rec.steps?.at(-1);
+    if (merge?.what === 'merge' && merge.bad === 'cut') {
+      delete merge.bad;
+      merge.end = d.now;
+    }
     log(d, { ...rec, at: d.now, outcome: 'landed', landed: ev.result.sha });
     const card = d.it.over?.find((o) => o.n === ev.n);
     if (card) Object.assign(card, { outcome: 'landed', at: d.now });
@@ -1092,7 +1102,7 @@ function picked(d: Draft, result: NonNullable<Iteration['round']['result']>, pag
     const wait = ITERATE.noneMs[Math.min(it.nones, ITERATE.noneMs.length - 1)]!;
     it.nones += 1;
     it.rest = { until: d.now + wait, why: 'none', at: d.now };
-    log(d, { key: `r${it.round.n}`, at: d.now, outcome: 'none', title: titleOf(result.looked), note: clip(result.looked, ITERATE.noteChars), picked: takePicking(d) });
+    log(d, { key: `r${it.round.n}`, at: d.now, outcome: 'none', title: titleOf(result.looked), ...kept('note', result.looked), picked: takePicking(d) });
   }
   if (paged) enter(d, 'rest');
   else enter(d, 'wrap', pageTurn(unsaved));
@@ -1133,7 +1143,7 @@ function reviewerEnded(d: Draft, ev: Ended, turn: IterateTurn, item: IterateItem
   if (v.verdict === 'drop') return drop(d, 'rejected', v.reason);
   if (v.verdict === 'redo') return sendBack(d, item, 'redo', v.reason);
   if (v.evidence.length > 0) {
-    stepOver(item, at);
+    stepOver(item, at, undefined, v.reason);
     return enter(d, 'merge');
   }
   delete item.verdict;
@@ -1198,7 +1208,7 @@ function giveUp(d: Draft, note: string): void {
   it.troubles += 1;
   // No job to say it of, and a pause that comes of this has to say what was wrong.
   const key = `r${it.round.n}`;
-  if (!it.recent.some((r) => r.key === key)) log(d, { key, at: d.now, outcome: 'trouble', title: titleOf(note), note: clip(note, ITERATE.noteChars), picked: takePicking(d) });
+  if (!it.recent.some((r) => r.key === key)) log(d, { key, at: d.now, outcome: 'trouble', title: titleOf(note), ...kept('note', note), picked: takePicking(d) });
   it.rest = { until: d.now + ITERATE.troubleRestMs, why: 'trouble', at: d.now };
   enter(d, 'rest');
 }
@@ -1227,15 +1237,13 @@ function fruitless(d: Draft): void {
   if (wait) it.rest = { until: d.now + wait, why: 'fruitless', at: d.now };
 }
 
-function closeItem(d: Draft, item: IterateItem, outcome: Outcome, note?: string): void {
-  record(d, item, outcome, note);
+function closeItem(d: Draft, item: IterateItem, outcome: Outcome, note?: string, landed?: string): void {
+  if (outcome === 'waiting') item.steps?.push({ what: 'wait', at: d.now });
+  else stepOver(item, d.now, 'cut');
+  record(d, item, outcome, note, landed);
   delete d.it.item;
-  if (outcome === 'waiting') {
-    if (item.fixed) leaveJob(d, item);
-    return;
-  }
-  stepOver(item, d.now, 'cut');
-  finished(d, item, outcome, note);
+  if (outcome !== 'waiting') finished(d, item, outcome, note);
+  else if (item.fixed) leaveJob(d, item);
 }
 
 /** A job that nothing more happens to: its topics go, and its card says how it ended. */
@@ -1243,7 +1251,7 @@ function finished(d: Draft, item: IterateItem, outcome: Outcome, note?: string):
   const { it } = d;
   leaveJob(d, item);
   if (!item.steps) return;
-  const steps = item.steps.map(({ spent: _spent, ...step }) => step);
+  const steps = item.steps.map(({ spent: _spent, whyMore: _more, why, ...step }) => ({ ...step, ...(why ? { why: clip(why, ITERATE.stepChars) } : {}) }));
   const card: OverJob = { n: item.n, title: item.title, outcome, ...(note ? { note: clip(note, ITERATE.stepChars) } : {}), at: d.now, topics: topicIds(item), steps };
   it.over = [...(it.over ?? []), card].slice(-ITERATE.over);
 }
@@ -1342,8 +1350,7 @@ function pickedNothing(d: Draft): void {
 
 /** What a record says of it. */
 function spentOn(item: IterateItem): JobSpent {
-  const steps = (item.steps ?? []).flatMap(({ what, spent }): SpentStep[] => (what === 'merge' ? [] : [{ what, ...(spent ? { spent } : {}) }]));
-  return { ...(item.picked ? { picked: item.picked } : {}), ...(steps.length ? { steps } : {}) };
+  return { ...(item.picked ? { picked: item.picked } : {}), ...(item.steps?.length ? { steps: item.steps } : {}) };
 }
 
 /** The topic a role works in now, once it is open; none for the other two between jobs. */
@@ -1357,7 +1364,7 @@ export function topicIds(item: Pick<IterateItem, 'topics'>): JobTopics {
   return { ...(worker?.thread ? { worker: worker.thread } : {}), ...(reviewer?.thread ? { reviewer: reviewer.thread } : {}) };
 }
 
-// ── What its card tells of it ──
+// ── What its card and its record tell of it ──
 
 function openStep(item: IterateItem | undefined): JobStep | undefined {
   const last = item?.steps?.at(-1);
@@ -1366,12 +1373,19 @@ function openStep(item: IterateItem | undefined): JobStep | undefined {
 
 function stepOver(item: IterateItem, end: number, bad?: JobStep['bad'], why?: string): void {
   const step = openStep(item);
-  if (step) Object.assign(step, { end, ...(bad ? { bad } : {}), ...(why ? { why: clip(why, ITERATE.stepChars) } : {}) });
+  if (step) Object.assign(step, { end, ...(bad ? { bad } : {}), ...kept('why', why) });
 }
 
-/** A job that passed its check and could not be put on the latest commit. */
-function mergeFailed(d: Draft, item: IterateItem, bad: 'conflict' | 'broken', why: string): void {
-  item.steps?.push({ what: 'merge', end: d.now, bad, why: clip(why, ITERATE.stepChars) });
+/** Also of one that nobody said the beginning of, as in a gateway before this. */
+function mergeOver(d: Draft, item: IterateItem, bad?: JobStep['bad'], why?: string): void {
+  if (openStep(item)?.what !== 'merge') item.steps?.push({ what: 'merge' });
+  stepOver(item, d.now, bad, why);
+}
+
+/** The person decided. A job shelved by an older version has only the time it was done. */
+function waitOver(item: IterateItem, now: number): void {
+  if (openStep(item)?.what === 'wait') stepOver(item, now);
+  else if (item.doneAt !== undefined && !item.steps?.some((s) => s.what === 'wait')) item.steps?.push({ what: 'wait', at: item.doneAt, end: now });
 }
 
 /**
@@ -1406,24 +1420,32 @@ function wrap(d: Draft, item: IterateItem): void {
   enter(d, 'wrap', turnFor('main', 'result'));
 }
 
+/** The job on hand, when it is the one this is about and still at that. */
+function mergingNow(it: Iteration, ev: { n: number; gen?: number }): IterateItem | undefined {
+  return it.item?.n === ev.n && it.phase === 'merge' && ev.gen === it.gen ? it.item : undefined;
+}
+
+const accepted = (it: Iteration, n: number): IterateItem | undefined => it.shelf.find((i) => i.n === n && i.shelf === 'accepted');
+
 function mergedNow(d: Draft, item: IterateItem, r: MergeResult): void {
   switch (r.kind) {
     case 'landed':
+      mergeOver(d, item);
       if (r.old?.length) item.oldFailures = r.old;
       d.it.troubles = 0;
       delete d.it.fruitless;
-      closeItem(d, item, 'landed');
-      landed(d, item, r.sha);
+      d.it.mainSha = r.sha;
+      closeItem(d, item, 'landed', undefined, r.sha);
       return wrap(d, item);
     case 'ready':
+      mergeOver(d, item);
+      if (r.old?.length) item.oldFailures = r.old;
+      return shelve(d, item, 'waiting');
     case 'blocked':
-      if (r.kind === 'ready' && r.old?.length) item.oldFailures = r.old;
-      d.it.troubles = 0;
-      delete d.it.fruitless;
-      shelve(d, item, r.kind === 'ready' ? 'waiting' : 'blocked', r.kind === 'blocked' ? r.note : undefined);
-      return wrap(d, item);
+      mergeOver(d, item, r.kind, r.note);
+      return shelve(d, item, r.kind, r.note);
     case 'conflict':
-      mergeFailed(d, item, r.kind, r.files.join(', '));
+      mergeOver(d, item, r.kind, r.files.join(', '));
       if (item.conflicts >= ITERATE.conflicts) return drop(d, 'conflict', r.files.join(', '));
       item.conflicts += 1;
       item.base = r.main;
@@ -1431,11 +1453,12 @@ function mergedNow(d: Draft, item: IterateItem, r: MergeResult): void {
       item.steps?.push({ what: 'work' });
       return enter(d, 'work', turnFor('worker', 'conflict'));
     case 'broken':
-      mergeFailed(d, item, r.kind, r.output);
+      mergeOver(d, item, r.kind, r.output);
       item.base = r.main;
       return sendBack(d, item, 'broken', r.output);
     case 'moved': {
-      const passed = item.steps?.at(-1);
+      mergeOver(d, item, 'moved');
+      const passed = item.steps?.filter((s) => s.what === 'check').at(-1);
       if (passed) passed.bad = 'moved';
       return checkAgain(d, item, r.head, r.files);
     }
@@ -1450,15 +1473,20 @@ function mergedNow(d: Draft, item: IterateItem, r: MergeResult): void {
 function mergedLater(d: Draft, item: IterateItem, r: MergeResult): void {
   switch (r.kind) {
     case 'landed':
+      mergeOver(d, item);
       unshelve(d, item);
-      record(d, item, 'landed');
-      finished(d, item, 'landed');
-      return landed(d, item, r.sha);
+      d.it.mainSha = r.sha;
+      record(d, item, 'landed', undefined, r.sha);
+      return finished(d, item, 'landed');
     case 'ready':
     case 'moved':
+      mergeOver(d, item, r.kind === 'moved' ? r.kind : undefined);
+      item.steps?.push({ what: 'wait', at: d.now });
       item.shelf = 'waiting';
       return;
     case 'blocked':
+      mergeOver(d, item, r.kind, r.note);
+      item.steps?.push({ what: 'wait', at: d.now });
       item.shelf = 'blocked';
       item.note = clip(r.note, ITERATE.noteChars);
       return;
@@ -1466,7 +1494,7 @@ function mergedLater(d: Draft, item: IterateItem, r: MergeResult): void {
     case 'broken':
       item.shelf = 'rework';
       item.rework = r.kind;
-      mergeFailed(d, item, r.kind, r.kind === 'conflict' ? r.files.join(', ') : r.output);
+      mergeOver(d, item, r.kind, r.kind === 'conflict' ? r.files.join(', ') : r.output);
       item.note = clip(r.kind === 'conflict' ? r.files.join(', ') : r.output, ITERATE.noteChars);
       return;
     default: {
@@ -1477,27 +1505,33 @@ function mergedLater(d: Draft, item: IterateItem, r: MergeResult): void {
 }
 
 function shelve(d: Draft, item: IterateItem, state: ShelfState, note?: string): void {
+  d.it.troubles = 0;
+  delete d.it.fruitless;
   item.shelf = state;
   item.doneAt = d.now;
   if (note) item.note = clip(note, ITERATE.noteChars);
   else delete item.note;
   closeItem(d, item, 'waiting', note);
   d.it.shelf.push(item);
+  wrap(d, item);
 }
 
 function unshelve(d: Draft, item: IterateItem): void {
   d.it.shelf = d.it.shelf.filter((i) => i.n !== item.n);
 }
 
-function record(d: Draft, item: IterateItem, outcome: Outcome, note?: string): void {
+function record(d: Draft, item: IterateItem, outcome: Outcome, note?: string, landed?: string): void {
   const topics = topicIds(item);
+  const { what, evidence, done, verify, added } = item;
   log(d, {
     key: String(item.n),
     at: d.now,
     outcome,
     title: item.title,
-    ...(note ? { note: clip(note, ITERATE.noteChars) } : {}),
+    ...kept('note', note),
+    asked: { what, evidence, done, verify, ...(added ? { added } : {}) },
     ...(item.commit ? { commit: item.commit } : {}),
+    ...(landed ? { landed } : {}),
     ...(item.sentBack ? { sentBack: item.sentBack } : {}),
     ...(item.verdict?.evidence.length ? { evidence: item.verdict.evidence } : {}),
     ...(topics.worker || topics.reviewer ? { topics } : {}),
@@ -1505,15 +1539,9 @@ function record(d: Draft, item: IterateItem, outcome: Outcome, note?: string): v
   });
 }
 
-function landed(d: Draft, item: IterateItem, sha: string): void {
-  d.it.mainSha = sha;
-  const rec = d.records.find((r) => r.key === String(item.n));
-  if (rec) rec.landed = sha;
-}
-
 function log(d: Draft, rec: IterateRecord): void {
   d.records = [...d.records.filter((r) => r.key !== rec.key), rec];
-  d.it.recent = [...d.it.recent.filter((r) => r.key !== rec.key), rec].slice(-ITERATE.records);
+  d.it.recent = [...d.it.recent.filter((r) => r.key !== rec.key), briefOf(rec)].slice(-ITERATE.records);
 }
 
 // ───────────────────────────── what is due ─────────────────────────────
@@ -2145,7 +2173,7 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
 }
 
 /** `item.added` for the checker, who would send it back as unasked for, and for a worker that has not seen the conversation. */
-function added(item: IterateItem, t: Say1, level: number): string {
+function added(item: Pick<IterateItem, 'added'>, t: Say1, level: number): string {
   return item.added ? section(t('worker.added'), item.added.map((text) => `- ${text.replace(/\n/g, '\n  ')}`).join('\n'), level) : '';
 }
 
@@ -2222,7 +2250,7 @@ export function recordsText(records: readonly IterateRecord[], o: { branch: stri
 /** `iterate records 12`: everything there is about one. */
 export function recordText(r: IterateRecord, o: { branch: string; locale: Locale; tz: string; evidenceDir: string; reason?: string }): string {
   const t: Say1 = (key, params) => tIterate(o.locale, key, { main: o.branch, ...params });
-  const reason = r.note ?? o.reason ?? '';
+  const { reason, from } = reasonOf(r, o.reason);
   const facts = [
     t('record.outcome', { outcome: t(`outcome.${r.outcome}`) }),
     t('record.at', { at: `${formatInZone(r.at, o.tz)} (${o.tz})` }),
@@ -2232,7 +2260,34 @@ export function recordText(r: IterateRecord, o: { branch: string; locale: Locale
     jobUsageText(r, o.locale, r.key.startsWith('r')),
     r.evidence?.length ? `${t('record.evidence', { dir: o.evidenceDir })}\n${r.evidence.map((e) => `- ${e.file} (${e.size} B)`).join('\n')}` : '',
   ];
-  return joined([`${nameOf(r)} ${r.title}`, facts.filter(Boolean).join('\n'), reason ? `${t('record.reason')}\n${reason}` : '']);
+  return joined([
+    `${nameOf(r)} ${r.title}`,
+    facts.filter(Boolean).join('\n'),
+    r.asked ? askedText(r.asked, t) : '',
+    stepsText(r.steps ?? [], { ...o, but: from }),
+    reason ? `${t('record.reason')}\n${withMore(reason, r.noteMore, t)}` : '',
+  ]);
+}
+
+/**
+ * Why a job is where it is, for the end of its record, and the step whose words these are: the last check
+ * of one that passed it. Nothing where the last step went wrong for that very reason, which stands there.
+ */
+function reasonOf(r: IterateRecord, given = ''): { reason: string; from?: JobStep } {
+  const last = r.steps?.filter((s) => s.why).at(-1);
+  if (r.note !== undefined) return { reason: last?.bad && last.why === r.note ? '' : r.note };
+  const passed = r.outcome === 'landed' || r.outcome === 'waiting';
+  return passed && last?.why && !last.bad ? { reason: last.why, from: last } : { reason: given };
+}
+
+function askedText(asked: AskedJob, t: Say1): string {
+  return joined([
+    `# ${t('record.asked')}\n${section(t('worker.what'), asked.what, 2)}`,
+    section(t('worker.evidence'), asked.evidence, 2),
+    section(t('worker.done'), asked.done, 2),
+    section(t('record.verify'), asked.verify, 2),
+    added(asked, t, 2),
+  ]);
 }
 
 /** Newest last, as many of the newest as fit. */
@@ -2301,10 +2356,6 @@ function joined(parts: readonly string[]): string {
 
 function oneLine(text: string, max: number): string {
   return clip(text.replace(/\s+/g, ' ').trim(), max);
-}
-
-function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 const TITLE_CHARS = 60;

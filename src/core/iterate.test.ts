@@ -803,7 +803,7 @@ describe('the topics of a job', () => {
       const loop = opened(running().send(MAIN).picks(), 1).prepared().commits().judged('pass').merged({ kind: 'ready' });
       return loop.send({ type: 'accept', n: 1 }).send({ type: 'merged', n: 1, result: { kind: 'conflict', main: 'b', files: ['x'] } });
     };
-    expect(accepted().wrapped().it.item).toMatchObject({ n: 1, topics: { worker: at('w1'), reviewer: at('r1') }, steps: [{}, {}, { bad: 'conflict' }, { what: 'work' }] });
+    expect(accepted().wrapped().it.item).toMatchObject({ n: 1, topics: { worker: at('w1'), reviewer: at('r1') }, steps: [{ what: 'work' }, { what: 'check' }, { what: 'merge' }, { what: 'wait' }, { what: 'merge', bad: 'conflict' }, { what: 'work' }] });
     // The main topic was deleted meanwhile: what hung under it is on its way out.
     const loop = accepted().send({ type: 'opened', topics: { main: at('m2') } });
     expect(gone(loop)).toEqual(['r1 reviewer 1', 'w1 worker 1']);

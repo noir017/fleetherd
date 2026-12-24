@@ -862,6 +862,92 @@ describe('`iterate page` and `records`', () => {
   }, LONG);
 });
 
+describe('the whole of a job', () => {
+  const REASON = `the button is cut off\n${'and once more '.repeat(400)}\nthe end of it`;
+  /** The first job is sent back once, and waits for the person. */
+  async function waiting(): Promise<World> {
+    const w = await World.started((n) => ({ [`src/${n}.ts`]: `${w.sent.length}\n` }));
+    w.acts.reviewer = async () => {
+      w.evidence();
+      const first = w.it.item!.checks === 1;
+      await w.handIn('reviewer', ['verdict', first ? 'redo' : 'pass'], first ? REASON : 'it reads well');
+    };
+    const { main } = w.acts;
+    w.acts.main = (turn, n) => (w.it.round.n === 1 ? main(turn, n) : void w.page('done\n'));
+    await w.until(() => w.it.shelf.length === 1 && w.it.phase !== 'wrap', 'the job done');
+    return w;
+  }
+  const file = (w: World, name: string): string => fs.readFileSync(path.join(w.root, 'config', 'iterate', name), 'utf8');
+
+  it('is on record once the person took it: what was asked, each step from when to when, and why it was sent back', async () => {
+    const w = await waiting();
+    const since = w.it.shelf[0]!.doneAt!;
+    await w.pass(3 * 60 * 60_000);
+    const taken = w.now;
+    await w.op({ op: 'accept', items: [1] });
+    await w.until(() => w.landed(1), 'the job in');
+    w.boot();
+    const { text } = await w.run('elsewhere', { kind: 'iterate-records', id: w.id, job: '1' });
+    for (const part of ['Say what the app is', 'README.md:1 only names it', 'README says what it does', 'read it as a newcomer']) expect(text).toContain(part);
+    expect(text).toContain('✗ sent back:\n  the button is cut off');
+    expect(text).toContain('  the end of it');
+    expect(text).toMatch(/\n- Waiting for the person \(2026-01-05 \S+ – \S+, 3 h \d+ min\)\n- Merge \(/);
+    const whole = w.panel.record(w.id, '1')!;
+    expect(whole.steps!.map((s) => [s.what, s.bad])).toEqual([['work', undefined], ['check', 'redo'], ['work', undefined], ['check', undefined], ['merge', undefined], ['wait', undefined], ['merge', undefined]]);
+    for (const s of whole.steps!) expect(s.end! - s.at!, s.what).toBeGreaterThanOrEqual(0);
+    expect(whole.steps![5]).toEqual({ what: 'wait', at: since, end: taken });
+  }, LONG);
+
+  it('is in the log alone: neither in the state nor on a page of records, and the page can ask for one', async () => {
+    const w = await waiting();
+    await w.op({ op: 'accept', items: [1] });
+    await w.until(() => w.landed(1), 'the job in');
+    expect(file(w, `${w.id}/log.jsonl`)).toContain('the end of it');
+    expect(file(w, `${w.id}.json`)).not.toMatch(/the end of it|read it as a newcomer/);
+    const sent = JSON.stringify([w.panel.records(w.id), (await w.panel.detail(w.id))!.recent]);
+    expect(sent).not.toMatch(/the end of it|read it as a newcomer/);
+    expect(w.panel.records(w.id).records[0]).toMatchObject({ key: '1', outcome: 'landed', steps: [{ what: 'work' }, { bad: 'redo' }, {}, {}, {}, {}, {}] });
+    expect(w.panel.record(w.id, '1')).toMatchObject({ key: '1', outcome: 'landed', landed: git(w.bare, 'rev-parse', 'main'), asked: { verify: 'read it as a newcomer' }, steps: [{}, { why: REASON }, {}, {}, {}, {}, {}] });
+    expect([w.panel.record(w.id, '9'), w.panel.record('zzzzzz', '1')]).toEqual([undefined, undefined]);
+    expect(buildIteratePanel(w.service, 'elsewhere').record(w.id, '1')).toBeUndefined();
+  }, LONG);
+
+  it('ends the merge it was called off in', async () => {
+    const w = await World.started(DOCS, { settings: { checks: ['check'] } });
+    let runs = 0;
+    w.command = async (_c, signal) => {
+      runs++;
+      await new Promise<void>((r) => signal.addEventListener('abort', () => r()));
+      return 1;
+    };
+    await w.until(() => runs === 1, 'the check');
+    w.now += 90_000;
+    await w.op({ op: 'skip', reason: 'not this one' });
+    const { steps } = w.panel.record(w.id, '1')!;
+    expect(steps!.at(-1)).toMatchObject({ what: 'merge', bad: 'cut', end: w.now });
+    expect(steps!.at(-1)!.end! - steps!.at(-1)!.at!).toBeGreaterThanOrEqual(90_000);
+  }, LONG);
+
+  it('is not shown to the agent doing the job, whose check goes by what is in there', async () => {
+    const w = await waiting();
+    // It collides once it is taken, and goes back to its worker with its record already written.
+    w.push({ 'src/1.ts': 'theirs\n' }, 'theirs');
+    const held = gate();
+    w.acts.worker = () => held.wait;
+    await w.op({ op: 'accept', items: [1] });
+    await w.until(() => w.it.phase === 'work' && w.it.item?.n === 1 && w.running.size > 0, 'the worker at it again');
+    const { id } = w;
+    expect((await w.run('reviewer', { kind: 'iterate-records', job: '1' })).text).toContain('read it as a newcomer');
+    for (const action of [{ kind: 'iterate-records' }, { kind: 'iterate-records', id }, { kind: 'iterate-records', job: '1' }, { kind: 'iterate-records', id, job: '1' }, { kind: 'iterate-records', id, all: true }] as const) {
+      await expect(w.run('worker', action)).rejects.toThrow(/not shown to the agent doing the job/);
+    }
+    for (const action of [{ kind: 'iterate-show' }, { kind: 'iterate-show', id }, { kind: 'iterate-list' }] as const) {
+      expect(JSON.stringify(await w.run('worker', action))).not.toContain('read it as a newcomer');
+    }
+    held.open();
+  }, LONG);
+});
+
 describe('what the agents use', () => {
   /** Each says at the end of a turn what it used: so many tokens, and what its conversation has cost by then, but for the worker's. */
   function reporting(w: World): void {

@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format is based on
   The numbers are what each agent reports: `-` where it reports none, "at least" where some turn is missing. Jobs
   from before this version have none. A gateway that is rolled back does not load an iteration this version has
   written; the files stay as they are for the next update.
+- **The record of a job keeps what was asked, how long each step took and every reason it was sent back for.**
+  Once you had taken a job, `fleetherd iterate records <id> 12` could no longer say what exactly it had been
+  about, nor why it had been sent back. It now has the four parts of the job word for word, each piece of work,
+  check and merge from when to when, the one it was called off in included, every reason whole, and how long the
+  job waited for you. Records of older versions are shown as before, without these.
 
 ### Fixed
 

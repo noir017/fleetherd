@@ -168,7 +168,24 @@ An agent anywhere on the gateway can look too, with `fleetherd iterate list`, `i
 `iterate page <id>` for the status page and `iterate records <id>` for the jobs so far
 (`iterate records <id> 12` tells everything about job 12). Only the worker does not get to see its own
 iteration's direction, status page and records: you may have written there what only the reviewer is to
-go by. That keeps it from coming across them; it is no lock, because the files are on the same machine.
+go by, and a record says how the job is checked. That keeps it from coming across them; it is no lock,
+because the files are on the same machine.
+
+### What stays on record
+
+`fleetherd iterate records <id> 12` still has all of job 12 when it is long over:
+
+- **What was asked**, word for word: what to do, the evidence, when it is right and how to check it, and
+  what you told the worker while it was at it.
+- **Every step**, from when to when: each piece of work, check and merge, a rework and a second check by
+  themselves. A step the job was called off in ends when you called it off.
+- **Every reason it was sent back for**, whole, not only the last one. A text of more than 20,000
+  characters is cut, and says how much is missing.
+- **How long it waited for you**, from when it was done until you took or declined it.
+- How it ended, its commits, the evidence, and [what it used](#what-it-uses).
+
+The **Records** page has one short entry for each. Jobs done with 3.113.0 or before have less, and what
+they do not have is left out.
 
 ### What it uses
 

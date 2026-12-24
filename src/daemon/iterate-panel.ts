@@ -4,6 +4,7 @@ import path from 'node:path';
 import { agentCatalog, agentGroups } from '../core/agent-menu.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
+import { briefOf } from '../core/iterate-record.js';
 import {
   DEFAULT_ITERATE_SETTINGS,
   ITERATE,
@@ -116,8 +117,9 @@ export function buildIteratePanel(service: IterateService, platform: string): It
     records: (id, before) => {
       const all = mine(id) ? [...service.deps.store.records(id)].reverse() : [];
       const from = before === undefined ? 0 : all.findIndex((r) => r.key === before) + 1;
-      return { records: all.slice(from, from + RECORDS_PAGE), more: all.length > from + RECORDS_PAGE };
+      return { records: all.slice(from, from + RECORDS_PAGE).map(briefOf), more: all.length > from + RECORDS_PAGE };
     },
+    record: (id, key) => (mine(id) ? service.deps.store.record(id, key) : undefined),
     evidence: async (id, file) => {
       if (!mine(id) || !/^\d+\/\d+\/[\w.-]+$/.test(file) || file.includes('..')) return undefined;
       const at = path.join(service.deps.store.dirOf(id), 'evidence', file);

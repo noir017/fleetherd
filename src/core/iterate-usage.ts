@@ -38,9 +38,10 @@ export interface MeteredSession {
   unsure?: true;
 }
 
-/** What one step of a job came to. Only an agent uses anything, so a merge is none of these. */
+/** One step of a job. Only an agent uses anything, so a merge and a wait have no `spent`. */
 export interface SpentStep {
-  what: 'work' | 'check';
+  what: 'work' | 'check' | 'merge' | 'wait';
+  /** What its agent used in it so far. */
   spent?: Tally;
 }
 
@@ -153,10 +154,21 @@ export function tallyText(tally: Tally, locale: Locale, o: { missed?: boolean; p
 
 const ROLE_OF = { work: 'worker', check: 'reviewer' } as const;
 
+type AgentStep = SpentStep & { what: keyof typeof ROLE_OF };
+const byAgent = (s: SpentStep): s is AgentStep => s.what === 'work' || s.what === 'check';
+
+/** What a step is called, going by whether there was one like it before. */
+export function stepKey(steps: readonly SpentStep[], i: number): IterateMessageKey {
+  const { what } = steps[i]!;
+  if (what === 'merge' || what === 'wait') return `job.${what}`;
+  return steps.findIndex((s) => s.what === what) < i ? `job.${what}Again` : `job.${what}`;
+}
+
 /** What a job took, whole, by role and by step; one line for a round that found none, and `-` for one nobody counted. */
 export function jobUsageText(job: JobSpent, locale: Locale, ofRound: boolean): string {
   const t = sayer(locale);
-  const { picked, steps = [] } = job;
+  const { picked } = job;
+  const steps = (job.steps ?? []).filter(byAgent);
   const spent = steps.map((s) => s.spent);
   if (!picked && !spent.some(Boolean)) return t('used.job', { used: '-' });
   const missed = !ofRound && !picked;
@@ -165,9 +177,8 @@ export function jobUsageText(job: JobSpent, locale: Locale, ofRound: boolean): s
   const all = t('used.job', { used: tallyText(addUp([picked, ...spent]), locale, { missed, parts: true }) });
   if (ofRound) return all;
   const line = (name: string, tally: Tally | undefined, before = false): string => `- ${name}: ${tally?.turns ? tallyText(tally, locale, { missed: before }) : '-'}`;
-  const role = (what: SpentStep['what']): string =>
+  const role = (what: AgentStep['what']): string =>
     line(t(`role.${ROLE_OF[what]}`), addUp(steps.map((s) => (s.what === what ? s.spent : undefined))), steps.some((s, i) => s.what === what && i <= from));
-  const nameOf = (s: SpentStep, i: number): string => t(steps.findIndex((x) => x.what === s.what) < i ? `job.${s.what}Again` : `job.${s.what}`);
   return [
     all,
     t('used.byRole'),
@@ -176,7 +187,7 @@ export function jobUsageText(job: JobSpent, locale: Locale, ofRound: boolean): s
     role('check'),
     t('used.byStep'),
     line(t('used.pick'), picked),
-    ...steps.map((s, i) => line(nameOf(s, i), s.spent, i <= from)),
+    ...steps.map((s, i) => line(t(stepKey(steps, i)), s.spent, i <= from)),
   ].join('\n');
 }
 

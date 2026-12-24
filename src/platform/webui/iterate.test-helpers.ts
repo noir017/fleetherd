@@ -293,6 +293,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       const from = before === undefined ? 0 : list.findIndex((r) => r.key === before) + 1;
       return { records: list.slice(from, from + RECORDS_PAGE), more: list.length > from + RECORDS_PAGE };
     },
+    record: (id, key) => older.get(id)?.find((r) => r.key === key),
     async evidence(id, file) {
       const known =
         all.has(id) &&

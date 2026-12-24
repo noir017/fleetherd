@@ -781,7 +781,8 @@ export class IterateService {
 
   /**
    * One iteration, or a part of it. The agent doing the job is not shown the direction, the status
-   * page or the records of its own: the person may have written there what only its check goes by.
+   * page or the records of its own: the person may have written there what only its check goes by, and a
+   * record says how its job is checked, also while a worker has one back that collided later.
    * That keeps it from coming across them and stops nobody, since it can read the same files.
    */
   private async look(
@@ -870,6 +871,7 @@ export class IterateService {
 
   private async merge(it: Iteration, gen: number, signal: AbortSignal): Promise<void> {
     this.mainIdle(it.id);
+    this.dispatch(it.id, { type: 'merging', n: it.item!.n, gen });
     const result = await this.mergeItem(it, it.item!, true, signal, () => this.deps.store.get(it.id)?.gen === gen);
     this.dispatch(it.id, { type: 'merged', n: it.item!.n, gen, result });
   }
@@ -1001,6 +1003,7 @@ export class IterateService {
     try {
       const result = await this.inCopies(id, undefined, (signal) => {
         this.mainIdle(id);
+        this.dispatch(id, { type: 'merging', n: item.n });
         return this.mergeItem(it, item, false, signal, still);
       });
       this.landTries.delete(id);

@@ -1517,7 +1517,9 @@ built, never stored). There is no event of its own: `panel.onChange` announces t
 already have versions, deltas and a resumed stream. The main topic's mark carries the whole
 `IteratePanelRow`; the list and the page read `/api/iterate*` again when that row changes
 (`IterateStore.follow`), and the open page asks every 10 seconds for the two things no row tells: a
-job on its way in, and the status page.
+job on its way in, and the status page. `/api/iterate/records` is a page of short records;
+`/api/iterate/record?id=&key=` is one of them whole, with what was asked and every reason, which is too
+long to send for all of them.
 
 **A job's card in the main topic is one message under a name** (`SendOptions.card`, kept on
 `WebMessage.card`): sent again under it, `room.ts` edits the one that stands, or posts anew where it is

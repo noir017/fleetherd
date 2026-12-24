@@ -968,8 +968,13 @@ with what this agent last saw (`core/iterate.ts` `knownPage`), so what the perso
 noticed like what they save between that look and the write. The agent never handles a version. What a block
 could not save is asked for again in the next message, before a clearing too: the agent was not there to
 read the refusal. The file is not hidden from an agent that writes it itself, and a turn that ends with it
-changed counts as having written it. The records are only in the gateway's log (`log.jsonl`), and
-`iterate records` reads them from there.
+changed counts as having written it.
+
+**The records are only in the gateway's log** (`log.jsonl`), and `iterate records` reads them from there. What was
+asked and why each step went wrong are nowhere else once a job is over: the state and the pages of
+`/api/iterate/records` have the short form, and `IteratePanel.record` gives one whole
+([`core/iterate-record.ts`](../core/README.md#iteratets)). A record written again from the state is filled up
+from the line before in `IterateStore.append`, the one place that writes the log.
 
 **What the agents use** goes to the state and the log as each turn ends (`used`), by the conversation it was in
 and not by what is due: the turn that was stopped with a job tells of it when the job's record is already
@@ -982,7 +987,8 @@ there, whose topics are opened without the card. Whatever those propose waits on
 job a topic was for, and no reverse
 command creates, starts, resumes, accepts or deletes one. The status page is written by its own main agent
 alone. The worker is not shown the direction, the page or the records (`look`): that spares it what the
-person wrote there for the check, and stops nobody, since the files are its own user's.
+person wrote there for the check, and how the job is checked, which its record has. It stops nobody, since
+the files are its own user's.
 
 `iterate-service.test.ts` runs the loop against real repositories with scripted agents, and takes the
 gateway away in every phase. `iterate.integration.test.ts` does the copies through the real helper.

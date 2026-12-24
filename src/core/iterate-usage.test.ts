@@ -159,12 +159,14 @@ describe('whose turn it is', () => {
     const l = whole();
     const rec = l.rec('1');
     expect(rec).toMatchObject({ outcome: 'waiting', picked: { turns: 2, agents: 1, tokens: { total: 150 }, cost: { USD: 1.5 } } });
-    expect(rec.steps).toEqual([
+    expect(rec.steps!.map(({ what, spent }) => ({ what, spent }))).toEqual([
       { what: 'work', spent: { turns: 1, agents: 3, tokens: tokens(1000), costShort: true } },
       { what: 'check', spent: { turns: 1, agents: 1, tokens: tokens(300), cost: { USD: 0.75 } } },
       // The same conversation again: no other agent.
       { what: 'work', spent: { turns: 1, agents: 0, tokens: tokens(400), costShort: true } },
       { what: 'check', spent: { turns: 1, agents: 1, tokens: tokens(200), cost: { USD: 0.25 } } },
+      { what: 'merge' },
+      { what: 'wait' },
     ]);
     // Telling the main agent of it is no job's.
     l.turn('main', again('M1', 70, 1.75));
@@ -179,9 +181,11 @@ describe('whose turn it is', () => {
     l.picks(first('M2', 10, 0.1), { kind: 'none', looked: 'nothing' }).send({ type: 'go' });
     expect(l.it.item).toMatchObject({ n: 1, picked: { turns: 2 } });
     l.works(first('W2', 5), 'c3');
-    expect(l.rec('1').steps).toHaveLength(4);
+    const waited = ['work', 'check', 'work', 'check', 'merge', 'wait'];
+    expect(l.rec('1').steps!.map((s) => s.what)).toEqual(waited);
     l.judged(first('R3', 6, 0.5), 'pass').merged().send({ type: 'accept', n: 1 }, { type: 'merged', n: 1, result: { kind: 'landed', sha: 'mm2' } });
-    expect(l.rec('1')).toMatchObject({ outcome: 'landed', landed: 'mm2', steps: [{}, {}, {}, {}, { what: 'work', spent: { agents: 1, tokens: { total: 5 } } }, { what: 'check', spent: { cost: { USD: 0.5 } } }] });
+    const more = [{ what: 'merge', bad: 'conflict' }, { what: 'work', spent: { agents: 1, tokens: { total: 5 } } }, { what: 'check', spent: { cost: { USD: 0.5 } } }, { what: 'merge' }, { what: 'wait' }, { what: 'merge' }];
+    expect(l.rec('1')).toMatchObject({ outcome: 'landed', landed: 'mm2', steps: [...waited.map((what) => ({ what })), ...more] });
     l.addsUp();
   });
 

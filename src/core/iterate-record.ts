@@ -1,0 +1,131 @@
+import type { Locale } from './i18n/index.js';
+import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { stepKey, type SpentStep } from './iterate-usage.js';
+import { formatInZone } from './schedule.js';
+
+/**
+ * What stays on record of a job: what was asked, word for word, and each step with its times and the
+ * whole of what was said of it. That is long, so only the log has it. The state keeps the latest
+ * records without (`briefOf`); one that is written again from there gets it back from the line
+ * before (`refilled`).
+ */
+
+/** Past this a text on record is cut, which its `…More` tells of. Whatever is handed in or typed is shorter. */
+const WHOLE_CHARS = 20_000;
+/** How much of a note the state keeps, and the agents are sent. */
+export const NOTE_CHARS = 4_000;
+
+/** The four parts of a job as they were handed in, and what the person told the worker about it since. */
+export interface AskedJob {
+  what: string;
+  evidence: string;
+  done: string;
+  verify: string;
+  added?: string[];
+}
+
+/** One stage of a job, for its card (`iterate-cards.ts`) and its record. `wait` is for the person to take it. */
+export interface JobStep extends SpentStep {
+  /** When its agent was first asked, or it was begun. */
+  at?: number;
+  /** When it was over; absent while it goes on. */
+  end?: number;
+  /** What was wrong with it: absent for one that went well. `cut` is a job that ended in the middle of it. */
+  bad?: 'redo' | 'drop' | 'moved' | 'conflict' | 'broken' | 'blocked' | 'cut';
+  /** What was said of it: why it went wrong, or a passed check's words. The card has its beginning. */
+  why?: string;
+  /** How many characters of that were too many to keep. */
+  whyMore?: number;
+}
+
+/** The part of a record that is not everywhere. */
+interface Told {
+  asked?: AskedJob;
+  note?: string;
+  noteMore?: number;
+  steps?: JobStep[];
+}
+
+export function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** A text for the record under its name there, and how much of it was too much; nothing for an empty one. */
+export function kept<K extends 'why' | 'note'>(name: K, text: string | undefined): { [P in K]?: string } & { [P in `${K}More`]?: number } {
+  const more = (text?.length ?? 0) - WHOLE_CHARS;
+  return { ...(text ? { [name]: text.slice(0, WHOLE_CHARS) } : {}), ...(more > 0 ? { [`${name}More`]: more } : {}) } as ReturnType<typeof kept<K>>;
+}
+
+/** A record without what makes it long. */
+export function briefOf<T extends Told>(rec: T): T {
+  const { asked: _asked, noteMore: _more, ...rest } = rec;
+  return {
+    ...rest,
+    ...(rec.note !== undefined ? { note: clip(rec.note, NOTE_CHARS) } : {}),
+    ...(rec.steps ? { steps: rec.steps.map(({ why: _why, whyMore: _whyMore, ...step }) => step) } : {}),
+  } as T;
+}
+
+/** A record as the log takes it: a short one with what the line before under its key has. Its steps are the same ones. */
+export function refilled<T extends Told>(rec: T, was: T | undefined): T {
+  if (rec.asked || !was?.asked) return rec;
+  const { asked, note, noteMore, steps } = was;
+  return {
+    ...rec,
+    asked,
+    ...(note !== undefined ? { note } : {}),
+    ...(noteMore !== undefined ? { noteMore } : {}),
+    ...(rec.steps ? { steps: rec.steps.map((step, i) => ({ ...step, ...saidOf(steps?.[i]) })) } : {}),
+  };
+}
+
+const saidOf = ({ why, whyMore }: Pick<JobStep, 'why' | 'whyMore'> = {}): Pick<JobStep, 'why' | 'whyMore'> => ({
+  ...(why !== undefined ? { why } : {}),
+  ...(whyMore !== undefined ? { whyMore } : {}),
+});
+
+// ───────────────────────────── as text ─────────────────────────────
+
+type Say = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
+
+const MINUTE = 60_000;
+
+/** `12 min`, `1 h 12 min`. */
+export function minutesText(min: number, t: Say): string {
+  return min < 60 ? t('job.minutes', { m: min }) : t('job.hours', { h: Math.floor(min / 60), m: min % 60 });
+}
+
+function spanText(s: JobStep, tz: string, t: Say): string {
+  const from = s.at === undefined ? undefined : formatInZone(s.at, tz);
+  const to = s.end === undefined ? undefined : formatInZone(s.end, tz);
+  if (from === undefined) return to === undefined ? '' : t('record.until', { at: to });
+  if (to === undefined) return t('record.since', { at: from });
+  const ms = s.end! - s.at!;
+  const time = ms < MINUTE ? t('record.seconds', { s: Math.max(0, Math.min(59, Math.round(ms / 1_000))) }) : minutesText(Math.round(ms / MINUTE), t);
+  const day = from.slice(0, 'YYYY-MM-DD '.length);
+  return t('record.span', { from, to: to.startsWith(day) ? to.slice(day.length) : to, time });
+}
+
+/** A text and, where it was cut, how much is missing. */
+export function withMore(text: string, more: number | undefined, t: Say): string {
+  return more ? `${text}\n${t('record.cut', { n: more.toLocaleString('en-US') })}` : text;
+}
+
+function stepText(steps: readonly JobStep[], i: number, said: boolean, o: { branch: string; tz: string }, t: Say): string {
+  const s = steps[i]!;
+  const what = `${t(stepKey(steps, i))}${spanText(s, o.tz, t)}`;
+  const why = said && s.why ? `\n${withMore(s.why, s.whyMore, t).replace(/^(?=.)/gm, '  ')}` : '';
+  if (s.bad) {
+    const bad = t(s.what === 'merge' && s.bad === 'moved' ? 'record.mergeMoved' : `job.bad.${s.bad}`, { main: o.branch, why: '' }).trim();
+    return t('job.bad', { what, why: why ? bad : bad.replace(/[:：]$/, '') }) + why;
+  }
+  // Only the wait can still be going on in a record, and it neither goes well nor badly.
+  return (s.what === 'wait' ? what : t('job.good', { what, time: '' }).trim()) + why;
+}
+
+/** The steps, one after another, each with why it went wrong; empty for a record that has no times. `but`: words that stand elsewhere. */
+export function stepsText(steps: readonly JobStep[], o: { branch: string; tz: string; locale: Locale; but: JobStep | undefined }): string {
+  if (!steps.some((s) => s.at !== undefined || s.end !== undefined)) return '';
+  const t: Say = (key, params) => tIterate(o.locale, key, params);
+  return [t('record.steps', { tz: o.tz }), ...steps.map((s, i) => `- ${stepText(steps, i, s !== o.but, o, t)}`)].join('\n');
+}

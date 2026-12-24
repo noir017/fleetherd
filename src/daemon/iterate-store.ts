@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { refilled } from '../core/iterate-record.js';
 import { fromFixedTopics, type IterateRecord, type Iteration } from '../core/iterate.js';
 
 /**
@@ -37,19 +38,16 @@ const TallySchema = z
     costShort: z.literal(true).optional(),
   })
   .strict();
-const JobSpentShape = {
-  picked: TallySchema.optional(),
-  steps: z.array(z.object({ what: z.enum(['work', 'check']), spent: TallySchema.optional() }).strict()).optional(),
-};
 const JobPlacesSchema = z.object({ worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict();
 const JobTopicsSchema = z.object({ worker: z.string().optional(), reviewer: z.string().optional() }).strict();
 const StepSchema = z
   .object({
-    what: z.enum(['work', 'check', 'merge']),
+    what: z.enum(['work', 'check', 'merge', 'wait']),
     at: z.number().optional(),
     end: z.number().optional(),
-    bad: z.enum(['redo', 'drop', 'moved', 'conflict', 'broken', 'cut']).optional(),
+    bad: z.enum(['redo', 'drop', 'moved', 'conflict', 'broken', 'blocked', 'cut']).optional(),
     why: z.string().optional(),
+    whyMore: z.number().int().optional(),
     spent: TallySchema.optional(),
   })
   .strict();
@@ -94,12 +92,15 @@ const RecordSchema = z
     outcome: OutcomeSchema,
     title: z.string(),
     note: z.string().optional(),
+    noteMore: z.number().int().optional(),
+    asked: z.object({ what: z.string(), evidence: z.string(), done: z.string(), verify: z.string(), added: z.array(z.string()).optional() }).strict().optional(),
     commit: z.string().optional(),
     landed: z.string().optional(),
     sentBack: z.number().int().optional(),
     evidence: z.array(EvidenceSchema).optional(),
     topics: JobTopicsSchema.optional(),
-    ...JobSpentShape,
+    picked: TallySchema.optional(),
+    steps: z.array(StepSchema).optional(),
   })
   .strict();
 
@@ -352,8 +353,9 @@ export class IterateStore {
     }
   }
 
-  private append(id: string, records: readonly IterateRecord[]): void {
+  private append(id: string, written: readonly IterateRecord[]): void {
     const log = this.logOf(id);
+    const records = written.map((r) => refilled(r, log.get(r.key)));
     for (const r of records) {
       log.delete(r.key);
       log.set(r.key, r);
@@ -367,6 +369,10 @@ export class IterateStore {
   /** Every record, oldest first, each key once with what was last written under it. */
   records(id: string): IterateRecord[] {
     return [...this.logOf(id).values()];
+  }
+
+  record(id: string, key: string): IterateRecord | undefined {
+    return this.logOf(id).get(key);
   }
 
   private logOf(id: string): Map<string, IterateRecord> {

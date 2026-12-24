@@ -188,7 +188,7 @@ would be one quoted line; `refused` makes the command exit with 1 all the same.
 
 Who may read what is the daemon's (`IterateService.look`). The agent doing the job gets neither page nor
 records, and `show` without the direction and the page: the person may have written there what only its
-check is to go by. It keeps that agent from coming across them and is no more than that.
+check is to go by, and a record says how its job is checked. It keeps that agent from coming across them and is no more than that.
 
 There is no action that sets up, starts, changes, accepts or deletes one, and none may be added
 (AGENTS.md security invariant 6): Start is the person's yes to three agents, given on the page.

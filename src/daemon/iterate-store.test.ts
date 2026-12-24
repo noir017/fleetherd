@@ -64,8 +64,8 @@ describe('IterateStore', () => {
       spent: { since: T0, roles: { main: { turns: 2, costShort: true }, worker: { agents: 2, tokensShort: true } }, other: { turns: 1 } },
       sessions: [{ id: 'w1', unsure: true }, { id: 'm1', cost: { amount: 0.5 } }],
       fresh: ['reviewer'],
-      shelf: [{ picked: { cost: { USD: 0.5 } }, steps: [{ spent: { turns: 1 } }, {}] }],
-      recent: [{ picked: { turns: 1 }, steps: [{ what: 'work', spent: { agents: 2 } }, { what: 'check' }] }],
+      shelf: [{ picked: { cost: { USD: 0.5 } }, steps: [{ spent: { turns: 1 } }, { what: 'check' }, { what: 'merge', bad: 'blocked', why: 'dirty' }, { what: 'wait' }] }],
+      recent: [{ picked: { turns: 1 }, steps: [{ what: 'work', spent: { agents: 2 } }, { what: 'check' }, { what: 'merge', bad: 'blocked' }, { what: 'wait' }] }],
     });
     store.save(state, state.recent);
     const again = new IterateStore(dir);
@@ -149,7 +149,7 @@ describe('IterateStore', () => {
 
     const checking = asBefore(check)!;
     expect(checking).toMatchObject({ topics: main, phase: 'check', item: { topics: two, fixed: true, steps: [{ what: 'work', end: T0 }, { what: 'check', at: T0 }] } });
-    expect(ends(checking, wait.slice(check.length))).toMatchObject({ gone, shelf: [{ steps: [{ end: T0 }, { end: T0 }] }] });
+    expect(ends(checking, wait.slice(check.length))).toMatchObject({ gone, shelf: [{ steps: [{ end: T0 }, { end: T0 }, { what: 'merge', end: T0 }, { what: 'wait', at: T0 }] }] });
 
     const waiting = asBefore(wait)!;
     expect(waiting).toMatchObject({ topics: main, gone, shelf: [{ n: 1, shelf: 'waiting' }] });
@@ -205,6 +205,68 @@ describe('IterateStore', () => {
     expect(keys(again)).toEqual(['r2 none', '1 landed', '4 empty']);
     expect(keys(new IterateStore(dir))).toEqual(['r2 none', '1 landed', '4 empty']);
     expect(warned).toHaveBeenCalledWith(expect.stringContaining('skipped 1 line'));
+  });
+
+  it('has the whole of a job in the log alone, also when its record is written again from the short one in the state', () => {
+    const dir = tmp();
+    const store = new IterateStore(dir);
+    const reason = `cut off ${'and more '.repeat(900)}end of it`;
+    const at = (n: number): number => T0 + n * 60_000;
+    const events: IterateEvent[] = [
+      { type: 'start' },
+      { type: 'sent', gen: 2 },
+      { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'only the check knows' } },
+      { type: 'ended', role: 'main', end: { kind: 'done' } },
+      { type: 'prepared', gen: 3, base: 'b1' },
+      { type: 'sent', gen: 4 },
+      { type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'c1', files: ['a.ts'] },
+      { type: 'sent', gen: 5 },
+      { type: 'handIn', hand: { kind: 'verdict', verdict: 'redo', reason } },
+      { type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'c1' },
+      { type: 'sent', gen: 6 },
+      { type: 'skip', reason },
+    ];
+    let it = fresh();
+    events.forEach((ev, i) => {
+      const out = reduce(it, ev, at(i));
+      store.save((it = out.it), out.records);
+    });
+    const asked = { what: 'w', evidence: 'e', done: 'd', verify: 'only the check knows' };
+    const steps = [{ what: 'work', at: at(5), end: at(6) }, { what: 'check', at: at(7), end: at(9), bad: 'redo', why: reason }, { what: 'work', at: at(10), end: at(11), bad: 'cut' }];
+    const whole = { key: '1', outcome: 'skipped', asked, note: reason, steps };
+    expect(new IterateStore(dir).records('abc123')).toMatchObject([whole]);
+    const file = path.join(dir, 'abc123.json');
+    expect(fs.readFileSync(file, 'utf8')).not.toMatch(/end of it"[^]*"over"|only the check knows/);
+    // The turn that was stopped tells of what it used, in the next process.
+    const next = new IterateStore(dir);
+    const out = reduce(next.get('abc123')!, { type: 'used', role: 'worker', n: 1, used: used('w1', { opened: true }) }, at(20));
+    next.save(out.it, out.records);
+    whole.steps[2] = { ...whole.steps[2]!, spent: { turns: 1 } } as never;
+    for (const s of [next, new IterateStore(dir)]) {
+      expect(s.records('abc123')).toMatchObject([whole]);
+      expect(s.record('abc123', '1')).toMatchObject(whole);
+      expect(s.record('abc123', '2')).toBeUndefined();
+    }
+    expect(JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8')).recent)).not.toContain('end of it');
+  });
+
+  it('reads the records of a version that did not keep the whole of a job, beside those of this one', () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const dir = tmp();
+    const spent = { turns: 1, agents: 1 };
+    const old = [
+      { key: '1', at: 1, outcome: 'landed', title: 'a', note: 'n', commit: 'c', landed: 'm', sentBack: 1, evidence: [{ file: '1/1/a', name: 'a', size: 1 }], topics: { worker: 't' } },
+      { key: '2', at: 2, outcome: 'waiting', title: 'b', picked: spent, steps: [{ what: 'work', spent }, { what: 'check' }] },
+    ];
+    const now = { key: '3', at: 3, outcome: 'refused', title: 'c', note: 'n', noteMore: 5, asked: { what: 'w', evidence: 'e', done: 'd', verify: 'v', added: ['x'] }, steps: [{ what: 'check', at: 1, end: 2, bad: 'redo', why: 'y', whyMore: 7 }, { what: 'merge', at: 2, end: 3, bad: 'blocked', why: 'z' }, { what: 'wait', at: 3, end: 4 }] };
+    fs.mkdirSync(path.join(dir, 'abc123'));
+    fs.writeFileSync(path.join(dir, 'abc123/log.jsonl'), [...old, now].map((r) => `${JSON.stringify(r)}\n`).join(''));
+    const store = new IterateStore(dir);
+    expect(store.records('abc123')).toEqual([...old, now]);
+    // One of those written again has no more than it had.
+    store.save(fresh(), [{ ...old[1]!, outcome: 'landed' } as never]);
+    expect(new IterateStore(dir).record('abc123', '2')).toEqual({ ...old[1], outcome: 'landed' });
+    expect(warned).not.toHaveBeenCalled();
   });
 
   it('forgets an iteration with its log', () => {

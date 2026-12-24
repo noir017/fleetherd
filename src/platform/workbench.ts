@@ -967,8 +967,10 @@ export interface IteratePanel {
   op(id: string, op: IteratePanelOp): Promise<IteratePanelResult | { ok: true; deleted: true; left?: string }>;
   /** The one file a page may write here, at a place the daemon names; `expect` as the file window's (security invariant 9). */
   writePage(id: string, text: string, expect: FilesPanelExpect): Promise<IteratePanelPageResult>;
-  /** Older records than `before` (a record's key), newest first. */
+  /** Older records than `before` (a record's key), newest first, without what was asked and why each step went wrong. */
   records(id: string, before?: string): { records: IterateRecord[]; more: boolean };
+  /** One of them whole. */
+  record(id: string, key: string): IterateRecord | undefined;
   /** Where on the gateway an evidence file is; `file` as an `EvidenceFile` names it. */
   evidence(id: string, file: string): Promise<{ path: string; name: string; size: number } | undefined>;
   markOf(ref: ConversationRef): IterateMark | undefined;

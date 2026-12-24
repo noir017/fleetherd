@@ -43,6 +43,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `conversation.ts` | Conversation identity: `ConversationRef` / `ConversationAddress`, the key function, the address parser, and the platform-qualified target (`tg:586/8068`) `--channel` accepts |
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
+| `iterate-record.ts` | What stays on record of a job: what was asked, each step with its times and reasons, the short form the state keeps, and the steps as text |
 | `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, tallies that add up, and both as text |
 | `token-count.ts` | Adding up tokens |
 | `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, what an agent hands in, every message and rule of the loop |
@@ -250,7 +251,18 @@ The facts are the few that are not in the state: who is busy, whether the machin
   for its card, and the topic ids on its record for good. `placeOf` is where a role works now. A state with
   two topics for every job is read by `fromFixedTopics`.
 - **The cards are made from the state each time** (`iterate-cards.ts` `jobCards`), so there is nothing to
-  keep in step with it. They are for the person alone: no message to an agent has anything of them.
+  keep in step with it. They are for the person alone: no message to an agent has anything of them. A merge has
+  a line there only when the job had to go back for it, and the wait for the person has none.
+- **What is long about a record is in the log alone** (`iterate-record.ts`): what was asked, and what was said of
+  each step. A job has it in the state for as long as something can still happen to it, so whatever is written
+  under its key last has all that came before. `recent` goes without (`briefOf`) and `over` has as much of a
+  reason as a card shows, because the state is written whole at every event and `recent` is sent to every open
+  page. A record written again from there is short, and whoever keeps the log puts back what the line before had
+  (`refilled`, by the number of the step). A text is cut at 20,000 characters, and `whyMore` / `noteMore` say how
+  much is missing.
+- **A merge begins with an event of its own** (`merging`), or one that is called off would leave no trace, and is
+  one step however often it is tried again. The wait begins when the job is shelved and ends when the person
+  decides, not when it is in; one that could not be put in then waits anew.
 - **The loop never waits for the person** except in a pause. A question goes on the page and the next
   round begins; a finished job goes on the shelf, and from twenty there only what lands by itself is asked
   for.
