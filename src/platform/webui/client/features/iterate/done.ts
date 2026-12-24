@@ -2,14 +2,13 @@ import type { IterateRecord } from '../../../../../core/iterate.js';
 import type { IteratePanelDetail } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
-import { renderNotice } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { ageClock } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
-import { type RecordView, renderFiles, renderJobRecord } from './job-record.js';
+import { type RecordView, renderFailed, renderFiles, renderJobRecord } from './job-record.js';
 import type { RecordList } from './record-list.js';
 import { type JobTalks, renderTalks } from './talks.js';
 import { renderTook } from './took.js';
@@ -26,6 +25,8 @@ export interface DoneView {
   /** What was typed last is still being looked for. */
   readonly searching: boolean;
   readonly search: (text: string) => void;
+  /** Read again what could not be read. */
+  readonly retry: () => void;
   readonly evidence: EvidenceState;
   readonly talks: JobTalks;
   readonly now: number;
@@ -72,12 +73,7 @@ function renderOpen(records: RecordList, r: IterateRecord, o: RecordView): Templ
     const commits = [...(whole.commit ? [tr('iterate.commit', { sha: sha(whole.commit) })] : []), ...(whole.landed ? [tr('iterate.landedAs', { sha: sha(whole.landed) })] : [])];
     return html`${renderJobRecord(whole, o)}${renderFiles(whole.files, whole.filesMore, commits)}`;
   }
-  if (!error) return html`<p class="it-lead">${tr('common.loading')}</p>`;
-  return renderNotice({
-    tone: 'err',
-    message: error,
-    actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="retry" @click=${() => records.retry(r)}>${tr('common.retry')}</button>`,
-  });
+  return error ? renderFailed(error, () => records.retry(r)) : html`<p class="it-lead">${tr('common.loading')}</p>`;
 }
 
 function renderSearch({ query, search }: DoneView): TemplateResult {
@@ -98,13 +94,14 @@ function renderSearch({ query, search }: DoneView): TemplateResult {
 }
 
 function renderList(view: DoneView): TemplateResult {
-  const { records, detail } = view;
-  if (records.all === null) return html`<div class="it-none">${tr('common.loading')}</div>`;
+  const { records, detail, retry } = view;
+  const failed = records.error === undefined ? nothing : renderFailed(records.error, retry);
+  if (records.all === null) return failed === nothing ? html`<div class="it-none">${tr('common.loading')}</div>` : html`${failed}`;
   // One that waits for the person has a line in the log already, and stands above.
   const above = new Set(detail.entries.map((e) => String(e.n)));
   // A picking that brought several is no job that was done: it is only there to be found.
   const list = records.all.filter((r) => !above.has(r.key) && (r.outcome !== 'picked' || Boolean(records.q)));
-  return html`${list.length || records.more
+  return html`${failed}${list.length || records.more
       ? html`<div class="it-records">${repeat(list, (r) => r.key, (r) => renderRecord(view, r))}</div>`
       : html`<div class="it-none">${records.q ? tr('iterate.foundNone', { q: records.q }) : tr('iterate.noRecords')}</div>`}
     ${records.more
@@ -113,7 +110,7 @@ function renderList(view: DoneView): TemplateResult {
 }
 
 export function renderDone(view: DoneView): TemplateResult {
-  return html`<section class="it-sect it-done" data-it-part="done" aria-busy=${view.searching ? 'true' : 'false'}>
+  return html`<section class=${`it-sect it-done${view.query ? ' is-searched' : ''}`} data-it-part="done" aria-busy=${view.searching ? 'true' : 'false'}>
     <div class="it-done-head"><h3 class="it-h" data-it-key="done">${tr('iterate.done')}</h3>${renderSearch(view)}</div>
     ${renderList(view)}
   </section>`;

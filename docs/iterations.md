@@ -187,8 +187,9 @@ because the files are on the same machine.
 4. **Up next**: what is lined up, in the order it will be done, each with what it waits for: its turn, a job that
    changes the same place, quota. **Add a job** takes one sentence; it is marked **Rough** until the rest is worked
    out, when jobs are picked. Drag a row by its grip to change the order, or put the focus on the grip and press the
-   up and down keys; on a phone there are **Earlier** and **Later**. **Cross off** takes one away, with a reason if
-   you like. **Candidates**, folded, are small things the checks came across.
+   up and down keys; on a phone there are **Earlier** and **Later**. Esc, or letting go beside the page, leaves the
+   order as it was. **Cross off** takes one away, with a reason if you like. **Candidates**, folded, are small things
+   the checks came across.
 5. **Done**: every job that is over, how it ended, how long it took and what it cost. The box beside it searches
    titles, what was asked and every reason, in all of them.
 

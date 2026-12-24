@@ -118,14 +118,15 @@ export class IterateList implements Disposable {
     for (const n of this._picked) if (!waits(n)) this._picked.delete(n);
     if (this._refusing && !waits(this._refusing.n)) this._refusing = this._gone(this._refusing);
     if (this._crossing && !at.get(this._crossing.n)?.crossable) this._crossing = this._gone(this._crossing);
-    if (news || this._records.all === null) this.refresh();
+    const unread = (list: RecordList | null): boolean => list !== null && (list.all === null || list.error !== undefined);
+    if (news || unread(this._records) || unread(this._found)) this.refresh();
     this.arrive();
   }
 
-  refresh(): void {
+  readonly refresh = (): void => {
     this._records.refresh();
     this._found?.refresh();
-  }
+  };
 
   /** Bring what was asked for into view, as soon as it is there. */
   arrive(): void {
@@ -297,12 +298,12 @@ export class IterateList implements Disposable {
   // ── What is done ──
 
   private _list(q?: string): RecordList {
-    const { store, paint, tell } = this._host;
+    const { store, paint } = this._host;
     const changed = (): void => {
       paint();
       this.arrive();
     };
-    return new RecordList(store, this.id, changed, tell, q);
+    return new RecordList(store, this.id, changed, q);
   }
 
   private _clearSearch(): void {
@@ -346,7 +347,7 @@ export class IterateList implements Disposable {
       html`<button type="button" class=${`fh-btn fh-btn--${primary ? 'primary' : 'secondary'}`} data-it-act=${act} ?disabled=${busy} @click=${() => press(act)}>${label}</button>`;
     return html`<section class="fh-card it-over" data-it-over data-it-key="over">
       <div class="it-over-head">
-        ${renderStatusDot(TONE_DOT[state.tone])}<span class=${`it-state is-${state.tone}`}>${state.text}</span>
+        <span class="it-over-state">${renderStatusDot(TONE_DOT[state.tone])}<span class=${`it-state is-${state.tone}`}>${state.text}</span></span>
         <span class="it-today">${tr('iterate.doneToday', { count: row.counts.doneToday })}</span>
         <span class="it-over-acts">
           ${iterateCanGo(row) ? button('go', tr('iter.go')) : nothing}
@@ -406,19 +407,29 @@ export class IterateList implements Disposable {
       actions: this._queueActions(),
     };
     return html`${this._overview(detail, busy, press)}${renderNeeds(needs)}${renderDoing(needs, doing)}${renderQueue(queue)}
-    ${renderDone({ ctx, detail, now, evidence, talks, records: this._found ?? this._records, query: this._query, searching: this._searching, search: this._search })}
+    ${renderDone({ ctx, detail, now, evidence, talks, records: this._found ?? this._records, query: this._query, searching: this._searching, search: this._search, retry: this.refresh })}
       <div class="wb-sr-only" role="status">${this._said}</div>`;
   }
 }
 
 /**
  * Where the reader is on a page that scrolls, and the way to put them back there: rows come in above, and
- * go. It is held by what is at the top of the screen, unless that alone was put elsewhere.
+ * go. It is held by the box they type in, else by what is at the top of the screen, unless that alone was
+ * put elsewhere.
  */
 export function keepPlace(element: HTMLElement): (() => void) | undefined {
   const body = element.querySelector<HTMLElement>(BODY);
-  if (!body || body.scrollTop <= 0) return undefined;
+  if (!body) return undefined;
   const { top: from, bottom: to } = body.getBoundingClientRect();
+  const box = body.querySelector<HTMLElement>('textarea:focus,input:not([type="checkbox"]):focus');
+  const { top: was, bottom } = box?.getBoundingClientRect() ?? { top: 0, bottom: 0 };
+  if (box && bottom > from && was < to) {
+    return () => {
+      const by = box.isConnected ? Math.round(box.getBoundingClientRect().top - was) : 0;
+      if (by) body.scrollTop += by;
+    };
+  }
+  if (body.scrollTop <= 0) return undefined;
   const seen = [...body.querySelectorAll<HTMLElement>('[data-it-key]')].flatMap((el) => {
     const { top, bottom } = el.getBoundingClientRect();
     return bottom > from && top < to ? [{ el, top }] : [];

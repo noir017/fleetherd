@@ -51,8 +51,9 @@ export interface DragDeps<T> {
  * is news of it meanwhile, and nothing in the page is moved before the row is let go.
  */
 export class RowDrag<T extends Numbered> {
-  private _held: { readonly item: number; readonly list: readonly T[]; before: number | null } | null = null;
+  private _held: { readonly item: number; readonly list: readonly T[]; before: number | null; off: boolean } | null = null;
   private _subs = new DisposableStore();
+  private _x = 0;
   private _y = 0;
   /** Where it was taken hold of. */
   private _from = 0;
@@ -68,9 +69,9 @@ export class RowDrag<T extends Numbered> {
     return this._held?.item;
   }
 
-  /** Where the row would go now; undefined while that is where it is. */
+  /** Where the row would go now; undefined while that is where it is, and off the page, where letting go gives up. */
   get target(): Move | undefined {
-    if (!this._held) return undefined;
+    if (!this._held || this._held.off) return undefined;
     const { item, list, before } = this._held;
     const next = list[list.findIndex((e) => e.n === item) + 1]?.n ?? null;
     return before === next ? undefined : { item, before };
@@ -80,21 +81,18 @@ export class RowDrag<T extends Numbered> {
     if (ev.button !== 0 || this._held) return;
     const { doc } = this._deps;
     const list = this._deps.list();
-    this._held = { item, list, before: list[list.findIndex((e) => e.n === item) + 1]?.n ?? null };
+    this._held = { item, list, before: list[list.findIndex((e) => e.n === item) + 1]?.n ?? null, off: false };
+    this._x = ev.clientX;
     this._y = this._from = ev.clientY;
     const mine = (run: (e: PointerEvent) => void) => (e: PointerEvent): void => {
       if (e.pointerId === ev.pointerId) run(e);
     };
     this._subs.add(
-      addDisposableListener(doc, 'pointermove', mine((e) => {
-        this._y = e.clientY;
-        this._aim();
-      })),
+      addDisposableListener(doc, 'pointermove', mine((e) => this._aim(e))),
     );
     this._subs.add(
       addDisposableListener(doc, 'pointerup', mine((e) => {
-        this._y = e.clientY;
-        this._aim();
+        this._aim(e);
         const move = this.target;
         this.cancel();
         if (move) this._deps.drop(move);
@@ -127,15 +125,19 @@ export class RowDrag<T extends Numbered> {
     this._deps.changed();
   }
 
-  private _aim(): void {
+  private _aim({ clientX: x, clientY: y }: Pick<PointerEvent, 'clientX' | 'clientY'>): void {
     if (!this._held) return;
+    this._x = x;
+    this._y = y;
+    const page = this._deps.body()?.getBoundingClientRect();
+    const off = !page || x < page.left || x > page.right || y < page.top || y > page.bottom;
     const rows = this._deps.rows().map(({ n, el }) => {
       const { top, height } = el.getBoundingClientRect();
       return { n, top, height };
     });
-    const before = dropBefore(rows, this._held.item, this._y);
-    if (before === this._held.before) return;
-    this._held.before = before;
+    const before = dropBefore(rows, this._held.item, y);
+    if (before === this._held.before && off === this._held.off) return;
+    Object.assign(this._held, { before, off });
     this._deps.changed();
   }
 
@@ -147,6 +149,6 @@ export class RowDrag<T extends Numbered> {
     const by = this._y < Math.min(top + EDGE, this._from) ? -SCROLL_STEP : this._y > Math.max(bottom - EDGE, this._from) ? SCROLL_STEP : 0;
     if (!by) return;
     body.scrollTop += by;
-    this._aim();
+    this._aim({ clientX: this._x, clientY: this._y });
   }
 }

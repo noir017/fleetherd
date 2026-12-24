@@ -176,7 +176,7 @@ describe('the iteration routes', () => {
     expect((await op({ op: 'cross', item: 12, reason: 'Not worth it.' })).status).toBe(200);
     expect((await op({ op: 'add', text: 'Dark mode' })).status).toBe(200);
     expect(panel.all.get('abc123')!.entries.map((e) => [e.n, e.source, e.state])).toEqual([[14, 'person', 'rough'], [13, 'main', 'queued']]);
-    for (const body of [{ op: 'move', item: 13, before: 12 }, { op: 'cross', item: 12 }]) {
+    for (const body of [{ op: 'move', item: 13, before: 12 }, { op: 'cross', item: 12 }, { op: 'accept', items: [12] }]) {
       const gone = await op(body);
       expect([gone.status, (await gone.json()).conflict], JSON.stringify(body)).toEqual([409, true]);
     }

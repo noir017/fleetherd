@@ -89,6 +89,8 @@ class IterateEditor implements IterateEditorController {
   /** The row the detail was read with, to tell when it is worth reading again. */
   private _seen = '';
   private _notice: { tone: NoticeTone; message: string } | null = null;
+  /** Why it could not be read just now: gone with the next reading that gets through. */
+  private _unread: string | null = null;
   private _busy = false;
   private _seq = 0;
   private _disposed = false;
@@ -140,7 +142,9 @@ class IterateEditor implements IterateEditorController {
     this._agentFields = { main: agentField('main'), worker: agentField('worker'), reviewer: agentField('reviewer') };
     this._subs.add(this._store.onDidChange(() => this._follow()));
     const poll = setInterval(() => {
-      if (this._id && this._onScreen() && this._tab !== 'settings') void this._load();
+      if (!this._onScreen()) return;
+      if (this._id && this._tab !== 'settings') void this._load();
+      else if (!this._form) void this._loadForm();
     }, REFRESH_MS);
     const tick = setInterval(() => {
       if (this._id && this._onScreen()) this._paint();
@@ -244,7 +248,7 @@ class IterateEditor implements IterateEditorController {
 
   private _forget(): void {
     this._detail = null;
-    this._notice = null;
+    this._notice = this._unread = null;
     this._tab = 'list';
     this._direction = { ...NO_DRAFT, base: 0 };
     this._status = { ...NO_DRAFT, base: {} };
@@ -278,11 +282,8 @@ class IterateEditor implements IterateEditorController {
     const id = this._id;
     const result = await this._store.detail(id);
     if (this._disposed || seq !== this._seq || id !== this._id) return;
-    if (!result.ok) {
-      this._notice = { tone: 'err', message: result.error };
-      this._paint();
-      return;
-    }
+    this._unread = result.ok ? null : result.error;
+    if (!result.ok) return this._paint();
     const first = this._detail === null;
     this._take(result.detail);
     if (first && this._choose && result.detail.row.status === 'draft') this._tab = 'direction';
@@ -332,7 +333,8 @@ class IterateEditor implements IterateEditorController {
     this._notice = result.ok ? null : { tone: 'err', message: result.error };
     if (result.ok && result.detail) this._took(result.detail);
     this._paint();
-    if (!result.ok && result.conflict) void this._load();
+    // Whatever it was refused for, what is shown here may be old.
+    if (!result.ok) void this._load();
     return result.ok;
   }
 
@@ -443,10 +445,11 @@ class IterateEditor implements IterateEditorController {
   private async _loadForm(): Promise<void> {
     const result = await this._store.form();
     if (this._disposed) return;
+    this._unread = result.ok ? null : result.error;
     if (result.ok) {
       this._form = result.form;
       if (!this._id && !this._values) this._values = this._valuesRead = newValues(result.form);
-    } else this._notice = { tone: 'err', message: result.error };
+    }
     this._paint();
   }
 
@@ -504,11 +507,16 @@ class IterateEditor implements IterateEditorController {
     if (id && active?.id === id && this.element.contains(active)) active.closest<FhComboboxElement>('fh-combobox')?.open();
   }
 
-  /** True once the form is what is there now with what was changed here: what somebody else set meanwhile stays, or is asked about first. */
+  /**
+   * True once the form is what is there now with what was changed here: what somebody else set meanwhile
+   * stays, or is asked about first. Where that cannot be told, nothing is saved.
+   */
   private async _upToDate(force: boolean): Promise<boolean> {
-    const read = this._valuesRead;
     const now = await this._store.detail(this._id);
-    if (this._disposed || !now.ok || !read || !this._values) return !this._disposed;
+    const read = this._valuesRead;
+    if (this._disposed || !read || !this._values) return false;
+    this._notice = now.ok ? null : { tone: 'err', message: now.error };
+    if (!now.ok) return false;
     const theirs = valuesOf(now.detail);
     if (sameSettings(theirs, read)) return true;
     if (force) this._values = mergedSettings(theirs, this._values, read);
@@ -638,7 +646,7 @@ class IterateEditor implements IterateEditorController {
 
   private _settingsTab(detail: IteratePanelDetail): TemplateResult {
     const { _form: form, _values: values } = this;
-    if (!form || !values) return html`<div class="it-none">${tr('common.loading')}</div>`;
+    if (!form || !values) return this._waiting();
     const view = this._formView(form, values);
     const { project } = detail.row;
     const problems = Object.values(detail.roles).flatMap((r) => r.problem ?? []);
@@ -673,7 +681,7 @@ class IterateEditor implements IterateEditorController {
 
   private _newForm(): TemplateResult {
     const { _form: form, _values: values } = this;
-    if (!form || !values) return html`<div class="it-none">${this._notice ? nothing : tr('common.loading')}</div>`;
+    if (!form || !values) return this._waiting();
     const view = this._formView(form, values);
     return html`<form class="fh-task-form it-form" novalidate @submit=${(ev: Event) => this._submit(ev)}>
       ${projectFields(view)}${agentFields(view)}
@@ -708,19 +716,26 @@ class IterateEditor implements IterateEditorController {
 
   /** Above what scrolls: the button that was pressed can be at the end of a long form. */
   private _noticeBar(): TemplateResult | typeof nothing {
-    if (!this._notice) return nothing;
+    const notice = this._notice ?? (this._unread === null ? null : { tone: 'err' as const, message: this._unread });
+    if (!notice) return nothing;
     return html`<div class="it-noticebar">
       ${renderNotice({
-        tone: this._notice.tone,
-        message: this._notice.message,
+        tone: notice.tone,
+        message: notice.message,
         dismissible: true,
         dismissIcon: icon('cross'),
         onDismiss: () => {
-          this._notice = null;
+          if (this._notice) this._notice = null;
+          else this._unread = null;
           this._paint();
         },
       })}
     </div>`;
+  }
+
+  /** In the place of what is on its way; the bar says it when it did not come. */
+  private _waiting(): TemplateResult {
+    return html`<div class="it-none">${this._unread === null ? tr('common.loading') : nothing}</div>`;
   }
 
   private _headOf(detail: IteratePanelDetail | null): TemplateResult | typeof nothing {
@@ -733,7 +748,7 @@ class IterateEditor implements IterateEditorController {
     const detail = this._detail;
     const tab = this._id ? this._tab : undefined;
     if (!tab) this._api?.setTitle(tr('iter.new'));
-    const body = !tab ? this._newForm() : detail ? this._tabBody(detail) : html`<div class="it-none">${this._notice ? nothing : tr('common.loading')}</div>`;
+    const body = !tab ? this._newForm() : detail ? this._tabBody(detail) : this._waiting();
     const stay = tab === 'list' ? keepPlace(this.element) : undefined;
     const at = this._doc.activeElement;
     render(

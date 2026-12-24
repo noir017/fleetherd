@@ -30,6 +30,7 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
   let topics: Array<TopicInfo & { iterate?: unknown }> = [];
   let onScreen: string[] = [];
   let reachable = true;
+  let broken: string | undefined;
   const answer = (r: { ok: boolean; conflict?: true; error?: string }): unknown => {
     if (r.ok) return r;
     throw new ApiError('refused', r.conflict ? 409 : 400, r);
@@ -52,6 +53,7 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
   };
   const getJson = vi.fn(async (path: string): Promise<unknown> => {
     if (!reachable) throw new Error('offline');
+    if (broken && path.startsWith(broken)) throw new ApiError('HTTP 500', 500, {});
     const url = new URL(path, 'http://page');
     const id = url.searchParams.get('id') ?? '';
     switch (url.pathname) {
@@ -169,6 +171,8 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
       events.emit('topic.list', { topics });
     },
     cutOff: () => (reachable = false),
+    /** Readings of these paths fail from now on; of none, with nothing given. */
+    breaks: (paths?: string) => (broken = paths),
     view: () => mount(registry.getView('iterate')!.component()),
     page: (params: unknown = { id: 'abc123' }) => mount(registry.getEditor('iterate')!.component(), params),
     stop: () => {
@@ -657,6 +661,41 @@ describe('the list', () => {
   });
 
   it.each([
+    ['waiting', /^waits for you to accept job 7,/],
+    ['blocked', /^waits for you to accept job 7,/],
+    ['accepted', /^waits for job 7 to go in, which changes the same place/],
+    ['rework', /^waits for job 7, which changes the same place/],
+  ] as const)('says what is due of one that is %s before the next can begin', async (state, want) => {
+    await start([busy({ shelf: [sampleItem(7, { state })] })]);
+    expect(text((await r.page()).$('[data-it-next="12"] [data-it-waits]'))).toMatch(want);
+  });
+
+  it('has a reading that failed in the bar until one gets through, and what was refused until it is put away', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    const again = async (): Promise<void> => {
+      p.show(false);
+      p.show(true);
+      await settle();
+    };
+    const bar = (): string => text(p.$('.it-noticebar'));
+    r.breaks('/api/iterate/one');
+    await again();
+    expect(bar()).toContain('HTTP 500');
+    r.breaks();
+    await again();
+    expect(bar()).toBe('');
+    const { op } = r.panel;
+    r.panel.op = async () => ({ ok: false, error: 'not in this state' });
+    await p.tap('[data-it-act="pause"]');
+    await again();
+    expect(bar()).toBe('not in this state');
+    r.panel.op = op;
+    await p.tap('[data-it-act="pause"]');
+    expect(bar()).toBe('');
+  });
+
+  it.each([
     [{ why: 'time', until: NOW + 600 * MIN }, /^waits until \d/],
     [{ why: 'quota' }, /^waits for quota$/],
     [{ why: 'quota', until: NOW + 600 * MIN }, /^waits for quota, until \d/],
@@ -735,12 +774,13 @@ describe('the list', () => {
     expect([next(p), there()]).toEqual([['12', '11', '14'], [12, 11, 14]]);
   });
 
-  /** jsdom lays nothing out: each row 40 px high, one under another. */
+  /** jsdom lays nothing out: each row 40 px high, one under another, in a page of 400 by 600. */
   const lay = (p: Page): void => {
+    p.$('.fh-schedule-editor-body')!.getBoundingClientRect = () => ({ left: 0, right: 400, top: 0, bottom: 600, height: 600 }) as DOMRect;
     p.all('[data-it-sort] > [data-it-next]').forEach((el, i) => (el.getBoundingClientRect = () => ({ top: i * 40, bottom: i * 40 + 40, height: 40 }) as DOMRect));
   };
-  const point = (type: string, on: EventTarget, y: number): void => {
-    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: y, button: 0 });
+  const point = (type: string, on: EventTarget, y: number, x = 40): void => {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
     Object.assign(ev, { pointerId: 1 });
     on.dispatchEvent(ev);
   };
@@ -769,6 +809,8 @@ describe('the list', () => {
     ['let go where it was', () => point('pointerup', document, 100)],
     ['given up with Escape', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))],
     ['taken away by the browser', () => point('pointercancel', document, 10)],
+    ['let go beside the page', () => point('pointerup', document, 10, 500)],
+    ['let go above the page', () => point('pointerup', document, -20)],
   ])('leaves the order alone when a row is %s', async (_name, end) => {
     await start([busy()]);
     const p = await r.page();
@@ -779,6 +821,21 @@ describe('the list', () => {
     await settle();
     expect(r.panel.calls).toEqual([]);
     expect(p.$('.is-held, .is-before, .is-after')).toBeNull();
+  });
+
+  it('shows where a row would go only while it is over the page', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    lay(p);
+    point('pointerdown', p.$('[data-it-grip="14"]')!, 100);
+    const aims = [40, 500, 40].map((x) => {
+      point('pointermove', document, 10, x);
+      return p.$('.is-before') !== null;
+    });
+    expect(aims).toEqual([true, false, true]);
+    point('pointerup', document, 10);
+    await settle();
+    expect(r.panel.calls).toEqual(['move abc123 {"op":"move","item":14,"before":12}']);
   });
 
   it('says so when the row it was to go before is not there any more, and shows what is', async () => {
@@ -908,6 +965,41 @@ describe('the list', () => {
       expect(text(p.$('[data-it-part="done"]'))).toContain('Nothing that is done mentions “nowhere”.');
       p.type('[data-it-search]', '');
       expect(recs(p)).toHaveLength(30);
+    });
+
+    it('says that a search failed, and finds what there is when it is tried again or the page is read again', async () => {
+      await start([busy()]);
+      r.panel.older.set('abc123', LOG);
+      const p = await r.page();
+      const done = (): string => text(p.$('[data-it-part="done"]'));
+      for (const heals of [() => p.tap('[data-it-part="done"] [data-it-act="retry"]'), () => hears(() => undefined)]) {
+        r.breaks('/api/iterate/records');
+        p.type('[data-it-search]', 'export');
+        await wait();
+        expect(done()).toContain('HTTP 500');
+        expect(done()).not.toContain('Loading');
+        r.breaks();
+        await heals();
+        await settle();
+        expect(recs(p)).toEqual(['120']);
+        expect(done()).not.toContain('HTTP 500');
+        p.type('[data-it-search]', '');
+      }
+    });
+
+    it('keeps what is there when it cannot be read again, and says so there', async () => {
+      await start([busy()]);
+      r.panel.older.set('abc123', LOG);
+      const p = await r.page();
+      r.breaks('/api/iterate/records');
+      await p.tap('.it-older');
+      expect(recs(p)).toHaveLength(30);
+      expect(text(p.$('[data-it-part="done"] .fh-notice'))).toContain('HTTP 500');
+      expect(p.$('.it-noticebar')).toBeNull();
+      r.breaks();
+      await p.tap('.it-older');
+      expect(recs(p)).toHaveLength(45);
+      expect(p.$('[data-it-part="done"] .fh-notice')).toBeNull();
     });
 
     it('turns the pages of what was found', async () => {
@@ -1663,6 +1755,23 @@ describe('the settings two windows have open', () => {
     await b.tap('[data-it-act="force"]');
     expect(settings()).toMatchObject({ checks: ['npm test'], rules: { work: 'Run the tests.', check: 'Try 390 px.' } });
     expect(b.$('[data-it-act="force"]')).toBeNull();
+  });
+
+  it('are not saved while it cannot be told whether they were changed', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    p.type('#it-abc123-workRule', 'mine');
+    r.panel.change('abc123', (d) => void (d.settings = { ...d.settings, quotaFloor: 77 }));
+    r.breaks('/api/iterate/one');
+    await save(p);
+    expect(r.panel.calls).toEqual([]);
+    expect(p.$('.it-noticebar')?.textContent).toContain('HTTP 500');
+    expect([p.$<HTMLTextAreaElement>('#it-abc123-workRule')?.value, p.$<HTMLButtonElement>('.it-form [data-it-act="save"]')?.disabled]).toEqual(['mine', false]);
+    r.breaks();
+    await save(p);
+    expect(p.el.textContent).toContain('The settings were changed elsewhere');
+    await p.tap('[data-it-act="force"]');
+    expect(settings()).toMatchObject({ quotaFloor: 77, rules: { work: 'mine' } });
   });
 
   it('can be taken as they are now', async () => {

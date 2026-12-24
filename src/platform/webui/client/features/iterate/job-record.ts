@@ -2,11 +2,21 @@ import type { IterateRecord } from '../../../../../core/iterate.js';
 import type { AskedJob, JobStep } from '../../../../../core/iterate-record.js';
 import { badKey, lastedText, noteOf, stepKey, type Tally, usageOf, whole } from '../../../../../core/iterate-tally.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
+import { renderNotice } from '../../components/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { ageClock } from '../topics/age.js';
 import { renderParts, sayTook, usedParts } from './took.js';
 
 /** All there is on record of one job. It draws what it is given, so whatever lists jobs can show one with it. */
+
+/** What stands in the place of something that could not be read, with the way to try again. */
+export function renderFailed(error: string, retry: () => void): TemplateResult {
+  return renderNotice({
+    tone: 'err',
+    message: error,
+    actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="retry" @click=${retry}>${tr('common.retry')}</button>`,
+  });
+}
 
 export function detailRow(label: MessageKey, value: string | undefined): TemplateResult | typeof nothing {
   if (value === undefined) return nothing;

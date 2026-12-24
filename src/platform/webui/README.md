@@ -1526,7 +1526,8 @@ is not over.
 `doing.ts`, `queue.ts`, `done.ts`). `IterateList` holds what the person has on it that the daemon knows nothing of
 (open, ticked, typed, dragged, searched), and a part draws what it is handed. The page is drawn again every few
 seconds while the iteration works, so everything there is kept by the number of its job, rows are drawn by key, and
-`keepPlace` puts the reader back where they were when rows come in above. Words typed about a job that has moved on
+`keepPlace` puts the reader back where they were when rows come in above: by the box they type in while there is one
+on screen, else by the row at the top. Words typed about a job that has moved on
 are given back in the notice, never dropped. What was a tab of its own is still asked for by its name, in a saved
 layout or by a page from before: `types.ts` `placeOf` knows where that is now.
 
@@ -1534,12 +1535,19 @@ layout or by a page from before: `types.ts` `placeOf` knows where that is now.
 once and sent after the one before it; until the daemon's own order has it, it is laid over that
 (`IterateList._next`). A row is dragged by its grip, with pointer events and not the browser's own drag, whose
 picture of the row would go with the first redraw. The list stands still as it was when the row was taken, news or
-not, and a line shows where it would go: nothing in the page moves under the pointer. Without a mouse, or on a narrow
+not, and a line shows where it would go: nothing in the page moves under the pointer. Let go beside the page, where
+there is no line, it stays where it was. Without a mouse, or on a narrow
 page, there are buttons instead of the grip.
 
 **The settings carry no version**, so the page reads the iteration again right before it saves them, and asks when
 they are not what the form was filled in with. *Keep mine* then changes only what was changed there
-(`form.ts` `mergedSettings`). It is a check before the write, not a lock.
+(`form.ts` `mergedSettings`). When that reading fails nothing is saved: the form would go over whatever it could not
+see. It is a check before the write, not a lock.
+
+**A reading that failed is not an answer to anything the person did.** The page reads by itself all the time, and a
+gateway that restarts fails one. So it is kept apart (`editor.ts` `_unread`) and goes with the next that gets through,
+while what an operation was refused for stays until it is put away. What failed to be read of the records says so in
+their place, with a way to try again, and is read again with the iteration.
 
 **What a job took is said by `took.ts` and worked out in `core/iterate-tally.ts`**, which `iterate records` goes by
 too: no sum and no `-` or "at least" is decided here. The details have the numbers (`IteratePanelDetail.spent`,

@@ -634,6 +634,7 @@ export const enExtras = {
   'iterate.wait.time': 'waits until {time}',
   'iterate.wait.taken': 'waits for you to accept job {n}, which changes the same place',
   'iterate.wait.done': 'waits for job {n}, which changes the same place',
+  'iterate.wait.landing': 'waits for job {n} to go in, which changes the same place',
   'iterate.wait.quota': 'waits for quota',
   'iterate.wait.quotaUntil': 'waits for quota, until {time}',
   'iterate.wait.paused': 'waits, paused',

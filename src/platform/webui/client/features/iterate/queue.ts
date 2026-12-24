@@ -2,12 +2,11 @@ import type { EntrySource, EntryWait } from '../../../../../core/iterate-list.js
 import type { IterateEntry, IteratePanelEntry } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
-import { renderNotice } from '../../components/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { ageClock, schedAgo } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
-import { detailRow, type RecordView, renderJobRecord } from './job-record.js';
+import { detailRow, type RecordView, renderFailed, renderJobRecord } from './job-record.js';
 import type { Opened } from './wholes.js';
 
 /** What comes next: a box to add to it, what is lined up in its order, and what a check came across, folded. */
@@ -64,6 +63,12 @@ const SOURCE = {
   check: 'iterate.source.check',
 } as const satisfies Record<EntrySource, MessageKey>;
 
+/** What is still to happen to the job another waits for: the person takes it, it goes in, or it is done, again when newer code got in its way. */
+function dueText(e: IteratePanelEntry | undefined): MessageKey {
+  if (e?.state !== 'waiting' || e.item?.state === 'rework') return 'iterate.wait.done';
+  return e.item?.state === 'accepted' ? 'iterate.wait.landing' : 'iterate.wait.taken';
+}
+
 /** What one waits for, in words. */
 export function waitText(wait: EntryWait, entries: readonly IteratePanelEntry[], now: number): string {
   switch (wait.why) {
@@ -72,7 +77,7 @@ export function waitText(wait: EntryWait, entries: readonly IteratePanelEntry[],
     case 'time':
       return tr('iterate.wait.time', { time: ageClock(wait.until, new Date(now)) });
     case 'entry':
-      return tr(entries.find((e) => e.n === wait.n)?.state === 'waiting' ? 'iterate.wait.taken' : 'iterate.wait.done', { n: wait.n });
+      return tr(dueText(entries.find((e) => e.n === wait.n)), { n: wait.n });
     case 'quota':
       return wait.until === undefined ? tr('iterate.wait.quota') : tr('iterate.wait.quotaUntil', { time: ageClock(wait.until, new Date(now)) });
     case 'paused':
@@ -140,13 +145,7 @@ function renderCrossing({ id, state, actions }: QueueView, n: number, reason: st
 /** All there is of one that nobody works on any more or yet: the words it came in, what is asked, and its steps so far. */
 export function renderEntry(opened: Opened<IterateEntry>, o: RecordView, retry: () => void): TemplateResult {
   const { whole, error } = opened;
-  if (error) {
-    return renderNotice({
-      tone: 'err',
-      message: error,
-      actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="retry" @click=${retry}>${tr('common.retry')}</button>`,
-    });
-  }
+  if (error) return renderFailed(error, retry);
   if (!whole) return html`<p class="it-lead">${tr('common.loading')}</p>`;
   const asked = whole.what || whole.done ? whole : undefined;
   const { touches, words, picked, steps, note } = whole;
