@@ -54,9 +54,18 @@ class World {
   readonly dir = path.join(this.root, 'app');
   readonly bare = path.join(this.root, 'remote.git');
   readonly sent: Sent[] = [];
-  readonly renewed: Array<{ role: Role; agent: string; cwd: string; model?: string }> = [];
+  readonly renewed: Array<{ role: Role; agent: string; cwd: string; title: string; model?: string }> = [];
   readonly posts: string[] = [];
+  /** The jobs' cards, by name, and what was said in the topics of jobs. */
+  readonly cards = new Map<string, string>();
+  readonly said: Array<{ thread: string; text: string }> = [];
   readonly topics = new Map<string, { name: string; under?: string }>();
+  /** Topics somebody has open. */
+  readonly open = new Set<string>();
+  /** Conversations with an agent's process, and those an agent answers at all. */
+  readonly live = new Set<string>();
+  readonly bound = new Set<string>();
+  readonly released: string[] = [];
   readonly acts: Record<Role, Act> = { main: () => {}, worker: () => {}, reviewer: () => {} };
   readonly outcomes = new Map<string, TurnOutcome>();
   readonly replies = new Map<string, { text: string; at: number }>();
@@ -67,6 +76,8 @@ class World {
   readonly background = new Map<string, 'awaited' | 'left'>();
   readonly killed: string[] = [];
   readonly waking = new Set<string>();
+  readonly asking = new Set<string>();
+  quota?: IterateRegistry['quotaOf'];
   context?: { used: number; size: number };
   offline = false;
   hooks = true;
@@ -146,23 +157,33 @@ class World {
     return {
       activityOf: (k) => (this.outcomes.has(k) ? { outcome: this.outcomes.get(k)! } : undefined),
       backgroundActive: (k) => this.waking.has(k),
-      conversationAt: (_p, a) => (a.thread ? { key: `web#main#${a.thread}` as ConversationId } : undefined),
+      conversationAt: (_p, a) => (a.thread ? { key: `web#main#${a.thread}` as ConversationId, ...(this.bound.has(`web#main#${a.thread}`) ? { agent: 'alpha' } : {}) } : undefined),
       hasSession: (k) => this.sessions.has(k),
-      isAsking: () => false,
+      isAsking: (k) => this.asking.has(k),
       isBusy: (k) => this.running.has(k),
-      quotaOf: () => undefined,
+      quotaOf: (k, agent) => this.quota?.(k, agent),
       statusOf: () => (this.context ? ({ context: this.context } as never) : undefined),
       killConversation: (k) => {
         if (this.running.has(k)) throw new Error(`${k} was ended in the middle of a turn`);
+        if (!this.live.delete(k)) return 'no-child';
         this.killed.push(k);
-        return 'killed' as never;
+        return 'idle';
+      },
+      releaseScheduled: (k) => {
+        if (this.running.has(k)) throw new Error(`${k} was forgotten in the middle of a turn`);
+        this.live.delete(k);
+        this.sessions.delete(k);
+        this.released.push(k);
       },
       renewTask: async (k, o) => {
         this.sessions.add(k);
-        this.renewed.push({ role: this.service.roleOf(k)!.role, agent: o.agentId, cwd: o.cwd, ...(o.model ? { model: o.model } : {}) });
+        this.live.add(k);
+        this.bound.add(k);
+        this.renewed.push({ role: this.service.roleOf(k)!.role, agent: o.agentId, cwd: o.cwd, title: o.title, ...(o.model ? { model: o.model } : {}) });
       },
       stopWithPending: (k) => {
         this.stopped.push(k);
+        this.asking.delete(k);
         this.stops.get(k)?.();
         return { stopped: true, calledOff: 0, transcripts: 0 } as never;
       },
@@ -178,6 +199,9 @@ class World {
 
   /** A turn in a conversation: the loop's, or the person's own. Its hooks fire before it has unwound. */
   turn(k: ConversationId, act: () => ReturnType<Act>): void {
+    if (this.service.overIn(k)) throw new Error(`${k}: a turn in the topic of a job that is over`);
+    this.live.add(k);
+    this.bound.add(k);
     this.outcomes.delete(k);
     const stopped = new Promise<'stopped'>((r) => this.stops.set(k, () => r('stopped')));
     const run = Promise.race([Promise.resolve().then(act), stopped])
@@ -200,13 +224,35 @@ class World {
     this.running.set(k, run);
   }
 
+  /** A topic goes, and what was under it is at the top of the list. */
+  remove(thread: string): boolean {
+    for (const t of this.topics.values()) if (t.under === thread) delete t.under;
+    return this.topics.delete(thread);
+  }
+  /** Its topics as the list has them, each under the one it hangs under. */
+  get tree(): string[] {
+    const under = (at: string | undefined, depth: number): string[] =>
+      [...this.topics].filter(([, t]) => t.under === at).flatMap(([id, t]) => [`${'  '.repeat(depth)}${t.name}`, ...under(id, depth + 1)]);
+    return under(undefined, 0);
+  }
+  card(n: number): string {
+    return this.cards.get(`iterate:${this.id}:${n}`) ?? '';
+  }
+
   private deps(): IterateDeps {
     const machine = { ws: localWorkspace, home: async () => this.root };
     const adapter = {
       platform: 'web',
       platformType: 'webui',
       capabilities: { thread: true },
-      sendMessage: async (_a: ConversationAddress, text: string) => void this.posts.push(text),
+      sendMessage: async (a: ConversationAddress, text: string, o?: { card?: string }) => {
+        if (!this.topics.has(a.thread ?? '')) throw new Error(`no such topic: ${a.thread}`);
+        if (o?.card) this.cards.set(o.card, text);
+        else if (this.topics.get(a.thread!)?.under) this.said.push({ thread: a.thread!, text });
+        else this.posts.push(text);
+        return { address: a, messageId: 'm' };
+      },
+      renameThread: async (a: ConversationAddress, name: string) => void (this.topics.get(a.thread!)!.name = name),
       createThread: async (_r: unknown, name: string, o?: { under?: ConversationAddress }) => {
         const thread = `t${++this.seq}`;
         this.topics.set(thread, { name, ...(o?.under?.thread ? { under: o.under.thread } : {}) });
@@ -214,7 +260,9 @@ class World {
       },
       topics: {
         hasThread: (a: ConversationAddress) => this.topics.has(a.thread ?? ''),
-        removeThread: (a: ConversationAddress) => this.topics.delete(a.thread ?? ''),
+        removeThread: (a: ConversationAddress) => this.remove(a.thread ?? ''),
+        retireThread: (a: ConversationAddress) => !this.open.has(a.thread!) && this.remove(a.thread!),
+        childrenOf: (a: ConversationAddress) => [...this.topics].filter(([, t]) => t.under === a.thread).map(([thread]) => ({ channel: 'main', thread })),
       },
     } as unknown as PlatformAdapter;
     return {
@@ -296,6 +344,20 @@ class World {
   }
   key(role: Role): ConversationId {
     return this.service.keyOf(this.it, role)!;
+  }
+  /** The topic a job was done or checked in, wherever that job is by now. */
+  placeOf(n: number, role: 'worker' | 'reviewer'): string | undefined {
+    const item = [...this.it.shelf, ...(this.it.item ? [this.it.item] : [])].find((i) => i.n === n);
+    return item?.topics?.[role]?.thread ?? this.it.recent.find((r) => r.key === String(n))?.topics?.[role];
+  }
+  jobKey(n: number, role: 'worker' | 'reviewer'): ConversationId {
+    return `web#main#${this.placeOf(n, role)}` as ConversationId;
+  }
+  /** A job with an agent in each of its two topics, before the loop ever got to one. */
+  async staffed(): Promise<void> {
+    const item = { n: 1, title: 'a', what: 'a', evidence: 'b', done: 'c', verify: 'd', startedAt: this.now, checks: 0, sentBack: 0, conflicts: 0, rechecks: 0, topics: {} };
+    this.service.deps.store.save({ ...this.it, item });
+    await this.service.topics.open(this.it, 'reviewer');
   }
   copy(name: 'main' | 'work' | 'check'): string {
     return path.join(this.it.home, name);
@@ -408,7 +470,8 @@ describe('a whole round', () => {
     const w = new World();
     const before = git(w.dir, 'for-each-ref', 'refs/heads', 'refs/tags');
     await w.create();
-    expect([...w.topics.values()].map((t) => t.under !== undefined)).toEqual([false, true, true]);
+    // The others are opened with a job.
+    expect(w.tree).toEqual(['Iteration · app']);
     willing(w, DOCS);
     await w.op({ op: 'start' });
     await w.until(() => w.it.round.n === 2 && w.it.item !== undefined, 'a second round with a job');
@@ -682,6 +745,7 @@ describe('`iterate page` and `records`', () => {
     await w.run('main', { kind: 'iterate-page' });
     expect(await w.writes('all of it')).not.toHaveProperty('refused');
     // Somebody else's look is not the main agent's.
+    await w.staffed();
     await w.saves('theirs again');
     await w.run('reviewer', { kind: 'iterate-page' });
     await w.run('elsewhere', { kind: 'iterate-page', id: w.id });
@@ -737,6 +801,7 @@ describe('`iterate page` and `records`', () => {
 
   it('are for the main agent and the checker, and for others with an id; not for the agent doing the job', async () => {
     const w = await made();
+    await w.staffed();
     await w.writes('The checker looks for the red line, too.');
     const { id } = w;
     for (const kind of ['iterate-page', 'iterate-records'] as const) {
@@ -751,6 +816,7 @@ describe('`iterate page` and `records`', () => {
 
   it('nor does `iterate show` give the agent doing the job the direction or the page: only its check goes by what may be there', async () => {
     const w = await made();
+    await w.staffed();
     await w.writes('The checker looks for the red line, too.');
     for (const action of [{ kind: 'iterate-show' }, { kind: 'iterate-show', id: w.id }] as const) {
       const shown = (await w.run('worker', action)) as unknown as Record<string, unknown>;
@@ -1022,7 +1088,7 @@ describe.skipIf(process.platform !== 'linux')('what its agents left running', ()
     await expect.poll(() => [left.reviewer, left.worker].map((p) => told(p!)), { timeout: 20_000 }).toEqual([1, 1]);
     expect([left.reviewer, left.worker].map((p) => alive(p!))).toEqual([true, true]);
     // Their own processes are ended first: what they left hangs under those.
-    expect(w.killed.slice(-2)).toEqual([w.key('reviewer'), w.key('worker')]);
+    expect(w.killed.slice(-2)).toEqual([w.jobKey(1, 'reviewer'), w.jobKey(1, 'worker')]);
   }, LONG);
 
   it('is said too when the job is called off in the middle, once the turn has unwound', async () => {
@@ -1466,20 +1532,22 @@ describe('what it depends on', () => {
     expect(w.sent).toEqual([]);
   }, LONG);
 
-  it('opens its three topics again when the main one was deleted, and leaves none of the old ones', async () => {
-    const w = await World.started(DOCS);
-    await w.until(() => w.it.phase === 'check', 'a check');
-    w.topics.delete(w.it.topics.main!.thread!);
+  it('opens the topics it needs again when the main one was deleted, and leaves none of the old ones', async () => {
+    const w = await World.started(CODE);
+    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'check', 'one done and one under check');
+    w.remove(w.it.topics.main!.thread!);
     await w.until(() => w.it.status === 'paused', 'the pause');
     expect(w.it.pause?.why).toBe('topic');
+    expect(w.topics.size).toBeGreaterThan(2);
+    w.cards.clear();
     await w.op({ op: 'resume' });
-    expect(w.topics.size).toBe(3);
-    expect([...w.topics.values()].filter((t) => t.under === w.it.topics.main!.thread)).toHaveLength(2);
-    await w.until(() => w.landed(1), 'the job in');
-    // One of the other two is simply opened again when it is needed.
-    w.topics.delete(w.it.topics.worker!.thread!);
-    await w.until(() => w.landed(2), 'the next job');
-    expect(w.topics.size).toBe(3);
+    await w.until(() => w.it.shelf.length === 2, 'the job done');
+    await w.until(() => w.topics.size === 3, 'the old ones gone');
+    // The one that waits is still to be taken, and read about in the history.
+    expect(w.tree).toEqual(['Iteration · app', '  Job 2: Say what the app is', '    Check of job 2']);
+    expect((await w.panel.detail(w.id))!.shelf.map((i) => [i.n, Object.keys(i.topics ?? {})])).toEqual([[1, ['worker', 'reviewer']], [2, ['worker', 'reviewer']]]);
+    // Their cards went with it, and are in the new one.
+    expect([w.card(1), w.card(2)]).toEqual([expect.stringContaining('Waiting for you'), expect.stringContaining('Waiting for you')]);
   }, LONG);
 
   it('keeps going after the setup command was emptied on the page, and loads again', async () => {
@@ -1494,6 +1562,7 @@ describe('what only the page may do', () => {
   it('an agent can hand in only what is due from it, and start, accept or delete nothing', async () => {
     const w = new World();
     await w.create();
+    await w.staffed();
     await expect(w.handIn('worker', ['next'], JOB)).rejects.toThrow(/committing it with git/);
     await expect(w.handIn('main', ['verdict', 'pass'], 'x')).rejects.toThrow(/checking/);
     await expect(w.handIn('main', ['start'], 'x')).rejects.toThrow(/not "start"/);
@@ -1505,11 +1574,11 @@ describe('what only the page may do', () => {
 
   it('knows its topics by their address, and since when each agent is on what it is on', async () => {
     const w = await World.started(CODE);
-    const at = (role: Role): unknown => w.service.at('web', w.it.topics[role]!);
+    const at = (role: Role): unknown => w.service.at('web', { channel: 'main', thread: w.key(role).split('#').at(-1)! });
     expect(w.service.at('web', { channel: 'main', thread: 'elsewhere' })).toBeUndefined();
     await w.until(() => w.it.phase === 'choose' && w.it.turn?.sent === true, 'the main agent asked');
-    // Nothing is wanted of these two yet, so nothing they once arranged is either.
-    expect(at('worker')).toEqual({ key: w.key('worker'), since: Infinity });
+    // Nothing is wanted of the other two yet: there is no topic of theirs.
+    expect(w.topics.size).toBe(1);
     await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the worker at work');
     expect(at('worker')).toEqual({ key: w.key('worker'), since: w.it.item!.startedAt });
     expect(at('main')).toEqual({ key: w.key('main'), since: w.it.round.at });
@@ -1544,13 +1613,13 @@ describe('what only the page may do', () => {
     if (page.ok) expect(await w.panel.writePage(w.id, 'mine', { mtimeMs: page.mtimeMs, size: page.size, sha256: page.sha256 })).toMatchObject({ ok: true, page: { text: 'mine' } });
   });
 
-  it('leaves nothing of one whose topics could not be opened', async () => {
+  it('leaves nothing of one whose topic could not be opened', async () => {
     const w = new World();
     const { platforms } = w.service.deps;
     const adapter = platforms.get('web')!;
     const open = adapter.createThread.bind(adapter);
     let n = 0;
-    adapter.createThread = (async (...a: Parameters<typeof open>) => (++n === 2 ? Promise.reject(new Error('no room')) : open(...a))) as typeof open;
+    adapter.createThread = (async (...a: Parameters<typeof open>) => (++n === 1 ? Promise.reject(new Error('no room')) : open(...a))) as typeof open;
     expect(await w.panel.create({ dir: w.dir, direction: 'x' })).toMatchObject({ ok: false, error: 'no room' });
     expect(w.topics.size).toBe(0);
     expect(w.panel.list().rows).toEqual([]);
@@ -1636,8 +1705,8 @@ describe('what only the page may do', () => {
       w.service.forget(it);
       return t;
     };
-    w.topics.delete(it.topics.worker!.thread!);
-    await expect(w.service.openTopics(it)).rejects.toThrow();
+    w.remove(it.item!.topics!.worker!.thread!);
+    await expect(w.service.topics.open(it, 'worker')).rejects.toThrow();
     expect(w.topics.size).toBe(0);
   }, LONG);
 
@@ -1646,8 +1715,9 @@ describe('what only the page may do', () => {
     const held = gate();
     w.acts.worker = () => held.wait;
     await w.until(() => w.it.phase === 'work' && w.running.size > 0, 'the worker at work');
+    const work = w.key('worker');
     await w.op({ op: 'skip', reason: 'not this week' });
-    expect(w.stopped).toContain(w.key('worker'));
+    expect(w.stopped).toContain(work);
     await w.until(() => w.it.round.n === 2 && w.it.turn?.sent === true, 'the next round');
     expect(w.it.status).toBe('running');
     expect(w.to('main').at(-1)!.text).toContain('not this week');
@@ -1679,5 +1749,364 @@ describe('what only the page may do', () => {
     w.now += 31 * 24 * 60 * 60_000;
     await w.pass(2 * 60_000);
     await expect.poll(() => fs.existsSync(evidence)).toBe(false);
+  }, LONG);
+});
+
+describe('the topics of a job', () => {
+  const state = (w: World, n: number, role: 'worker' | 'reviewer'): unknown => w.panel.markOf({ platform: 'web', channel: 'main', thread: w.placeOf(n, role)! } as never);
+  const thread = (w: World, n: number, role: 'worker' | 'reviewer'): string => w.placeOf(n, role)!;
+
+  it('are its own: opened as each agent is needed, gone on in when it comes back, and there while it waits for the person', async () => {
+    const w = await World.started(CODE);
+    let checks = 0;
+    w.acts.reviewer = async () => {
+      w.evidence();
+      await w.handIn('reviewer', ['verdict', ++checks === 1 ? 'redo' : 'pass'], 'Reason: the button cannot be tapped. All else is fine.');
+    };
+    w.acts.worker = () => void w.commit(w.copy('work'), { 'src/new.ts': `${w.sent.length}\n` }, `job ${w.it.item!.n}`);
+    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the worker at work');
+    expect(w.tree).toEqual(['Iteration · app', '  Job 1: Say what the app is']);
+    expect(w.panel.list().rows[0]!.topics).toEqual({ main: 't1', worker: 't2' });
+    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    // Sent back once, and nothing was opened for that.
+    expect(w.tree).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    Check of job 1']);
+    expect(w.it.recent.at(-1)).toMatchObject({ key: '1', outcome: 'waiting', topics: { worker: 't2', reviewer: 't3' } });
+    expect((await w.panel.detail(w.id))!.shelf[0]!.topics).toEqual({ worker: 't2', reviewer: 't3' });
+    await w.until(() => w.it.items === 2 && w.it.phase === 'check' && w.it.turn?.sent === true, 'the second one under check');
+    expect(w.tree).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    Check of job 1', '  Job 2: Say what the app is', '    Check of job 2']);
+    expect(state(w, 1, 'worker')).toEqual({ id: w.id, role: 'worker', job: 1, state: 'waiting' });
+    expect(state(w, 2, 'reviewer')).toEqual({ id: w.id, role: 'reviewer', job: 2 });
+    expect(w.panel.markOf({ platform: 'web', channel: 'main', thread: 't1' } as never)).toMatchObject({ role: 'main', row: { topics: { main: 't1', worker: 't4', reviewer: 't5' } } });
+    expect(w.renewed.filter((r) => r.role !== 'main').map((r) => r.title)).toEqual(['Job 1: Say what the app is', 'Check of job 1', 'Check of job 1', 'Job 2: Say what the app is', 'Check of job 2']);
+    expect(w.card(1)).toMatch(/^\*\*Job 1: \[Say what the app is\]\(\?t=t2\)\*\*\n- Work ✓ .*\n- \[Check\]\(\?t=t3\) ✗ sent back: the button cannot be tapped\n- Rework ✓ .*\n- \[Check again\]\(\?t=t3\) ✓ .*\n- \*\*Waiting for you to take it\*\*$/);
+  }, LONG);
+
+  it('are taken off the list once it is over, the check\'s first, and not while somebody has them open', async () => {
+    const w = await World.started(CODE);
+    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'work', 'one done and another begun');
+    const [work, check] = [thread(w, 1, 'worker'), thread(w, 1, 'reviewer')];
+    w.open.add(check);
+    await w.op({ op: 'refuse', item: 1, reason: 'not like this' });
+    await w.pass(3 * 60_000);
+    // Without it the check's would be left at the top of the list.
+    expect([w.topics.has(work), w.topics.has(check), w.topics.get(check)?.under]).toEqual([true, true, work]);
+    expect(state(w, 1, 'worker')).toEqual({ id: w.id, role: 'worker', job: 1, state: 'over' });
+    expect(w.service.topics.owns({ platform: 'web', channel: 'main', thread: work } as never)).toBe(false);
+    // … and still is after a restart.
+    w.boot();
+    expect(state(w, 1, 'reviewer')).toEqual({ id: w.id, role: 'reviewer', job: 1, state: 'over' });
+    expect(w.released).toEqual([]);
+    w.open.clear();
+    await w.pass(2 * 60_000);
+    expect([w.topics.has(work), w.topics.has(check)]).toEqual([false, false]);
+    expect(w.it.gone).toBeUndefined();
+    expect(w.released.map((k) => k.split('#').at(-1))).toEqual([check, work]);
+    expect(w.card(1)).toMatch(/You did not take it: not like this$/);
+    // The log names them for as long as there is one.
+    expect(w.panel.records(w.id).records.find((r) => r.key === '1')?.topics).toEqual({ worker: work, reviewer: check });
+  }, LONG);
+
+  it('take along what was opened under them, once that is done: left behind it would be nobody\'s sub-agent', async () => {
+    const w = await World.started(DOCS);
+    const held = gate();
+    let sub = '' as ConversationId;
+    w.acts.worker = () => {
+      w.topics.set('sub', { name: 'a sub-agent', under: thread(w, 1, 'worker') });
+      sub = 'web#main#sub' as ConversationId;
+      w.bound.add(sub);
+      w.turn(sub, () => held.wait);
+      w.commit(w.copy('work'), DOCS(1), 'job 1');
+    };
+    await w.until(() => w.landed(1), 'the job in');
+    await w.pass(3 * 60_000);
+    expect(w.tree.slice(0, 3)).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    a sub-agent']);
+    held.open();
+    await w.until(() => !w.topics.has('sub'), 'the sub-agent gone');
+    expect(w.topics.has(w.it.recent.find((r) => r.key === '1')!.topics!.worker!)).toBe(false);
+    expect(w.released).toContain(sub);
+  }, LONG);
+
+  it('have no agent once it is done, whatever is said or handed in there: the next job has the copies', async () => {
+    const w = await World.started(CODE);
+    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'choose' && w.it.turn?.sent === true, 'a job done');
+    const work = w.jobKey(1, 'worker');
+    const check = w.jobKey(1, 'reviewer');
+    expect([w.live.has(work), w.live.has(check)]).toEqual([false, false]);
+    expect(w.service.overIn(work)).toBe('Nobody works on job 1 any more, so there is no agent here. The main agent is in [its topic](?t=t1).');
+    expect(w.service.overIn(w.key('main'))).toBeUndefined();
+    w.service.wroteInOver(work, { text: 'make it blue', attachments: ['shot.png'] });
+    // Under what it answers: the page puts that into the topic only after this.
+    expect(w.said).toEqual([]);
+    await Promise.resolve();
+    expect(w.said.at(-1)).toEqual({ thread: thread(w, 1, 'worker'), text: expect.stringMatching(/passed on to the main agent.*\[its topic\]\(\?t=t1\)/) });
+    // A command says nothing anybody could go by.
+    w.service.wroteInOver(work, { text: '', attachments: [] });
+    await Promise.resolve();
+    expect(w.said.at(-1)!.text).not.toContain('passed on');
+    expect(w.it.words).toEqual([{ at: w.now, role: 'worker', text: 'make it blue\n[shot.png]', about: { kind: 'item', n: 1 } }]);
+    await w.until(() => w.it.items === 2 && w.it.phase === 'check' && w.it.turn?.sent === true, 'the next one under check');
+    // Not a part of that one, though it was said to its worker's predecessor.
+    expect(w.it.item!.added).toBeUndefined();
+    // The first one's checker has no say in it, nor its worker a look at what is kept from it.
+    await expect(w.service.handle(check, { kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'fine' }, false)).rejects.toThrow('no check is running');
+    await expect(w.service.handle(work, { kind: 'iterate-page' }, false)).rejects.toThrow('not shown to the agent doing the job');
+    expect(w.it.item!.verdict).toBeUndefined();
+    expect(w.service.at('web', { channel: 'main', thread: thread(w, 1, 'reviewer') })).toEqual({ key: check, since: Infinity });
+    await w.until(() => w.it.round.n === 3 && w.it.turn?.sent === true, 'the next round');
+    expect(w.to('main').at(-1)!.text).toContain('(said to the agent doing the job, in the topic of #1, on which nobody works any more) make it blue');
+  }, LONG);
+
+  it('stay the iteration\'s for as long as there is one, off the list and after a restart too', async () => {
+    const w = await World.started(DOCS);
+    await w.until(() => w.landed(1) && !w.it.gone, 'a job in, and its topics off the list');
+    const old = w.jobKey(1, 'worker');
+    expect(w.topics.has(old.split('#').at(-1)!)).toBe(false);
+    w.boot();
+    // What may put anything into one asks this (Delegation, cross-session, ScheduleService, the review).
+    expect(w.service.roleOf(old)).toEqual({ id: w.id, role: 'worker', n: 1 });
+    expect(w.service.overIn(old)).toContain('job 1');
+    expect(w.service.at('web', { channel: 'main', thread: old.split('#').at(-1)! })).toEqual({ key: old, since: Infinity });
+  }, LONG);
+
+  it('let a turn the person began there finish, keep the copy for it, and leave no question open', async () => {
+    const w = await World.started(CODE);
+    const talk = gate();
+    await w.until(() => w.it.phase === 'check' && w.running.size > 0, 'a check');
+    const work = w.key('worker');
+    w.says('worker', 'why like this?', () => talk.wait.then(() => 'It was the shortest way.'));
+    await w.until(() => w.it.items === 2 && w.it.phase === 'prepare', 'the next one picked');
+    await w.pass(60_000);
+    // Its copy is made ready only when nobody is in there any more.
+    expect([w.it.phase, w.live.has(work), w.panel.list().rows[0]!.wait]).toEqual(['prepare', true, { why: 'busy', role: 'worker' }]);
+    talk.open();
+    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the next one at work');
+    expect(w.live.has(work)).toBe(false);
+    const asks = gate();
+    w.acts.reviewer = async () => {
+      w.evidence();
+      w.says('worker', 'may I?', () => asks.wait);
+      w.asking.add(w.key('worker'));
+      await w.handIn('reviewer', ['verdict', 'pass'], 'fine');
+    };
+    await w.until(() => w.it.items === 3 && w.it.phase === 'work', 'the third one at work');
+    expect(w.stopped).toContain(w.jobKey(2, 'worker'));
+  }, LONG);
+
+  it('are gone back to when it collides after the person took it', async () => {
+    const w = await World.started(() => ({ 'src/a.ts': 'theirs\n' }));
+    await w.until(() => w.it.shelf.length === 1, 'a job done');
+    const [work, check] = [thread(w, 1, 'worker'), thread(w, 1, 'reviewer')];
+    w.push({ 'src/a.ts': 'somebody else\'s\n' }, 'theirs');
+    w.acts.worker = () => {
+      const dir = w.copy('work');
+      if (!w.it.item?.rework) return void w.commit(dir, { 'src/z.ts': 'z\n' }, 'another');
+      git(dir, 'merge', '-q', '-X', 'ours', '--no-edit', 'main');
+    };
+    await w.op({ op: 'accept', items: [1] });
+    await w.until(() => w.it.item?.rework !== undefined && w.it.turn?.sent === true, 'the worker back at it');
+    expect([w.key('worker'), w.service.overIn(w.key('worker'))]).toEqual([`web#main#${work}`, undefined]);
+    expect(state(w, 1, 'worker')).toEqual({ id: w.id, role: 'worker', job: 1 });
+    expect(w.to('worker').at(-1)!.text).toContain('What to do');
+    await w.until(() => w.landed(1), 'it is in');
+    expect(w.it.recent.find((r) => r.key === '1')!.topics).toEqual({ worker: work, reviewer: check });
+  }, LONG);
+
+  it('are opened again when the person deletes them in the middle of it, and never twice', async () => {
+    const w = await World.started(CODE);
+    let checks = 0;
+    w.acts.reviewer = async () => {
+      if (++checks === 1) w.remove(thread(w, 1, 'worker'));
+      w.evidence();
+      await w.handIn('reviewer', ['verdict', checks === 1 ? 'redo' : 'pass'], 'again');
+    };
+    w.acts.worker = () => void w.commit(w.copy('work'), { 'src/new.ts': `${w.sent.length}\n` }, 'job');
+    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    await w.until(() => w.topics.size === 3, 'what is left of the first two gone');
+    expect(w.tree.slice(0, 3)).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    Check of job 1']);
+    // It knows nothing of the job any more, and is told all of it.
+    expect(w.to('worker').at(1)!.text).toMatch(/# What to do[\s\S]*The check did not pass/);
+  }, LONG);
+
+  it('go together when the person deletes the one of a job that waits, which can still be taken', async () => {
+    const w = await World.started(CODE);
+    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'work', 'one done and another begun');
+    const check = thread(w, 1, 'reviewer');
+    w.remove(thread(w, 1, 'worker'));
+    await w.pass(2 * 60_000);
+    expect(w.topics.has(check)).toBe(false);
+    await w.op({ op: 'accept', items: [1] });
+    await w.until(() => w.landed(1), 'it is in');
+  }, LONG);
+
+  it('are not opened for a job that is called off meanwhile, nor left behind by one', async () => {
+    const w = await World.started(CODE);
+    const adapter = w.service.deps.platforms.get('web')!;
+    const open = adapter.createThread.bind(adapter);
+    adapter.createThread = async (...a) => {
+      const t = await open(...a);
+      if (w.it.item?.n === 1) w.service.dispatch(w.id, { type: 'skip' });
+      return t;
+    };
+    await w.until(() => w.it.items === 2 && w.it.phase === 'work' && w.it.turn?.sent === true, 'the next one at work');
+    expect(w.to('worker')).toHaveLength(1);
+    expect(w.tree).toEqual(['Iteration · app', '  Job 2: Say what the app is']);
+    expect(w.card(1)).toMatch(/You called it off$/);
+  }, LONG);
+
+  it('are found again when the gateway went down before one was on record', async () => {
+    const w = await World.started(CODE);
+    const adapter = w.service.deps.platforms.get('web')!;
+    const open = adapter.createThread.bind(adapter);
+    let down = false;
+    adapter.createThread = async (...a) => {
+      const t = await open(...a);
+      w.cut();
+      down = true;
+      // A process that is gone cleans nothing up.
+      adapter.topics!.removeThread = () => false;
+      return t;
+    };
+    await w.until(() => down, 'the topic opened');
+    expect(w.topics.size).toBe(2);
+    w.boot();
+    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    expect(w.tree.slice(0, 3)).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    Check of job 1']);
+    expect(w.it.recent.at(-1)!.topics!.worker).toBe('t2');
+  }, LONG);
+
+  it('and cards are the same ones after a restart in every phase', async () => {
+    const w = await World.started(CODE);
+    const phases = ['prepare', 'work', 'check', 'merge', 'wrap'] as const;
+    for (const phase of phases) {
+      await w.until(() => w.it.phase === phase, phase);
+      await w.until(() => w.running.size === 0 || phase === 'work' || phase === 'check', 'nothing in the way');
+      w.cards.clear();
+      w.boot();
+      // Put out again under its name: the last ones before a crash may not have been kept.
+      await w.until(() => w.card(1) !== '', `the card in ${phase}`);
+    }
+    await w.until(() => w.it.items === 2, 'the next one');
+    expect(w.tree.filter((l) => l.includes('ob 1'))).toEqual(['  Job 1: Say what the app is', '    Check of job 1']);
+    expect(w.card(1)).toContain('Waiting for you to take it');
+  }, LONG);
+
+  it('all go with the iteration', async () => {
+    const w = await World.started(CODE);
+    await w.until(() => w.it.shelf.length === 2 && w.it.phase === 'check' && w.it.turn?.sent === true, 'two done and a third under check');
+    w.open.add(thread(w, 1, 'reviewer'));
+    await w.op({ op: 'refuse', item: 1, reason: 'no' });
+    expect(w.topics.size).toBe(7);
+    const { id } = w.it;
+    const old = w.jobKey(2, 'worker');
+    expect(await w.panel.op(id, { op: 'delete', waiting: [2] })).toEqual({ ok: true, deleted: true });
+    expect(w.tree).toEqual([]);
+    expect(w.service.roleOf(old)).toBeUndefined();
+  }, LONG);
+
+  it('are held against being pushed out of the list while it is under way or waits, and so is the main one', async () => {
+    const w = await World.started(CODE);
+    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'check' && w.it.turn?.sent === true, 'one done and one under check');
+    const owned = (): number => [...w.topics.keys()].filter((t) => w.service.topics.owns({ platform: 'web', channel: 'main', thread: t } as never)).length;
+    expect(owned()).toBe(5);
+    await w.op({ op: 'end' });
+    // What waits can still be taken.
+    expect(owned()).toBe(3);
+    await w.op({ op: 'refuse', item: 1, reason: 'no' });
+    expect(owned()).toBe(0);
+  }, LONG);
+
+  it('do not hide the agent\'s quota from the first look: a job with no topic yet waits for it like any other', async () => {
+    const w = await World.started(CODE);
+    const asked: string[] = [];
+    w.quota = (key, agent) => {
+      if (agent !== 'beta') return undefined;
+      asked.push(key);
+      return [{ name: 'week', remaining: 0.1, resetsAt: Date.UTC(2026, 0, 5, 9, 0) } as never];
+    };
+    await w.until(() => w.it.phase === 'work', 'a job for the worker');
+    expect(w.panel.list().rows[0]!.wait).toEqual({ why: 'quota', role: 'worker', until: Date.UTC(2026, 0, 5, 9, 0) });
+    expect(w.topics.size).toBe(1);
+    w.quota = (key) => void asked.push(key);
+    await w.until(() => w.it.items === 2 && w.it.phase === 'work' && w.it.turn?.sent === true, 'the second one');
+    // What its last conversation knows of the account and the model counts for the next.
+    expect(asked).toContain(w.jobKey(1, 'worker'));
+  }, LONG);
+});
+
+describe('an iteration from before each job had topics of its own', () => {
+  /** The state file as that version left it: two fixed topics, and nothing of the rest. */
+  function asBefore(w: World): void {
+    const file = path.join(w.root, 'config', 'iterate', `${w.id}.json`);
+    const it = JSON.parse(fs.readFileSync(file, 'utf8')) as Iteration;
+    const places = it.item?.topics ?? {};
+    for (const [role, name] of [['worker', 'Worker · app'], ['reviewer', 'Checker · app']] as const) {
+      const thread = places[role]?.thread ?? `old-${role}`;
+      w.topics.set(thread, { name, under: 't1' });
+      w.bound.add(`web#main#${thread}`);
+      it.topics[role] = { channel: 'main', thread };
+    }
+    delete it.gone;
+    delete it.over;
+    for (const i of [...it.shelf, ...(it.item ? [it.item] : [])]) {
+      delete i.topics;
+      delete i.steps;
+    }
+    for (const r of it.recent) delete r.topics;
+    w.cards.clear();
+    fs.writeFileSync(file, JSON.stringify(it));
+  }
+
+  it.each(['work', 'check'] as const)('goes on in them with the job in its %s phase, then lets them go', async (phase) => {
+    const w = await World.started(CODE);
+    const held = gate();
+    const act = w.acts[phase === 'work' ? 'worker' : 'reviewer'];
+    w.acts[phase === 'work' ? 'worker' : 'reviewer'] = (t, n) => held.wait.then(() => act(t, n));
+    await w.until(() => w.it.phase === phase && w.running.size > 0, phase);
+    const key = w.key(phase === 'work' ? 'worker' : 'reviewer');
+    asBefore(w);
+    w.boot();
+    expect(w.key(phase === 'work' ? 'worker' : 'reviewer')).toBe(key);
+    expect(w.service.overIn(key)).toBeUndefined();
+    held.open();
+    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    // The turn that was under way counts, and nothing was sent twice.
+    expect(w.to('worker')).toHaveLength(1);
+    expect(w.it.recent.at(-1)!.topics).toMatchObject({ worker: expect.any(String), reviewer: expect.any(String) });
+    expect(w.card(1)).toMatch(/- Work ✓[\s\S]*- \[Check\]\(\?t=[^)]+\) ✓[\s\S]*Waiting for you/);
+    await w.until(() => w.it.items === 2 && w.it.phase === 'work' && w.it.turn?.sent === true, 'the next one');
+    expect(w.tree).toEqual(['Iteration · app', '  Job 2: Say what the app is']);
+  }, LONG);
+
+  it('takes them off the list at once between jobs, and leaves a job that waits as it is until it needs a worker', async () => {
+    const w = await World.started(() => ({ 'src/a.ts': 'theirs\n' }));
+    w.acts.main = async (_t, n) => {
+      w.page(`p${n}\n`);
+      if (w.it.phase === 'choose' && w.it.items === 0) await w.handIn('main', ['next'], JOB);
+      else if (w.it.phase === 'choose') await w.handIn('main', ['none'], 'looked everywhere');
+    };
+    await w.until(() => w.it.phase === 'rest' && w.it.rest?.why === 'none', 'a rest');
+    for (const t of ['t2', 't3']) w.topics.delete(t);
+    asBefore(w);
+    w.open.add('old-reviewer');
+    w.boot();
+    const mark = (t: string): unknown => w.panel.markOf({ platform: 'web', channel: 'main', thread: t } as never);
+    expect(mark('old-worker')).toEqual({ id: w.id, role: 'worker', state: 'over' });
+    // Not one of a sub-agent's either, for whoever would put something into it.
+    expect(w.service.roleOf('web#main#old-reviewer' as ConversationId)).toMatchObject({ role: 'reviewer' });
+    w.service.wroteInOver('web#main#old-reviewer' as ConversationId, { text: 'hm', attachments: [] });
+    await Promise.resolve();
+    expect(w.said.at(-1)!.text).toContain('This topic is not used any more');
+    w.open.clear();
+    await w.pass(2 * 60_000);
+    expect(w.tree).toEqual(['Iteration · app']);
+    expect((await w.panel.detail(w.id))!.shelf[0]).not.toHaveProperty('topics');
+    expect(w.cards.size).toBe(0);
+    w.push({ 'src/a.ts': 'somebody else\'s\n' }, 'theirs');
+    w.acts.worker = () => void git(w.copy('work'), 'merge', '-q', '-X', 'ours', '--no-edit', 'main');
+    await w.op({ op: 'accept', items: [1] });
+    await w.op({ op: 'go' });
+    await w.until(() => w.it.item?.n === 1 && w.it.phase === 'check' && w.it.turn?.sent === true, 'it is reworked');
+    expect(w.tree).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    Check of job 1']);
+    await w.until(() => w.landed(1), 'it is in');
   }, LONG);
 });

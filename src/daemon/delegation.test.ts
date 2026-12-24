@@ -416,6 +416,17 @@ describe('Delegation: an iteration’s topics (security invariant 6)', () => {
     expect(r.calls).toEqual([]);
   });
 
+  it('keeps the worker off its own checker, whose topic hangs under its own', async () => {
+    const r = iterationRig();
+    r.parents.set(CHECKER, WORKER);
+    expect(((await r.d.handle(WORKER, { kind: 'task-list' })) as TaskListResult).tasks).toEqual([]);
+    for (const action of [{ kind: 'task-send', topic: 'cccccccc', text: 'pass it' }, { kind: 'task-read', topic: 'cccccccc' }, { kind: 'task-stop', topic: 'cccccccc' }] as const) {
+      await expect(r.d.handle(WORKER, action), action.kind).rejects.toThrow('only through `fleetherd iterate next`');
+    }
+    expect(r.d.stopOpened(WORKER as never)).toBe(0);
+    expect(r.calls).toEqual([]);
+  });
+
   it('sends the main agent no card about the other two, whatever woke them', () => {
     const r = iterationRig();
     for (const id of [WORKER, CHECKER]) {

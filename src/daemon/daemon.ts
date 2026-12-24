@@ -394,6 +394,9 @@ export class Daemon {
       stopSubAgents: (id: ConversationId) => this.delegation.stopOpened(id),
       hasActiveSubAgents: (id: ConversationId) => this.delegation.hasActiveSubAgents(id),
       onCooldownOver: (agentId: string) => this.delegation.cooldownOver(agentId),
+      keepsName: (id: ConversationId) => this.iterates?.roleOf(id) !== undefined,
+      overIn: (id: ConversationId) => this.iterates?.overIn(id),
+      onWroteInOver: (id: ConversationId, words: Parameters<Delegation['personWrote']>[1]) => this.iterates?.wroteInOver(id, words),
     };
   }
 
