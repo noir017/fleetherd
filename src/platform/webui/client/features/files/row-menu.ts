@@ -18,11 +18,13 @@ export interface RowMenu {
 export interface RowMenusOptions {
   readonly container: HTMLElement;
   readonly rowSelector: string;
-  /** The row's own "more" button. */
-  readonly moreSelector: string;
+  /** The row's own "more" button; without one, rows have none. */
+  readonly moreSelector?: string;
   readonly phone: () => boolean;
   /** The menu of a row, or of the empty area (`null`). Null: none, and the browser's own shows. */
   readonly menuFor: (row: HTMLElement | null) => RowMenu | null;
+  /** Given, only a finger opens these menus: whether this `contextmenu` came from one. */
+  readonly fromTouch?: (ev: MouseEvent) => boolean;
   readonly className?: string;
   readonly overlays?: OverlayManager;
   readonly doc?: Document;
@@ -40,8 +42,9 @@ function asElement(target: EventTarget | null): Element | null {
 }
 
 /**
- * The topic list's way to a row's menu, for the file window's rows: right click, the menu key, the
- * row's "more" button, and a long press; a bottom sheet on a phone, a menu anywhere else.
+ * The topic list's way to a row's menu, for the file window's rows and the links in a transcript:
+ * right click, the menu key, the row's "more" button, and a long press; a bottom sheet on a phone, a
+ * menu anywhere else.
  */
 export class RowMenus implements Disposable {
   private readonly _subs = new DisposableStore();
@@ -87,6 +90,11 @@ export class RowMenus implements Disposable {
     return target.closest<HTMLElement>(this.o.rowSelector);
   }
 
+  private _more(target: EventTarget | null): HTMLElement | null {
+    const sel = this.o.moreSelector;
+    return sel ? (asElement(target)?.closest<HTMLElement>(sel) ?? null) : null;
+  }
+
   private _open(row: HTMLElement | null, anchor: MenuAnchor): boolean {
     const model = this.o.menuFor(row);
     if (!model || model.entries.length === 0) return false;
@@ -102,6 +110,7 @@ export class RowMenus implements Disposable {
       ev.preventDefault();
       return;
     }
+    if (this.o.fromTouch && !this.o.fromTouch(ev)) return;
     const row = this._row(el);
     if (!this._open(row, anchorOf(ev, row))) return;
     ev.preventDefault();
@@ -111,7 +120,7 @@ export class RowMenus implements Disposable {
   }
 
   private _onClick(ev: MouseEvent): void {
-    const more = asElement(ev.target)?.closest<HTMLElement>(this.o.moreSelector);
+    const more = this._more(ev.target);
     if (!more) return;
     ev.preventDefault();
     ev.stopPropagation();
@@ -124,19 +133,22 @@ export class RowMenus implements Disposable {
 
   private _onKeydown(ev: KeyboardEvent): void {
     if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    if (asElement(ev.target)?.closest(this.o.moreSelector)) ev.stopPropagation();
+    if (this._more(ev.target)) ev.stopPropagation();
   }
 
   private _onPointerDown(ev: PointerEvent): void {
     this._endPress();
     const el = asElement(ev.target);
-    if (!el || ev.button !== 0 || (ev.pointerType === 'mouse' && !this.o.phone())) return;
-    if (isEditableTarget(el) || el.closest(this.o.moreSelector)) return;
+    if (!el || ev.button !== 0 || (ev.pointerType === 'mouse' && (this.o.fromTouch || !this.o.phone()))) return;
+    if (isEditableTarget(el) || this._more(el)) return;
     const press: Press = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY, timer: null };
     press.timer = setTimeout(() => {
       if (this._press !== press) return;
       this._press = null;
-      if (this._open(this._row(el), { x: press.x, y: press.y })) this._lift.arm();
+      // A list repainted under the finger has a new row there: the one pressed is in no document.
+      const now = el.isConnected ? el : asElement(el.ownerDocument.elementFromPoint(press.x, press.y));
+      if (!now || !this.o.container.contains(now)) return;
+      if (this._open(this._row(now), { x: press.x, y: press.y })) this._lift.arm();
     }, LONG_PRESS_MS);
     this._press = press;
   }

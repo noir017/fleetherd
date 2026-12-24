@@ -112,9 +112,13 @@ describe('features/reader/plugin', () => {
         }) as Response,
     );
 
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const notify = vi.fn();
     const h = makeHarness({
       fetchFn: fetchFn as unknown as typeof fetch,
       codeBlocks,
+      notify,
     });
     expect(await h.manager.activate(READER_PLUGIN_ID)).toBe(true);
 
@@ -148,6 +152,15 @@ describe('features/reader/plugin', () => {
     );
     expect(codeBlocks).toHaveBeenCalledTimes(1);
 
+    const copy = comp.element.querySelector<HTMLButtonElement>('.wb-reader-copy')!;
+    expect(copy.hidden).toBe(false);
+    copy.click();
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith('Copied'));
+    expect(writeText).toHaveBeenCalledWith(new URL('files/notes.md', document.baseURI).href);
+    comp.update?.({ viewUrl: 'api/read/notes', title: 'notes.md' });
+    expect(copy.hidden).toBe(true);
+
+    vi.unstubAllGlobals();
     comp.dispose();
     h.manager.dispose();
   });

@@ -5,9 +5,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **A link in a conversation can be copied from a phone.** Hold a finger on one, whether a web address, a
+  file the agent sent or another topic, and a sheet offers **Copy link** and **Open**. In the Android app
+  nothing happened, and a file's name only opened its reading tab, which now has **Copy link** beside
+  **Download**. On a computer, a right click on a link has **Copy link** at the top of the message menu,
+  which had taken the place of the browser's own.
+- **A web address in a message you sent is a link.** It was plain text; not a character of the message
+  changes.
 
 ### Fixed
 
+- **A web address ends where the sentence goes on.** In `https://example.com/a，thanks` the link took in
+  the comma and the words after it, and likewise a closing quote or bracket such as `”`, `」` or `）`, so it
+  opened, and would now copy, an address that does not exist.
 - **The log of a scheduled command is complete by the time its run is reported.** The gateway told of the
   run while the last of the output was still on its way to the file, so a log read right away could be empty.
 

@@ -12,6 +12,7 @@ import {
 import { text } from '../../services/api.js';
 import { type BootConfig, readBootConfig } from '../../services/boot.js';
 import type { OverlayManager } from '../../services/overlays.js';
+import { copyText } from '../topic/composer/clipboard.js';
 import { createCodeViewLoader, createLightbox, formatByteSize } from './index.js';
 
 type PanelComponent = ReturnType<EditorContribution['component']>;
@@ -44,6 +45,7 @@ export interface ReaderPluginDeps {
   readonly lightboxImg?: HTMLImageElement;
   readonly overlayHost?: HTMLElement;
   readonly fetchFn?: typeof fetch;
+  readonly notify?: (message: string) => void;
   readonly warn?: (message: string, err: unknown) => void;
   readonly win?: Window;
   readonly doc?: Document;
@@ -144,12 +146,14 @@ interface ReaderEditorRuntime {
   readonly fetchFn: typeof fetch;
   readonly codeView: () => Promise<CodeViewApi | null>;
   readonly codeBlocks?: (root: Element) => void;
+  readonly notify?: (message: string) => void;
   readonly warnFn: (message: string, err: unknown) => void;
 }
 
 interface ReaderEditorDom {
   readonly element: HTMLDivElement;
   readonly nameEl: HTMLSpanElement;
+  readonly copyEl: HTMLButtonElement;
   readonly downloadEl: HTMLAnchorElement;
   readonly bodyEl: HTMLDivElement;
 }
@@ -168,20 +172,26 @@ function createReaderEditorDom(doc: Document): ReaderEditorDom {
   const nameEl = doc.createElement('span');
   nameEl.className = 'wb-reader-name';
 
+  const copyEl = doc.createElement('button');
+  copyEl.type = 'button';
+  copyEl.className = 'wb-reader-copy';
+  copyEl.textContent = tr('common.copyLink');
+  copyEl.hidden = true;
+
   const downloadEl = doc.createElement('a');
   downloadEl.className = 'wb-reader-download';
   downloadEl.textContent = tr('common.download');
   downloadEl.setAttribute('download', '');
   downloadEl.hidden = true;
 
-  header.append(iconEl, nameEl, downloadEl);
+  header.append(iconEl, nameEl, copyEl, downloadEl);
 
   const bodyEl = doc.createElement('div');
   bodyEl.className = 'wb-reader-body';
   bodyEl.tabIndex = -1;
 
   element.append(header, bodyEl);
-  return { element, nameEl, downloadEl, bodyEl };
+  return { element, nameEl, copyEl, downloadEl, bodyEl };
 }
 
 function formatPartialNote(payload: ReaderPayload): string {
@@ -197,7 +207,10 @@ function formatPartialNote(payload: ReaderPayload): string {
 
 function createReaderEditorComponent(runtime: ReaderEditorRuntime): PanelComponent {
   const { doc, fetchFn, codeView, codeBlocks, warnFn } = runtime;
-  const { element, nameEl, downloadEl, bodyEl } = createReaderEditorDom(doc);
+  const { element, nameEl, copyEl, downloadEl, bodyEl } = createReaderEditorDom(doc);
+  copyEl.addEventListener('click', () => {
+    copyText(downloadEl.href, (ok) => runtime.notify?.(tr(ok ? 'common.copied' : 'common.copyFailed')), undefined, doc);
+  });
 
   let api: PanelRef | undefined;
   let readSeq = 0;
@@ -265,6 +278,7 @@ function createReaderEditorComponent(runtime: ReaderEditorRuntime): PanelCompone
       downloadEl.removeAttribute('href');
       downloadEl.hidden = true;
     }
+    copyEl.hidden = downloadEl.hidden;
 
     const mine = ++readSeq;
     if (!resolved.viewUrl) {
@@ -441,6 +455,7 @@ export function createReaderPlugin(deps: ReaderPluginDeps = {}): WebuiPlugin {
         fetchFn,
         codeView,
         codeBlocks: deps.codeBlocks,
+        notify: deps.notify,
         warnFn,
       };
 

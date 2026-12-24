@@ -64,6 +64,8 @@ export interface TopicPluginDeps {
   readonly onOpenTurnDiff?: (topicId: string, turn: number, panelId?: string) => Promise<number | void> | number | void;
   readonly hasIdleAgents?: () => boolean;
   readonly copyText?: (text: string) => void;
+  readonly notify?: (message: string) => void;
+  readonly isNarrow?: () => boolean;
   readonly onBack?: () => void;
   readonly onToggleSidebar?: () => void;
   readonly getWaitingCount?: () => number;
@@ -264,6 +266,43 @@ function copyFor(deps: TopicPluginDeps): (text: string) => void {
   };
 }
 
+/** A link with nothing but a file behind it: a click saves it. */
+function onlyDownloads(link: HTMLAnchorElement): boolean {
+  return link.hasAttribute('download') && !link.hasAttribute('data-view');
+}
+
+function registerLinkMenus(ctx: PluginContext, deps: TopicPluginDeps): void {
+  const linkOf = (target: unknown): HTMLAnchorElement | undefined => asMessageTarget(target)?.link;
+  const copyLink = {
+    label: tr('common.copyLink'),
+    icon: 'copy',
+    group: '0_link',
+    order: 10,
+    when: (target: unknown) => Boolean(linkOf(target)),
+    run: (target: unknown) => {
+      const link = linkOf(target);
+      if (!link) return;
+      copyTextToClipboard(link.href, (ok) => deps.notify?.(tr(ok ? 'common.copied' : 'common.copyFailed')), undefined, deps.doc);
+    },
+  };
+  ctx.menus.register('message', { ...copyLink, id: 'topic.message.copyLink' });
+  ctx.menus.register('message.link', { ...copyLink, id: 'topic.link.copy' });
+  for (const saves of [false, true]) {
+    ctx.menus.register('message.link', {
+      id: saves ? 'topic.link.download' : 'topic.link.open',
+      label: tr(saves ? 'common.download' : 'common.open'),
+      icon: saves ? 'download' : 'popOut',
+      group: '0_link',
+      order: 20,
+      when: (target) => {
+        const link = linkOf(target);
+        return Boolean(link) && onlyDownloads(link!) === saves;
+      },
+      run: (target) => linkOf(target)?.click(),
+    });
+  }
+}
+
 function registerMessageMenus(ctx: PluginContext, deps: TopicPluginDeps): void {
   const copy = copyFor(deps);
   const quote = (topicId: string, text: string): void => {
@@ -287,6 +326,8 @@ function registerMessageMenus(ctx: PluginContext, deps: TopicPluginDeps): void {
       if (toCopy) copy(toCopy);
     },
   });
+
+  registerLinkMenus(ctx, deps);
 
   ctx.menus.register('message', {
     id: 'topic.message.quote',
@@ -489,6 +530,8 @@ function registerTopicEditor(
     deps.getMessageMenuGroups ? deps.getMessageMenuGroups(target) : deps.registry ? deps.registry.listMenuGroups('message', target) : [];
   const resolveSelectionMenus = (target: MessageMenuTarget): readonly (readonly TopicEditorMenuEntry[])[] =>
     deps.registry ? deps.registry.listMenuGroups('message.selection', target) : [];
+  const resolveLinkMenus = (target: MessageMenuTarget): readonly (readonly TopicEditorMenuEntry[])[] =>
+    deps.registry ? deps.registry.listMenuGroups('message.link', target) : [];
   const canOpenSideDiff = (): boolean =>
     Boolean(deps.onOpenTurnDiff || deps.registry?.getEditor(DIFF_EDITOR_KIND));
 
@@ -508,6 +551,8 @@ function registerTopicEditor(
         getTitleMenuGroups: resolveTitleMenus,
         getMessageMenuGroups: resolveMessageMenus,
         getSelectionMenuGroups: resolveSelectionMenus,
+        getLinkMenuGroups: resolveLinkMenus,
+        isNarrow: deps.isNarrow,
         onRewindMessage: (topicId, turn) => confirmRewind(ctx, deps, topicId, turn),
         onOpenTurnDiffSideBySide: async (topicId, turn, panelId) => {
           await state.openTurnDiff(topicId, turn, panelId);

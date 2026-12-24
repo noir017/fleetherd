@@ -118,6 +118,56 @@ describe('row menus', () => {
     quick.menus.dispose();
   });
 
+  it('opens on what a repaint put under the finger, and not outside its own list', () => {
+    const h = setup(true);
+    const under = vi.fn<() => Element | null>();
+    Object.defineProperty(document, 'elementFromPoint', { value: under, configurable: true });
+    const repaint = (id: string): Element => {
+      h.container.querySelector('.row')!.outerHTML = `<div class="row" data-id="${id}">${id}</div>`;
+      return h.container.querySelector('.row')!;
+    };
+    h.row.dispatchEvent(pointer('pointerdown', { clientX: 10, clientY: 10 }));
+    under.mockReturnValue(document.body);
+    const next = repaint('b');
+    vi.advanceTimersByTime(500);
+    expect(h.menuFor).not.toHaveBeenCalled();
+    next.dispatchEvent(pointer('pointerdown', { clientX: 10, clientY: 10 }));
+    under.mockReturnValue(repaint('c'));
+    vi.advanceTimersByTime(500);
+    expect(h.sheet()?.textContent).toContain('c');
+    expect(under).toHaveBeenLastCalledWith(10, 10);
+    Reflect.deleteProperty(document, 'elementFromPoint');
+    h.menus.dispose();
+  });
+
+  it('leaves a mouse alone where only a finger opens the menus, and needs no more button', () => {
+    document.body.innerHTML = '<div id="list"><p>see <a href="#x">x</a></p></div>';
+    const container = document.getElementById('list')!;
+    const link = container.querySelector('a')!;
+    const menus = new RowMenus({
+      container,
+      rowSelector: 'a[href]',
+      phone: () => true,
+      fromTouch: (ev) => (ev as PointerEvent).pointerType === 'touch',
+      menuFor: (row) => (row ? { title: 'x', entries: [{ id: 'copy', label: 'Copy', onSelect: () => {} }] } : null),
+    });
+    const sheet = (): Element | null => document.querySelector('.fh-sheet');
+    link.dispatchEvent(pointer('pointerdown', { pointerType: 'mouse' }));
+    vi.advanceTimersByTime(600);
+    const right = pointer('contextmenu', { pointerType: 'mouse' });
+    link.dispatchEvent(right);
+    expect(right.defaultPrevented).toBe(false);
+    // Plain text keeps the browser's own long press.
+    const onText = pointer('contextmenu');
+    container.querySelector('p')!.dispatchEvent(onText);
+    expect(onText.defaultPrevented).toBe(false);
+    expect(sheet()).toBeNull();
+    link.dispatchEvent(pointer('pointerdown'));
+    vi.advanceTimersByTime(500);
+    expect(sheet()).not.toBeNull();
+    menus.dispose();
+  });
+
   it('is not a long press when the finger moves away or lifts, or the pointer is a mouse', () => {
     const h = setup(true);
     h.row.dispatchEvent(pointer('pointerdown', { clientX: 10, clientY: 10 }));

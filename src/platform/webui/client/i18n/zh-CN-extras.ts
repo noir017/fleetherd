@@ -9,7 +9,6 @@ export const zhCNExtras = {
   'common.create': '创建',
   'common.rename': '重命名',
   'common.edit': '编辑',
-  'common.open': '打开',
   'common.searching': '搜索中…',
   'common.reachDaemonWithErr': '无法连接到守护进程：{err}',
   'common.use': '使用',

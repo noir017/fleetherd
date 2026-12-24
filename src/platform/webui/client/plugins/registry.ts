@@ -53,7 +53,7 @@ interface Sequenced<T> {
 }
 
 const VALID_PARTS = new Set<PartId>(['sidebar', 'secondary', 'panel']);
-const VALID_MENU_LOCATIONS = new Set<MenuLocation>(['topic.row', 'topic.title', 'task.row', 'message', 'message.selection']);
+const VALID_MENU_LOCATIONS = new Set<MenuLocation>(['topic.row', 'topic.title', 'task.row', 'message', 'message.selection', 'message.link']);
 const VALID_ALIGN = new Set<'left' | 'right'>(['left', 'right']);
 
 // Public read-only endpoints safe for external plugins to GET.
@@ -121,6 +121,7 @@ export class ContributionRegistry implements Disposable {
     ['task.row', new Map()],
     ['message', new Map()],
     ['message.selection', new Map()],
+    ['message.link', new Map()],
   ]);
   private readonly _settings = new Map<string, Sequenced<SettingsSectionContribution>>();
 

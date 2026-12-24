@@ -436,6 +436,7 @@ date** — keep doing that.
 | `dingtalk-markdown.ts` | DingTalk md string | A single `\n` is **not** a line break — lines are regrouped into blocks joined by `\n\n`. |
 | `plaintext-markdown.ts` | plain text | LINE, QQ, WeCom render nothing; markers are stripped and structure flattened into readable lines. |
 | `web-markdown.ts` | escaped HTML | The built-in web UI. The one target that renders everything — tables stay tables. Also the repo's only XSS boundary: it escapes every character of input before building a tag, and passes no raw HTML through, ever. |
+| `bare-url.ts` | shared | Where a bare URL in escaped text ends, for `web-markdown.ts` and for the page's own copy of a person's words. |
 | `markdown-tables.ts` | shared | The table→bullets degrade shared by the string-emitting converters. |
 
 **Stream safety is mandatory.** Every converter runs on *every* streaming edit, not just

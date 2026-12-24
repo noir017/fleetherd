@@ -19,6 +19,8 @@ export const zhCN = {
   'common.copy': '复制',
   'common.copied': '已复制',
   'common.copyFailed': '复制失败',
+  'common.copyLink': '复制链接',
+  'common.open': '打开',
   'common.download': '下载',
   'common.loading': '加载中…',
   'common.indexBar': '按首字母定位',
