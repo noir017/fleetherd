@@ -1,4 +1,4 @@
-import type { Role } from '../../../../../core/iterate.js';
+import type { Outcome, Role } from '../../../../../core/iterate.js';
 import type { IterateMark, IteratePanelRow } from '../../../../workbench.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { ageClock } from '../topics/age.js';
@@ -13,14 +13,39 @@ export type IterateTone = 'run' | 'wait' | 'attn' | 'idle';
 
 interface IterateTopicLike {
   readonly id: string;
+  readonly title?: string;
   readonly iterate?: IterateMark;
 }
 
-/** The iteration a topic belongs to: its own row, or for the other two topics the main one's. */
+/** What one of its topics says of an iteration. `done`: the topic is for this job, and nobody works on it any more. */
+export interface IterateHere {
+  readonly row: IteratePanelRow;
+  readonly done?: { readonly n?: number; readonly name: string; readonly state: NonNullable<IterateMark['state']> };
+}
+
+/** The iteration a topic belongs to: its own row, or for a job's topics the main one's. */
 export function iterateRowOf(topic: IterateTopicLike | null | undefined, topics: readonly IterateTopicLike[]): IteratePanelRow | undefined {
   const mark = topic?.iterate;
   if (!mark) return undefined;
   return mark.row ?? topics.find((t) => t.iterate?.id === mark.id && t.iterate.row)?.iterate?.row;
+}
+
+/** Which iteration a topic is one of, by its row. */
+export function iterateIdOf(topic: unknown): string | undefined {
+  return (topic as IterateTopicLike).iterate?.id;
+}
+
+export function iterateHere(topic: IterateTopicLike | null | undefined, topics: readonly IterateTopicLike[]): IterateHere | undefined {
+  const row = iterateRowOf(topic, topics);
+  const mark = topic?.iterate;
+  if (!row || !mark) return undefined;
+  const { job: n, state } = mark;
+  if (state === undefined && (n === undefined || n === row.item?.n)) return { row };
+  // Its worker's topic is named after the job, its reviewer's only after the number. A job with no
+  // state is taken to wait: besides the one under way, only those that do are kept in the list.
+  const named = n === undefined ? topic : topics.find((t) => t.iterate?.id === mark.id && t.iterate.job === n && t.iterate.role === 'worker');
+  const name = named?.title || (n === undefined ? row.name : tr('iter.job', { n }));
+  return { row, done: { ...(n === undefined ? {} : { n }), name, state: state ?? 'waiting' } };
 }
 
 export function iterateIn(topics: readonly unknown[]): IteratePanelRow[] {
@@ -123,6 +148,24 @@ export function iterateState(row: IteratePanelRow, now: number): { tone: Iterate
   if (waits) return { tone: 'wait', text: waits };
   const redo = row.phase === 'work' && (row.item?.sentBack ?? 0) > 0;
   return { tone: row.phase === 'rest' ? 'wait' : 'run', text: tr(redo ? 'iter.step.redo' : STEPS[row.phase]) };
+}
+
+const DONE = {
+  waiting: { tone: 'wait', text: 'iter.state.waiting' },
+  accepted: { tone: 'run', text: 'iter.state.accepted' },
+  blocked: { tone: 'attn', text: 'iter.state.blocked' },
+  rework: { tone: 'wait', text: 'iter.state.rework' },
+  over: { tone: 'idle', text: 'iter.state.over' },
+} as const satisfies Record<NonNullable<IterateMark['state']>, { tone: IterateTone; text: MessageKey }>;
+
+/** Where the job of a topic stands, or in the main topic the iteration. */
+export function iterateStateHere({ row, done }: IterateHere, now: number): { tone: IterateTone; text: string } {
+  return done ? { tone: DONE[done.state].tone, text: tr(DONE[done.state].text, { branch: row.project.branch }) } : iterateState(row, now);
+}
+
+/** What came of a job, or of a round without one. */
+export function iterateOutcome(outcome: Outcome, branch: string): string {
+  return tr(`iter.out.${outcome}`, { branch });
 }
 
 export function iterateJob(row: IteratePanelRow): string {

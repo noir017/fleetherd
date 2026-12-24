@@ -32,6 +32,7 @@ import { type PageActions, type PageDraft, renderDirection, renderRecords, rende
 import { ProjectDirs } from './project-dirs.js';
 import { refusalId, renderResults, type ResultsActions } from './results.js';
 import type { IterateStore } from './store.js';
+import type { JobTalks } from './talks.js';
 import { ITERATE_TABS, type IterateButton, type IterateEditorInput, type IteratePanelComponent, type IteratePanelInitContext, type IteratePluginDeps, type IterateTab } from './types.js';
 import { iterateCanGo, iterateNeeds, iterateState, pauseText } from './words.js';
 
@@ -62,6 +63,8 @@ const PICKER_ICONS: IconSet = {
 
 export interface IterateEditorController extends IteratePanelComponent {
   refreshLocale(): void;
+  /** Whether this is the page of `id`, and on screen. */
+  shows(id: string): boolean;
 }
 
 class IterateEditor implements IterateEditorController {
@@ -74,9 +77,12 @@ class IterateEditor implements IterateEditorController {
   private readonly _dirs: ProjectDirs;
   private readonly _dirField: WorkdirFieldController;
   private readonly _agentFields: Readonly<Record<Role, AgentFieldController>>;
+  private readonly _talks: JobTalks;
   private _api: IteratePanelInitContext['api'] | null = null;
   private _id = '';
   private _tab: IterateTab = 'results';
+  /** Nobody asked for a tab: the first answer opens the one that waits for the person. */
+  private _choose = false;
   private _detail: IteratePanelDetail | null = null;
   /** The row the detail was read with, to tell when it is worth reading again. */
   private _seen = '';
@@ -92,6 +98,8 @@ class IterateEditor implements IterateEditorController {
   private readonly _sending = new Set<number>();
   private readonly _playing = new Set<string>();
   private _refusing: { n: number; reason: string } | null = null;
+  /** The job to bring into view once it is drawn. */
+  private _goal: number | undefined;
   private _records: IterateRecord[] | null = null;
   private _more = false;
   private _loadingRecords = false;
@@ -106,8 +114,13 @@ class IterateEditor implements IterateEditorController {
     private readonly _store: IterateStore,
     private readonly _actions: IterateActions,
     deps: IteratePluginDeps,
+    private readonly _onShown: () => void,
   ) {
     this._offline = deps.offline ?? (() => []);
+    this._talks = {
+      where: (id) => (_ctx.topics.list().some((t) => t.id === id) ? 'topic' : deps.talks?.recorded ? 'history' : undefined),
+      open: (id, title) => deps.talks?.open(id, title),
+    };
     this._doc = deps.doc ?? document;
     this._now = deps.now ?? Date.now;
     this.element = this._doc.createElement('div');
@@ -146,9 +159,12 @@ class IterateEditor implements IterateEditorController {
     this._subs.add(
       ctx.api.onDidVisibilityChange((visible) => {
         if (visible && this._id) void this._load();
+        this._onShown();
       }),
     );
     this._apply(params);
+    // Loaded late, it was on screen before it could hear so.
+    this._onShown();
   }
 
   update(params: unknown): void {
@@ -161,6 +177,10 @@ class IterateEditor implements IterateEditorController {
 
   refreshLocale(): void {
     this._paint();
+  }
+
+  shows(id: string): boolean {
+    return this._id === id && this._api?.isVisible === true;
   }
 
   dispose(): void {
@@ -179,7 +199,10 @@ class IterateEditor implements IterateEditorController {
     if (id !== this._id || !id) this._forget();
     this._id = id;
     if (input.tab) this._tab = input.tab;
-    if (id) void this._load(input.tab === undefined);
+    this._goal = input.job;
+    if (input.job !== undefined) this._opened.add(input.job);
+    this._choose = !input.tab;
+    if (id) void this._load();
     else void this._loadForm();
     this._paint();
   }
@@ -213,10 +236,10 @@ class IterateEditor implements IterateEditorController {
       return;
     }
     if (JSON.stringify(row) !== this._seen) void this._load();
+    else this._paint();
   }
 
-  /** `choose`: open it on the tab that waits for the person, when the caller asked for none. */
-  private async _load(choose = false): Promise<void> {
+  private async _load(): Promise<void> {
     const seq = ++this._seq;
     const id = this._id;
     const result = await this._store.detail(id);
@@ -228,9 +251,11 @@ class IterateEditor implements IterateEditorController {
     }
     const first = this._detail === null;
     this._take(result.detail);
-    if (first && choose && result.detail.row.status === 'draft') this._tab = 'direction';
+    if (first && this._choose && result.detail.row.status === 'draft') this._tab = 'direction';
     this._enter();
     this._paint();
+    if (this._goal !== undefined) this.element.querySelector(`[data-it-item="${this._goal}"]`)?.scrollIntoView?.({ block: 'start' });
+    this._goal = undefined;
   }
 
   private _take(detail: IteratePanelDetail): void {
@@ -560,7 +585,7 @@ class IterateEditor implements IterateEditorController {
         title=${tr('iter.more')}
         aria-label=${tr('iter.more')}
         aria-haspopup="menu"
-        @click=${(ev: MouseEvent) => this._menu.open(ev.currentTarget as HTMLElement, this._actions.menu(row, true))}
+        @click=${(ev: MouseEvent) => this._menu.open(ev.currentTarget as HTMLElement, this._actions.menu(row, 'topic'))}
       >${unsafeHTML(icon('more'))}</button>
     </div>`;
   }
@@ -602,6 +627,7 @@ class IterateEditor implements IterateEditorController {
           now,
           state: { picked: this._picked, opened: this._opened, sending: this._sending, refusing: this._refusing, ...evidence },
           actions: this._resultsActions(),
+          talks: this._talks,
         });
       case 'direction':
         return renderDirection({
@@ -615,7 +641,7 @@ class IterateEditor implements IterateEditorController {
       case 'status':
         return renderStatusPage(detail, this._status, this._pageActions('status'), now);
       case 'records':
-        return renderRecords({ ctx, detail, now, evidence, records: this._records, more: this._more, loading: this._loadingRecords, loadMore: () => void this._loadRecords(true) });
+        return renderRecords({ ctx, detail, now, evidence, talks: this._talks, records: this._records, more: this._more, loading: this._loadingRecords, loadMore: () => void this._loadRecords(true) });
       case 'settings':
         return this._settingsTab(detail);
       default: {
@@ -730,6 +756,7 @@ export function createIterateEditor(
   store: IterateStore,
   actions: IterateActions,
   deps: IteratePluginDeps,
+  onShown: () => void,
 ): IterateEditorController {
-  return new IterateEditor(ctx, store, actions, deps);
+  return new IterateEditor(ctx, store, actions, deps, onShown);
 }

@@ -9,6 +9,7 @@ import {
   ITERATE,
   newIteration,
   ROLES,
+  topicIds,
   waitingItems,
   type IterateEvent,
   type IterateItem,
@@ -132,15 +133,16 @@ export function buildIteratePanel(service: IterateService, platform: string): It
 
 function markOf(service: IterateService, platform: string, ref: ConversationRef): IterateMark | undefined {
   if (ref.platform !== platform || ref.thread === undefined) return undefined;
-  for (const it of service.deps.store.list()) {
-    if (it.platform !== platform) continue;
-    const role = ROLES.find((r) => it.topics[r]?.thread === ref.thread);
-    if (role) return { id: it.id, role, ...(role === 'main' ? { row: rowOf(service, it) } : {}) };
-  }
-  return undefined;
+  const seat = service.topics.at(ref);
+  const it = seat && service.get(seat.id);
+  if (!it) return undefined;
+  if (seat.role === 'main') return { id: it.id, role: 'main', row: rowOf(service, it) };
+  const state = service.topics.stateOf(it, seat, ref);
+  return { id: it.id, role: seat.role, ...(seat.n !== undefined ? { job: seat.n } : {}), ...(state ? { state } : {}) };
 }
 
 function itemOf(i: IterateItem): IteratePanelItem {
+  const topics = topicIds(i);
   return {
     n: i.n,
     title: i.title,
@@ -158,6 +160,7 @@ function itemOf(i: IterateItem): IteratePanelItem {
     sentBack: i.sentBack,
     ...(i.oldFailures ? { oldFailures: i.oldFailures } : {}),
     doneAt: i.doneAt ?? i.startedAt,
+    ...(topics.worker || topics.reviewer ? { topics } : {}),
   };
 }
 
@@ -265,7 +268,7 @@ async function create(service: IterateService, platform: string, input: IterateP
   if (other) return say('err.taken', { name: other.name });
   service.add(it);
   try {
-    await service.openTopics(it);
+    await service.topics.open(it, 'main');
   } catch (e) {
     service.forget(it);
     return message(e);
@@ -352,8 +355,8 @@ function performOnJob(service: IterateService, it: Iteration, op: JobOp, say: Sa
 async function resume(service: IterateService, it: Iteration, say: SayErr): Promise<IteratePanelError | undefined> {
   if (it.status !== 'paused' && it.status !== 'ended') return { ok: false, error: say('err.status') };
   try {
-    // The person may have deleted them, which is one of the things it pauses for.
-    await service.openTopics(it);
+    // The person may have deleted it, which is one of the things it pauses for.
+    await service.topics.open(it, 'main');
   } catch (e) {
     return { ok: false, error: message(e) };
   }

@@ -111,6 +111,34 @@ test.describe('Iterations', () => {
     web.change({ asks: [] });
   });
 
+  test('opens the page from the list, on the tab and with the words left there, and the topic from its menu', async ({ page }) => {
+    await open(page, web.topics.main);
+    await openRightView(page, 'iterate');
+    const row = page.locator('.it-view .it-row');
+    const tab = page.locator('.it-editor .fh-tab-btn[aria-selected="true"]');
+    await expect(row).toHaveClass(/\bon\b/);
+    await row.click();
+    await expect(tab).toHaveAttribute('data-tab-id', 'results');
+    await expect(row).toHaveClass(/\bon\b/);
+    await page.locator('.it-editor [data-tab-id="direction"]').click();
+    await page.locator('textarea[name=direction]').fill('Half a sent');
+
+    await row.locator('[data-it-menu]').click();
+    await expect(page.locator('.fh-menu [data-menu-id="iterate.page"]:visible')).toHaveCount(0);
+    await page.locator('.fh-menu [data-menu-id="iterate.topic"]').click();
+    await expect(page.locator('.wb-topic-iterate')).toBeVisible();
+    await expect(page.locator('.it-editor')).toBeHidden();
+    // Another page over the topic: neither of the two is in front.
+    await page.locator('.wb-secondary [data-action-id="iterate.new"]').click();
+    await expect(row).not.toHaveClass(/\bon\b/);
+
+    await row.focus();
+    await page.keyboard.press('Enter');
+    await expect(tab).toHaveAttribute('data-tab-id', 'direction');
+    await expect(page.locator('textarea[name=direction]')).toHaveValue('Half a sent');
+    await expect(row).toHaveClass(/\bon\b/);
+  });
+
   test('makes one from a directory alone, and deletes it again', async ({ page }) => {
     await open(page, web.topics.main);
     await openRightView(page, 'iterate');
@@ -156,7 +184,13 @@ test.describe('Iterations', () => {
     await strip.locator('.it-more').click();
     await expect(page.locator('.fh-menu [data-menu-id="iterate.end"]')).toBeVisible();
     await page.keyboard.press('Escape');
-    await strip.locator('[data-it="open"]').first().click();
+    // The list is in the right drawer: a tap on a row puts that away, as one on a topic does.
+    await page.locator('.wb-topic-secondary-btn').click();
+    await page.locator('.wb-secondary .wb-stack-tab[data-tab-id="iterate"]').click();
+    await fits('the list');
+    await page.locator('.it-view .it-row').click();
+    await expect(page.locator('.wb-secondary')).toBeHidden();
+    await expect(page.locator('.it-editor')).toBeVisible();
     for (const tab of ['results', 'direction', 'status', 'records', 'settings']) {
       await page.locator(`.it-editor [data-tab-id="${tab}"]`).click();
       await expect(page.locator('.it-editor .fh-tab-btn[aria-selected="true"]')).toHaveAttribute('data-tab-id', tab);
@@ -165,6 +199,66 @@ test.describe('Iterations', () => {
     await page.locator('#it-abc123-worker').click();
     await expect(page.locator('[data-role="worker"] .agent-card')).toHaveCount(3);
     await fits('the cards');
+  });
+});
+
+test.describe('The topics of its jobs', () => {
+  withItsPage();
+  const listed = (page: Page, id: string) => page.locator(`.wb-sidebar [data-topic="${id}"]`);
+  const strip = (page: Page) => page.locator('.wb-topic-iterate:visible');
+
+  test('hang under the main one, say where each job stands, and are reached from the results and the records, a deleted one in the history', async ({ page }) => {
+    const { main, worker, reviewer, six, eight } = web.topics;
+    await open(page, main);
+    await expect(listed(page, main).locator('.topic-fold')).toContainText('2');
+    await listed(page, main).locator('.topic-fold').click();
+    await expect(listed(page, worker).locator('.topic-iterate')).toHaveText('Being checked');
+    await expect(listed(page, eight.worker).locator('.topic-iterate')).toHaveText('Waiting for you to accept');
+    await expect(listed(page, six.worker)).toHaveCount(0);
+    await listed(page, worker).locator('.topic-fold').click();
+    await expect(listed(page, reviewer)).toHaveClass(/\bd2\b/);
+
+    await listed(page, eight.worker).click();
+    await expect(strip(page).locator('.it-job')).toHaveText('Job 8 Name the missing file in the error');
+    await expect(strip(page).locator('.it-state')).toHaveText('Waiting for you to accept');
+    await expect(page.locator('.wb-topic-input:visible')).toHaveAttribute('placeholder', 'Goes to the main agent');
+    await strip(page).locator('[data-it="results"]').click();
+    const item = page.locator('.it-item[data-it-item="8"]');
+    await expect(item).toHaveClass(/is-open/);
+    await expect(page.locator('.it-item[data-it-item="7"] .it-talk')).toHaveCount(0);
+    await item.locator('[data-it-talk="reviewer"]').click();
+    await expect(page).toHaveURL(new RegExp(`t=${eight.reviewer}`));
+    await expect(page.locator('#log')).toContainText('it says which one');
+
+    await strip(page).locator('[data-it="open"]').click();
+    await page.locator('.it-editor [data-tab-id="records"]').click();
+    await page.locator('[data-it-rec="6"] [data-it-talk="worker"]').click();
+    const read = page.locator('.wb-history-editor');
+    await expect(read.locator('.wb-history-head-title')).toHaveText('Job 6 Shorten the first run');
+    await expect(read.locator('.wb-history-log')).toContainText('Job 6 is done.');
+    await expect(read.locator('.wb-history-ro-bar')).toContainText('cleared from this page');
+  });
+
+  test('leave the list the moment a job is over, and the one being read goes on in the history when it is deleted', async ({ page }) => {
+    const { main, eight } = web.topics;
+    await open(page, eight.worker);
+    await expect(listed(page, eight.worker)).toBeVisible();
+    web.change({ over: { n: 8, outcome: 'landed' } });
+    await expect(strip(page).locator('.it-state')).toHaveText('Over · In main');
+    await expect(strip(page).locator('[data-it="results"]')).toHaveCount(0);
+    await expect(listed(page, eight.worker).locator('.topic-fold')).toHaveCount(0);
+    await expect(page.locator('#log')).toContainText('The error names the file now.');
+    await openRightView(page, 'iterate');
+    await expect(page.locator('.it-view .it-row')).toHaveClass(/\bon\b/);
+
+    web.change({ drop: [eight.reviewer, eight.worker] });
+    const read = page.locator('.wb-history-editor');
+    await expect(read.locator('.wb-history-head-title')).toHaveText('Job 8 Name the missing file in the error');
+    await expect(read.locator('.wb-history-log')).toContainText('Job 8 is done.');
+    await expect(listed(page, eight.worker)).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`t=${main}`));
+    await read.locator('[data-action-id="back"]').click();
+    await expect(strip(page).locator('.it-job')).toHaveText('Job 9 Say why a run was skipped');
   });
 });
 

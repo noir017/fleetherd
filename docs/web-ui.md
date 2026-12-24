@@ -356,11 +356,11 @@ or ask an agent in a topic, which registers one the same way.
 
 **Iterations.** **Iterations** on the right activity bar lists the projects three agents keep
 improving job by job (see [Iterations](iterations.md)), each with the job it is on, where that stands
-and how many finished jobs wait for you; the button counts what is yours to do. A row opens its main
-topic, and **Results and settings** in the row's ⋯ menu its page, where you take or decline the results
-and change its direction and its settings. The **+** in the panel's head is **New iteration**. In its
-three topics a strip over the message box says how it stands; a tap opens the page, and beside it are
-**Pause** or **Go on** (in the other two topics, the way back to the main one) and a ⋯ menu with the
+and how many finished jobs wait for you; the button counts what is yours to do. A row opens its
+page, where you take or decline the results and change its direction and its settings, and **Open its
+topic** in the row's ⋯ menu its main topic. The **+** in the panel's head is **New iteration**. In its
+topics a strip over the message box says how it stands; a tap opens the page, and beside it are
+**Pause** or **Go on** (in a job's topics, the way back to the main one) and a ⋯ menu with the
 rest. The main topic moves up under **Needs your decision** for a
 question, and for a pause you did not ask for, and for nothing else: its agents end a turn every few
 minutes, and none of those is news for you.

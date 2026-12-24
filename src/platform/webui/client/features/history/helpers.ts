@@ -11,7 +11,10 @@ export type HistoryEditorComponent = ReturnType<EditorContribution['component']>
 export type HistoryPanelInitContext = Parameters<HistoryEditorComponent['init']>[1];
 
 export interface HistoryEditorInput {
+  /** Empty while a conversation opened by its topic is being read. */
   readonly id: string;
+  /** The topic it was held in, when that is what it was opened by. */
+  readonly topic?: string;
   readonly title?: string;
   readonly query?: string;
 }
@@ -40,6 +43,8 @@ export interface HistoryPluginDeps {
   readonly toggleAll?: (key: string | null) => void;
   readonly toggleLine?: (line: Element) => void;
   readonly copyText?: (s: string, done: (ok: boolean) => void) => void;
+  /** What was said in a topic (`/api/history/read?topic=`), when the page may have asked already. */
+  readonly readTopic?: (topic: string) => Promise<HistoryReadResponse>;
   readonly onOpenSession?: (input: HistoryEditorInput) => void;
   readonly onCloseEditor?: (id: string) => void;
   readonly onExportSessions?: (items: readonly HistoryEditorInput[]) => void | Promise<void>;
@@ -197,11 +202,12 @@ export function normalizeHistoryEditorInput(input: unknown): HistoryEditorInput 
   if (!input || typeof input !== 'object') return null;
   const rec = input as Record<string, unknown>;
   const rawId = rec.id ?? rec.session;
-  if (typeof rawId !== 'string' && typeof rawId !== 'number') return null;
-  const id = String(rawId).trim();
-  if (!id) return null;
+  const topic = typeof rec.topic === 'string' ? rec.topic.trim() : '';
+  const id = typeof rawId === 'string' || typeof rawId === 'number' ? String(rawId).trim() : '';
+  if (!id && !topic) return null;
   return {
     id,
+    ...(topic ? { topic } : {}),
     title: typeof rec.title === 'string' ? rec.title : undefined,
     query: typeof rec.query === 'string' ? rec.query : undefined,
   };
@@ -210,7 +216,7 @@ export function normalizeHistoryEditorInput(input: unknown): HistoryEditorInput 
 export function historyEditorTitle(input: unknown): string {
   const parsed = normalizeHistoryEditorInput(input);
   if (!parsed) return tr('sidebar.history');
-  return parsed.title || `${tr('sidebar.history')} #${parsed.id}`;
+  return parsed.title || (parsed.id ? `${tr('sidebar.history')} #${parsed.id}` : tr('sidebar.history'));
 }
 
 export function defaultMsgMarkup(_key: string, msg: WebMessage): { cls: string; h: string } {

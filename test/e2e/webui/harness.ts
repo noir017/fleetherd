@@ -317,12 +317,18 @@ export async function startGateway(options: GatewayOptions = {}): Promise<Gatewa
   };
 }
 
+interface JobTopicIds {
+  readonly worker: string;
+  readonly reviewer: string;
+}
+
 export interface IteratePageHandle {
   readonly baseUrl: string;
   readonly secret: string;
-  readonly topics: { readonly main: string; readonly worker: string; readonly reviewer: string };
-  /** Change what the panel says of the seeded iteration, as the daemon would: its questions, or its row. */
-  change(patch: { asks?: unknown[]; row?: Record<string, unknown> }): void;
+  /** The main one, those of job 9, which is under way, and of two finished jobs: 6, whose topics are gone, and 8, which waits. */
+  readonly topics: { readonly main: string; readonly six: JobTopicIds; readonly eight: JobTopicIds } & JobTopicIds;
+  /** What the daemon would say or do next: its questions, its row, a finished job decided on, topics it deletes. */
+  change(patch: { asks?: unknown[]; row?: Record<string, unknown>; over?: { n: number; outcome: string }; drop?: string[] }): void;
   /** What the panel was asked to do, `<op> <id> <json>` each, and the messages the topics were sent. */
   told(): { calls: string[]; heard: Array<{ topic: string; text: string }> };
   stop(): Promise<void>;

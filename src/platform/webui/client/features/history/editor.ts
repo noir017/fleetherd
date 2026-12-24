@@ -387,9 +387,13 @@ class HistoryEditorPanel implements HistoryEditorInstance {
     this.focusMatch(0);
   }
 
+  private titleOf(s: HistoryPanelSession): string {
+    return s.title || this.currentInput?.title || tr('history.untitled');
+  }
+
   private paintRead(res: HistoryReadResponse, initialQuery?: string): void {
     const s = (res.session ?? {}) as HistoryPanelSession;
-    const title = s.title || tr('history.untitled');
+    const title = this.titleOf(s);
     this.session = s;
     this.headTitleEl.textContent = title;
     this.panelCtx?.api.setTitle(title);
@@ -466,20 +470,27 @@ class HistoryEditorPanel implements HistoryEditorInstance {
     this.actionBar.update(this.buildActions());
     this.logEl.innerHTML = `<div class="empty">${text(tr('common.loading'))}</div>`;
 
-    void this.ctx.api.get<HistoryReadResponse>(`/api/history/read?id=${encodeURIComponent(input.id)}`).then(
+    void this.read(input).then(
       (res) => {
         if (this.disposed || mySeq !== this.seq) return;
         if (!res || res.error) {
           this.paintFailure(res?.error || tr('history.readConvDefault'));
           return;
         }
+        if (input.topic && res.session) this.currentInput = { ...input, id: String(res.session.id) };
         this.paintRead(res, input.query);
       },
       (err: unknown) => {
         if (this.disposed || mySeq !== this.seq) return;
-        this.paintFailure(tr('history.readConvFailed', { err: errorMessage(err) }));
+        const none = input.topic && (err as { status?: unknown } | null)?.status === 404;
+        this.paintFailure(none ? tr('history.topicGone') : tr('history.readConvFailed', { err: errorMessage(err) }));
       },
     );
+  }
+
+  private read({ id, topic }: HistoryEditorInput): Promise<HistoryReadResponse> {
+    if (topic && this.deps.readTopic) return this.deps.readTopic(topic);
+    return this.ctx.api.get(`/api/history/read?${topic ? `topic=${encodeURIComponent(topic)}` : `id=${encodeURIComponent(id)}`}`);
   }
 
   init(params: unknown, initCtx: HistoryPanelInitContext): void {
@@ -492,11 +503,14 @@ class HistoryEditorPanel implements HistoryEditorInstance {
   update(params: unknown): void {
     const parsed = normalizeHistoryEditorInput(params);
     if (!parsed) return;
-    if (this.currentInput && parsed.id === this.currentInput.id && this.session) {
+    const now = this.currentInput;
+    if (now && this.session && (parsed.topic ? parsed.topic === now.topic : parsed.id === now.id)) {
       if (parsed.query !== undefined) {
         this.findInput.value = parsed.query;
         this.runFind(parsed.query);
       }
+      // Opening it again named the tab after what it was opened by.
+      this.panelCtx?.api.setTitle(this.titleOf(this.session));
       return;
     }
     this.loadSession(parsed);

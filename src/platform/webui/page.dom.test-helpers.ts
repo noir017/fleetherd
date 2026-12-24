@@ -508,11 +508,12 @@ export function pageOf(
   codeview?: string,
   files = false,
   instructions = false,
-  styles = false
+  styles = false,
+  history = false
 ): string {
   // Without styles the <style> is left empty: that skips jsdom's slow CSSOM parser (~43% of per-test
   // cost); pass styles: true for CSS tests.
-  return servePage('Chat', terminal, password, terminalEnd, codeview ?? null, files, instructions, { as: 'built', styles }).html;
+  return servePage('Chat', terminal, password, terminalEnd, codeview ?? null, files, instructions, { as: 'built', styles, history }).html;
 }
 
 /**
@@ -565,8 +566,12 @@ export async function open(
     files?: boolean;
     /** Whether the settings page offers the instruction editor (platforms.<id>.instructions.enabled). */
     instructions?: boolean;
+    /** Whether the daemon has a conversation library. */
+    history?: boolean;
     /** Whether the shared secret is still a way in, i.e. which of the two gates is served. */
     password?: boolean;
+    /** More of the lazily loaded bundle, by its exports: this one runs outside the page, where lit draws nothing. */
+    extras?: Record<string, unknown>;
     /**
      * A browser that can record: the MediaRecorder types it supports, and whether the user
      * refuses the microphone. Absent = jsdom as it is, with neither mediaDevices nor MediaRecorder.
@@ -641,7 +646,9 @@ export async function open(
     terminalEnd = false,
     files = false,
     instructions = false,
+    history = false,
     password = true,
+    extras = {},
     mic,
     hang = [],
     badJson = [],
@@ -674,7 +681,7 @@ export async function open(
   let currentScheme: 'dark' | 'light' = colorScheme ?? 'dark';
   const schemeListeners = new Set<(e: { matches: boolean; media: string }) => void>();
 
-  const dom = new JSDOM(pageOf(terminal, password, terminalEnd, codeviewUrl, files, instructions, styles), {
+  const dom = new JSDOM(pageOf(terminal, password, terminalEnd, codeviewUrl, files, instructions, styles, history), {
     url,
     runScripts: 'dangerously',
     pretendToBeVisual: true,
@@ -771,7 +778,7 @@ export async function open(
       if (push) installPush(w, push, pushLog);
       if (photos) installPhotos(w, photos, photoLog);
       if (codeView) (w as any).__fhCodeView = codeView;
-      (w as any).__fhWorkbenchExtras ??= { createReaderPlugin };
+      (w as any).__fhWorkbenchExtras ??= { createReaderPlugin, ...extras };
       if (shortenLong) {
         const real = w.setTimeout.bind(w) as (fn: () => void, ms: number) => number;
         (w as any).setTimeout = (fn: () => void, ms: number): number => {

@@ -167,7 +167,7 @@ export class ConversationControls {
     try {
       const lane = this.ctx.laneOf(id);
       if (!this.ctx.conversations.has(id) || !lane || !seed.trim()) return;
-      if (this.ctx.config.platforms[lane.platformId]?.autoRenameThread === false) return;
+      if (this.ctx.config.platforms[lane.platformId]?.autoRenameThread === false || this.ctx.hooks?.keepsName?.(id)) return;
       // Ask whether the rename could land BEFORE paying a model call for the name.
       if (!this.canRetitle(lane.platformId, lane.address)) return;
       if (this.ctx.store?.conversationTitle(id) !== undefined) return;
@@ -387,6 +387,9 @@ export class ConversationControls {
     fallbackAgent: string,
     targetTurn?: number
   ): Promise<string | undefined> {
+    // A menu from before is still on screen.
+    const over = this.ctx.hooks?.overIn?.(key);
+    if (over !== undefined) return over;
     const locale = localeOf(this.ctx.config);
     const agentId = this.ctx.boundAgentFor(key, fallbackAgent);
     const def = findAgent(this.ctx.config, agentId);
@@ -634,6 +637,8 @@ export class ConversationControls {
     read: (session: AgentSession) => T | undefined
   ): Promise<{ session: AgentSession; selector?: T; error?: string }> {
     const session = this.ctx.agents.getOrCreate(key, agentId);
+    const over = this.ctx.hooks?.overIn?.(key);
+    if (over !== undefined) return { session, error: over };
     const known = read(session);
     if (known) return { session, selector: known };
     if (!session.ensureSession) return { session };

@@ -92,7 +92,7 @@
 .it-bar label{cursor:pointer}
 .it-bar .fh-btn{margin-left:auto}
 .it-check{flex:none;width:16px;height:16px;margin:0;accent-color:var(--fh-accent)}
-.it-item{border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
+.it-item{scroll-margin-top:52px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
 .it-item-head{display:flex;align-items:center;gap:10px;padding-left:12px}
 .it-bar>.it-check{margin-left:13px}
 .it-item-title{flex:1;display:flex;align-items:center;gap:10px;min-width:0;padding:10px 12px 6px 0;border:0;background:none;color:var(--fh-fg-hi);font:inherit;text-align:left;cursor:pointer}
@@ -128,6 +128,14 @@
 .it-file .ic{flex:none;width:15px;height:15px;color:var(--fh-fg-dim)}
 .it-file.is-video .ic{color:var(--fh-accent)}
 .it-file span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A job's two conversations: links, so that the yes and the no beside them stay the buttons. */
+.it-talks{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;min-height:30px}
+.it-talk{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-sm);cursor:pointer}
+.it-talk .ic{flex:none;width:13px;height:13px}
+.it-talk:hover{color:var(--fh-accent)}
+.it-talk:hover>span{text-decoration:underline}
+.it-talk:focus-visible{outline:1px solid var(--fh-accent);outline-offset:2px}
+.it-rec .it-talks{min-height:0}
 .it-video{display:block;width:100%;max-height:min(60vh,480px);border-radius:var(--fh-radius-card);background:var(--fh-bg-side)}
 
 /* The two pages a person writes too. */
@@ -208,6 +216,7 @@
   .it-bar .fh-btn{height:40px;border-radius:10px}
   .it-shot{width:96px;height:56px}
   .it-file{min-height:40px;border-radius:8px}
+  .it-talk,.it-rec .it-talks{min-height:36px}
   .it-field,.it-page{font-size:var(--fh-fs-lg)}
   .it-page{border-radius:10px;min-height:52vh}
   .it-savebar{position:sticky;bottom:0;padding:8px 0;background:var(--fh-bg)}

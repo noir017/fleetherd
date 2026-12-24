@@ -4,6 +4,7 @@ import { tRuntime } from '../core/i18n/runtime.js';
 import { addressOf, type ConversationAddress, type ConversationRef } from '../core/conversation.js';
 import { InboundMerger, quoteMessages, stopInputNote } from '../core/inbound-merger.js';
 import { formatLaneTitle } from '../core/lane-title.js';
+import { parseTextCommand } from '../core/text-command.js';
 import { fallbackTitle } from '../core/title-namer.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { BackgroundTasksView, ConversationId, InboundMessage, PendingQueueItem, ToolEvent } from '../types.js';
@@ -23,7 +24,7 @@ import {
   type TurnEnd,
   type TurnRunnerDeps,
 } from './turn-runner.js';
-import { CONTINUE_SENDER, RECONNECT_SENDER, SCHEDULED_SENDER } from './turn-senders.js';
+import { attachmentNames, CONTINUE_SENDER, GATEWAY_SENDERS, RECONNECT_SENDER, SCHEDULED_SENDER } from './turn-senders.js';
 
 /** What `/stop` found; `background` is what the merger cannot see (AgentSession.stopBackground). */
 export type StopOutcome = 'running' | 'collecting' | 'background' | 'idle';
@@ -269,7 +270,8 @@ export class ConversationTurns {
         schedule: ctx.clock.schedule,
         // Resolved at call time: a shared-scope conversation's platform may change after the merger is built.
         addReaction: (ref, emoji) => this.adapterFor(conversationId).addReaction(ref, emoji),
-        runTurn: (batch, signal) => {
+        runTurn: async (batch, signal) => {
+          if (this.refusesTurn(conversationId, batch)) return 'refused';
           beginSkillTurn(conversationId, ctx.agentIdOf(conversationId), batch);
           return this.runner.runTurn(conversationId, batch, signal);
         },
@@ -356,6 +358,27 @@ export class ConversationTurns {
     this.ctx.hooks?.retireWorkdirMenus?.(key);
     state.reclaimOnIdle = false;
     void state.merger.ingest(msg);
+  }
+
+  /**
+   * A message in a conversation no agent may start in (ConversationHooks.overIn), answered without one;
+   * a recording once it is words. `/stop` and `/kill` go through: a turn from before may still run.
+   */
+  turnedAway(key: ConversationId, msg: InboundMessage, opts?: { transcript?: boolean }): boolean {
+    if (this.ctx.hooks?.overIn?.(key) === undefined || /^\/(stop|kill)(@\S+)?$/.test(msg.content.trim())) return false;
+    if (this.takesVoice(key, msg, opts)) return true;
+    const command = parseTextCommand(msg.content) !== null;
+    this.ctx.hooks.onWroteInOver?.(key, command ? { text: '', attachments: [] } : { text: msg.content, attachments: attachmentNames([msg]) });
+    return true;
+  }
+
+  /** The same for whatever else would start a turn there: a message kept over a restart, a sub-agent's report, a continue. Not a turn that is with its agent already. */
+  private refusesTurn(key: ConversationId, batch: readonly InboundMessage[]): boolean {
+    if (this.ctx.hooks?.overIn?.(key) === undefined || batch.every((m) => m.conversation.user === RECONNECT_SENDER)) return false;
+    const theirs = batch.filter((m) => !GATEWAY_SENDERS.has(m.conversation.user));
+    console.log(`[conversation] ${key}: no turn for ${batch.length} message(s), nobody works here any more`);
+    if (theirs.length > 0) this.ctx.hooks.onWroteInOver?.(key, { text: theirs.map((m) => m.content).join('\n'), attachments: attachmentNames(theirs) });
+    return true;
   }
 
   /** Offer a message for transcription; never a transcript itself. */
@@ -878,6 +901,8 @@ export class ConversationTurns {
     const record = this.failedInputs.peek(opts.retryId);
     if (!record) return { done: false, text: tRuntime(this.locale, 'retryNothingToRetry') };
     const key = record.conversation;
+    const over = this.ctx.hooks?.overIn?.(key);
+    if (over !== undefined) return { done: false, text: over };
     const lane = this.ctx.laneFor(key);
     const bound = this.ctx.boundAgentOf(key) ?? record.agentId;
     if (!lane) return { done: false, text: tRuntime(this.locale, 'retryConversationGone') };

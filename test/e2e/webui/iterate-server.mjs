@@ -9,6 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WebuiConfigSchema } from '../../../src/config/platform-schemas.js';
+import { buildHistoryPanel } from '../../../src/daemon/history-panel.js';
+import { HistoryStore } from '../../../src/history/store.js';
 import { createWebuiAdapter } from '../../../src/platform/webui/index.js';
 import { fakeIteratePanel, sampleItem, sampleIteration } from '../../../src/platform/webui/iterate.test-helpers.js';
 
@@ -41,7 +43,7 @@ function folderScreen(agentId, browsing, folders) {
 
 /**
  * `onTold` gets every call the panel was made and every message heard, each time there is one more.
- * @returns the adapter, the panel, and `say`/`topic` to put things on the page with.
+ * @returns the adapter, the panel, and `say`/`topic`/`recorded`/`drop` to put things on the page with.
  */
 export async function serveIterates({ port, dir, token, title = 'iterates', panel: panelOptions = {}, agents = ['alpha', 'beta'], folders = [], onTold }) {
   const evidenceDir = path.join(dir, 'evidence');
@@ -50,6 +52,8 @@ export async function serveIterates({ port, dir, token, title = 'iterates', pane
   const heard = [];
   const panel = fakeIteratePanel({ evidenceDir, landMs: 1500, onCall: (calls) => onTold?.({ calls, heard }), ...panelOptions });
   adapter.workbench.useIteratePanel(panel);
+  const history = new HistoryStore(path.join(dir, 'history.db'));
+  adapter.workbench.useHistoryPanel(buildHistoryPanel({ history, instance: 'web' }));
   adapter.workbench.useWorkdirLookup(() => undefined);
   adapter.workbench.useModelPicker({
     list: async () => ({ ok: false, agent: '', reason: 'none', text: 'no models here' }),
@@ -65,25 +69,44 @@ export async function serveIterates({ port, dir, token, title = 'iterates', pane
   await adapter.start();
   const topic = async (name, under) => (await adapter.createThread(undefined, name, under ? { under: { channel: 'main', thread: under } } : {})).address.thread;
   const say = (thread, text, opts) => adapter.sendMessage({ channel: 'main', thread }, text, opts);
+  /** What the daemon keeps of a topic in the conversation library: `said` is `[role, text]` lines. */
+  const recorded = (thread, name, agent, said, at = Date.now()) => {
+    const id = history.session({ key: `web#main#${thread}`, platform: 'web', title: name, agent, at });
+    for (const [role, text] of said) history.message(id, { ts: at, role, kind: role === 'user' ? 'subagent' : 'normal', text });
+  };
+  const drop = (thread) => adapter.topics.removeThread({ channel: 'main', thread });
   /** Puts `bytes` where the panel looks for this evidence and returns the file as a detail lists it. */
   const proof = (job, check, name, bytes) => {
     fs.mkdirSync(path.join(evidenceDir, String(job), String(check)), { recursive: true });
     fs.writeFileSync(path.join(evidenceDir, String(job), String(check), name), bytes);
     return { file: `${job}/${check}/${name}`, name, size: bytes.length };
   };
-  return { adapter, panel, heard, topic, say, proof };
+  return { adapter, panel, heard, topic, say, proof, recorded, drop };
 }
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
-async function seed({ panel, topic, say, proof }) {
+async function seed({ panel, topic, say, proof, recorded, drop }) {
   const now = Date.now();
   const main = await topic('Iteration · sample-app');
-  const worker = await topic('Work', main);
-  const reviewer = await topic('Check', main);
+  /** A job's two topics, its check under it, both in the library too. */
+  const job = async (n, name) => {
+    const worker = await topic(`Job ${n} ${name}`, main);
+    const reviewer = await topic(`Check of job ${n}`, worker);
+    recorded(worker, `Job ${n} ${name}`, 'alpha', [['user', `Do job ${n}.`], ['agent', `Job ${n} is done.`]], now - 7_200_000);
+    recorded(reviewer, `Check of job ${n}`, 'beta', [['user', `Check job ${n}.`], ['agent', `Job ${n} holds up.`]], now - 7_200_000);
+    return { worker, reviewer };
+  };
+  const six = await job(6, 'Shorten the first run');
+  const eight = await job(8, 'Name the missing file in the error');
+  const { worker, reviewer } = await job(9, 'Say why a run was skipped');
+  // Its topics are gone from the list; what was said in them is not.
+  for (const id of [six.reviewer, six.worker]) await drop(id);
   await say(main, `**Iteration · round 3**\n\n${Array.from({ length: 40 }, (_, i) => `- line ${i + 1} of the opening`).join('\n')}`, { kind: 'dispatch' });
   await say(main, 'Two jobs are waiting for you, one is being checked.');
   await say(worker, 'Working on it.');
+  await say(eight.worker, 'The error names the file now.');
+  await say(eight.reviewer, 'Ran it without the file: it says which one.');
   panel.put(
     sampleIteration({
       row: {
@@ -96,16 +119,16 @@ async function seed({ panel, topic, say, proof }) {
       },
       shelf: [
         sampleItem(7, { title: 'Skip the second dependency check', doneAt: now - 3_600_000, files: [proof(7, 1, 'after.png', PNG), proof(7, 1, 'run.webm', Buffer.from('not a real video')), proof(7, 1, 'out.txt', Buffer.from('12 passed\n'))] }),
-        sampleItem(8, { title: 'Name the missing file in the error', doneAt: now - 1_800_000, files: [proof(8, 1, 'error.txt', Buffer.from('config.yaml not found\n'))] }),
+        sampleItem(8, { title: 'Name the missing file in the error', topics: eight, doneAt: now - 1_800_000, files: [proof(8, 1, 'error.txt', Buffer.from('config.yaml not found\n'))] }),
       ],
-      recent: [{ key: '6', at: now - 7_200_000, outcome: 'landed', title: 'Shorten the first run' }],
+      recent: [{ key: '6', at: now - 7_200_000, outcome: 'landed', title: 'Shorten the first run', topics: six }],
     }),
   );
   panel.older.set('abc123', [
-    { key: '6', at: now - 7_200_000, outcome: 'landed', title: 'Shorten the first run' },
+    { key: '6', at: now - 7_200_000, outcome: 'landed', title: 'Shorten the first run', topics: six },
     { key: 'r2', at: now - 9_000_000, outcome: 'none', title: 'Read the open issues and the last ten runs' },
   ]);
-  return { main, worker, reviewer };
+  return { main, worker, reviewer, six, eight };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
@@ -123,11 +146,18 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   // The spec changes what the panel says, and reads what it was told, one JSON line at a time.
   process.stdin.on('data', (data) => {
     for (const line of String(data).split('\n').filter(Boolean)) {
-      const { asks, row } = JSON.parse(line);
+      const { asks, row, over, drop } = JSON.parse(line);
       page.panel.change('abc123', (d) => {
         if (asks) d.asks = asks;
         if (row) Object.assign(d.row, row);
+        // A finished job is decided on: off the shelf, and a line of the records with its topics.
+        const item = over && d.shelf.find((i) => i.n === over.n);
+        if (item) {
+          d.shelf = d.shelf.filter((i) => i !== item);
+          page.panel.older.get('abc123').unshift({ key: String(item.n), at: Date.now(), outcome: over.outcome, title: item.title, topics: item.topics });
+        }
       });
+      for (const id of drop ?? []) void page.drop(id);
     }
   });
   console.log(`READY ${JSON.stringify(ids)}`);

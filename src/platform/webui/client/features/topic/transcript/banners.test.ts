@@ -133,6 +133,7 @@ describe('banners pure helpers', () => {
       isNarrow: () => false,
       setSidebar: () => {},
       switchTopic: () => {},
+      openGone: () => {},
       openShot: () => {},
       sendCommand,
       selectLaunchAgent,
@@ -280,6 +281,15 @@ describe('createBannersController', () => {
     log.appendChild(hEl);
     banners.placeDivider();
     expect(hEl.nextSibling && (hEl.nextSibling as Element).className).toBe('divider');
+    // None in the topic of an iteration's finished job, where nobody carries on below.
+    const at = topics.findIndex((t) => t.id === curTopic);
+    const was = topics[at]!;
+    topics[at] = { ...was, iterate: { state: 'waiting' } };
+    banners.placeDivider();
+    expect(log.querySelector('.divider')).toBeNull();
+    topics[at] = was;
+    banners.placeDivider();
+    expect(log.querySelector('.divider')).not.toBeNull();
 
     banners.showSyncing();
     expect(log.querySelector('.syncing')).not.toBeNull();

@@ -207,6 +207,35 @@ describe('topics/row-render', () => {
     expect(second('main', {}, 'It loses data.', 'review')).toBe('topic-dir topic-iterate|It loses data.');
   });
 
+  it('says on a job’s topic where that job stands, on the worker’s row only', () => {
+    const now = 1_700_000_000_000;
+    const row = {
+      id: 'abc123', name: 'sample-app', status: 'running', topics: {}, round: 3, phase: 'check',
+      project: { dir: '/home/me/projects/sample-app', branch: 'main' },
+      wait: { why: 'turn', role: 'reviewer' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 3, asks: [],
+    } as IteratePanelRow;
+    const main = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row } });
+    const second = (iterate: Partial<NonNullable<Topic['iterate']>>, agent = true): string | undefined => {
+      const t = makeTopic({ id: 'o', parent: 'm', title: 'Job', ...(agent ? { agent: { id: 'cc', harness: 'claude' } } : {}), iterate: { id: 'abc123', role: 'worker', ...iterate } });
+      const html = wbTopicRowHtml(
+        { t, depth: 1, kids: 0, shut: false, under: '' },
+        { attr: 'data-topic', menu: 'topic' },
+        { activeTopicId: '', topics: [main, t], rowMenuKey: null, icons: ICONS, unreadOf: () => 0, topicById: () => null, offSince: () => 0, offTitle: () => '', now },
+      );
+      return /<span class="topic-sub">(.*?)<\/span><\/span>/.exec(html)?.[1]?.replace(/<[^>]*>/g, '');
+    };
+    expect(second({ job: 9 })).toBe('Being checked');
+    expect(second({ job: 8, state: 'waiting' })).toBe('Waiting for you to accept');
+    expect(second({ job: 8, state: 'accepted' })).toBe('Going into main');
+    expect(second({ job: 8, state: 'over' })).toBe('Over');
+    // What the gateway does not say of a job that is not the one under way: it is kept because it waits.
+    expect(second({ job: 8 })).toBe('Waiting for you to accept');
+    expect(second({ job: 9, role: 'reviewer' })).toBeUndefined();
+    expect(second({ job: 8, state: 'waiting', role: 'reviewer' })).toBeUndefined();
+    // The two topics every job had before, once the last of them is through.
+    expect(second({ state: 'over' })).toBe('Over');
+  });
+
   it('renders mobile swipe actions in Star | Stop | More order without Delete, disabling Stop when no live process exists', () => {
     const liveTopic = makeTopic({ id: 'live1', title: 'Active', live: true });
     const parentDead = makeTopic({ id: 'p1', title: 'Parent', live: false });

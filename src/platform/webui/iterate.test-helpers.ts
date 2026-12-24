@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { DEFAULT_ITERATE_SETTINGS, type IterateRecord } from '../../core/iterate.js';
+import { DEFAULT_ITERATE_SETTINGS, type IterateRecord, type Role } from '../../core/iterate.js';
 import type {
-  IterateMark,
   IteratePanel,
   IteratePanelDetail,
   IteratePanelForm,
@@ -144,6 +143,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       title: item.title,
       ...(note ? { note } : {}),
       ...(item.files.length ? { evidence: item.files } : {}),
+      ...(item.topics ? { topics: item.topics } : {}),
     };
     d.recent = [...d.recent.filter((r) => r.key !== rec.key), rec];
   };
@@ -301,11 +301,20 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       return hit ? { path: path.join(opts.evidenceDir, file), name: hit.name, size: hit.size } : undefined;
     },
     markOf(ref) {
+      const roleIn = (topics: Partial<Record<Role, string>> | undefined): Role | undefined =>
+        (['main', 'worker', 'reviewer'] as const).find((r) => topics?.[r] !== undefined && topics[r] === ref.thread);
       for (const d of all.values()) {
-        for (const role of ['main', 'worker', 'reviewer'] as const) {
-          if (d.row.topics[role] !== undefined && d.row.topics[role] === ref.thread) {
-            return { id: d.row.id, role, ...(role === 'main' ? { row: structuredClone(d.row) } : {}) } satisfies IterateMark;
-          }
+        const { id, topics, item } = d.row;
+        const now = roleIn(topics);
+        if (now === 'main') return { id, role: now, row: structuredClone(d.row) };
+        if (now) return { id, role: now, ...(item ? { job: item.n } : {}) };
+        for (const i of d.shelf) {
+          const role = roleIn(i.topics);
+          if (role) return { id, role, job: i.n, state: i.state };
+        }
+        for (const r of [...d.recent, ...(older.get(id) ?? [])]) {
+          const role = roleIn(r.topics);
+          if (role) return { id, role, job: Number(r.key), state: 'over' };
         }
       }
       return undefined;

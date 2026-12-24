@@ -125,13 +125,16 @@ export function servePage(
   /** Loaded frontend plugins exposed to the client loader (empty by default). */
   plugins: readonly BootPluginEntry[] = [],
   /** Package version from package.json, shown in the workbench status bar. */
-  version: string | undefined = PACKAGE_VERSION
+  version: string | undefined = PACKAGE_VERSION,
+  /** Whether the daemon has a conversation library: what a deleted topic's link opens instead. */
+  history = false
 ): { html: string; build: string } {
   const boot = bootConfig({
     terminal,
     terminalEnd,
     files,
     instructions,
+    history,
     password,
     codeview: assets.codeview,
     ...(assets.extras !== undefined ? { extras: assets.extras } : {}),

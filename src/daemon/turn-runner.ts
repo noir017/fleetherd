@@ -47,6 +47,7 @@ import type { HistoryKind, HistoryTurnEnd, HistoryTurnRef, HistoryTurnStart, His
 import type { TurnChangesHandle } from './turn-changes.js';
 import { decodeAgentFile, decodeAgentImage, sendBytesAsFile } from './agent-files.js';
 import {
+  attachmentNames,
   CONTINUE_SENDER,
   DELEGATE_SENDER,
   GATEWAY_SENDERS,
@@ -117,14 +118,6 @@ export function historyTriggerOf(batch: InboundMessage[]): HistoryTrigger {
  * by name — an index of the gateway's conversation should not become a second copy of every file
  * that passed through it.
  */
-function attachmentNames(batch: InboundMessage[]): string[] {
-  const names: string[] = [];
-  for (const m of batch) {
-    for (const a of m.attachments ?? []) names.push(a.name ?? 'attachment');
-  }
-  return names;
-}
-
 // A scheduled run's permission requests are put to the person like any other turn's. They used to
 // be approved, on the reasoning that nobody watches a scheduled run; but an agent can schedule its
 // own prompts (`fleetherd schedule`), so an agent set to ask could approve itself by asking later,

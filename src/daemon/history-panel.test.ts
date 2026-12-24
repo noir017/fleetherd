@@ -181,4 +181,20 @@ describe('the web UI history panel', () => {
     const at = Date.UTC(2026, 10, 10, 5, 0);
     expect(cursorOf({ id: 7, lastAt: new Date(at).toISOString() })).toBe(`${at}.7`);
   });
+
+  it('reads what was said in a topic by its key, and nothing of another instance or by a number', () => {
+    const store = tempStore();
+    const now = Date.now();
+    const first = seed(store, 'webui#main#a1b2c3d4', 'Job 3', now);
+    seed(store, 'other#main#b1b2c3d4', 'elsewhere', now);
+    const panel = buildHistoryPanel({ history: store, instance: 'webui' });
+    const at = (thread: string) => ({ platform: 'webui', channel: 'main', thread, kind: 'direct' as const, user: '' });
+    expect(panel.readTopic(at('a1b2c3d4'))).toEqual(panel.read(first));
+    expect(panel.readTopic(at('b1b2c3d4'))).toBeUndefined();
+    // All digits, which a reference to a conversation reads as its number.
+    expect(panel.readTopic(at(String(first).padStart(8, '0')))).toBeUndefined();
+    seed(store, 'webui#main#00000001', 'Job 4', now);
+    expect(panel.readTopic(at('00000001'))?.session.title).toBe('Job 4');
+    store.close();
+  });
 });
