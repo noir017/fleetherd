@@ -1,7 +1,6 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { z } from 'zod';
 import { cleanTags, type ScheduleTask } from '../core/schedule.js';
+import { StateFile } from './state-file.js';
 
 /**
  * Scheduled tasks on disk (`<configDir>/schedules.json`) — its own file, not a section of
@@ -12,9 +11,12 @@ import { cleanTags, type ScheduleTask } from '../core/schedule.js';
  * - **0600, written atomically** (temp file + rename). This file holds shell commands the daemon
  *   will execute unattended, so it is not world-readable, and a crash mid-write must leave either
  *   the old file or the new one — never a truncated one that drops every task.
- * - **A bad entry is dropped LOUDLY.** conversations.json degrades quietly because losing a binding
- *   costs a restart of context; losing a task means something the user is counting on silently
+ * - **A bad entry is dropped LOUDLY.** Losing a task means something the user is counting on silently
  *   stops happening. So each rejected entry is logged with its id and the reason, and the rest load.
+ *
+ * Like conversations.json, a file that cannot be read, or not all of it, is set aside at start as
+ * `schedules.json.damaged-<time>` and never written over (state-file.ts). For as long as that copy is
+ * there, the run logs of tasks this store does not know are kept (`intact`).
  *
  * Write-through on every change, like the other stores. Tasks are few; the whole file is rewritten.
  */
@@ -222,12 +224,17 @@ function repairedHistory(entry: unknown): unknown {
   return { ...record, history };
 }
 
-/** One stored entry as a task: repaired where it can be, else why it cannot be one. */
+/** What a field of ours is called. An unknown key of any other shape is not named in the log. */
+const FIELD_NAME = /^[a-z][A-Za-z]{0,31}$/;
+
+/** One stored entry as a task: repaired where it can be, else why it cannot be one, quoting nothing it holds. */
 export function readTask(entry: unknown): { ok: true; task: ScheduleTask } | { ok: false; error: string } {
   const parsed = TaskSchema.safeParse(repairedHistory(repairedPriority(repairedTags(entry))));
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    return { ok: false, error: `${issue?.path.join('.') || '(root)'} ${issue?.message ?? ''}`.trim() };
+    // The one message of zod's that quotes the file: whatever a garbled entry has in a key's place.
+    const garbled = issue?.code === 'unrecognized_keys' && !issue.keys.every((k) => FIELD_NAME.test(k));
+    return { ok: false, error: `${issue?.path.join('.') || '(root)'} ${garbled ? 'Unrecognized key' : (issue?.message ?? '')}`.trim() };
   }
   // Tags are labels, not the task: a hand-edited file may hold ones an edit would refuse,
   // and dropping the whole entry would make it disappear for good on the next write. Each
@@ -242,33 +249,46 @@ export function readTask(entry: unknown): { ok: true; task: ScheduleTask } | { o
 
 export class ScheduleStore {
   private tasks = new Map<string, ScheduleTask>();
-  /** False when the file is missing, or it or a task in it could not be read: a task not in here may still exist. */
-  readonly intact: boolean = true;
+  private readonly disk: StateFile;
+  /**
+   * Whether a task not in here is one that was deleted. False when the file was missing at this start,
+   * or it or a task in it could not be read, now or at an earlier start whose copy is still beside it.
+   */
+  readonly intact: boolean;
 
   constructor(private readonly file: string) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-    } catch (e) {
-      this.intact = false;
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.error(`[schedule] ${this.file} could not be read; starting with no tasks: ${e instanceof Error ? e.message : e}`);
-      }
-      return;
-    }
-    const listed = raw && typeof raw === 'object' ? (raw as { tasks?: unknown }).tasks : undefined;
-    const entries: unknown[] = Array.isArray(listed) ? listed : [];
-    if (!Array.isArray(listed)) this.intact = false;
-    for (const entry of entries) {
+    this.disk = new StateFile(file, {
+      tag: 'schedule',
+      unsaved: 'no task and no run is saved',
+      lost:
+        'A task that could not be read does not run. While that copy is there, no run log of a task missing here is deleted. ' +
+        'To get the tasks back, see "If schedules.json cannot be read" in docs/scheduled-tasks.md',
+    });
+    const read = this.disk.read();
+    const damage = 'data' in read ? this.load(read.data.tasks) : 'damage' in read ? read.damage : undefined;
+    this.intact = 'data' in read && damage === undefined && !this.disk.hasCopy();
+    if (damage !== undefined) this.disk.recover(damage, () => this.flush());
+  }
+
+  /** Take in what can be read of the stored list. Returns why that is not all of it, or undefined when it is. */
+  private load(listed: unknown): string | undefined {
+    if (!Array.isArray(listed)) return 'its "tasks" is not a list';
+    let bad = 0;
+    const drop = (which: string, why: string): void => {
+      bad++;
+      console.error(`[schedule] dropped task ${which} from ${this.file}: ${why}`);
+    };
+    listed.forEach((entry: unknown, i) => {
       const read = readTask(entry);
       if (read.ok) {
+        if (this.tasks.has(read.task.id)) drop(`#${read.task.id}`, 'a later one has the same id');
         this.tasks.set(read.task.id, read.task);
-      } else {
-        this.intact = false;
-        const id = (entry as { id?: unknown } | null)?.id;
-        console.error(`[schedule] dropped task ${typeof id === 'string' ? `#${id}` : '(no id)'} from ${this.file}: ${read.error}`);
+        return;
       }
-    }
+      const id = TaskSchema.shape.id.safeParse((entry as { id?: unknown } | null)?.id);
+      drop(id.success ? `#${id.data}` : `(entry ${i + 1}, no usable id)`, read.error);
+    });
+    return bad > 0 ? `${bad} of its ${listed.length} tasks malformed` : undefined;
   }
 
   /** Give agents new ids (agent-renames.ts) in the tasks that run them. Returns how many changed. */
@@ -310,10 +330,7 @@ export class ScheduleStore {
 
   private flush(): void {
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, tasks: this.list() }, null, 2) + '\n', { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      this.disk.write(JSON.stringify({ version: 1, tasks: this.list() }, null, 2) + '\n');
     } catch (e) {
       console.error('[schedule] failed to persist tasks:', e instanceof Error ? e.message : e);
     }

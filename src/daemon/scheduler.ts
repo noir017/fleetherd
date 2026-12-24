@@ -290,7 +290,7 @@ export class Scheduler {
         }
       }
       const dropped = this.archive.prune(now);
-      // A store that lost a task must not cost that task its logs as well.
+      // A store that lost a task, now or at an earlier start, must not cost that task its logs as well.
       const logs = this.store.intact ? this.archive.sweepLogs((id) => this.store.has(id) || this.running.has(id)) : 0;
       if (moved || dropped || logs) {
         console.log(`[schedule] archived ${moved} ended task(s), deleted ${dropped} from the archive and the logs of ${logs} deleted task(s)`);

@@ -176,6 +176,40 @@ describe('logs of deleted tasks', () => {
     }
   });
 
+  it('stay over any number of starts while the unreadable task file is beside the new one, and go once it is not', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const daily = { state: 'active' as const, when: { cron: '0 8 * * *', tz: 'UTC' }, lastPlannedAt: NOW, runs: 4 };
+    const lost = task('bbbbbb', daily);
+    const cut = JSON.stringify({ version: 1, tasks: [task('aaaaaa', daily), { ...lost, run: { ...lost.run, retries: 2 } }] });
+    fs.writeFileSync(file, cut);
+    const log = writeLog('bbbbbb');
+
+    // The task that could be read runs when it is due; the lost one keeps its logs, start after start.
+    expect(gateway(NOW).ran).toEqual([]);
+    expect(gateway(NOW + 8 * HOUR).ran).toEqual(['aaaaaa']);
+    for (const later of [9, 10, 11]) gateway(NOW + later * HOUR, (_s, st) => st.put(task('cccccc', { state: 'paused' })));
+    expect(fs.existsSync(log)).toBe(true);
+    const copies = fs.readdirSync(dir).filter((n) => n.includes('.damaged-'));
+    expect(copies).toHaveLength(1);
+
+    // Repaired and put back, the task has its number, its count and its logs.
+    const copy = path.join(dir, copies[0]!);
+    fs.copyFileSync(copy, `${copy}.again`);
+    fs.writeFileSync(copy, JSON.stringify({ version: 1, tasks: [lost] }));
+    fs.renameSync(copy, file);
+    expect(gateway(NOW + 1).store.get('bbbbbb')).toEqual(lost);
+    expect(fs.existsSync(log)).toBe(true);
+
+    // Given up instead: with the last copy gone, a deleted task's logs go as they always did.
+    seed(task('dddddd'));
+    new ScheduleStore(file).remove('bbbbbb');
+    gateway(NOW + 2);
+    expect(fs.existsSync(log)).toBe(true);
+    fs.rmSync(`${copy}.again`);
+    gateway(NOW + 3);
+    expect(fs.existsSync(log)).toBe(false);
+  });
+
   it('never include what is not a task directory of ours', () => {
     seed(task('aaaaaa', { state: 'paused' }));
     const notes = path.join(runs, 'notes');
