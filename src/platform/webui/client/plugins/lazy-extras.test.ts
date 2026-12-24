@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Emitter } from '../base/event.js';
+import { toDisposable } from '../base/lifecycle.js';
+import { setLocale } from '../i18n/index.js';
 import type { ApiClient } from '../services/api.js';
 import { CommandRegistry } from '../services/commands.js';
 import { KeybindingService } from '../services/keybindings.js';
 import { StorageService, type StorageLike } from '../services/storage.js';
 import type { PanelComponent, PanelInitContext } from '../workbench/contracts.js';
 import { SCHEDULE_SESSIONS_VIEW_ID } from '../features/schedules/types.js';
-import { definePlugin, type TopicInfo, type WebuiPlugin } from './api.js';
+import { definePlugin, type PluginContext, type TopicInfo, type WebuiPlugin } from './api.js';
 import { PluginManager } from './host.js';
 import {
   createExtrasLoader,
   createLazyHistoryPlugin,
   createLazyPalettePlugin,
+  createLazyPanel,
   createLazyReviewsPlugin,
   createLazySchedulesPlugin,
   createLazySettingsPlugin,
@@ -377,5 +381,277 @@ describe('lazy-extras', () => {
     manager.dispose();
     events.dispose();
     registry.dispose();
+  });
+});
+
+const CHUNK = 'assets/workbench-extras-test.js';
+
+/** A chunk whose history and skills views show `real-<id>`, and count what was done to them. */
+function chunkWithViews() {
+  const inits: unknown[] = [];
+  const focused = vi.fn();
+  const view = (id: string, part: 'sidebar' | 'secondary'): WebuiPlugin =>
+    definePlugin({
+      id,
+      activate(ctx) {
+        ctx.views.register({
+          id,
+          title: id,
+          part,
+          component: (): PanelComponent => {
+            const el = document.createElement('div');
+            el.className = `real-${id}`;
+            return { element: el, init: (params) => void inits.push([id, params]), focus: focused, dispose() {} };
+          },
+        });
+      },
+    });
+  const mod = dummyExtras({
+    createHistoryPlugin: () => view('history', 'sidebar'),
+    createSkillsPlugin: () => view('skills', 'sidebar'),
+  });
+  return { mod, inits, focused };
+}
+
+/** A page with History and Skills, whose every download of the chunk waits for the test to settle it. */
+async function openPage() {
+  const h = makeHarness();
+  const chunk = chunkWithViews();
+  const downloads: { url: string; arrive: (mod?: unknown) => Promise<void>; fail: () => Promise<void> }[] = [];
+  const settled = async (): Promise<void> => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  const importModule = vi.fn(
+    (url: string) =>
+      new Promise<unknown>((resolve, reject) => {
+        downloads.push({
+          url,
+          arrive: (mod = chunk.mod) => (resolve(mod), settled()),
+          fail: () => (reject(new TypeError('Failed to fetch dynamically imported module')), settled()),
+        });
+      }),
+  );
+  const loader = createExtrasLoader({ bundleUrl: CHUNK, importModule, doc: document, warn: vi.fn() });
+  h.manager.register(createLazyHistoryPlugin(loader), { builtin: true });
+  h.manager.register(createLazySkillsPlugin(loader), { builtin: true });
+  await h.manager.activateAll();
+  const panels: PanelComponent[] = [];
+  const open = (id: string, params?: unknown): PanelComponent => {
+    const panel = h.registry.getView(id)!.component();
+    document.body.append(panel.element);
+    panel.init(params, makePanelInitCtx());
+    panels.push(panel);
+    return panel;
+  };
+  const close = (): void => {
+    for (const panel of panels) {
+      panel.element.remove();
+      panel.dispose();
+    }
+    h.manager.dispose();
+    h.events.dispose();
+    h.registry.dispose();
+  };
+  return { ...h, ...chunk, loader, importModule, downloads, open, close };
+}
+
+const retryButton = (panel: PanelComponent) => panel.element.querySelector<HTMLButtonElement>('button');
+
+describe('a panel whose code did not download', () => {
+  let page: Awaited<ReturnType<typeof openPage>>;
+  afterEach(() => {
+    page.close();
+    setLocale('en');
+  });
+
+  it('asks for another address after a failure, which a browser would otherwise answer from memory', async () => {
+    page = await openPage();
+    void page.loader();
+    await page.downloads[0]!.fail();
+    void page.loader();
+    await page.downloads[1]!.fail();
+    void page.loader();
+    await page.downloads[2]!.arrive();
+    await page.loader();
+
+    const urls = page.downloads.map((d) => new URL(d.url));
+    expect(urls).toHaveLength(3);
+    // The first is the plain address; the others differ from it, and from each other, in the fragment alone.
+    expect(urls[0]!.href).toBe(new URL(CHUNK, document.baseURI).href);
+    expect(new Set(urls.map((u) => u.href)).size).toBe(3);
+    expect(new Set(urls.map((u) => u.href.replace(/#.*/, ''))).size).toBe(1);
+  });
+
+  it('says so with a Retry button, and pressing it brings the panel up in place', async () => {
+    page = await openPage();
+    const panel = page.open('history', { from: 'open' });
+    expect(panel.element.textContent).toBe('');
+    await page.downloads[0]!.fail();
+    expect(panel.element.textContent).toContain('This panel did not load.');
+    expect(retryButton(panel)?.textContent).toBe('Retry');
+
+    panel.update?.({ from: 'update' });
+    retryButton(panel)!.click();
+    expect(page.downloads).toHaveLength(2);
+    await page.downloads[1]!.arrive();
+    expect([...panel.element.children].map((el) => el.className)).toEqual(['real-history']);
+    expect(page.inits).toEqual([['history', { from: 'update' }]]);
+  });
+
+  it('keeps saying so while it fails, one request a press and none for presses during a download', async () => {
+    page = await openPage();
+    const panel = page.open('history');
+    await page.downloads[0]!.fail();
+    for (let n = 1; n <= 2; n++) {
+      const button = retryButton(panel)!;
+      button.click();
+      button.click();
+      retryButton(panel)!.click();
+      expect(page.downloads).toHaveLength(n + 1);
+      expect(panel.element.textContent).toContain('This panel did not load.');
+      expect(button.textContent).toBe('Loading…');
+      await page.downloads[n]!.fail();
+      expect(page.downloads).toHaveLength(n + 1);
+      expect(button.isConnected).toBe(true);
+      expect(button.textContent).toBe('Retry');
+    }
+  });
+
+  it('is written in the language of the page, and follows it', async () => {
+    page = await openPage();
+    setLocale('zh-CN');
+    const panel = page.open('history');
+    await page.downloads[0]!.fail();
+    expect(panel.element.textContent).toContain('这个面板没加载出来');
+    expect(retryButton(panel)?.textContent).toBe('重试');
+    setLocale('en');
+    expect(panel.element.textContent).toContain('This panel did not load.');
+    expect(retryButton(panel)?.textContent).toBe('Retry');
+  });
+
+  it('tries again by itself when the page is connected again, and only then', async () => {
+    page = await openPage();
+    const panel = page.open('history');
+    await page.downloads[0]!.fail();
+    for (const state of ['reconnecting', 'connecting', 'parked', 'closed'] as const) page.events.emit('stream.state', { state });
+    expect(page.downloads).toHaveLength(1);
+
+    page.events.emit('stream.state', { state: 'open' });
+    expect(page.downloads).toHaveLength(2);
+    await page.downloads[1]!.arrive();
+    const real = panel.element.querySelector('.real-history');
+    expect(real).not.toBeNull();
+
+    // Loaded: the next reconnection is nothing to it.
+    page.events.emit('stream.state', { state: 'open' });
+    await Promise.resolve();
+    expect(page.downloads).toHaveLength(2);
+    expect(panel.element.querySelector('.real-history')).toBe(real);
+    expect(page.inits).toHaveLength(1);
+  });
+
+  it('tries once more when the connection came back during a try that then failed', async () => {
+    page = await openPage();
+    const panel = page.open('history');
+    await page.downloads[0]!.fail();
+    retryButton(panel)!.click();
+    page.events.emit('stream.state', { state: 'open' });
+    expect(page.downloads).toHaveLength(2);
+    await page.downloads[1]!.fail();
+    expect(page.downloads).toHaveLength(3);
+    await page.downloads[2]!.fail();
+    expect(page.downloads).toHaveLength(3);
+    expect(retryButton(panel)?.textContent).toBe('Retry');
+  });
+
+  it('sends one request for every panel that waits, and a success in one brings up the others', async () => {
+    page = await openPage();
+    const history = page.open('history');
+    const skills = page.open('skills');
+    expect(page.downloads).toHaveLength(1);
+    await page.downloads[0]!.fail();
+    expect(retryButton(history)).not.toBeNull();
+    expect(retryButton(skills)).not.toBeNull();
+
+    page.events.emit('stream.state', { state: 'open' });
+    expect(page.downloads).toHaveLength(2);
+    await page.downloads[1]!.fail();
+
+    retryButton(skills)!.click();
+    expect(page.downloads).toHaveLength(3);
+    await page.downloads[2]!.arrive();
+    expect(skills.element.querySelector('.real-skills')).not.toBeNull();
+    expect(history.element.querySelector('.real-history')).not.toBeNull();
+    expect(page.importModule).toHaveBeenCalledTimes(3);
+  });
+
+  it('stops trying once it is closed, and leaves nothing listening', async () => {
+    page = await openPage();
+    const live = new Set<object>();
+    const events: PluginContext['events'] = {
+      on(key, cb) {
+        const sub = page.events.on(key, cb);
+        live.add(sub);
+        return toDisposable(() => (sub.dispose(), live.delete(sub)));
+      },
+    };
+    const loaded = new Emitter<void>();
+    const ensure = vi.fn(async () => null);
+    const waiting = createLazyPanel(ensure, () => null, { failed: () => true, onLoaded: loaded.event }, events);
+    waiting.init(undefined, makePanelInitCtx());
+    await vi.waitFor(() => expect(retryButton(waiting)).not.toBeNull());
+    expect([live.size, loaded.hasListeners()]).toEqual([1, true]);
+    const button = retryButton(waiting)!;
+    waiting.dispose();
+    expect([live.size, loaded.hasListeners(), waiting.element.childElementCount]).toEqual([0, false, 0]);
+    page.events.emit('stream.state', { state: 'open' });
+    button.click();
+    expect(ensure).toHaveBeenCalledTimes(1);
+
+    // Closed before the answer came: neither the words nor a listener come after it.
+    const closing = createLazyPanel(ensure, () => null, { failed: () => true, onLoaded: loaded.event }, events);
+    closing.init(undefined, makePanelInitCtx());
+    closing.dispose();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect([live.size, loaded.hasListeners(), closing.element.childElementCount]).toEqual([0, false, 0]);
+  });
+
+  it('does not say so of a chunk that arrived without the panel', async () => {
+    page = await openPage();
+    const first = page.open('history');
+    await page.downloads[0]!.fail();
+    retryButton(first)!.click();
+    await page.downloads[1]!.arrive(dummyExtras());
+    expect(first.element.textContent).toBe('');
+    const second = page.open('history');
+    await Promise.resolve();
+    page.events.emit('stream.state', { state: 'open' });
+    await vi.waitFor(() => expect(second.element.textContent).toBe(''));
+    expect(page.downloads).toHaveLength(2);
+  });
+
+  it('takes the focus only when it already had it', async () => {
+    page = await openPage();
+    const typing = document.createElement('input');
+    document.body.append(typing);
+    const history = page.open('history');
+    history.focus?.();
+    await page.downloads[0]!.fail();
+    typing.focus();
+    page.events.emit('stream.state', { state: 'open' });
+    await page.downloads[1]!.fail();
+    expect(document.activeElement).toBe(typing);
+
+    const skills = page.open('skills');
+    await page.downloads[2]!.fail();
+    skills.focus?.();
+    expect(document.activeElement).toBe(retryButton(skills));
+    retryButton(skills)!.click();
+    await page.downloads[3]!.arrive();
+    // Skills had it on its button; History, which came up with it, did not.
+    expect(page.inits).toHaveLength(2);
+    expect(page.focused).toHaveBeenCalledTimes(1);
+    typing.remove();
   });
 });

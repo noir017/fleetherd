@@ -1,4 +1,6 @@
-import { type Disposable, DisposableStore, toDisposable } from '../base/lifecycle.js';
+import { Emitter, type Event } from '../base/event.js';
+import { combineDisposables, type Disposable, DisposableStore, toDisposable } from '../base/lifecycle.js';
+import { createEmptyState, type EmptyStateController, type EmptyStateOptions } from '../components/notice/index.js';
 import type { ChangesPluginDeps } from '../features/changes/types.js';
 import type { FilesPluginDeps } from '../features/files/types.js';
 import type { HistoryPluginDeps } from '../features/history/helpers.js';
@@ -55,7 +57,12 @@ export interface ExtrasLoaderOptions {
   readonly warn?: (message: string, err: unknown) => void;
 }
 
-export type ExtrasLoader = () => Promise<WorkbenchExtrasModule | null>;
+export interface ExtrasLoader {
+  (): Promise<WorkbenchExtrasModule | null>;
+  /** The chunk could not be downloaded: `null` alone may also mean there is none, or not this one. */
+  readonly failed: () => boolean;
+  readonly onLoaded: Event<void>;
+}
 
 type WindowWithExtras = Window & { __fhWorkbenchExtras?: WorkbenchExtrasModule };
 
@@ -86,8 +93,10 @@ export function createExtrasLoader(opts: ExtrasLoaderOptions = {}): ExtrasLoader
   const bundleUrl = opts.bundleUrl !== undefined ? opts.bundleUrl : doc ? resolveExtrasUrl(doc) : null;
 
   let pending: Promise<WorkbenchExtrasModule | null> | null = null;
-  let warned = false;
+  let failures = 0;
+  let failed = false;
   let localeSynced = false;
+  const loaded = new Emitter<void>();
 
   const syncLocale = (mod: WorkbenchExtrasModule): void => {
     // The page's own copy of i18n: plugins resolve through ctx.i18n, which falls back to it.
@@ -100,41 +109,46 @@ export function createExtrasLoader(opts: ExtrasLoaderOptions = {}): ExtrasLoader
     }
   };
 
-  return () => {
+  const load = (): Promise<WorkbenchExtrasModule | null> => {
     const injected = (win as WindowWithExtras | undefined)?.__fhWorkbenchExtras;
     if (injected) return Promise.resolve(injected);
     if (!bundleUrl) return Promise.resolve(null);
     if (pending) return pending;
     const base = doc?.baseURI || (typeof location !== 'undefined' ? location.href : 'http://localhost/');
-    const resolved = new URL(bundleUrl, base).href;
-    const load = opts.importModule
-      ? opts.importModule(resolved)
-      : (import(resolved) as Promise<unknown>);
-    pending = load
+    const url = new URL(bundleUrl, base);
+    // A browser keeps a failed module under its address, fragment included, and never asks for it
+    // again (HTML's module map; Chromium 2026-12). The fragment is not sent, so the file is the same.
+    if (failures) url.hash = `retry-${failures}`;
+    const download = opts.importModule ? opts.importModule(url.href) : (import(url.href) as Promise<unknown>);
+    pending = download
       .then((raw) => {
+        failed = false;
         const candidate =
           raw && typeof raw === 'object' && 'default' in raw && isExtrasModule((raw as { default?: unknown }).default)
             ? (raw as { default: WorkbenchExtrasModule }).default
             : raw;
         if (!isExtrasModule(candidate)) return null;
         syncLocale(candidate);
+        loaded.fire();
         return candidate;
       })
       .catch((err: unknown) => {
         pending = null;
-        if (!warned) {
-          warned = true;
-          warnFn('workbench extras chunk unavailable:', err);
-        }
+        failed = true;
+        failures += 1;
+        if (failures === 1) warnFn('workbench extras chunk unavailable:', err);
         return null;
       });
     return pending;
   };
+  return Object.assign(load, { failed: () => failed, onLoaded: loaded.event });
 }
 
 export function createLazyPanel(
   ensureFactory: () => Promise<(() => PanelComponent) | null>,
   getSyncFactory: () => (() => PanelComponent) | null,
+  chunk: Pick<ExtrasLoader, 'failed' | 'onLoaded'>,
+  events: PluginContext['events'],
   doc: Document = document,
 ): PanelComponent {
   const element = doc.createElement('div');
@@ -145,6 +159,11 @@ export function createLazyPanel(
   let pendingFocus = false;
   let latestParams: unknown;
   let savedCtx: PanelInitContext | null = null;
+  let trying = false;
+  let reconnected = false;
+  /** On screen from the first failed download until the code arrives or the panel closes. */
+  let failure: EmptyStateController | null = null;
+  let watching: Disposable | null = null;
 
   const mountReal = (factory: () => PanelComponent): void => {
     if (disposed || !savedCtx) return;
@@ -158,6 +177,57 @@ export function createLazyPanel(
     }
   };
 
+  const failureText = (): EmptyStateOptions => ({
+    title: tr('common.panelLoadFailed'),
+    action: { label: tr(trying ? 'common.loading' : 'common.retry'), onClick: retry },
+  });
+
+  const clearFailure = (): void => {
+    watching?.dispose();
+    failure?.dispose();
+    watching = failure = null;
+  };
+
+  const showFailure = (): void => {
+    if (failure) return failure.update(failureText());
+    // By the time the code does come the person may be typing somewhere else.
+    pendingFocus = false;
+    failure = createEmptyState(failureText(), doc);
+    failure.el.setAttribute('role', 'alert');
+    element.replaceChildren(failure.el);
+    watching = combineDisposables(
+      chunk.onLoaded(retry),
+      events.on('stream.state', ({ state }) => {
+        if (state !== 'open') return;
+        reconnected = trying;
+        retry();
+      }),
+      toDisposable(onLocaleChange(() => failure?.update(failureText()))),
+    );
+  };
+
+  const load = async (): Promise<void> => {
+    trying = true;
+    reconnected = false;
+    failure?.update(failureText());
+    const factory = await ensureFactory();
+    trying = false;
+    if (disposed) return;
+    if (!factory && chunk.failed()) {
+      showFailure();
+      // The connection came back while this try was already on its way to failing.
+      if (reconnected) retry();
+      return;
+    }
+    if (failure?.el.contains(doc.activeElement)) pendingFocus = true;
+    clearFailure();
+    if (factory) mountReal(factory);
+  };
+
+  const retry = (): void => {
+    if (!trying && !disposed) void load();
+  };
+
   return {
     element,
     init(params: unknown, initCtx: PanelInitContext): void {
@@ -168,9 +238,7 @@ export function createLazyPanel(
         mountReal(syncFactory);
         return;
       }
-      void ensureFactory().then((factory) => {
-        if (factory) mountReal(factory);
-      });
+      void load();
     },
     update(params: unknown): void {
       latestParams = params;
@@ -178,10 +246,12 @@ export function createLazyPanel(
     },
     focus(): void {
       if (real) real.focus?.();
+      else if (failure) failure.el.querySelector('button')?.focus();
       else pendingFocus = true;
     },
     dispose(): void {
       disposed = true;
+      clearFailure();
       real?.dispose();
       real = null;
       element.replaceChildren();
@@ -313,7 +383,7 @@ interface LazyPluginSpec {
   readonly onActivateShell?: (ctx: PluginContext, ensureActivated: () => Promise<boolean>) => void;
 }
 
-function createLazyPluginShell(spec: LazyPluginSpec): WebuiPlugin {
+function createLazyPluginShell(loader: ExtrasLoader, spec: LazyPluginSpec): WebuiPlugin {
   let realPlugin: WebuiPlugin | null = null;
   let activatePromise: Promise<boolean> | null = null;
   const captured: CapturedContributions = {
@@ -379,6 +449,8 @@ function createLazyPluginShell(spec: LazyPluginSpec): WebuiPlugin {
             createLazyPanel(
               async () => ((await ensureActivated()) ? captured.views.get(view.id)?.component ?? null : null),
               () => captured.views.get(view.id)?.component ?? null,
+              loader,
+              ctx.events,
             ),
         });
       }
@@ -391,6 +463,8 @@ function createLazyPluginShell(spec: LazyPluginSpec): WebuiPlugin {
             createLazyPanel(
               async () => ((await ensureActivated()) ? captured.editors.get(editor.kind)?.component ?? null : null),
               () => captured.editors.get(editor.kind)?.component ?? null,
+              loader,
+              ctx.events,
             ),
         });
       }
@@ -406,6 +480,8 @@ function createLazyPluginShell(spec: LazyPluginSpec): WebuiPlugin {
             createLazyPanel(
               async () => ((await ensureActivated()) ? captured.topicTools.get(tool.id)?.component ?? null : null),
               () => captured.topicTools.get(tool.id)?.component ?? null,
+              loader,
+              ctx.events,
             ),
         });
       }
@@ -449,7 +525,7 @@ function stringField(input: unknown, key: string): string | null {
 }
 
 export function createLazyHistoryPlugin(loader: ExtrasLoader, deps?: HistoryPluginDeps): WebuiPlugin {
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'history',
     loadPlugin: async () => (await loader())?.createHistoryPlugin(deps) ?? null,
     activities: [{ id: 'history', title: tr('sidebar.history'), icon: 'history', view: 'history', order: 50 }],
@@ -468,7 +544,7 @@ export function createLazyHistoryPlugin(loader: ExtrasLoader, deps?: HistoryPlug
 }
 
 export function createLazySchedulesPlugin(loader: ExtrasLoader, deps?: SchedulesPluginDeps): WebuiPlugin {
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'schedules',
     loadPlugin: async () => (await loader())?.createSchedulesPlugin(deps) ?? null,
     activities: [
@@ -506,7 +582,7 @@ export function createLazySchedulesPlugin(loader: ExtrasLoader, deps?: Schedules
 }
 
 export function createLazyIteratePlugin(loader: ExtrasLoader, deps?: IteratePluginDeps): WebuiPlugin {
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'iterate',
     loadPlugin: async () => (await loader())?.createIteratePlugin(deps) ?? null,
     activities: [
@@ -534,7 +610,7 @@ export function createLazyIteratePlugin(loader: ExtrasLoader, deps?: IteratePlug
 }
 
 export function createLazyReviewsPlugin(loader: ExtrasLoader, deps?: ReviewsPluginDeps): WebuiPlugin {
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'reviews',
     loadPlugin: async () => (await loader())?.createReviewsPlugin(deps) ?? null,
     activities: [
@@ -573,7 +649,7 @@ export function createLazySettingsPlugin(loader: ExtrasLoader, deps: SettingsPlu
     },
   };
 
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'settings',
     loadPlugin: async () => (await loader())?.createSettingsPlugin(wrappedDeps) ?? null,
     activities: [{ id: 'settings', title: tr('settings.title'), icon: 'gear', view: 'settings', order: 100 }],
@@ -609,7 +685,7 @@ export function createLazySettingsPlugin(loader: ExtrasLoader, deps: SettingsPlu
 }
 
 export function createLazySkillsPlugin(loader: ExtrasLoader, deps?: SkillsPluginDeps): WebuiPlugin {
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'skills',
     loadPlugin: async () => (await loader())?.createSkillsPlugin(deps) ?? null,
     activities: [
@@ -625,7 +701,7 @@ export function createLazySkillsPlugin(loader: ExtrasLoader, deps?: SkillsPlugin
 }
 
 export function createLazyChangesPlugin(loader: ExtrasLoader, deps?: ChangesPluginDeps): WebuiPlugin {
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'changes',
     loadPlugin: async () => (await loader())?.createChangesPlugin(deps) ?? null,
     activities: [{ id: 'changes', title: tr('git.title'), icon: 'git', view: 'changes', order: 18 }],
@@ -638,7 +714,7 @@ export function createLazyChangesPlugin(loader: ExtrasLoader, deps?: ChangesPlug
 export function createLazyFilesPlugin(loader: ExtrasLoader, deps?: FilesPluginDeps): WebuiPlugin {
   const isEnabled = (): boolean =>
     typeof deps?.filesEnabled === 'function' ? Boolean(deps.filesEnabled()) : Boolean(deps?.filesEnabled);
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'files',
     loadPlugin: async () => (await loader())?.createFilesPlugin(deps) ?? null,
     // Security invariant 9: with files.enabled off there is no view and no button.
@@ -655,7 +731,7 @@ export function createLazyFilesPlugin(loader: ExtrasLoader, deps?: FilesPluginDe
 
 export function createLazyTerminalPlugin(loader: ExtrasLoader, deps?: TerminalPluginDeps): WebuiPlugin {
   const enabled = Boolean(deps?.boot?.terminal);
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'terminal',
     loadPlugin: async () => (await loader())?.createTerminalPlugin?.(deps) ?? null,
     topicTools: [
@@ -682,7 +758,7 @@ export function createLazyTerminalPlugin(loader: ExtrasLoader, deps?: TerminalPl
 }
 
 export function createLazyReaderPlugin(loader: ExtrasLoader, deps?: ReaderPluginDeps): WebuiPlugin {
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'reader',
     loadPlugin: async () => (await loader())?.createReaderPlugin(deps) ?? null,
     editors: [{ kind: 'reader', title: (input) => stringField(input, 'title') ?? stringField(input, 'viewUrl') ?? (getLocale() === 'zh-CN' ? '阅读器' : 'Reader') }],
@@ -693,7 +769,7 @@ export function createLazyReaderPlugin(loader: ExtrasLoader, deps?: ReaderPlugin
 export function createLazyPalettePlugin(loader: ExtrasLoader, deps?: PalettePluginDeps): WebuiPlugin {
   // Strip keybindings when forwarding to the real plugin so allowInInput shortcuts are registered once.
   const realDeps: PalettePluginDeps | undefined = deps ? { ...deps, keybindings: undefined } : undefined;
-  return createLazyPluginShell({
+  return createLazyPluginShell(loader, {
     id: 'palette',
     loadPlugin: async () => (await loader())?.createPalettePlugin(realDeps) ?? null,
     commands: [

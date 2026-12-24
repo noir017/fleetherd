@@ -998,8 +998,11 @@ topic comes back, in every browser, with everything that was said in it — incl
 finished after you put your phone down. The messages from before sit above a divider saying so,
 and the agent carries on below them with its context intact. A page left open does not need a
 reload: while the daemon is down it says it is reconnecting, and when the daemon is back it catches
-up on its own. If what came back is a newer version, a line above the composer says so with a
-**Reload** button — it does not reload by itself and throw away what you were in the middle of.
+up on its own. The code of settings, files, the terminal and the like is downloaded the first time
+one of them is opened; a panel whose download failed says so with a **Retry** button, and tries again
+by itself once the page is connected again. If what came back is a newer version, a line above the
+composer says so with a **Reload** button — it does not reload by itself and throw away what you were
+in the middle of.
 (Before 2.13.0 only starred topics
 were kept this way; an unstarred topic from then shows what your browser had of it, or nothing.)
 A **starred** topic (a lit star at the end of its row) is never removed to make room for a new one, and "Clear

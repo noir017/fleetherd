@@ -466,6 +466,10 @@ describe('webui page: the narrow-screen stylesheet', () => {
     expect(outside).toContain('width:26px;height:24px');
   });
 
+  it('gives Retry in a panel that did not load a finger-sized target', () => {
+    expect(narrowBlock()).toMatch(/\.wb-lazy-host > \.fh-empty-host \.fh-btn \{[^}]*min-height: 44px;/);
+  });
+
   it('includes mobile slide-out drawer and safe-area rules in the served stylesheet', () => {
     const html = renderPage('Chat', false);
     expect(html).toContain('.wb-root[data-wb-mode="mobile"] .wb-sidebar');
