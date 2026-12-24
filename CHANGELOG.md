@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A short message can no longer freeze the gateway while the web UI draws it.** Deeply nested quotes, a
+  table separator with a long run of spaces and a few similar inputs took seconds to render, and every
+  topic, host and scheduled task waited for them; a line of thousands of `>` was never sent at all. They
+  render in milliseconds now. Quotes are framed up to 32 levels deep; below that a `>` is shown as text.
+- **The gateway's memory no longer grows with every refresh of a message in the web UI.** Each topic kept
+  the full text of its last 300 message updates for pages that reconnect. It now keeps only which messages
+  changed and sends their current text: about 0.15 MB for a busy topic that used to take 3.7 MB.
+
 ## [3.110.0] - 2026-12-24
 
 ### Changed
