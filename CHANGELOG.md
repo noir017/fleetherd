@@ -18,6 +18,13 @@ All notable changes to this project are documented here. The format is based on
   The web UI's card shows the line under each option and keeps it on the one you chose; chat platforms show
   it in the question's text.
 
+### Changed
+
+- **A scheduled command that fails now asks for you in the web UI.** Its topic goes under "Needs you" with
+  the reason (`exit 1`, `timed out after 10m`) and is pushed, as a failed agent run's is; so does the alert
+  topic of a run that was missed. Before, both sat grey among the runs that went well. `--notify nonzero`
+  still posts every failure and asks only when the command never finished; `--notify never` does not ask.
+
 ### Fixed
 
 - **Closing a tab of the web UI asks before it throws away something you have not saved.** The tab's ×, a
