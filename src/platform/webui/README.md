@@ -1497,6 +1497,10 @@ already have versions, deltas and a resumed stream. The main topic's mark carrie
 (`IterateStore.follow`), and the open page asks every 10 seconds for the two things no row tells: a
 job on its way in, and the status page.
 
+**A row of the list opens the iteration's page**, and is marked while that page or one of its three
+topics is on screen (`plugin.ts` `inFront`). The plugin API names no editor in front, so each page tells
+of its own visibility, and the topics are `readsService.onScreen`.
+
 **A job's topic speaks of that job, not of the one under way.** `iterateHere` (`words.ts`) puts the
 mark's `job` and `state` beside the main topic's row, for the topic row and the strip alike: a
 finished one says where it stands and leads to its result, and the message box says that the main agent
@@ -1507,9 +1511,9 @@ reads what is typed there (`IterateStripDeps.input`), since no agent works in it
 `main.ts` `shownTopics` to the topic list, its counts, its filters and the quick pick), because the
 gateway deletes its topics only once no page follows them. A topic held by a panel, in front or behind
 another tab, or starred, which the gateway does not delete, stays, under the nearest topic above it
-that does; `onScreenSig` draws the lists again when
-the panels change. The strip then says what came of the job, asked of the records. Everything that
-opens a topic by its id still finds it: only the lists leave it out.
+that does; `onScreenSig` draws the lists again when the panels change. The strip then says what came of
+the job, asked of the records. Everything that opens a topic by its id still finds it: only the lists
+leave it out.
 
 **A job's conversation outlives its topic.** The results, the records and the card in the main topic
 all open one through `main.ts` `openTalk`: the topic while it exists, else what the history has of it,

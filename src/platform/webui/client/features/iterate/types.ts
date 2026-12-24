@@ -30,6 +30,8 @@ export interface IteratePluginDeps {
   readonly doc?: Document;
   readonly win?: Window;
   readonly now?: () => number;
+  /** The topics in front of the person now. */
+  readonly getOnScreen?: () => readonly string[];
   /** The machines the gateway cannot reach now. */
   readonly offline?: () => readonly OfflineMachine[];
   /** Opens a job's conversation: its topic, or once that was deleted what the history has, if the gateway keeps one. */

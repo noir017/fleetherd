@@ -21,7 +21,8 @@ export interface IterateActions {
   say(id: string, op: IteratePanelOp): Promise<void>;
   /** Asks for a reason first, which may be left out. */
   skip(row: IteratePanelRow): void;
-  menu(row: IteratePanelRow, onPage?: boolean): MenuEntry[];
+  /** `other`: of its page and its topic, the one the person is not at, which the menu leads to. */
+  menu(row: IteratePanelRow, other: 'page' | 'topic'): MenuEntry[];
 }
 
 export function createIterateActions(ctx: PluginContext, store: IterateStore, deps: IteratePluginDeps): IterateActions {
@@ -122,7 +123,6 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
   const openTopic = (row: IteratePanelRow): void => {
     const topic = row.topics.main;
     if (topic) ctx.topics.open(topic);
-    else open(row.id);
   };
 
   return {
@@ -131,7 +131,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     run,
     say,
     skip,
-    menu(row, onPage = false) {
+    menu(row, other) {
       const op = (id: 'pause' | 'resume' | 'go' | 'clear', label: string, glyph: string, title?: string): MenuEntry => ({
         id: `iterate.${id}`,
         label,
@@ -150,8 +150,8 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
         ...(running ? [op('clear', tr('iterate.clear'), icon('refresh'), tr('iterate.clearTitle'))] : []),
       ];
       const places: MenuEntry[] = [
-        ...(!onPage ? [{ id: 'iterate.page', label: tr('iterate.page'), icon: icon('iterate'), onSelect: () => open(row.id) }] : []),
-        ...(onPage && row.topics.main
+        ...(other === 'page' ? [{ id: 'iterate.page', label: tr('iterate.page'), icon: icon('iterate'), onSelect: () => open(row.id) }] : []),
+        ...(other === 'topic' && row.topics.main
           ? [{ id: 'iterate.topic', label: tr('iterate.topic'), icon: icon('chat'), onSelect: () => openTopic(row) }]
           : []),
       ];
