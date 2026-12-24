@@ -181,6 +181,105 @@ function createHarness(opts: HarnessOptions = {}) {
   };
 }
 
+/** The store as the daemon keeps it: one version over every file, and a patch refused from any other. */
+function fakeSkillStore(files: Record<string, string>) {
+  const versionOf = (): string => JSON.stringify(files);
+  let pinned = false;
+  const entry = (): SkillPanelEntry => makeSkill({ name: 'beta-library', pinned, version: versionOf() });
+  const run = (op: SkillPanelOp): SkillOpResponse => {
+    if (op.action === 'show') {
+      const path = op.file ?? 'SKILL.md';
+      const content = files[path];
+      if (content === undefined) return { ok: false, error: `no ${path}` };
+      const listed = Object.keys(files).map((name) => ({ path: name, size: files[name]!.length }));
+      return { ok: true, skills: [entry()], detail: makeDetail(entry(), { files: listed, file: { path, content, version: versionOf() } }) };
+    }
+    if (op.action === 'patch') {
+      if (op.version !== versionOf()) return { ok: false, error: 'version mismatch' };
+      files['SKILL.md'] = op.content;
+    } else if (op.action === 'write-file') files[op.file] = op.content;
+    else if (op.action === 'remove-file') delete files[op.file];
+    else if (op.action === 'pin') pinned = op.pinned;
+    return { ok: true, skills: [entry()] };
+  };
+  return { files, run };
+}
+
+async function openSkillEditor(pluginDeps: SkillsPluginDeps = {}) {
+  const store = fakeSkillStore({ 'SKILL.md': 'main', 'references/a.md': 'aaa' });
+  const asked: string[] = [];
+  const held: { go: () => void }[] = [];
+  const holding = new Set<string>();
+  const state = { answer: false };
+  const h = createHarness({
+    // A held request has reached the store; its answer is still on the way.
+    opHandler: async (op) => {
+      const result = store.run(op);
+      if (holding.has(op.action)) await new Promise<void>((go) => held.push({ go }));
+      return result;
+    },
+    pluginDeps: {
+      codeView: async () => null,
+      confirm: (message: string) => {
+        asked.push(message);
+        return state.answer;
+      },
+      ...pluginDeps,
+    },
+  });
+  await h.manager.activate(SKILLS_PLUGIN_ID);
+  const editor = h.registry.getEditor(SKILL_EDITOR_KIND)!.component();
+  document.body.appendChild(editor.element);
+  const { ctx, titles } = makePanelInitCtx('skill:beta-library');
+  editor.init({ name: 'beta-library' }, ctx);
+  await flushMicrotasks();
+  const $ = <T extends HTMLElement>(sel: string): T => editor.element.querySelector<T>(sel)!;
+  const box = $<HTMLTextAreaElement>('textarea.fh-skill-ed-textarea');
+  const fill = (field: HTMLInputElement | HTMLTextAreaElement, value: string): void => {
+    field.value = value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  return {
+    h,
+    editor,
+    store,
+    asked,
+    state,
+    titles,
+    box,
+    $,
+    type: (value: string) => fill(box, value),
+    typePath: (value: string) => fill($<HTMLInputElement>('#fh-skill-ed-path'), value),
+    openFile: () => $('.fh-skill-ed-box-name')?.textContent ?? null,
+    error: () => $('.fh-notice--err')?.textContent ?? null,
+    async click(sel: string) {
+      $<HTMLButtonElement>(sel).click();
+      await flushMicrotasks();
+    },
+    async clickInList() {
+      editor.update!({ name: 'beta-library' });
+      await flushMicrotasks();
+    },
+    hold: (action: SkillPanelOp['action']) => holding.add(action),
+    async release() {
+      holding.clear();
+      for (const one of held.splice(0)) one.go();
+      await flushMicrotasks();
+    },
+    cleanup() {
+      editor.dispose();
+      h.cleanup();
+    },
+  };
+}
+
+const REFRESH = '[data-sop="refresh"]';
+const PIN = '[data-sop="pin"]';
+const SAVE = '[data-sop="save"]';
+const NEW_FILE = '[data-sop="new-file"]';
+const FILE_A = '[data-file="references/a.md"]';
+const FILE_MD = '[data-file="SKILL.md"]';
+
 describe('features/skills plugin', () => {
   afterEach(() => {
     document.body.innerHTML = '';
@@ -736,5 +835,298 @@ describe('features/skills plugin', () => {
     expect(editor.unsaved!()).not.toBeNull();
     editor.dispose();
     h.cleanup();
+  });
+});
+
+describe('features/skills editor: text that is not saved', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  it('is left alone, unasked, by a refresh, a pin, the open file and the same skill in the list', async () => {
+    const e = await openSkillEditor();
+    e.type('main, edited');
+    const still = (): void => {
+      expect(e.box.value).toBe('main, edited');
+      expect(e.titles.at(-1)).toBe('beta-library *');
+      expect(e.editor.unsaved!()).not.toBeNull();
+    };
+    await e.clickInList();
+    still();
+    await e.click(REFRESH);
+    still();
+    await e.click(FILE_MD);
+    still();
+    await e.click(PIN);
+    still();
+    expect(e.$(PIN).textContent).toBe('Unpin');
+    await e.click(PIN);
+    still();
+    expect(e.$(PIN).textContent).toBe('Pin');
+    expect(e.asked).toEqual([]);
+
+    await e.click(SAVE);
+    expect(e.error()).toBeNull();
+    expect(e.store.files['SKILL.md']).toBe('main, edited');
+    expect(e.editor.unsaved!()).toBeNull();
+    e.cleanup();
+  });
+
+  it('keeps a second file and a new one open too, when the skill is read again', async () => {
+    const e = await openSkillEditor();
+    await e.click(FILE_A);
+    e.type('aaa, edited');
+    await e.clickInList();
+    await e.click(REFRESH);
+    await e.click(PIN);
+    expect([e.openFile(), e.box.value]).toEqual(['references/a.md', 'aaa, edited']);
+
+    e.state.answer = true;
+    await e.click(NEW_FILE);
+    e.typePath('references/b.md');
+    e.type('bbb');
+    await e.clickInList();
+    await e.click(REFRESH);
+    await e.click(PIN);
+    expect([e.$<HTMLInputElement>('#fh-skill-ed-path').value, e.box.value]).toEqual(['references/b.md', 'bbb']);
+    await e.click(SAVE);
+    expect(e.store.files).toEqual({ 'SKILL.md': 'main', 'references/a.md': 'aaa', 'references/b.md': 'bbb' });
+    e.cleanup();
+  });
+
+  it('is given up only with a yes for another file and for New file', async () => {
+    const e = await openSkillEditor();
+    e.type('main, edited');
+    await e.click(FILE_A);
+    await e.click(NEW_FILE);
+    expect(e.asked).toEqual(Array(2).fill('Discard the unsaved changes to beta-library?'));
+    expect([e.openFile(), e.box.value]).toEqual(['SKILL.md', 'main, edited']);
+
+    e.state.answer = true;
+    await e.click(FILE_A);
+    expect([e.openFile(), e.box.value]).toEqual(['references/a.md', 'aaa']);
+    expect(e.editor.unsaved!()).toBeNull();
+    e.type('aaa, edited');
+    await e.click(NEW_FILE);
+    expect(e.asked).toHaveLength(4);
+    expect([e.openFile(), e.box.value]).toEqual([null, '']);
+    e.cleanup();
+  });
+
+  it.each([
+    ['a path', (e: Awaited<ReturnType<typeof openSkillEditor>>) => e.typePath('references/b.md')],
+    ['a text', (e: Awaited<ReturnType<typeof openSkillEditor>>) => e.type('bbb')],
+  ])('asks before it leaves a new file that has %s', async (_what, write) => {
+    const e = await openSkillEditor();
+    await e.click(NEW_FILE);
+    write(e);
+    const written = [e.$<HTMLInputElement>('#fh-skill-ed-path').value, e.box.value];
+    for (const sel of [FILE_MD, FILE_A, NEW_FILE]) await e.click(sel);
+    expect(e.asked).toHaveLength(3);
+    expect([e.$<HTMLInputElement>('#fh-skill-ed-path').value, e.box.value]).toEqual(written);
+
+    e.state.answer = true;
+    await e.click(NEW_FILE);
+    expect([e.$<HTMLInputElement>('#fh-skill-ed-path').value, e.box.value]).toEqual(['', '']);
+    e.cleanup();
+  });
+
+  it('stays when it was given up for a file that then cannot be read', async () => {
+    const e = await openSkillEditor();
+    e.type('main, edited');
+    delete e.store.files['references/a.md'];
+    e.state.answer = true;
+    await e.click(FILE_A);
+    expect(e.error()).toContain('no references/a.md');
+    expect([e.openFile(), e.box.value]).toEqual(['SKILL.md', 'main, edited']);
+    e.cleanup();
+  });
+
+  it.each(['patch', 'show'] as const)('stays when it was typed during a save, before the answer to %s', async (slow) => {
+    const e = await openSkillEditor();
+    e.type('main, edited');
+    e.hold(slow);
+    await e.click(SAVE);
+    e.type('main, edited, and more');
+    await e.release();
+    expect(e.store.files['SKILL.md']).toBe('main, edited');
+    expect(e.box.value).toBe('main, edited, and more');
+    expect(e.titles.at(-1)).toBe('beta-library *');
+
+    await e.click(SAVE);
+    expect(e.error()).toBeNull();
+    expect(e.store.files['SKILL.md']).toBe('main, edited, and more');
+    expect(e.editor.unsaved!()).toBeNull();
+    e.cleanup();
+  });
+
+  it('stays when it was typed while a new file was being saved', async () => {
+    const e = await openSkillEditor();
+    await e.click(NEW_FILE);
+    e.typePath(' references/b.md ');
+    e.type('bbb');
+    e.hold('write-file');
+    await e.click(SAVE);
+    e.type('bbb, and more');
+    await e.release();
+    expect([e.openFile(), e.box.value]).toEqual(['references/b.md', 'bbb, and more']);
+    expect(e.$('[data-file="references/b.md"]').textContent).toContain('Modified');
+    await e.click(SAVE);
+    expect(e.store.files['references/b.md']).toBe('bbb, and more');
+    expect(e.editor.unsaved!()).toBeNull();
+    e.cleanup();
+  });
+
+  it.each([
+    ['a refresh', REFRESH],
+    ['a pin', PIN],
+    ['another file', FILE_A],
+  ])('stays when it was typed while %s was being read', async (_what, sel) => {
+    const e = await openSkillEditor();
+    e.hold('show');
+    await e.click(sel);
+    e.type('main, edited');
+    await e.release();
+    expect([e.openFile(), e.box.value]).toEqual(['SKILL.md', 'main, edited']);
+    expect(e.editor.unsaved!()).not.toBeNull();
+    e.cleanup();
+  });
+
+  it('stays when it was typed after a yes, before the other file came', async () => {
+    const e = await openSkillEditor();
+    e.type('main, edited');
+    e.state.answer = true;
+    e.hold('show');
+    await e.click(FILE_A);
+    e.type('main, edited, and more');
+    await e.release();
+    expect([e.openFile(), e.box.value]).toEqual(['SKILL.md', 'main, edited, and more']);
+    e.cleanup();
+  });
+
+  it('goes on being typed where it was: the editor is built again only for another text or file', async () => {
+    const built: EditorOptions[] = [];
+    let doc = '';
+    const codeView = {
+      editor(_parent: HTMLElement, options: EditorOptions): EditorHandle {
+        built.push(options);
+        doc = options.doc;
+        return { getDoc: () => doc, setDoc: (next) => void (doc = next), focus: vi.fn(), destroy: vi.fn() };
+      },
+    } as unknown as CodeViewApi;
+    const e = await openSkillEditor({ codeView: async () => codeView });
+    const names = (): string[] => built.map((options) => options.name);
+    doc = 'main, edited';
+    built[0]!.onChange?.(doc);
+    built[0]!.onSave?.();
+    await flushMicrotasks();
+    expect(e.store.files['SKILL.md']).toBe('main, edited');
+    await e.click(REFRESH);
+    await e.click(PIN);
+    expect(names()).toEqual(['SKILL.md']);
+
+    e.store.files['SKILL.md'] = 'changed elsewhere';
+    await e.click(REFRESH);
+    expect(doc).toBe('changed elsewhere');
+    await e.click(NEW_FILE);
+    e.typePath('scripts/run.sh');
+    await e.click(SAVE);
+    expect(names()).toEqual(['SKILL.md', 'SKILL.md', 'notes.md', 'scripts/run.sh']);
+    e.cleanup();
+  });
+
+  it('is gone after Discard, also from a file with CRLF line ends, which CodeMirror gives back as LF', async () => {
+    let doc = '';
+    let opts: EditorOptions | null = null;
+    const show = (text: string): void => {
+      doc = text.replaceAll('\r\n', '\n');
+      opts!.onChange?.(doc);
+    };
+    const codeView = {
+      editor(_parent: HTMLElement, options: EditorOptions): EditorHandle {
+        opts = options;
+        doc = options.doc;
+        return { getDoc: () => doc, setDoc: show, focus: vi.fn(), destroy: vi.fn() };
+      },
+    } as unknown as CodeViewApi;
+    const e = await openSkillEditor({ codeView: async () => codeView });
+    e.store.files['SKILL.md'] = 'one\r\ntwo';
+    await e.click(REFRESH);
+    show('one\ntwo, edited');
+    expect(e.editor.unsaved!()).not.toBeNull();
+    await e.click('[data-sop="discard"]');
+    expect(doc).toBe('one\ntwo');
+    expect(e.editor.unsaved!()).toBeNull();
+    e.cleanup();
+  });
+
+  it('stays when an older version of the files is restored', async () => {
+    const e = await openSkillEditor();
+    e.type('main, edited');
+    e.state.answer = true;
+    await e.click('[data-revert="112233445566"]');
+    expect(e.h.opCalls.map((op) => op.action)).toContain('revert');
+    expect(e.box.value).toBe('main, edited');
+    expect(e.editor.unsaved!()).not.toBeNull();
+    e.cleanup();
+  });
+
+  // Security invariant 8: what is kept was written over the text read earlier, and says so when saved.
+  it.each([
+    ['a refresh', REFRESH],
+    ['a pin', PIN],
+    ['the open file', FILE_MD],
+    ['the skill in the list', null],
+  ])('is refused, after %s, when SKILL.md was changed elsewhere', async (_what, sel) => {
+    const e = await openSkillEditor();
+    e.type('main, edited');
+    e.store.files['SKILL.md'] = 'changed elsewhere';
+    await (sel ? e.click(sel) : e.clickInList());
+    await e.click(SAVE);
+    expect(e.error()).toContain('version mismatch');
+    expect(e.store.files['SKILL.md']).toBe('changed elsewhere');
+    expect(e.box.value).toBe('main, edited');
+
+    // Discard is the way out: it shows what the skill holds now, not the text read before.
+    await e.click('[data-sop="discard"]');
+    expect(e.box.value).toBe('changed elsewhere');
+    expect(e.editor.unsaved!()).toBeNull();
+    e.cleanup();
+  });
+
+  it('is refused when SKILL.md was changed elsewhere right after a save it was typed during', async () => {
+    const e = await openSkillEditor();
+    e.type('main, edited');
+    e.hold('patch');
+    await e.click(SAVE);
+    e.type('main, edited, and more');
+    e.store.files['SKILL.md'] = 'changed elsewhere';
+    await e.release();
+    await e.click(SAVE);
+    expect(e.error()).toContain('version mismatch');
+    expect(e.store.files['SKILL.md']).toBe('changed elsewhere');
+    expect(e.box.value).toBe('main, edited, and more');
+    e.cleanup();
+  });
+
+  it('is not there: every one of them reads the skill again and asks nothing', async () => {
+    const e = await openSkillEditor();
+    let round = 0;
+    for (const go of [() => e.click(REFRESH), () => e.click(PIN), () => e.click(FILE_MD), () => e.clickInList()]) {
+      e.store.files['SKILL.md'] = `changed elsewhere ${++round}`;
+      await go();
+      expect(e.box.value).toBe(`changed elsewhere ${round}`);
+    }
+    await e.click(FILE_A);
+    expect([e.openFile(), e.box.value]).toEqual(['references/a.md', 'aaa']);
+    await e.clickInList();
+    expect(e.openFile()).toBe('SKILL.md');
+    await e.click(NEW_FILE);
+    await e.click(NEW_FILE);
+    await e.click(FILE_MD);
+    expect(e.openFile()).toBe('SKILL.md');
+    expect(e.asked).toEqual([]);
+    e.cleanup();
   });
 });
