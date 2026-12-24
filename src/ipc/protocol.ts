@@ -380,7 +380,8 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('iterate-hand-in'),
-      words: z.array(z.string().min(1).max(40)).min(1).max(4),
+      // One word may be all that stood on the line before a text of several lines.
+      words: z.array(z.string().min(1).max(400)).min(1).max(4),
       text: z.string().max(60_000),
     })
     .strict(),

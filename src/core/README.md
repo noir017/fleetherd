@@ -310,11 +310,20 @@ of them.
   the command must not replace the page with the example. What stands beside the fence
   may not arrive (Gemini's page drops it), so the command's words are asked for inside the block, and one
   that begins with a part's name is known by that.
-- **As many blocks as a reply ends with are as many hand-ins** (`handInBlocks`). One that is not taken names
-  itself (which of how many, its command, its first line) and what is wrong with it, and costs the others
-  nothing. A block without its closing fence ends where the next begins, told from one quoted inside a part by
+- **Nothing that is handed in is lost without a word** (`handInBlocks`). A reply may end with as many blocks as it
+  hands in, and a block may hold several commands. One that is not taken names itself (which block of how many,
+  its command, its first line) and what is wrong with it, and costs the others nothing; so does what is left over
+  after a text that has ended. A text may begin on the line of its command, as on the command line, which
+  `commands/reverse-cli.test.ts` holds the two to for some thousands of lines. A block without its closing fence ends where the next begins, told from one quoted inside a part by
   the number of fences up to there. `last` says whether the reply ends with them: one that goes on may only
   show somebody the command, which must not pause anything.
+- **What a text only speaks of is never done** (`endOfText`). A job about the loop itself quotes its commands, so
+  in a block a line that begins with one is a part of the text, unless nothing else is possible: the text before
+  it ended on the mark of its here-document, a whole job is followed by `iterate next` with a job under it, or
+  one-liners of a kind follow each other. A line that is a bare command is left in the text and asked about
+  (`refuse.inText`). The words of a verdict are never taken apart.
+- **An entry is found however its number is written** (`ENTRY`: `12`, `#12:`, `第 12 条`). What stands in its place
+  and is none is refused, or the job would be a new one and the entry stay as it was.
 - **What is read and what the loop does something with are two types** (`HandIn`, `TakenHandIn`). `takenNow`
   stands between them, and what it does not let through is answered that it cannot be used yet: nothing that
   has no place in the state gets as far as an event.
@@ -353,6 +362,8 @@ of them.
 - **What is sent is held word for word** (`iterate-messages.test.ts`: a hash for each message, in both
   languages). The texts for the list of jobs stand beside today's under keys of their own (`pick.*`, `chat.*`,
   `work.*`, `check.*`) and are sent by nobody yet. A change that is meant to alter a message changes its hash.
+- **What the picking agent is shown has an end** (`iterate-list-text.ts` `ALL_WORDS_CHARS`): the person's words
+  first, and of what does not fit the beginning and the command that prints the rest.
 - **The order of the list is worked out, not stored** (`iterate-list.ts` `inOrder`), from whose an entry is, when
   it is due and which ones the person moved. Neither is what one waits for (`waitOf`): a wait that is stored is
   wrong the moment the other job is taken.

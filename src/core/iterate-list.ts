@@ -54,15 +54,28 @@ export function inOrder(entries: readonly EntryBase[], now: number): EntryBase[]
   return [...due, ...out];
 }
 
+/** The project's own directory of documentation, and what is in it. One of that name elsewhere, or of a site, holds code as often as not. */
+const DOCS = /^(?:docs?|documentation)(?:\/|$)/i;
+
+interface Place {
+  at: string;
+  doc: boolean;
+}
+
 /**
  * Whether two jobs change the same place: one file, or a directory that holds the other's. Case is let go,
  * since these are an agent's estimate: a needless wait costs less than a collision. Documentation is no
- * clash, and neither is saying nothing.
+ * clash, and neither is saying nothing. What two places share is the inner one of them, so a file in `docs/`
+ * that is no documentation still clashes with `docs/`.
  */
 export function overlaps(a: readonly string[] | undefined, b: readonly string[] | undefined, isDoc: (f: string) => boolean): boolean {
-  const places = (files: readonly string[] = []): string[] => files.flatMap((f) => projectPath(f) ?? []).filter((f) => !isDoc(f)).map((f) => f.toLowerCase());
+  const places = (files: readonly string[] = []): Place[] =>
+    files.flatMap((f) => {
+      const at = projectPath(f);
+      return at ? [{ at: at.toLowerCase(), doc: isDoc(at) || (f.trim().endsWith('/') && DOCS.test(at) && isDoc(`${at}/x.md`)) }] : [];
+    });
   const others = places(b);
-  return places(a).some((x) => others.some((y) => x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)));
+  return places(a).some((x) => others.some((y) => (x.at === y.at ? !x.doc && !y.doc : x.at.startsWith(`${y.at}/`) ? !x.doc : y.at.startsWith(`${x.at}/`) && !y.doc)));
 }
 
 /** What a queued job waits for. Worked out each time, never stored. */

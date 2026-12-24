@@ -27,38 +27,62 @@ const FILES = 8;
 const QUOTED_CHARS = 200;
 /** As much as a scheduled task may bring. */
 const WORDS_CHARS = 4_000;
+/** All of what was written together, in a message; of what does not fit there is the beginning. */
+const ALL_WORDS_CHARS = 12_000;
+const BEGINNING_CHARS = 120;
 
 type Say = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
 const sayer = (o: ListOptions): Say => (key, params) => tIterate(o.locale, key, { main: o.branch, ...params });
 
 /**
  * One section for each state there is something in. `toWrite` is for whoever writes them out: with the whole of
- * what was written, and of the reasons to wait only those the job has itself.
+ * what was written, for as many as fit, and of the reasons to wait only those the job has itself.
  */
 export function listSections(entries: readonly ListedEntry[], o: ListOptions, level: number, toWrite = false): string {
   const t = sayer(o);
   const ordered: readonly ListedEntry[] = inOrder(entries, o.facts.now);
+  const whole = toWrite ? fitting(ordered) : undefined;
   return joined(
     STATES.map((state) => {
-      const lines = ordered.filter((e) => e.state === state).map((e) => `- ${entryLine(e, entries, o, t, toWrite)}`);
+      const lines = ordered.filter((e) => e.state === state).map((e) => `- ${entryLine(e, entries, o, t, whole)}`);
       return lines.length ? section(t(`jobs.${state}`), lines.join('\n'), level) : '';
     })
   );
 }
 
-function entryLine(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t: Say, toWrite: boolean): string {
-  const by = e.source === 'main' || e.source === 'check' ? '' : t('jobs.by', { who: t(`jobs.who.${e.source}`) });
-  const wait = toWrite && !waitsItself(e, all, o) ? '' : waitText(e, all, o, t);
-  const facts = [by, placesText(e, t), wait, shelfText(e, t)].filter(Boolean).join(t('jobs.sep'));
-  const line = facts ? t('jobs.line', { n: e.n, title: e.title, facts }) : `#${e.n} ${e.title}`;
-  const words = e.state === 'rough' || e.state === 'candidate' ? restOf(e.words?.trim() ?? '', e.title) : '';
-  if (!words) return line;
-  const said = toWrite ? clip(words, WORDS_CHARS) : t('jobs.quote', { text: oneLine(words, QUOTED_CHARS) });
-  return `${line}\n  ${said.replace(/\n/g, '\n  ')}`;
+/** The entries whose words go in whole, in the order they are listed. */
+function fitting(ordered: readonly ListedEntry[]): ReadonlySet<number> {
+  let room = ALL_WORDS_CHARS;
+  const out = new Set<number>();
+  for (const state of STATES) {
+    for (const e of ordered.filter((x) => x.state === state)) {
+      const length = Math.min(wordsOf(e).length, WORDS_CHARS);
+      if (length > room) continue;
+      room -= length;
+      out.add(e.n);
+    }
+  }
+  return out;
 }
 
-/** What was written, without a first line that is the title. */
-const restOf = (words: string, title: string): string => (words === title ? '' : words.startsWith(`${title}\n`) ? words.slice(title.length).trim() : words);
+/** What was written of one that is not written out, without a first line that is the title. */
+function wordsOf(e: ListedEntry): string {
+  const words = e.state === 'rough' || e.state === 'candidate' ? (e.words?.trim() ?? '') : '';
+  return words === e.title ? '' : words.startsWith(`${e.title}\n`) ? words.slice(e.title.length).trim() : words;
+}
+
+/** `whole`: for whoever writes them out, those whose words go in whole. */
+function entryLine(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t: Say, whole: ReadonlySet<number> | undefined): string {
+  const by = e.source === 'main' || e.source === 'check' ? '' : t('jobs.by', { who: t(`jobs.who.${e.source}`) });
+  const wait = whole && !waitsItself(e, all, o) ? '' : waitText(e, all, o, t);
+  const facts = [by, placesText(e, t), wait, shelfText(e, t)].filter(Boolean).join(t('jobs.sep'));
+  const line = facts ? t('jobs.line', { n: e.n, title: e.title, facts }) : `#${e.n} ${e.title}`;
+  const words = wordsOf(e);
+  if (!words) return line;
+  if (whole?.has(e.n)) return `${line}\n  ${clip(words, WORDS_CHARS).replace(/\n/g, '\n  ')}`;
+  const quote = t('jobs.quote', { text: oneLine(words, whole ? BEGINNING_CHARS : QUOTED_CHARS) });
+  return `${line}\n  ${whole ? t('jobs.beginning', { quote, n: e.n }) : quote}`;
+}
 
 const waitsItself = (e: ListedEntry, all: readonly ListedEntry[], o: ListOptions): boolean => ['time', 'entry'].includes(waitOf(e, all, o.facts)?.why ?? '');
 

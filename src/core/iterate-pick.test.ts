@@ -78,9 +78,21 @@ describe('what the one that picks is told', () => {
     expect(pickMessage(ctx({ oldPage: 'y'.repeat(20_000) })).length).toBeLessThan(20_000);
   });
 
-  it('is told only of documentation when the shelf is full, as before', () => {
-    expect(pickMessage(ctx({ full: { count: 20, paths: [] } }))).toContain(tIterate('en', 'main.shelfFull', { count: 20 }));
-    expect(pickMessage(ctx({ full: { count: 20, paths: ['src/lab'] } }))).toContain('`src/lab`');
+  it('looks only for what goes in by itself when so much waits, and still writes out what is on the list', () => {
+    const entries = [entry(1, { state: 'rough', source: 'person', title: 'The start page' }), entry(2, { state: 'candidate' })];
+    for (const locale of BOTH) {
+      const text = pickMessage(ctx({ entries, full: { count: 20, paths: [] }, locale }));
+      expect(text).toContain(tIterate(locale, 'pick.full', { count: 20 }));
+      expect(text).toContain(tIterate(locale, 'pick.todo.rough', { n: 1 }));
+      expect(text).toContain(tIterate(locale, 'pick.todo.findFull', { n: 0, stock: 3 }));
+      // Nothing that says to fill the list all the same, nor that only documentation is picked.
+      for (const [key, params] of [['pick.todo.find', { n: 0, stock: 3 }], ['pick.todo.candidate', { n: 1 }], ['main.shelfFull', { count: 20 }]] as const) expect(text, key).not.toContain(tIterate(locale, key, params));
+      const paths = pickMessage(ctx({ full: { count: 20, paths: ['src/lab'] }, locale }));
+      expect(paths).toContain('`src/lab`');
+      // Whatever a person listed: what agents are run by never goes in by itself (`landsItself`).
+      expect(paths).toMatch(locale === 'en' ? /What agents go by [^.]*\.md[^.]* always waits/ : /智能体照着做事的[^。]*一律要等人收/);
+    }
+    expect(tIterate('zh-CN', 'pick.full', { count: 20 })).toMatch(/待补全的照样补[\s\S]*新的活只找不用等人/);
   });
 
   it('need not copy what the person wants of every job, where they want something', () => {
@@ -109,10 +121,33 @@ describe('what the one that picks is told', () => {
     expect(text.length).toBeLessThan(30_000);
   });
 
+  it('has the words of as many as fit, the person\'s first, and says where the others are whole', () => {
+    const rough = (n: number, more: Partial<ListedEntry> = {}): ListedEntry => entry(n, { state: 'rough', source: 'schedule', title: `Night ${n}`, words: `${n}:${'z'.repeat(3_900)}`, ...more });
+    const text = (count: number, locale: 'en' | 'zh-CN' = 'en'): string => pickMessage(ctx({ entries: [...Array.from({ length: count }, (_, i) => rough(i + 1)), rough(99, { source: 'person' }), entry(100, { state: 'candidate', words: 'short, and still whole' })], locale }));
+    const whole = (t: string): string[] => [...t.matchAll(/^ {2}(\d+):z{3900}$/gm)].map((m) => m[1]!);
+    expect(whole(text(15))).toEqual(['99', '1', '2']);
+    expect(text(15)).toMatch(/^- #3 Night 3 [^\n]*\n {2}"3:z{1,120}…" \(the beginning; `fleetherd iterate jobs 3` has all of it\)$/m);
+    expect(text(15, 'zh-CN')).toContain('`fleetherd iterate jobs 3` 看全文');
+    expect(text(15)).toContain('\n  short, and still whole\n');
+    expect(text(15).length).toBeLessThan(25_000);
+    expect(text(60).length).toBeLessThan(35_000);
+  });
+
   it('is reminded with what was wrong with its blocks', () => {
-    const text = pickNudge(['Block 2 of 3 (`iterate next`) was not taken: missing: done', ''], 'en');
+    const text = pickNudge({ wrong: ['Block 2 of 3 (`iterate next`) was not taken: missing: done', ''] }, 'en');
     expect(text).toMatch(/^Nothing has been handed in[^\n]*\n\nBlock 2 of 3/);
     expect(text).toMatch(/^fleetherd iterate next - <<'EOF'$/m);
+  });
+
+  it('is told what was taken where only some of it was not, so as not to hand that in again', () => {
+    const o = { took: ['#12 is queued', '#7 is crossed off'], wrong: ['Block 2 of 3 (`iterate next`) was not taken: missing: done'] };
+    const text = pickNudge(o, 'en');
+    expect(text).toMatch(/^This was taken, do not hand it in again:\n- #12 is queued\n- #7 is crossed off\n\nThis was not[^\n]*:\n- Block 2 of 3/);
+    expect(text).not.toContain(tIterate('en', 'pick.nudge'));
+    expect(text).toMatch(/^fleetherd iterate next - <<'EOF'$/m);
+    const zh = pickNudge(o, 'zh-CN');
+    expect(zh).toMatch(/^这些已经收下，不要再交[\s\S]*这些没有收/);
+    expect(zh).not.toContain('什么都没交');
   });
 });
 
@@ -165,6 +200,11 @@ describe('what the worker is told', () => {
   it('is reminded of the way out when there is no commit', () => {
     for (const locale of BOTH) expect(workNudge(locale)).toContain('fleetherd iterate unneeded');
   });
+
+  it('has a way out that is not "nothing needs changing" when it cannot do the job', () => {
+    for (const text of [work(), workNudge('en')]) expect(text).toMatch(/cannot do it[^\n]*commit nothing[^\n]*reply[^\n]*stuck/);
+    for (const text of [work({ locale: 'zh-CN' }), workNudge('zh-CN')]) expect(text).toMatch(/做不了[^\n]*不要提交[^\n]*回复里写明卡在哪/);
+  });
 });
 
 describe('what the checker is told', () => {
@@ -189,7 +229,9 @@ describe('every one of them', () => {
     return {
       pick: pickMessage(c),
       first: pickMessage({ ...c, oldPage: 'old' }),
-      nudge: pickNudge(['wrong'], locale),
+      nudge: pickNudge({ wrong: ['wrong'] }, locale),
+      partly: pickNudge({ took: ['took'], wrong: ['wrong'] }, locale),
+      full: pickMessage({ ...c, full: { count: 20, paths: ['src/lab'] } }),
       chat: chatMessage(c, { dir: '/i/main', says: 'hm' }),
       work: workMessage({ job: PARTS, itemBranch: 'b', branch: 'main', files: [], rules: 'r', locale }),
       commit: workNudge(locale),
