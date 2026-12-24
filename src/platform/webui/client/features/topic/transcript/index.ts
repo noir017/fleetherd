@@ -18,6 +18,7 @@ import {
   polishLabel,
 } from './message-actions.js';
 import { createScrollManager, type ScrollManager } from './scroll.js';
+import type { TurnDiffOutcome } from './turn-diff.js';
 import type {
   CodeViewModule,
   HandoffAction,
@@ -97,7 +98,7 @@ export interface TranscriptDeps {
   readonly quoteToComposer?: (text: string) => void;
   readonly openMessageMenu?: (key: string, anchor: HTMLElement) => void;
   readonly onRewindMessage?: (turn: number, key: string) => void;
-  readonly openTurnDiffSideBySide?: (turn: number) => Promise<void> | void;
+  readonly openTurnDiffSideBySide?: (turn: number) => Promise<TurnDiffOutcome | void> | void;
   readonly canOpenSideDiff?: () => boolean;
   readonly onHandoff?: (handoff: HandoffAction, btn: HTMLButtonElement) => void;
   readonly onLoadOlder?: () => void;
@@ -180,6 +181,7 @@ class TranscriptControllerImpl implements TranscriptController {
   private readonly _deps: TranscriptDeps;
   private _sig: Record<string, string> = {};
   private readonly _opened: Record<string, ToolOpenState> = {};
+  private _sideDiffs: Record<string, TurnDiffOutcome> = {};
   private readonly _disposables = new DisposableStore();
   private _olderBar: HTMLElement | null = null;
   private _olderState: OlderPagingState = { hasMore: false, loading: false };
@@ -282,6 +284,7 @@ class TranscriptControllerImpl implements TranscriptController {
       opened: this._opened,
       canOpenGit: Boolean(getOpenGitWindow()),
       canOpenSideDiff,
+      sideDiffs: this._sideDiffs,
       topicBusy: this._isTopicBusy(),
       hasOutbox: this._deps.hasOutbox,
       isBtwHeld: (k, msg) => this.btw.isHeld(k, msg),
@@ -428,6 +431,7 @@ class TranscriptControllerImpl implements TranscriptController {
     delete data[key];
     delete this._sig[key];
     delete this._opened[key];
+    delete this._sideDiffs[key];
     if (this._actionsOpenKey === key) this._actionsOpenKey = null;
     this.btw.onMessageDropped(key, m);
     if (m?.kind === 'subagent') {
@@ -770,18 +774,29 @@ class TranscriptControllerImpl implements TranscriptController {
   async openTurnDiffSideBySide(turn: number, btn?: HTMLButtonElement): Promise<void> {
     const openSideDiff = this._deps.openTurnDiffSideBySide;
     if (!openSideDiff || !Number.isFinite(turn) || turn <= 0) return;
+    const topic = this._deps.getTopic();
+    const key = btn?.closest('[data-k]')?.getAttribute('data-k');
     if (btn) {
       btn.disabled = true;
       btn.classList.add('busy');
     }
     try {
-      await openSideDiff(turn);
+      const outcome = await openSideDiff(turn);
+      if (key && outcome && this._deps.getTopic() === topic) this._noteSideDiff(key, outcome);
     } finally {
       if (btn) {
         btn.disabled = false;
         btn.classList.remove('busy');
       }
     }
+  }
+
+  private _noteSideDiff(key: string, outcome: TurnDiffOutcome): void {
+    this._sideDiffs[key] = outcome;
+    this.repaintKey(key);
+    const note = this._deps.getEls()[key]?.querySelector('.tc-note');
+    // It is drawn below the button, which may have been the last thing on the screen.
+    if (typeof note?.scrollIntoView === 'function') note.scrollIntoView({ block: 'nearest' });
   }
 
   private _copyMessageAction(m: TranscriptMessage | undefined, el: HTMLElement | null, btn: HTMLButtonElement): void {
@@ -871,6 +886,7 @@ class TranscriptControllerImpl implements TranscriptController {
     unmountWorkdirIndexes(this._deps.log);
     this._deps.log.innerHTML = '';
     this._sig = {};
+    this._sideDiffs = {};
     this.banners.resetForTopicSwitch();
     this.btw.close(false);
     this.scroll.prepareEnter(nextTopicId);

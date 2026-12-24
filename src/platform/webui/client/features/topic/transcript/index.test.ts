@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
-import { createTranscriptController } from './index.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setLocale } from '../../../i18n/index.js';
+import { createTranscriptController, type TurnDiffOutcome } from './index.js';
 import type { TranscriptIcons, TranscriptMessage, TranscriptTopicLike } from './types.js';
 
 const ICONS: TranscriptIcons = {
@@ -61,7 +62,7 @@ function makeHarness() {
   const copied: string[] = [];
   const quoteToComposer = vi.fn();
   const openMessageMenu = vi.fn();
-  const openTurnDiffSideBySide = vi.fn(async () => {});
+  const openTurnDiffSideBySide = vi.fn(async (_turn: number): Promise<TurnDiffOutcome | void> => {});
 
   const controller = createTranscriptController({
     log,
@@ -351,6 +352,81 @@ describe('createTranscriptController', () => {
     expect(splitBtn.classList.contains('busy')).toBe(false);
 
     h.controller.dispose();
+  });
+
+  describe('the line under the side-by-side button', () => {
+    afterEach(() => setLocale('en'));
+
+    async function pressed(outcome: TurnDiffOutcome | undefined) {
+      const h = makeHarness();
+      h.controller.attachEvents(document);
+      const reply: TranscriptMessage = {
+        id: 'tc1',
+        html: '<p>Edited files</p>',
+        turnChanges: { turn: 4, files: 11, additions: 11, deletions: 0 },
+        at: 200,
+      };
+      h.controller.upsert(reply);
+      const button = () => h.log.querySelector<HTMLButtonElement>('button[data-turns-split="4"]')!;
+      const press = async (next: TurnDiffOutcome | undefined) => {
+        h.spies.openTurnDiffSideBySide.mockResolvedValueOnce(next);
+        button().click();
+        await new Promise((r) => setTimeout(r, 0));
+      };
+      const note = () => h.log.querySelector<HTMLElement>('[data-k="2:tc1"] .tc .tc-note');
+      await press(outcome);
+      return { h, reply, button, press, note };
+    }
+
+    it('says nothing was opened and why, and the button works again', async () => {
+      const { h, button, press, note } = await pressed({ opened: 0, total: 0, reason: 'host <b>down</b>' });
+      expect(note()?.textContent).toBe('Nothing was opened: host <b>down</b>');
+      expect(note()?.classList.contains('err')).toBe(true);
+      expect(button().disabled).toBe(false);
+      expect(button().classList.contains('busy')).toBe(false);
+
+      await press({ opened: 0, total: 0 });
+      expect(note()?.textContent).toBe('Nothing was opened: the list of changed files could not be fetched.');
+      await press({ opened: 3, total: 3 });
+      expect(note()).toBeNull();
+      expect(h.spies.openTurnDiffSideBySide).toHaveBeenCalledTimes(3);
+      h.controller.dispose();
+    });
+
+    it('says how many of how many were opened and where the rest are', async () => {
+      const { h, press, note } = await pressed({ opened: 8, total: 11 });
+      expect(note()?.textContent).toMatch(/^Opened 8 of 11 changed files\..*Changes/);
+      expect(note()?.classList.contains('err')).toBe(false);
+      await press({ opened: 8, total: 2000, truncated: true });
+      expect(note()?.textContent).toMatch(/^Opened 8 of 2000\+ changed files\./);
+      h.controller.dispose();
+    });
+
+    it('stays silent when every file was opened, or when nothing is known', async () => {
+      for (const outcome of [{ opened: 8, total: 8 }, undefined]) {
+        const { h, note } = await pressed(outcome);
+        expect(note()).toBeNull();
+        h.controller.dispose();
+      }
+    });
+
+    it('outlives a repaint in the language of the moment, and goes with its message or its topic', async () => {
+      const { h, reply, note } = await pressed({ opened: 8, total: 11 });
+      setLocale('zh-CN');
+      h.controller.upsert({ ...reply, html: '<p>Edited files, again</p>' });
+      expect(note()?.textContent).toMatch(/11 个文件.*8 个.*更改/);
+      h.controller.drop('2:tc1');
+      h.controller.upsert(reply);
+      expect(note()).toBeNull();
+      h.controller.dispose();
+
+      const other = await pressed({ opened: 8, total: 11 });
+      other.h.controller.resetForTopicSwitch('t2');
+      other.h.resetMaps();
+      other.h.controller.upsert(other.reply);
+      expect(other.note()).toBeNull();
+      other.h.controller.dispose();
+    });
   });
 
   it('preserves incremental rendering on long conversations (220+ messages) when updating only the tail', () => {

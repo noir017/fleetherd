@@ -741,6 +741,13 @@ ends with a line — `3 files changed +12 -4`. A turn that changed nothing gets 
 Tapping it opens that turn's diff, file by file,
 in the git window; the list is also how you get from "something changed" to the file that did.
 
+**Open Diff Side-by-Side**, at the end of that line, opens each changed file as a diff tab beside the
+conversation, the first 8 of them. When a turn changed more, a line under the button says how many of
+how many were opened; the rest are in [Changes](#changes), under **Commits** if the agent has committed
+them, as they are now rather than as that turn left them. When the list of files cannot be read, because the
+machine is unreachable or the record is gone, the same place says that nothing was opened and gives the
+gateway's reason where there is one; press the button again to retry.
+
 The snapshots are the daemon's own, under `~/.fleetherd/snapshots/<hash of the repository root>`
 on the machine the agent runs on, and the project's `.git` is never touched. `.gitignore` decides
 what a snapshot takes, with git's own exception: a file a snapshot has already recorded stays in

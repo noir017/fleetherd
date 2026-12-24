@@ -292,6 +292,10 @@ export const en = {
   'msg.turnFilesOne': '1 file changed',
   'msg.turnFilesMany': '{count} files changed',
   'msg.turnChangesTitle': 'Turn {turn} changes',
+  'msg.turnDiffFailed': 'Nothing was opened: the list of changed files could not be fetched.',
+  'msg.turnDiffFailedWhy': 'Nothing was opened: {reason}',
+  'msg.turnDiffPartial':
+    'Opened {opened} of {total} changed files. See the rest in the Changes panel, under Commits if they are committed.',
   'msg.copyCodeAria': 'Copy code',
   'msg.copyCodeFailed': 'Could not copy — select the code instead',
   'msg.continueWithAgent': 'Continue with {agent} in a new topic',

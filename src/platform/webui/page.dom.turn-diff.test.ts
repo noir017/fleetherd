@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import { type Harness, message, open, sync, tick, until } from './page.dom.test-helpers.js';
+
+/**
+ * "Open Diff Side-by-Side" under a reply, over the whole page: when it opens nothing, or not every
+ * file, the reply says so under the button.
+ */
+
+const T = 'a1b2c3d4';
+const STATUS = `/api/turn-changes/status?t=${T}&turn=1`;
+const files = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `src/n${i + 1}.ts`, status: 'added' }));
+
+type Opts = NonNullable<Parameters<typeof open>[0]>;
+
+async function start(opts: Opts = {}): Promise<{ h: Harness; opened: string[]; press: () => Promise<void>; note: () => string | undefined }> {
+  const opened: string[] = [];
+  // The diff editor comes with the lazily loaded bundle; this one only writes down what it was given.
+  const createChangesPlugin = () => ({
+    id: 'changes',
+    activate(ctx: { editors: { register(e: unknown): void } }) {
+      ctx.editors.register({
+        kind: 'diff',
+        title: () => 'diff',
+        component: () => {
+          const element = h.doc.createElement('div');
+          return { element, init: (input: { path: string }) => void opened.push(input.path), update() {}, dispose: () => element.remove() };
+        },
+      });
+    },
+  });
+  const h: Harness = await open({ width: 1280, extras: { createChangesPlugin }, ...opts });
+  const reply = { ...message('m1', '<p>Wrote the files.</p>'), turnChanges: { turn: 1, files: 11, additions: 11, deletions: 0 } };
+  await h.emit(sync(T, [reply], [T]));
+  const button = () => h.doc.querySelector<HTMLButtonElement>('#log .tc-split')!;
+  const press = async (): Promise<void> => {
+    const asked = h.calls.filter((c) => c.path === STATUS).length;
+    button().click();
+    await until('the list was asked for and the button is back', () => h.calls.filter((c) => c.path === STATUS).length > asked && !button().disabled);
+    await tick();
+  };
+  return { h, opened, press, note: () => h.doc.querySelector('#log [data-k] .tc .tc-note')?.textContent ?? undefined };
+}
+
+describe('webui page: the side-by-side diff of a turn', () => {
+  it('says why nothing was opened, and opens on the next press once the list is there', async () => {
+    const replies: Record<string, unknown> = { [STATUS]: { ok: false, reason: 'error', text: 'no changes were recorded for turn 1' } };
+    const { opened, press, note } = await start({ replies });
+    await press();
+    expect(note()).toBe('Nothing was opened: no changes were recorded for turn 1');
+    expect(opened).toEqual([]);
+
+    replies[STATUS] = { ok: true, files: files(2) };
+    await press();
+    await until('both files opened', () => opened.length === 2);
+    expect(note()).toBeUndefined();
+  });
+
+  it('says so when the request itself fails, on a phone and in Chinese too', async () => {
+    const en = await start({ status: { [STATUS]: 500 }, width: 390 });
+    await en.press();
+    expect(en.note()).toBe('Nothing was opened: the list of changed files could not be fetched.');
+    const zh = await start({ status: { [STATUS]: 500 }, storage: { fh_lang: 'zh-CN' } });
+    await zh.press();
+    expect(zh.note()).toBe('没有打开：取不到改动列表。');
+  });
+
+  it('opens the first 8 of 11 files and says how many there are and where to see the rest', async () => {
+    const replies = { [STATUS]: { ok: true, files: files(11) } };
+    const { opened, press, note } = await start({ replies });
+    await press();
+    await until('a file opened', () => opened.length > 0);
+    expect(note()).toMatch(/^Opened 8 of 11 changed files\..*Changes/);
+
+    const zh = await start({ replies, storage: { fh_lang: 'zh-CN' } });
+    await zh.press();
+    expect(zh.note()).toMatch(/^共改了 11 个文件，打开了 8 个。.*更改/);
+  });
+});

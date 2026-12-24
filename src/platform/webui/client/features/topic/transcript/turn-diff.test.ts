@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { OpenEditorOptions } from '../../../plugins/api.js';
-import { openTurnDiffSideBySide, type TurnDiffEditorInput } from './turn-diff.js';
+import { ApiError } from '../../../services/api.js';
+import {
+  openTurnDiffSideBySide,
+  type OpenTurnDiffOptions,
+  type TurnDiffEditorInput,
+  type TurnDiffOutcome,
+} from './turn-diff.js';
 
 describe('transcript/turn-diff', () => {
   it('opens a single-file turn change in a right-hand split diff editor', async () => {
@@ -10,7 +16,7 @@ describe('transcript/turn-diff', () => {
     }));
     const opened: Array<{ input: TurnDiffEditorInput; opts?: OpenEditorOptions }> = [];
 
-    const count = await openTurnDiffSideBySide({
+    const { opened: count } = await openTurnDiffSideBySide({
       topicId: 't-1',
       turn: 3,
       panelId: 'topic-panel-1',
@@ -52,7 +58,7 @@ describe('transcript/turn-diff', () => {
     }));
     const opened: Array<{ input: TurnDiffEditorInput; opts?: OpenEditorOptions }> = [];
 
-    const count = await openTurnDiffSideBySide({
+    const { opened: count } = await openTurnDiffSideBySide({
       topicId: 't-multi',
       turn: 2,
       fetchStatus,
@@ -74,7 +80,7 @@ describe('transcript/turn-diff', () => {
 
   it('falls back to fallbackCommand when openDiffEditor throws and returns 0 on empty/error status', async () => {
     const fallbackCommand = vi.fn();
-    const count = await openTurnDiffSideBySide({
+    const { opened: count } = await openTurnDiffSideBySide({
       topicId: 't-fb',
       turn: 1,
       fetchStatus: async () => ({ ok: true, files: [{ path: 'README.md' }] }),
@@ -86,12 +92,65 @@ describe('transcript/turn-diff', () => {
     expect(count).toBe(1);
     expect(fallbackCommand).toHaveBeenCalledTimes(1);
 
-    const empty = await openTurnDiffSideBySide({
+    const { opened: empty } = await openTurnDiffSideBySide({
       topicId: 't-empty',
       turn: 1,
       fetchStatus: async () => ({ ok: false, files: [] }),
       openDiffEditor: vi.fn(),
     });
     expect(empty).toBe(0);
+  });
+
+  describe('says what a press came to', () => {
+    const press = (
+      fetchStatus: OpenTurnDiffOptions['fetchStatus'],
+      over: Partial<OpenTurnDiffOptions> = {},
+    ): Promise<TurnDiffOutcome> =>
+      openTurnDiffSideBySide({ topicId: 't-1', turn: 1, fetchStatus, openDiffEditor: vi.fn(), ...over });
+    const files = (n: number): { path: string }[] => Array.from({ length: n }, (_, i) => ({ path: `f${i + 1}.ts` }));
+
+    it('opens the first 8 of a longer list and counts them all', async () => {
+      const openDiffEditor = vi.fn();
+      expect(await press(async () => ({ ok: true, files: files(11) }), { openDiffEditor })).toEqual({ opened: 8, total: 11 });
+      expect(openDiffEditor).toHaveBeenCalledTimes(8);
+      expect(await press(async () => ({ ok: true, files: files(8) }))).toEqual({ opened: 8, total: 8 });
+    });
+
+    it('passes on that the list itself was cut short', async () => {
+      expect(await press(async () => ({ ok: true, files: files(3), truncated: true }))).toEqual({
+        opened: 3,
+        total: 3,
+        truncated: true,
+      });
+    });
+
+    it('gives the reason of a list the gateway could not make, or of a request it refused', async () => {
+      const text = 'the repository is no longer reachable on that machine';
+      expect(await press(async () => ({ ok: false, text }))).toEqual({ opened: 0, total: 0, reason: text });
+      const refused = new ApiError('GET failed (400)', 400, { error: 'a topic id and a turn number are required' });
+      expect(await press(() => Promise.reject(refused))).toEqual({
+        opened: 0,
+        total: 0,
+        reason: 'a topic id and a turn number are required',
+      });
+    });
+
+    it('gives no reason where there was none to be had', async () => {
+      const none = { opened: 0, total: 0 };
+      expect(await press(() => Promise.reject(new ApiError('GET failed (500)', 500, { error: 'internal error' })))).toEqual(none);
+      expect(await press(() => Promise.reject(new TypeError('Failed to fetch')))).toEqual(none);
+      expect(await press(async () => ({ ok: false, text: '  ' }))).toEqual(none);
+    });
+
+    it('does not count a file neither way of opening took, and goes on with the next', async () => {
+      const openDiffEditor = vi.fn((input: TurnDiffEditorInput) => {
+        if (input.path === 'f1.ts') throw new Error('no editor');
+      });
+      const fallbackCommand = vi.fn(() => Promise.reject(new Error('no such command')));
+      expect(await press(async () => ({ ok: true, files: files(3) }), { openDiffEditor, fallbackCommand })).toEqual({
+        opened: 2,
+        total: 3,
+      });
+    });
   });
 });

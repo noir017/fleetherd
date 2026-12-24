@@ -2,7 +2,7 @@ import type { EditorContribution, MenuItem, TopicInfo, WebuiEvents } from '../..
 import type { OverlayManager } from '../../../services/overlays.js';
 import type { ComposerController, ComposerDeps } from '../composer/types.js';
 import type { TopicStatusController, TopicStatusDeps } from '../status/index.js';
-import type { TranscriptController, TranscriptDeps } from '../transcript/index.js';
+import type { TranscriptController, TranscriptDeps, TurnDiffOutcome } from '../transcript/index.js';
 
 export type TopicPanelComponent = ReturnType<EditorContribution['component']>;
 export type TopicPanelInitContext = Parameters<TopicPanelComponent['init']>[1];
@@ -162,7 +162,7 @@ export interface TopicEditorDeps {
   readonly getLinkMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
   readonly isNarrow?: () => boolean;
   readonly onRewindMessage?: (topicId: string, turn: number) => void;
-  readonly onOpenTurnDiffSideBySide?: (topicId: string, turn: number, panelId?: string) => Promise<void> | void;
+  readonly onOpenTurnDiffSideBySide?: (topicId: string, turn: number, panelId?: string) => Promise<TurnDiffOutcome | void> | void;
   readonly canOpenSideDiff?: () => boolean;
   readonly onBack?: () => void;
   readonly onToggleSidebar?: () => void;

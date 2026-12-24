@@ -5,6 +5,7 @@ import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
 import { btwAsked } from './btw.js';
 import { messageActionsMarkup, polishLabel } from './message-actions.js';
+import type { TurnDiffOutcome } from './turn-diff.js';
 import type {
   AskCard,
   AskCardOption,
@@ -240,11 +241,23 @@ export function failedActions(m: TranscriptMessage, hasOutbox: boolean): string 
   );
 }
 
+/** What the last press of the side-by-side button left to say: nothing once every file is open. */
+function turnDiffNote(o: TurnDiffOutcome | undefined): string {
+  if (!o || (o.total > 0 && o.opened >= o.total && !o.truncated)) return '';
+  if (o.total === 0) {
+    const words = o.reason ? tr('msg.turnDiffFailedWhy', { reason: o.reason }) : tr('msg.turnDiffFailed');
+    return `<div class="tc-note err" role="status">${text(words)}</div>`;
+  }
+  const total = `${o.total}${o.truncated ? '+' : ''}`;
+  return `<div class="tc-note" role="status">${text(tr('msg.turnDiffPartial', { opened: o.opened, total }))}</div>`;
+}
+
 export function turnChangeRow(
   m: TranscriptMessage,
   icons: TranscriptIcons,
   canOpenGit: boolean,
   canOpenSideDiff = false,
+  sideDiff?: TurnDiffOutcome,
 ): string {
   if ((!canOpenGit && !canOpenSideDiff) || !m.turnChanges) return '';
   const c = m.turnChanges;
@@ -262,7 +275,7 @@ export function turnChangeRow(
   const splitBtn = canOpenSideDiff
     ? `<button type="button" class="tc-split" data-turns-split="${turnStr}" title="${splitLabel}" aria-label="${splitLabel}">${icons.icon.diff ?? ''}<span>${splitLabel}</span></button>`
     : '';
-  return `<div class="tc">${summary}${splitBtn}</div>`;
+  return `<div class="tc">${summary}${splitBtn}${canOpenSideDiff ? turnDiffNote(sideDiff) : ''}</div>`;
 }
 
 export function renderMenu(m: TranscriptMessage, icons: TranscriptIcons): string {
@@ -452,6 +465,8 @@ export interface MsgMarkupContext {
   readonly opened: Readonly<Record<string, ToolOpenState | undefined>>;
   readonly canOpenGit: boolean;
   readonly canOpenSideDiff?: boolean;
+  /** What opening each message's changes side by side last came to, by message key. */
+  readonly sideDiffs?: Readonly<Record<string, TurnDiffOutcome | undefined>>;
   readonly showMessageActions?: boolean;
   readonly topicBusy?: boolean;
   readonly hasOutbox: (nonce: string) => boolean;
@@ -503,7 +518,7 @@ function msgBodyHtml(
   if (card !== null) return card;
   let h = bubbleHtml(key, m, folded, ctx);
   if (m.file) h += renderFileAttachment(m);
-  if (m.turnChanges) h += turnChangeRow(m, ctx.icons, ctx.canOpenGit, Boolean(ctx.canOpenSideDiff));
+  if (m.turnChanges) h += turnChangeRow(m, ctx.icons, ctx.canOpenGit, Boolean(ctx.canOpenSideDiff), ctx.sideDiffs?.[key]);
   if (!hist && m.buttons && m.buttons.length) h += renderMenu(m, ctx.icons);
   if (m.handoff) h += handoffActionRow(key, m, ctx.icons);
   return h;
