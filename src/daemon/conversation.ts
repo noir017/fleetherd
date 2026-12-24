@@ -267,6 +267,7 @@ export class ConversationRegistry {
     // Past every gate: the conversation is alive, and a person is driving it (a pending continue is called off).
     this.touch(key);
     this.turns.outcomes.personActed(key);
+    if (this.turns.turnedAway(key, msg, opts)) return;
 
     if (this.commands.intercept(key, msg, address, choice)) return;
 
