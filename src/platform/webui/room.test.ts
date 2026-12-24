@@ -59,7 +59,11 @@ let dir = '';
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webui-room-'));
 });
+/** What `attached` made: a room polls until it is disposed, into the tests after it. */
+const rooms: WebRoom[] = [];
+
 afterEach(() => {
+  for (const room of rooms.splice(0)) room.dispose();
   vi.useRealTimers();
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -84,6 +88,7 @@ function attached(over?: Partial<WebuiInstance>): {
 } {
   const store = new TopicStore(path.join(dir, `${Math.random()}.json`));
   const room = new WebRoom(instance(over), store);
+  rooms.push(room);
   const topic = store.current().id;
   const seen: Seen[] = [];
   let held: Topic[] = [];

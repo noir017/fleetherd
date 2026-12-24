@@ -1030,7 +1030,8 @@ describe('dependencies', () => {
     try {
       const { r } = npm({ 'hook.sh': '#!/bin/sh\n' }, ' && mkdir -p .git/hooks && ln -sf ../../hook.sh .git/hooks/pre-commit');
       for (const n of [1, 2]) expect(await r.merge(await r.job(n, { [`src/${n}.ts`]: 'x\n' }), { checks: ['test -L .git/hooks/pre-commit'], lands: () => false })).toEqual({ kind: 'ready' });
-      expect(said.mock.calls).toEqual([]);
+      // Its own lines only: test files share a process, and a timer of another one may speak meanwhile.
+      expect(said.mock.calls.filter(([line]) => String(line).startsWith('[iterate]'))).toEqual([]);
     } finally {
       said.mockRestore();
     }
