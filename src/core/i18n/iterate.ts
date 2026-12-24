@@ -13,10 +13,10 @@ const en = {
   'main.direction': 'Direction (set by the person; it decides)',
   'main.directionEmpty': '(empty)',
   'main.words': 'What the person said (their own words, newest last)',
-  'main.page': 'Status page (yours, in {pageFile})',
+  'main.page': 'Status page (yours; `fleetherd iterate page` rewrites it)',
   'main.pageEmpty': '(not written yet)',
-  'main.pageCut': '(the rest is over one page and was cut here)',
-  'main.records': 'Done lately (older ones are in {recordsFile})',
+  'main.pageCut': '(the rest is over one page and was cut here; `fleetherd iterate page` shows all of it)',
+  'main.records': 'Done lately (older ones: `fleetherd iterate records`)',
   'main.recordsEmpty': '(nothing yet)',
   'main.shelf': 'Finished, waiting for the person (not in {main} yet: do not do these again, nor what would collide with them)',
   'main.shelfFullTitle': 'The shelf is full: documentation only',
@@ -34,7 +34,12 @@ const en = {
     '- When nothing is worth doing, hand in none. Do not fill the round.',
   'main.handInTitle': 'Handing in',
   'main.handIn':
-    'Hand in exactly one of these before this round ends. With ask or none, update the status page first (at most {max} characters: how things stand, what you found out, what comes next; not a copy of the records).\n\n' +
+    'Hand in exactly one of these before this round ends. With ask or none, rewrite the status page first. It is written whole, at most {max} characters: how things stand, what you found out, what comes next; not a copy of the records.\n' +
+    '```\n' +
+    "fleetherd iterate page - <<'EOF'\n" +
+    'the whole page\n' +
+    'EOF\n' +
+    '```\n\n' +
     'A job, all four parts:\n' +
     '```\n' +
     "fleetherd iterate next - <<'EOF'\n" +
@@ -60,7 +65,7 @@ const en = {
     'where you looked, and why none of it is worth doing\n' +
     'EOF\n' +
     '```\n' +
-    'If you cannot run that command, end your reply with a block. The first line in it is the command\'s words, the same text comes under it:\n' +
+    'If you cannot run these commands, end your reply with a block. The first line in it is the command\'s words, the same text comes under it. The status page goes in one of its own, `iterate page` on its first line, before the other:\n' +
     '~~~\n' +
     '```\n' +
     'iterate next\n' +
@@ -78,8 +83,13 @@ const en = {
     '- what "better" means here, most important first\n' +
     '- what to leave alone, and what must be asked first\n' +
     '- where to look for work: where faults get reported, what to run, what to measure\n\n' +
-    'Write what you can tell from the project. Mark what you guessed; the person corrects the page before anything starts. The page is for the long run, so single faults do not belong on it: they would still stand there once they are mended. What you find, and how to reproduce it, goes on the status page {pageFile} (at most {pageMax} characters); you read it when you pick the first job.\n\n' +
-    'Hand it in:\n' +
+    'Write what you can tell from the project. Mark what you guessed; the person corrects the page before anything starts. The page is for the long run, so single faults do not belong on it: they would still stand there once they are mended. What you find, and how to reproduce it, goes on the status page (at most {pageMax} characters); you read it when you pick the first job. It is written whole:\n' +
+    '```\n' +
+    "fleetherd iterate page - <<'EOF'\n" +
+    'the whole page\n' +
+    'EOF\n' +
+    '```\n\n' +
+    'Hand the direction in:\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
     'question: what you are least sure of; leave this line out when there is nothing\n' +
@@ -87,7 +97,7 @@ const en = {
     'the whole page\n' +
     'EOF\n' +
     '```\n' +
-    'If you cannot run that command, end your reply with a code block: `iterate ask` on the first line in it, the same text under it.\n\n' +
+    'If you cannot run these commands, end your reply with a code block for each: `iterate page` or `iterate ask` on the first line in it, the same text under it.\n\n' +
     'You do not change the project: another agent does that once this has started, and what you edit in {mainDir} is cleared away. When the person talks to you here:\n' +
     '- something they want done goes on the status page, to be handed out after the start; tell them so\n' +
     '- something that changes this page: hand the whole page in again, corrected\n\n' +
@@ -96,11 +106,20 @@ const en = {
 
   'main.result':
     'Job #{n}, "{title}": {outcome}.{note}\n\n' +
-    'Now rewrite the status page {pageFile} (at most {max} characters): how things stand, what you found out, what comes next. Then stop; the next job is picked in the next round.',
-  'main.pageMissing': 'The status page {pageFile} has not been updated this round. Rewrite it now (at most {max} characters): how things stand, what you found out, what comes next. Then stop.',
-  'main.pageLong': 'The status page {pageFile} is {length} characters long, over one page. Cut it to at most {max}: keep how things stand, what you found out and what comes next. Then stop.',
+    'Now rewrite the status page (at most {max} characters): how things stand, what you found out, what comes next. Then stop; the next job is picked in the next round.',
+  'main.pageMissing': 'The status page has not been updated this round. Rewrite it now (at most {max} characters): how things stand, what you found out, what comes next. Then stop.',
+  'main.pageLong': 'The status page is {length} characters long, over one page. Cut it to at most {max}: keep how things stand, what you found out and what comes next. Then stop.',
   'main.pageBeforeClear':
-    'This conversation is about to be cleared. First bring the status page {pageFile} up to date (at most {max} characters): what you found out here and what the person asked for only survives if it is on that page. Then stop.',
+    'This conversation is about to be cleared. First bring the status page up to date (at most {max} characters): what you found out here and what the person asked for only survives if it is on that page. Then stop.',
+  'main.pageHow':
+    'The page is written whole; without the text, the command shows it:\n' +
+    '```\n' +
+    "fleetherd iterate page - <<'EOF'\n" +
+    'the whole page\n' +
+    'EOF\n' +
+    '```\n' +
+    'If you cannot run that command, end your reply with a code block: `iterate page` on the first line in it, the page under it.',
+  'main.pageChanged': 'The status page was changed after you last saw it, most likely by the person. Keep what is new there when you rewrite it. It now reads:',
   'main.nudge': 'This round has no result yet. Hand in one of next, ask or none.',
 
   // ── The agent doing the job ──
@@ -178,11 +197,18 @@ const en = {
   'reviewer.previous': '\n# Why it was sent back last time\n{note}\n',
 
   // ── Refusals of `fleetherd iterate`, and of a block at the end of a reply ──
-  'refuse.notHere': 'this conversation is not one of an iteration\'s agents; `fleetherd iterate list` shows the iterations',
+  'refuse.notHere': 'this conversation is not one of an iteration\'s agents; to look at one, add its id: `fleetherd iterate list` shows the iterations',
   'refuse.role.next': 'only the iteration\'s main agent hands in next, ask or none',
   'refuse.role.verdict': 'only the agent checking the job hands in a verdict',
   'refuse.role.worker': 'the job is handed in by committing it with git; there is nothing to run',
   'refuse.draft': 'the iteration has not started; hand in the direction with `fleetherd iterate ask`, the whole page after `direction:`',
+  'refuse.role.page': 'the status page is written by the iteration\'s main agent',
+  'refuse.role.reader': 'the status page and the records are not shown to the agent doing the job: what only its check goes by may be on them. All it needs is in the message it was sent',
+  'refuse.page.empty': 'not saved: nothing was written; the whole page goes on stdin or as the last argument',
+  'refuse.page.long': 'not saved: it is {length} characters long; cut it to at most {max} and hand it in again',
+  'refuse.page.stale': 'Not saved. Work the change below into your page, then hand it in again.',
+  'refuse.page.unseen': 'The status page in your reply was not saved.',
+  'refuse.page.failed': 'not saved: {why}',
   'refuse.unnamed':
     'Your reply ends with a code block, but not what it is: what stands beside its opening fence did not arrive. Write the command\'s words as the first line inside the block, for example `iterate {example}`.',
   'refuse.ended': 'the iteration has ended',
@@ -191,7 +217,7 @@ const en = {
   'refuse.asksFull': '{count} questions already wait for the person; pick something that does not depend on them, or hand in none',
   'refuse.noVerdictDue': 'no check is running, so there is nothing to give a verdict on',
   'refuse.noEvidence': 'a pass needs evidence: put a recording, screenshots or command output into {evidenceDir}, then hand it in again',
-  'refuse.action': 'iterate takes next, ask, none or verdict, not "{word}"',
+  'refuse.action': 'iterate takes next, ask, none, verdict or page, not "{word}"',
   'refuse.verdictWord': 'the verdict is pass, redo or drop, not "{word}"',
   'refuse.empty': 'nothing was written; the text goes on stdin or as the last argument',
   'refuse.missing': 'missing: {fields}. Each part starts on a line of its own, as `{example}: …`',
@@ -204,7 +230,22 @@ const en = {
   'took.draft': 'the draft is on the page; the person corrects it and starts',
   'took.none': 'noted; end your turn',
   'took.verdict': 'verdict taken for {commit}; end your turn',
+  'took.page': 'saved, {length} of at most {max} characters',
   'took.evidenceLeft': 'not taken as evidence, too many files or too large: {files}',
+
+  // ── What `iterate show`, `page` and `records` print ──
+  'show.withheld': 'The direction and the status page are not shown to the agent doing the job: what only its check goes by may be on them.',
+  'page.head': 'Status page of "{name}": {length} of at most {max} characters',
+  'page.last': 'The page cannot be read now: {why}. This is what was on it when it was last read, {at}:',
+  'records.more': '{count} older ones are not listed; `fleetherd iterate records{id} --all` lists every one',
+  'records.missing': 'there is no record {key}; `fleetherd iterate records{id} --all` lists every one',
+  'record.outcome': 'Result: {outcome}',
+  'record.at': 'When: {at}',
+  'record.commit': 'Commit: {commit}',
+  'record.landed': 'Merged as: {commit}',
+  'record.sentBack': 'Sent back: {count}',
+  'record.evidence': 'Evidence, in {dir} on the gateway\'s machine:',
+  'record.reason': 'Reason:',
 
   // ── How a job ended, as a sentence's end ──
   'outcome.waiting': 'passed the check, waiting for the person to take it; not in {main} yet',
@@ -301,10 +342,10 @@ const zhCN: DictOf<typeof en> = {
   'main.direction': '方向（人定的，以它为准）',
   'main.directionEmpty': '（空）',
   'main.words': '人说过的话（原话，越靠后越新）',
-  'main.page': '现状页（你写的，在 {pageFile}）',
+  'main.page': '现状页（你写的，用 `fleetherd iterate page` 改）',
   'main.pageEmpty': '（还没写）',
-  'main.pageCut': '（超过一页的部分已截掉）',
-  'main.records': '最近做过的（更早的在 {recordsFile}）',
+  'main.pageCut': '（超过一页的部分已截掉，用 `fleetherd iterate page` 看全文）',
+  'main.records': '最近做过的（更早的用 `fleetherd iterate records`）',
   'main.recordsEmpty': '（还没有）',
   'main.shelf': '做好了在等人收的（还没进 {main}：别重复做，也别做会和它们撞上的）',
   'main.shelfFullTitle': '货架满了，这一轮只挑纯文档的活',
@@ -322,7 +363,12 @@ const zhCN: DictOf<typeof en> = {
     '- 真没有值得做的就交 none，不要凑数。',
   'main.handInTitle': '交结果',
   'main.handIn':
-    '本轮结束前必须交一次，三选一。交 ask 或 none 时，先更新现状页（最多 {max} 字：现在是什么样、弄清楚了什么、接下来打算做什么；不要抄记录）。\n\n' +
+    '本轮结束前必须交一次，三选一。交 ask 或 none 时，先重写现状页。每次都写整页，最多 {max} 字：现在是什么样、弄清楚了什么、接下来打算做什么；不要抄记录。\n' +
+    '```\n' +
+    "fleetherd iterate page - <<'EOF'\n" +
+    '整页内容\n' +
+    'EOF\n' +
+    '```\n\n' +
     '派活，四项都要写：\n' +
     '```\n' +
     "fleetherd iterate next - <<'EOF'\n" +
@@ -348,7 +394,7 @@ const zhCN: DictOf<typeof en> = {
     '看过哪些地方，为什么都不值得做\n' +
     'EOF\n' +
     '```\n' +
-    '跑不了这个命令，就在回复最后放一个代码块，块里第一行写命令的词，下面写同样的内容：\n' +
+    '跑不了这些命令，就在回复最后放一个代码块，块里第一行写命令的词，下面写同样的内容。现状页单独放一块，第一行写 `iterate page`，放在前面：\n' +
     '~~~\n' +
     '```\n' +
     'iterate next\n' +
@@ -365,8 +411,13 @@ const zhCN: DictOf<typeof en> = {
     '- 在这里什么叫「更好」，最要紧的排前面\n' +
     '- 哪些不要动，哪些要先问\n' +
     '- 去哪里找活：毛病会出现在哪、该跑什么、该量什么\n\n' +
-    '写你从项目里看得出来的。猜的要标明，人会先改过再开始。这一页管长远，不记具体的毛病：修好以后它还会留在页上。看到的毛病和怎么重现，写进现状页 {pageFile}（最多 {pageMax} 字），挑第一件活时你会看到。\n\n' +
-    '交上来：\n' +
+    '写你从项目里看得出来的。猜的要标明，人会先改过再开始。这一页管长远，不记具体的毛病：修好以后它还会留在页上。看到的毛病和怎么重现，写进现状页（最多 {pageMax} 字），挑第一件活时你会看到。每次都写整页：\n' +
+    '```\n' +
+    "fleetherd iterate page - <<'EOF'\n" +
+    '整页内容\n' +
+    'EOF\n' +
+    '```\n\n' +
+    '方向页这样交：\n' +
     '```\n' +
     "fleetherd iterate ask - <<'EOF'\n" +
     'question: 你最拿不准的是什么；没有就不写这一行\n' +
@@ -374,7 +425,7 @@ const zhCN: DictOf<typeof en> = {
     '整页内容\n' +
     'EOF\n' +
     '```\n' +
-    '跑不了这个命令，就在回复最后放一个代码块，块里第一行写 `iterate ask`，下面写同样的内容。\n\n' +
+    '跑不了这些命令，就在回复最后各放一个代码块，块里第一行写 `iterate page` 或 `iterate ask`，下面写同样的内容。\n\n' +
     '你不改项目：开始以后由另一个 agent 动手，你在 {mainDir} 里的改动会被清掉。人在这里跟你说话时：\n' +
     '- 他想做的活，记进现状页，开始以后再派出去，并且告诉他\n' +
     '- 他说的话改变了这一页，就把改好的整页再交一次\n\n' +
@@ -383,11 +434,20 @@ const zhCN: DictOf<typeof en> = {
 
   'main.result':
     '第 {n} 件「{title}」：{outcome}。{note}\n\n' +
-    '现在重写现状页 {pageFile}（最多 {max} 字）：现在是什么样、弄清楚了什么、接下来打算做什么。写完就结束，下一件到下一轮再挑。',
-  'main.pageMissing': '本轮还没更新现状页 {pageFile}。现在重写它（最多 {max} 字）：现在是什么样、弄清楚了什么、接下来打算做什么。写完就结束。',
-  'main.pageLong': '现状页 {pageFile} 有 {length} 字，超过一页了。删到 {max} 字以内，留下现在是什么样、弄清楚了什么、接下来打算做什么。写完就结束。',
+    '现在重写现状页（最多 {max} 字）：现在是什么样、弄清楚了什么、接下来打算做什么。写完就结束，下一件到下一轮再挑。',
+  'main.pageMissing': '本轮还没更新现状页。现在重写它（最多 {max} 字）：现在是什么样、弄清楚了什么、接下来打算做什么。写完就结束。',
+  'main.pageLong': '现状页有 {length} 字，超过一页了。删到 {max} 字以内，留下现在是什么样、弄清楚了什么、接下来打算做什么。写完就结束。',
   'main.pageBeforeClear':
-    '这段对话马上要清空。先更新现状页 {pageFile}（最多 {max} 字）：这里弄清楚的事、人提过的要求，写进去才留得下来。写完就结束。',
+    '这段对话马上要清空。先更新现状页（最多 {max} 字）：这里弄清楚的事、人提过的要求，写进去才留得下来。写完就结束。',
+  'main.pageHow':
+    '每次都写整页；不带内容运行，就是看这一页：\n' +
+    '```\n' +
+    "fleetherd iterate page - <<'EOF'\n" +
+    '整页内容\n' +
+    'EOF\n' +
+    '```\n' +
+    '跑不了这个命令，就在回复最后放一个代码块，块里第一行写 `iterate page`，下面写整页内容。',
+  'main.pageChanged': '你上次看过之后，现状页改过了，多半是人改的。重写时把改动留住。现在的内容：',
   'main.nudge': '本轮还没交结果。next、ask、none 三选一，交一次。',
 
   'worker.what': '做什么',
@@ -462,11 +522,18 @@ const zhCN: DictOf<typeof en> = {
   'reviewer.noRules': '（项目里没有写规矩的文件）',
   'reviewer.previous': '\n# 上次退回的理由\n{note}\n',
 
-  'refuse.notHere': '这个会话不属于任何迭代；`fleetherd iterate list` 列出所有迭代',
+  'refuse.notHere': '这个会话不属于任何迭代；要看哪一个就带上它的 id，`fleetherd iterate list` 列出所有迭代',
   'refuse.role.next': 'next、ask、none 只由迭代的主 agent 交',
   'refuse.role.verdict': '判定只由验收的 agent 交',
   'refuse.role.worker': '用 git 提交就是交活，不用跑别的命令',
   'refuse.draft': '迭代还没开始；用 `fleetherd iterate ask` 交方向页，整页写在 `direction:` 后面',
+  'refuse.role.page': '现状页由主 agent 写',
+  'refuse.role.reader': '现状页和记录不给干活的 agent 看：上面可能写着只给验收看的东西。干活要用的都在发给它的消息里',
+  'refuse.page.empty': '没保存：没有内容；整页从标准输入给，或者写成最后一个参数',
+  'refuse.page.long': '没保存：有 {length} 字，删到 {max} 字以内再交',
+  'refuse.page.stale': '没保存。把下面的改动并进去，再交一次就行。',
+  'refuse.page.unseen': '你回复里的现状页没有保存。',
+  'refuse.page.failed': '没保存：{why}',
   'refuse.unnamed': '你的回复最后有一个代码块，但看不出是什么：写在开头那行 ``` 旁边的字没有传过来。把命令的词写成代码块里面的第一行，比如 `iterate {example}`。',
   'refuse.ended': '这个迭代已经结束',
   'refuse.itemOpen': '第 {n} 件还在做，等它有结果再交下一件',
@@ -474,7 +541,7 @@ const zhCN: DictOf<typeof en> = {
   'refuse.asksFull': '已经有 {count} 个问题在等人回答；挑不依赖它们的做，或者交 none',
   'refuse.noVerdictDue': '现在没有在验收的活，没有可以判的',
   'refuse.noEvidence': '判 pass 要有证据：把录屏、截图或命令输出放进 {evidenceDir}，再交一次',
-  'refuse.action': 'iterate 只认 next、ask、none、verdict，不认「{word}」',
+  'refuse.action': 'iterate 只认 next、ask、none、verdict、page，不认「{word}」',
   'refuse.verdictWord': '判定只有 pass、redo、drop，没有「{word}」',
   'refuse.empty': '没有内容；从标准输入给，或者写成最后一个参数',
   'refuse.missing': '缺：{fields}。每一项另起一行，写成 `{example}: …`',
@@ -486,7 +553,21 @@ const zhCN: DictOf<typeof en> = {
   'took.draft': '草稿已经放上去，人改完会点开始',
   'took.none': '记下了；可以结束了',
   'took.verdict': '收到对 {commit} 的判定；可以结束了',
+  'took.page': '已保存，{length} / {max} 字',
   'took.evidenceLeft': '没有收作证据，太多或太大：{files}',
+
+  'show.withheld': '方向页和现状页不给干活的 agent 看：上面可能写着只给验收看的东西。',
+  'page.head': '「{name}」的现状页，{length} / {max} 字',
+  'page.last': '现在读不到这一页：{why}。这是 {at} 最后一次读到的内容：',
+  'records.more': '还有 {count} 件更早的没列出来，用 `fleetherd iterate records{id} --all` 看全部',
+  'records.missing': '没有 {key} 的记录；`fleetherd iterate records{id} --all` 列出全部',
+  'record.outcome': '结果：{outcome}',
+  'record.at': '时间：{at}',
+  'record.commit': '提交：{commit}',
+  'record.landed': '合并：{commit}',
+  'record.sentBack': '退回：{count} 次',
+  'record.evidence': '证据，在网关那台机器的 {dir}：',
+  'record.reason': '理由：',
 
   'outcome.waiting': '验收通过，在等人收下，还没进 {main}',
   'outcome.landed': '验收通过，已经进 {main}',

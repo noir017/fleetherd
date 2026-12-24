@@ -57,12 +57,12 @@ export function listResult(source: IterateSource): IterateListResult {
   return { iterations: source.deps.store.list().map((it) => lineOf(source, it)) };
 }
 
-export function showResult(source: IterateSource, it: Iteration): IterateShowResult {
+/** `withheld`: why whoever asks does not get to see the direction and the status page. */
+export function showResult(source: IterateSource, it: Iteration, withheld?: string): IterateShowResult {
   const record = (r: IterateRecord): string => `${r.key.startsWith('r') ? r.key : `#${r.key}`} ${r.outcome}: ${r.title}`;
   return {
     iteration: lineOf(source, it),
-    direction: it.direction.text,
-    page: it.page?.text ?? '',
+    ...(withheld ? { withheld } : { direction: it.direction.text, page: it.page?.text ?? '' }),
     shelf: waitingItems(it).map((i) => `#${i.n} ${i.title}`),
     records: [...it.recent].reverse().map(record),
   };

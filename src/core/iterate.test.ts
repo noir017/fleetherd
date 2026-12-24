@@ -11,17 +11,22 @@ import {
   headerFor,
   ITERATE,
   judgeChecks,
+  knownPage,
   landingOf,
   landsItself,
   messageFor,
   newIteration,
+  pageBlock,
+  pageRefusal,
   parseHandIn,
   quotaHold,
+  recordText,
   recordsText,
   reduce,
   refusalOf,
   resolveRole,
   sayText,
+  shownPage,
   stepOf,
   titleOf,
   tookText,
@@ -116,8 +121,6 @@ const CTX: MessageContext = {
   mainDir: '/i/main',
   checkDir: '/i/check',
   evidenceDir: '/i/evidence/1-1',
-  pageFile: '/i/status.md',
-  recordsFile: '/i/records.md',
   itemBranch: 'iterate-1',
   rules: ['AGENTS.md'],
   change: 'aaa1 Show it\n src/header.ts | 2 +-',
@@ -947,6 +950,130 @@ describe('clearing the main agent', () => {
   });
 });
 
+describe('the status page', () => {
+  const NONE: HandIn = { kind: 'none', looked: 'everywhere' };
+  const over = (l: Loop, more: Partial<Extract<IterateEvent, { type: 'ended' }>> = {}): Loop => l.send({ type: 'ended', role: 'main', end: { kind: 'done' }, ...more });
+  const told = (): Loop => running().picks().prepared().commits().judged('pass').merged({ kind: 'ready' }).after(MIN).deliver();
+  const main = (l: Loop, kind: Parameters<typeof messageFor>[1]['kind']): string => messageFor(l.it, { role: 'main', kind }, CTX);
+
+  it('is not asked for again once it was written with the command, and still is when it was not', () => {
+    // The file is what the state holds by then: nothing about it looks changed.
+    const same = { text: 'new', changed: false };
+    expect(over(told().send({ type: 'wrote', text: 'new' }), { page: same }).it).toMatchObject({ phase: 'rest', page: { text: 'new' } });
+    expect(over(told(), { page: same }).step()).toMatchObject({ kind: 'page' });
+
+    const none = (l: Loop): Loop => over(l.send({ type: 'handIn', hand: NONE }), { page: same });
+    expect(none(running().deliver().send({ type: 'wrote', text: 'new' })).it).toMatchObject({ phase: 'rest', rest: { why: 'none' } });
+    expect(none(running().deliver()).step()).toMatchObject({ kind: 'page' });
+    // Written in one turn, handed in only when reminded.
+    const late = over(running().deliver().send({ type: 'wrote', text: 'new' }), { page: same });
+    expect(late.it.turn).toMatchObject({ kind: 'nudge' });
+    expect(none(late.after(MIN).deliver()).it.phase).toBe('rest');
+  });
+
+  it('has to hold the result: what was written while picking, or before the result was told, is not enough', () => {
+    const l = running().deliver().send({ type: 'wrote', text: 'picking' }).send({ type: 'handIn', hand: NEXT });
+    over(l).prepared().commits().judged('pass').merged({ kind: 'ready' });
+    // The person's talk with it goes on while the job comes in.
+    l.after(MIN).send({ type: 'wrote', text: 'talking' }).after(MIN).deliver();
+    expect(over(l).step()).toMatchObject({ kind: 'page' });
+  });
+
+  it('is wanted anew after a clearing and in the next round', () => {
+    const l = running().deliver().send({ type: 'wrote', text: 'new' }).send({ type: 'clear', atOnce: true }).deliver();
+    expect(over(l.send({ type: 'handIn', hand: NONE })).step()).toMatchObject({ kind: 'page' });
+    const next = over(told().send({ type: 'wrote', text: 'new' }));
+    next.send({ type: 'next', gen: next.it.gen }).deliver().send({ type: 'handIn', hand: NONE });
+    expect(over(next).step()).toMatchObject({ kind: 'page' });
+  });
+
+  it('is not the main agent\'s doing when the person saved it', () => {
+    const l = told().send({ type: 'page', text: 'theirs' });
+    expect(over(l, { page: { text: 'theirs', changed: false } }).step()).toMatchObject({ kind: 'page' });
+  });
+
+  it('counts for a clearing only when it was written after what was said', () => {
+    const rests = over(told().send({ type: 'wrote', text: 'new' }));
+    rests.after(MIN).send({ type: 'said', role: 'main', text: 'and the footer' });
+    expect(over(rests, { context: 0.7 }).step()).toMatchObject({ kind: 'beforeClear' });
+  });
+
+  it('knows what the main agent last saw, by whatever way, and takes the last reading where a state does not say', () => {
+    const l = running();
+    expect(knownPage(l.it)).toBe('');
+    // As a gateway of before left it: nothing says what was seen.
+    l.it.page = { text: 'read once', at: T0 };
+    expect(knownPage(l.it)).toBe('read once');
+    l.send({ type: 'page', text: 'theirs' });
+    expect(knownPage(l.it)).toBe('read once');
+    expect(knownPage(l.send({ type: 'page', text: 'theirs again' }).it)).toBe('read once');
+    expect(knownPage(l.send({ type: 'saw', text: 'theirs again' }).it)).toBe('theirs again');
+    expect(knownPage(l.send({ type: 'wrote', text: 'mine' }).it)).toBe('mine');
+    // Straight in the file.
+    expect(knownPage(over(l.deliver(), { page: { text: 'by hand', changed: true } }).it)).toBe('by hand');
+  });
+
+  it('is shown where it is asked for when the person changed it meanwhile, and only then', () => {
+    const l = told().send({ type: 'wrote', text: 'mine' });
+    for (const kind of ['result', 'page', 'beforeClear', 'nudge'] as const) expect(main(l, kind), kind).not.toContain('after you last saw it');
+    l.send({ type: 'page', text: 'mine, and theirs' });
+    for (const kind of ['result', 'page', 'beforeClear', 'nudge'] as const) {
+      expect(main(l, kind), kind).toMatch(/after you last saw it[^]*mine, and theirs/);
+      expect(shownPage(l.it, kind), kind).toBe('mine, and theirs');
+    }
+  });
+
+  it('opens a round whole, or is not taken for seen: a page that is cut there was not', () => {
+    const l = running().send({ type: 'page', text: 'short' });
+    expect(main(l, 'opening')).toContain('short');
+    expect(shownPage(l.it, 'opening')).toBe('short');
+    l.send({ type: 'page', text: 'x'.repeat(ITERATE.pageChars + 1) });
+    expect(main(l, 'opening')).toContain('was cut here; `fleetherd iterate page` shows all of it');
+    expect(shownPage(l.it, 'opening')).toBeUndefined();
+  });
+
+  it('is part of a draft that is begun again, or the notes of the one before would be written over', () => {
+    const l = new Loop(fresh({ direction: undefined }));
+    expect(main(l, 'draft')).not.toContain('# Status page');
+    expect(main(l.send({ type: 'wrote', text: 'the search is slow' }), 'draft')).toContain('the search is slow');
+  });
+
+  it('is asked for again with the reason when the one in a reply was not saved, three times at most', () => {
+    const l = told();
+    for (let i = 0; i <= ITERATE.nudges.main; i++) {
+      over(l, { unsaved: `not saved ${i}` });
+      expect(l.step()).toMatchObject({ kind: 'page' });
+      expect(main(l, 'page')).toContain(`not saved ${i}`);
+      expect(main(l, 'page')).not.toContain('has not been updated');
+      l.after(MIN).deliver();
+    }
+    expect(over(l, { unsaved: 'x' }).it.phase).toBe('rest');
+  });
+
+  it('keeps that reason when the turn that was told of it breaks off', () => {
+    const l = over(told(), { unsaved: 'too long' }).deliver().send({ type: 'ended', role: 'main', end: { kind: 'failed', note: 'x' } });
+    expect(main(l, 'page')).toContain('too long');
+  });
+
+  it('is not lost to a clearing, nor to a draft, because the one in the reply was not saved', () => {
+    const l = running().picks(NONE).send({ type: 'clear', atOnce: false }).deliver();
+    expect(over(l, { unsaved: 'too long' }).step()).toMatchObject({ kind: 'beforeClear' });
+    expect(main(l, 'beforeClear')).toContain('too long');
+    // Once more, not for ever.
+    expect(over(l.deliver(), { unsaved: 'too long' }).step()).toMatchObject({ kind: 'opening' });
+
+    const drafts = new Loop(fresh({ direction: undefined })).deliver().send({ type: 'handIn', hand: { kind: 'ask', question: '', options: [], direction: '# For us' } });
+    expect(over(drafts, { unsaved: 'too long' }).step()).toMatchObject({ kind: 'page', fresh: false });
+    expect(over(drafts.deliver()).step()).toEqual({ do: 'wait', why: 'draft' });
+  });
+
+  it('says what is wrong with a text that is none', () => {
+    expect(pageRefusal('')).toContain('nothing was written');
+    expect(pageRefusal('x'.repeat(ITERATE.pageChars))).toBeUndefined();
+    expect(pageRefusal('x'.repeat(4812), 'zh-CN')).toBe('没保存：有 4812 字，删到 4000 字以内再交');
+  });
+});
+
 describe('the person steers', () => {
   it('pauses without losing what the running turn brings, and goes on from there', () => {
     const l = running().picks().prepared().deliver().send({ type: 'pause' });
@@ -1165,6 +1292,37 @@ describe('what is handed in', () => {
     expect(endsUnnamed(`\`\`\`\n${body}\n\`\`\``)).toBe(false);
   });
 
+  it('finds the status page beside a hand-in, before it or after it', () => {
+    const page = '```\niterate page\n# Now\nit works\n```';
+    const none = '```\niterate none\nlooked around\n```';
+    for (const reply of [`Done.\n\n${page}\n\nAnd the round:\n\n${none}`, `${none}\n\n${page}\n`]) {
+      const { page: found, rest } = pageBlock(reply);
+      expect(found, reply).toEqual({ body: '# Now\nit works', closed: true });
+      expect(handInBlock(rest), reply).toEqual({ words: ['none'], body: 'looked around', closed: true });
+    }
+    expect(pageBlock(page).page).toEqual({ body: '# Now\nit works', closed: true });
+    expect(handInBlock(pageBlock(page).rest)).toBeUndefined();
+    expect(pageBlock('```iterate page\n# Now\n```').page).toMatchObject({ body: '# Now' });
+    expect(pageBlock("```\nfleetherd iterate page - <<'EOF'\n# Now\nEOF\n```").page).toMatchObject({ body: '# Now' });
+    expect(pageBlock('```\niterate page\n# Now').page).toEqual({ body: '# Now', closed: false });
+    // Of two the later one.
+    expect(pageBlock(`${page}\nNo, this:\n\`\`\`iterate page\nit fails\n\`\`\``)).toMatchObject({ page: { body: 'it fails' }, rest: 'No, this:' });
+  });
+
+  it('takes the blocks inside a page for a part of it, and a page inside a hand-in for a part of that', () => {
+    const body = '# Now\nRun\n```\nnpm test\n```\nor\n```\nfleetherd iterate none\n```\n## Next\nmore';
+    const { page, rest } = pageBlock(`\`\`\`\niterate page\n${body}\n\`\`\`\n\n\`\`\`\niterate none\nx\n\`\`\``);
+    expect(page).toEqual({ body, closed: true });
+    expect(handInBlock(rest)).toMatchObject({ words: ['none'], body: 'x' });
+    const job = '```\niterate next\nwhat: a\nevidence:\n```\nfleetherd iterate page\n```\ndone: c\nverify: d\n```';
+    expect(pageBlock(job)).toEqual({ rest: job });
+  });
+
+  it('takes no page from a reply that goes on after it: it only shows somebody the command', () => {
+    expect(pageBlock("Like this:\n```\nfleetherd iterate page - <<'EOF'\nthe whole page\nEOF\n```\nThen look at it.").page).toBeUndefined();
+    expect(pageBlock('I turned over the page.').page).toBeUndefined();
+  });
+
   it('reads a value folded the way YAML has it', () => {
     const text = 'what: |\n  Tags\n    - one\nevidence: |-\n  seen\ndone: c\nverify: a | b';
     expect(parseHandIn(['next'], text)).toEqual({ ok: true, hand: { kind: 'next', what: 'Tags\n  - one', evidence: 'seen', done: 'c', verify: 'a | b' } });
@@ -1256,7 +1414,43 @@ describe('the texts', () => {
 
   it('list the whole log newest first', () => {
     const l = running().finish('a1').finish('a2');
-    expect(recordsText(l.it.recent, 'main', 'en').split('\n').map((s) => s.slice(0, 4))).toEqual(['- #2', '- #1', '']);
+    expect(recordsText(l.it.recent, { branch: 'main', locale: 'en' }).split('\n').map((s) => s.slice(0, 4))).toEqual(['- #2', '- #1']);
+  });
+
+  it('list the latest fifty records unless told to list all, and say how many are left out', () => {
+    const records = Array.from({ length: 53 }, (_, i): IterateRecord => ({ key: i === 51 ? 'r9' : String(i + 1), at: T0, outcome: i === 51 ? 'none' : 'landed', title: `job ${i + 1}` }));
+    const o = { branch: 'main', locale: 'en' } as const;
+    const lines = recordsText(records, o).split('\n');
+    expect(lines.slice(0, 3)).toEqual(['- #53 job 53 (passed the check and is in main)', '- r9 job 52 (nothing found)', '- #51 job 51 (passed the check and is in main)']);
+    expect(lines).toHaveLength(ITERATE.recordsListed + 2);
+    expect(lines.at(-1)).toBe('3 older ones are not listed; `fleetherd iterate records --all` lists every one');
+    expect(recordsText(records, { ...o, id: 'abc123' })).toContain('iterate records abc123 --all');
+    expect(recordsText(records, { ...o, all: true }).split('\n')).toHaveLength(53);
+    expect(recordsText([], o)).toBe('(nothing yet)');
+  });
+
+  it('tell everything about one record', () => {
+    const note = `it drops every fourth key\n${'and more '.repeat(60)}end`;
+    const r: IterateRecord = { key: '12', at: T0, outcome: 'landed', title: 'Fix the search', note, commit: 'c'.repeat(40), landed: 'd'.repeat(40), sentBack: 1, evidence: [{ file: '12/2/out.txt', name: 'out.txt', size: 9 }] };
+    const o = { branch: 'main', locale: 'en', tz: 'UTC', evidenceDir: '/g/evidence' } as const;
+    expect(recordText(r, o)).toBe(
+      `#12 Fix the search\n\nResult: passed the check and is in main\nWhen: 2026-01-05 02:00 (UTC)\nCommit: ${'c'.repeat(40)}\nMerged as: ${'d'.repeat(40)}\nSent back: 1\n` +
+        `Evidence, in /g/evidence on the gateway's machine:\n- 12/2/out.txt (9 B)\n\nReason:\n${note}`
+    );
+    expect(recordText({ key: 'r3', at: T0, outcome: 'none', title: 'the tests' }, { ...o, reason: 'nothing there' })).toBe('r3 the tests\n\nResult: nothing found\nWhen: 2026-01-05 02:00 (UTC)\n\nReason:\nnothing there');
+  });
+
+  it('name the command for the page and the records, and no file of either', () => {
+    const l = running().finish().picks().prepared().commits().judged('pass').merged({ kind: 'ready' });
+    const draft = new Loop(fresh({ direction: undefined }));
+    for (const locale of ['en', 'zh-CN'] as const) {
+      for (const [it, kind] of [[l.it, 'opening'], [l.it, 'result'], [l.it, 'page'], [l.it, 'beforeClear'], [l.it, 'nudge'], [draft.it, 'draft']] as const) {
+        const text = messageFor(it, { role: 'main', kind }, { ...CTX, locale });
+        expect(text, `${locale} ${kind}`).toMatch(/^fleetherd iterate page - <<'EOF'$/m);
+        expect(text, `${locale} ${kind}`).not.toMatch(/status\.md|records\.md/);
+      }
+      expect(messageFor(l.it, { role: 'main', kind: 'opening' }, { ...CTX, locale })).toContain('`fleetherd iterate records`');
+    }
   });
 
   it('answer a hand-in with what comes next', () => {

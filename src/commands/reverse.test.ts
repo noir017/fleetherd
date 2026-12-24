@@ -440,6 +440,19 @@ describe('iterate output', () => {
     expect(out).toContain('# Status page\n(empty)');
     expect(out).toContain('# Finished, waiting for the person\n- #9 Faster start');
     expect(out).toContain('# Latest records\n- #8 Dark mode (in main)');
+    const worker = renderResult({ kind: 'iterate-show' }, { iteration, withheld: 'not for the one doing the job', shelf: [], records: [] }).stdout;
+    expect(worker).toContain('# Direction, status page\nnot for the one doing the job');
+    expect(worker).not.toMatch(/# Status page|undefined/);
+  });
+});
+
+describe('iterate page and records', () => {
+  it('prints what the daemon wrote as it is, and fails for a page that was not saved', () => {
+    const text = 'Status page of "app": 5 of at most 4000 characters\n\n# Now\n- a, b: c';
+    expect(renderResult({ kind: 'iterate-page' }, { text })).toEqual({ stdout: text });
+    expect(renderResult({ kind: 'iterate-records', job: '12' }, { text })).toEqual({ stdout: text });
+    expect(renderResult({ kind: 'iterate-page-write', text: 'x y' }, { text: 'saved' })).toEqual({ stdout: 'saved' });
+    expect(renderResult({ kind: 'iterate-page-write', text: 'x y' }, { text, refused: true })).toEqual({ stdout: text, failed: true });
   });
 });
 

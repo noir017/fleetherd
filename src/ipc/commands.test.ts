@@ -731,11 +731,40 @@ describe('iterate <action> [arg] [text]', () => {
     expect(() => iterate(['show', 'a', 'b'])).toThrow(/one iteration id/);
   });
 
+  it('reads the status page, one\'s own or another\'s, and writes only what cannot be an id', () => {
+    expect(iterate(['page'])).toEqual({ kind: 'iterate-page' });
+    expect(iterate(['page', 'a1b2c3'])).toEqual({ kind: 'iterate-page', id: 'a1b2c3' });
+    // Written over the caller's own page, this would be all that is left of it.
+    expect(iterate(['page', 'show'])).toEqual({ kind: 'iterate-page', id: 'show' });
+    expect(iterate(['page', '# Now\nit works\n'])).toEqual({ kind: 'iterate-page-write', text: '# Now\nit works\n' });
+    expect(iterate(['page', 'it works', 'now'])).toEqual({ kind: 'iterate-page-write', text: 'it works now' });
+    // Said by the daemon, with what became of the page.
+    expect(iterate(['page', ''])).toEqual({ kind: 'iterate-page-write', text: '' });
+    expect(() => iterate(['page', 'a1b2c3', '-'])).toThrow(/an iteration's id, to read its page, or the whole new text/);
+    expect(parseIpcRequest({ token: 't', action: { kind: 'iterate-page-write', id: 'a1b2c3', text: 'x' } })).toMatchObject({ ok: false });
+  });
+
+  it('reads the records: a list, all of it, or one job, of one\'s own or of another', () => {
+    expect(iterate(['records'])).toEqual({ kind: 'iterate-records' });
+    expect(iterate(['records'], { all: true })).toEqual({ kind: 'iterate-records', all: true });
+    expect(iterate(['records', '12'])).toEqual({ kind: 'iterate-records', job: '12' });
+    expect(iterate(['records', '#12'])).toEqual({ kind: 'iterate-records', job: '12' });
+    expect(iterate(['records', 'r3'])).toEqual({ kind: 'iterate-records', job: 'r3' });
+    expect(iterate(['records', 'a1b2c3'], { all: true })).toEqual({ kind: 'iterate-records', id: 'a1b2c3', all: true });
+    for (const args of [['a1b2c3', '12'], ['12', 'a1b2c3']]) expect(iterate(['records', ...args])).toEqual({ kind: 'iterate-records', id: 'a1b2c3', job: '12' });
+    // Six digits are an id: no iteration has that many jobs.
+    expect(iterate(['records', '123456'])).toEqual({ kind: 'iterate-records', id: '123456' });
+    for (const args of [['1', '2'], ['a1b2c3', 'd4e5f6'], ['the search box']]) expect(() => iterate(['records', ...args]), args.join()).toThrow(/either or both/);
+    expect(() => iterate(['records', '12'], { all: true })).toThrow(/leave it out/);
+    expect(() => iterate(['page'], { all: true })).toThrow(/--all is for `iterate records`/);
+    for (const args of [['page'], ['page', 'a b'], ['records', 'a1b2c3', '12']]) expect(parseIpcRequest({ token: 't', action: iterate(args) }), args.join()).toMatchObject({ ok: true });
+  });
+
   it('offers nothing that sets up, starts, changes, accepts or deletes one (security invariant 6)', () => {
     for (const word of ['new', 'create', 'start', 'pause', 'resume', 'end', 'edit', 'accept', 'refuse', 'skip', 'delete', 'rm']) {
       expect(() => iterate([word, 'a1b2c3']), word).toThrow(/unknown iterate action .*by the person, on the web UI/);
     }
-    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'verdict', 'list', 'show']);
+    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'verdict', 'page', 'records', 'list', 'show']);
   });
 
   it('refuses --channel', () => {

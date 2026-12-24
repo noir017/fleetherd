@@ -20,6 +20,7 @@ function lived(): { it: Iteration; events: IterateEvent[] } {
     { type: 'opened', topics: { main: { channel: 'main', thread: 't1' }, worker: { channel: 'main' } } },
     { type: 'start' },
     { type: 'sent', gen: 2 },
+    { type: 'page', text: 'theirs' },
     { type: 'said', role: 'main', text: 'faster' },
     { type: 'said', role: 'worker', text: 'small icon' },
     { type: 'handIn', hand: { kind: 'ask', question: 'q?', options: ['a'], direction: 'New.' } },
@@ -34,6 +35,10 @@ function lived(): { it: Iteration; events: IterateEvent[] } {
     { type: 'merged', n: 1, gen: 6, result: { kind: 'blocked', note: 'dirty' } },
     { type: 'carded', day: '2026-01-05' },
     { type: 'dismiss', ask: 1, agree: true },
+    { type: 'clear', atOnce: false },
+    { type: 'sent', gen: 0, clear: true },
+    { type: 'ended', role: 'main', end: { kind: 'done' }, unsaved: 'too long' },
+    { type: 'wrote', text: 'mine' },
   ];
   let it = fresh();
   for (const ev of events) it = reduce(it, ev, T0).it;
@@ -46,6 +51,7 @@ describe('IterateStore', () => {
     const store = new IterateStore(dir);
     const { it: state } = lived();
     expect(state).toMatchObject({ phase: 'wrap', shelf: [{ shelf: 'blocked', verdict: { evidence: [{ size: 3 }] } }], words: [{}, {}, {}] });
+    expect(state).toMatchObject({ pageSeen: 'mine', round: { paged: T0 }, clear: { note: 'too long' } });
     store.save(state, state.recent);
     const again = new IterateStore(dir);
     expect(again.get('abc123')).toEqual(state);
