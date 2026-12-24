@@ -67,9 +67,9 @@ front door rather than a command of its own.)
 The catalog: `send-message`, `reply`, `edit-message`, `send-file`, `fetch-file` (a web UI
 `f/<id>` file, written where the agent runs — `daemon/fetch-file.ts`), `react`, `delete`,
 `fetch-messages`, `create-thread`, `ask`, `voice-log`, `channels`, `sessions`, `schedule`, the
-sub-agent `task-*` commands, `iterate` (what an iteration's agents hand in, and read-only `list` /
-`show`), `reload`, `pods` / `pod-add` / `pod-remove` (the machines agents
-run on, `daemon/pod-admin.ts`), and `skills` (the gateway's own skills: list, show, create, patch,
+sub-agent `task-*` commands, `iterate` (what an iteration's agents hand in, the main agent's status
+page, and read-only `list` / `show` / `page` / `records`), `reload`, `pods` / `pod-add` / `pod-remove`
+(the machines agents run on, `daemon/pod-admin.ts`), and `skills` (the gateway's own skills: list, show, create, patch,
 archive, history, revert — `daemon/skills-store.ts`, each write a commit in the skills repository).
 
 ## What an agent is told: nothing. What it can find
@@ -167,7 +167,7 @@ conversation library (`history/`), so its `--role`/`--turn`/`--turns`/`--since`/
 the other side: a reviewer the review loop started (`task-new --review-by`) answers with it from its
 own topic, and the daemon refuses it anywhere else.
 
-### `iterate`: a hand-in, and two reads
+### `iterate`: a hand-in, one page, and four reads
 
 `iterate next|ask|none|verdict` is how an iteration's agents hand in (`daemon/iterate-service.ts`). The
 spec checks the shape only and sends the command's words and the text as they are: what a hand-in must
@@ -175,9 +175,23 @@ hold, and who may give it now, is `core/iterate.ts` (`parseHandIn`, `refusalOf`)
 cannot run commands ends its reply with a block holding the same words and text. The messages those
 agents are sent show the command (`core/i18n/iterate.ts`); `commands/reverse-cli.test.ts` parses every
 one of them, so the two cannot drift. Not a native tool: three topics need it, and each is told in the
-message that starts its turn. Not offered to the external entrance. `list` and `show` read. There is no
-action that sets up, starts, changes, accepts or deletes one, and none may be added (AGENTS.md security
-invariant 6): Start is the person's yes to three agents, given on the page.
+message that starts its turn. Not offered to the external entrance.
+
+`page` with a text is the main agent's status page written anew (`iterate-page-write`), taken from no
+other conversation and for no other iteration: the action names none. Without a text it reads
+(`iterate-page`), as do `records`, `list` and `show`. **A single word after `page` is an id, never a
+page**, or `iterate page <id>`, typed after the pattern of `show <id>`, would leave a main agent with that
+id for its whole memory. What a read or a write answers is written by the daemon
+(`daemon/iterate-page.ts`), in the person's language, and printed as it is. A page that was not saved
+because it had been changed is answered with the page as it is now, so it is a result and no error, which
+would be one quoted line; `refused` makes the command exit with 1 all the same.
+
+Who may read what is the daemon's (`IterateService.look`). The agent doing the job gets neither page nor
+records, and `show` without the direction and the page: the person may have written there what only its
+check is to go by. It keeps that agent from coming across them and is no more than that.
+
+There is no action that sets up, starts, changes, accepts or deletes one, and none may be added
+(AGENTS.md security invariant 6): Start is the person's yes to three agents, given on the page.
 
 ### The external entrance: the same commands, a third door
 
@@ -281,7 +295,8 @@ Timeout precedence is deliberate:
   the client give up before the daemon does. `ask` relies on this.
 - Otherwise: env, or a 10 s default. The actions that outlast it — `schedule add`/`edit`,
   `task-new`, `reload`, `pod-add`, `fetch-file`, `iterate-hand-in` (a verdict's evidence is copied off
-  the machine first), and a `skills` WRITE (which ends in a commit in the skills
+  the machine first), `iterate-page` and `iterate-page-write` (a file on the project's machine), and a
+  `skills` WRITE (which ends in a commit in the skills
   repository) — get 60 s instead; a `skills` read is a local file read and stays on the default.
   The write's failure mode is the bad one: the daemon finishes and the change lands after the
   client has given up, so a retry leaves a second commit.
@@ -309,10 +324,11 @@ renders an answer once (`renderResult`) and both front doors print it. `cli.ts` 
 validation errors to stdout for the same reason, and the top-level catch emits
 `{ error }` structured rather than throwing a stack.
 
-Three answers are deliberately not TOON, because the text itself is the answer: `skills show`
+Some answers are deliberately not TOON, because the text itself is the answer: `skills show`
 prints the file, `task-read --reply` / `--turn <n> --full` print a header line and then the
-reply or the turn verbatim, and `iterate show` prints a header and then the direction, the status page
-and the records — prose in a TOON cell becomes one quoted line of `\n` escapes.
+reply or the turn verbatim, `iterate show` prints a header and then the direction, the status page
+and the records, and `iterate page` / `records` print what the daemon wrote — prose in a TOON cell becomes
+one quoted line of `\n` escapes.
 
 `fetch-messages` truncates each row's content at 500 chars with a `…` marker, keeping a
 history dump token-bounded.

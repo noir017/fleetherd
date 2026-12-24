@@ -1,5 +1,6 @@
 import type { BackgroundTasksView } from '../../../../../../types.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
+import { setWorkdirMarkup, unmountWorkdirIndexes, type WorkdirMkdirRequest } from '../../../components/workdirpicker/index.js';
 import { t as tr } from '../../../i18n/index.js';
 import { createBannersController, type BannersController } from './banners.js';
 import { createSubagentTray, type SubagentTrayController } from './subagent-tray.js';
@@ -8,9 +9,7 @@ import { text } from '../../../services/api.js';
 import { createCodeBlocksController, type CodeBlocksController } from './code-blocks.js';
 import { createIterateAskCard, type IterateAskCard, type IterateAskCardDeps } from './iterate-ask-card.js';
 import { createDecisionCard, type DecisionCard, type DecisionCardDeps } from './decision-card.js';
-import { attachLogEvents, postButton, type WorkdirMkdirRequest } from './events.js';
-import { setWorkdirMarkup, unmountWorkdirIndexes } from './workdir-index.js';
-export type { WorkdirMkdirRequest };
+import { attachLogEvents, postButton } from './events.js';
 import { clock, failedActions, renderMsgMarkup, stuck } from './markup.js';
 import {
   extractMessageMarkdown,

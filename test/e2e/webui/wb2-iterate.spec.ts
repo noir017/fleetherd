@@ -14,7 +14,7 @@ const open = async (page: Page, topic: string, phone = false): Promise<void> => 
   await expect(page.locator('.wb-topic-iterate')).toBeVisible();
 };
 
-test.describe('Iterations', () => {
+const withItsPage = (): void => {
   test.describe.configure({ timeout: 60_000 });
   test.beforeAll(async () => {
     web = await startIteratePage();
@@ -25,6 +25,10 @@ test.describe('Iterations', () => {
   test.afterAll(async () => {
     await web?.stop();
   });
+};
+
+test.describe('Iterations', () => {
+  withItsPage();
 
   test('says where it stands in the topic list and over the composer, and folds its long opening', async ({ page }) => {
     await open(page, web.topics.main);
@@ -158,5 +162,55 @@ test.describe('Iterations', () => {
       await expect(page.locator('.it-editor .fh-tab-btn[aria-selected="true"]')).toHaveAttribute('data-tab-id', tab);
       await fits(tab);
     }
+    await page.locator('#it-abc123-worker').click();
+    await expect(page.locator('[data-role="worker"] .agent-card')).toHaveCount(3);
+    await fits('the cards');
+  });
+});
+
+test.describe('The form of an iteration', () => {
+  withItsPage();
+
+  test('finds the project by clicking through its folders and each agent on its card, by keyboard too', async ({ page }) => {
+    await open(page, web.topics.main);
+    await openRightView(page, 'iterate');
+    await page.locator('.wb-secondary [data-action-id="iterate.new"]').click();
+    const form = page.locator('.it-form');
+    await form.locator('.wd-open', { hasText: 'not-a-repo' }).click();
+    await expect(form.locator('.wd-crumb.cur')).toHaveText('not-a-repo');
+    // The rows it was on are gone; the first of the new ones has the focus.
+    await expect(form.locator('.wd-open').first()).toBeFocused();
+    await form.locator('.wd-crumb', { hasText: '/' }).first().click();
+    await expect(form.locator('.wd-err')).toContainText('no such directory');
+    await expect(form.locator('.wd-crumb.cur')).toHaveText('not-a-repo');
+    await form.locator('.wd-up').click();
+    await expect(form.locator('.wd-err')).toHaveCount(0);
+    await form.locator('.wd-row', { hasText: 'not-a-repo' }).locator('.wd-choose').click();
+    await expect(form.locator('.wd-path')).toHaveText('/home/me/projects/not-a-repo');
+    await expect(form.locator('.wd-row')).toHaveCount(0);
+
+    const worker = form.locator('[data-role="worker"]');
+    await expect(worker.locator('.ap-chosen')).toHaveText('Follow the default (alpha)');
+    await page.locator('#it-new-worker').focus();
+    await page.keyboard.press('Enter');
+    await expect(worker.locator('.agent-card.def')).toHaveText(/Follow the default \(alpha\)/);
+    // A redraw of the form in between (the name below) leaves it open.
+    await form.locator('.it-rest summary').click();
+    await page.locator('#it-new-name').fill('first');
+    await expect(worker.locator('[data-agent="beta"]')).toBeVisible();
+    await worker.locator('[data-agent="beta"]').focus();
+    await page.keyboard.press('Space');
+    await expect(worker.locator('.ap-chosen')).toHaveText('beta');
+    await expect(page.locator('#it-new-worker')).toBeFocused();
+    await expect(worker.locator('.agent-card')).toHaveCount(0);
+
+    await page.locator('[data-it-act="create"]').click();
+    await expect(page.locator('.it-noticebar')).toContainText('is not in a git repository');
+    expect(asked()).toHaveLength(1);
+    expect(JSON.parse(asked()[0]!.slice('new '.length))).toMatchObject({
+      dir: '/home/me/projects/not-a-repo',
+      name: 'first',
+      roles: { main: { follow: true }, worker: { follow: false, agent: 'beta' }, reviewer: { follow: true } },
+    });
   });
 });

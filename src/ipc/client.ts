@@ -26,6 +26,7 @@ import { envOf } from '../legacy-name.js';
  */
 const SLOW_ACTION_TIMEOUT_MS = 60_000;
 // fetch-file and iterate-hand-in: up to the attachment cap, over a host's link (a verdict's evidence is copied before it is answered).
+// iterate-page-write: four round trips on that link, and saved all the same when nobody waits for the answer.
 const SLOW_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set([
   'schedule-add',
   'schedule-edit',
@@ -34,6 +35,8 @@ const SLOW_ACTIONS: ReadonlySet<IpcAction['kind']> = new Set([
   'pod-add',
   'fetch-file',
   'iterate-hand-in',
+  'iterate-page',
+  'iterate-page-write',
 ]);
 
 /** The `skills` actions that write — each one ends in a commit, and the repository round trip. */

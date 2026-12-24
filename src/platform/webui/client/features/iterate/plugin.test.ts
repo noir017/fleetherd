@@ -4,6 +4,7 @@ import { fakeIteratePanel, sampleItem, sampleIteration } from '../../../iterate.
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew, IteratePanelOp } from '../../../../workbench.js';
 import type { FilesPanelExpect } from '../../../../workbench.js';
 import { Emitter } from '../../base/event.js';
+import type { OfflineMachine } from '../../components/agentpicker/index.js';
 import type { FhDropdownElement } from '../../components/index.js';
 import { setLocale } from '../../i18n/index.js';
 import type { TopicInfo } from '../../plugins/api.js';
@@ -23,7 +24,7 @@ const settle = async (): Promise<void> => {
 };
 
 /** The plugin over the fake daemon panel, with the routes' answers: a refusal is a 400, a conflict a 409. */
-async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean } = {}) {
+async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offline?: OfflineMachine[] } = {}) {
   const panel = fakeIteratePanel({ evidenceDir: '/evidence', now: () => NOW, ...(opts.form ? { form: opts.form } : {}) });
   let topics: Array<TopicInfo & { iterate?: unknown }> = [];
   let reachable = true;
@@ -48,8 +49,20 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean } = {
         return { ok: true, ...panel.records(id, url.searchParams.get('before') ?? undefined) };
       case '/api/models':
         return { ok: true, options: [{ value: 'large', name: 'Large' }] };
-      default:
-        return { entries: [{ path: '/home/me/projects/listed' }] };
+      default: {
+        const at = url.searchParams.get('dir') ?? '/home/me/projects';
+        if (at.includes('locked')) return answer({ ok: false, error: `${at}: permission denied` });
+        const names = at === '/home/me/projects' ? ['listed', 'locked'] : ['src'];
+        return {
+          agentId: url.searchParams.get('agent'),
+          browsing: at,
+          breadcrumbs: [{ name: 'projects', path: '/home/me/projects', buttonId: '' }],
+          ...(at === '/home/me/projects' ? {} : { parent: { path: '/home/me/projects', buttonId: '' } }),
+          selectCurrent: { path: at, buttonId: '' },
+          entries: names.map((name) => ({ name, path: `${at}/${name}`, enterId: '', pickId: '' })),
+          truncated: 0,
+        };
+      }
     }
   });
   const postJson = vi.fn(async (path: string, body: unknown): Promise<unknown> => {
@@ -72,7 +85,7 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean } = {
     api: { getJson, postJson } as unknown as ApiClient,
     topics: { list: () => topics, active: () => topics[0], open: openTopic, insertIntoComposer: vi.fn() },
   });
-  manager.register(createIteratePlugin({ now: () => NOW, notify }), { builtin: true });
+  manager.register(createIteratePlugin({ now: () => NOW, notify, offline: () => opts.offline ?? [] }), { builtin: true });
   await manager.activateAll();
   const readers = { image: vi.fn(), text: vi.fn() };
   registry.commands.register(READER_OPEN_IMAGE_COMMAND, readers.image);
@@ -110,7 +123,7 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean } = {
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    return { el, $, tap, type, close, all: (sel: string) => [...el.querySelectorAll<HTMLElement>(sel)] };
+    return { component, el, $, tap, type, close, all: (sel: string) => [...el.querySelectorAll<HTMLElement>(sel)] };
   };
   return {
     panel,
@@ -327,13 +340,21 @@ describe('the list of iterations', () => {
   });
 });
 
+/** What a role's closed field says, and choosing from its cards the way a person does. */
+const chosen = (p: Awaited<ReturnType<Rig['page']>>, role: string): string | null | undefined => p.$(`[data-role="${role}"] .ap-chosen`)?.textContent;
+const chooseAgent = async (p: Awaited<ReturnType<Rig['page']>>, form: string, role: string, agent: string): Promise<void> => {
+  await p.tap(`#it-${form}-${role}`);
+  await p.tap(`[data-role="${role}"] [data-agent="${agent}"]`);
+};
+
 describe('a new iteration', () => {
   const FORM: Partial<IteratePanelForm> = {
     agents: [{ id: 'alpha' }, { id: 'beta', asks: true }, { id: 'gamma', host: 'myhost' }],
     defaults: { main: { agent: 'alpha', model: 'large' }, worker: { agent: 'alpha' }, reviewer: { agent: 'beta' } },
   };
-  const choose = async (p: Awaited<ReturnType<Rig['page']>>, id: string, value: string): Promise<void> => {
-    const d = p.$<FhDropdownElement>(id)!;
+  type Page = Awaited<ReturnType<Rig['page']>>;
+  const chooseHost = async (p: Page, value: string): Promise<void> => {
+    const d = p.$<FhDropdownElement>('#it-new-host')!;
     d.value = value;
     d.dispatchEvent(new Event('change', { bubbles: true }));
     await settle();
@@ -342,7 +363,8 @@ describe('a new iteration', () => {
   it('needs only a directory: everything else is filled in and follows the defaults', async () => {
     await start([], { form: FORM });
     const p = await r.page({});
-    expect(p.$('#it-new-main option')?.textContent?.trim()).toBe('Follow the default (alpha · large)');
+    expect(chosen(p, 'main')).toBe('Follow the default (alpha · large)');
+    expect(p.$('.agent-card')).toBeNull();
     expect(p.$('.it-rest summary')?.textContent).toContain('Documents go in, the rest waits for you');
     await p.tap('[data-it-act="create"]');
     expect(p.$('.it-noticebar')?.textContent).toContain('Choose the project directory.');
@@ -363,7 +385,8 @@ describe('a new iteration', () => {
     const p = await r.page({});
     p.type('#it-new-dir', '/home/me/projects/app');
     expect(p.$('#it-new-worker-model')).toBeNull();
-    await choose(p, '#it-new-worker', 'beta');
+    await chooseAgent(p, 'new', 'worker', 'beta');
+    expect(chosen(p, 'worker')).toBe('beta');
     expect(p.$('[data-role="worker"]')?.textContent).toContain('beta is set to ask before it acts; ignore this if');
     expect(p.$('[data-role="reviewer"]')?.textContent).toContain('The same agent as the worker.');
     p.type('#it-new-worker-model', 'large');
@@ -375,15 +398,77 @@ describe('a new iteration', () => {
   it('asks for agents on the project’s machine when the default is on another', async () => {
     await start([], { form: FORM });
     const p = await r.page({});
-    await choose(p, '#it-new-host', 'myhost');
-    expect(p.$<HTMLOptionElement>('#it-new-main option')?.disabled).toBe(true);
-    expect(p.$('#it-new-main option')?.textContent).toContain('is on another machine');
+    await chooseHost(p, 'myhost');
+    expect(chosen(p, 'main')).toBe('The default (alpha · large) is on another machine');
+    await p.tap('#it-new-main');
+    expect(p.$<HTMLButtonElement>('[data-role="main"] [data-agent=""]')?.disabled).toBe(true);
+    expect(p.all('[data-role="main"] [data-agent]').map((b) => b.dataset.agent)).toEqual(['', 'gamma']);
+    await p.tap('#it-new-main');
     p.type('#it-new-dir', '/srv/app');
     await p.tap('[data-it-act="create"]');
     expect(p.$('.it-noticebar')?.textContent).toContain('Main agent: choose one on the project’s machine.');
-    for (const role of ['main', 'worker', 'reviewer']) await choose(p, `#it-new-${role}`, 'gamma');
+    for (const role of ['main', 'worker', 'reviewer']) await chooseAgent(p, 'new', role, 'gamma');
     await p.tap('[data-it-act="create"]');
     expect(JSON.parse(r.panel.calls[0]!.slice('new - '.length))).toMatchObject({ host: 'myhost', dir: '/srv/app' });
+  });
+
+  it('finds the directory by clicking through the folders, and folds it into a line that opens again', async () => {
+    await start([], { form: FORM });
+    const p = await r.page({});
+    const open = (): string[] => p.all('.wd-open .wd-name').map((e) => e.textContent!);
+    expect(open()).toEqual(['listed', 'locked']);
+    await p.tap('[data-wd-browse="/home/me/projects/locked"]');
+    expect(p.$('.wd-err')?.textContent).toBe('/home/me/projects/locked: permission denied');
+    expect(open()).toEqual(['listed', 'locked']);
+    await p.tap('[data-wd-browse="/home/me/projects/listed"]');
+    expect(p.$('.wd-err')).toBeNull();
+    await p.tap('.wd-up');
+    await p.tap('.wd-row [data-wd-pick="/home/me/projects/listed"]');
+    expect(p.$('.wd-path')?.textContent).toBe('/home/me/projects/listed');
+    expect(p.$('.wd-row')).toBeNull();
+    expect(p.$('#it-new-dir')).toBeNull();
+    await p.tap('.wd-change');
+    expect(p.$('.wd-row.on .wd-name')?.textContent).toBe('listed');
+    expect(p.$<HTMLInputElement>('#it-new-dir')?.value).toBe('/home/me/projects/listed');
+    // Enter takes what is typed; it does not send the form.
+    p.type('#it-new-dir', '/srv/typed ');
+    p.$('#it-new-dir')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(p.$('.wd-path')?.textContent).toBe('/srv/typed');
+    expect(r.panel.calls).toEqual([]);
+    await p.tap('[data-it-act="create"]');
+    expect(JSON.parse(r.panel.calls[0]!.slice('new - '.length))).toMatchObject({ dir: '/srv/typed' });
+  });
+
+  it('forgets the directory and the three choices with the machine they were on', async () => {
+    await start([], { form: FORM });
+    const p = await r.page({});
+    await p.tap('.wd-row [data-wd-pick="/home/me/projects/listed"]');
+    await chooseAgent(p, 'new', 'worker', 'beta');
+    await chooseHost(p, 'myhost');
+    expect(p.$('.wd-path')).toBeNull();
+    expect(p.$('.wd-picker')?.getAttribute('data-wd-agent')).toBe('gamma');
+    expect(p.$<HTMLInputElement>('#it-new-dir')?.value).toBe('');
+    expect(chosen(p, 'worker')).toBe('The default (alpha) is on another machine');
+  });
+
+  it('keeps open what is open, and what is typed, through everything that redraws the form', async () => {
+    await start([], { form: FORM });
+    const p = await r.page({});
+    const input = p.$<HTMLInputElement>('#it-new-dir')!;
+    input.focus();
+    p.type('#it-new-dir', '/home/me/pro');
+    await p.tap('#it-new-worker');
+    const card = p.$('[data-role="worker"] [data-agent="beta"]')!;
+    const row = p.$('.wd-row')!;
+    card.focus();
+    r.setTopics([{ id: 't9', title: 'x', lastAt: 0, dir: { name: 'new', path: '/home/me/new' } } as TopicInfo]);
+    await r.registry.executeCommand('iterate.refresh');
+    p.type('.it-rest input', 'another name');
+    await settle();
+    expect(document.activeElement).toBe(card);
+    expect(p.$('.wd-row')).toBe(row);
+    expect(p.$('#it-new-dir')).toBe(input);
+    expect(input.value).toBe('/home/me/pro');
   });
 
   it('suggests the directories topics work in, then what is in the folder typed', async () => {
@@ -395,7 +480,7 @@ describe('a new iteration', () => {
     const p = await r.page({});
     p.$('#it-new-dir')!.dispatchEvent(new Event('focus'));
     await settle();
-    expect(p.all('fh-combobox:has(#it-new-dir) option').map((o) => (o as HTMLOptionElement).value)).toEqual(['/home/me/projects/used', '/home/me/projects/listed']);
+    expect(p.all('fh-combobox:has(#it-new-dir) option').map((o) => (o as HTMLOptionElement).value)).toEqual(['/home/me/projects/used', '/home/me/projects/listed', '/home/me/projects/locked']);
   });
 
   it('stays as it was when the daemon refuses, with the reason in sight', async () => {
@@ -611,6 +696,166 @@ describe('an iteration’s two pages', () => {
   });
 });
 
+describe('a page somebody else writes while it is being edited', () => {
+  type Page = Awaited<ReturnType<Rig['page']>>;
+  const EDITORS = [
+    {
+      tab: 'direction',
+      write: (d: IteratePanelDetail, text: string) => (d.direction = { text, version: d.direction.version + 1, at: NOW, by: 'main' }),
+      there: () => r.panel.all.get('abc123')!.direction.text,
+    },
+    {
+      tab: 'status',
+      write: (d: IteratePanelDetail, text: string) => (d.page = { ok: true, text, mtimeMs: 7, size: text.length, sha256: 'f'.repeat(64) }),
+      there: () => (r.panel.all.get('abc123')!.page as { text: string }).text,
+    },
+  ] as const;
+  type Editor = (typeof EDITORS)[number];
+  const boxOf = (e: Editor): string => `textarea[name=${e.tab}]`;
+  const inBox = (p: Page, e: Editor): string => p.$<HTMLTextAreaElement>(boxOf(e))!.value;
+  const conflict = (p: Page): boolean => p.$('[data-it-act="force"]') !== null;
+  const save = (p: Page): Promise<void> => p.tap('[data-it-act="save"]');
+  /** Their version lands, and the page reads the iteration again without being asked. */
+  const theyWrite = async (e: Editor, text: string): Promise<void> => {
+    const { detail } = r.panel;
+    const read = vi.fn(detail);
+    r.panel.detail = read;
+    r.panel.change('abc123', (d) => {
+      e.write(d, text);
+      d.row.round++;
+    });
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+    expect(read).toHaveBeenCalled();
+    r.panel.detail = detail;
+  };
+
+  it.each(EDITORS)('stops the $tab before it goes over theirs, and goes over it when told to', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    p.type(boxOf(e), 'mine');
+    await theyWrite(e, 'theirs');
+    expect(inBox(p, e)).toBe('mine');
+    await save(p);
+    expect([conflict(p), e.there(), inBox(p, e)]).toEqual([true, 'theirs', 'mine']);
+    // Saving again is not a way round the question.
+    await save(p);
+    expect([conflict(p), e.there(), inBox(p, e)]).toEqual([true, 'theirs', 'mine']);
+    await theyWrite(e, 'theirs, later');
+    await p.tap('[data-it-act="force"]');
+    expect([conflict(p), e.there()]).toEqual([false, 'mine']);
+    p.type(boxOf(e), 'mine, and more');
+    await save(p);
+    expect([conflict(p), e.there()]).toEqual([false, 'mine, and more']);
+  });
+
+  it.each(EDITORS)('takes theirs of the $tab when told to, and goes on from there', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    p.type(boxOf(e), 'mine');
+    await theyWrite(e, 'theirs');
+    await save(p);
+    await p.tap('[data-it-act="reload"]');
+    expect([conflict(p), inBox(p, e)]).toEqual([false, 'theirs']);
+    p.type(boxOf(e), 'theirs, corrected');
+    await save(p);
+    expect([conflict(p), e.there()]).toEqual([false, 'theirs, corrected']);
+  });
+
+  it.each(EDITORS)('goes on writing the $tab through a save and after it, without a conflict with itself', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    p.type(boxOf(e), 'one');
+    p.$('[data-it-act="save"]')!.click();
+    p.type(boxOf(e), 'one two');
+    await settle();
+    expect([conflict(p), e.there(), inBox(p, e)]).toEqual([false, 'one', 'one two']);
+    await save(p);
+    p.type(boxOf(e), 'one two three');
+    await save(p);
+    expect([conflict(p), e.there()]).toEqual([false, 'one two three']);
+  });
+
+  it.each(EDITORS)('knows theirs of the $tab from mine when it lands between a save and its answer', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    const { op, writePage } = r.panel;
+    const theirs = (): void => r.panel.change('abc123', (d) => void e.write(d, 'theirs'));
+    r.panel.op = async (id, o) => {
+      await op(id, o);
+      theirs();
+      return { ok: true, detail: structuredClone(r.panel.all.get(id)!) };
+    };
+    r.panel.writePage = async (id, text, expect) => {
+      await writePage(id, text, expect);
+      theirs();
+      return { ok: true, page: structuredClone(r.panel.all.get(id)!.page) };
+    };
+    p.type(boxOf(e), 'one');
+    p.$('[data-it-act="save"]')!.click();
+    p.type(boxOf(e), 'one two');
+    await settle();
+    Object.assign(r.panel, { op, writePage });
+    await save(p);
+    expect([conflict(p), e.there(), inBox(p, e)]).toEqual([true, 'theirs', 'one two']);
+  });
+
+  it.each(EDITORS)('follows the $tab while nothing is typed, and starts from what it followed to', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    await theyWrite(e, 'theirs');
+    expect(inBox(p, e)).toBe('theirs');
+    p.type(boxOf(e), 'theirs, corrected');
+    await save(p);
+    expect([conflict(p), e.there()]).toEqual([false, 'theirs, corrected']);
+  });
+
+  it.each(EDITORS)('is not taken back by a reading of the $tab that a save overtook', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    const { detail } = r.panel;
+    const old = await detail('abc123');
+    let answer!: (d: IteratePanelDetail | undefined) => void;
+    r.panel.detail = () => new Promise((yes) => (answer = yes));
+    p.component.update!({ id: 'abc123', tab: e.tab });
+    await settle();
+    const overtaken = answer;
+    r.panel.detail = detail;
+    p.type(boxOf(e), 'mine');
+    await save(p);
+    overtaken(old);
+    await settle();
+    expect(inBox(p, e)).toBe('mine');
+    p.type(boxOf(e), 'mine, and more');
+    await save(p);
+    expect([conflict(p), e.there()]).toEqual([false, 'mine, and more']);
+  });
+
+  it('counts a status page the agent makes while the first one is being typed', async () => {
+    await start([sampleIteration({ page: { ok: true, text: '', missing: true } })]);
+    const p = await r.page({ id: 'abc123', tab: 'status' });
+    const [, status] = EDITORS;
+    p.type(boxOf(status), 'mine');
+    await theyWrite(status, 'theirs');
+    await save(p);
+    expect([conflict(p), status.there(), inBox(p, status)]).toEqual([true, 'theirs', 'mine']);
+  });
+
+  it('shows the question when starting ran into it from another tab', async () => {
+    await start([sampleIteration({ row: { status: 'draft' } })]);
+    const p = await r.page({ id: 'abc123', tab: 'direction' });
+    const [direction] = EDITORS;
+    p.type(boxOf(direction), 'mine');
+    await theyWrite(direction, 'theirs');
+    await p.tap('[data-tab-id="settings"]');
+    await p.tap('[data-it-act="start"]');
+    expect([conflict(p), direction.there(), r.panel.all.get('abc123')!.row.status]).toEqual([true, 'theirs', 'draft']);
+    await p.tap('[data-it-act="force"]');
+    await p.tap('[data-it-act="start"]');
+    expect([direction.there(), r.panel.all.get('abc123')!.row.status]).toEqual(['mine', 'running']);
+  });
+});
+
 describe('the records and the settings', () => {
   it('lists what was done, newest first, and older ones on request', async () => {
     await start();
@@ -639,5 +884,35 @@ describe('the records and the settings', () => {
     const sent = JSON.parse(r.panel.calls[0]!.slice('edit abc123 '.length)) as IteratePanelEdit;
     expect(sent.settings).toMatchObject({ checks: ['npm test', 'npm run lint'], quotaFloor: 90, setup: '' });
     expect(p.$('.it-noticebar')?.textContent).toContain('Saved.');
+  });
+
+  it('changes a role with the same cards, leaves its model alone when the same agent is chosen again, and cannot move the project', async () => {
+    const follow = { choice: { follow: true as const }, now: { agent: 'alpha' } };
+    const own = { choice: { follow: false as const, agent: 'beta', model: 'small', effort: 'high' }, now: { agent: 'beta' } };
+    await start([sampleIteration({ roles: { main: follow, worker: own, reviewer: follow } })]);
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    expect(p.$('.it-place')?.textContent).toBe('/home/me/projects/sample-app');
+    expect(p.$('.wd-picker')).toBeNull();
+    expect(['main', 'worker', 'reviewer'].map((role) => chosen(p, role))).toEqual(['Follow the default (alpha)', 'beta', 'Follow the default (beta)']);
+    await chooseAgent(p, 'abc123', 'worker', 'beta');
+    expect(p.$<HTMLInputElement>('#it-abc123-worker-model')?.value).toBe('small');
+    expect(p.$<HTMLButtonElement>('[data-it-act="save"]')?.disabled).toBe(true);
+    await chooseAgent(p, 'abc123', 'worker', '');
+    await chooseAgent(p, 'abc123', 'main', 'beta');
+    await p.tap('[data-it-act="save"]');
+    const sent = JSON.parse(r.panel.calls[0]!.slice('edit abc123 '.length)) as IteratePanelEdit;
+    expect(sent.roles).toEqual({ main: { follow: false, agent: 'beta' }, worker: { follow: true }, reviewer: { follow: true } });
+  });
+
+  it('marks the agents of a machine that cannot be reached, and lets them be chosen', async () => {
+    await start([sampleIteration({ row: { project: { host: 'myhost' } } })], {
+      form: { agents: [{ id: 'alpha' }, { id: 'gamma', host: 'myhost' }] },
+      offline: [{ name: 'myhost', since: NOW }],
+    });
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    await p.tap('#it-abc123-main');
+    expect(p.$('.launch-group.off .launch-host')?.textContent).toContain('offline since');
+    await p.tap('[data-role="main"] [data-agent="gamma"]');
+    expect(chosen(p, 'main')).toBe('gamma');
   });
 });

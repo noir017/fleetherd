@@ -1,47 +1,12 @@
 import type { SubagentEnd } from '../../../../../../types.js';
+import type { LaunchGroup, OfflineMachine } from '../../../components/agentpicker/types.js';
+import type { WorkdirScreen } from '../../../components/workdirpicker/types.js';
+
+export type { LaunchGroup, OfflineMachine, WorkdirScreen };
 
 export interface ButtonSpec {
   readonly id: string;
   readonly label?: string | null;
-}
-
-export interface WorkdirCrumb {
-  readonly name: string;
-  readonly path: string;
-  readonly buttonId: string;
-}
-
-export interface WorkdirEntry {
-  readonly name: string;
-  readonly path: string;
-  readonly enterId: string;
-  readonly pickId: string;
-  readonly current?: boolean;
-  readonly root?: boolean;
-}
-
-export interface WorkdirCurrent {
-  readonly path: string;
-  readonly buttonId: string;
-  readonly current?: boolean;
-  readonly root?: boolean;
-}
-
-export interface WorkdirScreen {
-  readonly agentId: string;
-  readonly host?: string;
-  readonly root?: string;
-  readonly current?: string;
-  readonly browsing: string;
-  readonly breadcrumbs?: readonly WorkdirCrumb[];
-  readonly parent?: { readonly path: string; readonly buttonId: string } | null;
-  readonly home?: { readonly path: string; readonly buttonId: string } | null;
-  readonly refreshId?: string;
-  readonly selectCurrent: WorkdirCurrent;
-  readonly entries?: readonly WorkdirEntry[];
-  readonly error?: string;
-  readonly truncated: number;
-  readonly order?: 'frecency';
 }
 
 /** protocol.ts WebMessage.ask — mirrors src/types.ts AskCard. */
@@ -130,28 +95,11 @@ export interface TranscriptMessage {
   readonly _text?: string;
 }
 
-export interface LaunchAgent {
-  readonly id: string;
-  readonly harness: string;
-  readonly kind: string;
-  readonly model?: string;
-}
-
-export interface LaunchGroup {
-  readonly name: string;
-  readonly agents: readonly LaunchAgent[];
-}
-
 export interface LaunchChoice {
   readonly current: string;
   readonly agentChosen?: boolean;
   readonly cwdChosen?: boolean;
   readonly groups: readonly LaunchGroup[];
-}
-
-export interface OfflineMachine {
-  readonly name: string;
-  readonly since: number;
 }
 
 export interface TranscriptTopicLike {

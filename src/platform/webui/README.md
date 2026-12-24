@@ -64,7 +64,7 @@ naming it, and they are all of them:
 | `client/main.ts` | Typed client entrypoint wiring `WorkbenchShell`, `ContributionRegistry`, `PluginManager`, all 15 built-in plugins, SSE stream, cache, and reads, bundled into `dist/webui-assets/app-<hash>.js` — see below |
 | `client/base/` | Typed foundation primitives: `lifecycle.ts` (`DisposableStore`, `MutableDisposable`), `event.ts` (`Emitter`), `html.ts` (`lit-html` re-exports + `escapeHtml`), `dom.ts` (disposable listeners, focus/class/attr/ResizeObserver helpers) |
 | `client/services/` | Typed client services: `boot.ts`, `storage.ts`, `store.ts`, `commands.ts`, `keybindings.ts`, `overlays.ts` (LIFO Esc stack), `api.ts` (`post`/`text`/`wait`/`sendLimit`), `stream.ts` (SSE lifecycle, backoff, parking, watchdog, `applyTopicRows`), `cache.ts` (two-layer memory + IndexedDB transcript cache wrapping `CACHE_CORE`), `reads.ts` (unread watermarks, `aa_reads` persistence/merging, `markAllRead`, `reportSeen`) |
-| `client/components/` | Reusable accessible `lit-html` + `--fh-*` workbench UI component library (only imports `base/`, `services/`, `i18n/`): `list/` (grouped list, keyboard nav, row `⋯` menu, empty state, multi-select), `filterbar/` (search, pinned/panel chips, sort, persistence, i18n), `actionbar/`, `tabs/` (permanent tab strip + `nav`/`value` segmented control), `menu/` (fixed viewport-clamped context menu + `OverlayManager`), `dropdown/` (`<fh-dropdown>` and `<fh-combobox>`, see [Dropdowns](#dropdowns)), `dialog/` (focus-trapped modal & async confirm dialog), `sheet/` (mobile bottom action sheet), `quickpick/` (live fuzzy filter & grouped picker), `form/` (field rows, text input, switch, select, value segmented, grouped list, radio group), `tree/` (collapsible keyboard-navigable tree), `badge/` (capsule badge, harness/status tag, pulsing status dot), `notice/` (`Notice` & `EmptyState`), `splitter/` (pointer/keyboard resize handle), `indexbar/` (A–Z jump column beside a grouped list — click, drag or arrow keys; hides while its list does not scroll; `indexKeyOf` files Han labels under their pinyin initial through the `zh` collator's CLDR index boundaries, and `compareIndexLabels` orders a list to match), and barrel `index.ts` |
+| `client/components/` | Reusable accessible `lit-html` + `--fh-*` workbench UI component library (only imports `base/`, `services/`, `i18n/`): `list/` (grouped list, keyboard nav, row `⋯` menu, empty state, multi-select), `filterbar/` (search, pinned/panel chips, sort, persistence, i18n), `actionbar/`, `tabs/` (permanent tab strip + `nav`/`value` segmented control), `menu/` (fixed viewport-clamped context menu + `OverlayManager`), `dropdown/` (`<fh-dropdown>` and `<fh-combobox>`, see [Dropdowns](#dropdowns)), `dialog/` (focus-trapped modal & async confirm dialog), `sheet/` (mobile bottom action sheet), `quickpick/` (live fuzzy filter & grouped picker), `form/` (field rows, text input, switch, select, value segmented, grouped list, radio group), `tree/` (collapsible keyboard-navigable tree), `badge/` (capsule badge, harness/status tag, pulsing status dot), `notice/` (`Notice` & `EmptyState`), `splitter/` (pointer/keyboard resize handle), `agentpicker/` and `workdirpicker/` (the agent cards and the folder browser, see [Choosing an agent or a folder](#choosing-an-agent-or-a-folder)), `indexbar/` (A–Z jump column beside a grouped list — click, drag or arrow keys; hides while its list does not scroll; `indexKeyOf` files Han labels under their pinyin initial through the `zh` collator's CLDR index boundaries, and `compareIndexLabels` orders a list to match), and barrel `index.ts` |
 | `client/workbench/contracts.ts` | Frozen `DockEngine`, `PanelComponent`, `PanelRef`, and `LayoutState` (v1) contracts |
 | `client/workbench/dock/` | Dynamic & static dock engines: `splitview.ts` (pure 1D size math + pointer-drag `SplitView`), `gridview.ts` (binary row/column editor group tree + split/merge/normalize), `group.ts` (`EditorGroup` with single-tab titlebar / multi-tab strip — kept with its ☰ when the group is empty under `alwaysShowTabs`, a phone's only way back to the list — reorder, dirty dot, and one `.wb-group-end` box after the tabs holding the active panel's `PanelRef.setActions` buttons and then the `renderHeaderEnd` hook's. The topic editor puts its tools there, and workbench.css hides its own title row inside an editor group unless the shell is `is-single-topic`, where the strip is the thing hidden), `dnd.ts` (pointer-event `DockDndController` with ghost, drop zones, Esc cancel, `allowSplit`), `serialize.ts` (`LayoutState` v2 validation, the v1 → v2 migration that drops views parked in side parts so each reopens where its contribution now says, missing-component pruning, `aa_layout` persistence), `engine.ts` (`DynamicDockEngine` implementing `DockEngine` + `onDidActiveTopicChange`), `layout-commands.ts` (17 layout commands, shortcuts, and `buildMoveViewMenuItems`), and `static.ts` (legacy P1 static engine) |
 | `client/workbench/parts/` | Workbench layout parts: `activity-bar.ts` (52px nav rail with SVG icons & badges; `side: 'secondary'` mirrors it at the right edge, `accepts` picks which registered items it shows, `is-open` marks an item whose view is showing in the bottom panel), `sidebar-part.ts` (both side bars: title, actions, `⋯`, ×, and a tab strip only when a panel no activity reaches is there), `secondary-part.ts` (`SidebarPart` at `position: 'secondary'`), `panel-part.ts` (resizable bottom panel; each with header `⋯` move-view menu trigger and tab context menu), and `status-bar.ts` (22px left/right aligned status bar) |
@@ -93,7 +93,7 @@ naming it, and they are all of them:
 | `client/features/palette/` | Built-in `palette` plugin (`plugin.ts`, `format.ts`, `keybindings-dialog.ts`): `Mod+K` topic quick-open, `Mod+Shift+P` command palette, and `Mod+/` keyboard shortcuts overview |
 | `client/plugins/lazy-extras.ts` | On-demand ESM loader (`workbench-extras-<hash>.js`) and lightweight shells for lower-frequency built-in plugins (`history`, `schedules`, `iterate`, `reviews`, `skills`, `settings`, `changes`, `files`, `reader`, `palette`) to keep `app-*.js` gzip under 160 KiB |
 | `client/i18n/` | `t()`, locale detection and `applyDomI18n` (`index.ts`). `en.ts` / `zh-CN.ts` hold the strings `app-*.js` itself shows; `en-extras.ts` / `zh-CN-extras.ts` the ones only the extras chunk shows. `app-*.js` is built with the extras pair emptied (`scripts/webui-client.mjs`) and receives them from the chunk when it loads (`extrasMessages` → `extendMessages`, which `ctx.i18n` falls back to). A new string goes in `en-extras.ts` unless something in `app-*.js` names it; `page.test.ts` fails when the page script names an extras key, and `test/e2e/webui/i18n-extras.spec.ts` opens every lazily loaded view in both locales looking for a bare key |
-| `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (default VS Code Dark Modern / Light Modern `--fh-*` semantic tokens and legacy aliases), 19 modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `reviews`, `git`, `history`, `skills`, `transcript`, `settings`, `composer`, `overlays`, `status`, `files`, `iterate`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
+| `client/styles/main.css` | Stylesheet entrypoint importing `tokens.css` (default VS Code Dark Modern / Light Modern `--fh-*` semantic tokens and legacy aliases), modular CSS files (`components`, `base`, `layout`, `topics`, `terminal`, `schedules`, `reviews`, `git`, `history`, `skills`, `transcript`, `pickers`, `settings`, `composer`, `overlays`, `status`, `files`, `iterate`, `responsive`, `workbench`), and `workbench-theme.css` (global §4.2 control/shape/typography/scrollbar rules) in cascade order, bundled into `dist/webui-assets/style-<hash>.css` |
 | `manifest.ts` | The web app manifest and the icon, as strings, for the same reason `page.ts` is a module |
 | `icons.ts` | The page's icons, hand-drawn inline SVG, and which emoji each one replaces — see [Icons](#icons) |
 | `webpush.ts` | Web Push, server half: the VAPID key, the subscribed devices, RFC 8291 encryption, the endpoint allowlist |
@@ -1510,7 +1510,9 @@ for the three agents chosen on the page, so none of these is reachable from a re
 every body is a `.strict()` schema with its limits in `protocol.ts`. The one file the page writes is
 the status page, at a path the daemon names and with the version the page read (invariant 9); a
 direction carries its version the same way, and a delete the list of jobs the person was shown. Each
-of the three answers 409 when that is no longer what is there.
+of the three answers 409 when that is no longer what is there. The version is the one the text in the
+box started from (`editor.ts` `Draft.base`), not the one read last: the page reads the iteration again
+while somebody types.
 
 **Proof is written by an agent.** `GET /api/iterate/evidence` serves pictures and `mp4`/`webm` as
 themselves, by the closed lists of `file-kinds.ts`, with `nosniff` and a `sandbox` CSP; everything
@@ -1698,6 +1700,27 @@ extend that window's `HTMLElement`. The page's bundle does it on load. Under Vit
 registers them in each jsdom file's window, and a test that makes a `new JSDOM()` of its own calls
 `defineDropdownElements(dom.window)` — without it the elements stay unknown tags and `value` is a
 plain property.
+
+## Choosing an agent or a folder
+
+The agent cards (`client/components/agentpicker/`) and the folder browser
+(`client/components/workdirpicker/`) are drawn, pressed and styled (`styles/pickers.css`) by the same
+code wherever an agent or a folder is chosen. A picker is markup made from a string, so what a press
+means is read off `data-*` attributes by `handleAgentPickerClick` and `handleWorkdirPickerClick`, and
+each place says what to do about it:
+
+- **a new topic's launcher** and a `/cd` message (`topic/transcript/`: `banners.ts`, `markup.ts`,
+  `events.ts`): the head, the folding and the loading are the topic's own, because its choices go to the
+  daemon at once and its folders come from the launcher cache;
+- **a form's field** (`createAgentField`, `createWorkdirField`; so far an iteration's form,
+  `iterate/form.ts`): one line with what is chosen, which opens into the picker and closes on a choice.
+  The field owns its element. The form is drawn again on every keystroke and tick and only puts that
+  element back where it is, so an open list keeps its scroll, its filter and the focus; a field redraws
+  itself only when its own markup differs, and then gives the focus to what took the place of the button
+  that had it. It has no **New folder**: a project is a repository that is there already.
+
+A form takes its cards from its own answer (`IteratePanelForm.groups`, made by `agentCatalog` like the
+launcher's), not from the launcher cache, which holds none when there is a single agent.
 
 ## Built for a bad connection
 

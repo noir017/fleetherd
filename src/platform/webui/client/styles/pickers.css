@@ -1,0 +1,180 @@
+/* The agent cards and the folder browser (components/agentpicker, components/workdirpicker): a new
+   topic's launcher, a `/cd` message, and a form's field under .fh-pick. Right after transcript.css,
+   which it was cut out of: the order is the cascade the launcher was drawn with. */
+/* ── Agent cards ─────────────────────────────────────────────────────────── */
+.launch-group+.launch-group{margin-top:20px}
+/* The machine, as a rule with its name on it: the heading groups the cards without boxing them. */
+.launch-host{display:flex;align-items:center;gap:10px;margin:0 2px 9px;font-size:var(--fh-fs-xs);font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--dim)}
+.launch-host::after{content:'';flex:1;border-top:1px solid var(--line)}
+.launch-host .n{font-weight:400;color:var(--fg-faint);letter-spacing:0}
+.launch-host .off{display:inline-flex;align-items:center;gap:4px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--offline)}
+.launch-host .off .ic{width:11px;height:11px}
+/* Dimmed, not disabled: the machine may be back before anyone writes, and the choice is kept. */
+.launch-group.off .agent-card{opacity:.55}
+.launch-group.off .agent-card:hover,.launch-group.off .agent-card:focus-visible{opacity:.85}
+.launch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px}
+.agent-card{display:flex;flex-direction:column;align-items:stretch;gap:3px;min-width:0;min-height:68px;padding:11px 13px 10px;background:var(--surface);border:1px solid var(--line);border-radius:8px;text-align:left;line-height:1.3;transition:background .12s,border-color .12s,transform .12s}
+.agent-card:hover{background:var(--surface-pop);border-color:var(--line-3);transform:translateY(-1px)}
+.agent-card:active{transform:none;background:var(--surface-tag)}
+.agent-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.agent-card.def{background:var(--own);border-color:var(--own-edge)}
+.agent-card.def:hover{background:var(--own-hover);border-color:var(--own-hover-edge)}
+.ac-top{display:flex;align-items:center;gap:8px}
+.ac-id{flex:1;min-width:0;font-size:var(--fh-fs-body);font-weight:600;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ac-tag{flex:none;font-size:var(--fh-fs-2xs);line-height:1;padding:3px 6px;border-radius:9px;color:var(--accent-tag);background:var(--accent-tint-1);border:1px solid var(--accent-border-1)}
+.ac-kind{display:flex;align-items:center;gap:6px;font-size:var(--fh-fs-sm);color:var(--fg-kind);overflow:hidden;white-space:nowrap}
+.ac-kind span{overflow:hidden;text-overflow:ellipsis}
+/* The UI face rather than monospace, and 720px for the launcher rather than less: measured in
+   Chromium, "deepseek-v4.1-flash-free" is 159px in 11px monospace and 143px here, and a desktop card
+   at four to a row leaves 148px for it. A longer name still ends in an ellipsis, whole on hover. */
+.ac-model{font-size:var(--fh-fs-xs);color:var(--fg-model);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ── Folder browser ──────────────────────────────────────────────────────── */
+/* Interactive directory browser for `/cd` and post-`/agent` placement (`WorkdirScreen`). */
+.wd-picker,.agent-picker{margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden;font-size:var(--fh-fs-ui)}
+.wd-head,.ap-head{padding:11px 14px 9px;border-bottom:1px solid var(--line)}
+.wd-picker.folded .wd-head,.agent-picker.folded .ap-head{border-bottom:0}
+.wd-title-row,.ap-title-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.wd-title,.ap-title{display:inline-flex;align-items:center;gap:7px;font-size:var(--fh-fs-ui);font-weight:600;color:var(--fg)}
+.wd-title .ic,.ap-title .ic{width:15px;height:15px;color:var(--accent)}
+.wd-head-right,.ap-head-right{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+.wd-badges{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.wd-meta,.ap-meta{padding:1px 7px;border:1px solid var(--line);border-radius:9px;font-size:var(--fh-fs-xs);color:var(--dim);background:var(--field)}
+.wd-hint,.ap-hint{margin-top:3px;font-size:var(--fh-fs-sm);color:var(--dim)}
+.wd-selected{margin-top:4px}
+.wd-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--field);flex-wrap:wrap}
+.wd-acts{display:inline-flex;align-items:center;gap:5px;flex:none}
+.wd-act,.ap-act{display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);font-size:var(--fh-fs-sm);line-height:1.3;cursor:pointer;transition:background .12s,border-color .12s}
+.wd-act .ic,.ap-act .ic{width:13px;height:13px}
+.wd-act.wd-refresh,.ap-act{padding:4px 7px;justify-content:center}
+.wd-act.wd-mkdir-toggle{padding:4px 7px;justify-content:center}
+.wd-act:hover:not(:disabled),.ap-act:hover:not(:disabled){background:var(--hover-1);border-color:var(--own-edge)}
+.wd-act:disabled,.ap-act:disabled{opacity:.45;cursor:default}
+.ap-act.busy .ic{animation:sa-spin .8s linear infinite}
+.agent-picker .launch-agents{padding:12px 14px 14px}
+.ap-meta{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-mkdir{padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.wd-mkdir-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wd-mkdir-ic{display:inline-flex;color:var(--accent);flex:none}
+.wd-mkdir-ic .ic{width:14px;height:14px}
+.wd-mkdir-input{flex:1 1 140px;min-width:120px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--field);color:var(--fg);font:inherit;font-size:var(--fh-fs-sm);outline:none}
+.wd-mkdir-input:focus{border-color:var(--own-edge)}
+.wd-mkdir-submit{border-color:var(--own-edge);background:var(--own);color:var(--fg-own)}
+.wd-mkdir-err{margin-top:6px;color:var(--err);font-size:var(--fh-fs-sm)}
+.wd-crumbs{display:flex;align-items:center;gap:2px;flex:1 1 120px;min-width:120px;max-width:100%;overflow-x:auto;scrollbar-width:thin;font-family:var(--mono);font-size:var(--fh-fs-sm);padding:2px 0}
+.wd-crumb{flex:none;padding:2px 6px;border:none;border-radius:5px;background:transparent;color:var(--dim);font:inherit;cursor:pointer;white-space:nowrap}
+.wd-crumb:hover:not(:disabled){color:var(--fg);background:var(--hover-1)}
+.wd-crumb.cur{color:var(--fg);font-weight:600;cursor:default}
+.wd-sep{color:var(--fg-faint);user-select:none;flex:none}
+.wd-pick-bar{margin-left:auto}
+.wd-err{padding:8px 14px;border-bottom:1px solid var(--line);color:var(--err);font-size:var(--fh-fs-sm);background:var(--panel)}
+.wd-path{font-family:var(--mono);font-size:var(--fh-fs-sm);color:var(--fg-muted);overflow-wrap:anywhere;background:none;border:none;padding:0}
+.wd-filter{display:flex;align-items:center;gap:7px;padding:7px 12px;border-bottom:1px solid var(--line)}
+.wd-filter .ic{width:13px;height:13px;color:var(--dim);flex:none}
+.wd-q{flex:1;min-width:0;border:none;background:transparent;color:var(--fg);font:inherit;font-size:var(--fh-fs-sm);outline:none}
+.wd-list{max-height:320px;overflow-y:auto;padding:6px}
+.wd-list-wrap{display:flex}
+.wd-list-wrap>.wd-list{flex:1;min-width:0}
+/* The list sets the height; the bar's own column of keys must not stretch it past max-height. */
+.wd-list-wrap>.fh-indexbar{contain:size}
+.wd-row{display:flex;align-items:center;gap:6px;padding:2px;border-radius:7px}
+.wd-row:hover{background:var(--hover-1)}
+.wd-row.on{background:var(--own)}
+.wd-open{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:6px 8px;border:none;border-radius:6px;background:transparent;color:var(--fg);font:inherit;text-align:left;cursor:pointer}
+.wd-ic{display:inline-flex;color:var(--dim);flex:none}
+.wd-ic .ic{width:15px;height:15px}
+.wd-row.on .wd-ic{color:var(--accent)}
+.wd-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-go{display:inline-flex;color:var(--fg-faint);flex:none}
+.wd-go .ic{width:13px;height:13px}
+.wd-open:hover .wd-go{color:var(--fg)}
+.wd-tag{flex:none;padding:0 6px;border:1px solid var(--line);border-radius:8px;font-size:var(--fh-fs-2xs);line-height:1.6;color:var(--dim)}
+.wd-tag.on{border-color:var(--own-edge);color:var(--accent)}
+.wd-choose{display:inline-flex;align-items:center;gap:4px;flex:none;padding:4px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg-muted);font-size:var(--fh-fs-sm);cursor:pointer;transition:background .12s,border-color .12s,color .12s}
+.wd-choose .ic{width:12px;height:12px}
+.wd-choose:hover:not(:disabled),.wd-choose.on{border-color:var(--own-edge);background:var(--own);color:var(--fg-own)}
+.wd-empty{padding:18px 14px;text-align:center;color:var(--dim);font-size:var(--fh-fs-sm)}
+.wd-more{padding:6px 14px 9px;border-top:1px solid var(--line);font-size:var(--fh-fs-xs);color:var(--dim)}
+.wd-picker button.busy{opacity:.85;border-color:var(--own-edge);background:var(--own)}
+@media(hover:none){.wd-act{padding:6px 10px}.wd-open{padding:9px 8px}.wd-choose{padding:7px 10px}}
+@media(hover:none){.wd-act{padding:6px 10px}.wd-act.wd-refresh,.wd-act.wd-mkdir-toggle{padding:6px 8px}.wd-open{padding:9px 8px}.wd-choose{padding:7px 10px}}
+
+/* ── In the workbench ────────────────────────────────────────────────────── */
+:is(.wb-topic-editor,.fh-pick) .launch-choice{display:inline-flex}
+:is(.wb-topic-editor,.fh-pick) .launch-choice-change{margin-left:auto;flex:none;padding:3px 9px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-ctrl);background:var(--fh-btn2);color:var(--fh-fg);font-size:var(--fh-fs-xs);font-weight:500;line-height:1.4;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+:is(.wb-topic-editor,.fh-pick) .launch-choice-change:hover{background:var(--fh-hover);border-color:var(--fh-accent);color:var(--fh-fg-hi)}
+:is(.wb-topic-editor,.fh-pick) .launch-choice-change:focus-visible{outline:2px solid var(--fh-accent);outline-offset:1px}
+:is(.wb-topic-editor .launch-wd,.fh-pick).loading{opacity:.65;pointer-events:none}
+:is(.wb-topic-editor,.fh-pick) .launch-host{margin:20px 2px 8px;letter-spacing:.05em}
+:is(.wb-topic-editor,.fh-pick) .launch-group:first-of-type .launch-host{margin-top:0}
+:is(.wb-topic-editor,.fh-pick) .launch-host::after{display:none}
+:is(.wb-topic-editor,.fh-pick) .launch-grid{grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+:is(.wb-topic-editor,.fh-pick) .agent-card{min-height:auto;padding:9px 12px;background:var(--fh-card);border:1px solid var(--fh-line);border-radius:var(--fh-radius-card)}
+:is(.wb-topic-editor,.fh-pick) .agent-card:hover{background:var(--fh-hover);border-color:var(--fh-line);transform:none}
+:is(.wb-topic-editor,.fh-pick) .agent-card.def{background:var(--fh-sel);border-color:var(--fh-accent)}
+:is(.wb-topic-editor,.fh-pick) .ac-id{font-size:var(--fh-fs-ui);color:var(--fh-fg-hi)}
+:is(.wb-topic-editor,.fh-pick) .ac-tag{font-size:var(--fh-fs-2xs);padding:1px 6px;border-radius:var(--fh-radius-ctrl);border:1px solid var(--fh-input-line);background:transparent;color:var(--fh-fg-dim)}
+:is(.wb-topic-editor,.fh-pick) .ac-hc{flex:none;display:inline-block;font-size:var(--fh-fs-2xs);line-height:1.45;padding:0 5px;border-radius:var(--fh-radius-ctrl);background:var(--fh-btn2);color:var(--fh-fg-hi)}
+:is(.wb-topic-editor,.fh-pick) .ac-hc.h-claude{background:var(--fh-hc-claude-bg);color:var(--fh-hc-claude)}
+:is(.wb-topic-editor,.fh-pick) .ac-hc.h-codex{background:var(--fh-hc-codex-bg);color:var(--fh-hc-codex)}
+:is(.wb-topic-editor,.fh-pick) .ac-hc.h-opencode{background:var(--fh-hc-opencode-bg);color:var(--fh-hc-opencode)}
+:is(.wb-topic-editor,.fh-pick) .ac-hc.h-agy{background:var(--fh-hc-agy-bg);color:var(--fh-hc-agy)}
+:is(.wb-topic-editor,.fh-pick) .ac-hc.h-gemini{background:var(--fh-hc-gemini-bg);color:var(--fh-hc-gemini)}
+:is(.wb-topic-editor,.fh-pick) .ac-hc.h-dsh{background:var(--fh-hc-dsh-bg);color:var(--fh-hc-dsh)}
+:is(.wb-topic-editor,.fh-pick) .ac-check{display:none}
+:is(.wb-topic-editor,.fh-pick) .ac-kind{font-size:var(--fh-fs-sm);color:var(--fh-fg-dim);gap:0}
+:is(.wb-topic-editor,.fh-pick) .ac-k,
+:is(.wb-topic-editor,.fh-pick) .ac-sep{flex:none}
+:is(.wb-topic-editor,.fh-pick) .ac-model{font-size:var(--fh-fs-sm);color:var(--fh-fg-dim)}
+:is(.wb-topic-editor,.fh-pick) .launch-host .off{color:var(--fh-err)}
+:is(.wb-topic-editor,.fh-pick) .launch-group.off .agent-card{opacity:.5}
+
+:is(.wb-topic-editor,.fh-pick) .wd-picker,:is(.wb-topic-editor,.fh-pick) .agent-picker{border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
+:is(.wb-topic-editor,.fh-pick) .wd-head,:is(.wb-topic-editor,.fh-pick) .ap-head{background:var(--fh-bg-side)}
+:is(.wb-topic-editor,.fh-pick) .wd-bar{background:var(--fh-bg-widget)}
+:is(.wb-topic-editor,.fh-pick) .wd-choose{border-radius:var(--fh-radius-ctrl);background:var(--fh-btn2);border-color:var(--fh-input-line);color:var(--fh-fg)}
+:is(.wb-topic-editor,.fh-pick) .wd-choose:hover:not(:disabled),
+:is(.wb-topic-editor,.fh-pick) .wd-choose.on{border-color:var(--fh-accent);background:var(--fh-sel);color:var(--fh-fg-hi)}
+
+/* ── As a form's field ──────────────────────────────────────────────────── */
+.fh-pick :is(.agent-picker,.wd-picker){margin-top:0}
+.fh-pick :is(.ap-head,.wd-head){padding:5px 6px 5px 10px;cursor:pointer}
+.fh-pick :is(.ap-title-row,.wd-title-row){flex-wrap:nowrap;min-height:24px}
+.fh-pick :is(.ap-title,.wd-title){flex:1;min-width:0;font-weight:400;color:var(--fh-fg-hi)}
+.fh-pick :is(.ap-title,.wd-title)>:is(.ic,.ac-hc){flex:none}
+.fh-pick .wd-title .wd-path{color:inherit}
+.fh-pick .ap-chosen{min-width:0;overflow-wrap:anywhere}
+.fh-pick .ap-chosen.is-missing{color:var(--fh-warn)}
+.fh-pick .ap-none{margin-bottom:12px}
+.fh-pick .ap-none .agent-card{grid-column:1/-1}
+.fh-pick .ap-none .ac-id{white-space:normal}
+.fh-pick .agent-card:disabled{opacity:.6;cursor:not-allowed}
+
+@media (max-width: 640px) {
+  /* Chips that wrap, one line each: a card per row made eighteen agents a list a screen and a half
+     long. The harness is the dot's colour (no dot for custom), who answers is the line above, so
+     the kind and the default tag go; the model stays, dim beside the id. */
+  :is(.wb-topic-editor,.fh-pick) .launch-grid{display:flex;flex-wrap:wrap;gap:8px}
+  :is(.wb-topic-editor,.fh-pick) .agent-card{flex:0 1 auto;max-width:100%;flex-direction:row;align-items:center;gap:6px;min-height:36px;padding:6px 12px}
+  :is(.wb-topic-editor,.fh-pick) .ac-top,
+  :is(.wb-topic-editor,.fh-pick) .ac-kind{display:contents}
+  :is(.wb-topic-editor,.fh-pick) .ac-k,
+  :is(.wb-topic-editor,.fh-pick) .ac-sep,
+  :is(.wb-topic-editor,.fh-pick) .ac-tag{display:none}
+  :is(.wb-topic-editor,.fh-pick) .ac-id{flex:0 1 auto;font-size:var(--fh-fs-ui)}
+  /* Three classes so it outlasts .ac-hc.h-<harness>'s badge colours above; currentColor is the harness's. */
+  :is(.wb-topic-editor,.fh-pick) .agent-card .ac-hc{width:8px;height:8px;padding:0;border-radius:50%;font-size:0;background:currentColor}
+  :is(.wb-topic-editor,.fh-pick) .ac-model{flex:0 1 auto;min-width:0;max-width:160px;font-size:var(--fh-fs-xs)}
+  :is(.wb-topic-editor,.fh-pick) .ac-check{display:inline-flex;order:1;color:var(--fh-link);flex:none}
+  :is(.wb-topic-editor,.fh-pick) .ac-check svg{width:16px;height:16px}
+  :is(.wb-topic-editor,.fh-pick) .agent-picker .launch-agents{padding:10px 10px 12px}
+  :is(.wb-topic-editor,.fh-pick) .launch-choice-change{min-height:30px;padding:4px 11px;font-size:var(--fh-fs-sm)}
+  :is(.wb-topic-editor,.fh-pick) .wd-picker .wd-bar{gap:6px;padding:8px 10px}
+  :is(.wb-topic-editor,.fh-pick) .wd-picker .wd-crumbs{order:3;flex:1 0 100%;min-width:0}
+  :is(.wb-topic-editor,.fh-pick) .wd-picker .wd-pick-bar{margin-left:auto}
+  :is(.wb-topic-editor,.fh-pick) .wd-picker .wd-list{max-height:260px}
+  .fh-pick :is(.ap-head,.wd-head){padding:6px 8px 6px 10px}
+  .fh-pick :is(.ap-title-row,.wd-title-row){min-height:32px}
+  /* All four buttons on one line at 390px, inside the form's own card. */
+  .fh-pick .wd-act{padding:6px 7px}
+}

@@ -130,6 +130,7 @@ const IterationSchema = z
       .optional(),
     direction: z.object({ text: z.string(), version: z.number().int(), at: z.number(), by: z.enum(['person', 'main']) }).strict(),
     page: z.object({ text: z.string(), at: z.number() }).strict().optional(),
+    pageSeen: z.string().optional(),
     round: z
       .object({
         n: z.number().int(),
@@ -141,6 +142,7 @@ const IterationSchema = z
             z.object({ kind: z.literal('ask') }).strict(),
           ])
           .optional(),
+        paged: z.number().optional(),
       })
       .strict(),
     phase: z.enum(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest']),
@@ -152,7 +154,7 @@ const IterationSchema = z
       .object({ until: z.number(), why: z.enum(['none', 'trouble', 'fruitless', 'quiet']), at: z.number(), full: z.literal(true).optional() })
       .strict()
       .optional(),
-    clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean() }).strict().optional(),
+    clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean(), note: z.string().optional() }).strict().optional(),
     item: ItemSchema.optional(),
     told: z.string().optional(),
     shelf: z.array(ItemSchema),

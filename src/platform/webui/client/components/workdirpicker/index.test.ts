@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { filterWorkdirPicker } from './events.js';
-import { workdirPickerHtml } from './markup.js';
-import type { TranscriptIcons, WorkdirScreen } from './types.js';
-import { mountWorkdirIndexes, syncWorkdirIndex, unmountWorkdirIndexes } from './workdir-index.js';
+import type { IconSet } from '../shared.js';
+import { filterWorkdirPicker, mountWorkdirIndexes, syncWorkdirIndex, unmountWorkdirIndexes, workdirPickerHtml, type WorkdirScreen } from './index.js';
 
-const ICONS: TranscriptIcons = { icon: {}, mark: {}, reaction: {} };
+const ICONS: IconSet = { icon: {} };
 
 function screen(names: readonly string[]): WorkdirScreen {
   return {

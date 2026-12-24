@@ -1,6 +1,7 @@
-import { createHash, randomInt } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { agentCatalog, agentGroups } from '../core/agent-menu.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import {
@@ -38,7 +39,6 @@ import { WorkspaceConflictError } from './workspace.js';
 
 /** The page's side of the iterations: what it draws, and what a person does there. */
 
-const PAGE_BYTES = 64 * 1024;
 const RECORDS_PAGE = 50;
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -74,8 +74,10 @@ export function buildIteratePanel(service: IterateService, platform: string): It
     form: () => {
       const { config } = service.deps;
       const fallback = config.routing.default;
+      const agents = config.agents.filter((a) => !a.private);
       return {
-        agents: config.agents.filter((a) => !a.private).map((a) => ({ id: a.id, ...(a.host ? { host: a.host } : {}), ...(asksPerson(a.permissions) ? { asks: true as const } : {}) })),
+        groups: agentCatalog(agentGroups(agents), fallback).groups,
+        agents: agents.map((a) => ({ id: a.id, ...(a.host ? { host: a.host } : {}), ...(asksPerson(a.permissions) ? { asks: true as const } : {}) })),
         defaults: {
           main: config.iterate?.main ?? { agent: fallback },
           worker: config.iterate?.worker ?? { agent: fallback },
@@ -180,19 +182,11 @@ async function detailOf(service: IterateService, it: Iteration): Promise<Iterate
 async function readPage(service: IterateService, it: Iteration): Promise<IteratePanelPage> {
   const last = it.page ? { text: it.page.text, at: it.page.at } : {};
   if (service.offline(it)) return { ok: false, error: tIterate(localeOf(service.deps.config), 'err.machine', { host: it.project.host }), ...last };
-  const file = path.posix.join(it.home, 'status.md');
   try {
-    const ws = service.workspaceAt(it, it.home);
-    const st = await ws.stat(file);
-    if (!st.exists) return { ok: true, text: '', missing: true };
-    const bytes = await ws.readFile(file, PAGE_BYTES);
-    return {
-      ok: true,
-      text: bytes.toString('utf8'),
-      ...(st.mtimeMs !== undefined ? { mtimeMs: st.mtimeMs } : {}),
-      ...(st.size !== undefined ? { size: st.size } : {}),
-      sha256: createHash('sha256').update(bytes).digest('hex'),
-    };
+    const { text, version, cut } = await service.copiesOf(it).statusPage();
+    // Saved from there, a part of it would replace the whole.
+    if (cut) return { ok: false, error: `status.md is longer than the ${text.length} characters that can be read of it`, ...last };
+    return { ok: true, text, ...version };
   } catch (e) {
     return { ok: false, error: scrub(message(e)), ...last };
   }
@@ -206,8 +200,7 @@ type SayErr = (key: IterateMessageKey, params?: Record<string, string | number>)
 async function writePage(service: IterateService, it: Iteration, text: string, expect: FilesPanelExpect, say: SayErr): Promise<IteratePanelPageResult> {
   if (service.offline(it)) return { ok: false, error: say('err.machine', { host: it.project.host }) };
   try {
-    await service.copiesOf(it).makeHome();
-    await service.workspaceAt(it, it.home).writeFile(path.posix.join(it.home, 'status.md'), Buffer.from(text, 'utf8'), expect);
+    await service.copiesOf(it).writeStatusPage(text, expect);
   } catch (e) {
     if (e instanceof WorkspaceConflictError) return { ok: false, error: say('err.stale'), conflict: true };
     return { ok: false, error: scrub(message(e)) };

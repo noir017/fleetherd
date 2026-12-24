@@ -17,6 +17,7 @@ import type { StatusNotifyBridge, StatusPluginError } from './features/status/ty
 import { TERMINAL_TOGGLE_COMMAND } from './features/terminal/plugin.js';
 import type { LocalBubbleMessage } from './features/topic/composer/index.js';
 import { NEW_TOPIC_DRAFT, NEW_TOPIC_KEY_PREFIX } from './features/topic/composer/drafts.js';
+import { withCurrentWorkdir, type WorkdirMkdirRequest } from './components/workdirpicker/index.js';
 import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
 import type { TopicEditorElements, TopicEditorHandle, TopicEditorToolDescriptor } from './features/topic/editor/index.js';
 import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.js';
@@ -27,7 +28,6 @@ import type {
   LaunchChoice,
   TranscriptDeps,
   TranscriptMessage,
-  WorkdirMkdirRequest,
   WorkdirScreen,
 } from './features/topic/transcript/index.js';
 import type { FilesPanelBookmark } from '../../workbench.js';
@@ -1024,7 +1024,7 @@ function drawDraftLauncher(rt: AppRuntime, session: TopicEditorSession, late = f
   session.launch = launch;
   const root = launch ? cache.screen(launch.current) : undefined;
   const cwd = session.pending?.cwd;
-  session.seedWorkdir = root ? normalizeCachedWorkdir(root, cwd ?? (root.root || root.browsing)) : null;
+  session.seedWorkdir = root ? withCurrentWorkdir(root, cwd ?? (root.root || root.browsing)) : null;
   banners?.syncLaunch(Boolean(launch));
 }
 
@@ -1219,7 +1219,7 @@ function pendingWorkdir(
 ): WorkdirScreen | undefined {
   const screen = [shown, sent].find((s) => s?.agentId === agentId);
   if (!screen) return undefined;
-  return normalizeCachedWorkdir(screen, pending.cwd ?? (screen.current || screen.root || screen.browsing));
+  return withCurrentWorkdir(screen, pending.cwd ?? (screen.current || screen.root || screen.browsing));
 }
 
 /**
@@ -1589,15 +1589,6 @@ function loadLaunchWorkdirs(
     });
 }
 
-function normalizeCachedWorkdir(screen: WorkdirScreen, cwd: string): WorkdirScreen {
-  return {
-    ...screen,
-    current: cwd,
-    selectCurrent: { ...screen.selectCurrent, current: screen.selectCurrent.path === cwd },
-    entries: (screen.entries ?? []).map((e) => ({ ...e, current: e.path === cwd })),
-  };
-}
-
 function handleLaunchShown(rt: AppRuntime, session: TopicEditorSession, tid: string, agentId: string): void {
   if (!tid && !session.pending) return;
   const banners = session.editor?.transcript?.banners;
@@ -1616,7 +1607,7 @@ function handleLaunchShown(rt: AppRuntime, session: TopicEditorSession, tid: str
 /** Draw an agent's cached root for this topic; false when the topic's own folder still has to be asked for. */
 function showCachedRoot(rt: AppRuntime, session: TopicEditorSession, tid: string, cached: WorkdirScreen): boolean {
   const knownCwd = tid ? topicById(rt.state, tid)?.dir?.path : undefined;
-  session.editor?.transcript?.banners.setLaunchWorkdir(normalizeCachedWorkdir(cached, knownCwd || cached.root || cached.browsing), false);
+  session.editor?.transcript?.banners.setLaunchWorkdir(withCurrentWorkdir(cached, knownCwd || cached.root || cached.browsing), false);
   // A folder chosen earlier that the topic list has not named: only the server knows which.
   return !tid || Boolean(knownCwd) || !session.launch?.cwdChosen;
 }
@@ -1626,7 +1617,7 @@ function showAgentWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: stri
   const banners = session.editor?.transcript?.banners;
   const cached = rt.state.launchCache.screen(agentId);
   if (cached) {
-    banners?.setLaunchWorkdir(normalizeCachedWorkdir(cached, cached.root || cached.browsing), false);
+    banners?.setLaunchWorkdir(withCurrentWorkdir(cached, cached.root || cached.browsing), false);
     return;
   }
   banners?.setLaunchWorkdir(null, true);
@@ -1707,7 +1698,7 @@ function browseLaunchWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: s
   const cached = rt.state.launchCache.screen(agentId, dir);
   if (cached) {
     const cwd = banners?.getLaunchWorkdir()?.current || cached.root || cached.browsing;
-    banners?.setLaunchWorkdir(normalizeCachedWorkdir(cached, cwd), false);
+    banners?.setLaunchWorkdir(withCurrentWorkdir(cached, cwd), false);
     return;
   }
   banners?.setLaunchWorkdir(null, true);
@@ -1806,7 +1797,7 @@ function showRefreshedWorkdir(rt: AppRuntime, session: TopicEditorSession, tid: 
   if (!shown || !agentId || shown.agentId !== agentId) return;
   const root = rt.state.launchCache.screen(agentId);
   if (root && root.browsing === shown.browsing) {
-    banners?.setLaunchWorkdir(normalizeCachedWorkdir(root, shown.current || root.root || root.browsing), false);
+    banners?.setLaunchWorkdir(withCurrentWorkdir(root, shown.current || root.root || root.browsing), false);
     return;
   }
   refreshLaunchWorkdir(rt, session, tid, shown.browsing);
@@ -2310,10 +2301,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       },
       onBadgeChange: () => registry.refreshActivityBadges(),
     },
-    iterate: {
-      overlays,
-      notify: (msg) => shell.notify(msg),
-    },
+    iterate: { overlays, notify: (msg) => shell.notify(msg), offline: () => state.offline },
     reviews: {
       overlays,
       createTopic: (seed) => createTopic(rt, seed),

@@ -1,7 +1,9 @@
 import type { IterateSettings, Role, RoleChoice } from '../../../../../core/iterate.js';
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew } from '../../../../workbench.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
+import type { AgentFieldController, LaunchGroup, OfflineMarks } from '../../components/agentpicker/index.js';
 import type { FhDropdownElement } from '../../components/index.js';
+import type { WorkdirFieldController } from '../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { AgentModelChoices } from '../../services/agent-models.js';
 
@@ -78,6 +80,12 @@ export function defaultFor(form: IteratePanelForm, role: Role, host: string): st
   return agent && (agent.host ?? LOCAL) === host ? agent.id : undefined;
 }
 
+/** The agents an iteration on `host` can have, as the cards show them. */
+function groupsOn(form: IteratePanelForm, host: string): LaunchGroup[] {
+  const here = new Set(form.agents.filter((a) => (a.host ?? LOCAL) === host).map((a) => a.id));
+  return form.groups.map((g) => ({ name: g.name, agents: g.agents.filter((a) => here.has(a.id)) })).filter((g) => g.agents.length > 0);
+}
+
 const agentOf = (form: IteratePanelForm, v: IterateFormValues, role: Role): string | undefined =>
   v.roles[role].agent || defaultFor(form, role, v.host);
 
@@ -130,7 +138,10 @@ export interface IterateFormView {
   readonly id: string;
   readonly form: IteratePanelForm;
   readonly values: IterateFormValues;
-  /** Directories to suggest for the project, best first. */
+  readonly agents: Readonly<Record<Role, AgentFieldController>>;
+  readonly offline: OfflineMarks;
+  readonly dir: WorkdirFieldController;
+  /** Directories to suggest for a path being typed, best first. */
   readonly dirs: readonly { readonly path: string; readonly detail?: string }[];
   readonly models: (agent: string) => AgentModelChoices | 'loading' | undefined;
   readonly wantModels: (agent: string) => void;
@@ -173,7 +184,6 @@ function roleFields(view: IterateFormView, role: Role): TemplateResult {
   const own = values.roles[role];
   const set = (change: Partial<typeof own>): void => patch({ roles: { ...values.roles, [role]: { ...own, ...change } } });
   const byDefault = defaultFor(form, role, values.host);
-  const agents = form.agents.filter((a) => (a.host ?? LOCAL) === values.host);
   const used = agentOf(form, values, role);
   const models = own.agent ? view.models(own.agent) : undefined;
   const options = models && models !== 'loading' && models.ok ? models.options : [];
@@ -182,21 +192,18 @@ function roleFields(view: IterateFormView, role: Role): TemplateResult {
   return html`<div class="fh-fld it-role" data-role=${role}>
     <label class="fh-fld-label" for=${id(role)}>${tr(ROLE_NAME[role])}</label>
     <div class="tp-hint it-lead">${tr(ROLE_HINT[role])}</div>
-    <fh-dropdown
-      id=${id(role)}
-      class="skill-field"
-      .value=${own.agent}
-      @change=${(ev: Event) => {
-        const agent = (ev.currentTarget as FhDropdownElement).value;
-        set({ agent, model: '', effort: '' });
-        if (agent) view.wantModels(agent);
-      }}
-    >
-      <option value="" ?disabled=${!byDefault} ?selected=${!own.agent}>
-        ${tr(byDefault ? 'iterate.follow' : 'iterate.followElsewhere', { agent: defaultName(form, role) })}
-      </option>
-      ${agents.map((a) => html`<option value=${a.id} ?selected=${a.id === own.agent}>${a.id}</option>`)}
-    </fh-dropdown>
+    ${view.agents[role].update({
+      id: id(role),
+      label: tr(ROLE_NAME[role]),
+      groups: groupsOn(form, values.host),
+      offline: view.offline,
+      current: own.agent,
+      none: {
+        text: tr(byDefault ? 'iterate.follow' : 'iterate.followElsewhere', { agent: defaultName(form, role) }),
+        harness: form.groups.flatMap((g) => g.agents).find((a) => a.id === form.defaults[role].agent)?.harness,
+        disabled: !byDefault,
+      },
+    })}
     ${own.agent
       ? html`<div class="tp-row2">
           <div>
@@ -215,10 +222,41 @@ function roleFields(view: IterateFormView, role: Role): TemplateResult {
   </div>`;
 }
 
+/** A path can be typed as well as clicked together: the field for it is there while the folders are. */
+function pathField(view: IterateFormView): TemplateResult {
+  const { values, patch } = view;
+  const id = fieldId(view.id, 'dir');
+  const take = (): void => {
+    if (values.dir.trim()) view.dir.close();
+  };
+  return html`<div
+    class="it-path"
+    @keydown=${(ev: KeyboardEvent) => {
+      if (ev.key !== 'Enter' || ev.isComposing || (ev.target as Element).id !== id) return;
+      ev.preventDefault();
+      take();
+    }}
+  >
+    ${comboField(
+      id,
+      values.dir,
+      '/home/me/projects/app',
+      view.dirs.map((d) => ({ value: d.path, name: d.detail })),
+      (dir) => {
+        patch({ dir });
+        view.wantDirs(dir);
+      },
+      () => view.wantDirs(values.dir),
+    )}
+    <button type="button" class="fh-btn fh-btn--secondary" data-it-act="use-dir" ?disabled=${!values.dir.trim()} @click=${take}>${tr('workdir.choose')}</button>
+  </div>`;
+}
+
 export function projectFields(view: IterateFormView): TemplateResult {
   const { form, values, patch } = view;
   const id = (name: string): string => fieldId(view.id, name);
   const machines = machinesOf(form);
+  const folders = view.dir.update(values.host, values.dir.trim());
   return html`<div class="fh-fld">
     ${machines.length > 1
       ? html`<label class="fh-fld-label" for=${id('host')}>${tr('taskPage.machine')}</label>
@@ -235,17 +273,7 @@ export function projectFields(view: IterateFormView): TemplateResult {
           </fh-dropdown>`
       : nothing}
     <label class="fh-fld-label" for=${id('dir')}>${tr('iterate.dir')}</label>
-    ${comboField(
-      id('dir'),
-      values.dir,
-      '/home/me/projects/app',
-      view.dirs.map((d) => ({ value: d.path, name: d.detail })),
-      (dir) => {
-        patch({ dir });
-        view.wantDirs(dir);
-      },
-      () => view.wantDirs(values.dir),
-    )}
+    <div class="it-dir" role="group" aria-label=${tr('iterate.dir')}>${view.dir.isOpen ? pathField(view) : nothing}${folders}</div>
     <div class="tp-hint">${tr('iterate.dirHint')}</div>
   </div>`;
 }

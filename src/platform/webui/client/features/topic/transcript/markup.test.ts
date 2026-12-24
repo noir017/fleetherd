@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { workdirPickerHtml } from '../../../components/workdirpicker/index.js';
 import {
   allToggle,
   clock,
@@ -14,7 +15,6 @@ import {
   TASK_LINES,
   turnChangeRow,
   workdirPicker,
-  workdirPickerHtml,
 } from './markup.js';
 import type { TranscriptIcons, TranscriptMessage } from './types.js';
 

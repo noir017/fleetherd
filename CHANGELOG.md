@@ -5,6 +5,32 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An iteration's project directory and agents are chosen the way a new topic's are.** The directory
+  opens as folders to click through, with the way up, a refresh and the A–Z bar; each of the three
+  agents is one line that says who it is, or whom it follows, and opens into the same cards, with the
+  badge, the model and the mark of a machine that is offline. They were a text field and plain
+  drop-down lists, which showed an id and nothing else. A path can still be typed or pasted, and what
+  can be chosen is unchanged.
+- **An iteration's main agent now writes its status page with a command, and no longer over what you
+  changed there.** `fleetherd iterate page` shows the page or replaces it whole, and says at once whether
+  it was saved: too long, empty, or changed by you since the agent last saw it, and nothing is written;
+  in the last case it is given your version to work in. Until now it edited a file by its path, a page
+  that was too long came up a turn later, and an edit of yours made in between was lost without a word.
+  `fleetherd iterate records` lists the jobs so far, and `iterate records 12` tells everything about one;
+  `records.md` is no longer written. Both work from any conversation with the iteration's id. The agent
+  doing the job is no longer shown the direction, the status page or the records by these commands,
+  because you may have written there what only the reviewer is to go by. An agent that cannot run
+  commands puts the page in a block at the end of its reply.
+
+### Fixed
+
+- **Saving an iteration's status page or direction no longer goes over what was written there while you
+  typed.** The page reads the iteration again every few seconds, and a save went by the version read
+  last instead of the one your text started from, so whatever the main agent, or you on another device,
+  had written in between was replaced without a word. You are now asked: take theirs, or keep yours.
+
 ## [3.109.0] - 2026-12-24
 
 ### Added

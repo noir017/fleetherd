@@ -309,7 +309,7 @@ WP6 随时可做（解环 D、E 的两项在 WP0 之后做）
   - `config/instructions.ts` 的 `harnessKind`：加载配置时做路径冲突检测要用。
   - `core/permission-levels.ts` 的 `isApiAgent`：结构判断，不是数据。
   - `daemon/harness/custom.ts` 的 CodeBuddy 判定：合并会改变边界值下 `skillHarnessName` 的结果。
-  - Web UI 前端 `banners.ts` 的 custom 判断：浏览器端代码 import 不到 daemon。
+  - Web UI 前端 `agentpicker/markup.ts` 的 custom 判断：浏览器端代码 import 不到 daemon。
 - 未做：
   - WP3b 的 `remoteHosts` 单例注入：方案自己标为可选，目前没有测试需要替换它，只有想整块裁掉远程主机时才值得做。
   - `platform/webui` 不依赖 `config/load.ts`：`src/platform/README.md` 明文接受这条依赖。

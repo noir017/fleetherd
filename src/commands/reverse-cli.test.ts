@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
 import { tIterate } from '../core/i18n/iterate.js';
-import { parseHandIn } from '../core/iterate.js';
+import { pageRefusal, parseHandIn } from '../core/iterate.js';
 import { HELP_TOPICS, REVERSE_COMMANDS } from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { newProgram } from './program.js';
@@ -246,17 +246,26 @@ describe('iterate on the command line', () => {
       text: body,
     });
     await expect(parseAsync(['iterate', 'verdict', '-'], iterateSpec, piped(body))).rejects.toThrow(/pass, redo or drop/);
+    expect(await parseAsync(['iterate', 'page', '-'], iterateSpec, piped('# Now\n'))).toEqual({ kind: 'iterate-page-write', text: '# Now\n' });
+    // A heredoc ends its text with a newline: one word of it is still a text, not an id.
+    expect(await parseAsync(['iterate', 'page', '-'], iterateSpec, piped('abc123\n'))).toEqual({ kind: 'iterate-page-write', text: 'abc123\n' });
     expect(parse(['iterate', 'show'], iterateSpec)).toEqual({ kind: 'iterate-show' });
+    expect(parse(['iterate', 'page'], iterateSpec)).toEqual({ kind: 'iterate-page' });
+    expect(parse(['iterate', 'records', '--all'], iterateSpec)).toEqual({ kind: 'iterate-records', all: true });
   });
 
   // The agents are told the command in core/i18n/iterate.ts, which cannot see this catalog.
-  it.each(['en', 'zh-CN'] as const)('takes every command the %s messages show, and what they show is a hand-in', async (locale) => {
-    const shown = (['main.handIn', 'main.draft', 'reviewer.handIn'] as const).flatMap((key) => [
+  it.each(['en', 'zh-CN'] as const)('takes every command the %s messages show, and what they show is a hand-in or a page', async (locale) => {
+    const shown = (['main.handIn', 'main.draft', 'main.pageHow', 'reviewer.handIn'] as const).flatMap((key) => [
       ...tIterate(locale, key).matchAll(/^fleetherd (iterate .*) - <<'EOF'\n([\s\S]*?)\nEOF$/gm),
     ]);
-    expect(shown).toHaveLength(5);
+    expect(shown).toHaveLength(8);
     for (const [, command, body] of shown) {
       const action = await parseAsync([...command!.split(' '), '-'], iterateSpec, piped(body!));
+      if (action.kind === 'iterate-page-write') {
+        expect(pageRefusal(action.text.trim()), command).toBeUndefined();
+        continue;
+      }
       if (action.kind !== 'iterate-hand-in') throw new Error(`${command} built ${action.kind}`);
       expect(parseHandIn(action.words, action.text), command).toMatchObject({ ok: true });
     }

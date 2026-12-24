@@ -15,6 +15,7 @@ import type {
 } from '../core/iterate.js';
 import type {
   AgentCatalog,
+  AgentCatalogGroup,
   AgentStatus,
   BackgroundTaskOutput,
   BackgroundTaskSource,
@@ -906,6 +907,8 @@ export interface IteratePanelDetail {
 export interface IteratePanelForm {
   /** `asks`: its permission level puts requests to a person. The agent may allow them by itself, which is not known here. */
   agents: Array<{ id: string; host?: string; asks?: true }>;
+  /** The same agents as a new topic offers them: what each is, by machine. */
+  groups: AgentCatalogGroup[];
   defaults: Record<Role, RoleDefault>;
   settings: IterateSettings;
 }

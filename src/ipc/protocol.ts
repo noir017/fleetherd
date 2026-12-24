@@ -386,6 +386,18 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
     .strict(),
   z.object({ kind: z.literal('iterate-list') }).strict(),
   z.object({ kind: z.literal('iterate-show'), id: z.string().min(1).max(40).optional() }).strict(),
+  z.object({ kind: z.literal('iterate-page'), id: z.string().min(1).max(40).optional() }).strict(),
+  // Always the page of the iteration it is sent from: it names none.
+  z.object({ kind: z.literal('iterate-page-write'), text: z.string().max(60_000) }).strict(),
+  z
+    .object({
+      kind: z.literal('iterate-records'),
+      id: z.string().min(1).max(40).optional(),
+      /** `12` for a job, `r3` for a round that found none. */
+      job: z.string().regex(/^r?\d{1,9}$/).optional(),
+      all: z.boolean().optional(),
+    })
+    .strict(),
   z.object({ kind: z.literal('task-status'), topic: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal('task-stop'), topic: z.string().min(1).max(200) }).strict(),
   // The conversation library (history/store.ts). A search query is words, not SQL; the bounds
@@ -594,6 +606,9 @@ export type IpcAction =
   | { kind: 'iterate-hand-in'; words: string[]; text: string }
   | { kind: 'iterate-list' }
   | { kind: 'iterate-show'; id?: string }
+  | { kind: 'iterate-page'; id?: string }
+  | { kind: 'iterate-page-write'; text: string }
+  | { kind: 'iterate-records'; id?: string; job?: string; all?: boolean }
   | { kind: 'task-status'; topic: string }
   | { kind: 'task-stop'; topic: string }
   | { kind: 'sessions-search'; query: string; agent?: string; days?: number; limit?: number; tools?: boolean }
@@ -835,9 +850,11 @@ export interface TaskRow {
  */
 export type TaskVerdict = 'pass' | 'nits' | 'changes';
 
-/** Response body for iterate-hand-in: what to do now, as a sentence. */
-export interface IterateHandInResult {
+/** Response body for iterate-hand-in, iterate-page, iterate-page-write and iterate-records: what to print, as it is. */
+export interface IterateTextResult {
   text: string;
+  /** Nothing was saved: the command fails, though what it prints is more than an error's one line. */
+  refused?: true;
 }
 
 /** One iteration as `iterate list` prints it. */
@@ -866,8 +883,10 @@ export interface IterateListResult {
 /** Response body for iterate-show: the iteration named, or the one this conversation belongs to. */
 export interface IterateShowResult {
   iteration: IterateRow;
-  direction: string;
-  page: string;
+  /** Both absent for the agent doing the job, with the reason in `withheld`. */
+  direction?: string;
+  page?: string;
+  withheld?: string;
   /** Finished jobs waiting for the person, and the latest records, one a line. */
   shelf: string[];
   records: string[];

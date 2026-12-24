@@ -1,4 +1,4 @@
-import { createIndexBar, type IndexBarController } from '../../../components/indexbar/index.js';
+import { createIndexBar, type IndexBarController } from '../indexbar/index.js';
 
 // Keyed by the list element, so a picker removed by a path that never unmounts it is still collected.
 const bars = new WeakMap<HTMLElement, IndexBarController>();

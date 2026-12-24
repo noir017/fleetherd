@@ -23,15 +23,17 @@ gateway's machine or on a [host](remote-hosts.md) where your agents run.
 **Iterations** on the right activity bar opens the list, and **New iteration** (the **+** in its head) the
 form. It asks for two things:
 
-- **Project directory**: any directory in the repository. Where your agents run on several machines, the
-  machine is chosen above it. Neither can be changed later, and a project has one iteration at a time:
-  end it before you start another there.
-- **The three agents**: each follows the default, or is one you choose here, with its model and
-  thinking effort. All three have to be on the project's machine, because they work in directories
-  there. A reviewer from another vendor than the worker finds more; for a project with a web page it
-  also needs a browser it can drive on that machine, such as `playwright-cli`. An agent whose
-  [permission level](agents.md#permission-levels) asks you first works too, but waits all night for
-  an answer, unless the agent is set to allow everything on its own side.
+- **Project directory**: any directory in the repository. Click through the folders as in a new topic
+  and press **Select** beside the one you mean, or type or paste a path. Where your agents run on
+  several machines, the machine is chosen above it. Neither can be changed later, and a project has one
+  iteration at a time: end it before you start another there.
+- **The three agents**: each follows the default, and its line says which agent that is. **Change**
+  opens the cards a new topic has, to choose one here, with its model and thinking effort. All three
+  have to be on the project's machine, because they work in directories there. A reviewer from another
+  vendor than the worker finds more; for a project with a web page it also needs a browser it can drive
+  on that machine, such as `playwright-cli`. An agent whose [permission
+  level](agents.md#permission-levels) asks you first works too, but waits all night for an answer,
+  unless the agent is set to allow everything on its own side.
 
 The rest is under **More settings**, and can be changed at any time on the iteration's own page:
 
@@ -84,9 +86,9 @@ the reviewer with its next check. A conversation under way is not switched.
 
 1. **Pick.** The main agent's conversation is cleared, and it is sent everything it needs in one
    message, which you can read in its topic: the direction, its status page, the last twenty jobs, and
-   what you have said, in your words. It hands in one job in four parts: what to do, the evidence that
-   it is needed, what it looks like when it is right, and how to check it. Or it asks you something, or
-   says it found nothing worth doing.
+   what you have said, in your words. Older jobs it looks up with a command. It hands in one job in
+   four parts: what to do, the evidence that it is needed, what it looks like when it is right, and how
+   to check it. Or it asks you something, or says it found nothing worth doing.
 2. **Do.** The worker gets the first three parts, not how it will be checked, and works in a copy of
    the project of its own. Its commit is its answer.
 3. **Check.** The reviewer gets what was asked, the direction and the commit. It has to use the
@@ -136,7 +138,11 @@ So where your `AGENTS.md` says to read the `README.md`, a change to a README wai
   pause you did not ask for. When the main agent has answered something you said, its topic is listed as
   finished until you have looked, like any other; the turns it takes for its own work never are.
 
-An agent anywhere on the gateway can look too, with `fleetherd iterate list` and `iterate show <id>`.
+An agent anywhere on the gateway can look too, with `fleetherd iterate list`, `iterate show <id>`,
+`iterate page <id>` for the status page and `iterate records <id>` for the jobs so far
+(`iterate records <id> 12` tells everything about job 12). Only the worker does not get to see its own
+iteration's direction, status page and records: you may have written there what only the reviewer is to
+go by. That keeps it from coming across them; it is no lock, because the files are on the same machine.
 
 ## Changing its course
 
@@ -156,8 +162,10 @@ been quiet for half an hour. What you write to the worker while it is at a job i
 its check is told of it. The main agent hears next round what you wrote to either of the other two. What
 counts stays the same: the commit, and the verdict.
 
-The status page is the main agent's memory from one round to the next, one page at most. You can edit it
-as well.
+The status page is the main agent's memory from one round to the next, one page at most. It writes the
+page with a command, and you can edit it on **Status**. When you have changed the page since the main agent
+last saw it, what it writes is not saved: it is shown your version and has to work your change in first.
+This is a check right before the file is written, not a lock.
 
 ## Taking the results
 

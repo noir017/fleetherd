@@ -1,5 +1,6 @@
 import type { IterateRecord } from '../../../../../core/iterate.js';
 import type { IteratePanelDetail, IteratePanelError, IteratePanelForm, IteratePanelPage, IteratePanelRow } from '../../../../workbench.js';
+import type { OfflineMachine } from '../../components/agentpicker/index.js';
 import type { ViewContribution } from '../../plugins/api.js';
 import type { OverlayManager } from '../../services/overlays.js';
 
@@ -27,6 +28,8 @@ export interface IteratePluginDeps {
   readonly doc?: Document;
   readonly win?: Window;
   readonly now?: () => number;
+  /** The machines the gateway cannot reach now. */
+  readonly offline?: () => readonly OfflineMachine[];
   /** A line at the foot of the window: what a button outside this feature's own pages came to. */
   readonly notify?: (message: string) => void;
 }
