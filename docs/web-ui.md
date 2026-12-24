@@ -716,7 +716,8 @@ The snapshots are the daemon's own, under `~/.fleetherd/snapshots/<hash of the r
 on the machine the agent runs on, and the project's `.git` is never touched. `.gitignore` decides
 what a snapshot takes, with git's own exception: a file a snapshot has already recorded stays in
 it even if it is ignored afterwards. A topic keeps its last 50 turns, across restarts; older ones
-are deleted and their objects pruned.
+are deleted and their objects pruned. A turn can still be opened after the directory it worked in was
+deleted, such as a git worktree removed once its branch was merged.
 
 The first snapshot has three seconds. A snapshot that fails, or a turn slower than that to get
 going, simply has no entry — the turn itself is never delayed past that or failed. Only turns

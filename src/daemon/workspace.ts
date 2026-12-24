@@ -64,6 +64,8 @@ export interface WorkspaceRunResult {
   timedOut: boolean;
   /** Why the command never ran at all — not found, a missing directory. */
   spawnError?: string;
+  /** The machine itself did not answer, so nothing here is about the command. */
+  noAnswer?: true;
 }
 
 export interface WorkspaceStat {
@@ -217,8 +219,8 @@ export function remoteWorkspace(host: HostOps, root: string): Workspace {
         // a host never reached — as a command that could not start, with the reason.
         const why = e instanceof Error ? e.message : String(e);
         return limit.signal.aborted
-          ? { code: null, output: Buffer.alloc(0), stderr: '', truncated: false, timedOut: true }
-          : { code: null, output: Buffer.alloc(0), stderr: '', truncated: false, timedOut: false, spawnError: why };
+          ? { code: null, output: Buffer.alloc(0), stderr: '', truncated: false, timedOut: true, noAnswer: true }
+          : { code: null, output: Buffer.alloc(0), stderr: '', truncated: false, timedOut: false, spawnError: why, noAnswer: true };
       } finally {
         clearTimeout(timer);
       }

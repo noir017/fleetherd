@@ -245,7 +245,7 @@ describe('remoteWorkspace', () => {
     try {
       const pending = remoteWorkspace(quiet, '~/w').run(['git', 'status'], { timeoutMs: 1000 });
       await vi.advanceTimersByTimeAsync(1000 + LINK_GRACE_MS);
-      expect(await pending).toMatchObject({ code: null, timedOut: true });
+      expect(await pending).toMatchObject({ code: null, timedOut: true, noAnswer: true });
     } finally {
       vi.useRealTimers();
     }
@@ -254,6 +254,7 @@ describe('remoteWorkspace', () => {
       code: null,
       timedOut: false,
       spawnError: 'could not reach devbox: no route',
+      noAnswer: true,
     });
   });
 
