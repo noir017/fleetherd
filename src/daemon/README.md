@@ -79,7 +79,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `schedule-outbox.ts` | The one way out for what a schedule posts: a card, a result or a notice, to the target or the task's alert topic |
 | `scheduled-runs.ts` | A scheduled bash run, while it goes, as a background task of the topic it posts to (the web UI's tray), and which topic may stop it |
 | `iterate-service.ts` | [Iterations](#iterations): asks `core/iterate.ts` what is due, does it, feeds the answer back; the hooks that tell it a turn is over, the messages to its three agents, their hand-ins |
-| `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands. `STATE_VERSION` goes up when a field gets a new value, or a gateway that is rolled back takes the file for damaged |
+| `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands. `STATE_VERSION` goes up when a field gets a new value, or a gateway that is rolled back takes the file for damaged. A file of an older version is written in this one's shape as it is loaded, and kept beside it as it was (`<id>.json.v2`): once, never written over, gone with the iteration |
 | `iterate-git.ts` | The three copies an iteration works in on the project's machine, merging, the project's own checks, landing, and commits that went around it |
 | `iterate-tree.ts` | What stands in one of those copies besides the commit: the scripts that keep what was installed for it and clear away the rest, and which setup command only installs |
 | `iterate-strays.ts` | What an agent left running in its copy, for the log; none of it is ended |
@@ -834,7 +834,7 @@ one tap; delete asks twice. Where there are no buttons, `/setting schedule [paus
 
 One agent picks a job in a project, a second does it, a third checks it by using it, the gateway
 merges, and round again, for days. `docs/iterations.md` is the person's page. The rules are pure and in
-[`core/iterate.ts`](../core/README.md#iteratets): `reduce` is the only writer of the state, `stepOf`
+[`core/iterate*.ts`](../core/README.md#iteratets): `reduce` is the only writer of the state, `stepOf`
 says what is due. `IterateService` runs that and keeps nothing of its own that matters, so **a restart
 is: load the state and ask again**. Every step can be done again from its start, and an answer carries
 the `gen` it was started under and is dropped once that has moved on.
@@ -969,6 +969,11 @@ noticed like what they save between that look and the write. The agent never han
 could not save is asked for again in the next message, before a clearing too: the agent was not there to
 read the refusal. The file is not hidden from an agent that writes it itself, and a turn that ends with it
 changed counts as having written it.
+
+**A state of an older version is read into this one's shape** (`IterateStore`, `core/iterate-older.ts`). The copy of
+the old file is on the disk, whole, before anything is written in its place; until then a crash leaves the old one,
+which is read again. Where no copy can be kept the file is left alone and the iteration is not loaded, which the page
+says: a gateway that is rolled back does not read the new shape, so the copy is the only way back.
 
 **The records are only in the gateway's log** (`log.jsonl`), and `iterate records` reads them from there. What was
 asked and why each step went wrong are nowhere else once a job is over: the state and the pages of

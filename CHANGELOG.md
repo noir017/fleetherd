@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An iteration's state is kept in another shape, and an older gateway does not read it.** That is the ground for
+  a list of jobs you can add to and put in order; nothing you see or an agent is told is different yet. Each
+  iteration is taken over as the gateway starts, wherever it is: drafting, in the middle of a job, waiting for you,
+  paused or ended. The file as it was is kept beside the new one in `iterate/` in the gateway's configuration
+  directory, as `<id>.json.v2` (`.v1` for one from 3.114.0 or before). A gateway that is rolled back leaves the new
+  file alone and says so; to go on with the old one there, stop it and put that copy back as `<id>.json`. What has
+  happened since is not in it.
+
 ## [3.115.0] - 2026-12-24
 
 ### Added

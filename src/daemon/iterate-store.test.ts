@@ -1,8 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { newIteration, type Iteration } from '../core/iterate.js';
+import { jobOf, lineOf, newIteration, phaseOf, shelfOf, turnOf, waitingItems, type IterateEntry, type Iteration } from '../core/iterate.js';
 import { reduce, type IterateEvent } from '../core/iterate-reduce.js';
+import { jobCards } from '../core/iterate-cards.js';
+import { stepOf } from '../core/iterate-due.js';
+import { messageFor } from '../core/iterate-messages.js';
+import type { OlderIteration } from '../core/iterate-older.js';
+import { asVersion2 } from '../core/iterate.test-helpers.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import type { TurnUsage } from '../types.js';
 import { IterateStore } from './iterate-store.js';
@@ -59,9 +64,9 @@ describe('IterateStore', () => {
     const dir = tmp();
     const store = new IterateStore(dir);
     const { it: state } = lived();
-    expect(state).toMatchObject({ phase: 'wrap', shelf: [{ shelf: 'blocked', verdict: { evidence: [{ size: 3 }] } }], words: [{}, {}, {}] });
+    expect(asVersion2(state)).toMatchObject({ phase: 'wrap', shelf: [{ shelf: 'blocked', verdict: { evidence: [{ size: 3 }] } }], words: [{}, {}, {}] });
     expect(state).toMatchObject({ pageSeen: 'mine', round: { paged: T0 }, clear: { note: 'too long' } });
-    expect(state).toMatchObject({
+    expect(asVersion2(state)).toMatchObject({
       spent: { since: T0, roles: { main: { turns: 2, costShort: true }, worker: { agents: 2, tokensShort: true } }, other: { turns: 1 } },
       sessions: [{ id: 'w1', unsure: true }, { id: 'm1', cost: { amount: 0.5 } }],
       fresh: ['reviewer'],
@@ -88,19 +93,20 @@ describe('IterateStore', () => {
     const dir = tmp();
     const counted = lived().it;
     const strip = <T extends { picked?: unknown }>({ picked: _picked, ...r }: T): Omit<T, 'picked'> => r;
-    const { spent: _spent, sessions: _sessions, fresh: _fresh, ...rest } = counted;
+    const { spent: _spent, sessions: _sessions, fresh: _fresh, ...rest } = asVersion2(counted);
     const old = {
       ...rest,
+      v: 1,
       round: { n: 1, at: T0 },
-      shelf: counted.shelf.map((i) => ({ ...strip(i), steps: i.steps!.map(({ spent: _s, ...step }) => step) })),
+      shelf: rest.shelf.map((i) => ({ ...strip(i), steps: i.steps!.map(({ spent: _s, ...step }) => step) })),
       recent: counted.recent.map((r) => { const { steps: _steps, ...was } = strip(r); return was; }),
-    } as Iteration;
+    } as OlderIteration;
     fs.mkdirSync(path.join(dir, 'abc123'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'abc123.json'), JSON.stringify(old));
     fs.writeFileSync(path.join(dir, 'abc123/log.jsonl'), `${old.recent.map((r) => JSON.stringify(r)).join('\n')}\n`);
     const store = new IterateStore(dir);
     expect(store.problems).toEqual([]);
-    expect(store.get('abc123')).toEqual(old);
+    expect(asVersion2(store.get('abc123')!)).toEqual({ ...old, v: 2 });
     expect(store.records('abc123')).toEqual(old.recent);
     const out = reduce(store.get('abc123')!, { type: 'used', role: 'main', used: used('m9') }, T0 + 5);
     expect(out.it.spent).toMatchObject({ since: T0 + 5, roles: { main: { turns: 1, costShort: true } } });
@@ -112,13 +118,14 @@ describe('IterateStore', () => {
     const dir = tmp();
     const two = { worker: { channel: 'main', thread: 't2' }, reviewer: { channel: 'main', thread: 't3' } };
     /** As that version wrote it. */
-    const asBefore = (events: IterateEvent[], over: Partial<Iteration> = {}): Iteration | undefined => {
-      const it = structuredClone([{ type: 'opened', topics: { main: { channel: 'main', thread: 't1' } } } as IterateEvent, ...events].reduce((s, ev) => reduce(s, ev, T0).it, fresh()));
+    const asBefore = (events: IterateEvent[]): Iteration | undefined => {
+      fs.rmSync(path.join(dir, 'abc123.json.v1'), { force: true });
+      const it = structuredClone(asVersion2([{ type: 'opened', topics: { main: { channel: 'main', thread: 't1' } } } as IterateEvent, ...events].reduce((s, ev) => reduce(s, ev, T0).it, fresh())));
       for (const i of [...it.shelf, ...(it.item ? [it.item] : [])]) {
         delete i.topics;
         delete i.steps;
       }
-      fs.writeFileSync(path.join(dir, 'abc123.json'), JSON.stringify({ ...it, topics: { ...it.topics, ...two }, ...over }));
+      fs.writeFileSync(path.join(dir, 'abc123.json'), JSON.stringify({ ...it, v: 1, topics: { ...it.topics, ...two } }));
       const store = new IterateStore(dir);
       expect(store.problems).toEqual([]);
       return store.get('abc123');
@@ -142,20 +149,20 @@ describe('IterateStore', () => {
     const gone = [{ role: 'reviewer', at: two.reviewer }, { role: 'worker', at: two.worker }];
 
     const working = asBefore(work)!;
-    expect(working).toMatchObject({ topics: main, phase: 'work', item: { topics: two, fixed: true, steps: [{ what: 'work' }] } });
+    expect(asVersion2(working)).toMatchObject({ topics: main, phase: 'work', item: { topics: two, fixed: true, steps: [{ what: 'work' }] } });
     expect(working).not.toHaveProperty('gone');
     // It ends like any other, and takes them along though it waits.
     const ends = (it: Iteration, events: IterateEvent[]): Iteration => events.reduce((s, ev) => reduce(s, ev, T0).it, it);
-    expect(ends(working, wait.slice(work.length))).toMatchObject({ gone, shelf: [{ n: 1 }], recent: [{ topics: { worker: 't2', reviewer: 't3' } }] });
+    expect(asVersion2(ends(working, wait.slice(work.length)))).toMatchObject({ gone, shelf: [{ n: 1 }], recent: [{ topics: { worker: 't2', reviewer: 't3' } }] });
 
     const checking = asBefore(check)!;
-    expect(checking).toMatchObject({ topics: main, phase: 'check', item: { topics: two, fixed: true, steps: [{ what: 'work', end: T0 }, { what: 'check', at: T0 }] } });
-    expect(ends(checking, wait.slice(check.length))).toMatchObject({ gone, shelf: [{ steps: [{ end: T0 }, { end: T0 }, { what: 'merge', end: T0 }, { what: 'wait', at: T0 }] }] });
+    expect(asVersion2(checking)).toMatchObject({ topics: main, phase: 'check', item: { topics: two, fixed: true, steps: [{ what: 'work', end: T0 }, { what: 'check', at: T0 }] } });
+    expect(asVersion2(ends(checking, wait.slice(check.length)))).toMatchObject({ gone, shelf: [{ steps: [{ end: T0 }, { end: T0 }, { what: 'merge', end: T0 }, { what: 'wait', at: T0 }] }] });
 
     const waiting = asBefore(wait)!;
-    expect(waiting).toMatchObject({ topics: main, gone, shelf: [{ n: 1, shelf: 'waiting' }] });
+    expect(asVersion2(waiting)).toMatchObject({ topics: main, gone, shelf: [{ n: 1, shelf: 'waiting' }] });
     expect(waiting.topics).toEqual(main);
-    expect([waiting.shelf[0]!.topics, waiting.shelf[0]!.steps]).toEqual([undefined, undefined]);
+    expect([shelfOf(waiting)[0]!.topics, shelfOf(waiting)[0]!.steps]).toEqual([undefined, undefined]);
     // A second reading changes nothing more.
     new IterateStore(dir).save(waiting);
     expect(new IterateStore(dir).get('abc123')).toEqual(waiting);
@@ -187,15 +194,15 @@ describe('IterateStore', () => {
     const onDisk = (): Record<string, unknown> => JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
     new IterateStore(dir).save(state);
     // Up to 3.113.0 a file is left where it is when `v` is over 1, and set aside as damaged for a value like `wait`.
-    expect(onDisk()).toMatchObject({ v: 2, shelf: [{ steps: [{}, {}, { bad: 'blocked' }, { what: 'wait' }] }] });
-    fs.writeFileSync(file, JSON.stringify({ ...onDisk(), v: 1 }));
-    const store = new IterateStore(dir);
-    expect(store.get('abc123')).toEqual(state);
-    store.save(store.get('abc123')!);
-    expect(onDisk().v).toBe(2);
+    expect(onDisk()).toMatchObject({ v: 3, entries: [{ state: 'waiting', steps: [{}, {}, { bad: 'blocked' }, { what: 'wait' }] }] });
+    for (const v of [1, 2]) {
+      fs.writeFileSync(file, JSON.stringify({ ...asVersion2(state), v }));
+      expect(new IterateStore(dir).get('abc123')).toEqual(state);
+      expect(onDisk().v).toBe(3);
+    }
     expect(said).not.toHaveBeenCalled();
     // So is one of a version after this, whatever is in it.
-    const text = JSON.stringify({ ...onDisk(), v: 3, phase: 'dance' });
+    const text = JSON.stringify({ ...onDisk(), v: 4, phase: 'dance' });
     fs.writeFileSync(file, text);
     expect(new IterateStore(dir).problems[0]).toContain('newer version');
     expect(fs.readFileSync(file, 'utf8')).toBe(text);
@@ -292,8 +299,9 @@ describe('IterateStore', () => {
     expect(warned).not.toHaveBeenCalled();
   });
 
-  it('forgets an iteration with its log', () => {
+  it('forgets an iteration with its log, and what is kept of its older file', () => {
     const dir = tmp();
+    for (const v of [1, 2]) fs.writeFileSync(path.join(dir, `abc123.json.v${v}`), '{}');
     const store = new IterateStore(dir);
     store.save(fresh(), [{ key: '1', at: 1, outcome: 'empty', title: 'a' }]);
     store.remove('abc123');
@@ -301,4 +309,224 @@ describe('IterateStore', () => {
     expect(store.free('abc123')).toBe(true);
     expect(store.free('nope')).toBe(false);
   });
+});
+
+/** States as gateways of those versions left them in a round with scripted agents, whole: only the paths are other ones. */
+interface Sample {
+  by: string;
+  when: string;
+  state: OlderIteration;
+}
+const samples = ([1, 2] as const).flatMap((v) =>
+  fs
+    .readFileSync(new URL(`fixtures/iterate-states-v${v}.jsonl`, import.meta.url), 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l) as Sample)
+);
+const sampled = (when: string, v = 2): OlderIteration => samples.find((s) => s.when === when && s.state.v === v)!.state;
+
+/** What is due in it: the step, whose job it is, how often it went wrong. */
+const due = (it: Iteration, facts = {}): string => {
+  const step = stepOf(it, facts, it.updatedAt + 24 * 60 * 60_000);
+  const job = jobOf(it);
+  const what = step.do === 'send' ? `send ${step.role} ${step.kind}${step.fresh ? ' fresh' : ''}` : step.do === 'wait' ? `wait for ${step.why}${step.role ? ` ${step.role}` : ''}` : step.do;
+  return `${phaseOf(it)}${job ? ` #${job.n}` : ''}: ${what}${turnOf(it)?.nudge ? ` ${turnOf(it)!.nudge}` : ''}`;
+};
+
+describe('a state of an older version', () => {
+  const file = (dir: string, id: string): string => path.join(dir, `${id}.json`);
+  const text = (state: unknown): string => `${JSON.stringify(state, null, 2)}\n`;
+  const put = (dir: string, state: OlderIteration): string => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file(dir, state.id), text(state), { mode: 0o600 });
+    return file(dir, state.id);
+  };
+  const quiet = (): void => void vi.spyOn(console, 'log').mockImplementation(() => {});
+
+  /** What was going on, what is due once it is read, and what is on the list. */
+  const found: Array<[by: string, when: string, due: string, list: string]> = [
+    ['3.109.0', 'picking', 'choose: wait for turn main', ''],
+    ['3.109.0', 'preparing', 'prepare #1: prepare', '1 doing'],
+    ['3.109.0', 'at work', 'work #1: wait for turn worker', '1 doing'],
+    ['3.109.0', 'under check', 'check #1: wait for turn reviewer', '1 doing'],
+    ['3.109.0', 'merging', 'merge #1: merge', '1 doing'],
+    ['3.109.0', 'one waits', 'rest: next', '1 waiting'],
+    ['3.109.0', 'back at one that collided', 'work #2: wait for turn worker', '3 blocked, 4 waiting, 2 doing'],
+    ['3.109.0', 'ended', 'choose: wait for ended', '3 blocked, 4 waiting'],
+    ['3.113.0', 'at work', 'work #1: wait for turn worker', '1 doing'],
+    ['3.113.0', 'under check', 'check #1: wait for turn reviewer', '1 doing'],
+    ['3.113.0', 'one waits', 'rest: next', '1 waiting'],
+    ['3.115.0', 'drafting', 'choose: wait for turn main', ''],
+    ['3.115.0', 'drafted', 'choose: wait for draft', ''],
+    ['3.115.0', 'picking, not asked yet', 'choose: send main opening fresh', ''],
+    ['3.115.0', 'picked, its turn not over', 'choose: wait for turn main', ''],
+    ['3.115.0', 'preparing', 'prepare #1: prepare', '1 doing'],
+    ['3.115.0', 'at work', 'work #1: wait for turn worker', '1 doing'],
+    ['3.115.0', 'judged, its turn not over', 'check #1: wait for turn reviewer', '1 doing'],
+    ['3.115.0', 'sent back', 'work #1: wait for turn worker', '1 doing'],
+    ['3.115.0', 'merging', 'merge #1: merge', '1 doing'],
+    ['3.115.0', 'paused while it is told', 'wrap: wait for paused', '1 waiting, 2 waiting'],
+    ['3.115.0', 'one taken', 'choose: send main opening fresh', '2 waiting, 3 accepted'],
+    ['3.115.0', 'broke off, with one to be cleared', 'work #4: send main busy fresh broke', '2 rework, 3 blocked, 4 doing'],
+    ['3.115.0', 'back at one that collided', 'work #2: wait for turn worker', '3 blocked, 4 waiting, 2 doing'],
+    ['3.115.0', 'at rest, asked something', 'rest: next', '3 blocked, 4 waiting'],
+    ['3.115.0', 'ended', 'choose: wait for ended', '3 blocked, 4 waiting'],
+  ];
+
+  it('is among the ones tried here for every sample there is', () => {
+    expect(found.map(([by, when]) => `${by} ${when}`)).toEqual(samples.map((s) => `${s.by} ${s.when}`));
+  });
+
+  it.each(found)('of %s, %s: is read whole, with the same thing due, and kept as it was', (by, when, next, list) => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const dir = tmp();
+    const was = samples.find((s) => s.by === by && s.when === when)!.state;
+    const at = put(dir, was);
+    const store = new IterateStore(dir);
+    expect(store.problems).toEqual([]);
+    const it = store.get(was.id)!;
+    expect(due(it)).toBe(next);
+    expect(it.entries.map((e) => `${e.n} ${e.shelf ?? e.state}`).join(', ')).toBe(list);
+
+    // Nothing of it is lost. The two topics every job had once are with the one under way, or on their way out.
+    const { topics, gone, item, ...rest } = asVersion2(it);
+    const { v: _v, topics: before, gone: _gone, item: held, ...all } = was;
+    expect(rest).toEqual({ ...all, v: 2 });
+    const { worker, reviewer } = before;
+    expect(topics).toEqual({ main: before.main });
+    if (!worker) expect([item, gone]).toEqual([held, was.gone]);
+    else if (held) {
+      expect(item).toEqual({ ...held, topics: { worker, reviewer }, fixed: true, steps: item!.steps });
+      expect([item!.steps!.map((s) => s.what).join(), gone]).toEqual([['prepare', 'work'].includes(was.phase) ? 'work' : 'work,check', undefined]);
+    } else expect(gone).toEqual([{ role: 'reviewer', at: reviewer }, { role: 'worker', at: worker }]);
+
+    // One line at most, with what its job is owed, and nothing of that beside it.
+    const job = jobOf(it);
+    expect(it.lines).toEqual(job ? [lineOf(it, job.n)] : []);
+    if (job) expect([it.phase, it.turn, it.fails, it.notBefore]).toEqual([undefined, undefined, 0, undefined]);
+    for (const e of it.entries) expect([e.source, e.at <= was.updatedAt && e.at >= was.createdAt]).toEqual(['main', true]);
+
+    // On disk: this version's, and beside it the other as it was, byte for byte.
+    expect(JSON.parse(fs.readFileSync(at, 'utf8'))).toEqual(it);
+    expect(fs.readFileSync(`${at}.v${was.v}`, 'utf8')).toBe(text(was));
+    for (const f of [at, `${at}.v${was.v}`]) expect(fs.statSync(f).mode & 0o777).toBe(0o600);
+    expect(log.mock.calls.flat()).toEqual([expect.stringMatching(`is of version ${was.v} and is written as version 3 .* kept as ${was.id}.json.v${was.v}$`)]);
+    // Read again it is this version's like any other.
+    const files = fs.readdirSync(dir).sort();
+    expect(new IterateStore(dir).get(was.id)).toEqual(it);
+    expect([fs.readdirSync(dir).sort(), log.mock.calls.length]).toEqual([files, 1]);
+  });
+
+  it('is kept once: what is there from the first time is not written over', () => {
+    quiet();
+    const dir = tmp();
+    const at = put(dir, sampled('at work'));
+    new IterateStore(dir);
+    const first = fs.readFileSync(`${at}.v2`, 'utf8');
+    // Somebody went back with it, and that version went on.
+    const later = { ...sampled('at work'), name: 'later' };
+    put(dir, later);
+    expect(new IterateStore(dir).get(later.id)!.name).toBe('later');
+    expect(fs.readFileSync(`${at}.v2`, 'utf8')).toBe(first);
+    // A file of the version before that has a copy of its own.
+    put(dir, { ...later, v: 1 });
+    new IterateStore(dir);
+    expect(fs.readdirSync(dir).filter((f) => f.includes('.json')).sort()).toEqual([`${later.id}.json`, `${later.id}.json.v1`, `${later.id}.json.v2`]);
+  });
+
+  it('is read again from the start when the gateway went away in the middle, wherever that was', () => {
+    quiet();
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const was = sampled('broke off, with one to be cleared');
+    const whole = ((): Iteration => {
+      const dir = tmp();
+      put(dir, was);
+      return new IterateStore(dir).get(was.id)!;
+    })();
+    /** Nothing gets on the disk any more from the `n`th file on that is put in its place. */
+    const cutAt = (n: number): string => {
+      const dir = tmp();
+      const at = put(dir, was);
+      const rename = fs.renameSync;
+      let seen = 0;
+      const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (++seen >= n) throw new Error('the power is gone');
+        rename(from, to);
+      });
+      new IterateStore(dir);
+      spy.mockRestore();
+      // Whatever it left, the file is one version or the other, whole.
+      expect(fs.readFileSync(at, 'utf8')).toBe(text(was));
+      return at;
+    };
+    for (const [n, kept] of [[1, false], [2, true]] as const) {
+      const at = cutAt(n);
+      expect(fs.existsSync(`${at}.v2`), `cut at ${n}`).toBe(kept);
+      const again = new IterateStore(path.dirname(at));
+      expect([again.problems, again.get(was.id)]).toEqual([[], whole]);
+      expect(fs.readFileSync(`${at}.v2`, 'utf8')).toBe(text(was));
+      expect(JSON.parse(fs.readFileSync(at, 'utf8'))).toEqual(whole);
+      expect(fs.readdirSync(path.dirname(at)).sort()).toEqual([was.id, `${was.id}.json`, `${was.id}.json.v2`]);
+    }
+    expect(said).toHaveBeenCalled();
+  });
+
+  it('is left as it is, and said so, when no copy of it can be kept', () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const dir = tmp();
+    const was = sampled('at work');
+    const at = put(dir, was);
+    const spy = vi.spyOn(fs, 'fsyncSync').mockImplementation(() => {
+      throw new Error('no space left');
+    });
+    const store = new IterateStore(dir);
+    spy.mockRestore();
+    expect([store.list(), store.free(was.id)]).toEqual([[], false]);
+    expect(store.problems).toEqual([expect.stringMatching(/is of version 2 and is left as it is.*no space left/)]);
+    expect(fs.readFileSync(at, 'utf8')).toBe(text(was));
+    expect(said).toHaveBeenCalledTimes(1);
+    expect(new IterateStore(dir).get(was.id)).toMatchObject({ v: 3 });
+  });
+
+  it('is set aside when it is damaged, like one of this version, and never made into anything', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const dir = tmp();
+    const at = put(dir, { ...sampled('at work'), phase: 'dance' as never });
+    expect(new IterateStore(dir, () => 42).problems[0]).toMatch(/is damaged.*phase/);
+    expect(fs.readdirSync(dir)).toEqual([`${path.basename(at)}.damaged-42`]);
+  });
+});
+
+describe('a job that nobody works on yet', () => {
+  const entry = (n: number, more: Partial<IterateEntry> & Pick<IterateEntry, 'state' | 'source'>): IterateEntry => ({ n, title: `Job ${n}`, at: T0 + n, startedAt: 0, checks: 0, sentBack: 0, conflicts: 0, rechecks: 0, ...more });
+  const list: IterateEntry[] = [
+    entry(7, { state: 'candidate', source: 'check', words: 'the footer is a pixel off' }),
+    entry(8, { state: 'rough', source: 'person', words: 'faster, please\nthe list' }),
+    entry(9, { state: 'queued', source: 'routine', what: 'w', evidence: 'e', done: 'd', verify: 'v', touches: ['src/a.ts', 'docs/'], notBefore: T0 + 5, placed: true }),
+  ];
+
+  it('is kept as it stands, whatever else is on the list', () => {
+    const dir = tmp();
+    const { it: state } = lived();
+    const it = { ...state, entries: [...state.entries, ...list] };
+    new IterateStore(dir).save(it);
+    const again = new IterateStore(dir);
+    expect(again.problems).toEqual([]);
+    expect(again.get('abc123')).toEqual(it);
+    expect(again.get('abc123')!.entries.slice(-3)).toEqual(list);
+  });
+
+  it('is neither done, nor shown, nor told of so far', () => {
+    for (const when of ['picking, not asked yet', 'at work', 'one taken', 'broke off, with one to be cleared', 'at rest, asked something']) {
+      const dir = tmp();
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      put(dir, sampled(when));
+      const it = new IterateStore(dir).list()[0]!;
+      const more = { ...it, entries: [...it.entries, ...list] };
+      const seen = (s: Iteration): unknown => [due(s), jobCards(s, 'en'), waitingItems(s).length, shelfOf(s).length, messageFor(s, { role: 'main', kind: 'opening' }, { mainDir: '/m', checkDir: '/c', evidenceDir: '/e', itemBranch: 'b', rules: [], locale: 'en' })];
+      expect(seen(more), when).toEqual(seen(it));
+    }
+  });
+  const put = (dir: string, state: OlderIteration): void => fs.writeFileSync(path.join(dir, `${state.id}.json`), JSON.stringify(state));
 });

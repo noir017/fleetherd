@@ -4,7 +4,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig, type Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
-import { ITERATE, type Iteration, type Role } from '../core/iterate.js';
+import { ITERATE, phaseOf, type Iteration, type Phase, type Role } from '../core/iterate.js';
+import type { OlderIteration } from '../core/iterate-older.js';
+import { asVersion2 } from '../core/iterate.test-helpers.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IteratePanel, IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
@@ -336,6 +338,10 @@ class World {
     this.now = to;
   }
 
+  /** The state with the job under way and the shelf by name. */
+  get flat(): OlderIteration {
+    return asVersion2(this.it);
+  }
   get it(): Iteration {
     return this.service.deps.store.list()[0]!;
   }
@@ -347,7 +353,7 @@ class World {
   }
   /** The topic a job was done or checked in, wherever that job is by now. */
   placeOf(n: number, role: 'worker' | 'reviewer'): string | undefined {
-    const item = [...this.it.shelf, ...(this.it.item ? [this.it.item] : [])].find((i) => i.n === n);
+    const item = [...this.flat.shelf, ...(this.flat.item ? [this.flat.item] : [])].find((i) => i.n === n);
     return item?.topics?.[role]?.thread ?? this.it.recent.find((r) => r.key === String(n))?.topics?.[role];
   }
   jobKey(n: number, role: 'worker' | 'reviewer'): ConversationId {
@@ -356,7 +362,8 @@ class World {
   /** A job with an agent in each of its two topics, before the loop ever got to one. */
   async staffed(): Promise<void> {
     const item = { n: 1, title: 'a', what: 'a', evidence: 'b', done: 'c', verify: 'd', startedAt: this.now, checks: 0, sentBack: 0, conflicts: 0, rechecks: 0, topics: {} };
-    this.service.deps.store.save({ ...this.it, item });
+    const entry = { ...item, state: 'doing' as const, source: 'main' as const, at: this.now };
+    this.service.deps.store.save({ ...this.it, lines: [{ n: 1, phase: 'prepare', fails: 0 }], entries: [entry] });
     await this.service.topics.open(this.it, 'reviewer');
   }
   copy(name: 'main' | 'work' | 'check'): string {
@@ -387,7 +394,7 @@ class World {
     expect(await this.panel.writePage(this.id, text, missing ? { missing } : { mtimeMs, size, sha256 })).toMatchObject({ ok: true });
   }
   evidence(): void {
-    const { n, checks } = this.it.item!;
+    const { n, checks } = this.flat.item!;
     fs.writeFileSync(path.join(this.it.home, 'evidence', `${n}-${checks}`, 'seen it.txt'), 'it works\n');
   }
   /** The person writes in a topic; `reply` is what the agent does with it. */
@@ -442,9 +449,9 @@ const LONG = 60_000;
 function willing(w: World, files: (n: number) => Record<string, string>): void {
   w.acts.main = async () => {
     w.page(`after ${w.sent.length}\n`);
-    if (w.it.phase === 'choose') await w.handIn('main', ['next'], JOB);
+    if (w.flat.phase === 'choose') await w.handIn('main', ['next'], JOB);
   };
-  w.acts.worker = () => void w.commit(w.copy('work'), files(w.it.item!.n), `job ${w.it.item!.n}`);
+  w.acts.worker = () => void w.commit(w.copy('work'), files(w.flat.item!.n), `job ${w.flat.item!.n}`);
   w.acts.reviewer = async () => {
     w.evidence();
     await w.handIn('reviewer', ['verdict', 'pass'], 'it reads well');
@@ -474,7 +481,7 @@ describe('a whole round', () => {
     expect(w.tree).toEqual(['Iteration · app']);
     willing(w, DOCS);
     await w.op({ op: 'start' });
-    await w.until(() => w.it.round.n === 2 && w.it.item !== undefined, 'a second round with a job');
+    await w.until(() => w.it.round.n === 2 && w.flat.item !== undefined, 'a second round with a job');
     expect(w.log()).toEqual(['Merge: job 1', 'job 1', 'first']);
     // The person's own checkout is where they left it.
     expect(git(w.dir, 'for-each-ref', 'refs/heads', 'refs/tags')).toBe(before);
@@ -504,7 +511,7 @@ describe('a whole round', () => {
     willing(w, (n) => ({ [n === 1 ? 'docs/releasing.md' : 'docs/plain.md']: 'Push by force.\n' }));
     await w.op({ op: 'start' });
     await w.until(() => w.landed(2), 'the second one in');
-    expect(w.it.shelf.map((i) => i.n)).toEqual([1]);
+    expect(w.flat.shelf.map((i) => i.n)).toEqual([1]);
     expect(w.log()).not.toContain('job 1');
   }, LONG);
 
@@ -515,7 +522,7 @@ describe('a whole round', () => {
     w.panel.edit(w.id, { settings: { merge: 'paths', paths: ['src/lab'] } });
     await w.op({ op: 'start' });
     await w.until(() => w.landed(2), 'the second one in');
-    expect(w.it.shelf.map((i) => [i.n, i.shelf])).toEqual([[1, 'waiting']]);
+    expect(w.flat.shelf.map((i) => [i.n, i.shelf])).toEqual([[1, 'waiting']]);
     expect(w.log()).not.toContain('job 1');
   }, LONG);
 
@@ -527,7 +534,7 @@ describe('a whole round', () => {
       if (++checks === 1) await w.handIn('reviewer', ['verdict', 'redo'], 'the button is cut off on a phone');
       else await w.handIn('reviewer', ['verdict', 'pass'], 'good now');
     };
-    await w.until(() => w.it.shelf.length === 1, 'a job on the shelf');
+    await w.until(() => w.flat.shelf.length === 1, 'a job on the shelf');
     expect(w.to('worker')[1]!.text).toContain('the button is cut off on a phone');
     // The worker keeps its conversation; each check starts from a clean one.
     expect(w.renewed.filter((r) => r.role === 'worker')).toHaveLength(1);
@@ -544,7 +551,7 @@ describe('a whole round', () => {
     const w = await World.started(DOCS);
     w.acts.main = () => {
       w.page(`p${w.sent.length}\n`);
-      return w.it.phase === 'choose' ? `Found one.\n\n\`\`\`\n${JOB}\n\`\`\`` : 'noted';
+      return w.flat.phase === 'choose' ? `Found one.\n\n\`\`\`\n${JOB}\n\`\`\`` : 'noted';
     };
     w.acts.reviewer = () => {
       w.evidence();
@@ -560,7 +567,7 @@ describe('a whole round', () => {
     const w = await World.started(DOCS);
     w.acts.main = () => {
       w.page(`p${w.sent.length}\n`);
-      return w.it.phase === 'choose' ? `Found one.\n\n\`\`\`iterate next\n${JOB}\n\`\`\`` : 'noted';
+      return w.flat.phase === 'choose' ? `Found one.\n\n\`\`\`iterate next\n${JOB}\n\`\`\`` : 'noted';
     };
     w.acts.reviewer = () => {
       w.evidence();
@@ -574,7 +581,7 @@ describe('a whole round', () => {
     let mains = 0;
     w.acts.main = async () => {
       w.page(`p${w.sent.length}\n`);
-      if (w.it.phase !== 'choose') return 'noted';
+      if (w.flat.phase !== 'choose') return 'noted';
       if (++mains === 1) return 'Everything is done. The project is complete.';
       await w.handIn('main', ['next'], JOB);
       return 'ok';
@@ -623,8 +630,8 @@ describe('a whole round', () => {
   it('leaves a project without a remote alone while its tree has changes, and lands there once they are gone', async () => {
     const w = await World.started(DOCS, { remote: false });
     fs.writeFileSync(path.join(w.dir, 'src/a.ts'), 'half done\n');
-    await w.until(() => w.it.shelf.length === 1, 'the job on the shelf');
-    expect(w.it.shelf[0]).toMatchObject({ shelf: 'blocked', note: expect.stringContaining('not committed') });
+    await w.until(() => w.flat.shelf.length === 1, 'the job on the shelf');
+    expect(w.flat.shelf[0]).toMatchObject({ shelf: 'blocked', note: expect.stringContaining('not committed') });
     expect(git(w.dir, 'status', '--porcelain')).toBe('M src/a.ts');
     expect(w.log()).toEqual(['first']);
     git(w.dir, 'checkout', '-q', '--', '.');
@@ -643,14 +650,14 @@ describe('the status page, written without its file', () => {
     // Nobody can name a file they were never told of.
     w.acts.main = async () => {
       const page = `# After ${w.sent.length}\n\`\`\`\nnpm test\n\`\`\`\nfine`;
-      const hand = w.it.phase !== 'choose' ? undefined : w.it.round.n === 1 ? PICKS : FINDS_NONE;
+      const hand = w.flat.phase !== 'choose' ? undefined : w.it.round.n === 1 ? PICKS : FINDS_NONE;
       if (how !== 'commands') return [`\`\`\`\niterate page\n${page}\n\`\`\``, hand?.reply ?? ''].filter(Boolean).join('\n\n');
       expect((await w.writes(page)).text).toMatch(/^saved, \d+ of at most 4000 characters$/);
       await hand?.run(w);
       return 'ok';
     };
     await w.until(() => w.it.rest?.why === 'none', 'a second round that found nothing');
-    expect(w.it.phase).toBe('rest');
+    expect(w.flat.phase).toBe('rest');
     expect(w.landed(1)).toBe(true);
     expect(w.to('main').map((m) => m.header)).toEqual(['**Iteration · round 1**', '**Iteration · result of #1**', '**Iteration · round 2**']);
     const last = w.sent.length;
@@ -663,7 +670,7 @@ describe('the status page, written without its file', () => {
   it('is still asked for when it was not written, and the page the person saved does not count for it', async () => {
     const w = await World.started(DOCS);
     w.acts.main = async () => {
-      if (w.it.phase === 'choose') await w.handIn('main', ['next'], JOB);
+      if (w.flat.phase === 'choose') await w.handIn('main', ['next'], JOB);
       else await w.saves(`theirs ${w.sent.length}`);
       return 'ok';
     };
@@ -677,7 +684,7 @@ describe('the status page, written without its file', () => {
     const w = await World.started(DOCS);
     const answers = ['x'.repeat(ITERATE.pageChars + 1), 'mine', 'mine and theirs'];
     w.acts.main = async () => {
-      if (w.it.phase === 'choose') return PICKS.reply;
+      if (w.flat.phase === 'choose') return PICKS.reply;
       const page = answers.shift();
       if (page === 'mine') await w.saves('theirs');
       return `\`\`\`\niterate page\n${page}\n\`\`\``;
@@ -694,7 +701,7 @@ describe('the status page, written without its file', () => {
     const held = gate();
     let wrote = '';
     w.acts.main = async () => {
-      if (w.it.phase === 'choose') return void (await w.handIn('main', ['next'], JOB));
+      if (w.flat.phase === 'choose') return void (await w.handIn('main', ['next'], JOB));
       if (wrote) return;
       wrote = (await w.writes('mine')).text;
       await held.wait;
@@ -843,9 +850,9 @@ describe('`iterate page` and `records`', () => {
     const w = await World.started((n) => (n === 1 ? CODE(n) : DOCS(n)));
     w.acts.reviewer = async () => {
       w.evidence();
-      await w.handIn('reviewer', ['verdict', w.it.item!.checks === 1 && w.it.item!.n === 2 ? 'redo' : 'pass'], `it reads well\nand line two of ${w.it.item!.n}`);
+      await w.handIn('reviewer', ['verdict', w.flat.item!.checks === 1 && w.flat.item!.n === 2 ? 'redo' : 'pass'], `it reads well\nand line two of ${w.flat.item!.n}`);
     };
-    w.acts.worker = () => void w.commit(w.copy('work'), w.it.item!.n === 1 ? CODE(1) : { 'README.md': `${w.sent.length}\n` }, `job ${w.it.item!.n}`);
+    w.acts.worker = () => void w.commit(w.copy('work'), w.flat.item!.n === 1 ? CODE(1) : { 'README.md': `${w.sent.length}\n` }, `job ${w.flat.item!.n}`);
     await w.until(() => w.landed(2), 'the second job in');
     expect((await w.run('main', { kind: 'iterate-records' })).text.split('\n')).toEqual([
       '- #2 Say what the app is (passed the check and is in main)',
@@ -882,10 +889,10 @@ describe('where an agent is told that it stands', () => {
     w.acts.worker = (turn, n) => (n === 1 ? undefined : worker(turn, n));
     w.acts.reviewer = async () => {
       w.evidence();
-      await w.handIn('reviewer', ['verdict', w.it.item!.checks === 1 ? 'redo' : 'pass'], 'look again');
+      await w.handIn('reviewer', ['verdict', w.flat.item!.checks === 1 ? 'redo' : 'pass'], 'look again');
     };
     await w.op({ op: 'start' });
-    await w.until(() => w.it.shelf.length === 1 && w.it.round.n === 2 && w.it.item !== undefined, 'the first job done and the second picked');
+    await w.until(() => w.flat.shelf.length === 1 && w.it.round.n === 2 && w.flat.item !== undefined, 'the first job done and the second picked');
     expect(put(w, 'worker')[0]).toBe(w.copy('work'));
     expect(told(w, 'worker').slice(0, 3)).toEqual([w.copy('work'), 'no', 'no']);
     // Each check has a conversation of its own.
@@ -903,14 +910,14 @@ describe('where an agent is told that it stands', () => {
     expect(told(w, 'main')).toEqual([w.copy('main')]);
 
     const r = await World.started(() => ({ 'src/a.ts': 'theirs\n' }));
-    await r.until(() => r.it.shelf.length === 1, 'a job done');
+    await r.until(() => r.flat.shelf.length === 1, 'a job done');
     r.push({ 'src/a.ts': 'somebody else\'s\n' }, 'theirs');
     const before = r.to('worker').length;
     const held = gate();
     // Whatever it is at when the person takes the first one, it gets that done.
-    r.acts.worker = () => (r.it.item?.rework ? held.wait : void r.commit(r.copy('work'), { 'src/z.ts': `${r.sent.length}\n` }, 'another'));
+    r.acts.worker = () => (r.flat.item?.rework ? held.wait : void r.commit(r.copy('work'), { 'src/z.ts': `${r.sent.length}\n` }, 'another'));
     await r.op({ op: 'accept', items: [1] });
-    await r.until(() => r.it.item?.rework !== undefined && r.it.turn?.sent === true, 'the worker back at it');
+    await r.until(() => r.flat.item?.rework !== undefined && r.flat.turn?.sent === true, 'the worker back at it');
     const back = r.to('worker').slice(before).find((s) => s.text.includes('collides'))!;
     expect(back.text.startsWith(`${HERE}${r.copy('work')}\n\n# What to do`)).toBe(true);
     held.open();
@@ -923,7 +930,7 @@ describe('where an agent is told that it stands', () => {
     const held = gate();
     w.acts.worker = () => held.wait;
     await w.op({ op: 'start' });
-    await w.until(() => w.it.phase === 'work' && w.running.size > 0, 'the worker at work');
+    await w.until(() => w.flat.phase === 'work' && w.running.size > 0, 'the worker at work');
     w.acts.worker = (_t, n) => (n > 1 ? void w.commit(w.copy('work'), { 'src/x.ts': 'x\n' }, 'x') : undefined);
     const work = w.key('worker');
     w.sessions.delete(work);
@@ -955,19 +962,19 @@ describe('the whole of a job', () => {
     const w = await World.started((n) => ({ [`src/${n}.ts`]: `${w.sent.length}\n` }));
     w.acts.reviewer = async () => {
       w.evidence();
-      const first = w.it.item!.checks === 1;
+      const first = w.flat.item!.checks === 1;
       await w.handIn('reviewer', ['verdict', first ? 'redo' : 'pass'], first ? REASON : 'it reads well');
     };
     const { main } = w.acts;
     w.acts.main = (turn, n) => (w.it.round.n === 1 ? main(turn, n) : void w.page('done\n'));
-    await w.until(() => w.it.shelf.length === 1 && w.it.phase !== 'wrap', 'the job done');
+    await w.until(() => w.flat.shelf.length === 1 && w.flat.phase !== 'wrap', 'the job done');
     return w;
   }
   const file = (w: World, name: string): string => fs.readFileSync(path.join(w.root, 'config', 'iterate', name), 'utf8');
 
   it('is on record once the person took it: what was asked, each step from when to when, and why it was sent back', async () => {
     const w = await waiting();
-    const since = w.it.shelf[0]!.doneAt!;
+    const since = w.flat.shelf[0]!.doneAt!;
     await w.pass(3 * 60 * 60_000);
     const taken = w.now;
     await w.op({ op: 'accept', items: [1] });
@@ -1021,7 +1028,7 @@ describe('the whole of a job', () => {
     const held = gate();
     w.acts.worker = () => held.wait;
     await w.op({ op: 'accept', items: [1] });
-    await w.until(() => w.it.phase === 'work' && w.it.item?.n === 1 && w.running.size > 0, 'the worker at it again');
+    await w.until(() => w.flat.phase === 'work' && w.flat.item?.n === 1 && w.running.size > 0, 'the worker at it again');
     const { id } = w;
     expect((await w.run('reviewer', { kind: 'iterate-records', job: '1' })).text).toContain('read it as a newcomer');
     for (const action of [{ kind: 'iterate-records' }, { kind: 'iterate-records', id }, { kind: 'iterate-records', job: '1' }, { kind: 'iterate-records', id, job: '1' }, { kind: 'iterate-records', id, all: true }] as const) {
@@ -1060,13 +1067,13 @@ describe('what the agents use', () => {
     const w = await World.started((n) => ({ [`src/${n}.ts`]: `${w.sent.length}\n` }));
     w.acts.reviewer = async () => {
       w.evidence();
-      await w.handIn('reviewer', ['verdict', w.it.item!.checks === 1 ? 'redo' : 'pass'], 'the button is cut off');
+      await w.handIn('reviewer', ['verdict', w.flat.item!.checks === 1 ? 'redo' : 'pass'], 'the button is cut off');
     };
     const { main } = w.acts;
     const held = gate();
     w.acts.main = (turn, n) => (w.it.round.n === 2 ? held.wait : main(turn, n));
     reporting(w);
-    await w.until(() => w.it.round.n === 2 && w.it.turn?.sent === true, 'the first job done and told of');
+    await w.until(() => w.it.round.n === 2 && w.flat.turn?.sent === true, 'the first job done and told of');
     const { text } = await w.run('elsewhere', { kind: 'iterate-records', id: w.id, job: '1' });
     const none = ', cache read 0, cache write 0, output 0)';
     expect(text).toContain(
@@ -1099,15 +1106,15 @@ describe('what the agents use', () => {
     const w = await World.started((n) => ({ [`src/${n}.ts`]: `${w.sent.length}\n` }));
     w.acts.reviewer = async () => {
       w.evidence();
-      await w.handIn('reviewer', ['verdict', w.it.item!.checks === 1 ? 'redo' : 'pass'], w.it.item!.checks === 1 ? 'the button is cut off' : 'it reads well');
+      await w.handIn('reviewer', ['verdict', w.flat.item!.checks === 1 ? 'redo' : 'pass'], w.flat.item!.checks === 1 ? 'the button is cut off' : 'it reads well');
     };
     reporting(w);
-    await w.until(() => w.it.shelf.length === 1, 'the first job done');
+    await w.until(() => w.flat.shelf.length === 1, 'the first job done');
     const detail = (await w.panel.detail(w.id))!;
     expect(detail.spent).toEqual(w.it.spent);
     expect(detail.spent!.roles.worker).toMatchObject({ turns: 2, agents: 2, tokens: { total: 2000 } });
     const [item] = detail.shelf;
-    expect(item!.picked).toEqual(w.it.shelf[0]!.picked);
+    expect(item!.picked).toEqual(w.flat.shelf[0]!.picked);
     expect(item!.steps!.map((s) => [s.what, s.bad, s.spent?.tokens?.total, typeof s.at])).toEqual([
       ['work', undefined, 1000, 'number'],
       ['check', 'redo', 10, 'number'],
@@ -1124,7 +1131,7 @@ describe('what the agents use', () => {
     reporting(w);
     const held = gate();
     w.acts.worker = () => held.wait;
-    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true && w.running.size > 0, 'the worker at work');
+    await w.until(() => w.flat.phase === 'work' && w.flat.turn?.sent === true && w.running.size > 0, 'the worker at work');
     expect(onDisk(w).get(w.id)!.spent!.roles).toMatchObject({ main: { turns: 1, cost: { USD: 1 } } });
     const work = w.key('worker');
     await w.op({ op: 'skip', reason: 'not this week' });
@@ -1133,7 +1140,7 @@ describe('what the agents use', () => {
     const spent = { turns: 1, agents: 1, tokens: tokens(700), cost: { USD: 3 } };
     expect(onDisk(w).records(w.id)).toMatchObject([{ key: '1', outcome: 'skipped', note: 'not this week', picked: { turns: 1 }, steps: [{ what: 'work', spent }] }]);
     held.open();
-    await w.until(() => w.it.round.n === 2 && w.it.phase === 'work', 'the next job');
+    await w.until(() => w.it.round.n === 2 && w.flat.phase === 'work', 'the next job');
     const { spent: before, sessions } = w.it;
     w.boot();
     expect([w.it.spent, w.it.sessions]).toEqual([before, sessions]);
@@ -1156,7 +1163,7 @@ describe('what the agents use', () => {
       w.service.used(w.key('worker'), { session: 'W1', tokens: tokens(10), sessionCost: { amount: 0.2, currency: 'USD' }, subagents: 0 });
       return second.wait;
     };
-    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true && w.running.size > 0, 'the worker at work');
+    await w.until(() => w.flat.phase === 'work' && w.flat.turn?.sent === true && w.running.size > 0, 'the worker at work');
     const work = w.key('worker');
     w.cut();
     first.open();
@@ -1164,10 +1171,10 @@ describe('what the agents use', () => {
     w.boot();
     // As the next process finds it: a turn that began then, and no word of its end.
     w.service.used(work, { session: 'W1', subagents: 0, unseen: w.now });
-    await w.until(() => w.it.item?.steps?.[0]?.spent?.turns === 2, 'its second turn');
+    await w.until(() => w.flat.item?.steps?.[0]?.spent?.turns === 2, 'its second turn');
     expect((await w.run('elsewhere', { kind: 'iterate-records', id: w.id })).text).toContain('nothing yet');
     second.open();
-    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    await w.until(() => w.flat.shelf.length === 1, 'the job done');
     const { text } = await w.run('elsewhere', { kind: 'iterate-records', id: w.id, job: '1' });
     expect(text).toContain('- Work: agents at least 1 · turns 2 · tokens at least 10 · cost at least 0.2000 USD');
   }, LONG);
@@ -1182,18 +1189,18 @@ describe('when a turn is over', () => {
       w.background.set(k(), 'left');
       return 'the build is running';
     };
-    await w.until(() => w.it.turn?.role === 'worker' && w.it.turn.sent && w.running.size === 0, 'the worker\'s turn');
+    await w.until(() => w.flat.turn?.role === 'worker' && w.flat.turn.sent && w.running.size === 0, 'the worker\'s turn');
     await w.pass(5 * 60_000);
-    expect(w.it).toMatchObject({ phase: 'work', turn: { kind: 'opening', nudges: 0 } });
+    expect(w.flat).toMatchObject({ phase: 'work', turn: { kind: 'opening', nudges: 0 } });
     // Woken: it puts output out with no turn running, and commits.
     w.background.delete(k());
     w.waking.add(k());
     w.service.changed(k());
     await w.pass(60_000);
-    expect(w.it.turn).toMatchObject({ kind: 'opening', nudges: 0 });
+    expect(w.flat.turn).toMatchObject({ kind: 'opening', nudges: 0 });
     w.commit(w.copy('work'), CODE(1), 'job 1');
     w.waking.delete(k());
-    await w.until(() => w.it.phase === 'check', 'the check');
+    await w.until(() => w.flat.phase === 'check', 'the check');
     expect(w.to('worker')).toHaveLength(1);
   }, LONG);
 
@@ -1207,9 +1214,9 @@ describe('when a turn is over', () => {
       if (n === 1) w.background.set(w.key('worker'), kind);
       if (commits || n > 1) w.commit(w.copy('work'), CODE(1), 'job 1');
     };
-    await w.until(() => w.it.turn?.role === 'worker' && w.it.turn.sent && w.running.size === 0, 'the worker\'s turn');
+    await w.until(() => w.flat.turn?.role === 'worker' && w.flat.turn.sent && w.running.size === 0, 'the worker\'s turn');
     const since = w.now;
-    await w.until(() => w.it.phase === 'check', 'the check');
+    await w.until(() => w.flat.phase === 'check', 'the check');
     expect(Math.round((w.now - since) / 60_000)).toBeGreaterThanOrEqual(minutes);
     expect((w.now - since) / 60_000).toBeLessThan(minutes + 5);
     expect(w.to('worker')).toHaveLength(commits ? 1 : 2);
@@ -1222,9 +1229,9 @@ describe('when a turn is over', () => {
       w.background.set(w.key('reviewer'), 'awaited');
       return reviewer(t, n);
     };
-    await w.until(() => w.it.phase === 'check' && w.it.turn?.sent === true, 'the check');
+    await w.until(() => w.flat.phase === 'check' && w.flat.turn?.sent === true, 'the check');
     const since = w.now;
-    await w.until(() => w.it.shelf.length === 1, 'the job on the shelf');
+    await w.until(() => w.flat.shelf.length === 1, 'the job on the shelf');
     expect(w.now - since).toBeLessThan(5 * 60_000);
   }, LONG);
 
@@ -1241,7 +1248,7 @@ describe('when a turn is over', () => {
       return 'started';
     };
     await w.until(() => late, 'the worker told');
-    await w.until(() => w.it.phase === 'check', 'the check');
+    await w.until(() => w.flat.phase === 'check', 'the check');
     expect(w.to('worker')).toHaveLength(1);
   }, LONG);
 
@@ -1260,8 +1267,8 @@ describe('when a turn is over', () => {
       return ++checks === 1 ? '```iterate verdict redo\nnot yet\n```' : checks === 2 ? undefined : '```iterate verdict pass\nfine\n```';
     };
     w.acts.worker = (_t, n) => void w.commit(w.copy('work'), { 'src/a.ts': `${n}\n` }, `try ${n}`);
-    await w.until(() => w.it.shelf.length === 1, 'the job on the shelf');
-    expect(w.it.shelf[0]).toMatchObject({ sentBack: 1 });
+    await w.until(() => w.flat.shelf.length === 1, 'the job on the shelf');
+    expect(w.flat.shelf[0]).toMatchObject({ sentBack: 1 });
     expect(w.to('reviewer').map((s) => s.header.includes('check'))).toEqual([true, true, true]);
     expect(w.to('reviewer')[2]!.text).toContain('no verdict yet');
   }, LONG);
@@ -1270,7 +1277,7 @@ describe('when a turn is over', () => {
     const w = await World.started(DOCS);
     const held = gate();
     w.acts.worker = () => held.wait;
-    await w.until(() => w.it.turn?.role === 'worker' && w.it.turn.sent, 'the worker at work');
+    await w.until(() => w.flat.turn?.role === 'worker' && w.flat.turn.sent, 'the worker at work');
     w.stops.get(w.key('worker'))!();
     await w.until(() => w.it.status === 'paused', 'the pause');
     expect(w.it.pause?.why).toBe('stopped');
@@ -1288,7 +1295,7 @@ describe('when a turn is over', () => {
       if (n === 2) throw Object.assign(new Error('limit reached'), { limit: true });
       w.commit(w.copy('work'), DOCS(1), 'job 1');
     };
-    await w.until(() => w.it.fails === 1, 'the failure to be noticed');
+    await w.until(() => w.flat.fails === 1, 'the failure to be noticed');
     const at = w.now;
     await w.until(() => w.landed(1), 'the job in');
     expect(w.now - at).toBeGreaterThanOrEqual(16 * 60_000);
@@ -1302,7 +1309,7 @@ describe('an agent that ends every turn with an error for an answer', () => {
     const w = await World.started(CODE);
     w.acts.worker = () => 'API Error: 529 overloaded';
     const from = w.now;
-    await w.until(() => w.it.items === 2 && w.it.item === undefined && w.it.phase === 'rest', 'two jobs come to nothing');
+    await w.until(() => w.it.items === 2 && w.flat.item === undefined && w.flat.phase === 'rest', 'two jobs come to nothing');
     await w.pass(from + 55 * 60_000 - w.now);
     // It used to be eleven jobs and fifty-five messages by then.
     expect(w.it.items).toBeLessThanOrEqual(4);
@@ -1406,7 +1413,7 @@ describe.skipIf(process.platform !== 'linux')('what its agents left running', ()
       if (n > 1) await rest.wait;
       return main(t, n);
     };
-    await w.until(() => w.it.phase === 'wrap', 'the job done');
+    await w.until(() => w.flat.phase === 'wrap', 'the job done');
     await expect.poll(() => [left.reviewer, left.worker].map((p) => told(p!)), { timeout: 20_000 }).toEqual([1, 1]);
     expect([left.reviewer, left.worker].map((p) => alive(p!))).toEqual([true, true]);
     // Their own processes are ended first: what they left hangs under those.
@@ -1434,19 +1441,19 @@ describe('the person in its topics', () => {
     const w = await World.started(DOCS);
     w.acts.main = async () => {
       w.page(`p${w.sent.length}\n`);
-      if (w.it.phase === 'choose') await w.handIn('main', ['none'], 'looked everywhere');
+      if (w.flat.phase === 'choose') await w.handIn('main', ['none'], 'looked everywhere');
     };
-    await w.until(() => w.it.phase === 'rest', 'a rest');
+    await w.until(() => w.flat.phase === 'rest', 'a rest');
     const held = gate();
     w.says('main', 'say what the app is', async () => {
       await w.handIn('main', ['next'], JOB);
       await held.wait;
     });
     await w.until(() => w.it.round.result !== undefined, 'the job handed in');
-    expect(w.it.phase).toBe('rest');
+    expect(w.flat.phase).toBe('rest');
     w.boot();
     held.open();
-    await w.until(() => w.it.item !== undefined, 'the job taken up');
+    await w.until(() => w.flat.item !== undefined, 'the job taken up');
     expect(w.it.words.at(-1)?.text).toBe('say what the app is');
     willing(w, DOCS);
     await w.until(() => w.landed(1), 'the job in');
@@ -1456,7 +1463,7 @@ describe('the person in its topics', () => {
     const w = await World.started(CODE);
     const held = gate();
     w.acts.worker = () => held.wait;
-    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the worker at work');
+    await w.until(() => w.flat.phase === 'work' && w.flat.turn?.sent === true, 'the worker at work');
     const said = () => w.panel.list().rows[0]!.answered?.line;
     expect(said()).toBeUndefined();
     w.says('main', 'why this one?', () => 'Let me look.\n\nIt loses data.');
@@ -1500,7 +1507,7 @@ describe('the person in its topics', () => {
     const w = await World.started(DOCS);
     const held = gate();
     w.acts.worker = (_t, n) => (n === 1 ? held.wait : void w.commit(w.copy('work'), DOCS(1), 'job 1'));
-    await w.until(() => w.it.turn?.role === 'worker' && w.it.turn.sent, 'the worker at work');
+    await w.until(() => w.flat.turn?.role === 'worker' && w.flat.turn.sent, 'the worker at work');
     w.stops.get(w.key('worker'))!();
     w.clears('worker');
     await w.until(() => w.landed(1), 'the job in');
@@ -1531,7 +1538,7 @@ describe('the person in its topics', () => {
     let none = true;
     const act = w.acts.main;
     w.acts.main = (t, n) => (none ? undefined : act(t, n));
-    await w.until(() => w.it.turn?.role === 'main' && w.it.turn.sent && w.running.size === 0, 'the opening');
+    await w.until(() => w.flat.turn?.role === 'main' && w.flat.turn.sent && w.running.size === 0, 'the opening');
     w.clears('main');
     none = false;
     const held = gate();
@@ -1539,7 +1546,7 @@ describe('the person in its topics', () => {
       await held.wait;
       w.commit(w.copy('work'), DOCS(1), 'job 1');
     };
-    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the worker at work');
+    await w.until(() => w.flat.phase === 'work' && w.flat.turn?.sent === true, 'the worker at work');
     expect(w.to('main').map((s) => s.header)).toEqual([expect.stringContaining('round 1'), expect.stringContaining('round 1')]);
     w.clears('main');
     await w.until(() => w.to('main').length === 3, 'the main agent told');
@@ -1573,11 +1580,11 @@ describe('the copies', () => {
     };
     const act = w.acts.main;
     w.acts.main = async (t, n) => {
-      if (w.it.phase !== 'choose' || w.it.items < jobs) return act(t, n);
+      if (w.flat.phase !== 'choose' || w.it.items < jobs) return act(t, n);
       w.page(`p${w.sent.length}\n`);
       await w.handIn('main', ['none'], 'nothing more');
     };
-    await w.until(() => w.it.phase === 'rest' && w.it.shelf.length === jobs && w.it.rest?.why === 'none', 'the rest');
+    await w.until(() => w.flat.phase === 'rest' && w.flat.shelf.length === jobs && w.it.rest?.why === 'none', 'the rest');
     runs.length = 0;
     return { w, runs, hold: () => { const g = gate(); held = g.wait; return () => { held = undefined; g.open(); }; } };
   }
@@ -1590,7 +1597,7 @@ describe('the copies', () => {
     await w.until(() => runs.length === 1, 'the landing\'s check');
     await w.op({ op: 'go' });
     await w.pass(5_000);
-    expect(w.it.turn).toMatchObject({ role: 'main', kind: 'opening', sent: false });
+    expect(w.flat.turn).toMatchObject({ role: 'main', kind: 'opening', sent: false });
     expect(w.to('main')).toHaveLength(openings);
     const reading = gate();
     w.acts.main = () => reading.wait;
@@ -1632,7 +1639,7 @@ describe('the copies', () => {
       if (n === 1) fs.appendFileSync(path.join(w.copy('main'), '.git', 'config'), '[\n');
       w.killed.length = 0;
     };
-    await w.until(() => w.it.shelf.length > 0, 'the job done all the same');
+    await w.until(() => w.flat.shelf.length > 0, 'the job done all the same');
     expect(w.killed).toContain(w.key('main'));
   }, LONG);
 
@@ -1676,14 +1683,14 @@ describe('the copies', () => {
 });
 
 describe('a restart', () => {
-  it.each(['prepare', 'work', 'check', 'merge', 'wrap', 'rest'] as const)('in %s goes on from there, and does nothing twice', async (phase) => {
-    const w = await World.started(DOCS);
+  /** The gateway is taken away as the loop gets there; what its agents had begun is let end. */
+  async function cutIn(w: World, phase: Phase): Promise<void> {
     let cut = false;
     const dispatch = w.service.dispatch.bind(w.service);
     vi.spyOn(w.service, 'dispatch').mockImplementation((id, ev) => {
       if (cut) return undefined;
       const r = dispatch(id, ev);
-      if (r?.phase === phase) {
+      if (r && phaseOf(r) === phase) {
         cut = true;
         w.service.hold();
       }
@@ -1692,7 +1699,24 @@ describe('a restart', () => {
     await w.until(() => cut, `the phase ${phase}`);
     await Promise.all(w.running.values());
     await new Promise((r) => setTimeout(r, 50));
+  }
+
+  it.each(['prepare', 'work', 'check', 'merge', 'wrap', 'rest'] as const)('in %s goes on from there, and does nothing twice', async (phase) => {
+    const w = await World.started(DOCS);
+    await cutIn(w, phase);
     w.boot();
+    await w.until(() => w.landed(1) && w.it.round.n === 2, 'the job to land and the round to end');
+    expect(w.log().filter((l) => l.endsWith('job 1'))).toEqual(['Merge: job 1', 'job 1']);
+  }, LONG);
+
+  it.each(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest'] as const)('onto the version after, in %s, goes on from there as well', async (phase) => {
+    const w = await World.started(DOCS);
+    await cutIn(w, phase);
+    const file = path.join(w.root, 'config', 'iterate', `${w.id}.json`);
+    const before = JSON.stringify(asVersion2(w.it));
+    fs.writeFileSync(file, before);
+    w.boot();
+    expect(fs.readFileSync(`${file}.v2`, 'utf8')).toBe(before);
     await w.until(() => w.landed(1) && w.it.round.n === 2, 'the job to land and the round to end');
     expect(w.log().filter((l) => l.endsWith('job 1'))).toEqual(['Merge: job 1', 'job 1']);
   }, LONG);
@@ -1710,7 +1734,7 @@ describe('a restart', () => {
     });
     await w.until(() => cut, 'the push');
     expect(w.log()[0]).toBe('Merge: job 1');
-    expect(w.it.phase).toBe('merge');
+    expect(w.flat.phase).toBe('merge');
     w.boot();
     await w.until(() => w.landed(1), 'the job on record');
     expect(w.it.status).toBe('running');
@@ -1724,11 +1748,11 @@ describe('a restart', () => {
       await held.wait;
       w.commit(w.copy('work'), CODE(1), 'job 1');
     };
-    await w.until(() => w.it.turn?.role === 'worker' && w.it.turn.sent, 'the worker at work');
+    await w.until(() => w.flat.turn?.role === 'worker' && w.flat.turn.sent, 'the worker at work');
     // Taken back by the next process, still running.
     w.boot();
     await w.pass(4_000);
-    expect(w.it.turn).toMatchObject({ role: 'worker', sent: true });
+    expect(w.flat.turn).toMatchObject({ role: 'worker', sent: true });
     const check = gate();
     w.acts.reviewer = async () => {
       w.evidence();
@@ -1736,13 +1760,13 @@ describe('a restart', () => {
       await check.wait;
     };
     held.open();
-    await w.until(() => w.it.item?.verdict !== undefined, 'the verdict');
+    await w.until(() => w.flat.item?.verdict !== undefined, 'the verdict');
     // Gone with the process: no hook, no outcome, but the verdict is on record.
     w.cut();
     w.stops.get(w.key('reviewer'))!();
     await Promise.all(w.running.values());
     w.boot();
-    await w.until(() => w.it.shelf.length === 1, 'the job on the shelf');
+    await w.until(() => w.flat.shelf.length === 1, 'the job on the shelf');
     expect(w.to('worker')).toHaveLength(1);
     expect(w.to('reviewer')).toHaveLength(1);
   }, LONG);
@@ -1754,14 +1778,14 @@ describe('a restart', () => {
       await held.wait;
       w.commit(w.copy('work'), CODE(1), 'job 1');
     };
-    await w.until(() => w.it.turn?.role === 'worker' && w.it.turn.sent, 'the worker at work');
+    await w.until(() => w.flat.turn?.role === 'worker' && w.flat.turn.sent, 'the worker at work');
     w.service.hold();
     held.open();
-    await w.until(() => w.it.phase === 'check', 'the commit taken in');
+    await w.until(() => w.flat.phase === 'check', 'the commit taken in');
     await w.pass(10 * 60_000);
     expect(w.to('reviewer')).toHaveLength(0);
     w.boot();
-    await w.until(() => w.it.shelf.length === 1, 'the job on the shelf');
+    await w.until(() => w.flat.shelf.length === 1, 'the job on the shelf');
   }, LONG);
 });
 
@@ -1773,11 +1797,11 @@ describe('what it depends on', () => {
       await held.wait;
       w.commit(w.copy('work'), DOCS(1), 'job 1');
     };
-    await w.until(() => w.it.turn?.role === 'worker' && w.it.turn.sent, 'the worker at work');
+    await w.until(() => w.flat.turn?.role === 'worker' && w.flat.turn.sent, 'the worker at work');
     w.offline = true;
     held.open();
     await w.pass(3 * 60 * 60_000);
-    expect(w.it).toMatchObject({ status: 'running', phase: 'work', fails: 0, troubles: 0 });
+    expect(w.flat).toMatchObject({ status: 'running', phase: 'work', fails: 0, troubles: 0 });
     expect(w.panel.list().rows[0]!.wait?.why).toBe('machine');
     // Eight hours of it must not pile up timers.
     expect((w as unknown as { timers: unknown[] }).timers.length).toBeLessThan(5);
@@ -1792,7 +1816,7 @@ describe('what it depends on', () => {
     const read = vi.spyOn(copies, 'work');
     for (let i = 0; i < 3; i++) read.mockRejectedValueOnce(new Error('the connection to "myhost" was lost'));
     await w.until(() => read.mock.calls.length > 3, 'the copy read at last');
-    expect(w.it).toMatchObject({ fails: 0, troubles: 0 });
+    expect(w.flat).toMatchObject({ fails: 0, troubles: 0 });
     await w.until(() => w.landed(1), 'the job in');
     expect(w.to('worker')).toHaveLength(1);
   }, LONG);
@@ -1801,7 +1825,7 @@ describe('what it depends on', () => {
     const w = await World.started(DOCS, { host: true });
     const held = gate();
     w.acts.reviewer = () => held.wait;
-    await w.until(() => w.it.turn?.role === 'reviewer' && w.it.turn.sent, 'a check');
+    await w.until(() => w.flat.turn?.role === 'reviewer' && w.flat.turn.sent, 'a check');
     vi.spyOn(w.service.deps, 'machine').mockReturnValue(undefined);
     // Its turn ends with nothing there to read what it left.
     held.open();
@@ -1813,28 +1837,28 @@ describe('what it depends on', () => {
 
   it('tries an accepted job again when the remote is away, and gives it back after a while', async () => {
     const w = await World.started(CODE);
-    await w.until(() => w.it.shelf.length === 1, 'a job on the shelf');
+    await w.until(() => w.flat.shelf.length === 1, 'a job on the shelf');
     await w.op({ op: 'pause' });
     await Promise.all(w.running.values());
     fs.renameSync(w.bare, `${w.bare}.away`);
     await w.op({ op: 'accept', items: [1] });
     await w.pass(2 * 60_000);
-    expect(w.it.shelf[0]).toMatchObject({ shelf: 'accepted' });
+    expect(w.flat.shelf[0]).toMatchObject({ shelf: 'accepted' });
     fs.renameSync(`${w.bare}.away`, w.bare);
     await w.until(() => w.landed(1), 'it in after all');
 
     await w.op({ op: 'resume' });
-    await w.until(() => w.it.shelf.length === 1, 'another one');
+    await w.until(() => w.flat.shelf.length === 1, 'another one');
     await w.op({ op: 'pause' });
     fs.renameSync(w.bare, `${w.bare}.away`);
     await w.op({ op: 'accept', items: [2] });
-    await w.until(() => w.it.shelf[0]!.shelf === 'blocked', 'it given back');
-    expect(w.it.shelf[0]!.note).toContain('could not be merged');
+    await w.until(() => w.flat.shelf[0]!.shelf === 'blocked', 'it given back');
+    expect(w.flat.shelf[0]!.note).toContain('could not be merged');
   }, LONG);
 
   it('pauses when a role\'s agent is gone from the configuration, and goes on once it is back', async () => {
     const w = await World.started(DOCS);
-    await w.until(() => w.it.phase === 'check', 'a check');
+    await w.until(() => w.flat.phase === 'check', 'a check');
     const { agents } = w.config;
     w.config.agents = agents.filter((a) => a.id !== 'alpha');
     await w.until(() => w.it.status === 'paused', 'the pause');
@@ -1849,21 +1873,21 @@ describe('what it depends on', () => {
     const w = new World();
     await w.create({ direction: '' });
     w.config.agents = w.config.agents.filter((a) => a.id !== 'alpha');
-    await w.until(() => w.it.turn === undefined, 'the draft given up');
+    await w.until(() => w.flat.turn === undefined, 'the draft given up');
     expect(w.posts.at(-1)).toMatch(/could not be drafted[\s\S]*alpha/);
     expect(w.sent).toEqual([]);
   }, LONG);
 
   it('opens the topics it needs again when the main one was deleted, and leaves none of the old ones', async () => {
     const w = await World.started(CODE);
-    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'check', 'one done and one under check');
+    await w.until(() => w.flat.shelf.length === 1 && w.flat.phase === 'check', 'one done and one under check');
     w.remove(w.it.topics.main!.thread!);
     await w.until(() => w.it.status === 'paused', 'the pause');
     expect(w.it.pause?.why).toBe('topic');
     expect(w.topics.size).toBeGreaterThan(2);
     w.cards.clear();
     await w.op({ op: 'resume' });
-    await w.until(() => w.it.shelf.length === 2, 'the job done');
+    await w.until(() => w.flat.shelf.length === 2, 'the job done');
     await w.until(() => w.topics.size === 3, 'the old ones gone');
     // The one that waits is still to be taken, and read about in the history.
     expect(w.tree).toEqual(['Iteration · app', '  Job 2: Say what the app is', '    Check of job 2']);
@@ -1898,11 +1922,11 @@ describe('what only the page may do', () => {
     const w = await World.started(CODE);
     const at = (role: Role): unknown => w.service.at('web', { channel: 'main', thread: w.key(role).split('#').at(-1)! });
     expect(w.service.at('web', { channel: 'main', thread: 'elsewhere' })).toBeUndefined();
-    await w.until(() => w.it.phase === 'choose' && w.it.turn?.sent === true, 'the main agent asked');
+    await w.until(() => w.flat.phase === 'choose' && w.flat.turn?.sent === true, 'the main agent asked');
     // Nothing is wanted of the other two yet: there is no topic of theirs.
     expect(w.topics.size).toBe(1);
-    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the worker at work');
-    expect(at('worker')).toEqual({ key: w.key('worker'), since: w.it.item!.startedAt });
+    await w.until(() => w.flat.phase === 'work' && w.flat.turn?.sent === true, 'the worker at work');
+    expect(at('worker')).toEqual({ key: w.key('worker'), since: w.flat.item!.startedAt });
     expect(at('main')).toEqual({ key: w.key('main'), since: w.it.round.at });
   }, LONG);
 
@@ -1958,7 +1982,7 @@ describe('what only the page may do', () => {
     expect(w.it.pause).toMatchObject({ why: 'foreign', note: expect.stringContaining('pushed by hand') });
     expect(w.posts.at(-1)).toContain('paused');
     const { home, id } = w.it;
-    const waiting = w.it.shelf.map((i) => i.n);
+    const waiting = w.flat.shelf.map((i) => i.n);
     // The page's turn changes keep a repository of every directory an agent works in.
     const kept = path.join(w.root, '.fleetherd', 'snapshots', 'somebody-elses');
     const ofCopies = (['main', 'work'] as const).map((n) => snapshotDirOf(w.root, fs.realpathSync(w.copy(n))));
@@ -1981,14 +2005,14 @@ describe('what only the page may do', () => {
       root = false;
     }
     const w = await World.started(CODE);
-    await w.until(() => w.it.shelf.length > 0, 'a finished job');
+    await w.until(() => w.flat.shelf.length > 0, 'a finished job');
     const { home, id } = w.it;
     w.service.hold();
     try {
       if (root) execFileSync('sudo', ['-n', 'sh', '-c', 'mkdir data && echo x > data/x'], { cwd: w.copy('check') });
       fs.rmSync(w.dir, { recursive: true });
       const left = root ? { left: expect.stringContaining(path.join(home, 'check/data/x')) } : {};
-      expect(await w.panel.op(id, { op: 'delete', waiting: w.it.shelf.map((i) => i.n) })).toEqual({ ok: true, deleted: true, ...left });
+      expect(await w.panel.op(id, { op: 'delete', waiting: w.flat.shelf.map((i) => i.n) })).toEqual({ ok: true, deleted: true, ...left });
       expect(w.panel.list().rows).toEqual([]);
       expect(w.topics.size).toBe(0);
       expect(fs.existsSync(home)).toBe(root);
@@ -2018,16 +2042,16 @@ describe('what only the page may do', () => {
 
   it('leaves no topic behind that was being opened while it was deleted', async () => {
     const w = await World.started(DOCS);
-    await w.until(() => w.it.phase === 'check', 'a check');
+    await w.until(() => w.flat.phase === 'check', 'a check');
     const adapter = w.service.deps.platforms.get('web')!;
     const open = adapter.createThread.bind(adapter);
-    const { it } = w;
+    const { it, flat } = w;
     adapter.createThread = async (...a) => {
       const t = await open(...a);
       w.service.forget(it);
       return t;
     };
-    w.remove(it.item!.topics!.worker!.thread!);
+    w.remove(flat.item!.topics!.worker!.thread!);
     await expect(w.service.topics.open(it, 'worker')).rejects.toThrow();
     expect(w.topics.size).toBe(0);
   }, LONG);
@@ -2036,18 +2060,18 @@ describe('what only the page may do', () => {
     const w = await World.started(CODE);
     const held = gate();
     w.acts.worker = () => held.wait;
-    await w.until(() => w.it.phase === 'work' && w.running.size > 0, 'the worker at work');
+    await w.until(() => w.flat.phase === 'work' && w.running.size > 0, 'the worker at work');
     const work = w.key('worker');
     await w.op({ op: 'skip', reason: 'not this week' });
     expect(w.stopped).toContain(work);
-    await w.until(() => w.it.round.n === 2 && w.it.turn?.sent === true, 'the next round');
+    await w.until(() => w.it.round.n === 2 && w.flat.turn?.sent === true, 'the next round');
     expect(w.it.status).toBe('running');
     expect(w.to('main').at(-1)!.text).toContain('not this week');
   }, LONG);
 
   it('ends with the turns stopped and the shelf kept: what is taken later still goes in, and it can go on', async () => {
     const w = await World.started(CODE);
-    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'work' && w.it.turn?.sent === true, 'one done and another begun');
+    await w.until(() => w.flat.shelf.length === 1 && w.flat.phase === 'work' && w.flat.turn?.sent === true, 'one done and another begun');
     await w.op({ op: 'end' });
     const sent = w.sent.length;
     await w.pass(60 * 60_000);
@@ -2061,7 +2085,7 @@ describe('what only the page may do', () => {
 
   it('posts the day\'s results once, and lets go of the evidence of what was not taken after a month', async () => {
     const w = await World.started(CODE);
-    await w.until(() => w.it.shelf.length === 1, 'a job done');
+    await w.until(() => w.flat.shelf.length === 1, 'a job done');
     const evidence = path.join(w.service.deps.store.dirOf(w.id), 'evidence', '1');
     await w.op({ op: 'pause' });
     await w.pass(6 * 60 * 60_000);
@@ -2085,16 +2109,16 @@ describe('the topics of a job', () => {
       w.evidence();
       await w.handIn('reviewer', ['verdict', ++checks === 1 ? 'redo' : 'pass'], 'Reason: the button cannot be tapped. All else is fine.');
     };
-    w.acts.worker = () => void w.commit(w.copy('work'), { 'src/new.ts': `${w.sent.length}\n` }, `job ${w.it.item!.n}`);
-    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the worker at work');
+    w.acts.worker = () => void w.commit(w.copy('work'), { 'src/new.ts': `${w.sent.length}\n` }, `job ${w.flat.item!.n}`);
+    await w.until(() => w.flat.phase === 'work' && w.flat.turn?.sent === true, 'the worker at work');
     expect(w.tree).toEqual(['Iteration · app', '  Job 1: Say what the app is']);
     expect(w.panel.list().rows[0]!.topics).toEqual({ main: 't1', worker: 't2' });
-    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    await w.until(() => w.flat.shelf.length === 1, 'the job done');
     // Sent back once, and nothing was opened for that.
     expect(w.tree).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    Check of job 1']);
     expect(w.it.recent.at(-1)).toMatchObject({ key: '1', outcome: 'waiting', topics: { worker: 't2', reviewer: 't3' } });
     expect((await w.panel.detail(w.id))!.shelf[0]!.topics).toEqual({ worker: 't2', reviewer: 't3' });
-    await w.until(() => w.it.items === 2 && w.it.phase === 'check' && w.it.turn?.sent === true, 'the second one under check');
+    await w.until(() => w.it.items === 2 && w.flat.phase === 'check' && w.flat.turn?.sent === true, 'the second one under check');
     expect(w.tree).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    Check of job 1', '  Job 2: Say what the app is', '    Check of job 2']);
     expect(state(w, 1, 'worker')).toEqual({ id: w.id, role: 'worker', job: 1, state: 'waiting' });
     expect(state(w, 2, 'reviewer')).toEqual({ id: w.id, role: 'reviewer', job: 2 });
@@ -2105,7 +2129,7 @@ describe('the topics of a job', () => {
 
   it('are taken off the list once it is over, the check\'s first, and not while somebody has them open', async () => {
     const w = await World.started(CODE);
-    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'work', 'one done and another begun');
+    await w.until(() => w.flat.shelf.length === 1 && w.flat.phase === 'work', 'one done and another begun');
     const [work, check] = [thread(w, 1, 'worker'), thread(w, 1, 'reviewer')];
     w.open.add(check);
     await w.op({ op: 'refuse', item: 1, reason: 'not like this' });
@@ -2150,7 +2174,7 @@ describe('the topics of a job', () => {
 
   it('have no agent once it is done, whatever is said or handed in there: the next job has the copies', async () => {
     const w = await World.started(CODE);
-    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'choose' && w.it.turn?.sent === true, 'a job done');
+    await w.until(() => w.flat.shelf.length === 1 && w.flat.phase === 'choose' && w.flat.turn?.sent === true, 'a job done');
     const work = w.jobKey(1, 'worker');
     const check = w.jobKey(1, 'reviewer');
     expect([w.live.has(work), w.live.has(check)]).toEqual([false, false]);
@@ -2166,15 +2190,15 @@ describe('the topics of a job', () => {
     await Promise.resolve();
     expect(w.said.at(-1)!.text).not.toContain('passed on');
     expect(w.it.words).toEqual([{ at: w.now, role: 'worker', text: 'make it blue\n[shot.png]', about: { kind: 'item', n: 1 } }]);
-    await w.until(() => w.it.items === 2 && w.it.phase === 'check' && w.it.turn?.sent === true, 'the next one under check');
+    await w.until(() => w.it.items === 2 && w.flat.phase === 'check' && w.flat.turn?.sent === true, 'the next one under check');
     // Not a part of that one, though it was said to its worker's predecessor.
-    expect(w.it.item!.added).toBeUndefined();
+    expect(w.flat.item!.added).toBeUndefined();
     // The first one's checker has no say in it, nor its worker a look at what is kept from it.
     await expect(w.service.handle(check, { kind: 'iterate-hand-in', words: ['verdict', 'pass'], text: 'fine' }, false)).rejects.toThrow('no check is running');
     await expect(w.service.handle(work, { kind: 'iterate-page' }, false)).rejects.toThrow('not shown to the agent doing the job');
-    expect(w.it.item!.verdict).toBeUndefined();
+    expect(w.flat.item!.verdict).toBeUndefined();
     expect(w.service.at('web', { channel: 'main', thread: thread(w, 1, 'reviewer') })).toEqual({ key: check, since: Infinity });
-    await w.until(() => w.it.round.n === 3 && w.it.turn?.sent === true, 'the next round');
+    await w.until(() => w.it.round.n === 3 && w.flat.turn?.sent === true, 'the next round');
     expect(w.to('main').at(-1)!.text).toContain('(said to the agent doing the job, in the topic of #1, on which nobody works any more) make it blue');
   }, LONG);
 
@@ -2193,15 +2217,15 @@ describe('the topics of a job', () => {
   it('let a turn the person began there finish, keep the copy for it, and leave no question open', async () => {
     const w = await World.started(CODE);
     const talk = gate();
-    await w.until(() => w.it.phase === 'check' && w.running.size > 0, 'a check');
+    await w.until(() => w.flat.phase === 'check' && w.running.size > 0, 'a check');
     const work = w.key('worker');
     w.says('worker', 'why like this?', () => talk.wait.then(() => 'It was the shortest way.'));
-    await w.until(() => w.it.items === 2 && w.it.phase === 'prepare', 'the next one picked');
+    await w.until(() => w.it.items === 2 && w.flat.phase === 'prepare', 'the next one picked');
     await w.pass(60_000);
     // Its copy is made ready only when nobody is in there any more.
-    expect([w.it.phase, w.live.has(work), w.panel.list().rows[0]!.wait]).toEqual(['prepare', true, { why: 'busy', role: 'worker' }]);
+    expect([w.flat.phase, w.live.has(work), w.panel.list().rows[0]!.wait]).toEqual(['prepare', true, { why: 'busy', role: 'worker' }]);
     talk.open();
-    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true, 'the next one at work');
+    await w.until(() => w.flat.phase === 'work' && w.flat.turn?.sent === true, 'the next one at work');
     expect(w.live.has(work)).toBe(false);
     const asks = gate();
     w.acts.reviewer = async () => {
@@ -2210,17 +2234,17 @@ describe('the topics of a job', () => {
       w.asking.add(w.key('worker'));
       await w.handIn('reviewer', ['verdict', 'pass'], 'fine');
     };
-    await w.until(() => w.it.items === 3 && w.it.phase === 'work', 'the third one at work');
+    await w.until(() => w.it.items === 3 && w.flat.phase === 'work', 'the third one at work');
     expect(w.stopped).toContain(w.jobKey(2, 'worker'));
   }, LONG);
 
   it('keep no process of a turn that outlasted the job, however long it went on', async () => {
     const w = await World.started(CODE);
     const talk = gate();
-    await w.until(() => w.it.phase === 'check' && w.running.size > 0, 'a check');
+    await w.until(() => w.flat.phase === 'check' && w.running.size > 0, 'a check');
     const work = w.key('worker');
     w.says('worker', 'why like this?', () => talk.wait.then(() => 'It was the shortest way.'));
-    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    await w.until(() => w.flat.shelf.length === 1, 'the job done');
     // Nothing follows that would clear its copy.
     await w.op({ op: 'pause' });
     await w.pass(10 * 60_000);
@@ -2231,16 +2255,16 @@ describe('the topics of a job', () => {
 
   it('are gone back to when it collides after the person took it', async () => {
     const w = await World.started(() => ({ 'src/a.ts': 'theirs\n' }));
-    await w.until(() => w.it.shelf.length === 1, 'a job done');
+    await w.until(() => w.flat.shelf.length === 1, 'a job done');
     const [work, check] = [thread(w, 1, 'worker'), thread(w, 1, 'reviewer')];
     w.push({ 'src/a.ts': 'somebody else\'s\n' }, 'theirs');
     w.acts.worker = () => {
       const dir = w.copy('work');
-      if (!w.it.item?.rework) return void w.commit(dir, { 'src/z.ts': 'z\n' }, 'another');
+      if (!w.flat.item?.rework) return void w.commit(dir, { 'src/z.ts': 'z\n' }, 'another');
       git(dir, 'merge', '-q', '-X', 'ours', '--no-edit', 'main');
     };
     await w.op({ op: 'accept', items: [1] });
-    await w.until(() => w.it.item?.rework !== undefined && w.it.turn?.sent === true, 'the worker back at it');
+    await w.until(() => w.flat.item?.rework !== undefined && w.flat.turn?.sent === true, 'the worker back at it');
     expect([w.key('worker'), w.service.overIn(w.key('worker'))]).toEqual([`web#main#${work}`, undefined]);
     expect(state(w, 1, 'worker')).toEqual({ id: w.id, role: 'worker', job: 1 });
     expect(w.to('worker').at(-1)!.text).toContain('What to do');
@@ -2257,7 +2281,7 @@ describe('the topics of a job', () => {
       await w.handIn('reviewer', ['verdict', checks === 1 ? 'redo' : 'pass'], 'again');
     };
     w.acts.worker = () => void w.commit(w.copy('work'), { 'src/new.ts': `${w.sent.length}\n` }, 'job');
-    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    await w.until(() => w.flat.shelf.length === 1, 'the job done');
     await w.until(() => w.topics.size === 3, 'what is left of the first two gone');
     expect(w.tree.slice(0, 3)).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    Check of job 1']);
     // It knows nothing of the job any more, and is told all of it.
@@ -2266,7 +2290,7 @@ describe('the topics of a job', () => {
 
   it('go together when the person deletes the one of a job that waits, which can still be taken', async () => {
     const w = await World.started(CODE);
-    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'work', 'one done and another begun');
+    await w.until(() => w.flat.shelf.length === 1 && w.flat.phase === 'work', 'one done and another begun');
     const check = thread(w, 1, 'reviewer');
     w.remove(thread(w, 1, 'worker'));
     await w.pass(2 * 60_000);
@@ -2281,10 +2305,10 @@ describe('the topics of a job', () => {
     const open = adapter.createThread.bind(adapter);
     adapter.createThread = async (...a) => {
       const t = await open(...a);
-      if (w.it.item?.n === 1) w.service.dispatch(w.id, { type: 'skip' });
+      if (w.flat.item?.n === 1) w.service.dispatch(w.id, { type: 'skip' });
       return t;
     };
-    await w.until(() => w.it.items === 2 && w.it.phase === 'work' && w.it.turn?.sent === true, 'the next one at work');
+    await w.until(() => w.it.items === 2 && w.flat.phase === 'work' && w.flat.turn?.sent === true, 'the next one at work');
     expect(w.to('worker')).toHaveLength(1);
     expect(w.tree).toEqual(['Iteration · app', '  Job 2: Say what the app is']);
     expect(w.card(1)).toMatch(/You called it off$/);
@@ -2306,7 +2330,7 @@ describe('the topics of a job', () => {
     await w.until(() => down, 'the topic opened');
     expect(w.topics.size).toBe(2);
     w.boot();
-    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    await w.until(() => w.flat.shelf.length === 1, 'the job done');
     expect(w.tree.slice(0, 3)).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    Check of job 1']);
     expect(w.it.recent.at(-1)!.topics!.worker).toBe('t2');
   }, LONG);
@@ -2315,7 +2339,7 @@ describe('the topics of a job', () => {
     const w = await World.started(CODE);
     const phases = ['prepare', 'work', 'check', 'merge', 'wrap'] as const;
     for (const phase of phases) {
-      await w.until(() => w.it.phase === phase, phase);
+      await w.until(() => w.flat.phase === phase, phase);
       await w.until(() => w.running.size === 0 || phase === 'work' || phase === 'check', 'nothing in the way');
       w.cards.clear();
       w.boot();
@@ -2329,7 +2353,7 @@ describe('the topics of a job', () => {
 
   it('all go with the iteration', async () => {
     const w = await World.started(CODE);
-    await w.until(() => w.it.shelf.length === 2 && w.it.phase === 'check' && w.it.turn?.sent === true, 'two done and a third under check');
+    await w.until(() => w.flat.shelf.length === 2 && w.flat.phase === 'check' && w.flat.turn?.sent === true, 'two done and a third under check');
     w.open.add(thread(w, 1, 'reviewer'));
     await w.op({ op: 'refuse', item: 1, reason: 'no' });
     expect(w.topics.size).toBe(7);
@@ -2342,7 +2366,7 @@ describe('the topics of a job', () => {
 
   it('are held against being pushed out of the list while it is under way or waits, and so is the main one', async () => {
     const w = await World.started(CODE);
-    await w.until(() => w.it.shelf.length === 1 && w.it.phase === 'check' && w.it.turn?.sent === true, 'one done and one under check');
+    await w.until(() => w.flat.shelf.length === 1 && w.flat.phase === 'check' && w.flat.turn?.sent === true, 'one done and one under check');
     const owned = (): number => [...w.topics.keys()].filter((t) => w.service.topics.owns({ platform: 'web', channel: 'main', thread: t } as never)).length;
     expect(owned()).toBe(5);
     await w.op({ op: 'end' });
@@ -2360,13 +2384,13 @@ describe('the topics of a job', () => {
       asked.push(key);
       return [{ name: 'week', remaining: 0.1, resetsAt: Date.UTC(2026, 0, 5, 9, 0) } as never];
     };
-    await w.until(() => w.it.phase === 'work', 'a job for the worker');
+    await w.until(() => w.flat.phase === 'work', 'a job for the worker');
     expect(w.panel.list().rows[0]!.wait).toEqual({ why: 'quota', role: 'worker', until: Date.UTC(2026, 0, 5, 9, 0) });
     expect(w.topics.size).toBe(1);
     w.quota = (key, agent) => void (agent === 'beta' && asked.push(key));
-    await w.until(() => w.it.shelf.length === 1, 'a job done');
+    await w.until(() => w.flat.shelf.length === 1, 'a job done');
     asked.length = 0;
-    await w.until(() => w.it.items === 2 && w.it.phase === 'work' && w.it.turn?.sent === true, 'the second one');
+    await w.until(() => w.it.items === 2 && w.flat.phase === 'work' && w.flat.turn?.sent === true, 'the second one');
     // What its last conversation knows of the account and the model counts for the next.
     expect(asked[0]).toBe(w.jobKey(1, 'worker'));
   }, LONG);
@@ -2376,7 +2400,7 @@ describe('an iteration from before each job had topics of its own', () => {
   /** The state file as that version left it: two fixed topics, and nothing of the rest. */
   function asBefore(w: World): void {
     const file = path.join(w.root, 'config', 'iterate', `${w.id}.json`);
-    const it = JSON.parse(fs.readFileSync(file, 'utf8')) as Iteration;
+    const it: OlderIteration = { ...asVersion2(w.it), v: 1 };
     const places = it.item?.topics ?? {};
     for (const [role, name] of [['worker', 'Worker · app'], ['reviewer', 'Checker · app']] as const) {
       const thread = places[role]?.thread ?? `old-${role}`;
@@ -2400,19 +2424,19 @@ describe('an iteration from before each job had topics of its own', () => {
     const held = gate();
     const act = w.acts[phase === 'work' ? 'worker' : 'reviewer'];
     w.acts[phase === 'work' ? 'worker' : 'reviewer'] = (t, n) => held.wait.then(() => act(t, n));
-    await w.until(() => w.it.phase === phase && w.running.size > 0, phase);
+    await w.until(() => w.flat.phase === phase && w.running.size > 0, phase);
     const key = w.key(phase === 'work' ? 'worker' : 'reviewer');
     asBefore(w);
     w.boot();
     expect(w.key(phase === 'work' ? 'worker' : 'reviewer')).toBe(key);
     expect(w.service.overIn(key)).toBeUndefined();
     held.open();
-    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    await w.until(() => w.flat.shelf.length === 1, 'the job done');
     // The turn that was under way counts, and nothing was sent twice.
     expect(w.to('worker')).toHaveLength(1);
     expect(w.it.recent.at(-1)!.topics).toMatchObject({ worker: expect.any(String), reviewer: expect.any(String) });
     expect(w.card(1)).toMatch(/- Work ✓[\s\S]*- \[Check\]\(\?t=[^)]+\) ✓[\s\S]*Waiting for you/);
-    await w.until(() => w.it.items === 2 && w.it.phase === 'work' && w.it.turn?.sent === true, 'the next one');
+    await w.until(() => w.it.items === 2 && w.flat.phase === 'work' && w.flat.turn?.sent === true, 'the next one');
     expect(w.tree).toEqual(['Iteration · app', '  Job 2: Say what the app is']);
   }, LONG);
 
@@ -2420,10 +2444,10 @@ describe('an iteration from before each job had topics of its own', () => {
     const w = await World.started(() => ({ 'src/a.ts': 'theirs\n' }));
     w.acts.main = async (_t, n) => {
       w.page(`p${n}\n`);
-      if (w.it.phase === 'choose' && w.it.items === 0) await w.handIn('main', ['next'], JOB);
-      else if (w.it.phase === 'choose') await w.handIn('main', ['none'], 'looked everywhere');
+      if (w.flat.phase === 'choose' && w.it.items === 0) await w.handIn('main', ['next'], JOB);
+      else if (w.flat.phase === 'choose') await w.handIn('main', ['none'], 'looked everywhere');
     };
-    await w.until(() => w.it.phase === 'rest' && w.it.rest?.why === 'none', 'a rest');
+    await w.until(() => w.flat.phase === 'rest' && w.it.rest?.why === 'none', 'a rest');
     for (const t of ['t2', 't3']) w.topics.delete(t);
     asBefore(w);
     w.open.add('old-reviewer');
@@ -2444,7 +2468,7 @@ describe('an iteration from before each job had topics of its own', () => {
     w.acts.worker = () => void git(w.copy('work'), 'merge', '-q', '-X', 'ours', '--no-edit', 'main');
     await w.op({ op: 'accept', items: [1] });
     await w.op({ op: 'go' });
-    await w.until(() => w.it.item?.n === 1 && w.it.phase === 'check' && w.it.turn?.sent === true, 'it is reworked');
+    await w.until(() => w.flat.item?.n === 1 && w.flat.phase === 'check' && w.flat.turn?.sent === true, 'it is reworked');
     expect(w.tree).toEqual(['Iteration · app', '  Job 1: Say what the app is', '    Check of job 1']);
     await w.until(() => w.landed(1), 'it is in');
   }, LONG);

@@ -1,10 +1,14 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import {
+  askedOf,
   ITERATE,
+  jobOf,
   knownPage,
   onlyUnshelved,
   ownPaths,
+  shelfOf,
+  turnOf,
   waitingItems,
   type IterateItem,
   type IterateRecord,
@@ -127,11 +131,12 @@ function shelfFullSection(it: Iteration, t: Say1): string {
 }
 
 function openingMessage(it: Iteration, busy: boolean, t: Say1): string {
-  const shelf = it.shelf.map((i) => `- #${i.n} ${i.title}${i.note ? ` (${oneLine(i.note, 160)})` : ''}`).join('\n');
+  const shelf = shelfOf(it).map((i) => `- #${i.n} ${i.title}${i.note ? ` (${oneLine(i.note, 160)})` : ''}`).join('\n');
   const asks = it.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n');
+  const job = jobOf(it);
   const now =
-    busy && it.item
-      ? section(t('main.busyTitle'), t('main.busy', { n: it.item.n, title: it.item.title }))
+    busy && job
+      ? section(t('main.busyTitle'), t('main.busy', { n: job.n, title: job.title }))
       : joined([section(t('main.howTitle'), t('main.how')), section(t('main.handInTitle'), t('main.handIn'))]);
   return joined([
     t('main.intro'),
@@ -158,17 +163,19 @@ function resultMessage(it: Iteration, t: Say1): string {
 }
 
 function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t: Say1): string {
-  const item = it.item;
+  const item = jobOf(it);
   if (!item) throw new Error('no job to hand out');
-  const note = it.turn?.note ?? item.note ?? '';
+  const turn = turnOf(it);
+  const note = turn?.note ?? item.note ?? '';
+  const { what, evidence, done } = askedOf(item);
   const task = joined([
-    section(t('worker.what'), item.what),
-    section(t('worker.evidence'), item.evidence),
-    section(t('worker.done'), item.done),
+    section(t('worker.what'), what),
+    section(t('worker.evidence'), evidence),
+    section(t('worker.done'), done),
     added(sentOf(item), t, 1),
     t('worker.how', { branch: ctx.itemBranch, rules: ctx.rules.length ? t('worker.rules', { files: ctx.rules.join(', ') }) : '' }),
   ]);
-  if (kind === 'nudge') return t(`worker.${workerNudge(it.turn?.nudge)}`, { note });
+  if (kind === 'nudge') return t(`worker.${workerNudge(turn?.nudge)}`, { note });
   if (kind === 'redo') return t('worker.redo', { note });
   if (kind !== 'conflict' && kind !== 'broken') return task;
   // Taken back off the shelf: a clean conversation, which has not seen the job.
@@ -187,17 +194,19 @@ function workerNudge(why: NudgeWhy | undefined): 'commit' | 'dirty' | 'broke' {
 }
 
 function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t: Say1): string {
-  const item = it.item;
+  const item = jobOf(it);
   if (!item?.commit) throw new Error('no commit to check');
+  const { what, evidence, done, verify } = askedOf(item);
   const handIn = t('reviewer.handIn');
   if (kind === 'nudge') {
-    return joined([it.turn?.nudge === 'evidence' ? t('reviewer.evidence') : t('reviewer.verdict'), it.turn?.note ?? '', handIn]);
+    const turn = turnOf(it);
+    return joined([turn?.nudge === 'evidence' ? t('reviewer.evidence') : t('reviewer.verdict'), turn?.note ?? '', handIn]);
   }
   const body = t('reviewer.body', {
-    task: joined([section(t('worker.what'), item.what, 2), section(t('worker.evidence'), item.evidence, 2), section(t('worker.done'), item.done, 2), added(sentOf(item), t, 2)]),
+    task: joined([section(t('worker.what'), what, 2), section(t('worker.evidence'), evidence, 2), section(t('worker.done'), done, 2), added(sentOf(item), t, 2)]),
     direction: it.direction.text || t('main.directionEmpty'),
     change: joined([`${item.base ?? ''}..${item.commit}`, ctx.change ?? '']),
-    verify: item.verify,
+    verify,
     rules: ctx.rules.join(', ') || t('reviewer.noRules'),
     checkDir: ctx.checkDir,
     base: item.base ?? '',
@@ -210,7 +219,7 @@ function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, 
 
 /** The line over a message in its topic; the agent does not get it. */
 export function headerFor(it: Iteration, step: { role: Role; kind: MessageKind }, locale: Locale): string {
-  const n = it.item?.n ?? it.told ?? '';
+  const n = jobOf(it)?.n ?? it.told ?? '';
   if (step.role === 'worker') return tIterate(locale, 'header.work', { n });
   if (step.role === 'reviewer') return tIterate(locale, 'header.check', { n });
   const key: IterateMessageKey =

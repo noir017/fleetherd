@@ -1,6 +1,7 @@
 import type { ConversationAddress } from '../types.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import type { EntryBase } from './iterate-list.js';
 import { NOTE_CHARS, type AskedJob, type JobStep } from './iterate-record.js';
 import { short } from './iterate-text.js';
 import type { JobSpent, MeteredSession, Tally, TotalSpent } from './iterate-usage.js';
@@ -169,14 +170,16 @@ export type ShelfState = 'waiting' | 'accepted' | 'blocked' | 'rework';
 /** The two agents that work on one job. */
 export type JobRole = Exclude<Role, 'main'>;
 
+/** What there is of a job beside its place in the list. */
 export interface IterateItem {
   n: number;
   title: string;
-  what: string;
-  evidence: string;
-  done: string;
+  /** The four parts of what is asked, all of them or none: a candidate and a rough one have none yet (`askedOf`). */
+  what?: string;
+  evidence?: string;
+  done?: string;
   /** Never shown to the worker. */
-  verify: string;
+  verify?: string;
   /** What the person told the worker about it since: the one who decides asked for that too. The agents are sent the latest of it (`sentOf`). */
   added?: string[];
   addedMore?: number;
@@ -213,6 +216,9 @@ export interface IterateItem {
   /** What picking it took. Absent on a job from before turns were counted. */
   picked?: Tally;
 }
+
+/** A job that is not over. */
+export interface IterateEntry extends EntryBase, IterateItem {}
 
 export type JobPlaces = Partial<Record<JobRole, ConversationAddress>>;
 
@@ -294,18 +300,20 @@ export interface IterateWord {
   about?: { kind: 'ask'; question: string } | { kind: 'item'; n: number } | { kind: 'agreed' | 'declined' };
 }
 
-export type Phase =
+export type MainPhase =
   /** The main agent picks. */
   | 'choose'
+  /** It is told the outcome and rewrites the status page. */
+  | 'wrap'
+  | 'rest';
+export type LinePhase =
   /** The worker's copy is put on the project's latest commit. */
   | 'prepare'
   | 'work'
   | 'check'
   /** Merged onto the latest commit and put through the project's checks; landed when it may be. */
-  | 'merge'
-  /** The main agent is told the outcome and rewrites the status page. */
-  | 'wrap'
-  | 'rest';
+  | 'merge';
+export type Phase = MainPhase | LinePhase;
 
 export type TurnKind = 'draft' | 'opening' | 'nudge' | 'redo' | 'conflict' | 'broken' | 'result' | 'page';
 export type NudgeWhy = 'result' | 'commit' | 'dirty' | 'broke' | 'verdict' | 'evidence';
@@ -323,6 +331,20 @@ export interface IterateTurn {
   nudges: number;
 }
 
+/** What an agent is asked for, and how that goes. */
+export interface Owed {
+  turn?: IterateTurn;
+  fails: number;
+  notBefore?: number;
+}
+
+/** A job under way. Its entry has all that stays with it once it is off the line. */
+export interface IterateLine extends Owed {
+  /** The entry's number. */
+  n: number;
+  phase: LinePhase;
+}
+
 export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
 export type PauseWhy = 'person' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic';
 
@@ -336,9 +358,9 @@ export interface IteratePage {
  * gateway that is rolled back leaves a file of a higher one where it is, and sets one with a value it does
  * not know aside as damaged. A new field needs no other number.
  */
-export const STATE_VERSION = 2;
+export const STATE_VERSION = 3;
 
-export interface Iteration {
+export interface Iteration extends Owed {
   v: typeof STATE_VERSION;
   id: string;
   name: string;
@@ -346,8 +368,8 @@ export interface Iteration {
   /** Where its copies and pages are on the project's machine, absolute. */
   home: string;
   platform: string;
-  /** The main one. The other two are in a state from before each job had its own (`fromFixedTopics`), and in no other. */
-  topics: Partial<Record<Role, ConversationAddress>>;
+  /** Each job has its own (`IterateItem.topics`). */
+  topics: { main?: ConversationAddress };
   roles: Record<Role, RoleChoice>;
   settings: IterateSettings;
   status: IterateStatus;
@@ -360,19 +382,22 @@ export interface Iteration {
   pageSeen?: string;
   /** `paged`: when the main agent last wrote its page in this round, since there was something new to write. `spent`: what picking took, until it is known what for. */
   round: { n: number; at: number; result?: Extract<HandIn, { kind: 'next' | 'none' }> | { kind: 'ask' }; paged?: number; spent?: Tally };
-  phase: Phase;
-  turn?: IterateTurn;
-  /** Moves whenever what is due changes. */
+  /**
+   * What the main agent is at, with what it owes in the fields of `Owed`. Absent while a job is on a line:
+   * the two take turns, and whoever wants to know which it is asks `phaseOf` and `owedOf`.
+   */
+  phase?: MainPhase;
+  /** The jobs under way: one at most, so far. Outside `reduce` they are read through the functions below alone. */
+  lines: IterateLine[];
+  /** Every job that is not over, in the order the person sees them. */
+  entries: IterateEntry[];
+  /** Moves whenever what is due changes, for the main agent or on a line. */
   gen: number;
-  fails: number;
-  notBefore?: number;
   rest?: { until: number; why: RestWhy; at: number; full?: true };
   /** The main agent's conversation is being cleared outside the round's own order. */
   clear?: { state: 'page' | 'open'; sent: boolean; note?: string };
-  item?: IterateItem;
   /** The record the main agent is told of in `wrap`. */
   told?: string;
-  shelf: IterateItem[];
   recent: IterateRecord[];
   gone?: GoneTopic[];
   over?: OverJob[];
@@ -438,9 +463,10 @@ export function newIteration(input: NewIteration, now: number): Iteration {
     round: { n: 0, at: now },
     phase: 'choose',
     ...(drafts ? { turn: turnFor('main', 'draft') } : {}),
+    lines: [],
+    entries: [],
     gen: 1,
     fails: 0,
-    shelf: [],
     recent: [],
     asks: [],
     words: [],
@@ -466,14 +492,36 @@ export function settingsWith(now: IterateSettings, change: Partial<IterateSettin
   };
 }
 
-/** The phases in which the main agent is the one at work, or nobody is. */
-export function mainPhase(it: Iteration): boolean {
-  return it.phase === 'choose' || it.phase === 'wrap' || it.phase === 'rest';
+// ── What is read of it ──
+
+/** The job on a line. */
+export function jobOf(it: Iteration, line = 0): IterateEntry | undefined {
+  const n = it.lines[line]?.n;
+  return n === undefined ? undefined : it.entries.find((e) => e.n === n);
 }
 
+/** The line job `n` is on, while it is under way. */
+export const lineOf = (it: Iteration, n: number): IterateLine | undefined => it.lines.find((l) => l.n === n);
+
+/** The main agent is the one at work, or nobody is: no job is on a line. */
+export const mainPhase = (it: Iteration): boolean => it.lines.length === 0;
+
+/** How far the loop is: with the job on the line, or else with the main agent. */
+export const phaseOf = (it: Iteration): Phase => it.lines[0]?.phase ?? it.phase ?? 'rest';
+
+/** Where it is kept what is asked for now, by the one or the other; the thing itself, for `reduce` to change. */
+export const owedOf = (it: Iteration): Owed => it.lines[0] ?? it;
+export const turnOf = (it: Iteration): IterateTurn | undefined => owedOf(it).turn;
+
+/** What was asked of a job, in its four parts. */
+export const askedOf = ({ what = '', evidence = '', done = '', verify = '' }: IterateItem): Pick<AskedJob, 'what' | 'evidence' | 'done' | 'verify'> => ({ what, evidence, done, verify });
+
+/** The jobs that got through their check, in the order they did, whatever still has to happen to them. */
+export const shelfOf = (it: Iteration): IterateEntry[] => it.entries.filter((e) => e.state === 'waiting');
+
 /** Jobs that wait for the person. */
-export function waitingItems(it: Iteration): IterateItem[] {
-  return it.shelf.filter((i) => i.shelf === 'waiting' || i.shelf === 'blocked');
+export function waitingItems(it: Iteration): IterateEntry[] {
+  return it.entries.filter((i) => i.shelf === 'waiting' || i.shelf === 'blocked');
 }
 
 /** The shelf is full and there is still work that does not end up on it: only that is picked. */
@@ -493,7 +541,7 @@ export const knownPage = (it: Iteration): string => it.pageSeen ?? it.page?.text
 
 /** The topic a role works in now, once it is open; none for the other two between jobs. */
 export function placeOf(it: Iteration, role: Role): ConversationAddress | undefined {
-  return role === 'main' ? it.topics.main : it.item?.topics?.[role];
+  return role === 'main' ? it.topics.main : jobOf(it)?.topics?.[role];
 }
 
 /** By topic id, as a record names them. */
@@ -736,7 +784,7 @@ export function refusalOf(
   if (it.status === 'draft') return draftRefusal(it, hand, locale);
   switch (hand.kind) {
     case 'next':
-      return it.item ? tIterate(locale, 'refuse.itemOpen', { n: it.item.n }) : undefined;
+      return jobOf(it) ? tIterate(locale, 'refuse.itemOpen', { n: jobOf(it)!.n }) : undefined;
     case 'none':
       return it.phase === 'choose' ? undefined : tIterate(locale, 'refuse.notAsked');
     case 'ask':
@@ -764,7 +812,7 @@ function verdictRefusal(
   ctx: { evidence: number; evidenceDir: string; locale?: Locale }
 ): string | undefined {
   if (role !== 'reviewer') return tIterate(ctx.locale, 'refuse.role.verdict');
-  if (it.phase !== 'check' || !it.item?.commit) return tIterate(ctx.locale, 'refuse.noVerdictDue');
+  if (phaseOf(it) !== 'check' || !jobOf(it)?.commit) return tIterate(ctx.locale, 'refuse.noVerdictDue');
   if (hand.verdict === 'pass' && ctx.evidence === 0) return tIterate(ctx.locale, 'refuse.noEvidence', { evidenceDir: ctx.evidenceDir });
   return undefined;
 }
@@ -777,7 +825,7 @@ export function pageRefusal(text: string, locale: Locale = 'en'): string | undef
 
 /** What the command prints for a hand-in that was taken. */
 export function tookText(it: Iteration, hand: HandIn, locale: Locale = 'en'): string {
-  if (hand.kind === 'verdict') return tIterate(locale, 'took.verdict', { commit: short(it.item?.commit) });
+  if (hand.kind === 'verdict') return tIterate(locale, 'took.verdict', { commit: short(jobOf(it)?.commit) });
   if (hand.kind !== 'ask') return tIterate(locale, `took.${hand.kind}`);
   if (it.status === 'draft') return tIterate(locale, 'took.draft');
   return tIterate(locale, hand.direction !== undefined ? 'took.direction' : 'took.ask');

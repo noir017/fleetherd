@@ -2,7 +2,7 @@ import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { clip } from './iterate-record.js';
 import { minutesText, stepKey } from './iterate-tally.js';
-import { ITERATE, topicIds, type IterateItem, type Iteration, type JobStep, type JobTopics, type OverJob } from './iterate.js';
+import { ITERATE, lineOf, topicIds, type IterateItem, type Iteration, type JobStep, type JobTopics, type OverJob } from './iterate.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
 /**
@@ -17,7 +17,7 @@ export interface JobCard {
 
 /** The cards of the jobs that can still change, oldest first. */
 export function jobCards(it: Iteration, locale: Locale): JobCard[] {
-  const items = [...it.shelf, ...(it.item ? [it.item] : [])].flatMap((i) => (i.steps ? [cardOf(it, i, topicIds(i), i.steps, standing(it, i), locale)] : []));
+  const items = it.entries.flatMap((i) => (i.steps ? [cardOf(it, i, topicIds(i), i.steps, standing(it, i), locale)] : []));
   return [...(it.over ?? []).map((o) => cardOf(it, o, o.topics, o.steps, ending(o), locale)), ...items].sort((a, b) => a.n - b.n);
 }
 
@@ -49,7 +49,7 @@ function stepLine(s: JobStep, name: string, topics: JobTopics, t: (key: IterateM
 /** Where a job stands that is not over; undefined while its last step says it. */
 function standing(it: Iteration, item: IterateItem): Line {
   if (item.shelf) return [`job.is.${item.shelf}`, item.note];
-  return it.phase === 'merge' ? ['job.is.merging'] : undefined;
+  return lineOf(it, item.n)?.phase === 'merge' ? ['job.is.merging'] : undefined;
 }
 
 function ending(o: OverJob): Line {

@@ -1,5 +1,18 @@
 import type { QuotaPool } from '../types.js';
-import { ITERATE, type IterateItem, type IterateTurn, type Iteration, type Role, type TurnKind, type WaitWhy } from './iterate.js';
+import {
+  ITERATE,
+  jobOf,
+  owedOf,
+  phaseOf,
+  shelfOf,
+  turnOf,
+  type IterateEntry,
+  type IterateTurn,
+  type Iteration,
+  type Role,
+  type TurnKind,
+  type WaitWhy,
+} from './iterate.js';
 
 /** What is due in an iteration, from its state and the few facts that are not in it. */
 
@@ -35,18 +48,20 @@ export function stepOf(it: Iteration, facts: Facts, now: number): Step {
     const kind = it.clear.state === 'page' ? 'beforeClear' : 'busy';
     return { do: 'send', gen: it.gen, role: 'main', kind, fresh: kind === 'busy', clear: true };
   }
-  if (it.phase === 'rest') return restStep(it, facts, now);
-  if (it.phase === 'prepare' || it.phase === 'merge') return copyStep(it, facts, now);
-  return it.turn ? turnStep(it, it.turn, facts, now) : { do: 'wait', why: 'turn' };
+  const phase = phaseOf(it);
+  if (phase === 'rest') return restStep(it, facts, now);
+  if (phase === 'prepare' || phase === 'merge') return copyStep(it, phase, facts, now);
+  const turn = turnOf(it);
+  return turn ? turnStep(it, turn, facts, now) : { do: 'wait', why: 'turn' };
 }
 
 /**
  * The accepted job to land next, whatever the loop is doing: it needs only the gateway's own copy.
  * Answer: `merged` without a `gen`, or nothing, and it is tried again.
  */
-export function landingOf(it: Iteration, facts: Facts): IterateItem | undefined {
+export function landingOf(it: Iteration, facts: Facts): IterateEntry | undefined {
   if (it.status === 'draft' || facts.offline || facts.busy?.main) return undefined;
-  return it.shelf.find((i) => i.shelf === 'accepted');
+  return shelfOf(it).find((i) => i.shelf === 'accepted');
 }
 
 function turnStep(it: Iteration, turn: IterateTurn, facts: Facts, now: number): Step {
@@ -55,12 +70,14 @@ function turnStep(it: Iteration, turn: IterateTurn, facts: Facts, now: number): 
   if (facts.busy?.[role]) return { do: 'wait', why: 'busy', role };
   const wait = until(it, turn, facts, now);
   if (wait) return wait;
-  const fresh = turn.kind === 'opening' || turn.kind === 'draft' || (it.item?.rework !== undefined && turn.kind === it.item.rework);
+  const rework = jobOf(it)?.rework;
+  const fresh = turn.kind === 'opening' || turn.kind === 'draft' || (rework !== undefined && turn.kind === rework);
   return { do: 'send', gen: it.gen, role, kind: turn.kind, fresh };
 }
 
 function until(it: Iteration, turn: IterateTurn, facts: Facts, now: number): Step | undefined {
-  if (it.notBefore !== undefined && it.notBefore > now) return { do: 'wait', why: 'retry', role: turn.role, until: it.notBefore };
+  const { notBefore } = owedOf(it);
+  if (notBefore !== undefined && notBefore > now) return { do: 'wait', why: 'retry', role: turn.role, until: notBefore };
   const quota = facts.quotaUntil?.[turn.role];
   if (quota !== undefined && quota > now) return { do: 'wait', why: 'quota', role: turn.role, until: quota };
   const quiet = (it.lastSaidAt ?? -Infinity) + ITERATE.nudgeQuietMs;
@@ -68,13 +85,15 @@ function until(it: Iteration, turn: IterateTurn, facts: Facts, now: number): Ste
   return undefined;
 }
 
-function copyStep(it: Iteration, facts: Facts, now: number): Step {
-  if (it.notBefore !== undefined && it.notBefore > now) return { do: 'wait', why: 'retry', until: it.notBefore };
-  if (!it.item) return { do: 'wait', why: 'turn' };
+function copyStep(it: Iteration, phase: 'prepare' | 'merge', facts: Facts, now: number): Step {
+  const { notBefore } = owedOf(it);
+  if (notBefore !== undefined && notBefore > now) return { do: 'wait', why: 'retry', until: notBefore };
+  const job = jobOf(it);
+  if (!job) return { do: 'wait', why: 'turn' };
   // Each works in a copy an agent may still be busy in: the worker's, or the one the main agent reads.
-  const role = it.phase === 'prepare' ? 'worker' : 'main';
+  const role = phase === 'prepare' ? 'worker' : 'main';
   if (facts.busy?.[role]) return { do: 'wait', why: 'busy', role };
-  return { do: it.phase === 'prepare' ? 'prepare' : 'merge', gen: it.gen, n: it.item.n };
+  return { do: phase, gen: it.gen, n: job.n };
 }
 
 function restStep(it: Iteration, facts: Facts, now: number): Step {

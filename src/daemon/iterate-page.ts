@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { Config } from '../config/schema.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
-import { ITERATE, knownPage, pageRefusal, type Iteration } from '../core/iterate.js';
+import { ITERATE, knownPage, pageRefusal, shelfOf, type Iteration } from '../core/iterate.js';
 import { recordsText, recordText, staleText } from '../core/iterate-messages.js';
 import type { IterateEvent } from '../core/iterate-reduce.js';
 import { formatInZone } from '../core/schedule.js';
@@ -114,6 +114,6 @@ export function recordsResult(source: PageSource, it: Iteration, o: { id?: strin
     throw new Error(sayer(source)('records.missing', { key, id: o.id ? ` ${o.id}` : '' }));
   }
   // A record of an older version is without the checker's words, which the job has for as long as it waits.
-  const reason = it.shelf.find((i) => String(i.n) === o.job)?.verdict?.reason;
+  const reason = shelfOf(it).find((i) => String(i.n) === o.job)?.verdict?.reason;
   return { text: recordText(record, { branch, locale, tz: source.deps.tz, evidenceDir: path.join(store.dirOf(it.id), 'evidence'), reason }) };
 }

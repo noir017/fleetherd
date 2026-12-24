@@ -326,6 +326,7 @@ listing what you have not accepted; the project's machine has to be reachable fo
 stays in either way.
 
 On the project's machine everything of it is in `~/.fleetherd/iterate/<id>/`; its state, its records and
-the evidence are in `iterate/` in the gateway's configuration directory. Evidence of a job that did not
-get in is deleted after 30 days. In your repository it writes only its own refs, `refs/iterate/<id>/`,
-and the branch work goes into.
+the evidence are in `iterate/` in the gateway's configuration directory. When an update keeps the state in
+another shape, the file as it was stays beside it, as `<id>.json.v2`, until you delete the iteration.
+Evidence of a job that did not get in is deleted after 30 days. In your repository it writes only its own
+refs, `refs/iterate/<id>/`, and the branch work goes into.

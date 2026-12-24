@@ -6,10 +6,13 @@ import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import { briefOf, briefSteps } from '../core/iterate-record.js';
 import {
+  askedOf,
   DEFAULT_ITERATE_SETTINGS,
   ITERATE,
+  jobOf,
   newIteration,
   ROLES,
+  shelfOf,
   topicIds,
   waitingItems,
   type IterateItem,
@@ -148,10 +151,7 @@ function itemOf(i: IterateItem): IteratePanelItem {
   return {
     n: i.n,
     title: i.title,
-    what: i.what,
-    evidence: i.evidence,
-    done: i.done,
-    verify: i.verify,
+    ...askedOf(i),
     state: i.shelf ?? 'waiting',
     ...(i.note ? { note: i.note } : {}),
     reason: i.verdict?.reason ?? '',
@@ -179,7 +179,7 @@ async function detailOf(service: IterateService, it: Iteration): Promise<Iterate
     page: await readPage(service, it),
     settings: it.settings,
     roles: { main: roleOf('main'), worker: roleOf('worker'), reviewer: roleOf('reviewer') },
-    shelf: it.shelf.map(itemOf),
+    shelf: shelfOf(it).map(itemOf),
     asks: it.asks,
     recent: it.recent,
     ...(it.spent ? { spent: it.spent } : {}),
@@ -331,7 +331,7 @@ function performOnJob(service: IterateService, it: Iteration, op: JobOp, say: Sa
   const act = (ev: IterateEvent): undefined => void service.dispatch(it.id, ev);
   switch (op.op) {
     case 'skip': {
-      if (!it.item) return no('err.status');
+      if (!jobOf(it)) return no('err.status');
       const reason = op.reason?.trim();
       // Its turns first: what they end as is then no answer to anything that is due.
       service.stopTurns(it, ['worker', 'reviewer']);
