@@ -227,6 +227,18 @@ describe('the list of iterations', () => {
     expect(r.openTopic).not.toHaveBeenCalled();
   });
 
+  it.each(['[data-it-menu]', '.it-tag.is-wait'])('leaves Enter and Space on %s in a row to that button', async (button) => {
+    await start([sampleIteration({ shelf: [sampleItem(7)] })]);
+    const v = await r.view();
+    for (const key of ['Enter', ' ']) {
+      const press = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      v.$(button)!.dispatchEvent(press);
+      // The browser turns a key nobody took into the button's own click.
+      expect(press.defaultPrevented).toBe(false);
+    }
+    expect(r.openEditor).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['running' as const, 'results'],
     ['draft' as const, 'direction'],
