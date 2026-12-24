@@ -612,7 +612,7 @@ export const enExtras = {
   'iterate.nextNone': 'Nothing is lined up.',
   'iterate.done': 'Done',
   'iterate.add': 'Add a job',
-  'iterate.addHint': 'One sentence is enough, the rest is worked out when jobs are picked',
+  'iterate.addHint': 'One sentence is enough',
   'iterate.rough': 'Rough',
   'iterate.candidates': 'Candidates: {count}',
   'iterate.candidatesHint': 'Small things the checks came across. Whether one gets done is decided when jobs are picked.',
