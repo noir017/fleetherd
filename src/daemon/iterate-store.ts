@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { refilled } from '../core/iterate-record.js';
-import { fromFixedTopics, type IterateRecord, type Iteration } from '../core/iterate.js';
+import { fromFixedTopics, STATE_VERSION, type IterateRecord, type Iteration } from '../core/iterate.js';
 
 /**
  * Iterations on disk: `<configDir>/iterate/<id>.json`, one file each so that a damaged one costs
@@ -62,6 +62,7 @@ const ItemSchema = z
     done: z.string(),
     verify: z.string(),
     added: z.array(z.string()).optional(),
+    addedMore: z.number().int().optional(),
     startedAt: z.number(),
     base: z.string().optional(),
     commit: z.string().optional(),
@@ -93,7 +94,7 @@ const RecordSchema = z
     title: z.string(),
     note: z.string().optional(),
     noteMore: z.number().int().optional(),
-    asked: z.object({ what: z.string(), evidence: z.string(), done: z.string(), verify: z.string(), added: z.array(z.string()).optional() }).strict().optional(),
+    asked: z.object({ what: z.string(), evidence: z.string(), done: z.string(), verify: z.string(), added: z.array(z.string()).optional(), addedMore: z.number().int().optional() }).strict().optional(),
     commit: z.string().optional(),
     landed: z.string().optional(),
     sentBack: z.number().int().optional(),
@@ -137,7 +138,7 @@ const TurnSchema = z
 
 const IterationSchema = z
   .object({
-    v: z.literal(1),
+    v: z.union([z.literal(1), z.literal(STATE_VERSION)]).transform((): typeof STATE_VERSION => STATE_VERSION),
     id: z.string().regex(ID),
     name: z.string().min(1),
     project: z
@@ -278,7 +279,7 @@ function readState(file: string): Read {
   if (parsed.success) return { ok: true, it: fromFixedTopics(parsed.data) };
   const { issues } = parsed.error;
   const v = (raw as { v?: unknown } | null)?.v;
-  const newer = (typeof v === 'number' && v > 1) || issues.every((i) => i.code === 'unrecognized_keys');
+  const newer = (typeof v === 'number' && v > STATE_VERSION) || issues.every((i) => i.code === 'unrecognized_keys');
   const first = issues[0];
   return { ok: false, error: `${first?.path.join('.') || '(root)'} ${first?.message ?? ''}`.trim(), ...(newer ? { newer: true } : {}) };
 }

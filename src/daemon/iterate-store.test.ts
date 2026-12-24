@@ -178,6 +178,28 @@ describe('IterateStore', () => {
     expect(again.free('aaaaaa'), 'its log is still there').toBe(false);
   });
 
+  it('writes a version that the ones before this take for newer, and reads theirs', () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const dir = tmp();
+    const { it: state } = lived();
+    const file = path.join(dir, 'abc123.json');
+    const onDisk = (): Record<string, unknown> => JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    new IterateStore(dir).save(state);
+    // Up to 3.113.0 a file is left where it is when `v` is over 1, and set aside as damaged for a value like `wait`.
+    expect(onDisk()).toMatchObject({ v: 2, shelf: [{ steps: [{}, {}, { bad: 'blocked' }, { what: 'wait' }] }] });
+    fs.writeFileSync(file, JSON.stringify({ ...onDisk(), v: 1 }));
+    const store = new IterateStore(dir);
+    expect(store.get('abc123')).toEqual(state);
+    store.save(store.get('abc123')!);
+    expect(onDisk().v).toBe(2);
+    expect(said).not.toHaveBeenCalled();
+    // So is one of a version after this, whatever is in it.
+    const text = JSON.stringify({ ...onDisk(), v: 3, phase: 'dance' });
+    fs.writeFileSync(file, text);
+    expect(new IterateStore(dir).problems[0]).toContain('newer version');
+    expect(fs.readFileSync(file, 'utf8')).toBe(text);
+  });
+
   it('leaves the file of a newer version where it is', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const dir = tmp();

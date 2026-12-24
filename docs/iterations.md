@@ -179,12 +179,12 @@ because the files are on the same machine.
   what you told the worker while it was at it.
 - **Every step**, from when to when: each piece of work, check and merge, a rework and a second check by
   themselves. A step the job was called off in ends when you called it off.
-- **Every reason it was sent back for**, whole, not only the last one. A text of more than 20,000
-  characters is cut, and says how much is missing.
+- **Every reason it was sent back for**, whole, not only the last one.
 - **How long it waited for you**, from when it was done until you took or declined it.
 - How it ended, its commits, the evidence, and [what it used](#what-it-uses).
 
-The **Records** page has one short entry for each. Jobs done with 3.113.0 or before have less, and what
+A text of more than 20,000 characters is cut, and says how much is missing. The **Records** page has one short
+entry for each. Jobs done with 3.113.0 or before have less, and what
 they do not have is left out.
 
 ### What it uses

@@ -261,7 +261,8 @@ The facts are the few that are not in the state: who is busy, whether the machin
   (`refilled`, by the number of the step). A text is cut at 20,000 characters, and `whyMore` / `noteMore` say how
   much is missing.
 - **A merge begins with an event of its own** (`merging`), or one that is called off would leave no trace, and is
-  one step however often it is tried again. The wait begins when the job is shelved and ends when the person
+  one step however often it is tried again. A step begins when its agent is asked; one that was called off before
+  that, with its copy being made ready, begins when it was due. The wait begins when the job is shelved and ends when the person
   decides, not when it is in; one that could not be put in then waits anew.
 - **The loop never waits for the person** except in a pause. A question goes on the page and the next
   round begins; a finished job goes on the shelf, and from twenty there only what lands by itself is asked

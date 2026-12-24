@@ -79,7 +79,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `schedule-outbox.ts` | The one way out for what a schedule posts: a card, a result or a notice, to the target or the task's alert topic |
 | `scheduled-runs.ts` | A scheduled bash run, while it goes, as a background task of the topic it posts to (the web UI's tray), and which topic may stop it |
 | `iterate-service.ts` | [Iterations](#iterations): asks `core/iterate.ts` what is due, does it, feeds the answer back; the hooks that tell it a turn is over, the messages to its three agents, their hand-ins |
-| `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands |
+| `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands. `STATE_VERSION` goes up when a field gets a new value, or a gateway that is rolled back takes the file for damaged |
 | `iterate-git.ts` | The three copies an iteration works in on the project's machine, merging, the project's own checks, landing, and commits that went around it |
 | `iterate-tree.ts` | What stands in one of those copies besides the commit: the scripts that keep what was installed for it and clear away the rest, and which setup command only installs |
 | `iterate-strays.ts` | What an agent left running in its copy, for the log; none of it is ended |

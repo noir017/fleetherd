@@ -1,7 +1,7 @@
 import type { ConversationAddress, QuotaPool, TurnUsage } from '../types.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { briefOf, clip, kept, NOTE_CHARS, stepsText, withMore, type AskedJob, type JobStep } from './iterate-record.js';
+import { briefOf, clip, kept, NOTE_CHARS, stepsText, withAdded, withMore, type AskedJob, type JobStep } from './iterate-record.js';
 import { addUp, jobUsageText, meterTurn, NO_TURNS, type JobSpent, type MeteredSession, type Tally, type TotalSpent } from './iterate-usage.js';
 import { namedIn } from './named-docs.js';
 import { projectPath } from './project-path.js';
@@ -177,8 +177,9 @@ export interface IterateItem {
   done: string;
   /** Never shown to the worker. */
   verify: string;
-  /** What the person told the worker about it since: the one who decides asked for that too. */
+  /** What the person told the worker about it since: the one who decides asked for that too. The agents are sent the latest of it (`sentOf`). */
   added?: string[];
+  addedMore?: number;
   startedAt: number;
   /** The project's commit the work started from, or was last brought up to. */
   base?: string;
@@ -330,8 +331,15 @@ export interface IteratePage {
   at: number;
 }
 
+/**
+ * The version of a state on disk. Raise it when a field gets a value the version before does not know: a
+ * gateway that is rolled back leaves a file of a higher one where it is, and sets one with a value it does
+ * not know aside as damaged. A new field needs no other number.
+ */
+export const STATE_VERSION = 2;
+
 export interface Iteration {
-  v: 1;
+  v: typeof STATE_VERSION;
   id: string;
   name: string;
   project: IterateProject;
@@ -414,7 +422,7 @@ export function newIteration(input: NewIteration, now: number): Iteration {
   const follow: RoleChoice = { follow: true };
   const drafts = !input.direction?.trim();
   return {
-    v: 1,
+    v: STATE_VERSION,
     id: input.id,
     name: input.name,
     project: input.project,
@@ -669,7 +677,7 @@ const ON: Handlers = {
     }
     if (ev.role !== 'main') {
       const { item } = d.it;
-      if (item && ev.role === 'worker') item.added = [...(item.added ?? []), clip(ev.text, ITERATE.wordChars)].slice(-ITERATE.records);
+      if (item && ev.role === 'worker') Object.assign(item, withAdded(item, ev.text));
       return said(d, { at: d.now, text: ev.text, role: ev.role });
     }
     d.it.lastSaidAt = d.now;
@@ -1239,7 +1247,7 @@ function fruitless(d: Draft): void {
 
 function closeItem(d: Draft, item: IterateItem, outcome: Outcome, note?: string, landed?: string): void {
   if (outcome === 'waiting') item.steps?.push({ what: 'wait', at: d.now });
-  else stepOver(item, d.now, 'cut');
+  else cutShort(item, d.now);
   record(d, item, outcome, note, landed);
   delete d.it.item;
   if (outcome !== 'waiting') finished(d, item, outcome, note);
@@ -1374,6 +1382,13 @@ function openStep(item: IterateItem | undefined): JobStep | undefined {
 function stepOver(item: IterateItem, end: number, bad?: JobStep['bad'], why?: string): void {
   const step = openStep(item);
   if (step) Object.assign(step, { end, ...(bad ? { bad } : {}), ...kept('why', why) });
+}
+
+/** The job is over in the middle of it. Before its agent was asked it is on from when it was due: its copy was being made ready. */
+function cutShort(item: IterateItem, now: number): void {
+  const step = openStep(item);
+  if (step) step.at ??= Math.max(item.startedAt, item.steps?.at(-2)?.end ?? 0);
+  stepOver(item, now, 'cut');
 }
 
 /** Also of one that nobody said the beginning of, as in a gateway before this. */
@@ -1522,14 +1537,14 @@ function unshelve(d: Draft, item: IterateItem): void {
 
 function record(d: Draft, item: IterateItem, outcome: Outcome, note?: string, landed?: string): void {
   const topics = topicIds(item);
-  const { what, evidence, done, verify, added } = item;
+  const { what, evidence, done, verify, added, addedMore } = item;
   log(d, {
     key: String(item.n),
     at: d.now,
     outcome,
     title: item.title,
     ...kept('note', note),
-    asked: { what, evidence, done, verify, ...(added ? { added } : {}) },
+    asked: { what, evidence, done, verify, ...(added ? { added } : {}), ...(addedMore ? { addedMore } : {}) },
     ...(item.commit ? { commit: item.commit } : {}),
     ...(landed ? { landed } : {}),
     ...(item.sentBack ? { sentBack: item.sentBack } : {}),
@@ -2162,7 +2177,7 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
     section(t('worker.what'), item.what),
     section(t('worker.evidence'), item.evidence),
     section(t('worker.done'), item.done),
-    added(item, t, 1),
+    added(sentOf(item), t, 1),
     t('worker.how', { branch: ctx.itemBranch, rules: ctx.rules.length ? t('worker.rules', { files: ctx.rules.join(', ') }) : '' }),
   ]);
   if (kind === 'nudge') return t(`worker.${workerNudge(it.turn?.nudge)}`, { note });
@@ -2172,9 +2187,11 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
   return item.rework ? joined([task, '---', t(`worker.${kind}`, { note })]) : t(`worker.${kind}`, { note });
 }
 
+const sentOf = (item: IterateItem): string[] | undefined => item.added?.slice(-ITERATE.records).map((text) => clip(text, ITERATE.wordChars));
+
 /** `item.added` for the checker, who would send it back as unasked for, and for a worker that has not seen the conversation. */
-function added(item: Pick<IterateItem, 'added'>, t: Say1, level: number): string {
-  return item.added ? section(t('worker.added'), item.added.map((text) => `- ${text.replace(/\n/g, '\n  ')}`).join('\n'), level) : '';
+function added(texts: readonly string[] | undefined, t: Say1, level: number): string {
+  return texts ? section(t('worker.added'), texts.map((text) => `- ${text.replace(/\n/g, '\n  ')}`).join('\n'), level) : '';
 }
 
 function workerNudge(why: NudgeWhy | undefined): 'commit' | 'dirty' | 'broke' {
@@ -2189,7 +2206,7 @@ function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, 
     return joined([it.turn?.nudge === 'evidence' ? t('reviewer.evidence') : t('reviewer.verdict'), it.turn?.note ?? '', handIn]);
   }
   const body = t('reviewer.body', {
-    task: joined([section(t('worker.what'), item.what, 2), section(t('worker.evidence'), item.evidence, 2), section(t('worker.done'), item.done, 2), added(item, t, 2)]),
+    task: joined([section(t('worker.what'), item.what, 2), section(t('worker.evidence'), item.evidence, 2), section(t('worker.done'), item.done, 2), added(sentOf(item), t, 2)]),
     direction: it.direction.text || t('main.directionEmpty'),
     change: joined([`${item.base ?? ''}..${item.commit}`, ctx.change ?? '']),
     verify: item.verify,
@@ -2286,7 +2303,7 @@ function askedText(asked: AskedJob, t: Say1): string {
     section(t('worker.evidence'), asked.evidence, 2),
     section(t('worker.done'), asked.done, 2),
     section(t('record.verify'), asked.verify, 2),
-    added(asked, t, 2),
+    withMore(added(asked.added, t, 2), asked.addedMore, t),
   ]);
 }
 

@@ -91,10 +91,29 @@ describe('the record of a job', () => {
     expect(job.checks(1, 'drop', 'no').rec).toMatchObject({ outcome: 'rejected', asked: { ...ASKED, added: ['and in the footer'] } });
   });
 
+  it('has that whole too, however much and however often, while the agents are sent as much of it as before', () => {
+    const says = (text: string): IterateEvent => ({ type: 'said', role: 'worker', text });
+    const long = `and in the footer ${'as well '.repeat(300)}the end of it`;
+    const job = new Job().asked().send(says(long), ...Array.from({ length: 24 }, (_, i) => says(`more ${i}.`)), says('x'.repeat(20_123)));
+    job.after(2).send({ type: 'ended', role: 'worker', end: DONE, head: 'c1', files: ['a.ts'] });
+    const sent = messageFor(job.it, { role: 'reviewer', kind: 'opening' }, { locale: 'en', rules: [], checkDir: '/c', evidenceDir: '/e' } as unknown as MessageContext);
+    // The latest twenty, of each the first 1,500 characters.
+    expect(sent).not.toMatch(/and in the footer|more 4\./);
+    expect(sent).toContain('- more 5.\n');
+    expect(sent).toContain(`- ${'x'.repeat(1_499)}…\n`);
+    expect(job.checks(1, 'drop', 'no').rec.asked!.added).toHaveLength(26);
+    expect(text(job.rec)).toContain(`\n- ${long}\n- more 0.\n- more 1.\n`);
+    expect(text(job.rec)).toContain(`${'x'.repeat(20_000)}\n[123 more characters were not kept]\n\nSteps`);
+    const early = new Job().asked().send(says(long)).after(2).send({ type: 'ended', role: 'worker', end: DONE, head: 'c1', files: ['a.ts'] });
+    expect(messageFor(early.it, { role: 'reviewer', kind: 'opening' }, { locale: 'en', rules: [], checkDir: '/c', evidenceDir: '/e' } as unknown as MessageContext)).toContain(`- ${long.slice(0, 1_499)}…\n`);
+  });
+
   it('says when the step ended in which it was called off, whichever that was', () => {
     const off = (job: Job): Job => job.after(3).send({ type: 'skip', reason: 'not now' });
-    // Before its agent was ever asked: it did not begin, but it is over.
-    expect(off(new Job()).steps).toEqual(['work -3 cut']);
+    // Before its agent was asked its copy is made ready, which can take minutes: it is on from when it was due.
+    expect(off(new Job()).steps).toEqual(['work 0-3 cut']);
+    expect(off(new Job().works(2)).steps).toEqual(['work 0-2', 'check 2-5 cut']);
+    expect(off(new Job().works(2).checks(2, 'redo', 'no')).steps).toEqual(['work 0-2', 'check 2-4 redo', 'work 4-7 cut']);
     expect(off(new Job().asked()).steps).toEqual(['work 0-3 cut']);
     expect(off(new Job().works(2).asked()).steps).toEqual(['work 0-2', 'check 2-5 cut']);
     expect(off(new Job().works(2).checks(2, 'redo', 'no').asked()).steps).toEqual(['work 0-2', 'check 2-4 redo', 'work 4-7 cut']);
@@ -103,6 +122,14 @@ describe('the record of a job', () => {
     expect(off(new Job().works(2).checks(2, 'pass', 'ok')).steps).toEqual(['work 0-2', 'check 2-4']);
     expect(new Job().asked().after(4).send({ type: 'end' }).steps).toEqual(['work 0-4 cut']);
     expect(off(new Job().asked()).rec).toMatchObject({ outcome: 'skipped', note: 'not now', asked: ASKED });
+  });
+
+  it('has a rework that never began from when the round took the job up, not from when it was put back', () => {
+    const job = new Job().works(1).checks(1, 'pass', 'ok').merges(1, { kind: 'ready' }).send({ type: 'accept', n: 1 }).merges(1, { kind: 'conflict', main: 'm', files: ['a.ts'] });
+    for (let i = 0; i < 2 && !job.it.item; i++) job.after(10).send({ type: 'sent', gen: job.it.gen }, { type: 'ended', role: 'main', end: DONE, page: { text: `p${i}`, changed: true } }, { type: 'next', gen: job.it.gen + 1 });
+    expect([job.it.phase, job.it.item?.n]).toEqual(['prepare', 1]);
+    const due = (job.now - T0) / MIN;
+    expect(job.after(3).send({ type: 'skip' }).steps.slice(-2)).toEqual(['merge 3-4 conflict', `work ${due}-${due + 3} cut`]);
   });
 
   it('is put right when the push was through before the job was called off', () => {
@@ -242,7 +269,9 @@ describe('a record as text', () => {
     expect(off).toContain('✓\n  All of it works.\n\nReason:\nnot this week');
     expect(text(new Job().works(1).checks(1, 'pass', 'All of it works.').send({ type: 'skip' }).rec)).not.toContain('Reason:');
     const cut = text(new Job().after(2).send({ type: 'skip' }).rec);
-    expect(cut).toContain('- Work (until 2026-01-05 08:02) ✗ not finished');
+    expect(cut).toContain('- Work (2026-01-05 08:00 – 08:02, 2 min) ✗ not finished');
+    // As a version before this left it: over, and nobody knows since when.
+    expect(text({ ...new Job().after(2).send({ type: 'skip' }).rec, steps: [{ what: 'work', end: T0 + 2 * MIN, bad: 'cut' }] })).toContain('- Work (until 2026-01-05 08:02) ✗ not finished');
     const over = new Job().asked();
     over.now = Date.UTC(2026, 0, 6, 9, 0, 0);
     expect(text(over.send({ type: 'skip' }).rec)).toContain('- Work (2026-01-05 08:00 – 2026-01-06 09:00, 25 h 0 min) ✗ not finished');

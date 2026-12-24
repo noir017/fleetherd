@@ -22,6 +22,8 @@ export interface AskedJob {
   done: string;
   verify: string;
   added?: string[];
+  /** How many characters of those were too many to keep. */
+  addedMore?: number;
 }
 
 /** One stage of a job, for its card (`iterate-cards.ts`) and its record. `wait` is for the person to take it. */
@@ -54,6 +56,12 @@ export function clip(text: string, max: number): string {
 export function kept<K extends 'why' | 'note'>(name: K, text: string | undefined): { [P in K]?: string } & { [P in `${K}More`]?: number } {
   const more = (text?.length ?? 0) - WHOLE_CHARS;
   return { ...(text ? { [name]: text.slice(0, WHOLE_CHARS) } : {}), ...(more > 0 ? { [`${name}More`]: more } : {}) } as ReturnType<typeof kept<K>>;
+}
+
+/** What was asked, with one more thing the person said. */
+export function withAdded(asked: Pick<AskedJob, 'added' | 'addedMore'>, text: string): Pick<AskedJob, 'added' | 'addedMore'> {
+  const more = (asked.addedMore ?? 0) + Math.max(0, text.length - WHOLE_CHARS);
+  return { added: [...(asked.added ?? []), text.slice(0, WHOLE_CHARS)], ...(more ? { addedMore: more } : {}) };
 }
 
 /** A record without what makes it long. */
