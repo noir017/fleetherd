@@ -1,40 +1,46 @@
 import type { IterateRecord } from '../../../../../core/iterate.js';
 import type { Disposable } from '../../base/lifecycle.js';
 import type { IterateStore } from './store.js';
-
-/** A record that is open: all of it once that was fetched, or why it was not. */
-export interface OpenRecord {
-  readonly whole?: IterateRecord;
-  readonly error?: string;
-}
+import { type Opened, Wholes } from './wholes.js';
 
 const shape = (r: IterateRecord): string => JSON.stringify(r);
 
 /**
  * The records of one iteration as far as the person has read them: the pages turned to, newest first, and
- * those they opened, whole. The iteration goes on meanwhile, and neither is lost to that.
+ * those they opened, whole. The iteration goes on meanwhile, and neither is lost to that. With `q`, only
+ * those that mention it.
  */
 export class RecordList implements Disposable {
   private _all: readonly IterateRecord[] | null = null;
   private _more = false;
   private _turning = false;
+  private _error: string | undefined;
   /** A reading of the newest that has not begun yet will do for whoever asks by then. */
   private _due = false;
   private _queue: Promise<void> = Promise.resolve();
   private _disposed = false;
-  /** By key, with the short form it was fetched for. */
-  private readonly _open = new Map<string, OpenRecord & { readonly of: string }>();
+  private readonly _open: Wholes<IterateRecord>;
 
   constructor(
     private readonly _store: IterateStore,
     private readonly _id: string,
     private readonly _changed: () => void,
-    private readonly _failed: (error: string) => void,
-  ) {}
+    readonly q?: string,
+  ) {
+    this._open = new Wholes(async (key) => {
+      const result = await _store.record(_id, key);
+      return result.ok ? { ok: true, whole: result.record } : result;
+    }, _changed);
+  }
 
   /** Null until the first answer. */
   get all(): readonly IterateRecord[] | null {
     return this._all;
+  }
+
+  /** Why the last reading failed. What was read before stays. */
+  get error(): string | undefined {
+    return this._error;
   }
 
   get more(): boolean {
@@ -46,14 +52,20 @@ export class RecordList implements Disposable {
     return this._turning;
   }
 
-  opened(key: string): OpenRecord | undefined {
-    return this._open.get(key);
+  opened(key: string): Opened<IterateRecord> | undefined {
+    return this._open.opened(key);
   }
 
   refresh(): void {
     if (this._due) return;
     this._due = true;
     this._next(() => this._readNewest());
+  }
+
+  /** Reads the newest, and says when that is done. */
+  first(): Promise<void> {
+    this.refresh();
+    return this._queue;
   }
 
   older(): void {
@@ -63,18 +75,34 @@ export class RecordList implements Disposable {
     this._next(() => this._readOlder());
   }
 
+  /** Turns as far back as the record is, and opens it. False once there are no more. */
+  reach(key: string): Promise<boolean> {
+    return new Promise((done) => {
+      this._next(async () => {
+        if (this._all === null) await this._readNewest();
+        const held = (): IterateRecord | undefined => this._all?.find((r) => r.key === key);
+        for (let read = -1; !held() && this._more && read !== this._all?.length; ) {
+          read = this._all?.length ?? 0;
+          await this._readOlder();
+        }
+        const rec = held();
+        if (rec) this._open.open(key, shape(rec));
+        done(rec !== undefined);
+      });
+    });
+  }
+
   toggle(rec: IterateRecord): void {
-    if (!this._open.delete(rec.key)) this._fetch(rec);
-    this._changed();
+    this._open.toggle(rec.key, shape(rec));
   }
 
   retry(rec: IterateRecord): void {
-    this._fetch(rec);
-    this._changed();
+    this._open.retry(rec.key, shape(rec));
   }
 
   dispose(): void {
     this._disposed = true;
+    this._open.dispose();
   }
 
   /** One after another: a page is asked for by the last record of those before it. */
@@ -97,43 +125,28 @@ export class RecordList implements Disposable {
     const read: IterateRecord[] = [];
     let more: boolean;
     do {
-      const page = await this._store.records(this._id, read.at(-1)?.key);
+      const page = await this._store.records(this._id, read.at(-1)?.key, this.q);
       if (this._disposed) return;
-      if (!page.ok) return this._failed(page.error);
+      this._error = page.ok ? undefined : page.error;
+      if (!page.ok) return;
       read.push(...page.records);
       more = page.more;
     } while (more && was.size > 0 && !read.some((r) => was.has(shape(r))));
     const below = without(held, read);
     this._all = [...read, ...below];
     if (!below.length) this._more = more;
-    for (const r of this._all) {
-      const open = this._open.get(r.key);
-      if (open && (open.error || open.of !== shape(r))) this._fetch(r);
-    }
+    for (const r of this._all) this._open.follow(r.key, shape(r));
   }
 
   private async _readOlder(): Promise<void> {
     const held = this._all ?? [];
-    const page = await this._store.records(this._id, held.at(-1)?.key);
+    const page = await this._store.records(this._id, held.at(-1)?.key, this.q);
     this._turning = false;
     if (this._disposed) return;
-    if (!page.ok) return this._failed(page.error);
+    this._error = page.ok ? undefined : page.error;
+    if (!page.ok) return;
     this._all = [...held, ...without(page.records, held)];
     this._more = page.more;
-  }
-
-  /** What was read of it before stays until this is there. */
-  private _fetch(rec: IterateRecord): void {
-    const { key } = rec;
-    const { whole } = this._open.get(key) ?? {};
-    const asked = { of: shape(rec), ...(whole ? { whole } : {}) };
-    this._open.set(key, asked);
-    void this._store.record(this._id, key).then((result) => {
-      // Closed since, or asked for again.
-      if (this._disposed || this._open.get(key) !== asked) return;
-      this._open.set(key, { ...asked, ...(result.ok ? { whole: result.record } : { error: result.error }) });
-      this._changed();
-    });
   }
 }
 

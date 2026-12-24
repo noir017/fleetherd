@@ -7,12 +7,12 @@ You say where it should go and take the finished work. Three agents share the re
 
 | | |
 |---|---|
-| **Main agent** | picks the job most worth doing, writes it up, keeps a page on how things stand, and talks with you. It changes nothing in the project |
+| **Main agent** | picks the jobs most worth doing and writes them up, keeps a few sentences on what it found out, and talks with you, each in a conversation of its own. It changes nothing in the project |
 | **Worker** | does the job and commits it, starting from a clean conversation each time |
 | **Reviewer** | tries the result like a user would and leaves proof: a recording, screenshots, command output. It starts clean too, and is not shown what the worker says about its own work |
 
-The gateway runs the loop. It wakes each agent when its part is due, clears their conversations
-between jobs, makes sure nothing skips the check, merges, and keeps the records. It never judges the
+The gateway runs the loop. It wakes each agent when its part is due, begins each job in a clean
+conversation, makes sure nothing skips the check, merges, and keeps the records. It never judges the
 work itself.
 
 It is in the [web UI](web-ui.md) only, and needs a git project with at least one commit, on the
@@ -45,6 +45,9 @@ The rest is under **More settings**, and can be changed at any time on the itera
 - **Command that installs what it needs**. It runs about three times for each job: for the worker, for the
   reviewer, and before the project's checks. Each time the copy is emptied first, so that nothing an earlier
   job left there counts for this one. Left empty, the project's own `node_modules` is copied each time.
+- **Every job has to keep to** and **Every check has to do**: what holds for all of them, in your words. The first
+  goes to the worker with every job, the second to the reviewer with every check, so that nobody has to repeat it.
+  Up to 4,000 characters each, and only a person can write them.
 - **Daily summary at**, and **Wait when an agent's quota is under**: 30% unless you change it, and 0
   never waits.
 - **Direction**: one page on what the project is for, what "better" means here and in what order,
@@ -79,39 +82,50 @@ iterate:
 ```
 
 Change them whenever you like. Every iteration whose role follows the default takes the new choice the
-next time that role starts a conversation: the main agent next round, the worker with its next job,
-the reviewer with its next check. A conversation under way is not switched.
+next time that role starts a conversation: the main agent the next time it picks, the worker with its next
+job, the reviewer with its next check. A conversation under way is not switched.
 
-## One round
+## How a job goes
 
 Each job has a topic of its own under the main one, called *Job 12* and what it is about, and its check
 one under that. They are opened as the agents are needed.
 
-1. **Pick.** The main agent's conversation is cleared, and it is sent everything it needs in one
-   message, which you can read in its topic: the direction, its status page, the last twenty jobs, and
-   what you have said, in your words. Older jobs it looks up with a command. It hands in one job in
-   four parts: what to do, the evidence that it is needed, what it looks like when it is right, and how
-   to check it. Or it asks you something, or says it found nothing worth doing.
-2. **Do.** The worker gets the first three parts, not how it will be checked, and works in a copy of
-   the project of its own. Its commit is its answer.
-3. **Check.** The reviewer gets what was asked, the direction and the commit. It has to use the
+1. **Pick.** The main agent does this in a topic of its own each time, *Picking, round 5*, and is sent
+   everything it needs in one message, which you can read there: the direction, what it has found out, the list
+   with all that is not over, the last twenty jobs, what was looked into and is not to be done, and what you have
+   said, in your words. It first writes out what is still a sentence on the list, then looks for more until three
+   jobs are queued. Each has four parts: what to do, the evidence that it is needed, what it looks like when it is
+   right, and how to check it; and it says which files it will change. It can also rule something out, ask you
+   something, or say it found nothing worth doing. It is asked once for all of them, and does not wait for any.
+2. **Do.** The gateway hands out the queue, yours before the main agent's: the next one as soon as the last is
+   done, with nobody asked in between. The worker gets the first three parts, not how it will be checked, and what
+   you want of every job, and works in a copy of the project of its own. It first sees for itself that the problem
+   is still there. When it finds that nothing needs changing, it says why, and the job ends there as **Not needed**,
+   without a check. It may have sub-agents of its own change code, three at a time and no two in the same file. Its
+   commit is its answer.
+3. **Check.** The reviewer gets what was asked, the direction, the commit and what you want of every
+   check. It starts no sub-agents, and has to use the
    finished thing: click through the page, run the command, and do every single point of what was
    asked. Then it tries what ordinary use brings (a phone's width, a reload, what already worked in the
    same place) and reads the whole change for anything nobody asked for. A pass that comes without files
    to look at is not taken. It can send the job back twice, and the worker then sees why; the third time
    the job is thrown away. It also throws away a job whose problem does not exist, or that nobody would
    run into. If the commit changes while it is being checked, that check counts for nothing and a new one
-   starts.
+   starts. Small things it comes across beside the job do not send it back: each goes on the
+   [list](#the-list) as a candidate.
 4. **Merge.** A job that passed is merged onto the latest main branch and put through the project's own
    checks. One that fails there goes back to the worker. A check that failed before this change too is
    not held against it, and the job says so. Then it goes in, or waits for you.
-5. **Write up.** The main agent is told the outcome in a few lines, brings its status page up to date,
-   and the next round begins.
 
-It does one job at a time. When it finds nothing, it looks again after half an hour, then two hours,
-then every six. When jobs keep coming to nothing (nothing was changed, the check threw it away), it takes
-its time: ten minutes after the second in a row, then half an hour, one hour and two, and after the sixth
-it pauses. One that is finished starts the count again, and so does **Go on**.
+It does one job at a time, and picks the next ones beside it whenever fewer than three are queued. Nobody is told
+how a job came out; whoever picks next sees it. Only the merge waits for the main agent to be done reading: both use the same copy.
+
+When it finds nothing more, it looks again after half an hour, then two hours, then every six; what is queued
+is done meanwhile. A sentence you add is written out at once all the same. Where all that is queued waits for jobs you
+have not taken, the page says that as well as the time, and **Go on now** has others looked for at once. When jobs keep coming to nothing
+(nothing was changed, the check threw it away), it takes its time: ten minutes after the second in a row, then
+half an hour, one hour and two, and after the sixth it pauses. What you added yourself does not wait for
+that. One that is finished starts the count again, and so does **Go on**.
 
 "Documents" means what is there for people to read: READMEs and changelogs wherever they are, and Markdown
 (or reStructuredText, AsciiDoc) at the top of the project or in a directory for it, such as `docs`,
@@ -146,20 +160,18 @@ whatever decides what gets in: the scripts your checks run, and their configurat
   topics of the others go off it, and what was said in them stays in the [history](web-ui.md#history). One
   you have open is not taken away while you read it, and one you star is kept.
 - **Iterations** is a section of the topic list, under **Running**, with the ones that are on, one that
-  waits for its next round included. One that needs you is at the top of the list instead, and one that is
+  waits to look for jobs again included. One that needs you is at the top of the list instead, and one that is
   paused, being drafted or ended is among the other topics.
 - **A card for each job**, in the main topic: one message that is kept up to date. It says how long the work
   took, why the check sent it back, and whether it waits for you, went in, or came to nothing and why, with
-  links to both of its topics.
-- **The iteration's page** has **Results**, **Direction**, **Status**, **Records** and **Settings**. Tap
-  its row in the list to open it, or the strip; **Open its topic** in the row's ⋯ menu leads to the main
-  topic. **Results** shows the job on hand and which of its four steps it is at: **Pick**, **Do**,
-  **Check**, **Merge**.
-- **Watch it**, beside that job, opens the topic of the agent at work: read along, or ask the main agent.
-  A job under **Results** or **Records** opens the topic it was done in, or its history once that is off
-  the list.
-- **What each job took** stands under its title there: the time from the start of the work to the end of the
-  check, agents, turns, tokens and cost, and by itself how long it has waited for you. **Records** begins with
+  links to both of its topics. Nothing else of the jobs is said there, and none of it to the main agent: that topic is for your talk with it.
+- **The iteration's page** has **Jobs**, **Direction** and **Settings**. Tap its row in the list to open it, or the
+  strip; **Open its topic** in the row's ⋯ menu leads to the main topic. **Jobs** is
+  [one list](#the-list) of everything, from what needs you to what is done.
+- **Watch it**, beside a job that is being done or jobs that are being picked, opens the topic of the agent at work:
+  read along, or ask the main agent. A finished job opens the topics it was done and checked in, or their history once they are off the list.
+- **What each job took** stands under its title: the time from the start of the work to the end of the
+  check, agents, turns, tokens and cost, and by itself how long it has waited for you. The top of the list has
   the same for the whole iteration. [What it uses](#what-it-uses) says how that is counted.
 - **Once a day** the main topic gets a summary: what waits for you, what went in, what you have not
   answered.
@@ -168,19 +180,42 @@ whatever decides what gets in: the scripts your checks run, and their configurat
   finished until you have looked, like any other; the turns it takes for its own work never are.
 
 An agent anywhere on the gateway can look too, with `fleetherd iterate list`, `iterate show <id>`,
-`iterate page <id>` for the status page and `iterate records <id>` for the jobs so far
-(`iterate records <id> 12` tells everything about job 12). Only the worker does not get to see its own
-iteration's direction, status page and records: you may have written there what only the reviewer is to
-go by, and a record says how the job is checked. That keeps it from coming across them; it is no lock,
+`iterate page <id>` for what was found out, `iterate jobs <id>` for the list and `iterate records <id>` for the
+jobs so far (`iterate records <id> 12` tells everything about job 12). Only the worker does not get to see its own
+iteration's direction, page, list and records: you may have written there what only the reviewer is to
+go by, and the list and a record say how a job is checked. That keeps it from coming across them; it is no lock,
 because the files are on the same machine.
+
+### The list
+
+**Jobs** has, from top to bottom:
+
+1. **Where it stands**, how many were done today, what the whole iteration used, and **Pause** or **Go on**. A job
+   counts for the day it passed its check, or went in.
+2. **Needs you**: its questions, and the finished jobs you [accept or decline](#taking-the-results).
+3. **Under way**: the job being done and which of its four steps it is at (**Prepare**, **Do**, **Check**,
+   **Merge**), and what you accepted and is on its way in. **Picking a job** stands here too while that goes on.
+4. **Up next**: what is lined up, in the order it will be done, each with what it waits for: its turn, a job that
+   changes the same place, quota, your **Start**. What the main agent added also waits while the loop takes its time
+   after jobs that came to nothing, and says until when. **Add a job** takes one sentence; it is marked **Rough** until the rest is worked
+   out, when jobs are picked. Drag a row by its grip to change the order, or put the focus on the grip and press the
+   up and down keys; on a phone there are **Earlier** and **Later**. Esc, or letting go beside the page, leaves the
+   order as it was. **Cross off** takes one away, with a reason if you like. **Candidates**, folded, are small things
+   the checks came across, each with the job it was found with. The latest 50 are kept.
+5. **Done**: every job that is over, how it ended, how long it took and what it cost. The box beside it searches
+   titles, what was asked and every reason, in all of them.
+
+Tap any row for all there is of it: the words it came in, what was asked, each step so far, the files it changed.
+The page goes on while you read, type or drag, and leaves that alone. With the page open in two windows, both can add
+and sort at once. Where both changed the same thing, the second is told and nothing is written over.
 
 ### What stays on record
 
-Tap a job under **Records**, or run `fleetherd iterate records <id> 12`. All of job 12 is still there when it is
+Tap a job under **Done**, or run `fleetherd iterate records <id> 12`. All of job 12 is still there when it is
 long over:
 
 - **What was asked**, word for word: what to do, the evidence, when it is right and how to check it, and
-  what you told the worker while it was at it.
+  what you told the worker while it was at it. One you added has the sentence you wrote as well.
 - **Every step**, from when to when: each piece of work, check and merge, a rework and a second check by
   themselves. A step the job was called off in ends when you called it off.
 - **Every reason it was sent back for**, whole, not only the last one.
@@ -193,7 +228,7 @@ less, and what they do not have is left out.
 ### What it uses
 
 The page says what each job took: tokens, cost, how many agents and how many turns, and for one that is open
-under **Records** the same for each step. Above the records it is for the whole iteration, with the day it is
+on the list the same for each step. At the top of the list it is for the whole iteration, with the day it is
 counted from. `fleetherd iterate records <id> 12` and `iterate show <id>` say it too, also for each of the
 three agents. It is written down at the end of every turn.
 
@@ -209,42 +244,64 @@ three agents. It is written down at the end of every turn.
 - **How long a job took** is from the start of the work to the end of its last check, reworks and pauses in
   between included. What it waited for you is not in it. Had it to go back to the worker after you took it, that is added, without the time
   in between.
-- **Picking a job counts for that job**, and for the round's own record (`r3`) when nothing was found. Telling
-  the main agent how a job came out, its status page and your talk with it count for the iteration alone, as
-  the last line of `iterate show`.
+- **Picking a job counts for that job** when it was the only one that time. When several were picked at once
+  nobody can tell how much was for which: then it is on a record of its own (`r3`), as it is when none was found.
+  Drafting the direction and your talk with the main agent count for the iteration alone, as the last line of
+  `iterate show`.
 - Jobs done with 3.113.0 or before have no numbers and show `-`.
 
 ## Changing its course
 
 | you want | do this |
 |---|---|
-| a certain job next, or something handled differently | say it in the main topic. It is kept word for word and, where it differs from the direction, the later one counts. The next pick goes by it |
+| a certain job next, or something handled differently | say it in the main topic. The main agent puts jobs on the [list](#the-list), in the order you want. What you say is also kept word for word and, where it differs from the direction, the later one counts: whoever picks next goes by it |
 | a lasting change | edit **Direction**. The main agent may suggest a change of its own; **See the change** shows it, and it counts once you press **Agree** |
 | to answer a question | tap an option, or write in the main topic: the first thing you say there answers whatever is open. It does not stand still meanwhile, it picks jobs that do not depend on the answer, and has at most three questions open. With several open, a tapped option goes into the message box, so that one message can answer them all |
-| the current job stopped | **Drop this job…** on **Results**, or in the ⋯ menu |
+| a certain job done, when its turn comes | **Add a job** on the page's [list](#the-list), and drag it to where you want it |
+| the current job stopped | **Drop this job…** beside it on **Jobs**, or in the ⋯ menu |
 | another agent, or other rules | **Settings** on its page. A changed agent starts with the next job |
-| a break | **Pause**. Turns under way finish and count, and nothing new starts. `/stop` in the topic of the agent whose turn it is pauses it too |
+| a break | **Pause**. Turns under way finish and count, and nothing new starts. `/stop` in the topic of the agent whose turn it is pauses it too, and so does the main agent when you tell it to |
 | no waiting | **Go on now**, there while it says until when it waits |
-| the main agent to forget a muddle | **Clear the main agent's conversation**: it writes up its status page first. `/clear` in its topic clears at once |
+| the main agent to forget a muddle | **Clear the main agent's conversation…** in the ⋯ menu, or `/clear` in the main topic. See [talking with the main agent](#talking-with-the-main-agent) |
 
-While you talk with the main agent, its conversation is left alone: the next round begins when you have
-been quiet for half an hour. What you write to the worker while it is at a job is part of that job, and
-its check is told of it. The main agent hears next round what you wrote to either of the other two. What
-counts stays the same: the commit, and the verdict.
+### Talking with the main agent
+
+The main topic is for that and nothing else. The work goes on beside your talk, picks and hands out new jobs while you
+write, and never cuts in; only a merge waits for the main agent to finish what it is saying.
+
+In that topic the main agent can put a job on the list, move one, cross off one that an agent added, pause, ask you
+something and suggest another direction. It cannot cross off what you added, nor start, go on, take or decline a job,
+change the settings, clear or delete anything: those are yours, on the page. An agent that cannot run commands
+does the same with blocks at the very end of its reply, and a line under it says what was done and what was not. A command
+it only shows you further up is not done.
+
+Only you clear that conversation, and it is done at once. The list, the direction and what you said lately
+are not in it: they go to the main agent with the next thing you say, and you see them folded under your words. Once more than
+80,000 tokens are in it and the agent's cache has expired, a line over the message box says that going on costs more, with
+**Clear…** beside it. Only Claude tells when its cache expires; with other agents the status line has the length alone.
+
+An answer to a question has jobs picked at once, and so does a job that was put on the list. Anything else you say is heard with the next
+picking; when that waits because nothing was found, the wait is over half an hour after it began.
+
+### In the topics of the jobs
+
+What you write to the worker while it is at a job is part of that job, and its check is told of it. Whoever picks next
+hears what you wrote in any of the topics. What counts stays the same: the commit, and the verdict.
 
 Once a job is done no agent works in its topics any more, also while it waits for you: the copy of the
-project it was done in belongs to the next one. What you write there is passed on to the main agent, and the
-topic says so. To have something done about it, write in the main topic, or decline the job and say why.
+project it was done in belongs to the next one. The same goes for a topic jobs were picked in once that is over.
+What you write there is passed on to the main agent, and the topic says so. To have something done about it, write in the main topic, or decline the job and say why.
 
-The status page is the main agent's memory from one round to the next, one page at most. It writes the
-page with a command, and you can edit it on **Status**. When you have changed the page since the main agent
+**A few judgements**, below the direction on **Direction**, is the main agent's memory from one picking to the next:
+what turned out how, which way leads nowhere, where it is still worth looking. 1,500 characters at most; you
+can edit it too. How things stand is not on it: that is the list. When you have changed the page since the main agent
 last saw it, what it writes is not saved: it is shown your version and has to work your change in first.
 This is a check right before the file is written, not a lock.
 
 ## Taking the results
 
-**Results** lists what is finished. Each job shows the reviewer's reason and proof; tap its title for what
-was asked and why, and the files changed.
+**Needs you**, at the top of **Jobs**, lists what is finished. Each job shows the reviewer's reason and proof; tap
+its title for what was asked and why, each step, and the files changed.
 
 - **Accept** one, or tick several. It is merged onto the latest main branch, goes through the project's
   checks again, and goes in.
@@ -275,7 +332,7 @@ When it cannot go on, it pauses, says why, and notifies you. **Go on** resumes.
 |---|---|
 | a turn was stopped | somebody sent `/stop`. Go on when you are ready |
 | too many finished jobs | take or decline some; it goes on by itself |
-| the machine or an agent broke down several jobs in a row | five in a row, and not because of the work: the reviewer could not open the project, say. **Records** says what happened to each |
+| the machine or an agent broke down several jobs in a row | five in a row, and not because of the work: the reviewer could not open the project, say. **Done** says what happened to each |
 | several jobs in a row came to nothing | six in a row changed nothing or did not pass; what came back from each is in the main topic. If every one says the same error, the worker's provider or account is the trouble. If each was turned down for a reason of its own, the direction asks for things that are not there: change it |
 | a change got into main around it | see [below](#what-it-does-not-stop). The commits are named in the main topic. Look at them, then go on |
 | one of its agents cannot be used | the agent is gone from the configuration, or is on another machine. Choose another in **Settings**, or change the default |
@@ -326,6 +383,9 @@ listing what you have not accepted; the project's machine has to be reachable fo
 stays in either way.
 
 On the project's machine everything of it is in `~/.fleetherd/iterate/<id>/`; its state, its records and
-the evidence are in `iterate/` in the gateway's configuration directory. Evidence of a job that did not
-get in is deleted after 30 days. In your repository it writes only its own refs, `refs/iterate/<id>/`,
-and the branch work goes into.
+the evidence are in `iterate/` in the gateway's configuration directory. When an update keeps the state in
+another shape, the file as it was stays beside it, as `<id>.json.v2`, until you delete the iteration. The status
+page of an iteration from 3.116.0 or before is kept whole too, as `<id>/page-before-list.md`, and the first picking after the
+update puts the jobs that were noted on it on the list and boils the rest down to a few sentences.
+Evidence of a job that did not get in is deleted after 30 days. In your repository it writes only its own
+refs, `refs/iterate/<id>/`, and the branch work goes into.

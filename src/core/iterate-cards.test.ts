@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { jobCards } from './iterate-cards.js';
-import { newIteration, reduce, type IterateEvent, type Iteration, type MergeResult } from './iterate.js';
+import { newIteration, type Iteration } from './iterate.js';
+import { reduce, type IterateEvent, type MergeResult } from './iterate-reduce.js';
+import type { OlderIteration } from './iterate-older.js';
+import { asVersion2 } from './iterate.test-helpers.js';
 
 const MIN = 60_000;
 const DONE = { kind: 'done' } as const;
@@ -18,28 +21,34 @@ class Job {
     for (const ev of events) this.it = reduce(this.it, ev, this.now).it;
     return this;
   }
+  /** The state with the job under way and the shelf by name. */
+  get flat(): OlderIteration {
+    return asVersion2(this.it);
+  }
   picks(what: string): this {
-    return this.send({ type: 'sent', gen: this.it.gen }, { type: 'handIn', hand: { kind: 'next', what, evidence: 'e', done: 'd', verify: 'v' } }, { type: 'ended', role: 'main', end: DONE });
+    if (!this.it.pick) this.send({ type: 'pick' });
+    this.send({ type: 'sent', gen: this.it.pick!.gen }, { type: 'handIn', hand: { kind: 'next', what, evidence: 'e', done: 'd', verify: 'v' } }, { type: 'ended', role: 'pick', end: DONE });
+    return this.send({ type: 'begin', n: this.it.items });
   }
   opens(role: 'worker' | 'reviewer', thread: string): this {
-    return this.send({ type: 'opened', topics: { [role]: { channel: 'main', thread } }, n: this.it.item!.n });
+    return this.send({ type: 'opened', topics: { [role]: { channel: 'main', thread } }, n: this.flat.item!.n });
   }
   /** Asked, and done `min` later. */
   works(min: number): this {
-    if (this.it.phase === 'prepare') this.send({ type: 'prepared', gen: this.it.gen, base: 'b' });
-    this.send({ type: 'sent', gen: this.it.gen });
+    if (this.flat.phase === 'prepare') this.send({ type: 'prepared', gen: this.flat.gen, base: 'b' });
+    this.send({ type: 'sent', gen: this.flat.gen });
     this.now += min * MIN;
     return this.send({ type: 'ended', role: 'worker', end: DONE, head: `c${++this.head}`, files: ['a.ts'] });
   }
   checks(min: number, verdict: 'pass' | 'redo' | 'drop', reason: string): this {
-    this.send({ type: 'sent', gen: this.it.gen });
+    this.send({ type: 'sent', gen: this.flat.gen });
     this.now += min * MIN;
     const evidence = [{ file: '1/1/a.txt', name: 'a.txt', size: 1 }];
-    return this.send({ type: 'handIn', hand: { kind: 'verdict', verdict, reason }, evidence }, { type: 'ended', role: 'reviewer', end: DONE, head: this.it.item!.commit });
+    return this.send({ type: 'handIn', hand: { kind: 'verdict', verdict, reason }, evidence }, { type: 'ended', role: 'reviewer', end: DONE, head: this.flat.item!.commit });
   }
   merges(result: MergeResult): this {
-    const n = this.it.item?.n ?? this.it.shelf.find((i) => i.shelf === 'accepted')!.n;
-    return this.send({ type: 'merged', n, ...(this.it.item ? { gen: this.it.gen } : {}), result });
+    const n = this.flat.item?.n ?? this.flat.shelf.find((i) => i.shelf === 'accepted')!.n;
+    return this.send({ type: 'merged', n, ...(this.flat.item ? { gen: this.flat.gen } : {}), result });
   }
   card(n = 1, locale: 'en' | 'zh-CN' = 'zh-CN'): string {
     return jobCards(this.it, locale).find((c) => c.n === n)?.text ?? '';
@@ -89,7 +98,7 @@ describe('a job\'s card', () => {
   });
 
   it('has no line for a merge that went well, was called off or is going on, nor for the wait: how it stands says that', () => {
-    const merging = (job: Job): Job => job.send({ type: 'merging', n: 1, ...(job.it.item ? { gen: job.it.gen } : {}) });
+    const merging = (job: Job): Job => job.send({ type: 'merging', n: 1, ...(job.flat.item ? { gen: job.flat.gen } : {}) });
     const lines = (job: Job): string[] => job.card().split('\n').slice(1);
     const done = ['- 干活 ✓ 1 分钟', '- 验收 ✓ 1 分钟'];
     const job = merging(new Job().works(1).checks(1, 'pass', 'ok'));
@@ -121,17 +130,24 @@ describe('a job\'s card', () => {
     expect(last(kept.send({ type: 'refuse', n: 1, reason: '不要这个颜色' })).at(-1)).toBe('- 你没收：不要这个颜色');
     // In after all: the push was through before it was called off.
     const late = new Job().works(1).checks(1, 'pass', 'ok');
-    const { gen } = late.it;
+    const { gen } = late.flat;
     late.send({ type: 'skip' }, { type: 'merged', n: 1, gen, result: { kind: 'landed', sha: 'f' } });
     expect(last(late).at(-1)).toBe('- **已进 main**');
+  });
+
+  it.each([
+    ['unneeded', '- 不用改：现在就是这样', '- Nothing had to be changed: 现在就是这样'],
+    ['declined', '- 不做：现在就是这样', '- Not to be done: 现在就是这样'],
+  ] as const)('says of one that is %s why', (outcome, zh, en) => {
+    const job = new Job();
+    job.it = { ...job.it, over: [{ n: 9, title: 't', outcome, note: '现在就是这样。', at: job.now, topics: {}, steps: [] }] };
+    expect([job.card(9).split('\n').at(-1), job.card(9, 'en').split('\n').at(-1)]).toEqual([zh, en]);
   });
 
   it('takes no title apart, and drops the cards of jobs long over', () => {
     const job = new Job();
     for (let n = 2; n <= 14; n++) {
-      job.send({ type: 'skip' }, { type: 'sent', gen: job.it.gen + 1 }, { type: 'ended', role: 'main', end: DONE }).send({ type: 'go' });
-      if (job.it.phase !== 'choose') job.send({ type: 'sent', gen: job.it.gen }, { type: 'ended', role: 'main', end: DONE }, { type: 'sent', gen: job.it.gen }, { type: 'ended', role: 'main', end: DONE }, { type: 'go' });
-      job.picks(`Fix a[${n}]`);
+      job.send({ type: 'skip' }).picks(`Fix a[${n}]`);
     }
     expect(jobCards(job.it, 'en').map((c) => c.n)).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     expect(job.opens('worker', 'dddddddd').card(14, 'en')).toContain('[Fix a(14)](?t=dddddddd)');

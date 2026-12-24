@@ -568,6 +568,8 @@ const IterateSettingsFields = z
     checks: z.array(z.string().trim().min(1).max(2000)).max(20),
     /** Empty takes it away. */
     setup: z.string().max(2000),
+    /** Both at once: one that is left out or empty is taken away. */
+    rules: z.object({ work: z.string().max(4000), check: z.string().max(4000) }).partial().strict(),
   })
   .partial()
   .strict();
@@ -592,11 +594,11 @@ export const IterateEditRequestSchema = z
   .object({ id: IterateId, name: IterateName.optional(), roles: IterateRoles.optional(), settings: IterateSettingsFields.optional() })
   .strict();
 
-/** The status page: the one file a page writes here, checked like any (security invariant 9). */
+/** The judgements under the direction: the one file a page writes here, checked like any (security invariant 9). */
 export const IteratePageRequestSchema = z
   .object({
     id: IterateId,
-    text: z.string().max(20_000),
+    text: z.string().max(1500),
     expect: z
       .object({
         mtimeMs: z.number().int().min(0).optional(),
@@ -616,6 +618,9 @@ export const IterateOpRequestSchema = z.discriminatedUnion('op', [
   z.object({ id: IterateId, op: z.literal('refuse'), item: IterateItemNo, reason: IterateReason }).strict(),
   z.object({ id: IterateId, op: z.literal('direction'), text: IterateDirection, version: z.number().int().min(0) }).strict(),
   z.object({ id: IterateId, op: z.literal('dismiss'), ask: z.number().int().min(0), agree: z.boolean() }).strict(),
+  z.object({ id: IterateId, op: z.literal('add'), text: IterateReason }).strict(),
+  z.object({ id: IterateId, op: z.literal('move'), item: IterateItemNo, before: IterateItemNo.nullable() }).strict(),
+  z.object({ id: IterateId, op: z.literal('cross'), item: IterateItemNo, reason: IterateReason.optional() }).strict(),
   z.object({ id: IterateId, op: z.literal('delete'), waiting: z.array(IterateItemNo).max(100) }).strict(),
 ]);
 

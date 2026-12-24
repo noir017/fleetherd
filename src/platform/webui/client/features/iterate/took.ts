@@ -51,9 +51,9 @@ function dayText(at: number, now: number): string {
 /** What the whole iteration took, since when it is counted, and beside the cost whose number that is. */
 export function renderTotal(spent: TotalSpent | undefined, now: number): TemplateResult {
   const all = spent && wholeOf(spent);
-  return html`<section class="it-total" data-it-total>
-    <h3 class="it-h">${tr('iterate.total')}</h3>
+  return html`<div class="it-total" data-it-total>
+    <b>${tr('iterate.total')}</b>
     ${spent ? html`<span class="it-since-day">${tr('iterate.totalSince', { day: dayText(spent.since, now) })}</span>` : nothing}
     ${renderParts(usedParts(all), all?.cost ? html`<span class="it-cost-note">${tr('iterate.costNote')}</span>` : nothing)}
-  </section>`;
+  </div>`;
 }

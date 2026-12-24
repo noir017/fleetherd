@@ -12,6 +12,8 @@ import { formatInZone } from './schedule.js';
 
 /** Past this a text on record is cut, which its `…More` tells of. Whatever is handed in or typed is shorter. */
 const WHOLE_CHARS = 20_000;
+/** The files of one change on record. */
+const FILES_KEPT = 200;
 /** How much of a note the state keeps, and the agents are sent. */
 export const NOTE_CHARS = 4_000;
 
@@ -42,10 +44,13 @@ export interface JobStep extends SpentStep {
 
 /** The part of a record that is not everywhere. */
 interface Told {
+  words?: string;
   asked?: AskedJob;
   note?: string;
   noteMore?: number;
   steps?: JobStep[];
+  files?: string[];
+  filesMore?: number;
 }
 
 export function clip(text: string, max: number): string {
@@ -56,6 +61,12 @@ export function clip(text: string, max: number): string {
 export function kept<K extends 'why' | 'note'>(name: K, text: string | undefined): { [P in K]?: string } & { [P in `${K}More`]?: number } {
   const more = (text?.length ?? 0) - WHOLE_CHARS;
   return { ...(text ? { [name]: text.slice(0, WHOLE_CHARS) } : {}), ...(more > 0 ? { [`${name}More`]: more } : {}) } as ReturnType<typeof kept<K>>;
+}
+
+/** The files a job changed as they go on record. */
+export function filesKept(files: readonly string[] | undefined): { files?: string[]; filesMore?: number } {
+  const more = (files?.length ?? 0) - FILES_KEPT;
+  return { ...(files?.length ? { files: files.slice(0, FILES_KEPT) } : {}), ...(more > 0 ? { filesMore: more } : {}) };
 }
 
 /** What was asked, with one more thing the person said. */
@@ -71,7 +82,7 @@ export const briefSteps = (steps: readonly JobStep[]): BriefStep[] => steps.map(
 
 /** A record without what makes it long. */
 export function briefOf<T extends Told>(rec: T): T {
-  const { asked: _asked, noteMore: _more, ...rest } = rec;
+  const { words: _words, asked: _asked, noteMore: _more, files: _files, filesMore: _filesMore, ...rest } = rec;
   return {
     ...rest,
     ...(rec.note !== undefined ? { note: clip(rec.note, NOTE_CHARS) } : {}),
@@ -81,15 +92,28 @@ export function briefOf<T extends Told>(rec: T): T {
 
 /** A record as the log takes it: a short one with what the line before under its key has. Its steps are the same ones. */
 export function refilled<T extends Told>(rec: T, was: T | undefined): T {
-  if (rec.asked || !was?.asked) return rec;
-  const { asked, note, noteMore, steps } = was;
+  if (rec.asked || !was) return rec;
+  // Of a picking there is only what it said.
+  if (!was.asked) return was.note !== undefined && rec.note === clip(was.note, NOTE_CHARS) ? { ...rec, note: was.note, ...(was.noteMore !== undefined ? { noteMore: was.noteMore } : {}) } : rec;
+  const { words, asked, note, noteMore, steps, files, filesMore } = was;
   return {
     ...rec,
+    ...(words !== undefined ? { words } : {}),
     asked,
     ...(note !== undefined ? { note } : {}),
     ...(noteMore !== undefined ? { noteMore } : {}),
+    ...(files ? { files } : {}),
+    ...(filesMore !== undefined ? { filesMore } : {}),
     ...(rec.steps ? { steps: rec.steps.map((step, i) => ({ ...step, ...saidOf(steps?.[i]) })) } : {}),
   };
+}
+
+/** Whether its title, the words it came in, what was asked or any reason has `text` in it, in whatever case. */
+export function mentions(rec: Told & { title: string }, text: string): boolean {
+  const { asked, steps = [] } = rec;
+  const all = [rec.title, rec.words, rec.note, asked?.what, asked?.evidence, asked?.done, asked?.verify, ...(asked?.added ?? []), ...steps.map((s) => s.why)];
+  const find = text.trim().toLowerCase();
+  return all.some((part) => part?.toLowerCase().includes(find));
 }
 
 const saidOf = ({ why, whyMore }: Pick<JobStep, 'why' | 'whyMore'> = {}): Pick<JobStep, 'why' | 'whyMore'> => ({

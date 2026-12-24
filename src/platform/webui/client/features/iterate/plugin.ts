@@ -6,7 +6,7 @@ import { definePlugin, type WebuiPlugin } from '../../plugins/api.js';
 import { createIterateActions } from './actions.js';
 import { createIterateEditor } from './editor.js';
 import { IterateStore } from './store.js';
-import { ITERATE_EDITOR_KIND, ITERATE_VIEW_ID, type IterateButton, type IterateEditorInput, type IteratePanelComponent, type IteratePluginDeps, type IterateTab } from './types.js';
+import { ITERATE_EDITOR_KIND, ITERATE_VIEW_ID, type IterateButton, type IterateEditorInput, type IteratePanelComponent, type IteratePluginDeps } from './types.js';
 import { createIterateView } from './view.js';
 import { iterateIdOf } from './words.js';
 
@@ -63,8 +63,13 @@ export function createIteratePlugin(deps: IteratePluginDeps = {}): WebuiPlugin {
 
       ctx.commands.register('iterate.new', () => ctx.editors.open(ITERATE_EDITOR_KIND, {}, { id: 'iterate:new' }), { title: tr('iter.new') });
       ctx.commands.register('iterate.refresh', () => store.load(), { title: tr('common.refresh') });
-      ctx.commands.register('iterate.open', (id, tab, job) => actions.open(String(id), tab as IterateTab | undefined, job as number | undefined));
+      ctx.commands.register('iterate.open', (id, tab, job) => actions.open(String(id), tab as string | undefined, job as number | undefined));
       ctx.commands.register('iterate.op', (id, op) => actions.say(String(id), { op: op as IterateButton }));
+      ctx.commands.register('iterate.clear', async (id) => {
+        if (!store.row(String(id))) await store.load();
+        const row = store.row(String(id));
+        if (row) await actions.clear(row);
+      });
       ctx.commands.register('iterate.menu', async (id, anchor) => {
         if (!store.row(String(id))) await store.load();
         const row = store.row(String(id));

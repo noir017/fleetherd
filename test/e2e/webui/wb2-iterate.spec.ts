@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Browser, BrowserContextOptions, Page } from '@playwright/test';
 import { expect, loginViaUi, openRightView, test } from './fixtures.js';
 import { startIteratePage, type IteratePageHandle } from './harness.js';
 
@@ -92,9 +92,8 @@ test.describe('Iterations', () => {
     // It lands by itself, and the page hears of it.
     await expect(item(7)).toHaveCount(0);
     await expect(page.locator('.wb-topic-iterate .it-wait')).toHaveCount(0);
-
-    await page.locator('.it-editor [data-tab-id="records"]').click();
-    await expect(page.locator('.it-rec')).toHaveCount(2);
+    await expect(page.locator('.it-rec')).toHaveCount(4);
+    await expect(page.locator('[data-it-rec="8"]')).toContainText('Keep the old wording.');
   });
 
   test('answers a question with a tap, and changes the direction only on a yes to what is shown', async ({ page }) => {
@@ -129,7 +128,7 @@ test.describe('Iterations', () => {
     const tab = page.locator('.it-editor .fh-tab-btn[aria-selected="true"]');
     await expect(row).toHaveClass(/\bon\b/);
     await row.click();
-    await expect(tab).toHaveAttribute('data-tab-id', 'results');
+    await expect(tab).toHaveAttribute('data-tab-id', 'list');
     await expect(row).toHaveClass(/\bon\b/);
     await page.locator('.it-editor [data-tab-id="direction"]').click();
     await page.locator('textarea[name=direction]').fill('Half a sent');
@@ -202,11 +201,11 @@ test.describe('Iterations', () => {
     await page.locator('.it-view .it-row').click();
     await expect(page.locator('.wb-secondary')).toBeHidden();
     await expect(page.locator('.it-editor')).toBeVisible();
-    for (const tab of ['results', 'direction', 'status', 'records', 'settings']) {
+    for (const tab of ['list', 'direction', 'settings']) {
       await page.locator(`.it-editor [data-tab-id="${tab}"]`).click();
       await expect(page.locator('.it-editor .fh-tab-btn[aria-selected="true"]')).toHaveAttribute('data-tab-id', tab);
       await fits(tab);
-      if (tab !== 'records') continue;
+      if (tab !== 'list') continue;
       await page.locator('[data-it-rec="6"] .it-rec-head').click();
       await expect(page.locator('[data-it-rec="6"] .it-course')).toContainText('退回');
       await fits('a record');
@@ -237,7 +236,7 @@ test.describe('The topics of its jobs', () => {
     await expect(strip(page).locator('.it-job')).toHaveText('Job 8 Name the missing file in the error');
     await expect(strip(page).locator('.it-state')).toHaveText('Waiting for you to accept');
     await expect(page.locator('.wb-topic-input:visible')).toHaveAttribute('placeholder', 'Goes to the main agent');
-    await strip(page).locator('[data-it="results"]').click();
+    await strip(page).locator('[data-it="list"]').click();
     const item = page.locator('.it-item[data-it-item="8"]');
     await expect(item).toHaveClass(/is-open/);
     await expect(page.locator('.it-item[data-it-item="7"] .it-talk')).toHaveCount(0);
@@ -246,7 +245,6 @@ test.describe('The topics of its jobs', () => {
     await expect(page.locator('#log')).toContainText('it says which one');
 
     await strip(page).locator('[data-it="open"]').click();
-    await page.locator('.it-editor [data-tab-id="records"]').click();
     await page.locator('[data-it-rec="6"] [data-it-talk="worker"]').click();
     const read = page.locator('.wb-history-editor');
     await expect(read.locator('.wb-history-head-title')).toHaveText('Job 6 Shorten the first run');
@@ -260,7 +258,7 @@ test.describe('The topics of its jobs', () => {
     await expect(listed(page, eight.worker)).toBeVisible();
     web.change({ over: { n: 8, outcome: 'landed' } });
     await expect(strip(page).locator('.it-state')).toHaveText('Over · In main');
-    await expect(strip(page).locator('[data-it="results"]')).toHaveCount(0);
+    await expect(strip(page).locator('[data-it="list"]')).toHaveCount(0);
     await expect(listed(page, eight.worker).locator('.topic-fold')).toHaveCount(0);
     await expect(page.locator('#log')).toContainText('The error names the file now.');
     await openRightView(page, 'iterate');
@@ -284,7 +282,6 @@ test.describe('What its jobs took', () => {
     await open(page, web.topics.main, phone);
     await page.locator('.wb-topic-iterate .it-wait').click();
     await expect(page.locator('.it-item[data-it-item="8"] .it-took')).toHaveText(/^took 30 min · agents 3 · turns 3 · tokens 15,000 · cost 1\.0000 USD\s+waited for you 3\d min$/);
-    await page.locator('.it-editor [data-tab-id="records"]').click();
     await expect(page.locator('[data-it-total]')).toContainText('agents 2 · turns 2 · tokens 304,000 · cost 4.0000 USD');
   };
 
@@ -316,6 +313,270 @@ test.describe('What its jobs took', () => {
       expect(await page.locator('.it-editor .fh-schedule-editor-body').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     });
   }
+});
+
+const next = (page: Page) => page.locator('[data-it-sort] > [data-it-next]');
+const row = (page: Page, n: number) => page.locator(`[data-it-next="${n}"]`);
+const order = (page: Page) => next(page).evaluateAll((rows) => rows.map((r) => Number((r as HTMLElement).dataset.itNext)));
+const list = async (page: Page, phone = false): Promise<void> => {
+  await open(page, web.topics.main, phone);
+  await page.locator('.wb-topic-iterate .it-main').click();
+  await expect(next(page).first()).toBeVisible();
+};
+
+/** A window of its own: another of the same person's, or their phone's. */
+const inWindow = async (browser: Browser, options: BrowserContextOptions, run: (page: Page) => Promise<void>): Promise<void> => {
+  const context = await browser.newContext(options);
+  try {
+    await run(await context.newPage());
+  } finally {
+    await context.close();
+  }
+};
+/** With a finger and not a mouse, which some buttons are larger for and others smaller. */
+const onPhone = (browser: Browser, run: (page: Page) => Promise<void>) => inWindow(browser, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, run);
+
+test.describe('The list of an iteration', () => {
+  withItsPage();
+
+  test('is added to, and sorted by dragging and by the keys', async ({ page }) => {
+    await list(page);
+    await expect(row(page, 11).locator('[data-it-waits]')).toHaveText('waits for you to accept job 7, which changes the same place');
+    expect(await order(page)).toEqual([10, 11, 12]);
+    await page.locator('#it-abc123-add').fill('Dark mode for the charts');
+    await page.keyboard.press('Enter');
+    await expect(row(page, 14)).toContainText('added by you');
+    await expect(page.locator('#it-abc123-add')).toHaveValue('');
+    expect(await order(page)).toEqual([14, 10, 11, 12]);
+
+    // From the bottom to above the first; dropped below the last it goes to the end.
+    const grip = (n: number) => page.locator(`[data-it-grip="${n}"]`);
+    const drag = async (n: number, to: { x: number; y: number }): Promise<void> => {
+      const from = (await grip(n).boundingBox())!;
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 8 });
+    };
+    await row(page, 12).scrollIntoViewIfNeeded();
+    const first = (await row(page, 14).boundingBox())!;
+    await drag(12, { x: first.x + 40, y: first.y + 6 });
+    await expect(row(page, 14)).toHaveClass(/is-before/);
+    await page.mouse.up();
+    await expect.poll(() => order(page)).toEqual([12, 14, 10, 11]);
+    const last = (await row(page, 11).boundingBox())!;
+    await drag(14, { x: last.x + 40, y: last.y + last.height - 4 });
+    await page.mouse.up();
+    await expect.poll(() => order(page)).toEqual([12, 10, 11, 14]);
+
+    await grip(14).focus();
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    await expect.poll(() => order(page)).toEqual([12, 14, 10, 11]);
+    await expect(grip(14)).toBeFocused();
+    await expect.poll(asked).toEqual([
+      'add {"op":"add","text":"Dark mode for the charts"}',
+      'move {"op":"move","item":12,"before":14}',
+      'move {"op":"move","item":14,"before":null}',
+      'move {"op":"move","item":14,"before":11}',
+      'move {"op":"move","item":14,"before":10}',
+    ]);
+  });
+
+  test('has what was crossed off among what is done, which is searched in every word on record', async ({ page }) => {
+    await list(page);
+    await row(page, 12).locator('[data-it-act="cross"]').click();
+    await page.keyboard.type('The charts are going away.');
+    await row(page, 12).locator('[data-it-act="cross-off"]').click();
+    await expect(row(page, 12)).toHaveCount(0);
+    const done = page.locator('[data-it-rec="12"]');
+    await expect(done).toContainText('Ruled out');
+    await expect(done).toContainText('The charts are going away.');
+    await page.locator('[data-it-search]').fill('going AWAY');
+    await expect(page.locator('[data-it-rec]')).toHaveCount(1);
+    await page.locator('[data-it-search]').fill('three people');
+    await expect(page.locator('[data-it-rec="6"]')).toBeVisible();
+    await expect(page.locator('[data-it-rec]')).toHaveCount(1);
+    await page.locator('[data-it-search]').fill('');
+    await expect(page.locator('[data-it-rec]')).toHaveCount(3);
+  });
+
+  test('stays where it is read while the iteration goes on, and says so when a job was begun meanwhile', async ({ page }) => {
+    await list(page);
+    const add = page.locator('#it-abc123-add');
+    await add.fill('Half a sent');
+    await page.evaluate(() => document.querySelector('[data-it-key="next"]')!.scrollIntoView({ block: 'start' }));
+    const top = () => page.evaluate(() => Math.round(document.querySelector('[data-it-key="next"]')!.getBoundingClientRect().top));
+    const was = await top();
+    // A job above is taken off the list, and a question comes in at the very top.
+    web.change({ over: { n: 8, outcome: 'landed' }, asks: [{ id: 1, at: Date.now(), question: 'Which one?', options: [] }], row: { round: 50 } });
+    await expect(page.locator('.it-item[data-it-item="8"]')).toHaveCount(0);
+    await expect(page.locator('[data-it-asks]')).toHaveCount(1);
+    expect(Math.abs((await top()) - was)).toBeLessThanOrEqual(1);
+    await expect(add).toHaveValue('Half a sent');
+    await expect(add).toBeFocused();
+
+    const [a] = await order(page);
+    web.change({ begin: a });
+    await expect(page.locator(`[data-it-line="${a}"]`)).toContainText('Being done');
+    await expect(row(page, a!)).toHaveCount(0);
+  });
+
+  test('leaves the box that is typed in where it is, however little is found and whatever comes in above', async ({ browser }) => {
+    await onPhone(browser, async (page) => {
+      await list(page, true);
+      const box = page.locator('[data-it-search]');
+      await box.scrollIntoViewIfNeeded();
+      await box.fill('nowhere at all');
+      await expect(page.locator('[data-it-part="done"]')).toContainText('Nothing that is done mentions');
+      const top = () => box.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+      const was = await top();
+      await expect(box).toBeFocused();
+      web.change({ asks: [{ id: 5, at: Date.now(), question: 'Which one of the two?', options: [] }], records: { from: 30, to: 30 }, row: { round: 90 } });
+      await expect(page.locator('[data-it-asks]')).toHaveCount(1);
+      expect(Math.abs((await top()) - was)).toBeLessThanOrEqual(1);
+
+      // However long it is, where it stands begins beside its dot.
+      web.change({ asks: [], row: { phase: 'rest', wait: { why: 'fruitless', until: Date.now() + 3_600_000 } } });
+      const state = page.locator('[data-it-over] .it-state');
+      await expect(state).toContainText('The last jobs came to nothing');
+      const { dot, text } = await page.locator('.it-over-state').evaluate((el) => ({ dot: el.firstElementChild!.getBoundingClientRect(), text: el.lastElementChild!.getBoundingClientRect() }));
+      expect(text.left).toBeGreaterThan(dot.right);
+      expect(dot.top).toBeLessThan(text.top + 20);
+      web.change({ row: { phase: 'check', wait: { why: 'turn', role: 'reviewer' } } });
+    });
+  });
+
+  test('is sorted and crossed off with buttons on a phone, in one column, with nothing too small for a finger', async ({ browser }) => {
+    await onPhone(browser, async (page) => {
+      await page.addInitScript(() => localStorage.setItem('fh_lang', 'zh-CN'));
+      web.change({ asks: [{ id: 1, at: Date.now(), question: '用哪个？', options: [] }] });
+      await list(page, true);
+      const [a, b, ...rest] = await order(page);
+      await expect(page.locator(`[data-it-grip="${b}"]`)).toBeHidden();
+      await row(page, b!).getByRole('button', { name: '提前' }).click();
+      await expect.poll(() => order(page)).toEqual([b, a, ...rest]);
+      await row(page, b!).getByRole('button', { name: '移后' }).click();
+      await expect.poll(() => order(page)).toEqual([a, b, ...rest]);
+      await row(page, b!).getByRole('button', { name: '划掉' }).click();
+      await expect(page.locator(`#it-abc123-cross-${b}`)).toBeFocused();
+      await page.locator('[data-it-act="candidates"]').click();
+      await page.locator('.it-item .it-item-title').first().click();
+      const parts = await page.locator('[data-it-over], [data-it-part]').evaluateAll((els) => els.map((el) => ({ part: (el as HTMLElement).dataset.itPart ?? 'over', x: Math.round(el.getBoundingClientRect().x), top: el.getBoundingClientRect().top })));
+      expect(parts.map((p) => p.part)).toEqual(['over', 'needs', 'doing', 'next', 'done']);
+      expect(new Set(parts.map((p) => p.x)).size).toBe(1);
+      expect(parts.map((p) => p.top)).toEqual(parts.map((p) => p.top).sort((x, y) => x - y));
+      for (const tab of ['list', 'direction', 'settings']) {
+        await page.locator(`.it-editor [data-tab-id="${tab}"]`).click();
+        await expect(page.locator('.it-editor .fh-tab-btn[aria-selected="true"]')).toHaveAttribute('data-tab-id', tab);
+        await expect(page.locator('.it-editor .it-none', { hasText: '加载中' })).toHaveCount(0);
+        const small = await page.locator('.it-editor').evaluate((editor) =>
+          [...editor.querySelectorAll<HTMLElement>('button, a[href], input:not([type="checkbox"]), textarea, label.it-tick, fh-dropdown')]
+            .filter((el) => el.checkVisibility() && !el.closest('fh-dropdown > *'))
+            // A tap anywhere on the label of a box is one on the box.
+            .map((el) => ({ what: `${el.dataset.itAct ?? el.id ?? ''} ${el.className} ${el.textContent?.trim().slice(0, 12)}`, h: Math.round((el.closest('label') ?? el).getBoundingClientRect().height) }))
+            .filter((r) => r.h < 44),
+        );
+        expect(small, tab).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), tab).toBeLessThanOrEqual(0);
+      }
+    });
+    web.change({ asks: [] });
+  });
+});
+
+test.describe('Two windows on an iteration', () => {
+  withItsPage();
+  const besides = (browser: Browser, run: (other: Page) => Promise<void>) => inWindow(browser, { viewport: { width: 1440, height: 900 } }, run);
+
+  test('have the list at once: neither loses what it is at, and what both do to the order counts', async ({ page, browser }) => {
+    await besides(browser, async (other) => {
+      await Promise.all([list(page), list(other)]);
+      const before = await order(page);
+      const [a, b, c] = before as [number, number, number];
+
+      // One is writing why, has another open and drags a third, while the other window adds and sorts.
+      await row(page, a).locator('[data-it-act="cross"]').click();
+      await page.keyboard.type('Half a reas');
+      await row(page, b).locator('.it-item-title').click();
+      await expect(row(page, b).locator('[data-it-whole]')).toContainText('src/');
+      const grip = page.locator(`[data-it-grip="${c}"]`);
+      await grip.scrollIntoViewIfNeeded();
+      const at = (await grip.boundingBox())!;
+      await page.mouse.move(at.x + 8, at.y + 8);
+      await page.mouse.down();
+      const top = (await row(page, a).boundingBox())!;
+      await page.mouse.move(top.x + 40, top.y + 4, { steps: 6 });
+
+      await other.locator('#it-abc123-add').fill('From the other window');
+      await other.locator('[data-it-act="add"]').click();
+      await expect(other.locator('[data-it-next]', { hasText: 'From the other window' })).toHaveCount(1);
+      await expect(page.locator('[data-it-part="next"] .it-count')).toHaveText('3');
+      expect(await order(page)).toEqual(before);
+      await page.mouse.up();
+      await expect(page.locator('[data-it-next]', { hasText: 'From the other window' })).toHaveCount(1);
+      const added = Number(await page.locator('[data-it-next]', { hasText: 'From the other window' }).getAttribute('data-it-next'));
+      // Both went through: what the other added is there, and mine is before the one it was dropped on.
+      expect(await order(page)).toEqual([added, c, a, b]);
+      await expect(page.locator(`#it-abc123-cross-${a}`)).toHaveValue('Half a reas');
+      await expect(row(page, b).locator('[data-it-whole]')).toBeVisible();
+    });
+  });
+
+  test('hear of an order that was changed in the other, which no row tells', async ({ page, browser }) => {
+    await besides(browser, async (other) => {
+      await Promise.all([list(page), list(other)]);
+      const [a, b, ...rest] = await order(page);
+      await page.locator(`[data-it-grip="${b}"]`).focus();
+      await page.keyboard.press('ArrowUp');
+      await expect.poll(() => order(other), { timeout: 15_000 }).toEqual([b, a, ...rest]);
+    });
+  });
+
+  test('tell whoever comes second that a job was crossed off, and give back what they wrote about it', async ({ page, browser }) => {
+    await besides(browser, async (other) => {
+      await Promise.all([list(page), list(other)]);
+      const [a] = await order(page);
+      await row(page, a!).locator('[data-it-act="cross"]').click();
+      await page.keyboard.type('Half a reas');
+      await other.locator(`[data-it-next="${a}"] [data-it-act="cross"]`).click();
+      await other.locator('[data-it-act="cross-off"]').click();
+      await expect(page.locator('.it-noticebar')).toContainText('Half a reas');
+      await expect(row(page, a!)).toHaveCount(0);
+    });
+  });
+
+  test('do not write over the direction of each other: whoever saves last is asked', async ({ page, browser }) => {
+    await besides(browser, async (other) => {
+      await Promise.all([list(page), list(other)]);
+      for (const p of [page, other]) await p.locator('.it-editor [data-tab-id="direction"]').click();
+      await page.locator('textarea[name=direction]').fill('Mine');
+      await other.locator('textarea[name=direction]').fill('Theirs');
+      await other.locator('[data-it-page="direction"] [data-it-act="save"]').click();
+      await expect(other.locator('[data-it-page="direction"] .it-savenote')).toContainText('You changed it');
+      await page.locator('[data-it-page="direction"] [data-it-act="save"]').click();
+      await expect(page.locator('[data-it-page="direction"]')).toContainText('It was changed while you were writing.');
+      await expect(page.locator('textarea[name=direction]')).toHaveValue('Mine');
+      await page.locator('[data-it-page="direction"] [data-it-act="reload"]').click();
+      await expect(page.locator('textarea[name=direction]')).toHaveValue('Theirs');
+    });
+  });
+
+  test('do not write over the settings of each other: whoever saves last changes only what they changed', async ({ page, browser }) => {
+    await besides(browser, async (other) => {
+      await Promise.all([list(page), list(other)]);
+      for (const p of [page, other]) await p.locator('.it-editor [data-tab-id="settings"]').click();
+      await page.locator('#it-abc123-workRule').fill('Run the tests.');
+      await other.locator('#it-abc123-checkRule').fill('Try it at 390 px.');
+      await other.locator('.it-form [data-it-act="save"]').click();
+      await expect(other.locator('.it-noticebar')).toContainText('Saved.');
+      await page.locator('.it-form [data-it-act="save"]').click();
+      await expect(page.locator('.it-form')).toContainText('The settings were changed elsewhere');
+      await page.locator('.it-form [data-it-act="force"]').click();
+      await expect(page.locator('.it-noticebar')).toContainText('Saved.');
+      await expect(page.locator('#it-abc123-checkRule')).toHaveValue('Try it at 390 px.');
+      expect(asked().at(-1)).toContain('"rules":{"work":"Run the tests.","check":"Try it at 390 px."}');
+    });
+  });
 });
 
 test.describe('The form of an iteration', () => {

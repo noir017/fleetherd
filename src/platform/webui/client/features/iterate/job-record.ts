@@ -2,19 +2,30 @@ import type { IterateRecord } from '../../../../../core/iterate.js';
 import type { AskedJob, JobStep } from '../../../../../core/iterate-record.js';
 import { badKey, lastedText, noteOf, stepKey, type Tally, usageOf, whole } from '../../../../../core/iterate-tally.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
+import { renderNotice } from '../../components/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { ageClock } from '../topics/age.js';
 import { renderParts, sayTook, usedParts } from './took.js';
 
 /** All there is on record of one job. It draws what it is given, so whatever lists jobs can show one with it. */
 
-export function detailRow(label: MessageKey, value: string): TemplateResult {
+/** What stands in the place of something that could not be read, with the way to try again. */
+export function renderFailed(error: string, retry: () => void): TemplateResult {
+  return renderNotice({
+    tone: 'err',
+    message: error,
+    actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="retry" @click=${retry}>${tr('common.retry')}</button>`,
+  });
+}
+
+export function detailRow(label: MessageKey, value: string | undefined): TemplateResult | typeof nothing {
+  if (value === undefined) return nothing;
   return html`<div class="it-dt">${tr(label)}</div>
     <div class="it-dd">${value}</div>`;
 }
 
 /** The four parts of a job as they were handed in. */
-export function askedRows(asked: Pick<AskedJob, 'what' | 'evidence' | 'done' | 'verify'>): TemplateResult {
+function askedRows(asked: Partial<AskedJob>): TemplateResult {
   return html`${detailRow('iterate.f.what', asked.what)}${detailRow('iterate.f.evidence', asked.evidence)}${detailRow('iterate.f.done', asked.done)}
   ${detailRow('iterate.f.verify', asked.verify)}`;
 }
@@ -28,6 +39,9 @@ function spanText(s: Pick<JobStep, 'at' | 'end'>, o: RecordView): string {
   if (from === undefined) return tr('iterate.until', { at: ageClock(s.end, new Date(o.now)) });
   return `${from} – ${ageClock(s.end, new Date(s.at!))} · ${lastedText(s.end - s.at!, sayTook)}`;
 }
+
+/** What a record has of the course of a job. One that is not over has it too. */
+export type Course = Partial<Pick<IterateRecord, 'words' | 'picked' | 'steps' | 'note' | 'noteMore'>> & { readonly asked?: Partial<AskedJob> };
 
 export interface RecordView {
   readonly now: number;
@@ -57,7 +71,7 @@ function stepLines(steps: readonly JobStep[], picked: Tally | undefined): StepLi
 
 function renderStep({ name, step, used }: StepLine, o: RecordView): TemplateResult {
   const wrong = step && badKey(step);
-  const tone = wrong ? 'is-bad' : step?.what === 'wait' ? 'is-wait' : step ? 'is-ok' : '';
+  const tone = wrong ? 'is-bad' : step?.what === 'wait' ? 'is-wait' : step?.end !== undefined ? 'is-ok' : '';
   return html`<li class=${tone} data-it-step>
     <div class="it-step-head">
       <b>${name}</b>
@@ -69,26 +83,37 @@ function renderStep({ name, step, used }: StepLine, o: RecordView): TemplateResu
   </li>`;
 }
 
-export function renderJobRecord(rec: IterateRecord, o: RecordView): TemplateResult {
-  const { asked, picked, steps = [] } = rec;
+/** What a job changed, and the commits it is known by. */
+export function renderFiles(files: readonly string[] | undefined, more: number | undefined, commits: readonly string[]): TemplateResult | typeof nothing {
+  const line = commits.length ? html`<span class="it-commit">${commits.join(' · ')}</span>` : nothing;
+  if (!files?.length) return commits.length ? html`<div class="it-commit">${commits.join(' · ')}</div>` : nothing;
+  return html`<h4 class="it-h">${tr('iterate.f.changed')}</h4>
+    <div class="it-files">${files.map((f) => html`<code>${f}</code>`)}${more ? html`<span>${tr('iterate.filesMore', { n: whole(more) })}</span>` : nothing}${line}</div>`;
+}
+
+/** The words it came in, what was made of them, and what the person told its worker since. */
+function renderAsked(words: string | undefined, asked: Course['asked']): TemplateResult {
+  return html`<div class="it-details">
+    ${words ? detailRow('iterate.f.words', words) : nothing}${asked ? askedRows(asked) : nothing}
+    ${asked?.added
+      ? html`<div class="it-dt">${tr('iterate.f.added')}</div>
+          <div class="it-dd it-added">${asked.added.map((said) => html`<div>${said}</div>`)}${asked.addedMore ? html`<div>${tr('iterate.cut', { n: whole(asked.addedMore) })}</div>` : nothing}</div>`
+      : nothing}
+  </div>`;
+}
+
+export function renderJobRecord(rec: Course, o: RecordView): TemplateResult {
+  const { words, asked, picked, steps = [] } = rec;
   const lines = steps.some((s) => s.at !== undefined || s.end !== undefined || s.why || s.spent) ? stepLines(steps, picked) : [];
   const note = noteOf(rec);
-  if (!asked && lines.length === 0 && !note) return html`<p class="it-lead">${tr('iterate.recordBare')}</p>`;
-  return html`${asked
-      ? html`<div class="it-details">
-          ${askedRows(asked)}
-          ${asked.added
-            ? html`<div class="it-dt">${tr('iterate.f.added')}</div>
-                <div class="it-dd it-added">${asked.added.map((said) => html`<div>${said}</div>`)}${asked.addedMore ? html`<div>${tr('iterate.cut', { n: whole(asked.addedMore) })}</div>` : nothing}</div>`
-            : nothing}
-        </div>`
-      : nothing}
+  if (!words && !asked && lines.length === 0 && !note) return html`<p class="it-lead">${tr('iterate.recordBare')}</p>`;
+  return html`${words || asked ? renderAsked(words, asked) : nothing}
     ${lines.length
       ? html`<h4 class="it-h">${tr('iterate.course')}</h4>
           <ol class="it-course">${lines.map((l) => renderStep(l, o))}</ol>`
       : nothing}
     ${note
-      ? html`${lines.length || asked ? html`<h4 class="it-h">${tr('iterate.f.reason')}</h4>` : nothing}
+      ? html`${lines.length || asked || words ? html`<h4 class="it-h">${tr('iterate.f.reason')}</h4>` : nothing}
           <div class="it-why">${withMore(note, rec.noteMore)}</div>`
       : nothing}`;
 }

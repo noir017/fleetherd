@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { TurnUsage } from '../types.js';
 import { addUp, jobUsageText, meterTurn, totalUsageLines, type MeteredSession, type Tally } from './iterate-usage.js';
-import { newIteration, recordText, reduce, type HandIn, type IterateEvent, type IterateRecord, type Iteration, type Role } from './iterate.js';
+import { jobOf, newIteration, type Desk, type TakenHandIn as HandIn, type IterateRecord, type Iteration } from './iterate.js';
+import { recordText } from './iterate-messages.js';
+import { reduce, type IterateEvent } from './iterate-reduce.js';
+import type { OlderIteration } from './iterate-older.js';
+import { asVersion2 } from './iterate.test-helpers.js';
 
 const T0 = Date.UTC(2026, 0, 5, 2, 0, 0);
 const NEXT: HandIn = { kind: 'next', what: 'Show the queue length', evidence: 'users ask', done: 'it shows', verify: 'open the page' };
@@ -29,6 +33,10 @@ class Loop {
       T0
     )
   ) {}
+  /** The state with the job under way and the shelf by name. */
+  get flat(): OlderIteration {
+    return asVersion2(this.it);
+  }
   send(...events: IterateEvent[]): this {
     for (const ev of events) {
       const out = reduce(this.it, ev, (this.now += 1_000));
@@ -37,48 +45,54 @@ class Loop {
     }
     return this;
   }
-  used(role: Role, used: TurnUsage, n = role === 'main' ? undefined : this.it.item?.n): this {
+  used(role: Desk, used: TurnUsage, n = role === 'main' ? undefined : role === 'pick' ? this.it.round.n : this.flat.item?.n): this {
     return this.send({ type: 'used', role, ...(n !== undefined ? { n } : {}), used });
   }
   sent(): this {
-    return this.send({ type: 'sent', gen: this.it.gen });
+    return this.send({ type: 'sent', gen: this.flat.gen });
   }
   /** Its message goes out, and the turn that answers it used that. */
-  turn(role: Role, used: TurnUsage): this {
+  turn(role: Desk, used: TurnUsage): this {
     return this.sent().used(role, used);
   }
-  picks(used: TurnUsage, hand: HandIn = NEXT): this {
-    return this.sent().send({ type: 'handIn', hand }).used('main', used).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'p', changed: true } });
+  /** Its own picking, or the one that is under way; the job is taken up at once. */
+  picks(used: TurnUsage, ...hands: HandIn[]): this {
+    if (!this.it.pick) this.send({ type: 'pick' });
+    this.send({ type: 'sent', gen: this.it.pick!.gen }, ...(hands.length ? hands : [NEXT]).map((hand) => ({ type: 'handIn' as const, hand }))).used('pick', used);
+    this.send({ type: 'ended', role: 'pick', end: DONE, page: { text: 'p', changed: true } });
+    return hands.length ? this : this.send({ type: 'begin', n: this.it.items });
   }
   works(used: TurnUsage, head: string): this {
-    if (this.it.phase === 'prepare') this.send({ type: 'prepared', gen: this.it.gen, base: 'base1' });
+    if (this.flat.phase === 'prepare') this.send({ type: 'prepared', gen: this.flat.gen, base: 'base1' });
     return this.turn('worker', used).send({ type: 'ended', role: 'worker', end: DONE, head, files: ['src/a.ts'] });
   }
   judged(used: TurnUsage, verdict: 'pass' | 'redo'): this {
     return this.sent()
       .send({ type: 'handIn', hand: { kind: 'verdict', verdict, reason: 'seen' }, evidence: PROOF })
       .used('reviewer', used)
-      .send({ type: 'ended', role: 'reviewer', end: DONE, head: this.it.item?.commit });
+      .send({ type: 'ended', role: 'reviewer', end: DONE, head: this.flat.item?.commit });
   }
   merged(): this {
-    return this.send({ type: 'merged', n: this.it.item!.n, gen: this.it.gen, result: { kind: 'ready' } });
-  }
-  wrapped(used: TurnUsage): this {
-    return this.turn('main', used).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'q', changed: true } }, { type: 'next', gen: this.it.gen });
+    return this.send({ type: 'merged', n: this.flat.item!.n, gen: this.flat.gen, result: { kind: 'ready' } });
   }
   rec(key: string): IterateRecord {
     return this.log.get(key)!;
   }
-  /** Whole = by role = jobs + rounds that found none + the rest, in every number. */
+  /** Whole = by role = jobs + pickings that queued none or several + the rest, in every number. */
   addsUp(): Tally {
+    return this.addsUpWith([]);
+  }
+  /** `queued`: what is with jobs that nobody has begun. */
+  addsUpWith(queued: ReadonlyArray<Tally | undefined>): Tally {
     const { roles, other } = this.it.spent!;
     const whole = addUp([roles.main, roles.worker, roles.reviewer]);
-    const open = this.it.item;
+    const open = this.flat.item;
     const parts = addUp([
       ...[...this.log.values()].filter((r) => r.key !== String(open?.n)).flatMap((r) => [r.picked, ...(r.steps ?? []).map((s) => s.spent)]),
       open?.picked,
       ...(open?.steps ?? []).map((s) => s.spent),
-      this.it.round.spent,
+      this.it.pick?.spent,
+      ...queued,
       other,
     ]);
     expect(parts).toEqual(whole);
@@ -145,8 +159,8 @@ describe('whose turn it is', () => {
   /** Picked in two turns, sent back once, passed the second check, told of; the worker's agent never says what it costs. */
   function whole(): Loop {
     return running()
-      .turn('main', first('M1', 100, 1))
-      .send({ type: 'ended', role: 'main', end: DONE })
+      .turn('pick', first('M1', 100, 1))
+      .send({ type: 'ended', role: 'pick', end: DONE })
       .picks(again('M1', 50, 1.5))
       .works(first('W1', 1000, undefined, { subagents: 2 }), 'c1')
       .judged(first('R1', 300, 0.75), 'redo')
@@ -168,18 +182,17 @@ describe('whose turn it is', () => {
       { what: 'merge' },
       { what: 'wait' },
     ]);
-    // Telling the main agent of it is no job's.
-    l.turn('main', again('M1', 70, 1.75));
-    expect(l.it.spent).toMatchObject({ since: T0, other: { turns: 1, agents: 0, cost: { USD: 0.25 } }, roles: { main: { turns: 3, agents: 1 }, worker: { turns: 2, agents: 3 }, reviewer: { turns: 2, agents: 2 } } });
-    expect(l.addsUp()).toEqual({ turns: 7, agents: 6, tokens: tokens(2120), cost: { USD: 2.75 }, costShort: true });
+    // The person's talk with the main agent is no job's.
+    l.used('main', first('T1', 70, 0.25));
+    expect(l.it.spent).toMatchObject({ since: T0, other: { turns: 1, agents: 1, cost: { USD: 0.25 } }, roles: { main: { turns: 3, agents: 2 }, worker: { turns: 2, agents: 3 }, reviewer: { turns: 2, agents: 2 } } });
+    expect(l.addsUp()).toEqual({ turns: 7, agents: 7, tokens: tokens(2120), cost: { USD: 2.75 }, costShort: true });
   });
 
   it('stays with the job when the person takes it, and goes on when that has to be reworked', () => {
-    const l = whole().wrapped(again('M1', 70, 1.75));
+    const l = whole().used('main', first('T1', 70, 0.25));
     l.send({ type: 'accept', n: 1 }, { type: 'merged', n: 1, result: { kind: 'conflict', main: 'mm', files: ['src/a.ts'] } });
-    // The round that was on goes first.
-    l.picks(first('M2', 10, 0.1), { kind: 'none', looked: 'nothing' }).send({ type: 'go' });
-    expect(l.it.item).toMatchObject({ n: 1, picked: { turns: 2 } });
+    l.picks(first('M2', 10, 0.1), { kind: 'none', looked: 'nothing' }).send({ type: 'begin', n: 1 });
+    expect(l.flat.item).toMatchObject({ n: 1, picked: { turns: 2 } });
     l.works(first('W2', 5), 'c3');
     const waited = ['work', 'check', 'work', 'check', 'merge', 'wait'];
     expect(l.rec('1').steps!.map((s) => s.what)).toEqual(waited);
@@ -189,31 +202,67 @@ describe('whose turn it is', () => {
     l.addsUp();
   });
 
-  it('is the round\'s own record when nothing was found or it was given up, and nobody\'s when a question came of it', () => {
+  it('is on a record of its own when nothing was found, it was given up, or only a question came of it', () => {
     const l = running().picks(first('M1', 10, 1), { kind: 'none', looked: 'nothing' });
     expect(l.rec('r1')).toMatchObject({ outcome: 'none', picked: { turns: 1, agents: 1, tokens: { total: 10 } } });
     l.send({ type: 'go' });
-    for (let i = 0; i < 4; i++) l.turn('main', i ? again('M2', 1, i + 1) : first('M2', 1, 1)).send({ type: 'ended', role: 'main', end: DONE });
-    l.send({ type: 'ended', role: 'main', end: { kind: 'failed', note: 'x' } });
-    for (let i = 0; i < 6 && !l.log.has('r2'); i++) l.sent().used('main', again('M2')).send({ type: 'ended', role: 'main', end: { kind: 'failed', note: 'x' } });
+    for (let i = 0; i < 4; i++) l.turn('pick', i ? again('M2', 1, i + 1) : first('M2', 1, 1)).send({ type: 'ended', role: 'pick', end: DONE });
+    for (let i = 0; i < 6 && !l.log.has('r2'); i++) l.sent().used('pick', again('M2')).send({ type: 'ended', role: 'pick', end: { kind: 'failed', note: 'x' } });
     expect(l.rec('r2').picked!.turns).toBeGreaterThan(4);
     l.addsUp();
     l.send({ type: 'go' });
     l.picks(first('M3', 7, 1), { kind: 'ask', question: 'q?', options: [] });
-    const before = l.it.spent!.other?.turns ?? 0;
-    expect(l.it.round.spent).toMatchObject({ turns: 1 });
-    l.send({ type: 'go' });
-    expect(l.it.spent!.other!.turns).toBe(before + 1);
+    expect(l.rec('r3').picked).toMatchObject({ turns: 1, tokens: { total: 7 } });
+    expect(l.it.spent!.other).toBeUndefined();
     l.addsUp();
   });
 
-  it('is nobody\'s while the main agent drafts, writes its page, or talks with the person', () => {
+  it('is the job\'s alone when a picking queued one, and nobody can tell whose when it queued more', () => {
+    const l = running().picks(first('M1', 10, 1), NEXT, { ...NEXT, what: 'Another' } as HandIn, { kind: 'none', looked: 'the header, the footer' });
+    expect([...l.log.keys()]).toEqual(['r1']);
+    expect(l.rec('r1')).toMatchObject({ outcome: 'picked', title: '#1, #2', note: 'the header, the footer', picked: { turns: 1, tokens: { total: 10 } } });
+    expect(l.it.entries.map((e) => e.picked)).toEqual([{ turns: 0, agents: 0 }, { turns: 0, agents: 0 }]);
+    l.addsUpWith(l.it.entries.map((e) => e.picked));
+    // Told of late: the turn was stopped, or its end was seen only by the next process.
+    l.used('pick', again('M1', 5, 2), 1);
+    expect(l.rec('r1').picked).toMatchObject({ turns: 2, tokens: { total: 15 }, cost: { USD: 2 } });
+    // One job, and with it that there is nothing else: on record, where it cost nothing.
+    const one = running().picks(first('M1', 10, 1), NEXT, { kind: 'none', looked: 'the footer' });
+    expect(one.it.entries[0]!.picked).toMatchObject({ turns: 1, tokens: { total: 10 } });
+    expect(one.rec('r1')).toMatchObject({ outcome: 'none', note: 'the footer' });
+    expect(one.rec('r1')).not.toHaveProperty('picked');
+    one.addsUpWith([one.it.entries[0]!.picked]);
+  });
+
+  it('goes to the one job wherever that is by then, also when its topic told of a turn too late', () => {
+    const l = running().send({ type: 'opened', topics: { pick: { channel: 'main', thread: 'p1' } }, n: 1 }).sent().send({ type: 'handIn', hand: NEXT }, { type: 'begin', n: 1 }, { type: 'skip', reason: 'no' });
+    expect(l.rec('1')).toMatchObject({ outcome: 'skipped', topics: { pick: 'p1' }, picked: { turns: 0 } });
+    l.used('pick', first('M1', 10, 1)).send({ type: 'ended', role: 'pick', end: DONE });
+    expect(l.rec('1').picked).toMatchObject({ turns: 1, tokens: { total: 10 } });
+    l.used('pick', again('M1', 5, 2), 1);
+    expect(l.rec('1').picked).toMatchObject({ turns: 2, tokens: { total: 15 } });
+    expect(l.log.has('r1')).toBe(false);
+    l.addsUp();
+  });
+
+  it('stays with a job that is crossed off before anybody began it', () => {
+    const l = running().picks(first('M1', 10, 1), NEXT).picks(first('M2', 3, 1), { kind: 'decline', n: 1, why: 'it is so already' });
+    expect(l.rec('1')).toMatchObject({ outcome: 'declined', picked: { turns: 1, tokens: { total: 10 } } });
+    expect(l.rec('r2')).toMatchObject({ outcome: 'none', picked: { turns: 1, tokens: { total: 3 } } });
+    l.addsUp();
+    // By the picking that queued it: nothing is that job's yet, and the turn is on that picking's own record.
+    const own = running().picks(first('M1', 10, 1), NEXT, { kind: 'decline', n: 1, why: 'it is so already' });
+    expect(own.rec('r1')).toMatchObject({ outcome: 'none', picked: { turns: 1, tokens: { total: 10 } } });
+    own.addsUp();
+  });
+
+  it('is nobody\'s while the main agent drafts or talks with the person', () => {
     const l = new Loop(newIteration({ ...new Loop().it, direction: undefined }, T0)).turn('main', first('M0', 5, 1));
     expect(l.it.spent!.other).toMatchObject({ turns: 1 });
     l.send({ type: 'direction', text: 'Better.' }, { type: 'start' }).picks(first('M1', 5, 1));
-    l.used('main', again('M1', 9, 2));
+    l.used('main', again('M0', 9, 2));
     expect(l.it.spent!.other).toMatchObject({ turns: 2, tokens: { total: 14 } });
-    expect(l.it.item!.picked).toMatchObject({ turns: 1, tokens: { total: 5 } });
+    expect(l.flat.item!.picked).toMatchObject({ turns: 1, tokens: { total: 5 } });
     l.addsUp();
   });
 
@@ -223,7 +272,7 @@ describe('whose turn it is', () => {
     l.turn('worker', again('W1', 10)).send({ type: 'ended', role: 'worker', end: { kind: 'failed', note: 'broke' } });
     l.turn('worker', again('W1', 10)).send({ type: 'ended', role: 'worker', end: DONE, head: 'b' });
     l.works(again('W1', 10), 'c1');
-    expect(l.it.item!.steps![0]!.spent).toEqual({ turns: 4, agents: 1, tokens: tokens(30), tokensShort: true, costShort: true });
+    expect(l.flat.item!.steps![0]!.spent).toEqual({ turns: 4, agents: 1, tokens: tokens(30), tokensShort: true, costShort: true });
     l.addsUp();
   });
 });
@@ -236,7 +285,7 @@ describe('a conversation whose first turn the gateway was killed in', () => {
     return (cleared ? l.send({ type: 'renewed', role: 'worker' }) : l).sent();
   };
   const goesOn = (l: Loop, used: TurnUsage): Loop => l.send({ type: 'ended', role: 'worker', end: { kind: 'failed', note: 'gone' } }).turn('worker', used);
-  const work = (l: Loop): Tally => l.it.item!.steps![0]!.spent!;
+  const work = (l: Loop): Tally => l.flat.item!.steps![0]!.spent!;
 
   it('began with nothing when it was cleared for that turn: all it has cost counts, and there may be more', () => {
     const l = goesOn(atWork().used('worker', lost('W1')), again('W1', 10, 0.2));
@@ -245,8 +294,8 @@ describe('a conversation whose first turn the gateway was killed in', () => {
     expect(recordText(l.rec('1'), { branch: 'main', locale: 'en', tz: 'UTC', evidenceDir: '/e' })).toContain('- Work: agents at least 1 · turns 2 · tokens at least 10 · cost at least 0.2000 USD');
     l.addsUp();
     // The same for the main agent, whose conversation goes on when what it handed in stands.
-    const m = running().send({ type: 'renewed', role: 'main' }).sent().send({ type: 'handIn', hand: NEXT }).used('main', lost('M1'));
-    m.send({ type: 'ended', role: 'main', end: { kind: 'failed', note: 'gone' } }).used('main', again('M1', 5, 0.3));
+    const m = running().send({ type: 'renewed', role: 'pick' }).sent().send({ type: 'handIn', hand: NEXT }).used('pick', lost('M1'));
+    m.used('pick', again('M1', 5, 0.3));
     expect(m.it.spent!.roles.main!.cost).toEqual({ USD: 0.3 });
   });
 
@@ -289,12 +338,12 @@ describe('a turn that is told of after its job was called off', () => {
 
   it('is told apart from the next job\'s, and stays with one that waits for the person', () => {
     const l = working().send({ type: 'skip' });
-    l.turn('main', again('M1', 1, 1.5)).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'q', changed: true } }, { type: 'next', gen: l.it.gen });
+    l.used('main', first('T1', 1, 0.5));
     l.picks(first('M2', 1, 1)).works(first('W2', 20), 'c1').used('worker', first('W1', 500), 1);
     expect(l.rec('1').steps![0]!.spent!.tokens!.total).toBe(500);
-    expect(l.it.item!.steps![0]!.spent!.tokens!.total).toBe(20);
+    expect(l.flat.item!.steps![0]!.spent!.tokens!.total).toBe(20);
     l.judged(first('R2', 1, 1), 'pass').merged().used('reviewer', again('R2', 4, 2), 2);
-    expect(l.it.shelf[0]!.steps![1]!.spent).toMatchObject({ turns: 2, tokens: { total: 5 } });
+    expect(l.flat.shelf[0]!.steps![1]!.spent).toMatchObject({ turns: 2, tokens: { total: 5 } });
     expect(l.rec('2').steps![1]!.spent).toMatchObject({ turns: 2, tokens: { total: 5 } });
     // Of a job nobody remembers it is still in the whole.
     l.used('worker', first('W0', 3), 77);
@@ -302,10 +351,12 @@ describe('a turn that is told of after its job was called off', () => {
     l.addsUp();
   });
 
-  it('is no picking of the round that was ended', () => {
-    const l = running().sent().send({ type: 'end' }).used('main', first('M1', 5, 1));
-    expect(l.it.round.spent).toBeUndefined();
-    expect(l.it.spent!.other).toMatchObject({ turns: 1 });
+  it('is on the record of a picking that was called off with the iteration', () => {
+    const l = running().send({ type: 'opened', topics: { pick: { channel: 'main', thread: 'p1' } }, n: 1 }).sent().send({ type: 'end' });
+    expect(l.rec('r1')).toMatchObject({ outcome: 'skipped', topics: { pick: 'p1' }, picked: { turns: 0 } });
+    l.used('pick', first('M1', 5, 1), 1);
+    expect(l.rec('r1')).toMatchObject({ outcome: 'skipped', picked: { turns: 1, tokens: { total: 5 } } });
+    expect(l.it.spent!.other).toBeUndefined();
     l.addsUp();
   });
 });
@@ -315,7 +366,7 @@ describe('an iteration from before turns were counted', () => {
   function before(): Loop {
     const l = running().picks(first('M1', 10, 40)).send({ type: 'prepared', gen: 3, base: 'b' }).sent();
     const { spent: _s, sessions: _m, ...it } = l.it;
-    delete it.item!.picked;
+    delete jobOf(it)!.picked;
     l.it = it;
     l.log.clear();
     return l;
@@ -377,7 +428,7 @@ describe('the numbers as text', () => {
       'main agent: agents 1 · turns 1 · tokens 5,132 · cost 0.0017 USD',
       'worker: agents 2 · turns 4 · tokens at least 100 · cost -',
       'checker: -',
-      'not for a job (telling it of results, the status page, talking with the person): agents 1 · turns 1 · tokens 5,132 · cost 0.0017 USD',
+      'not for a job (drafting the direction, talking with the person): agents 1 · turns 1 · tokens 5,132 · cost 0.0017 USD',
     ]);
     expect(totalUsageLines(undefined, 'en', 'UTC')).toEqual(['-']);
   });

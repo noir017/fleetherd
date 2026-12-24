@@ -660,6 +660,7 @@ const DATA_PRINTERS: Partial<Record<IpcAction['kind'], (data: unknown, action: I
   'iterate-page': renderIterateText,
   'iterate-page-write': renderIterateText,
   'iterate-records': renderIterateText,
+  'iterate-jobs': renderIterateText,
   'iterate-list': renderIterateList,
   'iterate-show': renderIterateShow,
   // Both need the action: the empty note depends on which agent was asked for, and the cut note on

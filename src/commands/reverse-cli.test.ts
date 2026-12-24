@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
 import { tIterate } from '../core/i18n/iterate.js';
-import { pageRefusal, parseHandIn } from '../core/iterate.js';
+import { handInBlocks, pageRefusal, parseHandIn } from '../core/iterate-hand-in.js';
 import { HELP_TOPICS, REVERSE_COMMANDS } from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { newProgram } from './program.js';
@@ -246,20 +246,31 @@ describe('iterate on the command line', () => {
       text: body,
     });
     await expect(parseAsync(['iterate', 'verdict', '-'], iterateSpec, piped(body))).rejects.toThrow(/pass, redo or drop/);
+    for (const word of ['decline', 'add', 'pause', 'unneeded']) {
+      expect(await parseAsync(['iterate', word, '-'], iterateSpec, piped(body))).toEqual({ kind: 'iterate-hand-in', words: [word], text: body });
+    }
+    for (const word of ['next', 'decline']) {
+      expect(await parseAsync(['iterate', word, '12', '-'], iterateSpec, piped(body))).toEqual({ kind: 'iterate-hand-in', words: [word, '12'], text: body });
+    }
+    // A number on stdin is the text, not the entry.
+    expect(await parseAsync(['iterate', 'add', '-'], iterateSpec, piped('12\n'))).toEqual({ kind: 'iterate-hand-in', words: ['add'], text: '12\n' });
     expect(await parseAsync(['iterate', 'page', '-'], iterateSpec, piped('# Now\n'))).toEqual({ kind: 'iterate-page-write', text: '# Now\n' });
     // A heredoc ends its text with a newline: one word of it is still a text, not an id.
     expect(await parseAsync(['iterate', 'page', '-'], iterateSpec, piped('abc123\n'))).toEqual({ kind: 'iterate-page-write', text: 'abc123\n' });
     expect(parse(['iterate', 'show'], iterateSpec)).toEqual({ kind: 'iterate-show' });
     expect(parse(['iterate', 'page'], iterateSpec)).toEqual({ kind: 'iterate-page' });
+    expect(parse(['iterate', 'jobs', '12'], iterateSpec)).toEqual({ kind: 'iterate-jobs', n: 12 });
+    expect(parse(['iterate', 'pause'], iterateSpec)).toEqual({ kind: 'iterate-hand-in', words: ['pause'], text: '' });
+    expect(parse(['iterate', 'move', '12', 'before', '7'], iterateSpec)).toEqual({ kind: 'iterate-hand-in', words: ['move', '12', 'before', '7'], text: '' });
     expect(parse(['iterate', 'records', '--all'], iterateSpec)).toEqual({ kind: 'iterate-records', all: true });
   });
 
   // The agents are told the command in core/i18n/iterate.ts, which cannot see this catalog.
   it.each(['en', 'zh-CN'] as const)('takes every command the %s messages show, and what they show is a hand-in or a page', async (locale) => {
-    const shown = (['main.handIn', 'main.draft', 'main.pageHow', 'reviewer.handIn'] as const).flatMap((key) => [
+    const shown = (['pick.handIn', 'pick.old', 'main.draft', 'main.pageHow', 'reviewer.handIn'] as const).flatMap((key) => [
       ...tIterate(locale, key).matchAll(/^fleetherd (iterate .*) - <<'EOF'\n([\s\S]*?)\nEOF$/gm),
     ]);
-    expect(shown).toHaveLength(8);
+    expect(shown).toHaveLength(10);
     for (const [, command, body] of shown) {
       const action = await parseAsync([...command!.split(' '), '-'], iterateSpec, piped(body!));
       if (action.kind === 'iterate-page-write') {
@@ -269,6 +280,61 @@ describe('iterate on the command line', () => {
       if (action.kind !== 'iterate-hand-in') throw new Error(`${command} built ${action.kind}`);
       expect(parseHandIn(action.words, action.text), command).toMatchObject({ ok: true });
     }
+  });
+
+  it('takes a line the same from the command line as from a block, whatever words are in it', () => {
+    const vocabulary = ['7', '#12', '0', '1.5', 'twelve', 'mended', '修好了', 'first', 'before', 'pass', '-x', '12:', '第12条', '第', '条', 'job', '12：修好', '(12)', 'what:'];
+    const lines = ['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'unneeded', 'verdict'].flatMap((word) => {
+      const one = vocabulary.map((a) => [word, a]);
+      const two = one.flatMap((w) => vocabulary.map((b) => [...w, b]));
+      return [[word], ...one, ...two, ...two.flatMap((w) => ['7', '条', 'why'].map((c) => [...w, c]))];
+    });
+    const job = 'what: a\nevidence: b\ndone: c\nverify: d\n';
+    // What stdin has comes last, and ends with the newline of its here-document.
+    const texts = ['', '见 3.1\n', job];
+    const typed = (words: string[]): unknown => {
+      try {
+        const action = iterateSpec.build(words, {});
+        if (action.kind !== 'iterate-hand-in') throw new Error(action.kind);
+        const parsed = parseHandIn(action.words, action.text);
+        return parsed.ok ? parsed.hand : 'refused';
+      } catch {
+        return 'refused';
+      }
+    };
+    const taken = texts.map((text) => {
+      const same = lines.filter((words) => {
+        const { hands, wrong } = handInBlocks(`\`\`\`\niterate ${words.join(' ')}\n${text}\`\`\``);
+        const block = wrong.length ? 'refused' : hands[0];
+        expect(block, `${words.join(' ')}\n${text}`).toEqual(typed(text ? [...words, text] : words));
+        return block !== 'refused';
+      });
+      return same.length / lines.length;
+    });
+    // Not all of them refused, which would be the same as well.
+    for (const share of taken) expect(share).toBeGreaterThan(0.3);
+  });
+
+  it.each(['en', 'zh-CN'] as const)('takes every command the %s messages about the list show, and each is what it is shown for', async (locale) => {
+    const read = async (key: 'pick.handIn' | 'pick.old' | 'chat.how' | 'work.how'): Promise<string[]> => {
+      const kinds: string[] = [];
+      for (const [, command, body] of tIterate(locale, key).matchAll(/^fleetherd (iterate .*) - <<'EOF'\n([\s\S]*?)\nEOF$/gm)) {
+        const action = await parseAsync([...command!.split(' '), '-'], iterateSpec, piped(body!));
+        if (action.kind !== 'iterate-hand-in') {
+          kinds.push(action.kind);
+          continue;
+        }
+        const parsed = parseHandIn(action.words, action.text);
+        kinds.push(parsed.ok ? parsed.hand.kind : `${command}: ${parsed.error}`);
+      }
+      // Named in a sentence, whole.
+      for (const [, command] of tIterate(locale, key).matchAll(/`fleetherd (iterate (?:move|jobs|records)[^`]*)`/g)) kinds.push(parse(command!.split(' '), iterateSpec).kind);
+      return kinds;
+    };
+    expect(await read('pick.handIn')).toEqual(['next', 'decline', 'ask', 'iterate-page-write', 'none']);
+    expect(await read('pick.old')).toEqual(['add']);
+    expect(await read('chat.how')).toEqual(['add', 'iterate-hand-in', 'iterate-jobs', 'iterate-jobs', 'iterate-records']);
+    expect(await read('work.how')).toEqual(['unneeded']);
   });
 });
 

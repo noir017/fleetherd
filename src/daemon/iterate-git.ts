@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { secretEnvNames } from '../config/env-expand.js';
 import { secrets } from '../config/redact.js';
-import { agentFile, foreignCommits, judgeChecks, type AgentRules, type CheckRun, type IterateItem, type IterateProject, type Merged, type MergeResult } from '../core/iterate.js';
+import type { IterateItem, IterateProject } from '../core/iterate.js';
+import { agentFile, foreignCommits, judgeChecks, type AgentRules, type CheckRun, type Merged } from '../core/iterate-merging.js';
+import type { MergeResult } from '../core/iterate-reduce.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
@@ -626,12 +628,12 @@ export class IterateCopies {
   }
 
   /** The main agent's page, which the person edits too. */
-  async statusPage(): Promise<StatusPage> {
+  async statusPage(max = STATUS_BYTES): Promise<StatusPage> {
     const file = this.file('status.md');
     const { exists, mtimeMs, size } = await this.o.ws.stat(file);
     if (!exists) return { text: '', version: { missing: true } };
     const parts: Uint8Array[] = [];
-    for await (const piece of this.o.ws.readPieces(file, STATUS_BYTES)) parts.push(piece);
+    for await (const piece of this.o.ws.readPieces(file, max)) parts.push(piece);
     const bytes = Buffer.concat(parts);
     const cut = size !== undefined && size > bytes.length;
     return {

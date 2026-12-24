@@ -1,0 +1,163 @@
+import type { Locale } from './i18n/index.js';
+import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import type { IterateItem } from './iterate.js';
+import { inOrder, waitOf, type EntryBase, type EntryState, type WaitFacts } from './iterate-list.js';
+import { askedText } from './iterate-messages.js';
+import { joined, oneLine, section } from './iterate-text.js';
+import { clip } from './iterate-record.js';
+import { formatInZone } from './schedule.js';
+
+/** The list of jobs in words: what `fleetherd iterate jobs` prints, and the same list in the messages (iterate-pick.ts). */
+
+/** An entry with as much of its job as there is. */
+export type ListedEntry = EntryBase & Partial<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify' | 'added' | 'addedMore' | 'files' | 'commit' | 'shelf' | 'note' | 'sentBack'>>;
+
+export interface ListOptions {
+  /** What `waitOf` goes by. */
+  facts: WaitFacts;
+  branch: string;
+  locale: Locale;
+  tz: string;
+  /** The iteration, where the command named it. */
+  id?: string;
+}
+
+const STATES: readonly EntryState[] = ['doing', 'waiting', 'queued', 'rough', 'candidate'];
+const FILES = 8;
+const QUOTED_CHARS = 200;
+/** As much as a scheduled task may bring. */
+const WORDS_CHARS = 4_000;
+/** All of what was written together, in a message; of what does not fit there is the beginning. */
+const ALL_WORDS_CHARS = 12_000;
+const BEGINNING_CHARS = 120;
+
+type Say = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
+const sayer = (o: ListOptions): Say => (key, params) => tIterate(o.locale, key, { main: o.branch, ...params });
+
+/**
+ * One section for each state there is something in. `toWrite` is for whoever writes them out: with the whole of
+ * what was written, for as many as fit, and of the reasons to wait only those the job has itself.
+ */
+export function listSections(entries: readonly ListedEntry[], o: ListOptions, level: number, toWrite = false): string {
+  const t = sayer(o);
+  const ordered: readonly ListedEntry[] = inOrder(entries, o.facts.now);
+  const whole = toWrite ? fitting(ordered) : undefined;
+  return joined(
+    STATES.map((state) => {
+      const lines = ordered.filter((e) => e.state === state).map((e) => `- ${entryLine(e, entries, o, t, whole)}`);
+      return lines.length ? section(t(`jobs.${state}`), lines.join('\n'), level) : '';
+    })
+  );
+}
+
+/** The entries whose words go in whole, in the order they are listed. */
+function fitting(ordered: readonly ListedEntry[]): ReadonlySet<number> {
+  let room = ALL_WORDS_CHARS;
+  const out = new Set<number>();
+  for (const state of STATES) {
+    for (const e of ordered.filter((x) => x.state === state)) {
+      const length = Math.min(wordsOf(e).length, WORDS_CHARS);
+      if (length > room) continue;
+      room -= length;
+      out.add(e.n);
+    }
+  }
+  return out;
+}
+
+/** What was written of one that is not written out, without a first line that is the title. */
+function wordsOf(e: ListedEntry): string {
+  const words = e.state === 'rough' || e.state === 'candidate' ? (e.words?.trim() ?? '') : '';
+  return words === e.title ? '' : words.startsWith(`${e.title}\n`) ? words.slice(e.title.length).trim() : words;
+}
+
+/** `whole`: for whoever writes them out, those whose words go in whole. */
+function entryLine(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t: Say, whole: ReadonlySet<number> | undefined): string {
+  const by = e.source === 'main' || e.source === 'check' ? '' : t('jobs.by', { who: t(`jobs.who.${e.source}`) });
+  const wait = whole && !waitsItself(e, all, o) ? '' : waitText(e, all, o, t);
+  const facts = [by, placesText(e, t), wait, shelfText(e, t)].filter(Boolean).join(t('jobs.sep'));
+  const line = facts ? t('jobs.line', { n: e.n, title: e.title, facts }) : `#${e.n} ${e.title}`;
+  const words = wordsOf(e);
+  if (!words) return line;
+  if (whole?.has(e.n)) return `${line}\n  ${clip(words, WORDS_CHARS).replace(/\n/g, '\n  ')}`;
+  const quote = t('jobs.quote', { text: oneLine(words, whole ? BEGINNING_CHARS : QUOTED_CHARS) });
+  return `${line}\n  ${whole ? t('jobs.beginning', { quote, n: e.n }) : quote}`;
+}
+
+const waitsItself = (e: ListedEntry, all: readonly ListedEntry[], o: ListOptions): boolean => ['time', 'entry'].includes(waitOf(e, all, o.facts)?.why ?? '');
+
+function waitText(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t: Say): string {
+  if (e.state !== 'queued' || o.facts.over) return '';
+  const wait = waitOf(e, all, o.facts);
+  const at = (epoch: number): string => formatInZone(epoch, o.tz);
+  switch (wait?.why) {
+    case undefined:
+      return t('jobs.wait.none');
+    case 'time':
+      return t('jobs.wait.time', { at: at(wait.until) });
+    case 'entry':
+      return t('jobs.wait.entry', { n: wait.n });
+    case 'quota':
+      return wait.until === undefined ? t('jobs.wait.quotaOpen') : t('jobs.wait.quota', { at: at(wait.until) });
+    case 'rest':
+      return wait.until === undefined ? t('jobs.wait.restOpen') : t('jobs.wait.rest', { at: at(wait.until) });
+    case 'line':
+    case 'paused':
+    case 'draft':
+      return t(`jobs.wait.${wait.why}`);
+    default: {
+      const _exhaustive: never = wait;
+      throw new Error(`unknown wait: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
+}
+
+function filesText(files: readonly string[], t: Say): string {
+  const shown = files.slice(0, FILES).join(t('jobs.comma'));
+  return files.length > FILES ? t('jobs.more', { files: shown, n: files.length - FILES }) : shown;
+}
+
+/** What it changed once it is finished, and what it is to change before. */
+function placesText(e: ListedEntry, t: Say): string {
+  const files = (e.state === 'waiting' ? e.files : e.touches) ?? [];
+  return files.length ? t(e.state === 'waiting' ? 'jobs.changed' : 'jobs.touches', { files: filesText(files, t) }) : '';
+}
+
+function shelfText(e: ListedEntry, t: Say): string {
+  if (e.state !== 'waiting' || !e.shelf || e.shelf === 'waiting') return '';
+  return t(`jobs.shelf.${e.shelf}`, { why: oneLine(e.note ?? '', QUOTED_CHARS) });
+}
+
+/** A small thing that the check of a job came across, as the words of its entry: they have to do without that check. */
+export const foundIn = (note: string, { n, title }: Pick<EntryBase, 'n' | 'title'>, locale: Locale): string => `${note}\n${tIterate(locale, 'jobs.foundIn', { n, title })}`;
+
+/** `iterate jobs`. */
+export function jobsText(entries: readonly ListedEntry[], o: ListOptions): string {
+  const t = sayer(o);
+  const [first] = STATES.flatMap((state) => entries.filter((e) => e.state === state));
+  return first ? joined([listSections(entries, o, 1), t('jobs.hint', { tz: o.tz, id: o.id ? ` ${o.id}` : '', n: first.n })]) : t('jobs.empty');
+}
+
+/** `iterate jobs 12`: everything there is about one. */
+export function jobText(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions): string {
+  const t = sayer(o);
+  const at = (key: 'jobs.at' | 'jobs.notBefore', epoch: number): string => t(key, { at: formatInZone(epoch, o.tz), tz: o.tz });
+  const { what, evidence = '', done = '', verify = '' } = e;
+  const state = [t(`jobs.state.${e.state}`), waitText(e, all, o, t), shelfText(e, t)].filter(Boolean).join(t('jobs.sep'));
+  const facts = [
+    t('jobs.state', { state }),
+    t('jobs.from', { who: t(`jobs.who.${e.source}`) }),
+    at('jobs.at', e.at),
+    e.notBefore === undefined ? '' : at('jobs.notBefore', e.notBefore),
+    e.touches?.length ? t('jobs.willChange', { files: e.touches.join(t('jobs.comma')) }) : '',
+    e.files?.length ? t('jobs.didChange', { files: e.files.join(t('jobs.comma')) }) : '',
+    e.commit ? t('record.commit', { commit: e.commit }) : '',
+    e.sentBack ? t('record.sentBack', { count: e.sentBack }) : '',
+  ];
+  return joined([
+    `#${e.n} ${e.title}`,
+    facts.filter(Boolean).join('\n'),
+    e.words ? section(t('jobs.words'), e.words) : '',
+    what === undefined ? '' : askedText({ what, evidence, done, verify, ...(e.added ? { added: e.added } : {}), ...(e.addedMore ? { addedMore: e.addedMore } : {}) }, t),
+  ]);
+}

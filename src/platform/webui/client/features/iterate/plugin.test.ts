@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { fakeIteratePanel, sampleItem, sampleIteration } from '../../../iterate.test-helpers.js';
+import { fakeIteratePanel, sampleEntry, sampleItem, sampleIteration } from '../../../iterate.test-helpers.js';
 import type { IterateRecord } from '../../../../../core/iterate.js';
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew, IteratePanelOp } from '../../../../workbench.js';
 import type { FilesPanelExpect } from '../../../../workbench.js';
@@ -30,12 +30,30 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
   let topics: Array<TopicInfo & { iterate?: unknown }> = [];
   let onScreen: string[] = [];
   let reachable = true;
+  let broken: string | undefined;
   const answer = (r: { ok: boolean; conflict?: true; error?: string }): unknown => {
     if (r.ok) return r;
     throw new ApiError('refused', r.conflict ? 409 : 400, r);
   };
+  const recordsOf = (id: string, at: URLSearchParams) => panel.records(id, at.get('before') ?? undefined, at.get('q') ?? undefined);
+  const found = (what: object | undefined, error: string): unknown => (what ? { ok: true, ...structuredClone(what) } : answer({ ok: false, error }));
+  const folder = (q: URLSearchParams): unknown => {
+    const at = q.get('dir') ?? '/home/me/projects';
+    if (at.includes('locked')) return answer({ ok: false, error: `${at}: permission denied` });
+    const names = at === '/home/me/projects' ? ['listed', 'locked'] : ['src'];
+    return {
+      agentId: q.get('agent'),
+      browsing: at,
+      breadcrumbs: [{ name: 'projects', path: '/home/me/projects', buttonId: '' }],
+      ...(at === '/home/me/projects' ? {} : { parent: { path: '/home/me/projects', buttonId: '' } }),
+      selectCurrent: { path: at, buttonId: '' },
+      entries: names.map((name) => ({ name, path: `${at}/${name}`, enterId: '', pickId: '' })),
+      truncated: 0,
+    };
+  };
   const getJson = vi.fn(async (path: string): Promise<unknown> => {
     if (!reachable) throw new Error('offline');
+    if (broken && path.startsWith(broken)) throw new ApiError('HTTP 500', 500, {});
     const url = new URL(path, 'http://page');
     const id = url.searchParams.get('id') ?? '';
     switch (url.pathname) {
@@ -45,30 +63,22 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
         return { ok: true, form: panel.form() };
       case '/api/iterate/one': {
         const detail = await panel.detail(id);
-        return detail ? { ok: true, detail } : answer({ ok: false, error: 'no such iteration' });
+        return found(detail && { detail }, 'no such iteration');
       }
       case '/api/iterate/records':
-        return { ok: true, ...panel.records(id, url.searchParams.get('before') ?? undefined) };
+        return { ok: true, ...recordsOf(id, url.searchParams) };
+      case '/api/iterate/entry': {
+        const entry = panel.entry(id, Number(url.searchParams.get('n')));
+        return found(entry && { entry }, 'no such job');
+      }
       case '/api/iterate/record': {
         const record = panel.record(id, url.searchParams.get('key') ?? '');
-        return record ? { ok: true, record: structuredClone(record) } : answer({ ok: false, error: 'no such record' });
+        return found(record && { record }, 'no such record');
       }
       case '/api/models':
         return { ok: true, options: [{ value: 'large', name: 'Large' }] };
-      default: {
-        const at = url.searchParams.get('dir') ?? '/home/me/projects';
-        if (at.includes('locked')) return answer({ ok: false, error: `${at}: permission denied` });
-        const names = at === '/home/me/projects' ? ['listed', 'locked'] : ['src'];
-        return {
-          agentId: url.searchParams.get('agent'),
-          browsing: at,
-          breadcrumbs: [{ name: 'projects', path: '/home/me/projects', buttonId: '' }],
-          ...(at === '/home/me/projects' ? {} : { parent: { path: '/home/me/projects', buttonId: '' } }),
-          selectCurrent: { path: at, buttonId: '' },
-          entries: names.map((name) => ({ name, path: `${at}/${name}`, enterId: '', pickId: '' })),
-          truncated: 0,
-        };
-      }
+      default:
+        return folder(url.searchParams);
     }
   });
   const postJson = vi.fn(async (path: string, body: unknown): Promise<unknown> => {
@@ -161,6 +171,8 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
       events.emit('topic.list', { topics });
     },
     cutOff: () => (reachable = false),
+    /** Readings of these paths fail from now on; of none, with nothing given. */
+    breaks: (paths?: string) => (broken = paths),
     view: () => mount(registry.getView('iterate')!.component()),
     page: (params: unknown = { id: 'abc123' }) => mount(registry.getEditor('iterate')!.component(), params),
     stop: () => {
@@ -223,6 +235,19 @@ describe('the list of iterations', () => {
     expect(rows[6]).toBe('fresh Settle the direction, then start it');
   });
 
+  it('says that what is lined up waits for the person, and until when nothing else is looked for, with the button for that', async () => {
+    const row = { topics: { main: 't1' }, phase: 'rest' as const, item: undefined };
+    await start([
+      sampleIteration({ row: { ...row, id: 'both01', name: 'both', wait: { why: 'entry', until: NOW + 30 * MIN } }, shelf: [sampleItem(7)] }),
+      sampleIteration({ row: { ...row, id: 'only01', name: 'only', wait: { why: 'entry' } }, shelf: [sampleItem(7)] }),
+    ]);
+    const rows = (await r.view()).all('.it-row').map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
+    expect(rows[0]).toMatch(/^both Picks again at \d[\d:]*; the queue waits for you 1 to accept$/);
+    expect(rows[1]).toBe('only What is lined up waits for jobs you have not taken 1 to accept');
+    const go = async (id: string): Promise<number> => (await r.page({ id })).all('[data-it-over] [data-it-act="go"]').length;
+    expect([await go('both01'), await go('only01')]).toEqual([1, 0]);
+  });
+
   it('opens its page from a row, with the keys too, and what waits to be accepted from its count', async () => {
     await start([sampleIteration({ row: { topics: { main: 't1' } }, shelf: [sampleItem(7)] })]);
     const v = await r.view();
@@ -231,7 +256,7 @@ describe('the list of iterations', () => {
     for (const key of ['Enter', ' ']) v.$('.it-row')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     expect(r.openEditor.mock.calls).toEqual([page, page, page]);
     await v.tap('.it-tag.is-wait');
-    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'abc123', tab: 'results', title: 'sample-app' }, { id: 'iterate:abc123' });
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'abc123', tab: 'list', title: 'sample-app' }, { id: 'iterate:abc123' });
     expect(r.openEditor).toHaveBeenCalledTimes(4);
     expect(r.openTopic).not.toHaveBeenCalled();
   });
@@ -249,7 +274,7 @@ describe('the list of iterations', () => {
   });
 
   it.each([
-    ['running' as const, 'results'],
+    ['running' as const, 'list'],
     ['draft' as const, 'direction'],
   ])('leads from the row of a %s one to its %s, and back to the tab and the words left there', async (status, first) => {
     await start([sampleIteration({ row: { status, topics: { main: 't1' } } })]);
@@ -259,12 +284,12 @@ describe('the list of iterations', () => {
     const p = await r.page(input);
     const tab = (): string | null | undefined => p.$('.fh-tab-btn[aria-selected="true"]')?.getAttribute('data-tab-id');
     expect(tab()).toBe(first);
-    await p.tap('[data-tab-id="status"]');
+    await p.tap('[data-tab-id="direction"]');
     p.type('textarea[name=status]', 'half a sent');
     await v.tap('.it-row');
     p.component.update!(r.openEditor.mock.calls[1]![1]);
     await settle();
-    expect([tab(), p.$<HTMLTextAreaElement>('textarea[name=status]')?.value]).toEqual(['status', 'half a sent']);
+    expect([tab(), p.$<HTMLTextAreaElement>('textarea[name=status]')?.value]).toEqual(['direction', 'half a sent']);
   });
 
   it('marks the one whose page or topic is on screen, and none behind another tab', async () => {
@@ -320,9 +345,9 @@ describe('the list of iterations', () => {
   });
 
   it.each([
-    [{ status: 'running' as const, item: job }, ['Pause', 'Drop this job…', 'Clear the main agent’s conversation', 'Open its topic', 'End…', 'Delete…']],
-    [{ status: 'running' as const, phase: 'rest' as const, wait: { why: 'none' as const, until: NOW + MIN } }, ['Go on now', 'Pause', 'Clear the main agent’s conversation', 'Open its topic', 'End…', 'Delete…']],
-    [{ status: 'paused' as const, pause: { why: 'person' as const, at: 1 } }, ['Go on', 'Open its topic', 'End…', 'Delete…']],
+    [{ status: 'running' as const, item: job }, ['Pause', 'Drop this job…', 'Clear the main agent’s conversation…', 'Open its topic', 'End…', 'Delete…']],
+    [{ status: 'running' as const, phase: 'rest' as const, wait: { why: 'none' as const, until: NOW + MIN } }, ['Go on now', 'Pause', 'Clear the main agent’s conversation…', 'Open its topic', 'End…', 'Delete…']],
+    [{ status: 'paused' as const, pause: { why: 'person' as const, at: 1 } }, ['Go on', 'Clear the main agent’s conversation…', 'Open its topic', 'End…', 'Delete…']],
     [{ status: 'ended' as const }, ['Start again', 'Open its topic', 'Delete…']],
     [{ status: 'draft' as const }, ['Open its topic', 'End…', 'Delete…']],
     [{ status: 'draft' as const, wait: { why: 'draft' as const } }, ['Have the main agent draft the direction again', 'Open its topic', 'End…', 'Delete…']],
@@ -341,7 +366,7 @@ describe('the list of iterations', () => {
     expect(r.openTopic.mock.calls).toEqual([['t1']]);
     // What the strip over the composer runs.
     await r.registry.executeCommand('iterate.menu', 'abc123', v.el);
-    expect(menu()).toEqual(['Start again', 'Results and settings', 'Delete…']);
+    expect(menu()).toEqual(['Start again', 'Jobs and settings', 'Delete…']);
     await pick('page');
     expect(r.openEditor.mock.calls).toEqual([['iterate', { id: 'abc123', title: 'sample-app' }, { id: 'iterate:abc123' }]]);
     const p = await r.page();
@@ -360,6 +385,22 @@ describe('the list of iterations', () => {
     await v.tap('[data-it-menu]');
     await pick('resume');
     expect(r.notify).toHaveBeenCalledWith('not in this state');
+  });
+
+  it('clears the main agent\'s conversation only after asking, from the menu and from the line over the composer', async () => {
+    await start();
+    const v = await r.view();
+    await v.tap('[data-it-menu]');
+    await pick('clear');
+    expect(said('.fh-dialog').join()).toMatch(/Clear the main agent’s conversation\?.*with the list, the direction/s);
+    expect(r.panel.calls).toEqual([]);
+    await confirm();
+    expect(r.panel.calls).toEqual(['clear abc123 {"op":"clear"}']);
+    void r.registry.executeCommand('iterate.clear', 'abc123');
+    await settle();
+    expect(r.panel.calls).toHaveLength(1);
+    await confirm();
+    expect(r.panel.calls).toHaveLength(2);
   });
 
   it('drops the job a person meant, with their reason, and not the one that came after it', async () => {
@@ -595,7 +636,452 @@ describe('a new iteration', () => {
   });
 });
 
-describe('an iteration’s results', () => {
+describe('the list', () => {
+  const NEXT = [
+    sampleEntry(12, { title: 'Show progress on export', source: 'person', at: NOW - 120 * MIN, touches: ['src/run.ts', 'src/bar.ts'] }),
+    sampleEntry(11, { title: 'Sort by date', at: NOW - 30 * MIN, touches: ['src/sort/'] }),
+    sampleEntry(14, { title: 'Faster start', state: 'rough', source: 'schedule', words: 'Faster start\nIt took 9 s today.' }),
+    sampleEntry(15, { title: 'A typo in the help', state: 'candidate', source: 'check' }),
+  ];
+  const busy = (over: Parameters<typeof sampleIteration>[0] = {}): IteratePanelDetail =>
+    sampleIteration({ shelf: [sampleItem(7, { title: 'Shorter start', doneAt: NOW - MIN })], entries: NEXT, ...over, row: { phase: 'check', item: job, topics: { main: 't1', worker: 't2' }, ...over.row } });
+  const text = (e: Element | null | undefined): string => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  type Page = Awaited<ReturnType<Rig['page']>>;
+  const next = (p: Page): string[] => p.all('[data-it-sort] > [data-it-next]').map((e) => e.dataset.itNext!);
+  const there = (): number[] => r.panel.all.get('abc123')!.entries.filter((e) => e.state === 'queued' || e.state === 'rough').map((e) => e.n);
+  const hears = async (patch: (d: IteratePanelDetail) => void): Promise<void> => {
+    r.panel.change('abc123', (d) => {
+      patch(d);
+      d.row.round++;
+    });
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+  };
+
+  it('has from top to bottom where it stands, what needs the person, what is done now, what comes next and what is over', async () => {
+    await start([busy({ asks: [{ id: 1, at: 1, question: 'Which one?', options: [] }], row: { counts: { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 3 } } })]);
+    r.panel.older.set('abc123', [{ key: '6', at: NOW, outcome: 'landed', title: 'Clearer error' }]);
+    const p = await r.page();
+    expect(p.all('.it-tabs [data-tab-id]').map((e) => e.dataset.tabId)).toEqual(['list', 'direction', 'settings']);
+    expect(p.all('[data-it-over], [data-it-part]').map((e) => e.dataset.itPart ?? 'over')).toEqual(['over', 'needs', 'doing', 'next', 'done']);
+    expect(text(p.$('.it-over-head'))).toBe('Being checked 3 done today Pause');
+    expect(['needs', 'doing', 'next'].map((part) => text(p.$(`[data-it-part="${part}"] .it-h`)))).toEqual(['Needs you 2', 'Under way 1', 'Up next 3']);
+    expect(p.$('[data-it-part="needs"]')?.textContent).toContain('Which one?');
+    expect(p.$('[data-it-part="doing"] [data-it-line="9"]')?.textContent).toContain('Being checked · 26 min · sent back 1×');
+    expect(p.$('[data-it-part="done"] [data-it-rec="6"]')?.textContent).toContain('Clearer error');
+  });
+
+  it('says of each that comes next what it waits for and where it is from', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    const says = (n: number): string => text(p.$(`[data-it-next="${n}"] .it-next-sub`));
+    expect(says(12)).toBe('waits for you to accept job 7, which changes the same place added by you · 2h ago src/run.ts +1');
+    expect(says(11)).toBe('waits its turn from the main agent · 30m ago src/sort/');
+    expect(says(14)).toMatch(/^to be worked out when jobs are picked from a scheduled task/);
+    expect(p.$('[data-it-next="14"] .fh-pill')?.textContent).toBe('Rough');
+    await hears((d) => Object.assign(d.row, { status: 'paused', pause: { why: 'person', at: 1 } }));
+    expect(says(11)).toMatch(/^waits, paused/);
+    await hears((d) => {
+      Object.assign(d.row, { status: 'running', item: { ...job, n: 9 } });
+      d.shelf = [];
+      d.entries.find((e) => e.n === 9)!.touches = ['src/sort/list.ts'];
+    });
+    expect(says(11)).toMatch(/^waits for job 9, which/);
+  });
+
+  it.each([
+    ['waiting', /^waits for you to accept job 7,/],
+    ['blocked', /^waits for you to accept job 7,/],
+    ['accepted', /^waits for job 7 to go in, which changes the same place/],
+    ['rework', /^waits for job 7, which changes the same place/],
+  ] as const)('says what is due of one that is %s before the next can begin', async (state, want) => {
+    await start([busy({ shelf: [sampleItem(7, { state })] })]);
+    expect(text((await r.page()).$('[data-it-next="12"] [data-it-waits]'))).toMatch(want);
+  });
+
+  it('has a reading that failed in the bar until one gets through, and what was refused until it is put away', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    const again = async (): Promise<void> => {
+      p.show(false);
+      p.show(true);
+      await settle();
+    };
+    const bar = (): string => text(p.$('.it-noticebar'));
+    r.breaks('/api/iterate/one');
+    await again();
+    expect(bar()).toContain('HTTP 500');
+    r.breaks();
+    await again();
+    expect(bar()).toBe('');
+    const { op } = r.panel;
+    r.panel.op = async () => ({ ok: false, error: 'not in this state' });
+    await p.tap('[data-it-act="pause"]');
+    await again();
+    expect(bar()).toBe('not in this state');
+    r.panel.op = op;
+    await p.tap('[data-it-act="pause"]');
+    expect(bar()).toBe('');
+  });
+
+  // The next day in some time zones, where the date stands before the hour.
+  it.each([
+    [{ why: 'time', until: NOW + 600 * MIN }, /^waits until (?:Nov \d+ )?\d\d:\d\d$/],
+    [{ why: 'quota' }, /^waits for quota$/],
+    [{ why: 'quota', until: NOW + 600 * MIN }, /^waits for quota, until (?:Nov \d+ )?\d\d:\d\d$/],
+    [{ why: 'rest', until: NOW + 600 * MIN }, /^resting until (?:Nov \d+ )?\d\d:\d\d$/],
+    [{ why: 'rest' }, /^resting$/],
+    [{ why: 'draft' }, /^waits for you to press Start$/],
+  ] as const)('has words for %j', async (wait, want) => {
+    await start([busy()]);
+    const { detail } = r.panel;
+    r.panel.detail = async (id) => {
+      const d = (await detail(id))!;
+      d.entries.find((e) => e.n === 11)!.wait = wait;
+      return d;
+    };
+    expect(text((await r.page()).$('[data-it-next="11"] [data-it-waits]'))).toMatch(want);
+  });
+
+  it('takes a sentence, by its button or Enter, and has it on the list', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    const box = '#it-abc123-add';
+    const add = (): HTMLButtonElement => p.$<HTMLButtonElement>('[data-it-act="add"]')!;
+    expect(add().disabled).toBe(true);
+    p.type(box, '  ');
+    expect(add().disabled).toBe(true);
+    p.type(box, ' Dark mode for the charts ');
+    await p.tap('[data-it-act="add"]');
+    expect(r.panel.calls).toEqual(['add abc123 {"op":"add","text":"Dark mode for the charts"}']);
+    expect(p.$<HTMLTextAreaElement>(box)?.value).toBe('');
+    expect(text(p.$('[data-it-next="16"]'))).toContain('Dark mode for the charts');
+    const enter = (over: KeyboardEventInit = {}): KeyboardEvent => {
+      const press = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...over });
+      p.$(box)!.dispatchEvent(press);
+      return press;
+    };
+    p.type(box, '导出');
+    // The Enter that ends a composition is not one that sends, and Shift+Enter begins a line.
+    expect([enter({ isComposing: true }).defaultPrevented, enter({ shiftKey: true }).defaultPrevented]).toEqual([false, false]);
+    enter();
+    await settle();
+    expect(r.panel.calls.at(-1)).toBe('add abc123 {"op":"add","text":"导出"}');
+  });
+
+  it('keeps a sentence that could not be sent, and what is typed while one is on its way', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    const box = '#it-abc123-add';
+    const { op } = r.panel;
+    r.panel.op = async () => ({ ok: false, error: 'this cannot be used yet' });
+    p.type(box, 'One');
+    await p.tap('[data-it-act="add"]');
+    expect([p.$('.it-noticebar')?.textContent?.trim(), p.$<HTMLTextAreaElement>(box)?.value]).toEqual(['this cannot be used yet', 'One']);
+    r.panel.op = op;
+    p.$('[data-it-act="add"]')!.click();
+    p.type(box, 'One Two');
+    await settle();
+    expect(p.$<HTMLTextAreaElement>(box)?.value).toBe('Two');
+  });
+
+  it('puts one earlier or later, with the buttons and with the keys on its grip, saying only before which', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    const act = (n: number, what: string): string => `[data-it-next="${n}"] [data-it-act="${what}"]`;
+    expect(next(p)).toEqual(['12', '11', '14']);
+    expect([p.$<HTMLButtonElement>(act(12, 'earlier'))?.disabled, p.$<HTMLButtonElement>(act(14, 'later'))?.disabled]).toEqual([true, true]);
+    await p.tap(act(11, 'earlier'));
+    expect(next(p)).toEqual(['11', '12', '14']);
+    await p.tap(act(12, 'later'));
+    expect(next(p)).toEqual(['11', '14', '12']);
+    expect(r.panel.calls).toEqual(['move abc123 {"op":"move","item":11,"before":12}', 'move abc123 {"op":"move","item":12,"before":null}']);
+    expect(p.$('[role="status"]')?.textContent).toBe('Job 12 is now number 3 of 3');
+    const grip = p.$('[data-it-grip="12"]')!;
+    grip.focus();
+    // Faster than the daemon answers: each press counts, and the focus stays on the row that moves.
+    for (let i = 0; i < 2; i++) grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    expect(next(p)).toEqual(['12', '11', '14']);
+    expect(document.activeElement).toBe(p.$('[data-it-grip="12"]'));
+    await settle();
+    expect([next(p), there()]).toEqual([['12', '11', '14'], [12, 11, 14]]);
+  });
+
+  /** jsdom lays nothing out: each row 40 px high, one under another, in a page of 400 by 600. */
+  const lay = (p: Page): void => {
+    p.$('.fh-schedule-editor-body')!.getBoundingClientRect = () => ({ left: 0, right: 400, top: 0, bottom: 600, height: 600 }) as DOMRect;
+    p.all('[data-it-sort] > [data-it-next]').forEach((el, i) => (el.getBoundingClientRect = () => ({ top: i * 40, bottom: i * 40 + 40, height: 40 }) as DOMRect));
+  };
+  const point = (type: string, on: EventTarget, y: number, x = 40): void => {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+    Object.assign(ev, { pointerId: 1 });
+    on.dispatchEvent(ev);
+  };
+
+  it('is sorted by dragging a grip, and stands still under the pointer whatever is news', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    lay(p);
+    point('pointerdown', p.$('[data-it-grip="14"]')!, 100);
+    point('pointermove', document, 10);
+    expect(p.$('[data-it-next="12"]')?.className).toContain('is-before');
+    expect(next(p)).toEqual(['12', '11', '14']);
+    // Another window crosses one off and adds one meanwhile.
+    await hears((d) => {
+      d.entries = d.entries.filter((e) => e.n !== 11);
+      d.entries.push(sampleEntry(20, { title: 'From elsewhere' }));
+    });
+    expect(next(p)).toEqual(['12', '11', '14']);
+    point('pointerup', document, 10);
+    await settle();
+    expect(r.panel.calls).toEqual(['move abc123 {"op":"move","item":14,"before":12}']);
+    expect(next(p)).toEqual(['14', '12', '20']);
+  });
+
+  it.each([
+    ['let go where it was', () => point('pointerup', document, 100)],
+    ['given up with Escape', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))],
+    ['taken away by the browser', () => point('pointercancel', document, 10)],
+    ['let go beside the page', () => point('pointerup', document, 10, 500)],
+    ['let go above the page', () => point('pointerup', document, -20)],
+  ])('leaves the order alone when a row is %s', async (_name, end) => {
+    await start([busy()]);
+    const p = await r.page();
+    lay(p);
+    point('pointerdown', p.$('[data-it-grip="14"]')!, 100);
+    end();
+    point('pointerup', document, 10);
+    await settle();
+    expect(r.panel.calls).toEqual([]);
+    expect(p.$('.is-held, .is-before, .is-after')).toBeNull();
+  });
+
+  it('shows where a row would go only while it is over the page', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    lay(p);
+    point('pointerdown', p.$('[data-it-grip="14"]')!, 100);
+    const aims = [40, 500, 40].map((x) => {
+      point('pointermove', document, 10, x);
+      return p.$('.is-before') !== null;
+    });
+    expect(aims).toEqual([true, false, true]);
+    point('pointerup', document, 10);
+    await settle();
+    expect(r.panel.calls).toEqual(['move abc123 {"op":"move","item":14,"before":12}']);
+  });
+
+  it('says so when the row it was to go before is not there any more, and shows what is', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    r.panel.change('abc123', (d) => void (d.entries = d.entries.filter((e) => e.n !== 12)));
+    await p.tap('[data-it-next="11"] [data-it-act="earlier"]');
+    expect(p.$('.it-noticebar')?.textContent).toContain('it was changed meanwhile');
+    expect(next(p)).toEqual(['11', '14']);
+  });
+
+  it('crosses one off, with a reason or without, and has it among those that are done with it', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    await p.tap('[data-it-next="12"] [data-it-act="cross"]');
+    expect(document.activeElement?.id).toBe('it-abc123-cross-12');
+    p.type('#it-abc123-cross-12', ' Not worth it. ');
+    await p.tap('[data-it-act="cross-off"]');
+    await p.tap('[data-it-next="11"] [data-it-act="cross"]');
+    await p.tap('[data-it-act="cross-off"]');
+    expect(r.panel.calls).toEqual(['cross abc123 {"op":"cross","item":12,"reason":"Not worth it."}', 'cross abc123 {"op":"cross","item":11}']);
+    expect(next(p)).toEqual(['14']);
+    expect(text(p.$('[data-it-rec="12"]'))).toMatch(/^Ruled out Job 12 Show progress on export .* Not worth it\.$/);
+    expect(p.$('[data-it-rec="12"] .it-took')).toBeNull();
+    // What is being done and what waits have buttons of their own.
+    expect(p.$('[data-it-line="9"] [data-it-act="cross"], [data-it-item="7"] [data-it-act="cross"]')).toBeNull();
+  });
+
+  it('keeps a reason, a sentence and what is open through whatever happens, and gives the words back when the job is gone', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    await p.tap('[data-it-next="11"] .it-item-title');
+    await p.tap('[data-it-next="12"] [data-it-act="cross"]');
+    p.type('#it-abc123-cross-12', 'Because');
+    p.type('#it-abc123-add', 'Half a sent');
+    const row = p.$('[data-it-next="11"]');
+    await hears((d) => void d.entries.push(sampleEntry(20)));
+    expect([p.$<HTMLTextAreaElement>('#it-abc123-cross-12')?.value, p.$<HTMLTextAreaElement>('#it-abc123-add')?.value]).toEqual(['Because', 'Half a sent']);
+    expect([p.$('[data-it-next="11"]'), p.$('[data-it-next="11"] [data-it-whole]') !== null]).toEqual([row, true]);
+    expect(p.component.unsaved!()).not.toBeNull();
+    // It was begun: it is still open where it stands now, and cannot be crossed off.
+    await hears((d) => {
+      d.row.item = { ...job, n: 12, title: 'Show progress on export' };
+    });
+    expect(p.$('#it-abc123-cross-12')).toBeNull();
+    expect(p.$('.it-noticebar')?.textContent).toContain('Job 12 moved on meanwhile, so what you wrote was not sent: Because');
+    await hears((d) => {
+      d.row.item = { ...job, n: 11, title: 'Sort by date' };
+    });
+    expect(p.$('[data-it-line="11"] [data-it-whole]')).not.toBeNull();
+  });
+
+  it('opens one on the words it came in, what is asked and what it will change, fetched only then', async () => {
+    await start([busy()]);
+    r.panel.whole.set('abc123/14', { words: 'Faster start\nIt took 9 s today.' });
+    r.panel.whole.set('abc123/12', { words: 'show me how far it is', what: 'A bar.', evidence: 'Asked twice.', done: 'It moves.', verify: 'Export 100 rows.' });
+    const p = await r.page();
+    expect(r.asked('/api/iterate/entry?')).toEqual([]);
+    await p.tap('[data-it-next="14"] .it-item-title');
+    expect(r.asked('/api/iterate/entry?')).toEqual(['/api/iterate/entry?id=abc123&n=14']);
+    expect(text(p.$('[data-it-next="14"] [data-it-whole]'))).toBe('As it was written Faster start It took 9 s today.');
+    await p.tap('[data-it-next="12"] .it-item-title');
+    const whole = text(p.$('[data-it-next="12"] [data-it-whole]'));
+    for (const part of ['show me how far it is', 'src/bar.ts', 'A bar.', 'Asked twice.', 'It moves.', 'Export 100 rows.']) expect(whole).toContain(part);
+    await p.tap('[data-it-next="12"] .it-item-title');
+    expect(p.$('[data-it-next="12"] [data-it-whole]')).toBeNull();
+  });
+
+  it('opens the job in hand on its steps so far and its conversations, and a finished one on every reason too', async () => {
+    const steps = [{ what: 'work' as const, at: NOW - 26 * MIN, end: NOW - 9 * MIN }, { what: 'check' as const, at: NOW - 9 * MIN }];
+    await start([busy({ shelf: [sampleItem(7, { steps: [{ what: 'check', at: 1, end: 2, bad: 'redo' }, { what: 'wait', at: 2 }] })] })]);
+    r.panel.whole.set('abc123/9', { what: 'Say why.', evidence: 'e', done: 'd', verify: 'v', steps });
+    r.panel.whole.set('abc123/7', { steps: [{ what: 'check', at: 1, end: 2, bad: 'redo', why: 'One behind.' }, { what: 'wait', at: 2 }] });
+    const p = await r.page();
+    await p.tap('[data-it-line="9"] .it-item-title');
+    expect(text(p.$('[data-it-line="9"] [data-it-whole]'))).toContain('Say why.');
+    expect(p.all('[data-it-line="9"] [data-it-step]').map((s) => [text(s.querySelector('b')), s.className])).toEqual([['Work', 'is-ok'], ['Check', '']]);
+    expect(p.all('[data-it-line="9"] .it-talk').map(text)).toEqual(['Work chat']);
+    await p.tap('[data-it-item="7"] .it-item-title');
+    expect(text(p.$('[data-it-item="7"] [data-it-whole]'))).toContain('One behind.');
+  });
+
+  it('shows that jobs are being picked, and leads to where', async () => {
+    await start([busy({ row: { pick: { since: NOW - 3 * MIN, topic: 'p4' } } })]);
+    const p = await r.page();
+    expect(text(p.$('[data-it-pick]'))).toBe('Picking a job · 3 min Watch it');
+    expect(p.$('[data-it-line="9"]')).not.toBeNull();
+    await p.tap('[data-it-act="watch-pick"]');
+    expect(r.openTopic).toHaveBeenCalledWith('p4');
+  });
+
+  it('folds the candidates away, which can only be crossed off', async () => {
+    await start([busy()]);
+    const p = await r.page();
+    expect(p.$('[data-it-next="15"]')).toBeNull();
+    expect(text(p.$('[data-it-act="candidates"]'))).toBe('Candidates: 1');
+    await p.tap('[data-it-act="candidates"]');
+    expect(p.all('[data-it-next="15"] [data-it-act]').map((b) => b.dataset.itAct)).toEqual(['cross']);
+    expect(p.$('[data-it-next="15"] [data-it-grip]')).toBeNull();
+  });
+
+  describe('of what is done', () => {
+    const wait = async (): Promise<void> => {
+      await new Promise((done) => setTimeout(done, 300));
+      await settle();
+    };
+    const recs = (p: Page): string[] => p.all('[data-it-rec]').map((e) => e.dataset.itRec!);
+    const LOG = Array.from({ length: 45 }, (_, i): IterateRecord => {
+      const n = 145 - i;
+      return { key: String(n), at: NOW, outcome: 'landed', title: `Done ${n}`, asked: { what: n % 40 ? 'x' : 'The Export page', evidence: 'e', done: 'd', verify: 'v' } };
+    });
+
+    it('is searched as it is typed, in the whole of each, and is all there again when the box is emptied', async () => {
+      await start([busy()]);
+      r.panel.older.set('abc123', LOG);
+      const p = await r.page();
+      expect(recs(p)).toHaveLength(30);
+      p.type('[data-it-search]', 'exp');
+      p.type('[data-it-search]', ' export ');
+      // What was there stays until the answer is.
+      expect(recs(p)).toHaveLength(30);
+      await wait();
+      expect(recs(p)).toEqual(['120']);
+      expect(r.asked('/api/iterate/records?').filter((q) => q.includes('q='))).toEqual(['/api/iterate/records?id=abc123&q=export']);
+      p.type('[data-it-search]', 'nowhere');
+      await wait();
+      expect(text(p.$('[data-it-part="done"]'))).toContain('Nothing that is done mentions “nowhere”.');
+      p.type('[data-it-search]', '');
+      expect(recs(p)).toHaveLength(30);
+    });
+
+    it('says that a search failed, and finds what there is when it is tried again or the page is read again', async () => {
+      await start([busy()]);
+      r.panel.older.set('abc123', LOG);
+      const p = await r.page();
+      const done = (): string => text(p.$('[data-it-part="done"]'));
+      for (const heals of [() => p.tap('[data-it-part="done"] [data-it-act="retry"]'), () => hears(() => undefined)]) {
+        r.breaks('/api/iterate/records');
+        p.type('[data-it-search]', 'export');
+        await wait();
+        expect(done()).toContain('HTTP 500');
+        expect(done()).not.toContain('Loading');
+        r.breaks();
+        await heals();
+        await settle();
+        expect(recs(p)).toEqual(['120']);
+        expect(done()).not.toContain('HTTP 500');
+        p.type('[data-it-search]', '');
+      }
+    });
+
+    it('keeps what is there when it cannot be read again, and says so there', async () => {
+      await start([busy()]);
+      r.panel.older.set('abc123', LOG);
+      const p = await r.page();
+      r.breaks('/api/iterate/records');
+      await p.tap('.it-older');
+      expect(recs(p)).toHaveLength(30);
+      expect(text(p.$('[data-it-part="done"] .fh-notice'))).toContain('HTTP 500');
+      expect(p.$('.it-noticebar')).toBeNull();
+      r.breaks();
+      await p.tap('.it-older');
+      expect(recs(p)).toHaveLength(45);
+      expect(p.$('[data-it-part="done"] .fh-notice')).toBeNull();
+    });
+
+    it('turns the pages of what was found', async () => {
+      await start([busy()]);
+      r.panel.older.set('abc123', LOG);
+      const p = await r.page();
+      p.type('[data-it-search]', 'done');
+      await wait();
+      await p.tap('.it-older');
+      expect(recs(p)).toHaveLength(45);
+      expect(r.asked('/api/iterate/records?').at(-1)).toBe('/api/iterate/records?id=abc123&before=116&q=done');
+    });
+
+    it('is where a finished job is opened, however far back it is', async () => {
+      await start([busy()]);
+      r.panel.older.set('abc123', LOG);
+      const shown: Array<string | undefined> = [];
+      Element.prototype.scrollIntoView = function (this: Element) {
+        shown.push((this as HTMLElement).dataset.itRec);
+      };
+      onTestFinished(() => void delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView);
+      const p = await r.page({ id: 'abc123', tab: 'list', job: 103 });
+      await settle();
+      expect(recs(p)).toContain('103');
+      expect(text(p.$('[data-it-rec="103"] [data-it-whole]'))).toContain('What was asked');
+      expect(shown).toEqual(['103']);
+    });
+  });
+
+  it.each([
+    ['results', 'list', undefined],
+    ['records', 'list', 'done'],
+    ['status', 'direction', 'status'],
+    ['settings', 'settings', undefined],
+  ])('opens what asks for the former page “%s” on %s', async (asked, tab, part) => {
+    await start([busy()]);
+    const shown: Array<string | undefined> = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push((this as HTMLElement).dataset.itPart);
+    };
+    onTestFinished(() => void delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView);
+    const p = await r.page({ id: 'abc123', tab: asked });
+    await settle();
+    expect(p.$('.fh-tab-btn[aria-selected="true"]')?.dataset.tabId).toBe(tab);
+    expect(shown).toEqual(part ? [part] : []);
+  });
+});
+
+describe('the finished jobs on the list', () => {
   const file = (name: string) => ({ file: `7/1/${name}`, name, size: 3 });
   const SHELF = [
     sampleItem(7, { title: 'Shorter start', doneAt: 5, files: ['a.png', 'run.webm', 'out.txt', 'dump.bin'].map(file) }),
@@ -627,7 +1113,7 @@ describe('an iteration’s results', () => {
     await p.tap('[data-it-item="6"] input.it-check');
     await p.tap('[data-it-act="accept-picked"]');
     expect(r.panel.calls.at(-1)).toBe('accept abc123 {"op":"accept","items":[7]}');
-    expect(p.$('.it-bar')?.textContent).toContain('Waiting for you: 1');
+    expect(p.$('[data-it-part="needs"] .it-count')?.textContent).toBe('1');
   });
 
   it('turns one down only with a reason', async () => {
@@ -689,7 +1175,7 @@ describe('an iteration’s results', () => {
     await start([sampleIteration({ shelf: [sampleItem(7, { what: '<img src=x>', changed: ['src/a.ts', 'src/b.ts'] })] })]);
     const p = await r.page();
     expect(p.$('.it-details')).toBeNull();
-    await p.tap('.it-item-title');
+    await p.tap('[data-it-item="7"] .it-item-title');
     expect(p.$('.it-details')?.textContent).toContain('<img src=x>');
     expect(p.$('.it-details img')).toBeNull();
     expect(p.all('.it-files code').map((c) => c.textContent)).toEqual(['src/a.ts', 'src/b.ts']);
@@ -698,7 +1184,7 @@ describe('an iteration’s results', () => {
   it('shows the job in hand by its four steps, and leads to the agent at it', async () => {
     await start([sampleIteration({ row: { phase: 'check', item: job, topics: { main: 't1', reviewer: 't3' } } })]);
     const p = await r.page();
-    expect(p.all('.it-steps li').map((li) => `${li.textContent}${li.className ? `:${li.className}` : ''}`)).toEqual(['Pick:is-done', 'Do:is-done', 'Check:is-now', 'Merge']);
+    expect(p.all('.it-steps li').map((li) => `${li.textContent}${li.className ? `:${li.className}` : ''}`)).toEqual(['Prepare:is-done', 'Do:is-done', 'Check:is-now', 'Merge']);
     expect(p.$('[data-it-now]')?.textContent).toContain('sent back 1×');
     await p.tap('[data-it-act="watch"]');
     expect(r.openTopic).toHaveBeenCalledWith('t3');
@@ -733,7 +1219,7 @@ describe('an iteration’s results', () => {
     r.setTopics([main, { id: 'w7', title: 'Job 7', lastAt: 1, iterate: { id: 'abc123', role: 'worker', job: 7, state: 'waiting' } }]);
     r.panel.older.set('abc123', [
       { key: '7', at: NOW, outcome: 'waiting', title: 'Shorter start', topics: { worker: 'w7', reviewer: 'c7' } },
-      { key: '5', at: NOW, outcome: 'landed', title: 'Clearer error', topics: { worker: 'w5' } },
+      { key: '5', at: NOW, outcome: 'landed', title: 'Clearer error', topics: { pick: 'p5', worker: 'w5' } },
       { key: '4', at: NOW, outcome: 'landed', title: 'From before' },
     ]);
     const p = await r.page();
@@ -744,8 +1230,9 @@ describe('an iteration’s results', () => {
     // Its topic goes while the page is open: the link says so at once.
     r.setTopics([main]);
     expect(talks(p, '[data-it-item="7"]')).toEqual(['Work chat|history', 'Check chat|history']);
-    await p.tap('[data-tab-id="records"]');
-    expect(['7', '5', '4'].map((n) => talks(p, `[data-it-rec="${n}"]`))).toEqual([['Work chat|history', 'Check chat|history'], ['Work chat|history'], []]);
+    // One that waits stands above, and not once more among those that are done.
+    expect(p.$('[data-it-rec="7"]')).toBeNull();
+    expect(['5', '4'].map((n) => talks(p, `[data-it-rec="${n}"]`))).toEqual([['Picking chat|history', 'Work chat|history'], []]);
     await p.tap('[data-it-rec="5"] [data-it-talk="worker"]');
     expect(r.openTalk).toHaveBeenLastCalledWith('w5', 'Job 5 Clearer error · Work chat');
   });
@@ -756,9 +1243,10 @@ describe('an iteration’s results', () => {
     expect(talks(await r.page(), '[data-it-item="7"]')).toEqual(['Check chat|chat']);
   });
 
-  it('opens on the job asked for', async () => {
+  // `results` is what the page was called: a saved layout still has it.
+  it.each(['list', 'results'])('opens on the job asked for, by the name %s', async (tab) => {
     await start([sampleIteration({ shelf: TALKS })]);
-    await r.registry.commands.execute('iterate.open', 'abc123', 'results', 6);
+    await r.registry.commands.execute('iterate.open', 'abc123', tab, 6);
     const input = r.openEditor.mock.calls.at(-1)![1] as object;
     const shown: Array<string | null> = [];
     Element.prototype.scrollIntoView = function (this: Element) {
@@ -849,7 +1337,7 @@ describe('an iteration’s two pages', () => {
     await start();
     const p = await r.page({ id: 'abc123', tab: 'status' });
     p.type('textarea[name=status]', 'All good.');
-    await p.tap('[data-it-act="save"]');
+    await p.tap('[data-it-page="status"] [data-it-act="save"]');
     expect(r.panel.calls).toEqual([`page abc123 ${JSON.stringify({ text: 'All good.', expect: { mtimeMs: 1, size: 30, sha256: '0'.repeat(64) } })}`]);
     r.panel.change('abc123', (d) => {
       d.page = { ok: false, error: 'myhost cannot be reached.', text: 'as of yesterday', at: 5 };
@@ -859,7 +1347,7 @@ describe('an iteration’s two pages', () => {
     await settle();
     expect(p.el.textContent).toContain('myhost cannot be reached.');
     expect(p.$('.it-page.is-read')?.textContent).toBe('as of yesterday');
-    expect(p.$('textarea')).toBeNull();
+    expect(p.$('[data-it-page="status"] textarea')).toBeNull();
   });
 });
 
@@ -881,7 +1369,7 @@ describe('a page somebody else writes while it is being edited', () => {
   const boxOf = (e: Editor): string => `textarea[name=${e.tab}]`;
   const inBox = (p: Page, e: Editor): string => p.$<HTMLTextAreaElement>(boxOf(e))!.value;
   const conflict = (p: Page): boolean => p.$('[data-it-act="force"]') !== null;
-  const save = (p: Page): Promise<void> => p.tap('[data-it-act="save"]');
+  const save = (p: Page, e: Editor): Promise<void> => p.tap(`[data-it-page="${e.tab}"] [data-it-act="save"]`);
   /** Their version lands, and the page reads the iteration again without being asked. */
   const theyWrite = async (e: Editor, text: string): Promise<void> => {
     const { detail } = r.panel;
@@ -903,16 +1391,16 @@ describe('a page somebody else writes while it is being edited', () => {
     p.type(boxOf(e), 'mine');
     await theyWrite(e, 'theirs');
     expect(inBox(p, e)).toBe('mine');
-    await save(p);
+    await save(p, e);
     expect([conflict(p), e.there(), inBox(p, e)]).toEqual([true, 'theirs', 'mine']);
     // Saving again is not a way round the question.
-    await save(p);
+    await save(p, e);
     expect([conflict(p), e.there(), inBox(p, e)]).toEqual([true, 'theirs', 'mine']);
     await theyWrite(e, 'theirs, later');
     await p.tap('[data-it-act="force"]');
     expect([conflict(p), e.there()]).toEqual([false, 'mine']);
     p.type(boxOf(e), 'mine, and more');
-    await save(p);
+    await save(p, e);
     expect([conflict(p), e.there()]).toEqual([false, 'mine, and more']);
   });
 
@@ -921,11 +1409,11 @@ describe('a page somebody else writes while it is being edited', () => {
     const p = await r.page({ id: 'abc123', tab: e.tab });
     p.type(boxOf(e), 'mine');
     await theyWrite(e, 'theirs');
-    await save(p);
+    await save(p, e);
     await p.tap('[data-it-act="reload"]');
     expect([conflict(p), inBox(p, e)]).toEqual([false, 'theirs']);
     p.type(boxOf(e), 'theirs, corrected');
-    await save(p);
+    await save(p, e);
     expect([conflict(p), e.there()]).toEqual([false, 'theirs, corrected']);
   });
 
@@ -933,13 +1421,13 @@ describe('a page somebody else writes while it is being edited', () => {
     await start();
     const p = await r.page({ id: 'abc123', tab: e.tab });
     p.type(boxOf(e), 'one');
-    p.$('[data-it-act="save"]')!.click();
+    p.$(`[data-it-page="${e.tab}"] [data-it-act="save"]`)!.click();
     p.type(boxOf(e), 'one two');
     await settle();
     expect([conflict(p), e.there(), inBox(p, e)]).toEqual([false, 'one', 'one two']);
-    await save(p);
+    await save(p, e);
     p.type(boxOf(e), 'one two three');
-    await save(p);
+    await save(p, e);
     expect([conflict(p), e.there()]).toEqual([false, 'one two three']);
   });
 
@@ -959,11 +1447,11 @@ describe('a page somebody else writes while it is being edited', () => {
       return { ok: true, page: structuredClone(r.panel.all.get(id)!.page) };
     };
     p.type(boxOf(e), 'one');
-    p.$('[data-it-act="save"]')!.click();
+    p.$(`[data-it-page="${e.tab}"] [data-it-act="save"]`)!.click();
     p.type(boxOf(e), 'one two');
     await settle();
     Object.assign(r.panel, { op, writePage });
-    await save(p);
+    await save(p, e);
     expect([conflict(p), e.there(), inBox(p, e)]).toEqual([true, 'theirs', 'one two']);
   });
 
@@ -973,7 +1461,7 @@ describe('a page somebody else writes while it is being edited', () => {
     await theyWrite(e, 'theirs');
     expect(inBox(p, e)).toBe('theirs');
     p.type(boxOf(e), 'theirs, corrected');
-    await save(p);
+    await save(p, e);
     expect([conflict(p), e.there()]).toEqual([false, 'theirs, corrected']);
   });
 
@@ -989,12 +1477,12 @@ describe('a page somebody else writes while it is being edited', () => {
     const overtaken = answer;
     r.panel.detail = detail;
     p.type(boxOf(e), 'mine');
-    await save(p);
+    await save(p, e);
     overtaken(old);
     await settle();
     expect(inBox(p, e)).toBe('mine');
     p.type(boxOf(e), 'mine, and more');
-    await save(p);
+    await save(p, e);
     expect([conflict(p), e.there()]).toEqual([false, 'mine, and more']);
   });
 
@@ -1004,7 +1492,7 @@ describe('a page somebody else writes while it is being edited', () => {
     const [, status] = EDITORS;
     p.type(boxOf(status), 'mine');
     await theyWrite(status, 'theirs');
-    await save(p);
+    await save(p, status);
     expect([conflict(p), status.there(), inBox(p, status)]).toEqual([true, 'theirs', 'mine']);
   });
 
@@ -1085,7 +1573,7 @@ describe('what the jobs took', () => {
     expect(line(p, '8')).toBe('用时 - · 用量 -');
   });
 
-  it('is on each finished job on the results tab too, and tells how long one waits by now', async () => {
+  it('is on each finished job that waits too, and tells how long one waits by now', async () => {
     const { picked, steps } = landed();
     const waiting = steps!.slice(0, 5).map(({ why: _why, ...s }) => s);
     await start([
@@ -1103,8 +1591,8 @@ describe('what the jobs took', () => {
     const took = 'took 45 min · agents 4 · turns 5 · tokens 271,000 · cost 3.3500 USD';
     expect([of(12), of(13), of(14)]).toEqual([`${took} waited for you 1 h 30 min`, `${took} waited for you 10 min`, 'took - · used -']);
     // The record of one that was taken is not written again until it is in: the job itself knows better.
-    await p.tap('[data-tab-id="records"]');
-    expect([line(p, '12'), line(p, '13')]).toEqual([of(12), of(13)].map((_, i) => `${took} waited for you ${['1 h 30 min', '10 min'][i]}`));
+    // Each has a line in the log already, which is not written again before it is in: here it stands once.
+    expect(p.all('[data-it-rec]')).toEqual([]);
   });
 
   it('has the whole iteration above, since when it is counted, and says once whose numbers the cost is', async () => {
@@ -1159,6 +1647,31 @@ describe('what the jobs took', () => {
     expect(p.$('[data-it-whole]')).toBeNull();
   });
 
+  it('has the files a job changed in an opened record, and how many more there were', async () => {
+    const p = await records([landed({ commit: 'abcdef1234567', files: ['src/a.ts', 'docs/b.md'], filesMore: 1_200 }), landed({ key: '11', commit: 'abcdef1234567' })]);
+    await open(p, '12');
+    await open(p, '11');
+    const whole = (key: string): Element => row(p, key).querySelector('[data-it-whole]')!;
+    expect([...whole('12').querySelectorAll('.it-files code')].map(text)).toEqual(['src/a.ts', 'docs/b.md']);
+    expect(text(whole('12').querySelector('.it-files'))).toContain('and 1,200 more');
+    expect(text(whole('12'))).toContain('Files changed');
+    // From before they were kept.
+    expect(whole('11').querySelector('.it-files')).toBeNull();
+    for (const key of ['12', '11']) expect(text(whole(key).querySelector('.it-commit'))).toContain('abcdef123');
+  });
+
+  it('has a picking that brought several jobs only for who looks for it: it is none of them', async () => {
+    const together = { key: 'r3', at: NOW, outcome: 'picked' as const, title: 'Picked 14, 15', picked: spent(1_000, 0.1) };
+    const p = await records([together, landed()]);
+    expect([p.$('[data-it-rec="r3"]'), row(p, '12') !== null]).toEqual([null, true]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    p.type('[data-it-search]', 'picked 14');
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    await settle();
+    expect(text(row(p, 'r3').querySelector('.it-out'))).toBe('Picked several');
+  });
+
   it('tells why it ended as it did once: with the step that says it, or below', async () => {
     const bad = { what: 'check' as const, at: DAY0, end: DAY0 + MIN, bad: 'drop' as const, why: LONG };
     const p = await records([
@@ -1176,6 +1689,15 @@ describe('what the jobs took', () => {
     expect(times('r3', 'The end of it')).toBe(1);
     expect(text(row(p, '2').querySelector('[data-it-whole]'))).toBe('Nothing more is on record of this one.');
     expect(text(row(p, '1').querySelector('.it-why'))).toContain('[1,234 more characters were not kept]');
+  });
+
+  it('has the words a job came in, above what was made of them, and by themselves where that is all there was', async () => {
+    const words = 'The app says nothing\nof itself';
+    const p = await records([landed({ words }), { key: '2', at: NOW - 5 * MIN, outcome: 'declined', title: 'Dark mode', words: 'Dark mode\nfor the night', note: 'The system does it.' }]);
+    await open(p, '12');
+    expect(text(row(p, '12').querySelector('[data-it-whole]'))).toMatch(/^As it was written The app says nothing of itself\s?What was asked Show the queue length/);
+    await open(p, '2');
+    expect(text(row(p, '2').querySelector('[data-it-whole]'))).toMatch(/^As it was written\s?Dark mode for the night\s?Reason\s?The system does it\.$/);
   });
 
   it('says so when a record cannot be fetched, and tries again', async () => {
@@ -1224,6 +1746,84 @@ describe('what the jobs took', () => {
     await p.tap('.it-older');
     expect(keys()).toHaveLength(111);
     expect(p.$('.it-older')).toBeNull();
+  });
+});
+
+describe('the few judgements under the direction', () => {
+  it('are on one page with it, and hold no more than there is room for', async () => {
+    await start([sampleIteration({ page: { ok: true, text: 'x'.repeat(1_600), mtimeMs: 1, size: 1_600, sha256: '0'.repeat(64) } })]);
+    const p = await r.page({ id: 'abc123', tab: 'direction' });
+    expect(p.all('[data-it-page]').map((e) => e.dataset.itPage)).toEqual(['direction', 'status']);
+    const save = (): HTMLButtonElement => p.$<HTMLButtonElement>('[data-it-page="status"] [data-it-act="save"]')!;
+    p.type('textarea[name=status]', 'x'.repeat(1_520));
+    expect([save().disabled, p.$('[data-it-page="status"] .it-savenote')?.textContent]).toEqual([true, '20 characters too long to save']);
+    p.type('textarea[name=status]', 'x'.repeat(1_500));
+    expect(save().disabled).toBe(false);
+  });
+});
+
+describe('the settings two windows have open', () => {
+  type Page = Awaited<ReturnType<Rig['page']>>;
+  const settings = () => r.panel.all.get('abc123')!.settings;
+  const save = (p: Page): Promise<void> => p.tap('.it-form [data-it-act="save"]');
+
+  it('hold what every job and every check has to keep to, and forget what is emptied', async () => {
+    await start([sampleIteration({ settings: { merge: 'docs', quotaFloor: 30, cardAt: '09:00', checks: [], rules: { work: 'Run the tests.' } } })]);
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    expect(p.$<HTMLTextAreaElement>('#it-abc123-workRule')?.value).toBe('Run the tests.');
+    p.type('#it-abc123-workRule', ' ');
+    p.type('#it-abc123-checkRule', 'Try 390 px.\n');
+    await save(p);
+    expect((JSON.parse(r.panel.calls[0]!.slice('edit abc123 '.length)) as IteratePanelEdit).settings?.rules).toEqual({ check: 'Try 390 px.' });
+  });
+
+  it('are not written over by the one that saves last: it asks, and then changes only what was changed there', async () => {
+    await start();
+    const [a, b] = [await r.page({ id: 'abc123', tab: 'settings' }), await r.page({ id: 'abc123', tab: 'settings' })];
+    // Two windows are two documents; in this one the ids are there twice.
+    const field = (name: string): string => `[id="it-abc123-${name}"]`;
+    await settle();
+    // The second has something typed, so what the first saves is not filled in under its hands.
+    b.type(field('checkRule'), 'Try 390 px.');
+    a.type(field('workRule'), 'Run the tests.');
+    a.type(field('checks'), 'npm test');
+    await save(a);
+    await save(b);
+    expect(r.panel.calls).toHaveLength(1);
+    expect(b.el.textContent).toContain('The settings were changed elsewhere');
+    expect(b.$<HTMLTextAreaElement>(field('checkRule'))?.value).toBe('Try 390 px.');
+    await save(b);
+    expect(r.panel.calls).toHaveLength(1);
+    await b.tap('[data-it-act="force"]');
+    expect(settings()).toMatchObject({ checks: ['npm test'], rules: { work: 'Run the tests.', check: 'Try 390 px.' } });
+    expect(b.$('[data-it-act="force"]')).toBeNull();
+  });
+
+  it('are not saved while it cannot be told whether they were changed', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    p.type('#it-abc123-workRule', 'mine');
+    r.panel.change('abc123', (d) => void (d.settings = { ...d.settings, quotaFloor: 77 }));
+    r.breaks('/api/iterate/one');
+    await save(p);
+    expect(r.panel.calls).toEqual([]);
+    expect(p.$('.it-noticebar')?.textContent).toContain('HTTP 500');
+    expect([p.$<HTMLTextAreaElement>('#it-abc123-workRule')?.value, p.$<HTMLButtonElement>('.it-form [data-it-act="save"]')?.disabled]).toEqual(['mine', false]);
+    r.breaks();
+    await save(p);
+    expect(p.el.textContent).toContain('The settings were changed elsewhere');
+    await p.tap('[data-it-act="force"]');
+    expect(settings()).toMatchObject({ quotaFloor: 77, rules: { work: 'mine' } });
+  });
+
+  it('can be taken as they are now', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    p.type('#it-abc123-workRule', 'mine');
+    r.panel.change('abc123', (d) => void (d.settings = { ...d.settings, rules: { work: 'theirs' } }));
+    await save(p);
+    await p.tap('[data-it-act="reload"]');
+    expect([p.$<HTMLTextAreaElement>('#it-abc123-workRule')?.value, p.component.unsaved!(), r.panel.calls]).toEqual(['theirs', null, []]);
   });
 });
 
@@ -1313,12 +1913,12 @@ describe('the records and the settings', () => {
 
 describe('what closing the page would lose', () => {
   const PAGES = [
-    { tab: 'direction', box: 'textarea[name=direction]' },
-    { tab: 'status', box: 'textarea[name=status]' },
-    { tab: 'settings', box: '#it-abc123-checks' },
+    { tab: 'direction', box: 'textarea[name=direction]', on: '[data-it-page="direction"]' },
+    { tab: 'status', box: 'textarea[name=status]', on: '[data-it-page="status"]' },
+    { tab: 'settings', box: '#it-abc123-checks', on: '.it-form' },
   ] as const;
 
-  it.each(PAGES)('is what is typed in the $tab, until it is put back or saved', async ({ tab, box }) => {
+  it.each(PAGES)('is what is typed in the $tab, until it is put back or saved', async ({ tab, box, on }) => {
     await start();
     const p = await r.page({ id: 'abc123', tab });
     const lost = (): string | null => p.component.unsaved!();
@@ -1327,13 +1927,13 @@ describe('what closing the page would lose', () => {
     p.type(box, 'mine');
     expect(lost()).toBe('Discard the unsaved changes to sample-app?');
     // On another tab of the page it is as unsaved as before.
-    await p.tap('[data-tab-id="results"]');
+    await p.tap('[data-tab-id="list"]');
     expect(lost()).not.toBeNull();
-    await p.tap(`[data-tab-id="${tab}"]`);
+    await p.tap(`[data-tab-id="${tab === 'status' ? 'direction' : tab}"]`);
     p.type(box, read);
     expect(lost()).toBeNull();
     p.type(box, 'mine');
-    await p.tap('[data-it-act="save"]');
+    await p.tap(`${on} [data-it-act="save"]`);
     expect(r.panel.calls).toHaveLength(1);
     expect(lost()).toBeNull();
     p.type(box, 'mine, and more');

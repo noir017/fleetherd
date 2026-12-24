@@ -1,5 +1,5 @@
 import type { IterateRecord } from '../../../../../core/iterate.js';
-import type { IteratePanelDetail, IteratePanelError, IteratePanelForm, IteratePanelPage, IteratePanelRow } from '../../../../workbench.js';
+import type { IterateEntry, IteratePanelDetail, IteratePanelError, IteratePanelForm, IteratePanelPage, IteratePanelRow } from '../../../../workbench.js';
 import type { OfflineMachine } from '../../components/agentpicker/index.js';
 import type { ViewContribution } from '../../plugins/api.js';
 import type { OverlayManager } from '../../services/overlays.js';
@@ -10,8 +10,22 @@ export const ITERATE_EDITOR_KIND = 'iterate';
 export type IteratePanelComponent = ReturnType<ViewContribution['component']>;
 export type IteratePanelInitContext = Parameters<IteratePanelComponent['init']>[1];
 
-export const ITERATE_TABS = ['results', 'direction', 'status', 'records', 'settings'] as const;
+export const ITERATE_TABS = ['list', 'direction', 'settings'] as const;
 export type IterateTab = (typeof ITERATE_TABS)[number];
+/** A part of a page that can be asked for. */
+export type IteratePart = 'status' | 'done';
+
+/** What was a page of its own: a saved layout, or a page from before, still asks for it. */
+const MOVED: Readonly<Record<string, { readonly tab: IterateTab; readonly part?: IteratePart }>> = {
+  results: { tab: 'list' },
+  status: { tab: 'direction', part: 'status' },
+  records: { tab: 'list', part: 'done' },
+};
+
+export function placeOf(tab: string | undefined): { readonly tab?: IterateTab; readonly part?: IteratePart } {
+  const own = ITERATE_TABS.find((t) => t === tab);
+  return own ? { tab: own } : ((tab && MOVED[tab]) || {});
+}
 
 /** What one press does, without a dialog in between. */
 export type IterateButton = 'pause' | 'resume' | 'go';
@@ -19,8 +33,9 @@ export type IterateButton = 'pause' | 'resume' | 'go';
 export interface IterateEditorInput {
   /** Absent for the form a new one is made from. */
   readonly id?: string;
-  readonly tab?: IterateTab;
-  /** The finished job to show on the results tab. */
+  /** An `IterateTab`, or a name `placeOf` knows. */
+  readonly tab?: string;
+  /** The job to show on the list. */
   readonly job?: number;
   readonly title?: string;
 }
@@ -52,6 +67,10 @@ export interface IterateFormResponse {
 export interface IterateRecordsResponse {
   readonly records: IterateRecord[];
   readonly more: boolean;
+}
+export interface IterateEntryResponse {
+  readonly ok: true;
+  readonly entry: IterateEntry;
 }
 export interface IterateRecordResponse {
   readonly ok: true;

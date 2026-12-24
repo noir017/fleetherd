@@ -79,7 +79,7 @@ naming it, and they are all of them:
 | `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), the sheet a long press on a link opens (`message.link` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
 | `client/features/history/` | Built-in `history` plugin (`plugin.ts`, `view.ts`, `editor.ts`, `helpers.ts`): conversation library sidebar view and read-only transcript editor |
 | `client/features/schedules/` | Built-in `schedules` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `helpers.ts`, `types.ts`): scheduled Tasks/Sessions sidebar view and task detail/edit/create editor |
-| `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `results.ts`, `evidence.ts`, `pages.ts`, `record-list.ts`, `job-record.ts`, `took.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
+| `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `list.ts`, `needs.ts`, `doing.ts`, `queue.ts`, `done.ts`, `sorting.ts`, `wholes.ts`, `evidence.ts`, `pages.ts`, `record-list.ts`, `job-record.ts`, `took.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
 | `client/features/reviews/` | Built-in `reviews` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `types.ts`): auto-review sidebar view, review detail editor (`review`), and pending preference suggestions editor (`review-prefs`) with Adopt/Dismiss |
 | `client/features/skills/` | Built-in `skills` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `filtering.ts`, `new-dialog.ts`, `types.ts`): managed skills sidebar view and `SKILL.md` / file / history editor; `searches-source.ts` hands the library's missed and unread searches (`/api/skills/searches`) to the notifications view |
 | `client/features/notifications/` | Built-in `notifications` plugin (`plugin.ts`, `store.ts`, `view.ts`, `types.ts`), loaded eagerly so its badge counts from the first paint: a right-side view of the groups its `NotificationSource`s answer (wired in `main.ts`), polled while the page is in front, with a per-device seen set and a `quietBadge` that stays off the hidden-bar toggle |
@@ -1507,8 +1507,8 @@ prompt or command as escaped text, never markdown, so what is shown is what the 
 ## Iterations
 
 An iteration (`core/iterate.ts`, `daemon/iterate-panel.ts`) picks, does and checks one job after
-another: a main topic, and under it one for each job, with the job's check under that. The page talks
-to the daemon's `IteratePanel` (`platform/workbench.ts`) and knows nothing of how a round goes: it is
+another: a main topic, and under it one for each job, with the job's check under that, and one jobs are picked in. The page talks
+to the daemon's `IteratePanel` (`platform/workbench.ts`) and knows nothing of how that goes: it is
 sent codes and times, and `features/iterate/words.ts` alone turns those into words, for the topic row,
 the strip, the list and the page alike.
 
@@ -1516,10 +1516,39 @@ the strip, the list and the page alike.
 built, never stored). There is no event of its own: `panel.onChange` announces the topics, and rows
 already have versions, deltas and a resumed stream. The main topic's mark carries the whole
 `IteratePanelRow`; the list and the page read `/api/iterate*` again when that row changes
-(`IterateStore.follow`), and the open page asks every 10 seconds for the two things no row tells: a
-job on its way in, and the status page. `/api/iterate/records` is a page of short records;
-`/api/iterate/record?id=&key=` is one of them whole, with what was asked and every reason, which is too
-long to send for all of them.
+(`IterateStore.follow`), and the open page asks every 10 seconds for what no row tells: the order of
+the list, a job on its way in, and the status page. `/api/iterate/records` is a page of short records, with
+`q` of those that mention it; `/api/iterate/record?id=&key=` is one of them whole, with what was asked and
+every reason, which is too long to send for all of them, and `/api/iterate/entry?id=&n=` the same of one that
+is not over.
+
+**The page is three tabs, and the first is one list** (`list.ts`, with a file for each part: `needs.ts`,
+`doing.ts`, `queue.ts`, `done.ts`). `IterateList` holds what the person has on it that the daemon knows nothing of
+(open, ticked, typed, dragged, searched), and a part draws what it is handed. The page is drawn again every few
+seconds while the iteration works, so everything there is kept by the number of its job, rows are drawn by key, and
+`keepPlace` puts the reader back where they were when rows come in above: by the box they type in while there is one
+on screen, else by the row at the top. Words typed about a job that has moved on
+are given back in the notice, never dropped. What was a tab of its own is still asked for by its name, in a saved
+layout or by a page from before: `types.ts` `placeOf` knows where that is now.
+
+**A move says what goes before what, never the whole order**, so two windows can sort at once. The entries come in the
+order they are to be shown in (`core/iterate-entries.ts` `asSeen`), and are not sorted here. It is done here at
+once and sent after the one before it; until the daemon's own order has it, it is laid over that
+(`IterateList._next`). A row is dragged by its grip, with pointer events and not the browser's own drag, whose
+picture of the row would go with the first redraw. The list stands still as it was when the row was taken, news or
+not, and a line shows where it would go: nothing in the page moves under the pointer. Let go beside the page, where
+there is no line, it stays where it was. Without a mouse, or on a narrow
+page, there are buttons instead of the grip.
+
+**The settings carry no version**, so the page reads the iteration again right before it saves them, and asks when
+they are not what the form was filled in with. *Keep mine* then changes only what was changed there
+(`form.ts` `mergedSettings`). When that reading fails nothing is saved: the form would go over whatever it could not
+see. It is a check before the write, not a lock.
+
+**A reading that failed is not an answer to anything the person did.** The page reads by itself all the time, and a
+gateway that restarts fails one. So it is kept apart (`editor.ts` `_unread`) and goes with the next that gets through,
+while what an operation was refused for stays until it is put away. What failed to be read of the records says so in
+their place, with a way to try again, and is read again with the iteration.
 
 **What a job took is said by `took.ts` and worked out in `core/iterate-tally.ts`**, which `iterate records` goes by
 too: no sum and no `-` or "at least" is decided here. The details have the numbers (`IteratePanelDetail.spent`,
@@ -1527,12 +1556,11 @@ too: no sum and no `-` or "at least" is decided here. The details have the numbe
 record there: the record is not written again when the person takes it, and would have it wait on.
 
 **A record opens on all there is of it** (`renderJobRecord` in `job-record.ts`, which draws a record it is given and
-knows nothing of the list), fetched only then. `record-list.ts` keeps what the person has read of the records while
-the iteration goes on: a record that is written again goes to the top of the log, so the newest are read from the
+knows nothing of the list), fetched only then (`wholes.ts`, for what is not over too). `record-list.ts` keeps what
+the person has read of the records while the iteration goes on: a record that is written again goes to the top of the log, so the newest are read from the
 top until one is still as it was, and all below that is held already. One that is open is fetched again when its
-short form changed, and what was there stays until the answer. New records come in above what is being read, so
-`editor.ts` `_place` puts that back where it was, for not every browser does (`.is-steady`), and they are drawn by
-key.
+short form changed, and what was there stays until the answer. A search is a list of its own beside it, and the last one stays until the
+next is there. A job that is listed above has a line in the log already, and is left out here.
 
 **A job's card in the main topic is one message under a name** (`SendOptions.card`, kept on
 `WebMessage.card`): sent again under it, `room.ts` edits the one that stands, or posts anew where it is
@@ -1545,11 +1573,19 @@ and they are not starred, so nothing has to say which topic is on screen.
 finished job's too, is on screen (`plugin.ts` `inFront`). The plugin API names no editor in front, so each page tells
 of its own visibility, and the topics are `readsService.onScreen`.
 
+**A topic jobs are picked in** (`IterateMark.role` `pick`, one for each time) speaks of the picking, whatever else is
+being done, and goes like that of a finished job. It asks for nobody.
+
 **A job's topic speaks of that job, not of the one under way.** `iterateHere` (`words.ts`) puts the
 mark's `job` and `state` beside the main topic's row, for the topic row and the strip alike: a
-finished one says where it stands and leads to its result, and the message box says that the main agent
+finished one says where it stands and leads to it on the list, and the message box says that the main agent
 reads what is typed there (`IterateStripDeps.input`), since no agent works in it any more. Without a
 `state` a job other than the one under way is taken to wait for the person.
+
+**Its rows name whoever is at work** (`atWorkOf` in `row-render.ts`), drawn as on any other topic: the main
+topic's and that of the job under way have the worker's agent while it is done and the reviewer's while it is
+checked, whose own row is mostly folded away. In every other phase, while it waits or is paused
+(`iterateState`), and on every other row it is the topic's own, as it is where the one at work is not in the list.
 
 **A job that is over (`state: 'over'`) leaves the lists at once** (`tree.ts` `withoutOver`, applied by
 `main.ts` `shownTopics` to the topic list, its counts, its filters and the quick pick), because the
@@ -1559,7 +1595,7 @@ that does; `onScreenSig` draws the lists again when the panels change. The strip
 the job, asked of the records. Everything that opens a topic by its id still finds it: only the lists
 leave it out.
 
-**A job's conversation outlives its topic.** The results, the records and the card in the main topic
+**A job's conversation outlives its topic.** The list and the card in the main topic
 all open one through `main.ts` `openTalk`: the topic while it exists, else what the history has of it,
 else nothing. One deleted while it is read is replaced by its history in the same place
 (`keepReading`), with the iteration's main topic behind it, and a page loaded on a topic already gone
@@ -1569,7 +1605,7 @@ asks the history before it settles for another.
 (`iterate-stage.ts`). Its agents finish a turn every few minutes with nobody meant to read it, so
 `iterateStanding` turns *finished*, *failed* and *waiting for a go-ahead* into `idle`, and a question or
 a pause that is not the person's own into `answer` with the words in `line`. The main agent's reply to
-the person is told apart by the daemon (`IteratePanelRow.answered`, `core/iterate.ts` `heard`): it is
+the person is told apart by the daemon (`IteratePanelRow.answered`, `core/iterate-reduce.ts` `heard`): it is
 `review`, or `failed`, until they looked, beside whatever the other two do and whatever the main agent
 does next. Only a question and a pause are pushed; `iterateNewsAt` makes a second question news while
 the first still waits. A permission request of one of its agents stays what it is.
@@ -1599,10 +1635,17 @@ else is a download, or escaped source through `reading.ts` (`view=1`). `parseRan
 because Safari plays nothing from a server that ignores `Range`, and the page's CSP has `media-src
 'self'` for this alone.
 
+**The line that says going on costs more** (`topic/status/iterate-cost.ts`), under that strip in the main topic, goes by
+the topic's own status: over 80,000 tokens in context and a `cacheExpiresAt` that is past. An agent that does not
+tell when its cache expires has none, so the line never guesses. It is gone while a turn runs, which has the whole read
+again. Its button runs `iterate.clear`, which asks first, as the menu's does. A command that anything outside the feature
+runs has to be in `lazy-extras.ts` too, or a press before the feature's code is there does nothing;
+`lazy-extras.test.ts` holds the two together.
+
 **The strip over the composer** (`topic/status/iterate-strip.ts`) and **the questions under the log**
 (`topic/transcript/iterate-ask-card.ts`) are drawn from the row and are in `app-*.js`: they are there
 before the feature's own code is, which their buttons load. Whatever the person says in the main topic
-answers every open question (`core/iterate.ts` `said`). So an option is sent as it is when one question
+answers every open question (`core/iterate-reduce.ts` `said`). So an option is sent as it is when one question
 is open, and goes into the message box beside its question when there are more. A suggested direction
 has no yes on the card: the page shows what it changes, and the yes is there.
 

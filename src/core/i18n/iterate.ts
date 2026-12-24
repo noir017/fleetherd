@@ -10,9 +10,6 @@ const en = {
   'opening.here': 'You are already in this directory, so there is no need to `cd`: {dir}',
 
   // ── The main agent ──
-  'main.intro':
-    'You keep one project getting better, one job a round. This message is all you have for this round; the conversation before it was cleared.\n\n' +
-    'Three things are yours: pick the job most worth doing and write it up; bring the status page up to date when its result is back; answer the person. Another agent does the job and a third one checks it. Change nothing in the project yourself, and hand out no sub-tasks.',
   'main.direction': 'Direction (set by the person; it decides)',
   'main.directionEmpty': '(empty)',
   'main.words': 'What the person said (their own words, newest last)',
@@ -21,66 +18,9 @@ const en = {
   'main.pageCut': '(the rest is over one page and was cut here; `fleetherd iterate page` shows all of it)',
   'main.records': 'Done lately (older ones: `fleetherd iterate records`)',
   'main.recordsEmpty': '(nothing yet)',
-  'main.shelf': 'Finished, waiting for the person (not in {main} yet: do not do these again, nor what would collide with them)',
-  'main.shelfFullTitle': 'The shelf is full: documentation only',
-  'main.shelfFull':
-    '{count} finished jobs already wait for the person. This round, pick only a job whose whole change is documentation: that goes in without waiting. Documentation here is READMEs, changelogs, and Markdown at the top of the project or in its docs directory; what agents go by (AGENTS.md and the like, and every document they name) and Markdown a program reads are not. If there is none worth doing, hand in none.',
-  'main.shelfFullPathsTitle': 'The shelf is full: only what goes in by itself',
-  'main.shelfFullPaths':
-    '{count} finished jobs already wait for the person. This round, pick only a job whose whole change goes in without waiting: documentation, and these paths: {paths}. One file anywhere else and the job waits too. Documentation here is READMEs, changelogs, and Markdown at the top of the project or in its docs directory. What agents go by (AGENTS.md and the like, and every document they name) always waits. If there is none worth doing, hand in none.',
   'main.asks': 'Waiting for the person\'s answer (do not ask again; pick what does not depend on it)',
   'main.howTitle': 'How to pick',
-  'main.how':
-    'The project\'s latest code is in {mainDir}. Read it and run it as you like; whatever you change there is wiped every round. To see a page, use playwright-cli if it is there (`-s={session}`; close it when you are done). Keep temporary files in one directory made with `mktemp -d`, and delete it.\n' +
-    '- Only what the direction asks for. What the person said lately is newer than the direction; where they differ, follow the later one.\n' +
-    '- Evidence has to be something to see: a fault you can reproduce, a number you measured, words the person wrote. See it yourself before you write it down; a guess does not count.\n' +
-    '- One job is what one agent finishes in one go and what can be checked by itself. Split a bigger one and start with the most useful part.\n' +
-    '- No refactoring, no renaming, nothing nobody runs into.\n' +
-    '- What costs money, cannot be undone, involves other people or is the person\'s to decide: ask. Then pick something else; do not wait.\n' +
-    '- When nothing is worth doing, hand in none. Do not fill the round.',
   'main.handInTitle': 'Handing in',
-  'main.handIn':
-    'Hand in exactly one of these before this round ends. With ask or none, rewrite the status page first. It is written whole, at most {max} characters: how things stand, what you found out, what comes next; not a copy of the records.\n' +
-    '```\n' +
-    "fleetherd iterate page - <<'EOF'\n" +
-    'the whole page\n' +
-    'EOF\n' +
-    '```\n\n' +
-    'A job, all four parts:\n' +
-    '```\n' +
-    "fleetherd iterate next - <<'EOF'\n" +
-    'what: what to do, as a title in one short line; the rest from the next line on\n' +
-    'evidence: where you saw it and how to reproduce it\n' +
-    'done: what it looks like when it is right; results that can be seen, not how to get there\n' +
-    'verify: how to check it, as commands or steps. The agent doing the job is not shown this part\n' +
-    'EOF\n' +
-    '```\n' +
-    'A question, at any time, also once a job is handed out. Someone who read none of this must be able to answer it; options may be left out:\n' +
-    '```\n' +
-    "fleetherd iterate ask - <<'EOF'\n" +
-    'question: the question, and what you suggest\n' +
-    'options:\n' +
-    '- one\n' +
-    '- the other\n' +
-    'EOF\n' +
-    '```\n' +
-    'To suggest a change to the direction, put the whole new page after `direction:`. It takes effect once the person agrees.\n\n' +
-    'Nothing found:\n' +
-    '```\n' +
-    "fleetherd iterate none - <<'EOF'\n" +
-    'where you looked, and why none of it is worth doing\n' +
-    'EOF\n' +
-    '```\n' +
-    'If you cannot run these commands, end your reply with a block. The first line in it is the command\'s words, the same text comes under it. The status page goes in one of its own, `iterate page` on its first line, before the other:\n' +
-    '~~~\n' +
-    '```\n' +
-    'iterate next\n' +
-    'what: …\n' +
-    '```\n' +
-    '~~~',
-  'main.busyTitle': 'Right now',
-  'main.busy':
-    'Job #{n}, "{title}", is under way. You are told when its result is in. There is nothing to pick or hand in now: answer with one line and stop.',
 
   'main.draft':
     'A person wants this project to keep getting better, one job at a time. Before that starts, write the page it goes by: the direction.\n\n' +
@@ -110,13 +50,6 @@ const en = {
     'Also say in your reply which commands the project checks itself with (types, lint, tests), one per line, so the person can enter them.',
   'main.draftSaid': 'What the person said about it:\n{words}',
 
-  'main.result':
-    'Job #{n}, "{title}": {outcome}.{note}\n\n' +
-    'Now rewrite the status page (at most {max} characters): how things stand, what you found out, what comes next. Then stop; the next job is picked in the next round.',
-  'main.pageMissing': 'The status page has not been updated this round. Rewrite it now (at most {max} characters): how things stand, what you found out, what comes next. Then stop.',
-  'main.pageLong': 'The status page is {length} characters long, over one page. Cut it to at most {max}: keep how things stand, what you found out and what comes next. Then stop.',
-  'main.pageBeforeClear':
-    'This conversation is about to be cleared. First bring the status page up to date (at most {max} characters): what you found out here and what the person asked for only survives if it is on that page. Then stop.',
   'main.pageHow':
     'The page is written whole; without the text, the command shows it:\n' +
     '```\n' +
@@ -125,28 +58,19 @@ const en = {
     'EOF\n' +
     '```\n' +
     'If you cannot run that command, end your reply with a code block: `iterate page` on the first line in it, the page under it.',
-  'main.pageChanged': 'The status page was changed after you last saw it, most likely by the person. Keep what is new there when you rewrite it. It now reads:',
-  'main.nudge': 'This round has no result yet. Hand in one of next, ask or none.',
+  'main.pageChanged': 'The page was changed after you last saw it, most likely by the person. Keep what is new there when you rewrite it. It now reads:',
 
   // ── The agent doing the job ──
   'worker.what': 'What to do',
   'worker.evidence': 'Evidence',
   'worker.done': 'Right when',
   'worker.added': 'Added by the person while it was being done (as much a part of it; where the two differ, this counts)',
-  'worker.how':
-    '{rules}The working directory is a copy of the project of your own, on branch {branch}, started from the latest {main}.\n' +
-    '- Do this one job and nothing beside it.\n' +
-    '- Run it and look at it yourself before you hand it in.\n' +
-    '- Commit with git and leave nothing uncommitted. The commit is how you hand in; there is no remote and nothing to push.\n' +
-    '- Before you hand in, stop the servers and close the browsers you started. If a port is taken, use another one; do not end a process you did not start.\n' +
-    '- If the evidence does not hold, or this should not be done, commit nothing and say why in your reply.',
   'worker.rules': 'Read the project\'s rules first: {files}.\n',
   'worker.redo': 'The check did not pass. What has to change:\n\n{note}\n\nFix it on the same branch and commit.',
   'worker.conflict':
     '{main} has moved on and your change collides with it in: {note}.\nThe new {main} is in this copy, as branch {main}. Merge it into your branch, resolve the conflicts so that both changes keep working, run it, and commit.',
   'worker.broken':
     'Your change passed its check, but on top of the latest {main} the project\'s own checks fail. They passed before it:\n\n{note}\n\nThe latest {main} is in this copy, as branch {main}. Merge it into your branch, fix this, and commit.',
-  'worker.commit': 'There is no new commit. If the job is done, commit it. If it should not or cannot be done, commit nothing and say why in your reply.',
   'worker.dirty': 'The commit is there, but this is still uncommitted:\n{note}\nCommit what belongs to the job and remove the rest.',
   'worker.broke': 'Your last turn broke off ({note}). Go on from where you were, and commit when it is done.',
 
@@ -202,35 +126,260 @@ const en = {
   'reviewer.noRules': '(the project has no file of rules)',
   'reviewer.previous': '\n# Why it was sent back last time\n{note}\n',
 
+  // ── The agent that picks, in a conversation of its own each time (core/iterate-pick.ts) ──
+  'pick.intro':
+    'You pick the jobs for one project: keep {stock} of them written out, so that each can be done as it stands. This message is all you have; the conversations before it are not shown to you. Another agent does each job and a third one checks it. Once you have handed in, stop: there is no result to wait for, you see how it came out the next time jobs are picked. Change nothing in the project yourself, and hand out no sub-tasks.',
+  'pick.page': 'What you have found out (yours; `fleetherd iterate page` rewrites it)',
+  'pick.list': 'The list: what is not over',
+  'pick.declined': 'Looked into and not to be done (do not look again)',
+  'pick.todoTitle': 'This time',
+  'pick.todo.rough':
+    '- To be written out: {n}. Do that first, the person\'s before the others. See it for yourself before you write. Cross off what should not be done; what no agent added you cannot, so tell the person why with ask.',
+  'pick.todo.candidate': '- Small things from checks: {n}. Write out what is worth doing and cross off the rest.',
+  'pick.todo.find': '- Queued: {n}. If there are still fewer than {stock} after that, look for more until there are {stock}.',
+  'pick.todo.enough': '- Queued: {n}. That is enough, so look for no new ones.',
+  'pick.todo.candidateFull': '- Small things from checks: {n}. Write out what is worth doing and goes in without waiting, cross off what is not worth doing, and leave the others for later.',
+  'pick.todo.findFull': '- Queued: {n}. Look for new ones only where they go in without waiting, and stop at {stock} queued. If there are none, that is fine.',
+  'pick.fullTitle': 'So much waits for the person that new jobs have to go in by themselves',
+  'pick.full':
+    '{count} finished jobs already wait for the person. What is to be written out you write out all the same; it is queued as ever. A new job may only be one that goes in without waiting: its whole change is documentation. Documentation here is READMEs, changelogs, and Markdown at the top of the project or in its docs directory; what agents go by (AGENTS.md and the like, and every document they name) and Markdown a program reads are not.',
+  'pick.fullPaths':
+    '{count} finished jobs already wait for the person. What is to be written out you write out all the same; it is queued as ever. A new job may only be one that goes in without waiting: its whole change is documentation or in these paths: {paths}. One file anywhere else and the job waits too. Documentation here is READMEs, changelogs, and Markdown at the top of the project or in its docs directory. What agents go by (AGENTS.md and the like, and every document they name) always waits.',
+  'pick.how':
+    'The project\'s latest code is in this directory. Read it and run it as you like; whatever you change here is wiped. To see a page, use playwright-cli if it is there (`-s={session}`; close it when you are done). Keep temporary files in one directory made with `mktemp -d`, and delete it.\n' +
+    '- Only what the direction asks for. What the person said lately is newer than the direction; where they differ, follow the later one.\n' +
+    '- Evidence has to be something to see: a fault you can reproduce, a number you measured, words the person wrote. See it yourself before you write it down; a guess does not count.\n' +
+    '- One job is what one agent finishes in one go and what can be checked by itself. Split a bigger one and start with the most useful part.\n' +
+    '- Say what it will change: files, or directories with a `/` at the end, from the project\'s root. A job waits for one that changes the same place and is under way or not taken yet, so rather pick jobs that keep out of each other\'s way. Documentation does not count.\n' +
+    '- Nothing nobody runs into. Refactoring and renaming only where the direction asks for it.\n' +
+    '- What costs money, cannot be undone, involves other people or is the person\'s to decide: ask. Then pick something else; do not wait.\n' +
+    '- When nothing is worth doing, hand in none. Do not fill the list.',
+  'pick.fixed': '- What the person wants of every job and of every check is given to those two agents by itself. Do not copy it into a job.',
+  'pick.handIn':
+    'One job a command; run it as often as you have jobs. Each is answered with its number at once. All four parts are needed; leave `touches` out if you cannot tell:\n' +
+    '```\n' +
+    "fleetherd iterate next - <<'EOF'\n" +
+    'what: what to do, as a title in one short line; the rest from the next line on\n' +
+    'evidence: where you saw it and how to reproduce it\n' +
+    'done: what it looks like when it is right; results that can be seen, not how to get there\n' +
+    'verify: how to check it, as commands or steps. The agent doing the job is not shown this part\n' +
+    'touches: src/a.ts, src/core/\n' +
+    'EOF\n' +
+    '```\n' +
+    "To write out one of the list, #12 for example, begin with `fleetherd iterate next 12 - <<'EOF'`; the rest is the same. What the person wrote stays with it, so do not copy it.\n\n" +
+    'To cross one off, #12 for example, say why it is not to be done:\n' +
+    '```\n' +
+    "fleetherd iterate decline 12 - <<'EOF'\n" +
+    'why not\n' +
+    'EOF\n' +
+    '```\n' +
+    'For something that is not on the list and turned out to be nothing, leave the number out: what it is on the first line, why not below. Nobody has to look into it again then.\n\n' +
+    'A question for the person, at any time. Someone who read none of this must be able to answer it; options may be left out:\n' +
+    '```\n' +
+    "fleetherd iterate ask - <<'EOF'\n" +
+    'question: the question, and what you suggest\n' +
+    'options:\n' +
+    '- one\n' +
+    '- the other\n' +
+    'EOF\n' +
+    '```\n' +
+    'To suggest a change to the direction, put the whole new page after `direction:`. It takes effect once the person agrees.\n\n' +
+    'When you have found out something new, rewrite what you have found out. It is written whole, at most {max} characters: what turned out how, which way leads nowhere, where it is still worth looking; no progress, and no copy of the list or the records:\n' +
+    '```\n' +
+    "fleetherd iterate page - <<'EOF'\n" +
+    'the whole page\n' +
+    'EOF\n' +
+    '```\n\n' +
+    'Nothing to write out and nothing found:\n' +
+    '```\n' +
+    "fleetherd iterate none - <<'EOF'\n" +
+    'where you looked, and why none of it is worth doing\n' +
+    'EOF\n' +
+    '```\n' +
+    'If you cannot run these commands, end your reply with code blocks, one for each thing, as many as you have. The first line in a block is the command\'s words, the same text comes under it:\n' +
+    '~~~\n' +
+    '```\n' +
+    'iterate next 12\n' +
+    'what: …\n' +
+    '```\n' +
+    '```\n' +
+    'iterate decline 7\n' +
+    'why not\n' +
+    '```\n' +
+    '~~~',
+  'pick.oldTitle': 'The status page of before (this once)',
+  'pick.old':
+    'The list and the records are the gateway\'s from now on, and this page becomes a few sentences on what you have found out, at most {max} characters. Do these two things before anything else:\n' +
+    '1. Every job copied out here that is still to be done goes on the list, one command each: a sentence that says what it is, and the evidence where the page has it. Leave out what is on the list or in the records already.\n' +
+    '```\n' +
+    "fleetherd iterate add - <<'EOF'\n" +
+    'The search box loses letters: every fourth one when you type fast\n' +
+    'EOF\n' +
+    '```\n' +
+    'If you cannot run it: a code block with `iterate add` on its first line and the sentence under it.\n' +
+    '2. Rewrite the page with `fleetherd iterate page`: only what turned out how, which way leads nowhere, and where it is still worth looking.\n\n' +
+    'Of what you put on the list, write out as many this time as it takes to have {stock} queued. The rest is for the next time. The page as it was is kept, so nothing is lost. Here it is:',
+  'pick.took': 'This was taken, do not hand it in again:',
+  'pick.notTaken': 'This was not. Put right what is wrong with it and hand in only this once more:',
+  'pick.nudge': 'Nothing has been handed in yet. Hand in next for what is to be written out or worth doing and decline for what is not, or none when there is neither.',
+
+  // ── Before the first words of the person in a chat that was cleared ──
+  'chat.label': '↳ Iteration "{name}" · its list, its direction and what the person said lately, as they are now',
+  'chat.now': '↳ What the person says now',
+  'chat.list': 'The list: what is not over',
+  'chat.asks': 'Questions the person has not answered yet (what they say now may be the answer)',
+  'chat.howTitle': 'What you can do here',
+  'chat.how':
+    'This is the iteration\'s main topic, where the person talks with you. The gateway sees to the jobs: they are picked in a conversation of their own, a second agent does each, a third checks it, and its card is posted here. There is nothing for you to push or to wait for. Change nothing in the project yourself, and hand out no sub-tasks.\n\n' +
+    'Put down what the person decides at once, on the list or on the direction. This conversation can be cleared at any time, and what is only said in it is gone then.\n' +
+    '- something to be done: `fleetherd iterate add`. A sentence is enough, it is written out the next time jobs are picked. When everything about it is clear, give all four parts (what, evidence, done, verify) and it is queued as it stands\n' +
+    '- the order: `fleetherd iterate move 12 first`, or `last`, or `before 7`\n' +
+    '- not to be done after all: `fleetherd iterate decline 12`, with the reason. Only what an agent added; the rest the person crosses off on the web page\n' +
+    '- a pause: `fleetherd iterate pause`. What is under way is finished, nothing new is begun\n' +
+    '- another direction: `fleetherd iterate ask`, with the whole new page after `direction:`. It takes effect once the person agrees on the web page\n' +
+    '- to look: `fleetherd iterate jobs` is the list, `fleetherd iterate jobs 12` all of one, `fleetherd iterate records` what is over\n' +
+    'Only the person can start it, make it go on, take a job or turn it down, change the settings or delete it, on the web page. When they ask you for one of these, tell them it is done there.\n\n' +
+    'A command that takes a text:\n' +
+    '```\n' +
+    "fleetherd iterate add - <<'EOF'\n" +
+    'The search box loses letters: every fourth one when you type fast\n' +
+    'EOF\n' +
+    '```\n' +
+    'If you cannot run these commands, end your reply with a code block for each: the command\'s words, such as `iterate add`, on the first line in it, the text under them.',
+
+
+  // ── The agent doing the job, once there is a list ──
+  'work.rules': 'For every job (set by the person)',
+  'work.how':
+    '{rules}The working directory is a copy of the project of your own, on branch {branch}, started from the latest {main}.\n' +
+    '- First see for yourself that the problem is still there. If it is not, or this should not be done, change nothing and hand in that it is not needed, as below.\n' +
+    '- If the problem is there but you cannot do it (something is missing here, or the person has to decide first), commit nothing and say in your reply where you are stuck and what you tried. That is not the same as nothing needing a change.\n' +
+    '- Do this one job and nothing beside it.\n' +
+    '- You may have sub-agents of your own change code. Divide the files first, so that no two change the same one; at most 3 at a time; only you commit; build and test once all of them are done; do not wake one that has finished.\n' +
+    '- Run it and look at it yourself before you hand it in.\n' +
+    '- Commit with git and leave nothing uncommitted. The commit is how you hand in; there is no remote and nothing to push.\n' +
+    '- No `git stash`: other copies share it. To compare with the old code, make a temporary worktree and remove it afterwards.\n' +
+    '- Before you hand in, stop the servers and close the browsers you started. If a port is taken, use another one; do not end a process you did not start.\n\n' +
+    'Nothing needs changing:\n' +
+    '```\n' +
+    "fleetherd iterate unneeded - <<'EOF'\n" +
+    'why not: what you looked at, and what you saw\n' +
+    'EOF\n' +
+    '```\n' +
+    'It is not taken once there is a commit. If you cannot run it, end your reply with a code block: `iterate unneeded` on the first line in it, the reason under it.',
+  'work.commit':
+    'There is no new commit. If the job is done, commit it. If nothing needs changing, or it should not be done, commit nothing and hand that in with `fleetherd iterate unneeded`, with the reason. If you cannot do it, commit nothing and say in your reply where you are stuck and what you tried.',
+
+  // ── After what the agent checking it is told ──
+  'check.more':
+    '# Two more things\n' +
+    '- Start no sub-agents; check all of it yourself.\n' +
+    '- Under "Notes", write one small thing a line: where it is and what it is, so that someone who has not seen this change understands it. Each goes on the list by itself, and whoever picks decides about it. So never send a job back for one. After redo the agent that fixes it is not shown this part: what it has to change goes under "Reason". Leave out a missing changelog entry or version number: they are written at release.',
+  'check.rules': 'In every check (set by the person)',
+
+  // ── The list, for `iterate jobs` and in the messages (core/iterate-list-text.ts) ──
+  'jobs.doing': 'Under way',
+  'jobs.waiting': 'Finished, waiting for the person',
+  'jobs.queued': 'Queued, in the order they are done',
+  'jobs.rough': 'To be written out',
+  'jobs.candidate': 'Small things checks came across',
+  'jobs.empty': '(the list is empty)',
+  'jobs.hint': 'Times in {tz}. `fleetherd iterate jobs{id} {n}` prints all of #{n}',
+  'jobs.line': '#{n} {title} ({facts})',
+  'jobs.sep': '; ',
+  'jobs.comma': ', ',
+  'jobs.quote': '"{text}"',
+  'jobs.beginning': '{quote} (the beginning; `fleetherd iterate jobs {n}` has all of it)',
+  'jobs.by': 'from {who}',
+  'jobs.who.person': 'the person',
+  'jobs.who.main': 'the main agent',
+  'jobs.who.routine': 'a routine',
+  'jobs.who.schedule': 'a scheduled task',
+  'jobs.who.check': 'a check',
+  'jobs.foundIn': 'found while job #{n} was checked: {title}',
+  'jobs.touches': 'changes {files}',
+  'jobs.changed': 'changed {files}',
+  'jobs.more': '{files} and {n} more',
+  'jobs.wait.none': 'next',
+  'jobs.wait.line': 'waits for its turn',
+  'jobs.wait.time': 'not before {at}',
+  'jobs.wait.entry': 'waits for #{n}, which changes the same place',
+  'jobs.wait.quota': 'waits for quota, until {at}',
+  'jobs.wait.quotaOpen': 'waits for quota',
+  'jobs.wait.paused': 'waits: the iteration is paused',
+  'jobs.wait.draft': 'waits for the person to start the iteration',
+  'jobs.wait.rest': 'rests until {at}, after jobs that came to nothing',
+  'jobs.wait.restOpen': 'rests, after jobs that came to nothing',
+  'jobs.shelf.accepted': 'the person took it, being merged',
+  'jobs.shelf.blocked': 'did not get into {main}: {why}',
+  'jobs.shelf.rework': 'the person took it, reworked first',
+  'jobs.state.doing': 'under way',
+  'jobs.state.waiting': 'finished, waiting for the person',
+  'jobs.state.queued': 'queued',
+  'jobs.state.rough': 'to be written out',
+  'jobs.state.candidate': 'a small thing, not decided on yet',
+  'jobs.state': 'State: {state}',
+  'jobs.from': 'From: {who}',
+  'jobs.at': 'On the list since: {at} ({tz})',
+  'jobs.notBefore': 'Not before: {at} ({tz})',
+  'jobs.willChange': 'Will change: {files}',
+  'jobs.didChange': 'Changed: {files}',
+  'jobs.words': 'As it was written',
+
   // ── Refusals of `fleetherd iterate`, and of a block at the end of a reply ──
   'refuse.notHere': 'this conversation is not one of an iteration\'s agents; to look at one, add its id: `fleetherd iterate list` shows the iterations',
   'refuse.role.next': 'only the iteration\'s main agent hands in next, ask or none',
   'refuse.role.verdict': 'only the agent checking the job hands in a verdict',
-  'refuse.role.worker': 'the job is handed in by committing it with git; there is nothing to run',
+  'refuse.role.worker': 'the job is handed in by committing it with git. If nothing needs changing, hand that in with `fleetherd iterate unneeded`; no other command here is for you',
   'refuse.draft': 'the iteration has not started; hand in the direction with `fleetherd iterate ask`, the whole page after `direction:`',
   'refuse.role.page': 'the status page is written by the iteration\'s main agent',
   'refuse.role.reader': 'the status page and the records are not shown to the agent doing the job: what only its check goes by may be on them. All it needs is in the message it was sent',
   'refuse.page.empty': 'not saved: nothing was written; the whole page goes on stdin or as the last argument',
   'refuse.page.long': 'not saved: it is {length} characters long; cut it to at most {max} and hand it in again',
   'refuse.page.stale': 'Not saved. Work the change below into your page, then hand it in again.',
-  'refuse.page.unseen': 'The status page in your reply was not saved.',
+  'refuse.page.unseen': 'The page in your reply was not saved.',
   'refuse.page.failed': 'not saved: {why}',
   'refuse.unnamed':
     'Your reply ends with a code block, but not what it is: what stands beside its opening fence did not arrive. Write the command\'s words as the first line inside the block, for example `iterate {example}`.',
   'refuse.ended': 'the iteration has ended',
-  'refuse.itemOpen': 'job #{n} is still under way; hand in the next one once its result is in',
   'refuse.notAsked': 'no result is due right now',
   'refuse.asksFull': '{count} questions already wait for the person; pick something that does not depend on them, or hand in none',
   'refuse.noVerdictDue': 'no check is running, so there is nothing to give a verdict on',
   'refuse.noEvidence': 'a pass needs evidence: put a recording, screenshots or command output into {evidenceDir}, then hand it in again',
-  'refuse.action': 'iterate takes next, ask, none, verdict or page, not "{word}"',
+  'refuse.action': 'iterate takes next, none, decline, ask, page, add, move, pause, unneeded or verdict, not "{word}"',
+  'refuse.persons': 'there is no `iterate {word}`: only the person can start the iteration, make it go on, take a job or turn it down, change the settings or the direction, clear this conversation, end or delete it, on the iteration\'s web page',
+  'refuse.paused': 'it is paused already; only the person can make it go on, on the web page',
   'refuse.verdictWord': 'the verdict is pass, redo or drop, not "{word}"',
   'refuse.empty': 'nothing was written; the text goes on stdin or as the last argument',
   'refuse.missing': 'missing: {fields}. Each part starts on a line of its own, as `{example}: …`',
   'refuse.tooLong': '{field} is {length} characters long; at most {max}',
 
+  'refuse.number': '"{word}" is no number of a job; `fleetherd iterate jobs` shows them',
+  'refuse.move': 'say which job and where to: `iterate move 12 first`, `iterate move 12 last` or `iterate move 12 before 7`',
+  'refuse.declineWhy': 'write what it is on the first line and why it is not to be done below; for a job on the list, give its number: `iterate decline 12`',
+  'refuse.touches': 'touches: "{path}" is no file or directory of the project. Write them from its root, like src/a.ts or src/core/; leave this part out if you cannot tell',
+  'refuse.block': 'Block {i} of {count} (`iterate {command}`, "{text}") was not taken: {why}',
+  'refuse.shown': 'it was taken as only shown. What is to be done goes in blocks at the very end of the reply, opened with ```iterate and closed, with nothing after them',
+  'refuse.blockEmpty': 'Block {i} of {count} (`iterate {command}`) was not taken: {why}',
+  'refuse.left': 'Block {i} of {count}: this stands under a command that was over by then, and was not taken: "{text}"',
+  'refuse.pageApart': 'the page goes in a block of its own',
+  'refuse.inText': 'Block {i} of {count}: the line "{text}" was read as a part of the text it stands in. If it was meant for a command, hand it in again in a block of its own; if not, leave it',
+  'refuse.beside': '"{text}" stands beside #{n} and in none of its parts. Put it into `what:` and hand it in again',
+  'refuse.role.list': 'only the iteration\'s main agent changes the list of jobs',
+  'refuse.role.jobs': 'the list of jobs is not shown to the agent doing one: how each is checked is on it. All it needs is in the message it was sent',
+  'refuse.role.unneeded': 'only the agent doing the job can say that nothing needs changing',
+  'refuse.noJobDue': 'no job is under way here now, so there is nothing to say this of',
+  'refuse.unneededCommit': 'there is a new commit, and that hands the job in as done. If nothing needs changing after all, undo the commit first',
+  'refuse.seat.chat': '`iterate {word}` is taken only in the main topic, where the person talks with you',
+  'refuse.seat.pick': '`iterate {word}` is for the conversation that picks jobs; here, put one on the list with `iterate add`',
+  'refuse.entry.gone': 'there is no #{n} on the list; `fleetherd iterate jobs` shows it as it is now',
+  'refuse.entry.doing': '#{n} is under way, so that can no longer be done',
+  'refuse.entry.waiting': '#{n} is finished and waits for the person, so that can no longer be done',
+  'refuse.entry.queued': '#{n} is written out already; hand in another one, or leave the number out for a new one',
+  'refuse.entry.person': '#{n} was added by the person, and only they can cross it off. If it should not be done, tell them why with `iterate ask`',
+  'refuse.entry.timed': '#{n} was not added by an agent: only the person can cross it off. If it should not be done, tell them why with `iterate ask`',
+
   // ── What an accepted hand-in answers ──
-  'took.next': 'taken as this round\'s job; end your turn',
   'took.ask': 'the person has the question; go on with something that does not depend on it',
   'took.direction': 'the person has the suggested page',
   'took.draft': 'the draft is on the page; the person corrects it and starts',
@@ -238,10 +387,17 @@ const en = {
   'took.verdict': 'verdict taken for {commit}; end your turn',
   'took.page': 'saved, {length} of at most {max} characters',
   'took.evidenceLeft': 'not taken as evidence, too many files or too large: {files}',
+  'took.queued': '#{n} is queued',
+  'took.rough': '#{n} is on the list; it is written out before it is done, the next time jobs are picked',
+  'took.crossed': '#{n} is crossed off',
+  'took.declined': 'noted as #{n}, not to be done; nobody needs to look into it again',
+  'took.move': '#{n} is moved',
+  'took.pause': 'paused; what is under way is finished first. Only the person can make it go on, on the web page',
+  'took.unneeded': '#{n} is closed, nothing needed changing; end your turn',
 
   // ── What `iterate show`, `page` and `records` print ──
   'show.withheld': 'The direction and the status page are not shown to the agent doing the job: what only its check goes by may be on them.',
-  'page.head': 'Status page of "{name}": {length} of at most {max} characters',
+  'page.head': 'What was found out in "{name}": {length} of at most {max} characters',
   'page.last': 'The page cannot be read now: {why}. This is what was on it when it was last read, {at}:',
   'records.more': '{count} older ones are not listed; `fleetherd iterate records{id} --all` lists every one',
   'records.missing': 'there is no record {key}; `fleetherd iterate records{id} --all` lists every one',
@@ -266,7 +422,7 @@ const en = {
   'used.byRole': 'By agent:',
   'used.byStep': 'By step:',
   'used.pick': 'Pick',
-  'used.other': 'not for a job (telling it of results, the status page, talking with the person)',
+  'used.other': 'not for a job (drafting the direction, talking with the person)',
   'used.atLeast': 'at least {n}',
   'used.agents': 'agents {n}',
   'used.noNewAgent': 'no new agent',
@@ -284,6 +440,9 @@ const en = {
   'outcome.skipped': 'the person called it off',
   'outcome.conflict': 'collided with newer changes in {main} and could not be resolved, thrown away',
   'outcome.trouble': 'not done, because of trouble on the machine or with an agent',
+  'outcome.unneeded': 'nothing had to be changed',
+  'outcome.declined': 'not to be done',
+  'outcome.picked': 'picked several jobs at once',
   'outcome.none': 'nothing found',
 
   // ── Words quoted back to the main agent ──
@@ -298,19 +457,22 @@ const en = {
 
   // ── What the person reads in the topic ──
   'header.draft': '**Iteration · drafting the direction**',
-  'header.opening': '**Iteration · round {round}**',
-  'header.busy': '**Iteration · picking up again**',
-  'header.result': '**Iteration · result of #{n}**',
+  'header.brief': '**Iteration · sent to the main agent before what you just said**',
   'header.page': '**Iteration · status page**',
   'header.nudge': '**Iteration · reminder**',
   'header.work': '**Iteration · job #{n}**',
   'header.check': '**Iteration · check of #{n}**',
+  'header.pick': '**Iteration · picking, round {n}**',
   'say.ask': '**A question for you**\n\n{question}',
   'say.draft': '**The direction is drafted**\n\nLeast sure of: {question}\n\nCorrect the draft on the iteration\'s page, then press Start. You can also answer here.',
   'say.direction': '**A suggested change of the direction**\n\n{question}\n\nRead it and decide on the iteration\'s page.',
   'say.paused': '**The iteration has paused**: {why}.{note}',
+  'say.took': '**Done, as the reply above says**\n{list}',
+  'say.notTaken': '**Not done of what the reply above says**\n{list}',
+  'say.cleared': '**This conversation is cleared.** What you say next goes to the main agent with the list, the direction and what you said lately.',
   'say.draftFailed': '**The direction could not be drafted**: {note}\n\nWrite it on the iteration\'s page yourself, or send `/clear` here to have it tried again.',
   'pause.person': 'you paused it',
+  'pause.main': 'the main agent paused it, in this topic',
   'pause.stopped': 'a turn was stopped',
   'pause.shelf': '{count} finished jobs wait for you; it goes on once there are fewer',
   'pause.errors': '{count} jobs in a row failed because of trouble on the machine or with an agent',
@@ -321,6 +483,7 @@ const en = {
   'topic.main': 'Iteration · {name}',
   'topic.worker': 'Job {n}: {title}',
   'topic.reviewer': 'Check of job {n}',
+  'topic.pick': 'Picking, round {n}',
   'role.main': 'main agent',
   'role.worker': 'worker',
   'role.reviewer': 'checker',
@@ -354,6 +517,10 @@ const en = {
   'err.stale': 'this has changed since you opened it',
   'err.notWaiting': 'job #{n} is not waiting for you any more',
   'err.status': 'that cannot be done now',
+  'err.entry.gone': 'job #{n} is not on the list any more',
+  'err.entry.doing': 'job #{n} is being done already',
+  'err.entry.waiting': 'job #{n} is done already',
+  'err.cleared': 'The conversation is cleared, but its settings could not be put on the new one: {why}',
   'err.reason': 'say why: the main agent goes by it',
 
   // ── A job's card in the main topic, and the answer in the topic of one that is finished ──
@@ -390,9 +557,11 @@ const en = {
   'job.was.empty': 'Came to nothing, nothing was changed: {why}',
   'job.was.conflict': 'Came to nothing: it collided with newer changes in {main} too often',
   'job.was.trouble': 'Came to nothing, trouble on the machine or with an agent: {why}',
+  'job.was.unneeded': 'Nothing had to be changed: {why}',
+  'job.was.declined': 'Not to be done: {why}',
   'job.over': 'Nobody works on job {n} any more, so there is no agent here.',
   'job.overOld': 'This topic is not used any more, so there is no agent here.',
-  'job.overWords': ' What you wrote was passed on to the main agent, which reads it in its next round. To talk to it now, write in [its topic]({link}).',
+  'job.overWords': ' What you wrote was passed on to the main agent, which reads it the next time jobs are picked. To talk to it now, write in [its topic]({link}).',
   'job.overCommand': ' The main agent is in [its topic]({link}).',
 
   'card.title': '**Results · {day}**',
@@ -405,9 +574,6 @@ export type IterateMessageKey = keyof typeof en;
 
 const zhCN: DictOf<typeof en> = {
   'opening.here': '你已经在这个目录里，不用 `cd`：{dir}',
-  'main.intro':
-    '你负责让一个项目持续变好，一轮做一件活。这条消息是本轮的全部依据，之前的对话已经清空。\n\n' +
-    '你管三件事：挑出最值得做的一件，写清楚交出去；结果回来后更新现状页；回答人的问题。活由另一个 agent 干，再由第三个 agent 验。你自己不改项目，也不派别的子任务。跟人说话用中文。',
   'main.direction': '方向（人定的，以它为准）',
   'main.directionEmpty': '（空）',
   'main.words': '人说过的话（原话，越靠后越新）',
@@ -416,65 +582,9 @@ const zhCN: DictOf<typeof en> = {
   'main.pageCut': '（超过一页的部分已截掉，用 `fleetherd iterate page` 看全文）',
   'main.records': '最近做过的（更早的用 `fleetherd iterate records`）',
   'main.recordsEmpty': '（还没有）',
-  'main.shelf': '做好了在等人收的（还没进 {main}：别重复做，也别做会和它们撞上的）',
-  'main.shelfFullTitle': '货架满了，这一轮只挑纯文档的活',
-  'main.shelfFull':
-    '已经有 {count} 件做好了在等人收。这一轮只挑改动全在文档里的活，这种不用等人就能合进去。这里的文档指 README、更新日志，以及项目最外层和 docs 目录里的 Markdown；智能体照着做事的（AGENTS.md 之类，和它们点到名的每一篇）、程序会读的 Markdown 都不算。没有值得做的就交 none。',
-  'main.shelfFullPathsTitle': '货架满了，这一轮只挑不用等人收的活',
-  'main.shelfFullPaths':
-    '已经有 {count} 件做好了在等人收。这一轮只挑不用等人就能合进去的活：改动全在文档，或者下面这些地方里：{paths}。有一个文件在别处，整件就要等人收。这里的文档指 README、更新日志，以及项目最外层和 docs 目录里的 Markdown；智能体照着做事的（AGENTS.md 之类，和它们点到名的每一篇）一律要等人收。没有值得做的就交 none。',
   'main.asks': '在等人回答的（别重复问，挑不依赖它的做）',
   'main.howTitle': '怎么挑',
-  'main.how':
-    '项目的最新代码在 {mainDir}，随便看、随便跑；你在那里的改动每轮都会被清掉。要看网页，有 playwright-cli 就用它（写 `-s={session}`，用完关掉）。临时文件放在一个 `mktemp -d` 建的目录里，用完删掉。\n' +
-    '- 只做方向页要的。人最近说的话比方向页新，两者不一致时听后说的。\n' +
-    '- 证据要看得见：能重现的毛病、量出来的数字、人写过的话。先亲自看到再写，猜的不算。\n' +
-    '- 一件活要让一个 agent 一次做完，而且能单独验。大的拆开，先做最有用的一块。\n' +
-    '- 重构、改名、没人碰得到的情况，不做。\n' +
-    '- 要花钱的、不能撤回的、牵涉别人的、该由人决定的，用 ask 问。问完接着挑别的，不用等。\n' +
-    '- 真没有值得做的就交 none，不要凑数。',
   'main.handInTitle': '交结果',
-  'main.handIn':
-    '本轮结束前必须交一次，三选一。交 ask 或 none 时，先重写现状页。每次都写整页，最多 {max} 字：现在是什么样、弄清楚了什么、接下来打算做什么；不要抄记录。\n' +
-    '```\n' +
-    "fleetherd iterate page - <<'EOF'\n" +
-    '整页内容\n' +
-    'EOF\n' +
-    '```\n\n' +
-    '派活，四项都要写：\n' +
-    '```\n' +
-    "fleetherd iterate next - <<'EOF'\n" +
-    'what: 做什么。第一行是标题，一句话；细节从下一行写\n' +
-    'evidence: 证据。在哪看到的，怎么重现\n' +
-    'done: 做成什么样算对。写看得到的结果，不写做法\n' +
-    'verify: 怎么验。写具体的命令或操作，干活的 agent 看不到这一项\n' +
-    'EOF\n' +
-    '```\n' +
-    '要人定，随时能问，活派出去以后也行。没看过这段对话的人也要能答；options 可以不写：\n' +
-    '```\n' +
-    "fleetherd iterate ask - <<'EOF'\n" +
-    'question: 问题，和你的建议\n' +
-    'options:\n' +
-    '- 选项一\n' +
-    '- 选项二\n' +
-    'EOF\n' +
-    '```\n' +
-    '想改方向页，就把改好的整页写在 `direction:` 后面，人同意了才生效。\n\n' +
-    '没找到：\n' +
-    '```\n' +
-    "fleetherd iterate none - <<'EOF'\n" +
-    '看过哪些地方，为什么都不值得做\n' +
-    'EOF\n' +
-    '```\n' +
-    '跑不了这些命令，就在回复最后放一个代码块，块里第一行写命令的词，下面写同样的内容。现状页单独放一块，第一行写 `iterate page`，放在前面：\n' +
-    '~~~\n' +
-    '```\n' +
-    'iterate next\n' +
-    'what: …\n' +
-    '```\n' +
-    '~~~',
-  'main.busyTitle': '现在',
-  'main.busy': '第 {n} 件「{title}」正在做，结果出来会告诉你。现在不用挑活，也不用交结果，回一句就结束。',
 
   'main.draft':
     '有人想让这个项目一件一件地持续变好。开始之前，要先有一页它照着走的东西：方向页。\n\n' +
@@ -504,13 +614,6 @@ const zhCN: DictOf<typeof en> = {
     '另外在回复里列出这个项目自己的检查命令（类型、lint、测试），一行一个，方便人填进去。',
   'main.draftSaid': '人对它说过的话：\n{words}',
 
-  'main.result':
-    '第 {n} 件「{title}」：{outcome}。{note}\n\n' +
-    '现在重写现状页（最多 {max} 字）：现在是什么样、弄清楚了什么、接下来打算做什么。写完就结束，下一件到下一轮再挑。',
-  'main.pageMissing': '本轮还没更新现状页。现在重写它（最多 {max} 字）：现在是什么样、弄清楚了什么、接下来打算做什么。写完就结束。',
-  'main.pageLong': '现状页有 {length} 字，超过一页了。删到 {max} 字以内，留下现在是什么样、弄清楚了什么、接下来打算做什么。写完就结束。',
-  'main.pageBeforeClear':
-    '这段对话马上要清空。先更新现状页（最多 {max} 字）：这里弄清楚的事、人提过的要求，写进去才留得下来。写完就结束。',
   'main.pageHow':
     '每次都写整页；不带内容运行，就是看这一页：\n' +
     '```\n' +
@@ -519,27 +622,18 @@ const zhCN: DictOf<typeof en> = {
     'EOF\n' +
     '```\n' +
     '跑不了这个命令，就在回复最后放一个代码块，块里第一行写 `iterate page`，下面写整页内容。',
-  'main.pageChanged': '你上次看过之后，现状页改过了，多半是人改的。重写时把改动留住。现在的内容：',
-  'main.nudge': '本轮还没交结果。next、ask、none 三选一，交一次。',
+  'main.pageChanged': '你上次看过之后，这一页改过了，多半是人改的。重写时把改动留住。现在的内容：',
 
   'worker.what': '做什么',
   'worker.evidence': '证据',
   'worker.done': '做成什么样算对',
   'worker.added': '做的时候人又说了（同样是要求；和上面不一致时以它为准）',
-  'worker.how':
-    '{rules}工作目录是项目的一份副本，归你用，在分支 {branch} 上，从最新的 {main} 开始。\n' +
-    '- 只做这一件，不顺手改别的。\n' +
-    '- 自己先跑过、看过再交。\n' +
-    '- 用 git 提交，不留没提交的改动。提交就是交活；这里没有远端，不用推送。\n' +
-    '- 交活前关掉自己启动的服务和浏览器。端口被占就换一个，不要去结束不是自己启动的进程。\n' +
-    '- 证据对不上，或者这件不该做，就不要提交，在回复里说明原因。',
   'worker.rules': '先读项目的规矩：{files}。\n',
   'worker.redo': '验收没过，要改的是：\n\n{note}\n\n在同一个分支上改好，提交。',
   'worker.conflict':
     '{main} 上有了新的改动，和你的撞在：{note}。\n新的 {main} 已经在这份副本里，就是分支 {main}。把它合进你的分支，解开冲突，让两边的改动都还管用，跑一遍，提交。',
   'worker.broken':
     '你的改动验收过了，但放到最新的 {main} 上，项目自己的检查没过，而改之前是过的：\n\n{note}\n\n最新的 {main} 已经在这份副本里，就是分支 {main}。把它合进你的分支，改好，提交。',
-  'worker.commit': '没有看到新的提交。做完了就提交；不该做或做不了，就不要提交，在回复里说明原因。',
   'worker.dirty': '提交看到了，但还有这些没提交：\n{note}\n属于这件活的提交上去，其余的删掉。',
   'worker.broke': '你上一轮断了（{note}）。接着做，做完提交。',
 
@@ -594,32 +688,249 @@ const zhCN: DictOf<typeof en> = {
   'reviewer.noRules': '（项目里没有写规矩的文件）',
   'reviewer.previous': '\n# 上次退回的理由\n{note}\n',
 
+  'pick.intro':
+    '你负责给一个项目挑活：清单里随时备好 {stock} 件写清楚、拿起来就能做的。这条消息就是全部依据，之前的对话不给你看。每件活由另一个 agent 干，再由第三个 agent 验。交完就结束，不用等结果，下次挑活时会看到。你自己不改项目，也不派别的子任务。写给人看的用中文。',
+  'pick.page': '几句判断（你写的，用 `fleetherd iterate page` 改）',
+  'pick.list': '清单：还没结束的',
+  'pick.declined': '查过、不做的（不用再查）',
+  'pick.todoTitle': '这次要做的',
+  'pick.todo.rough': '- 待补全 {n} 条：先补这些，人加的排前面。亲自看过再写。不该做的划掉；不是 agent 加的你划不掉，用 ask 告诉人原因。',
+  'pick.todo.candidate': '- 候选 {n} 条，是验收时顺带发现的小毛病：值得做的补全，其余划掉。',
+  'pick.todo.find': '- 排队 {n} 件：上面的做完还不到 {stock} 件，就去找，找到 {stock} 件为止。',
+  'pick.todo.enough': '- 排队 {n} 件，够了，不用再找新的。',
+  'pick.todo.candidateFull': '- 候选 {n} 条，是验收时顺带发现的小毛病：值得做、又不用等人就能合进去的，补全；不值得做的划掉；其余先留着。',
+  'pick.todo.findFull': '- 排队 {n} 件：再找新的，只找不用等人就能合进去的，排满 {stock} 件就停；没有就不找。',
+  'pick.fullTitle': '等人收的太多了，新的活只找不用等人的',
+  'pick.full':
+    '已经有 {count} 件做好了在等人收。待补全的照样补，补好照常排队。新的活只找不用等人就能合进去的：改动全在文档里。这里的文档指 README、更新日志，以及项目最外层和 docs 目录里的 Markdown；智能体照着做事的（AGENTS.md 之类，和它们点到名的每一篇）、程序会读的 Markdown 都不算。',
+  'pick.fullPaths':
+    '已经有 {count} 件做好了在等人收。待补全的照样补，补好照常排队。新的活只找不用等人就能合进去的：改动全在文档，或者下面这些地方里：{paths}。有一个文件在别处，整件就要等人收。这里的文档指 README、更新日志，以及项目最外层和 docs 目录里的 Markdown；智能体照着做事的（AGENTS.md 之类，和它们点到名的每一篇）一律要等人收。',
+  'pick.how':
+    '项目的最新代码就在这个目录里，随便看、随便跑；你在这里的改动会被清掉。要看网页，有 playwright-cli 就用它（写 `-s={session}`，用完关掉）。临时文件放在一个 `mktemp -d` 建的目录里，用完删掉。\n' +
+    '- 只做方向页要的。人最近说的话比方向页新，两者不一致时听后说的。\n' +
+    '- 证据要看得见：能重现的毛病、量出来的数字、人写过的话。先亲自看到再写，猜的不算。\n' +
+    '- 一件活要让一个 agent 一次做完，而且能单独验。大的拆开，先做最有用的一块。\n' +
+    '- 写明会改哪里：文件，或者以 `/` 结尾的目录，从项目根目录写起。和正在做的、等人收的改到同一处，就得等那件完，所以尽量挑互不相干的。文档不算。\n' +
+    '- 没人碰得到的情况，不做。重构、改名，方向页要了才做。\n' +
+    '- 要花钱的、不能撤回的、牵涉别人的、该由人决定的，用 ask 问。问完接着挑别的，不用等。\n' +
+    '- 真没有值得做的就交 none，不要凑数。',
+  'pick.fixed': '- 人定下的「每件活都要遵守的」「每次验收都要做的」，会自动附给那两个 agent，不用抄进活里。',
+  'pick.handIn':
+    '一件活跑一次，有几件跑几次，每次当场告诉你编号。前四项都要写；`touches` 是会改哪里，拿不准就不写：\n' +
+    '```\n' +
+    "fleetherd iterate next - <<'EOF'\n" +
+    'what: 做什么。第一行是标题，一句话；细节从下一行写\n' +
+    'evidence: 证据。在哪看到的，怎么重现\n' +
+    'done: 做成什么样算对。写看得到的结果，不写做法\n' +
+    'verify: 怎么验。写具体的命令或操作，干活的 agent 看不到这一项\n' +
+    'touches: src/a.ts, src/core/\n' +
+    'EOF\n' +
+    '```\n' +
+    "补全清单里已有的，比如第 12 条，就把第一行换成 `fleetherd iterate next 12 - <<'EOF'`，下面一样写。人的原话会一直留着，不用抄。\n\n" +
+    '清单里的某一条不该做，就划掉。比如第 12 条：\n' +
+    '```\n' +
+    "fleetherd iterate decline 12 - <<'EOF'\n" +
+    '为什么不做\n' +
+    'EOF\n' +
+    '```\n' +
+    '清单里没有、但查过不成立的事，不写编号，第一行写是什么事，下面写为什么不做。记下来，以后就不用再查。\n\n' +
+    '要人定，随时能问。没看过这些的人也要能答；options 可以不写：\n' +
+    '```\n' +
+    "fleetherd iterate ask - <<'EOF'\n" +
+    'question: 问题，和你的建议\n' +
+    'options:\n' +
+    '- 选项一\n' +
+    '- 选项二\n' +
+    'EOF\n' +
+    '```\n' +
+    '想改方向页，就把改好的整页写在 `direction:` 后面，人同意了才生效。\n\n' +
+    '弄清楚了新的事，就改「几句判断」。每次都写整页，最多 {max} 字：什么事查清楚了、哪条路走不通、哪里还值得看。不写进度，不抄清单和记录：\n' +
+    '```\n' +
+    "fleetherd iterate page - <<'EOF'\n" +
+    '整页内容\n' +
+    'EOF\n' +
+    '```\n\n' +
+    '没有要补的，也没找到：\n' +
+    '```\n' +
+    "fleetherd iterate none - <<'EOF'\n" +
+    '看过哪些地方，为什么都不值得做\n' +
+    'EOF\n' +
+    '```\n' +
+    '跑不了这些命令，就在回复最后放代码块，一件事一块，有几件放几块。块里第一行写命令的词，下面写同样的内容：\n' +
+    '~~~\n' +
+    '```\n' +
+    'iterate next 12\n' +
+    'what: …\n' +
+    '```\n' +
+    '```\n' +
+    'iterate decline 7\n' +
+    '为什么不做\n' +
+    '```\n' +
+    '~~~',
+  'pick.oldTitle': '旧的现状页（只有这一次）',
+  'pick.old':
+    '清单和记录以后归网关记，这一页改成「几句判断」，最多 {max} 字。先做这两步，再做别的：\n' +
+    '1. 页上抄着的、还没做的活，都记进清单，一件跑一次：一句话说清是什么，页上有证据就带上。清单或记录里已经有的不用记。\n' +
+    '```\n' +
+    "fleetherd iterate add - <<'EOF'\n" +
+    '搜索框漏字：打字快的时候，每四个字丢一个\n' +
+    'EOF\n' +
+    '```\n' +
+    '跑不了这个命令，就放一个代码块，块里第一行写 `iterate add`，下面写这句话。\n' +
+    '2. 用 `fleetherd iterate page` 重写这一页，只留：什么事查清楚了、哪条路走不通、哪里还值得看。\n\n' +
+    '刚记进去的这些，这次补全到排满 {stock} 件就行，剩下的下次再补。原来的整页另存了一份，不会丢。原文如下：',
+  'pick.took': '这些已经收下，不要再交：',
+  'pick.notTaken': '这些没有收。照着说的改好，只把这几样再交一次：',
+  'pick.nudge': '这次还什么都没交。要补全的、值得做的交 next，不该做的交 decline，两样都没有就交 none。',
+
+  'chat.label': '↳ 迭代「{name}」· 现在的清单、方向和人最近说的话',
+  'chat.now': '↳ 人现在说的',
+  'chat.list': '清单：还没结束的',
+  'chat.asks': '人还没回答的问题（现在说的可能就是回答）',
+  'chat.howTitle': '你在这里能做什么',
+  'chat.how':
+    '这里是迭代的主话题，人在这里跟你说话。活归网关管：另开一个对话挑活，每件由第二个 agent 干、第三个 agent 验，卡片会贴在这里。你不用催，也不用等。你自己不改项目，也不派别的子任务。跟人说话用中文。\n\n' +
+    '人定下的事，当场记进清单或方向页。这段对话随时可能清空，只说在对话里的就没了。\n' +
+    '- 要做的事：`fleetherd iterate add`。一句话就行，下次挑活时补全；要求都清楚了，就写全四项（what、evidence、done、verify），直接排队\n' +
+    '- 先后：`fleetherd iterate move 12 first`，或者 `last`、`before 7`\n' +
+    '- 不做了：`fleetherd iterate decline 12`，写上原因。只能划 agent 加的，其余的请人在网页上划\n' +
+    '- 先停一停：`fleetherd iterate pause`。手上的会做完，不开新的\n' +
+    '- 方向变了：`fleetherd iterate ask`，改好的整页写在 `direction:` 后面，人在网页上同意才生效\n' +
+    '- 查看：清单 `fleetherd iterate jobs`，某一条的全部 `fleetherd iterate jobs 12`，做完的 `fleetherd iterate records`\n' +
+    '开始、继续、收下、不收、改设置、删除，只有人能做，在网页上点。人要你做这些，就告诉人到网页上点。\n\n' +
+    '带内容的命令这样写：\n' +
+    '```\n' +
+    "fleetherd iterate add - <<'EOF'\n" +
+    '搜索框漏字：打字快的时候，每四个字丢一个\n' +
+    'EOF\n' +
+    '```\n' +
+    '跑不了这些命令，就在回复最后放代码块，一件事一块，块里第一行写命令的词，比如 `iterate add`，下面写内容。',
+
+
+  'work.rules': '每件活都要遵守的（人定的）',
+  'work.how':
+    '{rules}工作目录是项目的一份副本，归你用，在分支 {branch} 上，从最新的 {main} 开始。\n' +
+    '- 动手前先亲自确认问题还在。不在了，或者这件不该做，就什么都别改，按下面的写法交「不用改」。\n' +
+    '- 问题还在，但你做不了（缺权限、缺环境、要人先定），就不要提交，在回复里写明卡在哪、试过什么。这不算「不用改」。\n' +
+    '- 只做这一件，不顺手改别的。\n' +
+    '- 可以让你自带的子代理改代码：先分好文件，两个不改同一个；最多同时 3 个；只有你自己提交；全部改完再统一构建、测试；已经结束的不要再叫醒。\n' +
+    '- 自己先跑过、看过再交。\n' +
+    '- 用 git 提交，不留没提交的改动。提交就是交活；这里没有远端，不用推送。\n' +
+    '- 不用 `git stash`，别的副本也在用它。要和旧代码对比，就另拉一个临时的 worktree，用完删掉。\n' +
+    '- 交活前关掉自己启动的服务和浏览器。端口被占就换一个，不要去结束不是自己启动的进程。\n\n' +
+    '不用改：\n' +
+    '```\n' +
+    "fleetherd iterate unneeded - <<'EOF'\n" +
+    '为什么不用改：查了什么，看到什么\n' +
+    'EOF\n' +
+    '```\n' +
+    '有了提交就不能再交这个。跑不了这个命令，就在回复最后放一个代码块，块里第一行写 `iterate unneeded`，下面写原因。',
+  'work.commit': '没有看到新的提交。做完了就提交；不用改，或者不该做，就不要提交，用 `fleetherd iterate unneeded` 交上来，写明原因。做不了，就不要提交，在回复里写明卡在哪、试过什么。',
+
+  'check.more':
+    '# 还有两条\n' +
+    '- 不开子代理，从头到尾自己验。\n' +
+    '- 「小毛病」一栏，每行写一条：在哪、是什么，没看过这次改动的人也能看懂。它们会自动记进清单，做不做由挑活的来定，所以不要为了它们退回。判 redo 时，去改的人看不到这一栏，必须改的写进「理由」。没写更新日志和版本号的不用记，发版时才写。',
+  'check.rules': '每次验收都要做的（人定的）',
+
+  'jobs.doing': '正在做',
+  'jobs.waiting': '做好了，等人收',
+  'jobs.queued': '排队的，按先后',
+  'jobs.rough': '待补全',
+  'jobs.candidate': '候选：验收时顺带发现的小毛病',
+  'jobs.empty': '（清单是空的）',
+  'jobs.hint': '时间按 {tz}。`fleetherd iterate jobs{id} {n}` 看第 {n} 条的全部',
+  'jobs.line': '#{n} {title}（{facts}）',
+  'jobs.sep': '；',
+  'jobs.comma': '、',
+  'jobs.quote': '「{text}」',
+  'jobs.beginning': '{quote}（只有开头，用 `fleetherd iterate jobs {n}` 看全文）',
+  'jobs.by': '{who}',
+  'jobs.who.person': '人加的',
+  'jobs.who.main': '主 agent 挑的',
+  'jobs.who.routine': '例行',
+  'jobs.who.schedule': '定时任务送来的',
+  'jobs.who.check': '验收时发现的',
+  'jobs.foundIn': '验收第 {n} 件「{title}」时发现的',
+  'jobs.touches': '会改 {files}',
+  'jobs.changed': '改了 {files}',
+  'jobs.more': '{files} 等，另有 {n} 个',
+  'jobs.wait.none': '下一件就是它',
+  'jobs.wait.line': '等轮到它',
+  'jobs.wait.time': '{at} 以后做',
+  'jobs.wait.entry': '等 #{n}，会改同一处',
+  'jobs.wait.quota': '等额度，到 {at}',
+  'jobs.wait.quotaOpen': '等额度',
+  'jobs.wait.paused': '迭代已暂停',
+  'jobs.wait.draft': '开始以后再做',
+  'jobs.wait.rest': '连着几件没成果，歇到 {at}',
+  'jobs.wait.restOpen': '连着几件没成果，先歇着',
+  'jobs.shelf.accepted': '人收了，正在合并',
+  'jobs.shelf.blocked': '没能进 {main}：{why}',
+  'jobs.shelf.rework': '人收了，要先再改一次',
+  'jobs.state.doing': '正在做',
+  'jobs.state.waiting': '做好了，等人收',
+  'jobs.state.queued': '排队',
+  'jobs.state.rough': '待补全',
+  'jobs.state.candidate': '候选，还没定做不做',
+  'jobs.state': '状态：{state}',
+  'jobs.from': '来源：{who}',
+  'jobs.at': '进清单：{at}（{tz}）',
+  'jobs.notBefore': '最早：{at}（{tz}）',
+  'jobs.willChange': '会改哪里：{files}',
+  'jobs.didChange': '改了：{files}',
+  'jobs.words': '原话',
+
   'refuse.notHere': '这个会话不属于任何迭代；要看哪一个就带上它的 id，`fleetherd iterate list` 列出所有迭代',
   'refuse.role.next': 'next、ask、none 只由迭代的主 agent 交',
   'refuse.role.verdict': '判定只由验收的 agent 交',
-  'refuse.role.worker': '用 git 提交就是交活，不用跑别的命令',
+  'refuse.role.worker': '用 git 提交就是交活；不用改的，用 `fleetherd iterate unneeded` 交上来，写明原因。别的命令都用不着你跑',
   'refuse.draft': '迭代还没开始；用 `fleetherd iterate ask` 交方向页，整页写在 `direction:` 后面',
   'refuse.role.page': '现状页由主 agent 写',
   'refuse.role.reader': '现状页和记录不给干活的 agent 看：上面可能写着只给验收看的东西。干活要用的都在发给它的消息里',
   'refuse.page.empty': '没保存：没有内容；整页从标准输入给，或者写成最后一个参数',
   'refuse.page.long': '没保存：有 {length} 字，删到 {max} 字以内再交',
   'refuse.page.stale': '没保存。把下面的改动并进去，再交一次就行。',
-  'refuse.page.unseen': '你回复里的现状页没有保存。',
+  'refuse.page.unseen': '你回复里的那一页没有保存。',
   'refuse.page.failed': '没保存：{why}',
   'refuse.unnamed': '你的回复最后有一个代码块，但看不出是什么：写在开头那行 ``` 旁边的字没有传过来。把命令的词写成代码块里面的第一行，比如 `iterate {example}`。',
   'refuse.ended': '这个迭代已经结束',
-  'refuse.itemOpen': '第 {n} 件还在做，等它有结果再交下一件',
   'refuse.notAsked': '现在不需要交结果',
   'refuse.asksFull': '已经有 {count} 个问题在等人回答；挑不依赖它们的做，或者交 none',
   'refuse.noVerdictDue': '现在没有在验收的活，没有可以判的',
   'refuse.noEvidence': '判 pass 要有证据：把录屏、截图或命令输出放进 {evidenceDir}，再交一次',
-  'refuse.action': 'iterate 只认 next、ask、none、verdict、page，不认「{word}」',
+  'refuse.action': 'iterate 只认 next、none、decline、ask、page、add、move、pause、unneeded、verdict，不认「{word}」',
+  'refuse.persons': '没有 `iterate {word}` 这个命令：开始、继续、收下、不收、改设置、改方向、清空对话、结束、删除，只有人能做，在迭代的网页上点',
+  'refuse.paused': '已经是暂停的；只有人能让它继续，在网页上点',
   'refuse.verdictWord': '判定只有 pass、redo、drop，没有「{word}」',
   'refuse.empty': '没有内容；从标准输入给，或者写成最后一个参数',
   'refuse.missing': '缺：{fields}。每一项另起一行，写成 `{example}: …`',
   'refuse.tooLong': '{field} 有 {length} 字，最多 {max} 字',
+  'refuse.number': '「{word}」不是条目的编号；`fleetherd iterate jobs` 列出所有条目',
+  'refuse.move': '要写哪一条、放到哪：`iterate move 12 first`、`iterate move 12 last`，或者 `iterate move 12 before 7`',
+  'refuse.declineWhy': '第一行写是什么事，下面写为什么不做；清单里已经有的就写编号：`iterate decline 12`',
+  'refuse.touches': '会改哪里：「{path}」不是项目里的文件或目录。从项目根目录写起，比如 src/a.ts、src/core/；说不准就不写这一项',
+  'refuse.block': '第 {i} 块（共 {count} 块，`iterate {command}`，「{text}」）没有收：{why}',
+  'refuse.shown': '只当是写给人看的。要照做的，得放在回复最末尾，用 ```iterate 开头、写完合上，后面不能再有别的',
+  'refuse.blockEmpty': '第 {i} 块（共 {count} 块，`iterate {command}`）没有收：{why}',
+  'refuse.left': '第 {i} 块（共 {count} 块）里，命令写完以后还有几句，没有收：「{text}」',
+  'refuse.pageApart': '这一页要单独放一个代码块',
+  'refuse.inText': '第 {i} 块（共 {count} 块）里有一行「{text}」，算进它所在的正文了。要是另一条命令，就单独放一块再交；不是就不用管',
+  'refuse.beside': '#{n} 旁边的「{text}」不在哪一项里。写进 `what:` 里再交',
+  'refuse.role.list': '清单只由迭代的主 agent 改',
+  'refuse.role.jobs': '清单不给干活的 agent 看：上面有每一件怎么验。干活要用的都在发给它的消息里',
+  'refuse.role.unneeded': '「不用改」只由干活的 agent 交',
+  'refuse.noJobDue': '这里现在没有在做的活，没什么可以交「不用改」的',
+  'refuse.unneededCommit': '已经有新的提交，这就算做完交活了。要是其实不用改，先把提交撤掉',
+  'refuse.seat.chat': '`iterate {word}` 只在主话题里用，就是人跟你说话的地方',
+  'refuse.seat.pick': '`iterate {word}` 是挑活的对话用的；在这里用 `iterate add` 把活加进清单',
+  'refuse.entry.gone': '清单里没有第 {n} 条；`fleetherd iterate jobs` 看现在的清单',
+  'refuse.entry.doing': '第 {n} 条正在做，现在动不了',
+  'refuse.entry.waiting': '第 {n} 条做好了在等人收，现在动不了',
+  'refuse.entry.queued': '第 {n} 条已经写全了；补别的，或者不写编号，当成新的一件',
+  'refuse.entry.person': '第 {n} 条是人加的，只有人能划掉。觉得不该做，就用 `iterate ask` 告诉人原因',
+  'refuse.entry.timed': '第 {n} 条不是 agent 加的，只有人能划掉。觉得不该做，就用 `iterate ask` 告诉人原因',
 
-  'took.next': '收下了，作为本轮的活；可以结束了',
   'took.ask': '问题已经转给人；接着做不依赖它的',
   'took.direction': '建议的方向页已经转给人',
   'took.draft': '草稿已经放上去，人改完会点开始',
@@ -627,9 +938,16 @@ const zhCN: DictOf<typeof en> = {
   'took.verdict': '收到对 {commit} 的判定；可以结束了',
   'took.page': '已保存，{length} / {max} 字',
   'took.evidenceLeft': '没有收作证据，太多或太大：{files}',
+  'took.queued': '第 {n} 条排上队了',
+  'took.rough': '第 {n} 条记进清单了，下次挑活时补全再做',
+  'took.crossed': '第 {n} 条划掉了',
+  'took.declined': '记下了，是第 {n} 条，不做；以后不用再查',
+  'took.move': '第 {n} 条挪好了',
+  'took.pause': '已暂停，手上的会做完。只有人能让它继续，在网页上点',
+  'took.unneeded': '第 {n} 件不用改，记下了；可以结束了',
 
   'show.withheld': '方向页和现状页不给干活的 agent 看：上面可能写着只给验收看的东西。',
-  'page.head': '「{name}」的现状页，{length} / {max} 字',
+  'page.head': '「{name}」的几句判断，{length} / {max} 字',
   'page.last': '现在读不到这一页：{why}。这是 {at} 最后一次读到的内容：',
   'records.more': '还有 {count} 件更早的没列出来，用 `fleetherd iterate records{id} --all` 看全部',
   'records.missing': '没有 {key} 的记录；`fleetherd iterate records{id} --all` 列出全部',
@@ -654,7 +972,7 @@ const zhCN: DictOf<typeof en> = {
   'used.byRole': '按角色：',
   'used.byStep': '按步：',
   'used.pick': '挑活',
-  'used.other': '不属于哪一件的（告诉结果、写现状页、陪人聊天）',
+  'used.other': '不属于哪一件的（起草方向页、陪人聊天）',
   'used.atLeast': '至少 {n}',
   'used.agents': 'agent {n} 个',
   'used.noNewAgent': '没有新开 agent',
@@ -671,6 +989,9 @@ const zhCN: DictOf<typeof en> = {
   'outcome.skipped': '人叫停了这件',
   'outcome.conflict': '和 {main} 上的新改动撞了，没能解开，已经扔掉',
   'outcome.trouble': '没做成，是机器或 agent 出了问题',
+  'outcome.unneeded': '不用改',
+  'outcome.declined': '不做',
+  'outcome.picked': '一次挑了几件',
   'outcome.none': '没找到值得做的',
 
   'word.answer': '（回答「{about}」）{text}',
@@ -683,19 +1004,22 @@ const zhCN: DictOf<typeof en> = {
   'word.where.reviewer': '验收',
 
   'header.draft': '**迭代 · 起草方向页**',
-  'header.opening': '**迭代 · 第 {round} 轮**',
-  'header.busy': '**迭代 · 接着来**',
-  'header.result': '**迭代 · 第 {n} 件的结果**',
+  'header.brief': '**迭代 · 附在你这句话前面，给主 agent 看的**',
   'header.page': '**迭代 · 现状页**',
   'header.nudge': '**迭代 · 提醒**',
   'header.work': '**迭代 · 第 {n} 件**',
   'header.check': '**迭代 · 验收第 {n} 件**',
+  'header.pick': '**迭代 · 挑活 第 {n} 次**',
   'say.ask': '**要你定**\n\n{question}',
   'say.draft': '**方向页起草好了**\n\n最拿不准的：{question}\n\n到迭代页面改好，再点「开始」。也可以在这里回答。',
   'say.direction': '**建议修改方向页**\n\n{question}\n\n到迭代页面看改动，再决定同不同意。',
   'say.paused': '**迭代已暂停**：{why}。{note}',
+  'say.took': '**上面回复里说的，已经照做**\n{list}',
+  'say.notTaken': '**上面回复里说的，这些没有照做**\n{list}',
+  'say.cleared': '**这段对话已清空。** 你接下来说的第一句，会连同清单、方向和你最近说的话一起给主 agent。',
   'say.draftFailed': '**方向页没能起草出来**：{note}\n\n可以在迭代页面自己写，也可以在这里发 `/clear` 让它再试一次。',
   'pause.person': '你按了暂停',
+  'pause.main': '主 agent 在这个话题里暂停的',
   'pause.stopped': '有一轮被停掉了',
   'pause.shelf': '有 {count} 件做好了在等你收，少于这个数就接着跑',
   'pause.errors': '连续 {count} 件因为机器或 agent 出问题没做成',
@@ -706,6 +1030,7 @@ const zhCN: DictOf<typeof en> = {
   'topic.main': '迭代 · {name}',
   'topic.worker': '第 {n} 件 {title}',
   'topic.reviewer': '验收第 {n} 件',
+  'topic.pick': '挑活 第 {n} 次',
   'role.main': '主 agent',
   'role.worker': '干活',
   'role.reviewer': '验收',
@@ -738,6 +1063,10 @@ const zhCN: DictOf<typeof en> = {
   'err.stale': '你打开之后这里已经改过了',
   'err.notWaiting': '第 {n} 件已经不在等你了',
   'err.status': '现在不能这样做',
+  'err.entry.gone': '第 {n} 件已经不在清单里了',
+  'err.entry.doing': '第 {n} 件已经开始做了',
+  'err.entry.waiting': '第 {n} 件已经做好了',
+  'err.cleared': '对话已经清空，但设置没能用到新对话上：{why}',
   'err.reason': '写一下原因：主 agent 要照着它来',
 
   'job.head': '**第 {n} 件 {title}**',
@@ -773,9 +1102,11 @@ const zhCN: DictOf<typeof en> = {
   'job.was.empty': '没做成，没有改出东西：{why}',
   'job.was.conflict': '没做成：和 {main} 上的新改动撞了太多次',
   'job.was.trouble': '没做成，机器或 agent 出了问题：{why}',
+  'job.was.unneeded': '不用改：{why}',
+  'job.was.declined': '不做：{why}',
   'job.over': '第 {n} 件已经不在做了，这里没有 agent。',
   'job.overOld': '这个话题已经不用了，这里没有 agent。',
-  'job.overWords': '你说的话已经转给主 agent，它下一轮会看到。想现在就跟它说，到[主话题]({link})里说。',
+  'job.overWords': '你说的话已经转给主 agent，下次挑活时会看到。想现在就跟它说，到[主话题]({link})里说。',
   'job.overCommand': '主 agent 在[主话题]({link})里。',
 
   'card.title': '**今日成果 · {day}**',

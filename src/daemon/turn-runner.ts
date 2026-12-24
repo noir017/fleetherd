@@ -55,6 +55,7 @@ import {
   RECONNECT_SENDER,
   SCHEDULED_SENDER,
   UPDATE_SENDER,
+  type Introduction,
   type PersonWords,
 } from './turn-senders.js';
 
@@ -355,6 +356,8 @@ export interface TurnRunnerDeps {
    * opened it, with the turn's outcome (daemon/delegation.ts).
    */
   recordPersonWords?(id: ConversationId, words: PersonWords): void;
+  /** What goes to the agent in place of a person's words there, which are `says` (ConversationHooks.introduce). */
+  introduce?(id: ConversationId, says: string): Introduction | undefined;
   /**
    * The messages a failed start left for this conversation (FailedInputs.take): sent in front of this
    * turn's own, because the agent never received them. Handed over once; empty when there are none.
@@ -833,6 +836,7 @@ export class TurnRunner {
     const agent = this.agents.getOrCreate(conversationId, agentId);
     this.installSessionSinks(agent, conversationId);
     const { prompt, images, files } = await this.buildPrompt(batch, platform, agentId);
+    const before = this.introductionTo(conversationId, batch, prompt);
     // Open the turn only now, immediately before the first row that names it: everything above
     // can throw (spawning an agent, building a prompt), and a turn opened before it would be left
     // running until the next start. A failure HERE leaves turnId undefined, and every later row
@@ -860,6 +864,7 @@ export class TurnRunner {
       onRefused: (message) => {
         refused = message;
       },
+      ...(before ? { onPrompted: before.went } : {}),
     };
     const ref = render.ref;
     // The library keeps the prompt WITHOUT the inlined attachment text — the file names, not
@@ -905,7 +910,7 @@ export class TurnRunner {
         this.asking.set(conversationId, { batch, agent });
         await agent.runTurn(
           {
-            prompt: isReconnect ? '' : prompt,
+            prompt: isReconnect ? '' : (before?.prompt ?? prompt),
             ...(isReconnect ? { reconnect: true } : { promptId: promptIdOf(batch) }),
             ...(!isReconnect && images.length > 0 ? { images } : {}),
             ...(!isReconnect && files.length > 0 ? { files } : {}),
@@ -942,6 +947,7 @@ export class TurnRunner {
         end = doneEnd(finalText(ref), refused);
       }
     } catch (err) {
+      if (promptUndelivered(err)) before?.lost();
       end = await this.turnFailed(conversationId, err, {
         render,
         platform,
@@ -1173,6 +1179,17 @@ export class TurnRunner {
     }
   }
 
+  /** Before what a person wrote, and never before a command: an agent runs one only as the first thing in a prompt. */
+  private introductionTo(conversationId: ConversationId, batch: readonly InboundMessage[], prompt: string): Introduction | undefined {
+    if (looksLikeCommand(prompt) || batch.every((m) => GATEWAY_SENDERS.has(m.conversation.user))) return undefined;
+    try {
+      return this.deps.introduce?.(conversationId, prompt);
+    } catch (e) {
+      console.error(`[turn] ${conversationId}: what goes before the person's words could not be made:`, e instanceof Error ? e.message : e);
+      return undefined;
+    }
+  }
+
   /** recordPersonWords for the person's messages in `batch`, if it has any; likewise never fatal. */
   private reportPersonWords(conversationId: ConversationId, batch: InboundMessage[], turn: number | undefined): void {
     const theirs = batch.filter((m) => !GATEWAY_SENDERS.has(m.conversation.user));
@@ -1229,8 +1246,9 @@ export class TurnRunner {
     if (!fromThisLane) return 'refused';
     const { prompt, images, files } = await this.buildPrompt(batch, this.adapterFor(turn.platformId), this.deps.agentIdOf(conversationId));
     if (this.running.get(conversationId) !== turn) return 'refused';
+    const before = this.introductionTo(conversationId, batch, prompt);
     const outcome = await turn.agent.steer({
-      prompt,
+      prompt: before?.prompt ?? prompt,
       ...(images.length > 0 ? { images } : {}),
       ...(files.length > 0 ? { files } : {}),
     });
@@ -1243,6 +1261,7 @@ export class TurnRunner {
     // prompt under the old turn would leave that turn holding a question it never answered, and
     // `--turn done` would then offer it as a finished turn.
     if (outcome !== 'refused') {
+      before?.went();
       // Part of what this turn was asked, for a Retry of it (RunningTurn.input). A `detached` one
       // started a turn of the harness's own, and is not this turn's to send again.
       if (outcome === 'joined') turn.input.push(...batch);

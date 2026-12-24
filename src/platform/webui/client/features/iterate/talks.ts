@@ -4,16 +4,16 @@ import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { t as tr } from '../../i18n/index.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 
-/** The conversations jobs were done and checked in, wherever each can be read now. */
+/** The conversations jobs were picked, done and checked in, wherever each can be read now. */
 export interface JobTalks {
   /** Undefined where there is nothing to open: the topic was deleted and the gateway keeps no history. */
   where(topic: string): 'topic' | 'history' | undefined;
   open(topic: string, title: string): void;
 }
 
-/** A job's two conversations, as small links; nothing for a job from before each had topics of its own. */
+/** A job's conversations, as small links; nothing for a job from before each had topics of its own. */
 export function renderTalks(talks: JobTalks, topics: JobTopics | undefined, job: { readonly n: number | string; readonly title: string }): TemplateResult | typeof nothing {
-  const links = (['worker', 'reviewer'] as const).flatMap((role) => {
+  const links = (['pick', 'worker', 'reviewer'] as const).flatMap((role) => {
     const id = topics?.[role];
     const where = id && talks.where(id);
     if (!where) return [];

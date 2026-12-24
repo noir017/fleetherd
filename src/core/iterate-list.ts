@@ -1,0 +1,170 @@
+import { projectPath } from './project-path.js';
+
+/**
+ * The list of an iteration's jobs that are not over: in what order they are handed out, what each
+ * waits for, and who may change it. Pure rules over the entries; iterate.ts keeps them.
+ */
+
+/** Queued jobs the picking agent keeps in stock. */
+export const STOCK = 3;
+
+export type EntryState =
+  /** A small thing a check came across. */
+  | 'candidate'
+  /** A sentence, or what a scheduled task brought: to be written out before it can be done. */
+  | 'rough'
+  | 'queued'
+  | 'doing'
+  /** Finished: `shelf` on the entry says how it stands. */
+  | 'waiting';
+
+export type EntrySource = 'person' | 'main' | 'routine' | 'schedule' | 'check';
+
+export interface EntryBase {
+  /** Its number, from when it came on the list to its record. */
+  n: number;
+  title: string;
+  state: EntryState;
+  source: EntrySource;
+  /** When it came on the list. */
+  at: number;
+  /** What the person wrote, or a scheduled task or a check sent, word for word: kept when it is written out. */
+  words?: string;
+  /** What it will change: files, and directories with a `/` at the end, from the project's root. */
+  touches?: string[];
+  notBefore?: number;
+  /** The person moved it. */
+  placed?: true;
+}
+
+const comeDue = (e: EntryBase, now: number): boolean => e.notBefore !== undefined && e.notBefore <= now;
+
+/**
+ * The order jobs are handed out in: what has come due, the person's, what agents added. `entries` is the
+ * order the person sees, with what is new at its end. One they moved stays behind everything it stood
+ * behind; what is added later still goes where it belongs, and what comes due ahead of all.
+ */
+export function inOrder(entries: readonly EntryBase[], now: number): EntryBase[] {
+  const due = entries.filter((e) => !e.placed && comeDue(e, now)).sort((a, b) => a.notBefore! - b.notBefore!);
+  const rest = entries.filter((e) => !due.includes(e));
+  const out = [true, false].flatMap((persons) => rest.filter((e) => !e.placed && (e.source === 'person') === persons));
+  rest.forEach((e, i) => {
+    if (e.placed) out.splice(Math.max(-1, ...rest.slice(0, i).map((before) => out.indexOf(before))) + 1, 0, e);
+  });
+  return [...due, ...out];
+}
+
+/** The project's own directory of documentation, and what is in it. One of that name elsewhere, or of a site, holds code as often as not. */
+const DOCS = /^(?:docs?|documentation)(?:\/|$)/i;
+
+interface Place {
+  at: string;
+  doc: boolean;
+}
+
+/**
+ * Whether two jobs change the same place: one file, or a directory that holds the other's. Case is let go,
+ * since these are an agent's estimate: a needless wait costs less than a collision. Documentation is no
+ * clash, and neither is saying nothing. What two places share is the inner one of them, so a file in `docs/`
+ * that is no documentation still clashes with `docs/`.
+ */
+export function overlaps(a: readonly string[] | undefined, b: readonly string[] | undefined, isDoc: (f: string) => boolean): boolean {
+  const places = (files: readonly string[] = []): Place[] =>
+    files.flatMap((f) => {
+      const at = projectPath(f);
+      return at ? [{ at: at.toLowerCase(), doc: isDoc(at) || (f.trim().endsWith('/') && DOCS.test(at) && isDoc(`${at}/x.md`)) }] : [];
+    });
+  const others = places(b);
+  return places(a).some((x) => others.some((y) => (x.at === y.at ? !x.doc && !y.doc : x.at.startsWith(`${y.at}/`) ? !x.doc : y.at.startsWith(`${x.at}/`) && !y.doc)));
+}
+
+/** What a queued job waits for. Worked out each time, never stored. */
+export type EntryWait =
+  /** Its turn. */
+  | { why: 'line' }
+  | { why: 'time'; until: number }
+  /** That one to be over, or taken: it changes the same place. */
+  | { why: 'entry'; n: number }
+  | { why: 'quota'; until?: number }
+  /** An agent added it, and the loop takes its time after jobs that came to nothing. */
+  | { why: 'rest'; until?: number }
+  | { why: 'paused' }
+  /** The person has not started the iteration. */
+  | { why: 'draft' };
+
+/** An agent put it on the list. */
+export const byAgent = (e: Pick<EntryBase, 'source'>): boolean => e.source === 'main' || e.source === 'check';
+
+/** What says which job can be handed out. */
+export interface HandOutFacts {
+  now: number;
+  isDoc: (f: string) => boolean;
+  /** Until then nothing is that an agent added. */
+  slowUntil?: number;
+}
+
+/** … and what the others wait for. */
+export interface WaitFacts extends HandOutFacts {
+  /** A line has nothing to do. */
+  free: boolean;
+  paused: boolean;
+  draft?: boolean;
+  /** The iteration has ended: nothing on its list waits for anything. */
+  over?: boolean;
+  quotaUntil?: number;
+}
+
+const rests = (e: EntryBase, { slowUntil, now }: HandOutFacts): boolean => slowUntil !== undefined && slowUntil > now && byAgent(e);
+
+/** What the project may differ by because of a job that is begun: what it set out to change, and what it did. */
+function placesOf(e: EntryBase): readonly string[] {
+  const { files = [], touches = [] } = e as EntryBase & { files?: readonly string[] };
+  if (e.state === 'waiting') return files;
+  return e.state === 'doing' ? [...touches, ...files] : [];
+}
+
+/** What holds this one whatever the others do. */
+function heldBy(entry: EntryBase, all: readonly EntryBase[], now: number, isDoc: (f: string) => boolean): EntryWait | undefined {
+  if (entry.notBefore !== undefined && entry.notBefore > now) return { why: 'time', until: entry.notBefore };
+  const other = all.find((e) => e.n !== entry.n && overlaps(entry.touches, placesOf(e), isDoc));
+  return other && { why: 'entry', n: other.n };
+}
+
+/** Its own reasons come first: they still hold once the iteration goes on. */
+export function waitOf(entry: EntryBase, all: readonly EntryBase[], facts: WaitFacts): EntryWait | undefined {
+  if (entry.state !== 'queued' || facts.over) return undefined;
+  const held = heldBy(entry, all, facts.now, facts.isDoc);
+  if (held) return held;
+  if (facts.draft) return { why: 'draft' };
+  if (facts.paused) return { why: 'paused' };
+  if (rests(entry, facts)) return { why: 'rest', until: facts.slowUntil };
+  if (facts.quotaUntil !== undefined && facts.quotaUntil > facts.now) return { why: 'quota', until: facts.quotaUntil };
+  return facts.free && nextUp(all, facts)?.n === entry.n ? undefined : { why: 'line' };
+}
+
+/** The job to hand out next, if there is one that can be. */
+export function nextUp(entries: readonly EntryBase[], facts: HandOutFacts): EntryBase | undefined {
+  return inOrder(entries, facts.now).find((e) => e.state === 'queued' && !rests(e, facts) && !heldBy(e, entries, facts.now, facts.isDoc));
+}
+
+/**
+ * Who may do what to the list (security invariant 6): `person` is the page, `chat` the main agent in its
+ * own topic, `pick` the agent picking. An agent crosses off only what an agent added.
+ */
+export function mayDo(who: 'person' | 'chat' | 'pick', act: 'add' | 'move' | 'cross' | 'pause', entry?: Pick<EntryBase, 'source' | 'state'>): boolean {
+  const begun = entry?.state === 'doing' || entry?.state === 'waiting';
+  switch (act) {
+    case 'add':
+      return true;
+    case 'pause':
+      return who !== 'pick';
+    case 'move':
+      return who !== 'pick' && !begun;
+    case 'cross':
+      return entry !== undefined && !begun && (who === 'person' || byAgent(entry));
+    default: {
+      const _exhaustive: never = act;
+      throw new Error(`unknown act: ${String(_exhaustive)}`);
+    }
+  }
+}

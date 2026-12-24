@@ -1702,8 +1702,7 @@ class AcpSession implements AgentSession {
           this.promptedYet = true;
           this.endIfStoppedWhileStarting();
           const session = this.active!;
-          this.notYetPrompted = false;
-          driver.send(session, next.blocks);
+          this.sendPrompt(driver, session, next.blocks, handlers);
           this.turnStopped = stopWatch.stopped;
           if (this.stopOnTakeover) {
             this.stopOnTakeover = false;
@@ -1762,6 +1761,12 @@ class AcpSession implements AgentSession {
       this.cleanupTurnState(closePromptWindow);
       this.quota.turnEnded(this.cwd);
     }
+  }
+
+  private sendPrompt(driver: TurnPromptDriver, session: ActiveSession, blocks: ContentBlock[], handlers: AgentStreamHandlers): void {
+    this.notYetPrompted = false;
+    driver.send(session, blocks);
+    handlers.onPrompted?.();
   }
 
   /** Before the turn reads as over, so that whoever acts on its end has the numbers. */

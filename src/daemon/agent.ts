@@ -179,6 +179,8 @@ export interface AgentStreamHandlers {
   onCompaction?(compaction: ContextCompaction): void;
   /** Main agent's last text message anchor for rewind / truncated fork, emitted at turn end. */
   onTurnAnchor?(anchor: TurnAnchor): void;
+  /** The prompt is with the agent: from here on a restart does not send it again (`turnNotStarted`). More than once when it had to be sent anew. */
+  onPrompted?(): void;
   /**
    * The turn ended on a refusal that explained itself (ACP `stopReason: "refusal"` after visible
    * output — see session-failure.ts): not a failure in the chat, but not an answer either. What

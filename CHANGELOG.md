@@ -5,6 +5,70 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An iteration's page is one list now: what needs you, what is being done, what comes next and what is done.** It had
+  five pages, and to follow one job you went from Results to Status to Records. **Jobs** has all of it from top to
+  bottom, under a line with where it stands, how many were done today and what it used. You can add a job in one sentence,
+  drag what is lined up into another order (with the keys too; on a phone there are **Earlier** and **Later**), cross one
+  off with a reason, and search all that is done. Every row opens on all there is of that job. What you have open, typed or
+  half dragged stays as it is while the iteration goes on, and two windows can work on the list at once. **Direction** has
+  what was the status page below it, as **A few judgements**, with room for 1,500 characters. Links and layouts from
+  before open the right place.
+- **An iteration's worker first makes sure the problem is still there**, and may have sub-agents of its own change
+  code: three at a time, no two in one file, and only the worker commits. The reviewer starts none and does all of the
+  check itself. What the reviewer goes by in judging a job is word for word what it was.
+- **An iteration's rows in the topic list say which agent is at work.** Every other topic has its agent in front of the
+  second line; an iteration's had only the job and its step, so nobody could see who was on it, least of all on a phone.
+  Now the iteration's row and the job's have the agent that does the job, and the one that checks it while that goes on.
+  While none is at work, during a merge, a wait or a pause, each row has its own.
+- **An iteration picks several jobs at a time, in a topic of its own, and does them one after another without asking
+  in between.** The main agent used to pick one, wait for its result for an hour or so, write up its page and begin
+  again, all in the topic where you talk with it. Now it is woken once, in a new topic called *Picking, round 5*,
+  keeps three jobs queued and is done; the gateway hands them out, yours first. Others are picked while one is being
+  done. The main topic has the cards of the jobs and your talk, and nothing of the work is sent into it any more.
+- **An iteration's main topic is for talking with the main agent, and nothing else goes on there.** It was cleared every
+  round and whenever it got long, after a turn to write up its page, and new jobs waited until you had been
+  quiet for half an hour. Now the work never writes into it and never waits for you: jobs are picked and handed out while
+  you talk. Only you clear it, at once and with no turn before that; what you say next goes to the main agent with the
+  list, the direction and what you said lately, which you see folded under your words. **Clear the main agent's
+  conversation…** asks first, and is there while the iteration is paused too.
+- **A worker that finds nothing to change says so, and that is the end of the job.** It had to end its turn without a
+  commit, was reminded twice, and the job was written down as failed. **Not needed** has the reason, and takes no check.
+- **What is looked into and not worth doing is written down as ruled out**, with the reason, so the next picking does not
+  look into it again.
+- **What the main agent found out is a page of 1,500 characters.** Which jobs come next, and how the last ones came
+  out, was copied there by hand each round; the list and the records have it now. The page as it was is kept beside
+  the state, as `<id>/page-before-list.md`, and the first picking puts the jobs that were noted on it on the list.
+- **An iteration's state is kept in another shape, and an older gateway does not read it.** That is the ground for
+  a list of jobs you can add to and put in order. Each iteration is taken over as the gateway starts, wherever it is:
+  drafting, in the middle of a job, waiting for you, paused or ended. A job goes on from where it was; what the main
+  agent was picking is picked again. The file as it was is kept beside the new one in `iterate/` in the gateway's
+  configuration directory, as `<id>.json.v2` (`.v1` for one from 3.114.0 or before). A gateway that is rolled back leaves the new
+  file alone and says so; to go on with the old one there, stop it and put that copy back as `<id>.json`. What has
+  happened since is not in it.
+
+### Added
+
+- **The main agent can change an iteration's list while you talk with it.** Tell it what you want done and it is on the list
+  (`iterate add`), in the order you want (`move`); it can cross off what an agent added (`decline`) and pause. What you
+  added it cannot take away, and starting, going on, taking a job, the settings and deleting stay with you, on the page.
+  Until now what you said was only noted for the next round.
+- **A line over the message box says when going on in an iteration's main topic costs more**: over 80,000 tokens in it, and the
+  cache expired. **Clear…** is beside it. Only for agents that tell when their cache expires, which is Claude.
+- **`fleetherd iterate jobs` prints an iteration's list**, and `iterate jobs 12` all of one that is not over yet.
+- **The record of a job has the files it changed**, for as long as the record is kept: open one that is done to see them.
+  A job you added has the sentence you wrote as well, beside what was made of it, and the search finds it by that.
+- **What every job has to keep to, and what every check has to do**, are two boxes in an iteration's settings. The
+  first is given to the worker with every job and the second to the reviewer with every check, word for word, also when a
+  job comes back and a new conversation begins, so nobody has to write it into each job.
+- **Small things a check comes across are kept.** They were a line at the end of a verdict, and gone with the job.
+  Each is a **candidate** on the iteration's list now, with the job it was found with, for you to cross off or for a later
+  pick to take up. The worker is not told of them when a job is sent back. The same one is not listed twice, and the
+  latest 50 are kept.
+- **Settings saved in two windows do not go over each other.** The second to save is told that they were changed, and
+  either takes them as they are or changes only what it had changed.
+
 ## [3.116.0] - 2026-12-24
 
 ### Added
@@ -58,6 +122,25 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- **The skill editor keeps what you have not saved.** Refresh, Pin, a click on the same skill in the list,
+  or a save you typed on during used to replace the text with what was read again. They now leave it alone,
+  and opening another file or New file asks first. A SKILL.md changed elsewhere is still refused when you
+  save.
+- **A `conversations.json` that cannot be read is kept, not written over.** The gateway renames it to
+  `conversations.json.damaged-<time>`, says in the log why it could not read it, and starts with the
+  conversations it could read. Before, it started empty without a word and the next message replaced the
+  file, so every topic began again with nothing to restore from. How to repair one:
+  docs/conversation-history.md.
+- **A `schedules.json` that cannot be read is kept, not written over.** The gateway renames it to
+  `schedules.json.damaged-<time>`, says in the log why it could not read it and which tasks were lost, and
+  starts with the tasks it could read. Before, it started with none, or without the ones it did not know,
+  and the next change replaced the file for good; a restart later the lost tasks' run logs were deleted as
+  well. They are now kept for as long as the copy is there. How to repair one: docs/scheduled-tasks.md.
+- **A permission level changed after a `/reload` holds at once in conversations already open.** Any
+  `/reload` cut open conversations off from later changes: an agent tightened to `ask` went on being
+  approved without asking, though the settings page said `ask`, and one loosened to `full` went on asking. A
+  level edited in config.yaml now applies on `/reload` the same way, the turn then running and conversations
+  left on their old definition included.
 - **A web address ends where the sentence goes on.** In `https://example.com/a，thanks` the link took in
   the comma and the words after it, and likewise a closing quote or bracket such as `”`, `」` or `）`, so it
   opened, and would now copy, an address that does not exist.

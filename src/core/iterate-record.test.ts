@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { messageFor, newIteration, recordsText, recordText, reduce, type HandIn, type IterateEvent, type IterateRecord, type Iteration, type MergeResult, type MessageContext } from './iterate.js';
+import { newIteration, shelfOf, type TakenHandIn as HandIn, type IterateRecord, type Iteration } from './iterate.js';
+import { messageFor, recordsText, recordText, type MessageContext } from './iterate-messages.js';
+import { pickContext, pickMessage } from './iterate-pick.js';
+import { reduce, type IterateEvent, type MergeResult } from './iterate-reduce.js';
+import type { OlderIteration } from './iterate-older.js';
+import { asVersion2 } from './iterate.test-helpers.js';
 
 const T0 = Date.UTC(2026, 0, 5, 8, 0, 0);
 const MIN = 60_000;
@@ -23,7 +28,11 @@ class Job {
   private head = 0;
   constructor(hand: HandIn = NEXT) {
     this.it = newIteration({ id: 'abc123', name: 'app', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/h', platform: 'web', direction: 'Better.' }, this.now);
-    this.send({ type: 'start' }, { type: 'sent', gen: 2 }, { type: 'handIn', hand }, { type: 'ended', role: 'main', end: DONE });
+    this.send({ type: 'start' }, { type: 'sent', gen: 2 }, { type: 'handIn', hand }, { type: 'ended', role: 'pick', end: DONE }, { type: 'begin', n: 1 });
+  }
+  /** The state with the job under way and the shelf by name. */
+  get flat(): OlderIteration {
+    return asVersion2(this.it);
   }
   send(...events: IterateEvent[]): this {
     for (const ev of events) {
@@ -38,8 +47,8 @@ class Job {
     return this;
   }
   asked(): this {
-    if (this.it.phase === 'prepare') this.send({ type: 'prepared', gen: this.it.gen, base: 'b' });
-    return this.send({ type: 'sent', gen: this.it.gen });
+    if (this.flat.phase === 'prepare') this.send({ type: 'prepared', gen: this.flat.gen, base: 'b' });
+    return this.send({ type: 'sent', gen: this.flat.gen });
   }
   works(min: number): this {
     return this.asked().after(min).send({ type: 'ended', role: 'worker', end: DONE, head: `c${++this.head}`, files: ['a.ts'] });
@@ -48,7 +57,7 @@ class Job {
     const evidence = [{ file: '1/1/a.txt', name: 'a.txt', size: 1 }];
     return this.asked()
       .after(min)
-      .send({ type: 'handIn', hand: { kind: 'verdict', verdict, reason }, evidence }, { type: 'ended', role: 'reviewer', end: DONE, head: this.it.item!.commit });
+      .send({ type: 'handIn', hand: { kind: 'verdict', verdict, reason }, evidence }, { type: 'ended', role: 'reviewer', end: DONE, head: this.flat.item!.commit });
   }
   /** `min` long, of the job on hand or of one the person took. */
   merges(min: number, result: MergeResult): this {
@@ -58,7 +67,7 @@ class Job {
     return this.send({ type: 'merging', ...this.which() });
   }
   private which(): { n: number; gen?: number } {
-    return this.it.item ? { n: this.it.item.n, gen: this.it.gen } : { n: 1 };
+    return this.flat.item ? { n: this.flat.item.n, gen: this.flat.gen } : { n: 1 };
   }
   get rec(): IterateRecord {
     return this.log.get('1')!;
@@ -124,17 +133,17 @@ describe('the record of a job', () => {
     expect(off(new Job().asked()).rec).toMatchObject({ outcome: 'skipped', note: 'not now', asked: ASKED });
   });
 
-  it('has a rework that never began from when the round took the job up, not from when it was put back', () => {
+  it('has a rework that never began from when a line took the job up, not from when it was put back', () => {
     const job = new Job().works(1).checks(1, 'pass', 'ok').merges(1, { kind: 'ready' }).send({ type: 'accept', n: 1 }).merges(1, { kind: 'conflict', main: 'm', files: ['a.ts'] });
-    for (let i = 0; i < 2 && !job.it.item; i++) job.after(10).send({ type: 'sent', gen: job.it.gen }, { type: 'ended', role: 'main', end: DONE, page: { text: `p${i}`, changed: true } }, { type: 'next', gen: job.it.gen + 1 });
-    expect([job.it.phase, job.it.item?.n]).toEqual(['prepare', 1]);
+    job.after(20).send({ type: 'begin', n: 1 });
+    expect([job.flat.phase, job.flat.item?.n]).toEqual(['prepare', 1]);
     const due = (job.now - T0) / MIN;
     expect(job.after(3).send({ type: 'skip' }).steps.slice(-2)).toEqual(['merge 3-4 conflict', `work ${due}-${due + 3} cut`]);
   });
 
   it('is put right when the push was through before the job was called off', () => {
     const job = new Job().works(2).checks(2, 'pass', 'ok').merging();
-    const { gen } = job.it;
+    const { gen } = job.flat;
     job.after(1).send({ type: 'skip' }, { type: 'merged', n: 1, gen, result: { kind: 'landed', sha: 'm1' } });
     expect(job.rec).toMatchObject({ outcome: 'landed', landed: 'm1' });
     expect(job.steps.at(-1)).toBe('merge 4-5');
@@ -161,18 +170,18 @@ describe('the record of a job', () => {
 
   it('goes on through a merge that is tried again, and one that no word of its start came for', () => {
     const job = new Job().works(1).checks(1, 'pass', 'ok').merging().after(1);
-    job.send({ type: 'trouble', gen: job.it.gen, note: 'disk full' }).after(1).merges(1, { kind: 'ready' });
+    job.send({ type: 'trouble', gen: job.flat.gen, note: 'disk full' }).after(1).merges(1, { kind: 'ready' });
     expect(job.steps.slice(2)).toEqual(['merge 2-5', 'wait 5-']);
     const other = new Job().works(1).checks(1, 'pass', 'ok');
-    expect(other.send({ type: 'merged', n: 1, gen: other.it.gen, result: { kind: 'ready' } }).steps.slice(2)).toEqual(['merge -2', 'wait 2-']);
+    expect(other.send({ type: 'merged', n: 1, gen: other.flat.gen, result: { kind: 'ready' } }).steps.slice(2)).toEqual(['merge -2', 'wait 2-']);
     // A word that comes late is about nothing that is on.
-    const { gen } = new Job().it;
-    expect(new Job().send({ type: 'merging', n: 1, gen }).it.item!.steps).toEqual([{ what: 'work' }]);
+    const { gen } = new Job().flat;
+    expect(new Job().send({ type: 'merging', n: 1, gen }).flat.item!.steps).toEqual([{ what: 'work' }]);
   });
 
   it('has the wait of a job that an older version put on the shelf', () => {
     const job = new Job().works(1).checks(1, 'pass', 'ok').merges(1, { kind: 'ready' });
-    const old = job.it.shelf[0]!;
+    const old = shelfOf(job.it)[0]!;
     old.steps = old.steps!.filter((s) => s.what === 'work' || s.what === 'check');
     expect(job.after(30).send({ type: 'accept', n: 1 }).merges(1, { kind: 'landed', sha: 'm1' }).steps).toEqual(['work 0-1', 'check 1-2', 'wait 3-33', 'merge 33-34']);
   });
@@ -203,9 +212,10 @@ describe('what the state keeps of it', () => {
     expect(job.it.recent[0]!.steps![0]).toEqual({ what: 'work', at: T0, end: T0 + MIN });
   });
 
-  it('leaves the messages to the agents as they were: the main agent is told a reason as far as it was before', () => {
+  it('is told to whoever picks next in one line, as far as that goes', () => {
     const job = new Job().works(1).checks(1, 'drop', LONG('nobody needs it'));
-    const told = messageFor(job.it, { role: 'main', kind: 'result' }, { locale: 'en', rules: [] } as unknown as MessageContext);
+    const told = pickMessage(pickContext(job.it, { locale: 'en', tz: 'UTC', facts: { now: job.now, free: true, paused: false, isDoc: () => false }, records: [...job.log.values()] }));
+    expect(told).toContain('- #1 Show the queue length in the header (did not pass the check, thrown away): Reason: nobody needs it.');
     expect(told).toContain('…');
     expect(told).not.toContain('End of');
     expect(job.rec.note).toBe(LONG('nobody needs it'));

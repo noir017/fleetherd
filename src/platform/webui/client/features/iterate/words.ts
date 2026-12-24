@@ -40,6 +40,8 @@ export function iterateHere(topic: IterateTopicLike | null | undefined, topics: 
   const mark = topic?.iterate;
   if (!row || !mark) return undefined;
   const { job: n, state } = mark;
+  // Where jobs are picked it is about that, whatever else goes on.
+  if (mark.role === 'pick' && !state) return { row: { ...row, name: topic.title || row.name, phase: 'choose', item: undefined, wait: undefined } };
   if (state === undefined && (n === undefined || n === row.item?.n)) return { row };
   // Its worker's topic is named after the job, its reviewer's only after the number. A job with no
   // state is taken to wait: besides the one under way, only those that do are kept in the list.
@@ -64,7 +66,7 @@ export function iterateNeeds(row: IteratePanelRow): boolean {
 
 /** It only waits for a time that a person can cut short (core/iterate.ts `go`): not for a quota, nor for the person to finish. */
 export function iterateCanGo(row: IteratePanelRow): boolean {
-  return row.status === 'running' && row.wait?.until !== undefined && (row.wait.why === 'retry' || row.phase === 'rest');
+  return row.status === 'running' && row.wait?.until !== undefined && row.wait.why !== 'quota' && (row.wait.why === 'retry' || row.phase === 'rest');
 }
 
 function iterateElapsed(ms: number): string {
@@ -74,9 +76,10 @@ function iterateElapsed(ms: number): string {
   return tr('iter.hours', { h: Math.floor(m / 60), m: m % 60 });
 }
 
-/** How long the job in hand has taken, but beside a time that is waited for, where it would read as part of that. */
+/** How long the job in hand, or the picking of one, has taken, but beside a time that is waited for, where it would read as part of that. */
 export function iterateFor(row: IteratePanelRow, now: number): string {
-  return row.status === 'running' && row.item && row.wait?.until === undefined ? iterateElapsed(now - row.item.since) : '';
+  const at = row.item ?? row.pick;
+  return row.status === 'running' && at && row.wait?.until === undefined ? iterateElapsed(now - at.since) : '';
 }
 
 export function iterateRole(role: Role | undefined): string {
@@ -89,12 +92,12 @@ const STEPS = {
   work: 'iter.step.work',
   check: 'iter.step.check',
   merge: 'iter.step.merge',
-  wrap: 'iter.step.wrap',
   rest: 'iter.step.rest',
 } as const satisfies Record<IteratePanelRow['phase'], MessageKey>;
 
 const PAUSES = {
   person: 'iter.pause.person',
+  main: 'iter.pause.main',
   stopped: 'iter.pause.stopped',
   shelf: 'iter.pause.shelf',
   errors: 'iter.pause.errors',
@@ -121,8 +124,10 @@ function waitText(row: IteratePanelRow, now: number): string | undefined {
   const { why, role, until } = row.wait ?? {};
   if (why === 'machine') return tr('iter.wait.machine');
   if (why === 'busy') return tr('iter.wait.busy', { who: iterateRole(role) });
-  const key = why && until !== undefined && until > now ? WAITS[why] : undefined;
-  return key && until !== undefined ? tr(key, { who: iterateRole(role), time: ageClock(until, new Date(now)) }) : undefined;
+  const time = until !== undefined && until > now ? ageClock(until, new Date(now)) : undefined;
+  if (why === 'entry') return time === undefined ? tr('iter.wait.entry') : tr('iter.wait.entryRest', { time });
+  const key = why && time !== undefined ? WAITS[why] : undefined;
+  return key && time !== undefined ? tr(key, { who: iterateRole(role), time }) : undefined;
 }
 
 /** The main agent is at the direction page, or about to be; `wait.why` is `draft` once nobody is. */

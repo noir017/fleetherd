@@ -189,7 +189,7 @@ describe('topics/row-render', () => {
       id: 'abc123', name: 'sample-app', status: 'running', topics: {}, round: 3, phase: 'check',
       project: { dir: '/home/me/projects/sample-app', branch: 'main' },
       wait: { why: 'turn', role: 'reviewer' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 3, asks: [],
-    } as IteratePanelRow;
+    } as unknown as IteratePanelRow;
     const dir = { name: 'main', path: '/home/me/.copies/main' };
     const second = (role: 'main' | 'worker' | 'reviewer', change: Partial<IteratePanelRow> = {}, line?: string, stage?: Topic['stage']): string => {
       const main = makeTopic({ id: 'm', dir, ...(line ? { line } : {}), ...(stage ? { stage } : {}), iterate: { id: 'abc123', role: 'main', row: { ...row, ...change } } });
@@ -218,7 +218,7 @@ describe('topics/row-render', () => {
       id: 'abc123', name: 'sample-app', status: 'running', topics: {}, round: 3, phase: 'check',
       project: { dir: '/home/me/projects/sample-app', branch: 'main' },
       wait: { why: 'turn', role: 'reviewer' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 3, asks: [],
-    } as IteratePanelRow;
+    } as unknown as IteratePanelRow;
     const main = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row } });
     const second = (iterate: Partial<NonNullable<Topic['iterate']>>, agent = true): string | undefined => {
       const t = makeTopic({ id: 'o', parent: 'm', title: 'Job', ...(agent ? { agent: { id: 'cc', harness: 'claude' } } : {}), iterate: { id: 'abc123', role: 'worker', ...iterate } });
@@ -229,16 +229,103 @@ describe('topics/row-render', () => {
       );
       return /<span class="topic-sub">(.*?)<\/span><\/span>/.exec(html)?.[1]?.replace(/<[^>]*>/g, '');
     };
-    expect(second({ job: 9 })).toBe('Being checked');
-    expect(second({ job: 8, state: 'waiting' })).toBe('Waiting for you to accept');
-    expect(second({ job: 8, state: 'accepted' })).toBe('Going into main');
-    expect(second({ job: 8, state: 'over' })).toBe('Over');
+    expect(second({ job: 9 })).toBe('cc·Being checked');
+    expect(second({ job: 8, state: 'waiting' })).toBe('cc·Waiting for you to accept');
+    expect(second({ job: 8, state: 'accepted' })).toBe('cc·Going into main');
+    expect(second({ job: 8, state: 'over' })).toBe('cc·Over');
     // What the gateway does not say of a job that is not the one under way: it is kept because it waits.
-    expect(second({ job: 8 })).toBe('Waiting for you to accept');
-    expect(second({ job: 9, role: 'reviewer' })).toBeUndefined();
-    expect(second({ job: 8, state: 'waiting', role: 'reviewer' })).toBeUndefined();
+    expect(second({ job: 8 })).toBe('cc·Waiting for you to accept');
+    expect(second({ job: 9, role: 'reviewer' })).toBe('cc');
+    expect(second({ job: 8, state: 'waiting', role: 'reviewer' })).toBe('cc');
     // The two topics every job had before, once the last of them is through.
-    expect(second({ state: 'over' })).toBe('Over');
+    expect(second({ state: 'over' })).toBe('cc·Over');
+    // One for picking, while that goes on beside the job in hand and after.
+    expect(second({ role: 'pick' })).toBe('cc·Picking a job');
+    expect(second({ role: 'pick', state: 'over' })).toBe('cc·Over');
+  });
+
+  describe('whose agent an iteration’s rows name', () => {
+    const now = 1_700_000_000_000;
+    const base = {
+      id: 'abc123', name: 'sample-app', status: 'running', topics: { main: 'm', worker: 'w', reviewer: 'r' }, round: 3, phase: 'work',
+      project: { dir: '/home/me/projects/sample-app', branch: 'main' },
+      wait: { why: 'turn', role: 'worker' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 0, asks: [],
+    } as unknown as IteratePanelRow;
+    const mark = (role: 'worker' | 'reviewer', job: number, state?: NonNullable<Topic['iterate']>['state']) => ({ iterate: { id: 'abc123', role, job, ...(state ? { state } : {}) } });
+    const dir = { name: 'main', path: '/home/me/.copies/main', host: 'myhost' };
+    const MAIN = { agent: { id: 'cc@myhost', harness: 'claude' }, dir };
+    const WORKER = { parent: 'm', agent: { id: 'cx', harness: 'codex' }, dir };
+    const REVIEWER = { parent: 'w', agent: { id: 'oc', harness: 'opencode' }, dir };
+    const OLD = makeTopic({ id: 'o', title: 'Job 8', parent: 'm', agent: { id: 'agy', harness: 'agy' }, ...mark('worker', 8, 'waiting') });
+    /** The second line of each of its topics; `over` changes or takes away one of them. */
+    const lines = (change: Partial<IteratePanelRow> = {}, over: Record<string, Partial<Topic> | null> = {}): Record<string, string> => {
+      const all = [
+        makeTopic({ id: 'm', title: 'Iteration', ...MAIN, iterate: { id: 'abc123', role: 'main', row: { ...base, ...change } } }),
+        makeTopic({ id: 'w', title: 'Job 9', ...WORKER, ...mark('worker', 9) }),
+        makeTopic({ id: 'r', title: 'Check of job 9', ...REVIEWER, ...mark('reviewer', 9) }),
+        OLD,
+      ].flatMap((t) => (over[t.id] === null ? [] : [{ ...t, ...over[t.id] }]));
+      const ctx = { activeTopicId: '', topics: all, rowMenuKey: null, icons: ICONS, unreadOf: () => 0, topicById: (id: string) => all.find((t) => t.id === id) ?? null, offSince: () => 0, offTitle: () => '', now };
+      const line = (t: Topic): string => /<span class="topic-sub">(.*?)<\/span><span class="topic-acts">/.exec(wbTopicRowHtml({ t, depth: 0, kids: 0, shut: false, under: '' }, { attr: 'data-topic', menu: 'topic' }, ctx))?.[1] ?? '';
+      return Object.fromEntries(all.map((t) => [t.id, line(t)]));
+    };
+    const plain = (html: string | undefined): string | undefined => html?.replace(/<[^>]*>/g, '');
+    const names = (...args: Parameters<typeof lines>): string[] => Object.values(lines(...args)).map((html) => plain(/<span class="topic-hc[^>]*>[^<]*/.exec(html)?.[0]) ?? '-');
+
+    it('draws it as on any other topic, before where the job stands', () => {
+      const sep = '<span class="topic-sep" aria-hidden="true">·</span>';
+      const work = lines();
+      expect(work.m).toBe(`<span class="topic-hc h-codex" title="Agent: cx">cx</span>${sep}<span class="topic-dir topic-iterate">Job 9 · Being done</span>`);
+      expect(work.w).toBe(`<span class="topic-hc h-codex" title="Agent: cx">cx</span>${sep}<span class="topic-dir topic-iterate">Being done</span>`);
+      const choose = lines({ phase: 'choose', item: undefined, wait: { why: 'turn', role: 'main' } });
+      expect(choose.m).toBe(`<span class="topic-hc h-claude" title="Agent: cc@myhost">cc</span>${sep}<span class="topic-dir topic-iterate">Picking a job</span>`);
+    });
+
+    it('is the one at work: on the main topic’s row and on the job’s, while a finished job keeps its own', () => {
+      // main, the job’s worker, its reviewer, a finished job’s worker
+      expect(names()).toEqual(['cx', 'cx', 'oc', 'agy']);
+      expect(names({ phase: 'check', wait: { why: 'turn', role: 'reviewer' } })).toEqual(['oc', 'oc', 'oc', 'agy']);
+      // About to be sent its message: nothing is waited for, and the line says it is being checked.
+      expect(names({ phase: 'check', wait: undefined })).toEqual(['oc', 'oc', 'oc', 'agy']);
+      for (const phase of ['choose', 'rest'] as const) expect(names({ phase, wait: { why: 'turn', role: 'main' } })).toEqual(['cc', 'cx', 'oc', 'agy']);
+    });
+
+    it('is each row’s own while no agent is at work', () => {
+      const own = ['cc', 'cx', 'oc', 'agy'];
+      expect(names({ phase: 'prepare', wait: undefined })).toEqual(own);
+      expect(names({ phase: 'merge', wait: undefined })).toEqual(own);
+      expect(names({ phase: 'rest', wait: { why: 'none', until: now + 60_000 } })).toEqual(own);
+      expect(names({ phase: 'check', wait: { why: 'quota', role: 'reviewer', until: now + 60_000 } })).toEqual(own);
+      expect(names({ phase: 'work', wait: { why: 'machine' } })).toEqual(own);
+      expect(names({ phase: 'check', status: 'paused', wait: { why: 'paused' }, pause: { why: 'person', at: 1 } })).toEqual(own);
+      expect(names({ phase: 'check', status: 'ended', wait: { why: 'ended' } })).toEqual(own);
+    });
+
+    it('says a check’s agent alone, with nothing after it', () => {
+      expect(lines({ phase: 'check' }).r).toBe('<span class="topic-hc h-opencode" title="Agent: oc">oc</span>');
+    });
+
+    it('stands before a question and before why it failed, which stay as they are', () => {
+      const ask = { id: 1, at: 1, question: 'Which <one>?', options: [] };
+      expect(plain(lines({ asks: [ask] }, { m: { line: 'Which <one>?', stage: 'answer' } }).m)).toBe('cx·Which &lt;one&gt;?');
+      expect(plain(lines({ phase: 'rest' }, { m: { line: 'The build broke.', stage: 'failed' } }).m)).toBe('cc·The build broke.');
+    });
+
+    it('is the row’s own where the topic at work is not in the list or has no agent, and none where there is none', () => {
+      const check = { phase: 'check', wait: { why: 'turn', role: 'reviewer' } } as const;
+      expect(names(check, { r: null })).toEqual(['cc', 'cx', 'agy']);
+      expect(names(check, { r: { agent: undefined } })).toEqual(['cc', 'cx', '-', 'agy']);
+      expect(names({ ...check, topics: { main: 'm', worker: 'w' } })).toEqual(['cc', 'cx', 'oc', 'agy']);
+      const none = lines(check, { r: { agent: undefined }, w: { agent: undefined } });
+      expect(none.w).toBe('<span class="topic-dir topic-iterate">Being checked</span>');
+      expect(none.r).toBe('');
+    });
+
+    it('is its own in the two topics every job had before, of which one waits while the other works', () => {
+      const both = { w: { iterate: { id: 'abc123', role: 'worker' as const } }, r: { iterate: { id: 'abc123', role: 'reviewer' as const } } };
+      const check = lines({ phase: 'check' }, both);
+      expect([plain(check.m), plain(check.w), plain(check.r)]).toEqual(['oc·Job 9 · Being checked', 'cx·Waiting for a job', 'oc·Job 9 · Being checked']);
+    });
   });
 
   it('renders mobile swipe actions in Star | Stop | More order without Delete, disabling Stop when no live process exists', () => {

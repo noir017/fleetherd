@@ -1,0 +1,280 @@
+import { describe, expect, it, vi } from 'vitest';
+import { CANDIDATES } from '../core/iterate-entries.js';
+import type { IterateEntry } from '../core/iterate.js';
+import type { IteratePanelDetail, IteratePanelEntry, IteratePanelOp } from '../platform/workbench.js';
+import { JOB, LONG, useWorlds, World } from './iterate-world.test-helpers.js';
+
+/** The list of jobs from the page to the state and back, what the person wants of every job and every check, and what a check comes across. */
+
+useWorlds();
+
+/** One that is created, not started. */
+async function created(settings: Record<string, unknown> = {}): Promise<World> {
+  const w = new World({ remote: false });
+  await w.create({ settings });
+  return w;
+}
+/** One that has a job picked, does it in `src/` and passes it. */
+function started(settings: Record<string, unknown> = {}): Promise<World> {
+  let times = 0;
+  return World.started((n) => ({ 'src/a.ts': `${n}, ${++times}\n` }), { remote: false, settings });
+}
+
+const detail = async (w: World): Promise<IteratePanelDetail> => (await w.panel.detail(w.id))!;
+/** What is lined up as the page has it, each with what it waits for. */
+const next = async (w: World): Promise<Array<[number, IteratePanelEntry['wait']]>> =>
+  (await detail(w)).entries.filter((e) => e.state === 'queued' || e.state === 'rough').map((e) => [e.n, e.wait]);
+/** What the page is answered, a refusal too. */
+const op = (w: World, o: IteratePanelOp): Promise<unknown> => w.panel.op(w.id, o);
+const finished = (w: World): boolean => w.it.entries.some((e) => e.shelf === 'waiting');
+const texts = (w: World, role: 'worker' | 'reviewer' | 'pick' | 'main'): string[] => w.to(role).map((s) => s.text);
+
+/** The checker leaves proof and says this. */
+async function verdict(w: World, word: string, text: string): Promise<void> {
+  w.evidence();
+  await w.handIn('reviewer', ['verdict', word], text);
+}
+
+/** Entries as they come about while jobs are picked for the list. */
+function lay(w: World, ...entries: Array<Partial<IterateEntry> & { n: number }>): void {
+  const blank = { state: 'queued' as const, source: 'main' as const, at: w.now, checks: 0, sentBack: 0, conflicts: 0, rechecks: 0 };
+  w.service.deps.store.save({ ...w.it, items: Math.max(...entries.map((e) => e.n)), entries: entries.map((e) => ({ title: `job ${e.n}`, ...blank, ...e })) });
+}
+
+describe('what a person adds on the page', () => {
+  it('is on the list in their words, to be written out, and still is after a restart', async () => {
+    const r = await created();
+    const words = `Say why a run was skipped\n${'and when. '.repeat(100)}`;
+    expect(await op(r, { op: 'add', text: words })).toMatchObject({ ok: true, detail: { row: { counts: { rough: 1 } }, entries: [{ n: 1, state: 'rough' }] } });
+    r.boot();
+    const { row, entries } = await detail(r);
+    expect(row.counts).toEqual({ candidate: 0, rough: 1, queued: 0, doing: 0, waiting: 0, doneToday: 0 });
+    expect(entries).toEqual([{ n: 1, title: 'Say why a run was skipped', state: 'rough', source: 'person', at: r.it.entries[0]!.at, words: `${words.slice(0, 199)}…`, crossable: true, sentBack: 0 }]);
+    expect(r.panel.entry(r.it.id, 1)).toMatchObject({ words: words.trim() });
+    expect(r.panel.entry(r.it.id, 1)!.what).toBeUndefined();
+  }, LONG);
+
+  it('stays where it is while the loop goes on with a job of its own', async () => {
+    const r = await started();
+    await op(r, { op: 'add', text: 'the footer' });
+    await r.until(() => finished(r), 'a job for the person');
+    expect((await detail(r)).entries.filter((e) => e.state === 'rough')).toMatchObject([{ title: 'the footer', words: 'the footer', source: 'person' }]);
+  }, LONG);
+});
+
+describe('the words one came in', () => {
+  it('are on record beside what was made of them, once it is done: by the command, on the page and for a search, and not on a page of records', async () => {
+    const w = await started({ merge: 'paths', paths: ['src'] });
+    const words = 'The app says nothing of itself\nnobody knows what it is for';
+    w.acts.pick = async () => {
+      const rough = w.it.entries.find((e) => e.state === 'rough');
+      if (rough) await w.handIn('pick', ['next', String(rough.n)], JOB);
+      else await w.handIn('pick', ['none'], 'nothing else');
+    };
+    await op(w, { op: 'add', text: words });
+    await w.until(() => w.landed(1), 'it in');
+    w.boot();
+    const whole = w.panel.record(w.id, '1')!;
+    expect(whole).toMatchObject({ outcome: 'landed', title: 'Say what the app is', words, asked: { what: 'Say what the app is' } });
+    expect((await w.run('elsewhere', { kind: 'iterate-records', id: w.id, job: '1' })).text).toContain(`# As it was written\n${words}\n\n# Asked\n## What to do\nSay what the app is\n`);
+    const { records } = w.panel.records(w.id, undefined, 'nobody KNOWS what');
+    expect(records.map((r) => [r.key, r.words])).toEqual([['1', undefined]]);
+    expect(w.it.recent.find((r) => r.key === '1')!.words).toBeUndefined();
+  }, LONG);
+});
+
+describe('two pages that sort the same list', () => {
+  it('do not go over each other, and what is not there any more, or is begun, is a conflict that changes nothing', async () => {
+    const r = await created();
+    for (const text of ['a', 'b', 'c', 'd']) await op(r, { op: 'add', text });
+    // Both saw 1 2 3 4.
+    expect(await op(r, { op: 'move', item: 4, before: 1 })).toMatchObject({ ok: true });
+    expect(await op(r, { op: 'move', item: 1, before: null })).toMatchObject({ ok: true });
+    expect((await next(r)).map(([n]) => n)).toEqual([4, 2, 3, 1]);
+    expect(await op(r, { op: 'cross', item: 2, reason: 'the system does it' })).toMatchObject({ ok: true });
+    const was = r.it;
+    const gone = { ok: false, conflict: true, error: 'job #2 is not on the list any more' };
+    expect(await op(r, { op: 'move', item: 3, before: 2 })).toEqual(gone);
+    expect(await op(r, { op: 'move', item: 2, before: 3 })).toEqual(gone);
+    expect(await op(r, { op: 'cross', item: 2 })).toEqual(gone);
+    expect(r.it).toBe(was);
+    lay(r, { n: 1 }, { n: 5, state: 'doing' }, { n: 6, state: 'waiting', shelf: 'waiting' });
+    expect(await op(r, { op: 'cross', item: 5 })).toEqual({ ok: false, conflict: true, error: 'job #5 is being done already' });
+    expect(await op(r, { op: 'move', item: 1, before: 6 })).toEqual({ ok: false, conflict: true, error: 'job #6 is done already' });
+    r.boot();
+    expect((await next(r)).map(([n]) => n)).toEqual([1]);
+  }, LONG);
+
+  it('leave on record what was crossed off, with the words it was asked for in, and tell whoever picks why', async () => {
+    const r = await created();
+    await op(r, { op: 'add', text: 'Dark mode\nfor the night' });
+    await op(r, { op: 'cross', item: 1, reason: 'the system does it' });
+    expect(r.panel.records(r.it.id, undefined, 'the night').records).toMatchObject([{ key: '1', outcome: 'declined', title: 'Dark mode', note: 'the system does it' }]);
+    expect(r.panel.record(r.it.id, '1')!.words).toBe('Dark mode\nfor the night');
+    const { text } = await r.run('elsewhere', { kind: 'iterate-records', id: r.it.id, job: '1' });
+    expect(text).toContain('# As it was written\nDark mode\nfor the night');
+    expect(text).not.toMatch(/# (?:Asked|What to do|Evidence|Right when|How to check)/);
+    await op(r, { op: 'start' });
+    await r.until(() => texts(r, 'pick').length > 0, 'the picking');
+    expect(texts(r, 'pick')[0]).toContain('the system does it');
+  }, LONG);
+});
+
+describe('what one waits for', () => {
+  const TOUCHES = { what: 'w', evidence: 'e', done: 'd', verify: 'v' };
+
+  it('is said anew at once when the person takes, declines or crosses off what stands in its way', async () => {
+    const r = await started();
+    await r.until(() => finished(r), 'a job for the person');
+    await op(r, { op: 'pause' });
+    const [done] = r.it.entries.filter((e) => e.shelf === 'waiting');
+    lay(r, done!, { n: 12, touches: ['src/'], ...TOUCHES }, { n: 13, touches: ['README.md', 'lib/b.ts'], ...TOUCHES }, { n: 14, source: 'person', state: 'rough' });
+    // Its files say what the finished one changed.
+    expect(await next(r)).toEqual([[14, undefined], [12, { why: 'entry', n: 1 }], [13, { why: 'paused' }]]);
+    // Taken it is still not in: what is said of it is that it goes in.
+    const taken = (await op(r, { op: 'accept', items: [1] })) as { detail: IteratePanelDetail };
+    expect(taken.detail.entries.find((e) => e.n === 1)!.item!.state).toBe('accepted');
+    expect(taken.detail.entries.find((e) => e.n === 12)!.wait).toEqual({ why: 'entry', n: 1 });
+    await r.until(() => !r.it.entries.some((e) => e.n === 1), 'it to go in');
+    expect((await next(r))[1]).toEqual([12, { why: 'paused' }]);
+
+    lay(r, { ...done!, n: 20 }, { n: 12, touches: ['src/a.ts'], ...TOUCHES });
+    expect(await next(r)).toEqual([[12, { why: 'entry', n: 20 }]]);
+    const refused = (await op(r, { op: 'refuse', item: 20, reason: 'no' })) as { detail: IteratePanelDetail };
+    expect(refused.detail.entries.map((e) => [e.n, e.wait])).toEqual([[12, { why: 'paused' }]]);
+  }, LONG);
+
+  it('is its turn behind the one that is next, and nothing for that one, also once it is another', async () => {
+    const r = await created();
+    lay(r, { n: 1, ...TOUCHES }, { n: 2, ...TOUCHES });
+    r.service.deps.store.save({ ...r.it, status: 'running' });
+    expect(await next(r)).toEqual([[1, undefined], [2, { why: 'line' }]]);
+    await op(r, { op: 'move', item: 2, before: 1 });
+    expect(await next(r)).toEqual([[2, undefined], [1, { why: 'line' }]]);
+    await op(r, { op: 'cross', item: 2 });
+    expect(await next(r)).toEqual([[1, undefined]]);
+  }, LONG);
+});
+
+describe('what one waits for that is the loop\'s to say', () => {
+  const TOUCHES = { what: 'w', evidence: 'e', done: 'd', verify: 'v' };
+
+  it('is the start, a rest or nothing, on the page as in the list the command prints, and as it is handed out', async () => {
+    const r = await created();
+    const said = async (): Promise<string> => (await r.run('elsewhere', { kind: 'iterate-jobs', id: r.id })).text;
+    lay(r, { n: 1, ...TOUCHES }, { n: 2, source: 'person', ...TOUCHES });
+    expect(await next(r)).toEqual([[2, { why: 'draft' }], [1, { why: 'draft' }]]);
+    expect((await said()).match(/waits for the person to start/g)).toHaveLength(2);
+
+    const until = r.now + 30 * 60_000;
+    r.service.deps.store.save({ ...r.it, status: 'running', slow: { until, at: r.now } });
+    expect(await next(r)).toEqual([[2, undefined], [1, { why: 'rest', until }]]);
+    expect(await said()).toMatch(/#2 job 2 \(from the person; next\)\n- #1 job 1 \(rests until 2026-01-05 08:30/);
+    expect(r.service.stepsNow(r.it).line).toEqual({ do: 'begin', n: 2 });
+    // Nothing found is a rest from picking alone: what is queued is done.
+    r.service.deps.store.save({ ...r.it, status: 'running', slow: undefined, rest: { until, why: 'none', at: r.now } });
+    expect(await next(r)).toEqual([[2, undefined], [1, { why: 'line' }]]);
+
+    r.service.deps.store.save({ ...r.it, status: 'ended' });
+    expect(await next(r)).toEqual([[2, undefined], [1, undefined]]);
+    expect(await said()).toMatch(/#2 job 2 \(from the person\)\n- #1 job 1\n/);
+  }, LONG);
+});
+
+describe('what the person wants of every job and of every check', () => {
+  const RULES = { work: 'Write the test first.', check: 'Look at it on a phone.' };
+
+  it('stands word for word in each opening, and nowhere where they want nothing', async () => {
+    const r = await started({ rules: { check: RULES.check } });
+    await r.until(() => texts(r, 'reviewer').length === 1, 'the check');
+    expect(texts(r, 'worker')[0]).not.toContain('For every job');
+    expect(texts(r, 'worker')[0]).toMatch(/- First see for yourself that the problem is still there[^]*\nfleetherd iterate unneeded - <</);
+    expect(texts(r, 'reviewer')[0]).toMatch(/# Verdict[^]*# Two more things\n- Start no sub-agents[^]*\n\n# In every check \(set by the person\)\nLook at it on a phone\.$/);
+    expect([...texts(r, 'main'), ...texts(r, 'pick')].join()).not.toContain(RULES.check);
+  }, LONG);
+
+  it('is in that of a rework too: of a worker that begins anew after its conversation was lost, and of the next check', async () => {
+    const r = await started({ rules: RULES });
+    // First nothing, then a commit; and nobody finds its conversation any more once the check has sent the job back.
+    r.acts.worker = (_t, n) => (n === 1 ? undefined : void r.commit(r.copy('work'), { 'src/a.ts': `${n}\n` }, 'a job'));
+    r.acts.reviewer = async (_t, n) => {
+      if (n === 1) r.sessions.delete(r.key('worker'));
+      await verdict(r, n === 1 ? 'redo' : 'pass', 'Reason: the button is cut off');
+    };
+    await r.until(() => texts(r, 'reviewer').length === 2, 'the second check');
+    const [first, nudge, redo] = texts(r, 'worker');
+    expect(first).toContain(`# For every job (set by the person)\n${RULES.work}\n\n`);
+    // In the conversation that has it, a reminder is only that.
+    expect(nudge).toMatch(/^There is no new commit\.[^\n]*fleetherd iterate unneeded/);
+    expect(redo).toMatch(/# For every job \(set by the person\)\nWrite the test first\.[^]*the button is cut off/);
+    for (const text of texts(r, 'reviewer')) expect(text.endsWith(`# In every check (set by the person)\n${RULES.check}`)).toBe(true);
+  }, LONG);
+});
+
+describe('the small things a check came across', () => {
+  const NOTES = 'Reason: it reads well\nDone: read it → fine → seen.txt\nNotes:\n- the label is grey\n- the title is cut off at 390px\n- a typo in the footer';
+
+  it('are candidates on the list, each with the job it was found with, and once however often it is said', async () => {
+    const r = await started();
+    r.acts.reviewer = async (_t, n) => {
+      await verdict(r, 'redo', NOTES);
+      if (n > 1) await verdict(r, 'pass', 'Reason: fine\nNotes: The label is grey.\nthe menu flickers');
+    };
+    await r.until(() => finished(r), 'a job for the person');
+    r.boot();
+    const found = (await detail(r)).entries.filter((e) => e.state === 'candidate');
+    const from = 'found while job #1 was checked: Say what the app is';
+    expect(found.map((e) => [e.source, e.crossable, e.title, e.words])).toEqual([
+      ['check', true, 'the label is grey', `the label is grey\n${from}`],
+      ['check', true, 'the title is cut off at 390px', `the title is cut off at 390px\n${from}`],
+      ['check', true, 'a typo in the footer', `a typo in the footer\n${from}`],
+      ['check', true, 'the menu flickers', `the menu flickers\n${from}`],
+    ]);
+    expect(await op(r, { op: 'cross', item: found[0]!.n })).toMatchObject({ ok: true, detail: { row: { counts: { candidate: 3 } } } });
+  }, LONG);
+
+  it('are not among what a job is sent back for: neither its worker nor its next check hears of them, and its record has them', async () => {
+    const r = await started();
+    r.acts.reviewer = (_t, n) => verdict(r, n === 1 ? 'redo' : 'pass', n === 1 ? NOTES.replace('it reads well', 'the button is cut off') : 'Reason: fine\nNotes: none');
+    await r.until(() => finished(r), 'a job for the person');
+    const [, back] = texts(r, 'worker');
+    expect(back).toContain('Reason: the button is cut off\nDone: read it → fine → seen.txt\n\nFix it');
+    expect(texts(r, 'reviewer')[1]).toContain('the button is cut off');
+    for (const text of [back!, texts(r, 'reviewer')[1]!]) expect(text).not.toMatch(/the label is grey|a typo in the footer/);
+    expect((await detail(r)).row.counts.candidate).toBe(3);
+    expect(r.panel.record(r.it.id, '1')!.steps!.find((s) => s.bad === 'redo')!.why).toContain('- a typo in the footer');
+  }, LONG);
+
+  it('are taken from a block at the end of a reply too, and are none where the check says so', async () => {
+    const r = await started();
+    r.acts.reviewer = (_t, n) => {
+      r.evidence();
+      return `Done.\n\n\`\`\`\niterate verdict ${n === 1 ? 'redo' : 'pass'}\nReason: ok\nNotes: ${n === 1 ? 'the menu flickers' : 'none'}\n\`\`\``;
+    };
+    await r.until(() => finished(r), 'a job for the person');
+    expect((await detail(r)).entries.filter((e) => e.state === 'candidate').map((e) => e.title)).toEqual(['the menu flickers']);
+  }, LONG);
+
+  it('that are too many go, the oldest first, and the log says which', async () => {
+    const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const r = await started();
+    r.acts.reviewer = () => verdict(r, 'pass', `Reason: ok\nNotes:\n${Array.from({ length: CANDIDATES + 2 }, (_, i) => `- thing ${i}`).join('\n')}`);
+    await r.until(() => finished(r), 'a job for the person');
+    expect((await detail(r)).row.counts.candidate).toBe(CANDIDATES);
+    expect(said.mock.calls.map((c) => String(c[0])).filter((line) => line.includes('small things from checks'))).toEqual([expect.stringContaining('"thing 0"'), expect.stringContaining('"thing 1"')]);
+    said.mockRestore();
+  }, LONG);
+});
+
+describe('a long list', () => {
+  it('does not go out with every change: a topic\'s row has only how many there are', async () => {
+    const r = await created();
+    await op(r, { op: 'add', text: 'one' });
+    const size = (): number => JSON.stringify(r.panel.markOf({ platform: 'web', channel: 'main', thread: r.it.topics.main!.thread! } as never)).length;
+    const small = size();
+    for (let i = 0; i < 60; i++) await op(r, { op: 'add', text: `${i} ${'and more of it '.repeat(200)}` });
+    expect(size() - small).toBeLessThan(10);
+    // Each has the beginning of its words there, and all of them where it is opened.
+    expect(JSON.stringify(await detail(r)).length).toBeLessThan(40_000);
+  }, LONG);
+});
