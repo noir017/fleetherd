@@ -898,7 +898,9 @@ export class IterateService {
     if (this.held) return;
     for (const at of this.topics.stray(it)) this.takeOff(it, at);
     const off = (it.gone ?? []).filter((g) => this.takeOff(it, g.at)).map((g) => g.at);
-    if (off.length) this.dispatch(id, { type: 'cleared', topics: off });
+    if (!off.length) return;
+    console.log(`[iterate] ${id}: nobody works on their jobs any more, taken off the list: ${off.map((a) => a.thread).join(', ')}`);
+    this.dispatch(id, { type: 'cleared', topics: off });
   }
 
   private endIn(key: ConversationId): void {
