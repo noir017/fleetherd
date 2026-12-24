@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.116.0] - 2026-12-24
+
 ### Added
 
 - **Paste the link of a file into a message, and the agent gets the file.** In the web UI, **Copy link** on a file
