@@ -7,9 +7,9 @@ import { STATE_VERSION, type IterateEntry, type IterateItem, type Iteration, typ
  * the state it is made into.
  */
 
-type OlderItem = IterateItem & Required<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify'>>;
+type OlderItem = IterateItem & Required<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify' | 'startedAt'>>;
 
-export interface OlderIteration extends Omit<Iteration, 'v' | 'topics' | 'phase' | 'lines' | 'entries'> {
+export interface OlderIteration extends Omit<Iteration, 'v' | 'topics' | 'phase' | 'pick' | 'gens' | 'lines' | 'entries'> {
   v: 1 | 2;
   /** Before each job had topics of its own there were two for all of them, beside the main one. */
   topics: Partial<Record<Role, ConversationAddress>>;
@@ -19,15 +19,19 @@ export interface OlderIteration extends Omit<Iteration, 'v' | 'topics' | 'phase'
 }
 
 export function fromOlder(was: OlderIteration): Iteration {
-  const { v: _v, topics, phase, item, shelf, turn, fails, notBefore, ...rest } = withOwnTopics(was);
-  const owed = { fails, ...(turn ? { turn } : {}), ...(notBefore !== undefined ? { notBefore } : {}) };
+  const { v: _v, topics, phase, item, shelf, turn, fails, notBefore, gen, ...rest } = withOwnTopics(was);
+  const owed = { gen, fails, ...(turn ? { turn } : {}), ...(notBefore !== undefined ? { notBefore } : {}) };
   // No gateway wrote a job without a phase of its own, or the reverse. Read all the same, either goes on from its start.
   const onLine = phase !== 'choose' && phase !== 'wrap' && phase !== 'rest';
+  const none = { gen: 0, fails: 0 };
+  const picks = !onLine && phase === 'choose' && (was.status === 'running' || was.status === 'paused');
+  const main = { phase: onLine ? ('rest' as const) : phase, lines: [], ...(picks ? { ...none, pick: owed } : owed) };
   return {
     ...rest,
     v: STATE_VERSION,
+    gens: gen,
     topics: topics.main ? { main: topics.main } : {},
-    ...(item ? { fails: 0, lines: [{ n: item.n, phase: onLine ? phase : 'prepare', ...owed }] } : { phase: onLine ? 'rest' : phase, ...owed, lines: [] }),
+    ...(item ? { ...none, lines: [{ n: item.n, phase: onLine ? phase : 'prepare', ...owed }] } : main),
     entries: [...shelf.map((i) => entryOf(i, 'waiting')), ...(item ? [entryOf(item, 'doing')] : [])],
   };
 }

@@ -6,8 +6,8 @@ import {
   knownPage,
   lineOf,
   mainPhase,
+  owedAt,
   owedOf,
-  phaseOf,
   settingsWith,
   topicIds,
   turnFor,
@@ -18,6 +18,7 @@ import {
   type IterateAsk,
   type IterateEntry,
   type IterateItem,
+  type IterateLine,
   type IterateRecord,
   type IterateSettings,
   type IterateTurn,
@@ -36,7 +37,7 @@ import {
   type RoleChoice,
   type ShelfState,
 } from './iterate.js';
-import { briefOf, clip, kept, withAdded, type JobStep } from './iterate-record.js';
+import { briefOf, clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
 import { joined, oneLine, titleOf } from './iterate-text.js';
 import { addUp, meterTurn, NO_TURNS, type JobSpent, type Tally } from './iterate-usage.js';
 import { failureLine, replyLine } from './topic-stage.js';
@@ -276,8 +277,8 @@ const ON: Handlers = {
       if (d.it.clear) d.it.clear.sent = true;
       return;
     }
-    const owed = owedOf(d.it);
-    if (ev.gen !== d.it.gen || !owed.turn) return;
+    const owed = owedAt(d.it, ev.gen);
+    if (!owed?.turn) return;
     const at = ev.at ?? d.now;
     owed.turn = { ...owed.turn, sent: true, at };
     const step = owed.turn.role === 'main' ? undefined : openStep(jobOf(d.it));
@@ -291,14 +292,15 @@ const ON: Handlers = {
     const owed = owedOf(d.it);
     if (owed.turn?.role !== ev.role || !owed.turn.sent) return;
     owed.turn = resend(owed.turn);
-    d.it.gen += 1;
+    moved(d, owed);
   },
   next: (d, ev) => {
     if (ev.gen === d.it.gen && d.it.phase === 'rest') newRound(d);
   },
   prepared: (d, ev) => {
-    const item = jobOf(d.it);
-    if (ev.gen !== d.it.gen || !item) return;
+    const line = d.it.lines.find((l) => l.gen === ev.gen);
+    const item = line && d.it.entries.find((e) => e.n === line.n);
+    if (!item) return;
     item.base = ev.base;
     goOn(d, item, 'work', turnFor('worker', item.rework ?? 'opening'));
   },
@@ -328,7 +330,7 @@ const ON: Handlers = {
   trouble: (d, ev) => {
     // Not worth a retry: the next round's opening clears the main agent anyway.
     if (ev.clear) delete d.it.clear;
-    else if (ev.gen === d.it.gen) troubled(d, ev.note, ev.limit === true);
+    else if (owedAt(d.it, ev.gen)) troubled(d, ev.note, ev.limit === true);
   },
   problem: (d, ev) => {
     // Paused already, the person still has to hear of commits that went around it: they are reported once.
@@ -359,7 +361,25 @@ const ON: Handlers = {
 /** The main agent is at this now, or nobody is at anything: whatever was on the line is off it. */
 function enter(d: Draft, phase: MainPhase, turn?: IterateTurn): void {
   d.it.phase = phase;
+  delete d.it.pick;
   owes(d, d.it, turn);
+}
+
+/** The next job is to be picked. */
+function choose(d: Draft): void {
+  const { it } = d;
+  it.phase = 'choose';
+  nothingAsked(it);
+  it.pick = { fails: 0, gen: 0 };
+  owes(d, it.pick, turnFor('main', 'opening'));
+}
+
+/** In the main topic. */
+function nothingAsked(it: Iteration): void {
+  delete it.turn;
+  delete it.notBefore;
+  it.fails = 0;
+  it.gen = 0;
 }
 
 /** The job goes on to this, on the line it has. */
@@ -375,17 +395,26 @@ function owes(d: Draft, owed: Owed, turn: IterateTurn | undefined): void {
   else delete owed.turn;
   owed.fails = 0;
   delete owed.notBefore;
-  d.it.gen += 1;
+  moved(d, owed);
+}
+
+/** What was on its way for it is for nobody now. */
+function moved(d: Draft, owed: Owed): void {
+  owed.gen = ++d.it.gens;
 }
 
 /** A line takes it up, and nothing is asked of the main agent for as long. */
 function begin(d: Draft, item: IterateEntry): void {
   const { it } = d;
   item.state = 'doing';
+  item.startedAt = d.now;
   toEnd(it, item);
-  it.lines = [{ n: item.n, phase: 'prepare', fails: 0 }];
   delete it.phase;
-  owes(d, it, undefined);
+  delete it.pick;
+  nothingAsked(it);
+  const line: IterateLine = { n: item.n, phase: 'prepare', fails: 0, gen: 0 };
+  it.lines = [line];
+  moved(d, line);
 }
 
 /** Those that wait stand in the order they got done, and what is under way after them. */
@@ -404,9 +433,8 @@ function newRound(d: Draft): void {
   delete it.rest;
   delete it.told;
   const again = it.entries.find((i) => i.shelf === 'rework');
-  if (!again) return enter(d, 'choose', turnFor('main', 'opening'));
+  if (!again) return choose(d);
   delete again.shelf;
-  again.startedAt = d.now;
   // Goes on in its topics, but for one that is being taken off the list.
   const { worker, reviewer } = again.topics ?? {};
   const going = (a: ConversationAddress | undefined): boolean => a !== undefined && it.gone?.some((g) => samePlace(g.at, a)) === true;
@@ -422,7 +450,7 @@ function reopen(d: Draft): void {
   if (d.it.phase === 'rest') return newRound(d);
   delete d.it.round.result;
   delete d.it.round.paged;
-  enter(d, 'choose', turnFor('main', 'opening'));
+  choose(d);
 }
 
 function resume(d: Draft): void {
@@ -620,7 +648,7 @@ function clearedEnded(d: Draft, ev: Ended): void {
 
 /** Somebody stopped the turn: the loop does not start it again behind their back. */
 function stopped(d: Draft, turn: IterateTurn): void {
-  d.it.gen += 1;
+  moved(d, owedOf(d.it));
   // A draft has no pause: its next one is asked for with /clear.
   if (d.it.status === 'draft') {
     delete d.it.turn;
@@ -636,7 +664,7 @@ function draftEnded(d: Draft, ev: Ended, turn: IterateTurn): void {
     delete d.it.turn;
     if (!ev.unsaved || spent) return;
     d.it.turn = pageTurn(ev.unsaved, turn.nudges + 1);
-    d.it.gen += 1;
+    moved(d, d.it);
   } else if (spent) giveUp(d, ev.reply?.trim() || 'nothing was handed in');
   else remind(d, turn, 'result', whyNot(ev));
 }
@@ -652,7 +680,7 @@ function mainEnded(d: Draft, ev: Ended, mine: boolean): void {
     delete it.round.result;
     picked(d, result, paged, ev.unsaved);
   } else if (mine && it.phase === 'choose') {
-    remind(d, it.turn!, 'result', whyNot(ev));
+    remind(d, turnOf(it)!, 'result', whyNot(ev));
   } else if (mine && it.phase === 'wrap') {
     wrapped(d, it.turn!, paged, ev.unsaved);
   }
@@ -672,7 +700,8 @@ function wrapped(d: Draft, turn: IterateTurn, paged: boolean, unsaved: string | 
 function crowded(d: Draft, ev: Ended, paged: boolean): void {
   const { it } = d;
   if ((ev.context ?? 0) < ITERATE.contextShare || it.clear) return;
-  if (it.turn?.role === 'main' && !it.turn.sent && it.turn.kind === 'opening') return;
+  const turn = turnOf(it);
+  if (turn?.role === 'main' && !turn.sent && turn.kind === 'opening') return;
   if (it.phase === 'rest' && paged) it.rest = { ...(it.rest ?? { until: d.now, why: 'quiet', at: d.now }), full: true };
   else it.clear = { state: 'page', sent: false };
 }
@@ -693,7 +722,6 @@ function picked(d: Draft, result: NonNullable<Iteration['round']['result']>, pag
       evidence,
       done,
       verify,
-      startedAt: d.now,
       checks: 0,
       sentBack: 0,
       conflicts: 0,
@@ -775,8 +803,9 @@ function sendBack(d: Draft, item: IterateEntry, kind: 'redo' | 'broken', note: s
 /** A reminder in the same conversation; past the last one, trouble, with what it said instead of handing in. */
 function remind(d: Draft, turn: IterateTurn, why: NudgeWhy, note?: string, said?: string): void {
   if (turn.nudges >= ITERATE.nudges[turn.role]) return troubled(d, said?.trim() || 'nothing was handed in', false);
-  owedOf(d.it).turn = turnFor(turn.role, 'nudge', { nudge: why, nudges: turn.nudges + 1, ...(note ? { note } : {}) });
-  d.it.gen += 1;
+  const owed = owedOf(d.it);
+  owed.turn = turnFor(turn.role, 'nudge', { nudge: why, nudges: turn.nudges + 1, ...(note ? { note } : {}) });
+  moved(d, owed);
 }
 
 function resend(turn: IterateTurn): IterateTurn {
@@ -800,7 +829,7 @@ function troubled(d: Draft, note: string, limit: boolean): void {
   owed.notBefore = d.now + (limit ? ITERATE.limitMs : ITERATE.retryMs[owed.fails]!);
   if (!limit) owed.fails += 1;
   if (owed.turn) owed.turn = again(it, owed.turn, note);
-  it.gen += 1;
+  moved(d, owed);
 }
 
 function giveUp(d: Draft, note: string): void {
@@ -926,7 +955,7 @@ function beganHere(it: Iteration, ev: Extract<IterateEvent, { type: 'used' }>): 
 /** Whether the main agent's turn now is one of picking: it was asked to, or did so of itself. */
 function picking(it: Iteration): boolean {
   if (it.status === 'draft' || it.status === 'ended' || !mainPhase(it)) return false;
-  return it.round.result !== undefined || (it.phase === 'choose' && it.turn?.role === 'main' && it.turn.sent);
+  return it.round.result !== undefined || (it.phase === 'choose' && turnOf(it)?.sent === true);
 }
 
 /** Onto the last step the role had in it. False when the job is not known, or not its steps. */
@@ -978,9 +1007,9 @@ function stepOver(item: IterateItem, end: number, bad?: JobStep['bad'], why?: st
 }
 
 /** The job is over in the middle of it. Before its agent was asked it is on from when it was due: its copy was being made ready. */
-function cutShort(item: IterateItem, now: number): void {
+function cutShort(item: IterateEntry, now: number): void {
   const step = openStep(item);
-  if (step) step.at ??= Math.max(item.startedAt, item.steps?.at(-2)?.end ?? 0);
+  if (step) step.at ??= Math.max(item.startedAt ?? item.at, item.steps?.at(-2)?.end ?? 0);
   stepOver(item, now, 'cut');
 }
 
@@ -1005,8 +1034,8 @@ function wrap(d: Draft, item: IterateEntry): void {
 
 /** The job on hand, when it is the one this is about and still at that. */
 function mergingNow(it: Iteration, ev: { n: number; gen?: number }): IterateEntry | undefined {
-  const item = jobOf(it);
-  return item?.n === ev.n && phaseOf(it) === 'merge' && ev.gen === it.gen ? item : undefined;
+  const line = lineOf(it, ev.n);
+  return line?.phase === 'merge' && line.gen === ev.gen ? it.entries.find((e) => e.n === ev.n) : undefined;
 }
 
 const accepted = (it: Iteration, n: number): IterateEntry | undefined => it.entries.find((i) => i.n === n && i.shelf === 'accepted');
@@ -1111,7 +1140,7 @@ function record(d: Draft, item: IterateItem, outcome: Outcome, note?: string, la
     title: item.title,
     ...kept('note', note),
     asked: { ...askedOf(item), ...(added ? { added } : {}), ...(addedMore ? { addedMore } : {}) },
-    ...(item.commit ? { commit: item.commit } : {}),
+    ...(item.commit ? { commit: item.commit, ...filesKept(item.files) } : {}),
     ...(landed ? { landed } : {}),
     ...(item.sentBack ? { sentBack: item.sentBack } : {}),
     ...(item.verdict?.evidence.length ? { evidence: item.verdict.evidence } : {}),

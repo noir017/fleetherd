@@ -7,7 +7,7 @@ import type { OlderIteration } from './iterate-older.js';
  * before is made.
  */
 export function asVersion2(it: Iteration): OlderIteration {
-  const { v: _v, phase: _phase, turn: _turn, fails: _fails, notBefore: _notBefore, lines: _lines, entries: _entries, ...rest } = it;
+  const { v: _v, phase: _phase, turn: _turn, fails: _fails, notBefore: _notBefore, lines: _lines, entries: _entries, gen: _gen, gens: _gens, pick: _pick, ...rest } = it;
   const job = jobOf(it);
   return {
     ...rest,
@@ -19,9 +19,9 @@ export function asVersion2(it: Iteration): OlderIteration {
   };
 }
 
-function owedPart(it: Iteration): Pick<OlderIteration, 'turn' | 'fails' | 'notBefore'> {
-  const { turn, fails, notBefore } = owedOf(it);
-  return { fails, ...(turn ? { turn } : {}), ...(notBefore !== undefined ? { notBefore } : {}) };
+function owedPart(it: Iteration): Pick<OlderIteration, 'turn' | 'fails' | 'notBefore' | 'gen'> {
+  const { turn, fails, notBefore, gen } = owedOf(it);
+  return { gen, fails, ...(turn ? { turn } : {}), ...(notBefore !== undefined ? { notBefore } : {}) };
 }
 
 function itemOf({ state: _state, source: _source, at: _at, ...item }: IterateEntry): OlderIteration['shelf'][number] {

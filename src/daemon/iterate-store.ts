@@ -41,7 +41,7 @@ const TallySchema = z
   })
   .strict();
 const JobPlacesSchema = z.object({ worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict();
-const JobTopicsSchema = z.object({ worker: z.string().optional(), reviewer: z.string().optional() }).strict();
+const JobTopicsSchema = z.object({ worker: z.string().optional(), reviewer: z.string().optional(), pick: z.string().optional() }).strict();
 const StepSchema = z
   .object({
     what: z.enum(['work', 'check', 'merge', 'wait']),
@@ -53,7 +53,7 @@ const StepSchema = z
     spent: TallySchema.optional(),
   })
   .strict();
-const OutcomeSchema = z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'unneeded', 'declined', 'none']);
+const OutcomeSchema = z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'unneeded', 'declined', 'picked', 'none']);
 
 const ItemSchema = z
   .object({
@@ -89,6 +89,7 @@ const ItemSchema = z
   .strict();
 
 const EntrySchema = ItemSchema.extend({
+  startedAt: z.number().optional(),
   what: z.string().optional(),
   evidence: z.string().optional(),
   done: z.string().optional(),
@@ -112,6 +113,8 @@ const RecordSchema = z
     noteMore: z.number().int().optional(),
     asked: z.object({ what: z.string(), evidence: z.string(), done: z.string(), verify: z.string(), added: z.array(z.string()).optional(), addedMore: z.number().int().optional() }).strict().optional(),
     commit: z.string().optional(),
+    files: z.array(z.string()).optional(),
+    filesMore: z.number().int().optional(),
     landed: z.string().optional(),
     sentBack: z.number().int().optional(),
     evidence: z.array(EvidenceSchema).optional(),
@@ -212,11 +215,14 @@ const IterationSchema = z
           turn: TurnSchema.optional(),
           fails: z.number().int(),
           notBefore: z.number().optional(),
+          gen: z.number().int(),
         })
         .strict()
     ),
+    pick: z.object({ turn: TurnSchema.optional(), fails: z.number().int(), notBefore: z.number().optional(), gen: z.number().int() }).strict().optional(),
     entries: z.array(EntrySchema),
     gen: z.number().int(),
+    gens: z.number().int(),
     fails: z.number().int(),
     notBefore: z.number().optional(),
     rest: z
@@ -284,7 +290,7 @@ const IterationSchema = z
   })
   .strict();
 
-const OlderSchema = IterationSchema.omit({ lines: true, entries: true }).extend({
+const OlderSchema = IterationSchema.omit({ lines: true, entries: true, pick: true, gens: true }).extend({
   v: z.union([z.literal(1), z.literal(2)]),
   topics: z.object({ main: AddressSchema.optional(), worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict(),
   phase: z.enum(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest']),

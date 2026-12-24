@@ -46,8 +46,8 @@ class Job {
     return this;
   }
   asked(): this {
-    if (this.flat.phase === 'prepare') this.send({ type: 'prepared', gen: this.it.gen, base: 'b' });
-    return this.send({ type: 'sent', gen: this.it.gen });
+    if (this.flat.phase === 'prepare') this.send({ type: 'prepared', gen: this.flat.gen, base: 'b' });
+    return this.send({ type: 'sent', gen: this.flat.gen });
   }
   works(min: number): this {
     return this.asked().after(min).send({ type: 'ended', role: 'worker', end: DONE, head: `c${++this.head}`, files: ['a.ts'] });
@@ -66,7 +66,7 @@ class Job {
     return this.send({ type: 'merging', ...this.which() });
   }
   private which(): { n: number; gen?: number } {
-    return this.flat.item ? { n: this.flat.item.n, gen: this.it.gen } : { n: 1 };
+    return this.flat.item ? { n: this.flat.item.n, gen: this.flat.gen } : { n: 1 };
   }
   get rec(): IterateRecord {
     return this.log.get('1')!;
@@ -134,7 +134,7 @@ describe('the record of a job', () => {
 
   it('has a rework that never began from when the round took the job up, not from when it was put back', () => {
     const job = new Job().works(1).checks(1, 'pass', 'ok').merges(1, { kind: 'ready' }).send({ type: 'accept', n: 1 }).merges(1, { kind: 'conflict', main: 'm', files: ['a.ts'] });
-    for (let i = 0; i < 2 && !job.flat.item; i++) job.after(10).send({ type: 'sent', gen: job.it.gen }, { type: 'ended', role: 'main', end: DONE, page: { text: `p${i}`, changed: true } }, { type: 'next', gen: job.it.gen + 1 });
+    for (let i = 0; i < 2 && !job.flat.item; i++) job.after(10).send({ type: 'sent', gen: job.flat.gen }, { type: 'ended', role: 'main', end: DONE, page: { text: `p${i}`, changed: true } }, { type: 'next', gen: job.flat.gen + 1 });
     expect([job.flat.phase, job.flat.item?.n]).toEqual(['prepare', 1]);
     const due = (job.now - T0) / MIN;
     expect(job.after(3).send({ type: 'skip' }).steps.slice(-2)).toEqual(['merge 3-4 conflict', `work ${due}-${due + 3} cut`]);
@@ -142,7 +142,7 @@ describe('the record of a job', () => {
 
   it('is put right when the push was through before the job was called off', () => {
     const job = new Job().works(2).checks(2, 'pass', 'ok').merging();
-    const { gen } = job.it;
+    const { gen } = job.flat;
     job.after(1).send({ type: 'skip' }, { type: 'merged', n: 1, gen, result: { kind: 'landed', sha: 'm1' } });
     expect(job.rec).toMatchObject({ outcome: 'landed', landed: 'm1' });
     expect(job.steps.at(-1)).toBe('merge 4-5');
@@ -169,12 +169,12 @@ describe('the record of a job', () => {
 
   it('goes on through a merge that is tried again, and one that no word of its start came for', () => {
     const job = new Job().works(1).checks(1, 'pass', 'ok').merging().after(1);
-    job.send({ type: 'trouble', gen: job.it.gen, note: 'disk full' }).after(1).merges(1, { kind: 'ready' });
+    job.send({ type: 'trouble', gen: job.flat.gen, note: 'disk full' }).after(1).merges(1, { kind: 'ready' });
     expect(job.steps.slice(2)).toEqual(['merge 2-5', 'wait 5-']);
     const other = new Job().works(1).checks(1, 'pass', 'ok');
-    expect(other.send({ type: 'merged', n: 1, gen: other.it.gen, result: { kind: 'ready' } }).steps.slice(2)).toEqual(['merge -2', 'wait 2-']);
+    expect(other.send({ type: 'merged', n: 1, gen: other.flat.gen, result: { kind: 'ready' } }).steps.slice(2)).toEqual(['merge -2', 'wait 2-']);
     // A word that comes late is about nothing that is on.
-    const { gen } = new Job().it;
+    const { gen } = new Job().flat;
     expect(new Job().send({ type: 'merging', n: 1, gen }).flat.item!.steps).toEqual([{ what: 'work' }]);
   });
 

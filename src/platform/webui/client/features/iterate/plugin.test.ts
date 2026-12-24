@@ -1094,7 +1094,7 @@ describe('the finished jobs on the list', () => {
     r.setTopics([main, { id: 'w7', title: 'Job 7', lastAt: 1, iterate: { id: 'abc123', role: 'worker', job: 7, state: 'waiting' } }]);
     r.panel.older.set('abc123', [
       { key: '7', at: NOW, outcome: 'waiting', title: 'Shorter start', topics: { worker: 'w7', reviewer: 'c7' } },
-      { key: '5', at: NOW, outcome: 'landed', title: 'Clearer error', topics: { worker: 'w5' } },
+      { key: '5', at: NOW, outcome: 'landed', title: 'Clearer error', topics: { pick: 'p5', worker: 'w5' } },
       { key: '4', at: NOW, outcome: 'landed', title: 'From before' },
     ]);
     const p = await r.page();
@@ -1107,7 +1107,7 @@ describe('the finished jobs on the list', () => {
     expect(talks(p, '[data-it-item="7"]')).toEqual(['Work chat|history', 'Check chat|history']);
     // One that waits stands above, and not once more among those that are done.
     expect(p.$('[data-it-rec="7"]')).toBeNull();
-    expect(['5', '4'].map((n) => talks(p, `[data-it-rec="${n}"]`))).toEqual([['Work chat|history'], []]);
+    expect(['5', '4'].map((n) => talks(p, `[data-it-rec="${n}"]`))).toEqual([['Picking chat|history', 'Work chat|history'], []]);
     await p.tap('[data-it-rec="5"] [data-it-talk="worker"]');
     expect(r.openTalk).toHaveBeenLastCalledWith('w5', 'Job 5 Clearer error · Work chat');
   });
@@ -1520,6 +1520,31 @@ describe('what the jobs took', () => {
     expect(steps[4]!.querySelector('.it-why')!.textContent).toBe('All of it works.');
     await open(p, '12');
     expect(p.$('[data-it-whole]')).toBeNull();
+  });
+
+  it('has the files a job changed in an opened record, and how many more there were', async () => {
+    const p = await records([landed({ commit: 'abcdef1234567', files: ['src/a.ts', 'docs/b.md'], filesMore: 1_200 }), landed({ key: '11', commit: 'abcdef1234567' })]);
+    await open(p, '12');
+    await open(p, '11');
+    const whole = (key: string): Element => row(p, key).querySelector('[data-it-whole]')!;
+    expect([...whole('12').querySelectorAll('.it-files code')].map(text)).toEqual(['src/a.ts', 'docs/b.md']);
+    expect(text(whole('12').querySelector('.it-files'))).toContain('and 1,200 more');
+    expect(text(whole('12'))).toContain('Files changed');
+    // From before they were kept.
+    expect(whole('11').querySelector('.it-files')).toBeNull();
+    for (const key of ['12', '11']) expect(text(whole(key).querySelector('.it-commit'))).toContain('abcdef123');
+  });
+
+  it('has a picking that brought several jobs only for who looks for it: it is none of them', async () => {
+    const together = { key: 'r3', at: NOW, outcome: 'picked' as const, title: 'Picked 14, 15', picked: spent(1_000, 0.1) };
+    const p = await records([together, landed()]);
+    expect([p.$('[data-it-rec="r3"]'), row(p, '12') !== null]).toEqual([null, true]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    p.type('[data-it-search]', 'picked 14');
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    await settle();
+    expect(text(row(p, 'r3').querySelector('.it-out'))).toBe('Picked several');
   });
 
   it('tells why it ended as it did once: with the step that says it, or below', async () => {

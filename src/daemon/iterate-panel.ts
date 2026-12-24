@@ -16,7 +16,6 @@ import {
   topicIds,
   waitingItems,
   type IterateEntry,
-  type IterateItem,
   type IterateRules,
   type IterateSettings,
   type Iteration,
@@ -152,7 +151,7 @@ function markOf(service: IterateService, platform: string, ref: ConversationRef)
   return { id: it.id, role: seat.role, ...(seat.n !== undefined ? { job: seat.n } : {}), ...(state ? { state } : {}) };
 }
 
-function itemOf(i: IterateItem): IteratePanelItem {
+function itemOf(i: IterateEntry): IteratePanelItem {
   const topics = topicIds(i);
   return {
     n: i.n,
@@ -167,7 +166,7 @@ function itemOf(i: IterateItem): IteratePanelItem {
     changed: i.files ?? [],
     sentBack: i.sentBack,
     ...(i.oldFailures ? { oldFailures: i.oldFailures } : {}),
-    doneAt: i.doneAt ?? i.startedAt,
+    doneAt: i.doneAt ?? i.startedAt ?? i.at,
     ...(topics.worker || topics.reviewer ? { topics } : {}),
     ...(i.picked ? { picked: i.picked } : {}),
     ...(i.steps ? { steps: briefSteps(i.steps) } : {}),

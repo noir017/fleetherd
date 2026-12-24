@@ -73,6 +73,14 @@ function renderStep({ name, step, used }: StepLine, o: RecordView): TemplateResu
   </li>`;
 }
 
+/** What a job changed, and the commits it is known by. */
+export function renderFiles(files: readonly string[] | undefined, more: number | undefined, commits: readonly string[]): TemplateResult | typeof nothing {
+  const line = commits.length ? html`<span class="it-commit">${commits.join(' · ')}</span>` : nothing;
+  if (!files?.length) return commits.length ? html`<div class="it-commit">${commits.join(' · ')}</div>` : nothing;
+  return html`<h4 class="it-h">${tr('iterate.f.changed')}</h4>
+    <div class="it-files">${files.map((f) => html`<code>${f}</code>`)}${more ? html`<span>${tr('iterate.filesMore', { n: whole(more) })}</span>` : nothing}${line}</div>`;
+}
+
 export function renderJobRecord(rec: Course, o: RecordView): TemplateResult {
   const { asked, picked, steps = [] } = rec;
   const lines = steps.some((s) => s.at !== undefined || s.end !== undefined || s.why || s.spent) ? stepLines(steps, picked) : [];

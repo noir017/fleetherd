@@ -187,7 +187,8 @@ export interface IterateItem {
   /** What the person told the worker about it since: the one who decides asked for that too. The agents are sent the latest of it (`sentOf`). */
   added?: string[];
   addedMore?: number;
-  startedAt: number;
+  /** When a line took it up, the last time; absent on one nobody has begun. */
+  startedAt?: number;
   /** The project's commit the work started from, or was last brought up to. */
   base?: string;
   /** The commit under check, and once that passed the one that is merged. */
@@ -258,10 +259,12 @@ export type Outcome =
   | 'unneeded'
   /** Never begun: ruled out while picking, or crossed off the list. */
   | 'declined'
+  /** Of a picking that brought several jobs, not of a job: what it took is on record here, since nobody can tell how much of it was for which. */
+  | 'picked'
   | 'none';
 
-/** The topics a job was done and checked in, by topic id. One stays in here after it was taken off the list: its conversation is in the history. */
-export type JobTopics = Partial<Record<'worker' | 'reviewer', string>>;
+/** The topics a job was picked, done and checked in, by topic id; jobs that were picked together have the one of that. One stays in here after it was taken off the list: its conversation is in the history. */
+export type JobTopics = Partial<Record<'worker' | 'reviewer' | 'pick', string>>;
 
 /**
  * One line of the log, with what it took. Written again under the same key when the person decides on a
@@ -281,6 +284,10 @@ export interface IterateRecord extends JobSpent {
   asked?: AskedJob;
   steps?: JobStep[];
   commit?: string;
+  /** What it changed, the first of them; only the log has them. */
+  files?: string[];
+  /** How many more there were. */
+  filesMore?: number;
   /** The merge on the project's branch. */
   landed?: string;
   sentBack?: number;
@@ -344,6 +351,8 @@ export interface Owed {
   turn?: IterateTurn;
   fails: number;
   notBefore?: number;
+  /** Moves whenever what is asked changes, each time to a number that nobody had before (`Iteration.gens`): an answer finds who it is for by it (`owedAt`), and nobody once that has moved on. */
+  gen: number;
 }
 
 /** A job under way. Its entry has all that stays with it once it is off the line. */
@@ -391,16 +400,19 @@ export interface Iteration extends Owed {
   /** `paged`: when the main agent last wrote its page in this round, since there was something new to write. `spent`: what picking took, until it is known what for. */
   round: { n: number; at: number; result?: Extract<HandIn, { kind: 'next' | 'none' }> | { kind: 'ask' }; paged?: number; spent?: Tally };
   /**
-   * What the main agent is at, with what it owes in the fields of `Owed`. Absent while a job is on a line:
-   * the two take turns, and whoever wants to know which it is asks `phaseOf` and `owedOf`.
+   * What the main agent is at, with what is asked in its topic in the fields of `Owed`: `gen` is 0 while that is
+   * nothing. Absent while a job is on a line: these, `pick` and the line take turns, and whoever wants to know
+   * which it is asks `phaseOf` and `owedOf`.
    */
   phase?: MainPhase;
+  /** While the next job is being picked. */
+  pick?: Owed;
   /** The jobs under way: one at most, so far. Outside `reduce` they are read through the functions below alone. */
   lines: IterateLine[];
   /** Every job that is not over, in the order the person sees them. */
   entries: IterateEntry[];
-  /** Moves whenever what is due changes, for the main agent or on a line. */
-  gen: number;
+  /** The last number given out for a `gen`. */
+  gens: number;
   rest?: { until: number; why: RestWhy; at: number; full?: true };
   /** The main agent's conversation is being cleared outside the round's own order. */
   clear?: { state: 'page' | 'open'; sent: boolean; note?: string };
@@ -474,6 +486,7 @@ export function newIteration(input: NewIteration, now: number): Iteration {
     lines: [],
     entries: [],
     gen: 1,
+    gens: 1,
     fails: 0,
     recent: [],
     asks: [],
@@ -517,8 +530,10 @@ export const mainPhase = (it: Iteration): boolean => it.lines.length === 0;
 /** How far the loop is: with the job on the line, or else with the main agent. */
 export const phaseOf = (it: Iteration): Phase => it.lines[0]?.phase ?? it.phase ?? 'rest';
 
-/** Where it is kept what is asked for now, by the one or the other; the thing itself, for `reduce` to change. */
-export const owedOf = (it: Iteration): Owed => it.lines[0] ?? it;
+/** Where it is kept what is asked for now, of whichever it is; the thing itself, for `reduce` to change. */
+export const owedOf = (it: Iteration): Owed => it.lines[0] ?? it.pick ?? it;
+/** Who an answer with this `gen` is for; undefined once that has moved on. */
+export const owedAt = (it: Iteration, gen: number): Owed | undefined => (gen ? [...it.lines, ...(it.pick ? [it.pick] : []), it].find((o) => o.gen === gen) : undefined);
 export const turnOf = (it: Iteration): IterateTurn | undefined => owedOf(it).turn;
 
 /** What was asked of a job, in its four parts. */

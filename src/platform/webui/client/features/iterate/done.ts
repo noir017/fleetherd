@@ -9,7 +9,7 @@ import { ageClock } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
-import { type RecordView, renderJobRecord } from './job-record.js';
+import { type RecordView, renderFiles, renderJobRecord } from './job-record.js';
 import type { RecordList } from './record-list.js';
 import { type JobTalks, renderTalks } from './talks.js';
 import { renderTook } from './took.js';
@@ -70,7 +70,7 @@ function renderOpen(records: RecordList, r: IterateRecord, o: RecordView): Templ
   const { whole, error } = records.opened(r.key) ?? {};
   if (whole) {
     const commits = [...(whole.commit ? [tr('iterate.commit', { sha: sha(whole.commit) })] : []), ...(whole.landed ? [tr('iterate.landedAs', { sha: sha(whole.landed) })] : [])];
-    return html`${renderJobRecord(whole, o)}${commits.length ? html`<div class="it-commit">${commits.join(' · ')}</div>` : nothing}`;
+    return html`${renderJobRecord(whole, o)}${renderFiles(whole.files, whole.filesMore, commits)}`;
   }
   if (!error) return html`<p class="it-lead">${tr('common.loading')}</p>`;
   return renderNotice({
@@ -102,7 +102,8 @@ function renderList(view: DoneView): TemplateResult {
   if (records.all === null) return html`<div class="it-none">${tr('common.loading')}</div>`;
   // One that waits for the person has a line in the log already, and stands above.
   const above = new Set(detail.entries.map((e) => String(e.n)));
-  const list = records.all.filter((r) => !above.has(r.key));
+  // A picking that brought several is no job that was done: it is only there to be found.
+  const list = records.all.filter((r) => !above.has(r.key) && (r.outcome !== 'picked' || Boolean(records.q)));
   return html`${list.length || records.more
       ? html`<div class="it-records">${repeat(list, (r) => r.key, (r) => renderRecord(view, r))}</div>`
       : html`<div class="it-none">${records.q ? tr('iterate.foundNone', { q: records.q }) : tr('iterate.noRecords')}</div>`}

@@ -9,7 +9,7 @@ import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { isWaiting } from './actions.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
-import { renderJobRecord } from './job-record.js';
+import { renderFiles, renderJobRecord } from './job-record.js';
 import { type JobTalks, renderTalks } from './talks.js';
 import { renderTook } from './took.js';
 import type { Opened } from './wholes.js';
@@ -110,8 +110,7 @@ function renderDetails(item: IteratePanelItem, { whole, error }: Opened<IterateE
     ${error
       ? renderNotice({ tone: 'err', message: error, actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="retry" @click=${retry}>${tr('common.retry')}</button>` })
       : nothing}
-    <h4 class="it-h">${tr('iterate.f.changed')}</h4>
-    <div class="it-files">${item.changed.map((f) => html`<code>${f}</code>`)}<span class="it-commit">${tr('iterate.commit', { sha: item.commit.slice(0, 9) })}</span></div>
+    ${renderFiles(item.changed, undefined, [tr('iterate.commit', { sha: item.commit.slice(0, 9) })])}
   </div>`;
 }
 

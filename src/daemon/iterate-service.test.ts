@@ -363,7 +363,7 @@ class World {
   async staffed(): Promise<void> {
     const item = { n: 1, title: 'a', what: 'a', evidence: 'b', done: 'c', verify: 'd', startedAt: this.now, checks: 0, sentBack: 0, conflicts: 0, rechecks: 0, topics: {} };
     const entry = { ...item, state: 'doing' as const, source: 'main' as const, at: this.now };
-    this.service.deps.store.save({ ...this.it, lines: [{ n: 1, phase: 'prepare', fails: 0 }], entries: [entry] });
+    this.service.deps.store.save({ ...this.it, lines: [{ n: 1, phase: 'prepare', fails: 0, gen: this.it.gens }], entries: [entry] });
     await this.service.topics.open(this.it, 'reviewer');
   }
   copy(name: 'main' | 'work' | 'check'): string {

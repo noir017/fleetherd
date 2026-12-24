@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { asVersion2 } from './iterate.test-helpers.js';
-import { newIteration, phaseOf, type Iteration } from './iterate.js';
+import { newIteration, owedOf, phaseOf, type Iteration } from './iterate.js';
 import { headerFor, messageFor, type MessageContext } from './iterate-messages.js';
 import { reduce, type IterateEvent } from './iterate-reduce.js';
 
@@ -22,10 +22,10 @@ function busy(): Iteration {
   const send = (...events: IterateEvent[]): void => events.forEach((ev) => (it = reduce(it, ev, NOW).it));
   const job = (n: number): IterateEvent => ({ type: 'handIn', hand: { kind: 'next', what: `Job ${n}\nmore of it`, evidence: 'seen', done: 'it shows', verify: 'open it' } });
   const ended = (role: 'main' | 'worker' | 'reviewer', head?: string): IterateEvent => ({ type: 'ended', role, end: DONE, ...(head ? { head, files: ['src/a.ts'] } : {}) });
-  const sent = (): void => send({ type: 'sent', gen: it.gen, at: NOW });
+  const sent = (): void => send({ type: 'sent', gen: owedOf(it).gen, at: NOW });
   const verdict = (word: 'pass' | 'redo'): IterateEvent => ({ type: 'handIn', hand: { kind: 'verdict', verdict: word, reason: `${word}: the list` }, evidence: [{ file: '1/1/a', name: 'a', size: 1 }] });
   const toCheck = (head: string): void => {
-    if (phaseOf(it) === 'prepare') send({ type: 'prepared', gen: it.gen, base: 'b0' });
+    if (phaseOf(it) === 'prepare') send({ type: 'prepared', gen: owedOf(it).gen, base: 'b0' });
     sent();
     send(ended('worker', head));
     sent();
@@ -35,10 +35,10 @@ function busy(): Iteration {
   send(job(1), ended('main'));
   toCheck('c1');
   send(verdict('pass'), ended('reviewer', 'c1'));
-  send({ type: 'merged', n: 1, gen: it.gen, result: { kind: 'ready' } });
+  send({ type: 'merged', n: 1, gen: owedOf(it).gen, result: { kind: 'ready' } });
   sent();
   send(ended('main'), { type: 'handIn', hand: { kind: 'ask', question: 'Drop the old one?', options: ['yes', 'no'] } });
-  send({ type: 'next', gen: it.gen });
+  send({ type: 'next', gen: owedOf(it).gen });
   sent();
   send(job(2), ended('main'));
   toCheck('c2');

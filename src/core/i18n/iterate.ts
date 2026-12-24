@@ -498,6 +498,7 @@ const en = {
   'outcome.trouble': 'not done, because of trouble on the machine or with an agent',
   'outcome.unneeded': 'nothing had to be changed',
   'outcome.declined': 'not to be done',
+  'outcome.picked': 'picked several jobs at once',
   'outcome.none': 'nothing found',
 
   // ── Words quoted back to the main agent ──
@@ -1096,6 +1097,7 @@ const zhCN: DictOf<typeof en> = {
   'outcome.trouble': '没做成，是机器或 agent 出了问题',
   'outcome.unneeded': '不用改',
   'outcome.declined': '不做',
+  'outcome.picked': '一次挑了几件',
   'outcome.none': '没找到值得做的',
 
   'word.answer': '（回答「{about}」）{text}',

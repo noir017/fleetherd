@@ -257,8 +257,11 @@ of them.
   `turn: { sent: false }` and an effect has no entry of its own, so a restart needs no recovery: the same
   state gives the same step. At worst a message goes out twice, and each that begins a piece of work
   clears its conversation first.
-- **`gen` moves whenever what is due changes.** An effect answers with the one it was started under, so a
-  merge that was called off half-way cannot land on the next job.
+- **`gen` moves whenever what is asked changes**, and whoever something is asked of has one of its own: each line, the
+  picking (`pick`) and the main topic. The numbers all come from one count (`gens`), so no two are ever the same: an
+  answer brings the one it was begun under, `owedAt` finds who it is for by that alone, and for what has moved on there
+  is nobody. A merge that was called off half-way cannot land on the next job, and a picking that goes on does not call
+  off the merge beside it. So far the three take turns.
 - **Every job that is not over is in `entries`, in the order the person sees them**; one that is over is in the log
   alone. `state` says how far it is, and what waits for the person has `shelf` for how it stands. An entry keeps its
   number whatever becomes of it. `candidate`, `rough` and `queued` are kept and read back, and so far nothing makes
@@ -281,7 +284,7 @@ of them.
   a line there only when the job had to go back for it, and the wait for the person has none.
 - **What is long about a record is in the log alone** (`iterate-record.ts`): what was asked, and what was said of
   each step. A job has it in the state for as long as something can still happen to it, so whatever is written
-  under its key last has all that came before. `recent` goes without (`briefOf`) and `over` has as much of a
+  under its key last has all that came before, and the files it changed, 200 at most. `recent` goes without (`briefOf`) and `over` has as much of a
   reason as a card shows, because the state is written whole at every event and `recent` is sent to every open
   page. A record written again from there is short, and whoever keeps the log puts back what the line before had
   (`refilled`, by the number of the step). A text is cut at 20,000 characters, and `whyMore` / `noteMore` say how

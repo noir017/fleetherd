@@ -49,7 +49,7 @@ class Loop {
     return this.send({ type: 'used', role, ...(n !== undefined ? { n } : {}), used });
   }
   sent(): this {
-    return this.send({ type: 'sent', gen: this.it.gen });
+    return this.send({ type: 'sent', gen: this.flat.gen });
   }
   /** Its message goes out, and the turn that answers it used that. */
   turn(role: Role, used: TurnUsage): this {
@@ -59,7 +59,7 @@ class Loop {
     return this.sent().send({ type: 'handIn', hand }).used('main', used).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'p', changed: true } });
   }
   works(used: TurnUsage, head: string): this {
-    if (this.flat.phase === 'prepare') this.send({ type: 'prepared', gen: this.it.gen, base: 'base1' });
+    if (this.flat.phase === 'prepare') this.send({ type: 'prepared', gen: this.flat.gen, base: 'base1' });
     return this.turn('worker', used).send({ type: 'ended', role: 'worker', end: DONE, head, files: ['src/a.ts'] });
   }
   judged(used: TurnUsage, verdict: 'pass' | 'redo'): this {
@@ -69,10 +69,10 @@ class Loop {
       .send({ type: 'ended', role: 'reviewer', end: DONE, head: this.flat.item?.commit });
   }
   merged(): this {
-    return this.send({ type: 'merged', n: this.flat.item!.n, gen: this.it.gen, result: { kind: 'ready' } });
+    return this.send({ type: 'merged', n: this.flat.item!.n, gen: this.flat.gen, result: { kind: 'ready' } });
   }
   wrapped(used: TurnUsage): this {
-    return this.turn('main', used).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'q', changed: true } }, { type: 'next', gen: this.it.gen });
+    return this.turn('main', used).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'q', changed: true } }, { type: 'next', gen: this.flat.gen });
   }
   rec(key: string): IterateRecord {
     return this.log.get(key)!;
@@ -297,7 +297,7 @@ describe('a turn that is told of after its job was called off', () => {
 
   it('is told apart from the next job\'s, and stays with one that waits for the person', () => {
     const l = working().send({ type: 'skip' });
-    l.turn('main', again('M1', 1, 1.5)).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'q', changed: true } }, { type: 'next', gen: l.it.gen });
+    l.turn('main', again('M1', 1, 1.5)).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'q', changed: true } }, { type: 'next', gen: l.flat.gen });
     l.picks(first('M2', 1, 1)).works(first('W2', 20), 'c1').used('worker', first('W1', 500), 1);
     expect(l.rec('1').steps![0]!.spent!.tokens!.total).toBe(500);
     expect(l.flat.item!.steps![0]!.spent!.tokens!.total).toBe(20);

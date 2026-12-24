@@ -46,7 +46,7 @@ export function stepOf(it: Iteration, facts: Facts, now: number): Step {
   if (it.status === 'draft') return it.turn ? turnStep(it, it.turn, facts, now) : { do: 'wait', why: 'draft' };
   if (it.clear && !it.clear.sent && !facts.busy?.main) {
     const kind = it.clear.state === 'page' ? 'beforeClear' : 'busy';
-    return { do: 'send', gen: it.gen, role: 'main', kind, fresh: kind === 'busy', clear: true };
+    return { do: 'send', gen: owedOf(it).gen, role: 'main', kind, fresh: kind === 'busy', clear: true };
   }
   const phase = phaseOf(it);
   if (phase === 'rest') return restStep(it, facts, now);
@@ -72,7 +72,7 @@ function turnStep(it: Iteration, turn: IterateTurn, facts: Facts, now: number): 
   if (wait) return wait;
   const rework = jobOf(it)?.rework;
   const fresh = turn.kind === 'opening' || turn.kind === 'draft' || (rework !== undefined && turn.kind === rework);
-  return { do: 'send', gen: it.gen, role, kind: turn.kind, fresh };
+  return { do: 'send', gen: owedOf(it).gen, role, kind: turn.kind, fresh };
 }
 
 function until(it: Iteration, turn: IterateTurn, facts: Facts, now: number): Step | undefined {
@@ -86,14 +86,14 @@ function until(it: Iteration, turn: IterateTurn, facts: Facts, now: number): Ste
 }
 
 function copyStep(it: Iteration, phase: 'prepare' | 'merge', facts: Facts, now: number): Step {
-  const { notBefore } = owedOf(it);
+  const { notBefore, gen } = owedOf(it);
   if (notBefore !== undefined && notBefore > now) return { do: 'wait', why: 'retry', until: notBefore };
   const job = jobOf(it);
   if (!job) return { do: 'wait', why: 'turn' };
   // Each works in a copy an agent may still be busy in: the worker's, or the one the main agent reads.
   const role = phase === 'prepare' ? 'worker' : 'main';
   if (facts.busy?.[role]) return { do: 'wait', why: 'busy', role };
-  return { do: phase, gen: it.gen, n: job.n };
+  return { do: phase, gen, n: job.n };
 }
 
 function restStep(it: Iteration, facts: Facts, now: number): Step {

@@ -8,6 +8,7 @@ import {
   jobOf,
   lineOf,
   mainPhase,
+  owedAt,
   phaseOf,
   placeOf,
   resolveRole,
@@ -229,7 +230,7 @@ export class IterateService {
     const it = seat && this.deps.store.get(seat.id);
     if (key === undefined || !it) return undefined;
     if (seat.role === 'main') return { key, since: it.round.at };
-    return { key, since: this.topics.sits(seat, key) ? jobOf(it)!.startedAt : Infinity };
+    return { key, since: this.topics.sits(seat, key) ? (jobOf(it)?.startedAt ?? Infinity) : Infinity };
   }
 
   /** Something about a conversation changed: its turn ended, asks a question, or its background work is over. */
@@ -333,7 +334,7 @@ export class IterateService {
     const r = reduce(before, ev, this.deps.clock.now());
     this.deps.store.save(r.it, r.records);
     const running = this.aborts.get(id);
-    if (running?.gen !== undefined && running.gen !== r.it.gen) running.ctl.abort();
+    if (running?.gen !== undefined && !owedAt(r.it, running.gen)) running.ctl.abort();
     if (phaseOf(before) === 'check' && phaseOf(r.it) !== 'check') this.tidy(id, 'reviewer');
     const job = jobOf(before);
     if (job && !lineOf(r.it, job.n)) this.tidy(id, 'worker');
@@ -814,12 +815,18 @@ export class IterateService {
     }
   }
 
+  /** Nothing has moved on since a step was handed out with this `gen`. */
+  private isDue(id: string, gen: number): boolean {
+    const it = this.deps.store.get(id);
+    return it !== undefined && owedAt(it, gen) !== undefined;
+  }
+
   /** One at a time in the copies; called off when what is due changes under it, or did while it waited. */
   private inCopies<T>(id: string, gen: number | undefined, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const before = this.locks.get(id) ?? Promise.resolve();
     const run = before.catch(() => undefined).then(async () => {
       // The wait can be as long as the project's checks take.
-      if (this.held || this.removing.has(id) || (gen !== undefined && this.deps.store.get(id)?.gen !== gen)) throw new CalledOff();
+      if (this.held || this.removing.has(id) || (gen !== undefined && !this.isDue(id, gen))) throw new CalledOff();
       const ctl = new AbortController();
       this.aborts.set(id, { ctl, ...(gen !== undefined ? { gen } : {}) });
       try {
@@ -866,7 +873,7 @@ export class IterateService {
     this.mainIdle(it.id);
     const job = jobOf(it)!;
     this.dispatch(it.id, { type: 'merging', n: job.n, gen });
-    const result = await this.mergeItem(it, job, true, signal, () => this.deps.store.get(it.id)?.gen === gen);
+    const result = await this.mergeItem(it, job, true, signal, () => this.isDue(it.id, gen));
     this.dispatch(it.id, { type: 'merged', n: job.n, gen, result });
   }
 
@@ -1077,7 +1084,7 @@ export class IterateService {
   private stillDue(id: string, step: SendStep): Iteration {
     const it = this.deps.store.get(id);
     const active = it?.status === 'running' || it?.status === 'draft';
-    const due = step.clear ? it?.clear?.sent === false : it?.gen === step.gen && turnOf(it)?.sent === false;
+    const due = step.clear ? it?.clear?.sent === false : it && owedAt(it, step.gen)?.turn?.sent === false;
     if (!it || !active || !due || this.held) throw new CalledOff();
     return it;
   }
@@ -1132,7 +1139,7 @@ export class IterateService {
     if (ran && this.kept.has(ran)) this.forgetConversation(ran);
     await this.deps.registry.handTo(key, it.platform, address, text, headerFor(it, step, locale));
     const now = this.deps.store.get(id);
-    if (!now || !(step.clear ? now.clear : now.gen === step.gen)) {
+    if (!now || !(step.clear ? now.clear : this.isDue(id, step.gen))) {
       // Called off while it was on its way.
       this.stopTurn(key, 'the iteration moved on');
       return;

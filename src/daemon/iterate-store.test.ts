@@ -311,6 +311,43 @@ describe('IterateStore', () => {
     expect(warned).not.toHaveBeenCalled();
   });
 
+  it('keeps in the log what a job changed, up to 200 files, also when its record is written again from the short one', () => {
+    const dir = tmp();
+    const store = new IterateStore(dir);
+    const files = Array.from({ length: 203 }, (_, i) => `src/${i}.ts`);
+    const events: IterateEvent[] = [
+      { type: 'start' },
+      { type: 'sent', gen: 2 },
+      { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'v' } },
+      { type: 'ended', role: 'main', end: { kind: 'done' } },
+      { type: 'prepared', gen: 3, base: 'b1' },
+      { type: 'sent', gen: 4 },
+      { type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'c1', files },
+      { type: 'skip' },
+      { type: 'used', role: 'worker', n: 1, used: used('w1', { opened: true }) },
+    ];
+    let it = fresh();
+    for (const ev of events) {
+      const out = reduce(it, ev, T0);
+      store.save((it = out.it), out.records);
+    }
+    const record = new IterateStore(dir).record('abc123', '1')!;
+    expect(record).toMatchObject({ files: files.slice(0, 200), filesMore: 3, steps: [{ spent: { turns: 1 } }, {}] });
+    expect(it.recent[0]).not.toHaveProperty('files');
+    expect(it.recent[0]).not.toHaveProperty('filesMore');
+  });
+
+  it('reads back the record of a picking that brought several jobs, and theirs, which name its conversation', () => {
+    const dir = tmp();
+    const records = [
+      { key: 'r3', at: 1, outcome: 'picked' as const, title: '#4, #5', picked: { turns: 1, agents: 1 }, topics: { pick: 't9' } },
+      { key: '4', at: 2, outcome: 'landed' as const, title: 'a', files: ['a.ts'], topics: { pick: 't9', worker: 't1', reviewer: 't2' } },
+    ];
+    new IterateStore(dir).save({ ...fresh(), recent: records }, records);
+    const again = new IterateStore(dir);
+    expect([again.problems, again.get('abc123')!.recent, again.records('abc123')]).toEqual([[], records, records]);
+  });
+
   it('forgets an iteration with its log, and what is kept of its older file', () => {
     const dir = tmp();
     for (const v of [1, 2]) fs.writeFileSync(path.join(dir, `abc123.json.v${v}`), '{}');
@@ -417,6 +454,9 @@ describe('a state of an older version', () => {
     const job = jobOf(it);
     expect(it.lines).toEqual(job ? [lineOf(it, job.n)] : []);
     if (job) expect([it.phase, it.turn, it.fails, it.notBefore]).toEqual([undefined, undefined, 0, undefined]);
+    // The number that was the whole iteration's is the one's that something is asked of, and the next is above it.
+    const picks = was.phase === 'choose' && (was.status === 'running' || was.status === 'paused');
+    expect([it.gens, it.gen, it.lines[0]?.gen, it.pick?.gen]).toEqual([was.gen, job || picks ? 0 : was.gen, job ? was.gen : undefined, picks ? was.gen : undefined]);
     for (const e of it.entries) expect([e.source, e.at <= was.updatedAt && e.at >= was.createdAt]).toEqual(['main', true]);
 
     // On disk: this version's, and beside it the other as it was, byte for byte.
@@ -511,7 +551,7 @@ describe('a state of an older version', () => {
 });
 
 describe('a job that nobody works on yet', () => {
-  const entry = (n: number, more: Partial<IterateEntry> & Pick<IterateEntry, 'state' | 'source'>): IterateEntry => ({ n, title: `Job ${n}`, at: T0 + n, startedAt: 0, checks: 0, sentBack: 0, conflicts: 0, rechecks: 0, ...more });
+  const entry = (n: number, more: Partial<IterateEntry> & Pick<IterateEntry, 'state' | 'source'>): IterateEntry => ({ n, title: `Job ${n}`, at: T0 + n, checks: 0, sentBack: 0, conflicts: 0, rechecks: 0, ...more });
   const list: IterateEntry[] = [
     entry(7, { state: 'candidate', source: 'check', words: 'the footer is a pixel off' }),
     entry(8, { state: 'rough', source: 'person', words: 'faster, please\nthe list' }),

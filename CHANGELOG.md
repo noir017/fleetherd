@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **The record of a job has the files it changed**, for as long as the record is kept: open one that is done to see them.
 - **What every job has to keep to, and what every check has to do**, are two boxes in an iteration's settings.
 - **Settings saved in two windows do not go over each other.** The second to save is told that they were changed, and
   either takes them as they are or changes only what it had changed.

@@ -44,7 +44,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     phase: phaseOf(it),
     ...wait,
     ...(it.pause ? { pause: it.pause } : {}),
-    ...(job ? { item: { n: job.n, title: job.title, sentBack: job.sentBack, since: job.startedAt } } : {}),
+    ...(job ? { item: { n: job.n, title: job.title, sentBack: job.sentBack, since: job.startedAt ?? job.at } } : {}),
     waiting: waitingItems(it).length,
     ...(it.answered ? { answered: it.answered } : {}),
     asks: it.asks.map(({ direction, ...a }) => ({ ...a, ...(direction !== undefined ? { direction: true as const } : {}) })),
@@ -57,7 +57,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
 function linesOf(it: Iteration, { main: _main, ...topics }: IteratePanelRow['topics'], wait: Pick<IteratePanelRow, 'wait'>): IteratePanelRow['lines'] {
   const job = jobOf(it);
   const line = job && lineOf(it, job.n);
-  return line ? [{ n: job.n, title: job.title, phase: line.phase, since: job.startedAt, sentBack: job.sentBack, ...wait, topics }] : [];
+  return line ? [{ n: job.n, title: job.title, phase: line.phase, since: job.startedAt ?? job.at, sentBack: job.sentBack, ...wait, topics }] : [];
 }
 
 function doneToday({ deps }: IterateSource, it: Iteration): number {

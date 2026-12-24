@@ -74,7 +74,7 @@ function mainMessage(it: Iteration, kind: MessageKind, t: Say1): string {
       return joined([resultMessage(it, t), rewrite(it, t)]);
     case 'page': {
       const length = it.page?.text.length ?? 0;
-      return joined([it.turn?.note ?? (length > ITERATE.pageChars ? t('main.pageLong', { length }) : t('main.pageMissing')), rewrite(it, t)]);
+      return joined([turnOf(it)?.note ?? (length > ITERATE.pageChars ? t('main.pageLong', { length }) : t('main.pageMissing')), rewrite(it, t)]);
     }
     case 'beforeClear':
       return joined([t('main.pageBeforeClear'), it.clear?.note ?? '', rewrite(it, t)]);
@@ -88,7 +88,7 @@ function mainMessage(it: Iteration, kind: MessageKind, t: Say1): string {
 function nudgeMessage(it: Iteration, t: Say1): string {
   const drafts = it.status === 'draft';
   const what = drafts ? '' : section(t('main.handInTitle'), t('main.handIn'));
-  return joined([t(drafts ? 'refuse.draft' : 'main.nudge'), it.turn?.note ?? '', what, unseenPage(it, t)]);
+  return joined([t(drafts ? 'refuse.draft' : 'main.nudge'), turnOf(it)?.note ?? '', what, unseenPage(it, t)]);
 }
 
 /** How the page is written, and what is new on it: without that, writing it would be refused first. */

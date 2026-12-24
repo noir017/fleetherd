@@ -66,6 +66,7 @@ function ending(o: OverJob): Line {
     case 'skipped':
       return o.note ? ['job.was.skippedWhy', o.note] : ['job.was.skipped'];
     case 'waiting':
+    case 'picked':
     case 'none':
       return undefined;
     default: {

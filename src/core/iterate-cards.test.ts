@@ -26,27 +26,27 @@ class Job {
     return asVersion2(this.it);
   }
   picks(what: string): this {
-    return this.send({ type: 'sent', gen: this.it.gen }, { type: 'handIn', hand: { kind: 'next', what, evidence: 'e', done: 'd', verify: 'v' } }, { type: 'ended', role: 'main', end: DONE });
+    return this.send({ type: 'sent', gen: this.flat.gen }, { type: 'handIn', hand: { kind: 'next', what, evidence: 'e', done: 'd', verify: 'v' } }, { type: 'ended', role: 'main', end: DONE });
   }
   opens(role: 'worker' | 'reviewer', thread: string): this {
     return this.send({ type: 'opened', topics: { [role]: { channel: 'main', thread } }, n: this.flat.item!.n });
   }
   /** Asked, and done `min` later. */
   works(min: number): this {
-    if (this.flat.phase === 'prepare') this.send({ type: 'prepared', gen: this.it.gen, base: 'b' });
-    this.send({ type: 'sent', gen: this.it.gen });
+    if (this.flat.phase === 'prepare') this.send({ type: 'prepared', gen: this.flat.gen, base: 'b' });
+    this.send({ type: 'sent', gen: this.flat.gen });
     this.now += min * MIN;
     return this.send({ type: 'ended', role: 'worker', end: DONE, head: `c${++this.head}`, files: ['a.ts'] });
   }
   checks(min: number, verdict: 'pass' | 'redo' | 'drop', reason: string): this {
-    this.send({ type: 'sent', gen: this.it.gen });
+    this.send({ type: 'sent', gen: this.flat.gen });
     this.now += min * MIN;
     const evidence = [{ file: '1/1/a.txt', name: 'a.txt', size: 1 }];
     return this.send({ type: 'handIn', hand: { kind: 'verdict', verdict, reason }, evidence }, { type: 'ended', role: 'reviewer', end: DONE, head: this.flat.item!.commit });
   }
   merges(result: MergeResult): this {
     const n = this.flat.item?.n ?? this.flat.shelf.find((i) => i.shelf === 'accepted')!.n;
-    return this.send({ type: 'merged', n, ...(this.flat.item ? { gen: this.it.gen } : {}), result });
+    return this.send({ type: 'merged', n, ...(this.flat.item ? { gen: this.flat.gen } : {}), result });
   }
   card(n = 1, locale: 'en' | 'zh-CN' = 'zh-CN'): string {
     return jobCards(this.it, locale).find((c) => c.n === n)?.text ?? '';
@@ -96,7 +96,7 @@ describe('a job\'s card', () => {
   });
 
   it('has no line for a merge that went well, was called off or is going on, nor for the wait: how it stands says that', () => {
-    const merging = (job: Job): Job => job.send({ type: 'merging', n: 1, ...(job.flat.item ? { gen: job.it.gen } : {}) });
+    const merging = (job: Job): Job => job.send({ type: 'merging', n: 1, ...(job.flat.item ? { gen: job.flat.gen } : {}) });
     const lines = (job: Job): string[] => job.card().split('\n').slice(1);
     const done = ['- 干活 ✓ 1 分钟', '- 验收 ✓ 1 分钟'];
     const job = merging(new Job().works(1).checks(1, 'pass', 'ok'));
@@ -128,7 +128,7 @@ describe('a job\'s card', () => {
     expect(last(kept.send({ type: 'refuse', n: 1, reason: '不要这个颜色' })).at(-1)).toBe('- 你没收：不要这个颜色');
     // In after all: the push was through before it was called off.
     const late = new Job().works(1).checks(1, 'pass', 'ok');
-    const { gen } = late.it;
+    const { gen } = late.flat;
     late.send({ type: 'skip' }, { type: 'merged', n: 1, gen, result: { kind: 'landed', sha: 'f' } });
     expect(last(late).at(-1)).toBe('- **已进 main**');
   });
@@ -145,8 +145,8 @@ describe('a job\'s card', () => {
   it('takes no title apart, and drops the cards of jobs long over', () => {
     const job = new Job();
     for (let n = 2; n <= 14; n++) {
-      job.send({ type: 'skip' }, { type: 'sent', gen: job.it.gen + 1 }, { type: 'ended', role: 'main', end: DONE }).send({ type: 'go' });
-      if (job.flat.phase !== 'choose') job.send({ type: 'sent', gen: job.it.gen }, { type: 'ended', role: 'main', end: DONE }, { type: 'sent', gen: job.it.gen }, { type: 'ended', role: 'main', end: DONE }, { type: 'go' });
+      job.send({ type: 'skip' }, { type: 'sent', gen: job.flat.gen + 1 }, { type: 'ended', role: 'main', end: DONE }).send({ type: 'go' });
+      if (job.flat.phase !== 'choose') job.send({ type: 'sent', gen: job.flat.gen }, { type: 'ended', role: 'main', end: DONE }, { type: 'sent', gen: job.flat.gen }, { type: 'ended', role: 'main', end: DONE }, { type: 'go' });
       job.picks(`Fix a[${n}]`);
     }
     expect(jobCards(job.it, 'en').map((c) => c.n)).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);

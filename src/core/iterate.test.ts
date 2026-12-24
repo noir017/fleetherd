@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { tIterate } from './i18n/iterate.js';
-import { ITERATE, knownPage, newIteration, resolveRole, shelfOf, type IterateItem, type IterateRecord, type Iteration, type TakenHandIn as HandIn } from './iterate.js';
+import { ITERATE, knownPage, newIteration, owedAt, resolveRole, shelfOf, type IterateItem, type IterateRecord, type Iteration, type TakenHandIn as HandIn } from './iterate.js';
 import { landingOf, quotaHold, stepOf, type Facts } from './iterate-due.js';
 import { endsUnnamed, handInBlock, pageBlock, pageRefusal, parseHandIn, refusalOf, takenNow, tookText } from './iterate-hand-in.js';
 import { docsOnly, foreignCommits, judgeChecks, landsItself, type Merged } from './iterate-merging.js';
@@ -55,7 +55,7 @@ class Loop {
     return this.deliver().send({ type: 'handIn', hand }).send({ type: 'ended', role: 'main', end: { kind: 'done' }, page: PAGE });
   }
   prepared(base = 'base1'): this {
-    return this.send({ type: 'prepared', gen: this.it.gen, base });
+    return this.send({ type: 'prepared', gen: this.flat.gen, base });
   }
   commits(head = 'aaa1', files = ['src/header.ts']): this {
     return this.deliver().send({ type: 'ended', role: 'worker', end: { kind: 'done' }, head, files });
@@ -66,7 +66,7 @@ class Loop {
       .send({ type: 'ended', role: 'reviewer', end: { kind: 'done' }, head });
   }
   merged(result: Extract<IterateEvent, { type: 'merged' }>['result']): this {
-    return this.send({ type: 'merged', n: this.flat.item!.n, gen: this.it.gen, result });
+    return this.send({ type: 'merged', n: this.flat.item!.n, gen: this.flat.gen, result });
   }
   /** From a fresh round to a job on the shelf, and on to the next round. */
   finish(head = 'aaa1'): this {
@@ -75,7 +75,7 @@ class Loop {
   }
   wrapped(): this {
     this.deliver().send({ type: 'ended', role: 'main', end: { kind: 'done' }, page: PAGE });
-    return this.send({ type: 'next', gen: this.it.gen });
+    return this.send({ type: 'next', gen: this.flat.gen });
   }
 }
 
@@ -115,6 +115,38 @@ describe('a second check', () => {
   });
 });
 
+describe('what an answer is for', () => {
+  const asked = (it: Iteration): number[] => [it.gen, it.pick?.gen ?? 0, ...it.lines.map((l) => l.gen)];
+
+  it('is told by its number: the picking, the job and the main topic have one each, and none is given twice', () => {
+    const l = running();
+    expect(asked(l.it)).toEqual([0, 2]);
+    l.picks();
+    expect(asked(l.it)).toEqual([0, 0, 3]);
+    const pick = l.it.lines[0]!;
+    // What was still on its way for the picking is for nobody.
+    const was = l.it;
+    l.send({ type: 'sent', gen: 2 }).send({ type: 'trouble', gen: 2, note: 'late' }).send({ type: 'trouble', gen: 0, note: 'nobody' });
+    expect(l.it).toEqual(was);
+    l.prepared().commits().judged('pass').merged({ kind: 'ready' });
+    expect([l.it.lines, l.it.pick, l.it.gen]).toEqual([[], undefined, l.it.gens]);
+    expect(l.it.gens).toBeGreaterThan(pick.gen);
+    l.send({ type: 'trouble', gen: pick.gen, note: 'late' });
+    expect(l.it).toMatchObject({ fails: 0, troubles: 0 });
+  });
+
+  it('goes to the line it was begun for while a job is being picked beside it, and neither calls the other off', () => {
+    // Not a state the loop gets into yet: what is stored has room for it, and an answer finds its way.
+    const { it } = running().picks();
+    const both: Iteration = { ...it, gens: 9, pick: { fails: 0, gen: 9, turn: { role: 'main', kind: 'opening', sent: false, nudges: 0 } } };
+    const picked = reduce(both, { type: 'sent', gen: 9 }, T0).it;
+    expect([picked.pick!.turn!.sent, picked.lines]).toEqual([true, both.lines]);
+    const prepared = reduce(both, { type: 'prepared', gen: 3, base: 'b' }, T0).it;
+    expect([prepared.pick, prepared.lines[0]]).toEqual([both.pick, { n: 1, phase: 'work', fails: 0, gen: 10, turn: expect.objectContaining({ role: 'worker' }) }]);
+    expect([owedAt(prepared, 3), owedAt(prepared, 9), owedAt(prepared, 0)]).toEqual([undefined, both.pick, undefined]);
+  });
+});
+
 describe('a round', () => {
   it('goes from a pick to the shelf, and clears the main agent only for the next round', () => {
     const l = running();
@@ -125,20 +157,20 @@ describe('a round', () => {
     // What it handed in waits for the end of its turn.
     expect(l.flat.phase).toBe('choose');
     l.send({ type: 'ended', role: 'main', end: { kind: 'done' }, page: { text: '', changed: false } });
-    expect(l.step()).toEqual({ do: 'prepare', gen: l.it.gen, n: 1 });
+    expect(l.step()).toEqual({ do: 'prepare', gen: l.flat.gen, n: 1 });
     l.prepared();
     expect(l.step()).toMatchObject({ do: 'send', role: 'worker', kind: 'opening', fresh: true });
     l.commits();
     expect(l.step()).toMatchObject({ do: 'send', role: 'reviewer', kind: 'opening', fresh: true });
     l.judged('pass');
-    expect(l.step()).toEqual({ do: 'merge', gen: l.it.gen, n: 1 });
+    expect(l.step()).toEqual({ do: 'merge', gen: l.flat.gen, n: 1 });
     l.merged({ kind: 'ready', old: ['npm run lint'] });
     expect(l.flat.shelf).toMatchObject([{ n: 1, shelf: 'waiting', oldFailures: ['npm run lint'] }]);
     expect(l.records).toMatchObject([{ key: '1', outcome: 'waiting', commit: 'aaa1', evidence: PROOF }]);
     expect(l.step()).toMatchObject({ do: 'send', role: 'main', kind: 'result', fresh: false });
     l.deliver().send({ type: 'ended', role: 'main', end: { kind: 'done' }, page: PAGE });
-    expect(l.step()).toEqual({ do: 'next', gen: l.it.gen });
-    l.send({ type: 'next', gen: l.it.gen });
+    expect(l.step()).toEqual({ do: 'next', gen: l.flat.gen });
+    l.send({ type: 'next', gen: l.flat.gen });
     expect(l.it.round.n).toBe(2);
     expect(l.step()).toMatchObject({ do: 'send', kind: 'opening' });
   });
@@ -258,7 +290,7 @@ describe('a round', () => {
 
   it('gives an effect that was overtaken no say', () => {
     const l = running().picks();
-    const old = l.it.gen;
+    const old = l.flat.gen;
     l.send({ type: 'skip', reason: 'not this' });
     l.send({ type: 'prepared', gen: old, base: 'base1' });
     expect(l.flat.phase).toBe('wrap');
@@ -359,7 +391,7 @@ describe('nothing found', () => {
       expect(l.step(), `round ${i + 1}`).toMatchObject({ do: 'wait', why: 'none', until: l.now + hours * 60 * MIN });
       l.after(hours * 60 * MIN);
       expect(l.step()).toMatchObject({ do: 'next' });
-      l.send({ type: 'next', gen: l.it.gen });
+      l.send({ type: 'next', gen: l.flat.gen });
     }
     expect(l.records.map((r) => [r.key, r.outcome])).toEqual([['r1', 'none'], ['r2', 'none'], ['r3', 'none'], ['r4', 'none']]);
     l.picks();
@@ -390,7 +422,7 @@ describe('a question for the person', () => {
     const l = running().picks(ASK);
     expect(l.say).toMatchObject([{ kind: 'ask', ask: { id: 1, question: 'Drop the old API?' } }]);
     expect(l.step()).toMatchObject({ do: 'next' });
-    l.send({ type: 'next', gen: l.it.gen });
+    l.send({ type: 'next', gen: l.flat.gen });
     expect(messageFor(l.it, { role: 'main', kind: 'opening' }, CTX)).toContain('- Drop the old API?');
   });
 
@@ -549,7 +581,7 @@ describe('an end that is not the whole story', () => {
 
   it('sends the message again when the agent\'s conversation was cleared by hand, and counts it as no failure', () => {
     const l = running().picks().prepared().deliver();
-    const { gen } = l.it;
+    const { gen } = l.flat;
     l.send({ type: 'forgot', role: 'reviewer' });
     expect(l.flat.turn?.sent).toBe(true);
     l.send({ type: 'forgot', role: 'worker' });
@@ -565,7 +597,7 @@ describe('an end that is not the whole story', () => {
     expect(l.flat).toMatchObject({ mainSha: 'm1', phase: 'wrap' });
     // Anything else that comes that late is nobody's business any more.
     const late = running().picks().prepared().commits().judged('pass');
-    late.send({ type: 'skip' }).send({ type: 'merged', n: 1, gen: late.it.gen - 1, result: { kind: 'ready' } });
+    late.send({ type: 'skip' }).send({ type: 'merged', n: 1, gen: late.flat.gen - 1, result: { kind: 'ready' } });
     expect(late.records.at(-1)).toMatchObject({ outcome: 'skipped' });
   });
 });
@@ -838,12 +870,12 @@ describe('waiting', () => {
     for (let job = 1; job <= ITERATE.troubles; job++) {
       l.picks();
       for (const ms of ITERATE.retryMs) {
-        l.send({ type: 'trouble', gen: l.it.gen, note: 'git: disk full' });
+        l.send({ type: 'trouble', gen: l.flat.gen, note: 'git: disk full' });
         expect(l.step()).toMatchObject({ do: 'wait', why: 'retry', until: l.now + ms });
         l.after(ms);
         expect(l.step()).toMatchObject({ do: 'prepare' });
       }
-      l.send({ type: 'trouble', gen: l.it.gen, note: 'git: disk full' });
+      l.send({ type: 'trouble', gen: l.flat.gen, note: 'git: disk full' });
       expect(l.records.at(-1)).toMatchObject({ key: String(job), outcome: 'trouble', note: 'git: disk full' });
       if (job < ITERATE.troubles) l.wrapped();
     }
@@ -857,16 +889,16 @@ describe('waiting', () => {
   it('says what was wrong when not even a job could be picked', () => {
     const l = running();
     for (let round = 1; round <= ITERATE.troubles; round++) {
-      for (const ms of [...ITERATE.retryMs, 0]) l.send({ type: 'trouble', gen: l.it.gen, note: 'the copy /i/main cannot be used' }).after(ms);
+      for (const ms of [...ITERATE.retryMs, 0]) l.send({ type: 'trouble', gen: l.flat.gen, note: 'the copy /i/main cannot be used' }).after(ms);
       expect(l.records.at(-1)).toMatchObject({ key: `r${round}`, outcome: 'trouble', note: 'the copy /i/main cannot be used' });
-      if (round < ITERATE.troubles) l.after(ITERATE.troubleRestMs).send({ type: 'next', gen: l.it.gen });
+      if (round < ITERATE.troubles) l.after(ITERATE.troubleRestMs).send({ type: 'next', gen: l.flat.gen });
     }
     expect(l.it).toMatchObject({ status: 'paused', pause: { why: 'errors', note: expect.stringMatching(/^(- the copy \/i\/main cannot be used\n?){5}$/) } });
   });
 
   it('starts the count again after a job that got through', () => {
     const l = running().picks();
-    for (let i = 0; i <= ITERATE.retryMs.length; i++) l.send({ type: 'trouble', gen: l.it.gen, note: 'x' });
+    for (let i = 0; i <= ITERATE.retryMs.length; i++) l.send({ type: 'trouble', gen: l.flat.gen, note: 'x' });
     expect(l.it.troubles).toBe(1);
     l.wrapped().finish();
     expect(l.it.troubles).toBe(0);
@@ -893,7 +925,7 @@ describe('jobs that come to nothing', () => {
         l.after(ms);
       }
       expect(l.step()).toMatchObject({ do: 'next' });
-      l.send({ type: 'next', gen: l.it.gen });
+      l.send({ type: 'next', gen: l.flat.gen });
     }
     expect(l.say).toEqual([]);
     rejected(l);
@@ -906,7 +938,7 @@ describe('jobs that come to nothing', () => {
     l.send({ type: 'resume' });
     told(l);
     expect(l.step()).toMatchObject({ do: 'next' });
-    l.send({ type: 'next', gen: l.it.gen });
+    l.send({ type: 'next', gen: l.flat.gen });
     told(empty(l));
     expect(l.it.status).toBe('running');
     expect(l.step()).toMatchObject({ do: 'next' });
@@ -914,14 +946,14 @@ describe('jobs that come to nothing', () => {
 
   it('are counted from the last one that got through; one the person called off, or a round without one, is neither', () => {
     const l = running();
-    const again = (): Loop => l.after(ITERATE.fruitlessMs.at(-1)!).send({ type: 'next', gen: l.it.gen });
+    const again = (): Loop => l.after(ITERATE.fruitlessMs.at(-1)!).send({ type: 'next', gen: l.flat.gen });
     told(empty(l));
     again();
     told(l.picks().send({ type: 'skip', reason: 'not this' }));
     expect(l.it.fruitless).toBe(1);
     again().picks({ kind: 'none', looked: 'everywhere' });
     expect(l.it.fruitless).toBe(1);
-    l.after(ITERATE.noneMs[0]).send({ type: 'next', gen: l.it.gen });
+    l.after(ITERATE.noneMs[0]).send({ type: 'next', gen: l.flat.gen });
     told(rejected(l));
     expect(l.it.fruitless).toBe(2);
     again();
@@ -937,7 +969,7 @@ describe('jobs that come to nothing', () => {
   it('are waited out no longer once the person says something, or says to go on', () => {
     for (const how of ['said', 'go'] as const) {
       const l = running();
-      for (let i = 0; i < 3; i++) told(empty(l)).after(i < 2 ? ITERATE.fruitlessMs[i]! : 0).send(i < 2 ? { type: 'next', gen: l.it.gen } : { type: 'main', sha: 'm' });
+      for (let i = 0; i < 3; i++) told(empty(l)).after(i < 2 ? ITERATE.fruitlessMs[i]! : 0).send(i < 2 ? { type: 'next', gen: l.flat.gen } : { type: 'main', sha: 'm' });
       expect(l.step()).toMatchObject({ do: 'wait', why: 'fruitless' });
       if (how === 'go') l.send({ type: 'go' });
       else l.after(1).send({ type: 'said', role: 'main', text: 'the account is topped up' }).send({ type: 'ended', role: 'main', end: { kind: 'done' } });
@@ -1004,7 +1036,7 @@ describe('clearing the main agent', () => {
 
   it('gives up a clearing that cannot be sent, without touching the job', () => {
     const l = running().picks().prepared().send({ type: 'clear', atOnce: false });
-    l.send({ type: 'trouble', gen: l.it.gen, note: 'x', clear: true });
+    l.send({ type: 'trouble', gen: l.flat.gen, note: 'x', clear: true });
     expect(l.flat).toMatchObject({ phase: 'work', fails: 0 });
     expect(l.it.clear).toBeUndefined();
   });
@@ -1043,7 +1075,7 @@ describe('the status page', () => {
     const l = running().deliver().send({ type: 'wrote', text: 'new' }).send({ type: 'clear', atOnce: true }).deliver();
     expect(over(l.send({ type: 'handIn', hand: NONE })).step()).toMatchObject({ kind: 'page' });
     const next = over(told().send({ type: 'wrote', text: 'new' }));
-    next.send({ type: 'next', gen: next.it.gen }).deliver().send({ type: 'handIn', hand: NONE });
+    next.send({ type: 'next', gen: next.flat.gen }).deliver().send({ type: 'handIn', hand: NONE });
     expect(over(next).step()).toMatchObject({ kind: 'page' });
   });
 
