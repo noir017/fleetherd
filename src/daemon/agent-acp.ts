@@ -41,6 +41,7 @@ import { asUndelivered, ForkRefused, SideQuestionDropped, SideQuestionRefused, T
 import { createHash } from 'node:crypto';
 import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
 import { relayCompactions } from './acp-compaction.js';
+import { relayElicitations } from './acp-elicitation.js';
 import { endAllRuns, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import {
   ASYNC_TASK_STOP_METHOD,
@@ -886,16 +887,18 @@ class AcpSession implements AgentSession {
       () => this.proc === child,
       () => this.resetHandles()
     );
-    const stream = relayAsyncTasks(
-      relayCompactions(
-        relayNativeSubagents(
-          ledger.wrap(
-            ndJsonStream(
-              Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
-              Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
-            )
-          ),
-          this.subagentRuns
+    const stream = relayElicitations(
+      relayAsyncTasks(
+        relayCompactions(
+          relayNativeSubagents(
+            ledger.wrap(
+              ndJsonStream(
+                Writable.toWeb(child.stdin) as unknown as WritableStream<Uint8Array>,
+                Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>
+              )
+            ),
+            this.subagentRuns
+          )
         )
       )
     );

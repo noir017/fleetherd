@@ -53,6 +53,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `status-board.ts` | Each conversation's live agent status, pushed (deduped, throttled) to a platform that can show one — the web UI's strip |
 | `air-meta.ts` | `_meta.jetbrains.air`, where claude-agent-acp puts what it tells an AIR client; since 0.82.0 that includes the goal and the compaction sizes |
 | `acp-compaction.ts` | ACP `compaction_update`, carried past an SDK that does not know it yet (see [Compaction](#compaction-acp-compactionts)) |
+| `acp-elicitation.ts` | What each option of an agent's question means, carried past an SDK that strips it (see [Asking the user something](#asking-the-user-something-acp-elicitation)) |
 | `compaction-notices.ts` | The line a compaction gets in the chat: one message per compaction, edited from running to how it ended |
 | `compaction-points.ts` | Where each agent last compacted by itself, per model (`<configDir>/compaction-points.json`), for the context meter's mark |
 | `claude-transcript.ts` | claude's prompt-cache expiry, read off Claude Code's own transcript (headless Claude Code runs no status line) |
@@ -2236,6 +2237,15 @@ of the request's JSON Schema) → `AgentStreamHandlers.onElicit` → TurnRunner'
 command uses. Anything unrenderable (url mode, no turn open, no tappable options) is
 `cancel`led rather than answered, so the model learns the question went unanswered instead
 of acting on a choice nobody made.
+
+**An option's `description` is carried past the SDK** (`acp-elicitation.ts`). The model's one line on
+what choosing an option means travels in the option's own `description`, and SDK 0.29.0 validates the
+request against a schema (`zEnumOption`) with only `const`, `title` and `_meta`, which strips it.
+`relayElicitations`, wrapped around the stream like the relays for compactions and background tasks,
+copies it into the option's `_meta` under `fleetherd/optionDescription`, beside whatever the harness
+put there, for a single-select (`oneOf`) and a multi-select (`items.anyOf`) alike.
+`parseFormElicitation` reads the option's own field first and that key otherwise. Once the SDK knows
+the field, the first test in `acp-elicitation.test.ts` fails, and the relay and the key can go.
 
 **A question can also be answered by typing.** claude declares a free-text `question_<n>_custom`
 field beside every question (its "Other" box) and prefers it over the enum, so a message typed while
