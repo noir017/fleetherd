@@ -62,6 +62,8 @@ const PICKER_ICONS: IconSet = {
 
 export interface IterateEditorController extends IteratePanelComponent {
   refreshLocale(): void;
+  /** Whether this is the page of `id`, and on screen. */
+  shows(id: string): boolean;
 }
 
 class IterateEditor implements IterateEditorController {
@@ -77,6 +79,8 @@ class IterateEditor implements IterateEditorController {
   private _api: IteratePanelInitContext['api'] | null = null;
   private _id = '';
   private _tab: IterateTab = 'results';
+  /** Nobody asked for a tab: the first answer opens the one that waits for the person. */
+  private _choose = false;
   private _detail: IteratePanelDetail | null = null;
   /** The row the detail was read with, to tell when it is worth reading again. */
   private _seen = '';
@@ -106,6 +110,7 @@ class IterateEditor implements IterateEditorController {
     private readonly _store: IterateStore,
     private readonly _actions: IterateActions,
     deps: IteratePluginDeps,
+    private readonly _onShown: () => void,
   ) {
     this._offline = deps.offline ?? (() => []);
     this._doc = deps.doc ?? document;
@@ -146,9 +151,12 @@ class IterateEditor implements IterateEditorController {
     this._subs.add(
       ctx.api.onDidVisibilityChange((visible) => {
         if (visible && this._id) void this._load();
+        this._onShown();
       }),
     );
     this._apply(params);
+    // Loaded late, it was on screen before it could hear so.
+    this._onShown();
   }
 
   update(params: unknown): void {
@@ -161,6 +169,10 @@ class IterateEditor implements IterateEditorController {
 
   refreshLocale(): void {
     this._paint();
+  }
+
+  shows(id: string): boolean {
+    return this._id === id && this._api?.isVisible === true;
   }
 
   dispose(): void {
@@ -179,7 +191,8 @@ class IterateEditor implements IterateEditorController {
     if (id !== this._id || !id) this._forget();
     this._id = id;
     if (input.tab) this._tab = input.tab;
-    if (id) void this._load(input.tab === undefined);
+    this._choose = !input.tab;
+    if (id) void this._load();
     else void this._loadForm();
     this._paint();
   }
@@ -215,8 +228,7 @@ class IterateEditor implements IterateEditorController {
     if (JSON.stringify(row) !== this._seen) void this._load();
   }
 
-  /** `choose`: open it on the tab that waits for the person, when the caller asked for none. */
-  private async _load(choose = false): Promise<void> {
+  private async _load(): Promise<void> {
     const seq = ++this._seq;
     const id = this._id;
     const result = await this._store.detail(id);
@@ -228,7 +240,7 @@ class IterateEditor implements IterateEditorController {
     }
     const first = this._detail === null;
     this._take(result.detail);
-    if (first && choose && result.detail.row.status === 'draft') this._tab = 'direction';
+    if (first && this._choose && result.detail.row.status === 'draft') this._tab = 'direction';
     this._enter();
     this._paint();
   }
@@ -560,7 +572,7 @@ class IterateEditor implements IterateEditorController {
         title=${tr('iter.more')}
         aria-label=${tr('iter.more')}
         aria-haspopup="menu"
-        @click=${(ev: MouseEvent) => this._menu.open(ev.currentTarget as HTMLElement, this._actions.menu(row, true))}
+        @click=${(ev: MouseEvent) => this._menu.open(ev.currentTarget as HTMLElement, this._actions.menu(row, 'topic'))}
       >${unsafeHTML(icon('more'))}</button>
     </div>`;
   }
@@ -730,6 +742,7 @@ export function createIterateEditor(
   store: IterateStore,
   actions: IterateActions,
   deps: IteratePluginDeps,
+  onShown: () => void,
 ): IterateEditorController {
-  return new IterateEditor(ctx, store, actions, deps);
+  return new IterateEditor(ctx, store, actions, deps, onShown);
 }

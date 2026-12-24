@@ -127,9 +127,9 @@ So where your `AGENTS.md` says to read the `README.md`, a change to a README wai
   many wait for you. When nothing moves they say why, and until when: *Found nothing worth doing, looks
   again at 14:30*.
 - **The iteration's page** has **Results**, **Direction**, **Status**, **Records** and **Settings**. Tap
-  the strip to open it, or **Results and settings** in the ⋯ menu of its row in the list; a tap on the row
-  opens the main topic. **Results** shows the job on hand and which of its four steps it is at: **Pick**,
-  **Do**, **Check**, **Merge**.
+  its row in the list to open it, or the strip; **Open its topic** in the row's ⋯ menu leads to the main
+  topic. **Results** shows the job on hand and which of its four steps it is at: **Pick**, **Do**,
+  **Check**, **Merge**.
 - **Watch it**, beside that job, opens the topic of the agent at work. All three are ordinary topics: read
   along, or ask the main agent.
 - **Once a day** the main topic gets a summary: what waits for you, what went in, what you have not

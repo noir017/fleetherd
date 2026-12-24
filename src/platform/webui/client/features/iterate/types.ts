@@ -28,6 +28,8 @@ export interface IteratePluginDeps {
   readonly doc?: Document;
   readonly win?: Window;
   readonly now?: () => number;
+  /** The topics in front of the person now. */
+  readonly getOnScreen?: () => readonly string[];
   /** The machines the gateway cannot reach now. */
   readonly offline?: () => readonly OfflineMachine[];
   /** A line at the foot of the window: what a button outside this feature's own pages came to. */

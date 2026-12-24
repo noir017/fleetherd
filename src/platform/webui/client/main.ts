@@ -2301,7 +2301,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       },
       onBadgeChange: () => registry.refreshActivityBadges(),
     },
-    iterate: { overlays, notify: (msg) => shell.notify(msg), offline: () => state.offline },
+    iterate: { overlays, notify: (msg) => shell.notify(msg), offline: () => state.offline, getOnScreen: () => rt.readsService.onScreen() },
     reviews: {
       overlays,
       createTopic: (seed) => createTopic(rt, seed),

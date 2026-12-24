@@ -111,6 +111,34 @@ test.describe('Iterations', () => {
     web.change({ asks: [] });
   });
 
+  test('opens the page from the list, on the tab and with the words left there, and the topic from its menu', async ({ page }) => {
+    await open(page, web.topics.main);
+    await openRightView(page, 'iterate');
+    const row = page.locator('.it-view .it-row');
+    const tab = page.locator('.it-editor .fh-tab-btn[aria-selected="true"]');
+    await expect(row).toHaveClass(/\bon\b/);
+    await row.click();
+    await expect(tab).toHaveAttribute('data-tab-id', 'results');
+    await expect(row).toHaveClass(/\bon\b/);
+    await page.locator('.it-editor [data-tab-id="direction"]').click();
+    await page.locator('textarea[name=direction]').fill('Half a sent');
+
+    await row.locator('[data-it-menu]').click();
+    await expect(page.locator('.fh-menu [data-menu-id="iterate.page"]:visible')).toHaveCount(0);
+    await page.locator('.fh-menu [data-menu-id="iterate.topic"]').click();
+    await expect(page.locator('.wb-topic-iterate')).toBeVisible();
+    await expect(page.locator('.it-editor')).toBeHidden();
+    // Another page over the topic: neither of the two is in front.
+    await page.locator('.wb-secondary [data-action-id="iterate.new"]').click();
+    await expect(row).not.toHaveClass(/\bon\b/);
+
+    await row.focus();
+    await page.keyboard.press('Enter');
+    await expect(tab).toHaveAttribute('data-tab-id', 'direction');
+    await expect(page.locator('textarea[name=direction]')).toHaveValue('Half a sent');
+    await expect(row).toHaveClass(/\bon\b/);
+  });
+
   test('makes one from a directory alone, and deletes it again', async ({ page }) => {
     await open(page, web.topics.main);
     await openRightView(page, 'iterate');
@@ -156,7 +184,13 @@ test.describe('Iterations', () => {
     await strip.locator('.it-more').click();
     await expect(page.locator('.fh-menu [data-menu-id="iterate.end"]')).toBeVisible();
     await page.keyboard.press('Escape');
-    await strip.locator('[data-it="open"]').first().click();
+    // The list is in the right drawer: a tap on a row puts that away, as one on a topic does.
+    await page.locator('.wb-topic-secondary-btn').click();
+    await page.locator('.wb-secondary .wb-stack-tab[data-tab-id="iterate"]').click();
+    await fits('the list');
+    await page.locator('.it-view .it-row').click();
+    await expect(page.locator('.wb-secondary')).toBeHidden();
+    await expect(page.locator('.it-editor')).toBeVisible();
     for (const tab of ['results', 'direction', 'status', 'records', 'settings']) {
       await page.locator(`.it-editor [data-tab-id="${tab}"]`).click();
       await expect(page.locator('.it-editor .fh-tab-btn[aria-selected="true"]')).toHaveAttribute('data-tab-id', tab);

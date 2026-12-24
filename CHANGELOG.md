@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **A tap on an iteration in the list opens its page, with the results, the direction and the settings.**
+  It opened the main topic, which the topic list shows anyway. The page comes up on **Results**, or on
+  **Direction** while that is still being settled; one that is open already comes to the front as you left
+  it. **Open its topic** has taken the place of **Results and settings** in the row's ⋯ menu, and the row
+  is marked while the page or one of the iteration's topics is on screen.
+
 ## [3.110.1] - 2026-12-24
 
 ### Fixed

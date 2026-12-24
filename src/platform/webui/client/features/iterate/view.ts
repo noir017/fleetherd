@@ -63,6 +63,7 @@ class IterateView implements IterateViewController {
     private readonly _store: IterateStore,
     private readonly _actions: IterateActions,
     deps: IteratePluginDeps,
+    private readonly _inFront: (row: IteratePanelRow) => boolean,
   ) {
     this._doc = deps.doc ?? document;
     this._now = deps.now ?? Date.now;
@@ -78,6 +79,12 @@ class IterateView implements IterateViewController {
       createMenu({ overlays: deps.overlays, doc: this._doc, win: deps.win ?? window, onClose: () => (this._menuId = '') }),
     );
     this._subs.add(this._store.onDidChange(() => this._paint()));
+    // Also how a change of what is on screen is told.
+    this._subs.add(
+      this._ctx.events.on('topic.list', () => {
+        if (this._visible) this._paint();
+      }),
+    );
     const timer = setInterval(() => {
       if (this._visible && this._doc.visibilityState !== 'hidden') void this._store.load();
     }, REFRESH_MS);
@@ -161,13 +168,11 @@ class IterateView implements IterateViewController {
     const now = this._now();
     const state = iterateState(row, now);
     const waiting = iterateWaiting(row);
-    const active = this._ctx.topics.active()?.id;
-    const on = active !== undefined && Object.values(row.topics).includes(active);
     const place = `${row.project.host ? `${row.project.host}:` : ''}${row.project.dir}`;
     const idle = state.tone === 'idle';
-    const go = (): void => this._actions.openTopic(row);
+    const go = (): void => this._actions.open(row.id);
     return html`<div
-      class=${`topic-item sched-row it-row${on ? ' on' : ''}${idle ? ' idle' : ''}`}
+      class=${`topic-item sched-row it-row${this._inFront(row) ? ' on' : ''}${idle ? ' idle' : ''}`}
       role="button"
       tabindex="0"
       data-iterate=${row.id}
@@ -225,7 +230,7 @@ class IterateView implements IterateViewController {
       this._menu.close(true);
       return;
     }
-    this._menu.open(anchor, this._actions.menu(row));
+    this._menu.open(anchor, this._actions.menu(row, 'topic'));
     this._menuId = row.id;
   }
 
@@ -242,6 +247,7 @@ export function createIterateView(
   store: IterateStore,
   actions: IterateActions,
   deps: IteratePluginDeps,
+  inFront: (row: IteratePanelRow) => boolean,
 ): IterateViewController {
-  return new IterateView(ctx, store, actions, deps);
+  return new IterateView(ctx, store, actions, deps, inFront);
 }

@@ -1494,6 +1494,10 @@ already have versions, deltas and a resumed stream. The main topic's mark carrie
 (`IterateStore.follow`), and the open page asks every 10 seconds for the two things no row tells: a
 job on its way in, and the status page.
 
+**A row of the list opens the iteration's page**, and is marked while that page or one of its three
+topics is on screen (`plugin.ts` `inFront`). The plugin API names no editor in front, so each page tells
+of its own visibility, and the topics are `readsService.onScreen`.
+
 **What a person hears of it is a question, a pause, and the answer to what they said themselves**
 (`iterate-stage.ts`). Its agents finish a turn every few minutes with nobody meant to read it, so
 `iterateStanding` turns *finished*, *failed* and *waiting for a go-ahead* into `idle`, and a question or

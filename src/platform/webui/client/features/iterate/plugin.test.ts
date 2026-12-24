@@ -27,6 +27,7 @@ const settle = async (): Promise<void> => {
 async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offline?: OfflineMachine[] } = {}) {
   const panel = fakeIteratePanel({ evidenceDir: '/evidence', now: () => NOW, ...(opts.form ? { form: opts.form } : {}) });
   let topics: Array<TopicInfo & { iterate?: unknown }> = [];
+  let onScreen: string[] = [];
   let reachable = true;
   const answer = (r: { ok: boolean; conflict?: true; error?: string }): unknown => {
     if (r.ok) return r;
@@ -85,7 +86,7 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
     api: { getJson, postJson } as unknown as ApiClient,
     topics: { list: () => topics, active: () => topics[0], open: openTopic, insertIntoComposer: vi.fn() },
   });
-  manager.register(createIteratePlugin({ now: () => NOW, notify, offline: () => opts.offline ?? [] }), { builtin: true });
+  manager.register(createIteratePlugin({ now: () => NOW, notify, offline: () => opts.offline ?? [], getOnScreen: () => onScreen }), { builtin: true });
   await manager.activateAll();
   const readers = { image: vi.fn(), text: vi.fn() };
   registry.commands.register(READER_OPEN_IMAGE_COMMAND, readers.image);
@@ -94,12 +95,13 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
   const mounted: IteratePanelComponent[] = [];
   const mount = async (component: IteratePanelComponent, params?: unknown) => {
     const close = vi.fn();
+    const visibility = new Emitter<boolean>();
     const api = {
       id: 'p',
       group: 'main',
       params,
-      isVisible: true,
-      onDidVisibilityChange: new Emitter<boolean>().event,
+      isVisible: false,
+      onDidVisibilityChange: visibility.event,
       onDidDimensionsChange: new Emitter<{ width: number; height: number }>().event,
       setTitle: vi.fn(),
       setBadge: vi.fn(),
@@ -108,7 +110,14 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
     };
     mounted.push(component);
     document.body.appendChild(component.element);
+    /** Its tab comes to the front of its group, or goes behind another. */
+    const show = (visible: boolean): void => {
+      api.isVisible = visible;
+      visibility.fire(visible);
+    };
     component.init(params, { id: 'p', api } as unknown as IteratePanelInitContext);
+    // As the dock does it: made first, brought to the front after.
+    show(true);
     await settle();
     const el = component.element;
     const $ = <T extends HTMLElement = HTMLElement>(sel: string): T | null => el.querySelector<T>(sel);
@@ -123,7 +132,7 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    return { component, el, $, tap, type, close, all: (sel: string) => [...el.querySelectorAll<HTMLElement>(sel)] };
+    return { component, el, $, tap, type, close, show, all: (sel: string) => [...el.querySelectorAll<HTMLElement>(sel)] };
   };
   return {
     panel,
@@ -136,6 +145,11 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
     setTopics: (list: typeof topics) => {
       topics = list;
       events.emit('topic.list', { topics: list });
+    },
+    /** The topics on screen; the page says so with a `topic.list`. */
+    setOnScreen: (...ids: string[]) => {
+      onScreen = ids;
+      events.emit('topic.list', { topics });
     },
     cutOff: () => (reachable = false),
     view: () => mount(registry.getView('iterate')!.component()),
@@ -158,7 +172,7 @@ const start = async (details: IteratePanelDetail[] = [sampleIteration()], opts?:
 };
 const said = (sel: string): string[] =>
   [...document.querySelectorAll(sel)].map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
-const menu = (): string[] => said('.fh-menu [data-menu-id]');
+const menu = (): string[] => said('.fh-menu:not([hidden]) [data-menu-id]');
 const pick = async (id: string): Promise<void> => {
   document.querySelector<HTMLButtonElement>(`[data-menu-id="iterate.${id}"]`)!.click();
   await settle();
@@ -200,14 +214,57 @@ describe('the list of iterations', () => {
     expect(rows[6]).toBe('fresh Settle the direction, then start it');
   });
 
-  it('opens the topic from a row, and what waits to be accepted from its count', async () => {
+  it('opens its page from a row, with the keys too, and what waits to be accepted from its count', async () => {
     await start([sampleIteration({ row: { topics: { main: 't1' } }, shelf: [sampleItem(7)] })]);
     const v = await r.view();
+    const page = ['iterate', { id: 'abc123', title: 'sample-app' }, { id: 'iterate:abc123' }];
     await v.tap('.it-row');
-    expect(r.openTopic).toHaveBeenCalledWith('t1');
+    for (const key of ['Enter', ' ']) v.$('.it-row')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    expect(r.openEditor.mock.calls).toEqual([page, page, page]);
     await v.tap('.it-tag.is-wait');
-    expect(r.openTopic).toHaveBeenCalledTimes(1);
-    expect(r.openEditor).toHaveBeenCalledWith('iterate', { id: 'abc123', tab: 'results', title: 'sample-app' }, { id: 'iterate:abc123' });
+    expect(r.openEditor).toHaveBeenLastCalledWith('iterate', { id: 'abc123', tab: 'results', title: 'sample-app' }, { id: 'iterate:abc123' });
+    expect(r.openEditor).toHaveBeenCalledTimes(4);
+    expect(r.openTopic).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['running' as const, 'results'],
+    ['draft' as const, 'direction'],
+  ])('leads from the row of a %s one to its %s, and back to the tab and the words left there', async (status, first) => {
+    await start([sampleIteration({ row: { status, topics: { main: 't1' } } })]);
+    const v = await r.view();
+    await v.tap('.it-row');
+    const input: unknown = r.openEditor.mock.calls[0]![1];
+    const p = await r.page(input);
+    const tab = (): string | null | undefined => p.$('.fh-tab-btn[aria-selected="true"]')?.getAttribute('data-tab-id');
+    expect(tab()).toBe(first);
+    await p.tap('[data-tab-id="status"]');
+    p.type('textarea[name=status]', 'half a sent');
+    await v.tap('.it-row');
+    p.component.update!(r.openEditor.mock.calls[1]![1]);
+    await settle();
+    expect([tab(), p.$<HTMLTextAreaElement>('textarea[name=status]')?.value]).toEqual(['status', 'half a sent']);
+  });
+
+  it('marks the one whose page or topic is on screen, and none behind another tab', async () => {
+    await start([
+      sampleIteration({ row: { id: 'one', name: 'one', topics: { main: 't1', worker: 't2' } } }),
+      sampleIteration({ row: { id: 'two', name: 'two', topics: { main: 't4' } } }),
+    ]);
+    r.setTopics([{ id: 't1', title: 'x', lastAt: 0 } as TopicInfo]);
+    const v = await r.view();
+    const marked = (): string[] => v.all('.it-row.on').map((e) => e.dataset.iterate!);
+    r.setOnScreen('t2');
+    expect(marked()).toEqual(['one']);
+    // The page of the other covers it, though its topic is still the active one.
+    r.setOnScreen();
+    const p = await r.page({ id: 'two' });
+    expect(marked()).toEqual(['two']);
+    p.show(false);
+    expect(marked()).toEqual([]);
+    p.show(true);
+    r.setOnScreen('t1');
+    expect(marked()).toEqual(['one', 'two']);
   });
 
   it('offers a first one when there is none, says when the daemon has none to offer, and names what it could not read', async () => {
@@ -235,17 +292,33 @@ describe('the list of iterations', () => {
   });
 
   it.each([
-    [{ status: 'running' as const, item: job }, ['Pause', 'Drop this job…', 'Clear the main agent’s conversation', 'Results and settings', 'End…', 'Delete…']],
-    [{ status: 'running' as const, phase: 'rest' as const, wait: { why: 'none' as const, until: NOW + MIN } }, ['Go on now', 'Pause', 'Clear the main agent’s conversation', 'Results and settings', 'End…', 'Delete…']],
-    [{ status: 'paused' as const, pause: { why: 'person' as const, at: 1 } }, ['Go on', 'Results and settings', 'End…', 'Delete…']],
-    [{ status: 'ended' as const }, ['Start again', 'Results and settings', 'Delete…']],
-    [{ status: 'draft' as const }, ['Results and settings', 'End…', 'Delete…']],
-    [{ status: 'draft' as const, wait: { why: 'draft' as const } }, ['Have the main agent draft the direction again', 'Results and settings', 'End…', 'Delete…']],
+    [{ status: 'running' as const, item: job }, ['Pause', 'Drop this job…', 'Clear the main agent’s conversation', 'Open its topic', 'End…', 'Delete…']],
+    [{ status: 'running' as const, phase: 'rest' as const, wait: { why: 'none' as const, until: NOW + MIN } }, ['Go on now', 'Pause', 'Clear the main agent’s conversation', 'Open its topic', 'End…', 'Delete…']],
+    [{ status: 'paused' as const, pause: { why: 'person' as const, at: 1 } }, ['Go on', 'Open its topic', 'End…', 'Delete…']],
+    [{ status: 'ended' as const }, ['Start again', 'Open its topic', 'Delete…']],
+    [{ status: 'draft' as const }, ['Open its topic', 'End…', 'Delete…']],
+    [{ status: 'draft' as const, wait: { why: 'draft' as const } }, ['Have the main agent draft the direction again', 'Open its topic', 'End…', 'Delete…']],
   ])('offers on a row what can be done to it now: %j', async (row, want) => {
-    await start([sampleIteration({ row })]);
+    await start([sampleIteration({ row: { ...row, topics: { main: 't1' } } })]);
     const v = await r.view();
     await v.tap('[data-it-menu]');
     expect(menu()).toEqual(want);
+  });
+
+  it('leads from the menu to where the person is not: the topic from the list and the page, the page from a topic', async () => {
+    await start([sampleIteration({ row: { status: 'ended', topics: { main: 't1' } } })]);
+    const v = await r.view();
+    await v.tap('[data-it-menu]');
+    await pick('topic');
+    expect(r.openTopic.mock.calls).toEqual([['t1']]);
+    // What the strip over the composer runs.
+    await r.registry.executeCommand('iterate.menu', 'abc123', v.el);
+    expect(menu()).toEqual(['Start again', 'Results and settings', 'Delete…']);
+    await pick('page');
+    expect(r.openEditor.mock.calls).toEqual([['iterate', { id: 'abc123', title: 'sample-app' }, { id: 'iterate:abc123' }]]);
+    const p = await r.page();
+    await p.tap('[data-it-act="menu"]');
+    expect(menu()).toEqual(['Start again', 'Open its topic', 'Delete…']);
   });
 
   it('runs a menu entry at once, and says why when it was refused', async () => {
