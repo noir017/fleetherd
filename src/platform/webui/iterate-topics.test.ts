@@ -59,15 +59,14 @@ describe('the topic of a job that is over', () => {
     expect(row(work)?.stage).toBe('answer');
   });
 
-  it('goes only when no page has it and it is not starred, and a starred one is a row like any other', () => {
-    const { room, store, job, row } = rig();
+  it('goes only when no page has it and it is not starred', () => {
+    const { room, store, job } = rig();
     const { work, check } = job(1, 'over');
     const leave = room.subscribeMany([store.current().id, check], () => {});
     expect(room.retireTopic(check)).toBe(false);
     leave();
     room.starTopic(check, true);
     expect(room.retireTopic(check)).toBe(false);
-    expect([row(check)?.iterate, row(work)?.iterate]).toEqual([{ id: 'abc123', role: 'reviewer', job: 1 }, { id: 'abc123', role: 'worker', job: 1, state: 'over' }]);
     room.starTopic(check, false);
     expect(room.retireTopic(check)).toBe(true);
     expect([store.has(check), store.has(work)]).toEqual([false, true]);

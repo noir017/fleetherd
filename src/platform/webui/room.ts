@@ -2144,7 +2144,7 @@ export class WebRoom {
         msgCount: room?.msgCount ?? 0,
         ...this.standing(topic, room, asking, bg, mark),
         ...work,
-        ...(mark ? { iterate: listed(mark, t.starred) } : {}),
+        ...(mark ? { iterate: mark } : {}),
       };
     });
   }
@@ -3685,13 +3685,6 @@ function subagentEndOf(t: BackgroundTask): SubagentEnd | undefined {
 
 /** Ended tasks shown at once across sources; one source keeps at most this many itself (core MAX_SETTLED_TASKS). */
 const MAX_SETTLED_SHOWN = 20;
-
-/** A finished job's topic is not drawn in the list. A starred one stays there for good, so its row says nothing of that. */
-function listed(mark: IterateMark, starred: boolean | undefined): IterateMark {
-  if (!starred || mark.state !== 'over') return mark;
-  const { state: _over, ...rest } = mark;
-  return rest;
-}
 
 /** How many background tasks the daemon last said are still going in a room. */
 function liveTasksOf(room: Room | undefined): number {
