@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **An iteration can put code in by itself, from the files and directories you list.** Until now only
+  documents could, and every piece of code waited for a tap, so an iteration on something its checks can
+  judge stood still whenever nobody was looking. **What goes in by itself** in its settings has a third
+  choice for it. A job that changes one file anywhere else waits as before, and so does one while any of the
+  project's checks fails. What agents go by and names that start with a dot always wait. The default has not
+  changed.
+
 ## [3.111.0] - 2026-12-24
 
 ### Changed

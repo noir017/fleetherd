@@ -959,7 +959,7 @@ export class IterateService {
 
   private mergeItem(it: Iteration, item: IterateItem, onHand: boolean, signal: AbortSignal, wanted: () => boolean): Promise<MergeResult> {
     return this.copiesOf(it).merge(item, {
-      lands: (files, rules) => landsItself(this.deps.store.get(it.id) ?? it, { ...item, files }, rules),
+      lands: (files, merged) => landsItself(this.deps.store.get(it.id) ?? it, { ...item, files }, merged),
       setup: it.settings.setup,
       checks: it.settings.checks,
       onHand,

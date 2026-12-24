@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSecretEnvNames } from '../config/env-expand.js';
-import type { IterateItem, MergeResult } from '../core/iterate.js';
+import type { IterateItem, Merged, MergeResult } from '../core/iterate.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import { CalledOff, commandRunner, inspectProject, IterateCopies, scrub, type CopyName, type MergeOptions } from './iterate-git.js';
 import { agentMark } from './iterate-strays.js';
@@ -418,7 +418,10 @@ describe('a merge that does not go in', () => {
     const out = await r.merge(job, { checks });
     expect(out).toMatchObject({ kind: 'broken', main: r.main, output: expect.stringContaining('b is not allowed') });
     expect((out as { output: string }).output).not.toContain('always');
-    expect(await r.merge(job, { checks: checks.slice(1), lands: () => false })).toEqual({ kind: 'ready', old: ['echo always; false'] });
+    const said: Array<boolean | undefined> = [];
+    const lands = (_f: string[], { failing }: Merged): boolean => Boolean(said.push(failing)) && !failing;
+    expect(await r.merge(job, { checks: checks.slice(1), lands })).toEqual({ kind: 'ready', old: ['echo always; false'] });
+    expect(said).toEqual([true]);
     expect(git(r.dir, 'log', '-1', '--format=%s', 'main')).toBe('first');
   });
 
@@ -455,17 +458,19 @@ describe('a merge that does not go in', () => {
     commit(r.dir, { 'AGENTS.md': 'Read `docs/rules-of-old.md`.\nNo document here.\nNone here.\nRead all of\nwhat is in docs/how/\n', 'pkg/how/SKILL.md': 'See references/config.md\n', '.claude/commands/go.md': 'as docs/go.md says\n', 'docs/style.md': 'x\n', 'docs/agents.md': 'see docs/plain.md\n' }, 'rules');
     fs.symlinkSync('docs/style.md', path.join(r.dir, 'CLAUDE.md'));
     commit(r.dir, {}, 'a link for one');
-    const asked: Array<{ files: string[]; text: string } | undefined> = [];
-    const lands = (_f: string[], rules?: { files: string[]; text: string }): boolean => Boolean(asked.push(rules)) && false;
+    const asked: Array<NonNullable<Merged['rules']>> = [];
+    let first = true;
+    const lands = (_f: string[], { rules }: Merged): boolean => (rules ? Boolean(asked.push(rules)) && false : first);
     await r.merge(await r.job(1, { 'docs/x.md': 'x\n' }), { lands });
-    expect(asked[0]!.files.sort()).toEqual(['.claude/commands/go.md', 'AGENTS.md', 'CLAUDE.md', 'pkg/how/SKILL.md']);
+    expect([...asked[0]!.files].sort()).toEqual(['.claude/commands/go.md', 'AGENTS.md', 'CLAUDE.md', 'pkg/how/SKILL.md']);
     for (const named of ['docs/rules-of-old.md', 'references/config.md', 'docs/go.md', 'docs/style.md']) expect(asked[0]!.text).toContain(named);
     expect(asked[0]!.text).not.toContain('plain.md');
     expect(asked[0]!.text).toContain('Read all of\nwhat is in docs/how/\n');
     expect(asked[0]!.text).not.toContain('No document here.');
-    // Not looked for when there is code in it anyway.
+    // Not looked for where the answer is no without them.
+    first = false;
     await r.merge(await r.job(2, { 'src/b.ts': 'x\n' }), { lands });
-    expect(asked[1]).toBeUndefined();
+    expect(asked).toHaveLength(1);
   });
 
   it('puts nothing in once it was called off', async () => {

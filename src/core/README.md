@@ -44,6 +44,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
 | `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, what an agent hands in, every message and rule of the loop |
+| `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |
 | `named-docs.ts` | Which documents a project's agents are sent to by what their rule files say: by path, name, a list in braces, a pattern or a directory |
 | `schedule-card.ts` | The card a task's change posts: built once as data (`taskCard`), said as chat text (`cardText`) or handed whole to a platform that draws it |
 | `schedule-menu.ts` | `/setting` → ⏰ Scheduled tasks: the list, one task, the delete confirmation, their button ids |
@@ -245,8 +246,8 @@ The facts are the few that are not in the state: who is busy, whether the machin
 - **The cards are made from the state each time** (`iterate-cards.ts` `jobCards`), so there is nothing to
   keep in step with it. They are for the person alone: no message to an agent has anything of them.
 - **The loop never waits for the person** except in a pause. A question goes on the page and the next
-  round begins; a finished job goes on the shelf, and from twenty there only documentation, which lands by
-  itself, is asked for.
+  round begins; a finished job goes on the shelf, and from twenty there only what lands by itself is asked
+  for.
 - **The status page is written over what the main agent last saw, and nothing else** (`knownPage`).
   `pageSeen` moves with every way it gets to see the page: a message that shows it whole (`shownPage`), the
   command, a refusal that has it, its own writing. The person's save (`page`) leaves it where it was, and
@@ -267,6 +268,11 @@ The facts are the few that are not in the state: who is busy, whether the machin
   `named-docs.ts`). A directory or a pattern there stands for all it covers, but the documentation as a
   whole (`docs/`, a translation's directory, `docs/*.md`) only in a sentence that says to read or follow
   it: this repository's own AGENTS.md says that `docs/` is for users, and is the test for that.
+- **Code lands by itself only from paths a person listed** (`landsItself`, `settings.paths`), by whole
+  directories and exact files. `project-path.ts` cleans them, for the page's form too, and refuses a pattern:
+  nobody sees what one covers next month. A check that failed before the job as well is no fault of the job, but
+  then nothing vouches for the code, so it waits. The rule files are asked about documents alone, since they
+  speak of most directories there are.
 - **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
   wording is a change of behaviour: run those again first.
 

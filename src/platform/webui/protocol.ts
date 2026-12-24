@@ -16,6 +16,7 @@
  */
 import { z } from 'zod';
 
+import { projectPath } from '../../core/project-path.js';
 import type { ButtonSpec, MessageKind } from '../adapter.js';
 import type { TurnChangeEntry } from '../workbench.js';
 import type {
@@ -559,7 +560,9 @@ const IterateRoles = z.object({ main: IterateRole, worker: IterateRole, reviewer
 
 const IterateSettingsFields = z
   .object({
-    merge: z.enum(['docs', 'ask']),
+    merge: z.enum(['docs', 'paths', 'ask']),
+    /** Empty takes them away. */
+    paths: z.array(z.string().max(500).refine((p) => projectPath(p) !== undefined, 'not a file or a directory in the project')).max(50),
     quotaFloor: z.number().int().min(0).max(90),
     cardAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'not a time of day'),
     checks: z.array(z.string().trim().min(1).max(2000)).max(20),

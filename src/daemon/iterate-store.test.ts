@@ -16,7 +16,7 @@ const fresh = (id = 'abc123'): Iteration =>
 function lived(): { it: Iteration; events: IterateEvent[] } {
   const proof = [{ file: '1/1/out.txt', name: 'out.txt', size: 3 }];
   const events: IterateEvent[] = [
-    { type: 'settings', settings: { setup: 'npm ci', checks: ['npm test'] }, roles: { worker: { follow: false, agent: 'cc', model: 'm', effort: 'high' } } },
+    { type: 'settings', settings: { merge: 'paths', paths: ['src/lab'], setup: 'npm ci', checks: ['npm test'] }, roles: { worker: { follow: false, agent: 'cc', model: 'm', effort: 'high' } } },
     { type: 'opened', topics: { main: { channel: 'main', thread: 't1' }, worker: { channel: 'main' } } },
     { type: 'start' },
     { type: 'sent', gen: 2 },
