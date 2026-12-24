@@ -1,16 +1,14 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { ITERATE, type IterateAsk, type IterateRecord, type IterateWord } from './iterate.js';
-import { JUDGEMENT_CHARS } from './iterate-hand-in.js';
+import { ITERATE, onlyUnshelved, ownPaths, waitingItems, type IterateAsk, type IterateRecord, type IterateWord, type Iteration } from './iterate.js';
 import { STOCK } from './iterate-list.js';
 import { listSections, type ListedEntry, type ListOptions } from './iterate-list-text.js';
-import { recordLine, wordLines } from './iterate-messages.js';
+import { recordLine, unseenPage, wordLines } from './iterate-messages.js';
 import { joined, oneLine, section } from './iterate-text.js';
 
 /**
  * What the agents of an iteration are sent once it keeps a list of jobs: the one that picks, in a
- * conversation of its own each time, and the main one, before the person's first words in a chat that was
- * cleared. Nobody sends these yet, iterate-messages.ts `messageFor` still says it to the main agent.
+ * conversation of its own each time, and the main one, in a chat that was cleared. `chatMessage` nobody sends yet.
  */
 
 /** Titles of what is not to be done, the latest; all of them are among the records. */
@@ -42,7 +40,30 @@ export interface PickContext extends Omit<ListOptions, 'id'> {
   oldPage?: string;
 }
 
-const sayer = (o: { locale: Locale; branch: string }, more: Record<string, string | number> = {}): Say => (key, params) => tIterate(o.locale, key, { main: o.branch, stock: STOCK, max: JUDGEMENT_CHARS, ...more, ...params });
+/** What an agent at either of the main agent's desks goes by. `records` are all there are; `oldPage` is what is on the page while that is still the one of before (`Iteration.oldPage`). */
+export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'locale' | 'tz'> & { records: readonly IterateRecord[]; oldPage?: string }): PickContext {
+  const { records, oldPage, ...how } = o;
+  return {
+    ...how,
+    name: it.name,
+    // Named after the iteration: a browser command shared by the machine keeps sessions by name.
+    session: `it-${it.id}-pick`,
+    branch: it.project.branch,
+    direction: it.direction.text,
+    words: it.words,
+    page: it.page?.text ?? '',
+    entries: it.entries,
+    // What waits for the person is on the list, and of a picking only where it looked in vain is news to the next.
+    records: records.filter((r) => (r.key.startsWith('r') ? r.outcome === 'none' || (r.outcome === 'picked' && r.note) : r.outcome !== 'declined' && r.outcome !== 'waiting')),
+    declined: records.filter((r) => r.outcome === 'declined').map((r) => r.title),
+    asks: it.asks,
+    ...(onlyUnshelved(it) ? { full: { count: waitingItems(it).length, paths: ownPaths(it) } } : {}),
+    ...(it.settings.rules ? { fixed: true } : {}),
+    ...(oldPage !== undefined ? { oldPage } : {}),
+  };
+}
+
+const sayer = (o: { locale: Locale; branch: string }, more: Record<string, string | number> = {}): Say => (key, params) => tIterate(o.locale, key, { main: o.branch, stock: STOCK, max: ITERATE.pageChars, ...more, ...params });
 
 /** A text as the first of a conversation: over it, where its agent has been put (iterate-service.ts `compose`). */
 export function openedIn(dir: string, text: string, locale: Locale): string {
@@ -57,6 +78,12 @@ function paged(text: string, max: number, t: Say): string {
 const directionOf = (c: PickContext, t: Say): string => section(t('main.direction'), c.direction.trim() || t('main.directionEmpty'));
 const wordsOf = (c: PickContext, t: Say): string => (c.words.length ? section(t('main.words'), wordLines({ words: [...c.words] }, t)) : '');
 
+/** The page when `pickMessage` shows all of it, which is what may be written over then. */
+export function shownPage({ page, oldPage }: Pick<PickContext, 'page' | 'oldPage'>): string | undefined {
+  const [text, max] = oldPage === undefined ? [page, ITERATE.pageChars] : [oldPage, OLD_PAGE_CHARS];
+  return text.trim().length > max ? undefined : text;
+}
+
 /** All the picking agent goes by. */
 export function pickMessage(c: PickContext): string {
   const t = sayer(c, { session: c.session });
@@ -66,7 +93,7 @@ export function pickMessage(c: PickContext): string {
     c.oldPage === undefined ? '' : `${section(t('pick.oldTitle'), t('pick.old'))}\n\n~~~\n${paged(c.oldPage, OLD_PAGE_CHARS, t)}\n~~~`,
     directionOf(c, t),
     wordsOf(c, t),
-    c.oldPage === undefined ? section(t('pick.page'), paged(c.page, JUDGEMENT_CHARS, t)) : '',
+    c.oldPage === undefined ? section(t('pick.page'), paged(c.page, ITERATE.pageChars, t)) : '',
     section(t('pick.list'), listSections(c.entries, c, 2, true) || t('jobs.empty')),
     section(t('main.records'), records.map((r) => recordLine(r, t)).join('\n') || t('main.recordsEmpty')),
     c.declined.length ? section(t('pick.declined'), c.declined.slice(-DECLINED).map((title) => `- ${title}`).join('\n')) : '',
@@ -98,24 +125,31 @@ function fullSection({ count, paths }: NonNullable<PickContext['full']>, t: Say)
 
 /**
  * To one that ended without handing anything in, or with something that was not taken (`wrong`). `took` is what
- * the rest was answered (`tookListText`): not told of it, it would hand that in once more.
+ * the rest was answered (`tookListText`): not told of it, it would hand that in once more. `it`: with what was
+ * changed on the page since it saw that, or a page it writes would be refused first.
  */
-export function pickNudge({ took = [], wrong }: { took?: readonly string[]; wrong: readonly string[] }, locale: Locale): string {
+export function pickNudge({ took = [], wrong = [] }: { took?: readonly string[]; wrong?: readonly string[] }, locale: Locale, it?: Iteration): string {
   const t = sayer({ locale, branch: '' });
   const list = (items: readonly string[]): string => items.map((item) => `- ${item}`).join('\n');
   const what = took.length ? [`${t('pick.took')}\n${list(took)}`, `${t('pick.notTaken')}\n${list(wrong)}`] : [t('pick.nudge'), ...wrong];
-  return joined([...what, section(t('main.handInTitle'), t('pick.handIn'))]);
+  return joined([...what, it ? unseenPage(it, 'pick', t) : '', section(t('main.handInTitle'), t('pick.handIn'))]);
 }
 
 /** The person's first words in a chat that was cleared, and before them what they cannot see is gone. Theirs are the last, as they are. */
 export function chatMessage(c: PickContext, o: { dir: string; says: string }): string {
+  return `${openedIn(o.dir, beforeChat(c), c.locale)}\n\n---\n\n${tIterate(c.locale, 'chat.now')}\n\n${o.says}`;
+}
+
+/** The same with nobody saying anything, right after the clearing. */
+export const chatOpening = (c: PickContext): string => joined([beforeChat(c), tIterate(c.locale, 'chat.nothing')]);
+
+function beforeChat(c: PickContext): string {
   const t = sayer(c);
-  const before = joined([
+  return joined([
     t('chat.label', { name: c.name }),
     section(t('chat.list'), listSections(c.entries, c, 2) || t('jobs.empty')),
     directionOf(c, t),
     wordsOf(c, t),
     section(t('chat.howTitle'), t('chat.how')),
   ]);
-  return `${openedIn(o.dir, before, c.locale)}\n\n---\n\n${t('chat.now')}\n\n${o.says}`;
 }

@@ -3,7 +3,7 @@ import { addressOf, type ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
 import { jobCards } from '../core/iterate-cards.js';
-import { jobOf, placeOf, ROLES, shelfOf, type IterateRecord, type Iteration, type JobRole, type Role, type ShelfState } from '../core/iterate.js';
+import { jobOf, placeOf, shelfOf, type Desk, type IterateRecord, type Iteration, type JobRole, type ShelfState } from '../core/iterate.js';
 import type { IterateEvent } from '../core/iterate-reduce.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId, ConversationRef } from '../types.js';
@@ -14,14 +14,14 @@ import type { IterateStore } from './iterate-store.js';
 /** What a topic is to an iteration, or was. */
 export interface Seat {
   id: string;
-  role: Role;
-  /** The job it is for; absent on a main topic, and on the two every job had before each got its own. */
+  role: Desk;
+  /** The job it is for, or which picking; absent on a main topic, and on the two every job had before each got its own. */
   n?: number;
 }
 
-/** A topic of a job that nobody works on, now or any more. */
+/** A topic of a job that nobody works on, now or any more, or of a picking that is over. */
 export interface FormerTopic {
-  role: JobRole;
+  role: Exclude<Desk, 'main'>;
   at: ConversationAddress;
   key: ConversationId;
 }
@@ -40,7 +40,7 @@ export interface IterateTopicsDeps {
  */
 export class IterateTopics {
   /**
-   * Every topic an iteration has or ever had. One stays in here after its job is over and after it is
+   * Every topic an iteration has or ever had. One stays in here after its job or its picking is over and after it is
    * off the list, for as long as there is the iteration: who may put anything into them (AGENTS.md
    * security invariant 6) must not depend on how far a job is.
    */
@@ -58,13 +58,22 @@ export class IterateTopics {
   private load(it: Iteration, records: readonly IterateRecord[]): void {
     const { main } = it.topics;
     if (!main) return;
-    for (const r of records) for (const role of JOB_ROLES) if (r.topics?.[role]) this.add(it, role, { channel: main.channel, thread: r.topics[role] }, Number(r.key));
-    for (const i of it.entries) for (const role of JOB_ROLES) if (i.topics?.[role]) this.add(it, role, i.topics[role], i.n);
+    const picking = (thread: string | undefined, n?: number): void => void (thread && this.add(it, 'pick', { channel: main.channel, thread }, n));
+    for (const r of records) {
+      const n = Number(r.key);
+      for (const role of JOB_ROLES) if (r.topics?.[role]) this.add(it, role, { channel: main.channel, thread: r.topics[role] }, n);
+      picking(r.topics?.pick, Number.isInteger(n) ? undefined : Number(r.key.slice(1)));
+    }
+    for (const i of it.entries) {
+      for (const role of JOB_ROLES) if (i.topics?.[role]) this.add(it, role, i.topics[role], i.n);
+      picking(i.pickedIn);
+    }
     for (const g of it.gone ?? []) this.add(it, g.role, g.at, g.n);
+    if (it.pick?.topic) this.add(it, 'pick', it.pick.topic, it.round.n);
     this.add(it, 'main', main);
   }
 
-  private add(it: Iteration, role: Role, address: ConversationAddress, n?: number): void {
+  private add(it: Iteration, role: Desk, address: ConversationAddress, n?: number): void {
     const key = this.keyAt(it, address);
     if (key) this.seats.set(key, { id: it.id, role, ...(n !== undefined ? { n } : {}) });
   }
@@ -88,8 +97,8 @@ export class IterateTopics {
     return address && this.deps.registry.conversationAt(it.platform, address)?.key;
   }
 
-  /** The conversation the role's agent works in now; none for the other two between jobs, and before theirs is open. */
-  keyOf(it: Iteration, role: Role): ConversationId | undefined {
+  /** The conversation at that desk now; none for a job's two between jobs, nor for picking while nobody does, and before theirs is open. */
+  keyOf(it: Iteration, role: Desk): ConversationId | undefined {
     return this.keyAt(it, placeOf(it, role));
   }
 
@@ -99,10 +108,10 @@ export class IterateTopics {
     return it !== undefined && this.keyOf(it, seat!.role) === key;
   }
 
-  /** Those of jobs nobody works on: the ones that wait for the person, and the ones that are over and still on the list. */
-  former(it: Iteration, role?: Role): FormerTopic[] {
+  /** Those nobody works in: of jobs that wait for the person, and of jobs and pickings that are over and still on the list. */
+  former(it: Iteration, role?: Desk): FormerTopic[] {
     const out = new Map<ConversationId, FormerTopic>();
-    const add = (r: JobRole, at: ConversationAddress | undefined): void => {
+    const add = (r: FormerTopic['role'], at: ConversationAddress | undefined): void => {
       const key = this.keyAt(it, at);
       if (at && key && (role === undefined || r === role)) out.set(key, { role: r, at, key });
     };
@@ -114,8 +123,8 @@ export class IterateTopics {
   /** Every topic it has, the ones that hang under another first. */
   every(it: Iteration): ConversationAddress[] {
     const former = this.former(it);
-    const of = (role: JobRole): Array<ConversationAddress | undefined> => [placeOf(it, role), ...former.filter((f) => f.role === role).map((f) => f.at)];
-    return [...of('reviewer'), ...of('worker'), it.topics.main].filter((a): a is ConversationAddress => a !== undefined);
+    const of = (role: FormerTopic['role']): Array<ConversationAddress | undefined> => [placeOf(it, role), ...former.filter((f) => f.role === role).map((f) => f.at)];
+    return [...of('reviewer'), ...of('worker'), ...of('pick'), it.topics.main].filter((a): a is ConversationAddress => a !== undefined);
   }
 
   /** Where a job that waits is checked, when the person deleted the topic that hung under: it is left at the top of the list. */
@@ -123,29 +132,31 @@ export class IterateTopics {
     return shelfOf(it).flatMap(({ topics: t }) => (t?.worker && t.reviewer && !this.there(it, t.worker) && this.there(it, t.reviewer) ? [t.reviewer] : []));
   }
 
-  /** Whether something will still be posted there: in the main one, that of the job under way, and that of one that waits for the person. */
+  /** Whether something will still be posted there: in the main one, that of the job under way, that of one that waits for the person, and where jobs are being picked. */
   owns(ref: ConversationRef): boolean {
     return this.deps.store.list().some((it) => {
       if (it.platform !== ref.platform) return false;
       const main = it.status !== 'ended' || shelfOf(it).length > 0 ? [it.topics.main] : [];
       const jobs = it.entries.flatMap((i) => JOB_ROLES.map((r) => i.topics?.[r]));
-      return [...main, ...jobs].some((a) => a && isAt(a, ref) && !it.gone?.some((g) => isAt(g.at, ref)));
+      return [...main, ...jobs, it.pick?.topic].some((a) => a && isAt(a, ref) && !it.gone?.some((g) => isAt(g.at, ref)));
     });
   }
 
-  /** Where the job of one of them stands; undefined while it is under way there. */
+  /** Where the job of one of them stands, or the picking; undefined while it is under way there. */
   stateOf(it: Iteration, seat: Seat, ref: ConversationAddress): ShelfState | 'over' | undefined {
     const place = placeOf(it, seat.role);
     if (place && isAt(place, ref)) return undefined;
+    if (seat.role === 'pick') return 'over';
     if (it.gone?.some((g) => isAt(g.at, ref))) return 'over';
     return shelfOf(it).find((i) => i.n === seat.n)?.shelf ?? 'over';
   }
 
   // ── opening ──
 
-  nameOf(it: Iteration, role: Role): string {
+  nameOf(it: Iteration, role: Desk): string {
     const locale = localeOf(this.deps.config);
     if (role === 'main') return tIterate(locale, 'topic.main', { name: it.name });
+    if (role === 'pick') return tIterate(locale, 'topic.pick', { n: it.round.n });
     const job = jobOf(it);
     return tIterate(locale, `topic.${role}`, { n: job?.n ?? '', title: job?.title ?? '' });
   }
@@ -155,7 +166,7 @@ export class IterateTopics {
   }
 
   /** The role's topic is there, and so is what it hangs under. */
-  stands(it: Iteration, role: Role): boolean {
+  stands(it: Iteration, role: Desk): boolean {
     return upTo(role).every((r) => {
       const a = placeOf(it, r);
       return a !== undefined && this.keyAt(it, a) !== undefined && this.there(it, a);
@@ -163,11 +174,11 @@ export class IterateTopics {
   }
 
   /**
-   * The role's topic, opened if it is not there: the main one in the list, the job's under that, its
-   * check's under the job's. Past the confirmation card (security invariant 6, the exception decided on
+   * The role's topic, opened if it is not there: the main one in the list, the picking's and the job's under that, a
+   * check's under its job's. Past the confirmation card (security invariant 6, the exception decided on
    * 2026-12-23), for the agents a person chose on the page and only once a person created it there.
    */
-  async open(was: Iteration, role: Role): Promise<Iteration> {
+  async open(was: Iteration, role: Desk): Promise<Iteration> {
     // Somebody deleted the main one: that is a pause, and nothing for the loop to put right behind their back.
     if (was.status === 'running' && !this.stands(was, 'main')) throw new CalledOff();
     let it = was;
@@ -175,10 +186,10 @@ export class IterateTopics {
     return it;
   }
 
-  private async openOne(it: Iteration, role: Role): Promise<Iteration> {
+  private async openOne(it: Iteration, role: Desk): Promise<Iteration> {
     const adapter = this.deps.platforms.get(it.platform);
     if (!adapter) throw new Error(`platform instance "${it.platform}" is not running`);
-    const n = role === 'main' ? undefined : jobOf(it)?.n;
+    const n = numberOf(it, role);
     const address = await this.placeFor(it, role, adapter);
     if (!address.thread || !this.keyAt(it, address)) throw new Error(tIterate(localeOf(this.deps.config), 'err.scope'));
     const opened = this.deps.dispatch(it.id, { type: 'opened', topics: { [role]: address }, ...(n !== undefined ? { n } : {}) });
@@ -188,13 +199,13 @@ export class IterateTopics {
       throw new CalledOff();
     }
     this.add(opened, role, address, n);
-    if (jobOf(opened)?.n !== jobOf(it)?.n) throw new CalledOff();
+    if (numberOf(opened, role) !== n) throw new CalledOff();
     return opened;
   }
 
-  private async placeFor(it: Iteration, role: Role, adapter: PlatformAdapter): Promise<ConversationAddress> {
+  private async placeFor(it: Iteration, role: Desk, adapter: PlatformAdapter): Promise<ConversationAddress> {
     const name = this.nameOf(it, role);
-    const under = role === 'main' ? undefined : placeOf(it, role === 'worker' ? 'main' : 'worker');
+    const under = role === 'main' ? undefined : placeOf(it, role === 'reviewer' ? 'worker' : 'main');
     if (!under) return (await adapter.createThread({ address: { channel: '' }, messageId: '' }, name)).address;
     const left = this.leftOpen(it, under, adapter);
     if (!left) return (await adapter.createThread({ address: { channel: under.channel }, messageId: '' }, name, { under })).address;
@@ -256,7 +267,10 @@ export class IterateTopics {
 
 const JOB_ROLES: readonly JobRole[] = ['worker', 'reviewer'];
 
-/** The roles whose topics have to be there for this one's. */
-const upTo = (role: Role): readonly Role[] => ROLES.slice(0, ROLES.indexOf(role) + 1);
+/** The ones whose topics have to be there for this one's, and it. */
+const upTo = (role: Desk): readonly Desk[] => (role === 'main' ? ['main'] : role === 'reviewer' ? ['main', 'worker', 'reviewer'] : ['main', role]);
+
+/** What a topic there is for now: the job under way, or the picking. */
+const numberOf = (it: Iteration, role: Desk): number | undefined => (role === 'main' ? undefined : role === 'pick' ? it.pick && it.round.n : jobOf(it)?.n);
 
 const isAt = (a: ConversationAddress, b: ConversationAddress): boolean => a.channel === b.channel && a.thread === b.thread;

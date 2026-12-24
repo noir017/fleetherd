@@ -6,14 +6,12 @@ import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import { asSeen } from '../core/iterate-entries.js';
 import { mayDo, waitOf, type EntryWait } from '../core/iterate-list.js';
-import { docsOnly } from '../core/iterate-merging.js';
 import { briefOf, briefSteps, clip, mentions } from '../core/iterate-record.js';
 import {
   askedOf,
   DEFAULT_ITERATE_SETTINGS,
   ITERATE,
   jobOf,
-  mainPhase,
   newIteration,
   ROLES,
   shelfOf,
@@ -42,7 +40,6 @@ import type {
   IteratePanelPage,
   IteratePanelPageResult,
   IteratePanelResult,
-  IteratePanelRow,
 } from '../platform/workbench.js';
 import type { ConversationRef } from '../types.js';
 import { inspectProject, scrub } from './iterate-git.js';
@@ -155,7 +152,7 @@ function markOf(service: IterateService, platform: string, ref: ConversationRef)
   if (!it) return undefined;
   if (seat.role === 'main') return { id: it.id, role: 'main', row: rowOf(service, it) };
   const state = service.topics.stateOf(it, seat, ref);
-  return { id: it.id, role: seat.role, ...(seat.n !== undefined ? { job: seat.n } : {}), ...(state ? { state } : {}) };
+  return { id: it.id, role: seat.role, ...(seat.n !== undefined && seat.role !== 'pick' ? { job: seat.n } : {}), ...(state ? { state } : {}) };
 }
 
 function itemOf(i: IterateEntry): IteratePanelItem {
@@ -174,19 +171,16 @@ function itemOf(i: IterateEntry): IteratePanelItem {
     sentBack: i.sentBack,
     ...(i.oldFailures ? { oldFailures: i.oldFailures } : {}),
     doneAt: i.doneAt ?? i.startedAt ?? i.at,
-    ...(topics.worker || topics.reviewer ? { topics } : {}),
+    ...(topics.worker || topics.reviewer || topics.pick ? { topics } : {}),
     ...(i.picked ? { picked: i.picked } : {}),
     ...(i.steps ? { steps: briefSteps(i.steps) } : {}),
   };
 }
 
 /** All that is not over, in the order the person sees it, each with what it waits for as things stand now. */
-function entriesOf(service: IterateService, it: Iteration, { wait }: IteratePanelRow): IteratePanelEntry[] {
-  const now = service.deps.clock.now();
-  const on = it.status === 'running';
-  const quotaUntil = wait?.why === 'quota' ? wait.until : undefined;
-  const facts = { now, free: on && mainPhase(it), paused: !on, ...(quotaUntil !== undefined ? { quotaUntil } : {}), isDoc: (f: string) => docsOnly([f]) };
-  return asSeen(it.entries, now).map((e) => entryOf(e, waitOf(e, it.entries, facts)));
+function entriesOf(service: IterateService, it: Iteration): IteratePanelEntry[] {
+  const facts = service.listFacts(it);
+  return asSeen(it.entries, facts.now).map((e) => entryOf(e, waitOf(e, it.entries, facts)));
 }
 
 function entryOf(i: IterateEntry, wait: EntryWait | undefined): IteratePanelEntry {
@@ -212,15 +206,14 @@ async function detailOf(service: IterateService, it: Iteration): Promise<Iterate
     const r = service.resolve(it, role);
     return { choice: it.roles[role], ...(r.ok ? { now: r.value } : { problem: service.resolveText(r, it, role) }) };
   };
-  const row = rowOf(service, it);
   return {
-    row,
+    row: rowOf(service, it),
     direction: it.direction,
     page: await readPage(service, it),
     settings: it.settings,
     roles: { main: roleOf('main'), worker: roleOf('worker'), reviewer: roleOf('reviewer') },
     shelf: shelfOf(it).map(itemOf),
-    entries: entriesOf(service, it, row),
+    entries: entriesOf(service, it),
     asks: it.asks,
     recent: it.recent,
     ...(it.spent ? { spent: it.spent } : {}),

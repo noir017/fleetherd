@@ -3,7 +3,7 @@ import { tIterate } from './i18n/iterate.js';
 import { fromOlder } from './iterate-older.js';
 import { asVersion2 } from './iterate.test-helpers.js';
 import { ITERATE, newIteration, type IterateRecord } from './iterate.js';
-import { handInBlock, JUDGEMENT_CHARS } from './iterate-hand-in.js';
+import { handInBlock } from './iterate-hand-in.js';
 import type { ListedEntry } from './iterate-list-text.js';
 import { docsOnly } from './iterate-merging.js';
 import { messageFor } from './iterate-messages.js';
@@ -71,7 +71,7 @@ describe('what the one that picks is told', () => {
       const text = pickMessage(ctx({ oldPage: old, locale }));
       expect(text).toContain('the end');
       expect(text).toMatch(/^fleetherd iterate add - <<'EOF'$/m);
-      expect(text).toContain(String(JUDGEMENT_CHARS));
+      expect(text).toContain(String(ITERATE.pageChars));
       // The page is there once.
       expect(text).not.toContain('The parser is slow');
       expect(pickMessage(ctx({ locale }))).not.toMatch(/iterate add/);
@@ -87,7 +87,7 @@ describe('what the one that picks is told', () => {
       expect(text).toContain(tIterate(locale, 'pick.todo.rough', { n: 1 }));
       expect(text).toContain(tIterate(locale, 'pick.todo.findFull', { n: 0, stock: 3 }));
       // Nothing that says to fill the list all the same, nor that only documentation is picked.
-      for (const [key, params] of [['pick.todo.find', { n: 0, stock: 3 }], ['pick.todo.candidate', { n: 1 }], ['main.shelfFull', { count: 20 }]] as const) expect(text, key).not.toContain(tIterate(locale, key, params));
+      for (const [key, params] of [['pick.todo.find', { n: 0, stock: 3 }], ['pick.todo.candidate', { n: 1 }]] as const) expect(text, key).not.toContain(tIterate(locale, key, params));
       const paths = pickMessage(ctx({ full: { count: 20, paths: ['src/lab'] }, locale }));
       expect(paths).toContain('`src/lab`');
       // Whatever a person listed: what agents are run by never goes in by itself (`landsItself`).

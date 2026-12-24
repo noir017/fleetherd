@@ -7,18 +7,27 @@ import { projectPath } from './project-path.js';
 export type { JobStep } from './iterate-record.js';
 
 /**
- * The iteration loop as data: one agent picks a job, a second does it, a third checks it, the
+ * The iteration loop as data: one agent picks jobs, a second does one, a third checks it, the
  * gateway merges, over and over (daemon/iterate-service.ts runs it). Here are the state, what is read
  * of it everywhere, and what an agent hands in.
  *
- * `reduce` (iterate-reduce.ts) is the only writer of the state and `stepOf` (iterate-due.ts) says what is
+ * `reduce` (iterate-reduce.ts) is the only writer of the state and `stepsOf` (iterate-due.ts) says what is
  * due, from the state and a few facts. Every step can be done again from the start, so a restart is: load
- * the state, ask `stepOf`. An effect's answer carries the `gen` it was started under and is dropped once
- * that has moved on. What lands is in iterate-merging.ts, what is said in iterate-messages.ts.
+ * the state, ask `stepsOf`. An effect's answer carries the `gen` it was started under and is dropped once
+ * that has moved on. What lands is in iterate-merging.ts, what is said in iterate-messages.ts and
+ * iterate-pick.ts.
  */
 
 export const ROLES = ['main', 'worker', 'reviewer'] as const;
 export type Role = (typeof ROLES)[number];
+
+/** Where its agents work. The main agent has two: the topic a person talks to it in, and one it picks jobs in, each time a new one. */
+export const DESKS = ['main', 'pick', 'worker', 'reviewer'] as const;
+export type Desk = (typeof DESKS)[number];
+export type MainDesk = 'main' | 'pick';
+
+/** Whose settings, quota and name go for a desk. */
+export const roleAt = (desk: Desk): Role => (desk === 'pick' ? 'main' : desk);
 
 const MINUTE = 60_000;
 
@@ -33,7 +42,7 @@ export const ITERATE = {
   /** Times the commit may move under its check. */
   rechecks: 3,
   /** Reminders before a turn that hands in nothing counts as trouble. */
-  nudges: { main: 3, worker: 2, reviewer: 2 } satisfies Record<Role, number>,
+  nudges: { main: 3, pick: 3, worker: 2, reviewer: 2 } satisfies Record<Desk, number>,
   /** The waits before a step that failed is tried again; past the last one it is given up. */
   retryMs: [MINUTE, 5 * MINUTE, 15 * MINUTE],
   /** After an agent's usage limit, which is not counted as trouble. */
@@ -43,9 +52,9 @@ export const ITERATE = {
   troubleRestMs: 10 * MINUTE,
   /** After the first, second and later job in a row that came to nothing, whatever the reason; past the last wait the iteration pauses. */
   fruitlessMs: [0, 10 * MINUTE, 30 * MINUTE, 60 * MINUTE, 2 * 60 * MINUTE],
-  /** After the first, the second and every later round in a row that found nothing. */
+  /** After the first, the second and every later picking in a row that queued nothing. */
   noneMs: [30 * MINUTE, 2 * 60 * MINUTE, 6 * 60 * MINUTE],
-  /** How long the person has to be quiet before the main agent's conversation is cleared. */
+  /** How long the person has to be quiet in the main topic before jobs are picked: what they say next may be what is wanted. */
   quietMs: 30 * MINUTE,
   /** How long they have to be quiet before it is reminded of a result. */
   nudgeQuietMs: 5 * MINUTE,
@@ -53,6 +62,8 @@ export const ITERATE = {
   contextShare: 0.6,
   openAsks: 3,
   records: 20,
+  /** Records the state has: those of pickings are among them, and the main topic's daily card is made from these. */
+  recent: 40,
   /** Jobs that are over whose cards can still change: one called off may turn out to be in after all. */
   over: 10,
   /** How many `iterate records` lists without `--all`. */
@@ -62,7 +73,8 @@ export const ITERATE = {
   wordChars: 1_500,
   /** How much of a reason a card goes by. */
   stepChars: 600,
-  pageChars: 4_000,
+  /** The page of a few sentences on what was found out. */
+  pageChars: 1_500,
   directionChars: 8_000,
   fieldChars: 8_000,
   noteChars: NOTE_CHARS,
@@ -232,9 +244,9 @@ export type JobPlaces = Partial<Record<JobRole, ConversationAddress>>;
 
 /** A topic no agent works in any more, until it is off the list. */
 export interface GoneTopic {
-  role: JobRole;
+  role: Exclude<Desk, 'main'>;
   at: ConversationAddress;
-  /** The job it was for; absent for the ones every job had. */
+  /** The job it was for, or the number of the picking; absent for the ones every job had. */
   n?: number;
 }
 
@@ -275,7 +287,7 @@ export type JobTopics = Partial<Record<'worker' | 'reviewer' | 'pick', string>>;
  * state too, as `briefOf` has them.
  */
 export interface IterateRecord extends JobSpent {
-  /** The job's number, or `r<round>` for a round that found nothing. */
+  /** The job's number, or `r<n>` for the nth picking, where that queued no job or more than one. */
   key: string;
   at: number;
   outcome: Outcome;
@@ -319,10 +331,8 @@ export interface IterateWord {
 }
 
 export type MainPhase =
-  /** The main agent picks. */
+  /** Jobs are being picked. */
   | 'choose'
-  /** It is told the outcome and rewrites the status page. */
-  | 'wrap'
   | 'rest';
 export type LinePhase =
   /** The worker's copy is put on the project's latest commit. */
@@ -333,16 +343,20 @@ export type LinePhase =
   | 'merge';
 export type Phase = MainPhase | LinePhase;
 
-export type TurnKind = 'draft' | 'opening' | 'nudge' | 'redo' | 'conflict' | 'broken' | 'result' | 'page';
+/** `page`: the draft is there, and the page that came with it could not be saved. */
+export type TurnKind = 'draft' | 'opening' | 'nudge' | 'redo' | 'conflict' | 'broken' | 'page';
 export type NudgeWhy = 'result' | 'commit' | 'dirty' | 'broke' | 'verdict' | 'evidence';
 
 /** The message an agent owes an answer to. */
 export interface IterateTurn {
-  role: Role;
+  role: Desk;
   kind: TurnKind;
   nudge?: NudgeWhy;
   /** What a reminder quotes: a refusal, the files left uncommitted, why the last turn broke off. */
   note?: string;
+  /** `pick`: what of its last reply was taken, as that was answered, and what was not and why. */
+  took?: string[];
+  wrong?: string[];
   sent: boolean;
   /** When it went out: a reply from before then answers something else. */
   at?: number;
@@ -356,6 +370,21 @@ export interface Owed {
   notBefore?: number;
   /** Moves whenever what is asked changes, each time to a number that nobody had before (`Iteration.gens`): an answer finds who it is for by it (`owedAt`), and nobody once that has moved on. */
   gen: number;
+}
+
+/** Jobs being picked. What it queues is on the list at once, and may be begun before it is over. */
+export interface Picking extends Owed {
+  /** Its topic, once that is open. */
+  topic?: ConversationAddress;
+  /** The jobs it has queued. */
+  jobs: number[];
+  /** Something was handed in, since it was last asked or before that: with either it may end. */
+  took?: 'now' | 'before';
+  /** The person was asked something: with nothing else, others are looked for at once that do not depend on it. */
+  asked?: true;
+  /** Where it looked and found nothing more. */
+  looked?: string;
+  spent?: Tally;
 }
 
 /** A job under way. Its entry has all that stays with it once it is off the line. */
@@ -396,31 +425,34 @@ export interface Iteration extends Owed {
   pause?: { why: PauseWhy; note?: string; at: number };
   /** The one that counts; the file beside the copies is written from it every round. */
   direction: { text: string; version: number; at: number; by: 'person' | 'main' };
-  /** The status page as it was last read. The file is the only copy that counts. */
+  /** The page of what was found out, as it was last read. The file is the only copy that counts. */
   page?: IteratePage;
-  /** The page as the main agent last saw it, by whatever way: what it writes may replace only this. */
-  pageSeen?: string;
-  /** `paged`: when the main agent last wrote its page in this round, since there was something new to write. `spent`: what picking took, until it is known what for. */
-  round: { n: number; at: number; result?: Extract<HandIn, { kind: 'next' | 'none' }> | { kind: 'ask' }; paged?: number; spent?: Tally };
+  /** The page as the main agent last saw it at each of its desks, by whatever way: what it writes there may replace only this. */
+  pageSeen?: Partial<Record<MainDesk, string>>;
   /**
-   * What the main agent is at, with what is asked in its topic in the fields of `Owed`: `gen` is 0 while that is
-   * nothing. Absent while a job is on a line: these, `pick` and the line take turns, and whoever wants to know
-   * which it is asks `phaseOf` and `owedOf`.
+   * The page is still the status page of before there was a list, which the next picking boils down. `here`: what is on
+   * the project's machine is in no copy yet, and nobody is let near it before it is.
    */
-  phase?: MainPhase;
-  /** While the next job is being picked. */
-  pick?: Owed;
-  /** The jobs under way: one at most, so far. Outside `reduce` they are read through the functions below alone. */
+  oldPage?: 'here' | 'kept';
+  /** The last picking, or the one under way: which it is, when it began, and how many numbers had been given out by then (`items`). */
+  round: { n: number; at: number; items: number };
+  /** While jobs are being picked, which goes on beside a job under way. */
+  pick?: Picking;
+  /** The jobs under way: one at most, so far. Outside `reduce` they are read through the functions below alone. The fields of `Owed` beside them are the main topic's: a draft, and nothing (`gen` 0) once that is over. */
   lines: IterateLine[];
   /** Every job that is not over, in the order the person sees them. */
   entries: IterateEntry[];
   /** The last number given out for a `gen`. */
   gens: number;
-  rest?: { until: number; why: RestWhy; at: number; full?: true };
-  /** The main agent's conversation is being cleared outside the round's own order. */
+  /** No jobs are looked for before then: the last picking found none, or nobody could pick. */
+  rest?: { until: number; why: 'none' | 'trouble'; at: number };
+  /** Nor is one begun that an agent put on the list: the last ones came to nothing. */
+  slow?: { until: number; at: number };
+  /** The main agent's conversation with the person is being cleared. */
   clear?: { state: 'page' | 'open'; sent: boolean; note?: string };
-  /** The record the main agent is told of in `wrap`. */
-  told?: string;
+  /** When that conversation last began anew. */
+  mainSince?: number;
+  /** The latest records, without what makes them long and without those of what was never begun. */
   recent: IterateRecord[];
   gone?: GoneTopic[];
   over?: OverJob[];
@@ -445,14 +477,15 @@ export interface Iteration extends Owed {
   /** The agents' conversations counted lately, the latest last. */
   sessions?: MeteredSession[];
   /** Whose conversation was cleared for a message and has had no turn told of since: whatever it says it cost was from there on. */
-  fresh?: Role[];
+  fresh?: Desk[];
   /** The day (`YYYY-MM-DD`) the last results card was for, and when it was posted. */
   card?: { day: string; at: number };
   createdAt: number;
   updatedAt: number;
 }
 
-export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet';
+/** `entry`: all that is queued waits for other jobs to be taken. */
+export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet' | 'entry';
 
 export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | RestWhy;
 
@@ -483,8 +516,7 @@ export function newIteration(input: NewIteration, now: number): Iteration {
     settings: settingsWith(DEFAULT_ITERATE_SETTINGS, input.settings),
     status: 'draft',
     direction: { text: input.direction?.trim() ?? '', version: 1, at: now, by: 'person' },
-    round: { n: 0, at: now },
-    phase: 'choose',
+    round: { n: 0, at: now, items: 0 },
     ...(drafts ? { turn: turnFor('main', 'draft') } : {}),
     lines: [],
     entries: [],
@@ -527,17 +559,22 @@ export function jobOf(it: Iteration, line = 0): IterateEntry | undefined {
 /** The line job `n` is on, while it is under way. */
 export const lineOf = (it: Iteration, n: number): IterateLine | undefined => it.lines.find((l) => l.n === n);
 
-/** The main agent is the one at work, or nobody is: no job is on a line. */
-export const mainPhase = (it: Iteration): boolean => it.lines.length === 0;
+/** A line has nothing to do. */
+export const lineFree = (it: Iteration): boolean => it.lines.length === 0;
 
-/** How far the loop is: with the job on the line, or else with the main agent. */
-export const phaseOf = (it: Iteration): Phase => it.lines[0]?.phase ?? it.phase ?? 'rest';
+/** How far the loop is, in one word: with the job on the line, or else with the picking. */
+export const phaseOf = (it: Iteration): Phase => it.lines[0]?.phase ?? (it.pick || it.status === 'draft' ? 'choose' : 'rest');
 
-/** Where it is kept what is asked for now, of whichever it is; the thing itself, for `reduce` to change. */
-export const owedOf = (it: Iteration): Owed => it.lines[0] ?? it.pick ?? it;
+/** Where it is kept what is asked for at a desk, and how that goes; the thing itself, for `reduce` to change. The two of a job have one between them, and take turns. */
+export const owedOf = (it: Iteration, desk: Desk): Owed | undefined => (desk === 'main' ? it : desk === 'pick' ? it.pick : it.lines[0]);
 /** Who an answer with this `gen` is for; undefined once that has moved on. */
 export const owedAt = (it: Iteration, gen: number): Owed | undefined => (gen ? [...it.lines, ...(it.pick ? [it.pick] : []), it].find((o) => o.gen === gen) : undefined);
-export const turnOf = (it: Iteration): IterateTurn | undefined => owedOf(it).turn;
+
+/** The message this desk owes an answer to, or is about to. */
+export function turnOf(it: Iteration, desk: Desk): IterateTurn | undefined {
+  const turn = owedOf(it, desk)?.turn;
+  return turn?.role === desk ? turn : undefined;
+}
 
 /** What was asked of a job, in its four parts. */
 export const askedOf = ({ what = '', evidence = '', done = '', verify = '' }: IterateItem): Pick<AskedJob, 'what' | 'evidence' | 'done' | 'verify'> => ({ what, evidence, done, verify });
@@ -558,22 +595,23 @@ export function onlyUnshelved(it: Iteration): boolean {
 /** What lands by itself besides documentation. */
 export const ownPaths = (it: Iteration): readonly string[] => (it.settings.merge === 'paths' ? (it.settings.paths ?? []) : []);
 
-export function turnFor(role: Role, kind: TurnKind, extra: Partial<IterateTurn> = {}): IterateTurn {
+export function turnFor(role: Desk, kind: TurnKind, extra: Partial<IterateTurn> = {}): IterateTurn {
   return { role, kind, sent: false, nudges: 0, ...extra };
 }
 
-/** The page the main agent goes by. A state of before 2026-12-24 does not say what it saw: then what was last read. */
-export const knownPage = (it: Iteration): string => it.pageSeen ?? it.page?.text ?? '';
+/** The page the main agent goes by at a desk. A state of before 2026-12-24 does not say what it saw: then what was last read. */
+export const knownPage = (it: Iteration, desk: MainDesk): string => it.pageSeen?.[desk] ?? it.page?.text ?? '';
 
-/** The topic a role works in now, once it is open; none for the other two between jobs. */
-export function placeOf(it: Iteration, role: Role): ConversationAddress | undefined {
-  return role === 'main' ? it.topics.main : jobOf(it)?.topics?.[role];
+/** The topic of a desk now, once it is open; none for a job's two between jobs, nor for picking while nobody does. */
+export function placeOf(it: Iteration, desk: Desk): ConversationAddress | undefined {
+  if (desk === 'main') return it.topics.main;
+  return desk === 'pick' ? it.pick?.topic : jobOf(it)?.topics?.[desk];
 }
 
 /** By topic id, as a record names them. */
-export function topicIds(item: Pick<IterateItem, 'topics'>): JobTopics {
+export function topicIds(item: Pick<IterateEntry, 'topics' | 'pickedIn'>): JobTopics {
   const { worker, reviewer } = item.topics ?? {};
-  return { ...(worker?.thread ? { worker: worker.thread } : {}), ...(reviewer?.thread ? { reviewer: reviewer.thread } : {}) };
+  return { ...(worker?.thread ? { worker: worker.thread } : {}), ...(reviewer?.thread ? { reviewer: reviewer.thread } : {}), ...(item.pickedIn ? { pick: item.pickedIn } : {}) };
 }
 
 // ───────────────────────────── handing in ─────────────────────────────
@@ -604,4 +642,6 @@ export type HandIn =
   | { kind: 'unneeded'; why: string };
 
 /** What the loop does something with. The rest is read and answered that it cannot be used yet (`takenNow`). */
-export type TakenHandIn = Extract<HandIn, { kind: 'next' | 'ask' | 'none' }> | (Omit<Extract<HandIn, { kind: 'verdict' }>, 'notes'> & { notes?: string[] });
+export type TakenHandIn =
+  | Extract<HandIn, { kind: 'next' | 'ask' | 'none' | 'decline' | 'add' | 'unneeded' }>
+  | (Omit<Extract<HandIn, { kind: 'verdict' }>, 'notes'> & { notes?: string[] });

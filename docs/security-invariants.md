@@ -152,8 +152,8 @@ keeps it that narrow:
 - Creating, starting, changing, going on, accepting and deleting come from the page's routes only
   (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result
   (`iterate next | ask | none | unneeded | verdict`), read (`list | show | page | records | jobs`), or write the
-  status page, the main agent's own notes, which nothing but itself goes by: `iterate page` with a text is taken
-  from the main agent alone, always for its own iteration. A tool that did more would be an agent saying yes for
+  page of what was found out, the main agent's own notes, which nothing but itself goes by: `iterate page` with a
+  text is taken from the main agent alone, always for its own iteration. A tool that did more would be an agent saying yes for
   the person.
 - The list of jobs is the one thing both write (decided with the operator on 2026-12-24). In the topic where the
   person talks to it the main agent may add a job, put them in order, cross one off and pause
@@ -166,9 +166,12 @@ keeps it that narrow:
   a sub-agent proposed there waits on the card at every tier of `delegation.confirm`. A `sessions send`
   from one waits for the person too: it starts work in another agent's session.
 - `Delegation.child` and `daemon/cross-session.ts` refuse an iteration's topics as a target: the main one,
-  and the two each job has. What they ask, `IterateService.roleOf`, knows every topic the iteration ever had,
-  from its state and its log (`daemon/iterate-topics.ts`), so one is refused while its job is under way, while
-  that waits for the person, and after it is off the list. A topic is taken off only after whatever was opened
+  the one jobs are picked in, new each time (2026-12-25), and the two each job has. Words passed to whoever
+  picks would be another agent choosing what is done. What they ask, `IterateService.roleOf`, knows every topic
+  the iteration ever had, from its state and its log (`daemon/iterate-topics.ts`), so one is refused while its
+  job is under way, while that waits for the person, and after it is off the list. That is why a picking always
+  leaves its topic on record, whatever came of it: with its one job, or on a record of its own
+  (`core/iterate-picking.ts` `endPicking`). A topic is taken off only after whatever was opened
   under it, or that would be left as a topic of the person's own, for which the card may be off. Its agents
   get their work from the gateway alone; otherwise the main agent, or any other, could tell the reviewer
   what to conclude and the check would be worth nothing. So does `ScheduleService` when a task is added,
@@ -177,9 +180,10 @@ keeps it that narrow:
   work (`IterateService.at`): never in the topic of a job that is done. An external caller counts as
   somebody else even where it acts from that topic, and so does a plugin (`PluginHost.topics.send`), whose
   words would pass for the person's.
-- No agent starts in the topic of a job that is done, for the person either (`ConversationHooks.overIn`,
-  asked wherever one would be): the copies are the next job's by then, and what an agent of the last one did
-  there would be checked and merged as part of it.
+- No agent starts in the topic of a job that is done or of a picking that is over, for the person either
+  (`ConversationHooks.overIn`, asked wherever one would be): the copies are the next job's by then, and what an
+  agent of the last one did there would be checked and merged as part of it. Nothing more is taken from one: a
+  verdict, a job or "nothing to change" from there would count for what is under way now.
 - What goes in without a tap is what the person said beforehand may (`landsItself`): documentation, and,
   where they list paths on the page (`settings.paths`, 2026-12-24), a change of which every file is under one
   of them or is documentation, and only with every check of the project passing. What agents are run by, a
@@ -194,7 +198,7 @@ itself. The gateway notices afterwards. Each time it looks at the project's bran
 commits, by id and by patch, with what was committed in its copies, and pauses the iteration over one
 it did not merge itself. A change altered first, or pushed to another branch or repository, goes
 unnoticed. Nor is the reviewer kept from reading the worker's topic; it is only not told of it. The same
-goes for the worker and the direction, the status page and the records: the commands do not show it those of
+goes for the worker and the direction, the page, the list and the records: the commands do not show it those of
 its own iteration, the files are there to be read. Tell
 the operator so where they start one ([docs/iterations.md](iterations.md#what-it-does-not-stop)); do
 not describe any of it as isolation.

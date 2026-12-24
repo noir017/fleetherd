@@ -267,10 +267,10 @@ describe('iterate on the command line', () => {
 
   // The agents are told the command in core/i18n/iterate.ts, which cannot see this catalog.
   it.each(['en', 'zh-CN'] as const)('takes every command the %s messages show, and what they show is a hand-in or a page', async (locale) => {
-    const shown = (['main.handIn', 'main.draft', 'main.pageHow', 'reviewer.handIn'] as const).flatMap((key) => [
+    const shown = (['pick.handIn', 'pick.old', 'main.draft', 'main.pageHow', 'reviewer.handIn'] as const).flatMap((key) => [
       ...tIterate(locale, key).matchAll(/^fleetherd (iterate .*) - <<'EOF'\n([\s\S]*?)\nEOF$/gm),
     ]);
-    expect(shown).toHaveLength(8);
+    expect(shown).toHaveLength(10);
     for (const [, command, body] of shown) {
       const action = await parseAsync([...command!.split(' '), '-'], iterateSpec, piped(body!));
       if (action.kind === 'iterate-page-write') {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { newIteration, shelfOf, type TakenHandIn as HandIn, type IterateRecord, type Iteration } from './iterate.js';
 import { messageFor, recordsText, recordText, type MessageContext } from './iterate-messages.js';
+import { pickContext, pickMessage } from './iterate-pick.js';
 import { reduce, type IterateEvent, type MergeResult } from './iterate-reduce.js';
 import type { OlderIteration } from './iterate-older.js';
 import { asVersion2 } from './iterate.test-helpers.js';
@@ -27,7 +28,7 @@ class Job {
   private head = 0;
   constructor(hand: HandIn = NEXT) {
     this.it = newIteration({ id: 'abc123', name: 'app', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/h', platform: 'web', direction: 'Better.' }, this.now);
-    this.send({ type: 'start' }, { type: 'sent', gen: 2 }, { type: 'handIn', hand }, { type: 'ended', role: 'main', end: DONE });
+    this.send({ type: 'start' }, { type: 'sent', gen: 2 }, { type: 'handIn', hand }, { type: 'ended', role: 'pick', end: DONE }, { type: 'begin', n: 1 });
   }
   /** The state with the job under way and the shelf by name. */
   get flat(): OlderIteration {
@@ -132,9 +133,9 @@ describe('the record of a job', () => {
     expect(off(new Job().asked()).rec).toMatchObject({ outcome: 'skipped', note: 'not now', asked: ASKED });
   });
 
-  it('has a rework that never began from when the round took the job up, not from when it was put back', () => {
+  it('has a rework that never began from when a line took the job up, not from when it was put back', () => {
     const job = new Job().works(1).checks(1, 'pass', 'ok').merges(1, { kind: 'ready' }).send({ type: 'accept', n: 1 }).merges(1, { kind: 'conflict', main: 'm', files: ['a.ts'] });
-    for (let i = 0; i < 2 && !job.flat.item; i++) job.after(10).send({ type: 'sent', gen: job.flat.gen }, { type: 'ended', role: 'main', end: DONE, page: { text: `p${i}`, changed: true } }, { type: 'next', gen: job.flat.gen + 1 });
+    job.after(20).send({ type: 'begin', n: 1 });
     expect([job.flat.phase, job.flat.item?.n]).toEqual(['prepare', 1]);
     const due = (job.now - T0) / MIN;
     expect(job.after(3).send({ type: 'skip' }).steps.slice(-2)).toEqual(['merge 3-4 conflict', `work ${due}-${due + 3} cut`]);
@@ -211,9 +212,10 @@ describe('what the state keeps of it', () => {
     expect(job.it.recent[0]!.steps![0]).toEqual({ what: 'work', at: T0, end: T0 + MIN });
   });
 
-  it('leaves the messages to the agents as they were: the main agent is told a reason as far as it was before', () => {
+  it('is told to whoever picks next in one line, as far as that goes', () => {
     const job = new Job().works(1).checks(1, 'drop', LONG('nobody needs it'));
-    const told = messageFor(job.it, { role: 'main', kind: 'result' }, { locale: 'en', rules: [] } as unknown as MessageContext);
+    const told = pickMessage(pickContext(job.it, { locale: 'en', tz: 'UTC', facts: { now: job.now, free: true, paused: false, isDoc: () => false }, records: [...job.log.values()] }));
+    expect(told).toContain('- #1 Show the queue length in the header (did not pass the check, thrown away): Reason: nobody needs it.');
     expect(told).toContain('…');
     expect(told).not.toContain('End of');
     expect(job.rec.note).toBe(LONG('nobody needs it'));

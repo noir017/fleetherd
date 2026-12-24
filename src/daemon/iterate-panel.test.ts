@@ -32,7 +32,8 @@ function rig(events: IterateEvent[] = []) {
     { type: 'start' },
     { type: 'sent', gen: 2 },
     { type: 'handIn', hand: { kind: 'next', what: 'Say why', evidence: 'e', done: 'd', verify: 'v' } },
-    { type: 'ended', role: 'main', end: { kind: 'done' } },
+    { type: 'ended', role: 'pick', end: { kind: 'done' } },
+    { type: 'begin', n: 1 },
     { type: 'prepared', gen: 3, base: 'b1' },
     { type: 'opened', topics: { worker: { channel: 'main', thread: 't2' } }, n: 1 },
     { type: 'sent', gen: 4 },
@@ -41,7 +42,8 @@ function rig(events: IterateEvent[] = []) {
   const service = {
     deps: { store, config: { language: 'en' }, platforms: new Map(), tz: 'UTC', clock: { now: () => NOW } },
     get: (id: string) => store.get(id),
-    stepNow: () => ({ do: 'wait', why: 'turn', role: 'worker' }),
+    stepsNow: () => ({ main: { do: 'wait', why: 'turn' }, line: { do: 'wait', why: 'turn', role: 'worker' }, pick: { do: 'wait', why: 'none', until: NOW + 1 } }),
+    listFacts: () => ({ now: NOW, free: false, paused: false, isDoc: () => false }),
     resolve: () => ({ ok: true, value: { agent: 'cc' } }),
     offline: () => true,
     dispatch: (_id: string, ev: IterateEvent) => send(ev),
@@ -69,6 +71,16 @@ describe('the list as the page is told it', () => {
     const { entries, shelf } = (await panel.detail('abc123'))!;
     expect(entries).toMatchObject([{ n: 1, state: 'waiting', crossable: false, item: shelf[0]! }]);
     expect(row.lines).toEqual([]);
+  });
+
+  it('says that jobs are picked, and where, beside the one that is done', () => {
+    const { panel, send } = rig([{ type: 'pick' }, { type: 'opened', topics: { pick: { channel: 'main', thread: 't9' } }, n: 2 }]);
+    expect(panel.list().rows[0]).toMatchObject({ phase: 'work', wait: { why: 'turn', role: 'worker' }, item: { n: 1 }, lines: [{ n: 1 }], pick: { since: NOW, topic: 't9' } });
+    send({ type: 'skip' });
+    // With no job in hand it is what the iteration is at, by the name of the agent whose desk it is.
+    expect(panel.list().rows[0]).toMatchObject({ phase: 'choose', wait: { why: 'none' }, lines: [], pick: { topic: 't9' } });
+    send({ type: 'pause' });
+    expect(panel.list().rows[0]).not.toHaveProperty('pick');
   });
 
   it('counts what was done today where the schedules run, and not what came to nothing', () => {

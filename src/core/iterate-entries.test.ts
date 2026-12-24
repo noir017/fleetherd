@@ -54,7 +54,8 @@ describe('crossing one off', () => {
       { key: '1', at: NOW, outcome: 'declined', title: 'Dark mode', note: 'the system does it', asked: { what: 'Dark mode\nfor the night', evidence: '', done: '', verify: '' } },
       { key: '2', at: NOW, outcome: 'declined', title: 'Say why a run was skipped', asked: JOB, topics: { pick: 't9' } },
     ]);
-    expect(d.it.recent.map((r) => [r.key, r.asked])).toEqual([['1', undefined], ['2', undefined]]);
+    // Only the log has them: whoever picks is told their titles from there, and what was done is not pushed out by them.
+    expect(d.it.recent).toEqual([]);
   });
 });
 

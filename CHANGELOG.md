@@ -22,16 +22,29 @@ All notable changes to this project are documented here. The format is based on
   second line; an iteration's had only the job and its step, so nobody could see who was on it, least of all on a phone.
   Now the iteration's row and the job's have the agent that does the job, and the one that checks it while that goes on.
   While none is at work, during a merge, a wait or a pause, each row has its own.
+- **An iteration picks several jobs at a time, in a topic of its own, and does them one after another without asking
+  in between.** The main agent used to pick one, wait for its result for an hour or so, write up its page and begin
+  again, all in the topic where you talk with it. Now it is woken once, in a new topic called *Picking, round 5*,
+  keeps three jobs queued and is done; the gateway hands them out, yours first. Others are picked while one is being
+  done. The main topic has the cards of the jobs and your talk, and nothing of the work is sent into it any more.
+- **A worker that finds nothing to change says so, and that is the end of the job.** It had to end its turn without a
+  commit, was reminded twice, and the job was written down as failed. **Not needed** has the reason, and takes no check.
+- **What is looked into and not worth doing is written down as ruled out**, with the reason, so the next picking does not
+  look into it again.
+- **What the main agent found out is a page of 1,500 characters.** Which jobs come next, and how the last ones came
+  out, was copied there by hand each round; the list and the records have it now. The page as it was is kept beside
+  the state, as `<id>/page-before-list.md`, and the first picking puts the jobs that were noted on it on the list.
 - **An iteration's state is kept in another shape, and an older gateway does not read it.** That is the ground for
-  a list of jobs you can add to and put in order. Each
-  iteration is taken over as the gateway starts, wherever it is: drafting, in the middle of a job, waiting for you,
-  paused or ended. The file as it was is kept beside the new one in `iterate/` in the gateway's configuration
-  directory, as `<id>.json.v2` (`.v1` for one from 3.114.0 or before). A gateway that is rolled back leaves the new
+  a list of jobs you can add to and put in order. Each iteration is taken over as the gateway starts, wherever it is:
+  drafting, in the middle of a job, waiting for you, paused or ended. A job goes on from where it was; what the main
+  agent was picking is picked again. The file as it was is kept beside the new one in `iterate/` in the gateway's
+  configuration directory, as `<id>.json.v2` (`.v1` for one from 3.114.0 or before). A gateway that is rolled back leaves the new
   file alone and says so; to go on with the old one there, stop it and put that copy back as `<id>.json`. What has
   happened since is not in it.
 
 ### Added
 
+- **`fleetherd iterate jobs` prints an iteration's list**, and `iterate jobs 12` all of one that is not over yet.
 - **The record of a job has the files it changed**, for as long as the record is kept: open one that is done to see them.
 - **What every job has to keep to, and what every check has to do**, are two boxes in an iteration's settings. The
   first is given to the worker with every job and the second to the reviewer with every check, word for word, also when a

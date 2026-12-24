@@ -5,16 +5,14 @@ import {
   ITERATE,
   jobOf,
   knownPage,
-  onlyUnshelved,
-  ownPaths,
-  shelfOf,
   turnOf,
   waitingItems,
+  type Desk,
   type IterateItem,
   type IterateRecord,
   type IterateWord,
   type Iteration,
-  type Role,
+  type MainDesk,
 } from './iterate.js';
 import type { MessageKind } from './iterate-due.js';
 import { withoutNotes } from './iterate-hand-in.js';
@@ -27,8 +25,8 @@ import { added, checkMessage, workMessage, workNudge } from './iterate-work.js';
 import { formatDay, formatInZone, zonedToEpoch } from './schedule.js';
 
 /**
- * Everything the loop says: the messages its agents are sent, the records as text, and the results card.
- * The words themselves are in i18n/iterate.ts.
+ * What the loop says: the messages its agents are sent, but for whoever picks (iterate-pick.ts), the records as
+ * text, and the results card. The words themselves are in i18n/iterate.ts.
  */
 
 export interface MessageContext {
@@ -48,14 +46,13 @@ export interface MessageContext {
 type Say1 = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
 
 /** The whole text an agent is handed for a `send` step. */
-export function messageFor(it: Iteration, step: { role: Role; kind: MessageKind }, ctx: MessageContext): string {
+export function messageFor(it: Iteration, step: { role: Exclude<Desk, 'pick'>; kind: MessageKind }, ctx: MessageContext): string {
   const t: Say1 = (key, params) =>
     tIterate(ctx.locale, key, {
       main: it.project.branch,
       max: ITERATE.pageChars,
       mainDir: ctx.mainDir,
       evidenceDir: ctx.evidenceDir,
-      session: `it-${it.id}-main`,
       ...params,
     });
   if (step.role === 'worker') return workerMessage(it, step.kind, ctx, t);
@@ -63,7 +60,9 @@ export function messageFor(it: Iteration, step: { role: Role; kind: MessageKind 
   return mainMessage(it, step.kind, t);
 }
 
+/** While the direction is drafted, and before its conversation is cleared. Of the jobs it is sent nothing. */
 function mainMessage(it: Iteration, kind: MessageKind, t: Say1): string {
+  const note = turnOf(it, 'main')?.note ?? '';
   switch (kind) {
     case 'draft':
       return joined([
@@ -71,34 +70,25 @@ function mainMessage(it: Iteration, kind: MessageKind, t: Say1): string {
         it.words.length ? t('main.draftSaid', { words: wordLines(it, t) }) : '',
         it.page?.text.trim() ? pageSection(it, t) : '',
       ]);
-    case 'result':
-      return joined([resultMessage(it, t), rewrite(it, t)]);
-    case 'page': {
-      const length = it.page?.text.length ?? 0;
-      return joined([turnOf(it)?.note ?? (length > ITERATE.pageChars ? t('main.pageLong', { length }) : t('main.pageMissing')), rewrite(it, t)]);
-    }
+    case 'page':
+      return joined([note, rewrite(it, t)]);
     case 'beforeClear':
       return joined([t('main.pageBeforeClear'), it.clear?.note ?? '', rewrite(it, t)]);
     case 'nudge':
-      return nudgeMessage(it, t);
+      return joined([t('refuse.draft'), note, unseenPage(it, 'main', t)]);
     default:
-      return openingMessage(it, kind === 'busy', t);
+      throw new Error(`the main agent is sent no ${kind}`);
   }
-}
-
-function nudgeMessage(it: Iteration, t: Say1): string {
-  const drafts = it.status === 'draft';
-  const what = drafts ? '' : section(t('main.handInTitle'), t('main.handIn'));
-  return joined([t(drafts ? 'refuse.draft' : 'main.nudge'), turnOf(it)?.note ?? '', what, unseenPage(it, t)]);
 }
 
 /** How the page is written, and what is new on it: without that, writing it would be refused first. */
 function rewrite(it: Iteration, t: Say1): string {
-  return joined([t('main.pageHow'), unseenPage(it, t)]);
+  return joined([t('main.pageHow'), unseenPage(it, 'main', t)]);
 }
 
-function unseenPage(it: Iteration, t: Say1): string {
-  return it.page && it.page.text !== knownPage(it) ? changedPage(it.page.text, t) : '';
+/** The page as it is now, when that is not how the agent at this desk last saw it. */
+export function unseenPage(it: Iteration, desk: MainDesk, t: Say1): string {
+  return it.page && it.page.text !== knownPage(it, desk) ? changedPage(it.page.text, t) : '';
 }
 
 function changedPage(text: string, t: Say1): string {
@@ -111,62 +101,15 @@ export function staleText(now: string, locale: Locale): string {
   return `${t('refuse.page.stale')}\n\n${changedPage(now, t)}`;
 }
 
-/** The page as a message of this kind shows it to the main agent; undefined when it shows none, or only a part. */
-export function shownPage(it: Iteration, kind: MessageKind): string | undefined {
-  const text = it.page?.text ?? '';
-  if (kind === 'opening' || kind === 'busy' || kind === 'draft') return text.trim().length > ITERATE.pageChars ? undefined : text;
-  return text;
-}
-
 function pageSection(it: Iteration, t: Say1): string {
   const page = it.page?.text.trim() ?? '';
   return section(t('main.page'), page.length > ITERATE.pageChars ? `${page.slice(0, ITERATE.pageChars)}\n${t('main.pageCut')}` : page || t('main.pageEmpty'));
 }
 
-function shelfFullSection(it: Iteration, t: Say1): string {
-  const count = waitingItems(it).length;
-  const paths = ownPaths(it).map((p) => `\`${p}\``).join(', ');
-  return paths
-    ? section(t('main.shelfFullPathsTitle'), t('main.shelfFullPaths', { count, paths }))
-    : section(t('main.shelfFullTitle'), t('main.shelfFull', { count }));
-}
-
-function openingMessage(it: Iteration, busy: boolean, t: Say1): string {
-  const shelf = shelfOf(it).map((i) => `- #${i.n} ${i.title}${i.note ? ` (${oneLine(i.note, 160)})` : ''}`).join('\n');
-  const asks = it.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n');
-  const job = jobOf(it);
-  const now =
-    busy && job
-      ? section(t('main.busyTitle'), t('main.busy', { n: job.n, title: job.title }))
-      : joined([section(t('main.howTitle'), t('main.how')), section(t('main.handInTitle'), t('main.handIn'))]);
-  return joined([
-    t('main.intro'),
-    section(t('main.direction'), it.direction.text || t('main.directionEmpty')),
-    it.words.length ? section(t('main.words'), wordLines(it, t)) : '',
-    pageSection(it, t),
-    section(t('main.records'), it.recent.map((r) => recordLine(r, t)).join('\n') || t('main.recordsEmpty')),
-    shelf ? section(t('main.shelf'), shelf) : '',
-    onlyUnshelved(it) ? shelfFullSection(it, t) : '',
-    asks ? section(t('main.asks'), asks) : '',
-    now,
-  ]);
-}
-
-function resultMessage(it: Iteration, t: Say1): string {
-  const rec = it.recent.find((r) => r.key === it.told);
-  if (!rec) return t('main.pageMissing');
-  return t('main.result', {
-    n: rec.key,
-    title: rec.title,
-    outcome: t(`outcome.${rec.outcome}`),
-    note: rec.note ? `\n\n${rec.note}` : '',
-  });
-}
-
 function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t: Say1): string {
   const item = jobOf(it);
   if (!item) throw new Error('no job to hand out');
-  const turn = turnOf(it);
+  const turn = turnOf(it, 'worker');
   const note = turn?.note ?? item.note ?? '';
   const { branch } = it.project;
   const task = workMessage({ job: askedOf(item), added: sentOf(item), files: ctx.rules, rules: it.settings.rules?.work, itemBranch: ctx.itemBranch, branch, locale: ctx.locale });
@@ -185,7 +128,7 @@ function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, 
   const { what, evidence, done, verify } = askedOf(item);
   const handIn = t('reviewer.handIn');
   if (kind === 'nudge') {
-    const turn = turnOf(it);
+    const turn = turnOf(it, 'reviewer');
     return joined([turn?.nudge === 'evidence' ? t('reviewer.evidence') : t('reviewer.verdict'), turn?.note ?? '', handIn]);
   }
   const body = t('reviewer.body', {
@@ -204,17 +147,11 @@ function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, 
 }
 
 /** The line over a message in its topic; the agent does not get it. */
-export function headerFor(it: Iteration, step: { role: Role; kind: MessageKind }, locale: Locale): string {
-  const n = jobOf(it)?.n ?? it.told ?? '';
-  if (step.role === 'worker') return tIterate(locale, 'header.work', { n });
-  if (step.role === 'reviewer') return tIterate(locale, 'header.check', { n });
-  const key: IterateMessageKey =
-    step.kind === 'beforeClear'
-      ? 'header.page'
-      : step.kind === 'redo' || step.kind === 'conflict' || step.kind === 'broken'
-        ? 'header.nudge'
-        : `header.${step.kind}`;
-  return tIterate(locale, key, { n, round: it.round.n });
+export function headerFor(it: Iteration, step: { role: Desk; kind: MessageKind }, locale: Locale): string {
+  const { role, kind } = step;
+  if (role === 'worker' || role === 'reviewer') return tIterate(locale, role === 'worker' ? 'header.work' : 'header.check', { n: jobOf(it)?.n ?? '' });
+  if (role === 'pick' && kind !== 'nudge') return tIterate(locale, 'header.pick', { n: it.round.n });
+  return tIterate(locale, kind === 'draft' || kind === 'busy' || kind === 'nudge' ? `header.${kind}` : 'header.page');
 }
 
 export function sayText(it: Iteration, say: Say, locale: Locale): string {

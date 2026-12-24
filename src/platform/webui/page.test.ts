@@ -268,7 +268,7 @@ describe('webui page', () => {
   it('takes the sums of an iteration from core/ without the messages of the loop', () => {
     // core/iterate-tally.ts is in both; one import too many there, and the agents' texts come along.
     expect(CLIENT.extras.text).toContain('used.atLeast');
-    for (const words of [tIterate('en', 'main.intro'), tIterate('zh-CN', 'worker.redo')]) expect(CLIENT.extras.text).not.toContain(words.slice(0, 20));
+    for (const words of [tIterate('en', 'pick.intro'), tIterate('zh-CN', 'worker.redo')]) expect(CLIENT.extras.text).not.toContain(words.slice(0, 20));
   });
 
   it('sends a nonce, without which its own retry would double-post', () => {

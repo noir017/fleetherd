@@ -24,7 +24,9 @@ const openOne = (it: Iteration, n: number): IterateEntry | undefined => it.entri
 
 export function log(d: Pick<Draft, 'it' | 'records'>, rec: IterateRecord): void {
   d.records = [...d.records.filter((r) => r.key !== rec.key), rec];
-  d.it.recent = [...d.it.recent.filter((r) => r.key !== rec.key), briefOf(rec)].slice(-ITERATE.records);
+  const others = d.it.recent.filter((r) => r.key !== rec.key);
+  // One that was never begun has no turns that could still tell of themselves, and dozens may be crossed off at once.
+  d.it.recent = rec.outcome === 'declined' ? others : [...others, briefOf(rec)].slice(-ITERATE.recent);
 }
 
 const partsOf = ({ what, evidence, done, verify, touches }: JobText): JobText => ({ what, evidence, done, verify, ...(touches?.length ? { touches } : {}) });

@@ -179,11 +179,12 @@ message that starts its turn. Not offered to the external entrance.
 
 A number after `next` or `decline` is the entry it is about, and only where a text follows it. `move` has all it
 says in its words, so `words` holds up to four, and `pause` may come without a text. In a block the same line is read by
-`parseHandIn` alone, so what the spec does with words that are not quoted it does too, and a test compares them. Those of them that have no
-place in the state yet are read, checked for who sends them, and answered that they cannot be used yet
-(`takenNow`): a command never seems to have worked.
+`parseHandIn` alone, so what the spec does with words that are not quoted it does too, and a test compares them. `next`, `none`,
+`decline` and `add` are taken where jobs are picked, `unneeded` from the worker. In the main topic the ones that change the list have no
+place in the state yet: they are read, checked for who sends them, and answered that they cannot be used yet
+(`takenNow`), so that a command never seems to have worked.
 
-`page` with a text is the main agent's status page written anew (`iterate-page-write`), taken from no
+`page` with a text is the main agent's page of what it found out written anew (`iterate-page-write`), taken from no
 other conversation and for no other iteration: the action names none. Without a text it reads
 (`iterate-page`), as do `records`, `jobs`, `list` and `show`. **A single word after `page` is an id, never a
 page**, or `iterate page <id>`, typed after the pattern of `show <id>`, would leave a main agent with that

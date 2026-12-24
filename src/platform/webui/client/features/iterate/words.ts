@@ -66,7 +66,7 @@ export function iterateNeeds(row: IteratePanelRow): boolean {
 
 /** It only waits for a time that a person can cut short (core/iterate.ts `go`): not for a quota, nor for the person to finish. */
 export function iterateCanGo(row: IteratePanelRow): boolean {
-  return row.status === 'running' && row.wait?.until !== undefined && (row.wait.why === 'retry' || row.phase === 'rest');
+  return row.status === 'running' && row.wait?.until !== undefined && row.wait.why !== 'quota' && (row.wait.why === 'retry' || row.phase === 'rest');
 }
 
 function iterateElapsed(ms: number): string {
@@ -92,7 +92,6 @@ const STEPS = {
   work: 'iter.step.work',
   check: 'iter.step.check',
   merge: 'iter.step.merge',
-  wrap: 'iter.step.wrap',
   rest: 'iter.step.rest',
 } as const satisfies Record<IteratePanelRow['phase'], MessageKey>;
 
@@ -124,6 +123,7 @@ function waitText(row: IteratePanelRow, now: number): string | undefined {
   const { why, role, until } = row.wait ?? {};
   if (why === 'machine') return tr('iter.wait.machine');
   if (why === 'busy') return tr('iter.wait.busy', { who: iterateRole(role) });
+  if (why === 'entry') return tr('iter.wait.entry');
   const key = why && until !== undefined && until > now ? WAITS[why] : undefined;
   return key && until !== undefined ? tr(key, { who: iterateRole(role), time: ageClock(until, new Date(now)) }) : undefined;
 }

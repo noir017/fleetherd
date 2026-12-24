@@ -26,7 +26,9 @@ class Job {
     return asVersion2(this.it);
   }
   picks(what: string): this {
-    return this.send({ type: 'sent', gen: this.flat.gen }, { type: 'handIn', hand: { kind: 'next', what, evidence: 'e', done: 'd', verify: 'v' } }, { type: 'ended', role: 'main', end: DONE });
+    if (!this.it.pick) this.send({ type: 'pick' });
+    this.send({ type: 'sent', gen: this.it.pick!.gen }, { type: 'handIn', hand: { kind: 'next', what, evidence: 'e', done: 'd', verify: 'v' } }, { type: 'ended', role: 'pick', end: DONE });
+    return this.send({ type: 'begin', n: this.it.items });
   }
   opens(role: 'worker' | 'reviewer', thread: string): this {
     return this.send({ type: 'opened', topics: { [role]: { channel: 'main', thread } }, n: this.flat.item!.n });
@@ -145,9 +147,7 @@ describe('a job\'s card', () => {
   it('takes no title apart, and drops the cards of jobs long over', () => {
     const job = new Job();
     for (let n = 2; n <= 14; n++) {
-      job.send({ type: 'skip' }, { type: 'sent', gen: job.flat.gen + 1 }, { type: 'ended', role: 'main', end: DONE }).send({ type: 'go' });
-      if (job.flat.phase !== 'choose') job.send({ type: 'sent', gen: job.flat.gen }, { type: 'ended', role: 'main', end: DONE }, { type: 'sent', gen: job.flat.gen }, { type: 'ended', role: 'main', end: DONE }, { type: 'go' });
-      job.picks(`Fix a[${n}]`);
+      job.send({ type: 'skip' }).picks(`Fix a[${n}]`);
     }
     expect(jobCards(job.it, 'en').map((c) => c.n)).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
     expect(job.opens('worker', 'dddddddd').card(14, 'en')).toContain('[Fix a(14)](?t=dddddddd)');
