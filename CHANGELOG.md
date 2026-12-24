@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.113.0] - 2026-12-24
+
 ### Changed
 
 - **The iterations that are on have a section of their own in the topic list.** They sat under Running,
