@@ -291,10 +291,15 @@ The facts are the few that are not in the state: who is busy, whether the machin
   its command, its first line) and what is wrong with it, and costs the others nothing; so does what is left over
   after a text that has ended. A text may begin on the line of its command, as on the command line, which
   `commands/reverse-cli.test.ts` holds the two to for some thousands of lines. A block without its closing fence ends where the next begins, told from one quoted inside a part by
-  the number of fences up to there. A command quoted in a text is told from the next one by how it is written:
-  between the two marks of a here-document it is always quoted, elsewhere when it is written the other way than
-  the text's own, with or without `fleetherd`. `last` says whether the reply ends with them: one that goes on may only
+  the number of fences up to there. `last` says whether the reply ends with them: one that goes on may only
   show somebody the command, which must not pause anything.
+- **What a text only speaks of is never done** (`endOfText`). A job about the loop itself quotes its commands, so
+  in a block a line that begins with one is a part of the text, unless nothing else is possible: the text before
+  it ended on the mark of its here-document, a whole job is followed by `iterate next` with a job under it, or
+  one-liners of a kind follow each other. A line that is a bare command is left in the text and asked about
+  (`refuse.inText`). The words of a verdict are never taken apart.
+- **An entry is found however its number is written** (`ENTRY`: `12`, `#12:`, `第 12 条`). What stands in its place
+  and is none is refused, or the job would be a new one and the entry stay as it was.
 - **What is read and what the loop does something with are two types** (`HandIn`, `TakenHandIn`). `takenNow`
   stands between them, and what it does not let through is answered that it cannot be used yet: nothing that
   has no place in the state gets as far as an event.

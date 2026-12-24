@@ -45,7 +45,9 @@ describe('two lists of what is changed', () => {
     expect(clash(['docs/'], ['docs/usage.md'])).toBe(false);
     expect(clash(['docs/'], ['docs/'])).toBe(false);
     expect(clash(['docs/'], ['./Docs/zh/'])).toBe(false);
-    expect(clash(['site/docs/'], ['site/'])).toBe(false);
+    // Only the project's own: elsewhere a directory of that name, or of a site, holds code as often as not.
+    for (const [a, b] of [['src/', 'src/blog/'], ['src/blog/', 'src/blog/'], ['website/', 'website/'], ['site/', 'site/'], ['wiki/', 'wiki/'], ['src/', 'src/docs/'], ['site/docs/', 'site/']]) expect(clash([a!], [b!]), `${a} ${b}`).toBe(true);
+    expect(clash(['website/'], ['website/intro.md'])).toBe(false);
     // What is in there and is none still counts, and so does a directory agents are run by.
     expect(clash(['docs/'], ['docs/build.js'])).toBe(true);
     expect(clash(['docs/prompts/'], ['docs/prompts/'])).toBe(true);

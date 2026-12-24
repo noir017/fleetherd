@@ -59,6 +59,9 @@ describe('a job that is handed in', () => {
     ['src/a.ts - 解析', ['src/a.ts']],
     ['src/a.ts — the parser, src/b.ts', ['src/a.ts', 'src/b.ts']],
     ['src/a.ts：解析', ['src/a.ts']],
+    ['src/a.ts Makefile', ['src/a.ts', 'Makefile']],
+    ['src/a.ts 和 Dockerfile、LICENSE', ['src/a.ts', 'Dockerfile', 'LICENSE']],
+    ['src/{a,b}/{c,d}.ts', ['src/a/c.ts', 'src/a/d.ts', 'src/b/c.ts', 'src/b/d.ts']],
     ['src/a.ts - as in lib/b.ts', ['src/a.ts']],
     ['src/a.ts 的解析部分', ['src/a.ts']],
     // Names that have such things in them.
@@ -264,6 +267,27 @@ describe('a text that begins on the line of its command', () => {
     expect(block('iterate add 搜索框 - 漏字')).toEqual([{ kind: 'add', text: '搜索框 - 漏字' }]);
   });
 
+  it.each(['12', '#12', '12:', '12：', '#12:', '12，', '12.', '12、', '12号', '第12条', '第 12 条', '第12条：', '(12)', '（12）', '[12]', 'job 12', 'Job #12:', 'no. 12', '12 号'])('names the entry when it is written %s', (at) => {
+    for (const line of [`iterate next ${at}`, `fleetherd iterate next ${at} - <<'EOF'`]) {
+      expect(handInBlocks(`\`\`\`\n${line}\n${JOB}\n\`\`\``), line).toEqual({ hands: [{ kind: 'next', n: 12, ...PARTS }], wrong: [], last: true });
+    }
+    expect(handInBlocks(`\`\`\`\niterate decline ${at}\n已经修好\n\`\`\``).hands).toEqual([{ kind: 'decline', n: 12, why: '已经修好' }]);
+    expect(handInBlocks(`\`\`\`\niterate decline ${at} 已经修好\n见 3.1\n\`\`\``).hands).toEqual([{ kind: 'decline', n: 12, why: '已经修好\n见 3.1' }]);
+  });
+
+  it('never makes a new job of one that was meant for an entry', () => {
+    expect(taken(['decline', '12：已经修好'])).toEqual({ kind: 'decline', n: 12, why: '已经修好' });
+    for (const at of ['第十二条', 'twelve:', '12a', '十二', '1,000', '搜索框那件', 'the search box', '123456', '#0', '0:']) expect(error(['next', ...at.split(' ')], JOB), at).toMatch(/is no number of a job/);
+    for (const at of ['第十二条', 'twelve', '12a']) expect(error(['decline', at], 'mended'), at).toContain(`"${at}"`);
+    // Numbers that are part of what was looked at.
+    for (const line of ['1.5 倍速没用', '12:30 的任务没跑', '1,000 行导入慢', '3个用例没跑', '12-15 行有错']) expect(taken(['decline', ...line.split(' ')], '试过了'), line).toEqual({ kind: 'decline', title: line, why: '试过了' });
+  });
+
+  it('is not lost beside a number, where a job has it in none of its parts', () => {
+    expect(error(['next', '12', '顺便改首页'], JOB)).toMatch(/"顺便改首页".*#12.*`what:`/);
+    expect(taken(['next', '12', 'what:', 'a'], 'evidence: b\ndone: c\nverify: d')).toEqual({ kind: 'next', n: 12, ...PARTS });
+  });
+
   it('is no number where one is meant, and none where a file was to be read', () => {
     for (const word of ['twelve', '0', '1.5']) expect(error(['next', word], JOB), word).toContain(`"${word}"`);
     expect(error(['decline', '0', 'mended'])).toContain('"0"');
@@ -279,15 +303,80 @@ describe('several commands in one block', () => {
 
   it('are all taken, written out for a shell or line by line', () => {
     expect(inOne(`${here('next', JOB)}\n\n${here('next 12', JOB)}\n${here('decline 7', 'mended')}`)).toEqual({ hands: [{ kind: 'next', ...PARTS }, { kind: 'next', n: 12, ...PARTS }, { kind: 'decline', n: 7, why: 'mended' }], wrong: [], last: true });
-    expect(inOne('iterate move 12 first\niterate decline 7 mended\niterate pause').hands).toEqual([{ kind: 'move', n: 12, to: 'first' }, { kind: 'decline', n: 7, why: 'mended' }, { kind: 'pause' }]);
-    expect(inOne(`iterate next\n${JOB}\niterate decline 7\nmended`).hands).toEqual([{ kind: 'next', ...PARTS }, { kind: 'decline', n: 7, why: 'mended' }]);
+    expect(inOne('iterate move 12 first\niterate pause\niterate move 7 last')).toEqual({ hands: [{ kind: 'move', n: 12, to: 'first' }, { kind: 'pause' }, { kind: 'move', n: 7, to: 'last' }], wrong: [], last: true });
+    expect(inOne('iterate decline 7 mended\niterate decline 8 mended too').hands).toEqual([{ kind: 'decline', n: 7, why: 'mended' }, { kind: 'decline', n: 8, why: 'mended too' }]);
+    expect(inOne('iterate add one thing\n\niterate add another').hands).toEqual([{ kind: 'add', text: 'one thing' }, { kind: 'add', text: 'another' }]);
+    // A job that is whole, and a line that is all command with a job under it.
+    expect(inOne(`iterate next\n${JOB}\n\niterate next 12\n${JOB}`)).toEqual({ hands: [{ kind: 'next', ...PARTS }, { kind: 'next', n: 12, ...PARTS }], wrong: [], last: true });
+  });
+
+  it('are none where a text only speaks of one: nothing it names is done, and nothing of it is lost', () => {
+    const said = 'iterate pause 之后还在派活';
+    for (const parts of [{ evidence: said }, { evidence: `b\n${said}\nand more` }, { verify: `d\n${said}` }, { what: `a\n${said}` }]) {
+      const job = { ...PARTS, ...parts };
+      const text = `iterate next\nwhat: ${job.what}\nevidence:\n${job.evidence}\ndone: ${job.done}\nverify: ${job.verify}`;
+      expect(inOne(text), text).toEqual({ hands: [{ kind: 'next', ...job }], wrong: [], last: true });
+    }
+    for (const word of ['redo', 'pass']) {
+      const reason = `理由：没停住\n${said}\niterate pause\niterate decline 7 mended\n改好再交`;
+      expect(inOne(`iterate verdict ${word}\n${reason}`)).toEqual({ hands: [{ kind: 'verdict', verdict: word, reason, notes: [] }], wrong: [], last: true });
+    }
+    expect(inOne(`iterate add 暂停不管用：\n${said}`)).toMatchObject({ hands: [{ kind: 'add', text: `暂停不管用：\n${said}` }], wrong: [] });
+    expect(inOne(`iterate add 暂停不管用\n${said}`)).toMatchObject({ hands: [{ kind: 'add', text: `暂停不管用\n${said}` }], wrong: [] });
+    expect(inOne('iterate ask\nquestion: ok?\ndirection:\n# For\niterate pause\nus')).toEqual({ hands: [{ kind: 'ask', question: 'ok?', options: [], direction: '# For\niterate pause\nus' }], wrong: [], last: true });
+  });
+
+  it('are none where a job tells of handing one in: only a whole one ends where another begins', () => {
+    const one = (evidence: string, verify: string): ReturnType<typeof handInBlocks> => inOne(`iterate next\nwhat: a\nevidence: ${evidence}\ndone: c\nverify: ${verify}`);
+    // An example in the evidence, before the job is whole.
+    expect(one('b\niterate next\nwhat: x', 'd').hands).toEqual([{ kind: 'next', ...PARTS, evidence: 'b\niterate next\nwhat: x' }]);
+    // After that, a line that goes on, and one with no job under it.
+    expect(one('b', 'd\niterate next 之后没反应\nwhat: 也没变')).toMatchObject({ hands: [{ kind: 'next', verify: 'd\niterate next 之后没反应\nwhat: 也没变' }], wrong: [] });
+    expect(one('b', 'd\niterate next\n看它怎么答')).toMatchObject({ hands: [{ kind: 'next', verify: 'd\niterate next\n看它怎么答' }], wrong: [expect.stringContaining('"iterate next"')] });
+    // Line by line only what is written so throughout, and only what there can be several of.
+    expect(inOne('iterate add 第二条没反应：\niterate add 显示长度').hands).toEqual([{ kind: 'add', text: '第二条没反应：\niterate add 显示长度' }]);
+    expect(inOne('iterate add 甲\niterate add\n乙')).toMatchObject({ hands: [{ kind: 'add', text: '甲\niterate add\n乙' }], wrong: [expect.stringContaining('"iterate add"')] });
+    expect(inOne('iterate none looked\niterate none again').hands).toEqual([{ kind: 'none', looked: 'looked\niterate none again' }]);
+  });
+
+  it('are never made of a sentence, wherever it stands', () => {
+    const said = ['iterate pause 之后还在派活', 'iterate decline 7 之后还在清单里', 'iterate move 12 first 不管用', 'iterate next 之后没反应', 'fleetherd iterate pause 也一样', '跑 iterate pause 没用', 'iterate add 的帮助写错了'];
+    const heads: Array<[head: string, kind: string]> = [['iterate next', 'next'], ['iterate next 12', 'next'], ['iterate verdict redo', 'verdict'], ['iterate add', 'add'], ['iterate unneeded', 'unneeded'], ['iterate none', 'none'], ['iterate ask', 'ask']];
+    for (const [head, kind] of heads) {
+      const lines = kind === 'next' ? ['what: a', 'evidence: b', 'done: c', 'verify: d'] : ['第一句', '第二句', '第三句'];
+      for (const a of said) {
+        for (const b of said) {
+          for (let i = 1; i <= lines.length; i++) {
+            for (let k = i; k <= lines.length; k++) {
+              const text = [head, ...lines.slice(0, i), a, ...lines.slice(i, k), b, ...lines.slice(k)].join('\n');
+              const { hands } = inOne(text);
+              expect(hands.map((h) => h.kind), text).toEqual([kind]);
+              expect(JSON.stringify(hands), text).toContain(a);
+              expect(JSON.stringify(hands), text).toContain(b);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('are asked for in blocks of their own where it cannot be told, and nothing is done until then', () => {
+    const text = `iterate next\n${JOB}\niterate decline 7\nmended`;
+    expect(inOne(text)).toEqual({ hands: [{ kind: 'next', ...PARTS, verify: 'd\niterate decline 7\nmended' }], wrong: [expect.stringMatching(/^Block 1 of 1: the line "iterate decline 7" was read as a part of the text[^\n]*block of its own/)], last: true });
+    for (const line of ['iterate pause', 'iterate move 12 first', 'iterate none']) expect(inOne(`iterate next\n${JOB}\n${line}`), line).toMatchObject({ hands: [{ kind: 'next' }], wrong: [expect.stringContaining(`"${line}"`)] });
+    expect(inOne('iterate decline 7 mended\nsee 3.1\niterate decline 8 mended too')).toMatchObject({ hands: [{ kind: 'decline', n: 7 }], wrong: [expect.stringContaining('"iterate decline 8 mended too"')] });
+    expect(inOne('iterate decline 7 mended\niterate pause')).toMatchObject({ hands: [{ kind: 'decline', n: 7 }], wrong: [expect.stringContaining('"iterate pause"')] });
+    expect(inOne('iterate pause\niterate decline 7 mended')).toMatchObject({ hands: [{ kind: 'pause' }], wrong: [expect.stringContaining('"iterate decline 7 mended"')] });
+    expect(inOne('iterate pause until Friday\niterate pause')).toMatchObject({ hands: [{ kind: 'pause', why: 'until Friday\niterate pause' }], wrong: [expect.stringContaining('"iterate pause"')] });
+    // Two in a row without a word between: the first has no reason, and it is not the second.
+    expect(inOne('iterate decline 7\niterate decline 8\nmended')).toMatchObject({ hands: [{ kind: 'decline', n: 8, why: 'mended' }], wrong: [expect.stringMatching(/`iterate decline 7`.*nothing was written/)] });
   });
 
   it('are told apart from one that is quoted in a text', () => {
     // Between the two marks, in the other way of writing it, or in a block of its own.
     expect(inOne(here('add', 'this fails:\nfleetherd iterate pause')).hands).toEqual([{ kind: 'add', text: 'this fails:\nfleetherd iterate pause' }]);
-    expect(inOne('iterate add\nthis fails:\nfleetherd iterate pause').hands).toEqual([{ kind: 'add', text: 'this fails:\nfleetherd iterate pause' }]);
-    expect(inOne('iterate add\nthis fails:\n```\niterate pause\n```\noften').hands).toEqual([{ kind: 'add', text: 'this fails:\n```\niterate pause\n```\noften' }]);
+    expect(inOne('iterate add\nthis fails:\nfleetherd iterate pause')).toEqual({ hands: [{ kind: 'add', text: 'this fails:\nfleetherd iterate pause' }], wrong: [], last: true });
+    expect(inOne('iterate add\nthis fails:\n```\niterate pause\n```\noften')).toEqual({ hands: [{ kind: 'add', text: 'this fails:\n```\niterate pause\n```\noften' }], wrong: [], last: true });
   });
 
   it('do not go into the one before when its mark was forgotten', () => {

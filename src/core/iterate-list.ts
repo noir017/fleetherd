@@ -54,6 +54,9 @@ export function inOrder(entries: readonly EntryBase[], now: number): EntryBase[]
   return [...due, ...out];
 }
 
+/** The project's own directory of documentation, and what is in it. One of that name elsewhere, or of a site, holds code as often as not. */
+const DOCS = /^(?:docs?|documentation)(?:\/|$)/i;
+
 interface Place {
   at: string;
   doc: boolean;
@@ -62,14 +65,14 @@ interface Place {
 /**
  * Whether two jobs change the same place: one file, or a directory that holds the other's. Case is let go,
  * since these are an agent's estimate: a needless wait costs less than a collision. Documentation is no
- * clash, and neither is saying nothing. What two places share is the inner one of them; a directory is
- * documentation where Markdown in it is, though a file in there that is none still clashes with it.
+ * clash, and neither is saying nothing. What two places share is the inner one of them, so a file in `docs/`
+ * that is no documentation still clashes with `docs/`.
  */
 export function overlaps(a: readonly string[] | undefined, b: readonly string[] | undefined, isDoc: (f: string) => boolean): boolean {
   const places = (files: readonly string[] = []): Place[] =>
     files.flatMap((f) => {
       const at = projectPath(f);
-      return at ? [{ at: at.toLowerCase(), doc: isDoc(at) || (f.trim().endsWith('/') && isDoc(`${at}/x.md`)) }] : [];
+      return at ? [{ at: at.toLowerCase(), doc: isDoc(at) || (f.trim().endsWith('/') && DOCS.test(at) && isDoc(`${at}/x.md`)) }] : [];
     });
   const others = places(b);
   return places(a).some((x) => others.some((y) => (x.at === y.at ? !x.doc && !y.doc : x.at.startsWith(`${y.at}/`) ? !x.doc : y.at.startsWith(`${x.at}/`) && !y.doc)));

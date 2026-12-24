@@ -1307,26 +1307,21 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
 /** What an agent of an iteration hands in, or undefined for another action. */
 function buildHandIn(action: string, args: string[]): IpcAction | undefined {
   const onStdin = (typed: string): string => `write it on stdin (\`fleetherd iterate ${typed} - <<'EOF'\`) or quote it as the last argument`;
-  const withText = (words: string[], rest: string[]): IpcAction => {
-    const text = rest.join(' ');
+  const withText = (words: string[], text: string): IpcAction => {
     if (!text.trim()) throw new Error(`iterate ${words.join(' ')} needs its text: ${onStdin(words.join(' '))}`);
     return { kind: 'iterate-hand-in', words, text };
   };
   switch (action) {
     case 'next':
-    case 'decline': {
-      // A lone word before a whole text stands where the number goes: what it is not is said where that is read.
-      const [first = '', text = ''] = args;
-      const named = JOB_NUMBER.test(first) || (args.length === 2 && /^[#\w.+-]{1,40}$/.test(first) && /\s/.test(text.trim())) ? [first] : [];
-      return withText([action, ...named], args.slice(named.length));
-    }
+    case 'decline':
+      return buildAimed(action, args, withText);
     case 'ask':
     case 'none':
     case 'add':
     case 'unneeded':
-      return withText([action], args);
+      return withText([action], oneText(args));
     case 'pause':
-      return { kind: 'iterate-hand-in', words: [action], text: args.join(' ') };
+      return { kind: 'iterate-hand-in', words: [action], text: oneText(args) };
     case 'move':
       return buildMove(args);
     case 'verdict':
@@ -1336,8 +1331,35 @@ function buildHandIn(action: string, args: string[]): IpcAction | undefined {
   }
 }
 
+/** What was typed on the line, and a last argument of several lines, which goes under it. */
+function lineAndText(args: readonly string[]): { line: string; text: string } {
+  const last = args.at(-1) ?? '';
+  return last.includes('\n') ? { line: args.slice(0, -1).join(' '), text: last } : { line: args.join(' '), text: '' };
+}
+
+function oneText(args: readonly string[]): string {
+  const { line, text } = lineAndText(args);
+  return [line, text].filter(Boolean).join('\n');
+}
+
 /** A job's number as it is typed: at most five digits, where an iteration's id has six characters. */
 const JOB_NUMBER = /^#?\d{1,5}$/;
+/** The same, however an agent writes it, before a text on the same line: as core/iterate-hand-in.ts has it, which no import reaches from here. */
+const ENTRY = /^[(（[【]?(?:(?:第|no\.?|job)\s*)?#?(\d{1,5})\s?(?:号|条|件)?[)）\]】]?(?:[:：,，、。.]+(?!\d)\s*|\s+|$)([\s\S]*)$/i;
+const LINE_CHARS = 400;
+
+/** One that may name a job. Whether what is typed before a text of several lines does is said where a block is read too; of a single line the number is taken off here. */
+function buildAimed(action: string, args: string[], withText: (words: string[], text: string) => IpcAction): IpcAction {
+  const { line, text } = lineAndText(args);
+  const [first = '', second = ''] = args;
+  if (line.length > LINE_CHARS && text) throw new Error(`iterate ${action} takes a job's number on its line; the text goes on stdin whole`);
+  if (line && text) return withText([action, line], text);
+  // A lone word before a quoted text stands where the number goes: what it is not is said there.
+  if (args.length === 2 && /^[#\w.+-]{1,40}$/.test(first) && /\s/.test(second.trim())) return withText([action, first], second);
+  // One argument with spaces in it was quoted, and is text.
+  const rest = /\s/.test(first) ? undefined : ENTRY.exec(line)?.[2];
+  return rest === undefined ? withText([action], line || text) : withText([action, line.slice(0, line.length - rest.length).trim()], rest);
+}
 
 /** Where to is read with the number, in one place for the command and a block. */
 function buildMove(args: string[]): IpcAction {
@@ -1347,7 +1369,7 @@ function buildMove(args: string[]): IpcAction {
 }
 
 function buildVerdict([word = '', ...rest]: string[], how: string): IpcAction {
-  const text = rest.join(' ');
+  const text = oneText(rest);
   if (!word.trim() || !text.trim()) throw new Error(`iterate verdict takes pass, redo or drop, then the reason: ${how}`);
   return { kind: 'iterate-hand-in', words: ['verdict', word.slice(0, 40)], text };
 }
