@@ -43,6 +43,10 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `conversation.ts` | Conversation identity: `ConversationRef` / `ConversationAddress`, the key function, the address parser, and the platform-qualified target (`tg:586/8068`) `--channel` accepts |
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
+| `iterate-record.ts` | What stays on record of a job: what was asked, each step with its times and reasons, the short form the state keeps, and the steps as text |
+| `iterate-tally.ts` | What an iteration, a job or a step comes to: tallies that add up, how long a job took, and the words for both, for the gateway's texts and the page alike |
+| `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, and the tallies as the gateway's text |
+| `token-count.ts` | Adding up tokens |
 | `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, what an agent hands in, every message and rule of the loop |
 | `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |
 | `named-docs.ts` | Which documents a project's agents are sent to by what their rule files say: by path, name, a list in braces, a pattern or a directory |
@@ -248,7 +252,19 @@ The facts are the few that are not in the state: who is busy, whether the machin
   for its card, and the topic ids on its record for good. `placeOf` is where a role works now. A state with
   two topics for every job is read by `fromFixedTopics`.
 - **The cards are made from the state each time** (`iterate-cards.ts` `jobCards`), so there is nothing to
-  keep in step with it. They are for the person alone: no message to an agent has anything of them.
+  keep in step with it. They are for the person alone: no message to an agent has anything of them. A merge has
+  a line there only when the job had to go back for it, and the wait for the person has none.
+- **What is long about a record is in the log alone** (`iterate-record.ts`): what was asked, and what was said of
+  each step. A job has it in the state for as long as something can still happen to it, so whatever is written
+  under its key last has all that came before. `recent` goes without (`briefOf`) and `over` has as much of a
+  reason as a card shows, because the state is written whole at every event and `recent` is sent to every open
+  page. A record written again from there is short, and whoever keeps the log puts back what the line before had
+  (`refilled`, by the number of the step). A text is cut at 20,000 characters, and `whyMore` / `noteMore` say how
+  much is missing.
+- **A merge begins with an event of its own** (`merging`), or one that is called off would leave no trace, and is
+  one step however often it is tried again. A step begins when its agent is asked; one that was called off before
+  that, with its copy being made ready, begins when it was due. The wait begins when the job is shelved and ends when the person
+  decides, not when it is in; one that could not be put in then waits anew.
 - **The loop never waits for the person** except in a pause. A question goes on the page and the next
   round begins; a finished job goes on the shelf, and from twenty there only what lands by itself is asked
   for.
@@ -277,6 +293,22 @@ The facts are the few that are not in the state: who is busy, whether the machin
   nobody sees what one covers next month. A check that failed before the job as well is no fault of the job, but
   then nothing vouches for the code, so it waits. The rule files are asked about documents alone, since they
   speak of most directories there are.
+- **Every turn of its agents is counted once, where it belongs** (`used`, `iterate-usage.ts`): with the step of
+  the job whose topic it was in, with the picking that is under way (`round.spent`, which goes to the job or to
+  the round's own record once it is known what came of it), or in `spent.other`. `spent.roles` has all of them, so
+  the whole is its jobs, its rounds that found nothing and the rest, in every number; `iterate-usage.test.ts` adds
+  them up after each case. That is why an agent counts only where it was first at work.
+- **A cost is measured against the last one of the same conversation** (`sessions`), which is in the state, so a
+  restart does not count it again. One the loop cleared itself began with nothing (`fresh`), also when the gateway
+  was killed in its first turn. Any other that was not seen from its start only gives a point to measure from, and
+  what is missing for that or any other reason is said (`tokensShort`, `costShort`), never guessed.
+- **What a job took is worked out in one place** (`iterate-tally.ts`): the sums, the `-` where nobody reported, the
+  "at least" where something is missing, and the time from the start of the work to the end of its last check
+  without the wait for the person. `iterate records` and the page both say it from there, each with words of its own
+  (`SayTook`), so the two cannot differ. The page is why it takes nothing from `i18n/`: every message of the loop
+  would be in the page's script.
+- **A turn may be told of after its job is over**, from the turn that was stopped for that. The record is then
+  written again under its key. A job without `picked` is from before anything was counted.
 - **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
   wording is a change of behaviour: run those again first.
 

@@ -88,6 +88,30 @@ describe('a job\'s card', () => {
     expect(job.card().split('\n').slice(-2)).toEqual(['- 合并 ✗ 和 main 上的新改动撞了：c.ts', '- 你收了，要先再改一次']);
   });
 
+  it('has no line for a merge that went well, was called off or is going on, nor for the wait: how it stands says that', () => {
+    const merging = (job: Job): Job => job.send({ type: 'merging', n: 1, ...(job.it.item ? { gen: job.it.gen } : {}) });
+    const lines = (job: Job): string[] => job.card().split('\n').slice(1);
+    const done = ['- 干活 ✓ 1 分钟', '- 验收 ✓ 1 分钟'];
+    const job = merging(new Job().works(1).checks(1, 'pass', 'ok'));
+    expect(lines(job)).toEqual([...done, '- 正在合并']);
+    expect(lines(job.merges({ kind: 'ready' }))).toEqual([...done, '- **等你收**']);
+    expect(lines(merging(job.send({ type: 'accept', n: 1 })))).toEqual([...done, '- 你收了，正在合并']);
+    expect(lines(job.merges({ kind: 'blocked', note: '有没提交的改动' }))).toEqual([...done, '- **没能进 main，等你处理**：有没提交的改动']);
+    expect(lines(merging(job.send({ type: 'accept', n: 1 })).merges({ kind: 'landed', sha: 'f' }))).toEqual([...done, '- **已进 main**']);
+    expect(lines(merging(new Job().works(1).checks(1, 'pass', 'ok')).send({ type: 'skip' }))).toEqual([...done, '- 你叫停了']);
+    const moved = merging(new Job().works(1).checks(1, 'pass', 'ok')).merges({ kind: 'moved', head: 'x' });
+    expect(lines(moved)).toEqual([done[0], '- 验收 ✗ 验到一半，提交变了', '- 再验：进行中']);
+  });
+
+  it('is cut where it was, however long the reason on record is', () => {
+    const card = (reason: string): string => new Job().works(1).checks(1, 'redo', reason).card();
+    const [short, long] = [`没有标点${'啊'.repeat(590)}`, `没有标点${'啊'.repeat(5_000)}`];
+    expect(card(long)).toBe(card(short));
+    const broken = (output: string): string => new Job().works(1).checks(1, 'pass', 'ok').merges({ kind: 'broken', main: 'm', output }).card();
+    // Its beginning is what 600 characters had of it.
+    expect(broken(`$ t${' '.repeat(700)}late`)).not.toContain('late');
+  });
+
   it('says how it ended, and why when nothing came of it', () => {
     const last = (job: Job): string[] => job.card().split('\n').slice(-2);
     expect(last(new Job().works(1).checks(1, 'drop', '没有人会遇到。'))).toEqual(['- 验收 ✗ 扔掉：没有人会遇到', '- 没做成：验收没过']);

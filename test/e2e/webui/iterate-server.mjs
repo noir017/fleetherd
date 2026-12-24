@@ -84,6 +84,30 @@ export async function serveIterates({ port, dir, token, title = 'iterates', pane
   return { adapter, panel, heard, topic, say, proof, recorded, drop };
 }
 
+const tokens = (total) => ({ total, input: total, cacheRead: 0, cacheWrite: 0, output: 0 });
+const spent = (total, usd) => ({ turns: 1, agents: 1, tokens: tokens(total), cost: { USD: usd } });
+/** A job on record with all there is of one: sent back once, for a reason longer than its box, and merged. `ago` in minutes. */
+const whole = (key, title, now, ago, more = {}) => {
+  const at = (m) => now - (ago - m) * 60_000;
+  return {
+    key,
+    at: at(31),
+    outcome: 'landed',
+    title,
+    sentBack: 1,
+    asked: { what: `${title}.`, evidence: 'Three people asked for it.', done: 'It does.', verify: 'Do it twice.', added: ['On a phone too.'] },
+    picked: spent(1_000, 0.1),
+    steps: [
+      { what: 'work', at: at(0), end: at(12), spent: spent(200_000, 2) },
+      { what: 'check', at: at(12), end: at(17), bad: 'redo', why: `Not on the first run.\n${'It was tried again, with the same result.\n'.repeat(60)}That is all.`, spent: spent(30_000, 0.5) },
+      { what: 'work', at: at(17), end: at(20), spent: spent(9_000, 0.25) },
+      { what: 'check', at: at(20), end: at(30), why: 'It holds.', spent: spent(31_000, 0.5) },
+      { what: 'merge', at: at(30), end: at(31) },
+    ],
+    ...more,
+  };
+};
+
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 async function seed({ panel, topic, say, proof, recorded, drop }) {
@@ -119,13 +143,14 @@ async function seed({ panel, topic, say, proof, recorded, drop }) {
       },
       shelf: [
         sampleItem(7, { title: 'Skip the second dependency check', doneAt: now - 3_600_000, files: [proof(7, 1, 'after.png', PNG), proof(7, 1, 'run.webm', Buffer.from('not a real video')), proof(7, 1, 'out.txt', Buffer.from('12 passed\n'))] }),
-        sampleItem(8, { title: 'Name the missing file in the error', topics: eight, doneAt: now - 1_800_000, files: [proof(8, 1, 'error.txt', Buffer.from('config.yaml not found\n'))] }),
+        sampleItem(8, { title: 'Name the missing file in the error', topics: eight, picked: spent(500, 0.1), steps: [{ what: 'work', at: now - 60 * 60_000, end: now - 40 * 60_000, spent: spent(9_500, 0.4) }, { what: 'check', at: now - 40 * 60_000, end: now - 30 * 60_000, spent: spent(5_000, 0.5) }, { what: 'wait', at: now - 30 * 60_000 }], doneAt: now - 1_800_000, files: [proof(8, 1, 'error.txt', Buffer.from('config.yaml not found\n'))] }),
       ],
       recent: [{ key: '6', at: now - 7_200_000, outcome: 'landed', title: 'Shorten the first run', topics: six }],
+      spent: { since: now - 86_400_000, roles: { main: spent(4_000, 1), worker: spent(300_000, 3) } },
     }),
   );
   panel.older.set('abc123', [
-    { key: '6', at: now - 7_200_000, outcome: 'landed', title: 'Shorten the first run', topics: six },
+    whole('6', 'Shorten the first run', now, 150, { topics: six }),
     { key: 'r2', at: now - 9_000_000, outcome: 'none', title: 'Read the open issues and the last ten runs' },
   ]);
   return { main, worker, reviewer, six, eight };
@@ -146,8 +171,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   // The spec changes what the panel says, and reads what it was told, one JSON line at a time.
   process.stdin.on('data', (data) => {
     for (const line of String(data).split('\n').filter(Boolean)) {
-      const { asks, row, over, drop } = JSON.parse(line);
+      const { asks, row, over, drop, records } = JSON.parse(line);
       page.panel.change('abc123', (d) => {
+        // Jobs that were done meanwhile, from this number to that.
+        for (let n = records?.from; n <= records?.to; n++) page.panel.older.get('abc123').unshift(whole(String(n), `Done ${n}`, Date.now(), 40));
         if (asks) d.asks = asks;
         if (row) Object.assign(d.row, row);
         // A finished job is decided on: off the shelf, and a line of the records with its topics.

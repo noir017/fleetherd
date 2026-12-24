@@ -103,15 +103,15 @@ export async function pageResult(source: PageSource, it: Iteration, main: boolea
 /** `iterate records`: the list, or everything there is about `job`. `id`: the one that was asked for by it. */
 export function recordsResult(source: PageSource, it: Iteration, o: { id?: string; job?: string; all?: boolean }): IterateTextResult {
   const locale = localeOf(source.deps.config);
-  const records = source.deps.store.records(it.id);
+  const { store } = source.deps;
   const { branch } = it.project;
-  if (o.job === undefined) return { text: recordsText(records, { branch, locale, all: o.all, id: o.id }) };
-  const record = records.find((r) => r.key === o.job);
+  if (o.job === undefined) return { text: recordsText(store.records(it.id), { branch, locale, all: o.all, id: o.id }) };
+  const record = store.record(it.id, o.job);
   if (!record) {
     const key = o.job.startsWith('r') ? o.job : `#${o.job}`;
     throw new Error(sayer(source)('records.missing', { key, id: o.id ? ` ${o.id}` : '' }));
   }
-  // The checker's words are kept with the job for as long as that waits.
+  // A record of an older version is without the checker's words, which the job has for as long as it waits.
   const reason = it.shelf.find((i) => String(i.n) === o.job)?.verdict?.reason;
-  return { text: recordText(record, { branch, locale, tz: source.deps.tz, evidenceDir: path.join(source.deps.store.dirOf(it.id), 'evidence'), reason }) };
+  return { text: recordText(record, { branch, locale, tz: source.deps.tz, evidenceDir: path.join(store.dirOf(it.id), 'evidence'), reason }) };
 }

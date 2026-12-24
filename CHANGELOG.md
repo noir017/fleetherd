@@ -5,6 +5,33 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **An iteration says what it used.** `fleetherd iterate records <id> 12` has the tokens, the cost, the number of
+  agents and of turns that job took, by agent and by step, and `iterate show <id>` the same for the whole
+  iteration, with the day it is counted from. Until now nobody could tell what a job had cost, or which step of it.
+  The numbers are what each agent reports: `-` where it reports none, "at least" where some turn is missing. Jobs
+  from before this version have none. A gateway that is rolled back does not load an iteration this version has
+  written; the files stay as they are for the next update.
+- **The record of a job keeps what was asked, how long each step took and every reason it was sent back for.**
+  Once you had taken a job, `fleetherd iterate records <id> 12` could no longer say what exactly it had been
+  about, nor why it had been sent back. It now has the four parts of the job and what you told its worker word for
+  word, each piece of work, check and merge from when to when, the one it was called off in included, every reason
+  whole, and how long the job waited for you. Records of older versions are shown as before, without these.
+- **The iteration's page shows both.** Every job under **Records**, and every one that waits for you under **Results**,
+  has a line with how long it took, how many agents and turns, tokens and cost, and by itself how long it has waited
+  for you. Tap a job under **Records** for all of its record: what was asked, each step from when to when and what it
+  used, and every reason it was sent back for. Above them is what the whole iteration took, and since when that is
+  counted. Until now all of this was only to be had from `fleetherd iterate records`. What you have open, the older
+  jobs you went back to and your place on the page stay as they are while the iteration goes on.
+
+### Changed
+
+- **The agents of an iteration are told where they are.** The first message of each new conversation, whether it is
+  to draft, pick, do or check, begins with the directory its agent has been put in and that there is no need to `cd`
+  there. They were told where the project is and went there first, command after command. A reminder or a rework in
+  the same conversation does not repeat it.
+
 ## [3.114.0] - 2026-12-24
 
 ### Added

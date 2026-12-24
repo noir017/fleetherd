@@ -887,6 +887,8 @@ export interface IterateShowResult {
   direction?: string;
   page?: string;
   withheld?: string;
+  /** What its agents used, whole and by role, one a line; absent from a gateway of 3.113.0 or before. */
+  usage?: string[];
   /** Finished jobs waiting for the person, and the latest records, one a line. */
   shelf: string[];
   records: string[];

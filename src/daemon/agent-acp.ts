@@ -42,7 +42,7 @@ import { createHash } from 'node:crypto';
 import { forkInto, forkRefusal, type ForkPoint } from './acp-fork.js';
 import { relayCompactions } from './acp-compaction.js';
 import { relayElicitations } from './acp-elicitation.js';
-import { endAllRuns, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
+import { agentOf, endAllRuns, readSubagentStamp, relayNativeSubagents, type SubagentRun } from './acp-native-subagents.js';
 import {
   ASYNC_TASK_STOP_METHOD,
   isStopAcknowledgement,
@@ -53,6 +53,7 @@ import { BackgroundTaskBoard, type AsyncTaskEvent, type BackgroundTaskBoardSnaps
 import { RemoteChild, type RemoteHost } from '../remote/host.js';
 import { harnessRelay, openAgentRelay } from './relay.js';
 import { RpcLedger, type RpcLedgerState } from './acp-rpc-ledger.js';
+import { TurnMeter, type PromptEnd, type TurnMeterState } from './turn-meter.js';
 import { readOutputTail } from './background-task-output.js';
 import { workspaceFor } from './workspace.js';
 import {
@@ -93,6 +94,7 @@ import {
   clientCapabilitiesFor,
   createSteerHandler,
   createTurnPromptDriver,
+  type TurnPromptDriver,
   isAuthRequired,
   isNotSentRpcError,
   launchAcpChild,
@@ -431,6 +433,8 @@ class AcpSession implements AgentSession {
   private readonly subagentNames = new Map<string, string>();
   /** The harness's subagents by session id (acp-native-subagents.ts); outlives the child, like their names. */
   private readonly subagentRuns = new Map<string, SubagentRun>();
+  /** What it uses, turn by turn (onTurnUsage); outlives the child, like the session it counts. */
+  private readonly meter = new TurnMeter();
   /** The definition its process was started by, when a restart found it changed since (takeBack). */
   private startedAs: string | undefined;
 
@@ -775,6 +779,7 @@ class AcpSession implements AgentSession {
         })
         .start();
       this.active = session;
+      this.meter.sessionOpened(session.sessionId);
       this.options.captureOpened(session.newSessionResponse?.configOptions, reportedModes(session.newSessionResponse));
       progress.step = 'session/set_config_option';
       await this.options.reapplyPreferences(ctx, session.sessionId, hint);
@@ -981,6 +986,7 @@ class AcpSession implements AgentSession {
       tasks: this.tasks.snapshot(),
       subagents: [...this.subagentNames],
       subagentRuns: [...this.subagentRuns],
+      usage: this.meter.snapshot(),
       ...(this.relayTag ? { relayTag: this.relayTag } : {}),
       rpc,
       ...(inTurn ? { inTurn: true } : {}),
@@ -1065,6 +1071,7 @@ class AcpSession implements AgentSession {
     this.heardAt = Date.now();
     for (const [id, name] of state.subagents) this.subagentNames.set(id, name);
     for (const [id, run] of state.subagentRuns ?? []) this.subagentRuns.set(id, run);
+    this.meter.restore(state.usage ?? uncountedTurn(state));
     const ledger = new RpcLedger(state.rpc);
     if (state.inTurn && ledger.inheritsTurn) {
       let release: () => void = () => {};
@@ -1115,9 +1122,16 @@ class AcpSession implements AgentSession {
     const t = this.takeover;
     if (!t) return false;
     this.takeover = undefined;
-    const adopting = input.reconnect === true && this.ledger.armAdopt();
+    const session = this.active?.sessionId ?? '';
+    const adopting =
+      input.reconnect === true &&
+      this.ledger.armAdopt(() => {
+        const ended = this.meter.sent(session);
+        return (result) => ended(result as PromptEnd);
+      });
     if (!adopting) {
       this.ledger.abandon();
+      this.meter.lost();
       console.log(`[handover] ${this.conversationId}: the turn taken over was not picked up; its answer is dropped`);
     }
     this.beginPump();
@@ -1252,6 +1266,7 @@ class AcpSession implements AgentSession {
     if (this.burstRendering) console.log(`[acp] ${this.conversationId}: follow-up closed (${reason})`);
     this.burstRendering = false;
     if (!burst) return;
+    if (this.meter.workedAlone) this.reportUsage(burst.state.handlers);
     flushPendingTools(burst.state);
     try {
       await burst.sink.close(reason);
@@ -1300,6 +1315,7 @@ class AcpSession implements AgentSession {
       console.debug(`[acp] ${this.conversationId}: not rendering a ${update.sessionUpdate} from before the first prompt`);
       return;
     }
+    if (this.promptedYet) this.meter.heard(update, this.turnState !== undefined);
     const dest = this.turnState ?? this.followUp(renderable);
     if (!dest) {
       console.debug(
@@ -1646,7 +1662,8 @@ class AcpSession implements AgentSession {
 
     const host = remoteHosts.hostFor(this.def);
     const watchdog = this.createSilenceWatchdog(state, host);
-    let driver = createTurnPromptDriver(this.conversationId);
+    const newDriver = (): TurnPromptDriver => createTurnPromptDriver(this.conversationId, (id) => this.meter.sent(id));
+    let driver = newDriver();
     const logWatch = watchHarnessLog(this.def, this.conversationId, () => this.active?.sessionId, handlers, this.locale);
     const unwatchLink = watchRemoteLink(host, handlers, watchdog.rearm, this.locale);
     const fold = watchForFoldedPrompt(
@@ -1718,7 +1735,7 @@ class AcpSession implements AgentSession {
           const after = await this.pickUpAfter(err, { conn, ...next, original, promptId, sawText: output.sawText(), input, redial });
           if (!after) throw err;
           next = after;
-          driver = createTurnPromptDriver(this.conversationId);
+          driver = newDriver();
           watchdog.rearm();
         }
       }
@@ -1741,9 +1758,16 @@ class AcpSession implements AgentSession {
       unwatchLink();
       fold.stop();
       emitTurnAnchor(state, handlers);
+      this.reportUsage(handlers);
       this.cleanupTurnState(closePromptWindow);
       this.quota.turnEnded(this.cwd);
     }
+  }
+
+  /** Before the turn reads as over, so that whoever acts on its end has the numbers. */
+  private reportUsage(handlers: AgentStreamHandlers): void {
+    const used = this.meter.end();
+    if (used) handlers.onTurnUsage?.(used);
   }
 
   private cleanupTurnState(closePromptWindow: () => void): void {
@@ -2039,12 +2063,20 @@ interface HandedOverAcp {
   subagents: Array<[string, string]>;
   /** Absent in a handover from before 3.100.2. */
   subagentRuns?: Array<[string, SubagentRun]>;
+  /** Absent in a handover from 3.113.0 or before. */
+  usage?: TurnMeterState;
   relayTag?: string;
   /** Absent in a handover from before 3.88.0: that process's connection numbered from 0. */
   rpc?: RpcLedgerState;
   inTurn?: boolean;
   /** A `/stop` had been sent and its turn had not ended yet. */
   stopping?: boolean;
+}
+
+/** From a process that did not count: the sub-agents there are by now are not this turn's. */
+function uncountedTurn(state: HandedOverAcp): TurnMeterState {
+  const agents = [...new Set((state.subagentRuns ?? []).map(([id]) => agentOf(id)))];
+  return { session: state.sessionId, agents, calls: [], counted: agents.length };
 }
 
 /** An agent's definition as a fingerprint: a handed-over process is taken back only by the same one. */

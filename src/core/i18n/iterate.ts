@@ -6,6 +6,9 @@ import { createTranslator, type DictOf, type DomainTranslator } from './index.js
  * an agent is told nothing else, needs no skill, and may be any harness.
  */
 const en = {
+  // ── At the top of each new conversation, whoever's (iterate-service.ts `compose`) ──
+  'opening.here': 'You are already in this directory, so there is no need to `cd`: {dir}',
+
   // ── The main agent ──
   'main.intro':
     'You keep one project getting better, one job a round. This message is all you have for this round; the conversation before it was cleared.\n\n' +
@@ -249,6 +252,28 @@ const en = {
   'record.sentBack': 'Sent back: {count}',
   'record.evidence': 'Evidence, in {dir} on the gateway\'s machine:',
   'record.reason': 'Reason:',
+  'record.asked': 'Asked',
+  'record.verify': 'How to check it',
+  'record.steps': 'Steps, times in {tz}:',
+  'record.span': ' ({from} – {to}, {time})',
+  'record.since': ' (since {at})',
+  'record.until': ' (until {at})',
+  'record.seconds': '{s} s',
+  'record.mergeMoved': 'the commit had changed since its check',
+  'record.cut': '[{n} more characters were not kept]',
+  'used.job': 'Used: {used}',
+  'used.since': 'Since {at}: {used}',
+  'used.byRole': 'By agent:',
+  'used.byStep': 'By step:',
+  'used.pick': 'Pick',
+  'used.other': 'not for a job (telling it of results, the status page, talking with the person)',
+  'used.atLeast': 'at least {n}',
+  'used.agents': 'agents {n}',
+  'used.noNewAgent': 'no new agent',
+  'used.turns': 'turns {n}',
+  'used.tokens': 'tokens {n}',
+  'used.parts': ' (input {input}, cache read {read}, cache write {write}, output {output})',
+  'used.cost': 'cost {n}',
 
   // ── How a job ended, as a sentence's end ──
   'outcome.waiting': 'passed the check, waiting for the person to take it; not in {main} yet',
@@ -338,6 +363,7 @@ const en = {
   'job.check': 'Check',
   'job.checkAgain': 'Check again',
   'job.merge': 'Merge',
+  'job.wait': 'Waiting for the person',
   'job.on': '{what}: under way',
   'job.good': '{what} ✓ {time}',
   'job.bad': '{what} ✗ {why}',
@@ -346,6 +372,7 @@ const en = {
   'job.bad.moved': 'the commit changed under it',
   'job.bad.conflict': 'collided with newer changes in {main}: {why}',
   'job.bad.broken': 'the project\'s own checks failed: {why}',
+  'job.bad.blocked': 'did not get into {main}: {why}',
   'job.bad.cut': 'not finished',
   'job.minutes': '{m} min',
   'job.hours': '{h} h {m} min',
@@ -377,6 +404,7 @@ const en = {
 export type IterateMessageKey = keyof typeof en;
 
 const zhCN: DictOf<typeof en> = {
+  'opening.here': '你已经在这个目录里，不用 `cd`：{dir}',
   'main.intro':
     '你负责让一个项目持续变好，一轮做一件活。这条消息是本轮的全部依据，之前的对话已经清空。\n\n' +
     '你管三件事：挑出最值得做的一件，写清楚交出去；结果回来后更新现状页；回答人的问题。活由另一个 agent 干，再由第三个 agent 验。你自己不改项目，也不派别的子任务。跟人说话用中文。',
@@ -612,6 +640,28 @@ const zhCN: DictOf<typeof en> = {
   'record.sentBack': '退回：{count} 次',
   'record.evidence': '证据，在网关那台机器的 {dir}：',
   'record.reason': '理由：',
+  'record.asked': '要求',
+  'record.verify': '怎么验',
+  'record.steps': '经过（{tz} 时间）：',
+  'record.span': '（{from} – {to}，{time}）',
+  'record.since': '（{at} 起）',
+  'record.until': '（到 {at}）',
+  'record.seconds': '{s} 秒',
+  'record.mergeMoved': '验完以后提交又变了',
+  'record.cut': '［后面还有 {n} 个字没有存］',
+  'used.job': '用量：{used}',
+  'used.since': '从 {at} 算起：{used}',
+  'used.byRole': '按角色：',
+  'used.byStep': '按步：',
+  'used.pick': '挑活',
+  'used.other': '不属于哪一件的（告诉结果、写现状页、陪人聊天）',
+  'used.atLeast': '至少 {n}',
+  'used.agents': 'agent {n} 个',
+  'used.noNewAgent': '没有新开 agent',
+  'used.turns': '{n} 轮',
+  'used.tokens': 'token {n}',
+  'used.parts': '（输入 {input}，缓存读 {read}，缓存写 {write}，输出 {output}）',
+  'used.cost': '费用 {n}',
 
   'outcome.waiting': '验收通过，在等人收下，还没进 {main}',
   'outcome.landed': '验收通过，已经进 {main}',
@@ -696,6 +746,7 @@ const zhCN: DictOf<typeof en> = {
   'job.check': '验收',
   'job.checkAgain': '再验',
   'job.merge': '合并',
+  'job.wait': '等人收',
   'job.on': '{what}：进行中',
   'job.good': '{what} ✓ {time}',
   'job.bad': '{what} ✗ {why}',
@@ -704,6 +755,7 @@ const zhCN: DictOf<typeof en> = {
   'job.bad.moved': '验到一半，提交变了',
   'job.bad.conflict': '和 {main} 上的新改动撞了：{why}',
   'job.bad.broken': '项目自己的检查没过：{why}',
+  'job.bad.blocked': '没能进 {main}：{why}',
   'job.bad.cut': '没做完',
   'job.minutes': '{m} 分钟',
   'job.hours': '{h} 小时 {m} 分钟',

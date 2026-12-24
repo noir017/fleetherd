@@ -14,7 +14,7 @@ import type { Disposable } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { type AgentModelChoices, AgentModels, failureText } from '../../services/agent-models.js';
-import type { DetailResult, Done, IterateFormResponse, IterateListResponse, IterateRecordsResponse, PageResult } from './types.js';
+import type { DetailResult, Done, IterateFormResponse, IterateListResponse, IterateRecordResponse, IterateRecordsResponse, PageResult } from './types.js';
 
 export interface IterateListState {
   readonly enabled: boolean;
@@ -92,6 +92,11 @@ export class IterateStore implements Disposable {
       ok: true,
       ...(await this._ctx.api.get<IterateRecordsResponse>(`/api/iterate/records?id=${encodeURIComponent(id)}${from}`)),
     }));
+  }
+
+  /** One of them whole. */
+  record(id: string, key: string): Promise<Done<{ record: IterateRecord }>> {
+    return this._ask(() => this._ctx.api.get<IterateRecordResponse>(`/api/iterate/record?id=${encodeURIComponent(id)}&key=${encodeURIComponent(key)}`));
   }
 
   create(input: IteratePanelNew): Promise<DetailResult> {

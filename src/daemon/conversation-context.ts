@@ -18,6 +18,7 @@ import type {
   InboundMessage,
   ModelSelector,
   PermissionAnswer,
+  TurnUsage,
 } from '../types.js';
 import type { AgentFactory, AgentUsage } from './agent.js';
 import type { runAgyCliCommand } from './agy-cli.js';
@@ -143,6 +144,8 @@ export interface ConversationHooks {
   /** The agent's own background tasks here have all ended (a sub-agent's held end may be news now). */
   onBackgroundSettled?(id: ConversationId): void;
   onPersonWords?(id: ConversationId, words: PersonWords): void;
+  /** A turn of the agent's is over, the person's or one of its own: what it used. Before the conversation reads as idle. */
+  onTurnUsage?(id: ConversationId, used: TurnUsage): void;
   /** `/new` or `/clear` was typed and is done. True: this conversation's directory is not the person's to pick, so no menu asks. */
   onContextCleared?(id: ConversationId): boolean;
   onCooldownOver?(agentId: string): void;

@@ -46,7 +46,7 @@ import {
 import type { IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';
-import type { ConversationId, TurnOutcome } from '../types.js';
+import type { ConversationId, TurnUsage, TurnOutcome } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
@@ -256,6 +256,12 @@ export class IterateService {
     const seen = this.seen.get(key);
     if (this.topics.sits(at, key) && seen?.end !== 'stopped') this.seen.set(key, { ...seen, end: how });
     this.poke(at.id, SETTLE_MS);
+  }
+
+  /** What a turn in a conversation came to, at its end: on record at once, whoever it was for and whether or not that is over. */
+  used(key: ConversationId, used: TurnUsage): void {
+    const at = this.topics.of(key);
+    if (at) this.dispatch(at.id, { type: 'used', role: at.role, ...(at.n !== undefined ? { n: at.n } : {}), used });
   }
 
   /** What a person wrote in one of its topics, as a turn takes it up. True: it is the iteration's, and nobody else is told. */
@@ -775,7 +781,8 @@ export class IterateService {
 
   /**
    * One iteration, or a part of it. The agent doing the job is not shown the direction, the status
-   * page or the records of its own: the person may have written there what only its check goes by.
+   * page or the records of its own: the person may have written there what only its check goes by, and a
+   * record says how its job is checked, also while a worker has one back that collided later.
    * That keeps it from coming across them and stops nobody, since it can read the same files.
    */
   private async look(
@@ -864,6 +871,7 @@ export class IterateService {
 
   private async merge(it: Iteration, gen: number, signal: AbortSignal): Promise<void> {
     this.mainIdle(it.id);
+    this.dispatch(it.id, { type: 'merging', n: it.item!.n, gen });
     const result = await this.mergeItem(it, it.item!, true, signal, () => this.deps.store.get(it.id)?.gen === gen);
     this.dispatch(it.id, { type: 'merged', n: it.item!.n, gen, result });
   }
@@ -995,6 +1003,7 @@ export class IterateService {
     try {
       const result = await this.inCopies(id, undefined, (signal) => {
         this.mainIdle(id);
+        this.dispatch(id, { type: 'merging', n: item.n });
         return this.mergeItem(it, item, false, signal, still);
       });
       this.landTries.delete(id);
@@ -1077,8 +1086,8 @@ export class IterateService {
     return it;
   }
 
-  /** The text for a step, after everything else the agent needs in a conversation that knows nothing; and the status page as that shows it. */
-  private compose(was: Iteration, step: SendStep, fresh: boolean, context: MessageContext): { text: string; pageSeen?: string } {
+  /** The text for a step, after everything else the agent needs in a conversation that knows nothing, where it stands (`cwd`) above all; and the status page as that shows it. */
+  private compose(was: Iteration, step: SendStep, fresh: boolean, context: MessageContext, cwd: string): { text: string; pageSeen?: string } {
     const { role } = step;
     const kinds: MessageKind[] = fresh && !step.fresh ? [was.status === 'draft' ? 'draft' : 'opening', step.kind] : [step.kind];
     let it = was;
@@ -1087,7 +1096,8 @@ export class IterateService {
       it = { ...it, pageSeen: shownPage(it, kind) ?? it.pageSeen };
       return text;
     });
-    return { text: parts.join('\n\n---\n\n'), ...(role === 'main' ? { pageSeen: it.pageSeen } : {}) };
+    const here = fresh ? `${tIterate(context.locale, 'opening.here', { dir: cwd })}\n\n` : '';
+    return { text: here + parts.join('\n\n---\n\n'), ...(role === 'main' ? { pageSeen: it.pageSeen } : {}) };
   }
 
   private async deliver(id: string, step: SendStep, lane: Lane, context: MessageContext): Promise<void> {
@@ -1101,18 +1111,20 @@ export class IterateService {
     // Somebody wrote there meanwhile: their turn is not cut off, and this waits for its end.
     if (this.busy(it, role)) throw new CalledOff();
     const locale = localeOf(this.deps.config);
-    const { text, pageSeen } = this.compose(it, step, lane.fresh, context);
+    const cwd = this.copiesOf(it).dir(role === 'main' ? 'main' : role === 'worker' ? 'work' : 'check');
+    const { text, pageSeen } = this.compose(it, step, lane.fresh, context, cwd);
     if (lane.fresh) {
       this.background.delete(key);
       await this.deps.registry.renewTask(key, {
         platform: it.platform,
         address,
         agentId: who.agent,
-        cwd: this.copiesOf(it).dir(role === 'main' ? 'main' : role === 'worker' ? 'work' : 'check'),
+        cwd,
         title: this.topics.nameOf(it, role),
         ...(who.model ? { model: who.model } : {}),
         ...(who.effort ? { effort: who.effort } : {}),
       });
+      this.dispatch(id, { type: 'renewed', role });
       this.stillDue(id, step);
     }
     // On record before it goes out: the agent can be quicker with its page than the answer to this.

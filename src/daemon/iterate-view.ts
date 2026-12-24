@@ -1,3 +1,6 @@
+import type { Config } from '../config/schema.js';
+import { localeOf } from '../core/i18n/index.js';
+import { totalUsageLines } from '../core/iterate-usage.js';
 import { placeOf, ROLES, waitingItems, type IterateRecord, type Iteration, type Step } from '../core/iterate.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
@@ -7,7 +10,7 @@ import type { IterateStore } from './iterate-store.js';
 /** An iteration as one line: on the page's list and its topic, and for `fleetherd iterate list` and `show`. Nothing here changes one. */
 
 export interface IterateSource {
-  readonly deps: { readonly store: IterateStore; readonly platforms: ReadonlyMap<string, PlatformAdapter> };
+  readonly deps: { readonly config: Config; readonly store: IterateStore; readonly platforms: ReadonlyMap<string, PlatformAdapter>; readonly tz: string };
   stepNow(it: Iteration): Step;
 }
 
@@ -63,6 +66,7 @@ export function showResult(source: IterateSource, it: Iteration, withheld?: stri
   return {
     iteration: lineOf(source, it),
     ...(withheld ? { withheld } : { direction: it.direction.text, page: it.page?.text ?? '' }),
+    usage: totalUsageLines(it.spent, localeOf(source.deps.config), source.deps.tz),
     shelf: waitingItems(it).map((i) => `#${i.n} ${i.title}`),
     records: [...it.recent].reverse().map(record),
   };

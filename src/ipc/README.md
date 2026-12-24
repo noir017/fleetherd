@@ -188,7 +188,7 @@ would be one quoted line; `refused` makes the command exit with 1 all the same.
 
 Who may read what is the daemon's (`IterateService.look`). The agent doing the job gets neither page nor
 records, and `show` without the direction and the page: the person may have written there what only its
-check is to go by. It keeps that agent from coming across them and is no more than that.
+check is to go by, and a record says how its job is checked. It keeps that agent from coming across them and is no more than that.
 
 There is no action that sets up, starts, changes, accepts or deletes one, and none may be added
 (AGENTS.md security invariant 6): Start is the person's yes to three agents, given on the page.
@@ -326,8 +326,8 @@ validation errors to stdout for the same reason, and the top-level catch emits
 
 Some answers are deliberately not TOON, because the text itself is the answer: `skills show`
 prints the file, `task-read --reply` / `--turn <n> --full` print a header line and then the
-reply or the turn verbatim, `iterate show` prints a header and then the direction, the status page
-and the records, and `iterate page` / `records` print what the daemon wrote — prose in a TOON cell becomes
+reply or the turn verbatim, `iterate show` prints a header and then the direction, the status page,
+what was used and the records, and `iterate page` / `records` print what the daemon wrote — prose in a TOON cell becomes
 one quoted line of `\n` escapes.
 
 `fetch-messages` truncates each row's content at 500 chars with a `…` marker, keeping a

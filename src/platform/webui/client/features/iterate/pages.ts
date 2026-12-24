@@ -1,13 +1,20 @@
 import type { IterateAsk, IterateRecord } from '../../../../../core/iterate.js';
 import type { IteratePanelDetail } from '../../../../workbench.js';
+import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { renderNotice } from '../../components/index.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { computeLineDiff } from '../skills/history-diff.js';
 import { ageClock, schedAgo } from '../topics/age.js';
+import { repeat } from 'lit-html/directives/repeat.js';
+import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+import { isWaiting } from './actions.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
+import { type RecordView, renderJobRecord } from './job-record.js';
+import type { RecordList } from './record-list.js';
 import { type JobTalks, renderTalks } from './talks.js';
+import { renderTook, renderTotal } from './took.js';
 import { iterateDrafting, iterateOutcome } from './words.js';
 
 /** A page being written: `text` is what is in the box, unlike what was last read once `dirty`. */
@@ -131,38 +138,67 @@ const OUTCOME_CLASS: Readonly<Partial<Record<IterateRecord['outcome'], string>>>
 export interface RecordsView {
   readonly ctx: PluginContext;
   readonly detail: IteratePanelDetail;
-  /** Newest first; null until the first answer. */
-  readonly records: readonly IterateRecord[] | null;
-  readonly more: boolean;
-  readonly loading: boolean;
+  readonly records: RecordList;
   readonly evidence: EvidenceState;
   readonly talks: JobTalks;
-  readonly loadMore: () => void;
   readonly now: number;
 }
 
 export function renderRecords(view: RecordsView): TemplateResult {
   const { records, detail, now } = view;
-  if (records === null) return html`<div class="it-none">${tr('common.loading')}</div>`;
-  if (records.length === 0) return html`<div class="it-none">${tr('iterate.noRecords')}</div>`;
-  const branch = detail.row.project.branch;
-  return html`<section class="it-sect it-records">
-    ${records.map((r) => {
-      // A round without a job is titled with the start of its own note: one of the two is enough.
-      const note = r.note?.trim() === r.title ? '' : (r.note ?? '');
-      const title = !/^\d+$/.test(r.key) && note ? '' : r.title;
-      return html`<div class="it-rec" data-it-rec=${r.key}>
-        <div class="it-rec-head">
-          <span class=${`it-out ${OUTCOME_CLASS[r.outcome] ?? ''}`}>${iterateOutcome(r.outcome, branch)}</span>
-          <span class="it-rec-title">${/^\d+$/.test(r.key) ? html`<b>${tr('iter.job', { n: r.key })}</b> ` : nothing}${title}</span>
-          <span class="it-item-age">${ageClock(r.at, new Date(now))}</span>
-        </div>
-        ${note ? html`<p class="it-reason">${note}</p>` : nothing}
-        ${renderEvidence(view.ctx, detail.row.id, r.evidence ?? [], view.evidence)}${renderTalks(view.talks, r.topics, { n: r.key, title: r.title })}${renderPlaying(detail.row.id, r.evidence ?? [], view.evidence)}
-      </div>`;
-    })}
-    ${view.more
-      ? html`<button type="button" class="fh-btn fh-btn--secondary it-older" ?disabled=${view.loading} @click=${view.loadMore}>${tr(view.loading ? 'common.loading' : 'iterate.older')}</button>`
-      : nothing}
-  </section>`;
+  const { all } = records;
+  if (all === null) return html`<div class="it-none">${tr('common.loading')}</div>`;
+  const nothingYet = all.length === 0;
+  return html`${nothingYet && !detail.spent?.roles.main ? nothing : renderTotal(detail.spent, now)}
+    ${nothingYet
+      ? html`<div class="it-none">${tr('iterate.noRecords')}</div>`
+      : html`<section class="it-sect it-records">
+          ${repeat(all, (r) => r.key, (r) => renderRecord(view, r))}
+          ${records.more
+            ? html`<button type="button" class="fh-btn fh-btn--secondary it-older" ?disabled=${records.turning} @click=${() => records.older()}>${tr(records.turning ? 'common.loading' : 'iterate.older')}</button>`
+            : nothing}
+        </section>`}`;
+}
+
+const isRound = (r: IterateRecord): boolean => !/^\d+$/.test(r.key);
+/** A round without a job is titled with the start of its own note: one of the two is enough. */
+const noteApart = (r: IterateRecord): string => (r.note?.trim() === r.title ? '' : (r.note ?? ''));
+
+function renderRecordHead({ detail, records, now }: RecordsView, r: IterateRecord, note: string): TemplateResult {
+  const round = isRound(r);
+  const head = html`<span class=${`it-out ${OUTCOME_CLASS[r.outcome] ?? ''}`}>${iterateOutcome(r.outcome, detail.row.project.branch)}</span>
+    <span class="it-rec-title">${round ? nothing : html`<b>${tr('iter.job', { n: r.key })}</b> `}${round && note ? '' : r.title}</span>
+    <span class="it-item-age">${ageClock(r.at, new Date(now))}</span>`;
+  if (round && !note) return html`<div class="it-rec-head">${head}</div>`;
+  return html`<button type="button" class="it-rec-head" aria-expanded=${records.opened(r.key) ? 'true' : 'false'} @click=${() => records.toggle(r)}>
+    ${head}${unsafeHTML(icon('chevronDown'))}
+  </button>`;
+}
+
+function renderRecord(view: RecordsView, r: IterateRecord): TemplateResult {
+  const { ctx, detail, records, evidence, talks, now } = view;
+  const { id } = detail.row;
+  const note = noteApart(r);
+  const open = records.opened(r.key);
+  const proof = r.evidence ?? [];
+  // The record of a job that was taken is written again only once it is in; until then the job itself knows more.
+  const item = detail.shelf.find((i) => String(i.n) === r.key);
+  const waits = item !== undefined && isWaiting(item);
+  return html`<div class=${`it-rec${open ? ' is-open' : ''}`} data-it-rec=${r.key}>
+    ${renderRecordHead(view, r, note)}${renderTook(item ?? r, { now, waits, round: isRound(r) })}
+    ${note && !open?.whole ? html`<p class="it-reason">${note}</p>` : nothing}
+    ${renderEvidence(ctx, id, proof, evidence)}${renderTalks(talks, r.topics, { n: r.key, title: r.title })}${renderPlaying(id, proof, evidence)}
+    ${open ? html`<div class="it-whole" data-it-whole>${renderOpen(records, r, { now, waits })}</div>` : nothing}
+  </div>`;
+}
+
+function renderOpen(records: RecordList, r: IterateRecord, o: RecordView): TemplateResult {
+  const { whole, error } = records.opened(r.key) ?? {};
+  if (whole) return renderJobRecord(whole, o);
+  if (!error) return html`<p class="it-lead">${tr('common.loading')}</p>`;
+  return renderNotice({
+    tone: 'err',
+    message: error,
+    actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="retry" @click=${() => records.retry(r)}>${tr('common.retry')}</button>`,
+  });
 }

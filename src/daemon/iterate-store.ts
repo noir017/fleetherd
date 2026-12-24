@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { fromFixedTopics, type IterateRecord, type Iteration } from '../core/iterate.js';
+import { refilled } from '../core/iterate-record.js';
+import { fromFixedTopics, STATE_VERSION, type IterateRecord, type Iteration } from '../core/iterate.js';
 
 /**
  * Iterations on disk: `<configDir>/iterate/<id>.json`, one file each so that a damaged one costs
@@ -25,15 +26,29 @@ const VerdictSchema = z
   .object({ commit: z.string(), verdict: z.enum(['pass', 'redo', 'drop']), reason: z.string(), evidence: z.array(EvidenceSchema), at: z.number() })
   .strict();
 
+const TokensSchema = z.object({ total: z.number(), input: z.number(), cacheRead: z.number(), cacheWrite: z.number(), output: z.number() }).strict();
+const TallySchema = z
+  .object({
+    turns: z.number().int(),
+    agents: z.number().int(),
+    agentsShort: z.literal(true).optional(),
+    tokens: TokensSchema.optional(),
+    cost: z.record(z.string(), z.number()).optional(),
+    tokensShort: z.literal(true).optional(),
+    costShort: z.literal(true).optional(),
+  })
+  .strict();
 const JobPlacesSchema = z.object({ worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict();
 const JobTopicsSchema = z.object({ worker: z.string().optional(), reviewer: z.string().optional() }).strict();
 const StepSchema = z
   .object({
-    what: z.enum(['work', 'check', 'merge']),
+    what: z.enum(['work', 'check', 'merge', 'wait']),
     at: z.number().optional(),
     end: z.number().optional(),
-    bad: z.enum(['redo', 'drop', 'moved', 'conflict', 'broken', 'cut']).optional(),
+    bad: z.enum(['redo', 'drop', 'moved', 'conflict', 'broken', 'blocked', 'cut']).optional(),
     why: z.string().optional(),
+    whyMore: z.number().int().optional(),
+    spent: TallySchema.optional(),
   })
   .strict();
 const OutcomeSchema = z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'none']);
@@ -47,6 +62,7 @@ const ItemSchema = z
     done: z.string(),
     verify: z.string(),
     added: z.array(z.string()).optional(),
+    addedMore: z.number().int().optional(),
     startedAt: z.number(),
     base: z.string().optional(),
     commit: z.string().optional(),
@@ -66,6 +82,7 @@ const ItemSchema = z
     topics: JobPlacesSchema.optional(),
     fixed: z.literal(true).optional(),
     steps: z.array(StepSchema).optional(),
+    picked: TallySchema.optional(),
   })
   .strict();
 
@@ -76,11 +93,15 @@ const RecordSchema = z
     outcome: OutcomeSchema,
     title: z.string(),
     note: z.string().optional(),
+    noteMore: z.number().int().optional(),
+    asked: z.object({ what: z.string(), evidence: z.string(), done: z.string(), verify: z.string(), added: z.array(z.string()).optional(), addedMore: z.number().int().optional() }).strict().optional(),
     commit: z.string().optional(),
     landed: z.string().optional(),
     sentBack: z.number().int().optional(),
     evidence: z.array(EvidenceSchema).optional(),
     topics: JobTopicsSchema.optional(),
+    picked: TallySchema.optional(),
+    steps: z.array(StepSchema).optional(),
   })
   .strict();
 
@@ -117,7 +138,7 @@ const TurnSchema = z
 
 const IterationSchema = z
   .object({
-    v: z.literal(1),
+    v: z.union([z.literal(1), z.literal(STATE_VERSION)]).transform((): typeof STATE_VERSION => STATE_VERSION),
     id: z.string().regex(ID),
     name: z.string().min(1),
     project: z
@@ -161,6 +182,7 @@ const IterationSchema = z
           ])
           .optional(),
         paged: z.number().optional(),
+        spent: TallySchema.optional(),
       })
       .strict(),
     phase: z.enum(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest']),
@@ -208,6 +230,27 @@ const IterationSchema = z
     troubles: z.number().int(),
     fruitless: z.number().int().optional(),
     mainSha: z.string().optional(),
+    spent: z
+      .object({
+        since: z.number(),
+        roles: z.object({ main: TallySchema.optional(), worker: TallySchema.optional(), reviewer: TallySchema.optional() }).strict(),
+        other: TallySchema.optional(),
+      })
+      .strict()
+      .optional(),
+    fresh: z.array(z.enum(['main', 'worker', 'reviewer'])).optional(),
+    sessions: z
+      .array(
+        z
+          .object({
+            id: z.string(),
+            at: z.number(),
+            cost: z.object({ amount: z.number(), currency: z.string() }).strict().optional(),
+            unsure: z.literal(true).optional(),
+          })
+          .strict()
+      )
+      .optional(),
     card: z.object({ day: z.string(), at: z.number() }).strict().optional(),
     createdAt: z.number(),
     updatedAt: z.number(),
@@ -236,7 +279,7 @@ function readState(file: string): Read {
   if (parsed.success) return { ok: true, it: fromFixedTopics(parsed.data) };
   const { issues } = parsed.error;
   const v = (raw as { v?: unknown } | null)?.v;
-  const newer = (typeof v === 'number' && v > 1) || issues.every((i) => i.code === 'unrecognized_keys');
+  const newer = (typeof v === 'number' && v > STATE_VERSION) || issues.every((i) => i.code === 'unrecognized_keys');
   const first = issues[0];
   return { ok: false, error: `${first?.path.join('.') || '(root)'} ${first?.message ?? ''}`.trim(), ...(newer ? { newer: true } : {}) };
 }
@@ -311,8 +354,9 @@ export class IterateStore {
     }
   }
 
-  private append(id: string, records: readonly IterateRecord[]): void {
+  private append(id: string, written: readonly IterateRecord[]): void {
     const log = this.logOf(id);
+    const records = written.map((r) => refilled(r, log.get(r.key)));
     for (const r of records) {
       log.delete(r.key);
       log.set(r.key, r);
@@ -326,6 +370,10 @@ export class IterateStore {
   /** Every record, oldest first, each key once with what was last written under it. */
   records(id: string): IterateRecord[] {
     return [...this.logOf(id).values()];
+  }
+
+  record(id: string, key: string): IterateRecord | undefined {
+    return this.logOf(id).get(key);
   }
 
   private logOf(id: string): Map<string, IterateRecord> {

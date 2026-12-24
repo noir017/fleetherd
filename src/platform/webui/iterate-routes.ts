@@ -115,6 +115,16 @@ export function iterateRoutes(tools: IterateRouteTools): IterateRoute[] {
         send(req, res, 200, { ok: true, ...panel.records(id, before) });
       }),
     },
+    {
+      method: 'GET',
+      path: '/api/iterate/record',
+      run: one(({ req, res, url }, panel, id) => {
+        const key = url.searchParams.get('key') ?? '';
+        if (!RECORD_KEY.test(key)) return send(req, res, 400, { error: 'not a record' });
+        const record = panel.record(id, key);
+        send(req, res, record ? 200 : 404, record ? { ok: true, record } : { error: 'no such record' });
+      }),
+    },
     { method: 'GET', path: '/api/iterate/evidence', run: one((rq, panel, id) => evidence(rq, panel, id, tools)) },
     { method: 'POST', path: '/api/iterate/new', run: write(IterateNewRequestSchema, (panel, body) => panel.create(body)) },
     { method: 'POST', path: '/api/iterate/edit', run: write(IterateEditRequestSchema, (panel, { id, ...change }) => panel.edit(id, change)) },

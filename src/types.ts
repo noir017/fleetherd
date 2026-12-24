@@ -800,6 +800,41 @@ export interface TurnOutcome {
   refused?: boolean;
 }
 
+/** Tokens by what they are billed as: `input` is without the two cached kinds, `output` includes thinking. */
+export interface TokenCount {
+  total: number;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
+/** An amount in a currency by its three-letter code. */
+export interface Money {
+  amount: number;
+  currency: string;
+}
+
+/**
+ * What one turn of an agent came to: from when it is handed something, or sets to work by itself, to
+ * its end, however that came. As far as its harness says; what that left out is absent, never a zero.
+ */
+export interface TurnUsage {
+  /** The harness's id of the conversation it was in. A cleared one is another. */
+  session: string;
+  /** That conversation began with this turn, so what it has cost so far is all this turn's. */
+  opened?: true;
+  tokens?: TokenCount;
+  /** `tokens` is known not to be all of it. */
+  tokensShort?: true;
+  /** What the whole conversation has cost by now, not this turn alone. */
+  sessionCost?: Money;
+  /** Sub-agents of its own it started. */
+  subagents: number;
+  /** Nobody saw the end of it, the gateway went away before: when it began. */
+  unseen?: number;
+}
+
 /**
  * What the gateway knows about a conversation that a platform does not: how its last turn ended, and
  * whether a turn is about to be continued automatically (`hooks.turnFailed.continue`). Pushed to a

@@ -79,7 +79,7 @@ naming it, and they are all of them:
 | `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), the sheet a long press on a link opens (`message.link` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
 | `client/features/history/` | Built-in `history` plugin (`plugin.ts`, `view.ts`, `editor.ts`, `helpers.ts`): conversation library sidebar view and read-only transcript editor |
 | `client/features/schedules/` | Built-in `schedules` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `helpers.ts`, `types.ts`): scheduled Tasks/Sessions sidebar view and task detail/edit/create editor |
-| `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `results.ts`, `evidence.ts`, `pages.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
+| `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `results.ts`, `evidence.ts`, `pages.ts`, `record-list.ts`, `job-record.ts`, `took.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
 | `client/features/reviews/` | Built-in `reviews` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `types.ts`): auto-review sidebar view, review detail editor (`review`), and pending preference suggestions editor (`review-prefs`) with Adopt/Dismiss |
 | `client/features/skills/` | Built-in `skills` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `filtering.ts`, `new-dialog.ts`, `types.ts`): managed skills sidebar view and `SKILL.md` / file / history editor; `searches-source.ts` hands the library's missed and unread searches (`/api/skills/searches`) to the notifications view |
 | `client/features/notifications/` | Built-in `notifications` plugin (`plugin.ts`, `store.ts`, `view.ts`, `types.ts`), loaded eagerly so its badge counts from the first paint: a right-side view of the groups its `NotificationSource`s answer (wired in `main.ts`), polled while the page is in front, with a per-device seen set and a `quietBadge` that stays off the hidden-bar toggle |
@@ -1517,7 +1517,22 @@ built, never stored). There is no event of its own: `panel.onChange` announces t
 already have versions, deltas and a resumed stream. The main topic's mark carries the whole
 `IteratePanelRow`; the list and the page read `/api/iterate*` again when that row changes
 (`IterateStore.follow`), and the open page asks every 10 seconds for the two things no row tells: a
-job on its way in, and the status page.
+job on its way in, and the status page. `/api/iterate/records` is a page of short records;
+`/api/iterate/record?id=&key=` is one of them whole, with what was asked and every reason, which is too
+long to send for all of them.
+
+**What a job took is said by `took.ts` and worked out in `core/iterate-tally.ts`**, which `iterate records` goes by
+too: no sum and no `-` or "at least" is decided here. The details have the numbers (`IteratePanelDetail.spent`,
+`picked` and `steps` of an `IteratePanelItem`), never what was said of a step. A job on the shelf goes before its
+record there: the record is not written again when the person takes it, and would have it wait on.
+
+**A record opens on all there is of it** (`renderJobRecord` in `job-record.ts`, which draws a record it is given and
+knows nothing of the list), fetched only then. `record-list.ts` keeps what the person has read of the records while
+the iteration goes on: a record that is written again goes to the top of the log, so the newest are read from the
+top until one is still as it was, and all below that is held already. One that is open is fetched again when its
+short form changed, and what was there stays until the answer. New records come in above what is being read, so
+`editor.ts` `_place` puts that back where it was, for not every browser does (`.is-steady`), and they are drawn by
+key.
 
 **A job's card in the main topic is one message under a name** (`SendOptions.card`, kept on
 `WebMessage.card`): sent again under it, `room.ts` edits the one that stands, or posts anew where it is

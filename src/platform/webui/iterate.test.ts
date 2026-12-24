@@ -80,7 +80,7 @@ async function serve(withPanel = true) {
 }
 
 const ROUTES = {
-  get: ['/api/iterate', '/api/iterate/form', '/api/iterate/one?id=abc123', '/api/iterate/records?id=abc123', '/api/iterate/evidence?id=abc123&file=1/1/a.png'],
+  get: ['/api/iterate', '/api/iterate/form', '/api/iterate/one?id=abc123', '/api/iterate/records?id=abc123', '/api/iterate/record?id=abc123&key=1', '/api/iterate/evidence?id=abc123&file=1/1/a.png'],
   post: ['/api/iterate/new', '/api/iterate/edit', '/api/iterate/page', '/api/iterate/op'],
 };
 
@@ -126,6 +126,17 @@ describe('the iteration routes', () => {
     expect([page.records.length, page.more]).toEqual([30, true]);
     expect(await (await get('/api/iterate/records?id=abc123&before=2')).json()).toMatchObject({ records: [{ key: '1' }], more: false });
     expect((await get('/api/iterate/records?id=abc123&before=nope')).status).toBe(400);
+  });
+
+  it('hand on one record whole, by its key', async () => {
+    const { get, panel } = await serve();
+    const record = { key: '12', at: 1, outcome: 'landed' as const, title: 't', asked: { what: 'w', evidence: 'e', done: 'd', verify: 'v' }, steps: [{ what: 'check' as const, at: 1, end: 2, bad: 'redo' as const, why: 'cut off' }] };
+    panel.older.set('abc123', [record, { key: 'r3', at: 1, outcome: 'none', title: 'n' }]);
+    expect(await (await get('/api/iterate/record?id=abc123&key=12')).json()).toEqual({ ok: true, record });
+    expect(await (await get('/api/iterate/record?id=abc123&key=r3')).json()).toMatchObject({ record: { key: 'r3' } });
+    for (const [query, status] of [['id=abc123&key=13', 404], ['id=zzzzzz&key=12', 404], ['id=abc123&key=../x', 400], ['id=abc123', 400], ['id=../../x&key=12', 400]] as const) {
+      expect((await get(`/api/iterate/record?${query}`)).status, query).toBe(status);
+    }
   });
 
   it('carry out what a person asks, with the refusal and the conflict as their own answers', async () => {

@@ -30,6 +30,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `model-catalog.ts` | Any agent's model list for the settings screen: from a live session, from what was learned, or from a session brought up just to ask |
 | `config-reload.ts` | `/reload` and `fleetherd reload`: diff the re-read config against the live one, copy it in place, and say what changed. Which sections apply live and which need a restart is decided in its `RELOAD_KIND`; what happens to running agent processes is `ConversationRegistry.respawnAgents` |
 | `turn-runner.ts` | One turn end to end: prompt, streaming, tools, footer, errors |
+| `turn-meter.ts` | What an agent session used, turn by turn: tokens, cost and sub-agents (see [What a turn used](#what-a-turn-used-turn-meterts)) |
 | `turn-changes.ts` | What a web UI turn changed: a work-tree snapshot before the prompt and one after it, in a repository of the daemon's own on the agent's machine; the last 50 turns per conversation in `<configDir>/turn-changes.json`; the two reads the page's git window makes |
 | `paced-adapter.ts` | Wraps every `PlatformAdapter` in the shared per-chat write budget |
 | `agent.ts` | `AgentFactory` / `AgentSession` / `AgentStreamHandlers` interfaces. Dependency-free. |
@@ -78,7 +79,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `schedule-outbox.ts` | The one way out for what a schedule posts: a card, a result or a notice, to the target or the task's alert topic |
 | `scheduled-runs.ts` | A scheduled bash run, while it goes, as a background task of the topic it posts to (the web UI's tray), and which topic may stop it |
 | `iterate-service.ts` | [Iterations](#iterations): asks `core/iterate.ts` what is due, does it, feeds the answer back; the hooks that tell it a turn is over, the messages to its three agents, their hand-ins |
-| `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands |
+| `iterate-store.ts` | `<configDir>/iterate/<id>.json`, 0600 and atomic, one file each so a damaged one costs only itself, and `<id>/` beside it: the log, the evidence, the output of the project's commands. `STATE_VERSION` goes up when a field gets a new value, or a gateway that is rolled back takes the file for damaged |
 | `iterate-git.ts` | The three copies an iteration works in on the project's machine, merging, the project's own checks, landing, and commits that went around it |
 | `iterate-tree.ts` | What stands in one of those copies besides the commit: the scripts that keep what was installed for it and clear away the rest, and which setup command only installs |
 | `iterate-strays.ts` | What an agent left running in its copy, for the log; none of it is ended |
@@ -967,8 +968,17 @@ with what this agent last saw (`core/iterate.ts` `knownPage`), so what the perso
 noticed like what they save between that look and the write. The agent never handles a version. What a block
 could not save is asked for again in the next message, before a clearing too: the agent was not there to
 read the refusal. The file is not hidden from an agent that writes it itself, and a turn that ends with it
-changed counts as having written it. The records are only in the gateway's log (`log.jsonl`), and
-`iterate records` reads them from there.
+changed counts as having written it.
+
+**The records are only in the gateway's log** (`log.jsonl`), and `iterate records` reads them from there. What was
+asked and why each step went wrong are nowhere else once a job is over: the state and the pages of
+`/api/iterate/records` have the short form, and `IteratePanel.record` gives one whole
+([`core/iterate-record.ts`](../core/README.md#iteratets)). A record written again from the state is filled up
+from the line before in `IterateStore.append`, the one place that writes the log.
+
+**What the agents use** goes to the state and the log as each turn ends (`used`), by the conversation it was in
+and not by what is due: the turn that was stopped with a job tells of it when the job's record is already
+written. The rules are in [`core/iterate-usage.ts`](../core/README.md#iteratets).
 
 **Who may do what** (security invariant 6). Start on the page is the yes for the three agents chosen
 there, whose topics are opened without the card. Whatever those propose waits on the card at any setting
@@ -977,7 +987,8 @@ there, whose topics are opened without the card. Whatever those propose waits on
 job a topic was for, and no reverse
 command creates, starts, resumes, accepts or deletes one. The status page is written by its own main agent
 alone. The worker is not shown the direction, the page or the records (`look`): that spares it what the
-person wrote there for the check, and stops nobody, since the files are its own user's.
+person wrote there for the check, and how the job is checked, which its record has. It stops nobody, since
+the files are its own user's.
 
 `iterate-service.test.ts` runs the loop against real repositories with scripted agents, and takes the
 gateway away in every phase. `iterate.integration.test.ts` does the copies through the real helper.
@@ -1823,6 +1834,28 @@ agy runs on this runtime, so it has the same sink. Nothing out of a turn was see
 1.5.1 either — a subagent it started stayed quiet for the minute after the turn ended — so an
 event that does arrive is **logged** rather than dropped silently.
 
+#### What a turn used (`turn-meter.ts`)
+
+`AgentStreamHandlers.onTurnUsage` is told once, before the conversation reads as idle, for every turn the
+agent got, however it ended, and for every stretch it worked with no turn open. `TurnRunner` passes it on to
+`ConversationHooks.onTurnUsage`; iterations are the one thing that counts it so far. The prompt's answer has the
+tokens and is read before anything about it can throw (`createTurnPromptDriver`). What the harnesses do, recorded
+on the real adapters on 2026-12-24 (claude-agent-acp 0.119.2, codex-acp 2.5.0) and replayed in the test:
+
+- **claude**: `_meta.quota.model_usage` is the one to add up. The total beside it leaves out sub-agents and is zero
+  for a turn that was stopped. A prompt another one joined is answered with zeros, and the last has the whole.
+  The cost comes in `usage_update`, several times a turn, and is the conversation's so far, in the next process too.
+  What it does by itself, after a sub-agent or a command of its own ended, is in the cost and in no answer: such a
+  turn is marked `tokensShort`.
+- **codex**: the whole turn in one answer, and nothing for one that was stopped. Never a cost, nor the tokens of its
+  sub-agents, so a turn that started one is `tokensShort` too.
+- **CodeBuddy** has a cost without a currency, credits by the call. Only a three-letter code makes it money.
+
+A turn that crosses a gateway restart is told of by the process it ends in: the meter goes along
+(`HandedOverAcp.usage`), and the answers to prompts before the last are read by the ledger for it
+(`RpcLedger.armAdopt`). One the last process went away in is told of with nothing but when it began
+(`TurnOutcomes.recoverInterrupted`, `TurnUsage.unseen`). A side question is not counted.
+
 #### A `/stop` that does not stop the agent
 
 On 2026-11-13 (#214115) a cbc turn ran for eleven minutes after `/stop`, two more `/stop`s seemed to
@@ -2244,7 +2277,9 @@ operator's decision, not yours.
 8. **An iteration's messages to its three agents** (`iterate-service.ts` `deliver`, 2026-12-23): the
    gateway drives that loop, so each message is the whole of what an agent there goes by — what its
    part is, the job, how to hand in, the command that writes the status page. All of the words are in
-   `core/i18n/iterate.ts` and nowhere else.
+   `core/i18n/iterate.ts` and nowhere else. The first one of each conversation says at its top which
+   directory the agent has been put in (`compose`: the very path `renewTask` is given), so that it does not
+   `cd` there before every command; it stands outside `reviewer.body`, whose wording was tried out.
    Each goes out through `handTo`, so the topic shows it whole, under a header the agent is not sent.
    No other conversation gets any of it.
 

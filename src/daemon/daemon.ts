@@ -45,6 +45,7 @@ import type {
   CommandInteraction,
   ConversationId,
   InboundMessage,
+  TurnUsage,
   SlashCommandSpec,
   TopicKillResult,
 } from '../types.js';
@@ -391,6 +392,7 @@ export class Daemon {
         // An iteration's main agent hears of it in its next round, not on a sub-agent card.
         if (!this.iterates?.personWrote(id, words)) this.delegation.personWrote(id, words);
       },
+      onTurnUsage: (id: ConversationId, used: TurnUsage) => this.iterates?.used(id, used),
       stopSubAgents: (id: ConversationId) => this.delegation.stopOpened(id),
       hasActiveSubAgents: (id: ConversationId) => this.delegation.hasActiveSubAgents(id),
       onCooldownOver: (agentId: string) => this.delegation.cooldownOver(agentId),

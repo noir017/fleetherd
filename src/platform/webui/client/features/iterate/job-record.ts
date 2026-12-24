@@ -1,0 +1,94 @@
+import type { IterateRecord } from '../../../../../core/iterate.js';
+import type { AskedJob, JobStep } from '../../../../../core/iterate-record.js';
+import { badKey, lastedText, noteOf, stepKey, type Tally, usageOf, whole } from '../../../../../core/iterate-tally.js';
+import { html, nothing, type TemplateResult } from '../../base/html.js';
+import { t as tr, type MessageKey } from '../../i18n/index.js';
+import { ageClock } from '../topics/age.js';
+import { renderParts, sayTook, usedParts } from './took.js';
+
+/** All there is on record of one job. It draws what it is given, so whatever lists jobs can show one with it. */
+
+export function detailRow(label: MessageKey, value: string): TemplateResult {
+  return html`<div class="it-dt">${tr(label)}</div>
+    <div class="it-dd">${value}</div>`;
+}
+
+/** The four parts of a job as they were handed in. */
+export function askedRows(asked: Pick<AskedJob, 'what' | 'evidence' | 'done' | 'verify'>): TemplateResult {
+  return html`${detailRow('iterate.f.what', asked.what)}${detailRow('iterate.f.evidence', asked.evidence)}${detailRow('iterate.f.done', asked.done)}
+  ${detailRow('iterate.f.verify', asked.verify)}`;
+}
+
+/** A text and, where it was cut, how much is missing. */
+const withMore = (text: string, more: number | undefined): string => (more ? `${text}\n${tr('iterate.cut', { n: whole(more) })}` : text);
+
+function spanText(s: Pick<JobStep, 'at' | 'end'>, o: RecordView): string {
+  const from = s.at === undefined ? undefined : ageClock(s.at, new Date(o.now));
+  if (s.end === undefined) return from === undefined ? '' : [tr('iterate.from', { at: from }), ...(o.waits ? [lastedText(o.now - s.at!, sayTook)] : [])].join(' · ');
+  if (from === undefined) return tr('iterate.until', { at: ageClock(s.end, new Date(o.now)) });
+  return `${from} – ${ageClock(s.end, new Date(s.at!))} · ${lastedText(s.end - s.at!, sayTook)}`;
+}
+
+export interface RecordView {
+  readonly now: number;
+  /** It waits for the person now. */
+  readonly waits: boolean;
+}
+
+interface StepLine {
+  readonly name: string;
+  readonly step?: JobStep;
+  /** Absent where no agent was at work. */
+  readonly used?: readonly string[];
+}
+
+/** The picking first, which has no times of its own, then each step. */
+function stepLines(steps: readonly JobStep[], picked: Tally | undefined): StepLine[] {
+  const used = usageOf({ picked, steps: [...steps] }, false);
+  return [
+    ...(used ? [{ name: tr('iterate.step.choose'), used: usedParts(picked) }] : []),
+    ...steps.map((step, i) => ({
+      name: tr(`iterate.${stepKey(steps, i)}`),
+      step,
+      ...(used && (step.what === 'work' || step.what === 'check') ? { used: usedParts(step.spent, i <= used.from) } : {}),
+    })),
+  ];
+}
+
+function renderStep({ name, step, used }: StepLine, o: RecordView): TemplateResult {
+  const wrong = step && badKey(step);
+  const tone = wrong ? 'is-bad' : step?.what === 'wait' ? 'is-wait' : step ? 'is-ok' : '';
+  return html`<li class=${tone} data-it-step>
+    <div class="it-step-head">
+      <b>${name}</b>
+      ${wrong ? html`<span class="it-step-bad">${tr(`iterate.${wrong}`)}</span>` : nothing}
+      <span class="it-step-time">${step ? spanText(step, o) : ''}</span>
+    </div>
+    ${used ? renderParts(used) : nothing}
+    ${step?.why ? html`<div class="it-why">${withMore(step.why, step.whyMore)}</div>` : nothing}
+  </li>`;
+}
+
+export function renderJobRecord(rec: IterateRecord, o: RecordView): TemplateResult {
+  const { asked, picked, steps = [] } = rec;
+  const lines = steps.some((s) => s.at !== undefined || s.end !== undefined || s.why || s.spent) ? stepLines(steps, picked) : [];
+  const note = noteOf(rec);
+  if (!asked && lines.length === 0 && !note) return html`<p class="it-lead">${tr('iterate.recordBare')}</p>`;
+  return html`${asked
+      ? html`<div class="it-details">
+          ${askedRows(asked)}
+          ${asked.added
+            ? html`<div class="it-dt">${tr('iterate.f.added')}</div>
+                <div class="it-dd it-added">${asked.added.map((said) => html`<div>${said}</div>`)}${asked.addedMore ? html`<div>${tr('iterate.cut', { n: whole(asked.addedMore) })}</div>` : nothing}</div>`
+            : nothing}
+        </div>`
+      : nothing}
+    ${lines.length
+      ? html`<h4 class="it-h">${tr('iterate.course')}</h4>
+          <ol class="it-course">${lines.map((l) => renderStep(l, o))}</ol>`
+      : nothing}
+    ${note
+      ? html`${lines.length || asked ? html`<h4 class="it-h">${tr('iterate.f.reason')}</h4>` : nothing}
+          <div class="it-why">${withMore(note, rec.noteMore)}</div>`
+      : nothing}`;
+}

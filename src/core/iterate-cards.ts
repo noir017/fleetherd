@@ -1,6 +1,8 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { topicIds, type IterateItem, type Iteration, type JobStep, type JobTopics, type OverJob } from './iterate.js';
+import { clip } from './iterate-record.js';
+import { minutesText, stepKey } from './iterate-tally.js';
+import { ITERATE, topicIds, type IterateItem, type Iteration, type JobStep, type JobTopics, type OverJob } from './iterate.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
 /**
@@ -23,7 +25,7 @@ type Line = readonly [key: IterateMessageKey, why?: string] | undefined;
 
 function cardOf(it: Iteration, job: { n: number; title: string }, topics: JobTopics, steps: readonly JobStep[], stands: Line, locale: Locale): JobCard {
   const t = (key: IterateMessageKey, params: Record<string, string | number> = {}): string => tIterate(locale, key, { main: it.project.branch, ...params });
-  const lines = steps.map((s, i) => stepLine(s, steps.slice(0, i).some((b) => b.what === s.what), topics, t));
+  const lines = steps.filter(shown).map((s, i, all) => stepLine(s, t(stepKey(all, i), {}), topics, t));
   if (stands) lines.push(t(stands[0], { why: gist(stands[1] ?? '') }));
   const title = job.title.replace(/[[\]]/g, (c) => (c === '[' ? '(' : ')'));
   return { n: job.n, text: `${t('job.head', { n: job.n, title: linked(title, topics.worker) })}\n${lines.map((l) => `- ${l}`).join('\n')}` };
@@ -31,15 +33,17 @@ function cardOf(it: Iteration, job: { n: number; title: string }, topics: JobTop
 
 const linked = (text: string, topic: string | undefined): string => (topic ? `[${text}](?t=${topic})` : text);
 
-function stepLine(s: JobStep, again: boolean, topics: JobTopics, t: (key: IterateMessageKey, params?: Record<string, string | number>) => string): string {
-  const name = t(s.what === 'merge' ? 'job.merge' : again ? `job.${s.what}Again` : `job.${s.what}`);
+/** How a job stands tells of the wait, and of a merge unless the job had to go back for it. */
+const shown = (s: JobStep): boolean => s.what === 'work' || s.what === 'check' || s.bad === 'conflict' || s.bad === 'broken';
+
+function stepLine(s: JobStep, name: string, topics: JobTopics, t: (key: IterateMessageKey, params?: Record<string, string | number>) => string): string {
+  const said = clip(s.why ?? '', ITERATE.stepChars);
   const what = s.what === 'check' ? linked(name, topics.reviewer) : name;
-  if (s.bad) return t('job.bad', { what, why: t(`job.bad.${s.bad}`, { why: s.bad === 'broken' ? failureLine(s.why ?? '') : gist(s.why ?? '') }) });
+  if (s.bad) return t('job.bad', { what, why: t(`job.bad.${s.bad}`, { why: s.bad === 'broken' ? failureLine(said) : gist(said) }) });
   if (s.end === undefined) return t('job.on', { what });
   if (s.at === undefined) return t('job.good', { what, time: '' }).trim();
   const min = Math.round((s.end - s.at) / 60_000);
-  const time = min < 1 ? t('job.moment') : min < 60 ? t('job.minutes', { m: min }) : t('job.hours', { h: Math.floor(min / 60), m: min % 60 });
-  return t('job.good', { what, time });
+  return t('job.good', { what, time: min < 1 ? t('job.moment') : minutesText(min, t) });
 }
 
 /** Where a job stands that is not over; undefined while its last step says it. */

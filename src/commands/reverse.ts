@@ -705,6 +705,7 @@ function renderIterateShow(data: unknown): string {
     [`iteration: ${id} · ${name}`, ...Object.entries(row).map(([key, value]) => `${key}: ${value}`)],
     [
       ...(result.withheld ? [section('Direction, status page', result.withheld)] : [section('Direction', result.direction ?? ''), section('Status page', result.page ?? '')]),
+      ...(result.usage ? [section('Usage', list(result.usage))] : []),
       section('Finished, waiting for the person', list(result.shelf)),
       section('Latest records', list(result.records)),
     ].join('\n\n')

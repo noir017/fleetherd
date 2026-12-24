@@ -17,7 +17,7 @@ import type {
   ToolFinishEvent,
   TurnFailureReason,
 } from '../types.js';
-import type { BackgroundTaskOutput, BackgroundTasksView } from '../types.js';
+import type { BackgroundTaskOutput, BackgroundTasksView, TurnUsage } from '../types.js';
 import type { PromptImageType } from '../core/attachment-ingest.js';
 import type { AgentDef } from '../config/schema.js';
 // ModelSelector lives in types.ts rather than here: core/model-menu.ts renders it into a paginated
@@ -78,6 +78,11 @@ export interface AgentStreamHandlers {
    * one at turn end); each is a full snapshot, so consumers overwrite rather than accumulate.
    */
   onUsage?(usage: AgentUsage): void;
+  /**
+   * A turn of the agent's is over, however it ended: what it used (turn-meter.ts). Once for a turn
+   * the agent got, and once for each stretch it works by itself with no turn open.
+   */
+  onTurnUsage?(used: TurnUsage): void;
   /**
    * The model actually serving this session, as the harness reports it (ACP session config option
    * `model`). More accurate than config: the `claude` harness takes its model from ANTHROPIC_MODEL
