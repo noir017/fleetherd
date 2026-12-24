@@ -51,7 +51,7 @@ export function createIteratePlugin(deps: IteratePluginDeps = {}): WebuiPlugin {
 
       ctx.commands.register('iterate.new', () => ctx.editors.open(ITERATE_EDITOR_KIND, {}, { id: 'iterate:new' }), { title: tr('iter.new') });
       ctx.commands.register('iterate.refresh', () => store.load(), { title: tr('common.refresh') });
-      ctx.commands.register('iterate.open', (id, tab) => actions.open(String(id), tab as IterateTab | undefined));
+      ctx.commands.register('iterate.open', (id, tab, job) => actions.open(String(id), tab as IterateTab | undefined, job as number | undefined));
       ctx.commands.register('iterate.op', (id, op) => actions.say(String(id), { op: op as IterateButton }));
       ctx.commands.register('iterate.menu', async (id, anchor) => {
         if (!store.row(String(id))) await store.load();

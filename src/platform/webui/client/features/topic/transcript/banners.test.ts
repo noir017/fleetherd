@@ -133,6 +133,7 @@ describe('banners pure helpers', () => {
       isNarrow: () => false,
       setSidebar: () => {},
       switchTopic: () => {},
+      openGone: () => {},
       openShot: () => {},
       sendCommand,
       selectLaunchAgent,

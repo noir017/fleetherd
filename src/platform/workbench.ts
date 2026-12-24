@@ -559,6 +559,8 @@ export interface HistoryPanel {
   list(opts?: { before?: string; limit?: number }): HistoryPanelPage;
   search(query: string): HistoryPanelSearch;
   read(id: number): HistoryPanelRead;
+  /** What was said in a topic, also after it was deleted; undefined when nothing was recorded there. */
+  readTopic(ref: ConversationRef): HistoryPanelRead | undefined;
 }
 
 export interface HistoryPanelSession {
@@ -864,6 +866,8 @@ export interface IterateMark {
   role: Role;
   /** The job the topic is for; absent on the main topic. */
   job?: number;
+  /** Where that job stands once nobody works on it: on the shelf, or `over`. Absent while it is under way. */
+  state?: ShelfState | 'over';
   row?: IteratePanelRow;
 }
 

@@ -250,6 +250,25 @@ describe('an iteration on the topic rows', () => {
     expect(row(worker)?.iterate).toEqual({ id: 'abc123', role: 'worker' });
   });
 
+  it('says of a job’s topics which job, and where that stands once nobody works on it', () => {
+    const { room, row, panel, main, worker } = roomRig();
+    const eight = room.createTopic('Job 8', main).id;
+    const check = room.createTopic('Check of job 8', eight).id;
+    const seven = room.createTopic('Job 7', main).id;
+    panel.change('abc123', (d) => {
+      d.row.item = { n: 9, title: 'x', sentBack: 0, since: 1 };
+      d.shelf = [sampleItem(8, { topics: { worker: eight, reviewer: check } })];
+      d.recent = [{ key: '7', at: 1, outcome: 'landed', title: 'y', topics: { worker: seven } }];
+    });
+    expect([worker, eight, check, seven].map((id) => row(id)?.iterate)).toEqual([
+      { id: 'abc123', role: 'worker', job: 9 },
+      { id: 'abc123', role: 'worker', job: 8, state: 'waiting' },
+      { id: 'abc123', role: 'reviewer', job: 8, state: 'waiting' },
+      { id: 'abc123', role: 'worker', job: 7, state: 'over' },
+    ]);
+    expect([worker, eight, check, seven].map((id) => row(id)?.stage)).toEqual(['idle', 'idle', 'idle', 'idle']);
+  });
+
   it('asks for nobody over a finished turn, a failed one or a proposal', () => {
     vi.useFakeTimers();
     const { room, row, main, sent } = roomRig();

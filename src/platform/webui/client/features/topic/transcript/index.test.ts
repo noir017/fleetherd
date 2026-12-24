@@ -51,6 +51,7 @@ function makeHarness() {
 
   const repaintHistoryMessage = vi.fn();
   const switchTopic = vi.fn();
+  const openGone = vi.fn();
   const openShot = vi.fn();
   const sendCommand = vi.fn();
   const openReader = vi.fn();
@@ -100,6 +101,7 @@ function makeHarness() {
     paintTopics: () => {},
     paintStatus: () => {},
     switchTopic,
+    openGone,
     isNarrow: () => false,
     setSidebar: () => {},
     openShot,
@@ -136,6 +138,7 @@ function makeHarness() {
     spies: {
       repaintHistoryMessage,
       switchTopic,
+      openGone,
       openShot,
       sendCommand,
       openReader,
@@ -225,6 +228,11 @@ describe('createTranscriptController', () => {
     });
     h.log.querySelector<HTMLElement>('a[data-goto="t2"]')!.click();
     expect(h.spies.switchTopic).toHaveBeenCalledWith('t2');
+    expect(h.spies.openGone).not.toHaveBeenCalled();
+    h.controller.upsert({ id: 'm2b', html: '<a href="#" data-goto="t9">gone</a>', at: 201 });
+    h.log.querySelector<HTMLElement>('a[data-goto="t9"]')!.click();
+    expect(h.spies.openGone).toHaveBeenCalledWith('t9');
+    expect(h.spies.switchTopic).toHaveBeenCalledTimes(1);
     h.log.querySelector<HTMLElement>('button[data-agent="codex"]')!.click();
     expect(h.spies.sendCommand).toHaveBeenCalledWith('/agent codex');
 

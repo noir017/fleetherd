@@ -13,7 +13,7 @@ import { iterateCanGo, iterateDrafting } from './words.js';
  * the iteration's page all offer these.
  */
 export interface IterateActions {
-  open(id: string, tab?: IterateTab): void;
+  open(id: string, tab?: IterateTab, job?: number): void;
   openTopic(row: IteratePanelRow): void;
   /** Undefined once it is done; otherwise why it was not. */
   run(id: string, op: IteratePanelOp): Promise<string | undefined>;
@@ -112,10 +112,10 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     });
   };
 
-  const open = (id: string, tab?: IterateTab): void => {
+  const open = (id: string, tab?: IterateTab, job?: number): void => {
     ctx.editors.open(
       ITERATE_EDITOR_KIND,
-      { id, ...(tab ? { tab } : {}), title: store.row(id)?.name ?? tr('iter.title') },
+      { id, ...(tab ? { tab } : {}), ...(job === undefined ? {} : { job }), title: store.row(id)?.name ?? tr('iter.title') },
       { id: `iterate:${id}` },
     );
   };

@@ -1,6 +1,6 @@
 import { t as tr } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
-import { iterateJob, iterateLine, iterateNeeds, iterateRowOf, iterateState } from '../iterate/words.js';
+import { iterateHere, iterateJob, iterateLine, iterateNeeds, iterateState, iterateStateHere } from '../iterate/words.js';
 import { ageHtml } from './age.js';
 import { clockTitleHtml, runTitleParts } from './title.js';
 import { agentOf, agentTagHtml, isDraftTopic, rowRunning, splitTitle, subtreeOf } from './tree.js';
@@ -229,16 +229,20 @@ function rowDetailHtml(t: Topic, ctx: TreeRowRenderContext, untitled: boolean, n
 
 /**
  * What an iteration's topic says under its name. The main one: what it asks, else the job, where that
- * stands and how many wait. The other two: the job while it is theirs. Their directory is a copy the
- * gateway made, which tells a person nothing.
+ * stands and how many wait. A job's: where that job stands, on the worker's row only, which the
+ * reviewer's hangs from. Their directory is a copy the gateway made, which tells a person nothing.
  */
 function iterateDetailHtml(t: Topic, ctx: TreeRowRenderContext): string | undefined {
-  const row = iterateRowOf(t, ctx.topics);
-  if (!row) return undefined;
+  const here = iterateHere(t, ctx.topics);
+  if (!here) return undefined;
+  const { row } = here;
   const now = ctx.now ?? Date.now();
   if (t.iterate?.role === 'main') {
     const line = t.line && (row.asks.length > 0 || t.stage === 'review' || t.stage === 'failed') ? t.line : iterateLine(row, now);
     return `<span class="topic-dir topic-iterate${iterateNeeds(row) ? ' needs' : ''}">${text(line)}</span>`;
+  }
+  if (t.iterate?.job !== undefined || here.done) {
+    return t.iterate?.role === 'worker' ? `<span class="topic-dir topic-iterate">${text(iterateStateHere(here, now).text)}</span>` : '';
   }
   const theirs = row.status === 'running' && row.phase === (t.iterate?.role === 'worker' ? 'work' : 'check');
   const line = theirs ? `${iterateJob(row)} · ${iterateState(row, now).text}` : tr('iter.standby');

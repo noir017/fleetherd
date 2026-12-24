@@ -1,5 +1,6 @@
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
+import { iterateRowOf } from '../iterate/words.js';
 import { subtreeRun } from './age.js';
 import type {
   DraftTopic,
@@ -45,6 +46,26 @@ export const NEEDS_WHAT: Readonly<Record<string, MessageKey>> = {
 };
 
 export const STATE_KEYS = ['needs', 'running', 'idle', 'none'] as const;
+
+/**
+ * The topics less those of jobs that are over: the gateway deletes these only once no page follows
+ * them, which can take hours. One that is `open` stays, under the nearest topic above it that does.
+ */
+export function withoutOver(topics: readonly Topic[], open: (id: string) => boolean): readonly Topic[] {
+  const left = new Map<string, string | undefined>();
+  for (const t of topics) if (t.iterate?.state === 'over' && !open(t.id)) left.set(t.id, t.parent);
+  if (!left.size) return topics;
+  const under = (parent: string | undefined): string | undefined => {
+    let up = parent;
+    for (let hops = 0; up !== undefined && left.has(up) && hops < 32; hops++) up = left.get(up);
+    return up;
+  };
+  return topics.flatMap((t) => {
+    if (left.has(t.id)) return [];
+    const parent = under(t.parent);
+    return [parent === t.parent ? t : { ...t, parent }];
+  });
+}
 
 export function runOwners(topics: readonly Topic[]): Record<string, string> {
   const byId: Record<string, Topic> = {};
@@ -194,14 +215,19 @@ export function turnsBelow(id: string, topics: readonly Topic[]): boolean {
   return subtreeRun(id, topics).turns;
 }
 
-/** An iteration at work, also in the minutes between two agents when the gateway itself prepares or merges. */
-function iterateGoing(t: Topic): boolean {
-  const row = t.iterate?.row;
-  return row?.status === 'running' && row.phase !== 'rest' && row.wait?.until === undefined && row.wait?.why !== 'machine';
+/**
+ * An iteration at work, also in the minutes between two agents when the gateway itself prepares or
+ * merges: its main topic, and that of the job under way.
+ */
+function iterateGoing(t: Topic, topics: readonly Topic[]): boolean {
+  const mark = t.iterate;
+  const row = mark && iterateRowOf(t, topics);
+  if (!row || (mark.role !== 'main' && (mark.role !== 'worker' || mark.job === undefined || mark.job !== row.item?.n))) return false;
+  return row.status === 'running' && row.phase !== 'rest' && row.wait?.until === undefined && row.wait?.why !== 'machine';
 }
 
 export function rowRunning(t: Topic, topics: readonly Topic[]): boolean {
-  return Boolean(t.running) || busyBelow(t.id, topics) || iterateGoing(t);
+  return Boolean(t.running) || busyBelow(t.id, topics) || iterateGoing(t, topics);
 }
 
 /** Work still going: a turn here or below, or background tasks the agent left running after its turn. */

@@ -49,6 +49,8 @@ export interface LogEventsDeps {
   readonly isNarrow: () => boolean;
   readonly setSidebar: (open: boolean) => void;
   readonly switchTopic: (id: string) => void;
+  /** A link to a topic that is not in the list any more. */
+  readonly openGone: (id: string) => void;
   readonly openShot: (img: HTMLImageElement) => void;
   readonly sendCommand: (cmd: string) => void;
   readonly selectLaunchAgent?: (agentId: string) => void;
@@ -124,7 +126,7 @@ function handleNavClick(target: Element, e: MouseEvent, deps: LogEventsDeps): bo
     if (goId && deps.getTopics().some((t) => t.id === goId)) {
       deps.switchTopic(goId);
       if (deps.isNarrow()) deps.setSidebar(false);
-    }
+    } else if (goId) deps.openGone(goId);
     return true;
   }
   if (handleLaunchClick(target, deps)) return true;

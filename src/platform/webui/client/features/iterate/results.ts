@@ -7,6 +7,7 @@ import { schedAgo } from '../topics/age.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { isWaiting } from './actions.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
+import { type JobTalks, renderTalks } from './talks.js';
 import { iterateFor, iterateState } from './words.js';
 
 /** What the person has done on the results tab and not sent yet. */
@@ -39,6 +40,7 @@ export interface ResultsView {
   readonly detail: IteratePanelDetail;
   readonly state: ResultsState;
   readonly actions: ResultsActions;
+  readonly talks: JobTalks;
   readonly now: number;
 }
 
@@ -56,7 +58,7 @@ function renderNow({ detail, actions, now }: ResultsView): TemplateResult | type
   if (row.status === 'ended' || row.status === 'draft' || (row.status === 'paused' && !row.item)) return nothing;
   const at = STEPS.findIndex((s) => (s.phases as readonly string[]).includes(row.phase));
   const state = iterateState(row, now);
-  const watch = row.phase === 'work' ? row.topics.worker : row.phase === 'check' ? row.topics.reviewer : undefined;
+  const watch = row.item && ((row.phase === 'check' ? row.topics.reviewer : undefined) ?? row.topics.worker);
   return html`<section class="fh-card it-nowcard" data-it-now>
     <div class="it-now-head">
       ${row.item
@@ -99,9 +101,9 @@ function renderAsks({ detail, actions }: ResultsView): TemplateResult | typeof n
 }
 
 const STATE = {
-  accepted: { label: 'iterate.state.accepted', cls: 'fh-pill--ok' },
-  blocked: { label: 'iterate.state.blocked', cls: 'fh-pill--err' },
-  rework: { label: 'iterate.state.rework', cls: 'fh-pill--neutral' },
+  accepted: { label: 'iter.state.accepted', cls: 'fh-pill--ok' },
+  blocked: { label: 'iter.state.blocked', cls: 'fh-pill--err' },
+  rework: { label: 'iter.state.rework', cls: 'fh-pill--neutral' },
 } as const satisfies Record<Exclude<IteratePanelItem['state'], 'waiting'>, { label: MessageKey; cls: string }>;
 
 function detailRow(label: MessageKey, value: string): TemplateResult {
@@ -175,7 +177,7 @@ function renderItem(view: ResultsView, item: IteratePanelItem): TemplateResult {
     <div class="it-item-body">
       <p class="it-reason">${item.reason}</p>
       <div class="it-foot">
-        ${renderEvidence(ctx, detail.row.id, item.files, state, open ? undefined : () => actions.open(item.n))}
+        ${renderEvidence(ctx, detail.row.id, item.files, state, open ? undefined : () => actions.open(item.n))}${renderTalks(view.talks, item.topics, item)}
         ${waits && !refusing
           ? html`<div class="it-acts">
               <button type="button" class="fh-btn fh-btn--secondary" data-it-act="no" ?disabled=${busy} @click=${() => actions.reason({ n: item.n, reason: '' })}>

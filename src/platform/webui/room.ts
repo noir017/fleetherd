@@ -368,6 +368,10 @@ export interface WebHistoryRead {
 /** The card delegation.ts sends the agent that opened sub-agent topics; the library records it as a prompt. */
 const UPDATES_CARD = '[sub-agent updates]';
 
+function drawnRead(read: HistoryPanelRead): WebHistoryRead {
+  return { session: read.session, messages: historyMessages(read.messages), ...(read.note ? { note: read.note } : {}) };
+}
+
 /**
  * A library read as the messages a topic would have shown, so the page draws a recorded
  * conversation with the same bubbles, markdown and tool folding as a live one.
@@ -1747,13 +1751,22 @@ export class WebRoom {
    * thrown for an id that names none.
    */
   historyRead(id: number): WebHistoryRead {
+    return drawnRead(this.library().read(id));
+  }
+
+  /** The same for what was said in a topic, whether or not it is still listed; undefined when nothing was recorded there. */
+  historyReadTopic(topicId: string): WebHistoryRead | undefined {
+    const read = this.library().readTopic(this.conversation(topicId));
+    return read && drawnRead(read);
+  }
+
+  hasHistory(): boolean {
+    return this.historyPanel !== null;
+  }
+
+  private library(): HistoryPanel {
     if (!this.historyPanel) throw new Error('the conversation library is not enabled in this daemon');
-    const read = this.historyPanel.read(id);
-    return {
-      session: read.session,
-      messages: historyMessages(read.messages),
-      ...(read.note ? { note: read.note } : {}),
-    };
+    return this.historyPanel;
   }
 
   /**

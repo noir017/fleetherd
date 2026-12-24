@@ -81,10 +81,10 @@ export function servePage(
   codeview: string | null = null,
   files = false,
   instructions = false,
-  opts: { as?: 'source' | 'built'; styles?: boolean; instance?: string } = {}
+  opts: { as?: 'source' | 'built'; styles?: boolean; instance?: string; history?: boolean } = {}
 ): { html: string; build: string } {
-  const { as = 'source', styles = true, instance = 'web' } = opts;
-  const shell = serveShell(title, terminal, password, terminalEnd, testAssets(codeview), files, instructions, instance);
+  const { as = 'source', styles = true, instance = 'web', history = false } = opts;
+  const shell = serveShell(title, terminal, password, terminalEnd, testAssets(codeview), files, instructions, instance, [], undefined, history);
   const js = as === 'built' ? CLIENT.app.text : APP_SOURCE;
   const css = !styles ? null : as === 'built' ? CLIENT.style.text : STYLE_SOURCE;
   return { html: inline(shell.html, js, CLIENT.boot.text, css), build: shell.build };

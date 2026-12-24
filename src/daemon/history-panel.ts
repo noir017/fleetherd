@@ -1,3 +1,4 @@
+import { conversationKey } from '../core/conversation.js';
 import type { HistoryReadCut, HistorySessionRow, HistoryStore } from '../history/store.js';
 import type {
   HistoryPanel,
@@ -84,7 +85,13 @@ export function buildHistoryPanel(options: HistoryPanelOptions): HistoryPanel {
     };
   };
 
-  return { list, search, read };
+  const readTopic: HistoryPanel['readTopic'] = (ref) => {
+    // By the whole key: the store takes a topic id of digits alone for a conversation's number.
+    const found = options.history.sessionOf(conversationKey('per_thread', ref));
+    return found && read(found.id);
+  };
+
+  return { list, search, read, readTopic };
 }
 
 /**

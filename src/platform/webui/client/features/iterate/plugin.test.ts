@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakeIteratePanel, sampleItem, sampleIteration } from '../../../iterate.test-helpers.js';
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew, IteratePanelOp } from '../../../../workbench.js';
 import type { FilesPanelExpect } from '../../../../workbench.js';
@@ -24,7 +24,7 @@ const settle = async (): Promise<void> => {
 };
 
 /** The plugin over the fake daemon panel, with the routes' answers: a refusal is a 400, a conflict a 409. */
-async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offline?: OfflineMachine[] } = {}) {
+async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offline?: OfflineMachine[]; recorded?: boolean } = {}) {
   const panel = fakeIteratePanel({ evidenceDir: '/evidence', now: () => NOW, ...(opts.form ? { form: opts.form } : {}) });
   let topics: Array<TopicInfo & { iterate?: unknown }> = [];
   let reachable = true;
@@ -76,6 +76,7 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
   const openEditor = vi.fn();
   const openTopic = vi.fn();
   const notify = vi.fn();
+  const openTalk = vi.fn();
   const registry = new ContributionRegistry({ openEditor });
   const events = new WebuiEventBus();
   const manager = new PluginManager({
@@ -85,7 +86,7 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
     api: { getJson, postJson } as unknown as ApiClient,
     topics: { list: () => topics, active: () => topics[0], open: openTopic, insertIntoComposer: vi.fn() },
   });
-  manager.register(createIteratePlugin({ now: () => NOW, notify, offline: () => opts.offline ?? [] }), { builtin: true });
+  manager.register(createIteratePlugin({ now: () => NOW, notify, offline: () => opts.offline ?? [], talks: { recorded: opts.recorded ?? true, open: openTalk } }), { builtin: true });
   await manager.activateAll();
   const readers = { image: vi.fn(), text: vi.fn() };
   registry.commands.register(READER_OPEN_IMAGE_COMMAND, readers.image);
@@ -131,6 +132,7 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
     events,
     openEditor,
     openTopic,
+    openTalk,
     notify,
     readers,
     setTopics: (list: typeof topics) => {
@@ -602,6 +604,72 @@ describe('an iteration’s results', () => {
     await p.tap('[data-it-act="watch"]');
     expect(r.openTopic).toHaveBeenCalledWith('t3');
     expect(p.$('[data-it-quota]')).toBeNull();
+  });
+
+  it.each([
+    ['in the worker’s topic while it is being done', { phase: 'work' }, { worker: 't2' }, 't2'],
+    ['in the check’s once it is being checked', { phase: 'check' }, { worker: 't2', reviewer: 't3' }, 't3'],
+    ['in the worker’s until the check has one', { phase: 'check' }, { worker: 't2' }, 't2'],
+    ['in the worker’s while it is merged', { phase: 'merge' }, { worker: 't2', reviewer: 't3' }, 't2'],
+    ['nowhere before it has a topic', { phase: 'prepare' }, {}, undefined],
+  ])('leads to the job in hand %s', async (_name, row, topics, want) => {
+    await start([sampleIteration({ row: { ...row, item: job, topics: { main: 't1', ...topics } } as Partial<IteratePanelDetail['row']> })]);
+    const p = await r.page();
+    expect(p.$('[data-it-act="watch"]') !== null).toBe(want !== undefined);
+    if (!want) return;
+    await p.tap('[data-it-act="watch"]');
+    expect(r.openTopic).toHaveBeenCalledWith(want);
+  });
+
+  const talks = (p: Awaited<ReturnType<Rig['page']>>, at: string): string[] =>
+    p.all(`${at} .it-talk`).map((b) => `${b.textContent?.trim()}|${/ic-(\w+)/.exec(b.innerHTML)?.[1]}`);
+  const TALKS = [
+    sampleItem(7, { title: 'Shorter start', topics: { worker: 'w7', reviewer: 'c7' }, doneAt: 9 }),
+    sampleItem(6, { title: 'From before', doneAt: 5 }),
+  ];
+
+  it('leads from a finished job to the two conversations it was done in, in the list or in the history', async () => {
+    await start([sampleIteration({ shelf: TALKS })]);
+    const main = { id: 't1', title: 'sample-app', lastAt: 1, iterate: { id: 'abc123', role: 'main', row: r.panel.all.get('abc123')!.row } };
+    r.setTopics([main, { id: 'w7', title: 'Job 7', lastAt: 1, iterate: { id: 'abc123', role: 'worker', job: 7, state: 'waiting' } }]);
+    r.panel.older.set('abc123', [
+      { key: '7', at: NOW, outcome: 'waiting', title: 'Shorter start', topics: { worker: 'w7', reviewer: 'c7' } },
+      { key: '5', at: NOW, outcome: 'landed', title: 'Clearer error', topics: { worker: 'w5' } },
+      { key: '4', at: NOW, outcome: 'landed', title: 'From before' },
+    ]);
+    const p = await r.page();
+    expect(talks(p, '[data-it-item="7"]')).toEqual(['Work chat|chat', 'Check chat|history']);
+    expect(talks(p, '[data-it-item="6"]')).toEqual([]);
+    await p.tap('[data-it-item="7"] [data-it-talk="worker"]');
+    expect(r.openTalk).toHaveBeenLastCalledWith('w7', 'Job 7 Shorter start · Work chat');
+    // Its topic goes while the page is open: the link says so at once.
+    r.setTopics([main]);
+    expect(talks(p, '[data-it-item="7"]')).toEqual(['Work chat|history', 'Check chat|history']);
+    await p.tap('[data-tab-id="records"]');
+    expect(['7', '5', '4'].map((n) => talks(p, `[data-it-rec="${n}"]`))).toEqual([['Work chat|history', 'Check chat|history'], ['Work chat|history'], []]);
+    await p.tap('[data-it-rec="5"] [data-it-talk="worker"]');
+    expect(r.openTalk).toHaveBeenLastCalledWith('w5', 'Job 5 Clearer error · Work chat');
+  });
+
+  it('has no way to a deleted topic when the gateway keeps no history', async () => {
+    await start([sampleIteration({ shelf: TALKS })], { recorded: false });
+    r.setTopics([{ id: 'c7', title: 'Check of job 7', lastAt: 1 }]);
+    expect(talks(await r.page(), '[data-it-item="7"]')).toEqual(['Check chat|chat']);
+  });
+
+  it('opens on the job asked for', async () => {
+    await start([sampleIteration({ shelf: TALKS })]);
+    await r.registry.commands.execute('iterate.open', 'abc123', 'results', 6);
+    const input = r.openEditor.mock.calls.at(-1)![1] as object;
+    const shown: Array<string | null> = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push(this.getAttribute('data-it-item'));
+    };
+    onTestFinished(() => void delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView);
+    const p = await r.page(input as { id: string });
+    expect(p.$('[data-it-item="6"]')?.className).toContain('is-open');
+    expect(p.$('[data-it-item="7"]')?.className).not.toContain('is-open');
+    expect(shown).toEqual(['6']);
   });
 
   it('says where to change it when the quota holds it up', async () => {
