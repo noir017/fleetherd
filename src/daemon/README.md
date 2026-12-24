@@ -358,7 +358,14 @@ before topics stopped switching agents (above). The harness keeps the actual his
 remembers *which* of its sessions belongs where, so a restarted daemon can `session/load`
 it rather than starting blank.
 
-A missing or corrupt file degrades to empty (bindings lost, agent histories untouched).
+A missing file is a first start. One that cannot be read never stops the gateway either, and is never
+written over: the records that can be read are used (none of them, when it is the whole file), and the
+original is renamed to `conversations.json.damaged-<time>`, at most `0600`, as the good records take its
+place — at start, so a second start finds a good file and makes no second copy. When it cannot be
+renamed, nothing is written until it can. The log says which file, why and where it went, never what a
+record holds; `JSON.parse`'s own message quotes the text, so it is not printed. Agent histories are
+untouched throughout. Repairing one: `docs/conversation-history.md`.
+
 `/stop` is the narrow sibling of `/new` and touches none of this: it cancels the running
 turn through `InboundMerger.interrupt()`, leaving the context, the session ids, the binding and
 the child process exactly as they were. The messages queued behind the turn are kept for the

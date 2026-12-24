@@ -332,7 +332,9 @@ Conversations live for the daemon's lifetime; `/new` (sent in chat) clears one.
 
 State lives in `<configDir>/conversations.json`: per conversation, the bound agent plus
 each agent's own session id. A pre-0.3 `sessions.json` is migrated automatically on
-first start, so in-flight work survives the upgrade.
+first start, so in-flight work survives the upgrade. A file that cannot be read at start is
+kept as `conversations.json.damaged-<time>`, and the log says why; to restore it, stop the
+gateway, repair it and rename it back (conversations opened since lose their binding).
 
 ## `stream.enabled`
 
