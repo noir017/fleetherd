@@ -283,7 +283,8 @@ describe('what the list refuses', () => {
   });
 
   it('is what is the other one\'s: picking orders and pauses nothing, and the chat hands in no round', () => {
-    for (const hand of [{ kind: 'add', text: 'x' }, { kind: 'move', n: 2, to: 'last' }, { kind: 'pause' }] as HandIn[]) {
+    for (const who of ['chat', 'pick'] as const) expect(no({ kind: 'add', text: 'x' }, who)).toBeUndefined();
+    for (const hand of [{ kind: 'move', n: 2, to: 'last' }, { kind: 'pause' }] as HandIn[]) {
       expect(no(hand, 'pick'), hand.kind).toMatch(/only in the main topic/);
       expect(no(hand, 'chat'), hand.kind).toBeUndefined();
     }

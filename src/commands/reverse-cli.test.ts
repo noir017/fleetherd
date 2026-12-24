@@ -281,6 +281,28 @@ describe('iterate on the command line', () => {
       expect(parseHandIn(action.words, action.text), command).toMatchObject({ ok: true });
     }
   });
+
+  it.each(['en', 'zh-CN'] as const)('takes every command the %s messages about the list show, and each is what it is shown for', async (locale) => {
+    const read = async (key: 'pick.handIn' | 'pick.old' | 'chat.how' | 'work.how'): Promise<string[]> => {
+      const kinds: string[] = [];
+      for (const [, command, body] of tIterate(locale, key).matchAll(/^fleetherd (iterate .*) - <<'EOF'\n([\s\S]*?)\nEOF$/gm)) {
+        const action = await parseAsync([...command!.split(' '), '-'], iterateSpec, piped(body!));
+        if (action.kind !== 'iterate-hand-in') {
+          kinds.push(action.kind);
+          continue;
+        }
+        const parsed = parseHandIn(action.words, action.text);
+        kinds.push(parsed.ok ? parsed.hand.kind : `${command}: ${parsed.error}`);
+      }
+      // Named in a sentence, whole.
+      for (const [, command] of tIterate(locale, key).matchAll(/`fleetherd (iterate (?:move|jobs|records)[^`]*)`/g)) kinds.push(parse(command!.split(' '), iterateSpec).kind);
+      return kinds;
+    };
+    expect(await read('pick.handIn')).toEqual(['next', 'decline', 'ask', 'iterate-page-write', 'none']);
+    expect(await read('pick.old')).toEqual(['add']);
+    expect(await read('chat.how')).toEqual(['add', 'iterate-hand-in', 'iterate-jobs', 'iterate-jobs', 'iterate-records']);
+    expect(await read('work.how')).toEqual(['unneeded']);
+  });
 });
 
 describe('schedule edit on the command line', () => {

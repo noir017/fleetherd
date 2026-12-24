@@ -1940,7 +1940,7 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
 const sentOf = (item: IterateItem): string[] | undefined => item.added?.slice(-ITERATE.records).map((text) => clip(text, ITERATE.wordChars));
 
 /** `item.added` for the checker, who would send it back as unasked for, and for a worker that has not seen the conversation. */
-function added(texts: readonly string[] | undefined, t: Say1, level: number): string {
+export function added(texts: readonly string[] | undefined, t: Say1, level: number): string {
   return texts ? section(t('worker.added'), texts.map((text) => `- ${text.replace(/\n/g, '\n  ')}`).join('\n'), level) : '';
 }
 
@@ -1999,7 +1999,7 @@ export function sayText(it: Iteration, say: Say, locale: Locale): string {
 const nameOf = (r: IterateRecord): string => (r.key.startsWith('r') ? r.key : `#${r.key}`);
 
 /** One record as the main agent's opening and `iterate records` show it. */
-function recordLine(r: IterateRecord, t: Say1, name = r.key.startsWith('r') ? '' : `#${r.key} `): string {
+export function recordLine(r: IterateRecord, t: Say1, name = r.key.startsWith('r') ? '' : `#${r.key} `): string {
   const note = r.note && oneLine(r.note, 200) !== r.title ? `: ${oneLine(r.note, 200)}` : '';
   return `- ${name}${r.title} (${t(`outcome.${r.outcome}`)})${note}`;
 }
@@ -2047,7 +2047,7 @@ function reasonOf(r: IterateRecord, given = ''): { reason: string; from?: JobSte
   return passed && last?.why && !last.bad ? { reason: last.why, from: last } : { reason: given };
 }
 
-function askedText(asked: AskedJob, t: Say1): string {
+export function askedText(asked: AskedJob, t: Say1): string {
   return joined([
     `# ${t('record.asked')}\n${section(t('worker.what'), asked.what, 2)}`,
     section(t('worker.evidence'), asked.evidence, 2),
@@ -2058,7 +2058,7 @@ function askedText(asked: AskedJob, t: Say1): string {
 }
 
 /** Newest last, as many of the newest as fit. */
-function wordLines(it: Iteration, t: Say1): string {
+export function wordLines(it: Pick<Iteration, 'words'>, t: Say1): string {
   const out: string[] = [];
   let left: number = ITERATE.wordsChars;
   for (const w of [...it.words].reverse()) {
@@ -2113,15 +2113,15 @@ export function cardText(it: Iteration, day: string, locale: Locale): string | u
 
 // ───────────────────────────── text ─────────────────────────────
 
-function section(title: string, body: string, level = 1): string {
+export function section(title: string, body: string, level = 1): string {
   return `${'#'.repeat(level)} ${title}\n${body.trim()}`;
 }
 
-function joined(parts: readonly string[]): string {
+export function joined(parts: readonly string[]): string {
   return parts.filter((p) => p.trim()).join('\n\n');
 }
 
-function oneLine(text: string, max: number): string {
+export function oneLine(text: string, max: number): string {
   return clip(text.replace(/\s+/g, ' ').trim(), max);
 }
 

@@ -462,7 +462,7 @@ export type MainSeat = 'chat' | 'pick';
 
 /** Why the list as it is does not take this from there, or undefined. `refusalOf` has said yes before. */
 export function listRefusal(hand: HandIn, entries: readonly EntryBase[], who: MainSeat, locale: Locale = 'en'): string | undefined {
-  if (who === 'pick' ? hand.kind === 'add' || hand.kind === 'move' || hand.kind === 'pause' : hand.kind === 'next' || hand.kind === 'none') {
+  if (who === 'pick' ? hand.kind === 'move' || hand.kind === 'pause' : hand.kind === 'next' || hand.kind === 'none') {
     return tIterate(locale, who === 'pick' ? 'refuse.seat.chat' : 'refuse.seat.pick', { word: hand.kind });
   }
   for (const n of namedBy(hand)) {

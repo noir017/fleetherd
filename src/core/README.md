@@ -48,6 +48,8 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, and the tallies as the gateway's text |
 | `token-count.ts` | Adding up tokens |
 | `iterate-list.ts` | The list of jobs that are not over: the order they are handed out in, what each waits for, which two change the same place, who may do what to it |
+| `iterate-list-text.ts` | That list in words, for `iterate jobs` and for the messages |
+| `iterate-pick.ts` | What the agents are sent once there is a list: the one that picks, a chat that was cleared, the worker, the checker |
 | `iterate-hand-in.ts` | What an agent hands in, read from its command or a block at the end of its reply, and who may hand in what now |
 | `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, every message and rule of the loop |
 | `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |
@@ -322,7 +324,14 @@ The facts are the few that are not in the state: who is busy, whether the machin
 - **A turn may be told of after its job is over**, from the turn that was stopped for that. The record is then
   written again under its key. A job without `picked` is from before anything was counted.
 - **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
-  wording is a change of behaviour: run those again first.
+  wording is a change of behaviour: run those again first. What the checker is told beside it goes after the
+  whole message (`iterate-pick.ts` `checkMessage`).
+- **What is sent is held word for word** (`iterate-messages.test.ts`: a hash for each message, in both
+  languages). The texts for the list of jobs stand beside today's under keys of their own (`pick.*`, `chat.*`,
+  `work.*`, `check.*`) and are sent by nobody yet. A change that is meant to alter a message changes its hash.
+- **The order of the list is worked out, not stored** (`iterate-list.ts` `inOrder`), from whose an entry is, when
+  it is due and which ones the person moved. Neither is what one waits for (`waitOf`): a wait that is stored is
+  wrong the moment the other job is taken.
 
 ## `stream-buffer.ts`
 

@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest';
+import { tIterate } from './i18n/iterate.js';
+import { handInBlock, JUDGEMENT_CHARS } from './iterate-hand-in.js';
+import type { ListedEntry } from './iterate-list-text.js';
+import { chatMessage, checkMessage, openedIn, pickMessage, pickNudge, workMessage, workNudge, type PickContext } from './iterate-pick.js';
+import { docsOnly, ITERATE, messageFor, newIteration, reduce, type IterateRecord } from './iterate.js';
+
+const NOW = Date.UTC(2026, 0, 5, 10);
+const PARTS = { what: 'a', evidence: 'b', done: 'c', verify: 'only the checker reads this' };
+const entry = (n: number, more: Partial<ListedEntry> = {}): ListedEntry => ({ n, title: `Job ${n}`, state: 'queued', source: 'main', at: NOW, ...more });
+const record = (n: number, outcome: IterateRecord['outcome'] = 'landed'): IterateRecord => ({ key: String(n), at: NOW, outcome, title: `Done ${n}` });
+
+const ctx = (more: Partial<PickContext> = {}): PickContext => ({
+  name: 'app',
+  branch: 'main',
+  session: 'it-abc123-main',
+  direction: 'Make it easy to follow.',
+  words: [{ at: NOW, text: 'the phone first' }],
+  page: 'The parser is slow, not the page.',
+  entries: [],
+  records: [],
+  declined: [],
+  asks: [],
+  facts: { now: NOW, free: false, paused: false, isDoc: (f) => docsOnly([f]) },
+  tz: 'UTC',
+  locale: 'en',
+  ...more,
+});
+const BOTH = ['en', 'zh-CN'] as const;
+
+describe('what the one that picks is told', () => {
+  it('is everything it goes by', () => {
+    const text = pickMessage(
+      ctx({
+        entries: [entry(10, { state: 'waiting', files: ['src/a.ts'] }), entry(11, { touches: ['src/a.ts'] }), entry(12, { state: 'rough', source: 'person', title: 'The list', words: `The list\n${'jumps '.repeat(100)}end` })],
+        records: [record(9), record(8, 'rejected')],
+        declined: ['Dark mode'],
+        asks: [{ id: 1, at: NOW, question: 'Drop the old API?', options: [] }],
+      })
+    );
+    for (const part of ['Make it easy to follow.', 'the phone first', 'The parser is slow', '#10 Job 10 (changed src/a.ts)', '#11 Job 11 (changes src/a.ts; waits for #10', '#9 Done 9', '#8 Done 8', '- Dark mode', 'Drop the old API?']) expect(text, part).toContain(part);
+    // The person's words whole: they are what it writes out.
+    expect(text).toMatch(/#12 The list \(from the person\)\n {2}(?:jumps ){100}end/);
+    // That one has to wait for its turn is no news to whoever fills the list.
+    expect(pickMessage(ctx({ entries: [entry(13), entry(14)] }))).toMatch(/\n- #13 Job 13\n- #14 Job 14\n/);
+  });
+
+  it('is told to write out first, then to look for as many as are missing', () => {
+    const todo = (entries: ListedEntry[], locale: 'en' | 'zh-CN' = 'en'): string => /# (?:This time|这次要做的)\n([\s\S]*?)\n\n#/.exec(pickMessage(ctx({ entries, locale })))![1]!;
+    expect(todo([])).toMatch(/^- Queued: 0\. .*fewer than 3 .*until there are 3\.$/);
+    const rough = [entry(1, { state: 'rough' }), entry(2, { state: 'rough' })];
+    expect(todo([...rough, entry(3)])).toMatch(/^- To be written out: 2\. Do that first[^\n]*\n- Queued: 1\. .*fewer than 3/);
+    expect(todo([...rough, entry(3), entry(4), entry(5)])).toMatch(/^- To be written out: 2\.[^\n]*\n- Queued: 3\. That is enough, so look for no new ones\.$/);
+    expect(todo([entry(1, { state: 'candidate' }), entry(3)])).toMatch(/^- Small things from checks: 1\./);
+    expect(todo([...rough, entry(6, { state: 'candidate' }), entry(3)], 'zh-CN').split('\n')).toEqual([
+      expect.stringMatching(/^- 待补全 2 条：先补这些，人加的排前面/),
+      expect.stringMatching(/^- 候选 1 条/),
+      expect.stringMatching(/^- 排队 1 件：.*不到 3 件/),
+    ]);
+  });
+
+  it('turns the status page of before into a few sentences once, and what was copied there into entries', () => {
+    const old = `# Queue\n1. the search\n${'x'.repeat(3_000)}\nthe end`;
+    for (const locale of BOTH) {
+      const text = pickMessage(ctx({ oldPage: old, locale }));
+      expect(text).toContain('the end');
+      expect(text).toMatch(/^fleetherd iterate add - <<'EOF'$/m);
+      expect(text).toContain(String(JUDGEMENT_CHARS));
+      // The page is there once.
+      expect(text).not.toContain('The parser is slow');
+      expect(pickMessage(ctx({ locale }))).not.toMatch(/iterate add/);
+    }
+    expect(pickMessage(ctx({ oldPage: 'y'.repeat(20_000) })).length).toBeLessThan(20_000);
+  });
+
+  it('is told only of documentation when the shelf is full, as before', () => {
+    expect(pickMessage(ctx({ full: { count: 20, paths: [] } }))).toContain(tIterate('en', 'main.shelfFull', { count: 20 }));
+    expect(pickMessage(ctx({ full: { count: 20, paths: ['src/lab'] } }))).toContain('`src/lab`');
+  });
+
+  it('need not copy what the person wants of every job, where they want something', () => {
+    const line = tIterate('en', 'pick.fixed');
+    expect(pickMessage(ctx({ fixed: true }))).toContain(line);
+    expect(pickMessage(ctx())).not.toContain(line);
+  });
+
+  it('keeps to what fits, however much there is', () => {
+    const text = pickMessage(
+      ctx({
+        records: Array.from({ length: 40 }, (_, i) => record(i + 61)),
+        declined: Array.from({ length: 90 }, (_, i) => `No ${i}`),
+        page: 'p'.repeat(5_000),
+        words: Array.from({ length: 30 }, (_, i) => ({ at: NOW, text: `word ${i} ${'x'.repeat(400)}` })),
+        entries: Array.from({ length: 3 }, (_, i) => entry(i, { state: 'rough', source: 'schedule', words: 'z'.repeat(4_000) })),
+      })
+    );
+    expect(text.match(/^- #\d+ Done/gm)).toHaveLength(ITERATE.records);
+    // The latest, and the latest of them first.
+    expect(/^- #\d+ Done/m.exec(text)![0]).toBe('- #100 Done');
+    // The latest of what is not to be done.
+    expect(text.match(/^- No \d+$/gm)).toHaveLength(40);
+    expect(text).toContain('- No 89');
+    expect(text).toContain('word 29');
+    expect(text.length).toBeLessThan(30_000);
+  });
+
+  it('is reminded with what was wrong with its blocks', () => {
+    const text = pickNudge(['Block 2 of 3 (`iterate next`) was not taken: missing: done', ''], 'en');
+    expect(text).toMatch(/^Nothing has been handed in[^\n]*\n\nBlock 2 of 3/);
+    expect(text).toMatch(/^fleetherd iterate next - <<'EOF'$/m);
+  });
+});
+
+describe('what goes before the first words in a chat that was cleared', () => {
+  const chat = (more = {}): string => chatMessage(ctx({ entries: [entry(12, { touches: ['src/a.ts'] })], ...more }), { dir: '/i/main', says: 'And now?\n\n---\nplease' });
+
+  it('is the list, the direction and what they said, under a label, and their own words after it as they are', () => {
+    const text = chat();
+    expect(text.split('\n')[0]).toBe('You are already in this directory, so there is no need to `cd`: /i/main');
+    expect(text.split('\n')[2]).toMatch(/^↳ Iteration "app" · /);
+    for (const part of ['#12 Job 12 (changes src/a.ts; waits for its turn)', 'Make it easy to follow.', 'the phone first']) expect(text).toContain(part);
+    expect(text.endsWith('\n\n---\n\n↳ What the person says now\n\nAnd now?\n\n---\nplease')).toBe(true);
+    // Neither the page nor the records: those are for picking.
+    expect(chat({ records: [record(9)] })).not.toMatch(/Done 9|The parser is slow/);
+  });
+
+  it('says what can be done there, and what only the person can', () => {
+    for (const locale of BOTH) {
+      const text = chat({ locale });
+      for (const word of ['add', 'move 12 first', 'decline 12', 'pause', 'ask', 'jobs']) expect(text, word).toContain(`fleetherd iterate ${word}`);
+      expect(text).not.toMatch(/iterate (?:next|none|page|resume)/);
+    }
+    expect(chat()).toMatch(/Only the person .*start.*go on.*take.*settings.*delete/i);
+  });
+});
+
+describe('what the worker is told', () => {
+  const work = (more: Partial<Parameters<typeof workMessage>[0]> = {}): string =>
+    workMessage({ job: PARTS, itemBranch: 'it/abc123/2', branch: 'main', files: ['AGENTS.md'], locale: 'en', ...more });
+
+  it('is the job without how it is checked, and to see first that the problem is there', () => {
+    const text = work({ added: ['on the phone too'] });
+    expect(text).toMatch(/^# What to do\na\n\n# Evidence\nb\n\n# Right when\nc\n\n# Added by the person/);
+    expect(text).not.toContain(PARTS.verify);
+    expect(text).toMatch(/AGENTS\.md[\s\S]*branch it\/abc123\/2[\s\S]*\n- First see for yourself that the problem is still there/);
+    expect(text).toMatch(/^fleetherd iterate unneeded - <<'EOF'$/m);
+  });
+
+  it('may use its own sub-agents within limits, and never the stash that all share', () => {
+    expect(work()).toMatch(/at most 3 at a time[\s\S]*only you commit/);
+    expect(work()).toContain('No `git stash`');
+    expect(work({ locale: 'zh-CN' })).toMatch(/最多同时 3 个[\s\S]*只有你自己提交[\s\S]*不用 `git stash`/);
+  });
+
+  it('has what the person wants of every job, word for word, where they want something', () => {
+    expect(work({ rules: ' Write the test first.\n- and the changelog ' })).toContain('# For every job (set by the person)\nWrite the test first.\n- and the changelog\n\n');
+    for (const none of [undefined, '', ' \n']) expect(work({ rules: none })).not.toContain('For every job');
+  });
+
+  it('is reminded of the way out when there is no commit', () => {
+    for (const locale of BOTH) expect(workNudge(locale)).toContain('fleetherd iterate unneeded');
+  });
+});
+
+describe('what the checker is told', () => {
+  it('is what it is told today, unchanged, with what is new after it', () => {
+    let it = newIteration({ id: 'abc123', name: 'app', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/i', platform: 'web', direction: 'd' }, NOW);
+    it = reduce(it, { type: 'start' }, NOW).it;
+    it = { ...it, item: { ...PARTS, n: 2, title: 'a', startedAt: NOW, base: 'b0', commit: 'c1', checks: 1, sentBack: 0, conflicts: 0, rechecks: 0 } };
+    for (const locale of BOTH) {
+      const today = messageFor(it, { role: 'reviewer', kind: 'opening' }, { mainDir: '/m', checkDir: '/c', evidenceDir: '/e', itemBranch: 'x', rules: [], locale });
+      const text = checkMessage(today, { rules: 'Look at it on a phone.', locale });
+      expect(text.startsWith(`${today}\n\n`)).toBe(true);
+      expect(text.slice(today.length)).toContain('Look at it on a phone.');
+      expect(text.slice(today.length)).toMatch(locale === 'en' ? /no sub-agents[\s\S]*Notes/ : /不开子代理[\s\S]*小毛病/);
+      expect(checkMessage(today, { locale })).not.toContain(tIterate(locale, 'check.rules'));
+    }
+  });
+});
+
+describe('every one of them', () => {
+  const all = (locale: 'en' | 'zh-CN'): Record<string, string> => {
+    const c = ctx({ locale, entries: [entry(1, { state: 'rough', source: 'person', words: 'w' }), entry(2, { touches: ['a.ts'] })], records: [record(3)], declined: ['x'], asks: [{ id: 1, at: NOW, question: 'q', options: [] }], fixed: true, full: { count: 20, paths: [] } });
+    return {
+      pick: pickMessage(c),
+      first: pickMessage({ ...c, oldPage: 'old' }),
+      nudge: pickNudge(['wrong'], locale),
+      chat: chatMessage(c, { dir: '/i/main', says: 'hm' }),
+      work: workMessage({ job: PARTS, itemBranch: 'b', branch: 'main', files: [], rules: 'r', locale }),
+      commit: workNudge(locale),
+      check: checkMessage('today', { rules: 'r', locale }),
+    };
+  };
+
+  it('is whole, in the language asked for', () => {
+    for (const locale of BOTH) {
+      for (const [name, text] of Object.entries(all(locale))) {
+        expect(text, `${locale} ${name}`).not.toMatch(/\{\w+\}|undefined|\b(?:pick|chat|work|check|jobs|main|worker|reviewer)\.[a-z]/);
+        expect(/[一-鿿]/.test(text), `${locale} ${name}`).toBe(locale === 'zh-CN');
+        expect(text, `${locale} ${name}`).not.toMatch(/\n{3}|status\.md/);
+      }
+    }
+  });
+
+  it('begins with where it is, over a text as over a chat', () => {
+    for (const locale of BOTH) {
+      const { pick, work, check, chat } = all(locale);
+      const first = tIterate(locale, 'opening.here', { dir: '/i/main' });
+      for (const text of [pick!, work!, check!]) expect(openedIn('/i/main', text, locale)).toBe(`${first}\n\n${text}`);
+      expect(chat!.startsWith(`${first}\n\n`)).toBe(true);
+    }
+  });
+
+  it('shows the way without commands to all who hand something in', () => {
+    for (const locale of BOTH) {
+      const { pick, work, chat } = all(locale);
+      expect(handInBlock(pick!)).toMatchObject({ words: ['decline', '7'], closed: true });
+      expect(work!).toContain('`iterate unneeded`');
+      expect(chat!).toContain('`iterate add`');
+    }
+  });
+});
