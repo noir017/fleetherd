@@ -2,7 +2,7 @@ import type { ConversationAddress, ConversationRef } from '../core/conversation.
 import type {
   EvidenceFile,
   IterateAsk,
-  IterateRecord,
+  IterateRecord, JobTopics,
   IterateSettings,
   IterateStatus,
   PauseWhy,
@@ -843,7 +843,7 @@ export interface IteratePanelRow {
   /** `host` is absent for the gateway's own machine. */
   project: { host?: string; dir: string; branch: string };
   status: IterateStatus;
-  /** Topic ids; one is absent until it is opened, and once it was deleted. */
+  /** Topic ids: the main one, and those of the job under way. One is absent until it is opened, and once it was deleted. */
   topics: Partial<Record<Role, string>>;
   round: number;
   phase: Phase;
@@ -862,6 +862,8 @@ export interface IteratePanelRow {
 export interface IterateMark {
   id: string;
   role: Role;
+  /** The job the topic is for; absent on the main topic. */
+  job?: number;
   row?: IteratePanelRow;
 }
 
@@ -889,6 +891,8 @@ export interface IteratePanelItem {
   sentBack: number;
   oldFailures?: string[];
   doneAt: number;
+  /** Absent for a job from before each had topics of its own. */
+  topics?: JobTopics;
 }
 
 export interface IteratePanelDetail {

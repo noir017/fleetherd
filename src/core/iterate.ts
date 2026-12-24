@@ -203,6 +203,9 @@ export type Outcome =
   | 'none';
 
 /** One line of the log. Written again under the same key when the person decides on a waiting job. */
+/** The topics a job was done and checked in, by topic id. One stays in here after it was taken off the list: its conversation is in the history. */
+export type JobTopics = Partial<Record<'worker' | 'reviewer', string>>;
+
 export interface IterateRecord {
   /** The job's number, or `r<round>` for a round that found nothing. */
   key: string;
@@ -215,6 +218,8 @@ export interface IterateRecord {
   landed?: string;
   sentBack?: number;
   evidence?: EvidenceFile[];
+  /** Absent for a job from before each had topics of its own. */
+  topics?: JobTopics;
 }
 
 export interface IterateAsk {
