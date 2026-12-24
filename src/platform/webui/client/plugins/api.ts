@@ -1,7 +1,7 @@
 import type { Disposable, DisposableStore } from '../base/lifecycle.js';
 import type { PanelComponent, PanelPosition, PartId } from '../workbench/contracts.js';
 
-export type MenuLocation = 'topic.row' | 'topic.title' | 'task.row' | 'message' | 'message.selection';
+export type MenuLocation = 'topic.row' | 'topic.title' | 'task.row' | 'message' | 'message.selection' | 'message.link';
 
 export interface MenuItem {
   readonly id: string;

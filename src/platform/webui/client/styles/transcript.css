@@ -189,6 +189,8 @@
 .cb .pa,.cb .pd{display:inline-block;min-width:100%;vertical-align:top}
 .b hr{border:0;border-top:1px solid var(--line);margin:1em 0}
 .b a{color:var(--accent-link)}
+/* A long press on a link opens its own sheet (editor/panel.ts), not iOS's preview or a drag of it. */
+@media(pointer:coarse){.m a{-webkit-touch-callout:none;-webkit-user-drag:none}}
 .q{margin:0 0 6px;padding-left:10px;border-left:2px solid var(--line);color:var(--dim);font-size:var(--fh-fs-ui);max-height:4.8em;overflow:hidden}
 .t{color:var(--dim);font-size:var(--fh-fs-xs);margin-top:4px}
 /* A tool-progress bubble: one row per tool call, cut at the bubble's edge rather than at a

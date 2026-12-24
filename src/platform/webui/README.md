@@ -76,7 +76,7 @@ naming it, and they are all of them:
 | `client/plugins/host.ts` | `PluginManager` lifecycle host: registration, async `activate`/`deactivate`, per-plugin error isolation with partial-registration rollback and status-bar error reporting, and automatic `DisposableStore` cleanup |
 | `client/plugins/builtin.ts` | Built-in plugin manifest (`BUILTIN_PLUGIN_IDS`, `createBuiltinPlugins`, `createDefaultBuiltinPluginFactories`, `registerBuiltinPlugins`) wiring all 15 built-in feature plugins |
 | `client/features/topics/` | Built-in `topics` plugin (`plugin.ts`, `index.ts`, `age.ts`, `tree.ts`, `row-render.ts`, `filter-bar.ts`, `row-menu.ts`, `row-sheet.ts`, `gestures.ts`, `prefetch.ts`, `idle-dialog.ts`, `types.ts`): activity bar item, primary sidebar topic list, tree/folding, filter bar, row menu, mobile left-swipe/long-press gestures and action sheet, prefetch queue, and close-idle dialog |
-| `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
+| `client/features/topic/` | Built-in `topic` plugin (`plugin.ts`, `editor/{index,dom,header,panel,selection-bubble,types}.ts`, `status/`, `transcript/`, `composer/`): per-topic editor panel with header, transcript, `/btw` card, model/option switcher, status strip, the bar over a text selection (`message.selection` menu), the sheet a long press on a link opens (`message.link` menu), and composer (attachments, image shrink, drafts, voice, slash hints, unsent queue) |
 | `client/features/history/` | Built-in `history` plugin (`plugin.ts`, `view.ts`, `editor.ts`, `helpers.ts`): conversation library sidebar view and read-only transcript editor |
 | `client/features/schedules/` | Built-in `schedules` plugin (`plugin.ts`, `store.ts`, `view.ts`, `editor.ts`, `helpers.ts`, `types.ts`): scheduled Tasks/Sessions sidebar view and task detail/edit/create editor |
 | `client/features/iterate/` | Built-in `iterate` plugin (`plugin.ts`, `store.ts`, `view.ts`, `actions.ts`, `editor.ts`, `form.ts`, `results.ts`, `evidence.ts`, `pages.ts`, `project-dirs.ts`, `words.ts`, `types.ts`): the list on the right side and an iteration's page. `words.ts` is in `app-*.js` too, for the topic rows and the strip — see [Iterations](#iterations) |
@@ -1716,6 +1716,14 @@ row is gone from the list the menu closes. Escape puts the focus back on the ⋯
 outside puts it away. The topic items are Star / End agent / Delete and are unchanged; a task's are
 Pause or Resume, Run now (greyed while a run is in flight, its `title` saying why), then Delete,
 which asks once through `confirm` like deleting a topic.
+
+**A link in a message has a long press of its own** (`editor/panel.ts` `_wireLinkMenus`, through the file
+window's `RowMenus`), because the Android app's web view has no link menu, so holding one did nothing.
+Plain text keeps the browser's long press, for selecting. A mouse's right click opens the message menu,
+with Copy link first when it is on a link. A URL in the person's own message is made a link as it is
+painted (`markup.ts` `ownHtml`), never in the stored `html`: what Copy, Quote and `/rewind` read has to stay
+what was typed. A reply that streams is repainted under the finger and under the open sheet, so both look
+the link up again; `test/e2e/webui/links.spec.ts` holds a real touch through such a repaint.
 
 **For every other menu, the page reads two conventions off the labels, because a label is all the
 daemon sends.** If you change the labels in `core/`, this is what moves:

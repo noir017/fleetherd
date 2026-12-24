@@ -9,7 +9,6 @@ export const enExtras = {
   'common.create': 'Create',
   'common.rename': 'Rename',
   'common.edit': 'Edit',
-  'common.open': 'Open',
   'common.searching': 'Searching…',
   'common.reachDaemonWithErr': 'Could not reach the daemon: {err}',
   'common.use': 'Use',

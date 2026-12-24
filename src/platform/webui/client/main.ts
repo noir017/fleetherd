@@ -2333,6 +2333,8 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
       onToggleSidebar: () => {
         shell.setPartVisible('sidebar', !shell.isPartVisible('sidebar'));
       },
+      notify: (msg) => shell.notify(msg),
+      isNarrow: () => shell.getMode() !== 'desktop',
       getWaitingCount: () => waitingCount(rt),
       getSideViews: () => sideViewDescriptors(shell),
       onToggleSideView: (viewId) => {
@@ -2472,6 +2474,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       doc: document,
       win: window,
       fetchFn: (input, init) => fetch(input, init),
+      notify: (msg) => shell.notify(msg),
       overlays,
       codeView,
       codeBlocks,

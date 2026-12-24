@@ -418,6 +418,19 @@ describe('web-markdown: inline', () => {
     expect(html).toContain('</a>.');
   });
 
+  it.each([
+    ['见 https://e.com/x，谢谢', 'https://e.com/x', '，谢谢'],
+    ['（https://e.com/x）。', 'https://e.com/x', '）。'],
+    ['「https://e.com/x」', 'https://e.com/x', '」'],
+    ['"https://e.com/x"', 'https://e.com/x', '&quot;'],
+    ["'https://e.com/x'", 'https://e.com/x', '&#39;'],
+    ['<https://e.com/x>', 'https://e.com/x', '&gt;'],
+    ['https://e.com/x?a=1&b=2 z', 'https://e.com/x?a=1&amp;b=2', ' z'],
+    ['https://e.com/wiki/量化', 'https://e.com/wiki/量化', ''],
+  ])('ends a bare URL where the sentence goes on: %s', (md, url, after) => {
+    expect(renderWebMarkdown(md)).toContain(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${after}`);
+  });
+
   it('does not autolink a URL that is already the href of a markdown link', () => {
     const html = renderWebMarkdown('[t](https://e.com)');
     expect((html.match(/<a /g) ?? []).length).toBe(1);

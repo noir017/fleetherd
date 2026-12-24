@@ -39,6 +39,7 @@
  */
 
 import type { AskCard, ScheduleCard } from '../types.js';
+import { anchor, bareUrlAt } from './bare-url.js';
 import { icon } from './webui/icons.js';
 
 const HTML_ESCAPES: Readonly<Record<string, string>> = {
@@ -948,21 +949,8 @@ function linkHtml(url: string, label: string): string {
  * a URL you have to select and copy.
  */
 function scanAutolink(s: string, i: number): Match | null {
-  if (s[i] !== 'h' || (i > 0 && /[\w/]/.test(s[i - 1] ?? ''))) return null;
-  const m = /^https?:\/\/[^\s<>"']+/.exec(s.slice(i));
-  if (!m) return null;
-  // Trailing punctuation belongs to the sentence, not the URL. `&` is here because escaping
-  // turned `&` into `&amp;`, so a trailing `;` would otherwise be eaten off the entity. The
-  // lookbehind has a run of punctuation tried from its start only, as in takeHeading.
-  const url = (m[0] ?? '').replace(/(?<![.,:!?)\]])[.,:!?)\]]+$/, '');
-  if (!url) return null;
-  return { html: anchor(url, url), next: i + url.length };
-}
-
-function anchor(url: string, label: string): string {
-  // The text is already escaped, and `"` inside it is already `&quot;`, so the attribute
-  // cannot be broken out of. rel/target because these point off the operator's own page.
-  return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  const url = bareUrlAt(s, i);
+  return url ? { html: anchor(url, url), next: i + url.length } : null;
 }
 
 /** `**strong**` / `__strong__` / `*em*` / `_em_`. */

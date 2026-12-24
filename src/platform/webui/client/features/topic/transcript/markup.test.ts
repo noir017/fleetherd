@@ -147,6 +147,21 @@ describe('markup helpers', () => {
     expect(launchFolded).toContain('data-launch-unfold="workdir">');
   });
 
+  it('links the URLs in the words a person sent, and changes nothing else about them', () => {
+    const ctx = { icons: ICONS, opened: {}, canOpenGit: false, hasOutbox: () => false, isBtwHeld: () => false, btwLineMarkup: () => ({ cls: '', h: '' }), showMessageActions: false };
+    const typed = '看 https://e.com/a?x=1&amp;y=2，&lt;b&gt;\n  - *not* a list  httpx';
+    const html = `<div class="raw">${typed}</div><div class="files"><span class="chip">https://e.com/n.txt</span></div>`;
+    const own: TranscriptMessage = { id: 'm1', own: true, html, at: 0 };
+    const h = renderMsgMarkup('1:m1', own, false, ctx).h;
+    const link = '<a href="https://e.com/a?x=1&amp;y=2" target="_blank" rel="noopener noreferrer">https://e.com/a?x=1&amp;y=2</a>';
+    expect(h.match(/<a /g)).toHaveLength(1);
+    expect(h).toContain(link);
+    expect(h.replace(/<a [^>]*>|<\/a>/g, '')).toContain(html);
+    // What copy, quote and rewind read is untouched.
+    expect(own.html).toBe(html);
+    expect(renderMsgMarkup('1:m2', { ...own, own: false }, false, ctx).h).not.toContain('<a ');
+  });
+
   it('renders stuck failedActions, drops buttons on history messages, and keeps a view the server restored', () => {
     const failed: TranscriptMessage = {
       id: 'p:n1',

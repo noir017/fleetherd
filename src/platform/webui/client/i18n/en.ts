@@ -17,6 +17,8 @@ export const en = {
   'common.copy': 'Copy',
   'common.copied': 'Copied',
   'common.copyFailed': 'Could not copy',
+  'common.copyLink': 'Copy link',
+  'common.open': 'Open',
   'common.download': 'Download',
   'common.loading': 'Loading…',
   'common.indexBar': 'Jump by initial',

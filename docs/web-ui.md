@@ -551,6 +551,12 @@ phone's own copy bar. A selection that spans two messages gets no bar. On a phon
 left to the phone's own text selection; the rest of a message's actions are on the bar a tap on the
 message reveals. Right-clicking a message still opens its full menu on a computer.
 
+**Copying a link.** On a phone, hold a finger on any link in a message — a web address, a file the agent
+sent, another topic — and a sheet offers **Copy link** and **Open** (**Download** for a file with no
+preview). A tap still opens it. On a computer, right-click the link: **Copy link** is at the top of the
+message's menu. A web address in a message you sent is a link as well. The address of a file or a topic
+opens only for someone who can log in to this page.
+
 **Rewinding a turn.** On `claude` and `codex` topics, the message action bar on the opening user
 message of each rewindable turn includes a **Rewind** button (disabled while a turn is running).
 Confirming removes that turn and later messages from the transcript and places the prompt text back
@@ -586,7 +592,7 @@ beside the name saves it as before. Markdown is rendered like a reply, with head
 code blocks; anything else opens in a code view with syntax highlighting and line numbers, wrapping
 on a phone — a browser that could not load the editor shows the same text plain. An `.html` or
 `.svg` file is shown as its source and is never run. A file over 512 KB shows its first 512 KB and says so, and the **Download** link
-in the window's bar fetches the whole file. PDFs, office documents and other binary files have no
+in the window's bar fetches the whole file; **Copy link** is beside it. PDFs, office documents and other binary files have no
 preview and stay downloads. Preview lasts as long as the download link does — through restarts,
 for 30 days; once the file is gone, the message keeps a plain link.
 

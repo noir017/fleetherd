@@ -1,4 +1,5 @@
 import type { BackgroundTask, SubagentEnd } from '../../../../../../types.js';
+import { linkBareUrls } from '../../../../../bare-url.js';
 import { workdirPickerHtml } from '../../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
@@ -476,10 +477,18 @@ function msgClassName(m: TranscriptMessage, hist: boolean, tag: string, isStuck:
   );
 }
 
+/**
+ * The person's own words (room.ts renderBody), character for character, with their URLs made links.
+ * Only as painted: what is copied, quoted or put back in the box is read from `m.html`.
+ */
+function ownHtml(html: string): string {
+  return html.replace(/^<div class="raw">([^<]*)<\/div>/, (_, raw: string) => `<div class="raw">${linkBareUrls(raw)}</div>`);
+}
+
 function bubbleHtml(key: string, m: TranscriptMessage, folded: boolean, ctx: MsgMarkupContext): string {
   if (m.kind === 'subagent') return `<div class="b">${subagentMarker(key, m, ctx.icons, ctx.subagentRow?.(key)?.p)}</div>`;
   const cut = foldsTask(m) && !ctx.opened[key]?.all;
-  return `<div class="b${cut ? ' cut' : ''}">${folded ? foldLines(key, m.html, ctx.opened) : m.html}</div>`;
+  return `<div class="b${cut ? ' cut' : ''}">${folded ? foldLines(key, m.html, ctx.opened) : m.own ? ownHtml(m.html) : m.html}</div>`;
 }
 
 function msgBodyHtml(

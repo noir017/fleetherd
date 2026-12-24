@@ -9,6 +9,7 @@ import {
   type QuickPickItem,
 } from '../../../components/index.js';
 import { t as tr } from '../../../i18n/index.js';
+import { RowMenus } from '../../files/row-menu.js';
 import type { TopicInfo } from '../../../plugins/api.js';
 import type { ComposerController } from '../composer/index.js';
 import { createComposerController } from '../composer/index.js';
@@ -162,6 +163,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
     this._initSubControllers();
     this._wireQuickPickInterception();
     this._wireMessageContextMenu();
+    this._wireLinkMenus();
     this._wireSelectionBubble();
     this._listeners.add(
       addDisposableListener(this.els.powerBtn, 'click', () => {
@@ -541,13 +543,54 @@ export class TopicEditorPanel implements TopicEditorHandle {
         const msgEl = target.closest<HTMLElement>('[data-k]');
         if (!msgEl) return;
         // A long press belongs to the platform's own text selection; the selection bar and the
-        // tap-revealed action bar carry the menu on touch.
+        // tap-revealed action bar carry the menu on touch. One on a link is _wireLinkMenus'.
         if (this._isTouchContextMenu(ev)) return;
-        if (this._openMessageMenuForElement(msgEl, { x: ev.clientX, y: ev.clientY })) {
+        const link = target.closest<HTMLAnchorElement>('a[href]') ?? undefined;
+        if (this._openMessageMenuForElement(msgEl, { x: ev.clientX, y: ev.clientY }, link)) {
           ev.preventDefault();
         }
       }),
     );
+  }
+
+  /** A long press on a link: an app's web view has no menu of its own for one, so no way to copy it. */
+  private _wireLinkMenus(): void {
+    const getGroups = this._deps.getLinkMenuGroups;
+    if (!getGroups) return;
+    this._listeners.add(
+      new RowMenus({
+        container: this.els.log,
+        rowSelector: 'a[href]',
+        phone: () => Boolean(this._deps.isNarrow?.()),
+        fromTouch: (ev) => this._isTouchContextMenu(ev),
+        menuFor: (row) => {
+          const msgEl = row?.closest<HTMLElement>('[data-k]');
+          if (!row || !msgEl) return null;
+          const target = this._linkTarget(msgEl, row as HTMLAnchorElement);
+          const label = (row.textContent ?? '').trim();
+          const href = target.link.href;
+          return {
+            title: label || href,
+            subtitle: label === href ? '' : href,
+            entries: buildMessageMenuEntries(getGroups(target), target, (name) => this._resolveIcon(name)),
+          };
+        },
+        overlays: this._deps.overlays,
+        doc: this._doc,
+      }),
+    );
+  }
+
+  /** The message as a menu's target, on one of its links. */
+  private _linkTarget(msgEl: HTMLElement, link: HTMLAnchorElement): MessageMenuTarget & { readonly link: HTMLAnchorElement } {
+    return {
+      ...this._messageTarget(msgEl),
+      // A reply still streaming is repainted under the open menu, and a click on the old node goes nowhere.
+      get link(): HTMLAnchorElement {
+        if (link.isConnected) return link;
+        return Array.from(msgEl.querySelectorAll<HTMLAnchorElement>('a[href]')).find((a) => a.href === link.href) ?? link;
+      },
+    };
   }
 
   private _wireSelectionBubble(): void {
@@ -616,6 +659,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
   private _openMessageMenuForElement(
     msgEl: HTMLElement,
     anchor: HTMLElement | { readonly x: number; readonly y: number },
+    link?: HTMLAnchorElement,
   ): boolean {
     if (!this._deps.getMessageMenuGroups || !this._messageMenu) return false;
     this._selectionBubble?.hide();
@@ -627,6 +671,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
     };
     const payload: MessageMenuTarget = {
       ...this._messageTarget(msgEl),
+      ...(link ? { link } : {}),
       get selectedText(): string | undefined {
         return captureSelection();
       },

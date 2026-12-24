@@ -37,6 +37,8 @@ export interface MessageMenuTarget {
   readonly messageKey: string;
   readonly text: string;
   readonly selectedText?: string;
+  /** The link the menu was opened on. */
+  readonly link?: HTMLAnchorElement;
   readonly element: HTMLElement;
   readonly own?: boolean;
   readonly rewindTurn?: number;
@@ -155,6 +157,9 @@ export interface TopicEditorDeps {
   readonly getMessageMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
   /** Actions on the floating bar over a text selection inside one message. */
   readonly getSelectionMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
+  /** What a long press on a link in a message offers. */
+  readonly getLinkMenuGroups?: (target: MessageMenuTarget) => readonly (readonly TopicEditorMenuEntry[])[];
+  readonly isNarrow?: () => boolean;
   readonly onRewindMessage?: (topicId: string, turn: number) => void;
   readonly onOpenTurnDiffSideBySide?: (topicId: string, turn: number, panelId?: string) => Promise<void> | void;
   readonly canOpenSideDiff?: () => boolean;
