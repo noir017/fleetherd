@@ -144,9 +144,11 @@ else, and only the person can change who they are, on the page or as the default
 keeps it that narrow:
 
 - Creating, starting, changing, going on, accepting and deleting come from the page's routes only
-  (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result or read
-  (`iterate next | ask | none | verdict | list | show`). A tool that did more would be an agent saying
-  yes for the person.
+  (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result, read
+  (`iterate next | ask | none | verdict | list | show | page | records`), or write the status page, the main
+  agent's own notes, which nothing but itself goes by: `iterate page` with a text is taken from the main
+  agent alone, always for its own iteration. A tool that did more would be an agent saying yes for the
+  person.
 - `Delegation.startsAtOnce` answers no for a conversation of an iteration and for every one under it, so
   a sub-agent proposed there waits on the card at every tier of `delegation.confirm`. A `sessions send`
   from one waits for the person too: it starts work in another agent's session.
@@ -165,7 +167,9 @@ as every other agent on their machine: any of them can read that user's git cred
 itself. The gateway notices afterwards. Each time it looks at the project's branch it compares the new
 commits, by id and by patch, with what was committed in its copies, and pauses the iteration over one
 it did not merge itself. A change altered first, or pushed to another branch or repository, goes
-unnoticed. Nor is the reviewer kept from reading the worker's topic; it is only not told of it. Tell
+unnoticed. Nor is the reviewer kept from reading the worker's topic; it is only not told of it. The same
+goes for the worker and the direction, the status page and the records: the commands do not show it those of
+its own iteration, the files are there to be read. Tell
 the operator so where they start one ([docs/iterations.md](iterations.md#what-it-does-not-stop)); do
 not describe any of it as isolation.
 
@@ -282,6 +286,9 @@ under this origin.
 An iteration's page writes one file by this rule without the window being on: the status page, `status.md`
 in the iteration's own directory (`daemon/iterate-panel.ts`). The daemon names the path, no part of it
 comes from the request, and it goes through `Workspace.writeFile` with the version the page read. The
+iteration's main agent writes the same file by the same call (`daemon/iterate-page.ts`), with the version the
+gateway read after comparing the text with what that agent last saw. Never with `force`: the person's edit
+would be gone without either of them hearing of it. The
 evidence a reviewer leaves is served from the gateway's copy, by a closed list of types: pictures and two
 kinds of video, everything else as an attachment.
 

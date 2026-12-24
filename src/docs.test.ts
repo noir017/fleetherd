@@ -49,7 +49,7 @@ const GUARDS: Readonly<Record<number, readonly string[]>> = {
     'src/daemon/harness/codex.ts',
     'src/daemon/harness/opencode.ts',
   ],
-  9: ['src/daemon/file-reach.ts', 'src/daemon/file-panel.ts', 'src/platform/webui/server.ts', 'src/daemon/iterate-panel.ts'],
+  9: ['src/daemon/file-reach.ts', 'src/daemon/file-panel.ts', 'src/platform/webui/server.ts', 'src/daemon/iterate-panel.ts', 'src/daemon/iterate-page.ts', 'src/daemon/iterate-git.ts'],
   10: ['src/daemon/instructions-panel.ts', 'src/daemon/harness/index.ts', 'src/platform/webui/server.ts'],
   11: [
     'src/daemon/external-mcp.ts',
