@@ -1,7 +1,7 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { clip } from './iterate-record.js';
-import { ITERATE, jobOf, phaseOf, type Desk, type HandIn, type Iteration, type JobText, type TakenHandIn, type VerdictWord } from './iterate.js';
+import { ITERATE, jobOf, phaseOf, type Desk, type HandIn, type Iteration, type JobText, type VerdictWord } from './iterate.js';
 import { mayDo, type EntryBase } from './iterate-list.js';
 import { short, titleOf } from './iterate-text.js';
 import { projectPath } from './project-path.js';
@@ -39,11 +39,14 @@ const VERDICTS: ReadonlyMap<string, VerdictWord> = new Map([['pass', 'pass'], ['
 export function parseHandIn(words: readonly string[], body: string, locale: Locale = 'en'): ParsedHandIn {
   const [word = '', ...args] = commandOf(words);
   const reader = READERS.get(word.toLowerCase());
-  const hand = reader ? reader(args, body.trim()) : wrong('refuse.action', { word: word.toLowerCase() });
+  const hand = reader ? reader(args, body.trim()) : wrong(PERSONS.test(word) ? 'refuse.persons' : 'refuse.action', { word: clip(word.toLowerCase(), 40) });
   if ('refused' in hand) return { ok: false, error: tIterate(locale, hand.refused, hand.params) };
   const long = tooLong(hand);
   return long ? { ok: false, error: tIterate(locale, 'refuse.tooLong', long) } : { ok: true, hand };
 }
+
+/** What an agent may take for a command, and only the person can do, on the page (security invariant 6). As ipc/commands.ts has them, which no import reaches from here. */
+const PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction)$/i;
 
 interface Wrong {
   refused: IterateMessageKey;
@@ -344,14 +347,22 @@ interface Opening {
 
 const wordsOf = (line: string): string[] => line.trim().split(/\s+/).filter(Boolean);
 
+/** … or something that only looks like one: whoever ends a reply with it has to hear that nothing came of it. */
+const NO_COMMAND = /^\s*(?:fleetherd\s+)?iterate\s+(\S+)(?:\s+#?\d+)*\s*$/i;
+
 /** The block of `iterate`'s that line `i` opens, by the command's words: beside the fence, or first inside it. */
 function named(lines: readonly string[], i: number): Opening | undefined {
   const info = OPENS.exec(lines[i]!)?.[2];
   if (info === undefined && !OPENS_PLAIN.test(lines[i]!)) return undefined;
   if (info?.trim()) return { words: wordsOf(info), from: i + 1 };
   const at = lines.findIndex((l, j) => j > i && l.trim());
-  const words = info === undefined ? COMMAND.exec(lines[at] ?? '')?.[1] : (lines[at] ?? '');
+  const words = info === undefined ? (COMMAND.exec(lines[at] ?? '')?.[1] ?? personsWord(lines[at])) : (lines[at] ?? '');
   return words === undefined ? undefined : { words: wordsOf(words), from: at < 0 ? lines.length : at + 1 };
+}
+
+function personsWord(line = ''): string | undefined {
+  const word = NO_COMMAND.exec(line)?.[1];
+  return word !== undefined && PERSONS.test(word) ? word : undefined;
 }
 
 /** … or, where they are missing, by the part it begins with. */
@@ -422,7 +433,7 @@ function namedBlocks(lines: readonly string[]): Array<Opening & { start: number;
 }
 
 /** The blocks of a reply, each as long as it goes. One that has no closing fence ends where the next begins: only then is the number of fences up to there even. */
-function handInsIn(lines: readonly string[]): Array<Opening & { start: number; end?: number; until: number }> {
+function handInsIn(lines: readonly string[], openingAt: (lines: readonly string[], i: number) => Opening | undefined): Array<Opening & { start: number; end?: number; until: number }> {
   const out: ReturnType<typeof handInsIn> = [];
   for (let start = 0; start < lines.length; start++) {
     const found = openingAt(lines, start);
@@ -563,11 +574,12 @@ function commandsIn(opening: Opening, full: boolean, lines: readonly string[]): 
 
 /**
  * Every hand-in of a reply, in order; its page is `pageBlock`'s to take. `broke`: the turn broke off, so the last
- * command of a last block that is not closed is half of one.
+ * command of a last block that is not closed is half of one. `chat`: from a talk with the person, where a block that
+ * does not say what it is may well be something they asked to see.
  */
-export function handInBlocks(reply: string, locale: Locale = 'en', broke = false): HandInBlocks {
+export function handInBlocks(reply: string, locale: Locale = 'en', broke = false, chat = false): HandInBlocks {
   const lines = linesOf(reply);
-  const found = handInsIn(lines);
+  const found = handInsIn(lines, chat ? named : openingAt);
   const tail = found.at(-1);
   const blocks = found.map((b) => commandsIn(b, /(?:^|[\s`~])fleetherd\s+iterate\b/i.test(lines[b.from - 1] ?? ''), lines.slice(b.from, b.end ?? b.until)));
   if (broke && tail && tail.end === undefined) blocks.at(-1)!.written.pop();
@@ -631,6 +643,7 @@ export function refusalOf(
   if (it.status === 'ended') return tIterate(locale, 'refuse.ended');
   if (it.status === 'draft') return draftRefusal(it, hand, locale);
   if (desk === 'pick' && !it.pick) return tIterate(locale, 'refuse.notAsked');
+  if (hand.kind === 'pause' && it.status === 'paused') return tIterate(locale, 'refuse.paused');
   if (hand.kind !== 'ask') return undefined;
   if (!hand.question) return noQuestion(locale);
   return it.asks.length >= ITERATE.openAsks ? tIterate(locale, 'refuse.asksFull', { count: it.asks.length }) : undefined;
@@ -663,17 +676,19 @@ function unneededRefusal(it: Iteration, role: Desk, commits: boolean, locale: Lo
   return commits ? tIterate(locale, 'refuse.unneededCommit') : undefined;
 }
 
-type OfList = Extract<HandIn, { kind: 'decline' | 'add' | 'move' | 'pause' }>;
-const isOfList = (hand: HandIn): hand is OfList => hand.kind === 'decline' || hand.kind === 'add' || hand.kind === 'move' || hand.kind === 'pause';
+/** What each of these does to the list, as `mayDo` calls it. */
+const ACTS = { add: 'add', move: 'move', decline: 'cross', pause: 'pause' } as const;
+type OfList = Extract<HandIn, { kind: keyof typeof ACTS }>;
+const isOfList = (hand: HandIn): hand is OfList => hand.kind in ACTS;
 
 /** Which of the main agent's two conversations hands in: the one a person talks to, or the one that picks. */
 export type MainSeat = 'chat' | 'pick';
 
 /** Why the list as it is does not take this from there, or undefined. `refusalOf` has said yes before. */
 export function listRefusal(hand: HandIn, entries: readonly EntryBase[], who: MainSeat, locale: Locale = 'en'): string | undefined {
-  if (who === 'pick' ? hand.kind === 'move' || hand.kind === 'pause' : hand.kind === 'next' || hand.kind === 'none') {
-    return tIterate(locale, who === 'pick' ? 'refuse.seat.chat' : 'refuse.seat.pick', { word: hand.kind });
-  }
+  if (who === 'chat' && (hand.kind === 'next' || hand.kind === 'none')) return tIterate(locale, 'refuse.seat.pick', { word: hand.kind });
+  // To none at all, before what is wrong with the one that is named.
+  if (isOfList(hand) && !mayDo(who, ACTS[hand.kind], { source: 'main', state: 'queued' })) return tIterate(locale, 'refuse.seat.chat', { word: hand.kind });
   for (const n of namedBy(hand)) {
     const key = entryRefusal(hand, entries.find((e) => e.n === n), who);
     if (key) return tIterate(locale, key, { n });
@@ -694,15 +709,6 @@ function entryRefusal(hand: HandIn, entry: EntryBase | undefined, who: MainSeat)
   if (hand.kind !== 'decline' || mayDo(who, 'cross', entry)) return undefined;
   return entry.source === 'person' ? 'refuse.entry.person' : 'refuse.entry.timed';
 }
-
-/** Whether the loop does something with this one. Whatever is given a place in the state is let through here and in `TakenHandIn`. */
-export function takenNow(hand: HandIn, desk: Desk): hand is HandIn & TakenHandIn {
-  if (hand.kind === 'add' || hand.kind === 'decline') return desk === 'pick';
-  return hand.kind !== 'move' && hand.kind !== 'pause';
-}
-
-/** The answer to one it does nothing with. */
-export const notYetText = (hand: HandIn, locale: Locale): string => tIterate(locale, 'refuse.notYet', { what: `\`iterate ${hand.kind}\`` });
 
 /** Why `text` is no page, or undefined. */
 export function pageRefusal(text: string, locale: Locale = 'en'): string | undefined {

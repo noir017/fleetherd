@@ -356,7 +356,7 @@ function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): I
     case 'resume':
       return resume(service, it, say);
     case 'clear':
-      return it.status === 'ended' ? no('err.status') : act({ type: 'clear', atOnce: false });
+      return service.clearChat(it.id, 'page').then((error) => (error === undefined ? undefined : { ok: false, error }));
     case 'end':
       if (it.status === 'ended') return no('err.status');
       act({ type: 'end' });

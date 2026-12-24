@@ -7,7 +7,7 @@ import type { OlderIteration, OlderTurn } from './iterate-older.js';
  * That is what most tests ask about, and how a file from before is made. What only this version has is not in it.
  */
 export function asVersion2(it: Iteration): OlderIteration {
-  const { v: _v, turn: _turn, fails: _fails, notBefore: _notBefore, lines: _lines, entries: _entries, gen: _gen, gens: _gens, pick: _pick, rest, slow, pageSeen, oldPage: _old, mainSince: _since, gone, fresh, round, ...kept } = it;
+  const { v: _v, turn: _turn, fails: _fails, notBefore: _notBefore, lines: _lines, entries: _entries, gen: _gen, gens: _gens, pick: _pick, rest, slow, pageSeen, oldPage: _old, mainSince: _since, chat: _chat, gone, fresh, round, ...kept } = it;
   const job = jobOf(it);
   const jobsOnly = gone?.flatMap(({ role, ...g }) => (role === 'pick' ? [] : [{ role, ...g }]));
   const three = fresh?.flatMap((r) => (r === 'pick' ? [] : [r]));

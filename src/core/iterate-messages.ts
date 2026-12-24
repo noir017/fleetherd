@@ -13,8 +13,8 @@ import {
   type IterateWord,
   type Iteration,
   type MainDesk,
+  type TurnKind,
 } from './iterate.js';
-import type { MessageKind } from './iterate-due.js';
 import { withoutNotes } from './iterate-hand-in.js';
 import { clip, stepsText, withMore, type AskedJob, type JobStep } from './iterate-record.js';
 import type { Say } from './iterate-reduce.js';
@@ -46,7 +46,7 @@ export interface MessageContext {
 type Say1 = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
 
 /** The whole text an agent is handed for a `send` step. */
-export function messageFor(it: Iteration, step: { role: Exclude<Desk, 'pick'>; kind: MessageKind }, ctx: MessageContext): string {
+export function messageFor(it: Iteration, step: { role: Exclude<Desk, 'pick'>; kind: TurnKind }, ctx: MessageContext): string {
   const t: Say1 = (key, params) =>
     tIterate(ctx.locale, key, {
       main: it.project.branch,
@@ -60,8 +60,8 @@ export function messageFor(it: Iteration, step: { role: Exclude<Desk, 'pick'>; k
   return mainMessage(it, step.kind, t);
 }
 
-/** While the direction is drafted, and before its conversation is cleared. Of the jobs it is sent nothing. */
-function mainMessage(it: Iteration, kind: MessageKind, t: Say1): string {
+/** While the direction is drafted. Once it has started it is sent nothing: what goes before the person's words is `chatMessage`'s. */
+function mainMessage(it: Iteration, kind: TurnKind, t: Say1): string {
   const note = turnOf(it, 'main')?.note ?? '';
   switch (kind) {
     case 'draft':
@@ -72,8 +72,6 @@ function mainMessage(it: Iteration, kind: MessageKind, t: Say1): string {
       ]);
     case 'page':
       return joined([note, rewrite(it, t)]);
-    case 'beforeClear':
-      return joined([t('main.pageBeforeClear'), it.clear?.note ?? '', rewrite(it, t)]);
     case 'nudge':
       return joined([t('refuse.draft'), note, unseenPage(it, 'main', t)]);
     default:
@@ -106,7 +104,7 @@ function pageSection(it: Iteration, t: Say1): string {
   return section(t('main.page'), page.length > ITERATE.pageChars ? `${page.slice(0, ITERATE.pageChars)}\n${t('main.pageCut')}` : page || t('main.pageEmpty'));
 }
 
-function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t: Say1): string {
+function workerMessage(it: Iteration, kind: TurnKind, ctx: MessageContext, t: Say1): string {
   const item = jobOf(it);
   if (!item) throw new Error('no job to hand out');
   const turn = turnOf(it, 'worker');
@@ -122,7 +120,7 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
 
 const sentOf = (item: IterateItem): string[] | undefined => item.added?.slice(-ITERATE.records).map((text) => clip(text, ITERATE.wordChars));
 
-function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t: Say1): string {
+function reviewerMessage(it: Iteration, kind: TurnKind, ctx: MessageContext, t: Say1): string {
   const item = jobOf(it);
   if (!item?.commit) throw new Error('no commit to check');
   const { what, evidence, done, verify } = askedOf(item);
@@ -147,11 +145,11 @@ function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, 
 }
 
 /** The line over a message in its topic; the agent does not get it. */
-export function headerFor(it: Iteration, step: { role: Desk; kind: MessageKind }, locale: Locale): string {
+export function headerFor(it: Iteration, step: { role: Desk; kind: TurnKind }, locale: Locale): string {
   const { role, kind } = step;
   if (role === 'worker' || role === 'reviewer') return tIterate(locale, role === 'worker' ? 'header.work' : 'header.check', { n: jobOf(it)?.n ?? '' });
   if (role === 'pick' && kind !== 'nudge') return tIterate(locale, 'header.pick', { n: it.round.n });
-  return tIterate(locale, kind === 'draft' || kind === 'busy' || kind === 'nudge' ? `header.${kind}` : 'header.page');
+  return tIterate(locale, kind === 'draft' || kind === 'nudge' ? `header.${kind}` : 'header.page');
 }
 
 export function sayText(it: Iteration, say: Say, locale: Locale): string {

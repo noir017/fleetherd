@@ -8,7 +8,7 @@ import { joined, oneLine, section } from './iterate-text.js';
 
 /**
  * What the agents of an iteration are sent once it keeps a list of jobs: the one that picks, in a
- * conversation of its own each time, and the main one, in a chat that was cleared. `chatMessage` nobody sends yet.
+ * conversation of its own each time, and the main one, in a chat that was cleared.
  */
 
 /** Titles of what is not to be done, the latest; all of them are among the records. */
@@ -137,19 +137,20 @@ export function pickNudge({ took = [], wrong = [] }: { took?: readonly string[];
 
 /** The person's first words in a chat that was cleared, and before them what they cannot see is gone. Theirs are the last, as they are. */
 export function chatMessage(c: PickContext, o: { dir: string; says: string }): string {
-  return `${openedIn(o.dir, beforeChat(c), c.locale)}\n\n---\n\n${tIterate(c.locale, 'chat.now')}\n\n${o.says}`;
+  return `${chatBrief(c, o.dir)}\n\n---\n\n${tIterate(c.locale, 'chat.now')}\n\n${o.says}`;
 }
 
-/** The same with nobody saying anything, right after the clearing. */
-export const chatOpening = (c: PickContext): string => joined([beforeChat(c), tIterate(c.locale, 'chat.nothing')]);
-
-function beforeChat(c: PickContext): string {
+/** All of that but their own words, which stand in the topic already. */
+export function chatBrief(c: PickContext, dir: string): string {
   const t = sayer(c);
-  return joined([
+  const all = joined([
     t('chat.label', { name: c.name }),
     section(t('chat.list'), listSections(c.entries, c, 2) || t('jobs.empty')),
     directionOf(c, t),
     wordsOf(c, t),
+    // The first thing said there counts for the answer to all of them (iterate-reduce.ts `said`).
+    c.asks.length ? section(t('chat.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
     section(t('chat.howTitle'), t('chat.how')),
   ]);
+  return openedIn(dir, all, c.locale);
 }

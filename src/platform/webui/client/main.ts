@@ -1203,6 +1203,8 @@ function iterateStripDeps(rt: AppRuntime, els: TopicEditorElements): NonNullable
   const run = (command: string, ...args: unknown[]): void => void rt.commands.execute(command, ...args);
   return {
     el: els.iterateEl,
+    costEl: els.iterateCostEl,
+    clear: (id) => run('iterate.clear', id),
     input: els.input,
     hereOf: (id) => iterateHere(topicById(rt.state, id), rt.state.topics),
     outcomeOf: async (id, job) => {

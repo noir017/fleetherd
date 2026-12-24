@@ -864,12 +864,21 @@ left running does so only while nothing is committed or handed in. A hand-in end
 - **The copies are used by one at a time** (`inCopies`). Preparing, checking, merging, landing an
   accepted job and handing whoever picks its opening share one queue. A step in it is called off when
   what is due changes under it; a job being landed is not. The main agent reads the copy that is merged
-  in, at both its desks, so nothing is merged while it is at work at either, and no picking begins while the
-  person has it at something.
+  in, at both its desks, so nothing is merged while it is at work at either.
 - **Picking goes on beside a job, the gateway's own steps do not.** One pump does them one after another, a job's before
   the picking's. Three things are waited for each by itself, and none calls another off.
 - **The main topic is put in the project with the first picking** (`seatMain`), without a word: nothing is asked there
-  any more, and what a person writes in a topic no agent was put in gets the default one, in its own directory.
+  any more, and what a person writes in a topic no agent was put in gets the default one, in its own directory. Where
+  there was a draft its agent is there already, and stays.
+- **After Start no turn of the loop's runs in the main topic**, and nothing of the loop waits for the talk there to go quiet: it picks
+  and hands out while the main agent answers. That agent reads the copy in `main/`, so a picking that begins
+  meanwhile takes it as it is (`showMain`), and a merge waits for the end of that turn, not of the talk.
+- **Only the person clears the main topic** (`clearChat`), at once, with no turn before it or after it. The state says
+  what is still to be done (`Iteration.chat`): `clear` until the conversation is a new one with the role's settings, which
+  the next gateway process does if this one goes away, and `brief` until the agent has been told how things stand,
+  which goes with the person's next words. An older state's clearing is finished the same way.
+- **What the main agent does to the list from there is taken as it comes**, by command, or as the blocks at the very end of its reply
+  (`takeAll`). It is owed no answer and gets no reminder; what came of the blocks is posted for the person to read (`answerChat`).
 - **What a picking hands in is taken one by one**, by command as it comes, or all the blocks of its reply at its end
   (`takeAll`). Each is answered at once, and a job is on its way as soon as it is on the list.
 - **A stop is a pause.** `/stop` on the agent whose turn is owed pauses the iteration, or the loop would
@@ -973,8 +982,8 @@ its reply). Both go through `IterateCopies.writeStatusPage` with the version the
 9). For the main agent that version is only half of it: the gateway reads the file and first compares it
 with what this agent last saw (`core/iterate.ts` `knownPage`), so what the person saved an hour ago is
 noticed like what they save between that look and the write. The agent never handles a version. What a block
-could not save is asked for again in the next message, before a clearing too: the agent was not there to
-read the refusal. The file is not hidden from an agent that writes it itself, and a turn that ends with it
+could not save is asked for again in the next message, and in the main topic told to the person: the agent was not there to
+read the refusal. A conversation that is cleared has seen nothing of it. The file is not hidden from an agent that writes it itself, and a turn that ends with it
 changed counts as having written it. What an iteration of 3.116.0 or before had on it is kept beside the log as
 `page-before-list.md`: what the state had as that is taken over, and what is on the project's machine before the first
 picking is opened (`IterateStore.keepPage`). Where that fails nobody is asked to boil it down, and the failure is tried again like any other.
@@ -1016,7 +1025,8 @@ the files are its own user's.
 
 `iterate-service*.test.ts` run the loop against real repositories with scripted agents, and take the
 gateway away in every phase. They are several files because the tests of one run one after another; what they share is
-`iterate-world.test-helpers.ts`; `iterate-flow.test.ts` is about picking several jobs beside one that is done. `iterate.integration.test.ts` does the copies through the real helper.
+`iterate-world.test-helpers.ts`; `iterate-flow.test.ts` is about picking several jobs beside one that is done, and
+`iterate-chat.test.ts` about the main topic. `iterate.integration.test.ts` does the copies through the real helper.
 
 ## `TurnRunner`
 
@@ -2307,11 +2317,16 @@ operator's decision, not yours.
    `cd` there before every command; it stands outside `reviewer.body`, whose wording was tried out.
    Each goes out through `handTo`, so the topic shows it whole, under a header the agent is not sent.
    No other conversation gets any of it.
-9. **What stands before the first words in an iteration's chat that was cleared** (`core/iterate-pick.ts`
-   `chatMessage`, 2026-12-24; nothing sends it yet): the list of jobs, the direction, what the person said
-   lately and the commands there are, under a one-line `↳ Iteration "<name>" · …` source label. Their own words
-   come last and as they are, under a label of their own. Clearing costs nothing then: what was decided is on
-   the list or on the direction page, and an agent that has just been cleared sees both.
+9. **What stands before the first words in an iteration's main topic once that was cleared**
+   (`iterate-service.ts` `introduce`, `core/iterate-pick.ts` `chatMessage`, 2026-12-24): the list of jobs, the
+   direction, what the person said lately, the questions still open and the commands there are, under a one-line
+   `↳ Iteration "<name>" · …` source label. Their own words come last and as they are, under a label of their own.
+   Clearing costs nothing then: what was decided is on the list or on the direction page, and an agent that has just
+   been cleared sees both. `TurnRunner` asks for it (`ConversationHooks.introduce`) before a turn, or a message joined
+   into one, that a person wrote; never before a command, which an agent runs only as the first thing in a prompt. It
+   counts as told once the prompt is with the agent (`onPrompted`), and no longer when it turns out not to be. The
+   library and the person's bubble keep their words alone; the topic shows the rest under them, folded, under a header
+   the agent is not sent.
 
 A sub-agent gets the task text it was handed — and, when one is forwarded, that heading and the reply
 under it — and nothing else; how to split a job and use the updates is the `super` skill's

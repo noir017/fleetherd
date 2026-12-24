@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { asVersion2 } from './iterate.test-helpers.js';
 import { newIteration, owedOf, phaseOf, type Desk, type Iteration } from './iterate.js';
 import { headerFor, messageFor, type MessageContext } from './iterate-messages.js';
-import { chatOpening, pickContext, pickMessage, pickNudge } from './iterate-pick.js';
+import { chatMessage, pickContext, pickMessage, pickNudge } from './iterate-pick.js';
 import { reduce, type IterateEvent } from './iterate-reduce.js';
 
 const NOW = Date.UTC(2026, 0, 5, 2);
@@ -49,18 +49,17 @@ function busy(): Iteration {
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12);
 
 const STEPS = [
-  ...(['draft', 'nudge', 'page', 'beforeClear'] as const).map((kind) => ({ role: 'main' as const, kind })),
+  ...(['draft', 'nudge', 'page'] as const).map((kind) => ({ role: 'main' as const, kind })),
   ...(['opening', 'nudge', 'redo', 'conflict', 'broken'] as const).map((kind) => ({ role: 'worker' as const, kind })),
   ...(['opening', 'nudge'] as const).map((kind) => ({ role: 'reviewer' as const, kind })),
 ];
 
 /** Every message there is, as it is sent. Give a line its new value only with the change that is meant to. */
 const SENT: Record<string, string> = {
+  'en main chat': 'c7b9235a9aa9',
   'en main draft': '05188c2dec84',
-  'en main busy': 'c37d80e20503',
   'en main nudge': '4263ba4eaf38',
   'en main page': 'b63879e7b8d9',
-  'en main beforeClear': '6fba8d2cb675',
   'en pick nudge': 'c5d78789418d',
   'en pick opening': '25e9b528e704',
   'en worker opening': '4727d7da31ad',
@@ -70,11 +69,10 @@ const SENT: Record<string, string> = {
   'en worker broken': '9c966fea5050',
   'en reviewer opening': '2b0a703f7129',
   'en reviewer nudge': '2473ae9a50ac',
+  'zh-CN main chat': '912010a3064a',
   'zh-CN main draft': '6b44c3a744e3',
-  'zh-CN main busy': 'b130c98f11e5',
   'zh-CN main nudge': 'e2da0066c6a4',
   'zh-CN main page': '52f0f681a218',
-  'zh-CN main beforeClear': '1c93f23b4c27',
   'zh-CN pick nudge': 'd8b6c84d1bfd',
   'zh-CN pick opening': '71b271808b40',
   'zh-CN worker opening': '78b841af4157',
@@ -107,7 +105,7 @@ describe('the messages of the loop', () => {
       const all = pickContext(it, { locale, tz: 'UTC', facts: { now: NOW, free: false, paused: false, isDoc: () => false }, records: it.recent });
       now[`${locale} pick opening`] = hash(`${headerFor(it, { role: 'pick', kind: 'opening' }, locale)}\n${pickMessage(all)}`);
       now[`${locale} pick nudge`] = hash(`${headerFor(it, { role: 'pick', kind: 'nudge' }, locale)}\n${pickNudge({ took: ['a'], wrong: ['b'] }, locale, it)}`);
-      now[`${locale} main busy`] = hash(`${headerFor(it, { role: 'main', kind: 'busy' }, locale)}\n${chatOpening(all)}`);
+      now[`${locale} main chat`] = hash(chatMessage(all, { dir: CTX.mainDir, says: 'And now?' }));
     }
     expect(now).toEqual(SENT);
   });

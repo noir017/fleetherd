@@ -4,12 +4,10 @@ import {
   handInBlock,
   handInBlocks,
   listRefusal,
-  notYetText,
   pageBlock,
   pageRefusal,
   parseHandIn,
   refusalOf,
-  takenNow,
   tookListText,
   withoutNotes,
 } from './iterate-hand-in.js';
@@ -93,7 +91,7 @@ describe('a job that is handed in', () => {
 
 describe('a word that is no command', () => {
   it('is refused, whatever else it is the name of', () => {
-    for (const word of ['resume', 'constructor', 'toString', '__proto__', '']) {
+    for (const word of ['dance', 'constructor', 'toString', '__proto__', '']) {
       expect(error([word], 'x'), word).toContain(`not "${word.toLowerCase()}"`);
       expect(error(['verdict', word], 'x'), word).toContain(`not "${word.toLowerCase()}"`);
     }
@@ -545,19 +543,6 @@ describe('what the list refuses', () => {
       expect(no(hand, 'pick'), hand.kind).toBeUndefined();
     }
     for (const who of ['chat', 'pick'] as const) expect(no({ kind: 'ask', question: 'x', options: [] }, who)).toBeUndefined();
-  });
-});
-
-describe('what the loop does nothing with yet', () => {
-  it('is refused in one sentence that says so: in the main topic whatever changes the list, and nothing while jobs are picked', () => {
-    const lists = [taken(['decline', '7'], 'x'), taken(['add'], 'x')];
-    for (const hand of [taken(['next'], JOB), taken(['next', '12'], `${JOB}\ntouches: src/a.ts`), taken(['none'], 'x'), taken(['ask'], 'x?'), ...lists]) expect(takenNow(hand, 'pick'), hand.kind).toBe(true);
-    expect([takenNow(taken(['ask'], 'x?'), 'main'), takenNow(taken(['verdict', 'pass'], 'fine\nNotes: the title'), 'reviewer'), takenNow(taken(['unneeded'], 'x'), 'worker')]).toEqual([true, true, true]);
-    for (const hand of [...lists, taken(['move', '1', 'first']), taken(['pause'])]) {
-      expect(takenNow(hand, 'main'), hand.kind).toBe(false);
-      expect(notYetText(hand, 'en')).toBe(`\`iterate ${hand.kind}\` cannot be used yet; nothing was changed`);
-      expect(notYetText(hand, 'zh-CN')).toBe(`\`iterate ${hand.kind}\` 现在还不能用，什么都没改`);
-    }
   });
 });
 

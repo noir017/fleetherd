@@ -31,6 +31,15 @@ export interface PersonWords {
   turn?: number;
 }
 
+/** What goes to the agent in place of a person's own words, with them at its end, and what is told to whoever wrote the rest. */
+export interface Introduction {
+  prompt: string;
+  /** The agent has it; may be said more than once. */
+  went(): void;
+  /** It turned out not to. */
+  lost(): void;
+}
+
 export function attachmentNames(batch: readonly InboundMessage[]): string[] {
   const names: string[] = [];
   for (const m of batch) {

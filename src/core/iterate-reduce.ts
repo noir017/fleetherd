@@ -16,6 +16,7 @@ import {
   waitingItems,
   type Desk,
   type EvidenceFile,
+  type HandIn,
   type TakenHandIn,
   type IterateAsk,
   type IterateEntry,
@@ -40,7 +41,7 @@ import {
   type ShelfState,
 } from './iterate.js';
 import { toPick } from './iterate-due.js';
-import { addEntry, addNotes, crossEntry, log, moveEntry, type Draft as ListDraft } from './iterate-entries.js';
+import { addEntry, addNotes, crossEntry, log, moveEntry, ruleOut, type Draft as ListDraft } from './iterate-entries.js';
 import { byAgent } from './iterate-list.js';
 import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from './iterate-picking.js';
 import { clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
@@ -80,8 +81,8 @@ export type IterateEvent =
   | { type: 'end' }
   /** Do not wait any longer. */
   | { type: 'go' }
-  /** Clear the main agent's talk with the person: after a last update of its page, or at once (`/clear` already did it). */
-  | { type: 'clear'; atOnce: boolean }
+  /** The person clears the main agent's talk with them, or has a draft begun again; `done`: with `/clear`, which did it already. Answer: `renewed`. */
+  | { type: 'clear'; done?: true }
   | { type: 'skip'; reason?: string }
   | { type: 'accept'; n: number }
   | { type: 'refuse'; n: number; reason: string }
@@ -105,8 +106,7 @@ export type IterateEvent =
       end: TurnEndFact;
       /** When it ended, which is a little before it is reported here. */
       at?: number;
-      /** main, pick: the share of the context in use, and the page when that could be read. */
-      context?: number;
+      /** main, pick: the page, when that could be read. */
       page?: { text: string; changed: boolean };
       /** worker and reviewer: where the worker's copy stands. Absent when it could not be read. */
       head?: string;
@@ -128,13 +128,15 @@ export type IterateEvent =
   | { type: 'opened'; topics: Partial<Record<Desk, ConversationAddress>>; n?: number }
   /** Topics of jobs that are over are off the list. */
   | { type: 'cleared'; topics: readonly ConversationAddress[] }
-  /** The conversation at that desk was cleared, and its message goes out next. */
+  /** The conversation at that desk was cleared, and its message goes out next; in the main topic the person's next one, whenever that is. */
   | { type: 'renewed'; role: Desk }
+  /** What the person said in the main topic is with its agent, and before it how things stand; `lost`: it turned out not to be. */
+  | { type: 'briefed'; lost?: true }
   /** A turn of one of its agents is over; `n` is the job whose topic it was in, or the picking. It may come after that has ended, from the turn that was stopped for it. */
   | { type: 'used'; role: Desk; n?: number; used: TurnUsage }
   /** The conversation of an agent that owes an answer was cleared by hand: it no longer knows what it was told. */
   | { type: 'forgot'; role: Exclude<Desk, 'main'> }
-  | { type: 'sent'; gen: number; at?: number; clear?: true }
+  | { type: 'sent'; gen: number; at?: number }
   /** Have jobs picked. */
   | { type: 'pick' }
   /** Job `n` is taken up, on a line that is free. */
@@ -143,7 +145,7 @@ export type IterateEvent =
   /** Job `n` is being put on the latest commit: the one on hand, or without a `gen` one the person took. */
   | { type: 'merging'; n: number; gen?: number }
   | { type: 'merged'; n: number; gen?: number; result: MergeResult }
-  | { type: 'trouble'; gen: number; note: string; limit?: boolean; clear?: true }
+  | { type: 'trouble'; gen: number; note: string; limit?: boolean }
   | { type: 'problem'; why: 'foreign' | 'agent' | 'topic'; note?: string }
   | { type: 'main'; sha: string }
   /** The page of what was found out was changed, and not by the main agent. */
@@ -203,7 +205,6 @@ const ON: Handlers = {
     endPicking(d, 'skipped');
     d.it.status = 'ended';
     delete d.it.pause;
-    delete d.it.clear;
     nothingAsked(d.it);
     waitNoMore(d.it);
   },
@@ -214,9 +215,10 @@ const ON: Handlers = {
     if (!d.it.pick && toPick(d.it)) openPicking(d);
   },
   clear: (d, ev) => {
-    if (ev.atOnce) delete d.it.talk;
-    if (d.it.status === 'draft') d.it.turn = turnFor('main', 'draft');
-    else if (d.it.status !== 'ended') d.it.clear = { state: ev.atOnce ? 'open' : 'page', sent: false };
+    const drafts = d.it.status === 'draft';
+    if (ev.done || !drafts) delete d.it.talk;
+    if (drafts) d.it.turn = turnFor('main', 'draft');
+    else d.it.chat = 'clear';
   },
   skip: (d, ev) => {
     const item = jobOf(d.it);
@@ -310,11 +312,6 @@ const ON: Handlers = {
     if (!d.it.gone?.length) delete d.it.gone;
   },
   sent: (d, ev) => {
-    // The clearing runs beside a job, whose own steps move `gen`.
-    if (ev.clear) {
-      if (d.it.clear) d.it.clear.sent = true;
-      return;
-    }
     const owed = owedAt(d.it, ev.gen);
     if (!owed?.turn) return;
     const at = ev.at ?? d.now;
@@ -324,7 +321,17 @@ const ON: Handlers = {
   },
   renewed: (d, ev) => {
     d.it.fresh = [...(d.it.fresh ?? []).filter((r) => r !== ev.role), ev.role];
-    if (ev.role === 'main') d.it.mainSince = d.now;
+    if (ev.role !== 'main') return;
+    d.it.mainSince = d.now;
+    if (d.it.status === 'draft') return;
+    // What it had seen of the page is gone.
+    d.it.pageSeen = { ...d.it.pageSeen, main: '' };
+    // Not when their words got there in the middle of it: those went with how things stand already.
+    if (d.it.chat === 'clear') d.it.chat = 'brief';
+  },
+  briefed: (d, ev) => {
+    if (ev.lost) d.it.chat ??= 'brief';
+    else delete d.it.chat;
   },
   used,
   forgot: (d, ev) => {
@@ -364,7 +371,6 @@ const ON: Handlers = {
     d.it.mainSha = ev.result.sha;
   },
   trouble: (d, ev) => {
-    if (ev.clear) return void delete d.it.clear;
     const owed = owedAt(d.it, ev.gen);
     if (owed) troubled(d, owed, ev.note, ev.limit === true);
   },
@@ -508,9 +514,14 @@ function takeHandIn(d: Draft, hand: TakenHandIn, from: MainDesk, evidence: Evide
   switch (hand.kind) {
     case 'next':
     case 'none':
+      return takePicked(d, hand);
     case 'decline':
     case 'add':
-      return takePicked(d, hand);
+      return from === 'pick' ? takePicked(d, hand) : takeTalked(d, hand);
+    case 'move':
+      return void moveEntry(d, hand.n, hand.to);
+    case 'pause':
+      return it.status === 'running' ? pause(d, 'main', hand.why && clip(hand.why, ITERATE.noteChars)) : undefined;
     case 'unneeded':
       return unneeded(d, hand.why);
     case 'ask':
@@ -529,7 +540,14 @@ function takeHandIn(d: Draft, hand: TakenHandIn, from: MainDesk, evidence: Evide
   }
 }
 
-function asks(d: Draft, hand: Extract<TakenHandIn, { kind: 'ask' }>, from: MainDesk): void {
+/** From the topic where the main agent talks with the person: no picking has it, and what comes of it is on the list at once. */
+function takeTalked(d: Draft, hand: Extract<HandIn, { kind: 'decline' | 'add' }>): void {
+  if (hand.kind === 'add') addEntry(d, { source: 'main', ...(hand.job ? { job: hand.job } : { words: hand.text ?? '' }) });
+  else if (hand.n === undefined) ruleOut(d, hand);
+  else crossEntry(d, hand.n, hand.why);
+}
+
+function asks(d: Draft, hand: Extract<HandIn, { kind: 'ask' }>, from: MainDesk): void {
   const { it, now } = d;
   // A page the person has already worked on is theirs to replace.
   const drafted = it.status === 'draft' && hand.direction !== undefined && (!it.direction.text || it.direction.by === 'main');
@@ -581,13 +599,11 @@ function ended(d: Draft, ev: Ended): void {
   if (ev.page) pageLeft(d, ev.page, ev.role === 'pick' ? 'pick' : 'main');
   if (ev.role === 'main') heard(d, ev);
   if (it.status === 'ended') return;
-  if (ev.role === 'main' && it.clear?.sent) return clearedEnded(d, ev);
   const owed = owedOf(it, ev.role);
   const turn = turnOf(it, ev.role);
   const mine = turn?.sent === true;
   if (mine && owed && brokeOff(d, ev, owed, turn)) return;
   if (it.status === 'draft') return mine ? draftEnded(d, ev, turn) : undefined;
-  if (ev.role === 'main') return crowded(d, ev);
   if (ev.role === 'pick') pickEnded(d, ev, turn);
   else if (mine) jobEnded(d, ev, turn);
 }
@@ -657,15 +673,6 @@ export function handedIn(it: Iteration, desk: Desk): boolean {
   return item?.verdict !== undefined && item.verdict.commit === item.commit;
 }
 
-function clearedEnded(d: Draft, ev: Ended): void {
-  const clear = d.it.clear;
-  delete d.it.clear;
-  if (clear?.state !== 'page') return;
-  // Cleared now, what it wrote would be gone with the conversation.
-  if (ev.unsaved && !clear.note) d.it.clear = { state: 'page', sent: false, note: ev.unsaved };
-  else d.it.clear = { state: 'open', sent: false };
-}
-
 /** Somebody stopped the turn: the loop does not start it again behind their back. */
 function stopped(d: Draft, owed: Owed, turn: IterateTurn): void {
   moved(d, owed);
@@ -688,11 +695,6 @@ function draftEnded(d: Draft, ev: Ended, turn: IterateTurn): void {
   } else if (spent) giveUp(d, d.it, ev.reply?.trim() || 'nothing was handed in');
   // What was not taken from its reply, for the reminder to quote.
   else remind(d, d.it, turn, 'result', { note: joined([ev.unsaved ?? '', ev.refused ?? '']) });
-}
-
-/** The main agent's talk with the person is cleared before it gets too long to go on with. */
-function crowded(d: Draft, ev: Ended): void {
-  if ((ev.context ?? 0) >= ITERATE.contextShare && !d.it.clear) d.it.clear = { state: 'page', sent: false };
 }
 
 /**
@@ -875,6 +877,8 @@ function mainOpened(d: Draft, main: ConversationAddress): void {
   // What was said in the topic before it is not in this one, nor are the cards of jobs that are over.
   delete it.answered;
   delete it.over;
+  // Nobody was put in this one yet, and whoever is knows nothing.
+  if (it.status !== 'draft') it.chat = 'clear';
   for (const item of it.entries) leaveJob(d, item);
   if (it.pick?.topic) {
     leavePicking(d, it.pick.topic, it.round.n);

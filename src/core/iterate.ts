@@ -54,12 +54,8 @@ export const ITERATE = {
   fruitlessMs: [0, 10 * MINUTE, 30 * MINUTE, 60 * MINUTE, 2 * 60 * MINUTE],
   /** After the first, the second and every later picking in a row that queued nothing. */
   noneMs: [30 * MINUTE, 2 * 60 * MINUTE, 6 * 60 * MINUTE],
-  /** How long the person has to be quiet in the main topic before jobs are picked: what they say next may be what is wanted. */
-  quietMs: 30 * MINUTE,
-  /** How long they have to be quiet before it is reminded of a result. */
+  /** While the direction is drafted: how long the person has to be quiet before the main agent is reminded of it. */
   nudgeQuietMs: 5 * MINUTE,
-  /** The share of the context in use at which the main agent is cleared early. */
-  contextShare: 0.6,
   openAsks: 3,
   records: 20,
   /** Records the state has: those of pickings are among them, and the main topic's daily card is made from these. */
@@ -399,7 +395,8 @@ export interface IterateLine extends Owed {
 }
 
 export type IterateStatus = 'draft' | 'running' | 'paused' | 'ended';
-export type PauseWhy = 'person' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic';
+/** `main`: the main agent, from the topic where it talks with the person. */
+export type PauseWhy = 'person' | 'main' | 'stopped' | 'shelf' | 'errors' | 'fruitless' | 'foreign' | 'agent' | 'topic';
 
 export interface IteratePage {
   text: string;
@@ -452,8 +449,12 @@ export interface Iteration extends Owed {
   rest?: { until: number; why: 'none' | 'trouble'; at: number };
   /** Nor is one begun that an agent put on the list: the last ones came to nothing. */
   slow?: { until: number; at: number };
-  /** The main agent's conversation with the person is being cleared. */
-  clear?: { state: 'page' | 'open'; sent: boolean; note?: string };
+  /**
+   * Of the talk with the person in the main topic, once that is what the topic is for. `clear`: they cleared it, and
+   * that is still to be done. `brief`: its agent has not been told how things stand, so their next words there go
+   * with that (`chatMessage`).
+   */
+  chat?: 'clear' | 'brief';
   /** When that conversation last began anew. */
   mainSince?: number;
   /** The latest records, without what makes them long and without those of what was never begun. */
@@ -645,7 +646,5 @@ export type HandIn =
   /** The worker found nothing to change. */
   | { kind: 'unneeded'; why: string };
 
-/** What the loop does something with. The rest is read and answered that it cannot be used yet (`takenNow`). */
-export type TakenHandIn =
-  | Extract<HandIn, { kind: 'next' | 'ask' | 'none' | 'decline' | 'add' | 'unneeded' }>
-  | (Omit<Extract<HandIn, { kind: 'verdict' }>, 'notes'> & { notes?: string[] });
+/** As the state takes it. The notes of a verdict stand in its reason too. */
+export type TakenHandIn = Exclude<HandIn, { kind: 'verdict' }> | (Omit<Extract<HandIn, { kind: 'verdict' }>, 'notes'> & { notes?: string[] });

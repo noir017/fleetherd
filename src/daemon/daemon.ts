@@ -385,6 +385,7 @@ export class Daemon {
         this.iterates?.changed(id);
       },
       onContextCleared: (id: ConversationId) => this.iterates?.contextCleared(id) ?? false,
+      introduce: (id: ConversationId, says: string) => this.iterates?.introduce(id, says),
       onPersonWords: (
         id: ConversationId,
         words: Parameters<Delegation['personWrote']>[1]

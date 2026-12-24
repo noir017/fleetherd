@@ -23,15 +23,16 @@ import {
   type ResolvedRole,
   type Role,
   type RoleDefault,
+  type TurnKind,
 } from '../core/iterate.js';
 import { CANDIDATES } from '../core/iterate-entries.js';
-import { firstOf, landingOf, quotaHold, stepsOf, waitFacts, type Facts, type MessageKind, type Step, type Steps } from '../core/iterate-due.js';
-import { endsUnnamed, handInBlock, handInBlocks, listRefusal, notYetText, pageBlock, parseHandIn, refusalOf, takenNow, tookText } from '../core/iterate-hand-in.js';
+import { firstOf, landingOf, quotaHold, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
+import { endsUnnamed, handInBlock, handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, tookText } from '../core/iterate-hand-in.js';
 import { STOCK } from '../core/iterate-list.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
 import { landsItself } from '../core/iterate-merging.js';
 import { cardDue, cardText, headerFor, messageFor, sayText, type MessageContext } from '../core/iterate-messages.js';
-import { chatOpening, pickContext, pickMessage, pickNudge, shownPage } from '../core/iterate-pick.js';
+import { chatBrief, chatMessage, pickContext, pickMessage, pickNudge, shownPage, type PickContext } from '../core/iterate-pick.js';
 import { pickedAll, repeats } from '../core/iterate-picking.js';
 import { committed, handedIn, reduce, type IterateEvent, type MergeResult, type Say, type TurnEndFact } from '../core/iterate-reduce.js';
 import type { IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
@@ -46,7 +47,7 @@ import { pageResult, recordsResult, savePage, writePageResult } from './iterate-
 import type { IterateStore } from './iterate-store.js';
 import { IterateTopics, type Seat } from './iterate-topics.js';
 import { listResult, showResult } from './iterate-view.js';
-import type { PersonWords } from './turn-senders.js';
+import type { Introduction, PersonWords } from './turn-senders.js';
 import type { Workspace } from './workspace.js';
 
 /**
@@ -102,7 +103,6 @@ export type IterateRegistry = Pick<
   | 'quotaOf'
   | 'releaseScheduled'
   | 'renewTask'
-  | 'statusOf'
   | 'stopWithPending'
 >;
 
@@ -148,7 +148,7 @@ interface Blocks {
   /** A page was taken, or why it was not saved. */
   paged?: true;
   unsaved?: string;
-  /** Of a picking, which may hand in several things: what each that was taken was answered, and why the others were not. */
+  /** Of whoever may hand in several things at once: what each that was taken was answered, and why the others were not. */
   took?: string[];
   wrong?: string[];
 }
@@ -181,6 +181,8 @@ export class IterateService {
   /** The accepted job that did not get through, how often, and when it is tried again. */
   private readonly landTries = new Map<string, { n: number; fails: number; at: number }>();
   private readonly removing = new Set<string>();
+  /** Iterations whose main topic is just being cleared. */
+  private readonly clearing = new Set<string>();
   /** The conversation each desk last had, by iteration: what that knows of its agent's quota is all the next one has to go by. */
   private readonly lastRan = new Map<string, ConversationId>();
   /** Conversations to forget once they are no longer that. */
@@ -320,9 +322,81 @@ export class IterateService {
     if (!at) return false;
     this.seen.delete(key);
     if (!this.topics.sits(at, key)) return true;
-    this.dispatch(at.id, at.role === 'main' ? { type: 'clear', atOnce: true } : { type: 'forgot', role: at.role });
+    if (at.role === 'main') {
+      // As the page clears it, so that the next words go to the agent and the settings the role has now.
+      void this.clearChat(at.id, 'command').then((why) => {
+        const it = this.deps.store.get(at.id);
+        if (why && it) this.topics.post(it, why);
+      });
+    } else this.dispatch(at.id, { type: 'forgot', role: at.role });
     this.poke(at.id, SETTLE_MS);
     return true;
+  }
+
+  /**
+   * The person cleared the main agent's talk with them. No turn is run for it: what counts is on the list and the
+   * direction page, and goes with their next words (`introduce`). `by`: `/clear` has done it already, and told them;
+   * `loop`, that a gateway before this one did not get to. Answers why it is not cleared, or not with the role's settings.
+   */
+  async clearChat(id: string, by: 'page' | 'command' | 'loop'): Promise<string | undefined> {
+    const was = this.deps.store.get(id);
+    if (!was) return undefined;
+    const key = this.keyOf(was, 'main');
+    const who = this.resolve(was, 'main');
+    // Nobody could answer there.
+    if (!who.ok && by !== 'command' && was.status !== 'draft') return this.resolveText(who, was, 'main');
+    const it = this.dispatch(id, { type: 'clear', ...(by === 'command' ? { done: true } : {}) })!;
+    // A draft is begun again by the loop; and a topic nobody was put in yet is, with the first picking.
+    if (!key || it.status === 'draft' || it.mainSince === undefined) return undefined;
+    const tells = by === 'page' || (by === 'loop' && this.deps.registry.hasSession(key));
+    // With nothing going on there, a stop would only drop what an earlier one kept of the person's words.
+    if (by !== 'command' && (this.turning(key) || this.deps.registry.activityOf(key)?.retry)) this.stopTurn(key, 'its conversation is cleared');
+    const why = await this.beginAnew(it, who);
+    // Left as asked for: the next gateway process does it (`take`).
+    if (this.held) return undefined;
+    if (tells) this.topics.post(it, tIterate(localeOf(this.deps.config), 'say.cleared'));
+    return why;
+  }
+
+  /** The main topic with a new conversation; why it is without the role's settings, if it is. */
+  private async beginAnew(it: Iteration, who: ResolvedRole): Promise<string | undefined> {
+    this.clearing.add(it.id);
+    try {
+      if (!who.ok) throw new Error(this.resolveText(who, it, 'main'));
+      await this.renew(it, 'main', who.value);
+      return undefined;
+    } catch (e) {
+      if (this.held) return undefined;
+      console.warn(`[iterate] ${it.id}: the main agent's conversation was cleared without its settings: ${messageOf(e)}`);
+      this.dispatch(it.id, { type: 'renewed', role: 'main' });
+      return tIterate(localeOf(this.deps.config), 'err.cleared', { why: messageOf(e) });
+    } finally {
+      this.clearing.delete(it.id);
+    }
+  }
+
+  /**
+   * What goes before the person's words in the main topic, for its agent alone: how things stand, once after the
+   * conversation began anew. Undefined where nothing does. On record as told only when the agent has it, so that a
+   * gateway that goes away before that tells it again and one that goes away after that does not.
+   */
+  introduce(key: ConversationId, says: string): Introduction | undefined {
+    const at = this.topics.of(key);
+    const it = at?.role === 'main' && this.topics.sits(at, key) ? this.deps.store.get(at.id) : undefined;
+    if (!it?.chat || it.mainSince === undefined || it.status === 'draft') return undefined;
+    const { id } = it;
+    const all = this.contextFor(it);
+    const dir = this.cwdOf(it, 'main');
+    return {
+      prompt: chatMessage(all, { dir, says }),
+      went: () => {
+        if (!this.deps.store.get(id)?.chat) return;
+        this.dispatch(id, { type: 'briefed' });
+        const text = `${tIterate(all.locale, 'header.brief')}\n\n${chatBrief(all, dir)}`;
+        this.topics.post(it, text, it.topics.main, { kind: 'dispatch' });
+      },
+      lost: () => void this.dispatch(id, { type: 'briefed', lost: true }),
+    };
   }
 
   // ── state ──
@@ -580,11 +654,8 @@ export class IterateService {
   private due(it: Iteration, desk: Desk): boolean {
     const turn = turnOf(it, desk);
     const asked = turn?.sent === true;
-    if (desk === 'main') {
-      // Over, it still answers the person.
-      if (it.talk !== undefined || it.status === 'ended') return it.talk !== undefined;
-      return it.clear?.sent === true || asked;
-    }
+    // Over, it still answers the person.
+    if (desk === 'main') return it.talk !== undefined || (asked && it.status !== 'ended');
     // Handed in by a turn nobody asked for: something of its own woke it before it was reminded.
     return it.status !== 'ended' && (asked || (desk === 'pick' && it.pick?.took === 'now' && turn?.kind === 'nudge'));
   }
@@ -623,6 +694,7 @@ export class IterateService {
     }
     const why = refused ?? (seen.handed ? undefined : this.unnamedBlock(this.deps.store.get(it.id) ?? it, role, reply));
     const not = [unsaved, ...wrong, why].filter((w) => w !== undefined);
+    this.answerChat(it, role, took, not);
     this.dispatch(it.id, { type: 'ended', role, end, at: outcome?.at, reply, line, ...(role === 'pick' ? { took, wrong: not } : { refused: why, unsaved }), ...facts });
     return true;
   }
@@ -643,7 +715,7 @@ export class IterateService {
   private async factsOf(it: Iteration, role: Desk, key: ConversationId): Promise<Partial<EndedEvent> | undefined> {
     try {
       const job = jobOf(it);
-      const facts = role === 'main' || role === 'pick' ? await this.mainFacts(it, key) : job ? await this.copiesOf(it).work(job) : {};
+      const facts = role === 'main' || role === 'pick' ? await this.pageFacts(it) : job ? await this.copiesOf(it).work(job) : {};
       this.unread.delete(key);
       return facts;
     } catch (e) {
@@ -684,7 +756,7 @@ export class IterateService {
     const out: Blocks = page && writes && !seen.paged && (page.closed || !broke) ? await this.takePage(it.id, page.body, writes) : {};
     // Kept with what was seen of this turn: its end can be looked at more than once.
     if (out.paged) seen.paged = true;
-    if (desk === 'pick') return { ...out, ...(await this.takeAll(it, rest, broke)) };
+    if (desk === 'pick' || (desk === 'main' && it.status !== 'draft')) return { ...out, ...(await this.takeAll(it, desk, rest, broke)) };
     return seen.handed ? out : { ...out, refused: await this.takeBlock(it, desk, rest, broke) };
   }
 
@@ -695,18 +767,31 @@ export class IterateService {
     return { unsaved: saved.why };
   }
 
-  /** Every hand-in there is in a picking's reply. */
-  private async takeAll(it: Iteration, reply: string, broke: boolean): Promise<Pick<Blocks, 'took' | 'wrong'>> {
-    const { hands, wrong } = handInBlocks(reply, localeOf(this.deps.config), broke);
+  /** Every hand-in there is in a picking's reply, and in one to the person those at its very end: further up it shows them something. */
+  private async takeAll(it: Iteration, desk: 'main' | 'pick', reply: string, broke: boolean): Promise<Pick<Blocks, 'took' | 'wrong'>> {
+    const chat = desk === 'main';
+    const { hands, wrong, last } = handInBlocks(reply, localeOf(this.deps.config), broke, chat);
+    if (chat && !last) return {};
     const took: string[] = [];
     const not = [...wrong];
     for (const hand of hands) {
-      if (repeats(this.deps.store.get(it.id) ?? it, hand, this.deps.store.records(it.id))) continue;
-      const r = await this.accept(it, 'pick', hand).catch((e: unknown) => ({ refused: messageOf(e) }));
-      if (r.refused === undefined) took.push(r.text);
-      else not.push(r.refused);
+      if (repeats(this.deps.store.get(it.id) ?? it, hand, this.deps.store.records(it.id), !chat)) continue;
+      const r = await this.accept(it, desk, hand).catch((e: unknown) => ({ refused: messageOf(e) }));
+      if (r.refused !== undefined) not.push(r.refused);
+      // The person has the question already, and hears of the pause.
+      else if (!chat || (hand.kind !== 'ask' && hand.kind !== 'pause')) took.push(r.text);
     }
     return { ...(took.length ? { took } : {}), ...(not.length ? { wrong: not } : {}) };
+  }
+
+  /** What came of the blocks a reply to the person ended with, for them to read: the main agent is asked nothing there. */
+  private answerChat(it: Iteration, desk: Desk, took: readonly string[] | undefined, wrong: readonly string[]): void {
+    if (desk !== 'main' || it.status === 'draft') return;
+    const locale = localeOf(this.deps.config);
+    const list = (key: 'say.took' | 'say.notTaken', items: readonly string[]): string[] =>
+      items.length ? [tIterate(locale, key, { list: items.map((text) => `- ${text.replace(/\n/g, '\n  ')}`).join('\n') })] : [];
+    const text = [...list('say.took', took ?? []), ...list('say.notTaken', wrong)].join('\n\n');
+    if (text) this.topics.post(it, text);
   }
 
   /** The hand-in a reply ended with, or why it was not taken. Half a block is none when the turn broke off. */
@@ -723,21 +808,17 @@ export class IterateService {
 
   /** What to tell an agent that owes a hand-in and ended with a block nobody can name; without it the reminder brings the same again. */
   private unnamedBlock(it: Iteration, role: Desk, reply: string | undefined): string | undefined {
-    if (!reply || role === 'worker' || handedIn(it, role) || !endsUnnamed(pageBlock(reply).rest)) return undefined;
-    const example = role === 'reviewer' ? 'verdict pass' : it.status === 'draft' ? 'ask' : 'next';
+    // Talking with the person it owes nothing, and shows them code like anybody.
+    if (!reply || role === 'worker' || (role === 'main' && it.status !== 'draft') || handedIn(it, role) || !endsUnnamed(pageBlock(reply).rest)) return undefined;
+    const example = role === 'reviewer' ? 'verdict pass' : role === 'main' ? 'ask' : 'next';
     return tIterate(localeOf(this.deps.config), 'refuse.unnamed', { example });
   }
 
-  private async mainFacts(it: Iteration, key: ConversationId): Promise<Pick<EndedEvent, 'context' | 'page'>> {
-    const ctx = this.deps.registry.statusOf(key)?.context;
-    const size = ctx ? (ctx.compactAt ?? ctx.size) : 0;
+  private async pageFacts(it: Iteration): Promise<Pick<EndedEvent, 'page'>> {
     const { text, version } = await this.copiesOf(it).statusPage();
     // As it was last seen by now: the person may have saved it from the page meanwhile.
     const before = this.deps.store.get(it.id)?.page?.text ?? '';
-    return {
-      ...(ctx && size > 0 ? { context: ctx.used / size } : {}),
-      ...('missing' in version ? {} : { page: { text, changed: text !== before } }),
-    };
+    return 'missing' in version ? {} : { page: { text, changed: text !== before } };
   }
 
   // ── handing in ──
@@ -755,10 +836,9 @@ export class IterateService {
     if (was && (still?.n !== was.n || still.checks !== was.checks)) return { refused: tIterate(locale, item ? 'refuse.noVerdictDue' : 'refuse.noJobDue') };
     const refused = refusalOf(now, desk, hand, { evidence: proof.files.length, evidenceDir, locale, commits }) ?? this.refusedByList(now, desk, hand);
     if (refused) return { refused };
-    if (!takenNow(hand, desk)) return { refused: notYetText(hand, locale) };
     const after = this.dispatch(it.id, { type: 'handIn', hand: withJob(hand, item, locale), from: desk === 'main' ? 'main' : 'pick', evidence: proof.files }) ?? now;
     // It is on its way at once, whatever else this turn is still for.
-    if (desk === 'pick') this.poke(it.id);
+    if (desk === 'pick' || desk === 'main') this.poke(it.id);
     return { text: this.tookText(after, hand, still?.n, proof.left) };
   }
 
@@ -890,7 +970,10 @@ export class IterateService {
       this.dispatch(it.id, step.do === 'pick' ? { type: 'pick' } : { type: 'begin', n: step.n });
       return true;
     }
-    const clear = step.do === 'send' && step.clear === true;
+    if (step.do === 'clear') {
+      if (!this.clearing.has(it.id)) await this.clearChat(it.id, 'loop');
+      return this.deps.store.get(it.id)?.chat !== 'clear';
+    }
     try {
       if (step.do === 'send') await this.send(it, step);
       else await this.inCopies(it.id, step.gen, (signal) => (step.do === 'prepare' ? this.prepare(it, step.gen, signal) : this.merge(it, step.gen, signal)));
@@ -902,7 +985,7 @@ export class IterateService {
       if (this.offline(it)) return false;
       const note = messageOf(e);
       console.warn(`[iterate] ${it.id}: ${step.do} did not go through: ${note}`);
-      this.dispatch(it.id, { type: 'trouble', gen: step.gen, note, ...(clear ? { clear: true } : {}) });
+      this.dispatch(it.id, { type: 'trouble', gen: step.gen, note });
       return true;
     }
   }
@@ -1153,7 +1236,7 @@ export class IterateService {
     }
     const opens = step.kind === 'opening' || step.kind === 'draft';
     const go = async (signal?: AbortSignal): Promise<void> => {
-      if (signal && opens) await copies.showMain(await this.sync(was.id), was.settings.setup, signal);
+      if (signal && opens) await this.showMain(was, copies, signal);
       if (opens || lane.fresh) await copies.writePage('direction.md', was.direction.text);
       if (step.role === 'pick') await this.seatMain(was.id, lane.who);
       const oldPage = step.role === 'pick' && was.oldPage && (opens || lane.fresh) ? await this.oldPage(was) : undefined;
@@ -1163,12 +1246,19 @@ export class IterateService {
     return opens || step.role === 'pick' ? this.inCopies(was.id, step.gen, go) : go();
   }
 
+  /** The copy that is read, at the project's latest commit; as it is while the main agent reads it for the person, who may talk with it for long. */
+  private async showMain(it: Iteration, copies: IterateCopies, signal: AbortSignal): Promise<void> {
+    const main = await this.sync(it.id);
+    if (it.mainSince !== undefined && this.busy(this.deps.store.get(it.id) ?? it, 'main')) console.log(`[iterate] ${it.id}: jobs are picked from ${copies.dir('main')} as it is, the main agent is at work in it`);
+    else await copies.showMain(main, it.settings.setup, signal);
+  }
+
   /** Nobody asks anything in the main topic once the direction is there; what the person writes there is still for the main agent, in the project. */
   private async seatMain(id: string, who: Lane['who']): Promise<void> {
     if (this.deps.store.get(id)?.mainSince !== undefined) return;
-    const it = await this.topics.open(this.deps.store.get(id)!, 'main');
+    await this.topics.open(this.deps.store.get(id)!, 'main');
     this.mainIdle(id);
-    await this.renew(it, 'main', who);
+    await this.renew(this.dispatch(id, { type: 'clear' })!, 'main', who);
   }
 
   /** The conversation at a desk begins anew, with that desk's settings and in its copy. */
@@ -1221,29 +1311,31 @@ export class IterateService {
   private stillDue(id: string, step: SendStep): Iteration {
     const it = this.deps.store.get(id);
     const active = it?.status === 'running' || it?.status === 'draft';
-    const due = step.clear ? it?.clear?.sent === false : it && owedAt(it, step.gen)?.turn?.sent === false;
+    const due = it && owedAt(it, step.gen)?.turn?.sent === false;
     if (!it || !active || !due || this.held) throw new CalledOff();
     return it;
   }
 
   /** The text for a step, after everything else the agent needs in a conversation that knows nothing, where it stands (`cwd`) above all. */
   private compose(it: Iteration, step: SendStep, fresh: boolean, context: MessageContext, cwd: string, oldPage?: string): string {
-    const first: MessageKind = it.status === 'draft' ? 'draft' : step.role === 'main' ? 'busy' : 'opening';
-    const kinds: MessageKind[] = fresh && !step.fresh ? [first, step.kind] : [step.kind];
+    const first: TurnKind = it.status === 'draft' ? 'draft' : 'opening';
+    const kinds: TurnKind[] = fresh && !step.fresh ? [first, step.kind] : [step.kind];
     const here = fresh ? `${tIterate(context.locale, 'opening.here', { dir: cwd })}\n\n` : '';
     return here + kinds.map((kind) => this.textOf(it, step.role, kind, context, oldPage)).join('\n\n---\n\n');
   }
 
-  private textOf(it: Iteration, desk: Desk, kind: MessageKind, context: MessageContext, oldPage?: string): string {
-    if (desk !== 'pick' && kind !== 'busy') return messageFor(it, { role: desk, kind }, context);
-    if (kind === 'nudge') return pickNudge(turnOf(it, 'pick') ?? {}, context.locale, it);
-    const all = pickContext(it, { ...this.listOptions(it), records: this.deps.store.records(it.id), ...(oldPage !== undefined ? { oldPage } : {}) });
-    return desk === 'pick' ? pickMessage(all) : chatOpening(all);
+  private textOf(it: Iteration, desk: Desk, kind: TurnKind, context: MessageContext, oldPage?: string): string {
+    if (desk !== 'pick') return messageFor(it, { role: desk, kind }, context);
+    return kind === 'nudge' ? pickNudge(turnOf(it, 'pick') ?? {}, context.locale, it) : pickMessage(this.contextFor(it, oldPage));
+  }
+
+  private contextFor(it: Iteration, oldPage?: string): PickContext {
+    return pickContext(it, { ...this.listOptions(it), records: this.deps.store.records(it.id), ...(oldPage !== undefined ? { oldPage } : {}) });
   }
 
   /** What a message to the main agent shows of its page, in so far as it does so whole, is what it may write over next. */
   private showed(it: Iteration, { role, kind }: SendStep, oldPage: string | undefined): void {
-    if ((role !== 'main' && role !== 'pick') || kind === 'busy') return;
+    if (role !== 'main' && role !== 'pick') return;
     const page = it.page?.text ?? '';
     const all = role === 'pick' && kind !== 'nudge' ? shownPage({ page, ...(oldPage !== undefined ? { oldPage } : {}) }) : kind === 'draft' ? shownPage({ page }) : page;
     if (all !== undefined && all !== this.deps.store.get(it.id)?.pageSeen?.[role]) this.dispatch(it.id, { type: 'saw', text: all, by: role });
@@ -1274,12 +1366,12 @@ export class IterateService {
     if (ran && this.kept.has(ran)) this.forgetConversation(ran);
     await this.deps.registry.handTo(key, it.platform, address, text, headerFor(it, step, locale));
     const now = this.deps.store.get(id);
-    if (!now || !(step.clear ? now.clear : this.isDue(id, step.gen))) {
+    if (!now || !this.isDue(id, step.gen)) {
       // Called off while it was on its way.
       this.stopTurn(key, 'the iteration moved on');
       return;
     }
-    this.dispatch(id, { type: 'sent', gen: step.gen, at, ...(step.clear ? { clear: true } : {}) });
+    this.dispatch(id, { type: 'sent', gen: step.gen, at });
   }
 
   // ── topics ──

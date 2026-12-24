@@ -158,10 +158,21 @@ keeps it that narrow:
 - The list of jobs is the one thing both write (decided with the operator on 2026-12-24). In the topic where the
   person talks to it the main agent may add a job, put them in order, cross one off and pause
   (`iterate add | move | decline | pause`); where it picks, only add and cross off (`core/iterate-list.ts`
-  `mayDo`). It crosses off what an agent added and nothing else: what the person wrote, a routine of theirs or
+  `mayDo`, asked in `core/iterate-hand-in.ts` `listRefusal`, for a command and for a block at the end of a reply
+  alike). It crosses off what an agent added and nothing else: what the person wrote, a routine of theirs or
   what a scheduled task brought is theirs to take away. The small things a check names go on the list as
   candidates, which nobody works on until one is picked and written out. Nothing is moved or crossed off once it is begun. A pause
-  only stops what they started, so there is no command that goes on again.
+  only stops what they started, so there is no command that goes on again. Starting, going on, taking a job or
+  turning it down, the settings, clearing, ending and deleting are refused by name (`refuse.persons`): the agent is told
+  that the person does that on the page, or it would look for another way. What a reply only shows
+  is not done: its blocks count where nothing follows them, and each has to name its command. What was not taken is
+  said to the person in the topic, never to the agent.
+- The main topic is the person's talk with the main agent. Once the iteration has started the gateway runs no turn in it,
+  and only the person clears it, on the page or with `/clear` (`IterateService.clearChat`): not the loop, not the length
+  of the talk, no command. Their next words then go to the agent with the list, the direction and what they said lately
+  before them, under a label, once (`IterateService.introduce`; decided with the operator on 2026-12-24). The
+  text is the gateway's and what it quotes the person's or on the list already; the topic shows all of it, and the
+  library has their words alone. Nothing goes before what anybody else sends there.
 - `Delegation.startsAtOnce` answers no for a conversation of an iteration and for every one under it, so
   a sub-agent proposed there waits on the card at every tier of `delegation.confirm`. A `sessions send`
   from one waits for the person too: it starts work in another agent's session.

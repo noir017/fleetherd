@@ -7,7 +7,8 @@ import { ITERATE, STATE_VERSION, type HandIn, type IterateEntry, type IterateIte
  * The state as versions 1 and 2 have it, and what becomes of it. There the loop did one thing at a time: the main
  * agent picked one job in its only topic, was told how it came out and wrote its page, and began again. A job
  * goes on from where it is. Nothing of the main agent's part does: what it had handed in is on the list, and
- * whatever else it was at is done over by the first picking, in a topic of its own.
+ * whatever else it was at is done over by the first picking, in a topic of its own. A clearing of its conversation
+ * goes through without the page it was to write first, which has a copy as it is.
  */
 
 type OlderItem = IterateItem & Required<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify' | 'startedAt'>>;
@@ -19,8 +20,10 @@ export interface OlderTurn extends Omit<IterateTurn, 'role' | 'kind' | 'took' | 
 }
 
 export interface OlderIteration
-  extends Omit<Iteration, 'v' | 'topics' | 'pick' | 'gens' | 'lines' | 'entries' | 'turn' | 'round' | 'rest' | 'slow' | 'pageSeen' | 'oldPage' | 'mainSince' | 'gone' | 'fresh'> {
+  extends Omit<Iteration, 'v' | 'topics' | 'pick' | 'gens' | 'lines' | 'entries' | 'turn' | 'round' | 'rest' | 'slow' | 'pageSeen' | 'oldPage' | 'mainSince' | 'chat' | 'gone' | 'fresh'> {
   v: 1 | 2;
+  /** The main agent's conversation is being cleared: `page`, once it has brought its page up to date. */
+  clear?: { state: 'page' | 'open'; sent: boolean; note?: string };
   /** Before each job had topics of its own there were two for all of them, beside the main one. */
   topics: Partial<Record<Role, ConversationAddress>>;
   phase: Phase | 'wrap';
@@ -36,7 +39,7 @@ export interface OlderIteration
 }
 
 export function fromOlder(was: OlderIteration): Iteration {
-  const { v: _v, topics, phase, item, shelf, turn, fails, notBefore, gen, round, rest, told: _told, pageSeen, ...kept } = withOwnTopics(was);
+  const { v: _v, topics, phase, item, shelf, turn, fails, notBefore, gen, round, rest, told: _told, clear, pageSeen, ...kept } = withOwnTopics(was);
   // No gateway wrote a job without a phase of its own, or the reverse. Read all the same, either goes on from its start.
   const onLine = phase !== 'choose' && phase !== 'wrap' && phase !== 'rest';
   const owed: Owed = { gen, fails, ...(turn && turn.kind !== 'result' ? { turn: { ...turn, kind: turn.kind } } : {}), ...(notBefore !== undefined ? { notBefore } : {}) };
@@ -45,8 +48,8 @@ export function fromOlder(was: OlderIteration): Iteration {
     v: STATE_VERSION,
     gens: gen,
     topics: topics.main ? { main: topics.main } : {},
-    // Each round began with clearing the main agent's conversation.
-    ...(was.status === 'draft' ? owed : { gen: 0, fails: 0, mainSince: round.at }),
+    // Each round began with clearing the main agent's conversation, and told it to do what it no longer does there.
+    ...(was.status === 'draft' ? owed : { gen: 0, fails: 0, mainSince: round.at, chat: clear ? 'clear' : 'brief' }),
     round: { n: round.n, at: round.at, items: kept.items },
     lines: item ? [{ n: item.n, phase: onLine ? phase : 'prepare', ...owed }] : [],
     entries: [...shelf.map((i) => entryOf(i, 'waiting')), ...(item ? [entryOf(item, 'doing')] : [])],

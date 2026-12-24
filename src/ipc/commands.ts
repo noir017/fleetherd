@@ -309,11 +309,11 @@ export const HELP_TOPICS: HelpTopic[] = [
       'An iteration has three agents: the main one talks with the person in the main topic and picks jobs in a topic of their own, a second does a job, a third checks it. The gateway starts each turn with a message that says what is due and how to hand it in; that message is enough, and this page only repeats it.',
       '`next` takes four parts, each starting on a line of its own: `what:` to do, `evidence:` of the problem (something seen, not guessed), `done:` for what it looks like when it is right, `verify:` for how to check it. The agent doing the job is shown the first three; `verify:` goes to the one checking it. A fifth, `touches:`, may be left out: the files and directories it will change, one a line or by commas, from the project\'s root (`src/core/`). Two jobs that change the same place are not done at once. One job a command; for several, run it as often.',
       '`add` with a sentence puts it on the list to be written out the next time jobs are picked; with the four parts of `next` it is queued as it stands. `decline 12` crosses a job off, with the reason, before it is begun, and only one an agent added: what the person put there only they take away. Without a number its first line says what was looked at and the rest why it is not worth doing, so that nobody looks again.',
-      '`move 12 first`, `last` or `before 7` changes the order jobs are done in. `pause` lets what is under way be finished and begins nothing new; the reason may be left out.',
+      '`move 12 first`, `last` or `before 7` changes the order jobs are done in. `pause` lets what is under way be finished and begins nothing new; the reason may be left out. Both, and `add`, are for the main topic, where the main agent talks with the person; `next` and `none` are for where it picks.',
       '`ask` takes `question:` and, if there are any, `options:`, one a line. `direction:` last, with the whole new page after it, suggests a change to the direction; it takes effect once the person agrees. An answer reaches the main agent at the start of a later round, so pick something else meanwhile.',
       '`none` takes prose: where you looked, and why none of it is worth doing.',
       '`verdict` is about the commit under check. Put what you saw (a recording, screenshots, command output) into the evidence directory your message names first: a pass with that directory empty is refused. The reason is all the agent fixing it is shown on a redo. What stands under `Notes:`, one a line, goes on the list by itself as small things to be looked at; `none` is none.',
-      '`page` with a text replaces the whole status page, at most 4000 characters; only the main agent writes it. If it was changed since the main agent last saw it, by the person on the web UI say, nothing is saved and the answer holds the page as it is now: work the change in and send it again.',
+      '`page` with a text replaces the whole page of what was found out, at most 1500 characters; only the main agent writes it. If it was changed since the main agent last saw it, by the person on the web UI say, nothing is saved and the answer holds the page as it is now: work the change in and send it again.',
       '`records` prints one line per job, newest first, the latest 50 unless `--all` is given (which goes well with grep). `records 12` is everything about job #12: what was asked, word for word, how long each step took and every reason it was sent back for, how it ended, its commits, the evidence, what it used. `r3` stands for the third round, where that found nothing to do.',
       'The agents of an iteration leave the id out of `page`, `records` and `show`; any other conversation gives it, as in `records <id> 12`. The agent doing the job is not shown the direction, the status page or the records: what only its check goes by may be on them.',
       'The agent doing the job hands in by committing with git; the one command it has is `unneeded`, for when nothing needs changing, and that is refused once there is a commit. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, decline 12, verdict pass, page) on the first line in it, the same text under it, and a block for each when there are several.',
@@ -1297,12 +1297,20 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
     case 'jobs':
       return buildIterateJobs(args.slice(1));
     default:
+      if (ITERATE_PERSONS.test(action)) {
+        throw new Error(
+          `there is no \`iterate ${action}\`: only the person can set an iteration up, start it, make it go on, take a job or turn it down, change the settings or the direction, clear a conversation, end or delete it, on its web page. Tell them so`
+        );
+      }
       throw new Error(
         `unknown iterate action "${action}"; use next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> first|last|before <m> | pause [text] | unneeded <text> | verdict pass|redo|drop <text> | page [id | text] | records [id] [n] | jobs [id] [n] | list | show [id]. ` +
           'An iteration is set up, started and changed by the person, on the web UI'
       );
   }
 }
+
+/** What an agent may take for a command, and only the person can do (security invariant 6). As core/iterate-hand-in.ts has them, which no import reaches from here. */
+const ITERATE_PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction)$/;
 
 /** What an agent of an iteration hands in, or undefined for another action. */
 function buildHandIn(action: string, args: string[]): IpcAction | undefined {

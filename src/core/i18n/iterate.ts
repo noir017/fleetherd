@@ -50,8 +50,6 @@ const en = {
     'Also say in your reply which commands the project checks itself with (types, lint, tests), one per line, so the person can enter them.',
   'main.draftSaid': 'What the person said about it:\n{words}',
 
-  'main.pageBeforeClear':
-    'This conversation is about to be cleared. First bring the status page up to date (at most {max} characters): what you found out here and what the person asked for only survives if it is on that page. Then stop.',
   'main.pageHow':
     'The page is written whole; without the text, the command shows it:\n' +
     '```\n' +
@@ -226,9 +224,10 @@ const en = {
   'pick.nudge': 'Nothing has been handed in yet. Hand in next for what is to be written out or worth doing and decline for what is not, or none when there is neither.',
 
   // ── Before the first words of the person in a chat that was cleared ──
-  'chat.label': '↳ Iteration "{name}" · its list, its direction and what the person said lately, now that this conversation is a new one',
+  'chat.label': '↳ Iteration "{name}" · its list, its direction and what the person said lately, as they are now',
   'chat.now': '↳ What the person says now',
   'chat.list': 'The list: what is not over',
+  'chat.asks': 'Questions the person has not answered yet (what they say now may be the answer)',
   'chat.howTitle': 'What you can do here',
   'chat.how':
     'This is the iteration\'s main topic, where the person talks with you. The gateway sees to the jobs: they are picked in a conversation of their own, a second agent does each, a third checks it, and its card is posted here. There is nothing for you to push or to wait for. Change nothing in the project yourself, and hand out no sub-tasks.\n\n' +
@@ -248,7 +247,6 @@ const en = {
     '```\n' +
     'If you cannot run these commands, end your reply with a code block for each: the command\'s words, such as `iterate add`, on the first line in it, the text under them.',
 
-  'chat.nothing': 'The person cleared this conversation, or it had become too long. Nobody asks anything of you now: answer with one line and stop.',
 
   // ── The agent doing the job, once there is a list ──
   'work.rules': 'For every job (set by the person)',
@@ -348,13 +346,14 @@ const en = {
   'refuse.asksFull': '{count} questions already wait for the person; pick something that does not depend on them, or hand in none',
   'refuse.noVerdictDue': 'no check is running, so there is nothing to give a verdict on',
   'refuse.noEvidence': 'a pass needs evidence: put a recording, screenshots or command output into {evidenceDir}, then hand it in again',
-  'refuse.action': 'iterate takes next, ask, none, verdict or page, not "{word}"',
+  'refuse.action': 'iterate takes next, none, decline, ask, page, add, move, pause, unneeded or verdict, not "{word}"',
+  'refuse.persons': 'there is no `iterate {word}`: only the person can start the iteration, make it go on, take a job or turn it down, change the settings or the direction, clear this conversation, end or delete it, on the iteration\'s web page',
+  'refuse.paused': 'it is paused already; only the person can make it go on, on the web page',
   'refuse.verdictWord': 'the verdict is pass, redo or drop, not "{word}"',
   'refuse.empty': 'nothing was written; the text goes on stdin or as the last argument',
   'refuse.missing': 'missing: {fields}. Each part starts on a line of its own, as `{example}: …`',
   'refuse.tooLong': '{field} is {length} characters long; at most {max}',
 
-  'refuse.notYet': '{what} cannot be used yet; nothing was changed',
   'refuse.number': '"{word}" is no number of a job; `fleetherd iterate jobs` shows them',
   'refuse.move': 'say which job and where to: `iterate move 12 first`, `iterate move 12 last` or `iterate move 12 before 7`',
   'refuse.declineWhy': 'write what it is on the first line and why it is not to be done below; for a job on the list, give its number: `iterate decline 12`',
@@ -457,7 +456,7 @@ const en = {
 
   // ── What the person reads in the topic ──
   'header.draft': '**Iteration · drafting the direction**',
-  'header.busy': '**Iteration · picking up again**',
+  'header.brief': '**Iteration · sent to the main agent before what you just said**',
   'header.page': '**Iteration · status page**',
   'header.nudge': '**Iteration · reminder**',
   'header.work': '**Iteration · job #{n}**',
@@ -467,8 +466,12 @@ const en = {
   'say.draft': '**The direction is drafted**\n\nLeast sure of: {question}\n\nCorrect the draft on the iteration\'s page, then press Start. You can also answer here.',
   'say.direction': '**A suggested change of the direction**\n\n{question}\n\nRead it and decide on the iteration\'s page.',
   'say.paused': '**The iteration has paused**: {why}.{note}',
+  'say.took': '**Done, as the reply above says**\n{list}',
+  'say.notTaken': '**Not done of what the reply above says**\n{list}',
+  'say.cleared': '**This conversation is cleared.** What you say next goes to the main agent with the list, the direction and what you said lately.',
   'say.draftFailed': '**The direction could not be drafted**: {note}\n\nWrite it on the iteration\'s page yourself, or send `/clear` here to have it tried again.',
   'pause.person': 'you paused it',
+  'pause.main': 'the main agent paused it, in this topic',
   'pause.stopped': 'a turn was stopped',
   'pause.shelf': '{count} finished jobs wait for you; it goes on once there are fewer',
   'pause.errors': '{count} jobs in a row failed because of trouble on the machine or with an agent',
@@ -516,6 +519,7 @@ const en = {
   'err.entry.gone': 'job #{n} is not on the list any more',
   'err.entry.doing': 'job #{n} is being done already',
   'err.entry.waiting': 'job #{n} is done already',
+  'err.cleared': 'The conversation is cleared, but its settings could not be put on the new one: {why}',
   'err.reason': 'say why: the main agent goes by it',
 
   // ── A job's card in the main topic, and the answer in the topic of one that is finished ──
@@ -609,8 +613,6 @@ const zhCN: DictOf<typeof en> = {
     '另外在回复里列出这个项目自己的检查命令（类型、lint、测试），一行一个，方便人填进去。',
   'main.draftSaid': '人对它说过的话：\n{words}',
 
-  'main.pageBeforeClear':
-    '这段对话马上要清空。先更新现状页（最多 {max} 字）：这里弄清楚的事、人提过的要求，写进去才留得下来。写完就结束。',
   'main.pageHow':
     '每次都写整页；不带内容运行，就是看这一页：\n' +
     '```\n' +
@@ -780,9 +782,10 @@ const zhCN: DictOf<typeof en> = {
   'pick.notTaken': '这些没有收。照着说的改好，只把这几样再交一次：',
   'pick.nudge': '这次还什么都没交。要补全的、值得做的交 next，不该做的交 decline，两样都没有就交 none。',
 
-  'chat.label': '↳ 迭代「{name}」· 这段对话是新开的，附上现在的清单、方向和人最近说的话',
+  'chat.label': '↳ 迭代「{name}」· 现在的清单、方向和人最近说的话',
   'chat.now': '↳ 人现在说的',
   'chat.list': '清单：还没结束的',
+  'chat.asks': '人还没回答的问题（现在说的可能就是回答）',
   'chat.howTitle': '你在这里能做什么',
   'chat.how':
     '这里是迭代的主话题，人在这里跟你说话。活归网关管：另开一个对话挑活，每件由第二个 agent 干、第三个 agent 验，卡片会贴在这里。你不用催，也不用等。你自己不改项目，也不派别的子任务。跟人说话用中文。\n\n' +
@@ -802,7 +805,6 @@ const zhCN: DictOf<typeof en> = {
     '```\n' +
     '跑不了这些命令，就在回复最后放代码块，一件事一块，块里第一行写命令的词，比如 `iterate add`，下面写内容。',
 
-  'chat.nothing': '这段对话刚清空过，可能是人清的，也可能是太长了。现在没有要你做的，回一句就结束。',
 
   'work.rules': '每件活都要遵守的（人定的）',
   'work.how':
@@ -896,12 +898,13 @@ const zhCN: DictOf<typeof en> = {
   'refuse.asksFull': '已经有 {count} 个问题在等人回答；挑不依赖它们的做，或者交 none',
   'refuse.noVerdictDue': '现在没有在验收的活，没有可以判的',
   'refuse.noEvidence': '判 pass 要有证据：把录屏、截图或命令输出放进 {evidenceDir}，再交一次',
-  'refuse.action': 'iterate 只认 next、ask、none、verdict、page，不认「{word}」',
+  'refuse.action': 'iterate 只认 next、none、decline、ask、page、add、move、pause、unneeded、verdict，不认「{word}」',
+  'refuse.persons': '没有 `iterate {word}` 这个命令：开始、继续、收下、不收、改设置、改方向、清空对话、结束、删除，只有人能做，在迭代的网页上点',
+  'refuse.paused': '已经是暂停的；只有人能让它继续，在网页上点',
   'refuse.verdictWord': '判定只有 pass、redo、drop，没有「{word}」',
   'refuse.empty': '没有内容；从标准输入给，或者写成最后一个参数',
   'refuse.missing': '缺：{fields}。每一项另起一行，写成 `{example}: …`',
   'refuse.tooLong': '{field} 有 {length} 字，最多 {max} 字',
-  'refuse.notYet': '{what} 现在还不能用，什么都没改',
   'refuse.number': '「{word}」不是条目的编号；`fleetherd iterate jobs` 列出所有条目',
   'refuse.move': '要写哪一条、放到哪：`iterate move 12 first`、`iterate move 12 last`，或者 `iterate move 12 before 7`',
   'refuse.declineWhy': '第一行写是什么事，下面写为什么不做；清单里已经有的就写编号：`iterate decline 12`',
@@ -999,7 +1002,7 @@ const zhCN: DictOf<typeof en> = {
   'word.where.reviewer': '验收',
 
   'header.draft': '**迭代 · 起草方向页**',
-  'header.busy': '**迭代 · 接着来**',
+  'header.brief': '**迭代 · 附在你这句话前面，给主 agent 看的**',
   'header.page': '**迭代 · 现状页**',
   'header.nudge': '**迭代 · 提醒**',
   'header.work': '**迭代 · 第 {n} 件**',
@@ -1009,8 +1012,12 @@ const zhCN: DictOf<typeof en> = {
   'say.draft': '**方向页起草好了**\n\n最拿不准的：{question}\n\n到迭代页面改好，再点「开始」。也可以在这里回答。',
   'say.direction': '**建议修改方向页**\n\n{question}\n\n到迭代页面看改动，再决定同不同意。',
   'say.paused': '**迭代已暂停**：{why}。{note}',
+  'say.took': '**上面回复里说的，已经照做**\n{list}',
+  'say.notTaken': '**上面回复里说的，这些没有照做**\n{list}',
+  'say.cleared': '**这段对话已清空。** 你接下来说的第一句，会连同清单、方向和你最近说的话一起给主 agent。',
   'say.draftFailed': '**方向页没能起草出来**：{note}\n\n可以在迭代页面自己写，也可以在这里发 `/clear` 让它再试一次。',
   'pause.person': '你按了暂停',
+  'pause.main': '主 agent 在这个话题里暂停的',
   'pause.stopped': '有一轮被停掉了',
   'pause.shelf': '有 {count} 件做好了在等你收，少于这个数就接着跑',
   'pause.errors': '连续 {count} 件因为机器或 agent 出问题没做成',
@@ -1057,6 +1064,7 @@ const zhCN: DictOf<typeof en> = {
   'err.entry.gone': '第 {n} 件已经不在清单里了',
   'err.entry.doing': '第 {n} 件已经开始做了',
   'err.entry.waiting': '第 {n} 件已经做好了',
+  'err.cleared': '对话已经清空，但设置没能用到新对话上：{why}',
   'err.reason': '写一下原因：主 agent 要照着它来',
 
   'job.head': '**第 {n} 件 {title}**',

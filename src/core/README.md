@@ -59,7 +59,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-entries.ts` | What `reduce` does to that list: one more, one written out, crossed off or moved, and the small things of a check |
 | `iterate-work.ts` | What the worker and the checker are told of a job |
 | `iterate-list-text.ts` | That list in words, for `iterate jobs` and for the messages |
-| `iterate-pick.ts` | What the main agent is sent once there is a list: the one that picks, and a chat that was cleared |
+| `iterate-pick.ts` | What the main agent is sent once there is a list: the one that picks, and before the person's first words in a main topic that was cleared |
 | `iterate-hand-in.ts` | What an agent hands in, read from its command or a block at the end of its reply, and who may hand in what now |
 | `iterate-older.ts` | The state as versions 1 and 2 have it, and `fromOlder`, which makes it into this one's |
 | `iterate-text.ts` | The small pieces those texts are made of, and how a job gets its name |
@@ -297,12 +297,20 @@ of them.
 - **Jobs are picked beside the one being done** (`pickStep`), one picking at a time, for one of two reasons. Something
   was put on the list as a sentence since the last picking began (`round.items`, a number and no time, so that two
   events in one moment cannot be confused): then at once, whatever else is waited for. Or fewer than three are queued:
-  then not in the wait after none were found (`rest`), after jobs that came to nothing (`slow`), or while the person
-  is talking. A sentence the last picking left as it was is no reason by itself, or it would be asked about it over and over.
+  then not in the wait after none were found (`rest`) or after jobs that came to nothing (`slow`). A sentence the last
+  picking left as it was is no reason by itself, or it would be asked about it over and over.
+- **What the person says has jobs picked, but not with every sentence** (`heard`). The answer to a question does at once.
+  Anything else ends the wait after nothing was found half an hour after that began, and has a sentence that was left
+  as it was looked at again as late. Nobody waits for them to be quiet: what is decided in a talk the main agent puts on the
+  list, and that is picked up at once.
 - **`rest` holds back the looking, `slow` also what an agent queued.** After nothing was found, what is queued is still done.
   A picking that took as many off the list as it queued (`Picking.crossed`) found nothing: it could be followed by the like
   of it without end, each in a conversation of its own.
   After jobs that came to nothing the loop as a whole slows down, but for what the person put on the list.
+- **The main topic is asked nothing once it has started.** `chat` is all there is of it beside `talk`: that the person
+  cleared it (`clear`), or that its agent has not been told how things stand (`brief`), which goes with their next words
+  (`briefed`). Also after the first picking put it in the project, where it begins anew like that; not after a
+  draft, whose agent knows. What it does to the list from there is no picking's (`takeTalked`).
 - **What a picking hands in counts at once**, one by one, and may be begun before it is over (`takePicked`). It is over when
   its turn is and all it handed in was taken; what was not is asked for again, and only that (`IterateTurn.took`, `wrong`).
   Past the last reminder the rest stands by itself.
@@ -366,11 +374,11 @@ of them.
   (`refuse.inText`). The words of a verdict are never taken apart.
 - **An entry is found however its number is written** (`ENTRY`: `12`, `#12:`, `第 12 条`). What stands in its place
   and is none is refused, or the job would be a new one and the entry stay as it was.
-- **What is read and what the loop does something with are two types** (`HandIn`, `TakenHandIn`). `takenNow`
-  stands between them, and what it does not let through is answered that it cannot be used yet: nothing that
-  has no place in the state gets as far as an event. Those are the changes of the list in the main topic.
 - **Why a hand-in is refused is found in two steps**: `refusalOf` goes by the role and where the round stands,
-  `listRefusal` by the entry it names, whose it is, and which of the main agent's conversations asks.
+  `listRefusal` by what `mayDo` lets that conversation of the main agent's do, and by the entry it names. What only the
+  person does (`start`, `accept`, `settings` …) has a refusal of its own that says so.
+- **In a talk with the person a block has to say what it is** (`handInBlocks`, `chat`): one that only looks like a job, by the
+  part it begins with, may be something they asked to see.
 - **Documentation is told by where a file stands, and in doubt it is not** (`docsOnly`): it goes in without
   the person, and Markdown is also what agents are run by. The project's own rule files say which
   documents those are (`AgentRules`, read by `iterate-git.ts` from the merged result, understood by
@@ -403,7 +411,7 @@ of them.
   whole message (`iterate-work.ts` `checkMessage`): to start no sub-agents, what the notes are for, and what the person
   wants of every check. `iterate-messages.test.ts` holds the tried part to its hash.
 - **What is sent is held word for word** (`iterate-messages.test.ts`: a hash for each message, in both
-  languages). `chatMessage` is sent by nobody yet. A change that is meant to alter a message changes its hash.
+  languages). A change that is meant to alter a message changes its hash.
 - **What the picking agent is shown has an end** (`iterate-list-text.ts` `ALL_WORDS_CHARS`): the person's words
   first, and of what does not fit the beginning and the command that prints the rest.
 - **The order of the list is worked out, not stored** (`iterate-list.ts` `inOrder`), from whose an entry is, when

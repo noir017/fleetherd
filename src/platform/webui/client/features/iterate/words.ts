@@ -97,6 +97,7 @@ const STEPS = {
 
 const PAUSES = {
   person: 'iter.pause.person',
+  main: 'iter.pause.main',
   stopped: 'iter.pause.stopped',
   shelf: 'iter.pause.shelf',
   errors: 'iter.pause.errors',

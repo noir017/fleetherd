@@ -140,6 +140,20 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });
 `;
 
+/** Opens a session and answers a prompt. */
+const ANSWERING = /* js */ `
+const readline = require('node:readline');
+const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (msg.method === 'session/new') send({ id: msg.id, result: { sessionId: 's1' } });
+  if (msg.method !== 'session/prompt') return;
+  send({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' } } } });
+  send({ id: msg.id, result: { stopReason: 'end_turn' } });
+});
+`;
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 describe('a start that does not finish', () => {
@@ -166,5 +180,18 @@ describe('a start that does not finish', () => {
     s.dispose();
     await sleep(300);
     expect(ended).toBe(false);
+  });
+
+  it('says that the prompt is with the agent only once it is', async () => {
+    const seen: string[] = [];
+    const told = { ...handlers, onPrompted: () => void seen.push('prompted') };
+    const never = sessionFor(HANGING_START);
+    const cut = never.runTurn({ prompt: 'hello', sessionToken: 't' }, told);
+    await sleep(300);
+    never.abort();
+    await cut;
+    expect(seen).toEqual([]);
+    await sessionFor(ANSWERING).runTurn({ prompt: 'hello', sessionToken: 't' }, { ...told, onText: () => void seen.push('text') });
+    expect(seen).toEqual(['prompted', 'text']);
   });
 });

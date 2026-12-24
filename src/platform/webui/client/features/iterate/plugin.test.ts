@@ -345,9 +345,9 @@ describe('the list of iterations', () => {
   });
 
   it.each([
-    [{ status: 'running' as const, item: job }, ['Pause', 'Drop this job…', 'Clear the main agent’s conversation', 'Open its topic', 'End…', 'Delete…']],
-    [{ status: 'running' as const, phase: 'rest' as const, wait: { why: 'none' as const, until: NOW + MIN } }, ['Go on now', 'Pause', 'Clear the main agent’s conversation', 'Open its topic', 'End…', 'Delete…']],
-    [{ status: 'paused' as const, pause: { why: 'person' as const, at: 1 } }, ['Go on', 'Open its topic', 'End…', 'Delete…']],
+    [{ status: 'running' as const, item: job }, ['Pause', 'Drop this job…', 'Clear the main agent’s conversation…', 'Open its topic', 'End…', 'Delete…']],
+    [{ status: 'running' as const, phase: 'rest' as const, wait: { why: 'none' as const, until: NOW + MIN } }, ['Go on now', 'Pause', 'Clear the main agent’s conversation…', 'Open its topic', 'End…', 'Delete…']],
+    [{ status: 'paused' as const, pause: { why: 'person' as const, at: 1 } }, ['Go on', 'Clear the main agent’s conversation…', 'Open its topic', 'End…', 'Delete…']],
     [{ status: 'ended' as const }, ['Start again', 'Open its topic', 'Delete…']],
     [{ status: 'draft' as const }, ['Open its topic', 'End…', 'Delete…']],
     [{ status: 'draft' as const, wait: { why: 'draft' as const } }, ['Have the main agent draft the direction again', 'Open its topic', 'End…', 'Delete…']],
@@ -385,6 +385,22 @@ describe('the list of iterations', () => {
     await v.tap('[data-it-menu]');
     await pick('resume');
     expect(r.notify).toHaveBeenCalledWith('not in this state');
+  });
+
+  it('clears the main agent\'s conversation only after asking, from the menu and from the line over the composer', async () => {
+    await start();
+    const v = await r.view();
+    await v.tap('[data-it-menu]');
+    await pick('clear');
+    expect(said('.fh-dialog').join()).toMatch(/Clear the main agent’s conversation\?.*with the list, the direction/s);
+    expect(r.panel.calls).toEqual([]);
+    await confirm();
+    expect(r.panel.calls).toEqual(['clear abc123 {"op":"clear"}']);
+    void r.registry.executeCommand('iterate.clear', 'abc123');
+    await settle();
+    expect(r.panel.calls).toHaveLength(1);
+    await confirm();
+    expect(r.panel.calls).toHaveLength(2);
   });
 
   it('drops the job a person meant, with their reason, and not the one that came after it', async () => {

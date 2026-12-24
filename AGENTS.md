@@ -90,7 +90,7 @@ the gateway wrote about itself: no preamble, no reminder, no instructions. What 
 reaches it through its harness: three native tools over MCP, and a skill. The exceptions (sub-agent
 update cards, the failed-turn message, `--forward`, the review loop, a waking bash task,
 cross-session messages, a `connect` agent's project context, an iteration's messages to its three
-agents) were each decided with the operator and are listed with their labels in
+agents, how things stand before the first words in its main topic once that was cleared) were each decided with the operator and are listed with their labels in
 `src/daemon/README.md`. A new one is the operator's decision, not yours.
 
 **Compaction is the harness's.** When, whether and how a context is compacted is decided by the
@@ -168,7 +168,9 @@ files named here (under `src/`, except `remote/*.go`).
    (`daemon/iterate-service.ts`) is the one exception, decided with the operator on 2026-12-23: Start
    on its page is the yes for the agents chosen there, and for those only. What they propose still waits
    on the card whatever the setting, no other agent can hand them work, and only the page creates,
-   starts, accepts or deletes, and says which paths land without a tap (never what agents are run by).
+   starts, goes on, accepts or deletes, and says which paths land without a tap (never what agents are run
+   by). Where it talks with the person the main agent may add, order and pause, and cross off what an
+   agent added (`mayDo`); only the person clears that talk.
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds
    a subscription to HTTPS on known push services, when it is made and again before every send.
 8. **Skills are read by every agent** (`daemon/skills-store.ts`, `daemon/review.ts`,

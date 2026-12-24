@@ -126,10 +126,9 @@ describe('when jobs are picked', () => {
 
     l.send({ type: 'pick' }).after(MIN).picks({ kind: 'ask', question: 'which one?', options: [] });
     expect(l.steps().pick).toEqual({ do: 'wait', why: 'turn' });
-    // What they say in the main topic may be the answer. They are let finish.
+    // What they say in the main topic is the answer.
     l.after(MIN).send({ type: 'said', role: 'main', text: 'the left one' });
-    expect(l.steps().pick).toEqual({ do: 'wait', why: 'quiet', until: l.now + ITERATE.quietMs });
-    expect(l.after(ITERATE.quietMs).steps().pick).toEqual({ do: 'pick' });
+    expect(l.steps().pick).toEqual({ do: 'pick' });
   });
 
   it('is again when what a picking put on the list itself is still to be written out and there is room, not before', () => {

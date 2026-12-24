@@ -78,6 +78,11 @@ export function crossEntry(d: Draft, n: number, why: string | undefined): boolea
   return true;
 }
 
+/** Something that was looked at and is not to be done: on record, and never on the list. */
+export function ruleOut(d: Draft, { title, why }: { title?: string; why: string }, pickedIn?: string): void {
+  log(d, { key: String(++d.it.items), at: d.now, outcome: 'declined', title: title ?? titleOf(why), ...kept('note', why), ...(pickedIn ? { topics: { pick: pickedIn } } : {}) });
+}
+
 /**
  * The entries as the person is shown them: what nobody has begun in the order it is handed out in, and then
  * the rest in the order it was begun or finished. A move is counted from here, and leaves the list like this:
