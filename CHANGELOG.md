@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.110.0] - 2026-12-24
+
 ### Changed
 
 - **An iteration's project directory and agents are chosen the way a new topic's are.** The directory
