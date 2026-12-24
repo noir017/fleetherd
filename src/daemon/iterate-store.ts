@@ -129,7 +129,8 @@ const IterationSchema = z
     roles: z.object({ main: RoleChoiceSchema, worker: RoleChoiceSchema, reviewer: RoleChoiceSchema }).strict(),
     settings: z
       .object({
-        merge: z.enum(['docs', 'ask']),
+        merge: z.enum(['docs', 'paths', 'ask']),
+        paths: z.array(z.string().min(1)).optional(),
         quotaFloor: z.number(),
         cardAt: z.string(),
         checks: z.array(z.string().min(1)),

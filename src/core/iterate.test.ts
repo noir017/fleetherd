@@ -33,8 +33,10 @@ import {
   type Facts,
   type HandIn,
   type IterateEvent,
+  type IterateItem,
   type IterateRecord,
   type Iteration,
+  type Merged,
   type MessageContext,
   type Say,
 } from './iterate.js';
@@ -174,6 +176,28 @@ describe('a round', () => {
     expect(l.it.shelf).toEqual([]);
     expect(l.it.mainSha).toBe('mmm1');
     expect(l.records.at(-1)).toMatchObject({ outcome: 'landed', landed: 'mmm1' });
+  });
+
+  it('lands code by itself only from the paths a person listed, and only when every check passes', () => {
+    const l = running().send({ type: 'settings', settings: { merge: 'paths', paths: ['./src/lab/', 'src/lab', 'src/list.ts', '../out', 'src/*'] } });
+    expect(l.it.settings.paths).toEqual(['src/lab', 'src/list.ts']);
+    const goesIn = (files: string[], merged: Merged = {}, it: Iteration = l.it): boolean => landsItself(it, { files } as IterateItem, merged);
+    for (const files of [['src/lab/a.ts'], ['src/lab/deep/b.py', 'src/list.ts', 'docs/a.md'], ['docs/a.md'], ['src/lab/prompts/x.md']]) expect(goesIn(files), files.join()).toBe(true);
+    // One file elsewhere, a name that only begins alike, a moved file by the name it had.
+    for (const files of [['src/lab/a.ts', 'src/live.ts'], ['src/laboratory/a.ts'], ['src/list.ts.bak'], ['src/lab/a.ts', 'src/live/a.ts'], []]) expect(goesIn(files), files.join()).toBe(false);
+    // A failure the project had before is not held against the job, but nobody would look at this one again.
+    expect(goesIn(['src/lab/a.ts'], { failing: true })).toBe(false);
+    expect(goesIn(['docs/a.md'], { failing: true })).toBe(true);
+    for (const merge of ['docs', 'ask'] as const) expect(goesIn(['src/lab/a.ts'], {}, { ...l.it, settings: { ...l.it.settings, merge } })).toBe(false);
+  });
+
+  it('never lands by itself what agents go by, or what a name with a dot hides, wherever a person said it may', () => {
+    const { it } = running().send({ type: 'settings', settings: { merge: 'paths', paths: ['src', '.github', 'AGENTS.md', 'docs'] } });
+    const rules = { files: ['AGENTS.md', 'src/how/SKILL.md'], text: 'Code is in src/lab/. Read `src/lab/method.md` before you change `src/lab/run.ts`.' };
+    const goesIn = (f: string): boolean => landsItself(it, { files: [f] } as IterateItem, { rules });
+    for (const f of ['AGENTS.md', 'src/AGENTS.md', 'src/CLAUDE.md', '.github/workflows/ci.yml', 'src/.env', 'src/how/run.sh', 'src/lab/method.md', 'src/lab/notes.md']) expect(goesIn(f), f).toBe(false);
+    // Named there too, or in a directory that is, but no document.
+    for (const f of ['src/lab/run.ts', 'src/lab/a.py']) expect(goesIn(f), f).toBe(true);
   });
 
   it('takes for documentation what stands where documentation does, and nothing an agent or a program goes by', () => {
@@ -735,6 +759,9 @@ describe('the shelf', () => {
     // Where documentation waits for the person too, picking it would not help.
     l.send({ type: 'settings', settings: { merge: 'ask' } });
     expect(opening()).not.toContain('The shelf is full');
+    l.send({ type: 'settings', settings: { merge: 'paths', paths: ['src/lab', 'src/list.ts'] } });
+    expect(opening()).toContain('The shelf is full: only what goes in by itself');
+    expect(opening()).toContain('`src/lab`, `src/list.ts`');
     l.send({ type: 'settings', settings: { merge: 'docs' } }).send({ type: 'accept', n: 1 });
     expect(opening()).not.toContain('The shelf is full');
   });

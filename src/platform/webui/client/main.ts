@@ -36,7 +36,7 @@ import { LOCAL_HOST } from './features/files/helpers.js';
 import type { TopicAgentPlace } from './features/files/types.js';
 import { isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
 import type { HistoryReadResponse } from './features/history/helpers.js';
-import { countWaiting, runOwners, subtreeOf, waitingTopics, withoutOver } from './features/topics/tree.js';
+import { countWaiting, subtreeOf, waitingTopics, withoutOver } from './features/topics/tree.js';
 import type { DraftTopic, ListView } from './features/topics/types.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
 import { applyDomI18n, getLocale, initLocale, onLocaleChange, setLocale, t as tr } from './i18n/index.js';
@@ -1168,11 +1168,10 @@ function listView(rt: AppRuntime): ListView {
   return { topics: shownTopics(rt.state), activeTopicId: rt.state.topic, onScreen: rt.readsService.onScreen(), now: Date.now() };
 }
 
-/** What the badges say: the topic list's own count, scheduled runs left to their own list. */
+/** What the badges say: every decision and failure in the topic list, a scheduled run's included. */
 function waitingCount(rt: AppRuntime): number {
   const view = listView(rt);
-  const runs = runOwners(view.topics);
-  return countWaiting(view.topics.filter((t) => !runs[t.id]), view);
+  return countWaiting(view.topics, view);
 }
 
 /** Open a topic where it waits for the person: at its last line, wherever the reading was left. */
@@ -2306,8 +2305,8 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
         await post('api/topics/kill', { topic: id, topics: ids }, 0);
       },
       onDeleteTopic: (id) => deleteTopic(rt, id),
-      onMarkAllRead: (visible) => {
-        void rt.readsService.markAllRead(visible, 'topics', () => {});
+      onMarkAllRead: (list) => {
+        void rt.readsService.markAllRead(list, 'topics', () => {});
       },
       onClearUnstarred: async () => {
         await post('api/topics/clear', {}, 0);

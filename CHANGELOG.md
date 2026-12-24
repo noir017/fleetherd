@@ -5,6 +5,59 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.113.0] - 2026-12-24
+
+### Changed
+
+- **The iterations that are on have a section of their own in the topic list.** They sat under Running,
+  where the few topics somebody is waiting for got lost among them, and fell under Idle while they rested
+  until the next round, though they go on by themselves. **Iterations** comes right under Running, which
+  counts them no more, and holds the resting ones too. One that needs you is still at the top of the list;
+  one that is paused, being drafted or ended stands where it stood.
+- **A scheduled task's session that asks you something, waits for your go-ahead or failed is now in the
+  topic list too.** It was only in Sessions on the right, behind an amber dot, and a failure did not even
+  have the dot. It stands under **Needs your decision** or **Failed** with a clock in front of its title,
+  is counted on the Topics button, the phone's menu and the page's title, and leaves the list once you have
+  answered or read it; so does a question from a sub-agent it started. A task that keeps failing takes one
+  row, its latest failure. **Next topic waiting for you** now goes to these failures as well. Finished
+  results stay in Sessions, which lists everything as before.
+
+## [3.112.0] - 2026-12-24
+
+### Added
+
+- **An iteration can put code in by itself, from the files and directories you list.** Until now only
+  documents could, and every piece of code waited for a tap, so an iteration on something its checks can
+  judge stood still whenever nobody was looking. **What goes in by itself** in its settings has a third
+  choice for it. A job that changes one file anywhere else waits as before, and so does one while any of the
+  project's checks fails. What agents go by and names that start with a dot always wait. The default has not
+  changed.
+- **When an agent asks you something, each option now says what choosing it means.** The agent wrote a
+  line for every option, but the ACP SDK dropped it on the way in, so the question arrived as bare names.
+  The web UI's card shows the line under each option and keeps it on the one you chose; chat platforms show
+  it in the question's text.
+
+### Changed
+
+- **A scheduled command that fails now asks for you in the web UI.** Its topic goes under "Needs you" with
+  the reason (`exit 1`, `timed out after 10m`) and is pushed, as a failed agent run's is; so does the alert
+  topic of a run that was missed. Before, both sat grey among the runs that went well. `--notify nonzero`
+  still posts every failure and asks only when the command never finished; `--notify never` does not ask.
+
+### Fixed
+
+- **Closing a tab of the web UI asks before it throws away something you have not saved.** The tab's ×, a
+  middle click and Close Active Editor closed a file, skill, instruction file, scheduled task or iteration
+  at once, and what you had typed was gone. They now ask first, saying which one; a tab with nothing unsaved
+  still closes at once.
+- **A message whose Send you left behind no longer goes out by itself.** In the web UI, switching topics
+  cancels a Send that is waiting for a picture to be compressed, but coming back before the picture was
+  ready sent it after all. It now stays in the box until you send it.
+- **What a turn changed can still be opened after its directory was deleted on a remote host.** A
+  sub-agent's git worktree is usually removed once its branch is merged, and from then on the turn's diff
+  said that small files were too large, or did not open at all after a restart. The snapshots were never
+  lost: git was being started in the directory that was gone.
+
 ## [3.111.0] - 2026-12-24
 
 ### Changed

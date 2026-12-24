@@ -47,6 +47,18 @@ describe('WebRoom: the stage of a topic', () => {
     expect(room.seenAt(topic)).toBeGreaterThan(0);
   });
 
+  it('a run that failed keeps its stage when a later one of its task fails, and its row says so to the page', () => {
+    const { room, row } = rig();
+    const run = (): string => room.createTopic('[cc] ⏰ nightly', undefined, { scheduled: true, task: 'a1b2c3' }).id;
+    const [first, last] = [run(), run()];
+    const failed = (at: number) => ({ outcome: { kind: 'failed' as const, at, line: 'exit 1' } });
+    room.setActivity(first, failed(Date.now() - 20));
+    room.setActivity(last, failed(Date.now() - 10));
+    expect(row(first)).toMatchObject({ stage: 'failed', laterFailed: true });
+    expect(row(last)?.stage).toBe('failed');
+    expect(row(last)).not.toHaveProperty('laterFailed');
+  });
+
   it('a failure is "failed" until the operator looks, then idle without re-notifying', () => {
     vi.useFakeTimers();
     const { room, topic, row } = rig();

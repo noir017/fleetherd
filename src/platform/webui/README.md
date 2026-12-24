@@ -656,11 +656,24 @@ operator last looked. The page moves those topics to the top of the list and col
 (`needsGroup`, `buildTopicRows` in `features/topics/tree.ts`), in three sections: decisions (`answer`,
 `decide`), failures, results — and nothing for a healthy topic, which is the
 point. The badges (`countWaiting`: the activity bar, the phone's menu buttons, the page's title) count
-the first two only. Scheduled runs are left to the dot on their own list's icon, which the page script
-computes (`features/schedules/sessions-badge.ts`): that list's code loads only once it is opened, and
-a run can wait long before. A row there spends its second line on what it needs, and shows no unread
-count.
-A fork is let go of its source there (`releaseForks`), or it would cut a section in two. A proposal
+the first two only. A row there spends its second line on what it needs, and shows no unread count.
+
+**A scheduled run stands in the first two sections, and only there** (`withWaitingRuns` in `tree.ts`):
+one that waits for an answer or a go-ahead, or that failed, with its sub-agents under it, and a sub-agent
+of a run that asks something itself. A clock in front of the title tells it apart. It is
+counted, found and filtered like any topic, "Next one waiting" goes through it, and it leaves the list as
+a topic leaves those sections, with no place in the list to go back to. Its results never come in: they
+are dozens a day, and stay in Sessions, which goes on listing every run. The failures of one task are one
+row, the last (`waitingGroup`): each earlier one carries `Topic.laterFailed`, set by `TopicStore.passFailures`
+when the later one failed for good and kept with its outcome, so it does not come up when the last was read,
+gone on with or deleted. A run whose task is not known stands for itself, and questions and proposals are
+never folded into one. *Mark all read* takes of runs
+only the failures in the list (`toMarkRead`); a question or a proposal is not settled by reading.
+The dot on the Sessions icon stands for a run's question or proposal
+all the same. The page script computes it (`features/schedules/sessions-badge.ts`): that list's code loads
+only once it is opened, and a run can wait long before.
+
+A fork is let go of its source in these sections (`releaseForks`), or it would cut one in two. A proposal
 untouched for three days folds at the end of its section, uncounted (`isOlderProposal`). A
 sub-agent's topic counts only for `answer`: its replies and failures are the business of
 the agent that opened it, so its row keeps the idle/live dot rather than the green `review` one,
@@ -712,8 +725,8 @@ so a new kind of ask is announced rather than silently missed.
 persisted, and the only record of the relation (`adapter.topics.parentOf` / `childrenOf` read it back).
 `TopicStore.orphan` drops a `parent` that names a topic no longer there, on load and after every
 delete or sweep, so the × on a parent never takes its children with it. The page nests them
-(`topicRows`: what needs you first, then each root by state — a root with no title yet first, then
-working, resident, no agent — with a starred row leading its unstarred peers inside a state, each
+(`buildTopicRows`: what needs you first, then each root by state — a root with no title yet first, then
+working, iterations, resident, no agent — with a starred row leading its unstarred peers inside a state, each
 followed by what it opened, depth-first;
 drawn as `sub d1`–`d3` classes rather than a `--depth` in a style attribute, which the CSP refuses)
 and folds them per browser, folded by default (`aa_folded` in localStorage; `false` is an opened
@@ -811,20 +824,21 @@ between the two main domains of background work: **Scheduled** background tasks 
 Within **Scheduled**, a sub-nav bar under the panel header separates **Tasks** (the definitions
 and their controls, default) from **Sessions** (the topics a new-session run opened,
 `Topic.scheduled`). Grouping them keeps the footer clean while preserving the distinction between
-a task definition and a run instance. The switcher leaves session topics out (`topicForest` filters
-them), so the Sessions sub-tab is their only listing and its row's ⋯ is the only delete.
+a task definition and a run instance. The switcher leaves session topics out (`buildTopicForest`), but
+for one that [needs the person](#what-needs-the-operator) and while it does, so the Sessions sub-tab is
+where all of them are listed.
 
 **A run's sub-agents are the run's** (2026-11-13). A topic an agent opened carries `parent`, not
 `scheduled`, so before this the switcher drew a run's sub-agent as a root of its own — its parent
 was not in that list — while the run sat in the panel. `runOwners` now gives every topic the run it
-is under, any depth, and the two lists split on that: the switcher draws what is in no run, Sessions
-draws each run with its tree. Both draw through the same three pieces — `topicTree` (who is under
+is under, any depth, and the two lists split on that: the switcher draws what is in no run, and what of
+a run waits for the person; Sessions draws each run with its tree. Both draw through the same three pieces — `topicTree` (who is under
 whom), `treeWalker` (depth-first rows, the per-browser `aa_folded` fold, the topic on screen's
 ancestors forced open) and `treeRowHtml` (the row: dot, fold pill, badge, marks) — so a sub-agent
 is nested and folded the same way wherever it is listed. What stays the list's own: the switcher's
 order and filter, and Sessions' date groups, its run-row line (when, messages, state) and its
-counts, which are runs. A question from a sub-agent under a run lights the clock and its folded
-group's flags, since it has no row in the switcher either. Sessions needs
+counts, which are runs. A question from a sub-agent under a run lights its folded group's flags, and
+has a row of its own in the switcher. Sessions needs
 no request of its own — the `topics` event that keeps the switcher current carries their titles,
 state, message counts and unread marks, so a run that starts or finishes moves the tab as it
 happens. Its one bulk write is **Mark all read** — the check icon in the panel's title (`#sched-read`),
@@ -836,7 +850,7 @@ in `aa_sched_groups`; the newest group and the one holding the topic on screen s
 folded header carries the unread, running and awaiting counts of the rows it hides. Tapping a row
 opens the topic and leaves the panel where it is. A run holding a question
 puts an amber dot on the clock (`#sched-alert`), on the Scheduled outer tab, and on the Sessions
-sub-tab, because it has no row in the switcher to show it there.
+sub-tab: it has a row in the switcher too, but that may be closed, or showing something else.
 
 A task is drawn as a row like a topic's — the same `rowHtml`, so the dot, the ellipsis and the ⋯
 behave identically in both panels. It leads with the name; one line under it holds what it is doing
@@ -1544,8 +1558,16 @@ the person is told apart by the daemon (`IteratePanelRow.answered`, `core/iterat
 `review`, or `failed`, until they looked, beside whatever the other two do and whatever the main agent
 does next. Only a question and a pause are pushed; `iterateNewsAt` makes a second question news while
 the first still waits. A permission request of one of its agents stays what it is.
-The main row counts as running from one agent to the next (`rowRunning`), or it would change section
+The main row counts as running from one agent to the next (`rowRunning`), so its dot does not go out
 every time the gateway prepares or merges. *Clear all topics* leaves its topics alone.
+
+**The iterations that are on are a section of the topic list**, under Running, whose number leaves them
+out (`iterateOn` in `tree.ts`: the main topic, while the row says `running`). One at rest until its next
+round is among them, though its dot is out: it goes on by itself, and under Idle it read as over. So it
+is for the list's filter, where it counts as running (`stateRank`). What needs the person comes first, as
+everywhere, and a star does not take it out, as it takes no running topic out of Running. A paused one, a
+draft and an ended one stand where any topic in their state does. The status bar counts turns, and is not
+concerned.
 
 **The routes are a person's** (`iterate-routes.ts`, security invariant 6). *Start* there is the yes
 for the three agents chosen on the page, so none of these is reachable from a reverse command, and

@@ -37,7 +37,8 @@ form. It asks for two things:
 
 The rest is under **More settings**, and can be changed at any time on the iteration's own page:
 
-- **What goes in by itself**: documents (the default), or nothing.
+- **What goes in by itself**: documents (the default), documents and [the paths you
+  list](#code-that-goes-in-by-itself), or nothing.
 - **The project's own checks**: types, lint, tests, one command a line. They run before anything goes
   in. The reviewer leaves them to the gateway, so with none entered here nobody runs them. Only a person
   can enter a command, here and in the next field.
@@ -123,6 +124,20 @@ it pauses. One that is finished starts the count again, and so does **Go on**.
 
 So where your `AGENTS.md` says to read the `README.md`, a change to a README waits too.
 
+### Code that goes in by itself
+
+With **Documents and the paths I list**, code goes in without you as well, from the files and directories
+you name, one a line, from the top of the project (`src/strategies/lab`). It is meant for a part of the
+project that nothing else depends on, where the checks say whether a job is any good. A job goes in only if
+
+- every file it changes, adds, moves or deletes is on your list or is a document. With one file anywhere
+  else the whole job waits for you;
+- all of the project's own checks pass, those that failed before this change too.
+
+What agents go by, and everything whose name starts with a dot or is in such a directory (`.github`,
+`.env`), waits for you even if you list it. Only you can change the list, here on the page. Leave off it
+whatever decides what gets in: the scripts your checks run, and their configuration.
+
 ## Following along
 
 - **The topic list and the strip over the message box** say which job is on, where it stands, and how
@@ -130,6 +145,9 @@ So where your `AGENTS.md` says to read the `README.md`, a change to a README wai
   again at 14:30*. Under the main topic the list has the job on hand and the ones that wait for you. The
   topics of the others go off it, and what was said in them stays in the [history](web-ui.md#history). One
   you have open is not taken away while you read it, and one you star is kept.
+- **Iterations** is a section of the topic list, under **Running**, with the ones that are on, one that
+  waits for its next round included. One that needs you is at the top of the list instead, and one that is
+  paused, being drafted or ended is among the other topics.
 - **A card for each job**, in the main topic: one message that is kept up to date. It says how long the work
   took, why the check sent it back, and whether it waits for you, went in, or came to nothing and why, with
   links to both of its topics.
@@ -198,8 +216,8 @@ was asked and why, and the files changed.
 
 Each job is one merge commit, so `git revert -m 1 <commit>` takes one back.
 
-Nothing piles up without end: from twenty jobs waiting on, only documents are picked (where those go in
-by themselves), and at twenty-five it pauses until you take some.
+Nothing piles up without end: from twenty jobs waiting on, only what goes in by itself is picked (if
+anything does), and at twenty-five it pauses until you take some.
 
 ## When something is wrong
 

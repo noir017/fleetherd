@@ -673,6 +673,49 @@ describe('topics built-in plugin', () => {
     }
   });
 
+  it('lists a scheduled run while it asks or failed, counts it, and marks only the failure read', async () => {
+    const onMarkAllRead = vi.fn();
+    const run = (id: string, over: Partial<Topic>): Topic =>
+      makeTopic({ id, title: `[cc] ⏰ ${id} · 2026-12-09 08:00`, scheduled: true, msgCount: 3, ...over });
+    const plain = makeTopic({ id: 'p1', title: 'Plain', stage: 'failed' });
+    const rows = [
+      plain,
+      run('r-ask', { stage: 'answer', asking: true, live: true, line: 'Which one?' }),
+      run('r-failed', { stage: 'failed', line: 'exit 1' }),
+      run('r-done', { stage: 'review', line: 'All green.' }),
+      makeTopic({ id: 'k-ask', title: 'Check the backups', parent: 'r-done', stage: 'answer', asking: true }),
+    ];
+    const h = setupHarness(rows, '', { onMarkAllRead, needsRead: (t) => t.stage !== 'idle' });
+    await h.manager.activate('topics');
+    const view = h.registry.getView('topics')!.component();
+    h.doc.getElementById('mount')!.appendChild(view.element);
+    view.init(undefined, makePanelInitCtx('topics'));
+    const row = (id: string): HTMLElement | null => view.element.querySelector(`[data-topic="${id}"]`);
+    const clocks = (id: string): number => row(id)!.querySelectorAll('.topic-title svg').length;
+
+    expect(h.registry.getActivityBadge('topics')).toBe(4);
+    expect(row('r-done')).toBeNull();
+    expect(row('r-ask')!.textContent).toContain('Which one?');
+    expect(row('r-failed')!.textContent).toContain('exit 1');
+    expect([clocks('r-ask'), clocks('k-ask'), clocks('p1')]).toEqual([1, 1, 0]);
+    // The menu is the one the Sessions list opens.
+    expect(h.registry.listMenuItems('topic.row', rows[1]).map((m) => m.id)).toEqual([
+      'topics.star', 'topics.copyRef', 'topics.fork', 'topics.openInNewTab', 'topics.endAgent', 'topics.delete',
+    ]);
+
+    expect(h.doc.querySelector('[data-action-id="topics.markAllRead"]')?.getAttribute('title')).toBe('Mark all read (2 topics)');
+    await h.registry.executeCommand('topics.markAllRead');
+    expect(onMarkAllRead.mock.calls[0]![0].map((t: Topic) => t.id)).toEqual(['p1', 'r-failed']);
+
+    h.setTopics([plain, run('r-ask', { stage: 'working', running: true }), run('r-failed', { stage: 'idle' })]);
+    expect(row('r-ask')).toBeNull();
+    expect(row('r-failed')).toBeNull();
+    expect(h.registry.getActivityBadge('topics')).toBe(1);
+
+    view.dispose();
+    h.cleanup();
+  });
+
   it('posts /api/topics/kill with live subtree ids on swipe stop and ignores disabled stop', async () => {
     const parent = makeTopic({ id: 'p1', title: 'Parent', live: false });
     const liveChild = makeTopic({ id: 'c1', title: 'Live child', parent: 'p1', live: true });

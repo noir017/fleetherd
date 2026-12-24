@@ -157,6 +157,8 @@ export interface TreeRowOpts {
    * time slot shows the run's `HH:MM` instead of an age (a running run keeps its elapsed time).
    */
   runs?: boolean;
+  /** A scheduled task opened it, among topics of other kinds: a clock in front of its title, whatever that says. */
+  scheduled?: boolean;
   /** Replaces the title with this text: in a run list grouped by task, each run is headed by its day. */
   label?: string;
   /**

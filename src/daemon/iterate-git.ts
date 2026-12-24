@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { secretEnvNames } from '../config/env-expand.js';
 import { secrets } from '../config/redact.js';
-import { agentFile, docsOnly, foreignCommits, judgeChecks, type AgentRules, type CheckRun, type IterateItem, type IterateProject, type MergeResult } from '../core/iterate.js';
+import { agentFile, foreignCommits, judgeChecks, type AgentRules, type CheckRun, type IterateItem, type IterateProject, type Merged, type MergeResult } from '../core/iterate.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
@@ -241,8 +241,8 @@ export interface Synced {
 }
 
 export interface MergeOptions {
-  /** Whether it goes in once it merges and passes; asked with the files the merge really changes, and what the project's agents go by where that matters. */
-  lands(files: string[], rules?: AgentRules): boolean;
+  /** Whether it goes in once it merges and passes; asked with the files the merge really changes, and once more with what the project's agents go by. */
+  lands(files: string[], merged: Merged): boolean;
   setup?: string;
   checks: readonly string[];
   /** The job on hand, whose worker's copy must still be at the checked commit and is given a new main to work on. */
@@ -797,7 +797,8 @@ export class IterateCopies {
       return { kind: 'broken', main, output: broken.map((c) => `$ ${c.command}\n${c.output}`).join('\n\n') };
     }
     const extra = old.length ? { old } : {};
-    if (!o.lands(files, docsOnly(files) ? await this.agentRules(sha) : undefined)) return { kind: 'ready', ...extra };
+    const failing = old.length > 0;
+    if (!o.lands(files, { failing }) || !o.lands(files, { failing, rules: await this.agentRules(sha) })) return { kind: 'ready', ...extra };
     if (!o.wanted() || o.signal.aborted) throw new CalledOff();
     const out = await this.land(sha);
     if (out.kind === 'moved') return undefined;

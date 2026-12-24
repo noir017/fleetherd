@@ -168,7 +168,7 @@ files named here (under `src/`, except `remote/*.go`).
    (`daemon/iterate-service.ts`) is the one exception, decided with the operator on 2026-12-23: Start
    on its page is the yes for the agents chosen there, and for those only. What they propose still waits
    on the card whatever the setting, no other agent can hand them work, and only the page creates,
-   starts, accepts or deletes.
+   starts, accepts or deletes, and says which paths land without a tap (never what agents are run by).
 7. **The web UI POSTs only to push services** (`platform/webui/webpush.ts`). `allowedEndpoint` holds
    a subscription to HTTPS on known push services, when it is made and again before every send.
 8. **Skills are read by every agent** (`daemon/skills-store.ts`, `daemon/review.ts`,

@@ -121,6 +121,8 @@ describe('wb2 topics alignment', () => {
   });
 
   afterEach(() => {
+    // Test files share a process: the next one expects English.
+    setLocale('en');
     vi.useRealTimers();
   });
 
@@ -186,6 +188,36 @@ describe('wb2 topics alignment', () => {
     expect(view.element.querySelector('[data-topic="b1"] .topic-dot')?.classList.contains('monitoring')).toBe(true);
 
     view.dispose();
+    h.cleanup();
+  });
+
+  it('gives the iterations that are on a counted section of their own under Running, which counts them no more', async () => {
+    const iterate = (id: string, row: object, over: Partial<Topic> = {}): Topic =>
+      makeTopic({ id, title: id, live: true, iterate: { id, role: 'main', row: { asks: [], waiting: 0, project: { dir: '/w', branch: 'main' }, ...row } } as unknown as Topic['iterate'], ...over });
+    const topics = [
+      makeTopic({ id: 'i1', title: 'Old PR', live: true }),
+      iterate('paused', { status: 'paused', phase: 'work', pause: { why: 'person', at: 1 } }),
+      iterate('rests', { status: 'running', phase: 'rest', wait: { why: 'none', until: 1_800_000_000_000 } }),
+      iterate('works', { status: 'running', phase: 'work', wait: { why: 'turn', role: 'worker' } }),
+      makeTopic({ id: 'job', title: 'Job 3', parent: 'works', live: true, running: true, iterate: { id: 'works', role: 'worker', job: 3 } }),
+      makeTopic({ id: 'r1', title: 'Refactor panels', running: true, live: true }),
+      makeTopic({ id: 's1', title: 'Pinned work', live: true, starred: true }),
+    ];
+    const heads = (el: HTMLElement): (string | null)[] => Array.from(el.querySelectorAll('.wb-topics-grp'), (g) => g.textContent);
+    const h = setupWorkbenchTopics(topics, 'job');
+    const view = await h.mountView();
+    expect(heads(view.element)).toEqual(['Running 1', 'Iterations 2', 'Starred', 'Idle']);
+    const order = Array.from(view.element.querySelectorAll<HTMLElement>('[data-topic]'), (r) => r.dataset.topic);
+    expect(order).toEqual(['r1', 'rests', 'works', 'job', 's1', 'i1', 'paused']);
+    expect(view.element.querySelector('[data-topic="job"]')?.classList.contains('sub')).toBe(true);
+    view.dispose();
+
+    setLocale('zh-CN');
+    const zh = h.registry.getView('topics')!.component();
+    document.getElementById('mount')!.appendChild(zh.element);
+    zh.init(undefined, makePanelInitCtx('topics'));
+    expect(heads(zh.element)).toEqual(['进行中 1', '迭代 2', '收藏', '空闲']);
+    zh.dispose();
     h.cleanup();
   });
 

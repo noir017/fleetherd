@@ -9,7 +9,7 @@ import type { NewTaskInput, ScheduleTask } from '../core/schedule.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { InboundMessage } from '../types.js';
 import { createWebuiAdapter } from '../platform/webui/index.js';
-import { WebRoom } from '../platform/webui/room.js';
+import { WebRoom, type TopicNotice } from '../platform/webui/room.js';
 import type { AgentFactory, AgentSession } from './agent.js';
 import { ConversationStore } from './conversation-store.js';
 import { Daemon } from './daemon.js';
@@ -73,15 +73,25 @@ function rig(opts: { locale?: 'zh-CN'; chatFails?: boolean } = {}) {
     stop: async () => {},
   } as unknown as PlatformAdapter;
   const turns: Array<{ conversation: string; agent: string; prompt: string }> = [];
+  /** What the agent's next turns fail with, while it is set. */
+  const agent: { error?: string; noModel?: boolean } = {};
   const sessions = new Map<string, AgentSession>();
   const agents: AgentFactory = {
-    getOrCreate(conversation, agent) {
+    getOrCreate(conversation, agentId) {
       const s =
         sessions.get(conversation) ??
         ({
           conversationId: conversation,
-          runTurn: async (input: { prompt: string }) => void turns.push({ conversation, agent, prompt: input.prompt }),
+          runTurn: async (input: { prompt: string }) => {
+            turns.push({ conversation, agent: agentId, prompt: input.prompt });
+            if (agent.error !== undefined) throw new Error(agent.error);
+          },
           ensureSession: async () => {},
+          modelSelector: () => ({ current: 'm1', options: [{ value: 'm1', name: 'M1' }] }),
+          setModel: async (model: string) => {
+            if (agent.noModel) throw new Error('no such model today');
+            return model;
+          },
           abort: () => {},
           dispose: () => {},
         } as unknown as AgentSession);
@@ -117,14 +127,20 @@ function rig(opts: { locale?: 'zh-CN'; chatFails?: boolean } = {}) {
     room ??= spy.mock.contexts.at(-1) as WebRoom;
     return { id: address.thread!, address };
   };
+  /** A person says something in a topic, and its agent's turn ends. */
+  const say = async (thread: string): Promise<void> => {
+    const { onInbound } = daemon as unknown as { onInbound(m: InboundMessage): void };
+    const conversation = { platform: 'web', channel: 'main', thread, kind: 'direct' as const, user: 'u' };
+    const ended = vi.spyOn(WebRoom.prototype, 'setActivity');
+    onInbound.call(daemon, { conversation, messageId: `in${Date.now()}`, content: 'hello', timestamp: Date.now() });
+    await vi.waitFor(() => expect(ended.mock.calls.some(([id, a]) => id === thread && a?.outcome !== undefined)).toBe(true), { timeout: 5_000 });
+    ended.mockRestore();
+    turns.length = 0;
+  };
   /** A topic someone has talked in: its conversation is known, as one that registers a task is. */
   const talkedIn = async (name: string): Promise<{ id: string; address: ConversationAddress }> => {
     const t = await topic(name);
-    const { onInbound } = daemon as unknown as { onInbound(m: InboundMessage): void };
-    const conversation = { platform: 'web', ...t.address, kind: 'direct' as const, user: 'u' };
-    onInbound.call(daemon, { conversation, messageId: 'in1', content: 'hello', timestamp: Date.now() });
-    await vi.waitFor(() => expect(turns).toHaveLength(1), { timeout: 5_000 });
-    turns.length = 0;
+    await say(t.id);
     return t;
   };
   return {
@@ -136,6 +152,27 @@ function rig(opts: { locale?: 'zh-CN'; chatFails?: boolean } = {}) {
     turns,
     topic,
     talkedIn,
+    say,
+    agent,
+    web,
+    /** A topic as the page's list has it: where it stands, and the line beside its name. */
+    row(id: string): { stage?: string; line?: string } {
+      const t = (room ??= spy.mock.contexts.at(-1) as WebRoom).topicList().find((x) => x.id === id);
+      return { ...(t?.stage !== undefined ? { stage: t.stage } : {}), ...(t?.line !== undefined ? { line: t.line } : {}) };
+    },
+    /** The person opens a topic. */
+    seen: (id: string): void => void room!.markSeen(id),
+    /** What is pushed to the person's devices from here on. */
+    pushes(): TopicNotice[] {
+      const sent: TopicNotice[] = [];
+      (room ??= spy.mock.contexts.at(-1) as WebRoom).useNotifier((n) => void sent.push(n));
+      return sent;
+    },
+    stop: async (): Promise<void> => {
+      daemons.splice(daemons.indexOf(daemon), 1);
+      await daemon.stop();
+      spy.mockRestore();
+    },
     /** Every scheduled topic the room has now, oldest first, with what was posted in it. */
     async opened(): Promise<Array<{ id: string; title: string; task?: string; said: string[] }>> {
       room ??= spy.mock.contexts.at(-1) as WebRoom | undefined;
@@ -389,5 +426,260 @@ describe('a platform whose channel takes messages', () => {
     expect(record.error).toBeUndefined();
     expect(r.chatThreads).toEqual([]);
     expect(r.warned.mock.calls.some(([line]) => String(line).includes('failed to post the bash result'))).toBe(true);
+  });
+});
+
+/**
+ * A failed command's topic stands in the page's list as a failed turn's does, so it is found without
+ * opening it and pushed. Only a topic the task opened itself: any other is an agent's to report on.
+ */
+describe('a run that failed asks for the person', () => {
+  const last = async (r: ReturnType<typeof rig>) => (await r.opened()).at(-1)!;
+
+  it('marks the topic of a command that failed or timed out, says why, and lets go once it was looked at', async () => {
+    const r = rig();
+    const bad = await r.put({ name: 'Bad', ...daily, bash: 'echo boom; exit 1' }, MAIN);
+    const slow = await r.put({ name: 'Slow', ...daily, bash: 'sleep 20', timeoutMs: 1_000 }, MAIN);
+    const fine = await r.put({ name: 'Fine', ...daily, bash: 'echo fine' }, MAIN);
+
+    await r.run(bad.id);
+    const failed = await last(r);
+    expect(r.row(failed.id)).toEqual({ stage: 'failed', line: 'exit 1' });
+    expect(failed.said).toEqual([expect.stringMatching(/❌ exit 1 · [^]*boom/)]);
+    r.seen(failed.id);
+    expect(r.row(failed.id).stage).toBe('idle');
+
+    await r.run(slow.id);
+    expect(r.row((await last(r)).id)).toEqual({ stage: 'failed', line: 'timed out after 1.0s' });
+    await r.run(fine.id);
+    expect(r.row((await last(r)).id).stage).toBe('idle');
+  });
+
+  it('is pushed to the person\'s devices, with the reason, and a run that went well is not', async () => {
+    const r = rig();
+    await r.topic('t');
+    const sent = r.pushes();
+    const bad = await r.put({ name: 'Bad', ...daily, bash: 'exit 1' }, MAIN);
+    const fine = await r.put({ name: 'Fine', ...daily, bash: 'echo fine' }, MAIN);
+    await Promise.all([r.run(bad.id), r.run(fine.id)]);
+    // The room waits a few seconds for the person to see it on screen first.
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 5_000 });
+    const { id, title } = (await r.opened()).find((t) => t.task === bad.id)!;
+    expect(sent).toEqual([{ topic: id, title: expect.stringContaining(title), body: 'exit 1' }]);
+  }, 10_000);
+
+  it('says why in the language of the gateway', async () => {
+    const r = rig({ locale: 'zh-CN' });
+    const slow = await r.put({ name: '慢', ...daily, bash: 'sleep 20', timeoutMs: 1_000 }, MAIN);
+    await r.run(slow.id);
+    expect(r.row((await last(r)).id)).toEqual({ stage: 'failed', line: '运行超时（超过 1.0s）' });
+    const late = await r.put({ name: '备份', ...daily, bash: 'echo x' }, MAIN, overdue());
+    await r.look();
+    expect(r.row(r.store.get(late.id)!.alertTopic!.thread!)).toEqual({ stage: 'failed', line: expect.stringMatching(/^错过了 .+ 的运行：当时网关没有运行$/) });
+  });
+
+  it('leaves an exit code to whoever wrote a --notify condition, and still marks a run that never got to one', async () => {
+    const r = rig();
+    const judged = await r.put({ name: 'Judged', ...daily, bash: 'echo boom; exit 1', notify: 'nonzero' }, MAIN);
+    await r.run(judged.id);
+    const said = await last(r);
+    expect(said.said).toEqual([expect.stringContaining('❌ exit 1')]);
+    expect(r.row(said.id)).toEqual({ stage: 'idle' });
+
+    const slow = await r.put({ name: 'Slow', ...daily, bash: 'sleep 20', timeoutMs: 1_000, notify: 'nonzero' }, MAIN);
+    await r.run(slow.id);
+    expect(r.row((await last(r)).id).stage).toBe('failed');
+  });
+
+  it('marks the first of two runs that failed alike, and the next one after a success', async () => {
+    const r = rig();
+    const flag = path.join(dir, 'fixed');
+    const task = await r.put({ name: 'Check', ...daily, bash: `test -e ${flag}` }, MAIN);
+    const stages: Array<string | undefined> = [];
+    for (const fixed of [false, false, true, false]) {
+      if (fixed) fs.writeFileSync(flag, '');
+      else fs.rmSync(flag, { force: true });
+      await r.run(task.id);
+      stages.push(r.row((await last(r)).id).stage);
+    }
+    expect(stages).toEqual(['failed', 'idle', 'idle', 'failed']);
+  });
+
+  it('takes its own mark off a day\'s topic once a run succeeds there, one that posts nothing included', async () => {
+    const r = rig();
+    const flag = path.join(dir, 'fixed');
+    const task = await r.put({ name: 'Check', ...daily, bash: `test -e ${flag}`, session: 'daily' }, MAIN);
+    const quiet = await r.put({ name: 'Quiet', ...daily, bash: `test -e ${flag} || sleep 20`, timeoutMs: 1_000, session: 'daily', notify: 'nonzero' }, MAIN);
+    await r.run(task.id);
+    await r.run(quiet.id);
+    const topics = await r.opened();
+    expect(topics.map((t) => r.row(t.id).stage)).toEqual(['failed', 'failed']);
+    fs.writeFileSync(flag, '');
+    await r.run(task.id);
+    await r.run(quiet.id);
+    expect(topics.map((t) => r.said(t.id).length)).toEqual([2, 1]);
+    expect(topics.map((t) => r.row(t.id))).toEqual([{ stage: 'idle' }, { stage: 'idle' }]);
+  });
+
+  it('never takes off what an agent\'s turn left in the day\'s topic, before its own mark or after', async () => {
+    const r = rig();
+    const flag = path.join(dir, 'fixed');
+    const task = await r.put({ name: 'Check', ...daily, bash: `test -e ${flag}`, session: 'daily' }, MAIN);
+    await r.run(task.id);
+    const { id } = await last(r);
+    r.agent.error = 'API Error: 529 overloaded';
+    await r.say(id);
+    expect(r.row(id)).toEqual({ stage: 'failed', line: 'API Error: 529 overloaded' });
+    fs.writeFileSync(flag, '');
+    await r.run(task.id);
+    expect(r.row(id)).toEqual({ stage: 'failed', line: 'API Error: 529 overloaded' });
+
+    // The command fails over it twice, each for a reason of its own, and then succeeds.
+    fs.rmSync(flag);
+    await r.run(task.id);
+    expect(r.row(id)).toEqual({ stage: 'failed', line: 'exit 1' });
+    r.store.put({ ...r.store.get(task.id)!, run: { ...task.run, command: 'exit 3' } as ScheduleTask['run'] });
+    await r.run(task.id);
+    expect(r.row(id)).toEqual({ stage: 'failed', line: 'exit 3' });
+    r.store.put({ ...r.store.get(task.id)!, run: { ...task.run, command: 'true' } as ScheduleTask['run'] });
+    await r.run(task.id);
+    expect(r.row(id)).toEqual({ stage: 'failed', line: 'API Error: 529 overloaded' });
+  });
+
+  it('is still there after a restart, and still its own to take off', async () => {
+    const before = rig();
+    const flag = path.join(dir, 'fixed');
+    const task = await before.put({ name: 'Check', ...daily, bash: `test -e ${flag}`, session: 'daily' }, MAIN);
+    await before.run(task.id);
+    const { id } = await last(before);
+    await before.stop();
+
+    const after = rig();
+    await after.topic('another');
+    expect(after.row(id)).toEqual({ stage: 'failed', line: 'exit 1' });
+    fs.writeFileSync(flag, '');
+    await after.run(task.id);
+    expect(after.said(id)).toHaveLength(2);
+    expect(after.row(id).stage).toBe('idle');
+  });
+
+  it('marks the alert topic for a run that was missed, of a command or a prompt', async () => {
+    const r = rig();
+    const command = await r.put({ name: 'Backup', ...daily, bash: 'echo x' }, MAIN, overdue());
+    const prompt = await r.put({ name: 'Brief', ...daily, prompt: 'brief me', session: 'new' }, MAIN, overdue());
+    const silent = await r.put({ name: 'Silent', ...daily, bash: 'echo x', notify: 'never' }, MAIN, overdue());
+    await r.look();
+    const alerts = (task: ScheduleTask) => r.row(r.store.get(task.id)!.alertTopic!.thread!);
+    for (const task of [command, prompt]) {
+      expect(alerts(task)).toEqual({ stage: 'failed', line: expect.stringMatching(/^missed at \d{4}-.*: the gateway was not running at the time$/) });
+    }
+    expect(alerts(silent)).toEqual({ stage: 'idle' });
+  });
+
+  it('does not mark it for a run skipped because the one before was still going', async () => {
+    const r = rig();
+    const busy = await r.put({ name: 'Busy', ...daily, bash: 'sleep 0.3' }, MAIN);
+    const running = r.run(busy.id);
+    r.store.put({ ...r.store.get(busy.id)!, when: { cron: '* * * * *', tz: 'UTC' }, createdAt: Date.now() - 2 * 60_000, lastPlannedAt: Date.now() - 2 * 60_000 });
+    await r.look();
+    const [alerts] = await r.opened();
+    expect(alerts!.id).toBe(r.store.get(busy.id)!.alertTopic!.thread);
+    expect(alerts!.said).toEqual([expect.stringContaining('the previous run was still going')]);
+    expect(r.row(alerts!.id)).toEqual({ stage: 'idle' });
+    await running;
+  });
+
+  it('leaves a topic the task only posts into as it was', async () => {
+    const r = rig();
+    const here = await r.talkedIn('at work');
+    const before = r.row(here.id);
+    expect(before.stage).toBe('review');
+    const task = await r.put({ name: 'Check', ...daily, bash: 'exit 1' }, { platform: 'web', address: here.address });
+    await r.run(task.id);
+    expect(r.said(here.id).join('\n')).toContain('❌ exit 1');
+    expect(r.row(here.id)).toEqual(before);
+    expect(await r.opened()).toEqual([]);
+  });
+
+  it('leaves a run that woke an agent to that turn, and marks one whose agent could not be woken', async () => {
+    const r = rig();
+    const task = await r.put({ name: 'Watch', ...daily, bash: 'exit 1', wake: true, session: 'new', agent: 'cc', model: 'm1' }, MAIN);
+    await r.run(task.id);
+    expect(r.turns).toHaveLength(1);
+    expect(r.row((await last(r)).id).stage).toBe('review');
+
+    r.agent.noModel = true;
+    await r.run(task.id);
+    expect(r.turns).toHaveLength(1);
+    expect(r.row((await last(r)).id)).toEqual({ stage: 'failed', line: 'could not set model "m1": no such model today' });
+    await r.run(task.id);
+    expect(r.row((await last(r)).id).stage).toBe('idle');
+
+    // A command that did well is no failure for want of an agent; the run's record says what happened.
+    r.store.put({ ...r.store.get(task.id)!, run: { ...task.run, command: 'true' } as ScheduleTask['run'], lastRun: undefined });
+    expect(await r.run(task.id)).toMatchObject({ status: 'failed' });
+    expect(r.row((await last(r)).id).stage).toBe('idle');
+  });
+
+  it('marks a day\'s topic whose agent was changed, when the command it was to hear of failed', async () => {
+    const r = rig();
+    const task = await r.put({ name: 'Watch', ...daily, bash: 'exit 1', wake: true, session: 'daily', agent: 'cc' }, MAIN);
+    await r.run(task.id);
+    const { id } = await last(r);
+    r.seen(id);
+    (r.schedules as unknown as { registry: { runScheduledPrompt: unknown } }).registry.runScheduledPrompt = async () => ({ refused: 'this topic is now answered by oc, not cc' });
+    r.store.put({ ...r.store.get(task.id)!, run: { ...task.run, command: 'exit 2' } as ScheduleTask['run'] });
+    await r.run(task.id);
+    expect(r.row(id)).toEqual({ stage: 'failed', line: 'this topic is now answered by oc, not cc' });
+    r.seen(id);
+    await r.run(task.id);
+    expect(r.row(id).stage).toBe('idle');
+  });
+
+  it('leaves a failed prompt run to its own turn', async () => {
+    const r = rig();
+    r.agent.error = 'API Error: 529 overloaded';
+    const task = await r.put({ name: 'Brief', ...daily, prompt: 'brief me', session: 'new' }, MAIN);
+    const marked = vi.spyOn(WebRoom.prototype, 'setActivity');
+    await r.run(task.id);
+    expect(marked.mock.calls.map(([, a]) => a?.outcome).filter((o) => o !== undefined)).toEqual([
+      { kind: 'failed', at: expect.any(Number), line: 'API Error: 529 overloaded', reason: 'other' },
+    ]);
+  });
+
+  it('never marks a coordination topic an external caller opened (security invariant 11)', async () => {
+    const r = rig();
+    const task = await r.put({ name: 'Check', ...daily, bash: 'exit 1', session: 'daily' }, MAIN);
+    await r.run(task.id);
+    const { id } = await last(r);
+    r.seen(id);
+    const outbox = (r.schedules as unknown as { outbox: { coordinationTopic(p: string, a: ConversationAddress): boolean } }).outbox;
+    outbox.coordinationTopic = (_p, a) => a.thread === id;
+    const marked = vi.spyOn(WebRoom.prototype, 'setActivity');
+    r.store.put({ ...r.store.get(task.id)!, run: { ...task.run, command: 'exit 2' } as ScheduleTask['run'] });
+    expect((await r.run(task.id)).error).toBe('exit 2');
+    r.store.put({ ...r.store.get(task.id)!, run: { ...task.run, command: 'true' } as ScheduleTask['run'] });
+    await r.run(task.id);
+    expect(marked).not.toHaveBeenCalled();
+    expect(r.said(id)).toHaveLength(1);
+  });
+
+  it('keeps the run\'s record when the mark cannot be set, and says so in the log', async () => {
+    const r = rig();
+    const task = await r.put({ name: 'Check', ...daily, bash: 'exit 1' }, MAIN);
+    vi.spyOn(WebRoom.prototype, 'setActivity').mockImplementation(() => {
+      throw new Error('the disk is full');
+    });
+    expect(await r.run(task.id)).toMatchObject({ status: 'failed', error: 'exit 1', exitCode: 1 });
+    expect(r.warned.mock.calls.some((line) => line.join(' ').includes('the disk is full'))).toBe(true);
+  });
+
+  it('changes nothing on a chat app, which lists no topics', async () => {
+    const r = rig();
+    const task = await r.put({ name: 'Check', ...daily, bash: 'exit 1', session: 'new' }, CHAT);
+    expect(await r.run(task.id)).toMatchObject({ status: 'failed', error: 'exit 1' });
+    expect(r.chatThreads).toHaveLength(1);
+    expect(r.chat.at(-1)!.text).toContain('❌ exit 1');
+    expect(r.warned).not.toHaveBeenCalled();
   });
 });

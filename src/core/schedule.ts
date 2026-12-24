@@ -130,6 +130,27 @@ export function shouldNotifyBash(notify: BashNotify | undefined, outcome: BashOu
   return matchesBashCondition(notify, outcome);
 }
 
+/** How a run ended, for `countsAsFailure`: a command that was run, or a run the chat gets one line about. */
+export type RunEnd =
+  | { kind: 'command'; outcome: BashOutcome; stopped: boolean; woke: boolean }
+  | { kind: 'notice'; status: ScheduleRunStatus };
+
+/**
+ * Whether a run that said something failed in a way a person has to look at, which marks its topic.
+ * A `--notify` condition is its writer's word on what an exit code means, so none is a failure then;
+ * a command that never got to one still is. `stopped`: by a person. `woke`: an agent's turn ran on it,
+ * and how that ends is that turn's to say.
+ */
+export function countsAsFailure(run: ScheduleRun, end: RunEnd): boolean {
+  const notify = run.kind === 'bash' ? run.notify : undefined;
+  if (notify === 'never') return false;
+  if (end.kind === 'notice') return end.status === 'failed' || end.status === 'missed';
+  if (end.stopped || end.woke) return false;
+  const { exitCode, timedOut, aborted, spawnError } = end.outcome;
+  if (exitCode === null || timedOut || aborted || spawnError) return true;
+  return exitCode !== 0 && (notify === undefined || notify === 'always' || notify === 'any');
+}
+
 /**
  * A task's labels: at most five, each at most this long, lowercase, and made of Unicode letters
  * and digits plus `- _ . /`. Chinese tags are letters, so they work; whitespace, commas and the
