@@ -81,6 +81,8 @@
 /* Where it stands, in one card at the top. */
 .it-over{display:flex;flex-direction:column;gap:6px;margin:0;padding:10px 14px}
 .it-over-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:28px}
+.it-over-state{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.it-over-state .fh-dot{margin-top:.4em}
 .it-over .it-state{flex:initial;max-width:none;overflow:visible;white-space:normal;color:var(--fh-fg-hi)}
 .it-over .it-state.is-run{color:var(--fh-running)}
 .it-over .it-state.is-attn{color:var(--fh-warn)}
@@ -207,6 +209,8 @@
 .it-search .ic{flex:none;width:14px;height:14px}
 .it-search input{flex:1;min-width:0;padding:0;border:0;outline:0;background:none;color:var(--fh-fg-hi);font:inherit;font-size:var(--fh-fs-sm)}
 .it-done[aria-busy="true"] .it-records{opacity:.6}
+/* With little found the page would end above the fold, and the box go down with it while it is typed in. */
+.it-done.is-searched{min-height:100vh}
 /* `keepPlace` in list.ts keeps the reader's place there, in every browser. */
 .is-steady{overflow-anchor:none}
 .it-rec{display:flex;flex-direction:column;gap:7px;padding:11px 0;border-bottom:1px solid var(--fh-line)}
@@ -305,7 +309,7 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-tag{padding:4px 12px;font-size:var(--fh-fs-sm)}
   .it-col{gap:12px}
   .it-tabs{padding:0 4px}
-  .it-tabs .fh-tab-btn,.it-editor .ask-o{min-height:44px}
+  .it-tabs .fh-tab-btn,.it-editor .ask-os.row .ask-o{min-height:44px;align-items:center}
   .it-noticebar{padding:8px 16px}
   .it-item{border-radius:12px}
   .it-item-title{padding:12px 12px 6px 0;font-size:var(--fh-fs-body);flex-wrap:wrap}

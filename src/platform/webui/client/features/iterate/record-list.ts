@@ -14,6 +14,7 @@ export class RecordList implements Disposable {
   private _all: readonly IterateRecord[] | null = null;
   private _more = false;
   private _turning = false;
+  private _error: string | undefined;
   /** A reading of the newest that has not begun yet will do for whoever asks by then. */
   private _due = false;
   private _queue: Promise<void> = Promise.resolve();
@@ -24,7 +25,6 @@ export class RecordList implements Disposable {
     private readonly _store: IterateStore,
     private readonly _id: string,
     private readonly _changed: () => void,
-    private readonly _failed: (error: string) => void,
     readonly q?: string,
   ) {
     this._open = new Wholes(async (key) => {
@@ -36,6 +36,11 @@ export class RecordList implements Disposable {
   /** Null until the first answer. */
   get all(): readonly IterateRecord[] | null {
     return this._all;
+  }
+
+  /** Why the last reading failed. What was read before stays. */
+  get error(): string | undefined {
+    return this._error;
   }
 
   get more(): boolean {
@@ -122,7 +127,8 @@ export class RecordList implements Disposable {
     do {
       const page = await this._store.records(this._id, read.at(-1)?.key, this.q);
       if (this._disposed) return;
-      if (!page.ok) return this._failed(page.error);
+      this._error = page.ok ? undefined : page.error;
+      if (!page.ok) return;
       read.push(...page.records);
       more = page.more;
     } while (more && was.size > 0 && !read.some((r) => was.has(shape(r))));
@@ -137,7 +143,8 @@ export class RecordList implements Disposable {
     const page = await this._store.records(this._id, held.at(-1)?.key, this.q);
     this._turning = false;
     if (this._disposed) return;
-    if (!page.ok) return this._failed(page.error);
+    this._error = page.ok ? undefined : page.error;
+    if (!page.ok) return;
     this._all = [...held, ...without(page.records, held)];
     this._more = page.more;
   }

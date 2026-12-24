@@ -1,7 +1,6 @@
 import type { IterateEntry, IteratePanelDetail, IteratePanelItem } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
-import { renderNotice } from '../../components/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { schedAgo } from '../topics/age.js';
@@ -9,7 +8,7 @@ import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { isWaiting } from './actions.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
-import { renderJobRecord } from './job-record.js';
+import { renderFailed, renderJobRecord } from './job-record.js';
 import { type JobTalks, renderTalks } from './talks.js';
 import { renderTook } from './took.js';
 import type { Opened } from './wholes.js';
@@ -107,9 +106,7 @@ function renderDetails(item: IteratePanelItem, { whole, error }: Opened<IterateE
   const { what, evidence, done, verify, picked, steps } = item;
   return html`<div class="it-whole" data-it-whole>
     ${renderJobRecord({ asked: { what, evidence, done, verify, ...(whole?.added ? { added: whole.added } : {}) }, picked, steps: whole?.steps ?? steps }, o)}
-    ${error
-      ? renderNotice({ tone: 'err', message: error, actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="retry" @click=${retry}>${tr('common.retry')}</button>` })
-      : nothing}
+    ${error ? renderFailed(error, retry) : nothing}
     <h4 class="it-h">${tr('iterate.f.changed')}</h4>
     <div class="it-files">${item.changed.map((f) => html`<code>${f}</code>`)}<span class="it-commit">${tr('iterate.commit', { sha: item.commit.slice(0, 9) })}</span></div>
   </div>`;

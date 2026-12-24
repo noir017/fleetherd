@@ -193,6 +193,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       ...(item.topics ? { topics: item.topics } : {}),
     };
     d.recent = [...d.recent.filter((r) => r.key !== rec.key), rec];
+    older.set(d.row.id, [rec, ...(older.get(d.row.id) ?? []).filter((r) => r.key !== rec.key)]);
   };
   const land = (id: string, items: readonly number[]): void => {
     if (opts.landMs === undefined) return;
@@ -214,6 +215,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       return undefined;
     },
     accept: (d, op) => {
+      if (op.items.some((n) => !d.shelf.some((i) => i.n === n && (i.state === 'waiting' || i.state === 'blocked')))) return 'conflict';
       for (const i of d.shelf) if (op.items.includes(i.n)) i.state = 'accepted';
       land(d.row.id, op.items);
       return undefined;

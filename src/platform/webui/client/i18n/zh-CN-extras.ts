@@ -633,6 +633,7 @@ export const zhCNExtras = {
   'iterate.wait.time': '等到 {time}',
   'iterate.wait.taken': '等第 {n} 件收下，会改同一处',
   'iterate.wait.done': '等第 {n} 件做完，会改同一处',
+  'iterate.wait.landing': '等第 {n} 件合进去，会改同一处',
   'iterate.wait.quota': '等额度',
   'iterate.wait.quotaUntil': '等额度，到 {time}',
   'iterate.wait.paused': '暂停了，先等着',
