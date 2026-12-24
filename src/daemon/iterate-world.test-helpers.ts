@@ -140,8 +140,8 @@ export class World {
     return sha;
   }
 
-  /** A gateway process: what it kept in memory is gone, the files are not. */
-  boot(): void {
+  /** A gateway process: what it kept in memory is gone, the files are not. `early`: what reaches it once its platforms are up, before the loop is. */
+  boot(early?: () => void): void {
     this.service?.stop();
     this.timers = [];
     this.outcomes.clear();
@@ -149,6 +149,8 @@ export class World {
     this.panel = buildIteratePanel(this.service, 'web');
     // Whatever was saved so far loads again.
     expect(this.service.deps.store.problems).toEqual([]);
+    this.service.clearAsked();
+    early?.();
     this.service.start();
   }
 

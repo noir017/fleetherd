@@ -377,8 +377,11 @@ of them.
 - **Why a hand-in is refused is found in two steps**: `refusalOf` goes by the role and where the round stands,
   `listRefusal` by what `mayDo` lets that conversation of the main agent's do, and by the entry it names. What only the
   person does (`start`, `accept`, `settings` …) has a refusal of its own that says so.
-- **In a talk with the person a block has to say what it is** (`handInBlocks`, `chat`): one that only looks like a job, by the
-  part it begins with, may be something they asked to see.
+- **In a talk with the person only what the reply ends with is handed in** (`talkBlocks`, for `handInBlocks` and `pageBlock`
+  with `chat`), and it has to say what it is: anything else may be something they asked to see. There a block ends at the first
+  bare fence that closes it, not at the last one there is: what it only shows, some words and another block after
+  it look the same as one block with a block in its text. So one whose text has a fence without a word beside it is
+  not taken either, and a reply that ends in a block says so for each that was not (`refuse.shown`).
 - **Documentation is told by where a file stands, and in doubt it is not** (`docsOnly`): it goes in without
   the person, and Markdown is also what agents are run by. The project's own rule files say which
   documents those are (`AgentRules`, read by `iterate-git.ts` from the merged result, understood by

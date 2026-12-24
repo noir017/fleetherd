@@ -549,6 +549,9 @@ export class Daemon {
           hostUp: (hostId) => !this.availability.offline().has(hostId),
         });
       }
+    }
+    this.iterates?.clearAsked();
+    for (const [id, adapter] of this.platforms) {
       await adapter.start();
       console.log(`[daemon] platform instance "${id}" (${adapter.platformType}) started`);
     }

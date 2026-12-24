@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { asVersion2 } from '../core/iterate.test-helpers.js';
 import type { ConversationId } from '../types.js';
@@ -134,6 +136,13 @@ describe('the main agent, in the main topic', () => {
     expect(w.it.status).toBe('running');
     expect(titles(w).filter((t) => !list.includes(t))).toEqual([expect.stringMatching(/The tabs are lost$/)]);
     expect(w.posts).toHaveLength(posts);
+    // Nor with something else after it, a page among it: the reply does not end with it.
+    const page = path.join(w.copy('main'), '..', 'status.md');
+    w.now += 1_000;
+    w.says('main', 'and what would you write?', () => [block('pause'), 'or', block('page', 'an example'), 'The config stays:', '```yaml\na: 1\n```'].join('\n\n'));
+    await w.until(() => w.posts.length > posts, 'the fourth answer');
+    expect(w.posts.at(-1)).toMatch(/^\*\*Not done[^]*`iterate pause`[^]*only shown[^]*`iterate page`[^]*only shown/);
+    expect([w.it.status, fs.existsSync(page)]).toEqual(['running', false]);
     // Security invariant 6: nothing of this went back to the agent.
     expect(w.to('main')).toEqual([]);
     work.open();
@@ -230,6 +239,41 @@ describe('clearing the main topic', () => {
     lost.lost();
     expect(w.service.introduce(w.key('main'), 'five')!.prompt).toMatch(brief);
     expect(w.to('main')).toEqual([]);
+    work.open();
+  }, LONG);
+
+  it('that a restart got in the way of is done before anybody can write there, over or not, and not a second time', async () => {
+    const w = await three();
+    const work = gate();
+    w.acts.worker = () => work.wait;
+    await w.until(() => w.it.pick === undefined && w.it.lines[0]?.n === 1, 'jobs on the list');
+    const renewed = (): number => w.renewed.filter((r) => r.role === 'main').length;
+    const asked = async (): Promise<number> => {
+      w.now += 1_000;
+      w.says('main', 'hello');
+      await w.until(() => !w.running.has(w.key('main')) && w.it.talk === undefined, 'an answer');
+      vi.spyOn(w.service.deps.registry, 'renewTask').mockRejectedValueOnce(new Error('the gateway is restarting'));
+      w.service.hold();
+      await w.op({ op: 'clear' });
+      expect(w.it.chat).toBe('clear');
+      return renewed();
+    };
+    for (const over of [false, true]) {
+      if (over) await w.op({ op: 'end' });
+      const before = await asked();
+      let first = 0;
+      w.boot(() => {
+        first = renewed();
+        w.now += 1_000;
+        w.says('main', 'after the restart');
+      });
+      // The conversation was new when the words got to it, and went with how things stand.
+      expect(first, String(over)).toBe(before + 1);
+      expect(w.heard.at(-1)).toMatch(brief);
+      await w.until(() => !w.running.has(w.key('main')) && w.it.talk === undefined, 'the answer');
+      await w.pass(60_000);
+      expect([renewed(), w.it.chat]).toEqual([before + 1, undefined]);
+    }
     work.open();
   }, LONG);
 

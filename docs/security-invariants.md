@@ -165,8 +165,9 @@ keeps it that narrow:
   only stops what they started, so there is no command that goes on again. Starting, going on, taking a job or
   turning it down, the settings, clearing, ending and deleting are refused by name (`refuse.persons`): the agent is told
   that the person does that on the page, or it would look for another way. What a reply only shows
-  is not done: its blocks count where nothing follows them, and each has to name its command. What was not taken is
-  said to the person in the topic, never to the agent.
+  is not done (`talkBlocks`): only the blocks it ends with count, nothing but blank lines between and after them, and each has
+  to name its command. One further up counts for nothing, whatever other block the reply ends with, and never becomes a part of
+  it. What was not taken is said to the person in the topic, never to the agent.
 - The main topic is the person's talk with the main agent. Once the iteration has started the gateway runs no turn in it,
   and only the person clears it, on the page or with `/clear` (`IterateService.clearChat`): not the loop, not the length
   of the talk, no command. Their next words then go to the agent with the list, the direction and what they said lately

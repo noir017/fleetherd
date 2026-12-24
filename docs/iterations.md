@@ -272,7 +272,8 @@ write, and never cuts in; only a merge waits for the main agent to finish what i
 In that topic the main agent can put a job on the list, move one, cross off one that an agent added, pause, ask you
 something and suggest another direction. It cannot cross off what you added, nor start, go on, take or decline a job,
 change the settings, clear or delete anything: those are yours, on the page. An agent that cannot run commands
-does the same with blocks at the end of its reply, and a line under it says what was done and what was not.
+does the same with blocks at the very end of its reply, and a line under it says what was done and what was not. A command
+it only shows you further up is not done.
 
 Only you clear that conversation, and it is done at once. The list, the direction and what you said lately
 are not in it: they go to the main agent with the next thing you say, and you see them folded under your words. Once more than

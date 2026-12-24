@@ -345,10 +345,17 @@ interface Opening {
   from: number;
 }
 
+/** A block of `iterate`'s: the lines of its fences, and where what comes after it begins. */
+interface Block extends Opening {
+  start: number;
+  end?: number;
+  until: number;
+}
+
 const wordsOf = (line: string): string[] => line.trim().split(/\s+/).filter(Boolean);
 
-/** … or something that only looks like one: whoever ends a reply with it has to hear that nothing came of it. */
-const NO_COMMAND = /^\s*(?:fleetherd\s+)?iterate\s+(\S+)(?:\s+#?\d+)*\s*$/i;
+/** … or one that only the person has: whoever ends a reply with it has to hear that nothing came of it. */
+const NO_COMMAND = /^\s*(?:fleetherd\s+)?iterate\s+((\S+).*)$/i;
 
 /** The block of `iterate`'s that line `i` opens, by the command's words: beside the fence, or first inside it. */
 function named(lines: readonly string[], i: number): Opening | undefined {
@@ -361,8 +368,8 @@ function named(lines: readonly string[], i: number): Opening | undefined {
 }
 
 function personsWord(line = ''): string | undefined {
-  const word = NO_COMMAND.exec(line)?.[1];
-  return word !== undefined && PERSONS.test(word) ? word : undefined;
+  const [, words, word = ''] = NO_COMMAND.exec(line) ?? [];
+  return PERSONS.test(word) ? words : undefined;
 }
 
 /** … or, where they are missing, by the part it begins with. */
@@ -415,8 +422,8 @@ export function handInBlock(reply: string): { words: string[]; body: string; clo
 }
 
 /** Every block of `iterate`'s in a reply. One quoted in the text of another is part of that: an even number of fences lies between the two. */
-function namedBlocks(lines: readonly string[]): Array<Opening & { start: number; end?: number; until: number }> {
-  const out: ReturnType<typeof namedBlocks> = [];
+function namedBlocks(lines: readonly string[]): Block[] {
+  const out: Block[] = [];
   for (let start = 0; start < lines.length; start++) {
     const found = named(lines, start);
     if (!found) continue;
@@ -433,8 +440,8 @@ function namedBlocks(lines: readonly string[]): Array<Opening & { start: number;
 }
 
 /** The blocks of a reply, each as long as it goes. One that has no closing fence ends where the next begins: only then is the number of fences up to there even. */
-function handInsIn(lines: readonly string[], openingAt: (lines: readonly string[], i: number) => Opening | undefined): Array<Opening & { start: number; end?: number; until: number }> {
-  const out: ReturnType<typeof handInsIn> = [];
+function handInsIn(lines: readonly string[]): Block[] {
+  const out: Block[] = [];
   for (let start = 0; start < lines.length; start++) {
     const found = openingAt(lines, start);
     if (!found) continue;
@@ -454,6 +461,60 @@ function handInsIn(lines: readonly string[], openingAt: (lines: readonly string[
     start = until - 1;
   }
   return out;
+}
+
+interface Fenced extends Pick<Block, 'start' | 'end' | 'until'> {
+  /** It has fences in its text. */
+  holds: boolean;
+}
+
+/** Every fenced block of a text. A fence with a word beside it opens one, inside another too, and a bare one closes the last that is open. */
+function fencedIn(lines: readonly string[]): Fenced[] {
+  const out: Fenced[] = [];
+  for (let start = 0; start < lines.length; start++) {
+    const fence = /^\s*(`{3,}(?=[^`]*$)|~{3,})/.exec(lines[start]!)?.[1];
+    if (!fence) continue;
+    // One that is shorter, or of the other kind, neither closes it nor counts in it.
+    const inside = new RegExp(`^\\s*${fence}${fence[0]!}*([^${fence[0]!}]*)$`);
+    let [open, fences, until] = [1, 0, start + 1];
+    for (; until < lines.length && open > 0; until++) {
+      const beside = inside.exec(lines[until]!)?.[1];
+      if (beside === undefined) continue;
+      open += beside.trim() ? 1 : -1;
+      fences++;
+    }
+    out.push({ start, until, holds: fences > 1, ...(open === 0 ? { end: until - 1 } : {}) });
+    start = until - 1;
+  }
+  return out;
+}
+
+const blank = (lines: readonly string[]): boolean => !lines.some((l) => l.trim());
+
+/**
+ * The blocks of `iterate`'s in a reply to the person: `ending`, those it ends with, which are handed in, and `shown`.
+ * Any with something after it may only show them the command, and so may one that is never closed and has fences in it.
+ * `shown` is empty where the reply ends in words: whoever wrote it went on to say so.
+ */
+function talkBlocks(lines: readonly string[]): { ending: Block[]; shown: Opening[] } {
+  const all = fencedIn(lines);
+  const ending: Block[] = [];
+  let after = lines.length;
+  for (const b of [...all].reverse()) {
+    const opening = named(lines, b.start);
+    if (!opening || (b.end === undefined && b.holds) || !blank(lines.slice(b.until, after))) break;
+    ending.unshift({ ...opening, ...b });
+    after = b.start;
+  }
+  if (!all.length || !blank(lines.slice(all.at(-1)!.until))) return { ending, shown: [] };
+  return { ending, shown: all.slice(0, all.length - ending.length).flatMap((b) => named(lines, b.start) ?? inShell(lines, b) ?? []) };
+}
+
+/** A command in a block that says it is of some language. */
+function inShell(lines: readonly string[], { start, until }: Fenced): Opening | undefined {
+  const at = lines.findIndex((l, i) => i > start && l.trim());
+  const words = at < until ? commandAt(lines[at])?.words : undefined;
+  return words && { words: [...words], from: at + 1 };
 }
 
 /** What a reply hands in with the blocks at its end. */
@@ -574,35 +635,40 @@ function commandsIn(opening: Opening, full: boolean, lines: readonly string[]): 
 
 /**
  * Every hand-in of a reply, in order; its page is `pageBlock`'s to take. `broke`: the turn broke off, so the last
- * command of a last block that is not closed is half of one. `chat`: from a talk with the person, where a block that
- * does not say what it is may well be something they asked to see.
+ * command of a last block that is not closed is half of one. `chat`: from a talk with the person, where only what the
+ * reply ends with counts, and a block that does not say what it is may well be something they asked to see.
  */
 export function handInBlocks(reply: string, locale: Locale = 'en', broke = false, chat = false): HandInBlocks {
   const lines = linesOf(reply);
-  const found = handInsIn(lines, chat ? named : openingAt);
+  const { ending: found, shown } = chat ? talkBlocks(lines) : { ending: handInsIn(lines), shown: [] };
   const tail = found.at(-1);
   const blocks = found.map((b) => commandsIn(b, /(?:^|[\s`~])fleetherd\s+iterate\b/i.test(lines[b.from - 1] ?? ''), lines.slice(b.from, b.end ?? b.until)));
   if (broke && tail && tail.end === undefined) blocks.at(-1)!.written.pop();
-  const only = blocks.flatMap((b) => b.written).length === 1;
-  const out: HandInBlocks = { hands: [], wrong: [], last: !tail || !lines.slice((tail.end ?? tail.until) + 1).some((l) => l.trim()) };
-  blocks.forEach(({ written, left }, i) => {
-    const at = { i: i + 1, count: blocks.length };
-    const refused = (words: readonly string[], text: string, why: string): string => {
-      const which = { ...at, command: clip(commandOf(words).join(' '), 60), text: clip(text.split('\n')[0]!.trim(), 60), why };
-      return tIterate(locale, which.text ? 'refuse.block' : 'refuse.blockEmpty', which);
-    };
+  const count = shown.length + blocks.length;
+  const only = !shown.length && blocks.flatMap((b) => b.written).length === 1;
+  const refused = (i: number, words: readonly string[], text: string, why: string): string => {
+    const which = { i, count, command: clip(commandOf(words).join(' '), 60), text: clip(text.split('\n')[0]!.trim(), 60), why };
+    return tIterate(locale, which.text ? 'refuse.block' : 'refuse.blockEmpty', which);
+  };
+  const out: HandInBlocks = {
+    hands: [],
+    wrong: shown.map(({ words }, i) => refused(i + 1, words, '', tIterate(locale, 'refuse.shown'))),
+    last: !tail || blank(lines.slice((tail.end ?? tail.until) + 1)),
+  };
+  blocks.forEach(({ written, left }, b) => {
+    const i = shown.length + b + 1;
     written.forEach(({ command, body, maybe }, k) => {
       const { words } = command;
       if (kindOf(command) === 'page') {
-        if (k > 0) out.wrong.push(refused(words, body, tIterate(locale, 'refuse.pageApart')));
+        if (k > 0) out.wrong.push(refused(i, words, body, tIterate(locale, 'refuse.pageApart')));
         return;
       }
       const parsed = parseHandIn(words, body, locale);
       if (parsed.ok) out.hands.push(parsed.hand);
-      else out.wrong.push(only ? parsed.error : refused(words, body, parsed.error));
-      for (const text of maybe) out.wrong.push(tIterate(locale, 'refuse.inText', { ...at, text: clip(text, 60) }));
+      else out.wrong.push(only ? parsed.error : refused(i, words, body, parsed.error));
+      for (const text of maybe) out.wrong.push(tIterate(locale, 'refuse.inText', { i, count, text: clip(text, 60) }));
     });
-    for (const text of left) out.wrong.push(tIterate(locale, 'refuse.left', { ...at, text: clip(text.replace(/\s+/g, ' '), 120) }));
+    for (const text of left) out.wrong.push(tIterate(locale, 'refuse.left', { i, count, text: clip(text.replace(/\s+/g, ' '), 120) }));
   });
   return out;
 }
@@ -610,11 +676,11 @@ export function handInBlocks(reply: string, locale: Locale = 'en', broke = false
 /**
  * The status page at the end of a reply, for an agent that cannot run `iterate page`, and the reply
  * without it: a hand-in has a block of its own, before or after. One with other text after it is not
- * taken, or a reply that shows somebody the command would overwrite the page with the example.
+ * taken, or a reply that shows somebody the command would overwrite the page with the example. `chat`: as in `handInBlocks`.
  */
-export function pageBlock(reply: string): { page?: { body: string; closed: boolean }; rest: string } {
+export function pageBlock(reply: string, chat = false): { page?: { body: string; closed: boolean }; rest: string } {
   const lines = linesOf(reply);
-  const blocks = namedBlocks(lines);
+  const blocks = chat ? talkBlocks(lines).ending : namedBlocks(lines);
   const pages = blocks.filter((b) => b.words[0]?.toLowerCase() === 'page');
   const last = pages.at(-1);
   if (!last) return { rest: reply };

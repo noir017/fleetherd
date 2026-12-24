@@ -876,7 +876,9 @@ left running does so only while nothing is committed or handed in. A hand-in end
 - **Only the person clears the main topic** (`clearChat`), at once, with no turn before it or after it. The state says
   what is still to be done (`Iteration.chat`): `clear` until the conversation is a new one with the role's settings, which
   the next gateway process does if this one goes away, and `brief` until the agent has been told how things stand,
-  which goes with the person's next words. An older state's clearing is finished the same way.
+  which goes with the person's next words. That process does it before its platforms start (`clearAsked`): words
+  that came first would go to the old conversation and count as told. An older state's clearing is finished the
+  same way, unless its agent was in the new conversation already.
 - **What the main agent does to the list from there is taken as it comes**, by command, or as the blocks at the very end of its reply
   (`takeAll`). It is owed no answer and gets no reminder; what came of the blocks is posted for the person to read (`answerChat`).
 - **What a picking hands in is taken one by one**, by command as it comes, or all the blocks of its reply at its end

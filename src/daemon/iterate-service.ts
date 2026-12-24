@@ -198,6 +198,14 @@ export class IterateService {
 
   // ── what the daemon tells it ──
 
+  /**
+   * The clearings a restart got in the way of. Before the platforms are up: the first words sent there would reach the
+   * old conversation, and have the clearing down as done.
+   */
+  clearAsked(): void {
+    for (const it of this.deps.store.list()) if (it.chat === 'clear') void this.clearChat(it.id, 'loop');
+  }
+
   start(): void {
     for (const it of this.deps.store.list()) {
       this.poke(it.id);
@@ -751,7 +759,7 @@ export class IterateService {
   private async takeBlocks(it: Iteration, desk: Desk, reply: string | undefined, seen: Seen, end: TurnEndFact): Promise<Blocks> {
     if (!reply || end.kind === 'stopped') return {};
     const broke = end.kind === 'failed';
-    const { page, rest } = pageBlock(reply);
+    const { page, rest } = pageBlock(reply, desk === 'main' && it.status !== 'draft');
     const writes = desk === 'main' || desk === 'pick' ? desk : undefined;
     const out: Blocks = page && writes && !seen.paged && (page.closed || !broke) ? await this.takePage(it.id, page.body, writes) : {};
     // Kept with what was seen of this turn: its end can be looked at more than once.
@@ -770,8 +778,7 @@ export class IterateService {
   /** Every hand-in there is in a picking's reply, and in one to the person those at its very end: further up it shows them something. */
   private async takeAll(it: Iteration, desk: 'main' | 'pick', reply: string, broke: boolean): Promise<Pick<Blocks, 'took' | 'wrong'>> {
     const chat = desk === 'main';
-    const { hands, wrong, last } = handInBlocks(reply, localeOf(this.deps.config), broke, chat);
-    if (chat && !last) return {};
+    const { hands, wrong } = handInBlocks(reply, localeOf(this.deps.config), broke, chat);
     const took: string[] = [];
     const not = [...wrong];
     for (const hand of hands) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { stepsOf, type Facts, type Steps } from './iterate-due.js';
 import { addEntry } from './iterate-entries.js';
-import { handInBlocks, listRefusal, parseHandIn, refusalOf, tookText } from './iterate-hand-in.js';
+import { handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, tookText } from './iterate-hand-in.js';
 import type { EntrySource } from './iterate-list.js';
 import { sayText } from './iterate-messages.js';
 import { fromOlder, type OlderIteration } from './iterate-older.js';
@@ -260,6 +260,66 @@ describe('what the main agent may do there', () => {
     expect(hands(block('iterate resume'))).toEqual([expect.stringMatching(/only the person/i)]);
   });
 
+  describe('and what a reply only shows', () => {
+    const F = '```';
+    const block = (text: string, label = ''): string => `${F}${label}\n${text}\n${F}`;
+    const of = (reply: string, broke = false): { hands: HandIn[]; wrong: string[] } => {
+      const { hands, wrong } = handInBlocks(reply, 'en', broke, true);
+      return { hands, wrong };
+    };
+    const shown = expect.stringContaining('only shown');
+
+    it('is not done, whatever block comes after it, and that is said where the reply ends with one', () => {
+      const ends = [block('a: 1', 'yaml'), block('12 passed'), block('fleetherd iterate jobs'), block('x', 'markdown'), '~~~\nx\n~~~'];
+      for (const end of ends) {
+        for (const command of ['iterate pause', 'fleetherd iterate pause', 'iterate decline 7\nnot needed', 'iterate add\nExample', 'iterate move 3 first']) {
+          for (const label of ['', 'text', 'bash']) {
+            const reply = `It would be\n\n${block(command, label)}\n\nThe config stays:\n\n${end}`;
+            expect(of(reply), reply).toEqual({ hands: [], wrong: [shown] });
+          }
+        }
+        expect(of(`${block('pause', 'iterate')}\n${end}`)).toEqual({ hands: [], wrong: [shown] });
+      }
+      // Never closed, with others after it: where it ends is anybody's guess.
+      expect(of(`${F}iterate add\nExample\n\nAnd the config:\n${block('a: 1', 'yaml')}`)).toEqual({ hands: [], wrong: [shown] });
+      // Inside an example it is a part of that.
+      expect(of(block(`${F}iterate pause\n${F}`, 'markdown'))).toEqual({ hands: [], wrong: [] });
+      expect(of(`${F}${F}\n${block('iterate pause')}\n${F}${F}`)).toEqual({ hands: [], wrong: [] });
+    });
+
+    it('takes nothing from what the reply does end with', () => {
+      const { hands, wrong } = of(`To stop it:\n${block('iterate pause')}\nI only noted this:\n${block('iterate add\nThe footer')}\n\n${block('iterate move 3 first')}`);
+      expect(hands).toEqual([{ kind: 'add', text: 'The footer' }, { kind: 'move', n: 3, to: 'first' }]);
+      expect(wrong).toEqual([expect.stringMatching(/^Block 1 of 3 \(`iterate pause`\) was not taken: .*only shown/)]);
+      expect(of(`The tests say\n\n${block('12 passed')}\n\n${block('iterate add\nReal one')}`)).toEqual({ hands: [{ kind: 'add', text: 'Real one' }], wrong: [] });
+      // A text may have blocks of its own.
+      const text = `The footer\n${block('fleetherd iterate pause', 'sh')}\nis cut off`;
+      expect(of(block(`iterate add\n${text}`))).toEqual({ hands: [{ kind: 'add', text }], wrong: [] });
+      expect(of(`${F}${block(`iterate add\nThe footer\n${block('a')}`)}${F}`.replace(/^`{6}/, '````').replace(/`{6}$/, '````')).hands).toEqual([{ kind: 'add', text: `The footer\n${block('a')}` }]);
+      // The last one goes on to the end when it is not closed, but not when the turn broke off in it.
+      expect(of(`${F}iterate add\nThe footer`).hands).toEqual([{ kind: 'add', text: 'The footer' }]);
+      expect(of(`${F}iterate add\nThe foo`, true)).toEqual({ hands: [], wrong: [] });
+    });
+
+    it('is no page either, which the file would have for good', () => {
+      const page = `Mine would read\n\n${block('iterate page\n# Now\nan example')}\n\nand the config\n\n${block('a: 1', 'yaml')}`;
+      expect(pageBlock(page, true)).toEqual({ rest: page });
+      expect(of(page)).toEqual({ hands: [], wrong: [shown] });
+      const both = pageBlock(`Noted.\n\n${block('iterate add\nThe footer')}\n${block('iterate page\n# Now\nit works')}`, true);
+      expect(both.page).toEqual({ body: '# Now\nit works', closed: true });
+      expect(of(both.rest).hands).toEqual([{ kind: 'add', text: 'The footer' }]);
+    });
+
+    it('is told from a command of the person\'s at the end, which is said not to be done, whatever stands beside it', () => {
+      for (const line of ['settings merge all', 'accept 1', 'resume now please', 'set direction: the header first', 'delete']) {
+        for (const reply of [block(`iterate ${line}`), block(`fleetherd iterate ${line}`), block(line, 'iterate')]) {
+          expect(of(`Changed.\n\n${reply}`), reply).toEqual({ hands: [], wrong: [expect.stringMatching(/only the person can/i)] });
+        }
+      }
+      expect(of(`Like so:\n${block('iterate over the list')}`)).toEqual({ hands: [], wrong: [] });
+    });
+  });
+
   it('is not done twice because the reply repeats what the command did', () => {
     const l = listed().chats({ kind: 'add', text: 'a sentence of mine' }).chats({ kind: 'add', job: job('whole') }).chats({ kind: 'decline', n: 2, why: 'x' });
     const again = (hand: HandIn): boolean => repeats(l.it, hand, [...l.records.values()]);
@@ -331,12 +391,17 @@ describe('an iteration of before', () => {
   const older = (more: Partial<OlderIteration>, l = seated()): Loop => new Loop(fromOlder({ ...asVersion2(l.it), ...more } as OlderIteration));
 
   it('that was being cleared is cleared, at whatever point it was, and asks for no page first', () => {
-    for (const clear of [{ state: 'page', sent: false }, { state: 'page', sent: true }, { state: 'page', sent: false, note: 'too long' }, { state: 'open', sent: false }, { state: 'open', sent: true }] as const) {
+    for (const clear of [{ state: 'page', sent: false }, { state: 'page', sent: true }, { state: 'page', sent: false, note: 'too long' }, { state: 'open', sent: false }] as const) {
       const l = older({ clear });
       expect(l.it.chat, JSON.stringify(clear)).toBe('clear');
       expect(l.it).not.toHaveProperty('clear');
       expect(l.steps().main).toEqual({ do: 'clear' });
     }
+  });
+
+  it('that was cleared already, and told so, is not cleared again: the person may have talked there since', () => {
+    const l = older({ clear: { state: 'open', sent: true }, talk: T0 });
+    expect([l.it.chat, l.it.talk, l.steps().main]).toEqual(['brief', T0, { do: 'wait', why: 'turn' }]);
   });
 
   it('has its main agent told what it can do now with the next words of the person, but not in a draft', () => {
