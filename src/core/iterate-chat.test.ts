@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { stepsOf, type Facts, type Steps } from './iterate-due.js';
 import { addEntry } from './iterate-entries.js';
-import { handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, tookText } from './iterate-hand-in.js';
+import { handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, sameDeed, tookText } from './iterate-hand-in.js';
 import type { EntrySource } from './iterate-list.js';
 import { sayText } from './iterate-messages.js';
 import { fromOlder, type OlderIteration } from './iterate-older.js';
@@ -264,8 +264,8 @@ describe('what the main agent may do there', () => {
     const F = '```';
     const block = (text: string, label = ''): string => `${F}${label}\n${text}\n${F}`;
     const of = (reply: string, broke = false): { hands: HandIn[]; wrong: string[] } => {
-      const { hands, wrong } = handInBlocks(reply, 'en', broke, true);
-      return { hands, wrong };
+      const { hands, wrong, shown = [] } = handInBlocks(reply, 'en', broke, true);
+      return { hands, wrong: [...shown.map((s) => s.why), ...wrong] };
     };
     const shown = expect.stringContaining('only shown');
 
@@ -299,6 +299,17 @@ describe('what the main agent may do there', () => {
       // The last one goes on to the end when it is not closed, but not when the turn broke off in it.
       expect(of(`${F}iterate add\nThe footer`).hands).toEqual([{ kind: 'add', text: 'The footer' }]);
       expect(of(`${F}iterate add\nThe foo`, true)).toEqual({ hands: [], wrong: [] });
+    });
+
+    it('is known by what it does, so that it can be told from what the turn did by command', () => {
+      const { shown = [] } = handInBlocks(`${block("fleetherd iterate add - <<'EOF'\nThe footer\nEOF\nfleetherd iterate move #3 first", 'sh')}\n${block('iterate page\n# Now')}\n${block('a: 1', 'yaml')}`, 'en', false, true);
+      expect(shown.map(({ why: _why, ...s }) => s)).toEqual([{ hand: { kind: 'add', text: 'The footer' } }, { hand: { kind: 'move', n: 3, to: 'first' } }, { page: true }]);
+      const same = (a: string[], b: string[]): boolean => {
+        const [x, y] = [a, b].map(([words = '', text = '']) => parseHandIn(words.split(' '), text));
+        return x!.ok && y!.ok && sameDeed(x!.hand, y!.hand);
+      };
+      expect([same(['add', 'The header\n jumps'], ['add', 'The header jumps']), same(['pause', 'a release'], ['pause']), same(['decline 7', 'x'], ['decline #7', 'y'])]).toEqual([true, true, true]);
+      expect([same(['add', 'one'], ['add', 'two']), same(['move 3 first'], ['move 3 last']), same(['decline 7', 'x'], ['decline 8', 'x']), same(['decline', 'A\nx'], ['decline', 'B\nx'])]).toEqual([false, false, false, false]);
     });
 
     it('is no page either, which the file would have for good', () => {

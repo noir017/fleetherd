@@ -148,6 +148,42 @@ describe('the main agent, in the main topic', () => {
     work.open();
   }, LONG);
 
+  it('is not said to have left undone what it did by command and shows, only what it did not do', async () => {
+    const w = await three();
+    const work = gate();
+    w.acts.worker = () => work.wait;
+    await w.until(() => w.it.pick === undefined && w.it.lines[0]?.n === 1, 'jobs on the list');
+    const sh = (text: string, label = 'sh'): string => `\`\`\`${label}\n${text}\n\`\`\``;
+    const here = (text: string): string => `fleetherd iterate add - <<'EOF'\n${text}\nEOF`;
+    /** What the person reads of it: the commands run, and the reply. */
+    const after = async (commands: Array<[string[], string?]>, reply: string): Promise<string[]> => {
+      const posts = w.posts.length;
+      w.now += 1_000;
+      w.says('main', 'do it', async () => {
+        for (const [words, text = ''] of commands) await w.handIn('main', words, text);
+        return reply;
+      });
+      await w.until(() => !w.running.has(w.key('main')) && w.it.talk === undefined, 'the answer');
+      return w.posts.slice(posts).filter((p) => /Not done|as the reply above says/.test(p));
+    };
+    expect(await after([[['add'], 'The tabs are lost']], `On the list:\n\n${sh(here('The tabs are lost'))}`)).toEqual([]);
+    expect(await after([[['add'], 'The header\njumps']], `On the list:\n\n${sh(here('The header jumps  '), '')}\n\nThe tests say\n\n${sh('12 passed', '')}`)).toEqual([]);
+    expect(await after([[['move', '3', 'first']]], `First now:\n\n${sh('fleetherd iterate move 3 first')}`)).toEqual([]);
+    expect(await after([[['move', '2', 'first']]], `First now:\n\n${block('move #2 first')}`)).toEqual([]);
+    expect(await after([[['decline', '2'], 'not needed']], `Gone:\n\n${sh('fleetherd iterate decline 2 it is not needed any more')}`)).toEqual([]);
+    // Beside it, what was not done; and in a later turn, what was done in this one.
+    const both = await after([[['add'], 'The footer hides']], `Both:\n\n${sh(`${here('The footer hides')}\nfleetherd iterate move 3 last`)}`);
+    expect(both).toEqual([expect.stringMatching(/^\*\*Not done[^]*`iterate move 3 last`[^]*only shown/)]);
+    expect(both[0]).not.toContain('iterate add');
+    expect(await after([], `As before:\n\n${sh('fleetherd iterate move 3 first')}`)).toEqual([expect.stringContaining('`iterate move 3 first`')]);
+    expect(await after([[['add'], 'One']], `Two:\n\n${sh(here('Another'))}`)).toEqual([expect.stringContaining('`iterate add`')]);
+    // The one the reply ends with is done; the same further up is that one.
+    expect(await after([], `Like this:\n\n${block('add', 'Three')}\n\nSo:\n\n${block('add', 'Three')}`)).toEqual([expect.not.stringContaining('Not done')]);
+    expect(await after([[['pause'], 'the release is on']], `Paused:\n\n${sh('fleetherd iterate pause', 'bash')}`)).toEqual([]);
+    expect(w.it).toMatchObject({ status: 'paused', pause: { note: 'the release is on' } });
+    work.open();
+  }, LONG);
+
   it('writes the page it was shown, and not over one it has not seen since it was cleared', async () => {
     const w = await World.started(DOCS);
     await w.until(() => w.it.mainSince !== undefined, 'the main topic in the project');

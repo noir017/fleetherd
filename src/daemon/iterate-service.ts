@@ -27,7 +27,7 @@ import {
 } from '../core/iterate.js';
 import { CANDIDATES } from '../core/iterate-entries.js';
 import { firstOf, landingOf, quotaHold, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
-import { endsUnnamed, handInBlock, handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, tookText } from '../core/iterate-hand-in.js';
+import { endsUnnamed, handInBlock, handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, sameDeed, tookText } from '../core/iterate-hand-in.js';
 import { STOCK } from '../core/iterate-list.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
 import { landsItself } from '../core/iterate-merging.js';
@@ -136,7 +136,7 @@ interface Seen {
   /** A hook reported the end; `stopped` is somebody's /stop. */
   end?: 'ended' | 'stopped';
   /** Handed in by command: a block at the end of the reply only repeats it. */
-  handed?: true;
+  handed?: HandIn[];
   /** … and so for the status page. */
   paged?: true;
 }
@@ -764,7 +764,7 @@ export class IterateService {
     const out: Blocks = page && writes && !seen.paged && (page.closed || !broke) ? await this.takePage(it.id, page.body, writes) : {};
     // Kept with what was seen of this turn: its end can be looked at more than once.
     if (out.paged) seen.paged = true;
-    if (desk === 'pick' || (desk === 'main' && it.status !== 'draft')) return { ...out, ...(await this.takeAll(it, desk, rest, broke)) };
+    if (desk === 'pick' || (desk === 'main' && it.status !== 'draft')) return { ...out, ...(await this.takeAll(it, desk, rest, broke, seen)) };
     return seen.handed ? out : { ...out, refused: await this.takeBlock(it, desk, rest, broke) };
   }
 
@@ -775,14 +775,21 @@ export class IterateService {
     return { unsaved: saved.why };
   }
 
-  /** Every hand-in there is in a picking's reply, and in one to the person those at its very end: further up it shows them something. */
-  private async takeAll(it: Iteration, desk: 'main' | 'pick', reply: string, broke: boolean): Promise<Pick<Blocks, 'took' | 'wrong'>> {
+  /**
+   * Every hand-in there is in a picking's reply, and in one to the person those at its very end: further up it shows them
+   * something, often a command it ran. What the turn did by command is neither done again nor said to be undone.
+   */
+  private async takeAll(it: Iteration, desk: 'main' | 'pick', reply: string, broke: boolean, seen: Seen): Promise<Pick<Blocks, 'took' | 'wrong'>> {
     const chat = desk === 'main';
-    const { hands, wrong } = handInBlocks(reply, localeOf(this.deps.config), broke, chat);
+    const { hands, wrong, shown = [] } = handInBlocks(reply, localeOf(this.deps.config), broke, chat);
+    const did = (hand: HandIn): boolean =>
+      (seen.handed ?? []).some((h) => sameDeed(h, hand)) || repeats(this.deps.store.get(it.id) ?? it, hand, this.deps.store.records(it.id), !chat);
     const took: string[] = [];
-    const not = [...wrong];
+    const done = ({ hand, page }: (typeof shown)[number]): boolean =>
+      page ? seen.paged === true : hand !== undefined && (did(hand) || hands.some((h) => sameDeed(h, hand)));
+    const not = [...shown.filter((s) => !done(s)).map((s) => s.why), ...wrong];
     for (const hand of hands) {
-      if (repeats(this.deps.store.get(it.id) ?? it, hand, this.deps.store.records(it.id), !chat)) continue;
+      if (did(hand)) continue;
       const r = await this.accept(it, desk, hand).catch((e: unknown) => ({ refused: messageOf(e) }));
       if (r.refused !== undefined) not.push(r.refused);
       // The person has the question already, and hears of the pause.
@@ -920,7 +927,8 @@ export class IterateService {
     if (!sits && parsed.hand.kind === 'unneeded') throw new Error(tIterate(locale, 'refuse.noJobDue'));
     const taken = await this.accept(it, at.role, parsed.hand);
     if (taken.refused !== undefined) throw new Error(taken.refused);
-    this.seen.set(conversation!, { ...this.seen.get(conversation!), handed: true });
+    const seen = this.seen.get(conversation!);
+    this.seen.set(conversation!, { ...seen, handed: [...(seen?.handed ?? []), parsed.hand] });
     return { text: taken.text };
   }
 

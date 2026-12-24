@@ -496,7 +496,7 @@ const blank = (lines: readonly string[]): boolean => !lines.some((l) => l.trim()
  * Any with something after it may only show them the command, and so may one that is never closed and has fences in it.
  * `shown` is empty where the reply ends in words: whoever wrote it went on to say so.
  */
-function talkBlocks(lines: readonly string[]): { ending: Block[]; shown: Opening[] } {
+function talkBlocks(lines: readonly string[]): { ending: Block[]; shown: Block[] } {
   const all = fencedIn(lines);
   const ending: Block[] = [];
   let after = lines.length;
@@ -507,7 +507,10 @@ function talkBlocks(lines: readonly string[]): { ending: Block[]; shown: Opening
     after = b.start;
   }
   if (!all.length || !blank(lines.slice(all.at(-1)!.until))) return { ending, shown: [] };
-  return { ending, shown: all.slice(0, all.length - ending.length).flatMap((b) => named(lines, b.start) ?? inShell(lines, b) ?? []) };
+  return { ending, shown: all.slice(0, all.length - ending.length).flatMap((b) => {
+    const opening = named(lines, b.start) ?? inShell(lines, b);
+    return opening ? { ...opening, ...b } : [];
+  }) };
 }
 
 /** A command in a block that says it is of some language. */
@@ -524,6 +527,8 @@ export interface HandInBlocks {
   wrong: string[];
   /** Nothing is said after them. A reply that goes on may only show somebody the command. */
   last: boolean;
+  /** The commands of a talk's reply that it only shows, where that is to be said: `why`, unless the turn did the same by command. */
+  shown?: Array<{ hand?: HandIn; page?: true; why: string }>;
 }
 
 interface Command {
@@ -642,7 +647,9 @@ export function handInBlocks(reply: string, locale: Locale = 'en', broke = false
   const lines = linesOf(reply);
   const { ending: found, shown } = chat ? talkBlocks(lines) : { ending: handInsIn(lines), shown: [] };
   const tail = found.at(-1);
-  const blocks = found.map((b) => commandsIn(b, /(?:^|[\s`~])fleetherd\s+iterate\b/i.test(lines[b.from - 1] ?? ''), lines.slice(b.from, b.end ?? b.until)));
+  const read = (b: Block): ReturnType<typeof commandsIn> =>
+    commandsIn(b, /(?:^|[\s`~])fleetherd\s+iterate\b/i.test(lines[b.from - 1] ?? ''), lines.slice(b.from, b.end ?? b.until));
+  const blocks = found.map(read);
   if (broke && tail && tail.end === undefined) blocks.at(-1)!.written.pop();
   const count = shown.length + blocks.length;
   const only = !shown.length && blocks.flatMap((b) => b.written).length === 1;
@@ -650,11 +657,16 @@ export function handInBlocks(reply: string, locale: Locale = 'en', broke = false
     const which = { i, count, command: clip(commandOf(words).join(' '), 60), text: clip(text.split('\n')[0]!.trim(), 60), why };
     return tIterate(locale, which.text ? 'refuse.block' : 'refuse.blockEmpty', which);
   };
-  const out: HandInBlocks = {
-    hands: [],
-    wrong: shown.map(({ words }, i) => refused(i + 1, words, '', tIterate(locale, 'refuse.shown'))),
-    last: !tail || blank(lines.slice((tail.end ?? tail.until) + 1)),
-  };
+  const out: HandInBlocks = { hands: [], wrong: [], last: !tail || blank(lines.slice((tail.end ?? tail.until) + 1)) };
+  if (shown.length) {
+    out.shown = shown.flatMap((b, i) =>
+      read(b).written.map(({ command, body }) => {
+        const parsed = parseHandIn(command.words, body, locale);
+        const why = refused(i + 1, command.words, '', tIterate(locale, 'refuse.shown'));
+        return { ...(parsed.ok ? { hand: parsed.hand } : {}), ...(kindOf(command) === 'page' ? { page: true as const } : {}), why };
+      })
+    );
+  }
   blocks.forEach(({ written, left }, b) => {
     const i = shown.length + b + 1;
     written.forEach(({ command, body, maybe }, k) => {
@@ -693,6 +705,14 @@ export function pageBlock(reply: string, chat = false): { page?: { body: string;
 
 /** Whether a reply ends with a block that says nothing of what it is: most likely a hand-in whose first line got lost. */
 export const endsUnnamed = (reply: string): boolean => /(?:^|\n)\s*(?:`{3,}|~{3,})\s*$/.test(reply) && handInBlock(reply) === undefined;
+
+/** Whether two hand-ins of one turn do the same, however they are spaced and whatever reason is given. */
+export const sameDeed = (a: HandIn, b: HandIn): boolean => deedOf(a) === deedOf(b);
+
+function deedOf(hand: HandIn): string {
+  const { why: _why, ...deed } = hand as HandIn & { why?: string };
+  return JSON.stringify(deed).replace(/(?:\\[nrt]|\s)+/g, ' ');
+}
 
 /** Why the agent at `desk` may not hand this in now, or undefined. Checked for the command and the block alike, and before `listRefusal`. */
 export function refusalOf(
