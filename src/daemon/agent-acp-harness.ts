@@ -35,6 +35,7 @@ import { HARNESS_PROFILES } from './harness/index.js';
 import { harnessLogProbe, readHarnessErrors } from './harness-log.js';
 import { agentMark } from './iterate-strays.js';
 import { openAgentRelay } from './relay.js';
+import type { PromptEnd } from './turn-meter.js';
 import { remoteHosts } from './remote-hosts.js';
 import { selfInvocation } from './reverse-cli-shim.js';
 import {
@@ -620,9 +621,9 @@ export interface TurnPromptDriver {
 /**
  * Tracks one turn's `session/prompt` calls (including mid-turn joined prompts on `prompt`-mode
  * harnesses), matching each queue `stop` against the turn's latest prompt so stale stops from
- * folded or earlier prompts cannot prematurely end the turn.
+ * folded or earlier prompts cannot prematurely end the turn. `sent` hears of each, and how it ended.
  */
-export function createTurnPromptDriver(conversationId: string): TurnPromptDriver {
+export function createTurnPromptDriver(conversationId: string, sent?: (sessionId: string) => (end: PromptEnd) => void): TurnPromptDriver {
   let promptDone: Promise<PromptResponse> | undefined;
   let ownResponse: PromptResponse | undefined;
   let lastSettled = false;
@@ -653,18 +654,21 @@ export function createTurnPromptDriver(conversationId: string): TurnPromptDriver
 
   const send = (session: ActiveSession, blocks: ContentBlock[]): void => {
     const p = session.prompt(blocks);
+    const ended = sent?.(session.sessionId);
     promptDone = p;
     ownResponse = undefined;
     lastSettled = false;
     unsettled++;
     void p.then(
       (r) => {
+        ended?.(r);
         unsettled--;
         if (promptDone !== p) return;
         ownResponse = r;
         lastSettled = true;
       },
       (err) => {
+        ended?.(isNotSentRpcError(err) ? 'unsent' : undefined);
         unsettled--;
         if (promptDone === p) lastSettled = true;
         failTurn(err);

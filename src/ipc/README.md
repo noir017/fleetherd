@@ -326,8 +326,8 @@ validation errors to stdout for the same reason, and the top-level catch emits
 
 Some answers are deliberately not TOON, because the text itself is the answer: `skills show`
 prints the file, `task-read --reply` / `--turn <n> --full` print a header line and then the
-reply or the turn verbatim, `iterate show` prints a header and then the direction, the status page
-and the records, and `iterate page` / `records` print what the daemon wrote — prose in a TOON cell becomes
+reply or the turn verbatim, `iterate show` prints a header and then the direction, the status page,
+what was used and the records, and `iterate page` / `records` print what the daemon wrote — prose in a TOON cell becomes
 one quoted line of `\n` escapes.
 
 `fetch-messages` truncates each row's content at 500 chars with a `…` marker, keeping a

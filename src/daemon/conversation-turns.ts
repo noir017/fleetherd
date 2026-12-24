@@ -156,6 +156,11 @@ export class ConversationTurns {
       onNeedsPerson: (id) => ctx.hooks?.onNeedsPerson?.(id),
       onStopped: (id) => ctx.hooks?.onTurnStopped?.(id),
       onCooldownOver: (agentId) => ctx.hooks?.onCooldownOver?.(agentId),
+      onUnseenEnd: (id, agentId, began) => {
+        const session = ctx.store?.agentSession(id, agentId);
+        // Without one the agent was never handed anything.
+        if (session) ctx.hooks?.onTurnUsage?.(id, { session, subagents: 0, unseen: began });
+      },
     });
   }
 
@@ -178,6 +183,7 @@ export class ConversationTurns {
         if (usage.cost) state.lastCost = usage.cost;
         ctx.status.usage(id, usage);
       },
+      recordTurnUsage: (id, used) => ctx.hooks?.onTurnUsage?.(id, used),
       recordModel: (id, model) => ctx.status.model(id, model),
       // The footer's level drops `default`; the strip's switch shows it, so it reads the session's selector.
       recordEffort: (id, effort) => ctx.status.effort(id, ctx.agents.peek(id)?.effortSelector?.()?.current ?? effort),

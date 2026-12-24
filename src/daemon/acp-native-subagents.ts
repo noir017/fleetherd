@@ -34,7 +34,7 @@ const MAX_RUNS = 256;
 const GENERATION = /:generation:\d+$/;
 
 /** One id for every run of a subagent. */
-function agentOf(id: string): string {
+export function agentOf(id: string): string {
   return id.replace(GENERATION, '');
 }
 

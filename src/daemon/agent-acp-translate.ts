@@ -996,7 +996,7 @@ function ingestTool(st: TurnState, id: string, f: ToolFields, meta?: unknown): v
  *
  * Wire data, so every field is checked rather than cast.
  */
-function claudeAttribution(meta: unknown): { parent?: string; spawnsSubagent: boolean } {
+export function claudeAttribution(meta: unknown): { parent?: string; spawnsSubagent: boolean } {
   const cc = isRecord(meta) && isRecord(meta.claudeCode) ? meta.claudeCode : undefined;
   if (!cc) return { spawnsSubagent: false };
   const parent = typeof cc.parentToolUseId === 'string' && cc.parentToolUseId ? cc.parentToolUseId : undefined;

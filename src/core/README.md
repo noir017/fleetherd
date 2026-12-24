@@ -43,6 +43,8 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `conversation.ts` | Conversation identity: `ConversationRef` / `ConversationAddress`, the key function, the address parser, and the platform-qualified target (`tg:586/8068`) `--channel` accepts |
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
+| `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, tallies that add up, and both as text |
+| `token-count.ts` | Adding up tokens |
 | `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, what an agent hands in, every message and rule of the loop |
 | `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |
 | `named-docs.ts` | Which documents a project's agents are sent to by what their rule files say: by path, name, a list in braces, a pattern or a directory |
@@ -277,6 +279,16 @@ The facts are the few that are not in the state: who is busy, whether the machin
   nobody sees what one covers next month. A check that failed before the job as well is no fault of the job, but
   then nothing vouches for the code, so it waits. The rule files are asked about documents alone, since they
   speak of most directories there are.
+- **Every turn of its agents is counted once, where it belongs** (`used`, `iterate-usage.ts`): with the step of
+  the job whose topic it was in, with the picking that is under way (`round.spent`, which goes to the job or to
+  the round's own record once it is known what came of it), or in `spent.other`. `spent.roles` has all of them, so
+  the whole is its jobs, its rounds that found nothing and the rest, in every number; `iterate-usage.test.ts` adds
+  them up after each case. That is why an agent counts only where it was first at work.
+- **A cost is measured against the last one of the same conversation** (`sessions`), which is in the state, so a
+  restart does not count it again. A conversation that was not seen from its start only gives a point to measure
+  from, and what is missing for that or any other reason is said (`tokensShort`, `costShort`), never guessed.
+- **A turn may be told of after its job is over**, from the turn that was stopped for that. The record is then
+  written again under its key. A job without `picked` is from before anything was counted.
 - **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
   wording is a change of behaviour: run those again first.
 

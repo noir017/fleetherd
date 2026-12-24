@@ -18,6 +18,7 @@ import type {
   MessageRef,
   PlanStep,
   AgentGoal,
+  TurnUsage,
   SessionOption,
   SteerOutcome,
   ToolEvent,
@@ -252,6 +253,8 @@ export interface TurnRunnerDeps {
    * writer: the harness's own `usage_update`, never a guess.
    */
   recordUsage?(id: ConversationId, usage: AgentUsage): void;
+  /** What a turn of the agent's used, at its end (AgentStreamHandlers.onTurnUsage). */
+  recordTurnUsage?(id: ConversationId, used: TurnUsage): void;
   /**
    * Record that a tool call started in this conversation's turn.
    *
@@ -1152,6 +1155,15 @@ export class TurnRunner {
     }
   }
 
+  /** recordTurnUsage, likewise. */
+  private recordUsed(conversationId: ConversationId, used: TurnUsage): void {
+    try {
+      this.deps.recordTurnUsage?.(conversationId, used);
+    } catch (e) {
+      console.error('[turn] recordTurnUsage failed:', e instanceof Error ? e.message : e);
+    }
+  }
+
   /** recordTurnEnd, likewise. */
   private reportEnd(conversationId: ConversationId, end: TurnEnd): void {
     try {
@@ -1709,18 +1721,21 @@ export class TurnRunner {
       ref,
       enqueue,
       sealSegment,
-      handlers: this.buildStreamHandlers(
-        conversationId,
-        ref,
-        makeStream,
-        { tools, cards },
-        enqueue,
-        sealSegment,
-        platform,
-        address,
-        historyKind,
-        turnId
-      ),
+      handlers: {
+        ...this.buildStreamHandlers(
+          conversationId,
+          ref,
+          makeStream,
+          { tools, cards },
+          enqueue,
+          sealSegment,
+          platform,
+          address,
+          historyKind,
+          turnId
+        ),
+        onTurnUsage: (used) => this.recordUsed(conversationId, used),
+      },
       // Stopped or failed: the cards still open end with a ✗, and are left to paint it (finalize
       // stops them) — an edit of their own bubble, never a message below the next turn's.
       abort: () => {
@@ -2067,6 +2082,7 @@ export class TurnRunner {
         const live = peek();
         if (live) live.ref.usage = usage;
       },
+      onTurnUsage: (used) => this.recordUsed(conversationId, used),
       onModel: (model) => {
         facts.model = model;
         this.deps.recordModel?.(conversationId, model);

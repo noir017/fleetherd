@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **An iteration says what it used.** `fleetherd iterate records <id> 12` has the tokens, the cost, the number of
+  agents and of turns that job took, by agent and by step, and `iterate show <id>` the same for the whole
+  iteration, with the day it is counted from. Until now nobody could tell what a job had cost, or which step of it.
+  The numbers are what each agent reports: `-` where it reports none, "at least" where some turn is missing. Jobs
+  from before this version have none. A gateway that is rolled back does not load an iteration this version has
+  written; the files stay as they are for the next update.
 
 ### Fixed
 

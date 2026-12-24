@@ -170,6 +170,26 @@ An agent anywhere on the gateway can look too, with `fleetherd iterate list`, `i
 iteration's direction, status page and records: you may have written there what only the reviewer is to
 go by. That keeps it from coming across them; it is no lock, because the files are on the same machine.
 
+### What it uses
+
+`fleetherd iterate records <id> 12` also says what job 12 took: tokens, cost, how many agents and how many
+turns, for the whole job, for each of the three agents and for each step. `iterate show <id>` has the same
+for the iteration, and since when it is counted. It is written down at the end of every turn.
+
+- **The numbers are the agents' own.** Claude reports tokens and a cost, which on a subscription is what
+  the API would have charged; Codex reports tokens only; some agents report nothing. `-` stands for what
+  nobody reported, and **at least** for a number that something is missing from: a turn that broke off, what the
+  sub-agents of Codex used, or what Claude does by itself when a sub-agent or a command it left running is
+  done, which it counts in the cost and not in the tokens. Credits without a currency are not taken for a cost.
+- **A conversation is one agent**, and so is every sub-agent it starts. Work that is sent back goes on in the
+  same conversation and adds none; a second check starts a new one.
+- **A turn** is an agent being set to work, until it stops. One that failed, was stopped or was only a
+  reminder counts too; what you write while it is at work is part of it. A side question (`/btw`) is not counted.
+- **Picking a job counts for that job**, and for the round's own record (`r3`) when nothing was found. Telling
+  the main agent how a job came out, its status page and your talk with it count for the iteration alone, as
+  the last line of `iterate show`.
+- Jobs done with 3.113.0 or before have no numbers and show `-`.
+
 ## Changing its course
 
 | you want | do this |

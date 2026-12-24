@@ -30,6 +30,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `model-catalog.ts` | Any agent's model list for the settings screen: from a live session, from what was learned, or from a session brought up just to ask |
 | `config-reload.ts` | `/reload` and `fleetherd reload`: diff the re-read config against the live one, copy it in place, and say what changed. Which sections apply live and which need a restart is decided in its `RELOAD_KIND`; what happens to running agent processes is `ConversationRegistry.respawnAgents` |
 | `turn-runner.ts` | One turn end to end: prompt, streaming, tools, footer, errors |
+| `turn-meter.ts` | What an agent session used, turn by turn: tokens, cost and sub-agents (see [What a turn used](#what-a-turn-used-turn-meterts)) |
 | `turn-changes.ts` | What a web UI turn changed: a work-tree snapshot before the prompt and one after it, in a repository of the daemon's own on the agent's machine; the last 50 turns per conversation in `<configDir>/turn-changes.json`; the two reads the page's git window makes |
 | `paced-adapter.ts` | Wraps every `PlatformAdapter` in the shared per-chat write budget |
 | `agent.ts` | `AgentFactory` / `AgentSession` / `AgentStreamHandlers` interfaces. Dependency-free. |
@@ -970,6 +971,10 @@ read the refusal. The file is not hidden from an agent that writes it itself, an
 changed counts as having written it. The records are only in the gateway's log (`log.jsonl`), and
 `iterate records` reads them from there.
 
+**What the agents use** goes to the state and the log as each turn ends (`used`), by the conversation it was in
+and not by what is due: the turn that was stopped with a job tells of it when the job's record is already
+written. The rules are in [`core/iterate-usage.ts`](../core/README.md#iteratets).
+
 **Who may do what** (security invariant 6). Start on the page is the yes for the three agents chosen
 there, whose topics are opened without the card. Whatever those propose waits on the card at any setting
 (`Delegation.underIteration`), no other conversation can write to them (`Delegation.child`,
@@ -1822,6 +1827,28 @@ spelled out at `resolveAddress`.
 agy runs on this runtime, so it has the same sink. Nothing out of a turn was seen from `agy acp`
 1.5.1 either — a subagent it started stayed quiet for the minute after the turn ended — so an
 event that does arrive is **logged** rather than dropped silently.
+
+#### What a turn used (`turn-meter.ts`)
+
+`AgentStreamHandlers.onTurnUsage` is told once, before the conversation reads as idle, for every turn the
+agent got, however it ended, and for every stretch it worked with no turn open. `TurnRunner` passes it on to
+`ConversationHooks.onTurnUsage`; iterations are the one thing that counts it so far. The prompt's answer has the
+tokens and is read before anything about it can throw (`createTurnPromptDriver`). What the harnesses do, recorded
+on the real adapters on 2026-12-24 (claude-agent-acp 0.119.2, codex-acp 2.5.0) and replayed in the test:
+
+- **claude**: `_meta.quota.model_usage` is the one to add up. The total beside it leaves out sub-agents and is zero
+  for a turn that was stopped. A prompt another one joined is answered with zeros, and the last has the whole.
+  The cost comes in `usage_update`, several times a turn, and is the conversation's so far, in the next process too.
+  What it does by itself, after a sub-agent or a command of its own ended, is in the cost and in no answer: such a
+  turn is marked `tokensShort`.
+- **codex**: the whole turn in one answer, and nothing for one that was stopped. Never a cost, nor the tokens of its
+  sub-agents, so a turn that started one is `tokensShort` too.
+- **CodeBuddy** has a cost without a currency, credits by the call. Only a three-letter code makes it money.
+
+A turn that crosses a gateway restart is told of by the process it ends in: the meter goes along
+(`HandedOverAcp.usage`), and the answers to prompts before the last are read by the ledger for it
+(`RpcLedger.armAdopt`). One the last process went away in is told of with nothing but when it began
+(`TurnOutcomes.recoverInterrupted`, `TurnUsage.unseen`). A side question is not counted.
 
 #### A `/stop` that does not stop the agent
 

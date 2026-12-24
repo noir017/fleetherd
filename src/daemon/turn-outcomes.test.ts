@@ -60,6 +60,7 @@ function rig(cfg: Config, store?: ConversationStore, endingChars?: () => number)
   const continued: string[] = [];
   const needs: string[] = [];
   const stopped: string[] = [];
+  const unseen: unknown[][] = [];
   const platform = {
     sendMessage: async (_a: ConversationAddress, text: string) => {
       said.push(text);
@@ -86,8 +87,9 @@ function rig(cfg: Config, store?: ConversationStore, endingChars?: () => number)
     },
     onNeedsPerson: (id) => needs.push(id),
     onStopped: (id) => stopped.push(id),
+    onUnseenEnd: (...args) => unseen.push(args),
   });
-  return { clock, said, calls, pushed, continued, needs, stopped, outcomes, last: () => pushed[pushed.length - 1] };
+  return { clock, said, calls, pushed, continued, needs, stopped, unseen, outcomes, last: () => pushed[pushed.length - 1] };
 }
 
 const fail = (reason: ConstructorParameters<typeof TurnFailure>[1], message = 'upstream 503') => ({
@@ -493,6 +495,8 @@ describe('TurnOutcomes — turns the last daemon never finished', () => {
     expect(r.said[0]).toContain('The gateway restarted before this turn finished');
     expect(r.last()?.outcome?.reason).toBe('restart');
     expect(r.last()?.retry?.attempt).toBe(1);
+    // Whoever counts what turns use hears of the one nobody saw the end of, and when it began.
+    expect(r.unseen).toEqual([[ID, 'cc', 600]]);
     expect(new ConversationStore(file).entries()[0]?.[1].inFlight).toBeUndefined();
     r.clock.advance(1_000);
     expect(r.continued).toEqual(['continue']);
@@ -512,6 +516,7 @@ describe('TurnOutcomes — turns the last daemon never finished', () => {
     expect(resumed).toEqual([`${ID}:cc`]);
     expect(r.said).toEqual([]);
     expect(r.last()?.outcome).toBeUndefined();
+    expect(r.unseen).toEqual([]);
     expect(new ConversationStore(file).entries()[0]?.[1].inFlight).toBeUndefined();
   });
 });

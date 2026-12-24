@@ -10,7 +10,7 @@ import { applyConfig } from './config-reload.js';
 import { ConversationStore } from './conversation-store.js';
 import { ConversationRegistry } from './conversation.js';
 import type { AgentFactory, AgentSession, AgentStreamHandlers, HandedOverAgent } from './agent.js';
-import type { PermissionAnswer } from '../types.js';
+import type { PermissionAnswer, TurnUsage } from '../types.js';
 import { remoteHosts, type HandedOverHost } from './remote-hosts.js';
 import { buildTask } from '../core/schedule.js';
 import { ScheduleService } from './schedule-service.js';
@@ -33,6 +33,7 @@ const text = (sessionId, t) => notify(sessionId, { sessionUpdate: 'agent_message
 const seen = { initialize: 0, 'session/new': 0, 'session/load': 0, 'session/prompt': 0 };
 // A permission it asked for and the prompt waiting on it, and every answer it got.
 let asking;
+let counting;
 const answers = [];
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const msg = JSON.parse(line);
@@ -47,7 +48,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   if (msg.method === 'initialize') {
-    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [],
+    const queues = process.env.QUEUES ? { _meta: { claudeCode: { promptQueueing: true } } } : {};
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, ...queues }, authMethods: [],
+      ...(process.env.QUEUES ? { _meta: { steering: { supported: true } } } : {}),
       ...(process.env.CLAUDE_ADAPTER ? { agentInfo: { name: '@agentclientprotocol/claude-agent-acp', version: process.env.CLAUDE_ADAPTER } } : {}) } });
   } else if (msg.method === 'session/new') {
     send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'S1' } });
@@ -61,6 +64,24 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         toolCall: { toolCallId: 't1', title: 'rm -rf build', kind: 'execute', status: 'pending' },
         options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }],
       } });
+      return;
+    }
+    // A turn of two prompts that say what they used: the first is answered as the second comes (COUNT), or with it.
+    const used = (id, n) => send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn', _meta: { quota: { model_usage: [{ model: 'm', token_count: { totalTokens: n, inputTokens: n } }] } } } });
+    if (/^COUNT/.test(words)) {
+      counting = { id: msg.id, late: /^COUNT LATE/.test(words), ms: Number(words.split(':')[1]) };
+      notify(sid, { sessionUpdate: 'usage_update', used: 1, size: 1000, cost: { amount: 0.5, currency: 'USD' } });
+      return text(sid, 'part1 ');
+    }
+    if (counting) {
+      const { id, late, ms } = counting;
+      counting = undefined;
+      if (!late) used(id, 10);
+      setTimeout(() => {
+        if (late) used(id, 10);
+        text(sid, 'part2');
+        used(msg.id, 20);
+      }, ms);
       return;
     }
     const slow = /^SLOW:(\\d+)$/.exec(words);
@@ -439,6 +460,41 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     const said = await turn(s2, 'after');
     expect(said).toContain(`pid=${pid} `);
     expect(said).toMatch(/"initialize":1,"session\/new":1,"session\/load":0,"session\/prompt":3/);
+  }, 60_000);
+
+  it.each([
+    ['COUNT', 1500],
+    ['COUNT LATE', 1500],
+    ['COUNT LATE', 200],
+  ])('counts what every prompt of a turn handed over used, whichever process heard it: %s:%i', async (verb, ms) => {
+    const cfg = config({ QUEUES: '1' });
+    const turns: TurnUsage[] = [];
+    const first = gateway(cfg);
+    const s1 = first.getOrCreate('conv#1', 'rfake');
+    sessions.push(s1);
+    const c1 = collector();
+    void s1.runTurn({ sessionToken: 'tok', prompt: `${verb}:${ms}` }, { ...c1.handlers, onTurnUsage: (u) => void turns.push(u) });
+    for (let i = 0; i < 100 && !c1.text().includes('part1'); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(await s1.steer!({ prompt: 'and this' })).toBe('joined');
+    await new Promise((r) => setTimeout(r, 100));
+    const agent = first.handOver!('conv#1')!;
+    const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
+    if (ms < 1000) await new Promise((r) => setTimeout(r, 500));
+    const { s2 } = await takeOver(cfg, throughTheFile(agent), hosts, { onTurnUsage: (u) => void turns.push(u) });
+    const tokens = { total: 30, input: 30, cacheRead: 0, cacheWrite: 0, output: 0 };
+    expect(turns).toEqual([{ session: 'S1', opened: true, tokens, sessionCost: { amount: 0.5, currency: 'USD' }, subagents: 0 }]);
+    // The next one begins from nothing.
+    await s2.runTurn({ sessionToken: 'tok', prompt: 'after' }, { ...collector().handlers, onTurnUsage: (u) => void turns.push(u) });
+    expect(turns.slice(1)).toEqual([{ session: 'S1', subagents: 0 }]);
+  }, 60_000);
+
+  it('counts a turn taken over from a gateway that counted nothing, without its sub-agents of before', async () => {
+    const cfg = config();
+    const { agent, hosts } = await midTurn(cfg, 700, 'SUBAGENTS');
+    delete (agent.state as { usage?: unknown }).usage;
+    const turns: TurnUsage[] = [];
+    await takeOver(cfg, agent, hosts, { onTurnUsage: (u) => void turns.push(u) });
+    expect(turns).toEqual([{ session: 'S1', subagents: 0 }]);
   }, 60_000);
 
   it('hands over the turn of a topic whose agent was reclaimed while it sat idle', async () => {

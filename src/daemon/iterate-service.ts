@@ -46,7 +46,7 @@ import {
 import type { IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';
-import type { ConversationId, TurnOutcome } from '../types.js';
+import type { ConversationId, TurnUsage, TurnOutcome } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import { BACKGROUND_HOLD_MS } from './delegation.js';
 import { EVIDENCE_KEEP_MS, pruneEvidence, takeEvidence } from './iterate-evidence.js';
@@ -256,6 +256,12 @@ export class IterateService {
     const seen = this.seen.get(key);
     if (this.topics.sits(at, key) && seen?.end !== 'stopped') this.seen.set(key, { ...seen, end: how });
     this.poke(at.id, SETTLE_MS);
+  }
+
+  /** What a turn in a conversation came to, at its end: on record at once, whoever it was for and whether or not that is over. */
+  used(key: ConversationId, used: TurnUsage): void {
+    const at = this.topics.of(key);
+    if (at) this.dispatch(at.id, { type: 'used', role: at.role, ...(at.n !== undefined ? { n: at.n } : {}), used });
   }
 
   /** What a person wrote in one of its topics, as a turn takes it up. True: it is the iteration's, and nobody else is told. */

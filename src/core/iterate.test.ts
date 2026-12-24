@@ -1519,10 +1519,10 @@ describe('the texts', () => {
     const r: IterateRecord = { key: '12', at: T0, outcome: 'landed', title: 'Fix the search', note, commit: 'c'.repeat(40), landed: 'd'.repeat(40), sentBack: 1, evidence: [{ file: '12/2/out.txt', name: 'out.txt', size: 9 }] };
     const o = { branch: 'main', locale: 'en', tz: 'UTC', evidenceDir: '/g/evidence' } as const;
     expect(recordText(r, o)).toBe(
-      `#12 Fix the search\n\nResult: passed the check and is in main\nWhen: 2026-01-05 02:00 (UTC)\nCommit: ${'c'.repeat(40)}\nMerged as: ${'d'.repeat(40)}\nSent back: 1\n` +
+      `#12 Fix the search\n\nResult: passed the check and is in main\nWhen: 2026-01-05 02:00 (UTC)\nCommit: ${'c'.repeat(40)}\nMerged as: ${'d'.repeat(40)}\nSent back: 1\nUsed: -\n` +
         `Evidence, in /g/evidence on the gateway's machine:\n- 12/2/out.txt (9 B)\n\nReason:\n${note}`
     );
-    expect(recordText({ key: 'r3', at: T0, outcome: 'none', title: 'the tests' }, { ...o, reason: 'nothing there' })).toBe('r3 the tests\n\nResult: nothing found\nWhen: 2026-01-05 02:00 (UTC)\n\nReason:\nnothing there');
+    expect(recordText({ key: 'r3', at: T0, outcome: 'none', title: 'the tests' }, { ...o, reason: 'nothing there' })).toBe('r3 the tests\n\nResult: nothing found\nWhen: 2026-01-05 02:00 (UTC)\nUsed: -\n\nReason:\nnothing there');
   });
 
   it('name the command for the page and the records, and no file of either', () => {

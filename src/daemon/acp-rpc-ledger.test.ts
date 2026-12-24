@@ -52,6 +52,20 @@ describe('RpcLedger', () => {
     expect(out(l, req(1))).toMatchObject({ id: 8 });
   });
 
+  it('hands the results of the ones before it to whoever asks, whether they came before it was adopted or after', () => {
+    const l = new RpcLedger({ next: 9, prompts: [2, 4, 8] });
+    expect(inb(l, res(2, { stopReason: 'end_turn', n: 2 }))).toBeUndefined();
+    const heard: unknown[] = [];
+    expect(l.armAdopt(() => (result) => void heard.push(result))).toBe(true);
+    expect(heard).toEqual([{ stopReason: 'end_turn', n: 2 }]);
+    out(l, req(0));
+    expect(inb(l, { jsonrpc: '2.0', id: 4, error: { code: 1, message: 'broke' } })).toBeUndefined();
+    expect(heard).toEqual([{ stopReason: 'end_turn', n: 2 }, undefined]);
+    // The last one's goes to the turn that adopted it.
+    expect(inb(l, res(8))).toMatchObject({ id: 0 });
+    expect(heard).toHaveLength(2);
+  });
+
   it('adopts the last of several, and drops the answers to the ones before it', () => {
     const l = new RpcLedger({ next: 9, prompts: [4, 8] });
     l.armAdopt();

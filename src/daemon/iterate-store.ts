@@ -25,6 +25,22 @@ const VerdictSchema = z
   .object({ commit: z.string(), verdict: z.enum(['pass', 'redo', 'drop']), reason: z.string(), evidence: z.array(EvidenceSchema), at: z.number() })
   .strict();
 
+const TokensSchema = z.object({ total: z.number(), input: z.number(), cacheRead: z.number(), cacheWrite: z.number(), output: z.number() }).strict();
+const TallySchema = z
+  .object({
+    turns: z.number().int(),
+    agents: z.number().int(),
+    agentsShort: z.literal(true).optional(),
+    tokens: TokensSchema.optional(),
+    cost: z.record(z.string(), z.number()).optional(),
+    tokensShort: z.literal(true).optional(),
+    costShort: z.literal(true).optional(),
+  })
+  .strict();
+const JobSpentShape = {
+  picked: TallySchema.optional(),
+  steps: z.array(z.object({ what: z.enum(['work', 'check']), spent: TallySchema.optional() }).strict()).optional(),
+};
 const JobPlacesSchema = z.object({ worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict();
 const JobTopicsSchema = z.object({ worker: z.string().optional(), reviewer: z.string().optional() }).strict();
 const StepSchema = z
@@ -34,6 +50,7 @@ const StepSchema = z
     end: z.number().optional(),
     bad: z.enum(['redo', 'drop', 'moved', 'conflict', 'broken', 'cut']).optional(),
     why: z.string().optional(),
+    spent: TallySchema.optional(),
   })
   .strict();
 const OutcomeSchema = z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'none']);
@@ -66,6 +83,7 @@ const ItemSchema = z
     topics: JobPlacesSchema.optional(),
     fixed: z.literal(true).optional(),
     steps: z.array(StepSchema).optional(),
+    picked: TallySchema.optional(),
   })
   .strict();
 
@@ -81,6 +99,7 @@ const RecordSchema = z
     sentBack: z.number().int().optional(),
     evidence: z.array(EvidenceSchema).optional(),
     topics: JobTopicsSchema.optional(),
+    ...JobSpentShape,
   })
   .strict();
 
@@ -161,6 +180,7 @@ const IterationSchema = z
           ])
           .optional(),
         paged: z.number().optional(),
+        spent: TallySchema.optional(),
       })
       .strict(),
     phase: z.enum(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest']),
@@ -208,6 +228,26 @@ const IterationSchema = z
     troubles: z.number().int(),
     fruitless: z.number().int().optional(),
     mainSha: z.string().optional(),
+    spent: z
+      .object({
+        since: z.number(),
+        roles: z.object({ main: TallySchema.optional(), worker: TallySchema.optional(), reviewer: TallySchema.optional() }).strict(),
+        other: TallySchema.optional(),
+      })
+      .strict()
+      .optional(),
+    sessions: z
+      .array(
+        z
+          .object({
+            id: z.string(),
+            at: z.number(),
+            cost: z.object({ amount: z.number(), currency: z.string() }).strict().optional(),
+            unsure: z.literal(true).optional(),
+          })
+          .strict()
+      )
+      .optional(),
     card: z.object({ day: z.string(), at: z.number() }).strict().optional(),
     createdAt: z.number(),
     updatedAt: z.number(),

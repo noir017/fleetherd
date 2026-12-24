@@ -440,6 +440,10 @@ describe('iterate output', () => {
     expect(out).toContain('# Status page\n(empty)');
     expect(out).toContain('# Finished, waiting for the person\n- #9 Faster start');
     expect(out).toContain('# Latest records\n- #8 Dark mode (in main)');
+    // A gateway of before this says nothing of what was used.
+    expect(out).not.toContain('# Usage');
+    const usage = ['Since 2026-01-05 02:00 (UTC): agents 3', 'main agent: agents 1'];
+    expect(renderResult({ kind: 'iterate-show' }, { iteration, direction: 'd', page: 'p', usage, shelf: [], records: [] }).stdout).toContain(`# Usage\n- ${usage[0]}\n- ${usage[1]}\n\n# Finished`);
     const worker = renderResult({ kind: 'iterate-show' }, { iteration, withheld: 'not for the one doing the job', shelf: [], records: [] }).stdout;
     expect(worker).toContain('# Direction, status page\nnot for the one doing the job');
     expect(worker).not.toMatch(/# Status page|undefined/);

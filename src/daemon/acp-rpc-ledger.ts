@@ -45,6 +45,8 @@ export class RpcLedger {
   private armed = false;
   /** Wire id of the adopted prompt → the id the SDK gave the prompt standing in for it. */
   private readonly adopted = new Map<number, number | string>();
+  /** The prompts of an adopted turn before its last one, and what takes the answer to each. */
+  private readonly earlier = new Map<number, (result: unknown) => void>();
   /** An answer to an inherited prompt that came before anything adopted it. */
   private readonly early = new Map<number, Message>();
   private inject: ((msg: Message) => void) | undefined;
@@ -83,9 +85,19 @@ export class RpcLedger {
     this.sealed = true;
   }
 
-  /** The next `session/prompt` adopts the inherited one instead of going out. False when none is left. */
-  armAdopt(): boolean {
+  /**
+   * The next `session/prompt` adopts the inherited one instead of going out. False when none is left.
+   * `earlier` is called for each prompt of that turn before its last, and what it returns with the
+   * result of that one: it ends nothing, but says what was used.
+   */
+  armAdopt(earlier?: () => (result: unknown) => void): boolean {
     this.armed = this.inherited.length > 0;
+    for (const id of earlier ? this.inherited.slice(0, -1) : []) {
+      const take = earlier!();
+      const answer = this.early.get(id);
+      if (answer) take(resultOf(answer));
+      else this.earlier.set(id, take);
+    }
     return this.armed;
   }
 
@@ -146,6 +158,8 @@ export class RpcLedger {
       return { ...msg, id: adoptedAs } as Message;
     }
     if (wire < this.offset) {
+      this.earlier.get(wire)?.(resultOf(msg));
+      this.earlier.delete(wire);
       if (this.inherited.includes(wire)) this.early.set(wire, msg);
       else this.pending.delete(wire);
       return undefined;
@@ -191,6 +205,9 @@ function isRequest(msg: Message): msg is Message & { id: number | string; method
   const m = msg as { id?: unknown; method?: unknown };
   return m.id !== undefined && m.id !== null && typeof m.method === 'string';
 }
+
+/** Undefined for an error. */
+const resultOf = (msg: Message): unknown => (msg as { result?: unknown }).result;
 
 function isResponse(msg: Message): msg is Message & { id: number | string } {
   const m = msg as { id?: unknown; method?: unknown };

@@ -72,6 +72,8 @@ export interface TurnOutcomesDeps {
    * listens, for the update cards it held for a parent answered by that agent.
    */
   onCooldownOver?(agentId: string): void;
+  /** The last process went away in a turn that began then, and nobody will hear how it ended. */
+  onUnseenEnd?(id: ConversationId, agentId: string, began: number): void;
 }
 
 /**
@@ -334,6 +336,7 @@ export class TurnOutcomes {
             .catch((e) => console.warn('[outcomes] could not report an interrupted turn:', e instanceof Error ? e.message : e));
         }
       }
+      this.deps.onUnseenEnd?.(id, agent, startedAt);
       this.failed(id, 'restart', 'the gateway restarted mid-turn', this.deps.clock.now());
     }
     return found;

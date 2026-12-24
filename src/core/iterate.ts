@@ -1,6 +1,7 @@
-import type { ConversationAddress, QuotaPool } from '../types.js';
+import type { ConversationAddress, QuotaPool, TurnUsage } from '../types.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { addUp, jobUsageText, meterTurn, NO_TURNS, type JobSpent, type MeteredSession, type SpentStep, type Tally, type TotalSpent } from './iterate-usage.js';
 import { namedIn } from './named-docs.js';
 import { projectPath } from './project-path.js';
 import { formatDay, formatInZone, zonedToEpoch } from './schedule.js';
@@ -174,6 +175,8 @@ export interface JobStep {
   /** What was wrong with it: absent for one that went well. `cut` is a job that ended in the middle of it. */
   bad?: 'redo' | 'drop' | 'moved' | 'conflict' | 'broken' | 'cut';
   why?: string;
+  /** What its agent used in it so far; absent on a merge, which has none. */
+  spent?: Tally;
 }
 
 export interface IterateItem {
@@ -216,6 +219,8 @@ export interface IterateItem {
   fixed?: true;
   /** For its card; absent for a job that has none, as those from before cards. */
   steps?: JobStep[];
+  /** What picking it took. Absent on a job from before turns were counted. */
+  picked?: Tally;
 }
 
 export type JobPlaces = Partial<Record<JobRole, ConversationAddress>>;
@@ -253,8 +258,11 @@ export type Outcome =
 /** The topics a job was done and checked in, by topic id. One stays in here after it was taken off the list: its conversation is in the history. */
 export type JobTopics = Partial<Record<'worker' | 'reviewer', string>>;
 
-/** One line of the log. Written again under the same key when the person decides on a waiting job. */
-export interface IterateRecord {
+/**
+ * One line of the log, with what it took. Written again under the same key when the person decides on a
+ * waiting job, and when a turn that was stopped for its end reports what it used.
+ */
+export interface IterateRecord extends JobSpent {
   /** The job's number, or `r<round>` for a round that found nothing. */
   key: string;
   at: number;
@@ -346,8 +354,8 @@ export interface Iteration {
   page?: IteratePage;
   /** The page as the main agent last saw it, by whatever way: what it writes may replace only this. */
   pageSeen?: string;
-  /** `paged`: when the main agent last wrote its page in this round, since there was something new to write. */
-  round: { n: number; at: number; result?: Extract<HandIn, { kind: 'next' | 'none' }> | { kind: 'ask' }; paged?: number };
+  /** `paged`: when the main agent last wrote its page in this round, since there was something new to write. `spent`: what picking took, until it is known what for. */
+  round: { n: number; at: number; result?: Extract<HandIn, { kind: 'next' | 'none' }> | { kind: 'ask' }; paged?: number; spent?: Tally };
   phase: Phase;
   turn?: IterateTurn;
   /** Moves whenever what is due changes. */
@@ -380,6 +388,10 @@ export interface Iteration {
   fruitless?: number;
   /** The project's latest commit when it was last looked at: only `main` and a landing move it, never back. */
   mainSha?: string;
+  /** Absent on one from before turns were counted, until the first is. */
+  spent?: TotalSpent;
+  /** The agents' conversations counted lately, the latest last. */
+  sessions?: MeteredSession[];
   /** The day (`YYYY-MM-DD`) the last results card was for, and when it was posted. */
   card?: { day: string; at: number };
   createdAt: number;
@@ -428,6 +440,7 @@ export function newIteration(input: NewIteration, now: number): Iteration {
     askSeq: 0,
     nones: 0,
     troubles: 0,
+    spent: { since: now, roles: {} },
     createdAt: now,
     updatedAt: now,
   };
@@ -529,6 +542,8 @@ export type IterateEvent =
   | { type: 'opened'; topics: Partial<Record<Role, ConversationAddress>>; n?: number }
   /** Topics of jobs that are over are off the list. */
   | { type: 'cleared'; topics: readonly ConversationAddress[] }
+  /** A turn of one of its agents is over; `n` is the job whose topic it was in. It may come after the job has ended, from the turn that was stopped for that. */
+  | { type: 'used'; role: Role; n?: number; used: TurnUsage }
   /** The conversation of an agent that owes an answer was cleared by hand: it no longer knows what it was told. */
   | { type: 'forgot'; role: 'worker' | 'reviewer' }
   | { type: 'sent'; gen: number; at?: number; clear?: true }
@@ -588,6 +603,7 @@ const ON: Handlers = {
   resume,
   end: (d) => {
     if (d.it.item) closeItem(d, d.it.item, 'skipped');
+    pickedNothing(d);
     d.it.status = 'ended';
     delete d.it.pause;
     delete d.it.clear;
@@ -688,6 +704,7 @@ const ON: Handlers = {
       if (step) step.at ??= at;
     }
   },
+  used,
   forgot: (d, ev) => {
     const turn = d.it.turn;
     if (turn?.role !== ev.role || !turn.sent) return;
@@ -762,6 +779,7 @@ function enter(d: Draft, phase: Phase, turn?: IterateTurn): void {
 
 function newRound(d: Draft): void {
   const it = d.it;
+  pickedNothing(d);
   it.round = { n: it.round.n + 1, at: d.now };
   delete it.rest;
   delete it.told;
@@ -1059,6 +1077,7 @@ function picked(d: Draft, result: NonNullable<Iteration['round']['result']>, pag
       rechecks: 0,
       topics: {},
       steps: [{ what: 'work' }],
+      picked: takePicking(d) ?? NO_TURNS,
     };
     return enter(d, 'prepare');
   }
@@ -1066,7 +1085,7 @@ function picked(d: Draft, result: NonNullable<Iteration['round']['result']>, pag
     const wait = ITERATE.noneMs[Math.min(it.nones, ITERATE.noneMs.length - 1)]!;
     it.nones += 1;
     it.rest = { until: d.now + wait, why: 'none', at: d.now };
-    log(d, { key: `r${it.round.n}`, at: d.now, outcome: 'none', title: titleOf(result.looked), note: clip(result.looked, ITERATE.noteChars) });
+    log(d, { key: `r${it.round.n}`, at: d.now, outcome: 'none', title: titleOf(result.looked), note: clip(result.looked, ITERATE.noteChars), picked: takePicking(d) });
   }
   if (paged) enter(d, 'rest');
   else enter(d, 'wrap', pageTurn(unsaved));
@@ -1172,7 +1191,7 @@ function giveUp(d: Draft, note: string): void {
   it.troubles += 1;
   // No job to say it of, and a pause that comes of this has to say what was wrong.
   const key = `r${it.round.n}`;
-  if (!it.recent.some((r) => r.key === key)) log(d, { key, at: d.now, outcome: 'trouble', title: titleOf(note), note: clip(note, ITERATE.noteChars) });
+  if (!it.recent.some((r) => r.key === key)) log(d, { key, at: d.now, outcome: 'trouble', title: titleOf(note), note: clip(note, ITERATE.noteChars), picked: takePicking(d) });
   it.rest = { until: d.now + ITERATE.troubleRestMs, why: 'trouble', at: d.now };
   enter(d, 'rest');
 }
@@ -1217,7 +1236,8 @@ function finished(d: Draft, item: IterateItem, outcome: Outcome, note?: string):
   const { it } = d;
   leaveJob(d, item);
   if (!item.steps) return;
-  const card: OverJob = { n: item.n, title: item.title, outcome, ...(note ? { note: clip(note, ITERATE.stepChars) } : {}), at: d.now, topics: topicIds(item), steps: item.steps };
+  const steps = item.steps.map(({ spent: _spent, ...step }) => step);
+  const card: OverJob = { n: item.n, title: item.title, outcome, ...(note ? { note: clip(note, ITERATE.stepChars) } : {}), at: d.now, topics: topicIds(item), steps };
   it.over = [...(it.over ?? []), card].slice(-ITERATE.over);
 }
 
@@ -1248,6 +1268,65 @@ function mainOpened(d: Draft, main: ConversationAddress): void {
 }
 
 const samePlace = (a: ConversationAddress, b: ConversationAddress): boolean => a.channel === b.channel && a.thread === b.thread;
+
+// ── What it takes ──
+
+/** One more turn: into the whole, and into the job, the picking or the rest that it was for. */
+function used(d: Draft, ev: Extract<IterateEvent, { type: 'used' }>): void {
+  const { it } = d;
+  const metered = meterTurn(it.sessions ?? [], ev.used, d.now);
+  if (!metered) return;
+  const one = metered.turn;
+  it.sessions = metered.sessions;
+  const spent = (it.spent ??= { since: d.now, roles: {} });
+  spent.roles[ev.role] = addUp([spent.roles[ev.role], one]);
+  if (ev.role !== 'main') {
+    if (!spentOnJob(d, ev.role, ev.n ?? (it.item?.fixed ? it.item.n : undefined), one)) spent.other = addUp([spent.other, one]);
+  } else if (picking(it)) it.round.spent = addUp([it.round.spent, one]);
+  else spent.other = addUp([spent.other, one]);
+}
+
+/** Whether the main agent's turn now is one of picking: it was asked to, or did so of itself. */
+function picking(it: Iteration): boolean {
+  if (it.status === 'draft' || it.status === 'ended' || !mainPhase(it)) return false;
+  return it.round.result !== undefined || (it.phase === 'choose' && it.turn?.role === 'main' && it.turn.sent);
+}
+
+/** Onto the last step the role had in it. False when the job is not known, or not its steps. */
+function spentOnJob(d: Draft, role: JobRole, n: number | undefined, one: Tally): boolean {
+  const { it } = d;
+  const add = (steps: ReadonlyArray<Pick<JobStep, 'what' | 'spent'>> | undefined): boolean => {
+    const step = steps?.filter((s) => s.what === (role === 'worker' ? 'work' : 'check')).at(-1);
+    if (step) step.spent = addUp([step.spent, one]);
+    return step !== undefined;
+  };
+  if (n !== undefined && it.item?.n === n) return add(it.item.steps);
+  const waits = add(it.shelf.find((i) => i.n === n)?.steps);
+  const rec = it.recent.find((r) => r.key === String(n));
+  if (!rec || !add(rec.steps)) return waits;
+  d.records = [...d.records.filter((r) => r.key !== rec.key), rec];
+  return true;
+}
+
+/** What picking took so far, for whatever it came to. */
+function takePicking(d: Draft): Tally | undefined {
+  const { spent } = d.it.round;
+  delete d.it.round.spent;
+  return spent;
+}
+
+/** It came to nothing that has a record: a question was asked instead, or the iteration ended. */
+function pickedNothing(d: Draft): void {
+  const { spent } = d.it;
+  const picking = takePicking(d);
+  if (spent && picking) spent.other = addUp([spent.other, picking]);
+}
+
+/** What a record says of it. */
+function spentOn(item: IterateItem): JobSpent {
+  const steps = (item.steps ?? []).flatMap(({ what, spent }): SpentStep[] => (what === 'merge' ? [] : [{ what, ...(spent ? { spent } : {}) }]));
+  return { ...(item.picked ? { picked: item.picked } : {}), ...(steps.length ? { steps } : {}) };
+}
 
 /** The topic a role works in now, once it is open; none for the other two between jobs. */
 export function placeOf(it: Iteration, role: Role): ConversationAddress | undefined {
@@ -1404,6 +1483,7 @@ function record(d: Draft, item: IterateItem, outcome: Outcome, note?: string): v
     ...(item.sentBack ? { sentBack: item.sentBack } : {}),
     ...(item.verdict?.evidence.length ? { evidence: item.verdict.evidence } : {}),
     ...(topics.worker || topics.reviewer ? { topics } : {}),
+    ...spentOn(item),
   });
 }
 
@@ -2131,6 +2211,7 @@ export function recordText(r: IterateRecord, o: { branch: string; locale: Locale
     r.commit ? t('record.commit', { commit: r.commit }) : '',
     r.landed ? t('record.landed', { commit: r.landed }) : '',
     r.key.startsWith('r') ? '' : t('record.sentBack', { count: r.sentBack ?? 0 }),
+    jobUsageText(r, o.locale, r.key.startsWith('r')),
     r.evidence?.length ? `${t('record.evidence', { dir: o.evidenceDir })}\n${r.evidence.map((e) => `- ${e.file} (${e.size} B)`).join('\n')}` : '',
   ];
   return joined([`${nameOf(r)} ${r.title}`, facts.filter(Boolean).join('\n'), reason ? `${t('record.reason')}\n${reason}` : '']);

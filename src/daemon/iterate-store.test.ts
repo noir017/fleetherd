@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { newIteration, reduce, type IterateEvent, type Iteration } from '../core/iterate.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
+import type { TurnUsage } from '../types.js';
 import { IterateStore } from './iterate-store.js';
 
 const tmp = useTempDirs('fleetherd-iterate-store-');
@@ -12,6 +13,8 @@ const T0 = 1_000;
 const fresh = (id = 'abc123'): Iteration =>
   newIteration({ id, name: 'app', project: { host: 'local', dir: '/home/me/projects/app', branch: 'main' }, home: `/home/me/.fleetherd/iterate/${id}`, platform: 'web', direction: 'Better.' }, T0);
 
+const used = (session: string, more: Partial<TurnUsage> = {}): TurnUsage => ({ session, tokens: { total: 15, input: 1, cacheRead: 2, cacheWrite: 4, output: 8 }, subagents: 0, ...more });
+
 /** One of every field a state can have. */
 function lived(): { it: Iteration; events: IterateEvent[] } {
   const proof = [{ file: '1/1/out.txt', name: 'out.txt', size: 3 }];
@@ -20,6 +23,7 @@ function lived(): { it: Iteration; events: IterateEvent[] } {
     { type: 'opened', topics: { main: { channel: 'main', thread: 't1' }, worker: { channel: 'main' } } },
     { type: 'start' },
     { type: 'sent', gen: 2 },
+    { type: 'used', role: 'main', used: used('m1', { opened: true, sessionCost: { amount: 0.5, currency: 'USD' } }) },
     { type: 'page', text: 'theirs' },
     { type: 'said', role: 'main', text: 'faster' },
     { type: 'said', role: 'worker', text: 'small icon' },
@@ -29,11 +33,13 @@ function lived(): { it: Iteration; events: IterateEvent[] } {
     { type: 'prepared', gen: 3, base: 'b1' },
     { type: 'opened', topics: { worker: { channel: 'main', thread: 't2' }, reviewer: { channel: 'main', thread: 't3' } }, n: 1 },
     { type: 'sent', gen: 4 },
+    { type: 'used', role: 'worker', n: 1, used: { session: 'w1', subagents: 1 } },
     { type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'c1', files: ['a.ts'] },
     { type: 'sent', gen: 5 },
     { type: 'handIn', hand: { kind: 'verdict', verdict: 'pass', reason: 'seen' }, evidence: proof },
     { type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'c1' },
     { type: 'merged', n: 1, gen: 6, result: { kind: 'blocked', note: 'dirty' } },
+    { type: 'used', role: 'main', used: used('m1') },
     { type: 'carded', day: '2026-01-05' },
     { type: 'dismiss', ask: 1, agree: true },
     { type: 'clear', atOnce: false },
@@ -53,6 +59,12 @@ describe('IterateStore', () => {
     const { it: state } = lived();
     expect(state).toMatchObject({ phase: 'wrap', shelf: [{ shelf: 'blocked', verdict: { evidence: [{ size: 3 }] } }], words: [{}, {}, {}] });
     expect(state).toMatchObject({ pageSeen: 'mine', round: { paged: T0 }, clear: { note: 'too long' } });
+    expect(state).toMatchObject({
+      spent: { since: T0, roles: { main: { turns: 2, costShort: true }, worker: { agents: 2, tokensShort: true } }, other: { turns: 1 } },
+      sessions: [{ id: 'w1', unsure: true }, { id: 'm1', cost: { amount: 0.5 } }],
+      shelf: [{ picked: { cost: { USD: 0.5 } }, steps: [{ spent: { turns: 1 } }, {}] }],
+      recent: [{ picked: { turns: 1 }, steps: [{ what: 'work', spent: { agents: 2 } }, { what: 'check' }] }],
+    });
     store.save(state, state.recent);
     const again = new IterateStore(dir);
     expect(again.get('abc123')).toEqual(state);
@@ -67,6 +79,30 @@ describe('IterateStore', () => {
     store.save(over, over.recent);
     const last = new IterateStore(dir);
     expect([last.get('abc123'), last.records('abc123').at(-1)?.topics]).toEqual([over, { worker: 't2', reviewer: 't3' }]);
+  });
+
+  it('reads the files of a version that counted nothing, whole, and counts from there on', () => {
+    const dir = tmp();
+    const counted = lived().it;
+    const strip = <T extends { picked?: unknown }>({ picked: _picked, ...r }: T): Omit<T, 'picked'> => r;
+    const { spent: _spent, sessions: _sessions, ...rest } = counted;
+    const old = {
+      ...rest,
+      round: { n: 1, at: T0 },
+      shelf: counted.shelf.map((i) => ({ ...strip(i), steps: i.steps!.map(({ spent: _s, ...step }) => step) })),
+      recent: counted.recent.map((r) => { const { steps: _steps, ...was } = strip(r); return was; }),
+    } as Iteration;
+    fs.mkdirSync(path.join(dir, 'abc123'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'abc123.json'), JSON.stringify(old));
+    fs.writeFileSync(path.join(dir, 'abc123/log.jsonl'), `${old.recent.map((r) => JSON.stringify(r)).join('\n')}\n`);
+    const store = new IterateStore(dir);
+    expect(store.problems).toEqual([]);
+    expect(store.get('abc123')).toEqual(old);
+    expect(store.records('abc123')).toEqual(old.recent);
+    const out = reduce(store.get('abc123')!, { type: 'used', role: 'main', used: used('m9') }, T0 + 5);
+    expect(out.it.spent).toMatchObject({ since: T0 + 5, roles: { main: { turns: 1, costShort: true } } });
+    store.save(out.it, out.records);
+    expect(new IterateStore(dir).get('abc123')).toEqual(out.it);
   });
 
   it('reads the file of a version that had two topics for every job: the one under way keeps them, and with none they go', () => {
