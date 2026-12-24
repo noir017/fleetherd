@@ -332,3 +332,43 @@ which groups are open are kept in this browser.
 `/setting` has a **⏰ Scheduled tasks** button everywhere: every task with its
 next and last run, and pause, resume and delete (delete asks twice). Where there are no buttons,
 `/setting schedule [pause|resume|delete|run <id>]` does the same by typing.
+
+## If `schedules.json` cannot be read
+
+The tasks are kept in `schedules.json` in the gateway's config directory. If the gateway cannot read it
+at start, or not all of it — cut short, edited wrong by hand, owned by another user after a run with
+`sudo`, or written by a newer version than the one you went back to — it starts all the same:
+
+- The file is renamed to `schedules.json.damaged-<time>` in the same directory, its content unchanged and
+  closed to other users. The log says which file, why, and the new name. The gateway never touches that
+  copy again.
+- If only some of its tasks are bad, the log names each by its id with what is wrong with it, and every
+  other task goes on as before. A task that could not be read does not run and is in no list.
+- While the copy is there, no run log of a task that is not in the list is deleted. Once you have put it
+  back or deleted it, that clearing resumes with the next start.
+- If the file cannot be renamed, because it is mounted on its own into a container for instance, it is left
+  as it is and nothing is written over it. The gateway works, but until the file can be moved it forgets at
+  a restart which tasks were added or changed and which runs were made. It tries again with every change.
+  The log says that too.
+
+To get the lost tasks back:
+
+1. Stop the gateway; a running one writes over the file you put back.
+2. Repair the `.damaged-…` file: fix its owner or mode, complete the JSON, or correct what the log says is
+   wrong with a task. A field an older version does not know can be deleted.
+3. Rename it to `schedules.json` and start the gateway. The tasks are back with their ids, run counts,
+   history and logs.
+
+Step 3 puts every task back as it was when the file broke:
+
+- **A task added since is gone**, and its run logs with it. To keep it, copy its entry from the `tasks` list
+  of the current `schedules.json` into the repaired file first. A task deleted, paused or edited since is
+  back as it was.
+- **Runs that fell due since** go by the last run the restored file knows of. For each task only the latest
+  counts: less than an hour ago, it is made at once; older, it is recorded as missed. That includes a run
+  already made in the meantime, by a task that could be read: it is made a second time. A one-time task is
+  treated the same.
+
+When only some tasks were lost, you can avoid both. Instead of step 3, copy just their repaired entries into
+the `tasks` list of the current `schedules.json`, each id once, and delete the `.damaged-…` file. Every other
+task keeps what it has recorded since, and only the tasks you copied catch up.

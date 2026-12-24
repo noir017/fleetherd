@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import type { ConversationChoice } from './agent.js';
+import { StateFile } from './state-file.js';
 
 /**
  * Persistent conversation state (`<configDir>/conversations.json`).
@@ -152,23 +152,21 @@ export interface ConversationRecord {
 
 export class ConversationStore {
   private readonly map: Map<string, ConversationRecord>;
-  /** Why the file on disk could not be read, for as long as it is still there: no write may go over it. */
-  private damage: string | undefined;
+  private readonly disk: StateFile;
   /** Armed while a change that can wait is in `map` but not on disk (see "When a change reaches the disk"). */
   private deferred: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly file: string) {
-    const { records, damage } = readRecords(this.file);
+  constructor(file: string) {
+    this.disk = new StateFile(file, {
+      tag: 'conversations',
+      unsaved: 'no conversation is saved',
+      lost:
+        'A conversation that could not be read starts a new agent session with its next message. ' +
+        'To get them back, see "If conversations.json cannot be read" in docs/conversation-history.md',
+    });
+    const { records, damage } = readRecords(this.disk);
     this.map = records;
-    this.damage = damage;
-    if (damage === undefined) return;
-    // Now, not with the first change: the good records take the original's place, so the next start finds a good file.
-    this.write();
-    if (this.damage === undefined) return;
-    console.error(
-      `[conversations] could not read ${this.file} (${damage}), nor set it aside (the line above says why): it is left as it is, ` +
-        'and no conversation is saved until it can be moved'
-    );
+    if (damage !== undefined) this.disk.recover(damage, () => this.write());
   }
 
   /**
@@ -458,95 +456,27 @@ export class ConversationStore {
       this.deferred = undefined;
     }
     unwritten.delete(this);
-    const tmp = `${this.file}.${process.pid}.tmp`;
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.map), null, 2) + '\n', { mode: 0o600 });
-      if (this.damage !== undefined) this.setAside(this.damage);
-      fs.renameSync(tmp, this.file);
+      this.disk.write(JSON.stringify(Object.fromEntries(this.map), null, 2) + '\n');
     } catch (e) {
       // The map is still whole in memory, and the next change writes all of it again.
-      console.warn('[conversations] failed to persist:', message(e));
-      try {
-        fs.rmSync(tmp, { force: true });
-      } catch {
-        /* nothing more to do about a temp file we cannot remove */
-      }
+      console.warn('[conversations] failed to persist:', e instanceof Error ? e.message : String(e));
     }
-  }
-
-  /** Move the file that could not be read out of the way of the write under way. Throws when it stays. */
-  private setAside(damage: string): void {
-    const kept = `${this.file}.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-    try {
-      fs.renameSync(this.file, kept);
-    } catch (e) {
-      // Taken away by hand since the start: there is nothing left to protect.
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
-      this.damage = undefined;
-      return;
-    }
-    this.damage = undefined;
-    let open = '';
-    try {
-      ownerOnly(kept);
-    } catch (e) {
-      open = ` Others may be able to read it, and its mode could not be changed: ${message(e)}.`;
-    }
-    console.error(
-      `[conversations] could not read ${this.file} (${damage}); kept it as ${kept}.${open} A conversation that could not be read ` +
-        'starts a new agent session with its next message. To get them back, see "If conversations.json cannot be read" in ' +
-        'docs/conversation-history.md'
-    );
   }
 }
 
 /** The records on disk. `damage` says why some or all of them could not be read, and quotes nothing they hold. */
-function readRecords(file: string): { records: Map<string, ConversationRecord>; damage?: string } {
+function readRecords(disk: StateFile): { records: Map<string, ConversationRecord>; damage?: string } {
   const records = new Map<string, ConversationRecord>();
-  let text: string;
-  try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { records } : { records, damage: message(e) };
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    // Never V8's own message: it quotes the text around the error, which may be a title.
-    return { records, damage: text === '' ? 'it is empty' : 'it is not valid JSON' };
-  }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { records, damage: 'it is not a JSON object' };
-  const rows = Object.entries(raw);
+  const read = disk.read();
+  if (!('data' in read)) return { records, ...('damage' in read ? { damage: read.damage } : {}) };
+  const rows = Object.entries(read.data);
   for (const [key, value] of rows) {
     const rec = toRecord(value);
     if (rec) records.set(key, rec);
   }
   const bad = rows.length - records.size;
   return { records, ...(bad > 0 ? { damage: `${bad} of its ${rows.length} records malformed` } : {}) };
-}
-
-/** At most 0600. Another user's file cannot be chmodded, but one we can read can be replaced by a copy of our own. */
-function ownerOnly(file: string): void {
-  const mode = fs.statSync(file).mode & 0o777;
-  if ((mode & ~0o600) === 0) return;
-  try {
-    fs.chmodSync(file, mode & 0o600);
-  } catch {
-    const copy = `${file}.${process.pid}.tmp`;
-    try {
-      fs.writeFileSync(copy, fs.readFileSync(file), { mode: 0o600 });
-      fs.renameSync(copy, file);
-    } catch (e) {
-      fs.rmSync(copy, { force: true });
-      throw e;
-    }
-  }
-}
-
-function message(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 /** Validate one on-disk entry; anything malformed is dropped rather than trusted. */

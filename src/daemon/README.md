@@ -71,7 +71,8 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `attachment-io.ts` | Real attachment IO + the SSRF guards |
 | `voice.ts` | Voice messages: download, transcribe (Gemini `generateContent`), the Send/Cancel card, re-entry as text, `voice-log.jsonl` |
 | `scheduler.ts` | Scheduled tasks' timing: one re-armed timer, what is due, the bookkeeping that keeps a restart from repeating or losing a run |
-| `schedule-store.ts` | `<configDir>/schedules.json`: 0600, atomic writes, a bad entry dropped loudly |
+| `schedule-store.ts` | `<configDir>/schedules.json`: 0600, atomic writes; a bad entry is dropped loudly, and the original kept |
+| `state-file.ts` | What `conversations.json` and `schedules.json` share on disk: the read, the atomic write, and setting aside a file that could not be read |
 | `schedule-archive.ts` | tasks that ended a day ago, `task.json` beside their run logs in `<configDir>/schedule-runs/<id>/` |
 | `schedule-service.ts` | Scheduled tasks wired to the rest: a run as a bash process or a turn, the agent's `schedule` commands, the cards |
 | `schedule-outbox.ts` | The one way out for what a schedule posts: a card, a result or a notice, to the target or the task's alert topic |
@@ -364,7 +365,8 @@ original is renamed to `conversations.json.damaged-<time>`, at most `0600`, as t
 place — at start, so a second start finds a good file and makes no second copy. When it cannot be
 renamed, nothing is written until it can. The log says which file, why and where it went, never what a
 record holds; `JSON.parse`'s own message quotes the text, so it is not printed. Agent histories are
-untouched throughout. Repairing one: `docs/conversation-history.md`.
+untouched throughout. Repairing one: `docs/conversation-history.md`. All of this is `StateFile`'s
+(`state-file.ts`), and `schedules.json` goes through it too.
 
 `/stop` is the narrow sibling of `/new` and touches none of this: it cancels the running
 turn through `InboundMerger.interrupt()`, leaving the context, the session ids, the binding and
@@ -794,10 +796,12 @@ What each piece is shaped by, one line each:
   whole by every `list`, into the directory of its logs. Whatever reads a task by id goes through
   `ScheduleService.get`, which looks in both; whatever runs or changes one goes through
   `Scheduler.get`, which does not, so nothing in the archive can run. The logs of a task in neither
-  place are deleted, unless the store did not load whole (`ScheduleStore.intact`): a task it could not
-  read would lose its logs too. The web UI gets the archive's size with the list, its pages on
-  request, and the names of the archived tasks its topics belong to — without those, their sessions
-  would read as a deleted task's and lose their priority.
+  place are deleted, unless a task may only be unreadable (`ScheduleStore.intact`): the file was missing
+  or did not load whole at this start, or `schedules.json.damaged-<time>`, the original an earlier start
+  set aside, is still beside it. Without the second, the start after would find the rewritten file good
+  and delete the lost tasks' logs. Repairing one: `docs/scheduled-tasks.md`. The web UI gets the
+  archive's size with the list, its pages on request, and the names of the archived tasks its topics
+  belong to — without those, their sessions would read as a deleted task's and lose their priority.
 - **Cards are the daemon's.** Register, edit, pause, resume and delete post the task's card in the
   caller's conversation, never left to the agent's retelling — and in the task's target
   conversation as well, because whoever will read the output is the one a change is news to
