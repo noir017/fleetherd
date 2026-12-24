@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+
+### Fixed
+
+- **The log of a scheduled command is complete by the time its run is reported.** The gateway told of the
+  run while the last of the output was still on its way to the file, so a log read right away could be empty.
+
 ## [3.113.0] - 2026-12-24
 
 ### Changed
