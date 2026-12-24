@@ -13,6 +13,24 @@ All notable changes to this project are documented here. The format is based on
   choice for it. A job that changes one file anywhere else waits as before, and so does one while any of the
   project's checks fails. What agents go by and names that start with a dot always wait. The default has not
   changed.
+- **When an agent asks you something, each option now says what choosing it means.** The agent wrote a
+  line for every option, but the ACP SDK dropped it on the way in, so the question arrived as bare names.
+  The web UI's card shows the line under each option and keeps it on the one you chose; chat platforms show
+  it in the question's text.
+
+### Fixed
+
+- **Closing a tab of the web UI asks before it throws away something you have not saved.** The tab's ×, a
+  middle click and Close Active Editor closed a file, skill, instruction file, scheduled task or iteration
+  at once, and what you had typed was gone. They now ask first, saying which one; a tab with nothing unsaved
+  still closes at once.
+- **A message whose Send you left behind no longer goes out by itself.** In the web UI, switching topics
+  cancels a Send that is waiting for a picture to be compressed, but coming back before the picture was
+  ready sent it after all. It now stays in the box until you send it.
+- **What a turn changed can still be opened after its directory was deleted on a remote host.** A
+  sub-agent's git worktree is usually removed once its branch is merged, and from then on the turn's diff
+  said that small files were too large, or did not open at all after a restart. The snapshots were never
+  lost: git was being started in the directory that was gone.
 
 ## [3.111.0] - 2026-12-24
 
