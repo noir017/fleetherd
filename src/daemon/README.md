@@ -995,8 +995,9 @@ alone. The worker is not shown the direction, the page or the records (`look`): 
 person wrote there for the check, and how the job is checked, which its record has. It stops nobody, since
 the files are its own user's.
 
-`iterate-service.test.ts` runs the loop against real repositories with scripted agents, and takes the
-gateway away in every phase. `iterate.integration.test.ts` does the copies through the real helper.
+`iterate-service*.test.ts` run the loop against real repositories with scripted agents, and take the
+gateway away in every phase. They are several files because the tests of one run one after another; what they share is
+`iterate-world.test-helpers.ts`. `iterate.integration.test.ts` does the copies through the real helper.
 
 ## `TurnRunner`
 

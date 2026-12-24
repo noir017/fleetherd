@@ -1,0 +1,475 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, expect, vi } from 'vitest';
+import { parseConfig, type Config } from '../config/schema.js';
+import type { ConversationAddress } from '../core/conversation.js';
+import type { Iteration, Role } from '../core/iterate.js';
+import type { OlderIteration } from '../core/iterate-older.js';
+import { asVersion2 } from '../core/iterate.test-helpers.js';
+import type { IpcAction } from '../ipc/protocol.js';
+import type { PlatformAdapter } from '../platform/adapter.js';
+import type { IteratePanel, IteratePanelDetail, IteratePanelOp } from '../platform/workbench.js';
+import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
+import type { ConversationId, TurnOutcome } from '../types.js';
+import { commandRunner } from './iterate-git.js';
+import { buildIteratePanel } from './iterate-panel.js';
+import { IterateService, type IterateDeps, type IterateRegistry } from './iterate-service.js';
+import { IterateStore } from './iterate-store.js';
+import { localWorkspace } from './workspace.js';
+
+/**
+ * What the `iterate-*.test.ts` that run the loop from end to end have in common: a real repository, three
+ * scripted agents that commit, hand in and give verdicts as real ones do, a gateway that can be taken away in
+ * the middle, and a person on the page.
+ */
+
+export function git(dir: string, ...args: string[]): string {
+  const who = ['-c', 'user.name=Me', '-c', 'user.email=me@example.com', '-c', 'commit.gpgsign=false'];
+  return execFileSync('git', ['-C', dir, ...who, ...args], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+}
+
+export interface Sent {
+  role: Role;
+  text: string;
+  header: string;
+}
+type Act = (turn: Sent, n: number) => Promise<string | void> | string | void;
+
+const HOST = 'myhost';
+
+const worlds: World[] = [];
+/** Gates a test keeps shut: the clock does not wait for what is behind one. */
+let shut = 0;
+let makeDir: () => string;
+
+/** In each file that has a `World`, outside its tests: the files of one worker share this module, and hooks belong to a file. */
+export function useWorlds(): void {
+  makeDir = useTempDirs('fleetherd-iterate-loop-');
+  afterEach(() => {
+    for (const w of worlds.splice(0)) w.service.stop();
+    shut = 0;
+  });
+}
+
+/** The conversations and topics as the service sees them; an agent's turn is a function of what it was sent. */
+export class World {
+  readonly root = makeDir();
+  readonly dir = path.join(this.root, 'app');
+  readonly bare = path.join(this.root, 'remote.git');
+  readonly sent: Sent[] = [];
+  readonly renewed: Array<{ role: Role; agent: string; cwd: string; title: string; model?: string }> = [];
+  readonly posts: string[] = [];
+  /** The jobs' cards, by name, and what was said in the topics of jobs. */
+  readonly cards = new Map<string, string>();
+  readonly said: Array<{ thread: string; text: string }> = [];
+  readonly topics = new Map<string, { name: string; under?: string }>();
+  /** Topics somebody has open. */
+  readonly open = new Set<string>();
+  /** Conversations with an agent's process, and those an agent answers at all. */
+  readonly live = new Set<string>();
+  readonly bound = new Set<string>();
+  readonly released: string[] = [];
+  readonly acts: Record<Role, Act> = { main: () => {}, worker: () => {}, reviewer: () => {} };
+  readonly outcomes = new Map<string, TurnOutcome>();
+  readonly replies = new Map<string, { text: string; at: number }>();
+  readonly sessions = new Set<string>();
+  readonly running = new Map<string, Promise<void>>();
+  readonly stops = new Map<string, () => void>();
+  readonly stopped: string[] = [];
+  readonly background = new Map<string, 'awaited' | 'left'>();
+  readonly killed: string[] = [];
+  readonly waking = new Set<string>();
+  readonly asking = new Set<string>();
+  quota?: IterateRegistry['quotaOf'];
+  context?: { used: number; size: number };
+  offline = false;
+  hooks = true;
+  /** Runs in place of the project's commands, when set. */
+  command?: (command: string, signal: AbortSignal) => Promise<number>;
+  now = Date.UTC(2026, 0, 5, 8, 0);
+  service!: IterateService;
+  panel!: IteratePanel;
+  private seq = 0;
+  private timers: Array<{ at: number; fn: () => void }> = [];
+  readonly config: Config;
+
+  constructor(private readonly o: { remote?: boolean; host?: boolean } = {}) {
+    this.config = parseConfig({
+      version: 1,
+      platforms: { web: { type: 'webui', token: 'a-secret-of-some-length-0123' } },
+      agents: [
+        { id: 'alpha', harness: 'claude', ...(o.host ? { host: HOST } : {}) },
+        { id: 'beta', harness: 'codex', ...(o.host ? { host: HOST } : {}) },
+        { id: 'elsewhere', harness: 'claude', host: 'other' },
+      ],
+      hosts: { [HOST]: { ssh: 'me@myhost' }, other: { ssh: 'me@other' } },
+      routing: { default: 'alpha' },
+      iterate: { worker: { agent: 'beta', model: 'small' } },
+    });
+    fs.mkdirSync(this.dir);
+    git(this.dir, 'init', '-q', '-b', 'main');
+    this.commit(this.dir, { 'README.md': 'app\n', 'src/a.ts': 'one\n' }, 'first');
+    if (o.remote !== false) {
+      execFileSync('git', ['init', '-q', '--bare', '-b', 'main', this.bare]);
+      git(this.dir, 'remote', 'add', 'origin', this.bare);
+      git(this.dir, 'push', '-q', '-u', 'origin', 'main');
+    }
+    this.boot();
+    worlds.push(this);
+  }
+
+  commit(dir: string, files: Record<string, string>, message: string): string {
+    for (const [f, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      fs.writeFileSync(path.join(dir, f), text);
+    }
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', message);
+    return git(dir, 'rev-parse', 'HEAD');
+  }
+
+  /** Somebody else's commit on the remote. */
+  push(files: Record<string, string>, message: string): string {
+    const other = path.join(this.root, 'other');
+    if (!fs.existsSync(other)) execFileSync('git', ['clone', '-q', this.bare, other], { stdio: 'ignore' });
+    git(other, 'pull', '-q', '--ff-only');
+    const sha = this.commit(other, files, message);
+    git(other, 'push', '-q', 'origin', 'main');
+    return sha;
+  }
+
+  /** A gateway process: what it kept in memory is gone, the files are not. */
+  boot(): void {
+    this.service?.stop();
+    this.timers = [];
+    this.outcomes.clear();
+    this.service = new IterateService(this.deps());
+    this.panel = buildIteratePanel(this.service, 'web');
+    // Whatever was saved so far loads again.
+    expect(this.service.deps.store.problems).toEqual([]);
+    this.service.start();
+  }
+
+  /** Killed at this point: nothing it had under way gets a word in any more. */
+  cut(): void {
+    this.service.hold();
+    vi.spyOn(this.service, 'dispatch').mockReturnValue(undefined);
+  }
+
+  private registry(): IterateRegistry {
+    return {
+      activityOf: (k) => (this.outcomes.has(k) ? { outcome: this.outcomes.get(k)! } : undefined),
+      backgroundActive: (k) => this.waking.has(k),
+      conversationAt: (_p, a) => (a.thread ? { key: `web#main#${a.thread}` as ConversationId, ...(this.bound.has(`web#main#${a.thread}`) ? { agent: 'alpha' } : {}) } : undefined),
+      hasSession: (k) => this.sessions.has(k),
+      isAsking: (k) => this.asking.has(k),
+      isBusy: (k) => this.running.has(k),
+      quotaOf: (k, agent) => this.quota?.(k, agent),
+      statusOf: () => (this.context ? ({ context: this.context } as never) : undefined),
+      killConversation: (k) => {
+        if (this.running.has(k)) throw new Error(`${k} was ended in the middle of a turn`);
+        if (!this.live.delete(k)) return 'no-child';
+        this.killed.push(k);
+        return 'idle';
+      },
+      releaseScheduled: (k) => {
+        if (this.running.has(k)) throw new Error(`${k} was forgotten in the middle of a turn`);
+        this.live.delete(k);
+        this.sessions.delete(k);
+        this.released.push(k);
+      },
+      renewTask: async (k, o) => {
+        this.sessions.add(k);
+        this.live.add(k);
+        this.bound.add(k);
+        this.renewed.push({ role: this.service.roleOf(k)!.role, agent: o.agentId, cwd: o.cwd, title: o.title, ...(o.model ? { model: o.model } : {}) });
+      },
+      stopWithPending: (k) => {
+        this.stopped.push(k);
+        this.asking.delete(k);
+        this.stops.get(k)?.();
+        return { stopped: true, calledOff: 0, transcripts: 0 } as never;
+      },
+      handTo: async (k, _p, _a, text, header) => {
+        const { role } = this.service.roleOf(k)!;
+        const turn = { role, text, header };
+        this.sent.push(turn);
+        this.turn(k, () => this.acts[role](turn, this.sent.filter((s) => s.role === role).length));
+        return 'started';
+      },
+    };
+  }
+
+  /** A turn in a conversation: the loop's, or the person's own. Its hooks fire before it has unwound. */
+  turn(k: ConversationId, act: () => ReturnType<Act>): void {
+    if (this.service.overIn(k)) throw new Error(`${k}: a turn in the topic of a job that is over`);
+    this.live.add(k);
+    this.bound.add(k);
+    this.outcomes.delete(k);
+    const stopped = new Promise<'stopped'>((r) => this.stops.set(k, () => r('stopped')));
+    const run = Promise.race([Promise.resolve().then(act), stopped])
+      .then(
+        (reply) => {
+          if (reply === 'stopped') return void this.service.changed(k, 'stopped');
+          if (reply) this.replies.set(k, { text: reply, at: this.now });
+          // As the runner has it: the first line of what was said after the last tool.
+          const line = reply?.split('\n\n').at(-1);
+          this.outcomes.set(k, { kind: 'done', at: this.now, ...(line ? { line } : {}) });
+          if (this.hooks) this.service.changed(k);
+        },
+        (e: Error & { limit?: true }) => {
+          this.outcomes.set(k, { kind: 'failed', at: this.now, line: e.message, reason: e.limit ? 'limit' : ('agent' as never) });
+          if (this.hooks) this.service.changed(k);
+        }
+      )
+      .then(() => new Promise<void>((r) => setTimeout(r, 1)))
+      .finally(() => void this.running.delete(k));
+    this.running.set(k, run);
+  }
+
+  /** A topic goes, and what was under it is at the top of the list. */
+  remove(thread: string): boolean {
+    for (const t of this.topics.values()) if (t.under === thread) delete t.under;
+    return this.topics.delete(thread);
+  }
+  /** Its topics as the list has them, each under the one it hangs under. */
+  get tree(): string[] {
+    const under = (at: string | undefined, depth: number): string[] =>
+      [...this.topics].filter(([, t]) => t.under === at).flatMap(([id, t]) => [`${'  '.repeat(depth)}${t.name}`, ...under(id, depth + 1)]);
+    return under(undefined, 0);
+  }
+  card(n: number): string {
+    return this.cards.get(`iterate:${this.id}:${n}`) ?? '';
+  }
+
+  private deps(): IterateDeps {
+    const machine = { ws: localWorkspace, home: async () => this.root };
+    const adapter = {
+      platform: 'web',
+      platformType: 'webui',
+      capabilities: { thread: true },
+      sendMessage: async (a: ConversationAddress, text: string, o?: { card?: string }) => {
+        if (!this.topics.has(a.thread ?? '')) throw new Error(`no such topic: ${a.thread}`);
+        if (o?.card) this.cards.set(o.card, text);
+        else if (this.topics.get(a.thread!)?.under) this.said.push({ thread: a.thread!, text });
+        else this.posts.push(text);
+        return { address: a, messageId: 'm' };
+      },
+      renameThread: async (a: ConversationAddress, name: string) => void (this.topics.get(a.thread!)!.name = name),
+      createThread: async (_r: unknown, name: string, o?: { under?: ConversationAddress }) => {
+        const thread = `t${++this.seq}`;
+        this.topics.set(thread, { name, ...(o?.under?.thread ? { under: o.under.thread } : {}) });
+        return { address: { channel: 'main', thread } };
+      },
+      topics: {
+        hasThread: (a: ConversationAddress) => this.topics.has(a.thread ?? ''),
+        removeThread: (a: ConversationAddress) => this.remove(a.thread ?? ''),
+        retireThread: (a: ConversationAddress) => !this.open.has(a.thread!) && this.remove(a.thread!),
+        childrenOf: (a: ConversationAddress) => [...this.topics].filter(([, t]) => t.under === a.thread).map(([thread]) => ({ channel: 'main', thread })),
+      },
+    } as unknown as PlatformAdapter;
+    return {
+      config: this.config,
+      platforms: new Map([['web', adapter]]),
+      registry: this.registry(),
+      clock: {
+        now: () => this.now,
+        schedule: (fn, ms) => {
+          const t = { at: this.now + ms, fn };
+          this.timers.push(t);
+          return () => void (this.timers = this.timers.filter((x) => x !== t));
+        },
+      },
+      store: new IterateStore(path.join(this.root, 'config', 'iterate'), () => this.now),
+      machine: (host) => (host === (this.o.host ? HOST : 'local') ? machine : undefined),
+      hostUp: () => !this.offline,
+      replySince: (k, since) => {
+        const r = this.replies.get(k);
+        return r && r.at >= since ? r.text : undefined;
+      },
+      backgroundOf: ({ key }) => this.background.get(key),
+      tz: 'UTC',
+      runner: (it) => (o) =>
+        this.command
+          ? this.command(o.command, o.signal).then((exitCode) => ({ exitCode, timedOut: false, aborted: o.signal.aborted, tail: `ran ${o.command}`, bytes: 0 }))
+          : commandRunner(undefined, path.join(this.root, 'logs', it.id))(o),
+    };
+  }
+
+  /** A turn, or something of the service's own, really is under way: the clock stands still for that. */
+  private get working(): boolean {
+    const inner = this.service as unknown as { pumps: Map<string, { running: boolean }>; locks: Map<string, unknown> };
+    return shut === 0 && (this.running.size > 0 || inner.locks.size > 0 || [...inner.pumps.values()].some((p) => p.running));
+  }
+
+  /** Fire what falls due, waiting for the turns and the git behind it, until `done` holds. */
+  async until(done: () => boolean, what: string): Promise<void> {
+    const end = Date.now() + 50_000;
+    while (!done()) {
+      if (Date.now() > end) throw new Error(`never: ${what}\n${JSON.stringify(this.it, null, 1)}\n${this.sent.map((s) => `${s.role}: ${s.header}`).join('\n')}\n${this.posts.join('\n')}`);
+      const next = [...this.timers].sort((a, b) => a.at - b.at)[0];
+      const far = this.working ? 5_000 : Infinity;
+      if (next && next.at - this.now <= far) this.fire(next);
+      await new Promise((r) => setTimeout(r, 1));
+    }
+  }
+
+  private fire(t: { at: number; fn: () => void }): void {
+    this.timers = this.timers.filter((x) => x !== t);
+    this.now = Math.max(this.now, t.at);
+    t.fn();
+  }
+
+  /** Let the clock run for `ms`, and what falls due in it happen. */
+  async pass(ms: number): Promise<void> {
+    const to = this.now + ms;
+    const end = Date.now() + 20_000;
+    for (;;) {
+      if (Date.now() > end) throw new Error('the clock got stuck');
+      await new Promise((r) => setTimeout(r, 1));
+      if (this.working) {
+        const soon = this.timers.find((t) => t.at - this.now <= 5_000 && t.at <= to);
+        if (soon) this.fire(soon);
+        continue;
+      }
+      const next = [...this.timers].sort((a, b) => a.at - b.at)[0];
+      if (!next || next.at > to) break;
+      this.fire(next);
+    }
+    this.now = to;
+  }
+
+  /** The state with the job under way and the shelf by name. */
+  get flat(): OlderIteration {
+    return asVersion2(this.it);
+  }
+  get it(): Iteration {
+    return this.service.deps.store.list()[0]!;
+  }
+  get id(): string {
+    return this.it.id;
+  }
+  key(role: Role): ConversationId {
+    return this.service.keyOf(this.it, role)!;
+  }
+  /** The topic a job was done or checked in, wherever that job is by now. */
+  placeOf(n: number, role: 'worker' | 'reviewer'): string | undefined {
+    const item = [...this.flat.shelf, ...(this.flat.item ? [this.flat.item] : [])].find((i) => i.n === n);
+    return item?.topics?.[role]?.thread ?? this.it.recent.find((r) => r.key === String(n))?.topics?.[role];
+  }
+  jobKey(n: number, role: 'worker' | 'reviewer'): ConversationId {
+    return `web#main#${this.placeOf(n, role)}` as ConversationId;
+  }
+  /** A job with an agent in each of its two topics, before the loop ever got to one. */
+  async staffed(): Promise<void> {
+    const item = { n: 1, title: 'a', what: 'a', evidence: 'b', done: 'c', verify: 'd', startedAt: this.now, checks: 0, sentBack: 0, conflicts: 0, rechecks: 0, topics: {} };
+    const entry = { ...item, state: 'doing' as const, source: 'main' as const, at: this.now };
+    this.service.deps.store.save({ ...this.it, lines: [{ n: 1, phase: 'prepare', fails: 0, gen: this.it.gens }], entries: [entry] });
+    await this.service.topics.open(this.it, 'reviewer');
+  }
+  copy(name: 'main' | 'work' | 'check'): string {
+    return path.join(this.it.home, name);
+  }
+  page(text: string): void {
+    fs.writeFileSync(path.join(this.it.home, 'status.md'), text);
+  }
+  handIn(role: Role, words: string[], text: string): Promise<unknown> {
+    return this.service.handle(this.key(role), { kind: 'iterate-hand-in', words, text }, false);
+  }
+  get status(): string {
+    return fs.readFileSync(path.join(this.it.home, 'status.md'), 'utf8');
+  }
+  /** `fleetherd iterate page|records|show` in one of its topics, or in a conversation that has nothing to do with it. */
+  run(role: Role | 'elsewhere', action: Extract<IpcAction, { kind: `iterate-${string}` }>): Promise<{ text: string; refused?: true }> {
+    const key = role === 'elsewhere' ? ('web#main#elsewhere' as ConversationId) : this.key(role);
+    return this.service.handle(key, action, false) as Promise<{ text: string; refused?: true }>;
+  }
+  writes(text: string, role: Role | 'elsewhere' = 'main'): Promise<{ text: string; refused?: true }> {
+    return this.run(role, { kind: 'iterate-page-write', text });
+  }
+  /** The person saves the status page on the web UI, over what it holds now. */
+  async saves(text: string): Promise<void> {
+    const { page } = (await this.panel.detail(this.id))!;
+    if (!page.ok) throw new Error(page.error);
+    const { mtimeMs, size, sha256, missing } = page;
+    expect(await this.panel.writePage(this.id, text, missing ? { missing } : { mtimeMs, size, sha256 })).toMatchObject({ ok: true });
+  }
+  evidence(): void {
+    const { n, checks } = this.flat.item!;
+    fs.writeFileSync(path.join(this.it.home, 'evidence', `${n}-${checks}`, 'seen it.txt'), 'it works\n');
+  }
+  /** The person writes in a topic; `reply` is what the agent does with it. */
+  says(role: Role, text: string, reply: () => ReturnType<Act> = () => 'ok'): void {
+    const k = this.key(role);
+    this.sessions.add(k);
+    this.turn(k, reply);
+    this.service.personWrote(k, { text, attachments: [] });
+  }
+  /** `/clear` typed there. */
+  clears(role: Role): void {
+    const k = this.key(role);
+    this.sessions.delete(k);
+    this.outcomes.delete(k);
+    this.service.contextCleared(k);
+  }
+  to(role: Role): Sent[] {
+    return this.sent.filter((s) => s.role === role);
+  }
+  landed(n: number): boolean {
+    return this.it.recent.some((r) => r.key === String(n) && r.outcome === 'landed');
+  }
+  log(): string[] {
+    return git(this.o.remote === false ? this.dir : this.bare, 'log', '--topo-order', '--format=%s', 'main').split('\n');
+  }
+
+  async create(over: Record<string, unknown> = {}): Promise<IteratePanelDetail> {
+    const r = await this.panel.create({ dir: this.dir, direction: 'Make it easy to follow.', ...(this.o.host ? { host: HOST } : {}), ...over });
+    if (!r.ok) throw new Error(r.error);
+    return r.detail;
+  }
+  async op(op: IteratePanelOp): Promise<void> {
+    const r = await this.panel.op(this.id, op);
+    if (!r.ok) throw new Error(r.error);
+  }
+  /** Created and started, with agents that do what they are asked, first time. */
+  static async started(files: (n: number) => Record<string, string>, o: ConstructorParameters<typeof World>[0] & { settings?: Record<string, unknown> } = {}): Promise<World> {
+    const w = new World(o);
+    await w.create(o.settings ? { settings: o.settings } : {});
+    willing(w, files);
+    await w.op({ op: 'start' });
+    return w;
+  }
+}
+
+export const JOB = 'what: Say what the app is\nevidence: README.md:1 only names it\ndone: README says what it does\nverify: read it as a newcomer';
+export const DOCS = (n: number): Record<string, string> => ({ 'README.md': `app, version ${n}\n` });
+export const CODE = (n: number): Record<string, string> => ({ [`src/${n}.ts`]: 'x\n' });
+export const LONG = 60_000;
+
+/** Agents that do what they are asked, first time. */
+export function willing(w: World, files: (n: number) => Record<string, string>): void {
+  w.acts.main = async () => {
+    w.page(`after ${w.sent.length}\n`);
+    if (w.flat.phase === 'choose') await w.handIn('main', ['next'], JOB);
+  };
+  w.acts.worker = () => void w.commit(w.copy('work'), files(w.flat.item!.n), `job ${w.flat.item!.n}`);
+  w.acts.reviewer = async () => {
+    w.evidence();
+    await w.handIn('reviewer', ['verdict', 'pass'], 'it reads well');
+  };
+}
+
+/** A promise and the way to settle it: something the test holds up. */
+export function gate(): { wait: Promise<void>; open: () => void } {
+  let resolve = (): void => {};
+  const wait = new Promise<void>((r) => (resolve = r));
+  let closed = true;
+  shut++;
+  const open = (): void => {
+    if (closed) shut--;
+    closed = false;
+    resolve();
+  };
+  return { wait, open };
+}
