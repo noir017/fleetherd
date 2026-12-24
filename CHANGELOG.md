@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.117.0] - 2026-12-25
+
 ### Changed
 
 - **An iteration's page is one list now: what needs you, what is being done, what comes next and what is done.** It had
