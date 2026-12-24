@@ -24,6 +24,12 @@ cannot be put to anyone — or that nobody answers — is declined, never approv
 (`daemon/agent-acp.ts` answerPermission). Keep that direction: a failure to ask must never turn into
 a yes.
 
+The level is the one in force when the request arrives, looked up by agent id
+(`daemon/config-reload.ts` permissionLevelOf), never the one in the definition a session was created
+with: a `/reload` replaces every definition, so a session reading its own would go on approving after
+the agent was tightened. An agent a reload removed is answered for at its last level, and one that
+cannot be found at all asks.
+
 Since 2026-11-18 the level is also set from chat (`/setting permissions.<agent>`, the web UI's
 settings page), and it moves the harness's session mode as well as the gateway's answer. That is
 safe for the reasons `core/settings.ts` gives: only a person reaches `/setting` — it is read off a

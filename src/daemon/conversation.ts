@@ -1117,6 +1117,11 @@ export class ConversationRegistry {
     return this.turns.respawnAgents(agentIds);
   }
 
+  /** A config reload changed this agent's permission level: as after `/setting permissions.<agent>`. */
+  permissionsChanged(agentId: string): void {
+    this.commands.applyPermissionsLive(agentId);
+  }
+
   /** `session.idleTimeoutMs` was replaced by a config reload: the sweeper's timer has to follow. */
   idleTimeoutChanged(): void {
     this.turns.rearmIdleSweeper();

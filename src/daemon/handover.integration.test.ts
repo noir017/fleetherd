@@ -6,6 +6,7 @@ import { remoteBinary } from '../remote/binaries.js';
 import { hasGo, localHosts, type LocalHosts } from '../remote/local-host.test-helpers.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import { createAcpAgentFactory } from './agent-acp.js';
+import { applyConfig } from './config-reload.js';
 import { ConversationStore } from './conversation-store.js';
 import { ConversationRegistry } from './conversation.js';
 import type { AgentFactory, AgentSession, AgentStreamHandlers, HandedOverAgent } from './agent.js';
@@ -129,7 +130,7 @@ afterEach(() => {
   local?.killTransports();
 });
 
-function config(env: Record<string, string> = {}, more: { permissions?: 'ask'; quotaAccountHeader?: { header: string; env: string } } = {}): Config {
+function config(env: Record<string, string> = {}, more: { permissions?: 'ask' | 'full'; quotaAccountHeader?: { header: string; env: string } } = {}): Config {
   return parseConfig({
     platforms: { discord: { type: 'discord', token: 't' } },
     agents: [
@@ -259,6 +260,24 @@ describe.skipIf(!hasGo)('a gateway restart with an agent on a host', () => {
     expect(await turn(s2, 'after')).toContain(`pid=${pid} `);
     // Another restart must not take the new definition for the one its process was started by.
     expect(next.handOver!('conv#1')!.def).toBe(agent.def);
+  }, 60_000);
+
+  it('knows its agent by the level it was moved to after a /reload, not the one it was started at', async () => {
+    const cfg = config({}, { permissions: 'ask' });
+    const first = gateway(cfg);
+    const s1 = first.getOrCreate('conv#1', 'rfake');
+    sessions.push(s1);
+    await turn(s1, 'hello');
+    applyConfig(cfg, config({}, { permissions: 'ask' }));
+    cfg.agents[0]!.permissions = 'full';
+    const agent = first.handOver!('conv#1')!;
+    const hosts = await remoteHosts.handOverAll((id) => ({ child: (c) => id === 'h' && c === agent.childId, cli: () => false }), 60_000);
+
+    // Taken back as `ask`, a session now in its no-prompt mode would go on asking nothing.
+    expect(gateway(config({}, { permissions: 'ask' }), hosts).takeBack!('conv#1', 'rfake', throughTheFile(agent))).toBe(false);
+    const next = gateway(config({}, { permissions: 'full' }));
+    expect(next.takeBack!('conv#1', 'rfake', throughTheFile(agent))).toBe(true);
+    sessions.push(next.peek('conv#1')!);
   }, 60_000);
 
   it('does not take back a turn whose process the new definition would cut off from its relay', async () => {

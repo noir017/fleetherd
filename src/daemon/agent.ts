@@ -596,8 +596,8 @@ export interface AgentSession {
    */
   permissionModes?(): SessionModeSelector | undefined;
   /**
-   * Put the live session in the mode its agent's permission level means, after `/setting` changed
-   * the level (agent-acp.ts applyPermissionLevel). A no-op without a live child — the next start
+   * Put the live session in the mode its agent's permission level means, after `/setting` or
+   * `/reload` changed the level (agent-acp.ts applyPermissionLevel). A no-op without a live child — the next start
    * applies it — and best-effort: it never rejects.
    */
   applyPermissions?(): Promise<void>;

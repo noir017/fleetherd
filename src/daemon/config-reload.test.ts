@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Daemon } from './daemon.js';
 import { loadConfig } from '../config/load.js';
 import { parseConfig, type Config } from '../config/schema.js';
-import { applyConfig, describeReload, diffConfig } from './config-reload.js';
+import { applyConfig, changedLevels, describeReload, diffConfig, permissionLevelOf } from './config-reload.js';
 import { renderResult } from '../commands/reverse.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { AgentFactory, AgentSession, ReclaimState } from './agent.js';
@@ -111,6 +111,37 @@ describe('applyConfig', () => {
     const live = base();
     applyConfig(live, base({ platforms: { tg: { type: 'telegram', token: 'rotated' } } }));
     expect(live.platforms.tg).toMatchObject({ token: 't' });
+  });
+});
+
+describe('the permission level in force (security invariant 1)', () => {
+  const at = (permissions?: string): Config => base({ agents: [{ id: 'cc', harness: 'claude', ...(permissions ? { permissions } : {}) }, { id: 'oc', harness: 'opencode' }] });
+  const without = (): Config => base({ agents: [{ id: 'oc', harness: 'opencode' }], routing: { default: 'oc' } });
+
+  it('is the live definition\'s, and once a reload removed the agent, the one it had then', () => {
+    const live = at('full');
+    applyConfig(live, at('full'));
+    live.agents[0]!.permissions = 'edits';
+    expect(permissionLevelOf(live, 'cc')).toBe('edits');
+    applyConfig(live, without());
+    applyConfig(live, without());
+    expect(permissionLevelOf(live, 'cc')).toBe('edits');
+    applyConfig(live, at());
+    expect(permissionLevelOf(live, 'cc')).toBeUndefined();
+  });
+
+  it('asks for an agent nothing is known of: not finding a definition is no yes', () => {
+    expect(permissionLevelOf(at('full'), 'gone')).toBe('ask');
+  });
+
+  it('counts as changed only when it differs from the one in force, whatever else did', () => {
+    const live = at('plan');
+    const env = base({ agents: [{ id: 'cc', harness: 'claude', permissions: 'plan', env: { A: '1' } }, { id: 'oc', harness: 'opencode' }] });
+    expect(changedLevels(live, env)).toEqual([]);
+    expect(changedLevels(live, at('full'))).toEqual(['cc']);
+    applyConfig(live, without());
+    expect(changedLevels(live, at('plan'))).toEqual([]);
+    expect(changedLevels(live, at('ask'))).toEqual(['cc']);
   });
 });
 
