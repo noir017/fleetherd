@@ -25,6 +25,7 @@ import {
   topicTree,
   turnsBelow,
   waitingTopics,
+  withoutOver,
 } from './tree.js';
 import type { ListView, Topic } from './types.js';
 
@@ -274,6 +275,28 @@ describe('topics/tree', () => {
     expect(running(going({ phase: 'choose', wait: { why: 'quota', role: 'main', until: 5 } }))).toBe(false);
     expect(running(going({ phase: 'rest' }))).toBe(false);
     expect(running(going({ status: 'paused' }))).toBe(false);
+  });
+
+  it('keeps the topic of the job under way running with it, and no other', () => {
+    const row = { status: 'running', phase: 'merge', item: { n: 9 } };
+    const of = (id: string, iterate: object): Topic => makeTopic({ id, live: true, ...(id === 'i' ? {} : { parent: 'i' }), iterate: { id: 'abc123', ...iterate } as unknown as Topic['iterate'] });
+    const topics = [of('i', { role: 'main', row }), of('w9', { role: 'worker', job: 9 }), of('c9', { role: 'reviewer', job: 9 }), of('w8', { role: 'worker', job: 8, state: 'waiting' }), of('old', { role: 'worker' })];
+    expect(topics.filter((t) => rowRunning(t, topics)).map((t) => t.id)).toEqual(['i', 'w9']);
+  });
+
+  it('leaves out the topics of jobs that are over, and hangs an open one from the nearest that is left', () => {
+    const of = (id: string, parent: string | undefined, state?: string): Topic =>
+      makeTopic({ id, ...(parent ? { parent } : {}), iterate: { id: 'abc123', role: parent ? 'worker' : 'main', ...(state ? { state } : {}) } as unknown as Topic['iterate'] });
+    const list = [of('i', undefined), of('w7', 'i', 'over'), of('c7', 'w7', 'over'), of('w8', 'i', 'waiting'), of('c8', 'w8', 'waiting')];
+    const shown = (...open: string[]): string[] => withoutOver(list, (id) => open.includes(id)).map((t) => `${t.id}<${t.parent ?? ''}`);
+    expect(shown()).toEqual(['i<', 'w8<i', 'c8<w8']);
+    expect(shown('c7')).toEqual(['i<', 'c7<i', 'w8<i', 'c8<w8']);
+    expect(shown('w7')).toEqual(['i<', 'w7<i', 'w8<i', 'c8<w8']);
+    // The person's star holds on to one, and counts it on the row above.
+    const starred = withoutOver(list.map((t) => (t.id === 'c7' ? { ...t, starred: true } : t)), () => false);
+    expect(starred.map((t) => `${t.id}<${t.parent ?? ''}`)).toEqual(['i<', 'c7<i', 'w8<i', 'c8<w8']);
+    const kept = list.filter((t) => t.iterate?.state !== 'over');
+    expect(withoutOver(kept, () => false)).toBe(kept);
   });
 
   it('lists an iteration’s answer to the person while its other agents work on', () => {

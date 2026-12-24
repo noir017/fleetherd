@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IteratePanelRow } from '../../../../../workbench.js';
+import type { Outcome } from '../../../../../../core/iterate.js';
 import { setLocale } from '../../../i18n/index.js';
+import type { IterateHere } from '../../iterate/words.js';
 import { createIterateStrip, ITERATE_TICK_MS, type IterateStrip } from './iterate-strip.js';
 
 const NOW = 1_700_000_000_000;
@@ -22,15 +24,17 @@ const ROW: IteratePanelRow = {
 
 let strip: IterateStrip | undefined;
 function setup(row: IteratePanelRow | null = ROW, topic = 't1') {
-  document.body.innerHTML = '<div id="strip" hidden></div>';
+  document.body.innerHTML = '<div id="strip" hidden></div><textarea></textarea>';
   const el = document.getElementById('strip')!;
-  const page = { row, topic };
+  const input = document.querySelector('textarea')!;
+  const page: { row: IteratePanelRow | null; topic: string; done?: IterateHere['done'] } = { row, topic };
+  const outcomeOf = vi.fn(async (): Promise<Outcome | undefined> => undefined);
   const actions = { open: vi.fn(), op: vi.fn(), menu: vi.fn(), goTopic: vi.fn() };
-  strip = createIterateStrip({ el, doc: document, now: () => Date.now(), getTopic: () => page.topic, rowOf: () => page.row ?? undefined, actions });
+  strip = createIterateStrip({ el, doc: document, now: () => Date.now(), getTopic: () => page.topic, hereOf: () => (page.row ? { row: page.row, ...(page.done ? { done: page.done } : {}) } : undefined), input, outcomeOf, actions });
   strip.sync();
   const buttons = (): string[] => [...el.querySelectorAll('.it-btn')].map((b) => b.getAttribute('data-it')!);
   const tap = (what: string): void => el.querySelector<HTMLElement>(`[data-it="${what}"].it-btn, [data-it="${what}"]`)!.click();
-  return { el, page, actions, buttons, tap, strip };
+  return { el, input, page, outcomeOf, actions, buttons, tap, strip };
 }
 
 beforeEach(() => {
@@ -38,6 +42,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
 });
 afterEach(() => {
+  // Test files share a process: the next one expects English.
+  setLocale('en');
   strip?.dispose();
   vi.useRealTimers();
 });
@@ -92,6 +98,66 @@ describe('the strip over the composer', () => {
     expect(h.buttons()).toEqual(['main', 'menu']);
     h.tap('main');
     expect(h.actions.goTopic).toHaveBeenCalledWith('t1');
+  });
+
+  const done = (state: NonNullable<IterateHere['done']>['state']): IterateHere['done'] => ({ n: 7, name: 'Job 7: Name <the> file', state });
+
+  it('is about the finished job in its topic, not the one under way, and leads to what came of it', () => {
+    const h = setup(ROW, 't7');
+    h.page.done = done('waiting');
+    h.strip.sync();
+    expect(h.el.querySelector('.it-job')?.textContent).toBe('Job 7: Name <the> file');
+    expect(h.el.querySelector('.it-state')?.textContent).toBe('Waiting for you to accept');
+    expect(h.el.dataset.tone).toBe('wait');
+    expect(h.buttons()).toEqual(['results', 'main', 'menu']);
+    h.tap('results');
+    expect(h.actions.open).toHaveBeenLastCalledWith('abc123', 'results', 7);
+    h.tap('main');
+    expect(h.actions.goTopic).toHaveBeenCalledWith('t1');
+    expect(h.outcomeOf).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['accepted', 'Going into main', 'run', ['results', 'main', 'menu']],
+    ['blocked', 'Did not get into main', 'attn', ['results', 'main', 'menu']],
+    ['rework', 'Being redone, newer code got in its way', 'wait', ['results', 'main', 'menu']],
+    ['over', 'Over', 'idle', ['main', 'menu']],
+  ] as const)('says where a finished job stands: %s', (state, text, tone, buttons) => {
+    const h = setup(ROW, 't7');
+    h.page.done = done(state);
+    h.strip.sync();
+    expect([h.el.querySelector('.it-state')?.textContent, h.el.dataset.tone, h.buttons()]).toEqual([text, tone, buttons]);
+  });
+
+  it('says what came of one that is over, asked of the records until they know', async () => {
+    const h = setup(ROW, 't7');
+    h.page.done = done('over');
+    h.outcomeOf.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined).mockResolvedValue('landed');
+    const state = (): string | null | undefined => h.el.querySelector('.it-state')?.textContent;
+    for (const calls of [1, 1, 2, 3]) {
+      if (calls > 1) await vi.advanceTimersByTimeAsync(ITERATE_TICK_MS);
+      h.strip.sync();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.outcomeOf).toHaveBeenCalledTimes(calls);
+    }
+    expect(h.outcomeOf).toHaveBeenLastCalledWith('abc123', 7);
+    expect(state()).toBe('Over · In main');
+    await vi.advanceTimersByTimeAsync(4 * ITERATE_TICK_MS);
+    expect(h.outcomeOf).toHaveBeenCalledTimes(3);
+  });
+
+  it('says in the message box who reads what is typed there, and takes that back', () => {
+    const h = setup();
+    expect(h.input.placeholder).toBe('Message');
+    h.page.done = done('waiting');
+    h.strip.sync();
+    expect(h.input.placeholder).toBe('Goes to the main agent');
+    setLocale('zh-CN');
+    h.strip.repaint();
+    expect(h.input.placeholder).toBe('说的话会转给主 agent');
+    h.page.row = null;
+    h.strip.sync();
+    expect(h.input.placeholder).toBe('输入消息');
   });
 
   it('keeps the button its menu hangs from, and the focus, through a repaint', () => {

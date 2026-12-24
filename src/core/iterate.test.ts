@@ -750,6 +750,64 @@ describe('the shelf', () => {
   });
 });
 
+describe('the topics of a job', () => {
+  const at = (thread: string) => ({ channel: 'main', thread });
+  const MAIN: IterateEvent = { type: 'opened', topics: { main: at('m') } };
+  const opened = (loop: Loop, n: number): Loop => loop.send({ type: 'opened', topics: { worker: at(`w${n}`) }, n }).send({ type: 'opened', topics: { reviewer: at(`r${n}`) }, n });
+  const gone = (loop: Loop): string[] => (loop.it.gone ?? []).map((g) => `${g.at.thread} ${g.role} ${g.n}`);
+
+  it('stay with it while it waits, are on its record, and go once nothing more happens to it', () => {
+    const loop = opened(running().send(MAIN).picks(), 1).prepared().commits().judged('redo');
+    expect(loop.it.item!.topics).toEqual({ worker: at('w1'), reviewer: at('r1') });
+    loop.commits('aaa2').judged('pass').merged({ kind: 'ready' });
+    expect([loop.it.shelf[0]!.topics, loop.it.topics, gone(loop)]).toEqual([{ worker: at('w1'), reviewer: at('r1') }, { main: at('m') }, []]);
+    expect(loop.records.at(-1)).toMatchObject({ key: '1', topics: { worker: 'w1', reviewer: 'r1' } });
+    opened(loop.wrapped().picks(), 2).send({ type: 'refuse', n: 1, reason: 'no' });
+    expect(gone(loop)).toEqual(['r1 reviewer 1', 'w1 worker 1']);
+    loop.send({ type: 'skip' });
+    expect(gone(loop)).toEqual(['r1 reviewer 1', 'w1 worker 1', 'r2 reviewer 2', 'w2 worker 2']);
+    loop.send({ type: 'cleared', topics: [at('r1'), at('w2')] });
+    expect(gone(loop)).toEqual(['w1 worker 1', 'r2 reviewer 2']);
+    expect(loop.send({ type: 'cleared', topics: [at('w1'), at('r2')] }).it).not.toHaveProperty('gone');
+  });
+
+  it('are taken up again with a job that collides after it was accepted, but for one that is on its way out', () => {
+    const accepted = (): Loop => {
+      const loop = opened(running().send(MAIN).picks(), 1).prepared().commits().judged('pass').merged({ kind: 'ready' });
+      return loop.send({ type: 'accept', n: 1 }).send({ type: 'merged', n: 1, result: { kind: 'conflict', main: 'b', files: ['x'] } });
+    };
+    expect(accepted().wrapped().it.item).toMatchObject({ n: 1, topics: { worker: at('w1'), reviewer: at('r1') }, steps: [{}, {}, { bad: 'conflict' }, { what: 'work' }] });
+    // The main topic was deleted meanwhile: what hung under it is on its way out.
+    const loop = accepted().send({ type: 'opened', topics: { main: at('m2') } });
+    expect(gone(loop)).toEqual(['r1 reviewer 1', 'w1 worker 1']);
+    expect(loop.wrapped().it.item!.topics).toEqual({});
+  });
+
+  it('are opened anew under another main topic, and under another one of the worker\'s', () => {
+    const loop = opened(running().send(MAIN).picks(), 1).prepared().commits();
+    loop.send({ type: 'opened', topics: { worker: at('w1b') }, n: 1 });
+    expect([loop.it.item!.topics, gone(loop)]).toEqual([{ worker: at('w1b') }, ['r1 reviewer 1', 'w1 worker 1']]);
+    loop.send({ type: 'opened', topics: { main: at('m2') } });
+    expect([loop.it.topics, loop.it.item!.topics, gone(loop).at(-1)]).toEqual([{ main: at('m2') }, {}, 'w1b worker 1']);
+  });
+
+  it('are nobody\'s when the job they were opened for is not the one under way any more', () => {
+    const loop = running().send(MAIN).picks().send({ type: 'skip' }).send({ type: 'opened', topics: { worker: at('late') }, n: 1 });
+    expect(gone(loop)).toEqual(['late worker 1']);
+    loop.wrapped().picks().send({ type: 'opened', topics: { worker: at('later') }, n: 1 });
+    expect([gone(loop).at(-1), loop.it.item!.topics]).toEqual(['later worker 1', {}]);
+  });
+
+  it('do not make what is said in them a part of the next job', () => {
+    const loop = running().picks().prepared().send({ type: 'said', role: 'worker', text: 'smaller', over: { n: 7 } }).send({ type: 'said', role: 'reviewer', text: 'hm', over: {} });
+    expect(loop.it.item!.added).toBeUndefined();
+    expect(loop.it.words).toMatchObject([{ role: 'worker', about: { kind: 'item', n: 7 } }, { role: 'reviewer' }]);
+    const text = messageFor(loop.it, { role: 'main', kind: 'opening' }, CTX);
+    expect(text).toContain('- (said to the agent doing the job, in the topic of #7, on which nobody works any more) smaller');
+    expect(text).toContain('- (said to the agent checking it) hm');
+  });
+});
+
 describe('waiting', () => {
   it('waits for an agent under the quota floor, and only for its own', () => {
     const l = running().picks().prepared();

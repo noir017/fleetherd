@@ -20,6 +20,8 @@ export interface IterateEditorInput {
   /** Absent for the form a new one is made from. */
   readonly id?: string;
   readonly tab?: IterateTab;
+  /** The finished job to show on the results tab. */
+  readonly job?: number;
   readonly title?: string;
 }
 
@@ -28,8 +30,12 @@ export interface IteratePluginDeps {
   readonly doc?: Document;
   readonly win?: Window;
   readonly now?: () => number;
+  /** The topics in front of the person now. */
+  readonly getOnScreen?: () => readonly string[];
   /** The machines the gateway cannot reach now. */
   readonly offline?: () => readonly OfflineMachine[];
+  /** Opens a job's conversation: its topic, or once that was deleted what the history has, if the gateway keeps one. */
+  readonly talks?: { readonly recorded: boolean; open(topic: string, title: string): void };
   /** A line at the foot of the window: what a button outside this feature's own pages came to. */
   readonly notify?: (message: string) => void;
 }

@@ -519,7 +519,9 @@ class BannersControllerImpl implements BannersController {
   placeDivider(): void {
     const data = this._deps.getData();
     let last: ChildNode | null = null;
-    for (let n: ChildNode | null = this._deps.log.firstChild; n; n = n.nextSibling) {
+    // It says to carry on below, which nobody does in the topic of an iteration's finished job.
+    const over = this._deps.topicById(this._deps.getTopic())?.iterate?.state !== undefined;
+    for (let n: ChildNode | null = over ? null : this._deps.log.firstChild; n; n = n.nextSibling) {
       const k = n instanceof Element ? n.getAttribute('data-k') : null;
       if (k && this._deps.isHistory(data[k])) last = n;
     }

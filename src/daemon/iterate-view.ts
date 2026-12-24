@@ -1,4 +1,4 @@
-import { ROLES, waitingItems, type IterateRecord, type Iteration, type Step } from '../core/iterate.js';
+import { placeOf, ROLES, waitingItems, type IterateRecord, type Iteration, type Step } from '../core/iterate.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IteratePanelRow } from '../platform/workbench.js';
@@ -15,7 +15,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
   const topics: IteratePanelRow['topics'] = {};
   const tree = source.deps.platforms.get(it.platform)?.topics;
   for (const role of ROLES) {
-    const a = it.topics[role];
+    const a = placeOf(it, role);
     if (a?.thread && tree?.hasThread(a) !== false) topics[role] = a.thread;
   }
   const step = source.stepNow(it);

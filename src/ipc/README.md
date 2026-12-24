@@ -174,7 +174,7 @@ spec checks the shape only and sends the command's words and the text as they ar
 hold, and who may give it now, is `core/iterate.ts` (`parseHandIn`, `refusalOf`), because an agent that
 cannot run commands ends its reply with a block holding the same words and text. The messages those
 agents are sent show the command (`core/i18n/iterate.ts`); `commands/reverse-cli.test.ts` parses every
-one of them, so the two cannot drift. Not a native tool: three topics need it, and each is told in the
+one of them, so the two cannot drift. Not a native tool: only the agents of an iteration need it, and each is told in the
 message that starts its turn. Not offered to the external entrance.
 
 `page` with a text is the main agent's status page written anew (`iterate-page-write`), taken from no

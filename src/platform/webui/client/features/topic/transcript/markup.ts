@@ -205,12 +205,15 @@ export function subagentMarker(key: string, m: TranscriptMessage, icons: Transcr
 export const TASK_LINES = 12;
 const TASK_CHARS = 900;
 
+/** An iteration's card of one job (core/iterate-cards.ts): its last line says how the job stands, which a cut would hide. */
+const JOB_CARD = /^<p><strong>(?!↳)(?:(?!<\/p>).)*data-goto="(?:(?!<\/p>).)*<\/strong><\/p><ul>/;
+
 /**
  * Whether a task handed to an agent is long enough to fold. Never while it has buttons: that is the
  * card a person starts a sub-agent from, which shows the task in full (security invariant 6).
  */
 function foldsTask(m: TranscriptMessage): boolean {
-  if (m.kind !== 'dispatch' || m.buttons?.length || m.ask) return false;
+  if (m.kind !== 'dispatch' || m.buttons?.length || m.ask || JOB_CARD.test(m.html)) return false;
   const lines = (m.html.match(/<\/(?:p|li|h[1-6]|tr|blockquote)>|<br>|\n/g) ?? []).length;
   return lines > TASK_LINES || m.html.replace(/<[^>]*>/g, '').length > TASK_CHARS;
 }

@@ -2,12 +2,13 @@ import type { IterateAsk, IterateRecord } from '../../../../../core/iterate.js';
 import type { IteratePanelDetail } from '../../../../workbench.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { renderNotice } from '../../components/index.js';
-import { t as tr, type MessageKey } from '../../i18n/index.js';
+import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { computeLineDiff } from '../skills/history-diff.js';
 import { ageClock, schedAgo } from '../topics/age.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
-import { iterateDrafting } from './words.js';
+import { type JobTalks, renderTalks } from './talks.js';
+import { iterateDrafting, iterateOutcome } from './words.js';
 
 /** A page being written: `text` is what is in the box, unlike what was last read once `dirty`. */
 export interface PageDraft {
@@ -125,17 +126,7 @@ export function renderStatusPage(detail: IteratePanelDetail, draft: PageDraft, a
   </section>`;
 }
 
-const OUTCOME = {
-  waiting: { label: 'iterate.out.waiting', cls: 'is-wait' },
-  landed: { label: 'iterate.out.landed', cls: 'is-ok' },
-  refused: { label: 'iterate.out.refused', cls: '' },
-  rejected: { label: 'iterate.out.rejected', cls: '' },
-  empty: { label: 'iterate.out.empty', cls: '' },
-  skipped: { label: 'iterate.out.skipped', cls: '' },
-  conflict: { label: 'iterate.out.conflict', cls: '' },
-  trouble: { label: 'iterate.out.trouble', cls: 'is-err' },
-  none: { label: 'iterate.out.none', cls: '' },
-} as const satisfies Record<IterateRecord['outcome'], { label: MessageKey; cls: string }>;
+const OUTCOME_CLASS: Readonly<Partial<Record<IterateRecord['outcome'], string>>> = { waiting: 'is-wait', landed: 'is-ok', trouble: 'is-err' };
 
 export interface RecordsView {
   readonly ctx: PluginContext;
@@ -145,6 +136,7 @@ export interface RecordsView {
   readonly more: boolean;
   readonly loading: boolean;
   readonly evidence: EvidenceState;
+  readonly talks: JobTalks;
   readonly loadMore: () => void;
   readonly now: number;
 }
@@ -156,18 +148,17 @@ export function renderRecords(view: RecordsView): TemplateResult {
   const branch = detail.row.project.branch;
   return html`<section class="it-sect it-records">
     ${records.map((r) => {
-      const out = OUTCOME[r.outcome];
       // A round without a job is titled with the start of its own note: one of the two is enough.
       const note = r.note?.trim() === r.title ? '' : (r.note ?? '');
       const title = !/^\d+$/.test(r.key) && note ? '' : r.title;
       return html`<div class="it-rec" data-it-rec=${r.key}>
         <div class="it-rec-head">
-          <span class=${`it-out ${out.cls}`}>${tr(out.label, { branch })}</span>
+          <span class=${`it-out ${OUTCOME_CLASS[r.outcome] ?? ''}`}>${iterateOutcome(r.outcome, branch)}</span>
           <span class="it-rec-title">${/^\d+$/.test(r.key) ? html`<b>${tr('iter.job', { n: r.key })}</b> ` : nothing}${title}</span>
           <span class="it-item-age">${ageClock(r.at, new Date(now))}</span>
         </div>
         ${note ? html`<p class="it-reason">${note}</p>` : nothing}
-        ${renderEvidence(view.ctx, detail.row.id, r.evidence ?? [], view.evidence)}${renderPlaying(detail.row.id, r.evidence ?? [], view.evidence)}
+        ${renderEvidence(view.ctx, detail.row.id, r.evidence ?? [], view.evidence)}${renderTalks(view.talks, r.topics, { n: r.key, title: r.title })}${renderPlaying(detail.row.id, r.evidence ?? [], view.evidence)}
       </div>`;
     })}
     ${view.more

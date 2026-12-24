@@ -21,7 +21,8 @@ import { withCurrentWorkdir, type WorkdirMkdirRequest } from './components/workd
 import type { ComposerAttachment, ComposerTopicStatusBridge } from './features/topic/composer/types.js';
 import type { TopicEditorElements, TopicEditorHandle, TopicEditorToolDescriptor } from './features/topic/editor/index.js';
 import { LaunchCache, type LaunchSnapshot } from './features/topic/launch-cache.js';
-import { iterateRowOf } from './features/iterate/words.js';
+import type { IterateRecordsResponse } from './features/iterate/types.js';
+import { iterateHere } from './features/iterate/words.js';
 import { stClock, type TopicStatusDeps } from './features/topic/status/index.js';
 import type {
   HandoffAction,
@@ -34,7 +35,8 @@ import type { FilesPanelBookmark } from '../../workbench.js';
 import { LOCAL_HOST } from './features/files/helpers.js';
 import type { TopicAgentPlace } from './features/files/types.js';
 import { isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
-import { countWaiting, runOwners, subtreeOf, waitingTopics } from './features/topics/tree.js';
+import type { HistoryReadResponse } from './features/history/helpers.js';
+import { countWaiting, runOwners, subtreeOf, waitingTopics, withoutOver } from './features/topics/tree.js';
 import type { DraftTopic, ListView } from './features/topics/types.js';
 import { createSkillSearchesSource } from './features/skills/searches-source.js';
 import { applyDomI18n, getLocale, initLocale, onLocaleChange, setLocale, t as tr } from './i18n/index.js';
@@ -69,7 +71,7 @@ import {
   type StreamClient,
   type StreamEventPayload,
 } from './services/stream.js';
-import { mountWorkbench, type WorkbenchShell } from './workbench/shell.js';
+import { mountWorkbench, type OpenEditorRequest, type WorkbenchShell } from './workbench/shell.js';
 import { isSoloWindow, openSoloWindow, soloWindowTitle } from './workbench/solo-window.js';
 
 const READER_OPEN_COMMAND = 'reader.open';
@@ -86,6 +88,8 @@ const MAX_AUTO_FILL_PAGES = 3;
 const STREAM_PLAN_MS = 1000;
 /** How long before a topic whose copy was not in the database is looked for there again. */
 const WARM_RETRY_MS = 30_000;
+/** How long an answer of `historyOf` is good for: until the page it was asked for has drawn it. */
+const HISTORY_READ_MS = 10_000;
 
 type TopicStatus = Extract<WebEvent, { t: 'status' }>['status'];
 type TopicPending = Extract<WebEvent, { t: 'pending' }>['items'];
@@ -162,6 +166,9 @@ interface AppState {
   planTimer: ReturnType<typeof setTimeout> | undefined;
   /** When each topic was last looked for in the database to be followed (`warmTopics`). */
   readonly warmTried: Map<string, number>;
+  readonly historyReads: Map<string, Promise<HistoryReadResponse>>;
+  /** Topics the person deleted on this page: nobody is reading those any more. */
+  readonly deletedHere: Set<string>;
   sessions: Map<string, TopicEditorSession>;
   sessionByRoot: WeakMap<HTMLElement, TopicEditorSession>;
   bootstrapped: boolean;
@@ -472,10 +479,15 @@ function markVisibleTopicsRead(rt: AppRuntime): void {
  * again. After the caller is done: the dock tells of a change in the middle of a switch, when the
  * topic it goes to is not the active one yet.
  */
+function onScreenSig(rt: AppRuntime): string {
+  // A finished job's topic is listed for as long as a panel holds it, in front or behind another tab.
+  return `${rt.readsService.onScreen().join()}|${[...rt.state.sessions.values()].map((s) => s.topicId).join()}`;
+}
+
 function syncOnScreen(rt: AppRuntime): void {
   queueMicrotask(() => {
     if (!rt.state.bootstrapped) return;
-    const sig = rt.readsService.onScreen().join();
+    const sig = onScreenSig(rt);
     if (sig === rt.state.onScreenSig) return;
     rt.state.onScreenSig = sig;
     rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
@@ -1119,12 +1131,18 @@ function openDraftRow(rt: AppRuntime, key: string): void {
   paintTopicList(rt);
 }
 
+/** The topics the lists show and a search finds: all but those of finished jobs, neither open nor starred. */
+function shownTopics(state: AppState): readonly Topic[] {
+  return withoutOver(state.topics, (id) => sessionsForTopic(state, id).length > 0);
+}
+
 /** The list's rows: one per draft without an id, before the topics. */
 function listedTopics(state: AppState): readonly Topic[] {
-  if (!state.drafts.length) return state.topics;
+  const shown = shownTopics(state);
+  if (!state.drafts.length) return shown;
   const agents = state.launchCache.agents();
   const rows = state.drafts.map((d): DraftTopic => draftRow(state, d, agents));
-  return [...rows, ...state.topics];
+  return [...rows, ...shown];
 }
 
 function draftRow(state: AppState, pending: PendingTopic, agents: LaunchChoice | null): DraftTopic {
@@ -1147,13 +1165,14 @@ function paintTopicList(rt: AppRuntime): void {
 }
 
 function listView(rt: AppRuntime): ListView {
-  return { topics: rt.state.topics, activeTopicId: rt.state.topic, onScreen: rt.readsService.onScreen(), now: Date.now() };
+  return { topics: shownTopics(rt.state), activeTopicId: rt.state.topic, onScreen: rt.readsService.onScreen(), now: Date.now() };
 }
 
 /** What the badges say: the topic list's own count, scheduled runs left to their own list. */
 function waitingCount(rt: AppRuntime): number {
-  const runs = runOwners(rt.state.topics);
-  return countWaiting(rt.state.topics.filter((t) => !runs[t.id]), listView(rt));
+  const view = listView(rt);
+  const runs = runOwners(view.topics);
+  return countWaiting(view.topics.filter((t) => !runs[t.id]), view);
 }
 
 /** Open a topic where it waits for the person: at its last line, wherever the reading was left. */
@@ -1181,18 +1200,102 @@ function buildDecisionDeps(rt: AppRuntime): NonNullable<TranscriptDeps['decision
   };
 }
 
-function iterateStripDeps(rt: AppRuntime, el: HTMLElement): NonNullable<TopicStatusDeps['iterate']> {
+function iterateStripDeps(rt: AppRuntime, els: TopicEditorElements): NonNullable<TopicStatusDeps['iterate']> {
   const run = (command: string, ...args: unknown[]): void => void rt.commands.execute(command, ...args);
   return {
-    el,
-    rowOf: (id) => iterateRowOf(topicById(rt.state, id), rt.state.topics),
+    el: els.iterateEl,
+    input: els.input,
+    hereOf: (id) => iterateHere(topicById(rt.state, id), rt.state.topics),
+    outcomeOf: async (id, job) => {
+      const { records } = await rt.api.getJson<IterateRecordsResponse>(`/api/iterate/records?id=${encodeURIComponent(id)}`);
+      const outcome = records.find((r) => r.key === String(job))?.outcome;
+      return outcome === 'waiting' ? undefined : outcome;
+    },
     actions: {
-      open: (id, tab) => run('iterate.open', id, tab),
+      open: (id, tab, job) => run('iterate.open', id, tab, job),
       op: (id, op) => run('iterate.op', id, op),
       menu: (id, anchor) => run('iterate.menu', id, anchor),
       goTopic: (id) => switchTopic(rt, id),
     },
   };
+}
+
+/**
+ * What a topic's history says, kept for a moment: whether there is anything to open is asked first,
+ * and the page that then opens takes the same answer.
+ */
+function historyOf(rt: AppRuntime, id: string): Promise<HistoryReadResponse> {
+  const { historyReads } = rt.state;
+  const asked = historyReads.get(id) ?? rt.api.getJson<HistoryReadResponse>(`/api/history/read?topic=${encodeURIComponent(id)}`);
+  if (!historyReads.has(id)) {
+    historyReads.set(id, asked);
+    asked.then(
+      () => setTimeout(() => historyReads.delete(id), HISTORY_READ_MS),
+      () => historyReads.delete(id),
+    );
+  }
+  return asked;
+}
+
+/** The topic, or once it was deleted what was said there, read-only. Nothing when the history has nothing. */
+async function openTalk(rt: AppRuntime, id: string, title?: string): Promise<void> {
+  if (topicById(rt.state, id)) return switchTopic(rt, id);
+  if (!rt.boot.history) return;
+  const has = await historyOf(rt, id).then(() => true, (err: unknown) => (err as { status?: unknown } | null)?.status !== 404);
+  if (has) openHistoryOf(rt, id, title);
+}
+
+function openHistoryOf(rt: AppRuntime, topic: string, title: string | undefined, opts?: OpenEditorRequest): void {
+  rt.shell.editors.open('history', { topic, ...(title ? { title } : {}) }, { ...opts, id: `history:${topic}` });
+}
+
+/**
+ * The gateway deleted a finished job's topic that is open here: whoever reads it goes on reading, now
+ * from the history, in the same place. The main pane goes to `up`, behind it.
+ */
+function keepReading(rt: AppRuntime, session: TopicEditorSession, topic: Topic, up: string): void {
+  const { dock } = rt.shell;
+  const { panelId } = session;
+  const group = dock.getPanel(panelId)?.group;
+  const front = group === undefined ? undefined : dock.getActiveGroupPanel(group);
+  const focused = dock.getActiveGroupPanel();
+  if (!session.pinned) switchTopic(rt, up);
+  openHistoryOf(rt, topic.id, topic.title, {
+    keepDrawers: true,
+    ...(group === undefined ? {} : { position: { group } }),
+  });
+  if (session.pinned) dock.removePanel(panelId);
+  for (const id of [front, focused]) if (id && id !== panelId) dock.getPanel(id)?.focus();
+}
+
+/**
+ * After the list changed from `was`: the panes on a finished job's topic that is not in it any more,
+ * unless the person deleted it here, or its iteration went with it.
+ * With no list before, the page was loaded on a topic already gone, as a phone does with one it
+ * dropped meanwhile: nothing here says whose that was, only the history whether there is any.
+ */
+function keepReadingGone(rt: AppRuntime, was: readonly Topic[]): void {
+  const known = new Set(rt.state.topics.map((t) => t.id));
+  const main = mainSession(rt.state);
+  if (!was.length && main?.topicId && !known.has(main.topicId)) return readLost(rt, main.topicId);
+  for (const session of [...rt.state.sessions.values()]) {
+    const topic = known.has(session.topicId) || rt.state.deletedHere.has(session.topicId) ? undefined : was.find((t) => t.id === session.topicId);
+    const up = topic?.iterate && rt.state.topics.find((t) => t.iterate?.row && t.iterate.id === topic.iterate?.id);
+    if (topic && up) keepReading(rt, session, topic, up.id);
+  }
+}
+
+function readLost(rt: AppRuntime, id: string): void {
+  if (!rt.boot.history) return;
+  void historyOf(rt, id).then(
+    () => {
+      const main = mainSession(rt.state);
+      const first = rt.state.topics[0];
+      if (main?.topicId === id && first) keepReading(rt, main, { id, title: '', lastAt: 0 }, first.id);
+      else openHistoryOf(rt, id, undefined);
+    },
+    () => undefined,
+  );
 }
 
 /** What the plugin API's `topics.open` and a tap on a row reach: a topic, or a draft's row. */
@@ -1508,6 +1611,7 @@ function buildHandoffDraft(
 }
 
 async function deleteTopic(rt: AppRuntime, id: string): Promise<void> {
+  rt.state.deletedHere.add(id);
   await post('api/topics/delete', { topic: id }, 0);
 }
 
@@ -1960,6 +2064,7 @@ function buildTranscriptDeps(rt: AppRuntime, els: TopicEditorElements, getTopicI
     paintTopics: () => rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) }),
     paintStatus: () => session.editor?.status?.paintStatus(),
     switchTopic: (id: string) => switchTopic(rt, id),
+    openGone: (id: string) => void openTalk(rt, id),
     isNarrow: () => rt.shell.getMode() !== 'desktop',
     setSidebar: (open: boolean) => rt.shell.setPartVisible('sidebar', open),
     openShot: (img: HTMLImageElement) => {
@@ -2031,7 +2136,7 @@ function buildStatusDeps(rt: AppRuntime, els: TopicEditorElements, getTopicId: (
     statusEl: els.statusEl,
     planEl: els.planEl,
     goalEl: els.goalEl,
-    iterate: iterateStripDeps(rt, els.iterateEl),
+    iterate: iterateStripDeps(rt, els),
     pendingQueueEl: els.pendingQueueEl,
     modelPopEls: {
       modelPop: els.modelPop,
@@ -2259,6 +2364,16 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
   };
 }
 
+function buildIterateDeps(rt: AppRuntime): NonNullable<BuiltinPluginsDeps['iterate']> {
+  return {
+    overlays: rt.overlays,
+    notify: (msg) => rt.shell.notify(msg),
+    offline: () => rt.state.offline,
+    getOnScreen: () => rt.readsService.onScreen(),
+    talks: { recorded: rt.boot.history, open: (id, title) => void openTalk(rt, id, title) },
+  };
+}
+
 function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
   const { boot, icons, overlays, commands, keybindings, registry, shell, storage, state, codeView, api } = rt;
   const codeBlocks = (root: Element): void => focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
@@ -2266,6 +2381,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
     ...buildTopicPluginDeps(rt),
     history: {
       getIcons: () => icons.icon,
+      readTopic: (id) => historyOf(rt, id),
       codeBlocks,
       openShot: (img) => {
         if (img instanceof HTMLImageElement) {
@@ -2301,7 +2417,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       },
       onBadgeChange: () => registry.refreshActivityBadges(),
     },
-    iterate: { overlays, notify: (msg) => shell.notify(msg), offline: () => state.offline },
+    iterate: buildIterateDeps(rt),
     reviews: {
       overlays,
       createTopic: (seed) => createTopic(rt, seed),
@@ -2390,6 +2506,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       postFn: post,
     },
     palette: {
+      listTopics: () => toTopicInfos(shownTopics(state)),
       commands,
       keybindings,
       overlays,
@@ -2531,6 +2648,12 @@ function applySyncGlobals(
 }
 
 function handleSyncEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'sync' }>): void {
+  const was = rt.state.topics;
+  adoptSync(rt, ev);
+  if (ev.topics !== undefined) keepReadingGone(rt, was);
+}
+
+function adoptSync(rt: AppRuntime, ev: Extract<WebEvent, { t: 'sync' }>): void {
   const { state } = rt;
   // A sync is the first sure sign the page is signed in: the snapshot can be asked for from here.
   maybeRefreshLaunch(rt);
@@ -2696,6 +2819,7 @@ function handleTopicsEvent(
   ev: Extract<WebEvent, { t: 'topics' | 'topic-rows' }>,
 ): void {
   const { state } = rt;
+  const was = state.topics;
   state.topics = ev.t === 'topics' ? ev.topics || [] : applyTopicRows(state.topics, ev);
   rt.streamClient.setTopicsVersion(ev.tv || 0);
   rt.events.emit('topic.list', { topics: toTopicInfos(state.topics) });
@@ -2704,6 +2828,7 @@ function handleTopicsEvent(
   for (const map of [state.topicStatus, state.topicPending, state.warmTried]) {
     for (const id of map.keys()) if (!known.has(id)) map.delete(id);
   }
+  keepReadingGone(rt, was);
   for (const session of [...state.sessions.values()]) {
     if (session.pinned && session.topicId && !known.has(session.topicId)) {
       rt.shell.dock.removePanel(session.panelId);
@@ -3495,6 +3620,8 @@ function bootstrap(): void {
     restarting: false,
     planTimer: undefined,
     warmTried: new Map(),
+    historyReads: new Map(),
+    deletedHere: new Set(),
     sessions: new Map(),
     sessionByRoot: new WeakMap(),
     bootstrapped: false,
@@ -3718,7 +3845,7 @@ function wireShellEventsAndLocale(rt: AppRuntime): void {
   const { shell, state, events } = rt;
   // The switch itself draws the lists again; the layout events after it need not.
   events.on('topic.active', () => {
-    state.onScreenSig = rt.readsService.onScreen().join();
+    state.onScreenSig = onScreenSig(rt);
   });
   shell.dock.onDidActivePanelChange((ref) => {
     if (ref && state.sessions.has(ref.id)) setFocusedTopicSession(rt, ref.id);

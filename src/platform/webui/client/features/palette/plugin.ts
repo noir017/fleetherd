@@ -100,7 +100,7 @@ export function createPalettePlugin(deps: PalettePluginDeps = {}): WebuiPlugin {
 
       const openTopicQuickPick = (): void => {
         if (!toggleOrReplace('topics')) return;
-        const items = buildTopicQuickPickItems(ctx.topics.list(), ctx.topics.active()?.id, t);
+        const items = buildTopicQuickPickItems(deps.listTopics?.() ?? ctx.topics.list(), ctx.topics.active()?.id, t);
         const qp = openQuickPick({
           items,
           placeholder: t('palette.topicPlaceholder'),

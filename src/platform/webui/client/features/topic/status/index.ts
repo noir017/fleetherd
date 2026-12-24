@@ -39,7 +39,7 @@ export interface TopicStatusDeps {
   /** The goal banner above the strip (status/goal.ts); absent where the layout has none. */
   readonly goalEl?: HTMLElement | null;
   /** The strip of an iteration's topics (status/iterate-strip.ts); absent where the page has none. */
-  readonly iterate?: Pick<IterateStripDeps, 'el' | 'rowOf'> & { readonly actions: IterateStripActions };
+  readonly iterate?: Pick<IterateStripDeps, 'el' | 'input' | 'hereOf' | 'outcomeOf'> & { readonly actions: IterateStripActions };
   readonly pendingQueueEl: HTMLElement | null;
   readonly modelPopEls: ModelPopElements;
   readonly doc?: Document;

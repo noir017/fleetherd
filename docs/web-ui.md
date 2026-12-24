@@ -359,11 +359,11 @@ or ask an agent in a topic, which registers one the same way.
 
 **Iterations.** **Iterations** on the right activity bar lists the projects three agents keep
 improving job by job (see [Iterations](iterations.md)), each with the job it is on, where that stands
-and how many finished jobs wait for you; the button counts what is yours to do. A row opens its main
-topic, and **Results and settings** in the row's ⋯ menu its page, where you take or decline the results
-and change its direction and its settings. The **+** in the panel's head is **New iteration**. In its
-three topics a strip over the message box says how it stands; a tap opens the page, and beside it are
-**Pause** or **Go on** (in the other two topics, the way back to the main one) and a ⋯ menu with the
+and how many finished jobs wait for you; the button counts what is yours to do. A row opens its
+page, where you take or decline the results and change its direction and its settings, and **Open its
+topic** in the row's ⋯ menu its main topic. The **+** in the panel's head is **New iteration**. In its
+topics a strip over the message box says how it stands; a tap opens the page, and beside it are
+**Pause** or **Go on** (in a job's topics, the way back to the main one) and a ⋯ menu with the
 rest. The main topic moves up under **Needs your decision** for a
 question, and for a pause you did not ask for, and for nothing else: its agents end a turn every few
 minutes, and none of those is news for you.
@@ -719,7 +719,8 @@ The snapshots are the daemon's own, under `~/.fleetherd/snapshots/<hash of the r
 on the machine the agent runs on, and the project's `.git` is never touched. `.gitignore` decides
 what a snapshot takes, with git's own exception: a file a snapshot has already recorded stays in
 it even if it is ignored afterwards. A topic keeps its last 50 turns, across restarts; older ones
-are deleted and their objects pruned.
+are deleted and their objects pruned. A turn can still be opened after the directory it worked in was
+deleted, such as a git worktree removed once its branch was merged.
 
 The first snapshot has three seconds. A snapshot that fails, or a turn slower than that to get
 going, simply has no entry — the turn itself is never delayed past that or failed. Only turns

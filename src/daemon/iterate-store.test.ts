@@ -27,6 +27,7 @@ function lived(): { it: Iteration; events: IterateEvent[] } {
     { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'v' } },
     { type: 'ended', role: 'main', end: { kind: 'done' }, page: { text: 'page', changed: true } },
     { type: 'prepared', gen: 3, base: 'b1' },
+    { type: 'opened', topics: { worker: { channel: 'main', thread: 't2' }, reviewer: { channel: 'main', thread: 't3' } }, n: 1 },
     { type: 'sent', gen: 4 },
     { type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'c1', files: ['a.ts'] },
     { type: 'sent', gen: 5 },
@@ -59,6 +60,66 @@ describe('IterateStore', () => {
     expect(again.problems).toEqual([]);
     for (const f of ['abc123.json', 'abc123/log.jsonl']) expect(fs.statSync(path.join(dir, f)).mode & 0o777).toBe(0o600);
     expect(fs.readdirSync(dir).sort()).toEqual(['abc123', 'abc123.json']);
+    // … and with that job over, its topics on their way off the list and its card still to be told.
+    const taken: IterateEvent[] = [{ type: 'accept', n: 1 }, { type: 'merged', n: 1, result: { kind: 'landed', sha: 'm1' } }];
+    const over = taken.reduce((it, ev) => reduce(it, ev, T0).it, state);
+    expect(over).toMatchObject({ gone: [{ role: 'worker', at: { channel: 'main' } }, { role: 'reviewer', n: 1 }, { role: 'worker', n: 1 }], over: [{ n: 1, outcome: 'landed', topics: { worker: 't2', reviewer: 't3' } }] });
+    store.save(over, over.recent);
+    const last = new IterateStore(dir);
+    expect([last.get('abc123'), last.records('abc123').at(-1)?.topics]).toEqual([over, { worker: 't2', reviewer: 't3' }]);
+  });
+
+  it('reads the file of a version that had two topics for every job: the one under way keeps them, and with none they go', () => {
+    const dir = tmp();
+    const two = { worker: { channel: 'main', thread: 't2' }, reviewer: { channel: 'main', thread: 't3' } };
+    /** As that version wrote it. */
+    const asBefore = (events: IterateEvent[], over: Partial<Iteration> = {}): Iteration | undefined => {
+      const it = structuredClone([{ type: 'opened', topics: { main: { channel: 'main', thread: 't1' } } } as IterateEvent, ...events].reduce((s, ev) => reduce(s, ev, T0).it, fresh()));
+      for (const i of [...it.shelf, ...(it.item ? [it.item] : [])]) {
+        delete i.topics;
+        delete i.steps;
+      }
+      fs.writeFileSync(path.join(dir, 'abc123.json'), JSON.stringify({ ...it, topics: { ...it.topics, ...two }, ...over }));
+      const store = new IterateStore(dir);
+      expect(store.problems).toEqual([]);
+      return store.get('abc123');
+    };
+    const work: IterateEvent[] = [
+      { type: 'start' },
+      { type: 'sent', gen: 2 },
+      { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'v' } },
+      { type: 'ended', role: 'main', end: { kind: 'done' } },
+      { type: 'prepared', gen: 3, base: 'b1' },
+      { type: 'sent', gen: 4 },
+    ];
+    const check: IterateEvent[] = [...work, { type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'c1', files: ['a.ts'] }, { type: 'sent', gen: 5 }];
+    const wait: IterateEvent[] = [
+      ...check,
+      { type: 'handIn', hand: { kind: 'verdict', verdict: 'pass', reason: 'seen' }, evidence: [{ file: '1/1/a', name: 'a', size: 1 }] },
+      { type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'c1' },
+      { type: 'merged', n: 1, gen: 6, result: { kind: 'ready' } },
+    ];
+    const main = { main: { channel: 'main', thread: 't1' } };
+    const gone = [{ role: 'reviewer', at: two.reviewer }, { role: 'worker', at: two.worker }];
+
+    const working = asBefore(work)!;
+    expect(working).toMatchObject({ topics: main, phase: 'work', item: { topics: two, fixed: true, steps: [{ what: 'work' }] } });
+    expect(working).not.toHaveProperty('gone');
+    // It ends like any other, and takes them along though it waits.
+    const ends = (it: Iteration, events: IterateEvent[]): Iteration => events.reduce((s, ev) => reduce(s, ev, T0).it, it);
+    expect(ends(working, wait.slice(work.length))).toMatchObject({ gone, shelf: [{ n: 1 }], recent: [{ topics: { worker: 't2', reviewer: 't3' } }] });
+
+    const checking = asBefore(check)!;
+    expect(checking).toMatchObject({ topics: main, phase: 'check', item: { topics: two, fixed: true, steps: [{ what: 'work', end: T0 }, { what: 'check', at: T0 }] } });
+    expect(ends(checking, wait.slice(check.length))).toMatchObject({ gone, shelf: [{ steps: [{ end: T0 }, { end: T0 }] }] });
+
+    const waiting = asBefore(wait)!;
+    expect(waiting).toMatchObject({ topics: main, gone, shelf: [{ n: 1, shelf: 'waiting' }] });
+    expect(waiting.topics).toEqual(main);
+    expect([waiting.shelf[0]!.topics, waiting.shelf[0]!.steps]).toEqual([undefined, undefined]);
+    // A second reading changes nothing more.
+    new IterateStore(dir).save(waiting);
+    expect(new IterateStore(dir).get('abc123')).toEqual(waiting);
   });
 
   it('sets a damaged file aside, says why, and loads the others', () => {

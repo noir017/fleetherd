@@ -776,6 +776,8 @@ function servedPage(ctx: Ctx): ServedPage {
     instructionsOn(ctx),
     ctx.instance.id,
     ctx.bootPlugins,
+    undefined,
+    ctx.room.hasHistory(),
   ] as const;
   const key = JSON.stringify(args);
   if (ctx.page?.key === key) return ctx.page;
@@ -1705,12 +1707,30 @@ function historySearch({ req, res, url }: Req, ctx: Ctx): void {
   }
 }
 
-/** One conversation, whole. 404 for an id that names none, with the store's own sentence. */
-function historyRead({ req, res, url }: Req, ctx: Ctx): void {
+/**
+ * One conversation, whole: by its id, or by the topic of this page it was held in. 404 for one that
+ * names none, with the store's own sentence.
+ */
+function historyRead(rq: Req, ctx: Ctx): void {
+  const { req, res, url } = rq;
+  const topic = url.searchParams.get('topic');
+  if (topic !== null) return historyReadTopic(rq, ctx, topic);
   const raw = url.searchParams.get('id') ?? '';
   if (!/^\d{1,15}$/.test(raw)) return send(req, res, 400, { error: 'not a conversation id' });
   try {
     send(req, res, 200, ctx.room.historyRead(Number(raw)));
+  } catch (e) {
+    send(req, res, 404, { error: e instanceof Error ? e.message : 'no such conversation' });
+  }
+}
+
+function historyReadTopic({ req, res, url }: Req, ctx: Ctx, topic: string): void {
+  if (url.searchParams.has('id')) return send(req, res, 400, { error: 'name exactly one of id and topic' });
+  if (!TOPIC_ID.test(topic)) return send(req, res, 400, { error: 'not a topic id' });
+  try {
+    const read = ctx.room.historyReadTopic(topic);
+    if (read) send(req, res, 200, read);
+    else send(req, res, 404, { error: 'no conversation was recorded in that topic' });
   } catch (e) {
     send(req, res, 404, { error: e instanceof Error ? e.message : 'no such conversation' });
   }

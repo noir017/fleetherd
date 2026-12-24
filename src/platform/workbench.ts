@@ -2,7 +2,7 @@ import type { ConversationAddress, ConversationRef } from '../core/conversation.
 import type {
   EvidenceFile,
   IterateAsk,
-  IterateRecord,
+  IterateRecord, JobTopics,
   IterateSettings,
   IterateStatus,
   PauseWhy,
@@ -559,6 +559,8 @@ export interface HistoryPanel {
   list(opts?: { before?: string; limit?: number }): HistoryPanelPage;
   search(query: string): HistoryPanelSearch;
   read(id: number): HistoryPanelRead;
+  /** What was said in a topic, also after it was deleted; undefined when nothing was recorded there. */
+  readTopic(ref: ConversationRef): HistoryPanelRead | undefined;
 }
 
 export interface HistoryPanelSession {
@@ -843,7 +845,7 @@ export interface IteratePanelRow {
   /** `host` is absent for the gateway's own machine. */
   project: { host?: string; dir: string; branch: string };
   status: IterateStatus;
-  /** Topic ids; one is absent until it is opened, and once it was deleted. */
+  /** Topic ids: the main one, and those of the job under way. One is absent until it is opened, and once it was deleted. */
   topics: Partial<Record<Role, string>>;
   round: number;
   phase: Phase;
@@ -862,6 +864,10 @@ export interface IteratePanelRow {
 export interface IterateMark {
   id: string;
   role: Role;
+  /** The job the topic is for; absent on the main topic. */
+  job?: number;
+  /** Where that job stands once nobody works on it: on the shelf, or `over`. Absent while it is under way. */
+  state?: ShelfState | 'over';
   row?: IteratePanelRow;
 }
 
@@ -889,6 +895,8 @@ export interface IteratePanelItem {
   sentBack: number;
   oldFailures?: string[];
   doneAt: number;
+  /** Absent for a job from before each had topics of its own. */
+  topics?: JobTopics;
 }
 
 export interface IteratePanelDetail {
@@ -984,6 +992,8 @@ export interface TopicTree {
   hasThread: (address: ConversationAddress) => boolean;
   /** Deletes the lane as its × does. Only for a person's own "delete" of what opened it. */
   removeThread?: (address: ConversationAddress) => boolean;
+  /** Takes a lane off the list that the daemon opened and is done with. False while a page may have it open, or it is starred: ask again later. */
+  retireThread?: (address: ConversationAddress) => boolean;
   forkThread: (
     source: ConversationAddress,
     opts: { turn?: number }

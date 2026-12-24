@@ -135,6 +135,8 @@ describe('history built-in plugin', () => {
   });
 
   afterEach(() => {
+    // Test files share a process: the next one expects English.
+    setLocale('en');
     vi.useRealTimers();
   });
 
@@ -324,6 +326,37 @@ describe('history built-in plugin', () => {
     expect(editor.element.querySelector<HTMLInputElement>('.wb-history-find-input')!.placeholder).toBe('搜索');
     expect(editor.element.querySelector('.wb-history-find-count')?.textContent).toBe('第 1/2 处');
 
+    editor.dispose();
+    h.cleanup();
+  });
+
+  it('opens what was said in a topic by the topic, reads it once, and says so when nothing was', async () => {
+    const session = { id: 31, key: 'web#main#a0000031', title: '', agent: 'alpha', platform: 'web', lastAt: 1_700_000_000_000, messages: 1, topic: 'a0000031' };
+    const h = setupHistoryHarness({
+      '/api/history/read?topic=a0000031': { session, messages: [{ id: 'h1', own: false, html: '<p>Done.</p>', at: 1, buttons: [] }] },
+      '/api/history/read?topic=a0000032': Object.assign(new Error('404'), { status: 404 }),
+    });
+    await h.manager.activate('history');
+    await h.registry.commands.execute('history.open', { topic: 'a0000031', title: 'Job 31' });
+    expect(h.openEditor).toHaveBeenCalledWith('history', { id: '', topic: 'a0000031', title: 'Job 31', query: undefined }, undefined);
+
+    const editor = h.registry.getEditor('history')!.component();
+    h.doc.getElementById('mount')!.appendChild(editor.element);
+    const panel = makePanelInitCtx('history:a0000031');
+    editor.init({ topic: 'a0000031', title: 'Job 31' }, panel.ctx);
+    await flushPromises();
+    expect(editor.element.querySelector('.wb-history-log')?.textContent).toContain('Done.');
+    expect(editor.element.querySelector('.wb-history-ro-bar')?.textContent).toContain('cleared from this page');
+    // A conversation the library has no name for keeps the one it was opened by.
+    expect(panel.setTitle).toHaveBeenLastCalledWith('Job 31');
+    editor.update?.({ topic: 'a0000031' });
+    editor.update?.({ id: '31' });
+    expect(h.getJson).toHaveBeenCalledTimes(1);
+    expect(panel.setTitle).toHaveBeenLastCalledWith('Job 31');
+
+    editor.update?.({ topic: 'a0000032', title: 'Check of job 31' });
+    await flushPromises();
+    expect(editor.element.querySelector('.wb-history-log')?.textContent).toBe('This topic was taken off the list, and the gateway kept no record of what was said in it.');
     editor.dispose();
     h.cleanup();
   });

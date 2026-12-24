@@ -1,3 +1,4 @@
+import { renderWebMarkdown } from '../../../../../web-markdown.js';
 import { describe, expect, it } from 'vitest';
 import { workdirPickerHtml } from '../../../components/workdirpicker/index.js';
 import {
@@ -214,5 +215,14 @@ describe('markup helpers', () => {
     for (const whole of [{ html: lines(TASK_LINES) }, { kind: undefined }, { buttons: [{ id: 'start', label: 'Start' }] }]) {
       expect(draw(whole)).not.toMatch(/b cut|data-tl-all/);
     }
+  });
+
+  it('never folds the card of an iteration’s job, whose last line says how it stands', () => {
+    const ctx = { icons: ICONS, opened: {}, canOpenGit: false, hasOutbox: () => false, isBtwHeld: () => false, btwLineMarkup: () => ({ cls: '', h: '' }) };
+    const steps = Array.from({ length: TASK_LINES + 2 }, (_, i) => `- [Check again](?t=a1b2c3d4) ✗ sent back: reason ${i}`).join('\n');
+    const draw = (md: string): string => renderMsgMarkup('1:m6', { id: 'm6', kind: 'dispatch', html: renderWebMarkdown(md), at: 0 }, false, ctx).h;
+    expect(draw(`**Job 33: [Name the \`file\`](?t=a1b2c3d5)**\n${steps}\n- **Waiting for you to take it**`)).not.toMatch(/b cut|data-tl-all/);
+    expect(draw(`**↳ From [Plan](?t=a1b2c3d5)**\n\n${steps}`)).toContain('b cut');
+    expect(draw(`**Iteration · round 3**\n\n${steps}`)).toContain('b cut');
   });
 });

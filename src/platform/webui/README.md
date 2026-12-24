@@ -1164,10 +1164,13 @@ footer's buttons do. Measured in Chromium at 180–240px on 2026-11-11
 (`project-scripts/talkcode-history-tab/shoot.mts`).
 
 **Data.** `WorkbenchHost.useHistoryPanel` (`../workbench.ts`) hands the room `list({before, limit})`,
-`search(query)` and `read(id)`; `daemon/history-panel.ts` builds them from `HistoryStore`, and the
+`search(query)`, `read(id)` and `readTopic(ref)`; `daemon/history-panel.ts` builds them from `HistoryStore`, and the
 instance id is only for the topic link. Three routes carry it: `GET api/history`,
-`GET api/history/search?q=` and `GET api/history/read?id=`. All three are reads behind the same
-session as everything else; nothing here writes a row. The read answers with the session, the note
+`GET api/history/search?q=` and `GET api/history/read?id=`, the last also by `?topic=<topic id>`: what
+was said in a topic of this page, listed or deleted, by its whole conversation key (the store takes a
+bare id of digits for a conversation's number). All three are reads behind the same
+session as everything else; nothing here writes a row. Whether there is a library is told at load
+(`boot.history`), so that no link is offered to a page that could show nothing. The read answers with the session, the note
 and the messages already rendered (`room.ts` historyRead), not the store's rows. Every parameter is in the query string, so
 `server.ts` validates each by shape — a cursor it did not hand out, a limit outside 1–200, a query
 with no word in it and an id that is not one are refused before they reach the store.
@@ -1482,10 +1485,10 @@ prompt or command as escaped text, never markdown, so what is shown is what the 
 ## Iterations
 
 An iteration (`core/iterate.ts`, `daemon/iterate-panel.ts`) picks, does and checks one job after
-another in three topics of its own. The page talks to the daemon's `IteratePanel`
-(`platform/workbench.ts`) and knows nothing of how a round goes: it is sent codes and times, and
-`features/iterate/words.ts` alone turns those into words, for the topic row, the strip, the list and
-the page alike.
+another: a main topic, and under it one for each job, with the job's check under that. The page talks
+to the daemon's `IteratePanel` (`platform/workbench.ts`) and knows nothing of how a round goes: it is
+sent codes and times, and `features/iterate/words.ts` alone turns those into words, for the topic row,
+the strip, the list and the page alike.
 
 **Its state rides on the topic rows** (`Topic.iterate`, asked of `panel.markOf` whenever the list is
 built, never stored). There is no event of its own: `panel.onChange` announces the topics, and rows
@@ -1493,6 +1496,37 @@ already have versions, deltas and a resumed stream. The main topic's mark carrie
 `IteratePanelRow`; the list and the page read `/api/iterate*` again when that row changes
 (`IterateStore.follow`), and the open page asks every 10 seconds for the two things no row tells: a
 job on its way in, and the status page.
+
+**A job's card in the main topic is one message under a name** (`SendOptions.card`, kept on
+`WebMessage.card`): sent again under it, `room.ts` edits the one that stands, or posts anew where it is
+gone. By name, not by message id: a crash can lose the end of a transcript, and the ids lost with it are
+given out again. **A finished job's topics go in two steps.** The page stops drawing them at once
+(`IterateMark.state` `over`), and `TopicTree.retireThread` deletes them once no page's stream carries them
+and they are not starred, so nothing has to say which topic is on screen.
+
+**A row of the list opens the iteration's page**, and is marked while that page or one of its topics, a
+finished job's too, is on screen (`plugin.ts` `inFront`). The plugin API names no editor in front, so each page tells
+of its own visibility, and the topics are `readsService.onScreen`.
+
+**A job's topic speaks of that job, not of the one under way.** `iterateHere` (`words.ts`) puts the
+mark's `job` and `state` beside the main topic's row, for the topic row and the strip alike: a
+finished one says where it stands and leads to its result, and the message box says that the main agent
+reads what is typed there (`IterateStripDeps.input`), since no agent works in it any more. Without a
+`state` a job other than the one under way is taken to wait for the person.
+
+**A job that is over (`state: 'over'`) leaves the lists at once** (`tree.ts` `withoutOver`, applied by
+`main.ts` `shownTopics` to the topic list, its counts, its filters and the quick pick), because the
+gateway deletes its topics only once no page follows them. A topic held by a panel, in front or behind
+another tab, or starred, which the gateway does not delete, stays, under the nearest topic above it
+that does; `onScreenSig` draws the lists again when the panels change. The strip then says what came of
+the job, asked of the records. Everything that opens a topic by its id still finds it: only the lists
+leave it out.
+
+**A job's conversation outlives its topic.** The results, the records and the card in the main topic
+all open one through `main.ts` `openTalk`: the topic while it exists, else what the history has of it,
+else nothing. One deleted while it is read is replaced by its history in the same place
+(`keepReading`), with the iteration's main topic behind it, and a page loaded on a topic already gone
+asks the history before it settles for another.
 
 **What a person hears of it is a question, a pause, and the answer to what they said themselves**
 (`iterate-stage.ts`). Its agents finish a turn every few minutes with nobody meant to read it, so
@@ -1529,7 +1563,8 @@ has no yes on the card: the page shows what it changes, and the yes is there.
 
 **A long task handed to an agent is folded** at 12 lines (`markup.ts` `foldsTask`), an iteration's
 openings and `/super`'s tasks alike. Never while it has buttons: that is the card a person starts a
-sub-agent from, which shows the task in full.
+sub-agent from, which shows the task in full. Nor is a job's card, a line a stage: its last line says how
+the job stands.
 
 **A refusal is shown above what scrolls** (`it-noticebar`): the button that was pressed can be at the
 end of a long form.

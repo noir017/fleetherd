@@ -30,6 +30,7 @@ interface HarnessOptions {
   readonly wireKeybindingsDep?: boolean;
   readonly extraKeybindings?: PalettePluginDeps['extraKeybindings'];
   readonly onCommandError?: PalettePluginDeps['onCommandError'];
+  readonly listTopics?: PalettePluginDeps['listTopics'];
 }
 
 async function createHarness(opts: HarnessOptions = {}) {
@@ -100,6 +101,7 @@ async function createHarness(opts: HarnessOptions = {}) {
     overlays,
     isMac,
     onCommandError: opts.onCommandError,
+    listTopics: opts.listTopics,
   });
   manager.register(plugin, { builtin: true });
   await manager.activate('palette');
@@ -165,6 +167,16 @@ describe('features/palette/plugin', () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       expect(h.openTopic).toHaveBeenCalledWith('topic-beta');
       expect(document.querySelector('.fh-palette-topics')).toBeNull();
+    } finally {
+      h.disposeAll();
+    }
+  });
+
+  it('finds only the topics the page lists, when it says which', async () => {
+    const h = await createHarness({ listTopics: () => [{ id: 'topic-gamma', title: 'Gamma Notes', lastAt: 100 }] });
+    try {
+      await h.commands.execute(PALETTE_COMMAND_IDS.quickOpenTopic);
+      expect([...document.querySelectorAll('.fh-palette-topics [role="option"]')].map((e) => e.textContent?.includes('Gamma Notes'))).toEqual([true]);
     } finally {
       h.disposeAll();
     }

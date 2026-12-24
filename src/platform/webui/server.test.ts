@@ -2992,6 +2992,7 @@ describe('webui server: traffic', () => {
         },
         search: () => ({ hits: [hit] }),
         read: () => read,
+        readTopic: () => undefined,
       });
       const res = await fetch(`${base}/api/history?before=1762300000000.1&limit=20`, { headers: { cookie } });
       expect(res.status).toBe(200);
@@ -3003,7 +3004,7 @@ describe('webui server: traffic', () => {
       const { base, room } = await boot();
       const cookie = await signIn(base);
       const asked: unknown[] = [];
-      room.useHistoryPanel({ list: (opts) => (asked.push(opts), page), search: () => ({ hits: [] }), read: () => read });
+      room.useHistoryPanel({ list: (opts) => (asked.push(opts), page), search: () => ({ hits: [] }), read: () => read, readTopic: () => undefined });
       for (const query of ['before=yesterday', 'before=1.2.3', 'before=-1.2', 'limit=0', 'limit=201', 'limit=abc', 'limit=1.5']) {
         expect((await fetch(`${base}/api/history?${query}`, { headers: { cookie } })).status, query).toBe(400);
       }
@@ -3022,6 +3023,7 @@ describe('webui server: traffic', () => {
           return { hits: [hit], more: true };
         },
         read: () => read,
+        readTopic: () => undefined,
       });
       const res = await fetch(`${base}/api/history/search?q=${encodeURIComponent('deployment')}`, { headers: { cookie } });
       expect(res.status).toBe(200);
@@ -3043,6 +3045,7 @@ describe('webui server: traffic', () => {
           throw new Error('search needs a word to look for');
         },
         read: () => read,
+        readTopic: () => undefined,
       });
       const res = await fetch(`${base}/api/history/search?q=%21%21`, { headers: { cookie } });
       expect(res.status).toBe(400);
@@ -3060,6 +3063,7 @@ describe('webui server: traffic', () => {
           ids.push(id);
           return read;
         },
+        readTopic: () => undefined,
       });
       const res = await fetch(`${base}/api/history/read?id=1`, { headers: { cookie } });
       expect(res.status).toBe(200);
@@ -3082,6 +3086,7 @@ describe('webui server: traffic', () => {
         read: () => {
           throw new Error('no conversation "99"; `fleetherd sessions list` shows the ids');
         },
+        readTopic: () => undefined,
       });
       expect((await fetch(`${base}/api/history/read`, { headers: { cookie } })).status).toBe(400);
       expect((await fetch(`${base}/api/history/read?id=abc`, { headers: { cookie } })).status).toBe(400);
@@ -3090,9 +3095,37 @@ describe('webui server: traffic', () => {
       expect((await missing.json()).error).toMatch(/no conversation "99"/);
     });
 
+    it('reads the conversation of a topic, whether or not it is still listed, and only by a topic id', async () => {
+      const { base, room } = await boot();
+      const cookie = await signIn(base);
+      const get = async (query: string) => {
+        const res = await fetch(`${base}/api/history/read?${query}`, { headers: { cookie } });
+        return [res.status, await res.json()] as [number, { error?: string }];
+      };
+      const flag = async () => /"history":(true|false)/.exec(await (await fetch(base, { headers: { cookie } })).text())?.[1];
+      expect([await flag(), (await get('topic=a1b2c3d4'))[0]]).toEqual(['false', 404]);
+      const topics: Array<string | undefined> = [];
+      room.useHistoryPanel({
+        list: () => page,
+        search: () => ({ hits: [] }),
+        read: () => read,
+        readTopic: (ref) => {
+          topics.push(ref.thread);
+          return ref.thread === 'a1b2c3d4' ? read : undefined;
+        },
+      });
+      expect(await flag()).toBe('true');
+      expect(await get('topic=a1b2c3d4')).toEqual(await get('id=1'));
+      expect(await get('topic=ffffffff')).toEqual([404, { error: 'no conversation was recorded in that topic' }]);
+      for (const query of ['topic=', 'topic=1', 'topic=A1B2C3D4', 'topic=a1b2c3d4e', 'topic=%25', 'topic=web%23main%23a1b2c3d4', 'topic=a1b2c3d4&id=1']) {
+        expect((await get(query))[0], query).toBe(400);
+      }
+      expect(topics).toEqual(['a1b2c3d4', 'ffffffff']);
+    });
+
     it('is behind the session like every other route', async () => {
       const { base } = await boot();
-      for (const path of ['/api/history', '/api/history/search?q=x', '/api/history/read?id=1']) {
+      for (const path of ['/api/history', '/api/history/search?q=x', '/api/history/read?id=1', '/api/history/read?topic=a1b2c3d4']) {
         expect((await fetch(`${base}${path}`)).status, path).toBe(401);
       }
     });

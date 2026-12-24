@@ -27,6 +27,7 @@ import { agyAcpToolLabel, agyMcpCall, agyMcpLabel, type AgyTurnWatch } from './a
 import { readPromptRefusal, readSessionFailure, type PromptRefusal, type SessionFailure } from './session-failure.js';
 import { readSubagentStamp } from './acp-native-subagents.js';
 import { readCompactionStamp } from './acp-compaction.js';
+import { readOptionDescription } from './acp-elicitation.js';
 import { readGoal } from './claude-goal.js';
 import { claudeRateLimitPools } from './claude-rate-limit.js';
 import { customOptionsOf, liveEffortName, liveModelName } from './agent-acp-options.js';
@@ -447,13 +448,13 @@ function parseElicitOptions(prop: unknown): ElicitOption[] {
   const raw = Array.isArray(p.oneOf) ? p.oneOf : Array.isArray(p.items?.anyOf) ? p.items.anyOf : [];
   const options: ElicitOption[] = [];
   for (const o of raw) {
-    const opt = o as { const?: unknown; title?: unknown; description?: unknown };
+    const opt = o as { const?: unknown; title?: unknown; description?: unknown; _meta?: unknown };
     // `const` is the answer, `title` is display only; either may stand in for a missing other,
     // but with neither there is nothing to send back and nothing to print on a button.
     const value = typeof opt.const === 'string' ? opt.const : undefined;
     const label = typeof opt.title === 'string' && opt.title.length > 0 ? opt.title : value;
     if (value === undefined || label === undefined) continue;
-    const description = typeof opt.description === 'string' ? opt.description.trim() : '';
+    const description = (typeof opt.description === 'string' ? opt.description : readOptionDescription(opt._meta))?.trim();
     options.push(description ? { label, value, description } : { label, value });
   }
   return options;

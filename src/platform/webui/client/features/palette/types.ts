@@ -1,3 +1,4 @@
+import type { TopicInfo } from '../../plugins/api.js';
 import type { CommandEntry, CommandRegistry } from '../../services/commands.js';
 import type { KeybindingService } from '../../services/keybindings.js';
 import type { OverlayManager } from '../../services/overlays.js';
@@ -32,6 +33,8 @@ export interface KeybindingGroup {
 }
 
 export interface PalettePluginDeps {
+  /** The topics a search finds, when that is not all of them. */
+  readonly listTopics?: () => readonly TopicInfo[];
   readonly commands?: CommandRegistry;
   readonly listCommands?: () => readonly CommandEntry[];
   readonly keybindings?: KeybindingService;

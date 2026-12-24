@@ -53,6 +53,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `status-board.ts` | Each conversation's live agent status, pushed (deduped, throttled) to a platform that can show one — the web UI's strip |
 | `air-meta.ts` | `_meta.jetbrains.air`, where claude-agent-acp puts what it tells an AIR client; since 0.82.0 that includes the goal and the compaction sizes |
 | `acp-compaction.ts` | ACP `compaction_update`, carried past an SDK that does not know it yet (see [Compaction](#compaction-acp-compactionts)) |
+| `acp-elicitation.ts` | What each option of an agent's question means, carried past an SDK that strips it (see [Asking the user something](#asking-the-user-something-acp-elicitation)) |
 | `compaction-notices.ts` | The line a compaction gets in the chat: one message per compaction, edited from running to how it ended |
 | `compaction-points.ts` | Where each agent last compacted by itself, per model (`<configDir>/compaction-points.json`), for the context meter's mark |
 | `claude-transcript.ts` | claude's prompt-cache expiry, read off Claude Code's own transcript (headless Claude Code runs no status line) |
@@ -81,6 +82,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `iterate-tree.ts` | What stands in one of those copies besides the commit: the scripts that keep what was installed for it and clear away the rest, and which setup command only installs |
 | `iterate-strays.ts` | What an agent left running in its copy, for the log; none of it is ended |
 | `iterate-evidence.ts` | What a check left as proof, copied to the gateway: only what got here counts |
+| `iterate-topics.ts` | Whose topic is which: every one an iteration has or had, opening those of a job as its agents are needed, and the jobs' cards in the main one |
 | `iterate-page.ts` | `fleetherd iterate page` and `records`: the main agent's status page, written over what it last saw only, and what both print |
 | `iterate-panel.ts`, `iterate-view.ts` | The web UI's page: the only way to create, start, change, accept or delete one (security invariant 6). One iteration as a line, also for `fleetherd iterate list` and `show` |
 | `shell-run.ts` | General shell command runner (local and remote): its own process group, a bounded output tail, and the full log on disk. Shared by scheduled `--bash` tasks, `agent-hooks.ts`, `quota-meter.ts` and an iteration's checks |
@@ -306,6 +308,14 @@ per_channel  → <platform>#<channel>
 per_thread   → <platform>#<channel>#<thread|>      (default)
 ```
 
+**A conversation can be closed to agents** (`ConversationHooks.overIn`: the topic of an iteration's finished
+job). `route` hands what the person writes there to `onWroteInOver` instead, past the gate and after a
+recording is words, and lets only `/stop` and `/kill` through. Everything that starts a turn another way (a
+message carried over a restart, a sub-agent's report, a continue, a scheduled run) meets the same question in
+the merger's `runTurn`, but for the turn an agent is in already, taken back after a restart. A Retry button and
+the model, settings and rewind menus ask it themselves, because those start an agent without a message. A new way to start
+one has to ask it too; `over-topic.test.ts` lists them.
+
 That absence is the whole point. When the agent led the key, `/oc hi` and the plain
 message after it were two different conversations in one topic — the second silently fell
 back to `routing.default` with empty context. Under `per_thread` the lane component is
@@ -427,7 +437,7 @@ into a turn that may run for minutes.
 
 Every early return is a decision: no lane yet (nothing to point at); no `thread` (the address is
 the whole chat — renaming a group after one conversation is indefensible); already named (the
-once rule); a naming call in flight (the model takes seconds, and the store records nothing until
+once rule); a topic whose name says what it is for (`keepsName`, an iteration's); a naming call in flight (the model takes seconds, and the store records nothing until
 the platform accepts the rename); `autoRenameThread: false`; and the platform refusing (nothing is
 recorded, so the next turn tries again). The thread and capability checks run *before* the model
 call as well as inside `retitleLane`, because thread-less platforms otherwise paid one summary per
@@ -903,6 +913,31 @@ itself as soon as another gateway process connects (`remote/daemon.go` `resetAll
 a gateway that stops in good order does here: a program that ignores that, under a shell that does not, can
 outlive its check in both cases, and is not looked for.
 
+**A job has two topics of its own**, its worker's under the main one and its checker's under that
+(`iterate-topics.ts`). Each is opened by the message that first needs it, after everything else is ready: in a
+topic no agent was put in yet, a person's message would start the default one in its own directory. One that
+is opened is on record before it is used, and one that a crash left between the two is found again, because
+every other topic under these has an agent (`leftOpen`).
+
+- **While a job is under way** its topics are gone back to for every rework and recheck. One the person
+  deletes is opened again when it is next needed, and with the worker's the checker's too, which would hang
+  under nothing. The main one gone is a pause.
+- **When nobody works on it any more**, waiting for the person included, no agent starts there
+  (`overIn`; [Routing](#routing-binding-and-conversation-keys)) and those that run are ended (`clearAway`).
+  A turn the person began before that is let finish, and the next job's copy waits for it (`busy` looks at the
+  former topics too). Its questions are called off: the topic is about to go, and nobody would see them.
+- **When it is over**, its topics go off the list, after what was opened under them. `retireThread` says
+  whether one can go: not while a page may have it open. It is asked again every minute. Until then the row
+  says `over`, which the page does not draw, and which neither asks for the person nor holds a place in a full
+  list.
+- **Nothing of a topic may be looked up by the role alone.** Between jobs, and before the first message of
+  one, there is none. The quota is asked for by the conversation the role ran in last (`lastRan`), which is
+  kept for that long after its topic is gone.
+
+**The card of a job** is a message under a name (`SendOptions.card`), sent again whenever its text is another
+one, and once for each when the gateway starts. The web UI edits the one that has the name, or posts it. No
+message id is kept: a crash can lose the last seconds of a transcript, and the id with them is given out again.
+
 **The status page has one copy**, `status.md` beside the copies, and two writers: the person on the web
 page (`iterate-panel.ts`) and the main agent (`iterate-page.ts`, by `iterate page` or a block at the end of
 its reply). Both go through `IterateCopies.writeStatusPage` with the version they read (security invariant
@@ -917,7 +952,8 @@ changed counts as having written it. The records are only in the gateway's log (
 **Who may do what** (security invariant 6). Start on the page is the yes for the three agents chosen
 there, whose topics are opened without the card. Whatever those propose waits on the card at any setting
 (`Delegation.underIteration`), no other conversation can write to them (`Delegation.child`,
-`cross-session.ts`) nor time anything into them (`ScheduleService.assertNotIteration`), and no reverse
+`cross-session.ts`) nor time anything into them (`ScheduleService.assertNotIteration`), whatever became of the
+job a topic was for, and no reverse
 command creates, starts, resumes, accepts or deletes one. The status page is written by its own main agent
 alone. The worker is not shown the direction, the page or the records (`look`): that spares it what the
 person wrote there for the check, and stops nobody, since the files are its own user's.
@@ -2236,6 +2272,15 @@ of the request's JSON Schema) → `AgentStreamHandlers.onElicit` → TurnRunner'
 command uses. Anything unrenderable (url mode, no turn open, no tappable options) is
 `cancel`led rather than answered, so the model learns the question went unanswered instead
 of acting on a choice nobody made.
+
+**An option's `description` is carried past the SDK** (`acp-elicitation.ts`). The model's one line on
+what choosing an option means travels in the option's own `description`, and SDK 0.29.0 validates the
+request against a schema (`zEnumOption`) with only `const`, `title` and `_meta`, which strips it.
+`relayElicitations`, wrapped around the stream like the relays for compactions and background tasks,
+copies it into the option's `_meta` under `fleetherd/optionDescription`, beside whatever the harness
+put there, for a single-select (`oneOf`) and a multi-select (`items.anyOf`) alike.
+`parseFormElicitation` reads the option's own field first and that key otherwise. Once the SDK knows
+the field, the first test in `acp-elicitation.test.ts` fails, and the relay and the key can go.
 
 **A question can also be answered by typing.** claude declares a free-text `question_<n>_custom`
 field beside every question (its "Other" box) and prefers it over the enum, so a message typed while

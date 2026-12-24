@@ -32,6 +32,7 @@ export class IterateStore implements Disposable {
   private _list: IterateListState = { enabled: true, rows: null, problems: [], note: null };
   private _seq = 0;
   private _marks = '';
+  private _listed = '';
   private _disposed = false;
 
   readonly onDidChange: Event<void> = this._changed.event;
@@ -63,9 +64,15 @@ export class IterateStore implements Disposable {
     this._changed.fire();
   }
 
-  /** The topic list moved: read the iterations again if a row of theirs did. */
+  /** The topic list moved: read the iterations again if a row of theirs did, or draw their links again if a job's topic came or went. */
   follow(topics: readonly unknown[]): void {
-    const marks = JSON.stringify(topics.flatMap((t) => (t as { iterate?: { row?: unknown } }).iterate?.row ?? []));
+    const ours = topics as ReadonlyArray<{ id?: string; iterate?: { row?: unknown } }>;
+    const marks = JSON.stringify(ours.flatMap((t) => t.iterate?.row ?? []));
+    const listed = ours.flatMap((t) => (t.iterate ? [t.id] : [])).join();
+    if (listed !== this._listed) {
+      this._listed = listed;
+      this._changed.fire();
+    }
     if (marks === this._marks) return;
     this._marks = marks;
     void this.load();

@@ -3724,6 +3724,7 @@ describe('WebRoom: a conversation from the library, drawn as a topic', () => {
       list: () => ({ enabled: true, sessions: [] }),
       search: () => ({ hits: [] }),
       read: () => ({ session, messages: [row(1, 'user', 'hi'), row(2, 'agent', 'hello')], note: 'cut' }),
+      readTopic: () => undefined,
     });
     const read = room.historyRead(1);
     expect(read.session).toEqual(session);
@@ -3733,8 +3734,30 @@ describe('WebRoom: a conversation from the library, drawn as a topic', () => {
       list: () => ({ enabled: true, sessions: [] }),
       search: () => ({ hits: [] }),
       read: () => ({ session, messages: [] }),
+      readTopic: () => undefined,
     });
     expect('note' in room.historyRead(1)).toBe(false);
+  });
+
+  it('answers the same for a topic, listed or not, and nothing where nothing was recorded', () => {
+    const room = new WebRoom(instance(), new TopicStore(path.join(dir, `${Math.random()}.json`)));
+    expect(room.hasHistory()).toBe(false);
+    expect(() => room.historyReadTopic('a1b2c3d4')).toThrow(/not enabled/);
+    const session = { id: 1, key: 'webui#main#a1b2c3d4', title: 'Job 3', agent: 'cc', platform: 'webui', lastAt: at, messages: 1 };
+    const asked: unknown[] = [];
+    room.useHistoryPanel({
+      list: () => ({ enabled: true, sessions: [] }),
+      search: () => ({ hits: [] }),
+      read: () => ({ session, messages: [] }),
+      readTopic: (ref) => {
+        asked.push([ref.platform, ref.channel, ref.thread]);
+        return ref.thread === 'a1b2c3d4' ? { session, messages: [row(1, 'user', 'hi')] } : undefined;
+      },
+    });
+    expect(room.hasHistory()).toBe(true);
+    expect(room.historyReadTopic('a1b2c3d4')).toMatchObject({ session, messages: [{ id: 'h1', own: true }] });
+    expect(room.historyReadTopic('ffffffff')).toBeUndefined();
+    expect(asked).toEqual([['webui', 'main', 'a1b2c3d4'], ['webui', 'main', 'ffffffff']]);
   });
 });
 
