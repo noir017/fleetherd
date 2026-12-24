@@ -1,6 +1,6 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { stepKey, type SpentStep } from './iterate-usage.js';
+import { badKey, lastedText, stepKey, whole, type SpentStep } from './iterate-tally.js';
 import { formatInZone } from './schedule.js';
 
 /**
@@ -64,13 +64,18 @@ export function withAdded(asked: Pick<AskedJob, 'added' | 'addedMore'>, text: st
   return { added: [...(asked.added ?? []), text.slice(0, WHOLE_CHARS)], ...(more ? { addedMore: more } : {}) };
 }
 
+/** A step without what was said of it. */
+export type BriefStep = Omit<JobStep, 'why' | 'whyMore'>;
+
+export const briefSteps = (steps: readonly JobStep[]): BriefStep[] => steps.map(({ why: _why, whyMore: _whyMore, ...step }) => step);
+
 /** A record without what makes it long. */
 export function briefOf<T extends Told>(rec: T): T {
   const { asked: _asked, noteMore: _more, ...rest } = rec;
   return {
     ...rest,
     ...(rec.note !== undefined ? { note: clip(rec.note, NOTE_CHARS) } : {}),
-    ...(rec.steps ? { steps: rec.steps.map(({ why: _why, whyMore: _whyMore, ...step }) => step) } : {}),
+    ...(rec.steps ? { steps: briefSteps(rec.steps) } : {}),
   } as T;
 }
 
@@ -96,35 +101,27 @@ const saidOf = ({ why, whyMore }: Pick<JobStep, 'why' | 'whyMore'> = {}): Pick<J
 
 type Say = (key: IterateMessageKey, params?: Record<string, string | number>) => string;
 
-const MINUTE = 60_000;
-
-/** `12 min`, `1 h 12 min`. */
-export function minutesText(min: number, t: Say): string {
-  return min < 60 ? t('job.minutes', { m: min }) : t('job.hours', { h: Math.floor(min / 60), m: min % 60 });
-}
-
 function spanText(s: JobStep, tz: string, t: Say): string {
   const from = s.at === undefined ? undefined : formatInZone(s.at, tz);
   const to = s.end === undefined ? undefined : formatInZone(s.end, tz);
   if (from === undefined) return to === undefined ? '' : t('record.until', { at: to });
   if (to === undefined) return t('record.since', { at: from });
-  const ms = s.end! - s.at!;
-  const time = ms < MINUTE ? t('record.seconds', { s: Math.max(0, Math.min(59, Math.round(ms / 1_000))) }) : minutesText(Math.round(ms / MINUTE), t);
   const day = from.slice(0, 'YYYY-MM-DD '.length);
-  return t('record.span', { from, to: to.startsWith(day) ? to.slice(day.length) : to, time });
+  return t('record.span', { from, to: to.startsWith(day) ? to.slice(day.length) : to, time: lastedText(s.end! - s.at!, t) });
 }
 
 /** A text and, where it was cut, how much is missing. */
 export function withMore(text: string, more: number | undefined, t: Say): string {
-  return more ? `${text}\n${t('record.cut', { n: more.toLocaleString('en-US') })}` : text;
+  return more ? `${text}\n${t('record.cut', { n: whole(more) })}` : text;
 }
 
 function stepText(steps: readonly JobStep[], i: number, said: boolean, o: { branch: string; tz: string }, t: Say): string {
   const s = steps[i]!;
   const what = `${t(stepKey(steps, i))}${spanText(s, o.tz, t)}`;
   const why = said && s.why ? `\n${withMore(s.why, s.whyMore, t).replace(/^(?=.)/gm, '  ')}` : '';
-  if (s.bad) {
-    const bad = t(s.what === 'merge' && s.bad === 'moved' ? 'record.mergeMoved' : `job.bad.${s.bad}`, { main: o.branch, why: '' }).trim();
+  const wrong = badKey(s);
+  if (wrong) {
+    const bad = t(wrong, { main: o.branch, why: '' }).trim();
     return t('job.bad', { what, why: why ? bad : bad.replace(/[:：]$/, '') }) + why;
   }
   // Only the wait can still be going on in a record, and it neither goes well nor badly.

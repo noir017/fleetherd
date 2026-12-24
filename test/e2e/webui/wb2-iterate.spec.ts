@@ -206,6 +206,10 @@ test.describe('Iterations', () => {
       await page.locator(`.it-editor [data-tab-id="${tab}"]`).click();
       await expect(page.locator('.it-editor .fh-tab-btn[aria-selected="true"]')).toHaveAttribute('data-tab-id', tab);
       await fits(tab);
+      if (tab !== 'records') continue;
+      await page.locator('[data-it-rec="6"] .it-rec-head').click();
+      await expect(page.locator('[data-it-rec="6"] .it-course')).toContainText('退回');
+      await fits('a record');
     }
     await page.locator('#it-abc123-worker').click();
     await expect(page.locator('[data-role="worker"] .agent-card')).toHaveCount(3);
@@ -271,6 +275,47 @@ test.describe('The topics of its jobs', () => {
     await read.locator('[data-action-id="back"]').click();
     await expect(strip(page).locator('.it-job')).toHaveText('Job 9 Say why a run was skipped');
   });
+});
+
+test.describe('What its jobs took', () => {
+  withItsPage();
+  const record = (page: Page, n: number) => page.locator(`[data-it-rec="${n}"]`);
+  const records = async (page: Page, phone: boolean): Promise<void> => {
+    await open(page, web.topics.main, phone);
+    await page.locator('.wb-topic-iterate .it-wait').click();
+    await expect(page.locator('.it-item[data-it-item="8"] .it-took')).toHaveText(/^took 30 min · agents 3 · turns 3 · tokens 15,000 · cost 1\.0000 USD\s+waited for you 3\d min$/);
+    await page.locator('.it-editor [data-tab-id="records"]').click();
+    await expect(page.locator('[data-it-total]')).toContainText('agents 2 · turns 2 · tokens 304,000 · cost 4.0000 USD');
+  };
+
+  for (const phone of [false, true]) {
+    test(`stays open where it is being read while more are done${phone ? ', on a phone too' : ''}`, async ({ page }) => {
+      const [from, to] = phone ? [101, 145] : [20, 64];
+      web.change({ records: { from, to }, row: { round: from } });
+      await records(page, phone);
+      await expect(record(page, to)).toBeVisible();
+      await page.locator('.it-older').click();
+      await expect(record(page, from)).toHaveCount(1);
+      const read = record(page, from + 3);
+      await read.locator('.it-rec-head').click();
+      const why = read.locator('.it-why').first();
+      await expect(why).toContainText('That is all.');
+      await expect(read.locator('.it-took').first()).toHaveText(/^took 30 min · agents 5 · turns 5 · tokens 271,000 · cost 3\.3500 USD\s*$/);
+      await why.scrollIntoViewIfNeeded();
+      await why.evaluate((el) => (el.scrollTop = 200));
+      const seen = () => read.evaluate((el) => ({ top: Math.round(el.getBoundingClientRect().top), inner: el.querySelector('.it-why')!.scrollTop, count: document.querySelectorAll('[data-it-rec]').length }));
+      const was = await seen();
+      expect(was.inner).toBe(200);
+
+      web.change({ records: { from: to + 1, to: to + 3 }, row: { round: to } });
+      await expect(record(page, to + 3)).toHaveCount(1);
+      const now = await seen();
+      expect(now).toEqual({ top: expect.any(Number), inner: 200, count: was.count + 3 });
+      expect(Math.abs(now.top - was.top)).toBeLessThanOrEqual(1);
+      // Nothing in it is wider than what it scrolls in.
+      expect(await page.locator('.it-editor .fh-schedule-editor-body').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    });
+  }
 });
 
 test.describe('The form of an iteration', () => {

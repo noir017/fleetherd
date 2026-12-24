@@ -1,4 +1,4 @@
-import type { IterateAsk, IterateRecord, Role } from '../../../../../core/iterate.js';
+import type { IterateAsk, Role } from '../../../../../core/iterate.js';
 import type { FilesPanelExpect, IteratePanelDetail, IteratePanelForm, IteratePanelOp, IteratePanelPage, IteratePanelRow } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
@@ -30,6 +30,7 @@ import {
 } from './form.js';
 import { type PageActions, type PageDraft, renderDirection, renderRecords, renderStatusPage } from './pages.js';
 import { ProjectDirs } from './project-dirs.js';
+import { RecordList } from './record-list.js';
 import { refusalId, renderResults, type ResultsActions } from './results.js';
 import type { IterateStore } from './store.js';
 import type { JobTalks } from './talks.js';
@@ -100,9 +101,7 @@ class IterateEditor implements IterateEditorController {
   private _refusing: { n: number; reason: string } | null = null;
   /** The job to bring into view once it is drawn. */
   private _goal: number | undefined;
-  private _records: IterateRecord[] | null = null;
-  private _more = false;
-  private _loadingRecords = false;
+  private _records: RecordList | null = null;
 
   private _form: IteratePanelForm | null = null;
   private _values: IterateFormValues | null = null;
@@ -196,6 +195,7 @@ class IterateEditor implements IterateEditorController {
   dispose(): void {
     this._disposed = true;
     this._seq++;
+    this._records?.dispose();
     this._subs.dispose();
     render(nothing, this.element);
     this.element.remove();
@@ -223,6 +223,7 @@ class IterateEditor implements IterateEditorController {
     this._tab = 'results';
     this._direction = { ...NO_DRAFT, base: 0 };
     this._status = { ...NO_DRAFT, base: {} };
+    this._records?.dispose();
     this._records = null;
     this._values = this._valuesRead = null;
     this._formDirty = false;
@@ -296,23 +297,20 @@ class IterateEditor implements IterateEditorController {
 
   /** What the tab shown needs besides the detail. */
   private _enter(): void {
-    if (this._tab === 'records') void this._loadRecords();
+    if (this._tab === 'records') this._loadRecords();
     if (this._tab === 'settings' && !this._form) void this._loadForm();
   }
 
-  private async _loadRecords(older = false): Promise<void> {
-    if (this._loadingRecords) return;
-    const id = this._id;
-    this._loadingRecords = true;
-    const held = older ? (this._records ?? []) : [];
-    const result = await this._store.records(id, held[held.length - 1]?.key);
-    this._loadingRecords = false;
-    if (this._disposed || id !== this._id) return;
-    if (result.ok) {
-      this._records = [...held, ...result.records];
-      this._more = result.more;
-    } else this._notice = { tone: 'err', message: result.error };
-    this._paint();
+  private _loadRecords(): void {
+    this._records ??= new RecordList(
+      this._store,
+      this._id,
+      () => this._paint(),
+      (message) => {
+        this._notice = { tone: 'err', message };
+      },
+    );
+    this._records.refresh();
   }
 
   // ── What the person does ──
@@ -651,7 +649,7 @@ class IterateEditor implements IterateEditorController {
       case 'status':
         return renderStatusPage(detail, this._status, this._pageActions('status'), now);
       case 'records':
-        return renderRecords({ ctx, detail, now, evidence, talks: this._talks, records: this._records, more: this._more, loading: this._loadingRecords, loadMore: () => void this._loadRecords(true) });
+        return this._records ? renderRecords({ ctx, detail, now, evidence, talks: this._talks, records: this._records }) : html`${nothing}`;
       case 'settings':
         return this._settingsTab(detail);
       default: {
@@ -746,6 +744,7 @@ class IterateEditor implements IterateEditorController {
     if (!this._id) this._api?.setTitle(tr('iter.new'));
     const body = !this._id ? this._newForm() : detail ? this._tabBody(detail) : html`<div class="it-none">${this._notice ? nothing : tr('common.loading')}</div>`;
     const wide = this._id !== '' && (this._tab === 'direction' || this._tab === 'status');
+    const stay = this._id !== '' && this._tab === 'records' ? this._place() : undefined;
     render(
       html`${this._id
           ? detail
@@ -753,11 +752,27 @@ class IterateEditor implements IterateEditorController {
             : nothing
           : html`<div class="fh-schedule-editor-head"><span class="fh-schedule-editor-title">${tr('iter.new')}</span></div>`}
         ${this._noticeBar()}
-        <div class="fh-schedule-editor-body">
+        <div class=${`fh-schedule-editor-body${this._tab === 'records' ? ' is-steady' : ''}`}>
           <div class=${`fh-pcol it-col${wide ? ' is-page' : ''}`}>${detail ? this._paused(detail.row) : nothing}${body}</div>
         </div>`,
       this.element,
     );
+    stay?.();
+  }
+
+  /** The record at the top of what is on screen, and the way to put it back there: new ones come in above it. */
+  private _place(): (() => void) | undefined {
+    const body = this.element.querySelector<HTMLElement>('.fh-schedule-editor-body');
+    if (!body || body.scrollTop <= 0) return undefined;
+    const edge = body.getBoundingClientRect().top;
+    const top = (el: Element): number => el.getBoundingClientRect().top;
+    const read = [...body.querySelectorAll('[data-it-rec]')].find((el) => el.getBoundingClientRect().bottom > edge);
+    if (!read) return undefined;
+    const was = top(read);
+    return () => {
+      const moved = read.isConnected ? top(read) - was : 0;
+      if (moved) body.scrollTop += moved;
+    };
   }
 }
 

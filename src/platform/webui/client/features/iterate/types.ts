@@ -53,6 +53,10 @@ export interface IterateRecordsResponse {
   readonly records: IterateRecord[];
   readonly more: boolean;
 }
+export interface IterateRecordResponse {
+  readonly ok: true;
+  readonly record: IterateRecord;
+}
 
 export type Done<T> = ({ readonly ok: true } & T) | IteratePanelError;
 export type DetailResult = Done<{ readonly detail: IteratePanelDetail }>;

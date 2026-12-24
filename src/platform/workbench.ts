@@ -13,6 +13,8 @@ import type {
   ShelfState,
   WaitWhy,
 } from '../core/iterate.js';
+import type { BriefStep } from '../core/iterate-record.js';
+import type { Tally, TotalSpent } from '../core/iterate-tally.js';
 import type {
   AgentCatalog,
   AgentCatalogGroup,
@@ -898,6 +900,9 @@ export interface IteratePanelItem {
   doneAt: number;
   /** Absent for a job from before each had topics of its own. */
   topics?: JobTopics;
+  /** What it took, in numbers: what was said of a step is in its record. */
+  picked?: Tally;
+  steps?: BriefStep[];
 }
 
 export interface IteratePanelDetail {
@@ -910,6 +915,8 @@ export interface IteratePanelDetail {
   shelf: IteratePanelItem[];
   asks: IterateAsk[];
   recent: IterateRecord[];
+  /** Absent until a turn was counted, for one from before that was done. */
+  spent?: TotalSpent;
   createdAt: number;
 }
 

@@ -44,7 +44,8 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `channel-list.ts` | `fleetherd channels` as data: the places a turn has run, in the qualified id form, roots first then recent topics |
 | `schedule.ts` | Scheduled tasks as data: building one from `schedule add`, changing one with `schedule edit`, when it runs next, catch-up and expiry, every sentence about one |
 | `iterate-record.ts` | What stays on record of a job: what was asked, each step with its times and reasons, the short form the state keeps, and the steps as text |
-| `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, tallies that add up, and both as text |
+| `iterate-tally.ts` | What an iteration, a job or a step comes to: tallies that add up, how long a job took, and the words for both, for the gateway's texts and the page alike |
+| `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, and the tallies as the gateway's text |
 | `token-count.ts` | Adding up tokens |
 | `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, what an agent hands in, every message and rule of the loop |
 | `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |
@@ -301,6 +302,11 @@ The facts are the few that are not in the state: who is busy, whether the machin
   restart does not count it again. One the loop cleared itself began with nothing (`fresh`), also when the gateway
   was killed in its first turn. Any other that was not seen from its start only gives a point to measure from, and
   what is missing for that or any other reason is said (`tokensShort`, `costShort`), never guessed.
+- **What a job took is worked out in one place** (`iterate-tally.ts`): the sums, the `-` where nobody reported, the
+  "at least" where something is missing, and the time from the start of the work to the end of its last check
+  without the wait for the person. `iterate records` and the page both say it from there, each with words of its own
+  (`SayTook`), so the two cannot differ. The page is why it takes nothing from `i18n/`: every message of the loop
+  would be in the page's script.
 - **A turn may be told of after its job is over**, from the turn that was stopped for that. The record is then
   written again under its key. A job without `picked` is from before anything was counted.
 - **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its

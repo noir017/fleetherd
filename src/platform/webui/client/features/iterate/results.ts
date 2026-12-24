@@ -7,7 +7,9 @@ import { schedAgo } from '../topics/age.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { isWaiting } from './actions.js';
 import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
+import { askedRows } from './job-record.js';
 import { type JobTalks, renderTalks } from './talks.js';
+import { renderTook } from './took.js';
 import { iterateFor, iterateState } from './words.js';
 
 /** What the person has done on the results tab and not sent yet. */
@@ -106,11 +108,6 @@ const STATE = {
   rework: { label: 'iter.state.rework', cls: 'fh-pill--neutral' },
 } as const satisfies Record<Exclude<IteratePanelItem['state'], 'waiting'>, { label: MessageKey; cls: string }>;
 
-function detailRow(label: MessageKey, value: string): TemplateResult {
-  return html`<div class="it-dt">${tr(label)}</div>
-    <div class="it-dd">${value}</div>`;
-}
-
 /** Two iterations' pages can be open side by side, and a label finds its field by id. */
 export const refusalId = (iteration: string, n: number): string => `it-${iteration}-why-${n}`;
 
@@ -140,8 +137,7 @@ function renderNotes(item: IteratePanelItem): TemplateResult {
 
 function renderDetails(item: IteratePanelItem): TemplateResult {
   return html`<div class="it-details">
-    ${detailRow('iterate.f.what', item.what)}${detailRow('iterate.f.evidence', item.evidence)}${detailRow('iterate.f.done', item.done)}
-    ${detailRow('iterate.f.verify', item.verify)}
+    ${askedRows(item)}
     <div class="it-dt">${tr('iterate.f.changed')}</div>
     <div class="it-dd it-files">${item.changed.map((f) => html`<code>${f}</code>`)}<span class="it-commit">${tr('iterate.commit', { sha: item.commit.slice(0, 9) })}</span></div>
   </div>`;
@@ -175,6 +171,7 @@ function renderItem(view: ResultsView, item: IteratePanelItem): TemplateResult {
       </button>
     </div>
     <div class="it-item-body">
+      ${renderTook(item, { now, waits })}
       <p class="it-reason">${item.reason}</p>
       <div class="it-foot">
         ${renderEvidence(ctx, detail.row.id, item.files, state, open ? undefined : () => actions.open(item.n))}${renderTalks(view.talks, item.topics, item)}

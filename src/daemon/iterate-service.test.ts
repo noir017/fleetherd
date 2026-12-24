@@ -1009,6 +1009,30 @@ describe('what the agents use', () => {
     ]);
   }, LONG);
 
+  it('goes to the page as numbers: of the iteration, and of each finished job by step, without what was said of one', async () => {
+    const w = await World.started((n) => ({ [`src/${n}.ts`]: `${w.sent.length}\n` }));
+    w.acts.reviewer = async () => {
+      w.evidence();
+      await w.handIn('reviewer', ['verdict', w.it.item!.checks === 1 ? 'redo' : 'pass'], w.it.item!.checks === 1 ? 'the button is cut off' : 'it reads well');
+    };
+    reporting(w);
+    await w.until(() => w.it.shelf.length === 1, 'the first job done');
+    const detail = (await w.panel.detail(w.id))!;
+    expect(detail.spent).toEqual(w.it.spent);
+    expect(detail.spent!.roles.worker).toMatchObject({ turns: 2, agents: 2, tokens: { total: 2000 } });
+    const [item] = detail.shelf;
+    expect(item!.picked).toEqual(w.it.shelf[0]!.picked);
+    expect(item!.steps!.map((s) => [s.what, s.bad, s.spent?.tokens?.total, typeof s.at])).toEqual([
+      ['work', undefined, 1000, 'number'],
+      ['check', 'redo', 10, 'number'],
+      ['work', undefined, 1000, 'number'],
+      ['check', undefined, 10, 'number'],
+      ['merge', undefined, undefined, 'number'],
+      ['wait', undefined, undefined, 'number'],
+    ]);
+    expect(JSON.stringify([item!.steps, detail.recent])).not.toMatch(/cut off|reads well/);
+  }, LONG);
+
   it('is written down as it comes in, also from a turn that was stopped with its job, and is not counted again after a restart', async () => {
     const w = await World.started(CODE);
     reporting(w);

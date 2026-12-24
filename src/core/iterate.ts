@@ -2,6 +2,7 @@ import type { ConversationAddress, QuotaPool, TurnUsage } from '../types.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { briefOf, clip, kept, NOTE_CHARS, stepsText, withAdded, withMore, type AskedJob, type JobStep } from './iterate-record.js';
+import { noteOf } from './iterate-tally.js';
 import { addUp, jobUsageText, meterTurn, NO_TURNS, type JobSpent, type MeteredSession, type Tally, type TotalSpent } from './iterate-usage.js';
 import { namedIn } from './named-docs.js';
 import { projectPath } from './project-path.js';
@@ -2291,8 +2292,8 @@ export function recordText(r: IterateRecord, o: { branch: string; locale: Locale
  * of one that passed it. Nothing where the last step went wrong for that very reason, which stands there.
  */
 function reasonOf(r: IterateRecord, given = ''): { reason: string; from?: JobStep } {
+  if (r.note !== undefined) return { reason: noteOf(r) };
   const last = r.steps?.filter((s) => s.why).at(-1);
-  if (r.note !== undefined) return { reason: last?.bad && last.why === r.note ? '' : r.note };
   const passed = r.outcome === 'landed' || r.outcome === 'waiting';
   return passed && last?.why && !last.bad ? { reason: last.why, from: last } : { reason: given };
 }

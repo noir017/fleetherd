@@ -149,10 +149,47 @@
 .it-diff>div{white-space:pre-wrap;overflow-wrap:anywhere}
 
 .it-records{gap:0}
+/* `_place` in editor.ts keeps the reader's place there, in every browser. */
+.is-steady{overflow-anchor:none}
 .it-rec{display:flex;flex-direction:column;gap:7px;padding:11px 0;border-bottom:1px solid var(--fh-line)}
-.it-rec-head{display:flex;align-items:baseline;gap:10px}
+.it-rec-head{display:flex;align-items:baseline;gap:10px;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left}
+button.it-rec-head{cursor:pointer}
+@media (hover:hover){button.it-rec-head:hover .it-rec-title{color:var(--fh-link)}}
+button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offset:3px;border-radius:2px}
+.it-rec-head>.ic{flex:none;align-self:center;width:14px;height:14px;color:var(--fh-fg-dim);transition:transform .15s}
+.it-rec.is-open .it-rec-head>.ic{transform:rotate(180deg)}
 .it-rec-title{flex:1;min-width:0;color:var(--fh-fg-hi);overflow-wrap:anywhere}
 .it-rec .it-reason{color:var(--fh-fg-dim)}
+.it-rec:not(.is-open) .it-reason{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+
+/* What a job took, on one line that is broken only between two numbers. */
+.it-took{color:var(--fh-fg-dim);font-size:var(--fh-fs-xs);line-height:1.6;font-variant-numeric:tabular-nums}
+.it-took>span{display:inline-block}
+.it-took>.it-waited{margin-left:10px}
+.it-took>.it-waited.is-on{color:var(--fh-warn)}
+.it-took>.it-cost-note{display:inline}
+.it-total{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;padding:10px 14px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
+.it-total .it-took{flex:1 0 100%;font-size:var(--fh-fs-sm);color:var(--fh-fg)}
+.it-since-day,.it-took>.it-cost-note{color:var(--fh-fg-dim);font-size:var(--fh-fs-xs)}
+
+/* One record whole (job-record.ts), wherever it is shown. */
+.it-whole{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 14px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
+.it-whole .it-details{padding-top:0;border-top:0}
+.it-whole>*+.it-h{margin-top:4px}
+.it-added{display:flex;flex-direction:column;gap:4px}
+.it-course{display:flex;flex-direction:column;margin:0;padding:0;list-style:none}
+.it-course>li{position:relative;display:flex;flex-direction:column;gap:3px;padding:0 0 12px 18px}
+.it-course>li::before{content:"";position:absolute;left:0;top:6px;width:9px;height:9px;border-radius:50%;background:var(--fh-idle)}
+.it-course>li:not(:last-child)::after{content:"";position:absolute;left:4px;top:19px;bottom:-2px;width:1px;background:var(--fh-input-line)}
+.it-course>li:last-child{padding-bottom:0}
+.it-course>.is-ok::before{background:var(--fh-ok)}
+.it-course>.is-bad::before{background:var(--fh-err)}
+.it-course>.is-wait::before{background:var(--fh-warn)}
+.it-step-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:var(--fh-fs-sm);color:var(--fh-fg)}
+.it-step-head>b{font-weight:600;color:var(--fh-fg-hi)}
+.it-step-bad{color:var(--fh-err)}
+.it-step-time{color:var(--fh-fg-dim);font-variant-numeric:tabular-nums}
+.it-why{max-height:22em;overflow:auto;margin-top:3px;padding:7px 10px;border-radius:var(--fh-radius-ctrl);background:var(--fh-bg-code);color:var(--fh-fg);font-size:var(--fh-fs-sm);line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
 .it-out{flex:none;padding:0 7px;border-radius:3px;background:var(--fh-btn2);color:var(--fh-fg);font-size:var(--fh-fs-xs);line-height:1.7;white-space:nowrap}
 .it-out.is-ok{background:var(--fh-ok-bg);color:var(--fh-ok)}
 .it-out.is-wait{background:var(--warn-tint-2);color:var(--fh-warn)}
@@ -222,6 +259,10 @@
   .it-savebar{position:sticky;bottom:0;padding:8px 0;background:var(--fh-bg)}
   .it-savebar .fh-btn{height:44px;min-width:96px;border-radius:10px;font-size:var(--fh-fs-body)}
   .it-rec-head{flex-wrap:wrap;gap:4px 10px}
+  button.it-rec-head{min-height:44px}
+  .it-took>.it-waited{display:block;margin-left:0}
+  .it-whole{padding:12px}
+  .it-why{max-height:50vh}
   .it-rec-title{flex:1 1 100%;order:3}
   .it-rec-head .it-item-age{margin-left:auto}
   .it-pair{grid-template-columns:minmax(0,1fr)}

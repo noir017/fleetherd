@@ -18,6 +18,12 @@ All notable changes to this project are documented here. The format is based on
   about, nor why it had been sent back. It now has the four parts of the job and what you told its worker word for
   word, each piece of work, check and merge from when to when, the one it was called off in included, every reason
   whole, and how long the job waited for you. Records of older versions are shown as before, without these.
+- **The iteration's page shows both.** Every job under **Records**, and every one that waits for you under **Results**,
+  has a line with how long it took, how many agents and turns, tokens and cost, and by itself how long it has waited
+  for you. Tap a job under **Records** for all of its record: what was asked, each step from when to when and what it
+  used, and every reason it was sent back for. Above them is what the whole iteration took, and since when that is
+  counted. Until now all of this was only to be had from `fleetherd iterate records`. What you have open, the older
+  jobs you went back to and your place on the page stay as they are while the iteration goes on.
 
 ### Fixed
 

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { tIterate } from '../../core/i18n/iterate.js';
 import { enExtras } from './client/i18n/en-extras.js';
 import { en } from './client/i18n/en.js';
 import { NO_ASSETS, servePage as serveShell } from './page.js';
@@ -262,6 +263,12 @@ describe('webui page', () => {
     const pageKeys = [...pageSource.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)].map((m) => m[1]!);
     expect(pageKeys.length).toBeGreaterThan(0);
     expect(pageKeys.filter((key) => !(key in en))).toEqual([]);
+  });
+
+  it('takes the sums of an iteration from core/ without the messages of the loop', () => {
+    // core/iterate-tally.ts is in both; one import too many there, and the agents' texts come along.
+    expect(CLIENT.extras.text).toContain('used.atLeast');
+    for (const words of [tIterate('en', 'main.intro'), tIterate('zh-CN', 'worker.redo')]) expect(CLIENT.extras.text).not.toContain(words.slice(0, 20));
   });
 
   it('sends a nonce, without which its own retry would double-post', () => {

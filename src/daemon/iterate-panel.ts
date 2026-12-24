@@ -4,7 +4,7 @@ import path from 'node:path';
 import { agentCatalog, agentGroups } from '../core/agent-menu.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
-import { briefOf } from '../core/iterate-record.js';
+import { briefOf, briefSteps } from '../core/iterate-record.js';
 import {
   DEFAULT_ITERATE_SETTINGS,
   ITERATE,
@@ -163,6 +163,8 @@ function itemOf(i: IterateItem): IteratePanelItem {
     ...(i.oldFailures ? { oldFailures: i.oldFailures } : {}),
     doneAt: i.doneAt ?? i.startedAt,
     ...(topics.worker || topics.reviewer ? { topics } : {}),
+    ...(i.picked ? { picked: i.picked } : {}),
+    ...(i.steps ? { steps: briefSteps(i.steps) } : {}),
   };
 }
 
@@ -180,6 +182,7 @@ async function detailOf(service: IterateService, it: Iteration): Promise<Iterate
     shelf: it.shelf.map(itemOf),
     asks: it.asks,
     recent: it.recent,
+    ...(it.spent ? { spent: it.spent } : {}),
     createdAt: it.createdAt,
   };
 }

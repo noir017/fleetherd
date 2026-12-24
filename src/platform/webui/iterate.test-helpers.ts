@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { briefOf } from '../../core/iterate-record.js';
 import { DEFAULT_ITERATE_SETTINGS, type IterateRecord, type Role } from '../../core/iterate.js';
 import type {
   IteratePanel,
@@ -291,7 +292,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     records(id, before) {
       const list = older.get(id) ?? [];
       const from = before === undefined ? 0 : list.findIndex((r) => r.key === before) + 1;
-      return { records: list.slice(from, from + RECORDS_PAGE), more: list.length > from + RECORDS_PAGE };
+      return { records: list.slice(from, from + RECORDS_PAGE).map(briefOf), more: list.length > from + RECORDS_PAGE };
     },
     record: (id, key) => older.get(id)?.find((r) => r.key === key),
     async evidence(id, file) {

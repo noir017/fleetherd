@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakeIteratePanel, sampleItem, sampleIteration } from '../../../iterate.test-helpers.js';
+import type { IterateRecord } from '../../../../../core/iterate.js';
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew, IteratePanelOp } from '../../../../workbench.js';
 import type { FilesPanelExpect } from '../../../../workbench.js';
 import { Emitter } from '../../base/event.js';
@@ -48,6 +49,10 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
       }
       case '/api/iterate/records':
         return { ok: true, ...panel.records(id, url.searchParams.get('before') ?? undefined) };
+      case '/api/iterate/record': {
+        const record = panel.record(id, url.searchParams.get('key') ?? '');
+        return record ? { ok: true, record: structuredClone(record) } : answer({ ok: false, error: 'no such record' });
+      }
       case '/api/models':
         return { ok: true, options: [{ value: 'large', name: 'Large' }] };
       default: {
@@ -137,6 +142,8 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
   };
   return {
     panel,
+    /** The paths asked for, in order. */
+    asked: (of: string): string[] => getJson.mock.calls.map(([path]) => path).filter((path) => path.startsWith(of)),
     registry,
     events,
     openEditor,
@@ -1013,6 +1020,210 @@ describe('a page somebody else writes while it is being edited', () => {
     await p.tap('[data-it-act="force"]');
     await p.tap('[data-it-act="start"]');
     expect([direction.there(), r.panel.all.get('abc123')!.row.status]).toEqual(['mine', 'running']);
+  });
+});
+
+describe('what the jobs took', () => {
+  const HOUR = 60 * MIN;
+  const DAY0 = NOW - 5 * HOUR;
+  const tokens = (total: number) => ({ total, input: total, cacheRead: 0, cacheWrite: 0, output: 0 });
+  const spent = (total: number, usd?: number) => ({ turns: 1, agents: 1, tokens: tokens(total), ...(usd !== undefined ? { cost: { USD: usd } } : { costShort: true as const }) });
+  const LONG = `The number is one behind.\n${'Tried again, and it still is. '.repeat(200)}\nThe end of it`;
+  const ASKED = { what: 'Show the queue length\nNext to the title.', evidence: 'Users ask for it.', done: 'The header shows it.', verify: 'Open the page at 390px.' };
+  /** Sent back once, taken after two hours, and merged. */
+  const landed = (over: Partial<IterateRecord> = {}): IterateRecord => ({
+    key: '12',
+    at: DAY0 + 3 * HOUR,
+    outcome: 'landed',
+    title: 'Show the queue length',
+    asked: { ...ASKED, added: ['And in the footer.'] },
+    picked: spent(1_000, 0.1),
+    steps: [
+      { what: 'work', at: DAY0, end: DAY0 + 20 * MIN, spent: spent(200_000, 2) },
+      { what: 'check', at: DAY0 + 21 * MIN, end: DAY0 + 30 * MIN, bad: 'redo', why: LONG, spent: spent(30_000, 0.5) },
+      { what: 'work', at: DAY0 + 30 * MIN, end: DAY0 + 35 * MIN, spent: { ...spent(9_000, 0.25), agents: 0 } },
+      { what: 'check', at: DAY0 + 35 * MIN, end: DAY0 + 45 * MIN, why: 'All of it works.', spent: spent(31_000, 0.5) },
+      { what: 'merge', at: DAY0 + 45 * MIN, end: DAY0 + 46 * MIN },
+      { what: 'wait', at: DAY0 + 46 * MIN, end: DAY0 + 166 * MIN },
+      { what: 'merge', at: DAY0 + 170 * MIN, end: DAY0 + 170 * MIN + 40_000 },
+    ],
+    ...over,
+  });
+  const text = (e: Element | null | undefined): string => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  type Page = Awaited<ReturnType<Rig['page']>>;
+  const row = (p: Page, key: string): HTMLElement => p.$(`[data-it-rec="${key}"]`)!;
+  const line = (p: Page, key: string): string => text(row(p, key).querySelector('.it-took'));
+  const open = (p: Page, key: string): Promise<void> => p.tap(`[data-it-rec="${key}"] .it-rec-head`);
+  const records = async (list: IterateRecord[], over: Parameters<typeof sampleIteration>[0] = {}): Promise<Page> => {
+    await start([sampleIteration(over)]);
+    r.panel.older.set('abc123', list);
+    return r.page({ id: 'abc123', tab: 'records' });
+  };
+  /** The iteration goes on, as every page hears it do. */
+  const moves = async (round: number): Promise<void> => {
+    r.panel.change('abc123', (d) => void (d.row.round = round));
+    r.setTopics([{ id: 't1', title: 'main', iterate: { row: { round } } } as never]);
+    await settle();
+  };
+
+  it('is under the title of each record: from the start of the work to its check, and the wait for the person by itself', async () => {
+    const p = await records([
+      landed(),
+      landed({ key: '11', steps: [{ what: 'work', at: DAY0, end: DAY0 + 5 * MIN, spent: spent(400) }, { what: 'check', at: DAY0 + 5 * MIN, end: DAY0 + 9 * MIN }] }),
+      { key: 'r9', at: DAY0, outcome: 'none', title: 'Read the logs', note: 'Read the logs and found nothing.', picked: spent(700, 0.02) },
+      { key: '8', at: DAY0, outcome: 'landed', title: 'From before', steps: [{ what: 'work' }] },
+      { key: '7', at: DAY0, outcome: 'landed', title: 'Under way when counting began', steps: [{ what: 'work', end: DAY0 }, { what: 'check', at: DAY0, end: DAY0 + 6 * MIN, spent: spent(90, 0.3) }] },
+    ]);
+    expect(line(p, '12')).toBe('took 45 min · agents 4 · turns 5 · tokens 271,000 · cost 3.3500 USD waited for you 2 h 0 min');
+    expect(line(p, '11')).toBe('took 9 min · agents 2 · turns 2 · tokens 1,400 · cost at least 0.1000 USD');
+    expect(line(p, 'r9')).toBe('agents 1 · turns 1 · tokens 700 · cost 0.0200 USD');
+    expect(line(p, '8')).toBe('took - · used -');
+    expect(line(p, '7')).toBe('took at least 6 min · agents at least 1 · turns at least 1 · tokens at least 90 · cost at least 0.3000 USD');
+    setLocale('zh-CN');
+    await settle();
+    expect(line(p, '12')).toBe('用时 45 分钟 · agent 4 个 · 5 轮 · token 271,000 · 费用 3.3500 USD 等你收了 2 小时 0 分钟');
+    expect(line(p, '8')).toBe('用时 - · 用量 -');
+  });
+
+  it('is on each finished job on the results tab too, and tells how long one waits by now', async () => {
+    const { picked, steps } = landed();
+    const waiting = steps!.slice(0, 5).map(({ why: _why, ...s }) => s);
+    await start([
+      sampleIteration({
+        shelf: [
+          sampleItem(12, { picked, steps: [...waiting, { what: 'wait', at: NOW - 90 * MIN }] }),
+          sampleItem(13, { state: 'accepted', picked, steps: [...waiting, { what: 'wait', at: NOW - 90 * MIN, end: NOW - 80 * MIN }, { what: 'merge', at: NOW - 80 * MIN }] }),
+          sampleItem(14),
+        ],
+      }),
+    ]);
+    r.panel.older.set('abc123', [landed({ outcome: 'waiting', steps: [...waiting, { what: 'wait', at: NOW - 90 * MIN }] }), landed({ key: '13', outcome: 'waiting', steps: [...waiting, { what: 'wait', at: NOW - 90 * MIN }] })]);
+    const p = await r.page();
+    const of = (n: number): string => text(p.$(`[data-it-item="${n}"] .it-took`));
+    const took = 'took 45 min · agents 4 · turns 5 · tokens 271,000 · cost 3.3500 USD';
+    expect([of(12), of(13), of(14)]).toEqual([`${took} waited for you 1 h 30 min`, `${took} waited for you 10 min`, 'took - · used -']);
+    // The record of one that was taken is not written again until it is in: the job itself knows better.
+    await p.tap('[data-tab-id="records"]');
+    expect([line(p, '12'), line(p, '13')]).toEqual([of(12), of(13)].map((_, i) => `${took} waited for you ${['1 h 30 min', '10 min'][i]}`));
+  });
+
+  it('has the whole iteration above, since when it is counted, and says once whose numbers the cost is', async () => {
+    const roles = { main: spent(1_000, 1), worker: { ...spent(5_000), turns: 9, agents: 4 }, reviewer: spent(4_000, 2) };
+    const p = await records([landed()], { spent: { since: NOW - 30 * 24 * HOUR, roles, other: spent(9_999, 9) } });
+    const total = (): string => text(p.$('[data-it-total]'));
+    expect(total()).toMatch(/^In all since Oct 1\d agents 6 · turns 11 · tokens 10,000 · cost at least 3\.0000 USD \(as the agents report it; on a subscription, at API prices\)$/);
+    expect(text(p.el).split('as the agents report it')).toHaveLength(2);
+    r.panel.change('abc123', (d) => void (d.spent = { since: NOW, roles: { worker: roles.worker } }));
+    await moves(4);
+    expect(total()).toMatch(/cost -$/);
+    r.panel.change('abc123', (d) => void delete d.spent);
+    await moves(5);
+    expect(total()).toBe('In all used -');
+  });
+
+  it('opens a record on all there is of it, which is asked for only then', async () => {
+    const p = await records([landed(), landed({ key: '11', title: 'Another' })]);
+    expect(r.asked('/api/iterate/record?')).toEqual([]);
+    expect(row(p, '12').querySelector('.it-rec-head')!.getAttribute('aria-expanded')).toBe('false');
+    await open(p, '12');
+    expect(r.asked('/api/iterate/record?')).toEqual(['/api/iterate/record?id=abc123&key=12']);
+    expect(row(p, '12').querySelector('.it-rec-head')!.getAttribute('aria-expanded')).toBe('true');
+    expect(row(p, '11').querySelector('[data-it-whole]')).toBeNull();
+    const whole = row(p, '12').querySelector('[data-it-whole]')!;
+    for (const part of [...Object.values(ASKED), 'And in the footer.']) expect(whole.textContent).toContain(part);
+    const steps = [...whole.querySelectorAll('[data-it-step]')];
+    expect(steps.map((s) => text(s.querySelector('.it-step-head')).replace(/\S+ \d+ \d\d:\d\d|\b\d\d:\d\d/g, '@'))).toEqual([
+      'Pick',
+      'Work @ – @ · 20 min',
+      'Check sent back @ – @ · 9 min',
+      'Rework @ – @ · 5 min',
+      'Check again @ – @ · 10 min',
+      'Merge @ – @ · 1 min',
+      'Waiting for you @ – @ · 2 h 0 min',
+      'Merge @ – @ · 40 s',
+    ]);
+    expect(steps.map((s) => text(s.querySelector('.it-took')))).toEqual([
+      'agents 1 · turns 1 · tokens 1,000 · cost 0.1000 USD',
+      'agents 1 · turns 1 · tokens 200,000 · cost 2.0000 USD',
+      'agents 1 · turns 1 · tokens 30,000 · cost 0.5000 USD',
+      'no new agent · turns 1 · tokens 9,000 · cost 0.2500 USD',
+      'agents 1 · turns 1 · tokens 31,000 · cost 0.5000 USD',
+      '',
+      '',
+      '',
+    ]);
+    // Every word of it, not the beginning.
+    expect(steps[2]!.querySelector('.it-why')!.textContent).toBe(LONG);
+    expect(steps[4]!.querySelector('.it-why')!.textContent).toBe('All of it works.');
+    await open(p, '12');
+    expect(p.$('[data-it-whole]')).toBeNull();
+  });
+
+  it('tells why it ended as it did once: with the step that says it, or below', async () => {
+    const bad = { what: 'check' as const, at: DAY0, end: DAY0 + MIN, bad: 'drop' as const, why: LONG };
+    const p = await records([
+      landed({ key: '12', outcome: 'rejected', note: LONG, steps: [bad] }),
+      landed({ key: '11', outcome: 'refused', note: 'Not what I meant.', steps: [{ ...bad, bad: undefined, why: 'It works.' }] }),
+      { key: 'r3', at: DAY0, outcome: 'none', title: 'Read the logs', note: LONG },
+      { key: '2', at: DAY0, outcome: 'landed', title: 'From long ago' },
+      landed({ key: '1', steps: [{ ...bad, why: 'x'.repeat(50), whyMore: 1_234 }] }),
+    ]);
+    const times = (key: string, words: string): number => row(p, key).textContent!.split(words).length - 1;
+    expect(times('12', 'The end of it')).toBe(0);
+    for (const key of ['12', '11', 'r3', '2', '1']) await open(p, key);
+    expect([times('12', 'The end of it'), times('12', 'The number is one behind.')]).toEqual([1, 1]);
+    expect([times('11', 'Not what I meant.'), times('11', 'It works.')]).toEqual([1, 1]);
+    expect(times('r3', 'The end of it')).toBe(1);
+    expect(text(row(p, '2').querySelector('[data-it-whole]'))).toBe('Nothing more is on record of this one.');
+    expect(text(row(p, '1').querySelector('.it-why'))).toContain('[1,234 more characters were not kept]');
+  });
+
+  it('says so when a record cannot be fetched, and tries again', async () => {
+    const p = await records([landed({ key: '12' })]);
+    const [rec] = r.panel.older.get('abc123')!;
+    const { record } = r.panel;
+    r.panel.record = () => undefined;
+    await open(p, '12');
+    expect(text(p.$('[data-it-whole]'))).toBe('no such record Retry');
+    r.panel.record = record;
+    await p.tap('[data-it-act="retry"]');
+    expect(p.$('[data-it-whole]')!.textContent).toContain(rec!.asked!.what);
+  });
+
+  it('keeps what is open and the pages turned to while the iteration goes on, and brings in what is new', async () => {
+    const many = Array.from({ length: 70 }, (_, i) => landed({ key: String(70 - i), title: `Done ${70 - i}` }));
+    const p = await records([...many]);
+    await p.tap('.it-older');
+    await open(p, '15');
+    await open(p, '70');
+    const keys = (): string[] => p.all('[data-it-rec]').map((e) => e.dataset.itRec!);
+    expect(keys()).toHaveLength(60);
+    const kept = row(p, '15');
+
+    const list = r.panel.older.get('abc123')!;
+    list.unshift(landed({ key: '71', title: 'Done 71' }));
+    await moves(4);
+    expect(keys()).toEqual(Array.from({ length: 61 }, (_, i) => String(71 - i)));
+    expect(row(p, '15')).toBe(kept);
+    expect(p.all('[data-it-whole]')).toHaveLength(2);
+    expect(r.asked('/api/iterate/record?')).toHaveLength(2);
+
+    // One that was written again is at the top of the log, and is read again where it is open.
+    list.unshift({ ...list.splice(list.findIndex((x) => x.key === '15'), 1)[0]!, outcome: 'refused', note: 'Not this one.' });
+    await moves(5);
+    expect(keys().slice(0, 3)).toEqual(['15', '71', '70']);
+    expect(new Set(keys()).size).toBe(61);
+    expect(r.asked('/api/iterate/record?').slice(2)).toEqual(['/api/iterate/record?id=abc123&key=15']);
+    expect(row(p, '15').querySelector('[data-it-whole]')!.textContent).toContain('Not this one.');
+
+    // More came than a page holds: nothing is left out between them and those that were there.
+    for (let n = 72; n < 112; n++) list.unshift(landed({ key: String(n), title: `Done ${n}` }));
+    await moves(6);
+    expect(keys()).toHaveLength(101);
+    expect(keys().slice(0, 42)).toEqual([...Array.from({ length: 40 }, (_, i) => String(111 - i)), '15', '71']);
+    await p.tap('.it-older');
+    expect(keys()).toHaveLength(111);
+    expect(p.$('.it-older')).toBeNull();
   });
 });
 

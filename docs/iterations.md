@@ -158,6 +158,9 @@ whatever decides what gets in: the scripts your checks run, and their configurat
 - **Watch it**, beside that job, opens the topic of the agent at work: read along, or ask the main agent.
   A job under **Results** or **Records** opens the topic it was done in, or its history once that is off
   the list.
+- **What each job took** stands under its title there: the time from the start of the work to the end of the
+  check, agents, turns, tokens and cost, and by itself how long it has waited for you. **Records** begins with
+  the same for the whole iteration. [What it uses](#what-it-uses) says how that is counted.
 - **Once a day** the main topic gets a summary: what waits for you, what went in, what you have not
   answered.
 - **[Notifications](web-ui.md#notifications)** come for two things only: a question for you, and a
@@ -173,7 +176,8 @@ because the files are on the same machine.
 
 ### What stays on record
 
-`fleetherd iterate records <id> 12` still has all of job 12 when it is long over:
+Tap a job under **Records**, or run `fleetherd iterate records <id> 12`. All of job 12 is still there when it is
+long over:
 
 - **What was asked**, word for word: what to do, the evidence, when it is right and how to check it, and
   what you told the worker while it was at it.
@@ -183,15 +187,15 @@ because the files are on the same machine.
 - **How long it waited for you**, from when it was done until you took or declined it.
 - How it ended, its commits, the evidence, and [what it used](#what-it-uses).
 
-A text of more than 20,000 characters is cut, and says how much is missing. The **Records** page has one short
-entry for each. Jobs done with 3.113.0 or before have less, and what
-they do not have is left out.
+A text of more than 20,000 characters is cut, and says how much is missing. Jobs done with 3.113.0 or before have
+less, and what they do not have is left out.
 
 ### What it uses
 
-`fleetherd iterate records <id> 12` also says what job 12 took: tokens, cost, how many agents and how many
-turns, for the whole job, for each of the three agents and for each step. `iterate show <id>` has the same
-for the iteration, and since when it is counted. It is written down at the end of every turn.
+The page says what each job took: tokens, cost, how many agents and how many turns, and for one that is open
+under **Records** the same for each step. Above the records it is for the whole iteration, with the day it is
+counted from. `fleetherd iterate records <id> 12` and `iterate show <id>` say it too, also for each of the
+three agents. It is written down at the end of every turn.
 
 - **The numbers are the agents' own.** Claude reports tokens and a cost, which on a subscription is what
   the API would have charged; Codex reports tokens only; some agents report nothing. `-` stands for what
@@ -202,6 +206,9 @@ for the iteration, and since when it is counted. It is written down at the end o
   same conversation and adds none; a second check starts a new one.
 - **A turn** is an agent being set to work, until it stops. One that failed, was stopped or was only a
   reminder counts too; what you write while it is at work is part of it. A side question (`/btw`) is not counted.
+- **How long a job took** is from the start of the work to the end of its last check, reworks and pauses in
+  between included. What it waited for you is not in it. Had it to go back to the worker after you took it, that is added, without the time
+  in between.
 - **Picking a job counts for that job**, and for the round's own record (`r3`) when nothing was found. Telling
   the main agent how a job came out, its status page and your talk with it count for the iteration alone, as
   the last line of `iterate show`.

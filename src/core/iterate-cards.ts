@@ -1,7 +1,7 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { clip, minutesText } from './iterate-record.js';
-import { stepKey } from './iterate-usage.js';
+import { clip } from './iterate-record.js';
+import { minutesText, stepKey } from './iterate-tally.js';
 import { ITERATE, topicIds, type IterateItem, type Iteration, type JobStep, type JobTopics, type OverJob } from './iterate.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
