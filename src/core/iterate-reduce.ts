@@ -14,7 +14,7 @@ import {
   turnOf,
   waitingItems,
   type EvidenceFile,
-  type HandIn,
+  type TakenHandIn,
   type IterateAsk,
   type IterateEntry,
   type IterateItem,
@@ -85,7 +85,7 @@ export type IterateEvent =
   /** `over`: said in the topic of a job that nobody works on any more. */
   | { type: 'said'; role: Role; text: string; over?: { n?: number } }
   // The agents'.
-  | { type: 'handIn'; hand: HandIn; evidence?: EvidenceFile[] }
+  | { type: 'handIn'; hand: TakenHandIn; evidence?: EvidenceFile[] }
   | {
       type: 'ended';
       role: Role;
@@ -466,7 +466,7 @@ function settle(d: Draft): void {
 
 // ── What is handed in ──
 
-function takeHandIn(d: Draft, hand: HandIn, evidence: EvidenceFile[]): void {
+function takeHandIn(d: Draft, hand: TakenHandIn, evidence: EvidenceFile[]): void {
   const { it, now } = d;
   switch (hand.kind) {
     case 'next':

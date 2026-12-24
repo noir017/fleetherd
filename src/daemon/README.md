@@ -2235,9 +2235,9 @@ text the gateway puts in front of the work tells the model what kind of job this
 the job, and no wording avoids that. A change that adds text to what an agent receives needs to say
 why the harness could not carry it.
 
-#### The eight things the person did not type
+#### The nine things the person did not type
 
-Each was decided with the operator and is kept to the one place it is for. A ninth is the
+Each was decided with the operator and is kept to the one place it is for. A tenth is the
 operator's decision, not yours.
 
 1. **What its sub-agents did** (`delegation.ts`, 2026-11-02), in a `[sub-agent updates]` card, because
@@ -2287,6 +2287,11 @@ operator's decision, not yours.
    `cd` there before every command; it stands outside `reviewer.body`, whose wording was tried out.
    Each goes out through `handTo`, so the topic shows it whole, under a header the agent is not sent.
    No other conversation gets any of it.
+9. **What stands before the first words in an iteration's chat that was cleared** (`core/iterate-pick.ts`
+   `chatMessage`, 2026-12-24; nothing sends it yet): the list of jobs, the direction, what the person said
+   lately and the commands there are, under a one-line `↳ Iteration "<name>" · …` source label. Their own words
+   come last and as they are, under a label of their own. Clearing costs nothing then: what was decided is on
+   the list or on the direction page, and an agent that has just been cleared sees both.
 
 A sub-agent gets the task text it was handed — and, when one is forwarded, that heading and the reply
 under it — and nothing else; how to split a job and use the updates is the `super` skill's

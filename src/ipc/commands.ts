@@ -295,27 +295,30 @@ export const HELP_TOPICS: HelpTopic[] = [
     name: 'iterate',
     summary: 'Iterations: agents that improve one project job by job — what their agents hand in, and how one stands',
     quick: [
-      ["fleetherd iterate next - <<'EOF'", 'main agent: the job of this round, as what: evidence: done: verify:'],
-      ["fleetherd iterate ask - <<'EOF'", 'main agent: something for the person to decide, as question: and options:'],
-      ["fleetherd iterate none - <<'EOF'", 'main agent: nothing worth doing, and where it looked'],
+      ["fleetherd iterate next - <<'EOF'", 'main agent, picking: a job, as what: evidence: done: verify: touches:; next 12 - writes out #12'],
+      ["fleetherd iterate decline 12 - <<'EOF'", 'main agent: #12 is not to be done, and why; without a number, something it looked at'],
+      ["fleetherd iterate ask - <<'EOF'", 'main agent: something for the person to decide, as question: and options:; none - when nothing is worth doing'],
+      ["fleetherd iterate add - <<'EOF'", 'main agent, talking with the person: a job for the list; move 12 before 7 orders it, pause begins nothing new'],
+      ["fleetherd iterate unneeded - <<'EOF'", 'the agent doing the job: nothing needs changing, and why; without a commit'],
       ["fleetherd iterate verdict pass - <<'EOF'", 'the agent checking a job: pass, redo or drop, and the reason'],
-      ["fleetherd iterate page - <<'EOF'", 'main agent: the status page written anew, whole'],
-      ['fleetherd iterate page', 'the status page as it is now; page <id> for another iteration\'s'],
-      ['fleetherd iterate records', 'its latest jobs, a line each; --all for every one, records 12 for all about #12'],
-      ['fleetherd iterate list', 'every iteration: its project, what it is doing, what waits for the person'],
-      ['fleetherd iterate show', 'the iteration this conversation belongs to, whole; show <id> for another'],
+      ["fleetherd iterate page - <<'EOF'", 'main agent: the status page written anew, whole; page shows it, page <id> another iteration\'s'],
+      ['fleetherd iterate jobs', 'what is not over, and what it waits for; jobs 12 is all of #12. records is the same for what is over'],
+      ['fleetherd iterate show', 'the iteration this conversation belongs to, whole; show <id> for another, list for all of them'],
     ],
     notes: [
-      'An iteration has three agents, each in a topic of its own: the main one picks a job and writes it up, a second does it, a third checks it. The gateway starts each turn with a message that says what is due and how to hand it in; that message is enough, and this page only repeats it.',
-      '`next` takes four parts, each starting on a line of its own: `what:` to do, `evidence:` of the problem (something seen, not guessed), `done:` for what it looks like when it is right, `verify:` for how to check it. The agent doing the job is shown the first three; `verify:` goes to the one checking it.',
+      'An iteration has three agents: the main one talks with the person in the main topic and picks jobs in a topic of their own, a second does a job, a third checks it. The gateway starts each turn with a message that says what is due and how to hand it in; that message is enough, and this page only repeats it.',
+      '`next` takes four parts, each starting on a line of its own: `what:` to do, `evidence:` of the problem (something seen, not guessed), `done:` for what it looks like when it is right, `verify:` for how to check it. The agent doing the job is shown the first three; `verify:` goes to the one checking it. A fifth, `touches:`, may be left out: the files and directories it will change, one a line or by commas, from the project\'s root (`src/core/`). Two jobs that change the same place are not done at once. One job a command; for several, run it as often.',
+      '`add` with a sentence puts it on the list to be written out the next time jobs are picked; with the four parts of `next` it is queued as it stands. `decline 12` crosses a job off, with the reason, before it is begun, and only one an agent added: what the person put there only they take away. Without a number its first line says what was looked at and the rest why it is not worth doing, so that nobody looks again.',
+      '`move 12 first`, `last` or `before 7` changes the order jobs are done in. `pause` lets what is under way be finished and begins nothing new; the reason may be left out.',
       '`ask` takes `question:` and, if there are any, `options:`, one a line. `direction:` last, with the whole new page after it, suggests a change to the direction; it takes effect once the person agrees. An answer reaches the main agent at the start of a later round, so pick something else meanwhile.',
       '`none` takes prose: where you looked, and why none of it is worth doing.',
-      '`verdict` is about the commit under check. Put what you saw (a recording, screenshots, command output) into the evidence directory your message names first: a pass with that directory empty is refused. The reason is all the agent fixing it is shown on a redo.',
+      '`verdict` is about the commit under check. Put what you saw (a recording, screenshots, command output) into the evidence directory your message names first: a pass with that directory empty is refused. The reason is all the agent fixing it is shown on a redo. What stands under `Notes:`, one a line, goes on the list by itself as small things to be looked at; `none` is none.',
       '`page` with a text replaces the whole status page, at most 4000 characters; only the main agent writes it. If it was changed since the main agent last saw it, by the person on the web UI say, nothing is saved and the answer holds the page as it is now: work the change in and send it again.',
       '`records` prints one line per job, newest first, the latest 50 unless `--all` is given (which goes well with grep). `records 12` is everything about job #12: what was asked, word for word, how long each step took and every reason it was sent back for, how it ended, its commits, the evidence, what it used. `r3` stands for the third round, where that found nothing to do.',
       'The agents of an iteration leave the id out of `page`, `records` and `show`; any other conversation gives it, as in `records <id> 12`. The agent doing the job is not shown the direction, the status page or the records: what only its check goes by may be on them.',
-      'The agent doing the job hands in by committing with git; there is no command for it. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, verdict pass, page) on the first line in it, the same text under it.',
-      'Only the person sets up, starts, pauses, changes or deletes an iteration, and takes its finished jobs, on the web UI. No command does any of that: say what you would change, and leave it to them.',
+      'The agent doing the job hands in by committing with git; the one command it has is `unneeded`, for when nothing needs changing, and that is refused once there is a commit. One that cannot run commands ends its reply with a code block instead: `iterate next` (or ask, none, decline 12, verdict pass, page) on the first line in it, the same text under it, and a block for each when there are several.',
+      '`jobs` lists what is not over, in the order it is done in, with where each stands; `jobs 12` prints one whole, with what the person wrote. Like the records, it is not shown to the agent doing a job.',
+      'Only the person sets up, starts, goes on with, changes or deletes an iteration, and takes its finished jobs, on the web UI. No command does any of that: say what you would change, and leave it to them.',
     ],
   },
   {
@@ -1269,7 +1272,7 @@ function buildSessions(p: string[], opts: Record<string, unknown>): IpcAction {
 
 /**
  * `iterate …`. Only the shape is checked here: which words there are, whose they are and what the
- * text must hold is core/iterate.ts's to say (parseHandIn, refusalOf), the same for a command and
+ * text must hold is core/iterate-hand-in.ts's to say (parseHandIn, refusalOf), the same for a command and
  * for a block at the end of a reply.
  */
 function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
@@ -1277,17 +1280,9 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
   const args = p.filter((v): v is string => typeof v === 'string');
   const action = pos(args, 0, 'action').toLowerCase();
   if (opts.all && action !== 'records') throw new Error('--all is for `iterate records`');
-  const onStdin = (typed: string): string => `write it on stdin (\`fleetherd iterate ${typed} - <<'EOF'\`) or quote it as the last argument`;
+  const handIn = buildHandIn(action, args.slice(1));
+  if (handIn) return handIn;
   switch (action) {
-    case 'next':
-    case 'ask':
-    case 'none': {
-      const text = args.slice(1).join(' ');
-      if (!text.trim()) throw new Error(`iterate ${action} needs its text: ${onStdin(action)}`);
-      return { kind: 'iterate-hand-in', words: [action], text };
-    }
-    case 'verdict':
-      return buildVerdict(args.slice(1), onStdin('verdict pass'));
     case 'list':
     case 'ls':
       if (args.length > 1) throw new Error('iterate list takes no arguments; `iterate show <id>` is one iteration');
@@ -1299,12 +1294,56 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
       return buildIteratePage(args.slice(1));
     case 'records':
       return buildIterateRecords(args.slice(1), opts.all === true);
+    case 'jobs':
+      return buildIterateJobs(args.slice(1));
     default:
       throw new Error(
-        `unknown iterate action "${action}"; use next <text> | ask <text> | none <text> | verdict pass|redo|drop <text> | page [id | text] | records [id] [n] | list | show [id]. ` +
+        `unknown iterate action "${action}"; use next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> first|last|before <m> | pause [text] | unneeded <text> | verdict pass|redo|drop <text> | page [id | text] | records [id] [n] | jobs [id] [n] | list | show [id]. ` +
           'An iteration is set up, started and changed by the person, on the web UI'
       );
   }
+}
+
+/** What an agent of an iteration hands in, or undefined for another action. */
+function buildHandIn(action: string, args: string[]): IpcAction | undefined {
+  const onStdin = (typed: string): string => `write it on stdin (\`fleetherd iterate ${typed} - <<'EOF'\`) or quote it as the last argument`;
+  const withText = (words: string[], rest: string[]): IpcAction => {
+    const text = rest.join(' ');
+    if (!text.trim()) throw new Error(`iterate ${words.join(' ')} needs its text: ${onStdin(words.join(' '))}`);
+    return { kind: 'iterate-hand-in', words, text };
+  };
+  switch (action) {
+    case 'next':
+    case 'decline': {
+      // A lone word before a whole text stands where the number goes: what it is not is said where that is read.
+      const [first = '', text = ''] = args;
+      const named = JOB_NUMBER.test(first) || (args.length === 2 && ITERATE_WORD.test(first) && /\s/.test(text.trim())) ? [first] : [];
+      return withText([action, ...named], args.slice(named.length));
+    }
+    case 'ask':
+    case 'none':
+    case 'add':
+    case 'unneeded':
+      return withText([action], args);
+    case 'pause':
+      return { kind: 'iterate-hand-in', words: [action], text: args.join(' ') };
+    case 'move':
+      return buildMove(args);
+    case 'verdict':
+      return buildVerdict(args, onStdin('verdict pass'));
+    default:
+      return undefined;
+  }
+}
+
+/** A job's number as it is typed: at most five digits, where an iteration's id has six characters. */
+const JOB_NUMBER = /^#?\d{1,5}$/;
+
+/** Where to is read with the number, in one place for the command and a block. */
+function buildMove(args: string[]): IpcAction {
+  const usage = 'iterate move takes a job\'s number and where to: `move 12 first`, `move 12 last` or `iterate move 12 before 7`';
+  if (args.length < 2 || args.length > 3 || args.some((a) => !a.trim())) throw new Error(usage);
+  return { kind: 'iterate-hand-in', words: ['move', ...args.map((a) => a.slice(0, 40))], text: '' };
 }
 
 function buildVerdict([word = '', ...rest]: string[], how: string): IpcAction {
@@ -1324,6 +1363,16 @@ function buildIteratePage(args: string[]): IpcAction {
     throw new Error('iterate page takes an iteration\'s id, to read its page, or the whole new text of your own: on stdin (`fleetherd iterate page - <<\'EOF\'`) or quoted as one argument');
   }
   return { kind: 'iterate-page', id: first };
+}
+
+function buildIterateJobs(args: string[]): IpcAction {
+  const jobs = args.filter((a) => JOB_NUMBER.test(a));
+  const ids = args.filter((a) => !jobs.includes(a));
+  if (jobs.length > 1 || ids.length > 1 || ids.some((id) => !ITERATE_WORD.test(id))) {
+    throw new Error('iterate jobs takes an iteration\'s id and a job\'s number, either or both: `jobs`, `jobs 12`, `jobs <id> 12`');
+  }
+  const n = Number(jobs[0]?.replace('#', ''));
+  return { kind: 'iterate-jobs', ...(ids[0] ? { id: ids[0] } : {}), ...(n ? { n } : {}) };
 }
 
 /** An id has six characters, one of a job's number is at most five. */
@@ -2049,14 +2098,14 @@ export const REVERSE_COMMANDS: ReverseCommandSpec[] = [
     },
   },
   {
-    usage: 'iterate <action> [arg] [text]',
+    usage: 'iterate <action> [arg] [text] [m]',
     topic: 'iterate',
     channel: false,
     description:
-      'An iteration, the loop that improves one project job by job: next <text> | ask <text> | none <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | list | show [id]',
+      'An iteration, the loop that improves one project job by job: next [n] <text> | ask <text> | none <text> | decline [n] <text> | add <text> | move <n> (first | last | before <m>) | pause [text] | unneeded <text> | verdict (pass | redo | drop) <text> | page [id] | page <text> | records [id] [n] [--all] | jobs [id] [n] | list | show [id]',
     stdin: [
-      { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none', 'page'] },
-      { kind: 'positional', index: 2, label: '<text>', actions: ['verdict'] },
+      { kind: 'positional', index: 1, label: '<text>', actions: ['next', 'ask', 'none', 'decline', 'add', 'pause', 'unneeded', 'page'] },
+      { kind: 'positional', index: 2, label: '<text>', actions: ['next', 'decline', 'verdict'] },
     ],
     options: [{ flags: '--all', description: 'records: every job, not only the latest 50' }],
     build: buildIterate,

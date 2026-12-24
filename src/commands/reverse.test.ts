@@ -455,6 +455,7 @@ describe('iterate page and records', () => {
     const text = 'Status page of "app": 5 of at most 4000 characters\n\n# Now\n- a, b: c';
     expect(renderResult({ kind: 'iterate-page' }, { text })).toEqual({ stdout: text });
     expect(renderResult({ kind: 'iterate-records', job: '12' }, { text })).toEqual({ stdout: text });
+    expect(renderResult({ kind: 'iterate-jobs', n: 12 }, { text })).toEqual({ stdout: text });
     expect(renderResult({ kind: 'iterate-page-write', text: 'x y' }, { text: 'saved' })).toEqual({ stdout: 'saved' });
     expect(renderResult({ kind: 'iterate-page-write', text: 'x y' }, { text, refused: true })).toEqual({ stdout: text, failed: true });
   });

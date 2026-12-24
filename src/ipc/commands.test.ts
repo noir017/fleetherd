@@ -760,11 +760,57 @@ describe('iterate <action> [arg] [text]', () => {
     for (const args of [['page'], ['page', 'a b'], ['records', 'a1b2c3', '12']]) expect(parseIpcRequest({ token: 't', action: iterate(args) }), args.join()).toMatchObject({ ok: true });
   });
 
-  it('offers nothing that sets up, starts, changes, accepts or deletes one (security invariant 6)', () => {
-    for (const word of ['new', 'create', 'start', 'pause', 'resume', 'end', 'edit', 'accept', 'refuse', 'skip', 'delete', 'rm']) {
+  it('names the entry a job, a "no" or a move is about, and sends the rest as it was written', () => {
+    const sent = (args: string[], words: string[], text = ''): void => {
+      const action = iterate(args);
+      expect(action, args.join(' ')).toEqual({ kind: 'iterate-hand-in', words, text });
+      expect(parseIpcRequest({ token: 't', action }), args.join(' ')).toMatchObject({ ok: true });
+    };
+    const job = 'what: fix the search box\nevidence: it drops every fourth key\n';
+    sent(['next', '12', job], ['next', '12'], job);
+    sent(['next', '#12', job], ['next', '#12'], job);
+    sent(['decline', '7', 'it is mended'], ['decline', '7'], 'it is mended');
+    sent(['decline', 'The queue\nit works'], ['decline'], 'The queue\nit works');
+    sent(['add', 'show', 'the length'], ['add'], 'show the length');
+    sent(['unneeded', 'it is mended'], ['unneeded'], 'it is mended');
+    sent(['move', '12', 'before', '7'], ['move', '12', 'before', '7']);
+    sent(['move', '12', 'last'], ['move', '12', 'last']);
+    // Which places there are is said in one place, in the iteration's own words.
+    sent(['move', '12', 'up'], ['move', '12', 'up']);
+    sent(['pause'], ['pause']);
+    sent(['pause', 'until Friday'], ['pause'], 'until Friday');
+    // Meant for a number, and told so where a number is read. Words that were not quoted are the text.
+    sent(['next', 'twelve', job], ['next', 'twelve'], job);
+    sent(['decline', 'seven', 'it is mended'], ['decline', 'seven'], 'it is mended');
+    sent(['decline', 'mended', 'already'], ['decline'], 'mended already');
+    // A number that begins a text of several words is one only where something follows it.
+    sent(['add', '3 more tests'], ['add'], '3 more tests');
+  });
+
+  it('says what those need when it is not there', () => {
+    expect(() => iterate(['next', '12'])).toThrow(/iterate next 12 needs its text: .*iterate next 12 - <<'EOF'/);
+    expect(() => iterate(['decline', '7', ' '])).toThrow(/iterate decline 7 needs its text/);
+    for (const word of ['decline', 'add', 'unneeded']) expect(() => iterate([word]), word).toThrow(new RegExp(`iterate ${word} needs its text`));
+    for (const args of [['move'], ['move', '12'], ['move', '12', ''], ['move', '1', '2', '3', '4']]) expect(() => iterate(args), args.join()).toThrow(/iterate move 12 before 7/);
+  });
+
+  it('shows the jobs that are not over, or one of them, of one\'s own or of another', () => {
+    expect(iterate(['jobs'])).toEqual({ kind: 'iterate-jobs' });
+    expect(iterate(['jobs', '#12'])).toEqual({ kind: 'iterate-jobs', n: 12 });
+    expect(iterate(['jobs', 'a1b2c3'])).toEqual({ kind: 'iterate-jobs', id: 'a1b2c3' });
+    for (const args of [['a1b2c3', '12'], ['12', 'a1b2c3']]) expect(iterate(['jobs', ...args])).toEqual({ kind: 'iterate-jobs', id: 'a1b2c3', n: 12 });
+    for (const args of [['1', '2'], ['a1b2c3', 'd4e5f6'], ['r3', 'a1b2c3'], ['the search box']]) expect(() => iterate(['jobs', ...args]), args.join()).toThrow(/iterate jobs takes .*either or both/);
+    expect(() => iterate(['jobs'], { all: true })).toThrow(/--all is for `iterate records`/);
+    for (const args of [['jobs'], ['jobs', 'a1b2c3', '12']]) expect(parseIpcRequest({ token: 't', action: iterate(args) }), args.join()).toMatchObject({ ok: true });
+    for (const n of [0, 1.5, 100_000]) expect(parseIpcRequest({ token: 't', action: { kind: 'iterate-jobs', n } }), String(n)).toMatchObject({ ok: false });
+  });
+
+  // `pause` is the one the main agent has, decided with the operator on 2026-12-24: it can only stop what the person started.
+  it('offers nothing that sets up, starts, goes on, changes, accepts or deletes one (security invariant 6)', () => {
+    for (const word of ['new', 'create', 'start', 'resume', 'continue', 'go', 'unpause', 'end', 'edit', 'set', 'settings', 'rules', 'accept', 'take', 'merge', 'refuse', 'skip', 'delete', 'rm']) {
       expect(() => iterate([word, 'a1b2c3']), word).toThrow(/unknown iterate action .*by the person, on the web UI/);
     }
-    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'verdict', 'page', 'records', 'list', 'show']);
+    expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'unneeded', 'verdict', 'page', 'records', 'jobs', 'list', 'show']);
   });
 
   it('refuses --channel', () => {

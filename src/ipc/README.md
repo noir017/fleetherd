@@ -167,19 +167,24 @@ conversation library (`history/`), so its `--role`/`--turn`/`--turns`/`--since`/
 the other side: a reviewer the review loop started (`task-new --review-by`) answers with it from its
 own topic, and the daemon refuses it anywhere else.
 
-### `iterate`: a hand-in, one page, and four reads
+### `iterate`: hand-ins, one page, and five reads
 
-`iterate next|ask|none|verdict` is how an iteration's agents hand in (`daemon/iterate-service.ts`). The
+`iterate next|ask|none|decline|add|move|pause|unneeded|verdict` is how an iteration's agents hand in (`daemon/iterate-service.ts`). The
 spec checks the shape only and sends the command's words and the text as they are: what a hand-in must
-hold, and who may give it now, is `core/iterate.ts` (`parseHandIn`, `refusalOf`), because an agent that
+hold, and who may give it now, is `core/iterate-hand-in.ts` (`parseHandIn`, `refusalOf`), because an agent that
 cannot run commands ends its reply with a block holding the same words and text. The messages those
 agents are sent show the command (`core/i18n/iterate.ts`); `commands/reverse-cli.test.ts` parses every
 one of them, so the two cannot drift. Not a native tool: only the agents of an iteration need it, and each is told in the
 message that starts its turn. Not offered to the external entrance.
 
+A number after `next` or `decline` is the entry it is about, and only where a text follows it. `move` has all it
+says in its words, so `words` holds up to four, and `pause` may come without a text. Those of them that have no
+place in the state yet are read, checked for who sends them, and answered that they cannot be used yet
+(`takenNow`): a command never seems to have worked.
+
 `page` with a text is the main agent's status page written anew (`iterate-page-write`), taken from no
 other conversation and for no other iteration: the action names none. Without a text it reads
-(`iterate-page`), as do `records`, `list` and `show`. **A single word after `page` is an id, never a
+(`iterate-page`), as do `records`, `jobs`, `list` and `show`. **A single word after `page` is an id, never a
 page**, or `iterate page <id>`, typed after the pattern of `show <id>`, would leave a main agent with that
 id for its whole memory. What a read or a write answers is written by the daemon
 (`daemon/iterate-page.ts`), in the person's language, and printed as it is. A page that was not saved
@@ -187,11 +192,13 @@ because it had been changed is answered with the page as it is now, so it is a r
 would be one quoted line; `refused` makes the command exit with 1 all the same.
 
 Who may read what is the daemon's (`IterateService.look`). The agent doing the job gets neither page nor
-records, and `show` without the direction and the page: the person may have written there what only its
+records nor the list of jobs, and `show` without the direction and the page: the person may have written there what only its
 check is to go by, and a record says how its job is checked. It keeps that agent from coming across them and is no more than that.
 
-There is no action that sets up, starts, changes, accepts or deletes one, and none may be added
-(AGENTS.md security invariant 6): Start is the person's yes to three agents, given on the page.
+There is no action that sets up, starts, goes on with, changes, accepts or deletes one, and none may be added
+(AGENTS.md security invariant 6): Start is the person's yes to three agents, given on the page. `pause` is the one
+that touches how an iteration stands, for the main agent where the person talks to it: it only stops what they
+started, and there is none that undoes it.
 
 ### The external entrance: the same commands, a third door
 

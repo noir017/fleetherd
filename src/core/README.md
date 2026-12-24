@@ -47,12 +47,15 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-tally.ts` | What an iteration, a job or a step comes to: tallies that add up, how long a job took, and the words for both, for the gateway's texts and the page alike |
 | `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, and the tallies as the gateway's text |
 | `token-count.ts` | Adding up tokens |
-| `iterate.ts` | An iteration as data: the state and what is read of it everywhere, and what an agent hands in |
+| `iterate.ts` | An iteration as data: the state and what is read of it everywhere |
 | `iterate-reduce.ts` | Every event of an iteration and `reduce`, the only writer of its state |
 | `iterate-due.ts` | `stepOf`: the one thing that is due in an iteration, or what it waits for |
 | `iterate-merging.ts` | What of a checked job may land and whether the person is asked: documentation, listed paths, the project's checks, commits that went around the program |
 | `iterate-messages.ts` | Every message the loop sends its agents, its records as text, the results card |
-| `iterate-list.ts` | A job on the list of an iteration: how far it is, where it came from, what it waits for |
+| `iterate-list.ts` | The list of jobs that are not over: the order they are handed out in, what each waits for, which two change the same place, who may do what to it |
+| `iterate-list-text.ts` | That list in words, for `iterate jobs` and for the messages |
+| `iterate-pick.ts` | What the agents are sent once there is a list: the one that picks, a chat that was cleared, the worker, the checker |
+| `iterate-hand-in.ts` | What an agent hands in, read from its command or a block at the end of its reply, and who may hand in what now |
 | `iterate-older.ts` | The state as versions 1 and 2 have it, and `fromOlder`, which makes it into this one's |
 | `iterate-text.ts` | The small pieces those texts are made of, and how a job gets its name |
 | `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |
@@ -297,12 +300,22 @@ of them.
 - **Whether the page was written is recorded when it is written** (`round.paged`), because by the end of the
   turn the file and the state agree. A clearing, a new round and a job's result each ask for it anew. An
   agent that writes the file itself is still noticed by the difference (`pageLeft`).
-- **The command and a block at the end of a reply are one format** (`parseHandIn`, `handInBlock`,
+- **The command and a block at the end of a reply are one format** (`iterate-hand-in.ts`: `parseHandIn`, `handInBlock`,
   `refusalOf`, and `pageBlock` for the page, which may stand beside a hand-in), so an agent that can run
   nothing takes part all the same. A page block counts only at the reply's end: a reply that shows somebody
   the command must not replace the page with the example. What stands beside the fence
   may not arrive (Gemini's page drops it), so the command's words are asked for inside the block, and one
   that begins with a part's name is known by that.
+- **As many blocks as a reply ends with are as many hand-ins** (`handInBlocks`). One that is not taken names
+  itself (which of how many, its command, its first line) and what is wrong with it, and costs the others
+  nothing. A block without its closing fence ends where the next begins, told from one quoted inside a part by
+  the number of fences up to there. `last` says whether the reply ends with them: one that goes on may only
+  show somebody the command, which must not pause anything.
+- **What is read and what the loop does something with are two types** (`HandIn`, `TakenHandIn`). `takenNow`
+  stands between them, and what it does not let through is answered that it cannot be used yet: nothing that
+  has no place in the state gets as far as an event.
+- **Why a hand-in is refused is found in two steps**: `refusalOf` goes by the role and where the round stands,
+  `listRefusal` by the entry it names, whose it is, and which of the main agent's conversations asks.
 - **Documentation is told by where a file stands, and in doubt it is not** (`docsOnly`): it goes in without
   the person, and Markdown is also what agents are run by. The project's own rule files say which
   documents those are (`AgentRules`, read by `iterate-git.ts` from the merged result, understood by
@@ -331,7 +344,14 @@ of them.
 - **A turn may be told of after its job is over**, from the turn that was stopped for that. The record is then
   written again under its key. A job without `picked` is from before anything was counted.
 - **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
-  wording is a change of behaviour: run those again first.
+  wording is a change of behaviour: run those again first. What the checker is told beside it goes after the
+  whole message (`iterate-pick.ts` `checkMessage`).
+- **What is sent is held word for word** (`iterate-messages.test.ts`: a hash for each message, in both
+  languages). The texts for the list of jobs stand beside today's under keys of their own (`pick.*`, `chat.*`,
+  `work.*`, `check.*`) and are sent by nobody yet. A change that is meant to alter a message changes its hash.
+- **The order of the list is worked out, not stored** (`iterate-list.ts` `inOrder`), from whose an entry is, when
+  it is due and which ones the person moved. Neither is what one waits for (`waitOf`): a wait that is stored is
+  wrong the moment the other job is taken.
 
 ## `stream-buffer.ts`
 

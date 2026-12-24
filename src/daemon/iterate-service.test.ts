@@ -2473,3 +2473,65 @@ describe('an iteration from before each job had topics of its own', () => {
     await w.until(() => w.landed(1), 'it is in');
   }, LONG);
 });
+
+describe('a command the loop has no place for yet', () => {
+  const LATER: Array<[words: string[], text: string]> = [
+    [['next', '7'], JOB],
+    [['next'], `${JOB}\ntouches: src/a.ts`],
+    [['decline', '7'], 'mended'],
+    [['decline'], 'The queue\nit works'],
+    [['add'], 'show the length'],
+    [['move', '7', 'first'], ''],
+    [['pause'], ''],
+  ];
+
+  it('says so and changes nothing, and a wrong one is told what is wrong with it first', async () => {
+    const w = await World.started(CODE);
+    const answers: string[] = [];
+    const states: string[] = [];
+    const tried = (role: Role, words: string[], text: string): Promise<void> => w.handIn(role, words, text).then(() => void answers.push('taken'), (e: Error) => void answers.push(e.message));
+    const mine = w.acts.main;
+    w.acts.main = async (t, n) => {
+      if (w.flat.phase === 'choose') {
+        // On record that it was asked: what changes from here on is the commands' doing.
+        while (!w.flat.turn?.sent) await new Promise((r) => setTimeout(r, 1));
+        states.push(JSON.stringify(w.it));
+        for (const [words, text] of LATER) await tried('main', words, text);
+        await tried('main', ['unneeded'], 'mended');
+        await tried('main', ['move', '7', 'up'], '');
+        await w.run('main', { kind: 'iterate-jobs' }).catch((e: Error) => answers.push(e.message));
+        states.push(JSON.stringify(w.it));
+      }
+      return mine(t, n);
+    };
+    const does = w.acts.worker;
+    w.acts.worker = async (t, n) => {
+      await tried('worker', ['unneeded'], 'mended');
+      await tried('worker', ['add'], 'x');
+      await w.run('worker', { kind: 'iterate-jobs' }).catch((e: Error) => answers.push(e.message));
+      return does(t, n);
+    };
+    await w.until(() => w.flat.phase === 'check', 'the first job done');
+    expect(answers).toEqual([
+      ...['`iterate next 7`', '`touches:`', '`iterate decline`', '`iterate decline`', '`iterate add`', '`iterate move`', '`iterate pause`'].map((what) => `${what} cannot be used yet; nothing was changed`),
+      'only the agent doing the job can say that nothing needs changing',
+      expect.stringContaining('iterate move 12 before 7'),
+      '`iterate jobs` cannot be used yet; nothing was changed',
+      '`iterate unneeded` cannot be used yet; nothing was changed',
+      expect.stringContaining('committing it with git'),
+      expect.stringContaining('the list of jobs is not shown to the agent doing one'),
+    ]);
+    expect(states[1]).toBe(states[0]);
+    expect(w.it).toMatchObject({ status: 'running', items: 1 });
+  }, LONG);
+
+  it('says so from a block too, in the reminder that follows', async () => {
+    const w = await World.started(CODE);
+    const mine = w.acts.main;
+    w.acts.main = (t, n) => (n === 1 ? 'Not worth it.\n\n```\niterate decline 7\nmended\n```' : mine(t, n));
+    await w.until(() => w.flat.phase === 'work', 'a job after the reminder');
+    expect(w.to('main')).toHaveLength(2);
+    expect(w.to('main')[1]!.header).toContain('reminder');
+    expect(w.to('main')[1]!.text).toContain('`iterate decline` cannot be used yet; nothing was changed');
+  }, LONG);
+});

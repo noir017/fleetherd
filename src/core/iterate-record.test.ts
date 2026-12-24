@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newIteration, shelfOf, type HandIn, type IterateRecord, type Iteration } from './iterate.js';
+import { newIteration, shelfOf, type TakenHandIn as HandIn, type IterateRecord, type Iteration } from './iterate.js';
 import { messageFor, recordsText, recordText, type MessageContext } from './iterate-messages.js';
 import { reduce, type IterateEvent, type MergeResult } from './iterate-reduce.js';
 import type { OlderIteration } from './iterate-older.js';

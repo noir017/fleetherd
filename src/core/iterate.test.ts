@@ -1,31 +1,15 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { tIterate } from './i18n/iterate.js';
-import {
-  endsUnnamed,
-  handInBlock,
-  ITERATE,
-  knownPage,
-  newIteration,
-  pageBlock,
-  pageRefusal,
-  parseHandIn,
-  refusalOf,
-  resolveRole,
-  shelfOf,
-  tookText,
-  type HandIn,
-  type IterateItem,
-  type IterateRecord,
-  type Iteration,
-} from './iterate.js';
+import { ITERATE, knownPage, newIteration, resolveRole, shelfOf, type IterateItem, type IterateRecord, type Iteration, type TakenHandIn as HandIn } from './iterate.js';
 import { landingOf, quotaHold, stepOf, type Facts } from './iterate-due.js';
+import { endsUnnamed, handInBlock, pageBlock, pageRefusal, parseHandIn, refusalOf, takenNow, tookText } from './iterate-hand-in.js';
 import { docsOnly, foreignCommits, judgeChecks, landsItself, type Merged } from './iterate-merging.js';
 import { cardDue, cardText, headerFor, messageFor, recordsText, recordText, sayText, shownPage, type MessageContext } from './iterate-messages.js';
-import { reduce, type IterateEvent, type Say } from './iterate-reduce.js';
 import { fromOlder, type OlderIteration } from './iterate-older.js';
-import { asVersion2 } from './iterate.test-helpers.js';
+import { reduce, type IterateEvent, type Say } from './iterate-reduce.js';
 import { titleOf } from './iterate-text.js';
+import { asVersion2 } from './iterate.test-helpers.js';
 
 const T0 = Date.UTC(2026, 0, 5, 2, 0, 0);
 const MIN = 60_000;
@@ -609,7 +593,7 @@ describe('the check', () => {
 
   it('takes no pass without evidence, from the command or from a reply', () => {
     const l = running().picks().prepared().commits().deliver();
-    const pass: HandIn = { kind: 'verdict', verdict: 'pass', reason: 'fine' };
+    const pass = { kind: 'verdict' as const, verdict: 'pass' as const, reason: 'fine', notes: [] };
     expect(refusalOf(l.it, 'reviewer', pass, { evidence: 0, evidenceDir: '/i/evidence/1-1' })).toContain('/i/evidence/1-1');
     expect(refusalOf(l.it, 'reviewer', { ...pass, verdict: 'redo' }, { evidence: 0, evidenceDir: '' })).toBeUndefined();
     l.send({ type: 'handIn', hand: pass, evidence: [] }).send({ type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'aaa1' });
@@ -1224,7 +1208,7 @@ describe('a draft', () => {
     const l = new Loop(fresh({ direction: undefined })).deliver().send({ type: 'handIn', hand: page('who?') }).send({ type: 'ended', role: 'main', end: { kind: 'done' } });
     l.send({ type: 'said', role: 'main', text: 'only me; the docs first' });
     const parsed = parseHandIn(['ask'], 'direction:\nFor one person');
-    if (!parsed.ok) throw new Error(parsed.error);
+    if (!parsed.ok || !takenNow(parsed.hand)) throw new Error('not taken');
     expect(refusalOf(l.it, 'main', parsed.hand, { evidence: 0, evidenceDir: '' })).toBeUndefined();
     l.say.length = 0;
     l.send({ type: 'handIn', hand: parsed.hand });
@@ -1407,7 +1391,7 @@ describe('what is handed in', () => {
   it('is taken only from the agent whose turn it is', () => {
     const l = running();
     const ctx = { evidence: 1, evidenceDir: '' };
-    const verdict: HandIn = { kind: 'verdict', verdict: 'pass', reason: 'x' };
+    const verdict = { kind: 'verdict' as const, verdict: 'pass' as const, reason: 'x', notes: [] };
     expect(refusalOf(l.it, 'worker', NEXT, ctx)).toContain('committing');
     expect(refusalOf(l.it, 'reviewer', NEXT, ctx)).toContain('main agent');
     expect(refusalOf(l.it, 'main', verdict, ctx)).toContain('checking');
@@ -1531,7 +1515,7 @@ describe('the texts', () => {
 
   it('answer a hand-in with what comes next', () => {
     const l = running().picks().prepared().commits('abcdef0123456');
-    expect(tookText(l.it, { kind: 'verdict', verdict: 'pass', reason: 'x' })).toContain('abcdef012');
+    expect(tookText(l.it, { kind: 'verdict', verdict: 'pass', reason: 'x', notes: [] })).toContain('abcdef012');
     expect(tookText(l.it, NEXT)).toBe(tIterate('en', 'took.next'));
   });
 });

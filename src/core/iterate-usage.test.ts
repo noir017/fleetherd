@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TurnUsage } from '../types.js';
 import { addUp, jobUsageText, meterTurn, totalUsageLines, type MeteredSession, type Tally } from './iterate-usage.js';
-import { jobOf, newIteration, type HandIn, type IterateRecord, type Iteration, type Role } from './iterate.js';
+import { jobOf, newIteration, type TakenHandIn as HandIn, type IterateRecord, type Iteration, type Role } from './iterate.js';
 import { recordText } from './iterate-messages.js';
 import { reduce, type IterateEvent } from './iterate-reduce.js';
 import type { OlderIteration } from './iterate-older.js';

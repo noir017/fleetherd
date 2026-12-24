@@ -150,11 +150,17 @@ else, and only the person can change who they are, on the page or as the default
 keeps it that narrow:
 
 - Creating, starting, changing, going on, accepting and deleting come from the page's routes only
-  (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result, read
-  (`iterate next | ask | none | verdict | list | show | page | records`), or write the status page, the main
-  agent's own notes, which nothing but itself goes by: `iterate page` with a text is taken from the main
-  agent alone, always for its own iteration. A tool that did more would be an agent saying yes for the
-  person.
+  (`IteratePanel`, `platform/webui/iterate-routes.ts`). The reverse commands hand in a result
+  (`iterate next | ask | none | unneeded | verdict`), read (`list | show | page | records | jobs`), or write the
+  status page, the main agent's own notes, which nothing but itself goes by: `iterate page` with a text is taken
+  from the main agent alone, always for its own iteration. A tool that did more would be an agent saying yes for
+  the person.
+- The list of jobs is the one thing both write (decided with the operator on 2026-12-24). In the topic where the
+  person talks to it the main agent may add a job, put them in order, cross one off and pause
+  (`iterate add | move | decline | pause`); where it picks, only add and cross off (`core/iterate-list.ts`
+  `mayDo`). It crosses off what an agent added and nothing else: what the person wrote, a routine of theirs or
+  what a scheduled task brought is theirs to take away. Nothing is moved or crossed off once it is begun. A pause
+  only stops what they started, so there is no command that goes on again.
 - `Delegation.startsAtOnce` answers no for a conversation of an iteration and for every one under it, so
   a sub-agent proposed there waits on the card at every tier of `delegation.confirm`. A `sessions send`
   from one waits for the person too: it starts work in another agent's session.
