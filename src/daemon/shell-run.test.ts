@@ -155,3 +155,29 @@ describe.skipIf(process.platform !== 'linux')('a command that a gateway process 
     }
   });
 });
+
+describe('the log of a command', () => {
+  let dir: string;
+  const run = (command: string) =>
+    runBashCommand({ command, cwd: dir, timeoutMs: 20_000, logDir: path.join(dir, 'runs'), stamp: 'one', signal: new AbortController().signal });
+  beforeEach(() => void (dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-shell-log-'))));
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('is whole on disk by the time the run is over, however slow the disk', async () => {
+    const open = fs.createWriteStream;
+    const slow = { ...fs, write: (...a: Parameters<typeof fs.write>) => void setTimeout(() => fs.write(...a), 150) };
+    vi.spyOn(fs, 'createWriteStream').mockImplementation(((p: string, o: object) => open(p, { ...o, fs: slow } as never)) as never);
+    const r = await run('echo why it failed >&2; exit 1');
+    expect(r).toMatchObject({ exitCode: 1, tail: 'why it failed\n' });
+    expect(fs.readFileSync(r.logFile!, 'utf8')).toBe('why it failed\n');
+  });
+
+  it('that cannot be written does not hold the run up', async () => {
+    const open = fs.createWriteStream;
+    vi.spyOn(fs, 'createWriteStream').mockImplementation(((_p: string, o: object) => open(path.join(dir, 'none', 'x.log'), o)) as never);
+    expect(await run('echo hi')).toEqual({ exitCode: 0, tail: 'hi\n', bytes: 3, timedOut: false, aborted: false });
+  });
+});

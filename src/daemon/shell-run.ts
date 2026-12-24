@@ -126,8 +126,11 @@ export function runBashCommand(opts: {
       if (settled) return;
       settled = true;
       for (const undo of cleanups) undo();
-      log?.end();
-      resolve({ ...r, tail: tail.toString('utf8'), bytes, timedOut, aborted, ...(logFile && !logFailed ? { logFile } : {}) });
+      const done = (): void =>
+        resolve({ ...r, tail: tail.toString('utf8'), bytes, timedOut, aborted, ...(logFile && !logFailed ? { logFile } : {}) });
+      // Whoever is told of the run reads the log next, so it is on disk first. A log that failed calls back too.
+      if (log) log.end(done);
+      else done();
     };
 
     let child: ReturnType<typeof spawn>;
