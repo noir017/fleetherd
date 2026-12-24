@@ -763,6 +763,16 @@ What each piece is shaped by, one line each:
   run's and the dedupe lets that one try again. A `fixed` run whose target is unreachable runs as
   `new` (`sessionNow`), decided at the run, so stored tasks need no migration. On every other platform
   a failed send is logged and nothing else, as before.
+- **A failure marks the topic it was said in**, through the `setActivity` a failed turn uses, so the
+  page lists and pushes it. Which runs count is core's `countsAsFailure`; the outbox marks once the
+  message is posted, and only a topic the task opened (`Outgoing.own`) or its alert topic: any other is
+  an agent's to report on, and a coordination topic is nobody's here (security invariant 11). A reason
+  the last run gave already is not marked again (`saidLastTime`, the test `reportFailure` posts by). An
+  agent's turn reports itself, so a run that woke one is marked only when no turn ran after all
+  (`commandMarks`, `unwoken`). The mark carries no `TurnOutcome.reason`, which every failed turn has:
+  that is how `recovered`, called when a run succeeds in a day's topic, takes off the schedule's own mark
+  and nothing else, after a restart too, with nothing added to `schedules.json`. What an agent had left
+  under it is put back, from memory.
 - **A task keeps its last 20 runs** (`history` on the task, newest first, capped by
   `MAX_RUN_HISTORY` because the whole task is rewritten on every run): time, status, duration,
   exit code, error and the conversation the output went to. Missed and skipped runs are in it too,

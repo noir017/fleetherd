@@ -29,6 +29,7 @@ import type {
   StatusOption,
   StatusPermissions,
   TopicActivity,
+  TurnOutcome,
   TopicKillResult,
   WorkdirScreen,
 } from '../types.js';
@@ -1012,6 +1013,8 @@ export interface TopicPresence {
   setStatus: (address: ConversationAddress, status: AgentStatus | undefined) => void;
   /** `ending` is the last `endingChars` characters of a finished reply, when this platform asks for them. */
   setActivity: (address: ConversationAddress, activity: TopicActivity | undefined, ending?: string) => void;
+  /** The outcome `setActivity` last left at `address`, across restarts; must return `undefined` (not throw) for deleted topics. */
+  outcomeOf?: (address: ConversationAddress) => TurnOutcome | undefined;
   /**
    * How much of a finished reply's end this platform wants beside its outcome, to tell a proposal
    * waiting for a go-ahead (core/decision.ts). Absent or 0, the default: no reply is read.

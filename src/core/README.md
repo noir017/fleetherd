@@ -195,6 +195,10 @@ tell the user the task would fire early. A daily-session task keys its topic on
 `formatDay(planned, tz)`: the task's own calendar day of the run's PLANNED time, so a catch-up
 after midnight still joins the day it was meant for.
 
+`countsAsFailure` says which runs ask for a person: a command that never finished always does, an exit
+code only where `--notify` names no condition, a notice when the run failed or was missed, and nothing
+under `--notify never`, once a person stopped it, or when an agent's turn reports it.
+
 `--model` is accepted only for a new- or daily-session task: the model belongs to the
 conversations the task opens, not to the person's topic a fixed-session task runs in, so
 `buildTask` refuses it there (and on a bash task, which has no model). A bash task's `--host` is the

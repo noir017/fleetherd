@@ -117,7 +117,7 @@ posted to directly, whatever `thread` says.
 
 **Workbench capabilities live on three optional sub-objects (`workbench.ts`), not flat on `PlatformAdapter`.**
 Only the web UI populates `adapter.topics` (`TopicTree`: `parentOf`, `childrenOf`, `hasThread`, `forkThread`),
-`adapter.presence` (`TopicPresence`: `setStatus`, `setActivity`, `setPendingQueue`, `markPendingDelivered`,
+`adapter.presence` (`TopicPresence`: `setStatus`, `setActivity`, `outcomeOf`, `setPendingQueue`, `markPendingDelivered`,
 `usePendingQueueActions`, `setOfflineMachines`, `seenAt`), and `adapter.workbench` (`WorkbenchHost`: the 19
 `use*` lookup/panel hooks wired by `daemon/workbench-wiring.ts`, plus `attachTurnChanges`). Chat platforms omit
 all three; `daemon/paced-adapter.ts` registers the three sub-objects as `unpaced` and forwards them verbatim.
@@ -175,7 +175,9 @@ call as a change. It may throw on a bad address — the caller swallows that.
 `presence.setActivity`, `presence.seenAt`, and `topics.parentOf` / `topics.childrenOf` are what one person running many conversations
 needs from a platform that lists them (daemon/turn-outcomes.ts, daemon/delegation.ts). `setActivity`
 is pushed like `setStatus`, and for the same reason: how a turn ended and whether a continue is
-scheduled change only at a turn's start and end. `seenAt` is a read — when the person last looked at
+scheduled change only at a turn's start and end. A scheduled command's failure is pushed through it
+too, and `outcomeOf` reads back what stands there, so the schedule takes off no mark but its own
+(daemon/schedule-outbox.ts). `seenAt` is a read — when the person last looked at
 a conversation, which only a platform that draws its own page can know (no chat app reports that a
 bot's message was read). `parentOf` / `childrenOf` read back which conversation opened which
 (`createThread`'s `under`): the platform's record is the only one, so deleting a topic ends the

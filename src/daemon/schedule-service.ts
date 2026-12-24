@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { findAgent, type Config } from '../config/schema.js';
 import { formatTarget, parseTarget, type ConversationAddress, type ConversationRef } from '../core/conversation.js';
-import { localeOf } from '../core/i18n/index.js';
+import { localeOf, type Locale } from '../core/i18n/index.js';
 import { tWorkflows } from '../core/i18n/workflows.js';
 import {
   bashResultText,
   bashStatus,
   bashWakeText,
   buildTask,
+  countsAsFailure,
   editTask,
   formatDay,
   formatDuration,
@@ -30,11 +31,13 @@ import {
   taskView,
   truncateTailUtf8,
   withAddDefaults,
+  type BashOutcome,
   type EditTaskInput,
   type NewTaskContext,
   type NewTaskInput,
   type ScheduleDaySession,
   type ScheduleRunRecord,
+  type ScheduleRunStatus,
   type ScheduleTarget,
   type ScheduleTask,
 } from '../core/schedule.js';
@@ -50,7 +53,7 @@ import type { CarriedRun } from './handover.js';
 import { resumeRemoteBashCommand, runBashCommand, runRemoteBashCommand, type BashRunResult } from './shell-run.js';
 import { ScheduledRunBoard } from './scheduled-runs.js';
 import { remoteHosts } from './remote-hosts.js';
-import { reachable, ScheduleOutbox, type Destination } from './schedule-outbox.js';
+import { reachable, ScheduleOutbox, type Destination, type Outgoing } from './schedule-outbox.js';
 import { ScheduleArchive } from './schedule-archive.js';
 import type { ScheduleStore } from './schedule-store.js';
 import { Scheduler, ERROR_LIMIT, type ScheduleExecutor, type ScheduleNotice, type ScheduleRunResult } from './scheduler.js';
@@ -174,7 +177,7 @@ export class ScheduleService {
         console.warn(`[schedule] could not show a run in ${formatTarget(id, address)}: ${e instanceof Error ? e.message : e}`);
       }
     });
-    this.outbox = new ScheduleOutbox(platforms, store, coordinationTopic, () => localeOf(this.config));
+    this.outbox = new ScheduleOutbox(platforms, store, coordinationTopic, () => localeOf(this.config), () => this.clock.now());
     this.archive = new ScheduleArchive(runsDir);
     const executor: ScheduleExecutor = {
       run: (task, planned, signal) => this.run(task, planned, signal),
@@ -1105,7 +1108,12 @@ export class ScheduleService {
   ): Promise<ScheduleRunResult> {
     const wake = { started: false };
     try {
-      return await this.bashRun(task, run, platform, planned, signal, claimed, wake);
+      const result = await this.bashRun(task, run, platform, planned, signal, claimed, wake);
+      const day = this.store.get(task.id)?.daySession;
+      if (result.status === 'ok' && day?.day === formatDay(planned, task.when.tz)) {
+        this.outbox.recovered({ platform: task.target.platform, address: day.address });
+      }
+      return result;
     } finally {
       // A run that woke its conversation is reported by that turn's end; one that did not lets go
       // of a sub-agent's end held while it ran — after any wake would have started, never before.
@@ -1144,16 +1152,18 @@ export class ScheduleService {
     if ('error' in dest) {
       return { status: 'failed', error: dest.error, ...bashOutput };
     }
+    const opened = !sameAddress(dest.address, targetAddress(task));
+    const marks = commandMarks(task, run, outcome, { opened, stopped: ran.stoppedHere, woke }, localeOf(this.config));
     try {
       let lost: string | undefined;
       if (notify) {
         const locale = localeOf(this.config);
         const { text, attach } = bashResultText(task, outcome, run.timeoutMs, locale);
-        lost = await this.deliverBashOutput(task, dest.address, text, attach ? r.logFile : undefined, stamp);
+        lost = await this.deliverBashOutput(task, dest.address, { text, ...marks.result }, attach ? r.logFile : undefined, stamp);
       }
       if (woke) {
         wake.started = dest.key === task.conversation;
-        const wakeResult = await this.runBashWake(task, run, dest, outcome, planned);
+        const wakeResult = await this.runBashWake(task, run, dest, outcome, planned, marks.unwoken);
         if (wakeResult.modelError) {
           return { status: 'failed', error: withNote(lost, wakeResult.modelError), conversation: dest.key, ...bashOutput };
         }
@@ -1332,14 +1342,14 @@ export class ScheduleService {
   private async deliverBashOutput(
     task: ScheduleTask,
     address: ConversationAddress,
-    text: string,
+    say: Pick<Outgoing, 'text' | 'failed' | 'own'>,
     logFile: string | undefined,
     stamp: string
   ): Promise<string | undefined> {
     const file = logFile ? { path: logFile, name: `${task.id}-${stamp}.log` } : undefined;
     const to = { platform: task.target.platform, address };
-    const lost = await this.outbox.send(task, to, { kind: 'result', what: 'bash result', text, ...(file ? { file } : {}) });
-    await this.fanOutNotify(task, text, file);
+    const lost = await this.outbox.send(task, to, { kind: 'result', what: 'bash result', ...say, ...(file ? { file } : {}) });
+    await this.fanOutNotify(task, say.text, file);
     return lost;
   }
 
@@ -1373,20 +1383,22 @@ export class ScheduleService {
   private async runScheduledTurn(
     task: ScheduleTask,
     opts: Parameters<Registry['runScheduledPrompt']>[0]
-  ): Promise<{ result: ScheduleRunResult; reported?: string }> {
+  ): Promise<{ result: ScheduleRunResult; reported?: string; refused?: true }> {
     const its = this.iterationAt(opts.platform, opts.address);
     if (its?.key === opts.key && task.createdAt < its.since) {
-      return { result: toResult({ refused: 'the agent there is on another piece of work by now, and knows nothing of the one this was for' }) };
+      return { result: toResult({ refused: 'the agent there is on another piece of work by now, and knows nothing of the one this was for' }), refused: true };
     }
     const run: TurnInFlight = { task };
     const queue = this.inFlight.get(opts.key) ?? [];
     queue.push(run);
     this.inFlight.set(opts.key, queue);
     try {
-      const ended = toResult(await this.registry.runScheduledPrompt(opts));
+      const outcome = await this.registry.runScheduledPrompt(opts);
+      const refused = typeof outcome === 'string' ? {} : { refused: true as const };
+      const ended = toResult(outcome);
       const reply = this.lastReplyOf?.(opts.key);
       const result = reply ? { ...ended, tail: truncateTailUtf8(reply) } : ended;
-      return run.reported === undefined ? { result } : { result: withReport(result, run.reported), reported: run.reported };
+      return run.reported === undefined ? { result, ...refused } : { result: withReport(result, run.reported), reported: run.reported };
     } finally {
       const left = (this.inFlight.get(opts.key) ?? []).filter((r) => r !== run);
       if (left.length) this.inFlight.set(opts.key, left);
@@ -1394,28 +1406,31 @@ export class ScheduleService {
     }
   }
 
+  /** `unwoken`: whether to mark the topic failed when no turn runs to report the command's failure, by what stopped it. */
   private async runBashWake(
     task: ScheduleTask,
     run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
     dest: { address: ConversationAddress; key?: string; reusedDay?: ScheduleDaySession },
     outcome: Parameters<typeof bashWakeText>[1],
-    planned: number
+    planned: number,
+    unwoken: { noModel: boolean; refused: boolean }
   ): Promise<{ modelError?: string; reported?: string; lost?: string }> {
     const key = dest.key!;
     const agentId = run.wake?.agent ?? this.registry.boundAgentOf(key) ?? this.config.routing.default;
     if (run.wake?.model && (run.session === 'new' || (run.session === 'daily' && !dest.reusedDay?.personModel))) {
       const why = await this.registry.applyScheduledModel(key, task.target.platform, agentId, run.wake.model);
-      if (why) return { modelError: withNote(await this.reportFailure(task, dest.address, 'failed', why, planned), why) };
+      if (why) return { modelError: withNote(await this.reportFailure(task, dest.address, 'failed', why, planned, { own: unwoken.noModel }), why) };
     }
     if ('at' in task.when && (run.session ?? 'fixed') === 'fixed' && key === task.conversation) this.subAgents?.carryOn(key);
-    const { result: turnResult, reported } = await this.runScheduledTurn(task, {
+    const turn = await this.runScheduledTurn(task, {
       key,
       platform: task.target.platform,
       address: dest.address,
       agentId,
       prompt: bashWakeText(task, outcome, run.timeoutMs),
     });
-    const lost = await this.reportTurn(task, dest.address, turnResult, planned);
+    const { result: turnResult, reported } = turn;
+    const lost = await this.reportTurn(task, dest.address, turn, planned, unwoken.refused);
     return reported !== undefined ? { reported: withNote(lost, turnResult.error ?? reported) } : optional('lost', lost);
   }
 
@@ -1466,7 +1481,8 @@ export class ScheduleService {
         if (why) {
           const text = tWorkflows(locale, 'schedule.service.failedNotice', { id: task.id, name: task.name, why });
           const to = { platform: task.target.platform, address: opened.address };
-          return { status: 'failed', error: withNote(await this.outbox.send(task, to, { kind: 'notice', what: 'model failure notice', text }), why) };
+          const failed = saidLastTime(task, why) ? undefined : why;
+          return { status: 'failed', error: withNote(await this.outbox.send(task, to, { kind: 'notice', what: 'model failure notice', text, ...optional('failed', failed) }), why) };
         }
       }
       const locale = localeOf(this.config);
@@ -1598,16 +1614,19 @@ export class ScheduleService {
    *
    * Answers the note for the run's record when nobody could be told. With it in front, the record's
    * reason is not the next run's, so the next one tries again.
+   *
+   * `mark.status` is how the run's record reads where `verb` does not say: a run not made because its
+   * topic has another agent is `skipped` to the chat and `failed` on record. `mark.own` as Outgoing's.
    */
   private async reportFailure(
     task: ScheduleTask,
     address: ConversationAddress,
     verb: 'failed' | 'refused' | 'skipped' | 'missed' | 'interrupted',
     why: string,
-    at: number
+    at: number,
+    mark: { status?: ScheduleRunStatus; own?: boolean } = {}
   ): Promise<string | undefined> {
-    const previous = task.lastRun;
-    if (previous?.error !== undefined && previous.error === capError(why)) return undefined;
+    if (saidLastTime(task, why)) return undefined;
     const locale = localeOf(this.config);
     const verbKey =
       verb === 'failed'
@@ -1619,12 +1638,16 @@ export class ScheduleService {
         : 'schedule.status.missedVerb';
     const time = formatInZone(at, task.when.tz);
     const text = tWorkflows(locale, 'schedule.service.missedNotice', { id: task.id, name: task.name, verb: tWorkflows(locale, verbKey), time, why });
-    return this.outbox.send(task, { platform: task.target.platform, address }, { kind: 'notice', what: `${verb} notice`, text });
+    const status = mark.status ?? (verb === 'skipped' ? 'failed' : verb);
+    const line = status === 'missed' ? tWorkflows(locale, 'schedule.missedLine', { time }) : why;
+    const failed = countsAsFailure(task.run, { kind: 'notice', status }) ? line : undefined;
+    const to = { platform: task.target.platform, address };
+    return this.outbox.send(task, to, { kind: 'notice', what: `${verb} notice`, text, ...optional('failed', failed), ...optional('own', mark.own) });
   }
 
   /** A run that did not happen at all (skipped, missed): the scheduler recorded it, the chat hears it. */
   private async reportMissed(task: ScheduleTask, verb: 'failed' | 'skipped' | 'missed', why: string, notice: ScheduleNotice): Promise<void> {
-    const lost = await this.reportFailure(task, targetAddress(task), verb, why, notice.planned ?? notice.at);
+    const lost = await this.reportFailure(task, targetAddress(task), verb, why, notice.planned ?? notice.at, { status: verb });
     const current = lost === undefined ? undefined : this.store.get(task.id);
     if (!current) return;
     const noted = <R extends { at: number }>(r: R): R => (r.at === notice.at ? { ...r, error: capError(withNote(lost, why)) } : r);
@@ -1637,14 +1660,20 @@ export class ScheduleService {
    * (observed on a trader task whose five tools all failed, 2026-11-11). Say so where its output
    * was expected, in the same words a skipped or missed run uses.
    */
-  private async reportTurn(task: ScheduleTask, address: ConversationAddress, result: ScheduleRunResult, planned: number): Promise<string | undefined> {
+  private async reportTurn(
+    task: ScheduleTask,
+    address: ConversationAddress,
+    { result, refused }: { result: ScheduleRunResult; refused?: true },
+    planned: number,
+    ownIfRefused = false
+  ): Promise<string | undefined> {
     if (result.status === 'ok') return undefined;
-    return this.reportFailure(task, address, result.status, result.error ?? 'no reason recorded', planned);
+    return this.reportFailure(task, address, result.status, result.error ?? 'no reason recorded', planned, { own: ownIfRefused && refused === true });
   }
 
   /** A turn's result for the run's record, once the chat was told about it (reportTurn). */
   private async reported(task: ScheduleTask, address: ConversationAddress, result: ScheduleRunResult, planned: number): Promise<ScheduleRunResult> {
-    const lost = await this.reportTurn(task, address, result, planned);
+    const lost = await this.reportTurn(task, address, { result }, planned);
     return lost === undefined ? result : { ...result, error: withNote(lost, result.error) };
   }
 
@@ -1875,6 +1904,30 @@ function withNote(note: string | undefined, error: string | undefined): string |
 /** The same cap the scheduler puts on an error before storing it (scheduler.ts ERROR_LIMIT). */
 function capError(text: string): string {
   return text.length > ERROR_LIMIT ? `${text.slice(0, ERROR_LIMIT - 1)}…` : text;
+}
+
+/** Whether the previous run gave this very reason: the chat was told then, and its topic marked. */
+function saidLastTime(task: ScheduleTask, why: string | undefined): boolean {
+  return why !== undefined && task.lastRun?.error === capError(why);
+}
+
+/**
+ * What a command's end marks failed: the topic its result lands in, and why; and, should no turn run
+ * on it after all, the topic opened for that turn. There the notice says what stopped the turn: `noModel`
+ * is that run's recorded reason, which reportFailure holds to the last one itself; `refused` is not.
+ */
+function commandMarks(
+  task: ScheduleTask,
+  run: Extract<ScheduleTask['run'], { kind: 'bash' }>,
+  outcome: BashOutcome,
+  at: { opened: boolean; stopped: boolean; woke: boolean },
+  locale: Locale
+): { result: Pick<Outgoing, 'failed' | 'own'>; unwoken: { noModel: boolean; refused: boolean } } {
+  const fails = (woke: boolean): boolean => countsAsFailure(run, { kind: 'command', outcome, stopped: at.stopped, woke });
+  const isNews = !saidLastTime(task, bashStatus(outcome, run.timeoutMs).error);
+  const why = isNews && fails(at.woke) ? bashStatus(outcome, run.timeoutMs, locale).error : undefined;
+  const unwoken = at.opened && fails(false);
+  return { result: { own: at.opened, ...optional('failed', why) }, unwoken: { noModel: unwoken, refused: unwoken && isNews } };
 }
 
 /** `task` naming `model` where taskModelTarget found the one it named. */
