@@ -312,7 +312,7 @@ job). `route` hands what the person writes there to `onWroteInOver` instead, pas
 recording is words, and lets only `/stop` and `/kill` through. Everything that starts a turn another way (a
 message carried over a restart, a sub-agent's report, a continue, a scheduled run) meets the same question in
 the merger's `runTurn`, but for the turn an agent is in already, taken back after a restart. A Retry button and
-the model and settings menus ask it themselves, because those start an agent without a turn. A new way to start
+the model, settings and rewind menus ask it themselves, because those start an agent without a message. A new way to start
 one has to ask it too; `over-topic.test.ts` lists them.
 
 That absence is the whole point. When the agent led the key, `/oc hi` and the plain

@@ -387,6 +387,9 @@ export class ConversationControls {
     fallbackAgent: string,
     targetTurn?: number
   ): Promise<string | undefined> {
+    // A menu from before is still on screen.
+    const over = this.ctx.hooks?.overIn?.(key);
+    if (over !== undefined) return over;
     const locale = localeOf(this.ctx.config);
     const agentId = this.ctx.boundAgentFor(key, fallbackAgent);
     const def = findAgent(this.ctx.config, agentId);

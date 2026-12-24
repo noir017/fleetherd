@@ -127,7 +127,10 @@ describe('the topic of a job that is over', () => {
     expect(over.started).toEqual([]);
   });
 
-  it('takes no failed turn up again that was there before', async () => {
+  it('takes no failed turn up again that was there before, nor a menu to go back to one', async () => {
+    const conv = { platform: 'web', ...AT, kind: 'direct', user: 'me' } as const;
+    expect(await rig(true).reg.rewindTurn(KEY, conv, 1)).toBe('nobody works here');
+    expect(await rig(false).reg.rewindTurn(KEY, conv, 1)).not.toBe('nobody works here');
     const r = rig(false);
     await r.says('fail');
     const [retryId] = r.retries;
