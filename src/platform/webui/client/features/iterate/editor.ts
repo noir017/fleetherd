@@ -1,5 +1,5 @@
 import type { IterateAsk, IterateRecord, Role } from '../../../../../core/iterate.js';
-import type { IteratePanelDetail, IteratePanelForm, IteratePanelOp, IteratePanelRow } from '../../../../workbench.js';
+import type { FilesPanelExpect, IteratePanelDetail, IteratePanelForm, IteratePanelOp, IteratePanelPage, IteratePanelRow } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore } from '../../base/lifecycle.js';
@@ -43,7 +43,15 @@ const TAB_LABEL = {
   settings: 'iterate.tab.settings',
 } as const satisfies Record<IterateTab, MessageKey>;
 
+/** `base`: the version `text` was read as. Typing keeps it, however often the iteration is read again meanwhile. */
+type Draft<V> = PageDraft & { readonly base: V };
 const NO_DRAFT: PageDraft = { text: '', dirty: false, saving: false, conflict: false };
+const directionAsRead = ({ text, version }: IteratePanelDetail['direction']): Draft<number> => ({ ...NO_DRAFT, text, base: version });
+const statusAsRead = (page: IteratePanelPage): Draft<FilesPanelExpect> => {
+  if (!page.ok) return { ...NO_DRAFT, base: {} };
+  const { text, missing, mtimeMs, size, sha256 } = page;
+  return { ...NO_DRAFT, text, base: missing ? { missing } : { mtimeMs, size, sha256 } };
+};
 /** A job on its way in, and the status page, change with no topic row to say so. */
 const REFRESH_MS = 10_000;
 const TICK_MS = 30_000;
@@ -77,8 +85,8 @@ class IterateEditor implements IterateEditorController {
   private _seq = 0;
   private _disposed = false;
 
-  private _direction = NO_DRAFT;
-  private _status = NO_DRAFT;
+  private _direction: Draft<number> = { ...NO_DRAFT, base: 0 };
+  private _status: Draft<FilesPanelExpect> = { ...NO_DRAFT, base: {} };
   private readonly _picked = new Set<number>();
   private readonly _opened = new Set<number>();
   private readonly _sending = new Set<number>();
@@ -180,8 +188,8 @@ class IterateEditor implements IterateEditorController {
     this._detail = null;
     this._notice = null;
     this._tab = 'results';
-    this._direction = NO_DRAFT;
-    this._status = NO_DRAFT;
+    this._direction = { ...NO_DRAFT, base: 0 };
+    this._status = { ...NO_DRAFT, base: {} };
     this._records = null;
     this._values = null;
     this._formDirty = false;
@@ -228,13 +236,19 @@ class IterateEditor implements IterateEditorController {
   private _take(detail: IteratePanelDetail): void {
     this._detail = detail;
     this._seen = JSON.stringify(detail.row);
-    if (!this._direction.dirty) this._direction = { ...NO_DRAFT, text: detail.direction.text };
-    if (!this._status.dirty) this._status = { ...NO_DRAFT, text: detail.page.ok ? detail.page.text : '' };
+    if (!this._direction.dirty) this._direction = directionAsRead(detail.direction);
+    if (!this._status.dirty) this._status = statusAsRead(detail.page);
     if (!this._formDirty) this._values = valuesOf(detail);
     const waiting = new Set(detail.shelf.filter(isWaiting).map((i) => i.n));
     for (const n of this._picked) if (!waiting.has(n)) this._picked.delete(n);
     if (this._refusing && !waiting.has(this._refusing.n)) this._refusing = null;
     this._api?.setTitle(detail.row.name);
+  }
+
+  /** What a write answered: a reading that was on its way before it is older. */
+  private _took(detail: IteratePanelDetail): void {
+    this._seq++;
+    this._take(detail);
   }
 
   private _show(tab: IterateTab): void {
@@ -273,7 +287,7 @@ class IterateEditor implements IterateEditorController {
     const result = await this._store.op(this._id, op);
     if (this._disposed) return result.ok;
     this._notice = result.ok ? null : { tone: 'err', message: result.error };
-    if (result.ok && result.detail) this._take(result.detail);
+    if (result.ok && result.detail) this._took(result.detail);
     this._paint();
     if (!result.ok && result.conflict) void this._load();
     return result.ok;
@@ -285,6 +299,8 @@ class IterateEditor implements IterateEditorController {
     this._paint();
     const saved = !this._direction.dirty || (await this._saveDirection(false));
     if (saved && (await this._do({ op: 'start' }))) this._tab = 'results';
+    // What stands in the way is asked beside the text it is about.
+    if (!saved && this._direction.conflict) this._tab = 'direction';
     this._busy = false;
     this._paint();
   }
@@ -298,52 +314,72 @@ class IterateEditor implements IterateEditorController {
     this._paint();
   }
 
+  /** `force`: over whatever was read last, which is what the person was asked about. */
   private async _saveDirection(force: boolean): Promise<boolean> {
-    const detail = this._detail;
-    if (!detail) return false;
+    const id = this._id;
+    if (!this._detail) return false;
     const { text } = this._direction;
+    const version = force ? this._detail.direction.version : this._direction.base;
     this._direction = { ...this._direction, saving: true };
     this._paint();
-    const result = await this._store.op(this._id, { op: 'direction', text, version: detail.direction.version });
-    if (this._disposed) return false;
-    this._direction = { text: this._direction.text, dirty: !result.ok || this._direction.text !== text, saving: false, conflict: !result.ok && result.conflict === true };
+    const result = await this._store.op(id, { op: 'direction', text, version });
+    if (this._disposed || id !== this._id) return false;
     if (result.ok) {
-      if (result.detail) this._take(result.detail);
-    } else if (result.conflict) {
-      await this._load();
-      // Theirs has been read now, so mine can go over it: that is what the person asked for.
-      if (force) return this._saveDirection(false);
-    } else this._notice = { tone: 'err', message: result.error };
+      // Mine is the next version, whoever wrote after it: what was typed since goes on from mine.
+      this._direction = { ...NO_DRAFT, text: this._direction.text, dirty: this._direction.text !== text, base: version + 1 };
+      if (result.detail) this._took(result.detail);
+    } else {
+      this._direction = { ...this._direction, saving: false, conflict: result.conflict === true };
+      if (!result.conflict) this._notice = { tone: 'err', message: result.error };
+      else {
+        await this._load();
+        if (force) {
+          // It moved once more since: over that too, but over nothing newer without asking.
+          this._direction = { ...this._direction, base: this._detail.direction.version };
+          return this._saveDirection(false);
+        }
+      }
+    }
     this._paint();
     return result.ok;
   }
 
   private async _saveStatus(force: boolean): Promise<void> {
-    const page = this._detail?.page;
-    if (!page?.ok) return;
-    const { text } = this._status;
+    const id = this._id;
+    if (!this._detail?.page.ok) return;
+    const { text, base } = this._status;
     this._status = { ...this._status, saving: true };
     this._paint();
-    const { mtimeMs, size, sha256, missing } = page;
-    const expect = force ? { force: true } : missing ? { missing: true } : { mtimeMs, size, sha256 };
-    const result = await this._store.writePage(this._id, text, expect);
-    if (this._disposed) return;
-    this._status = { text: this._status.text, dirty: !result.ok || this._status.text !== text, saving: false, conflict: !result.ok && result.conflict === true };
-    if (result.ok && this._detail) this._detail = { ...this._detail, page: result.page };
-    else if (!result.ok && !result.conflict) this._notice = { tone: 'err', message: result.error };
+    const result = await this._store.writePage(id, text, force ? { force: true } : base);
+    if (this._disposed || id !== this._id) return;
+    if (result.ok) {
+      const read = statusAsRead(result.page);
+      const typed = this._status.text;
+      // Another text than mine in it was written after mine: what was typed since does not start from that.
+      this._status = typed === text ? read : { ...NO_DRAFT, text: typed, dirty: true, base: read.text === text ? read.base : base };
+      this._seq++;
+      this._detail = { ...this._detail, page: result.page };
+    } else {
+      this._status = { ...this._status, saving: false, conflict: result.conflict === true };
+      if (!result.conflict) this._notice = { tone: 'err', message: result.error };
+    }
     this._paint();
   }
 
   private _pageActions(which: 'direction' | 'status'): PageActions {
-    const key = `_${which}` as const;
     return {
       input: (text) => {
-        this[key] = { ...this[key], text, dirty: true };
+        if (which === 'direction') this._direction = { ...this._direction, text, dirty: true };
+        else this._status = { ...this._status, text, dirty: true };
         this._paint();
       },
       save: (force) => void (which === 'direction' ? this._saveDirection(force) : this._saveStatus(force)),
       reload: () => {
-        this[key] = NO_DRAFT;
+        if (this._detail) {
+          if (which === 'direction') this._direction = directionAsRead(this._detail.direction);
+          else this._status = statusAsRead(this._detail.page);
+        }
+        this._paint();
         void this._load();
       },
     };
@@ -354,7 +390,7 @@ class IterateEditor implements IterateEditorController {
     this._busy = true;
     this._paint();
     // Agreeing replaces the page, what is typed there included.
-    if ((await this._do({ op: 'dismiss', ask: ask.id, agree })) && agree) this._direction = { ...NO_DRAFT, text: this._detail?.direction.text ?? '' };
+    if ((await this._do({ op: 'dismiss', ask: ask.id, agree })) && agree && this._detail) this._direction = directionAsRead(this._detail.direction);
     this._busy = false;
     this._paint();
   }
@@ -497,7 +533,7 @@ class IterateEditor implements IterateEditorController {
       this._actions.open(result.detail.row.id, 'direction');
       return;
     }
-    this._take(result.detail);
+    this._took(result.detail);
     this._notice = { tone: 'ok', message: tr('iterate.saved') };
     this._paint();
   }

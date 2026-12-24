@@ -1510,7 +1510,9 @@ for the three agents chosen on the page, so none of these is reachable from a re
 every body is a `.strict()` schema with its limits in `protocol.ts`. The one file the page writes is
 the status page, at a path the daemon names and with the version the page read (invariant 9); a
 direction carries its version the same way, and a delete the list of jobs the person was shown. Each
-of the three answers 409 when that is no longer what is there.
+of the three answers 409 when that is no longer what is there. The version is the one the text in the
+box started from (`editor.ts` `Draft.base`), not the one read last: the page reads the iteration again
+while somebody types.
 
 **Proof is written by an agent.** `GET /api/iterate/evidence` serves pictures and `mp4`/`webm` as
 themselves, by the closed lists of `file-kinds.ts`, with `nosniff` and a `sandbox` CSP; everything

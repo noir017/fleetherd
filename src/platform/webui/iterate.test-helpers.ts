@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { DEFAULT_ITERATE_SETTINGS, type IterateRecord } from '../../core/iterate.js';
 import type {
@@ -284,7 +285,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       if (!d) return { ok: false, error: 'no such iteration' };
       const held = d.page.ok && !d.page.missing ? d.page.sha256 : undefined;
       if (!expect.force && held !== expect.sha256) return { ok: false, error: 'it was changed meanwhile', conflict: true };
-      d.page = { ok: true, text, mtimeMs: now(), size: text.length, sha256: String(now()).padStart(64, '0') };
+      d.page = { ok: true, text, mtimeMs: now(), size: text.length, sha256: createHash('sha256').update(text).digest('hex') };
       return { ok: true, page: structuredClone(d.page) };
     },
     records(id, before) {

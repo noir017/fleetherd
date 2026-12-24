@@ -24,6 +24,13 @@ All notable changes to this project are documented here. The format is based on
   because you may have written there what only the reviewer is to go by. An agent that cannot run
   commands puts the page in a block at the end of its reply.
 
+### Fixed
+
+- **Saving an iteration's status page or direction no longer goes over what was written there while you
+  typed.** The page reads the iteration again every few seconds, and a save went by the version read
+  last instead of the one your text started from, so whatever the main agent, or you on another device,
+  had written in between was replaced without a word. You are now asked: take theirs, or keep yours.
+
 ## [3.109.0] - 2026-12-24
 
 ### Added

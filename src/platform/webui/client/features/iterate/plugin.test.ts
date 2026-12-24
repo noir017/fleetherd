@@ -123,7 +123,7 @@ async function rig(opts: { form?: Partial<IteratePanelForm>; off?: boolean; offl
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    return { el, $, tap, type, close, all: (sel: string) => [...el.querySelectorAll<HTMLElement>(sel)] };
+    return { component, el, $, tap, type, close, all: (sel: string) => [...el.querySelectorAll<HTMLElement>(sel)] };
   };
   return {
     panel,
@@ -693,6 +693,166 @@ describe('an iteration’s two pages', () => {
     expect(p.el.textContent).toContain('myhost cannot be reached.');
     expect(p.$('.it-page.is-read')?.textContent).toBe('as of yesterday');
     expect(p.$('textarea')).toBeNull();
+  });
+});
+
+describe('a page somebody else writes while it is being edited', () => {
+  type Page = Awaited<ReturnType<Rig['page']>>;
+  const EDITORS = [
+    {
+      tab: 'direction',
+      write: (d: IteratePanelDetail, text: string) => (d.direction = { text, version: d.direction.version + 1, at: NOW, by: 'main' }),
+      there: () => r.panel.all.get('abc123')!.direction.text,
+    },
+    {
+      tab: 'status',
+      write: (d: IteratePanelDetail, text: string) => (d.page = { ok: true, text, mtimeMs: 7, size: text.length, sha256: 'f'.repeat(64) }),
+      there: () => (r.panel.all.get('abc123')!.page as { text: string }).text,
+    },
+  ] as const;
+  type Editor = (typeof EDITORS)[number];
+  const boxOf = (e: Editor): string => `textarea[name=${e.tab}]`;
+  const inBox = (p: Page, e: Editor): string => p.$<HTMLTextAreaElement>(boxOf(e))!.value;
+  const conflict = (p: Page): boolean => p.$('[data-it-act="force"]') !== null;
+  const save = (p: Page): Promise<void> => p.tap('[data-it-act="save"]');
+  /** Their version lands, and the page reads the iteration again without being asked. */
+  const theyWrite = async (e: Editor, text: string): Promise<void> => {
+    const { detail } = r.panel;
+    const read = vi.fn(detail);
+    r.panel.detail = read;
+    r.panel.change('abc123', (d) => {
+      e.write(d, text);
+      d.row.round++;
+    });
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+    expect(read).toHaveBeenCalled();
+    r.panel.detail = detail;
+  };
+
+  it.each(EDITORS)('stops the $tab before it goes over theirs, and goes over it when told to', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    p.type(boxOf(e), 'mine');
+    await theyWrite(e, 'theirs');
+    expect(inBox(p, e)).toBe('mine');
+    await save(p);
+    expect([conflict(p), e.there(), inBox(p, e)]).toEqual([true, 'theirs', 'mine']);
+    // Saving again is not a way round the question.
+    await save(p);
+    expect([conflict(p), e.there(), inBox(p, e)]).toEqual([true, 'theirs', 'mine']);
+    await theyWrite(e, 'theirs, later');
+    await p.tap('[data-it-act="force"]');
+    expect([conflict(p), e.there()]).toEqual([false, 'mine']);
+    p.type(boxOf(e), 'mine, and more');
+    await save(p);
+    expect([conflict(p), e.there()]).toEqual([false, 'mine, and more']);
+  });
+
+  it.each(EDITORS)('takes theirs of the $tab when told to, and goes on from there', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    p.type(boxOf(e), 'mine');
+    await theyWrite(e, 'theirs');
+    await save(p);
+    await p.tap('[data-it-act="reload"]');
+    expect([conflict(p), inBox(p, e)]).toEqual([false, 'theirs']);
+    p.type(boxOf(e), 'theirs, corrected');
+    await save(p);
+    expect([conflict(p), e.there()]).toEqual([false, 'theirs, corrected']);
+  });
+
+  it.each(EDITORS)('goes on writing the $tab through a save and after it, without a conflict with itself', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    p.type(boxOf(e), 'one');
+    p.$('[data-it-act="save"]')!.click();
+    p.type(boxOf(e), 'one two');
+    await settle();
+    expect([conflict(p), e.there(), inBox(p, e)]).toEqual([false, 'one', 'one two']);
+    await save(p);
+    p.type(boxOf(e), 'one two three');
+    await save(p);
+    expect([conflict(p), e.there()]).toEqual([false, 'one two three']);
+  });
+
+  it.each(EDITORS)('knows theirs of the $tab from mine when it lands between a save and its answer', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    const { op, writePage } = r.panel;
+    const theirs = (): void => r.panel.change('abc123', (d) => void e.write(d, 'theirs'));
+    r.panel.op = async (id, o) => {
+      await op(id, o);
+      theirs();
+      return { ok: true, detail: structuredClone(r.panel.all.get(id)!) };
+    };
+    r.panel.writePage = async (id, text, expect) => {
+      await writePage(id, text, expect);
+      theirs();
+      return { ok: true, page: structuredClone(r.panel.all.get(id)!.page) };
+    };
+    p.type(boxOf(e), 'one');
+    p.$('[data-it-act="save"]')!.click();
+    p.type(boxOf(e), 'one two');
+    await settle();
+    Object.assign(r.panel, { op, writePage });
+    await save(p);
+    expect([conflict(p), e.there(), inBox(p, e)]).toEqual([true, 'theirs', 'one two']);
+  });
+
+  it.each(EDITORS)('follows the $tab while nothing is typed, and starts from what it followed to', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    await theyWrite(e, 'theirs');
+    expect(inBox(p, e)).toBe('theirs');
+    p.type(boxOf(e), 'theirs, corrected');
+    await save(p);
+    expect([conflict(p), e.there()]).toEqual([false, 'theirs, corrected']);
+  });
+
+  it.each(EDITORS)('is not taken back by a reading of the $tab that a save overtook', async (e) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: e.tab });
+    const { detail } = r.panel;
+    const old = await detail('abc123');
+    let answer!: (d: IteratePanelDetail | undefined) => void;
+    r.panel.detail = () => new Promise((yes) => (answer = yes));
+    p.component.update!({ id: 'abc123', tab: e.tab });
+    await settle();
+    const overtaken = answer;
+    r.panel.detail = detail;
+    p.type(boxOf(e), 'mine');
+    await save(p);
+    overtaken(old);
+    await settle();
+    expect(inBox(p, e)).toBe('mine');
+    p.type(boxOf(e), 'mine, and more');
+    await save(p);
+    expect([conflict(p), e.there()]).toEqual([false, 'mine, and more']);
+  });
+
+  it('counts a status page the agent makes while the first one is being typed', async () => {
+    await start([sampleIteration({ page: { ok: true, text: '', missing: true } })]);
+    const p = await r.page({ id: 'abc123', tab: 'status' });
+    const [, status] = EDITORS;
+    p.type(boxOf(status), 'mine');
+    await theyWrite(status, 'theirs');
+    await save(p);
+    expect([conflict(p), status.there(), inBox(p, status)]).toEqual([true, 'theirs', 'mine']);
+  });
+
+  it('shows the question when starting ran into it from another tab', async () => {
+    await start([sampleIteration({ row: { status: 'draft' } })]);
+    const p = await r.page({ id: 'abc123', tab: 'direction' });
+    const [direction] = EDITORS;
+    p.type(boxOf(direction), 'mine');
+    await theyWrite(direction, 'theirs');
+    await p.tap('[data-tab-id="settings"]');
+    await p.tap('[data-it-act="start"]');
+    expect([conflict(p), direction.there(), r.panel.all.get('abc123')!.row.status]).toEqual([true, 'theirs', 'draft']);
+    await p.tap('[data-it-act="force"]');
+    await p.tap('[data-it-act="start"]');
+    expect([direction.there(), r.panel.all.get('abc123')!.row.status]).toEqual(['mine', 'running']);
   });
 });
 
