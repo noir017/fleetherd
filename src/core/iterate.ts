@@ -223,7 +223,10 @@ export interface IterateItem {
 }
 
 /** A job that is not over. */
-export interface IterateEntry extends EntryBase, IterateItem {}
+export interface IterateEntry extends EntryBase, IterateItem {
+  /** The topic it was picked in, by id. */
+  pickedIn?: string;
+}
 
 export type JobPlaces = Partial<Record<JobRole, ConversationAddress>>;
 
@@ -601,4 +604,4 @@ export type HandIn =
   | { kind: 'unneeded'; why: string };
 
 /** What the loop does something with. The rest is read and answered that it cannot be used yet (`takenNow`). */
-export type TakenHandIn = Extract<HandIn, { kind: 'next' | 'ask' | 'none' }> | Omit<Extract<HandIn, { kind: 'verdict' }>, 'notes'>;
+export type TakenHandIn = Extract<HandIn, { kind: 'next' | 'ask' | 'none' }> | (Omit<Extract<HandIn, { kind: 'verdict' }>, 'notes'> & { notes?: string[] });

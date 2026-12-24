@@ -101,6 +101,7 @@ const EntrySchema = ItemSchema.extend({
   touches: z.array(z.string()).optional(),
   notBefore: z.number().optional(),
   placed: z.literal(true).optional(),
+  pickedIn: z.string().optional(),
 });
 
 const RecordSchema = z

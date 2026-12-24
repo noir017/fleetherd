@@ -14,7 +14,6 @@ import {
   type IterateRecord,
   type IterateWord,
   type Iteration,
-  type NudgeWhy,
   type Role,
 } from './iterate.js';
 import type { MessageKind } from './iterate-due.js';
@@ -23,6 +22,7 @@ import type { Say } from './iterate-reduce.js';
 import { noteOf } from './iterate-tally.js';
 import { joined, oneLine, section } from './iterate-text.js';
 import { jobUsageText } from './iterate-usage.js';
+import { added, checkMessage, workMessage, workNudge } from './iterate-work.js';
 import { formatDay, formatInZone, zonedToEpoch } from './schedule.js';
 
 /**
@@ -167,15 +167,9 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
   if (!item) throw new Error('no job to hand out');
   const turn = turnOf(it);
   const note = turn?.note ?? item.note ?? '';
-  const { what, evidence, done } = askedOf(item);
-  const task = joined([
-    section(t('worker.what'), what),
-    section(t('worker.evidence'), evidence),
-    section(t('worker.done'), done),
-    added(sentOf(item), t, 1),
-    t('worker.how', { branch: ctx.itemBranch, rules: ctx.rules.length ? t('worker.rules', { files: ctx.rules.join(', ') }) : '' }),
-  ]);
-  if (kind === 'nudge') return t(`worker.${workerNudge(turn?.nudge)}`, { note });
+  const { branch } = it.project;
+  const task = workMessage({ job: askedOf(item), added: sentOf(item), files: ctx.rules, rules: it.settings.rules?.work, itemBranch: ctx.itemBranch, branch, locale: ctx.locale });
+  if (kind === 'nudge') return turn?.nudge === 'dirty' || turn?.nudge === 'broke' ? t(`worker.${turn.nudge}`, { note }) : workNudge(ctx.locale);
   if (kind === 'redo') return t('worker.redo', { note });
   if (kind !== 'conflict' && kind !== 'broken') return task;
   // Taken back off the shelf: a clean conversation, which has not seen the job.
@@ -183,15 +177,6 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
 }
 
 const sentOf = (item: IterateItem): string[] | undefined => item.added?.slice(-ITERATE.records).map((text) => clip(text, ITERATE.wordChars));
-
-/** `item.added` for the checker, who would send it back as unasked for, and for a worker that has not seen the conversation. */
-export function added(texts: readonly string[] | undefined, t: Say1, level: number): string {
-  return texts ? section(t('worker.added'), texts.map((text) => `- ${text.replace(/\n/g, '\n  ')}`).join('\n'), level) : '';
-}
-
-function workerNudge(why: NudgeWhy | undefined): 'commit' | 'dirty' | 'broke' {
-  return why === 'dirty' || why === 'broke' ? why : 'commit';
-}
 
 function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t: Say1): string {
   const item = jobOf(it);
@@ -214,7 +199,7 @@ function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, 
     session: `it-${it.id}-${item.n}`,
     previous: item.redo ? t('reviewer.previous', { note: item.redo }) : '',
   });
-  return joined([body, handIn]);
+  return checkMessage(joined([body, handIn]), { rules: it.settings.rules?.check, locale: ctx.locale });
 }
 
 /** The line over a message in its topic; the agent does not get it. */
@@ -294,12 +279,14 @@ function reasonOf(r: IterateRecord, given = ''): { reason: string; from?: JobSte
   return passed && last?.why && !last.bad ? { reason: last.why, from: last } : { reason: given };
 }
 
+/** One that was never written out has its first part alone. */
 export function askedText(asked: AskedJob, t: Say1): string {
+  const part = (key: IterateMessageKey, text: string): string => (text ? section(t(key), text, 2) : '');
   return joined([
     `# ${t('record.asked')}\n${section(t('worker.what'), asked.what, 2)}`,
-    section(t('worker.evidence'), asked.evidence, 2),
-    section(t('worker.done'), asked.done, 2),
-    section(t('record.verify'), asked.verify, 2),
+    part('worker.evidence', asked.evidence),
+    part('worker.done', asked.done),
+    part('record.verify', asked.verify),
     withMore(added(asked.added, t, 2), asked.addedMore, t),
   ]);
 }

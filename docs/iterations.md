@@ -95,16 +95,20 @@ one under that. They are opened as the agents are needed.
    what you have said, in your words. Older jobs it looks up with a command. It hands in one job in
    four parts: what to do, the evidence that it is needed, what it looks like when it is right, and how
    to check it. Or it asks you something, or says it found nothing worth doing.
-2. **Do.** The worker gets the first three parts, not how it will be checked, and works in a copy of
-   the project of its own. Its commit is its answer.
-3. **Check.** The reviewer gets what was asked, the direction and the commit. It has to use the
+2. **Do.** The worker gets the first three parts, not how it will be checked, and what you want of
+   every job, and works in a copy of the project of its own. It first sees for itself that the problem is
+   still there. It may have sub-agents of its own change code, three at a time and no two in the same file.
+   Its commit is its answer.
+3. **Check.** The reviewer gets what was asked, the direction, the commit and what you want of every
+   check. It starts no sub-agents, and has to use the
    finished thing: click through the page, run the command, and do every single point of what was
    asked. Then it tries what ordinary use brings (a phone's width, a reload, what already worked in the
    same place) and reads the whole change for anything nobody asked for. A pass that comes without files
    to look at is not taken. It can send the job back twice, and the worker then sees why; the third time
    the job is thrown away. It also throws away a job whose problem does not exist, or that nobody would
    run into. If the commit changes while it is being checked, that check counts for nothing and a new one
-   starts.
+   starts. Small things it comes across beside the job do not send it back: each goes on the
+   [list](#the-list) as a candidate.
 4. **Merge.** A job that passed is merged onto the latest main branch and put through the project's own
    checks. One that fails there goes back to the worker. A check that failed before this change too is
    not held against it, and the job says so. Then it goes in, or waits for you.
@@ -189,7 +193,7 @@ because the files are on the same machine.
    out, when jobs are picked. Drag a row by its grip to change the order, or put the focus on the grip and press the
    up and down keys; on a phone there are **Earlier** and **Later**. Esc, or letting go beside the page, leaves the
    order as it was. **Cross off** takes one away, with a reason if you like. **Candidates**, folded, are small things
-   the checks came across.
+   the checks came across, each with the job it was found with. The latest 50 are kept.
 5. **Done**: every job that is over, how it ended, how long it took and what it cost. The box beside it searches
    titles, what was asked and every reason, in all of them.
 

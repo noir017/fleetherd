@@ -4,12 +4,16 @@ import path from 'node:path';
 import { agentCatalog, agentGroups } from '../core/agent-menu.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
-import { briefOf, briefSteps, mentions } from '../core/iterate-record.js';
+import { asSeen } from '../core/iterate-entries.js';
+import { mayDo, waitOf, type EntryWait } from '../core/iterate-list.js';
+import { docsOnly } from '../core/iterate-merging.js';
+import { briefOf, briefSteps, clip, mentions } from '../core/iterate-record.js';
 import {
   askedOf,
   DEFAULT_ITERATE_SETTINGS,
   ITERATE,
   jobOf,
+  mainPhase,
   newIteration,
   ROLES,
   shelfOf,
@@ -38,6 +42,7 @@ import type {
   IteratePanelPage,
   IteratePanelPageResult,
   IteratePanelResult,
+  IteratePanelRow,
 } from '../platform/workbench.js';
 import type { ConversationRef } from '../types.js';
 import { inspectProject, scrub } from './iterate-git.js';
@@ -48,6 +53,8 @@ import { WorkspaceConflictError } from './workspace.js';
 /** The page's side of the iterations: what it draws, and what a person does there. */
 
 const RECORDS_PAGE = 50;
+/** How much of what somebody wrote goes with the whole list: `entry` has the rest. */
+const WORDS_CHARS = 200;
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
 /**
@@ -173,14 +180,26 @@ function itemOf(i: IterateEntry): IteratePanelItem {
   };
 }
 
-function entryOf(i: IterateEntry): IteratePanelEntry {
+/** All that is not over, in the order the person sees it, each with what it waits for as things stand now. */
+function entriesOf(service: IterateService, it: Iteration, { wait }: IteratePanelRow): IteratePanelEntry[] {
+  const now = service.deps.clock.now();
+  const on = it.status === 'running';
+  const quotaUntil = wait?.why === 'quota' ? wait.until : undefined;
+  const facts = { now, free: on && mainPhase(it), paused: !on, ...(quotaUntil !== undefined ? { quotaUntil } : {}), isDoc: (f: string) => docsOnly([f]) };
+  return asSeen(it.entries, now).map((e) => entryOf(e, waitOf(e, it.entries, facts)));
+}
+
+function entryOf(i: IterateEntry, wait: EntryWait | undefined): IteratePanelEntry {
   return {
     n: i.n,
     title: i.title,
     state: i.state,
     source: i.source,
     at: i.at,
-    crossable: false,
+    ...(i.words ? { words: clip(i.words, WORDS_CHARS) } : {}),
+    ...(i.touches?.length ? { touches: i.touches } : {}),
+    ...(wait ? { wait } : {}),
+    crossable: mayDo('person', 'cross', i),
     sentBack: i.sentBack,
     ...(i.picked ? { picked: i.picked } : {}),
     ...(i.steps ? { steps: briefSteps(i.steps) } : {}),
@@ -193,14 +212,15 @@ async function detailOf(service: IterateService, it: Iteration): Promise<Iterate
     const r = service.resolve(it, role);
     return { choice: it.roles[role], ...(r.ok ? { now: r.value } : { problem: service.resolveText(r, it, role) }) };
   };
+  const row = rowOf(service, it);
   return {
-    row: rowOf(service, it),
+    row,
     direction: it.direction,
     page: await readPage(service, it),
     settings: it.settings,
     roles: { main: roleOf('main'), worker: roleOf('worker'), reviewer: roleOf('reviewer') },
     shelf: shelfOf(it).map(itemOf),
-    entries: it.entries.map(entryOf),
+    entries: entriesOf(service, it, row),
     asks: it.asks,
     recent: it.recent,
     ...(it.spent ? { spent: it.spent } : {}),
@@ -323,6 +343,7 @@ function rolesProblem(service: IterateService, it: Pick<Iteration, 'roles' | 'pr
 
 type Op = Exclude<IteratePanelOp, { op: 'delete' }>;
 type JobOp = Extract<Op, { op: 'skip' | 'accept' | 'refuse' | 'direction' | 'dismiss' }>;
+type ListOp = Extract<Op, { op: 'add' | 'move' | 'cross' }>;
 const isJobOp = (op: Op): op is JobOp => op.op === 'skip' || op.op === 'accept' || op.op === 'refuse' || op.op === 'direction' || op.op === 'dismiss';
 
 /** The state change a page asks for, or why not. */
@@ -351,7 +372,31 @@ function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): I
     case 'add':
     case 'move':
     case 'cross':
-      return no('err.notYet');
+      return performOnList(service, it, op, say);
+    default: {
+      const _exhaustive: never = op;
+      throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
+}
+
+/** What was begun, or taken off the list, since the page was read is a conflict, and nothing is changed. */
+function performOnList(service: IterateService, it: Iteration, op: ListOp, say: SayErr): IteratePanelError | undefined {
+  const act = (ev: IterateEvent): undefined => void service.dispatch(it.id, ev);
+  const refusal = (n: number, what: 'move' | 'cross'): IteratePanelError | undefined => {
+    const entry = it.entries.find((e) => e.n === n);
+    if (entry && mayDo('person', what, entry)) return undefined;
+    return { ok: false, error: say(entry?.state === 'doing' || entry?.state === 'waiting' ? `err.entry.${entry.state}` : 'err.entry.gone', { n }), conflict: true };
+  };
+  switch (op.op) {
+    case 'add':
+      return act({ type: 'add', text: op.text.trim() });
+    case 'move':
+      return refusal(op.item, 'move') ?? (op.before === null ? undefined : refusal(op.before, 'move')) ?? act({ type: 'move', n: op.item, before: op.before });
+    case 'cross': {
+      const reason = op.reason?.trim();
+      return refusal(op.item, 'cross') ?? act({ type: 'cross', n: op.item, ...(reason ? { reason } : {}) });
+    }
     default: {
       const _exhaustive: never = op;
       throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);

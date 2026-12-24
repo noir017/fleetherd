@@ -159,7 +159,8 @@ keeps it that narrow:
   person talks to it the main agent may add a job, put them in order, cross one off and pause
   (`iterate add | move | decline | pause`); where it picks, only add and cross off (`core/iterate-list.ts`
   `mayDo`). It crosses off what an agent added and nothing else: what the person wrote, a routine of theirs or
-  what a scheduled task brought is theirs to take away. Nothing is moved or crossed off once it is begun. A pause
+  what a scheduled task brought is theirs to take away. The small things a check names go on the list as
+  candidates, which nobody works on until one is picked and written out. Nothing is moved or crossed off once it is begun. A pause
   only stops what they started, so there is no command that goes on again.
 - `Delegation.startsAtOnce` answers no for a conversation of an iteration and for every one under it, so
   a sub-agent proposed there waits on the card at every tier of `delegation.confirm`. A `sessions send`

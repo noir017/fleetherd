@@ -78,11 +78,11 @@ describe('the list as the page is told it', () => {
     expect(panel.list().rows[0]!.counts.doneToday).toBe(2);
   });
 
-  it('says of what cannot be done yet that it cannot, and changes nothing', async () => {
+  it('says of a job that is begun that it can be neither moved nor crossed off, and changes nothing', async () => {
     const { panel, store } = rig();
     const was = store.get('abc123');
-    for (const op of [{ op: 'add', text: 'x' }, { op: 'move', item: 1, before: null }, { op: 'cross', item: 1 }] as const) {
-      expect(await panel.op('abc123', op)).toEqual({ ok: false, error: 'this cannot be used yet' });
+    for (const op of [{ op: 'move', item: 1, before: null }, { op: 'cross', item: 1 }] as const) {
+      expect(await panel.op('abc123', op)).toEqual({ ok: false, error: 'job #1 is being done already', conflict: true });
     }
     expect(store.get('abc123')).toBe(was);
   });

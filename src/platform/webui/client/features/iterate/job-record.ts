@@ -19,12 +19,12 @@ export function renderFailed(error: string, retry: () => void): TemplateResult {
 }
 
 export function detailRow(label: MessageKey, value: string | undefined): TemplateResult | typeof nothing {
-  if (value === undefined) return nothing;
+  if (!value) return nothing;
   return html`<div class="it-dt">${tr(label)}</div>
     <div class="it-dd">${value}</div>`;
 }
 
-/** The four parts of a job as they were handed in. */
+/** The four parts of a job as they were handed in; one that was never written out has the first alone. */
 function askedRows(asked: Partial<AskedJob>): TemplateResult {
   return html`${detailRow('iterate.f.what', asked.what)}${detailRow('iterate.f.evidence', asked.evidence)}${detailRow('iterate.f.done', asked.done)}
   ${detailRow('iterate.f.verify', asked.verify)}`;

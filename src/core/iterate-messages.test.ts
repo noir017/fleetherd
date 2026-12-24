@@ -54,8 +54,8 @@ const STEPS = [
 ];
 
 /**
- * Every message as 3.115.0 sent it. What is written for the list of jobs is sent by nobody yet, and must not
- * change these on the way. Take a line out, or give it its new value, only with the change that is meant to.
+ * Every message as it is sent. What is written for the list of jobs and sent by nobody yet must not change
+ * these on the way. Take a line out, or give it its new value, only with the change that is meant to.
  */
 const SENT: Record<string, string> = {
   'en main draft': 'f6296621661b',
@@ -65,12 +65,12 @@ const SENT: Record<string, string> = {
   'en main result': 'd0ca2d8d7cb0',
   'en main page': 'b9e0f9035c8d',
   'en main beforeClear': 'f49a55ce5e7a',
-  'en worker opening': '5baa3b233b48',
-  'en worker nudge': '2d600362674d',
+  'en worker opening': '4727d7da31ad',
+  'en worker nudge': '0462cea77773',
   'en worker redo': 'fa5cce11bc4a',
   'en worker conflict': '2df50ef0322f',
   'en worker broken': '9c966fea5050',
-  'en reviewer opening': 'b63bf4410d7b',
+  'en reviewer opening': 'f2a0c6bfc39c',
   'en reviewer nudge': '2473ae9a50ac',
   'zh-CN main draft': 'f0fad2ff94de',
   'zh-CN main opening': '216d7a2c8722',
@@ -79,14 +79,20 @@ const SENT: Record<string, string> = {
   'zh-CN main result': '9a2e6efa3755',
   'zh-CN main page': 'f51ab880b56f',
   'zh-CN main beforeClear': 'e24b6a5ad307',
-  'zh-CN worker opening': 'b2f4ec1c734f',
-  'zh-CN worker nudge': '0d4f96f2c848',
+  'zh-CN worker opening': '78b841af4157',
+  'zh-CN worker nudge': '414361bf9fe8',
   'zh-CN worker redo': 'c0162b716eff',
   'zh-CN worker conflict': 'b77af8193b1d',
   'zh-CN worker broken': 'c4ba1d8b2b8e',
-  'zh-CN reviewer opening': '11830fcbf697',
+  'zh-CN reviewer opening': '0499d68d95f0',
   'zh-CN reviewer nudge': '162b2a7860c7',
 };
+
+/** What the checker was told before there was anything after it: that part was tried against known good and bad changes. */
+const TRIED = { en: 'b63bf4410d7b', 'zh-CN': '11830fcbf697' } as const;
+
+const textOf = (it: Iteration, step: (typeof STEPS)[number], locale: 'en' | 'zh-CN'): string => `${headerFor(it, step, locale)}\n${messageFor(it, step, { ...CTX, locale })}`;
+const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12);
 
 describe('the messages of the loop', () => {
   it('has something in every part of them', () => {
@@ -99,10 +105,33 @@ describe('the messages of the loop', () => {
     const now: Record<string, string> = {};
     for (const locale of ['en', 'zh-CN'] as const) {
       for (const step of STEPS) {
-        const text = `${headerFor(it, step, locale)}\n${messageFor(it, step, { ...CTX, locale })}`;
-        now[`${locale} ${step.role} ${step.kind}`] = createHash('sha256').update(text).digest('hex').slice(0, 12);
+        now[`${locale} ${step.role} ${step.kind}`] = hashOf(textOf(it, step, locale));
       }
     }
     expect(now).toEqual(SENT);
+  });
+
+  it('leave the checker\'s task as it was tried out: what is new, and what the person wants of every check, stands after it', () => {
+    const it = busy();
+    it.settings = { ...it.settings, rules: { work: 'Test first.', check: 'On a phone too.' } };
+    for (const locale of ['en', 'zh-CN'] as const) {
+      const [task, more, ...rest] = textOf(it, { role: 'reviewer', kind: 'opening' }, locale).split(/\n\n(?=# (?:Two more things|还有两条)\n)/);
+      expect(hashOf(task!)).toBe(TRIED[locale]);
+      expect(rest).toEqual([]);
+      expect(more).toMatch(/\n\n# [^\n]+\nOn a phone too\.$/);
+      expect(more).not.toContain('Test first.');
+    }
+  });
+
+  it('give a job whose worker begins anew all of it: what the person wants of every job, and what they said of this one', () => {
+    let it = busy();
+    it = reduce(it, { type: 'said', role: 'worker', text: 'smaller, please' }, NOW).it;
+    it.settings = { ...it.settings, rules: { work: 'Test first.', check: 'On a phone too.' } };
+    it.entries.find((e) => e.n === 2)!.rework = 'conflict';
+    for (const kind of ['opening', 'conflict'] as const) {
+      const text = textOf(it, { role: 'worker', kind }, 'en');
+      expect(text).toMatch(/- smaller, please\n\n# For every job \(set by the person\)\nTest first\.\n\n[^]*branch it\/abc123\/2/);
+      expect(text).not.toContain('On a phone too.');
+    }
   });
 });

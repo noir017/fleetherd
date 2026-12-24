@@ -133,20 +133,12 @@ const en = {
   'worker.evidence': 'Evidence',
   'worker.done': 'Right when',
   'worker.added': 'Added by the person while it was being done (as much a part of it; where the two differ, this counts)',
-  'worker.how':
-    '{rules}The working directory is a copy of the project of your own, on branch {branch}, started from the latest {main}.\n' +
-    '- Do this one job and nothing beside it.\n' +
-    '- Run it and look at it yourself before you hand it in.\n' +
-    '- Commit with git and leave nothing uncommitted. The commit is how you hand in; there is no remote and nothing to push.\n' +
-    '- Before you hand in, stop the servers and close the browsers you started. If a port is taken, use another one; do not end a process you did not start.\n' +
-    '- If the evidence does not hold, or this should not be done, commit nothing and say why in your reply.',
   'worker.rules': 'Read the project\'s rules first: {files}.\n',
   'worker.redo': 'The check did not pass. What has to change:\n\n{note}\n\nFix it on the same branch and commit.',
   'worker.conflict':
     '{main} has moved on and your change collides with it in: {note}.\nThe new {main} is in this copy, as branch {main}. Merge it into your branch, resolve the conflicts so that both changes keep working, run it, and commit.',
   'worker.broken':
     'Your change passed its check, but on top of the latest {main} the project\'s own checks fail. They passed before it:\n\n{note}\n\nThe latest {main} is in this copy, as branch {main}. Merge it into your branch, fix this, and commit.',
-  'worker.commit': 'There is no new commit. If the job is done, commit it. If it should not or cannot be done, commit nothing and say why in your reply.',
   'worker.dirty': 'The commit is there, but this is still uncommitted:\n{note}\nCommit what belongs to the job and remove the rest.',
   'worker.broke': 'Your last turn broke off ({note}). Go on from where you were, and commit when it is done.',
 
@@ -370,6 +362,7 @@ const en = {
   'jobs.who.routine': 'a routine',
   'jobs.who.schedule': 'a scheduled task',
   'jobs.who.check': 'a check',
+  'jobs.foundIn': 'found while job #{n} was checked: {title}',
   'jobs.touches': 'changes {files}',
   'jobs.changed': 'changed {files}',
   'jobs.more': '{files} and {n} more',
@@ -586,7 +579,9 @@ const en = {
   'err.stale': 'this has changed since you opened it',
   'err.notWaiting': 'job #{n} is not waiting for you any more',
   'err.status': 'that cannot be done now',
-  'err.notYet': 'this cannot be used yet',
+  'err.entry.gone': 'job #{n} is not on the list any more',
+  'err.entry.doing': 'job #{n} is being done already',
+  'err.entry.waiting': 'job #{n} is done already',
   'err.reason': 'say why: the main agent goes by it',
 
   // ── A job's card in the main topic, and the answer in the topic of one that is finished ──
@@ -761,20 +756,12 @@ const zhCN: DictOf<typeof en> = {
   'worker.evidence': '证据',
   'worker.done': '做成什么样算对',
   'worker.added': '做的时候人又说了（同样是要求；和上面不一致时以它为准）',
-  'worker.how':
-    '{rules}工作目录是项目的一份副本，归你用，在分支 {branch} 上，从最新的 {main} 开始。\n' +
-    '- 只做这一件，不顺手改别的。\n' +
-    '- 自己先跑过、看过再交。\n' +
-    '- 用 git 提交，不留没提交的改动。提交就是交活；这里没有远端，不用推送。\n' +
-    '- 交活前关掉自己启动的服务和浏览器。端口被占就换一个，不要去结束不是自己启动的进程。\n' +
-    '- 证据对不上，或者这件不该做，就不要提交，在回复里说明原因。',
   'worker.rules': '先读项目的规矩：{files}。\n',
   'worker.redo': '验收没过，要改的是：\n\n{note}\n\n在同一个分支上改好，提交。',
   'worker.conflict':
     '{main} 上有了新的改动，和你的撞在：{note}。\n新的 {main} 已经在这份副本里，就是分支 {main}。把它合进你的分支，解开冲突，让两边的改动都还管用，跑一遍，提交。',
   'worker.broken':
     '你的改动验收过了，但放到最新的 {main} 上，项目自己的检查没过，而改之前是过的：\n\n{note}\n\n最新的 {main} 已经在这份副本里，就是分支 {main}。把它合进你的分支，改好，提交。',
-  'worker.commit': '没有看到新的提交。做完了就提交；不该做或做不了，就不要提交，在回复里说明原因。',
   'worker.dirty': '提交看到了，但还有这些没提交：\n{note}\n属于这件活的提交上去，其余的删掉。',
   'worker.broke': '你上一轮断了（{note}）。接着做，做完提交。',
 
@@ -990,6 +977,7 @@ const zhCN: DictOf<typeof en> = {
   'jobs.who.routine': '例行',
   'jobs.who.schedule': '定时任务送来的',
   'jobs.who.check': '验收时发现的',
+  'jobs.foundIn': '验收第 {n} 件「{title}」时发现的',
   'jobs.touches': '会改 {files}',
   'jobs.changed': '改了 {files}',
   'jobs.more': '{files} 等，另有 {n} 个',
@@ -1197,7 +1185,9 @@ const zhCN: DictOf<typeof en> = {
   'err.stale': '你打开之后这里已经改过了',
   'err.notWaiting': '第 {n} 件已经不在等你了',
   'err.status': '现在不能这样做',
-  'err.notYet': '还不能用',
+  'err.entry.gone': '第 {n} 件已经不在清单里了',
+  'err.entry.doing': '第 {n} 件已经开始做了',
+  'err.entry.waiting': '第 {n} 件已经做好了',
   'err.reason': '写一下原因：主 agent 要照着它来',
 
   'job.head': '**第 {n} 件 {title}**',

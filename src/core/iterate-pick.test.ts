@@ -7,8 +7,9 @@ import { handInBlock, JUDGEMENT_CHARS } from './iterate-hand-in.js';
 import type { ListedEntry } from './iterate-list-text.js';
 import { docsOnly } from './iterate-merging.js';
 import { messageFor } from './iterate-messages.js';
-import { chatMessage, checkMessage, openedIn, pickMessage, pickNudge, workMessage, workNudge, type PickContext } from './iterate-pick.js';
+import { chatMessage, openedIn, pickMessage, pickNudge, type PickContext } from './iterate-pick.js';
 import { reduce } from './iterate-reduce.js';
+import { checkMessage, workMessage, workNudge } from './iterate-work.js';
 
 const NOW = Date.UTC(2026, 0, 5, 10);
 const PARTS = { what: 'a', evidence: 'b', done: 'c', verify: 'only the checker reads this' };

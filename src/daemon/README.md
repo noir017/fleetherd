@@ -981,6 +981,16 @@ asked and why each step went wrong are nowhere else once a job is over: the stat
 ([`core/iterate-record.ts`](../core/README.md#iteratets)). A record written again from the state is filled up
 from the line before in `IterateStore.append`, the one place that writes the log.
 
+**The list of jobs is changed from the page through events of its own** (`add`, `move`, `cross`), after `mayDo` said yes
+and in the same tick as it was looked at (`iterate-panel.ts` `performOnList`). What is gone or begun by then is a
+conflict and changes nothing. What an entry waits for is worked out for each reading (`entriesOf`), so taking or
+declining the job in its way is all there is to do. A topic's row has only how many entries there are in each state: it
+goes out to every open page with every change, and the list itself is read when the row or ten seconds say so.
+
+**What the person wants of every job and of every check** (`settings.rules`) stands in the first message of each
+conversation, wherever one begins: a rework in a new one, or one that lost its conversation. A message into a conversation
+that has it does not repeat it, and a change to it counts from the next that begins.
+
 **What the agents use** goes to the state and the log as each turn ends (`used`), by the conversation it was in
 and not by what is due: the turn that was stopped with a job tells of it when the job's record is already
 written. The rules are in [`core/iterate-usage.ts`](../core/README.md#iteratets).
