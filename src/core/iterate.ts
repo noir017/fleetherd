@@ -522,7 +522,7 @@ export type IterateEvent =
   /** `over`: said in the topic of a job that nobody works on any more. */
   | { type: 'said'; role: Role; text: string; over?: { n?: number } }
   // The agents'.
-  | { type: 'handIn'; hand: HandIn; evidence?: EvidenceFile[] }
+  | { type: 'handIn'; hand: TakenHandIn; evidence?: EvidenceFile[] }
   | {
       type: 'ended';
       role: Role;
@@ -873,7 +873,7 @@ function settle(d: Draft): void {
 
 // ── What is handed in ──
 
-function takeHandIn(d: Draft, hand: HandIn, evidence: EvidenceFile[]): void {
+function takeHandIn(d: Draft, hand: TakenHandIn, evidence: EvidenceFile[]): void {
   const { it, now } = d;
   switch (hand.kind) {
     case 'next':
@@ -1758,11 +1758,33 @@ export function foreignCommits(
 
 // ───────────────────────────── handing in ─────────────────────────────
 
+/** A job as it is written out. */
+export interface JobText {
+  what: string;
+  evidence: string;
+  done: string;
+  verify: string;
+  /** What it will change (`EntryBase.touches`). */
+  touches?: string[];
+}
+
 export type HandIn =
-  | { kind: 'next'; what: string; evidence: string; done: string; verify: string }
+  /** `n`: the entry this writes out. */
+  | ({ kind: 'next'; n?: number } & JobText)
   | { kind: 'ask'; question: string; options: string[]; direction?: string }
   | { kind: 'none'; looked: string }
-  | { kind: 'verdict'; verdict: VerdictWord; reason: string };
+  /** `notes`: the small things it came across. They stand in `reason` too. */
+  | { kind: 'verdict'; verdict: VerdictWord; reason: string; notes: string[] }
+  /** Not to be done: an entry, or something that was looked at and is none (`title`). */
+  | { kind: 'decline'; n?: number; title?: string; why: string }
+  | { kind: 'add'; text?: string; job?: JobText }
+  | { kind: 'move'; n: number; to: 'first' | 'last' | { before: number } }
+  | { kind: 'pause'; why?: string }
+  /** The worker found nothing to change. */
+  | { kind: 'unneeded'; why: string };
+
+/** What the loop does something with. The rest is read and answered that it cannot be used yet (`takenNow`). */
+export type TakenHandIn = Extract<HandIn, { kind: 'next' | 'ask' | 'none' }> | Omit<Extract<HandIn, { kind: 'verdict' }>, 'notes'>;
 
 // ───────────────────────────── the messages ─────────────────────────────
 

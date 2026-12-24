@@ -1,0 +1,338 @@
+import { describe, expect, it } from 'vitest';
+import { handInBlock, handInBlocks, JUDGEMENT_CHARS, listRefusal, pageBlock, pageRefusal, parseHandIn, refusalOf, takenNow, notYetText, tookListText } from './iterate-hand-in.js';
+import type { EntryBase, EntrySource, EntryState } from './iterate-list.js';
+import { newIteration, reduce, type HandIn, type Iteration, type Role } from './iterate.js';
+
+const NOW = Date.UTC(2026, 0, 5, 2);
+const JOB = 'what: a\nevidence: b\ndone: c\nverify: d';
+const PARTS = { what: 'a', evidence: 'b', done: 'c', verify: 'd' };
+
+const taken = (words: string[], body = ''): HandIn => {
+  const r = parseHandIn(words, body);
+  if (!r.ok) throw new Error(`${words.join(' ')}: ${r.error}`);
+  return r.hand;
+};
+const error = (words: string[], body = '', locale: 'en' | 'zh-CN' = 'en'): string => {
+  const r = parseHandIn(words, body, locale);
+  if (r.ok) throw new Error(`${words.join(' ')} was taken`);
+  return r.error;
+};
+
+describe('a job that is handed in', () => {
+  it('may name the entry it writes out, and says nothing of one when it does not', () => {
+    expect(taken(['next'], JOB)).toEqual({ kind: 'next', ...PARTS });
+    expect(taken(['next', '12'], JOB)).toEqual({ kind: 'next', n: 12, ...PARTS });
+    expect(taken(['next', '#12'], JOB)).toEqual({ kind: 'next', n: 12, ...PARTS });
+    // As a command written out whole in a block has it.
+    expect(taken(['next', '-', "<<'EOF'"], JOB)).toEqual({ kind: 'next', ...PARTS });
+    expect(taken(['next', '12', '-', '<<', "'EOF'"], JOB)).toEqual({ kind: 'next', n: 12, ...PARTS });
+    for (const word of ['twelve', '0', '1.5', '-3', '123456']) expect(error(['next', word], JOB), word).toContain(`"${word}"`);
+  });
+
+  it('says where it will change something, one a line or by commas, however they are dressed up', () => {
+    const touches = (value: string, name = 'touches'): unknown => (taken(['next'], `${JOB}\n${name}: ${value}`) as Extract<HandIn, { kind: 'next' }>).touches;
+    expect(touches('src/a.ts, src/core/')).toEqual(['src/a.ts', 'src/core/']);
+    expect(touches('\n- `src/a.ts` (the parser)\n- ./src//core/\n\n3. docs/a b.md')).toEqual(['src/a.ts', 'src/core/', 'docs/a b.md']);
+    expect(touches('src/a.ts、src/b.ts，src/a.ts（解析）', '会改哪里')).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(touches('app/(shop)/page.tsx')).toEqual(['app/(shop)/page.tsx']);
+    // A pattern stands for the directory it is in.
+    expect(touches('src/core/*.ts, src/**/x.ts')).toEqual(['src/core/', 'src/']);
+    for (const none of ['', 'none', '无', '不确定', 'unknown']) expect(touches(none), none).toBeUndefined();
+    // Anywhere among the parts, and none of it in the one before.
+    expect(taken(['next'], 'touches: src/a.ts\nwhat: a\nevidence: b\ndone: c\nverify: d')).toEqual({ kind: 'next', ...PARTS, touches: ['src/a.ts'] });
+  });
+
+  it('is measured with the rest of it', () => {
+    const many = Array.from({ length: 900 }, (_, i) => `src/file-${i}.ts`).join(', ');
+    for (const word of ['next', 'add']) expect(error([word], `${JOB}\ntouches: ${many}`), word).toMatch(/^touches is \d+ characters long/);
+  });
+
+  it('names a place that is none of the project\'s', () => {
+    for (const place of ['/home/me/x.ts', '../x.ts', '.', '*.ts', '~/x']) expect(error(['next'], `${JOB}\ntouches: src/a.ts, ${place}`), place).toContain(`"${place}"`);
+    expect(error(['next'], `${JOB}\n会改哪里：/abs/x.ts`, 'zh-CN')).toBe('会改哪里：「/abs/x.ts」不是项目里的文件或目录。从项目根目录写起，比如 src/a.ts、src/core/；说不准就不写这一项');
+  });
+});
+
+describe('what is not to be done', () => {
+  it('is an entry with the reason, or something looked at, its first line the name', () => {
+    expect(taken(['decline', '7'], 'it is mended\nsince 3.1')).toEqual({ kind: 'decline', n: 7, why: 'it is mended\nsince 3.1' });
+    expect(taken(['decline'], '# **The queue** loses a line\n\nIt does not:\nseen three times')).toEqual({ kind: 'decline', title: 'The queue loses a line', why: 'It does not:\nseen three times' });
+    const long = `The queue ${'really '.repeat(12)}loses a line`;
+    expect(taken(['decline'], `${long}\nno`)).toMatchObject({ why: `${long}\nno` });
+    expect(error(['decline'], 'The queue loses a line')).toMatch(/first line.*below/);
+    expect(error(['decline', '7'], ' ')).toContain('nothing was written');
+  });
+
+  it('is the job under way, when its worker finds nothing to change', () => {
+    expect(taken(['unneeded'], 'it was mended in 3.1')).toEqual({ kind: 'unneeded', why: 'it was mended in 3.1' });
+    expect(error(['unneeded'])).toContain('nothing was written');
+  });
+});
+
+describe('what the chat does to the list', () => {
+  it('adds a sentence as it stands, and a job when all four parts are there', () => {
+    expect(taken(['add'], 'The queue should show its length')).toEqual({ kind: 'add', text: 'The queue should show its length' });
+    expect(taken(['add'], `${JOB}\ntouches: src/a.ts`)).toEqual({ kind: 'add', job: { ...PARTS, touches: ['src/a.ts'] } });
+    // Not all of a job is a rough one, and nothing of it is lost.
+    expect(taken(['add'], 'what: a\nevidence: b')).toEqual({ kind: 'add', text: 'what: a\nevidence: b' });
+    expect(error(['add'])).toContain('nothing was written');
+  });
+
+  it('moves one to an end or before another', () => {
+    expect(taken(['move', '12', 'first'])).toEqual({ kind: 'move', n: 12, to: 'first' });
+    expect(taken(['move', '#12', 'LAST'])).toEqual({ kind: 'move', n: 12, to: 'last' });
+    expect(taken(['move', '12', 'before', '#7'])).toEqual({ kind: 'move', n: 12, to: { before: 7 } });
+    for (const words of [['move'], ['move', '12'], ['move', '12', 'up'], ['move', '12', 'before'], ['move', '12', 'before', 'x'], ['move', '12', 'before', '12'], ['move', 'x', 'first'], ['move', '12', 'first', '7']]) {
+      expect(error(words), words.join(' ')).toContain('iterate move 12 before 7');
+    }
+  });
+
+  it('pauses with a reason or without, on the same line or below', () => {
+    expect(taken(['pause'])).toEqual({ kind: 'pause' });
+    expect(taken(['pause'], 'until Friday')).toEqual({ kind: 'pause', why: 'until Friday' });
+    expect(taken(['pause', 'Until', 'Friday'])).toEqual({ kind: 'pause', why: 'Until Friday' });
+    expect(taken(['pause', '-', "<<'EOF'"], 'until Friday')).toEqual({ kind: 'pause', why: 'until Friday' });
+  });
+});
+
+describe('the small things in a verdict', () => {
+  const notes = (body: string): string[] => (taken(['verdict', 'pass'], body) as Extract<HandIn, { kind: 'verdict' }>).notes;
+
+  it('are one a line, in either language, wherever the column stands', () => {
+    expect(notes('Reason: fine\nDone: opened it → it shows → a.png\nNotes:\n- the title is cut\n- "Sav" for "Save"')).toEqual(['the title is cut', '"Sav" for "Save"']);
+    expect(notes('理由：可以\n小毛病：标题被截断\n按钮没对齐\n做过：打开 → 看到 → a.png')).toEqual(['标题被截断', '按钮没对齐']);
+    // One that goes on under its own bullet.
+    expect(notes('Notes:\n1. the title is cut\n   on a phone\n2. no hover')).toEqual(['the title is cut on a phone', 'no hover']);
+  });
+
+  it('are none where it says so, or has no such column', () => {
+    for (const none of ['none', 'None.', '无', '“无”', '没有。', '- 无', 'n/a', '']) expect(notes(`Reason: fine\nNotes: ${none}`), none).toEqual([]);
+    expect(notes('It works.')).toEqual([]);
+    expect(notes('小毛病：没有更新日志')).toEqual(['没有更新日志']);
+  });
+
+  it('stay in the reason too, which is all the one who mends it is shown', () => {
+    const body = 'Reason: it jumps\nNotes: the title is cut';
+    expect(taken(['verdict', 'redo'], body)).toEqual({ kind: 'verdict', verdict: 'redo', reason: body, notes: ['the title is cut'] });
+  });
+});
+
+describe('several blocks at the end of a reply', () => {
+  const block = (first: string, body = ''): string => `\`\`\`\n${first}\n${body}${body && '\n'}\`\`\``;
+
+  it('are as many hand-ins, in their order, whatever stands between them', () => {
+    const reply = `Three things.\n\n${block('iterate next 4', JOB)}\n\nAnd a new one:\n${block('iterate next', JOB)}\n${block('iterate decline 7', 'mended')}`;
+    expect(handInBlocks(reply)).toMatchObject({ hands: [{ kind: 'next', n: 4 }, { kind: 'next' }, { kind: 'decline', n: 7, why: 'mended' }], wrong: [], last: true });
+  });
+
+  it('take none of the good ones down with a bad one, and say which it is and what is wrong with it', () => {
+    const reply = [block('iterate next', JOB), block('iterate next', 'what: only this'), block('iterate move 3 up')].join('\n\n');
+    const { hands, wrong } = handInBlocks(reply);
+    expect(hands).toEqual([{ kind: 'next', ...PARTS }]);
+    expect(wrong).toHaveLength(2);
+    expect(wrong[0]).toMatch(/^Block 2 of 3 \(`iterate next`, "what: only this"\) was not taken: missing: evidence, done, verify/);
+    expect(wrong[1]).toMatch(/^Block 3 of 3 \(`iterate move 3 up`\) was not taken: /);
+    // A single one needs no telling apart.
+    expect(handInBlocks(block('iterate next', 'what: only this')).wrong).toEqual([error(['next'], 'what: only this')]);
+    expect(handInBlocks(reply, 'zh-CN').wrong[0]).toMatch(/^第 2 块（共 3 块，`iterate next`，「what: only this」）没有收：缺：evidence, done, verify/);
+  });
+
+  it('keep the blocks inside a part, and tell one whose closing fence is missing from them', () => {
+    const quoting = 'what: a\nevidence:\n```\nfleetherd iterate decline 3\n```\ndone: c\nverify: d';
+    expect(handInBlocks(`${block('iterate next', quoting)}\n${block('iterate decline 7', 'x')}`).hands).toEqual([
+      { kind: 'next', what: 'a', evidence: '```\nfleetherd iterate decline 3\n```', done: 'c', verify: 'd' },
+      { kind: 'decline', n: 7, why: 'x' },
+    ]);
+    // The first one was never closed: the second is not a part of it.
+    const open = `\`\`\`\niterate next\n${JOB}\n\n${block('iterate next', JOB)}\n${block('iterate decline 7', 'x')}`;
+    expect(handInBlocks(open).hands).toEqual([{ kind: 'next', ...PARTS }, { kind: 'next', ...PARTS }, { kind: 'decline', n: 7, why: 'x' }]);
+  });
+
+  it('are known by the word beside the fence, inside it, or by the part they begin with', () => {
+    const reply = `\`\`\`iterate next\n${JOB}\n\`\`\`\n${block("fleetherd iterate decline - <<'EOF'", 'The queue\nit works\nEOF')}\n\`\`\`text\n${JOB}\n\`\`\``;
+    expect(handInBlocks(reply).hands).toEqual([{ kind: 'next', ...PARTS }, { kind: 'decline', title: 'The queue', why: 'it works' }, { kind: 'next', ...PARTS }]);
+  });
+
+  it('are said not to be the end of a reply that goes on, which may only show somebody the command', () => {
+    expect(handInBlocks(`You could write:\n${block('iterate pause')}\nThen it stops.`)).toMatchObject({ hands: [{ kind: 'pause' }], last: false });
+    expect(handInBlocks('Nothing to hand in.\n```\nnpm test\n```')).toEqual({ hands: [], wrong: [], last: true });
+  });
+
+  it('are cut off with the turn that broke in the last one', () => {
+    const reply = `${block('iterate next', JOB)}\n\`\`\`\niterate next\nwhat: a\nevid`;
+    expect(handInBlocks(reply, 'en', true)).toEqual({ hands: [{ kind: 'next', ...PARTS }], wrong: [], last: true });
+    expect(handInBlocks(reply).wrong).toHaveLength(1);
+    expect(handInBlocks(block('iterate next', JOB), 'en', true).hands).toHaveLength(1);
+  });
+
+  it('stand beside the page, which has a block of its own', () => {
+    const reply = `${block('iterate next', JOB)}\n${block('iterate page', '# Now\nit works')}\n${block('iterate none', 'nothing else')}`;
+    const { page, rest } = pageBlock(reply);
+    expect(page?.body).toBe('# Now\nit works');
+    expect(handInBlocks(rest).hands).toEqual([{ kind: 'next', ...PARTS }, { kind: 'none', looked: 'nothing else' }]);
+  });
+});
+
+describe('every command', () => {
+  const COMMANDS: Array<[command: string, body: string]> = [
+    ['next', JOB],
+    ['next 12', `${JOB}\ntouches: src/a.ts`],
+    ['decline 12', 'mended'],
+    ['decline', 'The queue\nit works'],
+    ['none', 'looked around'],
+    ['ask', 'question: which?\noptions:\n- a'],
+    ['add', 'show the length'],
+    ['add', JOB],
+    ['move 12 first', ''],
+    ['move 12 before 7', ''],
+    ['pause', 'until Friday'],
+    ['pause', ''],
+    ['unneeded', 'mended'],
+    ['verdict pass', 'Reason: fine\nNotes: none'],
+  ];
+
+  it.each(COMMANDS)('`iterate %s` is the same from a block as from the command line', (command, body) => {
+    const direct = taken(command.split(' '), body);
+    for (const reply of [`\`\`\`\niterate ${command}\n${body}\n\`\`\``, `\`\`\`iterate ${command}\n${body}\n\`\`\``, `\`\`\`\nfleetherd iterate ${command} - <<'EOF'\n${body}\nEOF\n\`\`\``]) {
+      const block = handInBlock(reply)!;
+      expect(taken(block.words, block.body), reply).toEqual(direct);
+      expect(handInBlocks(reply).hands, reply).toEqual([direct]);
+    }
+  });
+});
+
+describe('who hands in what', () => {
+  const running = (): Iteration => {
+    let it = newIteration({ id: 'abc123', name: 'n', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/h', platform: 'web', direction: 'better' }, NOW);
+    it = reduce(it, { type: 'start' }, NOW).it;
+    return it;
+  };
+  const ctx = { evidence: 1, evidenceDir: '' };
+  const refused = (it: Iteration, role: Role, hand: HandIn, more: { commits?: boolean } = {}): string | undefined => refusalOf(it, role, hand, { ...ctx, ...more });
+  const LIST: HandIn[] = [{ kind: 'decline', n: 1, why: 'x' }, { kind: 'add', text: 'x' }, { kind: 'move', n: 1, to: 'first' }, { kind: 'pause' }];
+
+  it('leaves the list to the main agent, and "nothing to change" to the one doing the job', () => {
+    const it = running();
+    for (const hand of LIST) {
+      expect(refused(it, 'main', hand), hand.kind).toBeUndefined();
+      expect(refused(it, 'reviewer', hand), hand.kind).toMatch(/main agent changes the list/);
+      expect(refused(it, 'worker', hand), hand.kind).toContain('committing');
+    }
+    const unneeded: HandIn = { kind: 'unneeded', why: 'mended' };
+    for (const role of ['main', 'reviewer'] as const) expect(refused(it, role, unneeded)).toContain('doing the job');
+    expect(refused(it, 'worker', unneeded)).toContain('no job is under way');
+  });
+
+  it('takes no "nothing to change" over a commit', () => {
+    let it = running();
+    it = reduce(it, { type: 'handIn', hand: { kind: 'next', ...PARTS } }, NOW).it;
+    it = reduce(it, { type: 'ended', role: 'main', end: { kind: 'done' } }, NOW).it;
+    it = { ...it, phase: 'work' };
+    const unneeded: HandIn = { kind: 'unneeded', why: 'mended' };
+    expect(refused(it, 'worker', unneeded)).toBeUndefined();
+    expect(refused(it, 'worker', unneeded, { commits: true })).toMatch(/there is a new commit/);
+    // Handed in by then, and with its check.
+    expect(refused({ ...it, phase: 'check' }, 'worker', unneeded)).toContain('no job is under way');
+  });
+
+  it('takes nothing once it has ended, and only the direction before it starts', () => {
+    const ended = reduce(running(), { type: 'end' }, NOW).it;
+    const draft = newIteration({ id: 'abc123', name: 'n', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/h', platform: 'web' }, NOW);
+    for (const hand of LIST) {
+      expect(refused(ended, 'main', hand), hand.kind).toContain('ended');
+      expect(refused(draft, 'main', hand), hand.kind).toContain('not started');
+    }
+  });
+});
+
+describe('what the list refuses', () => {
+  const entry = (n: number, source: EntrySource, state: EntryState): EntryBase => ({ n, title: `job ${n}`, state, source, at: NOW });
+  const list = [entry(1, 'person', 'rough'), entry(2, 'main', 'queued'), entry(3, 'check', 'candidate'), entry(4, 'main', 'doing'), entry(5, 'person', 'waiting'), entry(6, 'schedule', 'rough')];
+  const no = (hand: HandIn, who: 'chat' | 'pick' = 'chat'): string | undefined => listRefusal(hand, list, who);
+
+  // Security invariant 6.
+  it('is to cross off what a person added, or what has begun', () => {
+    for (const who of ['chat', 'pick'] as const) {
+      expect(no({ kind: 'decline', n: 1, why: 'x' }, who)).toMatch(/#1 was added by the person.*only they/);
+      expect(no({ kind: 'decline', n: 6, why: 'x' }, who)).toMatch(/#6 .*only the person/);
+      expect(no({ kind: 'decline', n: 2, why: 'x' }, who)).toBeUndefined();
+      expect(no({ kind: 'decline', n: 3, why: 'x' }, who)).toBeUndefined();
+      expect(no({ kind: 'decline', n: 4, why: 'x' }, who)).toContain('#4 is under way');
+      expect(no({ kind: 'decline', n: 5, why: 'x' }, who)).toContain('#5 is finished');
+    }
+    expect(no({ kind: 'decline', title: 'The queue', why: 'x' }, 'pick')).toBeUndefined();
+  });
+
+  it('is a number that is not on it, and says how to see those that are', () => {
+    for (const hand of [{ kind: 'decline', n: 9, why: 'x' }, { kind: 'move', n: 9, to: 'last' }, { kind: 'move', n: 2, to: { before: 9 } }, { kind: 'next', n: 9, ...PARTS }] as HandIn[]) {
+      expect(no(hand, hand.kind === 'next' ? 'pick' : 'chat'), JSON.stringify(hand)).toMatch(/#9 .*iterate jobs/);
+    }
+  });
+
+  it('is to move what has begun, or before it', () => {
+    expect(no({ kind: 'move', n: 1, to: { before: 2 } })).toBeUndefined();
+    expect(no({ kind: 'move', n: 4, to: 'last' })).toContain('#4 is under way');
+    expect(no({ kind: 'move', n: 1, to: { before: 5 } })).toContain('#5 is finished');
+  });
+
+  it('is to write out what is written out or begun', () => {
+    for (const n of [1, 3, 6]) expect(no({ kind: 'next', n, ...PARTS }, 'pick'), String(n)).toBeUndefined();
+    expect(no({ kind: 'next', n: 2, ...PARTS }, 'pick')).toContain('#2 is written out');
+    expect(no({ kind: 'next', n: 4, ...PARTS }, 'pick')).toContain('#4 is under way');
+    expect(no({ kind: 'next', ...PARTS }, 'pick')).toBeUndefined();
+  });
+
+  it('is what is the other one\'s: picking orders and pauses nothing, and the chat hands in no round', () => {
+    for (const hand of [{ kind: 'add', text: 'x' }, { kind: 'move', n: 2, to: 'last' }, { kind: 'pause' }] as HandIn[]) {
+      expect(no(hand, 'pick'), hand.kind).toMatch(/only in the main topic/);
+      expect(no(hand, 'chat'), hand.kind).toBeUndefined();
+    }
+    for (const hand of [{ kind: 'next', ...PARTS }, { kind: 'none', looked: 'x' }] as HandIn[]) {
+      expect(no(hand, 'chat'), hand.kind).toMatch(/iterate add/);
+      expect(no(hand, 'pick'), hand.kind).toBeUndefined();
+    }
+    for (const who of ['chat', 'pick'] as const) expect(no({ kind: 'ask', question: 'x', options: [] }, who)).toBeUndefined();
+  });
+});
+
+describe('what the loop does nothing with yet', () => {
+  it('is refused in one sentence that says so, and what works today goes on working', () => {
+    for (const hand of [taken(['next'], JOB), taken(['none'], 'x'), taken(['ask'], 'x?'), taken(['verdict', 'pass'], 'fine\nNotes: the title')]) expect(takenNow(hand), hand.kind).toBe(true);
+    const later: Array<[HandIn, string]> = [
+      [taken(['next', '12'], JOB), '`iterate next 12`'],
+      [taken(['next'], `${JOB}\ntouches: src/a.ts`), '`touches:`'],
+      [taken(['decline', '7'], 'x'), '`iterate decline`'],
+      [taken(['add'], 'x'), '`iterate add`'],
+      [taken(['move', '1', 'first']), '`iterate move`'],
+      [taken(['pause']), '`iterate pause`'],
+      [taken(['unneeded'], 'x'), '`iterate unneeded`'],
+    ];
+    for (const [hand, name] of later) {
+      expect(takenNow(hand), name).toBe(false);
+      expect(notYetText(hand, 'en')).toBe(`${name} cannot be used yet; nothing was changed`);
+      expect(notYetText(hand, 'zh-CN')).toBe(`${name.replace('touches:', '会改哪里:')} 现在还不能用，什么都没改`);
+    }
+  });
+});
+
+describe('what is answered to one that was taken', () => {
+  it('names the entry and what comes of it', () => {
+    expect(tookListText(taken(['next'], JOB), 12)).toContain('#12 is queued');
+    expect(tookListText(taken(['add'], JOB), 12)).toContain('#12 is queued');
+    expect(tookListText(taken(['add'], 'x'), 12)).toMatch(/#12 is on the list.*written out/);
+    expect(tookListText(taken(['decline', '7'], 'x'), 7)).toContain('#7 is crossed off');
+    expect(tookListText(taken(['decline'], 'a\nb'), 13)).toContain('#13');
+    expect(tookListText(taken(['move', '7', 'last']), 7)).toContain('#7 is moved');
+    expect(tookListText(taken(['pause']), 0)).toMatch(/Only the person can make it go on/);
+    expect(tookListText(taken(['unneeded'], 'x'), 7)).toContain('#7');
+    expect(tookListText(taken(['pause']), 0, 'zh-CN')).toContain('只有人');
+  });
+});
+
+describe('the few sentences for the page', () => {
+  it('have a limit of their own, and today\'s page keeps its', () => {
+    expect(pageRefusal('x'.repeat(1_501), 'en', JUDGEMENT_CHARS)).toContain('at most 1500');
+    expect(pageRefusal('x'.repeat(1_500), 'en', JUDGEMENT_CHARS)).toBeUndefined();
+    expect(pageRefusal('x'.repeat(4_000))).toBeUndefined();
+  });
+});

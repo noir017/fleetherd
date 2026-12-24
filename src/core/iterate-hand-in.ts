@@ -1,6 +1,9 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { ITERATE, type HandIn, type Iteration, type Role, type VerdictWord } from './iterate.js';
+import { clip } from './iterate-record.js';
+import { mayDo, type EntryBase } from './iterate-list.js';
+import { ITERATE, titleOf, type HandIn, type Iteration, type JobText, type Role, type TakenHandIn, type VerdictWord } from './iterate.js';
+import { projectPath } from './project-path.js';
 
 /**
  * What an agent hands in, read from its command or from a block at the end of its reply, and who may
@@ -17,8 +20,14 @@ const FIELDS = {
   question: ['question', '问题'],
   options: ['options', '选项'],
   direction: ['direction', '方向页', '方向'],
+  touches: ['touches', '会改哪里'],
+  reason: ['reason', '理由', '原因'],
+  did: ['done', '做过'],
+  notes: ['notes', '小毛病'],
 } as const;
 type Field = keyof typeof FIELDS;
+
+const PARTS = ['what', 'evidence', 'done', 'verify'] as const;
 
 const VERDICTS: Readonly<Record<string, VerdictWord>> = { pass: 'pass', redo: 'redo', drop: 'drop', 通过: 'pass', 退回: 'redo', 扔掉: 'drop' };
 
@@ -27,30 +36,147 @@ const VERDICTS: Readonly<Record<string, VerdictWord>> = { pass: 'pass', redo: 'r
  * text it came with. The same for the command and for a block at the end of a reply.
  */
 export function parseHandIn(words: readonly string[], body: string, locale: Locale = 'en'): ParsedHandIn {
-  const text = body.trim();
-  const refuse = (key: IterateMessageKey, params?: Record<string, string | number>): ParsedHandIn => ({ ok: false, error: tIterate(locale, key, params) });
-  const [word = '', second = ''] = words.map((w) => w.toLowerCase());
-  if (word !== 'next' && word !== 'ask' && word !== 'none' && word !== 'verdict') return refuse('refuse.action', { word });
-  const verdict = word === 'verdict' ? VERDICTS[second] : undefined;
-  if (word === 'verdict' && !verdict) return refuse('refuse.verdictWord', { word: second });
-  if (!text) return refuse('refuse.empty');
-  const hand = verdict ? ({ kind: 'verdict', verdict, reason: text } as const) : read(word as 'next' | 'ask' | 'none', text);
-  if ('missing' in hand) return refuse('refuse.missing', { fields: hand.missing.join(', '), example: hand.missing[0]! });
+  const [word = '', ...args] = commandOf(words);
+  const reader = READERS[word.toLowerCase()];
+  const hand = reader ? reader(args, body.trim()) : wrong('refuse.action', { word: word.toLowerCase() });
+  if ('refused' in hand) return { ok: false, error: tIterate(locale, hand.refused, hand.params) };
   const long = tooLong(hand);
-  return long ? refuse('refuse.tooLong', long) : { ok: true, hand };
+  return long ? { ok: false, error: tIterate(locale, 'refuse.tooLong', long) } : { ok: true, hand };
 }
 
-function read(word: 'next' | 'ask' | 'none', text: string): HandIn | { missing: string[] } {
-  if (word === 'none') return { kind: 'none', looked: text };
-  if (word === 'next') {
-    const f = fieldsOf(text, ['what', 'evidence', 'done', 'verify']);
-    const missing = (['what', 'evidence', 'done', 'verify'] as const).filter((k) => !f[k]);
-    return missing.length ? { missing } : { kind: 'next', what: f.what!, evidence: f.evidence!, done: f.done!, verify: f.verify! };
+interface Wrong {
+  refused: IterateMessageKey;
+  params?: Record<string, string | number>;
+}
+const wrong = (refused: IterateMessageKey, params?: Wrong['params']): Wrong => ({ refused, params });
+
+/** The command's own words: written out whole in a block, it goes on with where its text comes from. */
+function commandOf(words: readonly string[]): readonly string[] {
+  const end = words.findIndex((w) => w === '-' || w.startsWith('<<'));
+  return end < 0 ? words : words.slice(0, end);
+}
+
+type Reader = (args: readonly string[], text: string) => HandIn | Wrong;
+
+/** One that needs its text. */
+const texted = (reader: Reader): Reader => (args, text) => (text ? reader(args, text) : wrong('refuse.empty'));
+
+const READERS: Readonly<Record<string, Reader>> = {
+  next: texted(([at], text) => {
+    const n = numberOf(at);
+    if (at !== undefined && n === undefined) return wrong('refuse.number', { word: at });
+    const job = readJob(text);
+    if ('missing' in job) return wrong('refuse.missing', { fields: job.missing.join(', '), example: job.missing[0]! });
+    return 'refused' in job ? job : { kind: 'next', ...(n !== undefined ? { n } : {}), ...job };
+  }),
+  ask: texted((_args, text) => askOf(text)),
+  none: texted((_args, text) => ({ kind: 'none', looked: text })),
+  verdict: ([word = ''], text) => {
+    const verdict = VERDICTS[word.toLowerCase()];
+    if (!verdict) return wrong('refuse.verdictWord', { word: word.toLowerCase() });
+    return text ? { kind: 'verdict', verdict, reason: text, notes: notesOf(text) } : wrong('refuse.empty');
+  },
+  decline: texted(([at], text) => {
+    if (at === undefined) return declinedOf(text);
+    const n = numberOf(at);
+    return n === undefined ? wrong('refuse.number', { word: at }) : { kind: 'decline', n, why: text };
+  }),
+  add: texted((_args, text) => {
+    const job = readJob(text);
+    if ('refused' in job) return job;
+    return 'missing' in job ? { kind: 'add', text } : { kind: 'add', job };
+  }),
+  move: (args) => moveOf(args) ?? wrong('refuse.move'),
+  pause: (args, text) => {
+    const why = [args.join(' '), text].filter(Boolean).join('\n');
+    return { kind: 'pause', ...(why ? { why } : {}) };
+  },
+  unneeded: texted((_args, text) => ({ kind: 'unneeded', why: text })),
+};
+
+/** `12` or `#12`. */
+function numberOf(word: string | undefined): number | undefined {
+  const digits = /^#?(\d{1,5})$/.exec(word ?? '')?.[1];
+  return Number(digits) || undefined;
+}
+
+function moveOf([at, to, mark, ...more]: readonly string[]): HandIn | undefined {
+  const n = numberOf(at);
+  const where = to?.toLowerCase();
+  if (n === undefined || more.length) return undefined;
+  if (where === 'first' || where === 'last') return mark === undefined ? { kind: 'move', n, to: where } : undefined;
+  const before = numberOf(mark);
+  return where !== 'before' || before === undefined || before === n ? undefined : { kind: 'move', n, to: { before } };
+}
+
+/** Something that was looked at: its first line is what, and why not stands below. */
+function declinedOf(text: string): HandIn | Wrong {
+  const [first = '', ...rest] = text.split('\n');
+  const below = rest.join('\n').trim();
+  const title = titleOf(first);
+  if (!title || !below) return wrong('refuse.declineWhy');
+  return { kind: 'decline', title, why: title.endsWith('…') ? `${first.trim()}\n${below}` : below };
+}
+
+/** The four parts and where it changes something; `missing` when it is not all of a job. */
+function readJob(text: string): JobText | { missing: string[] } | Wrong {
+  const f = fieldsOf(text, [...PARTS, 'touches']);
+  const missing = PARTS.filter((k) => !f[k]);
+  if (missing.length) return { missing };
+  const touches = touchesOf(f.touches ?? '');
+  if ('refused' in touches) return touches;
+  return { what: f.what!, evidence: f.evidence!, done: f.done!, verify: f.verify!, ...(touches.length ? { touches } : {}) };
+}
+
+const NOTHING = /^(?:none|nothing|no|n\/a|无|没有|-)$/i;
+const UNSURE = /^(?:unknown|unsure|not sure|\?|不确定|不知道|说不准)$/i;
+const bare = (text: string): string => text.trim().replace(/^[“”"'「（(]+|[“”"'」）).。]+$/g, '');
+const BULLET = /^\s*(?:[-*+•]|\d+[.)、])\s+/;
+
+function touchesOf(value: string): string[] | Wrong {
+  const out = new Set<string>();
+  for (const line of value.split('\n')) {
+    const quoted = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+    // What is said of a file beside it is not a part of its name; `(group)` inside a path is.
+    const plain = line.replace(BULLET, '').replace(/\s+\([^)]*\)|（[^）]*）/g, '');
+    for (const word of quoted.length ? quoted : plain.split(/[,，、;；]/)) {
+      const text = word.trim();
+      if (!text || NOTHING.test(bare(text)) || UNSURE.test(bare(text))) continue;
+      const at = pathOf(text);
+      if (!at) return wrong('refuse.touches', { path: text });
+      out.add(at);
+    }
   }
+  return [...out];
+}
+
+/** A file or directory as the list has it; a pattern stands for the directory it is in. */
+function pathOf(text: string): string | undefined {
+  const parts = text.split('/');
+  const wild = parts.findIndex((p) => /[*?]/.test(p));
+  const from = wild < 0 ? text : `${parts.slice(0, wild).join('/')}/`;
+  const at = projectPath(from);
+  return at && (from.endsWith('/') ? `${at}/` : at);
+}
+
+/** What stands under "Notes" in a verdict, one a line; a line under a bullet that has none of its own belongs to it. */
+function notesOf(text: string): string[] {
+  const lines = (fieldsOf(text, ['reason', 'did', 'notes']).notes ?? '').split('\n').filter((l) => l.trim());
+  const bullets = lines.some((l) => BULLET.test(l));
+  const out: string[] = [];
+  for (const line of lines) {
+    const note = line.replace(BULLET, '').trim();
+    if (bullets && out.length && !BULLET.test(line)) out[out.length - 1] += ` ${note}`;
+    else out.push(note);
+  }
+  return out.filter((note) => !NOTHING.test(bare(note)));
+}
+
+function askOf(text: string): HandIn | Wrong {
   // The page is last and may hold any heading, so nothing after it is read as a part.
   const f = fieldsOf(text, ['question', 'options', 'direction'], 'direction');
   const question = f.question ?? (f.options === undefined && f.direction === undefined ? text : '');
-  if (!question && !f.direction) return { missing: ['question'] };
+  if (!question && !f.direction) return wrong('refuse.missing', { fields: 'question', example: 'question' });
   const options = (f.options ?? '')
     .split('\n')
     .map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)、])\s*/, '').trim())
@@ -60,7 +186,9 @@ function read(word: 'next' | 'ask' | 'none', text: string): HandIn | { missing: 
 }
 
 function tooLong(hand: HandIn): { field: string; length: number; max: number } | undefined {
-  for (const [field, value] of Object.entries(hand)) {
+  const parts = 'job' in hand && hand.job ? hand.job : hand;
+  for (const [field, given] of Object.entries(parts)) {
+    const value: unknown = field === 'touches' ? (given as string[]).join('\n') : given;
     if (field === 'kind' || typeof value !== 'string') continue;
     const max = field === 'direction' ? ITERATE.directionChars : ITERATE.fieldChars;
     if (value.length > max) return { field, length: value.length, max };
@@ -109,7 +237,7 @@ function fieldStart(line: string, names: readonly Field[], seen: Partial<Record<
 const OPENS = /^\s*(`{3,}|~{3,})\s*(?:fleetherd\s+)?iterate\b[ \t]*(.*)$/i;
 /** A web page an agent answers through may drop what stands beside the fence (Gemini's does, 2026-12-23). */
 const OPENS_PLAIN = /^\s*(`{3,}|~{3,})\s*(?:text|txt|plain|plaintext|ya?ml|md|markdown)?\s*$/i;
-const COMMAND = /^\s*(?:fleetherd\s+)?iterate\s+((?:next|ask|none|verdict|page)\b.*)$/i;
+const COMMAND = /^\s*(?:fleetherd\s+)?iterate\s+((?:next|ask|none|verdict|page|decline|add|move|pause|unneeded)\b.*)$/i;
 
 interface Opening {
   /** The command's words. */
@@ -197,6 +325,57 @@ function namedBlocks(lines: readonly string[]): Array<Opening & { start: number;
   return out;
 }
 
+/** The blocks of a reply, each as long as it goes. One that has no closing fence ends where the next begins: only then is the number of fences up to there even. */
+function handInsIn(lines: readonly string[]): Array<Opening & { start: number; end?: number; until: number }> {
+  const out: ReturnType<typeof handInsIn> = [];
+  for (let start = 0; start < lines.length; start++) {
+    const found = openingAt(lines, start);
+    if (!found) continue;
+    let until = start + 1;
+    let inside: number | undefined;
+    let fences = 0;
+    for (; until < lines.length; until++) {
+      const opens = openingAt(lines, until) !== undefined;
+      if (opens && fences % 2 === 1) break;
+      if (opens) inside ??= until;
+      if (FENCE.test(lines[until]!)) fences++;
+    }
+    const open = fences % 2 === 0 && inside !== undefined;
+    if (open) until = inside!;
+    const end = open ? undefined : closing(lines, start, until);
+    out.push({ ...found, start, until, ...(end !== undefined ? { end } : {}) });
+    start = until - 1;
+  }
+  return out;
+}
+
+/** What a reply hands in with the blocks at its end. */
+export interface HandInBlocks {
+  hands: HandIn[];
+  /** For each block that was not taken: which it is, and why. */
+  wrong: string[];
+  /** Nothing is said after them. A reply that goes on may only show somebody the command. */
+  last: boolean;
+}
+
+/** Every hand-in of a reply without its page (`pageBlock`), in order. `broke`: the turn broke off, so a last block that is not closed is half of one. */
+export function handInBlocks(reply: string, locale: Locale = 'en', broke = false): HandInBlocks {
+  const lines = linesOf(reply);
+  const found = handInsIn(lines);
+  const tail = found.at(-1);
+  const blocks = broke && tail && tail.end === undefined ? found.slice(0, -1) : found;
+  const out: HandInBlocks = { hands: [], wrong: [], last: !tail || !lines.slice((tail.end ?? tail.until) + 1).some((l) => l.trim()) };
+  blocks.forEach((b, i) => {
+    const body = hereText(b.words, lines.slice(b.from, b.end ?? b.until));
+    const parsed = parseHandIn(b.words, body, locale);
+    if (parsed.ok) return out.hands.push(parsed.hand);
+    const text = clip(body.split('\n')[0]!.trim(), 60);
+    const which = { i: i + 1, count: blocks.length, command: commandOf(b.words).join(' '), why: parsed.error };
+    return out.wrong.push(blocks.length === 1 ? parsed.error : tIterate(locale, text ? 'refuse.block' : 'refuse.blockEmpty', { ...which, text }));
+  });
+  return out;
+}
+
 /**
  * The status page at the end of a reply, for an agent that cannot run `iterate page`, and the reply
  * without it: a hand-in has a block of its own, before or after. One with other text after it is not
@@ -223,14 +402,16 @@ export function refusalOf(
   it: Iteration,
   role: Role,
   hand: HandIn,
-  ctx: { evidence: number; evidenceDir: string; locale?: Locale }
+  ctx: { evidence: number; evidenceDir: string; locale?: Locale; commits?: boolean }
 ): string | undefined {
   const locale = ctx.locale ?? 'en';
+  if (hand.kind === 'unneeded') return unneededRefusal(it, role, ctx.commits === true, locale);
   if (role === 'worker') return tIterate(locale, 'refuse.role.worker');
   if (hand.kind === 'verdict') return verdictRefusal(it, role, hand, ctx);
-  if (role !== 'main') return tIterate(locale, 'refuse.role.next');
+  if (role !== 'main') return tIterate(locale, isOfList(hand) ? 'refuse.role.list' : 'refuse.role.next');
   if (it.status === 'ended') return tIterate(locale, 'refuse.ended');
   if (it.status === 'draft') return draftRefusal(it, hand, locale);
+  if (isOfList(hand)) return undefined;
   switch (hand.kind) {
     case 'next':
       return it.item ? tIterate(locale, 'refuse.itemOpen', { n: it.item.n }) : undefined;
@@ -266,18 +447,97 @@ function verdictRefusal(
   return undefined;
 }
 
+/** `commits`: its copy is past where the job began. */
+function unneededRefusal(it: Iteration, role: Role, commits: boolean, locale: Locale): string | undefined {
+  if (role !== 'worker') return tIterate(locale, 'refuse.role.unneeded');
+  if (it.phase !== 'work' || !it.item) return tIterate(locale, 'refuse.noJobDue');
+  return commits ? tIterate(locale, 'refuse.unneededCommit') : undefined;
+}
+
+type OfList = Extract<HandIn, { kind: 'decline' | 'add' | 'move' | 'pause' }>;
+const isOfList = (hand: HandIn): hand is OfList => hand.kind === 'decline' || hand.kind === 'add' || hand.kind === 'move' || hand.kind === 'pause';
+
+/** Which of the main agent's two conversations hands in: the one a person talks to, or the one that picks. */
+export type MainSeat = 'chat' | 'pick';
+
+/** Why the list as it is does not take this from there, or undefined. `refusalOf` has said yes before. */
+export function listRefusal(hand: HandIn, entries: readonly EntryBase[], who: MainSeat, locale: Locale = 'en'): string | undefined {
+  if (who === 'pick' ? hand.kind === 'add' || hand.kind === 'move' || hand.kind === 'pause' : hand.kind === 'next' || hand.kind === 'none') {
+    return tIterate(locale, who === 'pick' ? 'refuse.seat.chat' : 'refuse.seat.pick', { word: hand.kind });
+  }
+  for (const n of namedBy(hand)) {
+    const key = entryRefusal(hand, entries.find((e) => e.n === n), who);
+    if (key) return tIterate(locale, key, { n });
+  }
+  return undefined;
+}
+
+/** The entries it is about. */
+function namedBy(hand: HandIn): number[] {
+  if (hand.kind === 'move') return typeof hand.to === 'object' ? [hand.n, hand.to.before] : [hand.n];
+  return (hand.kind === 'next' || hand.kind === 'decline') && hand.n !== undefined ? [hand.n] : [];
+}
+
+function entryRefusal(hand: HandIn, entry: EntryBase | undefined, who: MainSeat): IterateMessageKey | undefined {
+  if (!entry) return 'refuse.entry.gone';
+  if (entry.state === 'doing' || entry.state === 'waiting') return `refuse.entry.${entry.state}`;
+  if (hand.kind === 'next' && entry.state === 'queued') return 'refuse.entry.queued';
+  if (hand.kind !== 'decline' || mayDo(who, 'cross', entry)) return undefined;
+  return entry.source === 'person' ? 'refuse.entry.person' : 'refuse.entry.timed';
+}
+
+/** Whether the loop does something with this one. Whatever is given a place in the state is let through here and in `TakenHandIn`. */
+export function takenNow(hand: HandIn): hand is HandIn & TakenHandIn {
+  if (hand.kind === 'next') return hand.n === undefined && hand.touches === undefined;
+  return hand.kind === 'ask' || hand.kind === 'none' || hand.kind === 'verdict';
+}
+
+/** The answer to one it does nothing with. */
+export function notYetText(hand: HandIn, locale: Locale): string {
+  const part = hand.kind === 'next' && hand.n === undefined;
+  const what = part ? `${tIterate(locale, 'part.touches')}:` : `iterate ${hand.kind}${hand.kind === 'next' ? ` ${hand.n}` : ''}`;
+  return tIterate(locale, 'refuse.notYet', { what: `\`${what}\`` });
+}
+
+/** The longest the page of a few sentences may be that takes the place of the status page. */
+export const JUDGEMENT_CHARS = 1_500;
+
 /** Why `text` is no status page, or undefined. */
-export function pageRefusal(text: string, locale: Locale = 'en'): string | undefined {
+export function pageRefusal(text: string, locale: Locale = 'en', max: number = ITERATE.pageChars): string | undefined {
   if (!text) return tIterate(locale, 'refuse.page.empty');
-  return text.length > ITERATE.pageChars ? tIterate(locale, 'refuse.page.long', { length: text.length, max: ITERATE.pageChars }) : undefined;
+  return text.length > max ? tIterate(locale, 'refuse.page.long', { length: text.length, max }) : undefined;
 }
 
 /** What the command prints for a hand-in that was taken. */
 export function tookText(it: Iteration, hand: HandIn, locale: Locale = 'en'): string {
   if (hand.kind === 'verdict') return tIterate(locale, 'took.verdict', { commit: short(it.item?.commit) });
-  if (hand.kind !== 'ask') return tIterate(locale, `took.${hand.kind}`);
+  if (hand.kind !== 'ask') return hand.kind === 'next' || hand.kind === 'none' ? tIterate(locale, `took.${hand.kind}`) : tookListText(hand, it.item?.n ?? 0, locale);
   if (it.status === 'draft') return tIterate(locale, 'took.draft');
   return tIterate(locale, hand.direction !== undefined ? 'took.direction' : 'took.ask');
+}
+
+/** The same for one that is about the list: `n` is the entry it made or changed. */
+export function tookListText(hand: HandIn, n: number, locale: Locale = 'en'): string {
+  switch (hand.kind) {
+    case 'next':
+      return tIterate(locale, 'took.queued', { n });
+    case 'add':
+      return tIterate(locale, hand.job ? 'took.queued' : 'took.rough', { n });
+    case 'decline':
+      return tIterate(locale, hand.n === undefined ? 'took.declined' : 'took.crossed', { n });
+    case 'move':
+    case 'pause':
+    case 'unneeded':
+      return tIterate(locale, `took.${hand.kind}`, { n });
+    case 'ask':
+    case 'none':
+    case 'verdict':
+      throw new Error(`${hand.kind} is not about the list`);
+    default: {
+      const _exhaustive: never = hand;
+      throw new Error(`unknown hand-in: ${JSON.stringify(_exhaustive)}`);
+    }
+  }
 }
 
 function short(sha: string | undefined): string {

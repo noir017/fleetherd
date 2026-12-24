@@ -284,6 +284,16 @@ The facts are the few that are not in the state: who is busy, whether the machin
   the command must not replace the page with the example. What stands beside the fence
   may not arrive (Gemini's page drops it), so the command's words are asked for inside the block, and one
   that begins with a part's name is known by that.
+- **As many blocks as a reply ends with are as many hand-ins** (`handInBlocks`). One that is not taken names
+  itself (which of how many, its command, its first line) and what is wrong with it, and costs the others
+  nothing. A block without its closing fence ends where the next begins, told from one quoted inside a part by
+  the number of fences up to there. `last` says whether the reply ends with them: one that goes on may only
+  show somebody the command, which must not pause anything.
+- **What is read and what the loop does something with are two types** (`HandIn`, `TakenHandIn`). `takenNow`
+  stands between them, and what it does not let through is answered that it cannot be used yet: nothing that
+  has no place in the state gets as far as an event.
+- **Why a hand-in is refused is found in two steps**: `refusalOf` goes by the role and where the round stands,
+  `listRefusal` by the entry it names, whose it is, and which of the main agent's conversations asks.
 - **Documentation is told by where a file stands, and in doubt it is not** (`docsOnly`): it goes in without
   the person, and Markdown is also what agents are run by. The project's own rule files say which
   documents those are (`AgentRules`, read by `iterate-git.ts` from the merged result, understood by

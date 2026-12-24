@@ -3,7 +3,7 @@ import type { Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
-import { endsUnnamed, handInBlock, pageBlock, parseHandIn, refusalOf, tookText } from '../core/iterate-hand-in.js';
+import { endsUnnamed, handInBlock, notYetText, pageBlock, parseHandIn, refusalOf, takenNow, tookText } from '../core/iterate-hand-in.js';
 import {
   cardDue,
   cardText,
@@ -718,6 +718,7 @@ export class IterateService {
     if (item && (now.item?.n !== item.n || now.item.checks !== item.checks)) return { refused: tIterate(locale, 'refuse.noVerdictDue') };
     const refused = refusalOf(now, role, hand, { evidence: proof.files.length, evidenceDir, locale });
     if (refused) return { refused };
+    if (!takenNow(hand)) return { refused: notYetText(hand, locale) };
     return { it: this.dispatch(it.id, { type: 'handIn', hand, evidence: proof.files }) ?? now, left: proof.left };
   }
 

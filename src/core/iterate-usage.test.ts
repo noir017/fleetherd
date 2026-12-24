@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TurnUsage } from '../types.js';
 import { addUp, jobUsageText, meterTurn, totalUsageLines, type MeteredSession, type Tally } from './iterate-usage.js';
-import { newIteration, recordText, reduce, type HandIn, type IterateEvent, type IterateRecord, type Iteration, type Role } from './iterate.js';
+import { newIteration, recordText, reduce, type IterateEvent, type IterateRecord, type Iteration, type Role, type TakenHandIn as HandIn } from './iterate.js';
 
 const T0 = Date.UTC(2026, 0, 5, 2, 0, 0);
 const NEXT: HandIn = { kind: 'next', what: 'Show the queue length', evidence: 'users ask', done: 'it shows', verify: 'open the page' };
