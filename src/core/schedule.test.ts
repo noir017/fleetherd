@@ -6,6 +6,7 @@ import {
   buildTask,
   CATCH_UP_GRACE_MS,
   cleanTags,
+  countsAsFailure,
   decide,
   editTask,
   FIXED_SESSION_WINDOW_MS,
@@ -31,6 +32,7 @@ import {
   taskView,
   truncateTailUtf8,
   zonedToEpoch,
+  type BashNotify,
   type BashOutcome,
   type NewTaskContext,
   type ScheduleTask,
@@ -1166,5 +1168,50 @@ describe('waking bash tasks', () => {
     expect(LOG_STAMP_RE.test('../2026-12-08T05-20-25-123Z')).toBe(false);
     expect(LOG_STAMP_RE.test('2026-12-08T05:20:25.123Z')).toBe(false);
     expect(LOG_STAMP_RE.test('2026-12-08T05-20-25-123Z.log')).toBe(false);
+  });
+});
+
+describe('countsAsFailure', () => {
+  const ended = (over: Partial<BashOutcome> = {}): BashOutcome => ({ exitCode: 0, timedOut: false, aborted: false, tail: '', bytes: 0, durationMs: 10, ...over });
+  const CUT_SHORT: Array<[string, BashOutcome]> = [
+    ['could not start, or its host could not be reached', ended({ exitCode: null, spawnError: 'connect refused' })],
+    ['timed out', ended({ exitCode: null, timedOut: true })],
+    ['timed out, and ended well when told to', ended({ exitCode: 0, timedOut: true })],
+    ['was lost in a restart', ended({ exitCode: null, aborted: true, lost: 'not taken back' })],
+    ['was cut off by the gateway stopping', ended({ exitCode: null, aborted: true })],
+    ['was killed by a signal', ended({ exitCode: null })],
+  ];
+  const CONDITIONS: BashNotify[] = ['nonzero', 'zero', 'nonempty', [1, 2]];
+  const run = (notify?: BashNotify) => ({ kind: 'bash' as const, command: 'x', timeoutMs: 1, ...(notify !== undefined ? { notify } : {}) });
+  const command = (outcome: BashOutcome, over: { stopped?: boolean; woke?: boolean } = {}) => ({ kind: 'command' as const, outcome, stopped: false, woke: false, ...over });
+
+  it.each(CUT_SHORT)('a command that %s is one, whatever condition --notify names', (_what, outcome) => {
+    for (const notify of [undefined, 'always' as const, ...CONDITIONS]) expect(countsAsFailure(run(notify), command(outcome))).toBe(true);
+  });
+
+  it('an exit code other than 0 is one only when --notify says nothing of what codes mean', () => {
+    const bad = command(ended({ exitCode: 1 }));
+    expect(countsAsFailure(run(), bad)).toBe(true);
+    expect(countsAsFailure(run('always'), bad)).toBe(true);
+    for (const notify of CONDITIONS) expect(countsAsFailure(run(notify), bad)).toBe(false);
+    for (const notify of [undefined, 'always' as const, ...CONDITIONS]) expect(countsAsFailure(run(notify), command(ended()))).toBe(false);
+  });
+
+  it('nothing is one under --notify never, once a person stopped it, or when it woke an agent', () => {
+    for (const outcome of [ended({ exitCode: 1 }), ...CUT_SHORT.map(([, o]) => o)]) {
+      expect(countsAsFailure(run('never'), command(outcome))).toBe(false);
+      expect(countsAsFailure(run(), command(outcome, { stopped: true }))).toBe(false);
+      expect(countsAsFailure(run(), command(outcome, { woke: true }))).toBe(false);
+    }
+  });
+
+  it('a notice is one for a run that failed or was missed, of a prompt or a command, and not for one that was skipped', () => {
+    const prompt = { kind: 'agent' as const, agent: 'cc', prompt: 'x', session: 'new' as const };
+    for (const r of [prompt, run(), run('nonzero')]) {
+      expect(countsAsFailure(r, { kind: 'notice', status: 'failed' })).toBe(true);
+      expect(countsAsFailure(r, { kind: 'notice', status: 'missed' })).toBe(true);
+      for (const status of ['ok', 'refused', 'interrupted', 'skipped'] as const) expect(countsAsFailure(r, { kind: 'notice', status })).toBe(false);
+    }
+    expect(countsAsFailure(run('never'), { kind: 'notice', status: 'missed' })).toBe(false);
   });
 });

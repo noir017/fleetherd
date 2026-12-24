@@ -2,9 +2,10 @@ import { formatTarget, type ConversationAddress } from '../core/conversation.js'
 import type { Locale } from '../core/i18n/index.js';
 import { tWorkflows } from '../core/i18n/workflows.js';
 import { splitByMeasure } from '../core/stream-buffer.js';
+import { failureLine } from '../core/topic-stage.js';
 import type { ScheduleTask } from '../core/schedule.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
-import type { ScheduleCard } from '../types.js';
+import type { ScheduleCard, TurnOutcome } from '../types.js';
 import type { ScheduleStore } from './schedule-store.js';
 
 /** Where a task posts, as add and edit are handed it: a platform instance and an address on it. */
@@ -22,6 +23,10 @@ export interface Outgoing {
   /** The card's data, for a platform that draws it (`scheduleCard`). */
   card?: ScheduleCard;
   file?: { path: string; name: string };
+  /** Why the person has to look (countsAsFailure): the alert topic this lands in is marked failed with it, and `to` if `own`. */
+  failed?: string;
+  /** `to` is a topic the task opened, and no agent's turn there reports this run. */
+  own?: boolean;
 }
 
 /** Whether a message sent here lands: always, but on a platform where only an existing topic takes one. */
@@ -34,12 +39,15 @@ export function reachable(platform: PlatformAdapter, address: ConversationAddres
 export class ScheduleOutbox {
   /** Task id → its alert topic being opened, so two notices at once open one. */
   private readonly opening = new Map<string, Promise<ConversationAddress>>();
+  /** Topic → what an agent's turn had left there when a run's failure was marked over it (`recovered` puts it back). */
+  private readonly covered = new Map<string, TurnOutcome>();
 
   constructor(
     private readonly platforms: ReadonlyMap<string, PlatformAdapter>,
     private readonly store: ScheduleStore,
     private readonly coordinationTopic: (platform: string, address: ConversationAddress) => boolean,
-    private readonly locale: () => Locale
+    private readonly locale: () => Locale,
+    private readonly now: () => number
   ) {}
 
   /**
@@ -60,16 +68,56 @@ export class ScheduleOutbox {
     }
     const direct = platform.capabilities.topicOnly !== true;
     // On a topic-only platform a send can still fail here: the topic went between the look and the send.
-    if (reachable(platform, to.address) && ((await this.post(platform, to.address, out)) === undefined || direct)) return undefined;
+    if (reachable(platform, to.address)) {
+      const undelivered = await this.post(platform, to.address, out);
+      if (undelivered === undefined && out.own) this.mark(to, out.failed);
+      if (undelivered === undefined || direct) return undefined;
+    }
     if (out.kind === 'card') return undefined;
     let why: string | undefined;
     try {
-      why = await this.post(platform, await this.alertTopic(task, to.platform, platform), out);
+      const alerts = await this.alertTopic(task, to.platform, platform);
+      why = await this.post(platform, alerts, out);
+      if (why === undefined) this.mark({ platform: to.platform, address: alerts }, out.failed);
     } catch (e) {
       warn(`${out.what}: no alert topic to post it in`, e);
       why = reasonOf(e);
     }
     return why === undefined ? undefined : tWorkflows(this.locale(), 'schedule.undelivered', { why });
+  }
+
+  /** A run succeeded in the topic at `at`: a failure marked there before is over, and what it covered shows again. */
+  recovered(at: Destination): void {
+    const presence = this.presenceAt(at);
+    try {
+      if (!isOwnMark(presence?.outcomeOf?.(at.address))) return;
+      const key = formatTarget(at.platform, at.address);
+      const before = this.covered.get(key);
+      this.covered.delete(key);
+      presence?.setActivity(at.address, before ? { outcome: before } : undefined);
+    } catch (e) {
+      warn('recovery on its topic', e);
+    }
+  }
+
+  /** Show the topic at `at` as failed in the platform's list of topics, where it has one. */
+  private mark(at: Destination, why: string | undefined): void {
+    const presence = this.presenceAt(at);
+    if (!presence || why === undefined) return;
+    try {
+      const before = presence.outcomeOf?.(at.address);
+      const key = formatTarget(at.platform, at.address);
+      if (!before) this.covered.delete(key);
+      else if (!isOwnMark(before)) this.covered.set(key, before);
+      presence.setActivity(at.address, { outcome: { kind: 'failed', at: this.now(), line: failureLine(why) } });
+    } catch (e) {
+      warn('failure on its topic', e);
+    }
+  }
+
+  /** Never an external caller's coordination topic: its standing is no more a schedule's to write than its messages. */
+  private presenceAt(at: Destination): PlatformAdapter['presence'] {
+    return this.coordinationTopic(at.platform, at.address) ? undefined : this.platforms.get(at.platform)?.presence;
   }
 
   /** Post at an address that takes messages; answers why it failed, already logged. */
@@ -123,6 +171,11 @@ export class ScheduleOutbox {
     if (current) this.store.put({ ...current, alertTopic: { platform: platformId, ...address } });
     return address;
   }
+}
+
+/** A failure no turn left: TurnOutcomes always names a reason (`TurnOutcome.reason`). */
+function isOwnMark(outcome: TurnOutcome | undefined): boolean {
+  return outcome?.kind === 'failed' && outcome.reason === undefined;
 }
 
 function reasonOf(e: unknown): string {

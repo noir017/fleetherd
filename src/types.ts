@@ -788,7 +788,10 @@ export interface TurnOutcome {
    * here are written conclusion-first — and what went wrong for `failed`. Absent when there is none.
    */
   line?: string;
-  /** Only on `failed`. */
+  /**
+   * Only on `failed`, and always there when a turn failed: one without it is a scheduled run's
+   * (daemon/schedule-outbox.ts), which tells its own mark from an agent's by that.
+   */
   reason?: TurnFailureReason;
   /**
    * Only on `done`: the model declined and its explanation is the reply. A chat shows it as any

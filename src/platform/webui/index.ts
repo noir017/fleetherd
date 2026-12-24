@@ -828,6 +828,7 @@ function buildTopicPresence(room: WebRoom, topicOf: TopicResolver): TopicPresenc
   return {
     setStatus: (address, status) => room.setStatus(topicOf(address, 'setStatus'), status),
     setActivity: (address, activity, ending) => room.setActivity(topicOf(address, 'setActivity'), activity, ending),
+    outcomeOf: (address) => (address.channel === CHANNEL && address.thread ? room.topics.get(address.thread)?.outcome : undefined),
     endingChars: () => room.endingChars(),
     setDecideWords: (words) => room.setDecideWords(words),
     setPendingQueue: (address, items) => room.setPendingQueue(topicOf(address, 'setPendingQueue'), items),

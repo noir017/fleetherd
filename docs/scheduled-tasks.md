@@ -74,6 +74,27 @@ which `fleetherd sessions read` opens whole. While a run is going, `list` and `s
 `running` column — *since 2026-12-18 21:03:06, 8m so far, times out at 1.0h* — and `log` says it too,
 beside the last run that ended (or, before the first one ends, instead of it).
 
+In the web UI a failed command also asks for you, as a failed agent turn does: the topic the task
+opened for it (the run's own, or the day's) is marked failed, moves up under **Needs you** in
+**Sessions** with the reason beside it, and is pushed to your devices. It goes back once you have
+opened it. What asks for you and what does not:
+
+| the run | asks for you |
+|---|---|
+| the command never finished: it could not start, its host could not be reached, it timed out, or a gateway restart cut it off | yes, with a `--notify` condition too, as long as the run posts something |
+| the command ended with an exit code other than 0 | yes, unless `--notify` names a condition (`nonzero`, `zero`, `nonempty`, exit codes): then you have said yourself what the codes mean |
+| it was missed, or failed with no topic of its own to say so in, and its alert topic says it (commands and prompts alike) | yes, in the alert topic |
+| it woke an agent (`--wake`, `schedule background`) | when that agent's turn fails, or leaves a reply to read |
+| you stopped it, it was skipped because the previous run was still going, or the task has `--notify never` | no |
+
+The same reason twice in a row asks once; after a run that went well it is news again. In a daily
+topic, a later run that succeeds takes the task's own mark off, and leaves what an agent's turn left
+there. A task that posts into a topic you named with `--channel` never changes how that topic stands.
+
+To hear less: `--notify nonzero` still posts the output of every run that fails, and asks for you only
+when the command never finished; `--notify never` posts no output and does not ask for you (an agent it
+wakes still does).
+
 A task that is over — its one run made, or its 24 hours up, paused or not — stays in the list for a
 day and is then **archived**. `list` leaves archived tasks out and says how many there are;
 `fleetherd schedule list --archived [n]` shows the last `n` to end (50 by default). `show`, `log` and
