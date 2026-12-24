@@ -167,6 +167,8 @@ interface AppState {
   /** When each topic was last looked for in the database to be followed (`warmTopics`). */
   readonly warmTried: Map<string, number>;
   readonly historyReads: Map<string, Promise<HistoryReadResponse>>;
+  /** Topics the person deleted on this page: nobody is reading those any more. */
+  readonly deletedHere: Set<string>;
   sessions: Map<string, TopicEditorSession>;
   sessionByRoot: WeakMap<HTMLElement, TopicEditorSession>;
   bootstrapped: boolean;
@@ -1227,8 +1229,10 @@ function historyOf(rt: AppRuntime, id: string): Promise<HistoryReadResponse> {
   const asked = historyReads.get(id) ?? rt.api.getJson<HistoryReadResponse>(`/api/history/read?topic=${encodeURIComponent(id)}`);
   if (!historyReads.has(id)) {
     historyReads.set(id, asked);
-    const drop = (): void => void setTimeout(() => historyReads.delete(id), HISTORY_READ_MS);
-    asked.then(drop, drop);
+    asked.then(
+      () => setTimeout(() => historyReads.delete(id), HISTORY_READ_MS),
+      () => historyReads.delete(id),
+    );
   }
   return asked;
 }
@@ -1247,19 +1251,15 @@ function openHistoryOf(rt: AppRuntime, topic: string, title: string | undefined,
 
 /**
  * The gateway deleted a finished job's topic that is open here: whoever reads it goes on reading, now
- * from the history, in the same place. The pane underneath goes to the iteration's main topic.
+ * from the history, in the same place. The main pane goes to `up`, behind it.
  */
-function keepReading(rt: AppRuntime, session: TopicEditorSession, topic: Topic): void {
+function keepReading(rt: AppRuntime, session: TopicEditorSession, topic: Topic, up: string): void {
   const { dock } = rt.shell;
   const { panelId } = session;
   const group = dock.getPanel(panelId)?.group;
   const front = group === undefined ? undefined : dock.getActiveGroupPanel(group);
   const focused = dock.getActiveGroupPanel();
-  if (!session.pinned) {
-    const up = rt.state.topics.find((t) => t.iterate?.row && t.iterate.id === topic.iterate?.id) ?? rt.state.topics[0];
-    if (!up) return;
-    switchTopic(rt, up.id);
-  }
+  if (!session.pinned) switchTopic(rt, up);
   openHistoryOf(rt, topic.id, topic.title, {
     keepDrawers: true,
     ...(group === undefined ? {} : { position: { group } }),
@@ -1269,7 +1269,8 @@ function keepReading(rt: AppRuntime, session: TopicEditorSession, topic: Topic):
 }
 
 /**
- * After the list changed from `was`: the panes on a finished job's topic that is not in it any more.
+ * After the list changed from `was`: the panes on a finished job's topic that is not in it any more,
+ * unless the person deleted it here, or its iteration went with it.
  * With no list before, the page was loaded on a topic already gone, as a phone does with one it
  * dropped meanwhile: nothing here says whose that was, only the history whether there is any.
  */
@@ -1278,8 +1279,9 @@ function keepReadingGone(rt: AppRuntime, was: readonly Topic[]): void {
   const main = mainSession(rt.state);
   if (!was.length && main?.topicId && !known.has(main.topicId)) return readLost(rt, main.topicId);
   for (const session of [...rt.state.sessions.values()]) {
-    const topic = known.has(session.topicId) ? undefined : was.find((t) => t.id === session.topicId);
-    if (topic?.iterate && topic.iterate.role !== 'main') keepReading(rt, session, topic);
+    const topic = known.has(session.topicId) || rt.state.deletedHere.has(session.topicId) ? undefined : was.find((t) => t.id === session.topicId);
+    const up = topic?.iterate && rt.state.topics.find((t) => t.iterate?.row && t.iterate.id === topic.iterate?.id);
+    if (topic && up) keepReading(rt, session, topic, up.id);
   }
 }
 
@@ -1288,7 +1290,8 @@ function readLost(rt: AppRuntime, id: string): void {
   void historyOf(rt, id).then(
     () => {
       const main = mainSession(rt.state);
-      if (main?.topicId === id) keepReading(rt, main, { id, title: '', lastAt: 0 });
+      const first = rt.state.topics[0];
+      if (main?.topicId === id && first) keepReading(rt, main, { id, title: '', lastAt: 0 }, first.id);
       else openHistoryOf(rt, id, undefined);
     },
     () => undefined,
@@ -1608,6 +1611,7 @@ function buildHandoffDraft(
 }
 
 async function deleteTopic(rt: AppRuntime, id: string): Promise<void> {
+  rt.state.deletedHere.add(id);
   await post('api/topics/delete', { topic: id }, 0);
 }
 
@@ -3607,6 +3611,7 @@ function bootstrap(): void {
     planTimer: undefined,
     warmTried: new Map(),
     historyReads: new Map(),
+    deletedHere: new Set(),
     sessions: new Map(),
     sessionByRoot: new WeakMap(),
     bootstrapped: false,

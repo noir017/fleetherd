@@ -30,7 +30,9 @@ const list = (state: State, ...gone: string[]) =>
     topic(NEXT, 'Job 34: Say why', { parent: MAIN, iterate: { id: 'abc123', role: 'worker', job: 34 } }),
   ].filter((t) => !gone.includes(t.id));
 
-const HISTORY = {
+let quickPick: { listTopics(): ReadonlyArray<{ id: string }> } | undefined;
+const LAZY = {
+  createPalettePlugin: (deps: typeof quickPick) => ({ id: 'palette', activate: () => void (quickPick = deps) }),
   createHistoryPlugin: () => ({
     id: 'history',
     activate(ctx: { editors: { register(e: unknown): void } }) {
@@ -49,7 +51,7 @@ const HISTORY = {
 let win: Window | undefined;
 
 async function start(at: string, state: State, opts: Parameters<typeof open>[0] = {}): Promise<Harness> {
-  const h = await open({ url: `http://localhost:8787/?t=${at}`, width: 1280, history: true, extras: HISTORY, ...opts });
+  const h = await open({ url: `http://localhost:8787/?t=${at}`, width: 1280, history: true, extras: LAZY, ...opts });
   win = h.window as unknown as Window;
   await delivered(h, sync(at, [message('w1', '<p>what was said</p>')], [], { topics: list(state), tv: 1 }), `${at}.r.1`);
   return h;
@@ -78,6 +80,9 @@ describe('the topics of a job that is over', () => {
     search.dispatchEvent(new h.window.Event('input', { bubbles: true }));
     await until('the search is over', () => !rows(h).includes(PLAIN));
     expect(rows(h)).toEqual([]);
+    h.doc.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+    await until('the quick pick', () => quickPick !== undefined);
+    expect(quickPick!.listTopics().map((t) => t.id)).toEqual([PLAIN, MAIN, NEXT]);
     expect(h.streams.length).toBe(streams);
   });
 
@@ -123,6 +128,23 @@ describe('a topic deleted while it is read', () => {
     expect(h.calls.filter((c) => c.path === 'api/topics')).toEqual([]);
   });
 
+  it('is left like any other when the person deleted it here, or its iteration', async () => {
+    const h = await start(WORK, 'over');
+    await h.click(`[data-rm="topic:${WORK}"]`);
+    await h.click('.wb-topic-row-menu [data-menu-id="topics.delete"]');
+    await until('the question', () => h.doc.querySelector('[data-dialog-action="confirm"]') !== null);
+    await h.click('[data-dialog-action="confirm"]');
+    await until('the delete', () => h.calls.some((c) => c.path === 'api/topics/delete'));
+    await topics(h, 'over', WORK);
+    await until('another topic', () => mainPane(h) === PLAIN);
+    expect(reading(h)).toEqual([]);
+
+    const all = await start(WORK, 'waiting');
+    await topics(all, 'waiting', MAIN, WORK, CHECK, NEXT);
+    await until('another topic', () => mainPane(all) === PLAIN);
+    expect(reading(all)).toEqual([]);
+  });
+
   it('does so for a page that slept through it and is given a list without it', async () => {
     const h = await start(WORK, 'waiting', { width: 390 });
     await h.emit(sync(PLAIN, [], [], { topics: list('over', WORK, CHECK), tv: 9 }));
@@ -158,13 +180,13 @@ describe('a topic deleted while it is read', () => {
 
   it('is asked of the history when the page is loaded on a topic already gone, and only opened when there is something', async () => {
     const read = `/api/history/read?topic=${WORK}`;
-    const h = await open({ url: `http://localhost:8787/?t=${WORK}`, history: true, extras: HISTORY });
+    const h = await open({ url: `http://localhost:8787/?t=${WORK}`, history: true, extras: LAZY });
     win = h.window as unknown as Window;
     await h.emit(sync(PLAIN, [], [], { topics: list('over', WORK, CHECK), tv: 1 }));
     await until('the history', () => reading(h).length > 0);
     expect([reading(h), asked(h)]).toEqual([[JSON.stringify({ topic: WORK })], [read]]);
 
-    const none = await open({ url: `http://localhost:8787/?t=${WORK}`, history: true, extras: HISTORY, status: { [read]: 404 } });
+    const none = await open({ url: `http://localhost:8787/?t=${WORK}`, history: true, extras: LAZY, status: { [read]: 404 } });
     await none.emit(sync(PLAIN, [], [], { topics: list('over', WORK, CHECK), tv: 1 }));
     await until('the answer', () => asked(none).length > 0);
     await tick();
@@ -176,7 +198,7 @@ describe('a link to a job’s topic', () => {
   const card = (id: string): Record<string, unknown> => message('w1', `<p><strong>Job 33: <a href="?t=${id}" data-goto="${id}">Name the file</a></strong></p>`);
   const read = `/api/history/read?topic=${WORK}`;
   const main = async (listed: ReturnType<typeof list>, opts: Parameters<typeof open>[0] = {}): Promise<Harness> => {
-    const h = await open({ url: `http://localhost:8787/?t=${MAIN}`, history: true, extras: HISTORY, ...opts });
+    const h = await open({ url: `http://localhost:8787/?t=${MAIN}`, history: true, extras: LAZY, ...opts });
     win = h.window as unknown as Window;
     await h.emit(sync(MAIN, [card(WORK)], [], { topics: listed, tv: 1 }));
     await h.click('#log a[data-goto]');

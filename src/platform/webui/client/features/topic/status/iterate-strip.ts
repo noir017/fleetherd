@@ -1,6 +1,6 @@
+import type { Outcome } from '../../../../../../core/iterate.js';
 import { icon } from '../../../../icons.js';
 import { addDisposableListener } from '../../../base/dom.js';
-import type { Outcome } from '../../../../../../core/iterate.js';
 import type { Disposable } from '../../../base/lifecycle.js';
 import { t as tr } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
@@ -81,6 +81,7 @@ export function createIterateStrip(deps: IterateStripDeps): IterateStrip {
   const { el, actions } = deps;
   let drawn = '';
   let timer: ReturnType<typeof setInterval> | null = null;
+  let gone = false;
 
   /** By iteration and job: when it was asked for, and what came of it. */
   const outcomes = new Map<string, { at: number; is?: Outcome }>();
@@ -93,7 +94,7 @@ export function createIterateStrip(deps: IterateStripDeps): IterateStrip {
     outcomes.set(key, asked);
     void deps.outcomeOf(row.id, done.n).then(
       (is) => {
-        if (!is) return;
+        if (!is || gone) return;
         asked.is = is;
         sync();
       },
@@ -155,6 +156,7 @@ export function createIterateStrip(deps: IterateStripDeps): IterateStrip {
       sync();
     },
     dispose() {
+      gone = true;
       click?.dispose();
       if (timer) clearInterval(timer);
       timer = null;
