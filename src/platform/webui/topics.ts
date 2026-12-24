@@ -173,6 +173,12 @@ export interface Topic {
   /** How its last turn ended, as the daemon pushed it (TopicActivity.outcome). Persisted, for the same reason. */
   outcome?: TurnOutcome;
   /**
+   * A later run of its task failed too. The page's topic list shows the failures of a task as one row,
+   * the last, and this keeps an earlier one from taking its place once that was read, gone on with or
+   * deleted. Goes with `outcome`, and persisted like it.
+   */
+  laterFailed?: boolean;
+  /**
    * The last reply asked for a go-ahead (core/decision.ts), and the sentence saying for what. Goes
    * with `outcome`: a new turn drops both. Persisted, and dropped by nothing the person merely reads.
    */
@@ -261,6 +267,7 @@ export class TopicStore {
     }
     this.orphan();
     this.adoptScheduledRuns();
+    if (this.passFailures()) this.flush();
   }
 
   /** Move the unreadable file out of the way of the next write. False when it is still there. */
@@ -415,8 +422,32 @@ export class TopicStore {
     else delete topic.outcome;
     if (retry) topic.retry = retry;
     else delete topic.retry;
-    if (changed) this.flush();
+    if (changed) delete topic.laterFailed;
+    if (this.passFailures() || changed) this.flush();
     return true;
+  }
+
+  /** Marks every failed run but the last of its task (`Topic.laterFailed`); one still being retried has not failed yet. */
+  private passFailures(): boolean {
+    const last = new Map<string, { topic: Topic; at: number }>();
+    let changed = false;
+    const pass = (topic: Topic): void => {
+      if (topic.laterFailed) return;
+      topic.laterFailed = true;
+      changed = true;
+    };
+    for (const topic of this.topics.values()) {
+      const { task, outcome } = topic;
+      if (task === undefined || outcome?.kind !== 'failed' || topic.retry) continue;
+      const before = last.get(task);
+      if (before && before.at > outcome.at) {
+        pass(topic);
+        continue;
+      }
+      if (before) pass(before.topic);
+      last.set(task, { topic, at: outcome.at });
+    }
+    return changed;
   }
 
   /** The operator looked at a topic now (`at`, this server's clock). Never moves backwards. */
@@ -588,7 +619,7 @@ export class TopicStore {
         ...(t.parent !== undefined ? { parent: t.parent } : {}),
         ...forkFields(t.forkOf, t.forkTurn),
         ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}),
-        ...endingFields(t.outcome, t.proposal),
+        ...endingFields(t.outcome, t.proposal, t.laterFailed),
       };
     }
     const tmp = `${this.file}.tmp`;
@@ -684,6 +715,7 @@ function toTopic(id: string, value: unknown): Topic | undefined {
     seenAt?: unknown;
     outcome?: unknown;
     proposal?: unknown;
+    laterFailed?: unknown;
   };
   const title = typeof rec.title === 'string' ? rec.title : '';
   const lastAt = typeof rec.lastAt === 'number' && Number.isFinite(rec.lastAt) ? rec.lastAt : 0;
@@ -699,14 +731,18 @@ function toTopic(id: string, value: unknown): Topic | undefined {
     ...(typeof rec.parent === 'string' && TOPIC_ID.test(rec.parent) && rec.parent !== id ? { parent: rec.parent } : {}),
     ...forkFields(toTopicRef(rec.forkOf, id), rec.forkTurn),
     ...(typeof rec.seenAt === 'number' && Number.isFinite(rec.seenAt) ? { seenAt: rec.seenAt } : {}),
-    ...endingFields(toOutcome(rec.outcome), toProposal(rec.proposal)),
+    ...endingFields(toOutcome(rec.outcome), toProposal(rec.proposal), rec.laterFailed === true),
   };
 }
 
-/** How the last turn ended and what it proposed: a proposal means nothing without the turn that made it. */
-function endingFields(outcome: Topic['outcome'], proposal: Topic['proposal']): Pick<Topic, 'outcome' | 'proposal'> {
+/** How the last turn ended and what goes with that: none of it means anything without the turn. */
+function endingFields(
+  outcome: Topic['outcome'],
+  proposal: Topic['proposal'],
+  laterFailed: Topic['laterFailed']
+): Pick<Topic, 'outcome' | 'proposal' | 'laterFailed'> {
   if (!outcome) return {};
-  return { outcome, ...(proposal ? { proposal } : {}) };
+  return { outcome, ...(proposal ? { proposal } : {}), ...(laterFailed ? { laterFailed } : {}) };
 }
 
 function toProposal(v: unknown): Topic['proposal'] {

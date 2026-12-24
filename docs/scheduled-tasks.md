@@ -315,8 +315,8 @@ form with changes asks first. On a phone the same list is a drawer from the righ
 still visible behind it and a tap on the dimmed area to close it. A task that runs in a new or daily
 session opens topics; **Sessions**, the button below the clock, lists them. The ordinary topic list has
 only those that ask you something, wait for your go-ahead or failed, with a clock in front of the title,
-and only until you have answered or read them. In **Sessions** they are grouped **by task**: one group
-per task, the highest priority
+and only until you have answered or read them; of a task's failures it has the latest alone. In
+**Sessions** they are grouped **by task**: one group per task, the highest priority
 first and then the task that ran last, each folded to two lines — the task's name, how many runs,
 when the latest ran, and the first line of what that run came to (a failure in red, a bash run with
 no agent reply said so), with how many are unread, waiting for you or failed. Opened, a group lists

@@ -393,10 +393,11 @@ first two sections only: a result to read can wait. A reply given while the topi
 still work is not the end yet, so the topic stays under **Running** until they are done.
 
 A session of a [scheduled task](scheduled-tasks.md) stands in the first two sections as well, with a
-clock in front of its title, when it asks you something, waits for your go-ahead or failed; so does a
-sub-agent of one that asks. It is counted with the rest, its menu and swipe are the same, and once you
-have answered or read it, it is gone from this list. Its finished results are never listed here, only
-under **Sessions**.
+clock in front of its title, when it asks you something, waits for your go-ahead or failed; so does
+a sub-agent of one that asks. Of a task's failures only the latest is listed; the earlier ones are
+under **Sessions**, and do not come up when you have read it. It is counted with the rest, its menu
+and swipe are the same, and once you have answered or read it, it is gone from this list. Its
+finished results are never listed here, only under **Sessions**.
 
 A sub-agent's topic is not one of these: its finished replies and failures are the news of the
 agent that opened it, so it is never moved up, and its finished turn keeps the ordinary idle/online

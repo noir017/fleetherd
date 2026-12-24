@@ -115,8 +115,8 @@ test.describe('Workbench topics list, row menu, confirm dialog, and mobile gestu
     const target = { topic: seededIds[TOPIC_STARRED] };
     const task = { name: 'nightly-report', prompt: 'Report.', agent: 'alpha', session: 'new', cron: '0 2 * * *', tz: 'UTC', target };
     await ask('schedules/add', { task });
-    const listed = async (): Promise<{ id: string; last?: { status: string } }> =>
-      (await ask<{ tasks: { id: string; name: string; last?: { status: string } }[] }>('schedules')).tasks.find((t) => t.name === task.name)!;
+    const listed = async (): Promise<{ id: string; running: boolean; last?: { status: string } }> =>
+      (await ask<{ tasks: { id: string; name: string; running: boolean; last?: { status: string } }[] }>('schedules')).tasks.find((t) => t.name === task.name)!;
     const { id } = await listed();
     const row = page.locator('.wb-sidebar .wb-topic-row', { hasText: task.name });
 
@@ -128,8 +128,14 @@ test.describe('Workbench topics list, row menu, confirm dialog, and mobile gestu
     gateway.setMode('prompt-error');
     await ask('schedules/op', { id, action: 'run' });
     await expect(failed).toHaveText('Failed 1');
+    const first = await row.getAttribute('data-topic');
+    // The next one that fails takes its place: one row for the failures of a task.
+    await expect.poll(async () => (await listed()).running).toBe(false);
+    await ask('schedules/op', { id, action: 'run' });
+    await expect(page.locator(`.wb-sidebar [data-topic="${first}"]`)).toHaveCount(0);
     gateway.setMode('ok');
     await expect(row).toHaveCount(1);
+    await expect(failed).toHaveText('Failed 1');
     await expect(row.locator('.topic-title svg.ic-clock')).toHaveCount(1);
     await expect(badge).toHaveText('1');
     await expect(page).toHaveTitle(/^\(1\) /);

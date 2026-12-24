@@ -264,6 +264,15 @@ export function needsYou(t: Topic, view: ListView): boolean {
   return needsGroup(t, view) !== null;
 }
 
+/**
+ * As needsGroup, for a topic that waits, in the topic list: not a result, nor a scheduled run's failure
+ * when a later run of its task failed too. The Sessions list goes by needsGroup, and shows them all.
+ */
+function waitingGroup(t: Topic, view: ListView): Exclude<NeedsGroup, 'review'> | null {
+  const group = needsGroup(t, view);
+  return group === 'review' || (group === 'failed' && t.laterFailed) ? null : group;
+}
+
 /** A proposal untouched for `PROPOSAL_FRESH_MS`: still listed, folded, and counted nowhere. */
 export function isOlderProposal(t: Topic, now: number): boolean {
   return t.stage === 'decide' && now - (t.lastAt || t.outcome?.at || 0) > PROPOSAL_FRESH_MS;
@@ -278,21 +287,13 @@ export function byNeed(now: number): (a: Topic, b: Topic) => number {
 /** What the badges count: decisions and failures, not results to read nor proposals gone old. */
 export function countWaiting(visible: readonly Topic[], view: ListView): number {
   let n = 0;
-  for (const t of visible) {
-    const group = needsGroup(t, view);
-    if (group && group !== 'review' && !isOlderProposal(t, view.now)) n++;
-  }
+  for (const t of visible) if (waitingGroup(t, view) && !isOlderProposal(t, view.now)) n++;
   return n;
 }
 
 /** The topics "Next one waiting" goes through, in order: every decision, then every failure, a scheduled run's included. */
 export function waitingTopics(view: ListView): Topic[] {
-  return view.topics
-    .filter((t) => {
-      const group = needsGroup(t, view);
-      return group !== null && group !== 'review' && !isOlderProposal(t, view.now);
-    })
-    .sort(byNeed(view.now));
+  return view.topics.filter((t) => waitingGroup(t, view) !== null && !isOlderProposal(t, view.now)).sort(byNeed(view.now));
 }
 
 /** The topic after `from` in that order, wrapping round; `from` itself is never the answer. */
@@ -348,8 +349,8 @@ export function agentTagHtml(t: Topic): string {
 
 /**
  * What the topic list shows: every topic but the scheduled runs, which have a list of their own. Of
- * those only one that waits for a decision or failed, with what is under it, for as long as it does;
- * not their results, which come in by the dozen every day.
+ * those only one that waits for a decision or failed (`waitingGroup`), with what is under it, for as
+ * long as it does; not their results, which come in by the dozen every day.
  */
 function withWaitingRuns(view: ListView): Topic[] {
   const { topics } = view;
@@ -359,8 +360,7 @@ function withWaitingRuns(view: ListView): Topic[] {
   const waits = (t: Topic): boolean => {
     let cur: Topic | undefined = t;
     for (let hops = 0; cur && runs[cur.id] && hops < 32; hops++) {
-      const group = needsGroup(cur, view);
-      if (group && group !== 'review') return true;
+      if (waitingGroup(cur, view)) return true;
       cur = cur.parent ? byId[cur.parent] : undefined;
     }
     return false;
@@ -371,7 +371,7 @@ function withWaitingRuns(view: ListView): Topic[] {
 /** The listed topics "Mark all read" takes: of a scheduled run, only a failure standing in the list. */
 export function toMarkRead(forest: TopicForest, view: ListView): Topic[] {
   const runs = runOwners(view.topics);
-  return forest.visible.filter((t) => !runs[t.id] || needsGroup(t, view) === 'failed');
+  return forest.visible.filter((t) => !runs[t.id] || waitingGroup(t, view) === 'failed');
 }
 
 export function buildTopicForest(view: ListView): TopicForest {

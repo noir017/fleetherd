@@ -270,6 +270,26 @@ describe('topics/tree', () => {
       expect(agents?.options).toMatchObject([{ value: 'cc', count: 3 }]);
     });
 
+    it('stands in the list once for all the failures of its task, and is counted, passed through and marked read as listed', () => {
+      const of = (id: string, task: string | undefined, over: Partial<Topic> = {}): Topic => run(id, { stage: 'failed', ...(task ? { task } : {}), ...over });
+      const earlier = of('r-1', 'a1b2c3', { laterFailed: true, lastAt: NOW - 90 });
+      const last = of('r-2', 'a1b2c3', { lastAt: NOW - 50 });
+      const kid = makeTopic({ id: 'k-1', title: 'Kid', parent: 'r-1', stage: 'answer', asking: true });
+      const asksToo = run('r-3', { task: 'a1b2c3', stage: 'answer', asking: true, lastAt: NOW - 60 });
+      const view = viewOf([idle, earlier, last, of('r-4', undefined, { lastAt: NOW - 70 }), of('r-5', undefined, { lastAt: NOW - 80 }), asksToo, kid]);
+      expect(painted(view)).toEqual(['r-3', 'k-1', 'r-2', 'r-4', 'r-5', 'idle']);
+      expect(countWaiting(view.topics, view)).toBe(5);
+      expect(waitingTopics(view).map((t) => t.id)).toEqual(['r-3', 'k-1', 'r-2', 'r-4', 'r-5']);
+      expect(toMarkRead(buildTopicForest(view), view).map((t) => t.id)).toEqual(['idle', 'r-2', 'r-4', 'r-5']);
+      // Read, or gone on with: the earlier one does not take its place. The Sessions list still says it failed.
+      for (const over of [{ stage: 'idle' }, { stage: 'working', running: true }] as const) {
+        const after = viewOf([idle, earlier, { ...last, ...over }]);
+        expect(painted(after)).toEqual(['idle']);
+        expect(countWaiting(after.topics, after)).toBe(0);
+        expect(needsGroup(earlier, after)).toBe('failed');
+      }
+    });
+
     it('is taken by "Mark all read" only for a failure', () => {
       const view = viewOf(all);
       expect(toMarkRead(buildTopicForest(view), view).map((t) => t.id)).toEqual(['idle', 'r-failed', 'broke', 'plan']);

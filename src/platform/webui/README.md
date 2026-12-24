@@ -663,7 +663,11 @@ one that waits for an answer or a go-ahead, or that failed, with its sub-agents 
 of a run that asks something itself. A clock in front of the title tells it apart. It is
 counted, found and filtered like any topic, "Next one waiting" goes through it, and it leaves the list as
 a topic leaves those sections, with no place in the list to go back to. Its results never come in: they
-are dozens a day, and stay in Sessions, which goes on listing every run. *Mark all read* takes of runs
+are dozens a day, and stay in Sessions, which goes on listing every run. The failures of one task are one
+row, the last (`waitingGroup`): each earlier one carries `Topic.laterFailed`, set by `TopicStore.passFailures`
+when the later one failed for good and kept with its outcome, so it does not come up when the last was read,
+gone on with or deleted. A run whose task is not known stands for itself, and questions and proposals are
+never folded into one. *Mark all read* takes of runs
 only the failures in the list (`toMarkRead`); a question or a proposal is not settled by reading.
 The dot on the Sessions icon stands for a run's question or proposal
 all the same. The page script computes it (`features/schedules/sessions-badge.ts`): that list's code loads

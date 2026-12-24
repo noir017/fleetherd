@@ -16,8 +16,9 @@ All notable changes to this project are documented here. The format is based on
   topic list too.** It was only in Sessions on the right, behind an amber dot, and a failure did not even
   have the dot. It stands under **Needs your decision** or **Failed** with a clock in front of its title,
   is counted on the Topics button, the phone's menu and the page's title, and leaves the list once you have
-  answered or read it; so does a question from a sub-agent it started. **Next topic waiting for you** now
-  goes to these failures as well. Finished results stay in Sessions, which lists everything as before.
+  answered or read it; so does a question from a sub-agent it started. A task that keeps failing takes one
+  row, its latest failure. **Next topic waiting for you** now goes to these failures as well. Finished
+  results stay in Sessions, which lists everything as before.
 
 ## [3.112.0] - 2026-12-24
 
