@@ -1936,6 +1936,15 @@ one `[webui] POST /api/send: refused — …` line, the last with how many of th
 arrived; and the `[in]` line says `(+N files)`. Before, a refused upload told the page and told
 nobody else, and "the file never left the browser" and "the server threw it away" read the same.
 
+**A panel whose code did not arrive can be tried again** (`client/plugins/lazy-extras.ts`). All lazily
+loaded panels share one download of the extras chunk. A browser keeps a failed module under its address
+and never asks for it again, so after a failure the loader puts a fragment that differs each time
+(`#retry-<n>`) on the address; it is not sent, so the file is the same. No code can also mean that there
+is no chunk, or that it came without the panel: `failed()` says that the last download did not arrive,
+and only then is there "This panel did not load." with **Retry**. A panel saying so tries again
+by itself when `stream.state` becomes `open`, once more if that came during a try that then failed, and
+on `onLoaded`, which fires when the chunk arrives for whoever asked, so one Retry brings up all that wait.
+
 ## The local transcript cache
 
 A transcript lives in the daemon's memory. That is still true, and it used to mean the page went
