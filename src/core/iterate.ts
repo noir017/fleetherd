@@ -2,6 +2,7 @@ import type { ConversationAddress, QuotaPool } from '../types.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { namedIn } from './named-docs.js';
+import { projectPath } from './project-path.js';
 import { formatDay, formatInZone, zonedToEpoch } from './schedule.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
@@ -123,8 +124,10 @@ export interface IterateProject {
 }
 
 export interface IterateSettings {
-  /** What lands without the person: documentation, or nothing. */
-  merge: 'docs' | 'ask';
+  /** What lands without the person: documentation, that and what is in `paths`, or nothing. */
+  merge: 'docs' | 'paths' | 'ask';
+  /** Files and directories of the project (`projectPath`). Only a person writes these. */
+  paths?: string[];
   /** Percent of an agent's quota left under which its role waits; 0 never waits. */
   quotaFloor: number;
   /** When the results card is posted, `HH:MM` in the gateway's schedule zone. */
@@ -432,8 +435,14 @@ export function newIteration(input: NewIteration, now: number): Iteration {
 
 /** An emptied setup command is none at all, and a blank line is no check. */
 function settingsWith(now: IterateSettings, change: Partial<IterateSettings> = {}): IterateSettings {
-  const { setup, checks, ...rest } = { ...now, ...change };
-  return { ...rest, checks: checks.map((c) => c.trim()).filter(Boolean), ...(setup?.trim() ? { setup: setup.trim() } : {}) };
+  const { setup, checks, paths, ...rest } = { ...now, ...change };
+  const own = [...new Set((paths ?? []).flatMap((p) => projectPath(p) ?? []))];
+  return {
+    ...rest,
+    ...(own.length ? { paths: own } : {}),
+    checks: checks.map((c) => c.trim()).filter(Boolean),
+    ...(setup?.trim() ? { setup: setup.trim() } : {}),
+  };
 }
 
 /** The phases in which the main agent is the one at work, or nobody is. */
@@ -447,9 +456,12 @@ export function waitingItems(it: Iteration): IterateItem[] {
 }
 
 /** The shelf is full and there is still work that does not end up on it: only that is picked. */
-function onlyDocs(it: Iteration): boolean {
-  return it.settings.merge === 'docs' && waitingItems(it).length >= ITERATE.shelf;
+function onlyUnshelved(it: Iteration): boolean {
+  return it.settings.merge !== 'ask' && waitingItems(it).length >= ITERATE.shelf;
 }
+
+/** What lands by itself besides documentation. */
+const ownPaths = (it: Iteration): readonly string[] => (it.settings.merge === 'paths' ? (it.settings.paths ?? []) : []);
 
 // ───────────────────────────── events ─────────────────────────────
 
@@ -1512,6 +1524,7 @@ export function quotaHold(pools: readonly QuotaPool[], floor: number, now: numbe
  */
 const DOC_NAMES = /(?:^|\/)(?:(?:README|CHANGELOG|CHANGES|HISTORY)(?:[._-][\w.-]+)?\.(?:md|markdown|rst|adoc)|README|CHANGELOG|LICEN[SC]E|NOTICE|AUTHORS)$/i;
 const DOC_PLACES = /^(?:[^/]+|(?:.*\/)?(?:docs?|documentation|website|site|blog|wiki)\/.+)\.(?:md|markdown|rst|adoc)$/i;
+const DOCUMENT = /\.(?:md|markdown|rst|adoc)$/i;
 /** Named for what a program or an agent is given to go by. */
 const GIVEN = /(?:^|[/_.-])(?:prompts?|instructions|rules|conventions|templates?|fixtures?|testdata)(?:[/_.-]|$)/i;
 
@@ -1525,19 +1538,50 @@ export interface AgentRules {
   files: readonly string[];
   text: string;
 }
+const NO_RULES: AgentRules = { files: [], text: '' };
 
 /** Whether a change is documentation alone. Without the project's `rules` only what can be told by a name is. */
-export function docsOnly(files: readonly string[], rules: AgentRules = { files: [], text: '' }): boolean {
-  const skills = rules.files.filter((f) => /(?:^|\/)SKILL\.md$/.test(f)).map((f) => f.slice(0, -'SKILL.md'.length));
-  const named = namedIn(rules.text);
-  const isDoc = (f: string): boolean =>
-    (DOC_NAMES.test(f) || DOC_PLACES.test(f)) && !GIVEN.test(f) && !/(?:^|\/)\./.test(f) && !agentFile(f) && !skills.some((dir) => f.startsWith(dir)) && !named(f);
-  return files.length > 0 && files.every(isDoc);
+export function docsOnly(files: readonly string[], rules?: AgentRules): boolean {
+  return files.length > 0 && files.every(documents(rules ?? NO_RULES));
 }
 
-/** Whether a checked job goes in without the person: they took it already, or it is documentation and that is the rule. */
-export function landsItself(it: Iteration, item: IterateItem, rules?: AgentRules): boolean {
-  return item.accepted === true || (it.settings.merge === 'docs' && docsOnly(item.files ?? [], rules));
+function documents(rules: AgentRules): (file: string) => boolean {
+  const kept = keptFrom(rules);
+  return (f) => (DOC_NAMES.test(f) || DOC_PLACES.test(f)) && !GIVEN.test(f) && !kept(f);
+}
+
+/** What never lands by itself, wherever it stands: what agents are run by, and whatever a name with a dot hides. */
+function keptFrom(rules: AgentRules): (file: string) => boolean {
+  const skills = rules.files.filter((f) => /(?:^|\/)SKILL\.md$/.test(f)).map((f) => f.slice(0, -'SKILL.md'.length));
+  const named = namedIn(rules.text);
+  // Asked of documents alone: rule files speak of most directories that have code in them.
+  const told = (f: string): boolean => (DOCUMENT.test(f) || DOC_NAMES.test(f)) && named(f);
+  return (f) => /(?:^|\/)\./.test(f) || agentFile(f) || skills.some((dir) => f.startsWith(dir)) || told(f);
+}
+
+/** What is known of a merged result when it is asked whether that goes in. */
+export interface Merged {
+  /** What the project's agents go by; only looked for where the answer hangs on it. */
+  rules?: AgentRules;
+  /** A check of the project's failed, though it does without this change too. */
+  failing?: boolean;
+}
+
+/**
+ * Whether a checked job goes in without the person: they took it already, or they said beforehand that such
+ * a change may. Code does so only from the paths they named, and only when every check of the project passes.
+ */
+export function landsItself(it: Iteration, item: IterateItem, merged: Merged = {}): boolean {
+  const files = item.files ?? [];
+  if (item.accepted) return true;
+  if (it.settings.merge === 'ask' || !files.length) return false;
+  const rules = merged.rules ?? NO_RULES;
+  if (docsOnly(files, rules)) return true;
+  const isDoc = documents(rules);
+  const kept = keptFrom(rules);
+  const paths = ownPaths(it);
+  const inPaths = (f: string): boolean => !kept(f) && paths.some((p) => f === p || f.startsWith(`${p}/`));
+  return !merged.failing && files.every((f) => isDoc(f) || inPaths(f));
 }
 
 export interface CheckRun {
@@ -1945,6 +1989,14 @@ function pageSection(it: Iteration, t: Say1): string {
   return section(t('main.page'), page.length > ITERATE.pageChars ? `${page.slice(0, ITERATE.pageChars)}\n${t('main.pageCut')}` : page || t('main.pageEmpty'));
 }
 
+function shelfFullSection(it: Iteration, t: Say1): string {
+  const count = waitingItems(it).length;
+  const paths = ownPaths(it).map((p) => `\`${p}\``).join(', ');
+  return paths
+    ? section(t('main.shelfFullPathsTitle'), t('main.shelfFullPaths', { count, paths }))
+    : section(t('main.shelfFullTitle'), t('main.shelfFull', { count }));
+}
+
 function openingMessage(it: Iteration, busy: boolean, t: Say1): string {
   const shelf = it.shelf.map((i) => `- #${i.n} ${i.title}${i.note ? ` (${oneLine(i.note, 160)})` : ''}`).join('\n');
   const asks = it.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n');
@@ -1959,7 +2011,7 @@ function openingMessage(it: Iteration, busy: boolean, t: Say1): string {
     pageSection(it, t),
     section(t('main.records'), it.recent.map((r) => recordLine(r, t)).join('\n') || t('main.recordsEmpty')),
     shelf ? section(t('main.shelf'), shelf) : '',
-    onlyDocs(it) ? section(t('main.shelfFullTitle'), t('main.shelfFull', { count: waitingItems(it).length })) : '',
+    onlyUnshelved(it) ? shelfFullSection(it, t) : '',
     asks ? section(t('main.asks'), asks) : '',
     now,
   ]);

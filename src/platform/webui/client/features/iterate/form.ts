@@ -1,4 +1,5 @@
 import type { IterateSettings, Role, RoleChoice } from '../../../../../core/iterate.js';
+import { projectPath } from '../../../../../core/project-path.js';
 import type { IteratePanelDetail, IteratePanelEdit, IteratePanelForm, IteratePanelNew } from '../../../../workbench.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import type { AgentFieldController, LaunchGroup, OfflineMarks } from '../../components/agentpicker/index.js';
@@ -15,6 +16,7 @@ export interface IterateFormValues {
   readonly direction: string;
   readonly roles: Readonly<Record<Role, { readonly agent: string; readonly model: string; readonly effort: string }>>;
   readonly merge: IterateSettings['merge'];
+  readonly paths: string;
   readonly quotaFloor: string;
   readonly cardAt: string;
   readonly checks: string;
@@ -29,8 +31,9 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const roleValues = (choice: RoleChoice): IterateFormValues['roles'][Role] =>
   choice.follow ? { agent: '', model: '', effort: '' } : { agent: choice.agent, model: choice.model ?? '', effort: choice.effort ?? '' };
 
-const settingValues = (s: IterateSettings): Pick<IterateFormValues, 'merge' | 'quotaFloor' | 'cardAt' | 'checks' | 'setup'> => ({
+const settingValues = (s: IterateSettings): Pick<IterateFormValues, 'merge' | 'paths' | 'quotaFloor' | 'cardAt' | 'checks' | 'setup'> => ({
   merge: s.merge,
+  paths: (s.paths ?? []).join('\n'),
   quotaFloor: String(s.quotaFloor),
   cardAt: s.cardAt,
   checks: s.checks.join('\n'),
@@ -97,12 +100,15 @@ function rolesOf(v: IterateFormValues): Record<Role, RoleChoice> {
   return { main: choice(v.roles.main), worker: choice(v.roles.worker), reviewer: choice(v.roles.reviewer) };
 }
 
+const linesOf = (text: string): string[] => text.split('\n').map((l) => l.trim()).filter(Boolean);
+
 function settingsOf(v: IterateFormValues): IterateSettings {
   return {
     merge: v.merge,
+    paths: linesOf(v.paths),
     quotaFloor: Math.max(0, Math.min(90, Math.round(Number(v.quotaFloor)) || 0)),
     cardAt: v.cardAt || '09:00',
-    checks: v.checks.split('\n').map((l) => l.trim()).filter(Boolean),
+    checks: linesOf(v.checks),
     setup: v.setup.trim(),
   };
 }
@@ -111,18 +117,22 @@ function settingsOf(v: IterateFormValues): IterateSettings {
 export function formProblem(form: IteratePanelForm, v: IterateFormValues): string | undefined {
   if (!v.dir.trim()) return tr('iterate.needDir');
   const role = ROLES.find((r) => !agentOf(form, v, r));
-  return role ? tr('iterate.needAgent', { role: tr(ROLE_NAME[role]) }) : undefined;
+  if (role) return tr('iterate.needAgent', { role: tr(ROLE_NAME[role]) });
+  const paths = linesOf(v.paths);
+  if (v.merge === 'paths' && !paths.length) return tr('iterate.needPaths');
+  const bad = paths.find((p) => projectPath(p) === undefined);
+  return bad !== undefined ? tr('iterate.badPath', { path: bad }) : undefined;
 }
 
 export function newRequest(v: IterateFormValues): IteratePanelNew {
-  const { setup, ...settings } = settingsOf(v);
+  const { setup, paths, ...settings } = settingsOf(v);
   return {
     dir: v.dir.trim(),
     ...(v.host ? { host: v.host } : {}),
     ...(v.name.trim() ? { name: v.name.trim() } : {}),
     ...(v.direction.trim() ? { direction: v.direction.trim() } : {}),
     roles: rolesOf(v),
-    settings: { ...settings, ...(setup ? { setup } : {}) },
+    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}) },
   };
 }
 
@@ -299,6 +309,25 @@ export function nameField(view: IterateFormView): TemplateResult {
   </div>`;
 }
 
+const MERGES = ['docs', 'paths', 'ask'] as const satisfies ReadonlyArray<IterateSettings['merge']>;
+const MERGE_NAME = { docs: 'iterate.mergeDocs', paths: 'iterate.mergePaths', ask: 'iterate.mergeAsk' } as const satisfies Record<IterateSettings['merge'], MessageKey>;
+
+function pathsField(view: IterateFormView): TemplateResult {
+  const id = fieldId(view.id, 'paths');
+  return html`<label class="tp-label" for=${id}>${tr('iterate.paths')}</label>
+    <textarea
+      id=${id}
+      class="tp-text it-code"
+      rows="3"
+      spellcheck="false"
+      autocapitalize="off"
+      placeholder="src/strategies/lab"
+      .value=${view.values.paths}
+      @input=${(ev: Event) => view.patch({ paths: valueOf(ev) })}
+    ></textarea>
+    <div class="tp-hint">${tr('iterate.pathsHint')}</div>`;
+}
+
 export function settingFields(view: IterateFormView): TemplateResult {
   const { values, patch } = view;
   const id = (name: string): string => fieldId(view.id, name);
@@ -308,11 +337,11 @@ export function settingFields(view: IterateFormView): TemplateResult {
         id=${id('merge')}
         class="skill-field"
         .value=${values.merge}
-        @change=${(ev: Event) => patch({ merge: (ev.currentTarget as FhDropdownElement).value === 'ask' ? 'ask' : 'docs' })}
+        @change=${(ev: Event) => patch({ merge: MERGES.find((m) => m === (ev.currentTarget as FhDropdownElement).value) ?? 'docs' })}
       >
-        <option value="docs" ?selected=${values.merge === 'docs'}>${tr('iterate.mergeDocs')}</option>
-        <option value="ask" ?selected=${values.merge === 'ask'}>${tr('iterate.mergeAsk')}</option>
+        ${MERGES.map((m) => html`<option value=${m} ?selected=${values.merge === m}>${tr(MERGE_NAME[m])}</option>`)}
       </fh-dropdown>
+      ${values.merge === 'paths' ? pathsField(view) : nothing}
     </div>
     <div class="fh-fld">
       <label class="fh-fld-label" for=${id('checks')}>${tr('iterate.checks')}</label>
@@ -366,7 +395,7 @@ export function settingFields(view: IterateFormView): TemplateResult {
 /** The new form's folded settings in one line, so a person knows what they accept without opening them. */
 export function settingsLine(v: IterateFormValues): string {
   return [
-    tr(v.merge === 'docs' ? 'iterate.mergeDocs' : 'iterate.mergeAsk'),
+    tr(MERGE_NAME[v.merge]),
     tr('iterate.cardLine', { time: v.cardAt }),
     ...(Number(v.quotaFloor) > 0 ? [tr('iterate.quotaLine', { percent: v.quotaFloor })] : []),
   ].join(' · ');

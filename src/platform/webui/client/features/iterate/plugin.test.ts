@@ -1046,6 +1046,29 @@ describe('the records and the settings', () => {
     expect(p.$('.it-noticebar')?.textContent).toContain('Saved.');
   });
 
+  it('asks for the files and directories that go in by themselves, once that rule is chosen', async () => {
+    await start([sampleIteration({})]);
+    const p = await r.page({ id: 'abc123', tab: 'settings' });
+    const choose = async (value: string): Promise<void> => {
+      const d = p.$<FhDropdownElement>('#it-abc123-merge')!;
+      d.value = value;
+      d.dispatchEvent(new Event('change', { bubbles: true }));
+      await settle();
+    };
+    expect(p.$('#it-abc123-paths')).toBeNull();
+    await choose('paths');
+    await p.tap('[data-it-act="save"]');
+    expect(p.$('.it-noticebar')?.textContent).toContain('List at least one file or directory');
+    p.type('#it-abc123-paths', 'src/lab\n../other');
+    await p.tap('[data-it-act="save"]');
+    expect(p.$('.it-noticebar')?.textContent).toContain('../other: write a file or a directory inside the project');
+    expect(r.panel.calls).toEqual([]);
+    p.type('#it-abc123-paths', ' src/lab/ \n\nsrc/list.ts');
+    await p.tap('[data-it-act="save"]');
+    const sent = JSON.parse(r.panel.calls[0]!.slice('edit abc123 '.length)) as IteratePanelEdit;
+    expect(sent.settings).toMatchObject({ merge: 'paths', paths: ['src/lab/', 'src/list.ts'] });
+  });
+
   it('changes a role with the same cards, leaves its model alone when the same agent is chosen again, and cannot move the project', async () => {
     const follow = { choice: { follow: true as const }, now: { agent: 'alpha' } };
     const own = { choice: { follow: false as const, agent: 'beta', model: 'small', effort: 'high' }, now: { agent: 'beta' } };

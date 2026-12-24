@@ -508,6 +508,17 @@ describe('a whole round', () => {
     expect(w.log()).not.toContain('job 1');
   }, LONG);
 
+  it('lands code from the paths a person listed, and keeps for them the job that changes one file elsewhere', async () => {
+    const w = new World();
+    await w.create();
+    willing(w, (n) => ({ [`src/lab/${n}.ts`]: 'x\n', ...(n === 1 ? { 'src/live.ts': 'x\n' } : {}) }));
+    w.panel.edit(w.id, { settings: { merge: 'paths', paths: ['src/lab'] } });
+    await w.op({ op: 'start' });
+    await w.until(() => w.landed(2), 'the second one in');
+    expect(w.it.shelf.map((i) => [i.n, i.shelf])).toEqual([[1, 'waiting']]);
+    expect(w.log()).not.toContain('job 1');
+  }, LONG);
+
   it('sends code back with the reason, then keeps it for the person, and lands what they take', async () => {
     const w = await World.started((n) => ({ [`src/${n}.ts`]: `${w.sent.length}\n` }));
     let checks = 0;

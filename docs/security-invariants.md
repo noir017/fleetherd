@@ -167,6 +167,11 @@ keeps it that narrow:
 - No agent starts in the topic of a job that is done, for the person either (`ConversationHooks.overIn`,
   asked wherever one would be): the copies are the next job's by then, and what an agent of the last one did
   there would be checked and merged as part of it.
+- What goes in without a tap is what the person said beforehand may (`landsItself`): documentation, and,
+  where they list paths on the page (`settings.paths`, 2026-12-24), a change of which every file is under one
+  of them or is documentation, and only with every check of the project passing. What agents are run by, a
+  skill's directory and any name with a dot wait whatever is listed, or an iteration could rewrite its own
+  rules or the project's CI. No command, tool or hand-in reaches the list.
 - The gateway merges. The agents' copies have no remote, nothing is pushed by force, and a pass without
   evidence, or about another commit than the one checked, does not merge.
 
