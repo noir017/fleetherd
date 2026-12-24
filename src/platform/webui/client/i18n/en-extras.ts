@@ -669,7 +669,7 @@ export const enExtras = {
   'iterate.nameHint': 'The project’s name if left empty',
   'iterate.merge': 'What goes in by itself',
   'iterate.mergeDocs': 'Documents go in, the rest waits for you',
-  'iterate.mergePaths': 'Documents and the paths I list go in, the rest waits for you',
+  'iterate.mergePaths': 'Documents and the paths I list go in',
   'iterate.mergeAsk': 'Everything waits for you',
   'iterate.paths': 'Files and directories that go in by themselves',
   'iterate.pathsHint': 'One a line, from the top of the project. A job goes in only if every file it changes is in here or a document, and every check passes. What agents go by, and names that start with a dot, always wait for you.',

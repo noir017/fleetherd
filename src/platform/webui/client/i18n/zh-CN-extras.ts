@@ -669,7 +669,7 @@ export const zhCNExtras = {
   'iterate.nameHint': '不填就用项目名',
   'iterate.merge': '哪些可以直接合进去',
   'iterate.mergeDocs': '文档直接合，其他等你收',
-  'iterate.mergePaths': '文档和我列出的地方直接合，其他等你收',
+  'iterate.mergePaths': '文档和我列出的地方直接合',
   'iterate.mergeAsk': '全部等你收',
   'iterate.paths': '哪些文件和目录可以直接合',
   'iterate.pathsHint': '一行一个，从项目最外层写起。一件活改到的文件全在这里或者是文档，并且检查全过，才直接合。智能体照着做事的文件和点开头的一律等你收。',
