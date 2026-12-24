@@ -255,6 +255,10 @@ const TOPIC_LIST_MS = 300;
  * own pictures (see `submit`) share the one table.
  */
 const MAX_DOWNLOADS = 200;
+
+/** Most files one message brings by linking to them. */
+const MAX_LINKED_FILES = 10;
+
 const MAX_PENDING_DRAFTS = 200;
 
 /**
@@ -539,7 +543,7 @@ const DOWNLOADS_KEEP_MS = 1_000;
 const HEX_RUN = /[0-9a-f]{32}/;
 
 /** One entry of the download table. `ready`/`owned`/`at` only on a file this room wrote itself. */
-interface Download {
+export interface Download {
   path: string;
   name: string;
   ready?: Promise<void>;
@@ -3048,7 +3052,7 @@ export class WebRoom {
         topicId,
         {
           own: true,
-          html: renderBody(draft.req.text, draft.attachments, this.keepPictures(draft.req.files ?? [])),
+          html: this.bodyOf(draft.req, draft.attachments),
           ...(draft.req.nonce !== undefined ? { nonce: draft.req.nonce } : {}),
         },
         draft.req.text,
@@ -3489,6 +3493,8 @@ export class WebRoom {
     text: string,
     locale?: string
   ): void {
+    const linked = this.linkedFiles(text);
+    const shown = [...attachments, ...linked];
     const quiet = req.quiet === true && attachments.length === 0 && req.text.trim() === '/setting';
     const id = this.nextId();
     const at = Date.now();
@@ -3499,31 +3505,49 @@ export class WebRoom {
       content: req.text,
       timestamp: at,
       ...(attachments.length > 0 ? { attachments } : {}),
+      ...(linked.length > 0 ? { linkedFiles: linked } : {}),
       authorIsBot: false,
       ...(locale ? { locale } : {}),
       ...(req.immediate ? { immediate: true } : {}),
     };
     if (!this.channelAllowed(inbound.conversation)) {
-      if (!quiet) this.recordWithId(id, req, attachments);
+      if (!quiet) this.recordWithId(id, req, shown);
       console.log(`[webui] "${this.instance.id}": dropped a message — chat.channels does not list ${CHANNEL}/${req.topic}`);
       return;
     }
     const room = this.roomOf(req.topic);
     if (!quiet) {
-      room.pendingDrafts.set(id, { req, attachments, at });
+      room.pendingDrafts.set(id, { req, attachments: shown, at });
       while (room.pendingDrafts.size > MAX_PENDING_DRAFTS) {
         const oldest = room.pendingDrafts.keys().next().value;
         if (oldest !== undefined) room.pendingDrafts.delete(oldest);
       }
     }
-    const files = attachments.length > 0 ? ` (+${attachments.length} file${attachments.length === 1 ? '' : 's'})` : '';
-    console.log(`[in] ${describeConversation(inbound.conversation)} @${OWNER}: ${text.slice(0, 50).replace(/\n/g, ' ')}${files}`);
+    console.log(`[in] ${describeConversation(inbound.conversation)} @${OWNER}: ${text.slice(0, 50).replace(/\n/g, ' ')}${filesNote(shown.length, linked.length)}`);
     this.onMsg?.(inbound);
     const heldInPending = !quiet && room.pending.some((p) => p.id === id);
     if (!quiet && !heldInPending && room.pendingDrafts.delete(id)) {
-      this.recordWithId(id, req, attachments);
+      this.recordWithId(id, req, shown);
     }
     this.dirCache.delete(req.topic);
+  }
+
+  /** The files this page serves that a person's text links to, each once. A link it no longer serves stays words. */
+  private linkedFiles(text: string): NonNullable<InboundMessage['attachments']> {
+    const tokens = new Set([...text.matchAll(LINKED_FILE)].map((m) => m[1]!).filter((t) => this.downloads.has(t)));
+    if (tokens.size > MAX_LINKED_FILES) {
+      console.warn(`[webui] "${this.instance.id}": a message links to ${tokens.size} files; only the first ${MAX_LINKED_FILES} go with it`);
+    }
+    return [...tokens].slice(0, MAX_LINKED_FILES).map((token) => {
+      const { name } = this.downloads.get(token)!;
+      return { type: inlineImageType(name) ? 'image' : 'file', url: `f/${token}`, name };
+    });
+  }
+
+  /** A person's message as the page shows it: a linked picture is drawn from where it already is. */
+  private bodyOf(req: SendRequest, files: NonNullable<InboundMessage['attachments']>): string {
+    const linked = files.flatMap((f) => (f.type === 'image' && f.name && f.url.startsWith('f/') ? [{ name: f.name, url: f.url }] : []));
+    return renderBody(req.text, files, [...this.keepPictures(req.files ?? []), ...linked]);
   }
 
   private recordWithId(
@@ -3539,7 +3563,7 @@ export class WebRoom {
       req.topic,
       {
         own: true,
-        html: renderBody(req.text, attachments, this.keepPictures(req.files ?? [])),
+        html: this.bodyOf(req, attachments),
         ...(req.nonce !== undefined ? { nonce: req.nonce } : {}),
         ...(rewindTurn !== undefined ? { rewindTurn } : {}),
       },
@@ -3911,6 +3935,14 @@ const UNESCAPES: Readonly<Record<string, string>> = { '&amp;': '&', '&lt;': '<',
 function unescapeHtml(text: string): string {
   return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => UNESCAPES[e] ?? e);
 }
+
+function filesNote(all: number, linked: number): string {
+  if (all === 0) return '';
+  return ` (+${all} file${all === 1 ? '' : 's'}${linked > 0 ? `, ${linked} by link` : ''})`;
+}
+
+/** A link to a file this page serves, on whatever address the page was opened at: the token alone decides. */
+const LINKED_FILE = /(?<![\w-])(?:f|view)\/([0-9a-f]{32})(?![\w-])/g;
 
 /**
  * Whether one message shows a published file: the gateway posted it there, or the person's own

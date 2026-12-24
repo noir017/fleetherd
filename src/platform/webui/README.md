@@ -2894,6 +2894,24 @@ temporary name and renamed) injected by `useDownloads`. Decisions in it:
 `fetch-file`'s rule is untouched: it still needs a message in that topic, the one above or one below
 that shows the file, and the restored transcript is where that message now comes from.
 
+### A link to a file brings the file
+
+A person who copies a file's link and pastes it into a message means the file. The agent got the
+words, tried `curl`, and met the login page; `fetch-file` answers that only for an agent that knows of
+it. So `submit` looks the text up (`WebRoom.linkedFiles`): every `f/<token>` or `view/<token>` the
+download table holds goes along in `InboundMessage.linkedFiles`, at most `MAX_LINKED_FILES`, and its
+name is drawn under the message as an upload's is. The address in front of the token is not looked at,
+because the page does not know every name it is opened under, and nothing is requested from it.
+
+- **Not `attachments`.** `/btw` refuses a message with attachments and an answer to a question must
+  have none, so a link there would have turned words into something else. Only what builds the prompt
+  (`turn-runner.ts` `buildPrompt`) and what lists names (`attachmentNames`) read the second field.
+- **Only from `submit`.** `fetchAttachment` hands over the bytes without asking which topic shows the
+  file, unlike `readPublishedFile`: the message that links to it is what shows it there (`showsToken`).
+  Nothing an agent or an external caller sends may fill the field.
+- **Read when the turn starts**, its size checked first. A file gone by then, or over the attachment
+  limit, is the ingest's "failed to download" line with its `f/<token>`, and the reason is in the log.
+
 ### Reading a file instead of downloading it
 
 A report, a plan or a log the agent sends is meant to be read, and a download meant the downloads

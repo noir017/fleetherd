@@ -1000,6 +1000,16 @@ describe('webui adapter: files outlive a restart', () => {
         const token = a.url.slice(2);
         await expect(second.readPublishedFile!(address, token, 1 << 20)).resolves.toMatchObject({ name: a.name });
         await expect(second.readPublishedFile!(elsewhere, token, 1 << 20)).resolves.toBeUndefined();
+        // And what a message linking to it brings along, its size checked before it is read.
+        const got = await second.fetchAttachment!(a.url, 1 << 20);
+        expect({ ...got, bytes: String(got?.bytes) }).toEqual(
+          a.name === 'plan.md' ? { name: 'plan.md', bytes: '# the plan' } : { name: 'shot.png', bytes: 'png bytes', mime: 'image/png' }
+        );
+        await expect(second.fetchAttachment!(a.url, 3)).rejects.toThrow(/over the 3-byte limit/);
+      }
+      await expect(second.fetchAttachment!(`f/${'0'.repeat(32)}`)).rejects.toThrow(/no longer keeps it/);
+      for (const url of ['data:text/plain;base64,aGk=', 'https://example.org/f/x', `../f/${'0'.repeat(32)}`]) {
+        await expect(second.fetchAttachment!(url)).resolves.toBeUndefined();
       }
     } finally {
       await second.stop();

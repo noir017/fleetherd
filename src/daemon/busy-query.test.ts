@@ -118,15 +118,16 @@ function rig(opts: {
   );
 
   let n = 0;
-  const post = (content: string): void =>
+  const post = (content: string, extra: Partial<InboundMessage> = {}): void =>
     reg.route({
       conversation: { platform: 'discord', channel: 'c1', kind: 'direct', user: 'u1' },
       messageId: `m${++n}`,
       content,
       timestamp: 0,
+      ...extra,
     } as InboundMessage);
-  const send = async (content: string): Promise<void> => {
-    post(content);
+  const send = async (content: string, extra: Partial<InboundMessage> = {}): Promise<void> => {
+    post(content, extra);
     await drain();
   };
   return {
@@ -299,6 +300,16 @@ describe('a question on screen', () => {
     r.ask();
     await r.send('/srv/data');
     expect(r.answers).toEqual(['/srv/data']);
+    await r.release();
+  });
+
+  it('takes a link to a file of the page as the answer', async () => {
+    const r = rig();
+    r.nextTurn({ hold: true });
+    await r.send('which plan?');
+    r.ask();
+    await r.send('https://gw.example/f/1', { linkedFiles: [{ type: 'file', url: 'f/1', name: 'plan.md' }] });
+    expect(r.answers).toEqual(['https://gw.example/f/1']);
     await r.release();
   });
 });

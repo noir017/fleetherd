@@ -91,8 +91,10 @@ export interface PlatformAdapter {
    * Fetch an inbound attachment the generic HTTP downloader cannot reach (Lark's
    * `internal:` resource URLs). Absent on platforms whose media elements are public URLs;
    * `undefined` from the call itself means "not my URL, use HTTP". See PlatformProfile.fetchAttachment.
+   * The web UI's are the `f/<token>` of `InboundMessage.linkedFiles`. A platform that can tell the size
+   * first throws past `maxBytes` without reading; the caller measures what it gets either way.
    */
-  fetchAttachment?(url: string): Promise<{ bytes: Uint8Array; mime?: string; name?: string } | undefined>;
+  fetchAttachment?(url: string, maxBytes?: number): Promise<{ bytes: Uint8Array; mime?: string; name?: string } | undefined>;
 
   /**
    * A file this platform serves behind its own login (the web UI's `f/<token>`), read for whoever

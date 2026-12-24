@@ -256,6 +256,26 @@ describe('a message from a platform that sends it whole', () => {
     expect(r.prompts[1]).toBe('in two lines');
   });
 
+  it('linking to files of the page: the agent gets each once, after the words', async () => {
+    const asked: string[] = [];
+    const r = rig(undefined, {
+      whole: true,
+      fetchAttachment: async (url) => (asked.push(url), { bytes: new TextEncoder().encode(`text of ${url}`) }),
+    });
+    const plan = { type: 'file' as const, url: 'f/1', name: 'plan.md' };
+    r.post('compare https://gw.example/f/1 with the csv', {
+      attachments: [{ type: 'file', url: 'page:upload/1', name: 'q3.csv' }],
+      linkedFiles: [plan, { ...plan }],
+    });
+    await vi.waitFor(() => expect(r.prompts).toHaveLength(1));
+    expect(asked).toEqual(['page:upload/1', 'f/1']);
+    expect(r.prompts[0]).toBe(
+      'compare https://gw.example/f/1 with the csv\n\n---\nAttachments:\n' +
+        'Attachment q3.csv:\n```csv\ntext of page:upload/1\n```\nAttachment plan.md:\n```md\ntext of f/1\n```'
+    );
+    await r.finish();
+  });
+
   it('stopped while its file is still uploading: kept, said, and sent with the next message', async () => {
     const { r, arrive, attachments } = withSlowFile();
     r.post('summarise this', { attachments });

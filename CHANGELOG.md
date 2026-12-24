@@ -5,6 +5,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Paste the link of a file into a message, and the agent gets the file.** In the web UI, **Copy link** on a file
+  gives an address that only you can open: it is behind the page's login, so an agent that was sent one fetched a login
+  page and went looking for another way. Now the file goes with the message as if you had attached it, in any topic,
+  with its name shown under your message; what you typed is not changed. A link to a file the page no longer keeps (30
+  days, the newest 200 files) stays a link, as does one in a `/btw` or in an answer to a question.
+
 ## [3.115.0] - 2026-12-24
 
 ### Added

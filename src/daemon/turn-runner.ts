@@ -2517,6 +2517,9 @@ export class TurnRunner {
       for (const a of m.attachments ?? []) {
         atts.push({ type: a.type, url: a.url, name: a.name, mime: a.mime, size: a.size });
       }
+      for (const a of m.linkedFiles ?? []) {
+        if (!atts.some((b) => b.url === a.url)) atts.push(a);
+      }
     }
     if (atts.length === 0) return { prompt: base, images: [], files: [] };
 
@@ -2525,7 +2528,7 @@ export class TurnRunner {
       // goes over plain HTTP. Bound per turn because the adapter is resolved per turn.
       const deps = createAttachmentIngestDeps(
         this.config,
-        platform.fetchAttachment ? (url) => platform.fetchAttachment!(url) : undefined
+        platform.fetchAttachment ? (url, max) => platform.fetchAttachment!(url, max) : undefined
       );
       // A file for an agent on another machine is put on that machine, where it can open it.
       const host = remoteHosts.hostFor(findAgent(this.config, agentId));

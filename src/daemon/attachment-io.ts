@@ -22,7 +22,8 @@ import type { RemoteHost } from '../remote/host.js';
 export function createAttachmentIngestDeps(
   config: Config,
   fetchPlatform?: (
-    url: string
+    url: string,
+    maxBytes: number
   ) => Promise<{ bytes: Uint8Array; mime?: string; name?: string } | undefined>
 ): AttachmentIngestDeps {
   const maxDownloadBytes = config.attachments.maxDownloadBytes;
@@ -41,7 +42,7 @@ export function createAttachmentIngestDeps(
       // size cap, enforced here: this route reports no content-length to pre-check, so the bytes
       // are already in memory when we can measure them.
       if (fetchPlatform) {
-        const got = await fetchPlatform(url);
+        const got = await fetchPlatform(url, maxDownloadBytes);
         if (got) {
           if (got.bytes.length > maxDownloadBytes) {
             throw new Error(`download size ${got.bytes.length} exceeds maxDownloadBytes`);

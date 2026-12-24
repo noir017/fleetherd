@@ -44,6 +44,7 @@ import {
   TopicStore,
   WebRoom,
   webMessageHtml,
+  type Download,
   type DownloadStore,
   type Kept,
   type KeptDownload,
@@ -768,8 +769,37 @@ type Outbound = Pick<
   | 'renameThread'
   | 'measureRendered'
   | 'fetchHistory'
+  | 'fetchAttachment'
   | 'readPublishedFile'
 >;
+
+/** A published file's bytes, its size checked before it is read. */
+async function readDownload(entry: Download, maxBytes: number): Promise<{ name: string; bytes: Buffer }> {
+  if (entry.ready) await entry.ready;
+  const size = await fs.promises.stat(entry.path).then(
+    (s) => s.size,
+    () => undefined
+  );
+  if (size === undefined) throw new Error(`${entry.name} is no longer on the gateway's disk`);
+  if (size > maxBytes) throw new Error(`${entry.name} is ${size} bytes, over the ${maxBytes}-byte limit for a fetched file`);
+  return { name: entry.name, bytes: await fs.promises.readFile(entry.path) };
+}
+
+/** A file a message links to (`InboundMessage.linkedFiles`), by its `f/<token>`; undefined for any other URL. */
+async function fetchLinked(room: WebRoom, url: string, maxBytes: number): Promise<{ name: string; bytes: Buffer; mime?: string } | undefined> {
+  const token = /^f\/([0-9a-f]{32})$/.exec(url)?.[1];
+  if (!token) return undefined;
+  try {
+    const entry = room.resolveDownload(token);
+    if (!entry) throw new Error('the page no longer keeps it');
+    const file = await readDownload(entry, maxBytes);
+    const mime = inlineImageType(file.name) ?? (/\.pdf$/i.test(file.name) ? 'application/pdf' : undefined);
+    return { ...file, ...(mime ? { mime } : {}) };
+  } catch (e) {
+    console.warn(`[webui] linked file f/${token} not read:`, e instanceof Error ? e.message : e);
+    throw e;
+  }
+}
 
 /**
  * Whether an address names a topic this store still has — the adapter's `hasThread`.
@@ -1042,16 +1072,9 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
     },
     async readPublishedFile(address, token, maxBytes) {
       const entry = room.publishedIn(topicOf(address, 'readPublishedFile'), token);
-      if (!entry) return undefined;
-      if (entry.ready) await entry.ready;
-      const size = await fs.promises.stat(entry.path).then(
-        (s) => s.size,
-        () => undefined
-      );
-      if (size === undefined) throw new Error(`${entry.name} is no longer on the gateway's disk`);
-      if (size > maxBytes) throw new Error(`${entry.name} is ${size} bytes, over the ${maxBytes}-byte limit for a fetched file`);
-      return { name: entry.name, bytes: await fs.promises.readFile(entry.path) };
+      return entry && readDownload(entry, maxBytes);
     },
+    fetchAttachment: (url, maxBytes = Infinity) => fetchLinked(room, url, maxBytes),
   };
 }
 

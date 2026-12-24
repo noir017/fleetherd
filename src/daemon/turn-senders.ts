@@ -34,7 +34,7 @@ export interface PersonWords {
 export function attachmentNames(batch: readonly InboundMessage[]): string[] {
   const names: string[] = [];
   for (const m of batch) {
-    for (const a of m.attachments ?? []) names.push(a.name ?? 'attachment');
+    for (const a of [...(m.attachments ?? []), ...(m.linkedFiles ?? [])]) names.push(a.name ?? 'attachment');
   }
   return names;
 }

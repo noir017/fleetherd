@@ -596,8 +596,12 @@ in the window's bar fetches the whole file; **Copy link** is beside it. PDFs, of
 preview and stay downloads. Preview lasts as long as the download link does — through restarts,
 for 30 days; once the file is gone, the message keeps a plain link.
 
-**An agent reading a file the page shows.** The page's file links (`…/f/<id>`) sit behind its
-login — and, deployed, behind whatever access proxy guards the page — so an agent that runs `curl`
+**An agent reading a file the page shows.** Paste a file's link (**Copy link**) into a message, in
+any topic, and the file goes to the agent with it, as if you had attached it: its name appears under
+your message, and your words stay as you typed them. Up to 10 files a message; a link the page no
+longer serves stays a link, and so does one in a `/btw` or in an answer to a question, which are
+words only. For a link it comes across by itself, an agent has a command, because the page's
+file links (`…/f/<id>`) sit behind its login — and, deployed, behind whatever access proxy guards the page — so an agent that runs `curl`
 on one gets a login page. `fleetherd fetch-file <link>` has the gateway hand the file over instead,
 onto the agent's own machine (a host's agent gets it on that host), and prints where it went: by
 default the attachments directory, or `-o <path>`. It reaches only a file shown in that topic, a

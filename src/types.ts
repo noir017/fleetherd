@@ -104,6 +104,12 @@ export interface InboundMessage {
     /** Byte size, filled if the adapter can obtain it; used for inline/download threshold decisions. */
     size?: number;
   }>;
+  /**
+   * The platform's own files the text links to (a web UI `f/<token>` link the person pasted). The agent
+   * gets them as it gets attachments; a command, an answer to a question and a voice message still see
+   * words only. Set by the platform alone, from what a person sent: nothing checks it again.
+   */
+  linkedFiles?: InboundMessage['attachments'];
 
   // ---- Platform-normalized supplementary fields (all optional, backward compatible) ----
   // Filled by the adapter normalization layer for gating / identity labeling / reply backfill.
