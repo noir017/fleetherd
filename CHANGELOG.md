@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.115.0] - 2026-12-24
+
 ### Added
 
 - **An iteration says what it used.** `fleetherd iterate records <id> 12` has the tokens, the cost, the number of
