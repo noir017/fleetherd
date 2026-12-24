@@ -4,6 +4,7 @@ import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId, InboundMessage } from '../types.js';
 import type { AgentFactory, AgentSession } from './agent.js';
 import { ConversationRegistry } from './conversation.js';
+import { parseRetryButtonId } from '../core/turn-retry.js';
 import { DELEGATE_SENDER, RECONNECT_SENDER, SCHEDULED_SENDER, UPDATE_SENDER, type PersonWords } from './turn-senders.js';
 
 /**
@@ -37,7 +38,10 @@ function rig(over: boolean, named = false) {
     getOrCreate(id: string) {
       const s = {
         conversationId: id,
-        runTurn: async (input: { prompt: string }) => void started.push(input.prompt || '(carried on)'),
+        runTurn: async (input: { prompt: string }) => {
+          started.push(input.prompt || '(carried on)');
+          if (input.prompt === 'fail') throw new Error('upstream busy');
+        },
         ensureSession: async () => void started.push('(a session)'),
         modelSelector: () => undefined,
         sessionOptions: () => undefined,
@@ -52,8 +56,15 @@ function rig(over: boolean, named = false) {
   } as AgentFactory;
   const sent: string[] = [];
   const names: string[] = [];
+  const retries: string[] = [];
+  const state = { over };
   const platform = {
-    capabilities: { thread: true, editMessage: true, wholeMessages: true, renameThread: true },
+    capabilities: { thread: true, editMessage: true, wholeMessages: true, renameThread: true, buttons: true, editButtons: true, maxMessageLength: 4000 },
+    sendButtons: async (address: unknown, _text: string, buttons: Array<{ id: string }>) => {
+      retries.push(parseRetryButtonId(buttons[0]!.id)!.retryId);
+      return { address, messageId: 'b' };
+    },
+    editButtons: async () => {},
     renameThread: async (_a: unknown, name: string) => void names.push(name),
     topics: { parentOf: () => undefined, childrenOf: () => [], hasThread: () => true, forkThread: async () => void started.push('(a fork)') },
     sendMessage: async (address: unknown, text: string) => {
@@ -70,14 +81,14 @@ function rig(over: boolean, named = false) {
   const voices: string[] = [];
   const reg = new ConversationRegistry(cfg, new Map([['web', platform]]), agents, clock, {
     keepsName: () => named,
-    overIn: (id) => (over && id === KEY ? 'nobody works here' : undefined),
+    overIn: (id) => (state.over && id === KEY ? 'nobody works here' : undefined),
     onWroteInOver: (_id, words) => void wrote.push(words),
     takeVoice: (_id, m) => m.attachments?.[0]?.name === 'voice.webm' && voices.push('taken') > 0,
   });
   const message = (content: string, more: Partial<InboundMessage> = {}, user = 'me'): InboundMessage =>
     ({ conversation: { platform: 'web', ...AT, kind: 'direct', user }, messageId: `u${Math.random()}`, content, timestamp: 0, ...more }) as InboundMessage;
   return {
-    reg, started, sent, names, wrote, voices, message,
+    reg, state, started, sent, names, retries, wrote, voices, message,
     says: async (text: string, more: Partial<InboundMessage> = {}, transcript = false) => {
       reg.route(message(text, more), { transcript });
       await settled();
@@ -114,6 +125,16 @@ describe('the topic of a job that is over', () => {
     }
     expect(open.started.length).toBeGreaterThan(0);
     expect(over.started).toEqual([]);
+  });
+
+  it('takes no failed turn up again that was there before', async () => {
+    const r = rig(false);
+    await r.says('fail');
+    const [retryId] = r.retries;
+    r.state.over = true;
+    expect(await r.reg.retryTurn({ retryId: retryId!, user: 'me' })).toEqual({ done: false, text: 'nobody works here' });
+    r.state.over = false;
+    expect(await r.reg.retryTurn({ retryId: retryId!, user: 'me' })).toMatchObject({ done: true });
   });
 
   it('hands on what the person said, and only that', async () => {

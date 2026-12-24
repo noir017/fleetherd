@@ -38,9 +38,8 @@ you answer in the next message.
 
 Plain text streams back automatically. The gateway adds **nothing** to what the agent reads — no
 preamble, no reminder about where it is running; it gets your words and your attachments. (In the
-three topics of an [iteration](iterations.md) the gateway writes the messages itself, and you can read
-them there.) What
-it can do beyond answering reaches it the way any capability does, through its own harness:
+topics of an [iteration](iterations.md) the gateway writes the messages itself, and you can read
+them there.) What it can do beyond answering reaches it the way any capability does, through its own harness:
 
 - **Three native tools**, `send_file`, `schedule` and `skills`, on every ACP agent (Claude Code,
   Codex, OpenCode, Antigravity, …): the daemon hands each session a small MCP server, so they sit in

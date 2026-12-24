@@ -1892,6 +1892,21 @@ describe('the topics of a job', () => {
     expect(w.stopped).toContain(w.jobKey(2, 'worker'));
   }, LONG);
 
+  it('keep no process of a turn that outlasted the job, however long it went on', async () => {
+    const w = await World.started(CODE);
+    const talk = gate();
+    await w.until(() => w.it.phase === 'check' && w.running.size > 0, 'a check');
+    const work = w.key('worker');
+    w.says('worker', 'why like this?', () => talk.wait.then(() => 'It was the shortest way.'));
+    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    // Nothing follows that would clear its copy.
+    await w.op({ op: 'pause' });
+    await w.pass(10 * 60_000);
+    expect(w.live.has(work)).toBe(true);
+    talk.open();
+    await w.until(() => !w.live.has(work), 'its process ended');
+  }, LONG);
+
   it('are gone back to when it collides after the person took it', async () => {
     const w = await World.started(() => ({ 'src/a.ts': 'theirs\n' }));
     await w.until(() => w.it.shelf.length === 1, 'a job done');
@@ -2026,10 +2041,12 @@ describe('the topics of a job', () => {
     await w.until(() => w.it.phase === 'work', 'a job for the worker');
     expect(w.panel.list().rows[0]!.wait).toEqual({ why: 'quota', role: 'worker', until: Date.UTC(2026, 0, 5, 9, 0) });
     expect(w.topics.size).toBe(1);
-    w.quota = (key) => void asked.push(key);
+    w.quota = (key, agent) => void (agent === 'beta' && asked.push(key));
+    await w.until(() => w.it.shelf.length === 1, 'a job done');
+    asked.length = 0;
     await w.until(() => w.it.items === 2 && w.it.phase === 'work' && w.it.turn?.sent === true, 'the second one');
     // What its last conversation knows of the account and the model counts for the next.
-    expect(asked).toContain(w.jobKey(1, 'worker'));
+    expect(asked[0]).toBe(w.jobKey(1, 'worker'));
   }, LONG);
 });
 

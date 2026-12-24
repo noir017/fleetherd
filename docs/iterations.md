@@ -51,20 +51,19 @@ The rest is under **More settings**, and can be changed at any time on the itera
   to say how the project is started, if its own documents do not. Leave it empty and the main agent drafts
   it.
 
-**Create** opens three topics, the worker's and the reviewer's folded under the main one, and shows the
-**Direction**. If you left it empty, the main agent reads the project now and the draft appears there. In
-its topic it also lists the commands the project checks itself with; copy the ones you want into
-**Settings**. Read the direction, change what is off, and press **Start**: no job is picked before that.
-You can also say in the main topic what is wrong with the draft, and it hands the page in again.
-If no draft comes, the main topic says why; write the page yourself, or send `/clear` there to have it
-tried again.
+**Create** opens the main topic and shows the **Direction**. If you left it empty, the main agent reads
+the project now and the draft appears there. In its topic it also lists the commands the project checks
+itself with; copy the ones you want into **Settings**. Read the direction, change what is off, and press
+**Start**: no job is picked before that. You can also say in the main topic what is wrong with the draft,
+and it hands the page in again. If no draft comes, the main topic says why; write the page yourself, or
+send `/clear` there to have it tried again.
 
 **Start is your yes to these three agents.** They then start their turns without a card for each job.
 Nobody but you can create, start, change or delete an iteration, or take its work: no command does it.
 Sub-agents one of the three proposes still wait for your tap on
 [the card](sub-agents.md), whatever `delegation.confirm` says, and so does a message to another
 conversation. Nothing gets through the other way: no other agent, plugin or scheduled task can write to
-the three, not even a task you set up yourself.
+the three, in no topic of theirs, not even a task you set up yourself.
 
 ### Defaults for the three agents
 
@@ -83,6 +82,9 @@ next time that role starts a conversation: the main agent next round, the worker
 the reviewer with its next check. A conversation under way is not switched.
 
 ## One round
+
+Each job has a topic of its own under the main one, called *Job 12* and what it is about, and its check
+one under that. They are opened as the agents are needed.
 
 1. **Pick.** The main agent's conversation is cleared, and it is sent everything it needs in one
    message, which you can read in its topic: the direction, its status page, the last twenty jobs, and
@@ -125,13 +127,19 @@ So where your `AGENTS.md` says to read the `README.md`, a change to a README wai
 
 - **The topic list and the strip over the message box** say which job is on, where it stands, and how
   many wait for you. When nothing moves they say why, and until when: *Found nothing worth doing, looks
-  again at 14:30*.
+  again at 14:30*. Under the main topic the list has the job on hand and the ones that wait for you. The
+  topics of the others go off it, and what was said in them stays in the [history](web-ui.md#history). One
+  you have open is not taken away while you read it, and one you star is kept.
+- **A card for each job**, in the main topic: one message that is kept up to date. It says how long the work
+  took, why the check sent it back, and whether it waits for you, went in, or came to nothing and why, with
+  links to both of its topics.
 - **The iteration's page** has **Results**, **Direction**, **Status**, **Records** and **Settings**. Tap
   the strip to open it, or **Results and settings** in the ⋯ menu of its row in the list; a tap on the row
   opens the main topic. **Results** shows the job on hand and which of its four steps it is at: **Pick**,
   **Do**, **Check**, **Merge**.
-- **Watch it**, beside that job, opens the topic of the agent at work. All three are ordinary topics: read
-  along, or ask the main agent.
+- **Watch it**, beside that job, opens the topic of the agent at work: read along, or ask the main agent.
+  A job under **Results** or **Records** opens the topic it was done in, or its history once that is off
+  the list.
 - **Once a day** the main topic gets a summary: what waits for you, what went in, what you have not
   answered.
 - **[Notifications](web-ui.md#notifications)** come for two things only: a question for you, and a
@@ -161,6 +169,10 @@ While you talk with the main agent, its conversation is left alone: the next rou
 been quiet for half an hour. What you write to the worker while it is at a job is part of that job, and
 its check is told of it. The main agent hears next round what you wrote to either of the other two. What
 counts stays the same: the commit, and the verdict.
+
+Once a job is done no agent works in its topics any more, also while it waits for you: the copy of the
+project it was done in belongs to the next one. What you write there is passed on to the main agent, and the
+topic says so. To have something done about it, write in the main topic, or decline the job and say why.
 
 The status page is the main agent's memory from one round to the next, one page at most. It writes the
 page with a command, and you can edit it on **Status**. When you have changed the page since the main agent
@@ -202,10 +214,10 @@ When it cannot go on, it pauses, says why, and notifies you. **Go on** resumes.
 | a turn was stopped | somebody sent `/stop`. Go on when you are ready |
 | too many finished jobs | take or decline some; it goes on by itself |
 | the machine or an agent broke down several jobs in a row | five in a row, and not because of the work: the reviewer could not open the project, say. **Records** says what happened to each |
-| several jobs in a row came to nothing | six in a row changed nothing or did not pass; what came back from each is in the topic. If every one says the same error, the worker's provider or account is the trouble. If each was turned down for a reason of its own, the direction asks for things that are not there: change it |
-| a change got into main around it | see [below](#what-it-does-not-stop). The commits are named in the topic. Look at them, then go on |
+| several jobs in a row came to nothing | six in a row changed nothing or did not pass; what came back from each is in the main topic. If every one says the same error, the worker's provider or account is the trouble. If each was turned down for a reason of its own, the direction asks for things that are not there: change it |
+| a change got into main around it | see [below](#what-it-does-not-stop). The commits are named in the main topic. Look at them, then go on |
 | one of its agents cannot be used | the agent is gone from the configuration, or is on another machine. Choose another in **Settings**, or change the default |
-| its topic was deleted | Go on opens new ones |
+| its topic was deleted | the main one: **Go on** opens another. The topic of the job on hand is opened again by itself |
 
 A state file that cannot be read is set aside under another name, and the list says so at the top. That
 iteration does not run; the others do.
@@ -246,7 +258,7 @@ Some more to know:
 
 ## Ending and deleting
 
-**End…** stops it. The topics, the records and what waits for you stay; you can still accept, and
+**End…** stops it. The main topic, the records and what waits for you stay; you can still accept, and
 **Start again** later. **Delete…** removes its topics, its copies, its records and both pages, after
 listing what you have not accepted; the project's machine has to be reachable for that. Code that is in
 stays in either way.

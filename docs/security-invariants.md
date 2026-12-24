@@ -152,13 +152,21 @@ keeps it that narrow:
 - `Delegation.startsAtOnce` answers no for a conversation of an iteration and for every one under it, so
   a sub-agent proposed there waits on the card at every tier of `delegation.confirm`. A `sessions send`
   from one waits for the person too: it starts work in another agent's session.
-- `Delegation.child` and `daemon/cross-session.ts` refuse an iteration's topics as a target. Its agents
+- `Delegation.child` and `daemon/cross-session.ts` refuse an iteration's topics as a target: the main one,
+  and the two each job has. What they ask, `IterateService.roleOf`, knows every topic the iteration ever had,
+  from its state and its log (`daemon/iterate-topics.ts`), so one is refused while its job is under way, while
+  that waits for the person, and after it is off the list. A topic is taken off only after whatever was opened
+  under it, or that would be left as a topic of the person's own, for which the card may be off. Its agents
   get their work from the gateway alone; otherwise the main agent, or any other, could tell the reviewer
   what to conclude and the check would be worth nothing. So does `ScheduleService` when a task is added,
   edited, started by hand or due: nothing timed runs or posts there but what the topic's own agent
   arranged (a command it waits for), and that only starts a turn while it is still on the same piece of
-  work (`IterateService.at`). An external caller counts as somebody else even where it acts from that
-  topic, and so does a plugin (`PluginHost.topics.send`), whose words would pass for the person's.
+  work (`IterateService.at`): never in the topic of a job that is done. An external caller counts as
+  somebody else even where it acts from that topic, and so does a plugin (`PluginHost.topics.send`), whose
+  words would pass for the person's.
+- No agent starts in the topic of a job that is done, for the person either (`ConversationHooks.overIn`,
+  asked wherever one would be): the copies are the next job's by then, and what an agent of the last one did
+  there would be checked and merged as part of it.
 - The gateway merges. The agents' copies have no remote, nothing is pushed by force, and a pass without
   evidence, or about another commit than the one checked, does not merge.
 
