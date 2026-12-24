@@ -963,7 +963,7 @@ function resend(turn: IterateTurn): IterateTurn {
 
 /** The turn to send when the last one broke off: the worker goes on, the others begin again. */
 function again(it: Iteration, turn: IterateTurn, note: string): IterateTurn {
-  if (!turn.sent || turn.kind === 'draft') return resend(turn);
+  if (!turn.sent || it.status === 'draft') return resend(turn);
   if (turn.role === 'worker') return turnFor('worker', 'nudge', { nudge: 'broke', note, nudges: turn.nudges });
   if (it.phase === 'wrap') return turnFor('main', turn.kind === 'page' ? 'page' : 'result');
   return turnFor(turn.role, 'opening');

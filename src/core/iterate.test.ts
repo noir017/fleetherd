@@ -1047,6 +1047,12 @@ describe('a draft', () => {
     expect(l.step()).toMatchObject({ do: 'send', kind: 'draft' });
   });
 
+  it('is asked for in its own words again when a reminder breaks off: there is no round to open yet', () => {
+    const l = new Loop(fresh({ direction: undefined })).deliver().send({ type: 'ended', role: 'main', end: { kind: 'done' } }).deliver();
+    l.send({ type: 'ended', role: 'main', end: { kind: 'failed', note: 'x' } }).after(ITERATE.retryMs[0]!);
+    expect(l.step()).toMatchObject({ do: 'send', kind: 'nudge' });
+  });
+
   it('is given up aloud when the main agent never hands one in', () => {
     const l = new Loop(fresh({ direction: '' }));
     for (let i = 0; i < 4; i++) l.deliver().send({ type: 'ended', role: 'main', end: { kind: 'done' }, reply: 'I would rather talk about it.' });
