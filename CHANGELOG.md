@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An iteration's rows in the topic list say which agent is at work.** Every other topic has its agent in front of the
+  second line; an iteration's had only the job and its step, so nobody could see who was on it, least of all on a phone.
+  Now the iteration's row and the job's have the agent that does the job, and the one that checks it while that goes on.
+  While none is at work, during a merge, a wait or a pause, each row has its own.
+
 ## [3.116.0] - 2026-12-24
 
 ### Added

@@ -196,6 +196,18 @@ function harnessBadgeHtml(t: Topic): string {
   return `<span class="topic-hc${harnessCls}" title="${text(`Agent: ${agent.id}`)}">${text(agent.label)}</span>`;
 }
 
+/** The topic whose agent a row names: in an iteration's main one and in the job under way, the one at work; else its own. */
+function atWorkOf(t: Topic, ctx: TreeRowRenderContext): Topic {
+  const here = iterateHere(t, ctx.topics);
+  const { role, job } = t.iterate ?? {};
+  if (!here || here.done || (role !== 'main' && (role !== 'worker' || job === undefined))) return t;
+  const { row } = here;
+  if (iterateState(row, ctx.now ?? Date.now()).tone !== 'run') return t;
+  const id = row.phase === 'work' ? row.topics.worker : row.phase === 'check' ? row.topics.reviewer : undefined;
+  const at = id ? ctx.topicById(id) : null;
+  return at && agentOf(at) ? at : t;
+}
+
 /** A topic's line as a row says it: a command it wants to run is named as one. */
 function lineOf(t: Topic): string {
   if (!t.line) return '';
@@ -259,7 +271,7 @@ function wbMetaHtml(
 ): string {
   const t = row.t;
   const outcome = t.iterate ? iterateDetailHtml(t, ctx) : o.outcome && !untitled ? outcomeDetailHtml(t, o.outcome) : undefined;
-  const hc = outcome !== undefined && (t.iterate || !o.outcome?.agent) ? '' : harnessBadgeHtml(t);
+  const hc = outcome !== undefined && !t.iterate && !o.outcome?.agent ? '' : harnessBadgeHtml(atWorkOf(t, ctx));
   const fold = foldButtonHtml(row, ctx.icons);
   const detail = outcome ?? o.sub ?? rowDetailHtml(t, ctx, untitled, Boolean(o.needs));
   if (!hc && !fold && !detail) return '';

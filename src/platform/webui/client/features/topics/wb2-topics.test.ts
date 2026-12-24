@@ -193,7 +193,7 @@ describe('wb2 topics alignment', () => {
 
   it('gives the iterations that are on a counted section of their own under Running, which counts them no more', async () => {
     const iterate = (id: string, row: object, over: Partial<Topic> = {}): Topic =>
-      makeTopic({ id, title: id, live: true, iterate: { id, role: 'main', row: { asks: [], waiting: 0, project: { dir: '/w', branch: 'main' }, ...row } } as unknown as Topic['iterate'], ...over });
+      makeTopic({ id, title: id, live: true, iterate: { id, role: 'main', row: { topics: {}, asks: [], waiting: 0, project: { dir: '/w', branch: 'main' }, ...row } } as unknown as Topic['iterate'], ...over });
     const topics = [
       makeTopic({ id: 'i1', title: 'Old PR', live: true }),
       iterate('paused', { status: 'paused', phase: 'work', pause: { why: 'person', at: 1 } }),
