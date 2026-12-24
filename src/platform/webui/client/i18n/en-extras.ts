@@ -683,6 +683,7 @@ export const enExtras = {
   'iterate.mergesInto': 'Accepted work goes into {branch}.',
   'iterate.settingsWhen': 'A changed agent starts with the next job.',
   'iterate.create': 'Create',
+  'iterate.discardNew': 'Discard this new iteration?',
   'iterate.creating': 'Creating…',
   'iterate.needDir': 'Choose the project directory.',
   'iterate.needAgent': '{role}: choose one on the project’s machine.',

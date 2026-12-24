@@ -264,6 +264,11 @@ export function openDialog(opts: DialogOptions): DialogController {
   };
 }
 
+/** Read off the page: `app-*.js` and the extras chunk each carry a copy of this module, so neither could count the other's. */
+export function isDialogOpen(doc: Document = document): boolean {
+  return doc.querySelector('.fh-dialog-backdrop') !== null;
+}
+
 export function openConfirmDialog(
   opts: Omit<DialogOptions, 'onClose'>,
 ): Promise<boolean> {

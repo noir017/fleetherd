@@ -521,6 +521,11 @@ export function createInstructionEditorComponent(
     focus() {
       if (!dom.textarea.hidden) focusSafely(dom.textarea);
     },
+    unsaved() {
+      if (!state.dirty) return null;
+      const name = [state.source?.title, state.name].filter(Boolean).join(' · ');
+      return ctx.i18n.t('files.confirmDiscard', { name });
+    },
     dispose() {
       state.disposed = true;
       state.seq++;

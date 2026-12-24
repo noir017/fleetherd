@@ -44,14 +44,14 @@ const TAB_LABEL = {
   settings: 'iterate.tab.settings',
 } as const satisfies Record<IterateTab, MessageKey>;
 
-/** `base`: the version `text` was read as. Typing keeps it, however often the iteration is read again meanwhile. */
-type Draft<V> = PageDraft & { readonly base: V };
-const NO_DRAFT: PageDraft = { text: '', dirty: false, saving: false, conflict: false };
-const directionAsRead = ({ text, version }: IteratePanelDetail['direction']): Draft<number> => ({ ...NO_DRAFT, text, base: version });
+/** `read`, and `base`, its version: what `text` started from. Typing keeps both, however often the iteration is read again meanwhile. */
+type Draft<V> = PageDraft & { readonly read: string; readonly base: V };
+const NO_DRAFT = { text: '', read: '', dirty: false, saving: false, conflict: false } as const;
+const directionAsRead = ({ text, version }: IteratePanelDetail['direction']): Draft<number> => ({ ...NO_DRAFT, text, read: text, base: version });
 const statusAsRead = (page: IteratePanelPage): Draft<FilesPanelExpect> => {
   if (!page.ok) return { ...NO_DRAFT, base: {} };
   const { text, missing, mtimeMs, size, sha256 } = page;
-  return { ...NO_DRAFT, text, base: missing ? { missing } : { mtimeMs, size, sha256 } };
+  return { ...NO_DRAFT, text, read: text, base: missing ? { missing } : { mtimeMs, size, sha256 } };
 };
 /** A job on its way in, and the status page, change with no topic row to say so. */
 const REFRESH_MS = 10_000;
@@ -106,6 +106,8 @@ class IterateEditor implements IterateEditorController {
 
   private _form: IteratePanelForm | null = null;
   private _values: IterateFormValues | null = null;
+  /** What the form was filled in with. */
+  private _valuesRead: IterateFormValues | null = null;
   private _formDirty = false;
   private readonly _models = new Map<string, AgentModelChoices | 'loading'>();
 
@@ -179,6 +181,14 @@ class IterateEditor implements IterateEditorController {
     this._paint();
   }
 
+  /** The dirty flags stay up once something was typed; what is back as it was read is nothing to lose. */
+  unsaved(): string | null {
+    const typed = [this._direction, this._status].some((d) => d.dirty && d.text !== d.read);
+    const filled = this._formDirty && JSON.stringify(this._values) !== JSON.stringify(this._valuesRead);
+    if (!typed && !filled) return null;
+    return this._id ? tr('files.confirmDiscard', { name: this._detail?.row.name ?? tr('iter.title') }) : tr('iterate.discardNew');
+  }
+
   shows(id: string): boolean {
     return this._id === id && this._api?.isVisible === true;
   }
@@ -214,7 +224,7 @@ class IterateEditor implements IterateEditorController {
     this._direction = { ...NO_DRAFT, base: 0 };
     this._status = { ...NO_DRAFT, base: {} };
     this._records = null;
-    this._values = null;
+    this._values = this._valuesRead = null;
     this._formDirty = false;
     this._refusing = null;
     for (const set of [this._picked, this._opened, this._sending, this._playing]) set.clear();
@@ -263,7 +273,7 @@ class IterateEditor implements IterateEditorController {
     this._seen = JSON.stringify(detail.row);
     if (!this._direction.dirty) this._direction = directionAsRead(detail.direction);
     if (!this._status.dirty) this._status = statusAsRead(detail.page);
-    if (!this._formDirty) this._values = valuesOf(detail);
+    if (!this._formDirty) this._values = this._valuesRead = valuesOf(detail);
     const waiting = new Set(detail.shelf.filter(isWaiting).map((i) => i.n));
     for (const n of this._picked) if (!waiting.has(n)) this._picked.delete(n);
     if (this._refusing && !waiting.has(this._refusing.n)) this._refusing = null;
@@ -351,7 +361,7 @@ class IterateEditor implements IterateEditorController {
     if (this._disposed || id !== this._id) return false;
     if (result.ok) {
       // Mine is the next version, whoever wrote after it: what was typed since goes on from mine.
-      this._direction = { ...NO_DRAFT, text: this._direction.text, dirty: this._direction.text !== text, base: version + 1 };
+      this._direction = { ...NO_DRAFT, text: this._direction.text, read: text, dirty: this._direction.text !== text, base: version + 1 };
       if (result.detail) this._took(result.detail);
     } else {
       this._direction = { ...this._direction, saving: false, conflict: result.conflict === true };
@@ -381,7 +391,7 @@ class IterateEditor implements IterateEditorController {
       const read = statusAsRead(result.page);
       const typed = this._status.text;
       // Another text than mine in it was written after mine: what was typed since does not start from that.
-      this._status = typed === text ? read : { ...NO_DRAFT, text: typed, dirty: true, base: read.text === text ? read.base : base };
+      this._status = typed === text ? read : { ...NO_DRAFT, text: typed, read: text, dirty: true, base: read.text === text ? read.base : base };
       this._seq++;
       this._detail = { ...this._detail, page: result.page };
     } else {
@@ -471,7 +481,7 @@ class IterateEditor implements IterateEditorController {
     if (this._disposed) return;
     if (result.ok) {
       this._form = result.form;
-      if (!this._id && !this._values) this._values = newValues(result.form);
+      if (!this._id && !this._values) this._values = this._valuesRead = newValues(result.form);
     } else this._notice = { tone: 'err', message: result.error };
     this._paint();
   }

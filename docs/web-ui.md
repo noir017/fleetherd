@@ -79,6 +79,9 @@ Changes, Files, Terminal, Reader, and Status):
   automatically in this browser (`localStorage['aa_layout']`) and restored on reload (corrupt state
   falls back to the default layout). On tablet widths (`640–1023px`), editor splitting is disabled
   while tab reordering stays enabled.
+- **Closing a tab**: its ×, a middle click on it, or **Close Active Editor** in the command palette
+  (`Ctrl/Cmd+Shift+P`). A file, skill, instruction file, scheduled task or iteration with something
+  you have not saved asks before it is thrown away; with nothing unsaved the tab closes at once.
 - **Side-by-side live topics**: on desktop (`≥ 1024px`), right-click a topic in the sidebar and
   choose **Open in new tab** (or `Ctrl/Cmd`-click it) to open a pinned topic editor alongside the
   main topic tab, then split it (`Ctrl/Cmd+\` or drag the tab to an edge). Regular clicks in the

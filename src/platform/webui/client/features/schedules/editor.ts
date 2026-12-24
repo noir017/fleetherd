@@ -767,6 +767,8 @@ class ScheduleEditor implements ScheduleEditorController {
   private _mode: ScheduleEditorMode = 'view';
   private _detail: TaskPageDetail | null = null;
   private _formValues: TaskFormValues | null = null;
+  /** What the form was filled in with. */
+  private _formRead: TaskFormValues | null = null;
   private _preset: QuickPresetState = { kind: 'daily', time: '09:00', dow: '1', every: 30, unit: 'm' };
   private _notice: EditorNotice | null = null;
   private _runFilter: RunStatusFilter = 'all';
@@ -808,6 +810,16 @@ class ScheduleEditor implements ScheduleEditorController {
 
   refreshTopics(): void {
     if (this._mode === 'view') this._paint();
+  }
+
+  /** As Cancel has it, but for a form nobody touched: the task and the topics it is compared with move on under it. */
+  unsaved(): string | null {
+    const { _detail: detail, _formValues: values } = this;
+    if (this._mode === 'view' || !detail || !values) return null;
+    if (JSON.stringify(values) === JSON.stringify(this._formRead)) return null;
+    const isNew = this._mode === 'new';
+    if (!isFormDirty(detail, values, isNew, this._ctx.topics.list())) return null;
+    return isNew ? tr('taskPage.discardNew') : tr('files.confirmDiscard', { name: detail.task?.name || detail.task?.id || tr('taskPage.title') });
   }
 
   dispose(): void {
@@ -882,7 +894,7 @@ class ScheduleEditor implements ScheduleEditorController {
     if (res.ok) {
       this._detail = res.detail;
       if (this._mode === 'edit' && !res.detail.locked) {
-        this._formValues = initialFormValues(this._detail, this._ctx.topics.list(), this._ctx.topics.active()?.id);
+        this._formValues = this._formRead = initialFormValues(this._detail, this._ctx.topics.list(), this._ctx.topics.active()?.id);
         this._preset = parseQuickPreset(this._formValues.cron);
       } else if (res.detail.locked) {
         this._mode = 'view';
@@ -900,7 +912,7 @@ class ScheduleEditor implements ScheduleEditorController {
     if (this._disposed || mySeq !== this._seq || this._mode !== 'new') return;
     if (res.ok) {
       this._detail = res.detail;
-      this._formValues = initialFormValues(this._detail, this._ctx.topics.list(), this._ctx.topics.active()?.id);
+      this._formValues = this._formRead = initialFormValues(this._detail, this._ctx.topics.list(), this._ctx.topics.active()?.id);
       this._preset = parseQuickPreset(this._formValues.cron);
       this._notice = null;
     } else {
@@ -930,7 +942,7 @@ class ScheduleEditor implements ScheduleEditorController {
     if (!task) return;
     if (action === 'edit') {
       this._mode = 'edit';
-      this._formValues = this._detail
+      this._formValues = this._formRead = this._detail
         ? initialFormValues(this._detail, this._ctx.topics.list(), this._ctx.topics.active()?.id)
         : null;
       if (this._formValues) this._preset = parseQuickPreset(this._formValues.cron);

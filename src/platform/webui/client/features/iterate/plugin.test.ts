@@ -1076,3 +1076,63 @@ describe('the records and the settings', () => {
     expect(chosen(p, 'main')).toBe('gamma');
   });
 });
+
+describe('what closing the page would lose', () => {
+  const PAGES = [
+    { tab: 'direction', box: 'textarea[name=direction]' },
+    { tab: 'status', box: 'textarea[name=status]' },
+    { tab: 'settings', box: '#it-abc123-checks' },
+  ] as const;
+
+  it.each(PAGES)('is what is typed in the $tab, until it is put back or saved', async ({ tab, box }) => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab });
+    const lost = (): string | null => p.component.unsaved!();
+    const read = p.$<HTMLTextAreaElement>(box)!.value;
+    expect(lost()).toBeNull();
+    p.type(box, 'mine');
+    expect(lost()).toBe('Discard the unsaved changes to sample-app?');
+    // On another tab of the page it is as unsaved as before.
+    await p.tap('[data-tab-id="results"]');
+    expect(lost()).not.toBeNull();
+    await p.tap(`[data-tab-id="${tab}"]`);
+    p.type(box, read);
+    expect(lost()).toBeNull();
+    p.type(box, 'mine');
+    await p.tap('[data-it-act="save"]');
+    expect(r.panel.calls).toHaveLength(1);
+    expect(lost()).toBeNull();
+    p.type(box, 'mine, and more');
+    expect(lost()).not.toBeNull();
+    p.type(box, 'mine');
+    expect(lost()).toBeNull();
+  });
+
+  it('is nothing when a page typed in and put back was written by the agent meanwhile', async () => {
+    await start();
+    const p = await r.page({ id: 'abc123', tab: 'status' });
+    const box = 'textarea[name=status]';
+    const read = p.$<HTMLTextAreaElement>(box)!.value;
+    p.type(box, 'mine');
+    p.type(box, read);
+    r.panel.change('abc123', (d) => {
+      d.page = { ok: true, text: 'theirs', mtimeMs: 7, size: 6, sha256: 'f'.repeat(64) };
+      d.row.round++;
+    });
+    await r.registry.executeCommand('iterate.refresh');
+    await settle();
+    expect(p.component.unsaved!()).toBeNull();
+  });
+
+  it('is a new one’s form once something in it is not as it was filled in', async () => {
+    await start([]);
+    const p = await r.page({});
+    expect(p.component.unsaved!()).toBeNull();
+    p.type('#it-new-dir', '/home/me/projects/app');
+    expect(p.component.unsaved!()).toBe('Discard this new iteration?');
+    p.type('#it-new-dir', '');
+    expect(p.component.unsaved!()).toBeNull();
+    p.type('#it-new-direction', 'Start with the tests.');
+    expect(p.component.unsaved!()).not.toBeNull();
+  });
+});

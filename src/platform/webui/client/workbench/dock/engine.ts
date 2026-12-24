@@ -229,6 +229,7 @@ export class DynamicDockEngine implements DockEngine {
       initialTree: createLeafNode(MAIN_GROUP_ID),
       minGroupSize: options.minGroupSize,
       createGroupOptions: () => ({
+        overlays: options.overlays,
         resolveIcon: this._resolveIcon,
         alwaysShowTabs: this._alwaysShowTabs,
         renderSingleHeader: this._renderSingleHeader,

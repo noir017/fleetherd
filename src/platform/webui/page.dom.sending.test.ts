@@ -1088,6 +1088,29 @@ describe('webui page: shrinking a picture before it goes', () => {
     expect(h.calls.filter((c) => c.path === 'api/send').map((c) => c.body.text)).toEqual(['for A only']);
   });
 
+  it('leaves a Send the switch cancelled cancelled, when its picture is ready only after the return', async () => {
+    const B = 'b2c3d4e5';
+    const h = await open({
+      photos: { sizes: { 'IMG_8.HEIC': [4032, 3024] }, hold: ['IMG_8.HEIC'] },
+    });
+    await h.emit(sync(A, [], [A, B]));
+
+    attach(h, photo(h, 'IMG_8.HEIC', 'image/heic', 3 * 1024 * 1024));
+    await until('the decoder was asked', () => h.photos.decoded.length === 1);
+    await sendIt(h, 'for A only');
+    await h.click(`[data-topic="${B}"]`);
+    await h.click(`[data-topic="${A}"]`);
+
+    h.photos.release('IMG_8.HEIC');
+    await until('the picture is in the draft', () => chipNames(h).join() === 'IMG_8.jpg');
+    expect((h.el('input') as HTMLTextAreaElement).value).toBe('for A only');
+    expect(h.calls.some((c) => c.path === 'api/send')).toBe(false);
+
+    await h.click('#composer button[type="submit"]');
+    expect(h.calls.filter((c) => c.path === 'api/send').map((c) => c.body)).toMatchObject([{ topic: A, text: 'for A only' }]);
+    expect(sent(h).map((f) => f.name)).toEqual(['IMG_8.jpg']);
+  });
+
   it('does not hold up a send in another topic while a picture is being shrunk', async () => {
     const B = 'b2c3d4e5';
     const h = await open({

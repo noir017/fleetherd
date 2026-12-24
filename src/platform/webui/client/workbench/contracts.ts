@@ -20,6 +20,8 @@ export interface PanelComponent {
   init(params: unknown, ctx: PanelInitContext): void;
   update?(params: unknown): void;
   focus?(): void;
+  /** What closing it now would throw away, as the question to put to the person first; null when nothing. */
+  unsaved?(): string | null;
   dispose(): void;
 }
 
@@ -47,7 +49,10 @@ export interface PanelRef {
   /** Editor groups only: a part's header has no room for them, so a panel there keeps its own. */
   setActions?(actions: readonly PanelHeaderAction[]): void;
   focus(): void;
+  /** Closes at once and asks nothing: for the program, and for a panel that has asked for itself. */
   close(): void;
+  /** Editor groups only: a person's close, which puts the panel's `unsaved()` question first. */
+  requestClose?(): void;
 }
 
 export interface AddPanelOptions {

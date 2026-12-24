@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { openConfirmDialog } from '../../components/dialog/index.js';
+import { setLocale } from '../../i18n/index.js';
 import type { PanelComponent, PanelInitContext } from '../contracts.js';
 import { GridView } from './gridview.js';
-import { EditorGroup, pickAdjacentTabId, reorderList } from './group.js';
+import { EditorGroup, type EditorGroupHeaderActions, pickAdjacentTabId, reorderList } from './group.js';
 
 function createStubComponent(label: string) {
   const element = document.createElement('div');
@@ -333,6 +335,133 @@ describe('workbench/dock/group (EditorGroup)', () => {
     expect(group.headerElement.classList.contains('wb-tab-bar')).toBe(true);
     expect(group.headerElement.querySelector('.wb-group-mobile-menu')).not.toBeNull();
     group.dispose();
+  });
+});
+
+describe('closing a tab that holds something unsaved', () => {
+  let group: EditorGroup;
+  afterEach(() => {
+    group.dispose();
+    setLocale('en');
+    document.body.innerHTML = '';
+  });
+
+  /** Three tabs, the last in front; `dirty` ones hold a text and ask about it. */
+  function openTabs(...dirty: string[]) {
+    group = new EditorGroup({ id: 'g1', doc: document, alwaysShowTabs: true });
+    document.body.append(group.element);
+    const panels = new Map(
+      ['a', 'b', 'c'].map((id) => {
+        const stub = createStubComponent(id);
+        const text = document.createElement('textarea');
+        text.value = `typed in ${id}`;
+        stub.element.append(text);
+        const unsaved = vi.fn(() => (dirty.includes(id) ? `Discard ${id}?` : null));
+        group.addPanel({ id, componentName: 'file', component: { ...stub.component, unsaved }, title: id });
+        return [id, { ...stub, text, unsaved }] as const;
+      }),
+    );
+    return (id: string) => panels.get(id)!;
+  }
+  const tab = (id: string) => group.headerElement.querySelector<HTMLElement>(`[data-panel-id="${id}"]`)!;
+  const WAYS = [
+    ['the ×', (id: string) => tab(id).querySelector('.wb-tab-close')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))],
+    ['the middle button', (id: string) => tab(id).dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))],
+    ['requestClose', (id: string) => group.getPanel(id)!.requestClose!()],
+  ] as const;
+  const [, press] = WAYS[0];
+  const dialogs = () => [...document.querySelectorAll<HTMLElement>('.fh-dialog')];
+  const answer = async (action: 'confirm' | 'cancel') => {
+    document.querySelector<HTMLElement>(`[data-dialog-action="${action}"]`)!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+
+  it.each(WAYS)('asks first on %s: Cancel leaves it as it was, Discard closes that one alone', async (_way, close) => {
+    const panel = openTabs('a');
+    close('a');
+    expect(dialogs()).toHaveLength(1);
+    expect(dialogs()[0]!.textContent).toContain('Discard a?');
+    expect(group.getPanelIds()).toEqual(['a', 'b', 'c']);
+    await answer('cancel');
+    expect(dialogs()).toHaveLength(0);
+    expect(group.getPanelIds()).toEqual(['a', 'b', 'c']);
+    expect(panel('a').dispose).not.toHaveBeenCalled();
+    expect(panel('a').text.value).toBe('typed in a');
+
+    close('a');
+    await answer('confirm');
+    expect(group.getPanelIds()).toEqual(['b', 'c']);
+    expect(panel('a').dispose).toHaveBeenCalledTimes(1);
+    // It was a tab behind: the one in front neither moved nor was asked.
+    expect(group.activePanelId).toBe('c');
+    expect(panel('c').unsaved).not.toHaveBeenCalled();
+  });
+
+  it.each(WAYS)('closes at once on %s when nothing is unsaved, and a panel that never says', (_way, close) => {
+    openTabs('a');
+    group.addPanel({ id: 'chat', componentName: 'topic', component: createStubComponent('chat').component, title: 'chat' });
+    close('b');
+    close('chat');
+    expect(group.getPanelIds()).toEqual(['a', 'c']);
+    expect(dialogs()).toHaveLength(0);
+  });
+
+  it('asks on Escape as on Cancel, and in the language of the page', async () => {
+    openTabs('a');
+    setLocale('zh-CN');
+    press('a');
+    expect(dialogs()[0]!.querySelector('.fh-dialog-title')!.textContent).toBe('关闭标签');
+    expect(dialogs()[0]!.querySelector('[data-dialog-action="confirm"]')!.textContent).toBe('放弃并关闭');
+    dialogs()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await Promise.resolve();
+    expect(dialogs()).toHaveLength(0);
+    expect(group.getPanelIds()).toEqual(['a', 'b', 'c']);
+  });
+
+  it('puts up no second dialog over one that waits, its own or a panel’s', async () => {
+    openTabs('a', 'b');
+    press('a');
+    press('a');
+    press('b');
+    expect(dialogs()).toHaveLength(1);
+    await answer('confirm');
+    expect(group.getPanelIds()).toEqual(['b', 'c']);
+
+    void openConfirmDialog({ title: 'Close file', body: 'asked by the panel itself' });
+    press('b');
+    expect(dialogs().map((d) => d.querySelector('.fh-dialog-title')!.textContent)).toEqual(['Close file']);
+    // Nothing to ask about, nothing to wait for.
+    press('c');
+    expect(group.getPanelIds()).toEqual(['b']);
+  });
+
+  it('asks nothing when the program closes it', () => {
+    openTabs('a', 'b', 'c');
+    group.getPanel('a')!.close();
+    group.removePanel('b');
+    expect(group.getPanelIds()).toEqual(['c']);
+    expect(dialogs()).toHaveLength(0);
+  });
+
+  it('does nothing on a late Discard when the tab is gone, even with a new one under its id', async () => {
+    openTabs('a');
+    press('a');
+    group.removePanel('a');
+    const next = createStubComponent('next');
+    group.addPanel({ id: 'a', componentName: 'file', component: next.component, title: 'a' });
+    await answer('confirm');
+    expect(group.getPanelIds()).toEqual(['b', 'c', 'a']);
+    expect(next.dispose).not.toHaveBeenCalled();
+  });
+
+  it('asks from a header the workbench draws for a single tab, too', () => {
+    let actions!: EditorGroupHeaderActions;
+    group = new EditorGroup({ id: 'g1', doc: document, renderSingleHeader: (_head, _tab, given) => (actions = given) });
+    group.addPanel({ id: 'a', componentName: 'file', component: { ...createStubComponent('a').component, unsaved: () => 'Discard a?' }, title: 'a' });
+    actions.close('a');
+    expect(dialogs()).toHaveLength(1);
+    expect(group.getPanelIds()).toEqual(['a']);
   });
 });
 

@@ -30,6 +30,7 @@ export {
 } from './badge/index.js';
 
 export {
+  isDialogOpen,
   openConfirmDialog,
   openDialog,
   type DialogController,
