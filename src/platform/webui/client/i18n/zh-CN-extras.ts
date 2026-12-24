@@ -579,7 +579,7 @@ export const zhCNExtras = {
   'iterate.page': '清单和设置',
   'iterate.topic': '打开话题',
   'iterate.goTitle': '不等到写着的那个时间',
-  'iterate.clear': '清空主 agent 的对话…',
+  'iterate.clearTalk': '清空主 agent 的对话…',
   'iterate.clearTitle': '清空主 agent 的对话？',
   'iterate.clearBody': '它会忘掉在主话题里聊过的，正在回答的也会停下。你接下来说的第一句，会连同清单、方向和你最近说的话一起给它。活照常做。',
   'iterate.clearDo': '清空',
