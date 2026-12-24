@@ -147,6 +147,7 @@ class ComposerControllerImpl implements ComposerController {
   }
 
   loadDraft(id: string): void {
+    this.attachments.dropQueuedSend(id);
     const d = id ? this.drafts.get(id) : undefined;
     const next = d ? d.text : '';
     const list = d ? d.files : [];
