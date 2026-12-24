@@ -1497,6 +1497,13 @@ already have versions, deltas and a resumed stream. The main topic's mark carrie
 (`IterateStore.follow`), and the open page asks every 10 seconds for the two things no row tells: a
 job on its way in, and the status page.
 
+**A job's card in the main topic is one message under a name** (`SendOptions.card`, kept on
+`WebMessage.card`): sent again under it, `room.ts` edits the one that stands, or posts anew where it is
+gone. By name, not by message id: a crash can lose the end of a transcript, and the ids lost with it are
+given out again. **A finished job's topics go in two steps.** The page stops drawing them at once
+(`IterateMark.state` `over`), and `TopicTree.retireThread` deletes them once no page's stream carries them
+and they are not starred, so nothing has to say which topic is on screen.
+
 **A row of the list opens the iteration's page**, and is marked while that page or one of its topics, a
 finished job's too, is on screen (`plugin.ts` `inFront`). The plugin API names no editor in front, so each page tells
 of its own visibility, and the topics are `readsService.onScreen`.

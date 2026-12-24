@@ -1,3 +1,5 @@
+import type { InboundMessage } from '../types.js';
+
 /**
  * Synthetic sender IDs mapped to history-library triggers by `historyTriggerOf` (a typo records a
  * scheduled run as a person's). Turns of every sender follow the agent's permission level and still
@@ -27,4 +29,12 @@ export interface PersonWords {
   text: string;
   attachments: string[];
   turn?: number;
+}
+
+export function attachmentNames(batch: readonly InboundMessage[]): string[] {
+  const names: string[] = [];
+  for (const m of batch) {
+    for (const a of m.attachments ?? []) names.push(a.name ?? 'attachment');
+  }
+  return names;
 }

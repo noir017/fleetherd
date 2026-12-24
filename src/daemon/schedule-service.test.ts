@@ -746,7 +746,7 @@ describe('ScheduleService: an external caller\'s coordination topic', () => {
 });
 
 /**
- * The three topics of an iteration take work from the program alone (AGENTS.md security invariant 6):
+ * The topics of an iteration take work from the program alone (AGENTS.md security invariant 6):
  * a prompt timed into the checker's would tell it what to conclude. What an agent there arranges for
  * itself is its own, and only for the piece of work it is on: its conversation is cleared after that.
  */

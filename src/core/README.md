@@ -237,6 +237,13 @@ The facts are the few that are not in the state: who is busy, whether the machin
   clears its conversation first.
 - **`gen` moves whenever what is due changes.** An effect answers with the one it was started under, so a
   merge that was called off half-way cannot land on the next job.
+- **A job carries what is its own**: the topics it is done and checked in (`topics`, by address) and what
+  happened to it so far (`steps`). They stay with it on the shelf and when it is taken up again. Once nothing
+  more happens to it, its topics are in `gone` until they are off the list (`cleared`), its steps in `over`
+  for its card, and the topic ids on its record for good. `placeOf` is where a role works now. A state with
+  two topics for every job is read by `fromFixedTopics`.
+- **The cards are made from the state each time** (`iterate-cards.ts` `jobCards`), so there is nothing to
+  keep in step with it. They are for the person alone: no message to an agent has anything of them.
 - **The loop never waits for the person** except in a pause. A question goes on the page and the next
   round begins; a finished job goes on the shelf, and from twenty there only documentation, which lands by
   itself, is asked for.

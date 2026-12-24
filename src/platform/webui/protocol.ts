@@ -1093,6 +1093,8 @@ export interface WebMessage {
   turnChanges?: TurnChangeEntry;
   /** 1-based turn number when this own message opens a rewindable turn in the current generation. */
   rewindTurn?: number;
+  /** The name of the card this message is (SendOptions.card): it is found by that to be brought up to date, and a rewind leaves it. */
+  card?: string;
   /**
    * The run of the daemon this message was said in (that run's sync `epoch`), set only on a message
    * kept on disk from an EARLIER run — a topic's transcript, restored at startup.

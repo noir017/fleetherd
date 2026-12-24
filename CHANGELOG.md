@@ -13,6 +13,23 @@ All notable changes to this project are documented here. The format is based on
   it. **Open its topic** has taken the place of **Results and settings** in the row's ⋯ menu, and the row
   is marked while the page or one of the iteration's topics is on screen. Enter and Space on a button in
   the row now press that button instead of the row.
+- **Each job of an iteration has a topic of its own, with its check under it, and a card in the main
+  topic.** The worker and the reviewer each had one topic for everything, so the talk of dozens of jobs
+  piled up in one place. Now the list shows the job on hand and the ones that wait for you, nested like
+  sub-agents; the others go off it, and their conversations stay in the history. One you have open or
+  starred is not taken away. The card is one message that is kept up to date: how long the work took, why
+  it was sent back, and whether it waits for you, went in, or came to nothing and why. **Watch it** opens
+  the job on hand, and every job under **Results** and **Records** opens its topic, or its history once
+  that is gone. No agent works in the topic of a finished job any more, because the next one has its copy
+  of the project: what you write there goes to the main agent, and the topic says so. A job under way
+  during the update is finished in the old topics, which then go.
+
+### Fixed
+
+- **A panel of the web UI that did not load says so and can be retried.** Settings, Skills, Files, the
+  terminal and the other panels whose code is downloaded on first use stayed blank until the page was
+  reloaded if that download failed. They now show a Retry button, and try again by themselves once the
+  page is connected again.
 
 ## [3.110.1] - 2026-12-24
 

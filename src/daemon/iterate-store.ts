@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { IterateRecord, Iteration } from '../core/iterate.js';
+import { fromFixedTopics, type IterateRecord, type Iteration } from '../core/iterate.js';
 
 /**
  * Iterations on disk: `<configDir>/iterate/<id>.json`, one file each so that a damaged one costs
@@ -24,6 +24,19 @@ const EvidenceSchema = z.object({ file: z.string(), name: z.string(), size: z.nu
 const VerdictSchema = z
   .object({ commit: z.string(), verdict: z.enum(['pass', 'redo', 'drop']), reason: z.string(), evidence: z.array(EvidenceSchema), at: z.number() })
   .strict();
+
+const JobPlacesSchema = z.object({ worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict();
+const JobTopicsSchema = z.object({ worker: z.string().optional(), reviewer: z.string().optional() }).strict();
+const StepSchema = z
+  .object({
+    what: z.enum(['work', 'check', 'merge']),
+    at: z.number().optional(),
+    end: z.number().optional(),
+    bad: z.enum(['redo', 'drop', 'moved', 'conflict', 'broken', 'cut']).optional(),
+    why: z.string().optional(),
+  })
+  .strict();
+const OutcomeSchema = z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'none']);
 
 const ItemSchema = z
   .object({
@@ -50,6 +63,9 @@ const ItemSchema = z
     rework: z.enum(['conflict', 'broken']).optional(),
     shelf: z.enum(['waiting', 'accepted', 'blocked', 'rework']).optional(),
     doneAt: z.number().optional(),
+    topics: JobPlacesSchema.optional(),
+    fixed: z.literal(true).optional(),
+    steps: z.array(StepSchema).optional(),
   })
   .strict();
 
@@ -57,13 +73,14 @@ const RecordSchema = z
   .object({
     key: z.string().min(1),
     at: z.number(),
-    outcome: z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'none']),
+    outcome: OutcomeSchema,
     title: z.string(),
     note: z.string().optional(),
     commit: z.string().optional(),
     landed: z.string().optional(),
     sentBack: z.number().int().optional(),
     evidence: z.array(EvidenceSchema).optional(),
+    topics: JobTopicsSchema.optional(),
   })
   .strict();
 
@@ -159,6 +176,22 @@ const IterationSchema = z
     told: z.string().optional(),
     shelf: z.array(ItemSchema),
     recent: z.array(RecordSchema),
+    gone: z.array(z.object({ role: z.enum(['worker', 'reviewer']), at: AddressSchema, n: z.number().int().optional() }).strict()).optional(),
+    over: z
+      .array(
+        z
+          .object({
+            n: z.number().int(),
+            title: z.string(),
+            outcome: OutcomeSchema,
+            note: z.string().optional(),
+            at: z.number(),
+            topics: JobTopicsSchema,
+            steps: z.array(StepSchema),
+          })
+          .strict()
+      )
+      .optional(),
     asks: z.array(
       z
         .object({ id: z.number().int(), at: z.number(), question: z.string(), options: z.array(z.string()), direction: z.string().optional() })
@@ -199,7 +232,7 @@ function readState(file: string): Read {
     return { ok: false, error: message(e) };
   }
   const parsed = IterationSchema.safeParse(raw);
-  if (parsed.success) return { ok: true, it: parsed.data };
+  if (parsed.success) return { ok: true, it: fromFixedTopics(parsed.data) };
   const { issues } = parsed.error;
   const v = (raw as { v?: unknown } | null)?.v;
   const newer = (typeof v === 'number' && v > 1) || issues.every((i) => i.code === 'unrecognized_keys');

@@ -1,0 +1,76 @@
+import type { Locale } from './i18n/index.js';
+import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
+import { topicIds, type IterateItem, type Iteration, type JobStep, type JobTopics, type OverJob } from './iterate.js';
+import { failureLine, replyLine } from './topic-stage.js';
+
+/**
+ * The card each job has in the main topic: what happened to it so far, and how it stands. For the
+ * person alone; no agent is sent it. Made from the state each time, so it is never behind it for long.
+ */
+
+export interface JobCard {
+  n: number;
+  text: string;
+}
+
+/** The cards of the jobs that can still change, oldest first. */
+export function jobCards(it: Iteration, locale: Locale): JobCard[] {
+  const items = [...it.shelf, ...(it.item ? [it.item] : [])].flatMap((i) => (i.steps ? [cardOf(it, i, topicIds(i), i.steps, standing(it, i), locale)] : []));
+  return [...(it.over ?? []).map((o) => cardOf(it, o, o.topics, o.steps, ending(o), locale)), ...items].sort((a, b) => a.n - b.n);
+}
+
+type Line = readonly [key: IterateMessageKey, why?: string] | undefined;
+
+function cardOf(it: Iteration, job: { n: number; title: string }, topics: JobTopics, steps: readonly JobStep[], stands: Line, locale: Locale): JobCard {
+  const t = (key: IterateMessageKey, params: Record<string, string | number> = {}): string => tIterate(locale, key, { main: it.project.branch, ...params });
+  const lines = steps.map((s, i) => stepLine(s, steps.slice(0, i).some((b) => b.what === s.what), topics, t));
+  if (stands) lines.push(t(stands[0], { why: gist(stands[1] ?? '') }));
+  const title = job.title.replace(/[[\]]/g, (c) => (c === '[' ? '(' : ')'));
+  return { n: job.n, text: `${t('job.head', { n: job.n, title: linked(title, topics.worker) })}\n${lines.map((l) => `- ${l}`).join('\n')}` };
+}
+
+const linked = (text: string, topic: string | undefined): string => (topic ? `[${text}](?t=${topic})` : text);
+
+function stepLine(s: JobStep, again: boolean, topics: JobTopics, t: (key: IterateMessageKey, params?: Record<string, string | number>) => string): string {
+  const name = t(s.what === 'merge' ? 'job.merge' : again ? `job.${s.what}Again` : `job.${s.what}`);
+  const what = s.what === 'check' ? linked(name, topics.reviewer) : name;
+  if (s.bad) return t('job.bad', { what, why: t(`job.bad.${s.bad}`, { why: s.bad === 'broken' ? failureLine(s.why ?? '') : gist(s.why ?? '') }) });
+  if (s.end === undefined) return t('job.on', { what });
+  if (s.at === undefined) return t('job.good', { what, time: '' }).trim();
+  const min = Math.round((s.end - s.at) / 60_000);
+  const time = min < 1 ? t('job.moment') : min < 60 ? t('job.minutes', { m: min }) : t('job.hours', { h: Math.floor(min / 60), m: min % 60 });
+  return t('job.good', { what, time });
+}
+
+/** Where a job stands that is not over; undefined while its last step says it. */
+function standing(it: Iteration, item: IterateItem): Line {
+  if (item.shelf) return [`job.is.${item.shelf}`, item.note];
+  return it.phase === 'merge' ? ['job.is.merging'] : undefined;
+}
+
+function ending(o: OverJob): Line {
+  switch (o.outcome) {
+    case 'landed':
+    case 'refused':
+    case 'rejected':
+    case 'empty':
+    case 'conflict':
+    case 'trouble':
+      return [`job.was.${o.outcome}`, o.note];
+    case 'skipped':
+      return o.note ? ['job.was.skippedWhy', o.note] : ['job.was.skipped'];
+    case 'waiting':
+    case 'none':
+      return undefined;
+    default: {
+      const _exhaustive: never = o.outcome;
+      throw new Error(`unknown outcome: ${String(_exhaustive)}`);
+    }
+  }
+}
+
+/** What a reason comes to in one sentence, without the word it is headed by. */
+function gist(text: string): string {
+  const line = replyLine(text.replace(/^\s*(?:\*\*)?(?:reason|原因|理由)(?:\*\*)?\s*[:：]\s*(?:\*\*)?/i, '')) ?? '';
+  return (/^.{6,}?(?:[。！？]|[.!?](?= ))/.exec(line)?.[0] ?? line).replace(/[。.]$/, '');
+}

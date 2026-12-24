@@ -634,7 +634,7 @@ function parseKept(value: unknown): Kept | null {
   if (!value || typeof value !== 'object') return null;
   const { msg, text } = value as { msg?: Record<string, unknown>; text?: unknown };
   if (!msg || typeof text !== 'string') return null;
-  const { id, own, html, at, g, reactions, quote, file, nonce, kind, series, subagentEnd, turnChanges, handoff } = msg;
+  const { id, own, html, at, g, reactions, quote, file, nonce, kind, series, subagentEnd, turnChanges, handoff, card } = msg;
   const rewindTurn = msg.rewindTurn;
   if (typeof id !== 'string' || typeof html !== 'string' || typeof at !== 'number' || typeof g !== 'number') return null;
   const k = keptKind(kind);
@@ -667,6 +667,7 @@ function parseKept(value: unknown): Kept | null {
       // the way into that turn's diff, off every reply that had one.
       ...(tc ? { turnChanges: tc } : {}),
       ...(ho ? { handoff: ho } : {}),
+      ...(typeof card === 'string' ? { card } : {}),
       ...keptRewindTurn(rewindTurn),
     },
   };
@@ -810,6 +811,7 @@ function buildTopicTree(room: WebRoom): TopicTree {
         : [],
     hasThread: (address) => hasTopic(room.topics, address),
     removeThread: (address) => hasTopic(room.topics, address) && room.deleteTopic(address.thread!),
+    retireThread: (address) => hasTopic(room.topics, address) && room.retireTopic(address.thread!),
     forkThread: async (source, opts) => {
       const topic = source.channel === CHANNEL && source.thread ? room.forkTopic(source.thread, opts.turn) : undefined;
       if (!topic) throw new Error('the topic to fork is gone');
@@ -906,8 +908,10 @@ function outbound(room: WebRoom, topicOf: TopicResolver): Outbound {
         ...(kind ? { kind } : {}),
         ...seriesOf(opts),
         ...(handoff ? { handoff } : {}),
+        ...(opts?.card !== undefined ? { card: opts.card } : {}),
       };
-      return ref(topic, room.post(topic, part, text).id);
+      const kept = opts?.card !== undefined ? room.recard(topic, opts.card, text) : undefined;
+      return ref(topic, kept ?? room.post(topic, part, text).id);
     },
     async editMessage(r, text) {
       room.revise(topicOf(r.address, 'editMessage'), r.messageId, text);

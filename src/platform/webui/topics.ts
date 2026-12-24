@@ -188,7 +188,7 @@ export interface Topic {
   line?: string;
   /** `permission` when what it waits on is leave to run something: `line` is then that command. */
   asks?: 'permission';
-  /** One of an iteration's three topics (`IteratePanel.markOf`). Derived like `running`, never persisted. */
+  /** One of an iteration's topics (`IteratePanel.markOf`). Derived like `running`, never persisted. */
   iterate?: IterateMark;
 }
 
