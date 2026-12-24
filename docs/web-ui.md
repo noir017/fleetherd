@@ -237,7 +237,8 @@ for the default. On a narrow screen it becomes a drawer. Above the list, a searc
 **Filter** narrow it: the search matches the title, the agent, the directory name, its full
 path and the machine, word by word, and a row of four state chips under the search — **Needs
 you**, **Running** (a turn in progress, or background tasks the agent left going after it),
-**Idle**, **No agent** — is always on screen; the list's group headings use the same states. **Filter** holds the rest: star,
+**Idle**, **No agent** — is always on screen; the list's group headings use the same states, and an
+[iteration](iterations.md) that is on, which has a heading of its own, counts as **Running**. **Filter** holds the rest: star,
 agent and host. Several values in one group widen the result, values in different groups narrow
 it. When the column is too narrow for the state words, the chips keep their icon and count and
 the full name moves to the hover text. Filtering keeps or drops a whole conversation — the root
@@ -302,7 +303,8 @@ closed like the rest. **Clear all topics** is an icon button beside Topics in th
 leaves the topics of an [iteration](iterations.md) alone, which go with the iteration.
 Beside it, **Mark all read** clears every unread badge in the topic list and tells the daemon the
 finished replies it had not seen have been read, as the Sessions view's button does for scheduled
-runs; it is greyed out while there is nothing to mark.
+runs; of those it takes only the failures that stand in the topic list. It is greyed out while there is
+nothing to mark.
 
 **Scheduled tasks.** **Scheduled** and **Sessions** open in the secondary sidebar on the right — beside
 the topic list, not in its place — each from a button of its own on the right activity bar, so they can
@@ -315,10 +317,10 @@ Active, Paused, and Ended (expired and done together) — is always on screen, a
 between **Status** (the default), **Next run**, **Last run** and **Created**, either direction, and
 a task with nothing to sort by stays last. The keyword, the filters and the sort are kept in this
 browser, and **Showing N of M** with **Clear** says what survived. **Sessions** lists the
-topics a new-session run opened; those topics are kept out of the main topic list, so this is where
-they live, and tapping one opens it (its ⋯ holds **Star**, **Copy reference**, **Fork**, **End agent** and **Delete topic**, the
+topics a new-session run opened; those topics are kept out of the main topic list, but for one that
+needs you (below), so this is where they live, and tapping one opens it (its ⋯ holds **Star**, **Copy reference**, **Fork**, **End agent** and **Delete topic**, the
 same menu a topic row has). A sub-agent a run opened is listed under that run, folded behind the
-same count pill a topic's sub-agents are, rather than in the topic list. The list groups this month's runs by day and
+same count pill a topic's sub-agents are. The list groups this month's runs by day and
 older ones by month, each header folding on its own and the choice kept in this browser — the newest
 group and the one holding the topic on screen start open, and a folded header still says how many
 replies are unread and whether a run is working or waiting on an answer. **Mark all read**, the
@@ -337,8 +339,8 @@ the suggestion to your instructions; nothing is sent, so you can edit it, switch
 `/agent` first, or throw it away. The suggestion leaves the list only once a message that still
 carries it goes out from that topic. Dismiss takes it off the list without doing anything else.
 A run — or a sub-agent under one — waiting on an answer puts an amber dot on the Sessions button (in the
-right activity bar, and on the button that opens it while it is hidden — on a phone, in the topic header), since it has no row
-in the topic list to show it. A running task puts no dot anywhere: its row already pulses and says
+right activity bar, and on the button that opens it while it is hidden — on a phone, in the topic header), beside
+its row at the top of the topic list. A running task puts no dot anywhere: its row already pulses and says
 so. Its list rows, header buttons and row menus are the topic sidebar's
 own. Below 1024px it is a drawer that slides in from the right edge and never shows together with
 the topic drawer on the left; the dimmed chat behind it is what closes it. It is closed by default;
@@ -390,14 +392,22 @@ The number on **Topics**, on the phone's menu button and in front of the page's 
 first two sections only: a result to read can wait. A reply given while the topic's own sub-agents
 still work is not the end yet, so the topic stays under **Running** until they are done.
 
+A session of a [scheduled task](scheduled-tasks.md) stands in the first two sections as well, with a
+clock in front of its title, when it asks you something, waits for your go-ahead or failed; so does a
+sub-agent of one that asks. It is counted with the rest, its menu and swipe are the same, and once you
+have answered or read it, it is gone from this list. Its finished results are never listed here, only
+under **Sessions**.
+
 A sub-agent's topic is not one of these: its finished replies and failures are the news of the
 agent that opened it, so it is never moved up, and its finished turn keeps the ordinary idle/online
 dot instead of the green one. Its questions (amber) and its work (blue) are unchanged, and the
 topic that started it is what turns green when the answer is waiting for you.
 
 Below that group, a topic with no title yet comes first — a new conversation is where you are
-about to work — and the rest is ordered by what each topic is doing: working, then an agent that
-is up with nothing to do, then one with no process behind it. The directory menu a new topic shows
+about to work — and the rest is ordered by what each topic is doing: working, then the
+[iterations](iterations.md) that are on, then an agent that is up with nothing to do, then one with no
+process behind it. **Iterations** is a section of its own, with how many it holds, and one that rests
+until its next round stays in it. The directory menu a new topic shows
 after you pick its agent is not one of these: it is a control for your own next step rather than
 something an agent is blocked on, so a topic you leave half set up keeps its place and sends no
 notification.
@@ -437,7 +447,7 @@ It is off until you set it, and then no reply is read for it. `/reload` applies 
   it. One untouched for three days folds under a line such as **2 older** at the end of the section
   and is no longer counted.
 - A sub-agent's plan is its parent agent's to answer and is never listed here; a scheduled run's is,
-  under [Sessions](scheduled-tasks.md).
+  and under [Sessions](scheduled-tasks.md) too.
 
 **Low attention.** With several agents working at once the list keeps moving: every running
 topic's dot pulses, and its unread count climbs in a bright blue pill with each message. Turn on

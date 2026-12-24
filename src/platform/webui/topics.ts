@@ -152,9 +152,10 @@ export interface Topic {
    * option). Persisted, because it is what keeps such a topic out of the switcher on every later
    * reload — the title is not a record: it is editable, and a run can be renamed.
    *
-   * The page leaves these out of the topic list and draws them in the scheduled panel's Sessions
-   * tab instead. They are still ordinary conversations in every other way: the daemon binds an
-   * agent to them, they count towards `MAX_TOPICS`, and they are evicted by age like anything else.
+   * The page leaves these out of the topic list, but for one that waits for the person, and draws
+   * them in the scheduled panel's Sessions tab. They are still ordinary conversations in every other
+   * way: the daemon binds an agent to them, they count towards `MAX_TOPICS`, and they are evicted by
+   * age like anything else.
    */
   scheduled?: boolean;
   /**

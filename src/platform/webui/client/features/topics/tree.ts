@@ -227,6 +227,11 @@ function iterateGoing(t: Topic, topics: readonly Topic[]): boolean {
   return row.status === 'running' && row.phase !== 'rest' && row.wait?.until === undefined && row.wait?.why !== 'machine';
 }
 
+/** The main topic of an iteration nobody paused or ended: one at rest until its next round is on too. */
+export function iterateOn(t: Topic, topics: readonly Topic[]): boolean {
+  return t.iterate?.role === 'main' && iterateRowOf(t, topics)?.status === 'running';
+}
+
 export function rowRunning(t: Topic, topics: readonly Topic[]): boolean {
   return Boolean(t.running) || busyBelow(t.id, topics) || iterateGoing(t, topics);
 }
@@ -280,17 +285,12 @@ export function countWaiting(visible: readonly Topic[], view: ListView): number 
   return n;
 }
 
-/**
- * The topics "Next one waiting" goes through, in order: every decision, a scheduled run's included,
- * then the list's failures.
- */
+/** The topics "Next one waiting" goes through, in order: every decision, then every failure, a scheduled run's included. */
 export function waitingTopics(view: ListView): Topic[] {
-  const runs = runOwners(view.topics);
   return view.topics
     .filter((t) => {
       const group = needsGroup(t, view);
-      if (!group || group === 'review' || isOlderProposal(t, view.now)) return false;
-      return group === 'decide' || !runs[t.id];
+      return group !== null && group !== 'review' && !isOlderProposal(t, view.now);
     })
     .sort(byNeed(view.now));
 }
@@ -305,13 +305,17 @@ export function nextWaiting(view: ListView, from: string): Topic | null {
 
 export function stateRank(t: Topic, view: ListView): number {
   if (needsYou(t, view)) return 0;
-  if (rowBusy(t, view.topics)) return 1;
+  if (rowBusy(t, view.topics) || iterateOn(t, view.topics)) return 1;
   return t.live ? 2 : 3;
 }
 
+/** The order of the sections: what needs the person, new, running, iterations, then with an agent and without. */
 export function listRank(t: Topic, view: ListView): number {
   const r = stateRank(t, view);
-  return r === 0 ? 0 : !t.title ? 1 : r + 1;
+  if (r === 0) return 0;
+  if (!t.title) return 1;
+  if (r === 1) return iterateOn(t, view.topics) ? 3 : 2;
+  return r + 2;
 }
 
 export function splitTitle(title: string): SplitTitleResult {
@@ -342,10 +346,36 @@ export function agentTagHtml(t: Topic): string {
   return `<span class="agent-tag${a.harness ? ` h-${text(a.harness)}` : ''}" title="${text(`Agent: ${a.id}`)}">${text(a.label)}</span>`;
 }
 
-export function buildTopicForest(view: ListView): TopicForest {
+/**
+ * What the topic list shows: every topic but the scheduled runs, which have a list of their own. Of
+ * those only one that waits for a decision or failed, with what is under it, for as long as it does;
+ * not their results, which come in by the dozen every day.
+ */
+function withWaitingRuns(view: ListView): Topic[] {
   const { topics } = view;
   const runs = runOwners(topics);
-  const list = topics.filter((t) => !runs[t.id]);
+  const byId: Record<string, Topic> = {};
+  for (const t of topics) byId[t.id] = t;
+  const waits = (t: Topic): boolean => {
+    let cur: Topic | undefined = t;
+    for (let hops = 0; cur && runs[cur.id] && hops < 32; hops++) {
+      const group = needsGroup(cur, view);
+      if (group && group !== 'review') return true;
+      cur = cur.parent ? byId[cur.parent] : undefined;
+    }
+    return false;
+  };
+  return topics.filter((t) => !runs[t.id] || waits(t));
+}
+
+/** The listed topics "Mark all read" takes: of a scheduled run, only a failure standing in the list. */
+export function toMarkRead(forest: TopicForest, view: ListView): Topic[] {
+  const runs = runOwners(view.topics);
+  return forest.visible.filter((t) => !runs[t.id] || needsGroup(t, view) === 'failed');
+}
+
+export function buildTopicForest(view: ListView): TopicForest {
+  const list = withWaitingRuns(view);
   const tree = topicTree(list);
   const convs: Record<string, TopicConversation> = {};
   const convOrder: string[] = [];
@@ -537,13 +567,13 @@ function filterForestConversations(
 }
 
 /**
- * The forks of topics that need the person, let go of their source: drawn after it, as forks are,
- * they would sit in a section they do not belong to and cut its heading in two.
+ * The forks of topics that need the person, or of iterations, let go of their source: drawn after it,
+ * as forks are, they would sit in a section they do not belong to and cut its heading in two.
  */
-function releaseForks(forest: TopicForest, pinned: readonly Topic[]): { forks: TopicForest['forks']; loose: Topic[] } {
+function releaseForks(forest: TopicForest, sources: readonly Topic[]): { forks: TopicForest['forks']; loose: Topic[] } {
   const forks = { ...forest.forks };
   const loose: Topic[] = [];
-  for (const p of pinned) {
+  for (const p of sources) {
     loose.push(...(forks[p.id] ?? []));
     delete forks[p.id];
   }
@@ -566,7 +596,7 @@ export function buildTopicRows(
   // A search shows what it found, and the topic the person is in is never hidden from them.
   const open = olderOpen || filtering;
   const hidden = open ? [] : olderIds.filter((id) => id !== view.activeTopicId);
-  const { forks, loose } = releaseForks(forest, pinned);
+  const { forks, loose } = releaseForks(forest, [...pinned, ...forest.visible.filter((t) => iterateOn(t, view.topics))]);
   const walker = createTreeWalker({ ...forest, forks }, view.activeTopicId, folded, hidden);
   let older: OlderProposals | null = null;
   for (const p of pinned) {

@@ -166,6 +166,11 @@ describe('topics/row-render', () => {
     const plain = wbTopicRowHtml(row(run), { attr: 'data-topic', menu: 'topic' }, ctx);
     expect(plain).toContain(`<span class="topic-title">${icon('clock')} Nightly &lt;check&gt; · 2026-12-09 08:00</span>`);
     expect(plain).not.toContain('⏰');
+    // Among other topics a run, or a sub-agent of one, is told by its clock, and by one only.
+    const titleOf = (t: Topic): string =>
+      /<span class="topic-title">(.*?)<\/span>/.exec(wbTopicRowHtml(row(t), { attr: 'data-topic', menu: 'topic', scheduled: true }, ctx))![1]!;
+    expect(titleOf(run)).toBe(`${icon('clock')} Nightly &lt;check&gt; · 2026-12-09 08:00`);
+    expect(titleOf(makeTopic({ id: 'k1', title: '[cc] Check <it>', parent: 'r1' }))).toBe(`${icon('clock')} Check &lt;it&gt;`);
     expect(treeRowHtml(row(run), { attr: 'data-topic', menu: 'topic' }, ctx)).toContain(icon('clock'));
 
     const listed = wbTopicRowHtml(row(run), { attr: 'data-topic', menu: 'sess', runs: true }, ctx);

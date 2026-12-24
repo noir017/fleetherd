@@ -588,6 +588,7 @@ export const en = {
   'topics.nextWaiting': 'Next topic waiting for you',
   'topics.groupNew': 'New',
   'topics.groupRunning': 'Running',
+  'topics.groupIterate': 'Iterations',
   'topics.groupStarred': 'Starred',
   'topics.groupIdle': 'Idle',
   'topics.newPlaceholderTitle': 'New topic',

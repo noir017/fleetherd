@@ -48,12 +48,15 @@ import {
   countWaiting,
   isDraftTopic,
   isOlderProposal,
+  iterateOn,
   NEEDS_WHAT,
   needsGroup,
   needsYou,
   nextWaiting,
   rowBusy,
+  runOwners,
   subtreeOf,
+  toMarkRead,
 } from './tree.js';
 import type {
   FilterBarGroup,
@@ -106,7 +109,7 @@ export interface TopicsPluginDeps {
   readonly onDeleteTopic?: (id: string) => void | Promise<void>;
   /** Throw away a new topic the server has not opened yet (a row `isDraftTopic` says is one). */
   readonly onDiscardDraft?: (key: string) => void;
-  readonly onMarkAllRead?: (visible: readonly Topic[]) => void | Promise<void>;
+  readonly onMarkAllRead?: (list: readonly Topic[]) => void | Promise<void>;
   readonly onClearUnstarred?: () => void | Promise<void>;
   readonly prefetchDeps?: Omit<TopicPrefetchDeps, 'doc' | 'getActiveTopic' | 'getTopics' | 'topicById' | 'now'>;
   readonly confirmFn?: (message: string) => boolean;
@@ -201,13 +204,10 @@ function buildToolbarActions(
   tab: TopicsPluginTab,
 ): ActionItem[] {
   const icons = rt.getIcons();
-  let stars = 0;
-  let toRead = 0;
-  const needsRead = rt.deps.needsRead ?? ((t: Topic) => needsYou(t, rt.view()));
-  for (const v of fullForest.visible) {
-    if (v.starred) stars++;
-    if (needsRead(v)) toRead++;
-  }
+  const view = rt.view();
+  const needsRead = rt.deps.needsRead ?? ((t: Topic) => needsYou(t, view));
+  const stars = fullForest.visible.some((v) => v.starred);
+  const toRead = toMarkRead(fullForest, view).filter(needsRead).length;
   const readTitle = toRead
     ? tr(toRead === 1 ? 'sidebar.markAllReadTopics' : 'sidebar.markAllReadTopicsPlural', { count: toRead })
     : tr('sidebar.markAllReadNone');
@@ -295,13 +295,14 @@ const NEEDS_TITLE: Readonly<Record<NeedsGroup, MessageKey>> = {
 };
 
 /** The sections whose heading says how many are in it. */
-const COUNTED: ReadonlySet<MessageKey> = new Set<MessageKey>([...Object.values(NEEDS_TITLE), 'topics.groupRunning']);
+const COUNTED: ReadonlySet<MessageKey> = new Set<MessageKey>([...Object.values(NEEDS_TITLE), 'topics.groupRunning', 'topics.groupIterate']);
 
 function groupKeyForRow(row: TreeRow, view: ListView, tab: TopicsPluginTab): MessageKey {
   const t = row.t;
   const needs = needsGroup(t, view);
   if (needs) return NEEDS_TITLE[needs];
   if (!t.title) return 'topics.groupNew';
+  if (iterateOn(t, view.topics)) return 'topics.groupIterate';
   if (rowBusy(t, view.topics)) return 'topics.groupRunning';
   if (tab === 'starred' || t.starred) return 'topics.groupStarred';
   return 'topics.groupIdle';
@@ -344,6 +345,7 @@ function renderTopicRowsHtml(
   filterState: ReturnType<FilterBarController['state']>,
 ): { readonly html: string; readonly items: readonly RenderedTopicItem[]; readonly matched: number; readonly total: number } {
   const { topics } = view;
+  const runs = runOwners(topics);
   const painted = buildTopicRows(tabForest, view, rt.folded, filterState, rt.olderOpen);
   const counts = countGroups(painted, view, tab);
   const unreadOf = rt.deps.unreadOf ?? (() => 0);
@@ -393,6 +395,7 @@ function renderTopicRowsHtml(
         attrs,
         moreTitle: tr('topic.topicActions'),
         needs,
+        scheduled: row.depth === 0 && Boolean(runs[t.id]),
       },
       ctx,
     );
@@ -1051,10 +1054,7 @@ function registerTopicCommands(rt: TopicsRuntime): void {
   rt.ctx.commands.register(
     'topics.markAllRead',
     async () => {
-      const visible = rt.getFullForest().visible;
-      if (rt.deps.onMarkAllRead) {
-        await rt.deps.onMarkAllRead(visible);
-      }
+      await rt.deps.onMarkAllRead?.(toMarkRead(rt.getFullForest(), rt.view()));
     },
     { title: tr('sidebar.markAllRead') },
   );

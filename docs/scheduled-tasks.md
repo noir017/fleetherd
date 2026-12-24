@@ -75,9 +75,10 @@ which `fleetherd sessions read` opens whole. While a run is going, `list` and `s
 beside the last run that ended (or, before the first one ends, instead of it).
 
 In the web UI a failed command also asks for you, as a failed agent turn does: the topic the task
-opened for it (the run's own, or the day's) is marked failed, moves up under **Needs you** in
-**Sessions** with the reason beside it, and is pushed to your devices. It goes back once you have
-opened it. What asks for you and what does not:
+opened for it (the run's own, or the day's) is marked failed, stands under **Failed** at the top of the
+topic list and under **Needs you** in **Sessions** with the reason beside it, and is pushed to your
+devices. Once you have opened it, it leaves the topic list and goes back to its place in **Sessions**.
+What asks for you and what does not:
 
 | the run | asks for you |
 |---|---|
@@ -312,8 +313,10 @@ task moved elsewhere also tells the conversation it left. A task that is running
 until the run ends, and one that has expired or had its one run cannot be edited at all. Closing a
 form with changes asks first. On a phone the same list is a drawer from the right, with the chat
 still visible behind it and a tap on the dimmed area to close it. A task that runs in a new or daily
-session opens topics; **Sessions**, the button below the clock, lists them, and none of them appear
-in the ordinary topic list. They are grouped **by task**: one group per task, the highest priority
+session opens topics; **Sessions**, the button below the clock, lists them. The ordinary topic list has
+only those that ask you something, wait for your go-ahead or failed, with a clock in front of the title,
+and only until you have answered or read them. In **Sessions** they are grouped **by task**: one group
+per task, the highest priority
 first and then the task that ran last, each folded to two lines — the task's name, how many runs,
 when the latest ran, and the first line of what that run came to (a failure in red, a bash run with
 no agent reply said so), with how many are unread, waiting for you or failed. Opened, a group lists
