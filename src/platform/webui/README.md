@@ -1022,9 +1022,17 @@ would sit over a conversation nobody asked it to cover. The list it last drew is
 `aa_skills` in localStorage, because `api/skills` reads and hashes every delivered file before it answers and
 that wait was visible on every open. It is painted before the request leaves, and a silent refresh redraws it
 only when the answer differs; a failure behind it is silent, and an open skill or a half-typed New form is never
-taken away. A refresh button asks by hand and reports a failure; on a skill's page it also re-reads the skill
-unless the editor holds unsaved text. Every name has a copy button, with the `execCommand` fallback a plain-http
-origin needs.
+taken away. A refresh button asks by hand and reports a failure; on a skill's page it re-reads the skill. Every
+name has a copy button, with the `execCommand` fallback a plain-http origin needs.
+
+**What is read never replaces unsaved text.** Every read of a skill lands in the editor's `_loadSkill`, which
+decides when the answer is there, not when it was asked for: with something unsaved by then (`isEditorDirty`,
+what `unsaved()` answers from) it takes the record, the files and the history, and leaves the draft and the file
+it was written over. The one draft it replaces is the one a person has just given up. `file.version` moves on
+only when the text read back is the text the draft was written over (`baseOfKept`), so a `SKILL.md` changed
+elsewhere is still refused (security invariant 8). A save makes what it sent that text at once, but takes the
+version from the read after it, never from the list in the save's answer, which may already count someone else's
+change. The buttons that go to another file ask first (`_unlessUnsaved`).
 
 ## The git window
 

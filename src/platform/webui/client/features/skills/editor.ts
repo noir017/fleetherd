@@ -96,6 +96,20 @@ function isEditorDirty(st: SkillEditorState): boolean {
   return st.draftPath !== st.detail.file.path || st.draftContent !== st.detail.file.content;
 }
 
+/**
+ * The file unsaved text is compared with and saved over, after the skill was read again. Security
+ * invariant #8: a newer version is taken only with the same text; over a SKILL.md changed elsewhere the
+ * old one stays, and the save is refused.
+ */
+function baseOfKept(base: SkillPanelDetail['file'], read: SkillPanelDetail['file']): SkillPanelDetail['file'] {
+  return read.path === base.path && read.content === base.content ? read : base;
+}
+
+interface Draft {
+  readonly path: string;
+  readonly content: string;
+}
+
 interface EditorCallbacks {
   readonly onCopyName: () => void;
   readonly onToggleEnabled: (enabled: boolean) => void;
@@ -625,6 +639,7 @@ class SkillEditorPanel implements SkillPanelComponent {
   };
   private _panelCtx: SkillPanelInitContext | null = null;
   private _cmHandle: EditorHandle | null = null;
+  private _cmPath = '';
   private _copyTimer: ReturnType<typeof setTimeout> | undefined;
   private _loadSeq = 0;
   private _mountSeq = 0;
@@ -705,8 +720,10 @@ class SkillEditorPanel implements SkillPanelComponent {
   update(params: unknown): void {
     const parsed = parseSkillEditorInput(params);
     if (!parsed) return;
-    if (parsed.name !== this._st.name || parsed.file !== this._st.detail?.file.path) {
-      void this._loadSkill(parsed.name, parsed.file);
+    if (parsed.name === this._st.name && !parsed.file) {
+      void this._loadSkill(parsed.name);
+    } else if (parsed.name !== this._st.name || parsed.file !== this._st.detail?.file.path) {
+      this._unlessUnsaved((givenUp) => void this._loadSkill(parsed.name, parsed.file, givenUp));
     }
   }
 
@@ -757,6 +774,8 @@ class SkillEditorPanel implements SkillPanelComponent {
   }
 
   private _syncEditorContent(filePath: string, content: string): void {
+    // Built again, it would lose the cursor, and with it what is typed right after a save.
+    if (this._cmHandle && this._cmPath === filePath && this._cmHandle.getDoc() === content) return;
     this._destroyCodeMirror();
     this._textarea.value = content;
     this._textarea.hidden = false;
@@ -781,6 +800,7 @@ class SkillEditorPanel implements SkillPanelComponent {
               void this._saveCurrentFile();
             },
           });
+          this._cmPath = filePath;
           this._st.usingCodeMirror = true;
           this._textarea.hidden = true;
         } catch {
@@ -809,7 +829,20 @@ class SkillEditorPanel implements SkillPanelComponent {
     });
   }
 
-  private async _loadSkill(name: string, file?: string): Promise<void> {
+  /** Goes ahead at once when nothing would be lost, otherwise only after a yes. */
+  private _unlessUnsaved(go: (givenUp?: Draft) => void): void {
+    const question = this.unsaved();
+    if (question === null) {
+      go();
+      return;
+    }
+    void this._confirmAction(question).then((yes) => {
+      if (yes && !this._disposed) go({ path: this._st.draftPath, content: this._st.draftContent });
+    });
+  }
+
+  /** What was read never replaces unsaved text, except the very draft a person has given up. */
+  private async _loadSkill(name: string, file?: string, givenUp?: Draft): Promise<void> {
     if (this._disposed || !name) return;
     this._st.name = name;
     this._st.requestedFile = file;
@@ -827,11 +860,20 @@ class SkillEditorPanel implements SkillPanelComponent {
       this._paint();
       return;
     }
-    this._st.detail = outcome.detail;
-    this._st.newFileMode = false;
-    this._st.draftPath = outcome.detail.file.path;
-    this._st.draftContent = outcome.detail.file.content;
-    this._st.draftCategory = outcome.detail.skill.category ?? '';
+    const open = this._st.detail;
+    const kept =
+      isEditorDirty(this._st) &&
+      !(givenUp && givenUp.path === this._st.draftPath && givenUp.content === this._st.draftContent);
+    if (open && kept) {
+      this._st.name = open.skill.name;
+      this._st.detail = name === open.skill.name ? { ...outcome.detail, file: baseOfKept(open.file, outcome.detail.file) } : open;
+    } else {
+      this._st.detail = outcome.detail;
+      this._st.newFileMode = false;
+      this._st.draftPath = outcome.detail.file.path;
+      this._st.draftContent = outcome.detail.file.content;
+    }
+    this._st.draftCategory = this._st.detail.skill.category ?? '';
     this._st.draftResidentAgent = '';
     this._st.selectedHistoryId = null;
     this._st.historyDiffLoading = false;
@@ -845,7 +887,7 @@ class SkillEditorPanel implements SkillPanelComponent {
     }
     this._updateTitle();
     this._paint();
-    this._syncEditorContent(this._st.draftPath, this._st.draftContent);
+    if (!kept) this._syncEditorContent(this._st.draftPath, this._st.draftContent);
   }
 
   private async _saveCurrentFile(): Promise<void> {
@@ -864,6 +906,7 @@ class SkillEditorPanel implements SkillPanelComponent {
       this._paint();
       return;
     }
+    this._st.draftContent = content;
     this._st.saving = true;
     this._st.error = null;
     this._paint();
@@ -872,13 +915,24 @@ class SkillEditorPanel implements SkillPanelComponent {
         ? await this._store.patchSkillMd(skillName, this._st.detail.file.version, content)
         : await this._store.writeFile(skillName, targetPath, content);
     if (this._disposed) return;
-    this._st.saving = false;
     if (!outcome.ok) {
+      this._st.saving = false;
       this._st.error = outcome.error || tr('common.didNotWork');
       this._paint();
       return;
     }
+    if (this._st.draftPath.trim() === targetPath) {
+      // From here on, unsaved is what differs from the text just saved. Its version comes only with the
+      // text read back: the list in this answer may already count a change made elsewhere since.
+      this._st.detail = { ...this._st.detail, file: { ...this._st.detail.file, path: targetPath, content } };
+      this._st.newFileMode = false;
+      this._st.draftPath = targetPath;
+    }
+    // Still saving until then, or a second Ctrl+S would go out with the version before this save.
     await this._loadSkill(skillName, targetPath);
+    if (this._disposed) return;
+    this._st.saving = false;
+    this._paint();
   }
 
   private async _removeCurrentFile(): Promise<void> {
@@ -888,6 +942,7 @@ class SkillEditorPanel implements SkillPanelComponent {
     const skillName = this._st.detail.skill.name;
     const ok = await this._confirmAction(tr('skills.confirmRemoveFile', { path: targetPath, name: skillName }));
     if (this._disposed || !ok) return;
+    const givenUp: Draft = { path: this._st.draftPath, content: this._st.draftContent };
     this._st.saving = true;
     this._st.error = null;
     this._paint();
@@ -899,7 +954,7 @@ class SkillEditorPanel implements SkillPanelComponent {
       this._paint();
       return;
     }
-    await this._loadSkill(skillName, 'SKILL.md');
+    await this._loadSkill(skillName, 'SKILL.md', givenUp);
   }
 
   private async _revertEntry(id: string): Promise<void> {
@@ -1135,6 +1190,33 @@ class SkillEditorPanel implements SkillPanelComponent {
     });
   }
 
+  private _startNewFile(): void {
+    this._st.newFileMode = true;
+    this._st.draftPath = '';
+    this._st.draftContent = '';
+    this._st.error = null;
+    this._updateTitle();
+    this._paint();
+    this._syncEditorContent('notes.md', '');
+  }
+
+  private _discardDraft(): void {
+    const { detail } = this._st;
+    if (!detail) return;
+    // First, because it reports a change of its own: the text with LF line ends, whatever the file has.
+    this._cmHandle?.setDoc(detail.file.content);
+    this._st.newFileMode = false;
+    this._st.draftPath = detail.file.path;
+    this._st.draftContent = detail.file.content;
+    this._st.error = null;
+    this._textarea.value = this._st.draftContent;
+    this._updateTitle();
+    this._paint();
+    this._refreshActiveDiff();
+    // The text kept through a re-read may have been written over one the skill no longer holds.
+    if (detail.file.version !== detail.skill.version) void this._loadSkill(detail.skill.name, detail.file.path);
+  }
+
   private _buildCallbacks(): EditorCallbacks {
     return {
       onCopyName: () => this._handleCopyName(),
@@ -1156,21 +1238,19 @@ class SkillEditorPanel implements SkillPanelComponent {
         if (this._st.name) void this._loadSkill(this._st.name, this._st.detail?.file.path ?? this._st.requestedFile);
       },
       onSelectFile: (path) => {
-        if (this._st.detail) void this._loadSkill(this._st.detail.skill.name, path);
+        const { detail, newFileMode } = this._st;
+        if (!detail) return;
+        const load = (givenUp?: Draft): void => void this._loadSkill(detail.skill.name, path, givenUp);
+        if (!newFileMode && path === detail.file.path) load();
+        else this._unlessUnsaved(load);
       },
       onStartNewFile: () => {
-        if (!this._st.detail) return;
-        this._st.newFileMode = true;
-        this._st.draftPath = '';
-        this._st.draftContent = '';
-        this._st.error = null;
-        this._updateTitle();
-        this._paint();
-        this._syncEditorContent('notes.md', '');
+        if (this._st.detail) this._unlessUnsaved(() => this._startNewFile());
       },
       onPathInput: (path) => {
         this._st.draftPath = path;
         this._updateTitle();
+        this._paint();
       },
       onContentInput: (content) => {
         this._st.draftContent = content;
@@ -1181,18 +1261,7 @@ class SkillEditorPanel implements SkillPanelComponent {
       onSave: () => {
         void this._saveCurrentFile();
       },
-      onDiscard: () => {
-        if (!this._st.detail) return;
-        this._st.newFileMode = false;
-        this._st.draftPath = this._st.detail.file.path;
-        this._st.draftContent = this._st.detail.file.content;
-        this._st.error = null;
-        if (this._cmHandle) this._cmHandle.setDoc(this._st.draftContent);
-        this._textarea.value = this._st.draftContent;
-        this._updateTitle();
-        this._paint();
-        this._refreshActiveDiff();
-      },
+      onDiscard: () => this._discardDraft(),
       onRemoveFile: () => {
         void this._removeCurrentFile();
       },

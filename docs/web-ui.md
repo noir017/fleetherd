@@ -642,9 +642,14 @@ the conversation that created the skill.
 The name is what an agent is told in a chat, so every row and the skill's own page carry a copy
 button for it. The window keeps the list it last drew in this browser: the next open shows it at once and asks the
 daemon again behind it, and the list is redrawn only if the answer changed. A failure behind it
-says nothing; the refresh button in the window's header asks by hand and reports one. On a skill's
-page that button also re-reads the skill — unless the editor holds unsaved text, which it never
-overwrites.
+says nothing; the refresh button in the window's header asks by hand and reports one.
+
+**Unsaved text** in a skill's editor is not replaced by what is read again. The refresh button on the
+skill's page, **Pin** and **Unpin**, **Restore this version**, and a click on the same skill in the list
+bring the files, the history and the pin up to date and leave the text as it is, still unsaved; so does a
+save, for what you typed while it was on its way. Opening another file, or **New file**, asks first
+whether to discard it. If `SKILL.md` was changed meanwhile, saving is still refused; **Discard** then
+shows the newer text. With nothing unsaved, each of these simply reads the latest.
 
 ## Changes
 
