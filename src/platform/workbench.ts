@@ -13,6 +13,7 @@ import type {
   ShelfState,
   WaitWhy,
 } from '../core/iterate.js';
+import type { EntrySource, EntryState, EntryWait, IterateEntry } from '../core/iterate-list.js';
 import type { BriefStep } from '../core/iterate-record.js';
 import type { Tally, TotalSpent } from '../core/iterate-tally.js';
 import type {
@@ -838,6 +839,8 @@ export interface InstructionsPanel {
 
 // ── Iterations (`core/iterate.ts`, `daemon/iterate-panel.ts`) ──
 
+export type { IterateEntry } from '../core/iterate-list.js';
+
 /** A question on the topic row: a suggested direction is read on the iteration's page. */
 export type IteratePanelAsk = Omit<IterateAsk, 'direction'> & { direction?: true };
 
@@ -861,13 +864,32 @@ export interface IteratePanelRow {
   /** The main agent's last answer to something the person said; its other turns are nobody's to read. */
   answered?: { at: number; line: string; failed?: true };
   asks: IteratePanelAsk[];
+  /** The jobs being done now, each on a line of its own. */
+  lines: IteratePanelLine[];
+  /** Jobs are being picked, in that topic. */
+  pick?: { since: number; topic?: string };
+  counts: IteratePanelCounts;
 }
+
+export interface IteratePanelLine {
+  n: number;
+  title: string;
+  phase: 'prepare' | 'work' | 'check' | 'merge';
+  since: number;
+  sentBack: number;
+  wait?: IteratePanelRow['wait'];
+  topics: JobTopics;
+}
+
+/** How many are on the list in each state. `doneToday`: passed the check or went in since midnight, where the gateway's schedules run. */
+export type IteratePanelCounts = Record<EntryState | 'doneToday', number>;
 
 /** What a topic is to an iteration, on its row (`Topic.iterate`). `row` is on the main topic's only. */
 export interface IterateMark {
   id: string;
-  role: Role;
-  /** The job the topic is for; absent on the main topic. */
+  /** `pick`: a topic jobs were picked in, one for each time. */
+  role: Role | 'pick';
+  /** The job the topic is for; absent on the main topic and on a `pick`. */
   job?: number;
   /** Where that job stands once nobody works on it: on the shelf, or `over`. Absent while it is under way. */
   state?: ShelfState | 'over';
@@ -905,6 +927,27 @@ export interface IteratePanelItem {
   steps?: BriefStep[];
 }
 
+/** One thing on the list that is not over, short: `IteratePanel.entry` has all of it. */
+export interface IteratePanelEntry {
+  n: number;
+  title: string;
+  state: EntryState;
+  source: EntrySource;
+  at: number;
+  /** Cut to 200 characters. */
+  words?: string;
+  touches?: string[];
+  /** Of a queued one only. */
+  wait?: EntryWait;
+  /** Whether the person can cross it off: not one that is being done or waits for them, which have buttons of their own. */
+  crossable: boolean;
+  picked?: Tally;
+  steps?: BriefStep[];
+  sentBack?: number;
+  /** Of one that waits for the person, or is on its way in. */
+  item?: IteratePanelItem;
+}
+
 export interface IteratePanelDetail {
   row: IteratePanelRow;
   direction: { text: string; version: number; at: number; by: 'person' | 'main' };
@@ -913,6 +956,8 @@ export interface IteratePanelDetail {
   /** `now` is who the role would go to at this moment; `problem` why nobody. */
   roles: Record<Role, { choice: RoleChoice; now?: RoleDefault; problem?: string }>;
   shelf: IteratePanelItem[];
+  /** All that is not over, in the order the person sees it. */
+  entries: IteratePanelEntry[];
   asks: IterateAsk[];
   recent: IterateRecord[];
   /** Absent until a turn was counted, for one from before that was done. */
@@ -955,6 +1000,12 @@ export type IteratePanelOp =
   /** `version` is the one the person edited; a newer one is a conflict. */
   | { op: 'direction'; text: string; version: number }
   | { op: 'dismiss'; ask: number; agree: boolean }
+  /** One sentence is enough. */
+  | { op: 'add'; text: string }
+  /** To right before another, `null` for the end. One that is off the list by then is a conflict. */
+  | { op: 'move'; item: number; before: number | null }
+  /** One that was begun meanwhile is a conflict. */
+  | { op: 'cross'; item: number; reason?: string }
   /** `waiting` lists the unaccepted jobs the person was shown; any other list is a conflict. */
   | { op: 'delete'; waiting: number[] };
 
@@ -974,8 +1025,13 @@ export interface IteratePanel {
   op(id: string, op: IteratePanelOp): Promise<IteratePanelResult | { ok: true; deleted: true; left?: string }>;
   /** The one file a page may write here, at a place the daemon names; `expect` as the file window's (security invariant 9). */
   writePage(id: string, text: string, expect: FilesPanelExpect): Promise<IteratePanelPageResult>;
-  /** Older records than `before` (a record's key), newest first, without what was asked and why each step went wrong. */
-  records(id: string, before?: string): { records: IterateRecord[]; more: boolean };
+  /** One thing on the list, whole. */
+  entry(id: string, n: number): IterateEntry | undefined;
+  /**
+   * Older records than `before` (a record's key), newest first, without what was asked and why each step
+   * went wrong. `q`: only those that mention it, in either of these too.
+   */
+  records(id: string, before?: string, q?: string): { records: IterateRecord[]; more: boolean };
   /** One of them whole. */
   record(id: string, key: string): IterateRecord | undefined;
   /** Where on the gateway an evidence file is; `file` as an `EvidenceFile` names it. */

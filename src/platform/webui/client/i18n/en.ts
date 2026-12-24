@@ -439,7 +439,6 @@ export const en = {
   'iter.state.blocked': 'Did not get into {branch}',
   'iter.state.rework': 'Being redone, newer code got in its way',
   'iter.state.over': 'Over',
-  'iter.out.waiting': 'Waiting for you',
   'iter.out.landed': 'In {branch}',
   'iter.out.refused': 'You declined it',
   'iter.out.rejected': 'Failed the check',
@@ -447,7 +446,8 @@ export const en = {
   'iter.out.skipped': 'You dropped it',
   'iter.out.conflict': 'Clashed with newer code',
   'iter.out.trouble': 'Broke down',
-  'iter.out.none': 'Found nothing',
+  'iter.out.unneeded': 'Not needed',
+  'iter.out.declined': 'Ruled out',
   'iter.seeResult': 'See the result',
   'iter.sayToMain': 'Goes to the main agent',
   'iter.askTitle': 'For you to decide',
@@ -533,9 +533,6 @@ export const en = {
 
   // Files panel
   'files.title': 'Files',
-  'files.favTitle': 'Bookmarks',
-  'files.favEmpty': 'Right-click a file or folder to bookmark it.',
-  'files.favEmptyTouch': 'Press and hold a file or folder to bookmark it.',
   'files.favStarredTitle': 'Files and folders',
   'files.favStarredEmpty': 'Files and folders bookmarked in the Files view show here.',
   'files.favOpen': 'Open',

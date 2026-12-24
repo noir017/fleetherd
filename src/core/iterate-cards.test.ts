@@ -126,6 +126,15 @@ describe('a job\'s card', () => {
     expect(last(late).at(-1)).toBe('- **已进 main**');
   });
 
+  it.each([
+    ['unneeded', '- 不用改：现在就是这样', '- Nothing had to be changed: 现在就是这样'],
+    ['declined', '- 不做：现在就是这样', '- Not to be done: 现在就是这样'],
+  ] as const)('says of one that is %s why', (outcome, zh, en) => {
+    const job = new Job();
+    job.it = { ...job.it, over: [{ n: 9, title: 't', outcome, note: '现在就是这样。', at: job.now, topics: {}, steps: [] }] };
+    expect([job.card(9).split('\n').at(-1), job.card(9, 'en').split('\n').at(-1)]).toEqual([zh, en]);
+  });
+
   it('takes no title apart, and drops the cards of jobs long over', () => {
     const job = new Job();
     for (let n = 2; n <= 14; n++) {

@@ -40,6 +40,8 @@ export function iterateHere(topic: IterateTopicLike | null | undefined, topics: 
   const mark = topic?.iterate;
   if (!row || !mark) return undefined;
   const { job: n, state } = mark;
+  // Where jobs are picked it is about that, whatever else goes on.
+  if (mark.role === 'pick' && !state) return { row: { ...row, name: topic.title || row.name, phase: 'choose', item: undefined, wait: undefined } };
   if (state === undefined && (n === undefined || n === row.item?.n)) return { row };
   // Its worker's topic is named after the job, its reviewer's only after the number. A job with no
   // state is taken to wait: besides the one under way, only those that do are kept in the list.
@@ -74,9 +76,10 @@ function iterateElapsed(ms: number): string {
   return tr('iter.hours', { h: Math.floor(m / 60), m: m % 60 });
 }
 
-/** How long the job in hand has taken, but beside a time that is waited for, where it would read as part of that. */
+/** How long the job in hand, or the picking of one, has taken, but beside a time that is waited for, where it would read as part of that. */
 export function iterateFor(row: IteratePanelRow, now: number): string {
-  return row.status === 'running' && row.item && row.wait?.until === undefined ? iterateElapsed(now - row.item.since) : '';
+  const at = row.item ?? row.pick;
+  return row.status === 'running' && at && row.wait?.until === undefined ? iterateElapsed(now - at.since) : '';
 }
 
 export function iterateRole(role: Role | undefined): string {

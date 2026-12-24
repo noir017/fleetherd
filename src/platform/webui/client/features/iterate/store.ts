@@ -7,6 +7,7 @@ import type {
   IteratePanelNew,
   IteratePanelOp,
   IteratePanelRow,
+  IterateEntry,
 } from '../../../../workbench.js';
 import type { FilesPanelExpect } from '../../../../workbench.js';
 import { Emitter, type Event } from '../../base/event.js';
@@ -14,7 +15,7 @@ import type { Disposable } from '../../base/lifecycle.js';
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import { type AgentModelChoices, AgentModels, failureText } from '../../services/agent-models.js';
-import type { DetailResult, Done, IterateFormResponse, IterateListResponse, IterateRecordResponse, IterateRecordsResponse, PageResult } from './types.js';
+import type { DetailResult, Done, IterateEntryResponse, IterateFormResponse, IterateListResponse, IterateRecordResponse, IterateRecordsResponse, PageResult } from './types.js';
 
 export interface IterateListState {
   readonly enabled: boolean;
@@ -86,8 +87,8 @@ export class IterateStore implements Disposable {
     return this._ask(() => this._ctx.api.get<IterateFormResponse>('/api/iterate/form'));
   }
 
-  records(id: string, before?: string): Promise<Done<{ records: IterateRecord[]; more: boolean }>> {
-    const from = before === undefined ? '' : `&before=${encodeURIComponent(before)}`;
+  records(id: string, before?: string, q?: string): Promise<Done<{ records: IterateRecord[]; more: boolean }>> {
+    const from = (before === undefined ? '' : `&before=${encodeURIComponent(before)}`) + (q ? `&q=${encodeURIComponent(q)}` : '');
     return this._ask(async () => ({
       ok: true,
       ...(await this._ctx.api.get<IterateRecordsResponse>(`/api/iterate/records?id=${encodeURIComponent(id)}${from}`)),
@@ -97,6 +98,11 @@ export class IterateStore implements Disposable {
   /** One of them whole. */
   record(id: string, key: string): Promise<Done<{ record: IterateRecord }>> {
     return this._ask(() => this._ctx.api.get<IterateRecordResponse>(`/api/iterate/record?id=${encodeURIComponent(id)}&key=${encodeURIComponent(key)}`));
+  }
+
+  /** One thing on the list whole. */
+  entry(id: string, n: number): Promise<Done<{ entry: IterateEntry }>> {
+    return this._ask(() => this._ctx.api.get<IterateEntryResponse>(`/api/iterate/entry?id=${encodeURIComponent(id)}&n=${n}`));
   }
 
   create(input: IteratePanelNew): Promise<DetailResult> {

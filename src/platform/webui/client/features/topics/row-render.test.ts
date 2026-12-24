@@ -189,7 +189,7 @@ describe('topics/row-render', () => {
       id: 'abc123', name: 'sample-app', status: 'running', topics: {}, round: 3, phase: 'check',
       project: { dir: '/home/me/projects/sample-app', branch: 'main' },
       wait: { why: 'turn', role: 'reviewer' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 3, asks: [],
-    } as IteratePanelRow;
+    } as unknown as IteratePanelRow;
     const dir = { name: 'main', path: '/home/me/.copies/main' };
     const second = (role: 'main' | 'worker' | 'reviewer', change: Partial<IteratePanelRow> = {}, line?: string, stage?: Topic['stage']): string => {
       const main = makeTopic({ id: 'm', dir, ...(line ? { line } : {}), ...(stage ? { stage } : {}), iterate: { id: 'abc123', role: 'main', row: { ...row, ...change } } });
@@ -218,7 +218,7 @@ describe('topics/row-render', () => {
       id: 'abc123', name: 'sample-app', status: 'running', topics: {}, round: 3, phase: 'check',
       project: { dir: '/home/me/projects/sample-app', branch: 'main' },
       wait: { why: 'turn', role: 'reviewer' }, item: { n: 9, title: 'x', sentBack: 0, since: now }, waiting: 3, asks: [],
-    } as IteratePanelRow;
+    } as unknown as IteratePanelRow;
     const main = makeTopic({ id: 'm', iterate: { id: 'abc123', role: 'main', row } });
     const second = (iterate: Partial<NonNullable<Topic['iterate']>>, agent = true): string | undefined => {
       const t = makeTopic({ id: 'o', parent: 'm', title: 'Job', ...(agent ? { agent: { id: 'cc', harness: 'claude' } } : {}), iterate: { id: 'abc123', role: 'worker', ...iterate } });
@@ -239,6 +239,9 @@ describe('topics/row-render', () => {
     expect(second({ job: 8, state: 'waiting', role: 'reviewer' })).toBeUndefined();
     // The two topics every job had before, once the last of them is through.
     expect(second({ state: 'over' })).toBe('Over');
+    // One for picking, while that goes on beside the job in hand and after.
+    expect(second({ role: 'pick' })).toBe('Picking a job');
+    expect(second({ role: 'pick', state: 'over' })).toBe('Over');
   });
 
   it('renders mobile swipe actions in Star | Stop | More order without Delete, disabling Stop when no live process exists', () => {

@@ -51,7 +51,7 @@ const StepSchema = z
     spent: TallySchema.optional(),
   })
   .strict();
-const OutcomeSchema = z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'none']);
+const OutcomeSchema = z.enum(['waiting', 'landed', 'refused', 'rejected', 'empty', 'skipped', 'conflict', 'trouble', 'unneeded', 'declined', 'none']);
 
 const ItemSchema = z
   .object({
@@ -156,6 +156,7 @@ const IterationSchema = z
         cardAt: z.string(),
         checks: z.array(z.string().min(1)),
         setup: z.string().min(1).optional(),
+        rules: z.object({ work: z.string().min(1).optional(), check: z.string().min(1).optional() }).strict().optional(),
       })
       .strict(),
     status: z.enum(['draft', 'running', 'paused', 'ended']),

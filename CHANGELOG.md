@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An iteration's page is one list now: what needs you, what is being done, what comes next and what is done.** It had
+  five pages, and to follow one job you went from Results to Status to Records. **Jobs** has all of it from top to
+  bottom, under a line with where it stands, how many were done today and what it used. You can add a job in one sentence,
+  drag what is lined up into another order (with the keys too; on a phone there are **Earlier** and **Later**), cross one
+  off with a reason, and search all that is done. Every row opens on all there is of that job. What you have open, typed or
+  half dragged stays as it is while the iteration goes on, and two windows can work on the list at once. **Direction** has
+  what was the status page below it, as **A few judgements**, with room for 1,500 characters. Links and layouts from
+  before open the right place.
+
+### Added
+
+- **What every job has to keep to, and what every check has to do**, are two boxes in an iteration's settings.
+- **Settings saved in two windows do not go over each other.** The second to save is told that they were changed, and
+  either takes them as they are or changes only what it had changed.
+
 ## [3.115.0] - 2026-12-24
 
 ### Added

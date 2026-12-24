@@ -441,7 +441,6 @@ export const zhCN = {
   'iter.state.blocked': '没能合进 {branch}',
   'iter.state.rework': '和新代码撞了，正在重做',
   'iter.state.over': '已经结束',
-  'iter.out.waiting': '等你收',
   'iter.out.landed': '已进 {branch}',
   'iter.out.refused': '你没收',
   'iter.out.rejected': '检查没过',
@@ -449,7 +448,8 @@ export const zhCN = {
   'iter.out.skipped': '你叫停的',
   'iter.out.conflict': '和新代码撞了',
   'iter.out.trouble': '中途出错',
-  'iter.out.none': '没找到活',
+  'iter.out.unneeded': '不用改',
+  'iter.out.declined': '不做',
   'iter.seeResult': '看成果',
   'iter.sayToMain': '说的话会转给主 agent',
   'iter.askTitle': '等你定',
@@ -535,9 +535,6 @@ export const zhCN = {
 
   // Files panel
   'files.title': '文件',
-  'files.favTitle': '收藏',
-  'files.favEmpty': '右键文件或目录就能收藏。',
-  'files.favEmptyTouch': '长按文件或目录就能收藏。',
   'files.favStarredTitle': '文件和目录',
   'files.favStarredEmpty': '在文件页收藏的文件和目录会列在这里。',
   'files.favOpen': '打开',

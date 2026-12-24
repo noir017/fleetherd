@@ -142,6 +142,13 @@ export interface IterateSettings {
   checks: string[];
   /** Run each time a copy is put at a commit. Only a person writes it. */
   setup?: string;
+  /** What every job, and every check, has to keep to. Only a person writes these. */
+  rules?: IterateRules;
+}
+
+export interface IterateRules {
+  work?: string;
+  check?: string;
 }
 
 export const DEFAULT_ITERATE_SETTINGS: IterateSettings = { merge: 'docs', quotaFloor: 30, cardAt: '09:00', checks: [] };
@@ -245,6 +252,10 @@ export type Outcome =
   | 'skipped'
   | 'conflict'
   | 'trouble'
+  /** Its worker found nothing to change. */
+  | 'unneeded'
+  /** Never begun: ruled out while picking, or crossed off the list. */
+  | 'declined'
   | 'none';
 
 /** The topics a job was done and checked in, by topic id. One stays in here after it was taken off the list: its conversation is in the history. */

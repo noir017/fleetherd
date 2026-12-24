@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import { newIteration, reduce, type IterateEvent, type IterateRecord, type Iteration } from '../core/iterate.js';
+import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
+import { buildIteratePanel } from './iterate-panel.js';
+import type { IterateService } from './iterate-service.js';
+import { IterateStore } from './iterate-store.js';
+
+const tmp = useTempDirs('fleetherd-iterate-panel-');
+const DAY = 86_400_000;
+const NOW = Date.UTC(2026, 11, 24, 12);
+
+const PASSED: IterateEvent[] = [
+  { type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'c1', files: ['a.ts'] },
+  { type: 'sent', gen: 5 },
+  { type: 'handIn', hand: { kind: 'verdict', verdict: 'pass', reason: 'Seen.' }, evidence: [{ file: '1/1/a.txt', name: 'a.txt', size: 1 }] },
+  { type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'c1' },
+  { type: 'merged', n: 1, gen: 6, result: { kind: 'ready' } },
+];
+
+/** The panel over a real store, with no loop behind it: what is asked of the state is carried out, and nothing else happens. */
+function rig(events: IterateEvent[] = []) {
+  const store = new IterateStore(tmp());
+  let it: Iteration = newIteration({ id: 'abc123', name: 'app', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/h', platform: 'web', direction: 'Better.' }, NOW);
+  const send = (ev: IterateEvent): Iteration => {
+    const r = reduce(store.get('abc123') ?? it, ev, NOW);
+    store.save(r.it, r.records);
+    return (it = r.it);
+  };
+  const started: IterateEvent[] = [
+    { type: 'opened', topics: { main: { channel: 'main', thread: 't1' } } },
+    { type: 'start' },
+    { type: 'sent', gen: 2 },
+    { type: 'handIn', hand: { kind: 'next', what: 'Say why', evidence: 'e', done: 'd', verify: 'v' } },
+    { type: 'ended', role: 'main', end: { kind: 'done' } },
+    { type: 'prepared', gen: 3, base: 'b1' },
+    { type: 'opened', topics: { worker: { channel: 'main', thread: 't2' } }, n: 1 },
+    { type: 'sent', gen: 4 },
+  ];
+  for (const ev of [...started, ...events]) send(ev);
+  const service = {
+    deps: { store, config: { language: 'en' }, platforms: new Map(), tz: 'UTC', clock: { now: () => NOW } },
+    get: (id: string) => store.get(id),
+    stepNow: () => ({ do: 'wait', why: 'turn', role: 'worker' }),
+    resolve: () => ({ ok: true, value: { agent: 'cc' } }),
+    offline: () => true,
+    dispatch: (_id: string, ev: IterateEvent) => send(ev),
+    poke: () => undefined,
+  } as unknown as IterateService;
+  return { store, send, panel: buildIteratePanel(service, 'web') };
+}
+
+describe('the list as the page is told it', () => {
+  it('has the job in hand as the one line there is, and as an entry', async () => {
+    const { panel } = rig();
+    expect(panel.list().rows[0]).toMatchObject({
+      lines: [{ n: 1, title: 'Say why', phase: 'work', since: NOW, sentBack: 0, wait: { why: 'turn', role: 'worker' }, topics: { worker: 't2' } }],
+      counts: { candidate: 0, rough: 0, queued: 0, doing: 1, waiting: 0, doneToday: 0 },
+    });
+    expect((await panel.detail('abc123'))!.entries).toMatchObject([{ n: 1, state: 'doing', source: 'main', at: NOW, crossable: false, steps: [{ what: 'work' }] }]);
+    expect(panel.entry('abc123', 1)).toMatchObject({ n: 1, state: 'doing', what: 'Say why', verify: 'v' });
+    expect([panel.entry('abc123', 2), panel.entry('zzzzzz', 1)]).toEqual([undefined, undefined]);
+  });
+
+  it('has one that waits with what the person decides by, and nobody at work but who picks the next', async () => {
+    const { panel } = rig(PASSED);
+    const row = panel.list().rows[0]!;
+    expect(row.counts).toMatchObject({ doing: 0, waiting: 1, doneToday: 1 });
+    const { entries, shelf } = (await panel.detail('abc123'))!;
+    expect(entries).toMatchObject([{ n: 1, state: 'waiting', crossable: false, item: shelf[0]! }]);
+    expect(row.lines).toEqual([]);
+  });
+
+  it('counts what was done today where the schedules run, and not what came to nothing', () => {
+    const { panel, store } = rig();
+    const rec = (key: string, at: number, outcome: IterateRecord['outcome']): IterateRecord => ({ key, at, outcome, title: 't' });
+    store.save(store.get('abc123')!, [rec('2', NOW - DAY, 'landed'), rec('3', NOW - 1, 'landed'), rec('4', NOW - 1, 'waiting'), rec('5', NOW - 1, 'rejected'), rec('r6', NOW, 'none')]);
+    expect(panel.list().rows[0]!.counts.doneToday).toBe(2);
+  });
+
+  it('says of what cannot be done yet that it cannot, and changes nothing', async () => {
+    const { panel, store } = rig();
+    const was = store.get('abc123');
+    for (const op of [{ op: 'add', text: 'x' }, { op: 'move', item: 1, before: null }, { op: 'cross', item: 1 }] as const) {
+      expect(await panel.op('abc123', op)).toEqual({ ok: false, error: 'this cannot be used yet' });
+    }
+    expect(store.get('abc123')).toBe(was);
+  });
+
+  it('finds records by their title, what was asked and every reason, in whatever case, and turns their pages', () => {
+    const { panel, store } = rig();
+    const many = Array.from({ length: 60 }, (_, i): IterateRecord => ({ key: String(i + 2), at: NOW, outcome: 'landed', title: `Faster EXPORT ${i}` }));
+    store.save(store.get('abc123')!, [
+      ...many,
+      { key: '90', at: NOW, outcome: 'rejected', title: 'a', steps: [{ what: 'check', at: 1, end: 2, bad: 'drop', why: 'Only the Totals are off.' }] },
+      { key: '91', at: NOW, outcome: 'landed', title: 'b', asked: { what: 'w', evidence: 'e', done: 'the totals add up', verify: 'v' } },
+      { key: '92', at: NOW, outcome: 'refused', title: 'c', note: 'TOTALS, not sums' },
+    ]);
+    expect(panel.records('abc123', undefined, 'totals').records.map((r) => r.key)).toEqual(['92', '91', '90']);
+    const first = panel.records('abc123', undefined, 'export');
+    expect([first.records.length, first.more]).toEqual([50, true]);
+    const rest = panel.records('abc123', first.records.at(-1)!.key, 'export');
+    expect([rest.records.length, rest.more]).toEqual([10, false]);
+    expect(panel.records('abc123', undefined, 'nowhere')).toEqual({ records: [], more: false });
+  });
+});
+
+describe('what every job and every check has to keep to', () => {
+  it('is kept without what is blank, survives a restart, and goes when it is emptied', async () => {
+    const { panel, store } = rig();
+    await panel.edit('abc123', { settings: { rules: { work: ' Run the tests.\n', check: '  ' } } });
+    expect(store.get('abc123')!.settings).toMatchObject({ merge: 'docs', rules: { work: 'Run the tests.' } });
+    await panel.edit('abc123', { settings: { quotaFloor: 10 } });
+    expect(store.get('abc123')!.settings.rules).toEqual({ work: 'Run the tests.' });
+    await panel.edit('abc123', { settings: { rules: { work: '', check: '' } } });
+    expect(store.get('abc123')!.settings.rules).toBeUndefined();
+  });
+});

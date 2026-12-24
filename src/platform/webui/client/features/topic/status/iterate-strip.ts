@@ -12,7 +12,7 @@ export const ITERATE_TICK_MS = 15_000;
 /** What the strip asks of the page: `iterate.open`, `iterate.op` and `iterate.menu` (features/iterate/plugin.ts). */
 export interface IterateStripActions {
   /** `job`: the one to show there. */
-  open(id: string, tab?: 'direction' | 'results', job?: number): void;
+  open(id: string, tab?: 'direction' | 'list', job?: number): void;
   op(id: string, op: IterateButton): void;
   menu(id: string, anchor: HTMLElement): void;
   goTopic(id: string): void;
@@ -63,12 +63,12 @@ export function iterateStripHtml(here: IterateHere, topicId: string, now: number
     `<button type="button" class="it-btn${cls}" data-it="${act}" title="${text(label)}" aria-label="${text(label)}">${glyph}</button>`;
   const stopped = row.status === 'paused' || row.status === 'ended';
   const acts = main
-    ? (waiting ? word('results', waiting, 'it-wait') : '') +
+    ? (waiting ? word('list', waiting, 'it-wait') : '') +
       (row.status === 'draft' ? word('direction', tr('iter.readDirection')) : '') +
       (stopped ? word('resume', tr(row.status === 'ended' ? 'iter.restart' : 'iter.resume')) : '') +
       // One of the two: a phone has no room for both, and the menu has the other.
       (iterateCanGo(row) ? word('go', tr('iter.go')) : running ? mark('pause', tr('iter.pause'), icon('pause')) : '')
-    : (done && done.state !== 'over' ? word('results', tr('iter.seeResult'), 'it-wait') : '') + word('main', tr('iter.toMain'));
+    : (done && done.state !== 'over' ? word('list', tr('iter.seeResult'), 'it-wait') : '') + word('main', tr('iter.toMain'));
   return (
     `<button type="button" class="it-main" data-it="open" title="${text(tr('iter.open'))}">${icon('iterate', 'it-ic')}` +
     `<span class="it-text"><span class="it-job">${what}</span><span class="it-state">${text(state.text)}${since}</span></span></button>` +
@@ -135,8 +135,7 @@ export function createIterateStrip(deps: IterateStripDeps): IterateStrip {
     if (!here) return;
     const { row: r, done } = here;
     if (what === 'open') actions.open(r.id);
-    else if (what === 'results' && done) actions.open(r.id, what, done.n);
-    else if (what === 'direction' || what === 'results') actions.open(r.id, what);
+    else if (what === 'direction' || what === 'list') actions.open(r.id, what, done?.n);
     else if (what === 'pause' || what === 'resume' || what === 'go') actions.op(r.id, what);
     else if (what === 'main' && r.topics.main) actions.goTopic(r.topics.main);
     else if (what === 'menu') actions.menu(r.id, btn);

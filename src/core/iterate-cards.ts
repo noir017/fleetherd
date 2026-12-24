@@ -60,6 +60,8 @@ function ending(o: OverJob): Line {
     case 'empty':
     case 'conflict':
     case 'trouble':
+    case 'unneeded':
+    case 'declined':
       return [`job.was.${o.outcome}`, o.note];
     case 'skipped':
       return o.note ? ['job.was.skippedWhy', o.note] : ['job.was.skipped'];

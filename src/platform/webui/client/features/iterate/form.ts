@@ -21,6 +21,8 @@ export interface IterateFormValues {
   readonly cardAt: string;
   readonly checks: string;
   readonly setup: string;
+  readonly workRule: string;
+  readonly checkRule: string;
 }
 
 // Types only from core/iterate.ts: its values would bring the config, and node's modules, into the page.
@@ -31,13 +33,15 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const roleValues = (choice: RoleChoice): IterateFormValues['roles'][Role] =>
   choice.follow ? { agent: '', model: '', effort: '' } : { agent: choice.agent, model: choice.model ?? '', effort: choice.effort ?? '' };
 
-const settingValues = (s: IterateSettings): Pick<IterateFormValues, 'merge' | 'paths' | 'quotaFloor' | 'cardAt' | 'checks' | 'setup'> => ({
+const settingValues = (s: IterateSettings): Pick<IterateFormValues, 'merge' | 'paths' | 'quotaFloor' | 'cardAt' | 'checks' | 'setup' | 'workRule' | 'checkRule'> => ({
   merge: s.merge,
   paths: (s.paths ?? []).join('\n'),
   quotaFloor: String(s.quotaFloor),
   cardAt: s.cardAt,
   checks: s.checks.join('\n'),
   setup: s.setup ?? '',
+  workRule: s.rules?.work ?? '',
+  checkRule: s.rules?.check ?? '',
 });
 
 /** A new iteration's form, on the machine the main agent's default runs on. */
@@ -102,6 +106,11 @@ function rolesOf(v: IterateFormValues): Record<Role, RoleChoice> {
 
 const linesOf = (text: string): string[] => text.split('\n').map((l) => l.trim()).filter(Boolean);
 
+function rulesOf({ workRule, checkRule }: IterateFormValues): NonNullable<IterateSettings['rules']> {
+  const [work, check] = [workRule.trim(), checkRule.trim()];
+  return { ...(work ? { work } : {}), ...(check ? { check } : {}) };
+}
+
 function settingsOf(v: IterateFormValues): IterateSettings {
   return {
     merge: v.merge,
@@ -110,7 +119,24 @@ function settingsOf(v: IterateFormValues): IterateSettings {
     cardAt: v.cardAt || '09:00',
     checks: linesOf(v.checks),
     setup: v.setup.trim(),
+    rules: rulesOf(v),
   };
+}
+
+/** What the settings page holds of these: a direction is a page of its own, and a project stays where it is. */
+const ON_SETTINGS = ['name', 'merge', 'paths', 'quotaFloor', 'cardAt', 'checks', 'setup', 'workRule', 'checkRule'] as const satisfies ReadonlyArray<keyof IterateFormValues>;
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+export function sameSettings(a: IterateFormValues, b: IterateFormValues): boolean {
+  return ON_SETTINGS.every((k) => a[k] === b[k]) && same(a.roles, b.roles);
+}
+
+/** `theirs` with what is `mine` that is not as it was `read`. */
+export function mergedSettings(theirs: IterateFormValues, mine: IterateFormValues, read: IterateFormValues): IterateFormValues {
+  const changed = Object.fromEntries(ON_SETTINGS.filter((k) => mine[k] !== read[k]).map((k) => [k, mine[k]]));
+  const role = (r: Role): IterateFormValues['roles'][Role] => (same(mine.roles[r], read.roles[r]) ? theirs : mine).roles[r];
+  return { ...theirs, ...changed, roles: { main: role('main'), worker: role('worker'), reviewer: role('reviewer') } };
 }
 
 /** What is wrong with the form, if anything is, in one sentence. */
@@ -125,14 +151,14 @@ export function formProblem(form: IteratePanelForm, v: IterateFormValues): strin
 }
 
 export function newRequest(v: IterateFormValues): IteratePanelNew {
-  const { setup, paths, ...settings } = settingsOf(v);
+  const { setup, paths, rules, ...settings } = settingsOf(v);
   return {
     dir: v.dir.trim(),
     ...(v.host ? { host: v.host } : {}),
     ...(v.name.trim() ? { name: v.name.trim() } : {}),
     ...(v.direction.trim() ? { direction: v.direction.trim() } : {}),
     roles: rolesOf(v),
-    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}) },
+    settings: { ...settings, ...(paths?.length ? { paths } : {}), ...(setup ? { setup } : {}), ...(rules?.work || rules?.check ? { rules } : {}) },
   };
 }
 
@@ -328,6 +354,22 @@ function pathsField(view: IterateFormView): TemplateResult {
     <div class="tp-hint">${tr('iterate.pathsHint')}</div>`;
 }
 
+function ruleField(view: IterateFormView, key: 'workRule' | 'checkRule', label: MessageKey, hint: MessageKey): TemplateResult {
+  const id = fieldId(view.id, key);
+  return html`<div class="fh-fld">
+    <label class="fh-fld-label" for=${id}>${tr(label)}</label>
+    <textarea
+      id=${id}
+      class="it-field"
+      rows="4"
+      maxlength="4000"
+      .value=${view.values[key]}
+      @input=${(ev: Event) => view.patch({ [key]: valueOf(ev) })}
+    ></textarea>
+    <div class="tp-hint">${tr(hint)}</div>
+  </div>`;
+}
+
 export function settingFields(view: IterateFormView): TemplateResult {
   const { values, patch } = view;
   const id = (name: string): string => fieldId(view.id, name);
@@ -370,6 +412,7 @@ export function settingFields(view: IterateFormView): TemplateResult {
       />
       <div class="tp-hint">${tr('iterate.setupHint')}</div>
     </div>
+    ${ruleField(view, 'workRule', 'iterate.ruleWork', 'iterate.ruleWorkHint')}${ruleField(view, 'checkRule', 'iterate.ruleCheck', 'iterate.ruleCheckHint')}
     <div class="fh-fld it-pair">
       <div>
         <label class="fh-fld-label" for=${id('card')}>${tr('iterate.cardAt')}</label>
