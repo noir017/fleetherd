@@ -1507,8 +1507,8 @@ prompt or command as escaped text, never markdown, so what is shown is what the 
 ## Iterations
 
 An iteration (`core/iterate.ts`, `daemon/iterate-panel.ts`) picks, does and checks one job after
-another: a main topic, and under it one for each job, with the job's check under that. The page talks
-to the daemon's `IteratePanel` (`platform/workbench.ts`) and knows nothing of how a round goes: it is
+another: a main topic, and under it one for each job, with the job's check under that, and one jobs are picked in. The page talks
+to the daemon's `IteratePanel` (`platform/workbench.ts`) and knows nothing of how that goes: it is
 sent codes and times, and `features/iterate/words.ts` alone turns those into words, for the topic row,
 the strip, the list and the page alike.
 

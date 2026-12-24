@@ -2,9 +2,9 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { Role } from '../core/iterate.js';
+import type { Desk } from '../core/iterate.js';
 import type { ConversationId } from '../types.js';
-import { CODE, DOCS, gate, git, JOB, LONG, useWorlds, willing, World } from './iterate-world.test-helpers.js';
+import { CODE, DOCS, gate, git, JOB, LONG, useWorlds, World } from './iterate-world.test-helpers.js';
 import { snapshotDirOf } from './turn-changes.js';
 
 /** The loop from end to end: the person in its topics and on its page, and what an agent may not do. */
@@ -12,28 +12,6 @@ import { snapshotDirOf } from './turn-changes.js';
 useWorlds();
 
 describe('the person in its topics', () => {
-  it('talks the main agent into a job while it rests, across a restart even', async () => {
-    const w = await World.started(DOCS);
-    w.acts.main = async () => {
-      w.page(`p${w.sent.length}\n`);
-      if (w.flat.phase === 'choose') await w.handIn('main', ['none'], 'looked everywhere');
-    };
-    await w.until(() => w.flat.phase === 'rest', 'a rest');
-    const held = gate();
-    w.says('main', 'say what the app is', async () => {
-      await w.handIn('main', ['next'], JOB);
-      await held.wait;
-    });
-    await w.until(() => w.it.round.result !== undefined, 'the job handed in');
-    expect(w.flat.phase).toBe('rest');
-    w.boot();
-    held.open();
-    await w.until(() => w.flat.item !== undefined, 'the job taken up');
-    expect(w.it.words.at(-1)?.text).toBe('say what the app is');
-    willing(w, DOCS);
-    await w.until(() => w.landed(1), 'the job in');
-  }, LONG);
-
   it('has the main agent\'s answer to read, beside a job, across a restart, and once it is over', async () => {
     const w = await World.started(CODE);
     const held = gate();
@@ -58,7 +36,7 @@ describe('the person in its topics', () => {
     held.open();
   }, LONG);
 
-  it('is not cut off by the round\'s own message, and is read before it', async () => {
+  it('is not cut off when jobs begin to be picked, and is read before that', async () => {
     const w = await World.started(DOCS);
     const talk = gate();
     const seen: string[] = [];
@@ -66,16 +44,18 @@ describe('the person in its topics', () => {
     w.command = undefined;
     const showing = vi.spyOn(w.service, 'copiesOf');
     await w.until(() => showing.mock.calls.length > 0, 'the opening being prepared');
+    w.stopped.length = 0;
     w.says('main', 'start with the README', async () => {
       await talk.wait;
-      seen.push(`${w.to('main').length} sent`);
+      seen.push(`${w.to('pick').length} sent`);
     });
     await new Promise((r) => setTimeout(r, 300));
-    expect(w.to('main')).toHaveLength(0);
+    expect(w.to('pick')).toHaveLength(0);
     talk.open();
-    await w.until(() => w.to('main').length > 0, 'the opening');
+    await w.until(() => w.to('pick').length > 0, 'the opening');
     expect(seen).toEqual(['0 sent']);
-    expect(w.to('main')[0]!.text).toContain('start with the README');
+    expect(w.to('pick')[0]!.text).toContain('start with the README');
+    expect(w.stopped).toEqual([]);
   }, LONG);
 
   it('clears the worker\'s conversation: it is told the whole job again', async () => {
@@ -108,35 +88,58 @@ describe('the person in its topics', () => {
     expect(w.to('worker')[2]!.text).toContain('the title is missing');
   }, LONG);
 
-  it('clears the main agent\'s: the round is opened again, or it is told what is under way', async () => {
+  it('clears the main agent\'s, which is told what there is to know and that nothing is asked of it; clears the picking\'s, which is asked again', async () => {
     const w = await World.started(DOCS);
-    let none = true;
-    const act = w.acts.main;
-    w.acts.main = (t, n) => (none ? undefined : act(t, n));
-    await w.until(() => w.flat.turn?.role === 'main' && w.flat.turn.sent && w.running.size === 0, 'the opening');
-    w.clears('main');
-    none = false;
     const held = gate();
-    w.acts.worker = async () => {
-      await held.wait;
-      w.commit(w.copy('work'), DOCS(1), 'job 1');
-    };
-    await w.until(() => w.flat.phase === 'work' && w.flat.turn?.sent === true, 'the worker at work');
-    expect(w.to('main').map((s) => s.header)).toEqual([expect.stringContaining('round 1'), expect.stringContaining('round 1')]);
+    const { pick } = w.acts;
+    w.acts.pick = (t, n) => (n === 1 ? held.wait : pick(t, n));
+    await w.until(() => w.it.pick?.turn?.sent === true, 'the picking');
     w.clears('main');
-    await w.until(() => w.to('main').length === 3, 'the main agent told');
-    expect(w.to('main')[2]!.text).toContain('is under way');
+    await w.until(() => w.to('main').length === 1, 'the main agent told');
+    expect(w.to('main')[0]!.text).toMatch(/Nobody asks anything of you now/);
+    expect(w.it.pick?.turn?.sent).toBe(true);
+    w.stops.get(w.key('pick'))!();
+    w.clears('pick');
     held.open();
     await w.until(() => w.landed(1), 'the job in');
+    expect(w.to('pick')[1]!).toMatchObject({ header: '**Iteration · picking, round 1**', text: expect.stringContaining('You pick the jobs') });
+    expect(w.it.pause).toBeUndefined();
   }, LONG);
 
-  it('is asked by the page for a clearing, which has the status page written first; so does a long conversation', async () => {
+  it('is asked by the page for a clearing, which has the page written first; so does a long conversation', async () => {
     const w = await World.started(DOCS);
+    await w.until(() => w.landed(1), 'the job in');
     w.context = { used: 70, size: 100 };
+    w.says('main', 'how is it going?');
     await w.until(() => w.to('main').some((s) => s.header.includes('status page')), 'the page asked for');
     w.context = { used: 10, size: 100 };
-    await w.until(() => w.landed(1), 'the job in');
-    expect(w.renewed.filter((r) => r.role === 'main').length).toBeGreaterThan(1);
+    await w.until(() => w.renewed.filter((r) => r.role === 'main').length === 2, 'its conversation cleared');
+    await w.op({ op: 'clear' });
+    await w.until(() => w.renewed.filter((r) => r.role === 'main').length === 3, 'and again');
+  }, LONG);
+
+  it('is heard in the topic of a picking as well, by whoever picks next when that is over', async () => {
+    const w = await World.started(CODE);
+    const [held, work] = [gate(), gate()];
+    w.acts.worker = () => work.wait;
+    const { pick } = w.acts;
+    w.acts.pick = async (t, n) => {
+      await pick(t, n);
+      if (n === 1) await held.wait;
+    };
+    await w.until(() => w.it.pick?.jobs.length === 1, 'the picking');
+    const key = w.key('pick');
+    const thread = key.split('#').at(-1)!;
+    w.open.add(thread);
+    held.open();
+    await w.until(() => w.it.pick === undefined, 'it over');
+    w.service.wroteInOver(key, { text: 'and the footer', attachments: [] });
+    await w.until(() => w.said.length === 1, 'the answer');
+    expect(w.said[0]).toMatchObject({ thread, text: expect.stringContaining('reads it the next time jobs are picked') });
+    expect(w.it.words.at(-1)).toEqual({ at: expect.any(Number), text: 'and the footer' });
+    await w.until(() => w.to('pick').length === 2, 'the next picking');
+    expect(w.to('pick')[1]!.text).toContain('- and the footer');
+    work.open();
   }, LONG);
 });
 
@@ -156,14 +159,19 @@ describe('what only the page may do', () => {
 
   it('knows its topics by their address, and since when each agent is on what it is on', async () => {
     const w = await World.started(CODE);
-    const at = (role: Role): unknown => w.service.at('web', { channel: 'main', thread: w.key(role).split('#').at(-1)! });
+    const at = (role: Desk): unknown => w.service.at('web', { channel: 'main', thread: w.key(role).split('#').at(-1)! });
     expect(w.service.at('web', { channel: 'main', thread: 'elsewhere' })).toBeUndefined();
-    await w.until(() => w.flat.phase === 'choose' && w.flat.turn?.sent === true, 'the main agent asked');
+    await w.until(() => w.it.pick?.turn?.sent === true, 'the picking asked for');
     // Nothing is wanted of the other two yet: there is no topic of theirs.
-    expect(w.topics.size).toBe(1);
+    expect(w.tree).toEqual(['Iteration · app', '  Picking, round 1']);
+    const picking = w.key('pick');
+    expect(at('pick')).toEqual({ key: picking, since: w.it.round.at });
     await w.until(() => w.flat.phase === 'work' && w.flat.turn?.sent === true, 'the worker at work');
     expect(at('worker')).toEqual({ key: w.key('worker'), since: w.flat.item!.startedAt });
-    expect(at('main')).toEqual({ key: w.key('main'), since: w.it.round.at });
+    expect(at('main')).toEqual({ key: w.key('main'), since: w.it.createdAt });
+    // Over, nothing it had arranged for itself is still its own.
+    await w.until(() => w.it.pick === undefined, 'the picking over');
+    expect(w.service.at('web', { channel: 'main', thread: picking.split('#').at(-1)! })).toEqual({ key: picking, since: Infinity });
   }, LONG);
 
   it('offers a form the agents that are not private, with what a new topic says of each, by machine', () => {
@@ -292,7 +300,7 @@ describe('what only the page may do', () => {
     expect(w.topics.size).toBe(0);
   }, LONG);
 
-  it('drops the job on hand when the person does not want it, and says so to the main agent', async () => {
+  it('drops the job on hand when the person does not want it, and says so to whoever picks next', async () => {
     const w = await World.started(CODE);
     const held = gate();
     w.acts.worker = () => held.wait;
@@ -300,9 +308,9 @@ describe('what only the page may do', () => {
     const work = w.key('worker');
     await w.op({ op: 'skip', reason: 'not this week' });
     expect(w.stopped).toContain(work);
-    await w.until(() => w.it.round.n === 2 && w.flat.turn?.sent === true, 'the next round');
+    await w.until(() => w.it.round.n === 2 && w.it.pick?.turn?.sent === true, 'the next picking');
     expect(w.it.status).toBe('running');
-    expect(w.to('main').at(-1)!.text).toContain('not this week');
+    expect(w.to('pick').at(-1)!.text).toContain('not this week');
   }, LONG);
 
   it('ends with the turns stopped and the shelf kept: what is taken later still goes in, and it can go on', async () => {
@@ -335,63 +343,43 @@ describe('what only the page may do', () => {
 });
 
 describe('a command the loop has no place for yet', () => {
-  const LATER: Array<[words: string[], text: string]> = [
-    [['next', '7'], JOB],
-    [['next'], `${JOB}\ntouches: src/a.ts`],
-    [['decline', '7'], 'mended'],
-    [['decline'], 'The queue\nit works'],
-    [['add'], 'show the length'],
-    [['move', '7', 'first'], ''],
-    [['pause'], ''],
-  ];
-
-  it('says so and changes nothing, and a wrong one is told what is wrong with it first', async () => {
+  it('says so in the main topic and changes nothing, and a wrong one is told what is wrong with it first', async () => {
     const w = await World.started(CODE);
+    const work = gate();
+    w.acts.worker = () => work.wait;
+    w.acts.pick = async () => {
+      for (const what of ['a', 'b', 'c', 'd']) await w.handIn('pick', ['next'], JOB.replace('Say what the app is', what));
+    };
+    await w.until(() => w.it.pick === undefined && w.to('worker').length === 1, 'jobs on the list');
+    const before = JSON.stringify(w.it);
     const answers: string[] = [];
-    const states: string[] = [];
-    const tried = (role: Role, words: string[], text: string): Promise<void> => w.handIn(role, words, text).then(() => void answers.push('taken'), (e: Error) => void answers.push(e.message));
-    const mine = w.acts.main;
-    w.acts.main = async (t, n) => {
-      if (w.flat.phase === 'choose') {
-        // On record that it was asked: what changes from here on is the commands' doing.
-        while (!w.flat.turn?.sent) await new Promise((r) => setTimeout(r, 1));
-        states.push(JSON.stringify(w.it));
-        for (const [words, text] of LATER) await tried('main', words, text);
-        await tried('main', ['unneeded'], 'mended');
-        await tried('main', ['move', '7', 'up'], '');
-        await w.run('main', { kind: 'iterate-jobs' }).catch((e: Error) => answers.push(e.message));
-        states.push(JSON.stringify(w.it));
-      }
-      return mine(t, n);
-    };
-    const does = w.acts.worker;
-    w.acts.worker = async (t, n) => {
-      await tried('worker', ['unneeded'], 'mended');
-      await tried('worker', ['add'], 'x');
-      await w.run('worker', { kind: 'iterate-jobs' }).catch((e: Error) => answers.push(e.message));
-      return does(t, n);
-    };
-    await w.until(() => w.flat.phase === 'check', 'the first job done');
+    const tried = (role: Desk, words: string[], text: string): Promise<void> => w.handIn(role, words, text).then(() => void answers.push('taken'), (e: Error) => void answers.push(e.message));
+    for (const [words, text] of [[['decline', '2'], 'mended'], [['decline'], 'The queue\nit works'], [['add'], 'show the length'], [['move', '2', 'first'], ''], [['pause'], '']] as const) await tried('main', [...words], text);
+    await tried('main', ['next'], JOB);
+    await tried('main', ['unneeded'], 'mended');
+    await tried('main', ['move', '7', 'up'], '');
+    await tried('main', ['decline', '1'], 'mended');
+    await tried('worker', ['add'], 'x');
+    await w.run('worker', { kind: 'iterate-jobs' }).catch((e: Error) => answers.push(e.message));
     expect(answers).toEqual([
-      ...['`iterate next 7`', '`touches:`', '`iterate decline`', '`iterate decline`', '`iterate add`', '`iterate move`', '`iterate pause`'].map((what) => `${what} cannot be used yet; nothing was changed`),
+      ...['decline', 'decline', 'add', 'move', 'pause'].map((what) => `\`iterate ${what}\` cannot be used yet; nothing was changed`),
+      expect.stringContaining('for the conversation that picks jobs'),
       'only the agent doing the job can say that nothing needs changing',
       expect.stringContaining('iterate move 12 before 7'),
-      '`iterate jobs` cannot be used yet; nothing was changed',
-      '`iterate unneeded` cannot be used yet; nothing was changed',
+      '#1 is under way, so that can no longer be done',
       expect.stringContaining('committing it with git'),
       expect.stringContaining('the list of jobs is not shown to the agent doing one'),
     ]);
-    expect(states[1]).toBe(states[0]);
-    expect(w.it).toMatchObject({ status: 'running', items: 1 });
+    expect(JSON.stringify(w.it)).toBe(before);
   }, LONG);
 
-  it('says so from a block too, in the reminder that follows', async () => {
+  it('or that the list does not take is said so of a block too, in the reminder that follows', async () => {
     const w = await World.started(CODE);
-    const mine = w.acts.main;
-    w.acts.main = (t, n) => (n === 1 ? 'Not worth it.\n\n```\niterate decline 7\nmended\n```' : mine(t, n));
+    const mine = w.acts.pick;
+    w.acts.pick = (t, n) => (n === 1 ? 'Not worth it.\n\n```\niterate decline 7\nmended\n```' : mine(t, n));
     await w.until(() => w.flat.phase === 'work', 'a job after the reminder');
-    expect(w.to('main')).toHaveLength(2);
-    expect(w.to('main')[1]!.header).toContain('reminder');
-    expect(w.to('main')[1]!.text).toContain('`iterate decline` cannot be used yet; nothing was changed');
+    expect(w.to('pick')).toHaveLength(2);
+    expect(w.to('pick')[1]!.header).toContain('reminder');
+    expect(w.to('pick')[1]!.text).toContain('there is no #7 on the list');
   }, LONG);
 });

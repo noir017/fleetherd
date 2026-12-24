@@ -1,39 +1,82 @@
 import type { ConversationAddress } from '../types.js';
-import { STATE_VERSION, type IterateEntry, type IterateItem, type Iteration, type Phase, type Role } from './iterate.js';
+import { titleOf } from './iterate-text.js';
+import { addUp, NO_TURNS, type Tally } from './iterate-usage.js';
+import { ITERATE, STATE_VERSION, type HandIn, type IterateEntry, type IterateItem, type IterateTurn, type Iteration, type Owed, type Phase, type Role } from './iterate.js';
 
 /**
- * The state as versions 1 and 2 have it, and what becomes of it: the one job under way stands beside those
- * that wait, and the loop has one phase for it and the main agent together. Whatever is due in it is due in
- * the state it is made into.
+ * The state as versions 1 and 2 have it, and what becomes of it. There the loop did one thing at a time: the main
+ * agent picked one job in its only topic, was told how it came out and wrote its page, and began again. A job
+ * goes on from where it is. Nothing of the main agent's part does: what it had handed in is on the list, and
+ * whatever else it was at is done over by the first picking, in a topic of its own.
  */
 
 type OlderItem = IterateItem & Required<Pick<IterateItem, 'what' | 'evidence' | 'done' | 'verify' | 'startedAt'>>;
+type OlderNext = Pick<Extract<HandIn, { kind: 'next' }>, 'kind' | 'what' | 'evidence' | 'done' | 'verify'>;
 
-export interface OlderIteration extends Omit<Iteration, 'v' | 'topics' | 'phase' | 'pick' | 'gens' | 'lines' | 'entries'> {
+export interface OlderTurn extends Omit<IterateTurn, 'role' | 'kind' | 'took' | 'wrong'> {
+  role: Role;
+  kind: IterateTurn['kind'] | 'result';
+}
+
+export interface OlderIteration
+  extends Omit<Iteration, 'v' | 'topics' | 'pick' | 'gens' | 'lines' | 'entries' | 'turn' | 'round' | 'rest' | 'slow' | 'pageSeen' | 'oldPage' | 'mainSince' | 'gone' | 'fresh'> {
   v: 1 | 2;
   /** Before each job had topics of its own there were two for all of them, beside the main one. */
   topics: Partial<Record<Role, ConversationAddress>>;
-  phase: Phase;
+  phase: Phase | 'wrap';
+  turn?: OlderTurn;
+  round: { n: number; at: number; result?: OlderNext | { kind: 'none'; looked: string } | { kind: 'ask' }; paged?: number; spent?: Tally };
+  rest?: { until: number; why: 'none' | 'trouble' | 'fruitless' | 'quiet'; at: number; full?: true };
+  told?: string;
+  pageSeen?: string;
+  gone?: Array<{ role: 'worker' | 'reviewer'; at: ConversationAddress; n?: number }>;
+  fresh?: Role[];
   item?: OlderItem;
   shelf: OlderItem[];
 }
 
 export function fromOlder(was: OlderIteration): Iteration {
-  const { v: _v, topics, phase, item, shelf, turn, fails, notBefore, gen, ...rest } = withOwnTopics(was);
-  const owed = { gen, fails, ...(turn ? { turn } : {}), ...(notBefore !== undefined ? { notBefore } : {}) };
+  const { v: _v, topics, phase, item, shelf, turn, fails, notBefore, gen, round, rest, told: _told, pageSeen, ...kept } = withOwnTopics(was);
   // No gateway wrote a job without a phase of its own, or the reverse. Read all the same, either goes on from its start.
   const onLine = phase !== 'choose' && phase !== 'wrap' && phase !== 'rest';
-  const none = { gen: 0, fails: 0 };
-  const picks = !onLine && phase === 'choose' && (was.status === 'running' || was.status === 'paused');
-  const main = { phase: onLine ? ('rest' as const) : phase, lines: [], ...(picks ? { ...none, pick: owed } : owed) };
-  return {
-    ...rest,
+  const owed: Owed = { gen, fails, ...(turn && turn.kind !== 'result' ? { turn: { ...turn, kind: turn.kind } } : {}), ...(notBefore !== undefined ? { notBefore } : {}) };
+  const it: Iteration = {
+    ...kept,
     v: STATE_VERSION,
     gens: gen,
     topics: topics.main ? { main: topics.main } : {},
-    ...(item ? { ...none, lines: [{ n: item.n, phase: onLine ? phase : 'prepare', ...owed }] } : main),
+    // Each round began with clearing the main agent's conversation.
+    ...(was.status === 'draft' ? owed : { gen: 0, fails: 0, mainSince: round.at }),
+    round: { n: round.n, at: round.at, items: kept.items },
+    lines: item ? [{ n: item.n, phase: onLine ? phase : 'prepare', ...owed }] : [],
     entries: [...shelf.map((i) => entryOf(i, 'waiting')), ...(item ? [entryOf(item, 'doing')] : [])],
+    ...restOf(rest),
+    ...(pageSeen !== undefined ? { pageSeen: { main: pageSeen } } : {}),
+    // Whatever is on it is still for the main agent of then, the jobs it had copied out by hand among it.
+    oldPage: 'here',
   };
+  picked(it, round);
+  return it;
+}
+
+function restOf(rest: OlderIteration['rest']): Pick<Iteration, 'rest' | 'slow'> {
+  if (!rest || rest.why === 'quiet') return {};
+  const { until, why, at } = rest;
+  return why === 'fruitless' ? { slow: { until, at } } : { rest: { until, why, at } };
+}
+
+/** What the main agent had handed in when its turn was not over yet, and what that had taken so far. */
+function picked(it: Iteration, { result, spent, at }: OlderIteration['round']): void {
+  if (result?.kind === 'next') {
+    const { kind: _kind, ...job } = result;
+    it.entries.push({ n: ++it.items, title: titleOf(job.what), state: 'queued', source: 'main', at, ...job, picked: spent ?? NO_TURNS, checks: 0, sentBack: 0, conflicts: 0, rechecks: 0 });
+    return;
+  }
+  if (result?.kind === 'none') {
+    it.rest = { until: at + ITERATE.noneMs[Math.min(it.nones, ITERATE.noneMs.length - 1)]!, why: 'none', at };
+    it.nones += 1;
+  }
+  if (spent && it.spent) it.spent = { ...it.spent, other: addUp([it.spent.other, spent]) };
 }
 
 /** All of them were picked by the main agent. One that was taken up again has only its first step to tell when that was. */
@@ -62,7 +105,7 @@ function withOwnTopics(was: OlderIteration): OlderIteration {
   return it;
 }
 
-function stepsSoFar(it: OlderIteration, phase: Phase, item: OlderItem): NonNullable<IterateItem['steps']> {
+function stepsSoFar(it: OlderIteration, phase: OlderIteration['phase'], item: OlderItem): NonNullable<IterateItem['steps']> {
   if (phase !== 'check' && phase !== 'merge') return [{ what: 'work', at: item.startedAt }];
   const asked = it.turn?.at !== undefined ? { at: it.turn.at } : {};
   return [{ what: 'work', end: it.updatedAt }, { what: 'check', ...asked, ...(phase === 'merge' ? { end: it.updatedAt } : {}) }];

@@ -101,6 +101,7 @@ const EntrySchema = ItemSchema.extend({
   touches: z.array(z.string()).optional(),
   notBefore: z.number().optional(),
   placed: z.literal(true).optional(),
+  pickedIn: z.string().optional(),
 });
 
 const RecordSchema = z
@@ -143,17 +144,22 @@ const WordSchema = z
   })
   .strict();
 
+const TURN_KINDS = ['draft', 'opening', 'nudge', 'redo', 'conflict', 'broken', 'page'] as const;
 const TurnSchema = z
   .object({
-    role: z.enum(['main', 'worker', 'reviewer']),
-    kind: z.enum(['draft', 'opening', 'nudge', 'redo', 'conflict', 'broken', 'result', 'page']),
+    role: z.enum(['main', 'pick', 'worker', 'reviewer']),
+    kind: z.enum(TURN_KINDS),
     nudge: z.enum(['result', 'commit', 'dirty', 'broke', 'verdict', 'evidence']).optional(),
     note: z.string().optional(),
+    took: z.array(z.string()).optional(),
+    wrong: z.array(z.string()).optional(),
     sent: z.boolean(),
     at: z.number().optional(),
     nudges: z.number().int(),
   })
   .strict();
+
+const OwedShape = { turn: TurnSchema.optional(), fails: z.number().int(), notBefore: z.number().optional(), gen: z.number().int() };
 
 const IterationSchema = z
   .object({
@@ -189,50 +195,31 @@ const IterationSchema = z
       .optional(),
     direction: z.object({ text: z.string(), version: z.number().int(), at: z.number(), by: z.enum(['person', 'main']) }).strict(),
     page: z.object({ text: z.string(), at: z.number() }).strict().optional(),
-    pageSeen: z.string().optional(),
-    round: z
+    pageSeen: z.object({ main: z.string().optional(), pick: z.string().optional() }).strict().optional(),
+    oldPage: z.enum(['here', 'kept']).optional(),
+    round: z.object({ n: z.number().int(), at: z.number(), items: z.number().int() }).strict(),
+    ...OwedShape,
+    lines: z.array(z.object({ n: z.number().int(), phase: z.enum(['prepare', 'work', 'check', 'merge']), ...OwedShape }).strict()),
+    pick: z
       .object({
-        n: z.number().int(),
-        at: z.number(),
-        result: z
-          .discriminatedUnion('kind', [
-            HandNextSchema,
-            z.object({ kind: z.literal('none'), looked: z.string() }).strict(),
-            z.object({ kind: z.literal('ask') }).strict(),
-          ])
-          .optional(),
-        paged: z.number().optional(),
+        topic: AddressSchema.optional(),
+        jobs: z.array(z.number().int()),
+        took: z.enum(['now', 'before']).optional(),
+        asked: z.literal(true).optional(),
+        looked: z.string().optional(),
         spent: TallySchema.optional(),
+        ...OwedShape,
       })
-      .strict(),
-    phase: z.enum(['choose', 'wrap', 'rest']).optional(),
-    turn: TurnSchema.optional(),
-    lines: z.array(
-      z
-        .object({
-          n: z.number().int(),
-          phase: z.enum(['prepare', 'work', 'check', 'merge']),
-          turn: TurnSchema.optional(),
-          fails: z.number().int(),
-          notBefore: z.number().optional(),
-          gen: z.number().int(),
-        })
-        .strict()
-    ),
-    pick: z.object({ turn: TurnSchema.optional(), fails: z.number().int(), notBefore: z.number().optional(), gen: z.number().int() }).strict().optional(),
-    entries: z.array(EntrySchema),
-    gen: z.number().int(),
-    gens: z.number().int(),
-    fails: z.number().int(),
-    notBefore: z.number().optional(),
-    rest: z
-      .object({ until: z.number(), why: z.enum(['none', 'trouble', 'fruitless', 'quiet']), at: z.number(), full: z.literal(true).optional() })
       .strict()
       .optional(),
+    entries: z.array(EntrySchema),
+    gens: z.number().int(),
+    rest: z.object({ until: z.number(), why: z.enum(['none', 'trouble']), at: z.number() }).strict().optional(),
+    slow: z.object({ until: z.number(), at: z.number() }).strict().optional(),
     clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean(), note: z.string().optional() }).strict().optional(),
-    told: z.string().optional(),
+    mainSince: z.number().optional(),
     recent: z.array(RecordSchema),
-    gone: z.array(z.object({ role: z.enum(['worker', 'reviewer']), at: AddressSchema, n: z.number().int().optional() }).strict()).optional(),
+    gone: z.array(z.object({ role: z.enum(['pick', 'worker', 'reviewer']), at: AddressSchema, n: z.number().int().optional() }).strict()).optional(),
     over: z
       .array(
         z
@@ -271,7 +258,7 @@ const IterationSchema = z
       })
       .strict()
       .optional(),
-    fresh: z.array(z.enum(['main', 'worker', 'reviewer'])).optional(),
+    fresh: z.array(z.enum(['main', 'pick', 'worker', 'reviewer'])).optional(),
     sessions: z
       .array(
         z
@@ -290,10 +277,36 @@ const IterationSchema = z
   })
   .strict();
 
-const OlderSchema = IterationSchema.omit({ lines: true, entries: true, pick: true, gens: true }).extend({
+const OlderSchema = IterationSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true }).extend({
   v: z.union([z.literal(1), z.literal(2)]),
   topics: z.object({ main: AddressSchema.optional(), worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict(),
   phase: z.enum(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest']),
+  turn: TurnSchema.omit({ took: true, wrong: true })
+    .extend({ role: z.enum(['main', 'worker', 'reviewer']), kind: z.enum([...TURN_KINDS, 'result']) })
+    .optional(),
+  round: z
+    .object({
+      n: z.number().int(),
+      at: z.number(),
+      result: z
+        .discriminatedUnion('kind', [
+          HandNextSchema,
+          z.object({ kind: z.literal('none'), looked: z.string() }).strict(),
+          z.object({ kind: z.literal('ask') }).strict(),
+        ])
+        .optional(),
+      paged: z.number().optional(),
+      spent: TallySchema.optional(),
+    })
+    .strict(),
+  rest: z
+    .object({ until: z.number(), why: z.enum(['none', 'trouble', 'fruitless', 'quiet']), at: z.number(), full: z.literal(true).optional() })
+    .strict()
+    .optional(),
+  told: z.string().optional(),
+  pageSeen: z.string().optional(),
+  gone: z.array(z.object({ role: z.enum(['worker', 'reviewer']), at: AddressSchema, n: z.number().int().optional() }).strict()).optional(),
+  fresh: z.array(z.enum(['main', 'worker', 'reviewer'])).optional(),
   item: ItemSchema.optional(),
   shelf: z.array(ItemSchema),
 });
@@ -380,11 +393,24 @@ export class IterateStore {
     let first: boolean;
     try {
       first = keepOnce(copy, was.bytes);
+      if (it.page) this.keepPage(it.id, it.page.text);
     } catch (e) {
       return this.problem(`${file} is of version ${was.v} and is left as it is, because no copy of it could be kept: ${message(e)}`);
     }
     console.log(`[iterate] ${it.id}: its state is of version ${was.v} and is written as version ${STATE_VERSION} from here on; ${first ? `the file as it was is kept as ${path.basename(copy)}` : `the file as it was is not kept, ${path.basename(copy)} is from the first time`}`);
     this.save(it);
+  }
+
+  /**
+   * The status page of before there was a list, beside the log: the next picking boils it down, and what it leaves out
+   * would be nowhere else. Another text than the one that is there goes under that. Throws when it cannot be kept.
+   */
+  keepPage(id: string, text: string): void {
+    const file = path.join(this.dirOf(id), 'page-before-list.md');
+    const there = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    if (!text.trim() || there.includes(text.trim())) return;
+    fs.mkdirSync(this.dirOf(id), { recursive: true, mode: 0o700 });
+    writeWhole(file, Buffer.from(there ? `${there.trimEnd()}\n\n---\n\n${text}` : text, 'utf8'));
   }
 
   private problem(text: string): void {
@@ -484,6 +510,12 @@ const olderCopy = (file: string, v: number): string => `${file}.v${v}`;
 /** Whole or not at all, and never over one that is there: that one is from before anything was changed. False: there was one. */
 function keepOnce(file: string, bytes: Buffer): boolean {
   if (fs.existsSync(file)) return false;
+  writeWhole(file, bytes);
+  return true;
+}
+
+/** Whole or not at all, and on the disk when this returns. */
+function writeWhole(file: string, bytes: Buffer): void {
   // One name, so that the next try uses up what a crash left.
   const tmp = `${file}.tmp`;
   const fd = fs.openSync(tmp, 'w', 0o600);
@@ -495,7 +527,6 @@ function keepOnce(file: string, bytes: Buffer): boolean {
     fs.closeSync(fd);
   }
   fs.renameSync(tmp, file);
-  return true;
 }
 
 function parseLine(line: string): IterateRecord | undefined {

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
+import { newIteration } from '../core/iterate.js';
+import { reduce, type IterateEvent } from '../core/iterate-reduce.js';
 import { HistoryStore } from '../history/store.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { ConversationId } from '../types.js';
@@ -16,6 +18,8 @@ import {
   type CrossSessionSource,
 } from './cross-session.js';
 import { ExternalTopics } from './external-topics.js';
+import { IterateStore } from './iterate-store.js';
+import { IterateTopics } from './iterate-topics.js';
 
 const tmpDirs: string[] = [];
 afterEach(() => {
@@ -271,6 +275,39 @@ describe('deliverCrossSession', () => {
     const no = { ...from.ctx, iterates, askButtons: async () => ({ kind: 'timeout' as const }) };
     await expect(deliverCrossSession(no, send, from.source)).rejects.toThrow('timed out');
     expect(from.handToCalls).toHaveLength(2);
+  });
+
+  it('writes to no topic an iteration’s jobs are or were picked in, whatever came of that, after a restart too (security invariant 6)', async () => {
+    const send = { kind: 'sessions-send', session: 'web:main/bbbbbbbb', text: 'pick this one' } as const;
+    const job: IterateEvent = { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'v' } };
+    const over: IterateEvent = { type: 'ended', role: 'pick', end: { kind: 'done' } };
+    const off: IterateEvent = { type: 'cleared', topics: [{ channel: 'main', thread: 'bbbbbbbb' }] };
+    const stages: Record<string, IterateEvent[]> = {
+      'while they are picked': [],
+      'once that is over': [job, over],
+      'with one of them on the list': [job, over, off],
+      'with that one over too': [job, { type: 'begin', n: 1 }, { type: 'skip' }, over, off],
+      'with several': [job, job, over, off],
+      'with none': [{ type: 'handIn', hand: { kind: 'none', looked: 'x' } }, over, off],
+      'with only a question': [{ type: 'handIn', hand: { kind: 'ask', question: 'q?', options: [] } }, over, off],
+      'with the iteration ended in the middle of it': [{ type: 'end' }, off],
+    };
+    for (const [when, events] of Object.entries(stages)) {
+      const to = createRig({ confirm: false });
+      const dir = mkTmpDir();
+      let it = newIteration({ id: 'abc123', name: 'app', project: { host: 'local', dir: '/p', branch: 'main' }, home: '/h', platform: 'web', direction: 'x' }, 1);
+      const first = new IterateStore(dir);
+      for (const ev of [{ type: 'opened', topics: { main: { channel: 'main', thread: 't1' } } }, { type: 'start' }, { type: 'opened', topics: { pick: { channel: 'main', thread: 'bbbbbbbb' } }, n: 1 }, { type: 'sent', gen: 2 }, ...events] as IterateEvent[]) {
+        const r = reduce(it, ev, 1);
+        first.save((it = r.it), r.records);
+      }
+      // As the next process has it: from the files alone.
+      const registry = { conversationAt: (_p: string, a: ConversationAddress) => ({ key: a.thread === 'bbbbbbbb' ? to.targetKey : (a.thread as ConversationId) }) } as never;
+      const topics = new IterateTopics({ config: to.ctx.config, platforms: new Map(), registry, store: new IterateStore(dir), dispatch: () => undefined });
+      expect(topics.of(to.targetKey), when).toMatchObject({ id: 'abc123', role: 'pick' });
+      await expect(deliverCrossSession({ ...to.ctx, iterates: { roleOf: (key) => topics.of(key) } }, send, to.source), when).rejects.toThrow('belongs to an iteration');
+      expect(to.handToCalls, when).toEqual([]);
+    }
   });
 
   it('delivers to full topic id, 8-char short id, and #sessionId with clean source labels and queue: true', async () => {

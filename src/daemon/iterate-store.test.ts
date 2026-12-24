@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { jobOf, lineOf, newIteration, phaseOf, shelfOf, turnOf, waitingItems, type IterateEntry, type Iteration } from '../core/iterate.js';
 import { reduce, type IterateEvent } from '../core/iterate-reduce.js';
 import { jobCards } from '../core/iterate-cards.js';
-import { stepOf } from '../core/iterate-due.js';
-import { messageFor } from '../core/iterate-messages.js';
+import { firstOf, stepsOf } from '../core/iterate-due.js';
+import { pickContext, pickMessage } from '../core/iterate-pick.js';
 import type { OlderIteration } from '../core/iterate-older.js';
 import { asVersion2 } from '../core/iterate.test-helpers.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
@@ -28,14 +28,16 @@ function lived(): { it: Iteration; events: IterateEvent[] } {
     { type: 'settings', settings: { merge: 'paths', paths: ['src/lab'], setup: 'npm ci', checks: ['npm test'] }, roles: { worker: { follow: false, agent: 'cc', model: 'm', effort: 'high' } } },
     { type: 'opened', topics: { main: { channel: 'main', thread: 't1' }, worker: { channel: 'main' } } },
     { type: 'start' },
+    { type: 'opened', topics: { pick: { channel: 'main', thread: 'p1' } }, n: 1 },
     { type: 'sent', gen: 2 },
-    { type: 'used', role: 'main', used: used('m1', { opened: true, sessionCost: { amount: 0.5, currency: 'USD' } }) },
+    { type: 'used', role: 'pick', n: 1, used: used('m1', { opened: true, sessionCost: { amount: 0.5, currency: 'USD' } }) },
     { type: 'page', text: 'theirs' },
     { type: 'said', role: 'main', text: 'faster' },
     { type: 'said', role: 'worker', text: 'small icon' },
     { type: 'handIn', hand: { kind: 'ask', question: 'q?', options: ['a'], direction: 'New.' } },
-    { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'v' } },
-    { type: 'ended', role: 'main', end: { kind: 'done' }, page: { text: 'page', changed: true } },
+    { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'v', touches: ['a.ts'] } },
+    { type: 'ended', role: 'pick', end: { kind: 'done' }, page: { text: 'page', changed: true } },
+    { type: 'begin', n: 1 },
     { type: 'prepared', gen: 3, base: 'b1' },
     { type: 'opened', topics: { worker: { channel: 'main', thread: 't2' }, reviewer: { channel: 'main', thread: 't3' } }, n: 1 },
     { type: 'sent', gen: 4 },
@@ -45,14 +47,24 @@ function lived(): { it: Iteration; events: IterateEvent[] } {
     { type: 'handIn', hand: { kind: 'verdict', verdict: 'pass', reason: 'seen' }, evidence: proof },
     { type: 'ended', role: 'reviewer', end: { kind: 'done' }, head: 'c1' },
     { type: 'merged', n: 1, gen: 6, result: { kind: 'blocked', note: 'dirty' } },
-    { type: 'used', role: 'main', used: used('m1') },
+    { type: 'used', role: 'main', used: used('t1') },
     { type: 'carded', day: '2026-01-05' },
     { type: 'dismiss', ask: 1, agree: true },
     { type: 'clear', atOnce: false },
     { type: 'sent', gen: 0, clear: true },
     { type: 'ended', role: 'main', end: { kind: 'done' }, unsaved: 'too long' },
-    { type: 'wrote', text: 'mine' },
+    { type: 'renewed', role: 'main' },
+    { type: 'wrote', text: 'mine', by: 'main' },
     { type: 'renewed', role: 'reviewer' },
+    // Jobs are being picked again, and one thing was not taken.
+    { type: 'pick' },
+    { type: 'opened', topics: { pick: { channel: 'main', thread: 'p2' } }, n: 2 },
+    { type: 'sent', gen: 7 },
+    { type: 'handIn', hand: { kind: 'ask', question: 'which?', options: [] } },
+    { type: 'handIn', hand: { kind: 'next', what: 'another', evidence: 'e', done: 'd', verify: 'v' } },
+    { type: 'handIn', hand: { kind: 'none', looked: 'the footer' } },
+    { type: 'used', role: 'pick', n: 2, used: used('m2', { opened: true }) },
+    { type: 'ended', role: 'pick', end: { kind: 'done' }, wrong: ['missing: done'], took: ['#2 is queued'] },
   ];
   let it = fresh();
   for (const ev of events) it = reduce(it, ev, T0).it;
@@ -64,15 +76,20 @@ describe('IterateStore', () => {
     const dir = tmp();
     const store = new IterateStore(dir);
     const { it: state } = lived();
-    expect(asVersion2(state)).toMatchObject({ phase: 'wrap', shelf: [{ shelf: 'blocked', verdict: { evidence: [{ size: 3 }] } }], words: [{}, {}, {}] });
-    expect(state).toMatchObject({ pageSeen: 'mine', round: { paged: T0 }, clear: { note: 'too long' } });
+    expect(asVersion2(state)).toMatchObject({ phase: 'choose', shelf: [{ shelf: 'blocked', verdict: { evidence: [{ size: 3 }] } }], words: [{}, {}, {}] });
+    expect(state).toMatchObject({ pageSeen: { main: 'mine', pick: 'page' }, clear: { note: 'too long' }, mainSince: T0, gone: [{ role: 'worker' }, { role: 'pick', at: { thread: 'p1' }, n: 1 }] });
+    expect(state.pick).toMatchObject({ topic: { thread: 'p2' }, jobs: [2], took: 'before', asked: true, looked: 'the footer', spent: { turns: 1 }, turn: { role: 'pick', kind: 'nudge', wrong: ['missing: done'], took: ['#2 is queued'] } });
     expect(asVersion2(state)).toMatchObject({
-      spent: { since: T0, roles: { main: { turns: 2, costShort: true }, worker: { agents: 2, tokensShort: true } }, other: { turns: 1 } },
-      sessions: [{ id: 'w1', unsure: true }, { id: 'm1', cost: { amount: 0.5 } }],
-      fresh: ['reviewer'],
+      spent: { since: T0, roles: { main: { turns: 3, costShort: true }, worker: { agents: 2, tokensShort: true } }, other: { turns: 1 } },
+      sessions: [{ id: 'm1', cost: { amount: 0.5 } }, { id: 'w1', unsure: true }, { id: 't1' }, { id: 'm2' }],
+      fresh: ['main', 'reviewer'],
       shelf: [{ picked: { cost: { USD: 0.5 } }, steps: [{ spent: { turns: 1 } }, { what: 'check' }, { what: 'merge', bad: 'blocked', why: 'dirty' }, { what: 'wait' }] }],
-      recent: [{ picked: { turns: 1 }, steps: [{ what: 'work', spent: { agents: 2 } }, { what: 'check' }, { what: 'merge', bad: 'blocked' }, { what: 'wait' }] }],
+      recent: [{ picked: { turns: 1 }, topics: { pick: 'p1' }, steps: [{ what: 'work', spent: { agents: 2 } }, { what: 'check' }, { what: 'merge', bad: 'blocked' }, { what: 'wait' }] }],
     });
+    // What an iteration does not have all at once.
+    const rests: Iteration = { ...state, rest: { until: T0 + 9, why: 'none', at: T0 }, slow: { until: T0 + 5, at: T0 }, oldPage: 'here' };
+    store.save(rests);
+    expect(new IterateStore(dir).get('abc123')).toEqual(rests);
     store.save(state, state.recent);
     const again = new IterateStore(dir);
     expect(again.get('abc123')).toEqual(state);
@@ -83,20 +100,23 @@ describe('IterateStore', () => {
     // … and with that job over, its topics on their way off the list and its card still to be told.
     const taken: IterateEvent[] = [{ type: 'accept', n: 1 }, { type: 'merged', n: 1, result: { kind: 'landed', sha: 'm1' } }];
     const over = taken.reduce((it, ev) => reduce(it, ev, T0).it, state);
-    expect(over).toMatchObject({ gone: [{ role: 'worker', at: { channel: 'main' } }, { role: 'reviewer', n: 1 }, { role: 'worker', n: 1 }], over: [{ n: 1, outcome: 'landed', topics: { worker: 't2', reviewer: 't3' } }] });
+    expect(over).toMatchObject({ gone: [{ role: 'worker', at: { channel: 'main' } }, { role: 'pick', n: 1 }, { role: 'reviewer', n: 1 }, { role: 'worker', n: 1 }], over: [{ n: 1, outcome: 'landed', topics: { worker: 't2', reviewer: 't3', pick: 'p1' } }] });
     store.save(over, over.recent);
     const last = new IterateStore(dir);
-    expect([last.get('abc123'), last.records('abc123').at(-1)?.topics]).toEqual([over, { worker: 't2', reviewer: 't3' }]);
+    expect([last.get('abc123'), last.records('abc123').at(-1)?.topics]).toEqual([over, { worker: 't2', reviewer: 't3', pick: 'p1' }]);
   });
 
   it('reads the files of a version that counted nothing, whole, and counts from there on', () => {
     const dir = tmp();
     const counted = lived().it;
     const strip = <T extends { picked?: unknown }>({ picked: _picked, ...r }: T): Omit<T, 'picked'> => r;
-    const { spent: _spent, sessions: _sessions, fresh: _fresh, ...rest } = asVersion2(counted);
+    const { spent: _spent, sessions: _sessions, fresh: _fresh, turn: _turn, phase: _phase, ...rest } = asVersion2(counted);
     const old = {
       ...rest,
       v: 1,
+      phase: 'rest',
+      gen: counted.gens,
+      fails: 0,
       round: { n: 1, at: T0 },
       shelf: rest.shelf.map((i) => ({ ...strip(i), steps: i.steps!.map(({ spent: _s, ...step }) => step) })),
       recent: counted.recent.map((r) => { const { steps: _steps, ...was } = strip(r); return was; }),
@@ -106,7 +126,7 @@ describe('IterateStore', () => {
     fs.writeFileSync(path.join(dir, 'abc123/log.jsonl'), `${old.recent.map((r) => JSON.stringify(r)).join('\n')}\n`);
     const store = new IterateStore(dir);
     expect(store.problems).toEqual([]);
-    expect(asVersion2(store.get('abc123')!)).toEqual({ ...old, v: 2 });
+    expect(asVersion2(store.get('abc123')!)).toEqual({ ...old, v: 2, gen: 0 });
     expect(store.records('abc123')).toEqual(old.recent);
     const out = reduce(store.get('abc123')!, { type: 'used', role: 'main', used: used('m9') }, T0 + 5);
     expect(out.it.spent).toMatchObject({ since: T0 + 5, roles: { main: { turns: 1, costShort: true } } });
@@ -134,7 +154,8 @@ describe('IterateStore', () => {
       { type: 'start' },
       { type: 'sent', gen: 2 },
       { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'v' } },
-      { type: 'ended', role: 'main', end: { kind: 'done' } },
+      { type: 'ended', role: 'pick', end: { kind: 'done' } },
+      { type: 'begin', n: 1 },
       { type: 'prepared', gen: 3, base: 'b1' },
       { type: 'sent', gen: 4 },
     ];
@@ -175,12 +196,12 @@ describe('IterateStore', () => {
     for (const id of ['aaaaaa', 'bbbbbb', 'cccccc', 'dddddd']) store.save(fresh(id));
     fs.writeFileSync(path.join(dir, 'aaaaaa.json'), '{"v": 1, "id"');
     const b = JSON.parse(fs.readFileSync(path.join(dir, 'bbbbbb.json'), 'utf8')) as Record<string, unknown>;
-    fs.writeFileSync(path.join(dir, 'bbbbbb.json'), JSON.stringify({ ...b, phase: 'dance' }));
+    fs.writeFileSync(path.join(dir, 'bbbbbb.json'), JSON.stringify({ ...b, status: 'dance' }));
     fs.renameSync(path.join(dir, 'cccccc.json'), path.join(dir, 'eeeeee.json'));
     const again = new IterateStore(dir, () => 42);
     expect(again.list().map((i) => i.id)).toEqual(['dddddd']);
     expect(again.problems).toHaveLength(3);
-    expect(again.problems.join('\n')).toMatch(/aaaaaa\.json is damaged[\s\S]*bbbbbb\.json is damaged.*phase[\s\S]*eeeeee\.json is damaged.*cccccc/);
+    expect(again.problems.join('\n')).toMatch(/aaaaaa\.json is damaged[\s\S]*bbbbbb\.json is damaged.*status[\s\S]*eeeeee\.json is damaged.*cccccc/);
     expect(said).toHaveBeenCalledTimes(3);
     expect(fs.existsSync(path.join(dir, 'aaaaaa.json.damaged-42'))).toBe(true);
     expect(again.free('aaaaaa'), 'its log is still there').toBe(false);
@@ -194,10 +215,10 @@ describe('IterateStore', () => {
     const onDisk = (): Record<string, unknown> => JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
     new IterateStore(dir).save(state);
     // Up to 3.113.0 a file is left where it is when `v` is over 1, and set aside as damaged for a value like `wait`.
-    expect(onDisk()).toMatchObject({ v: 3, entries: [{ state: 'waiting', steps: [{}, {}, { bad: 'blocked' }, { what: 'wait' }] }] });
+    expect(onDisk()).toMatchObject({ v: 3, entries: [{ state: 'waiting', steps: [{}, {}, { bad: 'blocked' }, { what: 'wait' }] }, { state: 'queued' }] });
     for (const v of [1, 2]) {
-      fs.writeFileSync(file, JSON.stringify({ ...asVersion2(state), v }));
-      expect(new IterateStore(dir).get('abc123')).toEqual(state);
+      fs.writeFileSync(file, JSON.stringify({ ...asVersion2(state), v, turn: undefined }));
+      expect(new IterateStore(dir).get('abc123')!.entries).toEqual([expect.objectContaining({ n: 1, state: 'waiting', shelf: 'blocked', steps: shelfOf(state)[0]!.steps })]);
       expect(onDisk().v).toBe(3);
     }
     expect(said).not.toHaveBeenCalled();
@@ -246,7 +267,8 @@ describe('IterateStore', () => {
       { type: 'start' },
       { type: 'sent', gen: 2 },
       { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'only the check knows' } },
-      { type: 'ended', role: 'main', end: { kind: 'done' } },
+      { type: 'ended', role: 'pick', end: { kind: 'done' } },
+      { type: 'begin', n: 1 },
       { type: 'prepared', gen: 3, base: 'b1' },
       { type: 'sent', gen: 4 },
       { type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'c1', files: ['a.ts'] },
@@ -262,7 +284,7 @@ describe('IterateStore', () => {
       store.save((it = out.it), out.records);
     });
     const asked = { what: 'w', evidence: 'e', done: 'd', verify: 'only the check knows' };
-    const steps = [{ what: 'work', at: at(5), end: at(6) }, { what: 'check', at: at(7), end: at(9), bad: 'redo', why: reason }, { what: 'work', at: at(10), end: at(11), bad: 'cut' }];
+    const steps = [{ what: 'work', at: at(6), end: at(7) }, { what: 'check', at: at(8), end: at(10), bad: 'redo', why: reason }, { what: 'work', at: at(11), end: at(12), bad: 'cut' }];
     const whole = { key: '1', outcome: 'skipped', asked, note: reason, steps };
     expect(new IterateStore(dir).records('abc123')).toMatchObject([whole]);
     const file = path.join(dir, 'abc123.json');
@@ -319,7 +341,8 @@ describe('IterateStore', () => {
       { type: 'start' },
       { type: 'sent', gen: 2 },
       { type: 'handIn', hand: { kind: 'next', what: 'w', evidence: 'e', done: 'd', verify: 'v' } },
-      { type: 'ended', role: 'main', end: { kind: 'done' } },
+      { type: 'ended', role: 'pick', end: { kind: 'done' } },
+      { type: 'begin', n: 1 },
       { type: 'prepared', gen: 3, base: 'b1' },
       { type: 'sent', gen: 4 },
       { type: 'ended', role: 'worker', end: { kind: 'done' }, head: 'c1', files },
@@ -352,6 +375,7 @@ describe('IterateStore', () => {
     const dir = tmp();
     for (const v of [1, 2]) fs.writeFileSync(path.join(dir, `abc123.json.v${v}`), '{}');
     const store = new IterateStore(dir);
+    store.keepPage('abc123', 'before');
     store.save(fresh(), [{ key: '1', at: 1, outcome: 'empty', title: 'a' }]);
     store.remove('abc123');
     expect(fs.readdirSync(dir)).toEqual([]);
@@ -377,10 +401,13 @@ const sampled = (when: string, v = 2): OlderIteration => samples.find((s) => s.w
 
 /** What is due in it: the step, whose job it is, how often it went wrong. */
 const due = (it: Iteration, facts = {}): string => {
-  const step = stepOf(it, facts, it.updatedAt + 24 * 60 * 60_000);
+  const steps = stepsOf(it, facts, it.updatedAt + 24 * 60 * 60_000);
   const job = jobOf(it);
+  // Beside a job others are picked, in every one of them.
+  const step = job && steps.main.do === 'wait' ? steps.line : firstOf(steps);
+  const nudge = (['main', 'pick', 'worker', 'reviewer'] as const).flatMap((desk) => turnOf(it, desk)?.nudge ?? []);
   const what = step.do === 'send' ? `send ${step.role} ${step.kind}${step.fresh ? ' fresh' : ''}` : step.do === 'wait' ? `wait for ${step.why}${step.role ? ` ${step.role}` : ''}` : step.do;
-  return `${phaseOf(it)}${job ? ` #${job.n}` : ''}: ${what}${turnOf(it)?.nudge ? ` ${turnOf(it)!.nudge}` : ''}`;
+  return `${phaseOf(it)}${job ? ` #${job.n}` : ''}: ${what}${nudge.length ? ` ${nudge.join()}` : ''}`;
 };
 
 describe('a state of an older version', () => {
@@ -395,39 +422,39 @@ describe('a state of an older version', () => {
 
   /** What was going on, what is due once it is read, and what is on the list. */
   const found: Array<[by: string, when: string, due: string, list: string]> = [
-    ['3.109.0', 'picking', 'choose: wait for turn main', ''],
+    ['3.109.0', 'picking', 'rest: pick', ''],
     ['3.109.0', 'preparing', 'prepare #1: prepare', '1 doing'],
     ['3.109.0', 'at work', 'work #1: wait for turn worker', '1 doing'],
     ['3.109.0', 'under check', 'check #1: wait for turn reviewer', '1 doing'],
     ['3.109.0', 'merging', 'merge #1: merge', '1 doing'],
-    ['3.109.0', 'one waits', 'rest: next', '1 waiting'],
+    ['3.109.0', 'one waits', 'rest: pick', '1 waiting'],
     ['3.109.0', 'back at one that collided', 'work #2: wait for turn worker', '3 blocked, 4 waiting, 2 doing'],
-    ['3.109.0', 'ended', 'choose: wait for ended', '3 blocked, 4 waiting'],
+    ['3.109.0', 'ended', 'rest: wait for ended', '3 blocked, 4 waiting'],
     ['3.113.0', 'at work', 'work #1: wait for turn worker', '1 doing'],
     ['3.113.0', 'under check', 'check #1: wait for turn reviewer', '1 doing'],
-    ['3.113.0', 'one waits', 'rest: next', '1 waiting'],
+    ['3.113.0', 'one waits', 'rest: pick', '1 waiting'],
     ['3.115.0', 'drafting', 'choose: wait for turn main', ''],
     ['3.115.0', 'drafted', 'choose: wait for draft', ''],
-    ['3.115.0', 'picking, not asked yet', 'choose: send main opening fresh', ''],
-    ['3.115.0', 'picked, its turn not over', 'choose: wait for turn main', ''],
+    ['3.115.0', 'picking, not asked yet', 'rest: pick', ''],
+    ['3.115.0', 'picked, its turn not over', 'rest: pick', ''],
     ['3.115.0', 'preparing', 'prepare #1: prepare', '1 doing'],
     ['3.115.0', 'at work', 'work #1: wait for turn worker', '1 doing'],
     ['3.115.0', 'judged, its turn not over', 'check #1: wait for turn reviewer', '1 doing'],
     ['3.115.0', 'sent back', 'work #1: wait for turn worker', '1 doing'],
     ['3.115.0', 'merging', 'merge #1: merge', '1 doing'],
-    ['3.115.0', 'paused while it is told', 'wrap: wait for paused', '1 waiting, 2 waiting'],
-    ['3.115.0', 'one taken', 'choose: send main opening fresh', '2 waiting, 3 accepted'],
+    ['3.115.0', 'paused while it is told', 'rest: wait for paused', '1 waiting, 2 waiting'],
+    ['3.115.0', 'one taken', 'rest: pick', '2 waiting, 3 accepted'],
     ['3.115.0', 'broke off, with one to be cleared', 'work #4: send main busy fresh broke', '2 rework, 3 blocked, 4 doing'],
     ['3.115.0', 'back at one that collided', 'work #2: wait for turn worker', '3 blocked, 4 waiting, 2 doing'],
-    ['3.115.0', 'at rest, asked something', 'rest: next', '3 blocked, 4 waiting'],
-    ['3.115.0', 'ended', 'choose: wait for ended', '3 blocked, 4 waiting'],
+    ['3.115.0', 'at rest, asked something', 'rest: pick', '3 blocked, 4 waiting'],
+    ['3.115.0', 'ended', 'rest: wait for ended', '3 blocked, 4 waiting'],
   ];
 
   it('is among the ones tried here for every sample there is', () => {
     expect(found.map(([by, when]) => `${by} ${when}`)).toEqual(samples.map((s) => `${s.by} ${s.when}`));
   });
 
-  it.each(found)('of %s, %s: is read whole, with the same thing due, and kept as it was', (by, when, next, list) => {
+  it.each(found)('of %s, %s: is read whole, with its job where it was, and kept as it was', (by, when, next, list) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const dir = tmp();
     const was = samples.find((s) => s.by === by && s.when === when)!.state;
@@ -439,9 +466,14 @@ describe('a state of an older version', () => {
     expect(it.entries.map((e) => `${e.n} ${e.shelf ?? e.state}`).join(', ')).toBe(list);
 
     // Nothing of it is lost. The two topics every job had once are with the one under way, or on their way out.
-    const { topics, gone, item, ...rest } = asVersion2(it);
-    const { v: _v, topics: before, gone: _gone, item: held, ...all } = was;
-    expect(rest).toEqual({ ...all, v: 2 });
+    const { topics, gone, item, round, ...rest } = asVersion2(it);
+    const { v: _v, topics: before, gone: _gone, item: held, round: { n, at: began }, told: _told, ...all } = was;
+    const job = jobOf(it);
+    // What the main agent was at is done over by whoever picks next: nothing of that is asked of it any more.
+    const mains = job || was.status === 'draft' ? {} : { phase: 'rest', turn: undefined, gen: 0, fails: 0, notBefore: undefined };
+    expect({ ...rest, ...mains }).toEqual({ ...all, v: 2, ...mains, ...(rest.pageSeen !== undefined ? { pageSeen: was.pageSeen } : {}) });
+    expect(round).toEqual({ n, at: began });
+    expect([it.pick, it.oldPage, it.round.items]).toEqual([undefined, 'here', was.items]);
     const { worker, reviewer } = before;
     expect(topics).toEqual({ main: before.main });
     if (!worker) expect([item, gone]).toEqual([held, was.gone]);
@@ -451,12 +483,11 @@ describe('a state of an older version', () => {
     } else expect(gone).toEqual([{ role: 'reviewer', at: reviewer }, { role: 'worker', at: worker }]);
 
     // One line at most, with what its job is owed, and nothing of that beside it.
-    const job = jobOf(it);
     expect(it.lines).toEqual(job ? [lineOf(it, job.n)] : []);
-    if (job) expect([it.phase, it.turn, it.fails, it.notBefore]).toEqual([undefined, undefined, 0, undefined]);
+    const drafts = was.status === 'draft';
+    expect([it.turn, it.fails, it.notBefore, it.gen]).toEqual([drafts ? was.turn : undefined, 0, undefined, drafts ? was.gen : 0]);
     // The number that was the whole iteration's is the one's that something is asked of, and the next is above it.
-    const picks = was.phase === 'choose' && (was.status === 'running' || was.status === 'paused');
-    expect([it.gens, it.gen, it.lines[0]?.gen, it.pick?.gen]).toEqual([was.gen, job || picks ? 0 : was.gen, job ? was.gen : undefined, picks ? was.gen : undefined]);
+    expect([it.gens, it.lines[0]?.gen]).toEqual([was.gen, job ? was.gen : undefined]);
     for (const e of it.entries) expect([e.source, e.at <= was.updatedAt && e.at >= was.createdAt]).toEqual(['main', true]);
 
     // On disk: this version's, and beside it the other as it was, byte for byte.
@@ -513,7 +544,8 @@ describe('a state of an older version', () => {
       expect(fs.readFileSync(at, 'utf8')).toBe(text(was));
       return at;
     };
-    for (const [n, kept] of [[1, false], [2, true]] as const) {
+    // The state as it was, its page, and the state as it is.
+    for (const [n, kept] of [[1, false], [2, true], [3, true]] as const) {
       const at = cutAt(n);
       expect(fs.existsSync(`${at}.v2`), `cut at ${n}`).toBe(kept);
       const again = new IterateStore(path.dirname(at));
@@ -521,6 +553,7 @@ describe('a state of an older version', () => {
       expect(fs.readFileSync(`${at}.v2`, 'utf8')).toBe(text(was));
       expect(JSON.parse(fs.readFileSync(at, 'utf8'))).toEqual(whole);
       expect(fs.readdirSync(path.dirname(at)).sort()).toEqual([was.id, `${was.id}.json`, `${was.id}.json.v2`]);
+      expect(fs.readFileSync(path.join(path.dirname(at), was.id, 'page-before-list.md'), 'utf8')).toBe(was.page!.text);
     }
     expect(said).toHaveBeenCalled();
   });
@@ -551,6 +584,47 @@ describe('a state of an older version', () => {
   });
 });
 
+describe('what the main agent was at in a state of before', () => {
+  const load = (change: (was: OlderIteration) => OlderIteration): { it: Iteration; page: string | undefined } => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const dir = tmp();
+    const was = change(structuredClone(sampled('picking, not asked yet')));
+    fs.writeFileSync(path.join(dir, `${was.id}.json`), JSON.stringify(was));
+    const kept = path.join(dir, was.id, 'page-before-list.md');
+    const store = new IterateStore(dir);
+    expect(store.problems).toEqual([]);
+    return { it: store.get(was.id)!, page: fs.existsSync(kept) ? fs.readFileSync(kept, 'utf8') : undefined };
+  };
+  const spent = { turns: 1, agents: 1, tokensShort: true as const, costShort: true as const };
+  const counted = (was: OlderIteration): OlderIteration => ({ ...was, spent: { since: 1, roles: { main: spent } } });
+  const NEXT = { kind: 'next' as const, what: 'Keep the tab\nand its place', evidence: 'e', done: 'd', verify: 'v' };
+
+  it('is on the list when it had handed a job in, with what picking it took', () => {
+    const { it } = load((was) => counted({ ...was, items: 4, round: { ...was.round, result: NEXT, spent } }));
+    expect(it).toMatchObject({ items: 5, entries: [{ n: 5, title: 'Keep the tab', state: 'queued', source: 'main', verify: 'v', picked: spent }], spent: { roles: { main: spent } } });
+    expect(it.spent).not.toHaveProperty('other');
+    expect(due(it)).toBe('rest: begin');
+  });
+
+  it('is waited out when it had found nothing or the last jobs came to nothing, and what it had taken stays counted', () => {
+    const { it } = load((was) => counted({ ...was, nones: 1, round: { ...was.round, result: { kind: 'none', looked: 'x' }, spent } }));
+    expect(it).toMatchObject({ nones: 2, rest: { why: 'none', until: it.round.at + 2 * 60 * 60_000 }, spent: { other: spent } });
+    const rests = (why: 'none' | 'trouble' | 'fruitless' | 'quiet'): Iteration => load((was) => ({ ...was, phase: 'rest', turn: undefined, rest: { until: 9, why, at: 5, full: true } })).it;
+    expect(rests('none').rest).toEqual({ until: 9, why: 'none', at: 5 });
+    expect([rests('fruitless').rest, rests('fruitless').slow]).toEqual([undefined, { until: 9, at: 5 }]);
+    expect([rests('quiet').rest, rests('quiet').slow]).toEqual([undefined, undefined]);
+  });
+
+  it('is dropped when it was being told of a result or asked for its page: the page is kept, whole, for the next picking', () => {
+    for (const kind of ['result', 'page'] as const) {
+      const { it, page } = load((was) => ({ ...was, phase: 'wrap', told: '3', fails: 2, turn: { role: 'main', kind, sent: true, at: 5, nudges: 1 }, page: { text: '# Next\n1. the search', at: 5 }, pageSeen: 'older' }));
+      expect([due(it), it.turn, it.fails]).toEqual(['rest: pick', undefined, 0]);
+      expect([page, it.oldPage, it.pageSeen]).toEqual(['# Next\n1. the search', 'here', { main: 'older' }]);
+    }
+    expect(load((was) => ({ ...was, page: undefined })).page).toBeUndefined();
+  });
+});
+
 describe('a job that nobody works on yet', () => {
   const entry = (n: number, more: Partial<IterateEntry> & Pick<IterateEntry, 'state' | 'source'>): IterateEntry => ({ n, title: `Job ${n}`, at: T0 + n, checks: 0, sentBack: 0, conflicts: 0, rechecks: 0, ...more });
   const list: IterateEntry[] = [
@@ -570,15 +644,17 @@ describe('a job that nobody works on yet', () => {
     expect(again.get('abc123')!.entries.slice(-3)).toEqual(list);
   });
 
-  it('is neither done, nor shown, nor told of so far', () => {
-    for (const when of ['picking, not asked yet', 'at work', 'one taken', 'broke off, with one to be cleared', 'at rest, asked something']) {
+  it('has no card, and is on the list of whoever picks', () => {
+    for (const when of ['at work', 'at rest, asked something']) {
       const dir = tmp();
       vi.spyOn(console, 'log').mockImplementation(() => {});
       put(dir, sampled(when));
       const it = new IterateStore(dir).list()[0]!;
       const more = { ...it, entries: [...it.entries, ...list] };
-      const seen = (s: Iteration): unknown => [due(s), jobCards(s, 'en'), waitingItems(s).length, shelfOf(s).length, messageFor(s, { role: 'main', kind: 'opening' }, { mainDir: '/m', checkDir: '/c', evidenceDir: '/e', itemBranch: 'b', rules: [], locale: 'en' })];
+      const seen = (s: Iteration): unknown => [jobCards(s, 'en'), waitingItems(s).length, shelfOf(s).length];
       expect(seen(more), when).toEqual(seen(it));
+      const text = pickMessage(pickContext(more, { locale: 'en', tz: 'UTC', facts: { now: T0, free: false, paused: false, isDoc: () => false }, records: [] }));
+      for (const part of ['- #7 Job 7\n  the footer is a pixel off', '- #8 Job 8 (from the person)', '- #9 Job 9 (from a routine; changes src/a.ts, docs/']) expect(text).toContain(part);
     }
   });
   const put = (dir: string, state: OlderIteration): void => fs.writeFileSync(path.join(dir, `${state.id}.json`), JSON.stringify(state));

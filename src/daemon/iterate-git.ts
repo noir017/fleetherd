@@ -628,12 +628,12 @@ export class IterateCopies {
   }
 
   /** The main agent's page, which the person edits too. */
-  async statusPage(): Promise<StatusPage> {
+  async statusPage(max = STATUS_BYTES): Promise<StatusPage> {
     const file = this.file('status.md');
     const { exists, mtimeMs, size } = await this.o.ws.stat(file);
     if (!exists) return { text: '', version: { missing: true } };
     const parts: Uint8Array[] = [];
-    for await (const piece of this.o.ws.readPieces(file, STATUS_BYTES)) parts.push(piece);
+    for await (const piece of this.o.ws.readPieces(file, max)) parts.push(piece);
     const bytes = Buffer.concat(parts);
     const cut = size !== undefined && size > bytes.length;
     return {

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { phaseOf, type Phase } from '../core/iterate.js';
 import { asVersion2 } from '../core/iterate.test-helpers.js';
-import { CODE, DOCS, gate, git, JOB, LONG, useWorlds, willing, World } from './iterate-world.test-helpers.js';
+import { CODE, DOCS, gate, git, JOB, LONG, picksOne, useWorlds, willing, World } from './iterate-world.test-helpers.js';
 
 /** The loop from end to end: a whole round, the copies it is done in, and a gateway that is taken away in any phase. */
 
@@ -24,16 +24,17 @@ describe('a whole round', () => {
     expect(git(w.dir, 'for-each-ref', 'refs/heads', 'refs/tags')).toBe(before);
     expect(git(w.dir, 'status', '--porcelain')).toBe('');
     expect(git(w.dir, 'rev-parse', 'main')).toBe(git(w.bare, 'rev-parse', 'main~1'));
-    expect(w.renewed.slice(0, 4).map((r) => [r.role, r.agent, path.basename(r.cwd), r.model])).toEqual([
+    expect(w.renewed.slice(0, 5).map((r) => [r.role, r.agent, path.basename(r.cwd), r.model])).toEqual([
       ['main', 'alpha', 'main', undefined],
+      ['pick', 'alpha', 'main', undefined],
       ['worker', 'beta', 'work', 'small'],
       ['reviewer', 'alpha', 'check', undefined],
-      ['main', 'alpha', 'main', undefined],
+      ['pick', 'alpha', 'main', undefined],
     ]);
     expect(w.to('worker')[0]!.text).toContain('README says what it does');
     expect(w.to('worker')[0]!.text).not.toContain('read it as a newcomer');
     expect(w.to('reviewer')[0]!.text).toContain('read it as a newcomer');
-    const log = w.panel.records(w.id).records[0]!;
+    const log = w.panel.records(w.id).records.find((r) => r.key === '1')!;
     expect(log).toMatchObject({ key: '1', outcome: 'landed' });
     const file = await w.panel.evidence(w.id, log.evidence![0]!.file);
     expect(fs.readFileSync(file!.path, 'utf8')).toBe('it works\n');
@@ -86,26 +87,20 @@ describe('a whole round', () => {
 
   it('takes them from an agent whose page drops what stands beside a fence, once it is told where to write it', async () => {
     const w = await World.started(DOCS);
-    w.acts.main = () => {
-      w.page(`p${w.sent.length}\n`);
-      return w.flat.phase === 'choose' ? `Found one.\n\n\`\`\`\n${JOB}\n\`\`\`` : 'noted';
-    };
+    w.acts.pick = () => `Found one.\n\n\`\`\`\n${JOB}\n\`\`\``;
     w.acts.reviewer = () => {
       w.evidence();
       return w.to('reviewer').length === 1 ? '```\nReason: it reads well\n```' : '```\niterate verdict pass\nReason: it reads well\n```';
     };
     await w.until(() => w.landed(1), 'the job in');
-    expect(w.to('main').filter((m) => m.text.includes('not what it is'))).toHaveLength(0);
+    expect(w.to('pick').filter((m) => m.text.includes('not what it is'))).toHaveLength(0);
     expect(w.to('reviewer')).toHaveLength(2);
     expect(w.to('reviewer')[1]!.text).toContain('for example `iterate verdict pass`');
   }, LONG);
 
   it('takes the block at the end of a reply from an agent that cannot run the command', async () => {
     const w = await World.started(DOCS);
-    w.acts.main = () => {
-      w.page(`p${w.sent.length}\n`);
-      return w.flat.phase === 'choose' ? `Found one.\n\n\`\`\`iterate next\n${JOB}\n\`\`\`` : 'noted';
-    };
+    w.acts.pick = () => `Found one.\n\n\`\`\`iterate next\n${JOB}\n\`\`\``;
     w.acts.reviewer = () => {
       w.evidence();
       return 'Looked at it.\n\n```iterate verdict pass\nit reads well\n```';
@@ -115,12 +110,9 @@ describe('a whole round', () => {
 
   it('is not talked into ending: an agent that hands in nothing is told again, and a pass without evidence is refused', async () => {
     const w = await World.started(DOCS);
-    let mains = 0;
-    w.acts.main = async () => {
-      w.page(`p${w.sent.length}\n`);
-      if (w.flat.phase !== 'choose') return 'noted';
-      if (++mains === 1) return 'Everything is done. The project is complete.';
-      await w.handIn('main', ['next'], JOB);
+    w.acts.pick = async (_t, n) => {
+      if (n === 1) return 'Everything is done. The project is complete.';
+      await picksOne(w);
       return 'ok';
     };
     let refused = '';
@@ -130,7 +122,7 @@ describe('a whole round', () => {
       await w.handIn('reviewer', ['verdict', 'pass'], 'here');
     };
     await w.until(() => w.landed(1), 'a job in');
-    expect(mains).toBeGreaterThan(1);
+    expect(w.to('pick')[1]!.text).toContain('Nothing has been handed in yet');
     expect(refused).toContain('evidence');
   }, LONG);
 
@@ -186,16 +178,15 @@ describe('the copies', () => {
     let held: Promise<void> | undefined;
     w.command = async (command, signal) => {
       if (command !== 'check') return 0;
-      runs.push(`start, main ${w.running.has(w.key('main')) ? 'busy' : 'idle'}`);
+      runs.push(`start, main ${w.it.pick?.topic && w.running.has(w.key('pick')) ? 'busy' : 'idle'}`);
       if (held) await Promise.race([held, new Promise<void>((r) => signal.addEventListener('abort', () => r()))]);
       runs.push(signal.aborted ? 'aborted' : 'end');
       return 0;
     };
-    const act = w.acts.main;
-    w.acts.main = async (t, n) => {
-      if (w.flat.phase !== 'choose' || w.it.items < jobs) return act(t, n);
-      w.page(`p${w.sent.length}\n`);
-      await w.handIn('main', ['none'], 'nothing more');
+    const act = w.acts.pick;
+    w.acts.pick = async (t, n) => {
+      if (w.it.items < jobs) return act(t, n);
+      await w.handIn('pick', ['none'], 'nothing more');
     };
     await w.until(() => w.flat.phase === 'rest' && w.flat.shelf.length === jobs && w.it.rest?.why === 'none', 'the rest');
     runs.length = 0;
@@ -205,22 +196,24 @@ describe('the copies', () => {
   it('are used by one at a time: the opening waits for a job being landed, and the next one for the agent reading them', async () => {
     const { w, runs, hold } = await shelved(2);
     const release = hold();
-    const openings = w.to('main').length;
+    const openings = w.to('pick').length;
     await w.op({ op: 'accept', items: [1, 2] });
     await w.until(() => runs.length === 1, 'the landing\'s check');
     await w.op({ op: 'go' });
     await w.pass(5_000);
-    expect(w.flat.turn).toMatchObject({ role: 'main', kind: 'opening', sent: false });
-    expect(w.to('main')).toHaveLength(openings);
+    expect(w.it.pick?.turn).toMatchObject({ role: 'pick', kind: 'opening', sent: false });
+    expect(w.to('pick')).toHaveLength(openings);
     const reading = gate();
-    w.acts.main = () => reading.wait;
+    w.acts.pick = async () => {
+      await reading.wait;
+      await w.handIn('pick', ['none'], 'nothing more');
+    };
     release();
-    await w.until(() => w.to('main').length > openings, 'the opening');
+    await w.until(() => w.to('pick').length > openings, 'the opening');
     await new Promise((r) => setTimeout(r, 300));
     expect(w.landed(1)).toBe(true);
     expect(w.landed(2)).toBe(false);
     expect(runs).toEqual(['start, main idle', 'end']);
-    w.acts.main = () => void w.page('done\n');
     reading.open();
     await w.until(() => w.landed(2), 'the second one in');
     expect(runs.every((r) => !r.includes('busy'))).toBe(true);
@@ -239,7 +232,7 @@ describe('the copies', () => {
     await w.op({ op: 'skip', reason: 'not this one' });
     await w.until(() => runs.length === 2, 'the check to be stopped');
     w.command = async () => 0;
-    await w.until(() => w.it.round.n === 2 && w.landed(2), 'the next job in');
+    await w.until(() => w.landed(2), 'the next job in');
     expect(w.log()).toEqual(['Merge: job 2', 'job 2', 'first']);
     expect(w.panel.records(w.id).records.find((r) => r.key === '1')).toMatchObject({ outcome: 'skipped' });
   }, LONG);
@@ -252,8 +245,11 @@ describe('the copies', () => {
       if (n === 1) fs.appendFileSync(path.join(w.copy('main'), '.git', 'config'), '[\n');
       w.killed.length = 0;
     };
+    // The person had a word with the main agent, which has a process since.
+    w.says('main', 'hello');
+    const main = w.key('main');
     await w.until(() => w.flat.shelf.length > 0, 'the job done all the same');
-    expect(w.killed).toContain(w.key('main'));
+    expect(w.killed).toContain(main);
   }, LONG);
 
   it('finish a merge that is under way when the person pauses, and begin nothing after it', async () => {
@@ -314,15 +310,15 @@ describe('a restart', () => {
     await new Promise((r) => setTimeout(r, 50));
   }
 
-  it.each(['prepare', 'work', 'check', 'merge', 'wrap', 'rest'] as const)('in %s goes on from there, and does nothing twice', async (phase) => {
+  it.each(['prepare', 'work', 'check', 'merge', 'rest'] as const)('in %s goes on from there, and does nothing twice', async (phase) => {
     const w = await World.started(DOCS);
     await cutIn(w, phase);
     w.boot();
-    await w.until(() => w.landed(1) && w.it.round.n === 2, 'the job to land and the round to end');
+    await w.until(() => w.landed(1) && w.it.round.n === 2, 'the job to land and others to be picked');
     expect(w.log().filter((l) => l.endsWith('job 1'))).toEqual(['Merge: job 1', 'job 1']);
   }, LONG);
 
-  it.each(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest'] as const)('onto the version after, in %s, goes on from there as well', async (phase) => {
+  it.each(['choose', 'prepare', 'work', 'check', 'merge', 'rest'] as const)('onto the version after, in %s, goes on from there as well', async (phase) => {
     const w = await World.started(DOCS);
     await cutIn(w, phase);
     const file = path.join(w.root, 'config', 'iterate', `${w.id}.json`);
@@ -330,7 +326,7 @@ describe('a restart', () => {
     fs.writeFileSync(file, before);
     w.boot();
     expect(fs.readFileSync(`${file}.v2`, 'utf8')).toBe(before);
-    await w.until(() => w.landed(1) && w.it.round.n === 2, 'the job to land and the round to end');
+    await w.until(() => w.landed(1) && w.it.round.n >= 2, 'the job to land and others to be picked');
     expect(w.log().filter((l) => l.endsWith('job 1'))).toEqual(['Merge: job 1', 'job 1']);
   }, LONG);
 

@@ -287,7 +287,7 @@ describe('topics/row-render', () => {
       expect(names({ phase: 'check', wait: { why: 'turn', role: 'reviewer' } })).toEqual(['oc', 'oc', 'oc', 'agy']);
       // About to be sent its message: nothing is waited for, and the line says it is being checked.
       expect(names({ phase: 'check', wait: undefined })).toEqual(['oc', 'oc', 'oc', 'agy']);
-      for (const phase of ['choose', 'wrap'] as const) expect(names({ phase, wait: { why: 'turn', role: 'main' } })).toEqual(['cc', 'cx', 'oc', 'agy']);
+      for (const phase of ['choose', 'rest'] as const) expect(names({ phase, wait: { why: 'turn', role: 'main' } })).toEqual(['cc', 'cx', 'oc', 'agy']);
     });
 
     it('is each row’s own while no agent is at work', () => {
@@ -308,7 +308,7 @@ describe('topics/row-render', () => {
     it('stands before a question and before why it failed, which stay as they are', () => {
       const ask = { id: 1, at: 1, question: 'Which <one>?', options: [] };
       expect(plain(lines({ asks: [ask] }, { m: { line: 'Which <one>?', stage: 'answer' } }).m)).toBe('cx·Which &lt;one&gt;?');
-      expect(plain(lines({ phase: 'wrap' }, { m: { line: 'The build broke.', stage: 'failed' } }).m)).toBe('cc·The build broke.');
+      expect(plain(lines({ phase: 'rest' }, { m: { line: 'The build broke.', stage: 'failed' } }).m)).toBe('cc·The build broke.');
     });
 
     it('is the row’s own where the topic at work is not in the list or has no agent, and none where there is none', () => {

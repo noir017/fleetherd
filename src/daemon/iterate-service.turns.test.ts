@@ -141,7 +141,7 @@ describe('an agent that ends every turn with an error for an answer', () => {
     const w = await World.started(CODE);
     w.acts.worker = () => 'API Error: 529 overloaded';
     const from = w.now;
-    await w.until(() => w.it.items === 2 && w.flat.item === undefined && w.flat.phase === 'rest', 'two jobs come to nothing');
+    await w.until(() => w.it.items === 2 && w.flat.item === undefined, 'two jobs come to nothing');
     await w.pass(from + 55 * 60_000 - w.now);
     // It used to be eleven jobs and fifty-five messages by then.
     expect(w.it.items).toBeLessThanOrEqual(4);
@@ -183,14 +183,14 @@ describe('a turn that hangs on something it left running', () => {
       w.replies.set(k, { text: 'Tried it.\n\n```iterate verdict pass\nit reads well\n```\nWaiting for the browser to close.', at: w.now });
       throw new Error(HUNG);
     };
-    const { main } = w.acts;
-    w.acts.main = async (t, n) => {
-      await main(t, n);
+    const { pick } = w.acts;
+    w.acts.pick = async (t, n) => {
+      await pick(t, n);
       if (n === 1) throw new Error(HUNG);
     };
     await w.until(() => w.landed(1), 'the job in');
     expect(w.to('reviewer')).toHaveLength(1);
-    expect(w.to('main').filter((s) => s.header.includes('round 1'))).toHaveLength(1);
+    expect(w.to('pick').filter((s) => s.header.includes('round 1'))).toHaveLength(1);
   }, LONG);
 
   it('takes no verdict from a reply that broke off in the middle of it', async () => {
@@ -227,7 +227,7 @@ describe.skipIf(process.platform !== 'linux')('what its agents left running', ()
 
   it('is said in the log once their part is over, the checker\'s with its verdict, the worker\'s with its job, and is not ended', async () => {
     const w = await World.started(CODE);
-    const { worker, reviewer, main } = w.acts;
+    const { worker, reviewer, pick } = w.acts;
     const left: Partial<Record<Role, number>> = {};
     w.acts.worker = (t, n) => {
       left.worker ??= leave(w.copy('work'));
@@ -240,16 +240,12 @@ describe.skipIf(process.platform !== 'linux')('what its agents left running', ()
       await reviewer(t, n);
     };
     // Nothing follows for a while: it is not the next job that looks.
-    const rest = gate();
-    w.acts.main = async (t, n) => {
-      if (n > 1) await rest.wait;
-      return main(t, n);
-    };
-    await w.until(() => w.flat.phase === 'wrap', 'the job done');
+    w.acts.pick = async (t, n) => (n > 1 ? void (await w.handIn('pick', ['none'], 'nothing')) : pick(t, n));
+    await w.until(() => w.flat.shelf.length === 1, 'the job done');
     await expect.poll(() => [left.reviewer, left.worker].map((p) => told(p!)), { timeout: 20_000 }).toEqual([1, 1]);
     expect([left.reviewer, left.worker].map((p) => alive(p!))).toEqual([true, true]);
     // Their own processes are ended first: what they left hangs under those.
-    expect(w.killed.slice(-2)).toEqual([w.jobKey(1, 'reviewer'), w.jobKey(1, 'worker')]);
+    expect(w.killed.filter((k) => w.service.roleOf(k)?.role !== 'pick').slice(-2)).toEqual([w.jobKey(1, 'reviewer'), w.jobKey(1, 'worker')]);
   }, LONG);
 
   it('is said too when the job is called off in the middle, once the turn has unwound', async () => {
@@ -261,7 +257,6 @@ describe.skipIf(process.platform !== 'linux')('what its agents left running', ()
       return held.wait;
     };
     await w.until(() => left > 0, 'the worker at work');
-    w.acts.main = () => new Promise(() => {});
     await w.op({ op: 'end' });
     await w.until(() => told(left) === 1, 'its server named');
     expect(alive(left)).toBe(true);
@@ -360,6 +355,7 @@ describe('what it depends on', () => {
   it('opens the topics it needs again when the main one was deleted, and leaves none of the old ones', async () => {
     const w = await World.started(CODE);
     await w.until(() => w.flat.shelf.length === 1 && w.flat.phase === 'check', 'one done and one under check');
+    w.acts.pick = async () => void (await w.handIn('pick', ['none'], 'nothing'));
     w.remove(w.it.topics.main!.thread!);
     await w.until(() => w.it.status === 'paused', 'the pause');
     expect(w.it.pause?.why).toBe('topic');
@@ -367,10 +363,10 @@ describe('what it depends on', () => {
     w.cards.clear();
     await w.op({ op: 'resume' });
     await w.until(() => w.flat.shelf.length === 2, 'the job done');
-    await w.until(() => w.topics.size === 3, 'the old ones gone');
+    await w.until(() => [...w.topics.values()].filter((t) => !t.name.startsWith('Picking')).length === 3, 'the old ones gone');
     // The one that waits is still to be taken, and read about in the history.
-    expect(w.tree).toEqual(['Iteration · app', '  Job 2: Say what the app is', '    Check of job 2']);
-    expect((await w.panel.detail(w.id))!.shelf.map((i) => [i.n, Object.keys(i.topics ?? {})])).toEqual([[1, ['worker', 'reviewer']], [2, ['worker', 'reviewer']]]);
+    expect(w.tree.filter((t) => !t.includes('Picking'))).toEqual(['Iteration · app', '  Job 2: Say what the app is', '    Check of job 2']);
+    expect((await w.panel.detail(w.id))!.shelf.map((i) => [i.n, Object.keys(i.topics ?? {})])).toEqual([[1, ['worker', 'reviewer', 'pick']], [2, ['worker', 'reviewer', 'pick']]]);
     // Their cards went with it, and are in the new one.
     expect([w.card(1), w.card(2)]).toEqual([expect.stringContaining('Waiting for you'), expect.stringContaining('Waiting for you')]);
   }, LONG);

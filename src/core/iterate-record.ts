@@ -91,7 +91,9 @@ export function briefOf<T extends Told>(rec: T): T {
 
 /** A record as the log takes it: a short one with what the line before under its key has. Its steps are the same ones. */
 export function refilled<T extends Told>(rec: T, was: T | undefined): T {
-  if (rec.asked || !was?.asked) return rec;
+  if (rec.asked || !was) return rec;
+  // Of a picking there is only what it said.
+  if (!was.asked) return was.note !== undefined && rec.note === clip(was.note, NOTE_CHARS) ? { ...rec, note: was.note, ...(was.noteMore !== undefined ? { noteMore: was.noteMore } : {}) } : rec;
   const { asked, note, noteMore, steps, files, filesMore } = was;
   return {
     ...rec,

@@ -85,7 +85,7 @@ session id, agy's conversation id). One conversation holds one session *per agen
 | `iterate-strays.ts` | What an agent left running in its copy, for the log; none of it is ended |
 | `iterate-evidence.ts` | What a check left as proof, copied to the gateway: only what got here counts |
 | `iterate-topics.ts` | Whose topic is which: every one an iteration has or had, opening those of a job as its agents are needed, and the jobs' cards in the main one |
-| `iterate-page.ts` | `fleetherd iterate page` and `records`: the main agent's status page, written over what it last saw only, and what both print |
+| `iterate-page.ts` | `fleetherd iterate page` and `records`: the main agent's page of what it found out, written over what it last saw only, and what both print |
 | `iterate-panel.ts`, `iterate-view.ts` | The web UI's page: the only way to create, start, change, accept or delete one (security invariant 6). One iteration as a line, also for `fleetherd iterate list` and `show` |
 | `shell-run.ts` | General shell command runner (local and remote): its own process group, a bounded output tail, and the full log on disk. Shared by scheduled `--bash` tasks, `agent-hooks.ts`, `quota-meter.ts` and an iteration's checks |
 | `restart-drain.ts` | A SIGTERM with work in progress that cannot cross the restart — a turn of an agent on the gateway's own machine, a reply being put on screen (`ConversationTurns.atWork`), a scheduled bash run on the gateway's own machine (`ScheduleService.runsHoldingRestart`): the bounded wait for it before the daemon stops (`Daemon.beginDrain` refuses new turns and holds the scheduler meanwhile). Everything else is handed over or carried (`handover.ts`), so most restarts do not wait at all |
@@ -832,16 +832,16 @@ one tap; delete asks twice. Where there are no buttons, `/setting schedule [paus
 
 ## Iterations
 
-One agent picks a job in a project, a second does it, a third checks it by using it, the gateway
-merges, and round again, for days. `docs/iterations.md` is the person's page. The rules are pure and in
-[`core/iterate*.ts`](../core/README.md#iteratets): `reduce` is the only writer of the state, `stepOf`
+One agent picks jobs in a project, a second does one, a third checks it by using it, the gateway
+merges and hands out the next, for days. `docs/iterations.md` is the person's page. The rules are pure and in
+[`core/iterate*.ts`](../core/README.md#iteratets): `reduce` is the only writer of the state, `stepsOf`
 says what is due. `IterateService` runs that and keeps nothing of its own that matters, so **a restart
 is: load the state and ask again**. Every step can be done again from its start, and an answer carries
 the `gen` it was started under and is dropped once that has moved on.
 
 ```
 hook, command, click, timer ─► poke ─► pump ─┬─ a turn that was owed is over ─► collect ─► reduce
-                                             └─ stepOf ─► send │ prepare │ merge │ next ─► reduce
+                                             └─ stepsOf ─► send │ pick │ begin │ prepare │ merge ─► reduce
 a job the person took ─► land, beside it, one at a time in the copies
 ```
 
@@ -862,9 +862,16 @@ left running does so only while nothing is committed or handed in. A hand-in end
   read in the first five minutes: a link takes that long to be known as down. A machine or an agent
   that is gone from the configuration is a pause, because it does not come back by itself.
 - **The copies are used by one at a time** (`inCopies`). Preparing, checking, merging, landing an
-  accepted job and handing the main agent its opening share one queue. A step in it is called off when
+  accepted job and handing whoever picks its opening share one queue. A step in it is called off when
   what is due changes under it; a job being landed is not. The main agent reads the copy that is merged
-  in, so nothing is merged while it is at work.
+  in, at both its desks, so nothing is merged while it is at work at either, and no picking begins while the
+  person has it at something.
+- **Picking goes on beside a job, the gateway's own steps do not.** One pump does them one after another, a job's before
+  the picking's. Three things are waited for each by itself, and none calls another off.
+- **The main topic is put in the project with the first picking** (`seatMain`), without a word: nothing is asked there
+  any more, and what a person writes in a topic no agent was put in gets the default one, in its own directory.
+- **What a picking hands in is taken one by one**, by command as it comes, or all the blocks of its reply at its end
+  (`takeAll`). Each is answered at once, and a job is on its way as soon as it is on the list.
 - **A stop is a pause.** `/stop` on the agent whose turn is owed pauses the iteration, or the loop would
   start it again behind the person's back. `/clear` there sends it the whole message again.
 - **A gateway that is stopping** (`hold`) takes in what ends and begins nothing. The project's checks
@@ -935,8 +942,8 @@ itself as soon as another gateway process connects (`remote/daemon.go` `resetAll
 a gateway that stops in good order does here: a program that ignores that, under a shell that does not, can
 outlive its check in both cases, and is not looked for.
 
-**A job has two topics of its own**, its worker's under the main one and its checker's under that
-(`iterate-topics.ts`). Each is opened by the message that first needs it, after everything else is ready: in a
+**A job has two topics of its own**, its worker's under the main one and its checker's under that, and each picking has
+one beside them (`iterate-topics.ts`). Each is opened by the message that first needs it, after everything else is ready: in a
 topic no agent was put in yet, a person's message would start the default one in its own directory. One that
 is opened is on record before it is used, and one that a crash left between the two is found again, because
 every other topic under these has an agent (`leftOpen`).
@@ -948,19 +955,19 @@ every other topic under these has an agent (`leftOpen`).
   (`overIn`; [Routing](#routing-binding-and-conversation-keys)) and those that run are ended (`clearAway`).
   A turn the person began before that is let finish, and the next job's copy waits for it (`busy` looks at the
   former topics too). Its questions are called off: the topic is about to go, and nobody would see them.
-- **When it is over**, its topics go off the list, after what was opened under them. `retireThread` says
+- **When it is over**, its topics go off the list, after what was opened under them, and a picking's as soon as that is. `retireThread` says
   whether one can go: not while a page may have it open. It is asked again every minute. Until then the row
   says `over`, which the page does not draw, and which neither asks for the person nor holds a place in a full
   list.
 - **Nothing of a topic may be looked up by the role alone.** Between jobs, and before the first message of
-  one, there is none. The quota is asked for by the conversation the role ran in last (`lastRan`), which is
+  one, there is none. The quota is asked for by the conversation that desk had last (`lastRan`), which is
   kept for that long after its topic is gone.
 
 **The card of a job** is a message under a name (`SendOptions.card`), sent again whenever its text is another
 one, and once for each when the gateway starts. The web UI edits the one that has the name, or posts it. No
 message id is kept: a crash can lose the last seconds of a transcript, and the id with them is given out again.
 
-**The status page has one copy**, `status.md` beside the copies, and two writers: the person on the web
+**The page of what was found out has one copy**, `status.md` beside the copies, and two writers: the person on the web
 page (`iterate-panel.ts`) and the main agent (`iterate-page.ts`, by `iterate page` or a block at the end of
 its reply). Both go through `IterateCopies.writeStatusPage` with the version they read (security invariant
 9). For the main agent that version is only half of it: the gateway reads the file and first compares it
@@ -968,7 +975,9 @@ with what this agent last saw (`core/iterate.ts` `knownPage`), so what the perso
 noticed like what they save between that look and the write. The agent never handles a version. What a block
 could not save is asked for again in the next message, before a clearing too: the agent was not there to
 read the refusal. The file is not hidden from an agent that writes it itself, and a turn that ends with it
-changed counts as having written it.
+changed counts as having written it. What an iteration of 3.116.0 or before had on it is kept beside the log as
+`page-before-list.md`: what the state had as that is taken over, and what is on the project's machine before the first
+picking is opened (`IterateStore.keepPage`). Where that fails nobody is asked to boil it down, and the failure is tried again like any other.
 
 **A state of an older version is read into this one's shape** (`IterateStore`, `core/iterate-older.ts`). The copy of
 the old file is on the disk, whole, before anything is written in its place; until then a crash leaves the old one,
@@ -990,14 +999,14 @@ there, whose topics are opened without the card. Whatever those propose waits on
 (`Delegation.underIteration`), no other conversation can write to them (`Delegation.child`,
 `cross-session.ts`) nor time anything into them (`ScheduleService.assertNotIteration`), whatever became of the
 job a topic was for, and no reverse
-command creates, starts, resumes, accepts or deletes one. The status page is written by its own main agent
-alone. The worker is not shown the direction, the page or the records (`look`): that spares it what the
-person wrote there for the check, and how the job is checked, which its record has. It stops nobody, since
+command creates, starts, resumes, accepts or deletes one. The page is written by its own main agent
+alone. The worker is not shown the direction, the page, the list or the records (`look`): that spares it what the
+person wrote there for the check, and how a job is checked, which the list and its record have. It stops nobody, since
 the files are its own user's.
 
 `iterate-service*.test.ts` run the loop against real repositories with scripted agents, and take the
 gateway away in every phase. They are several files because the tests of one run one after another; what they share is
-`iterate-world.test-helpers.ts`. `iterate.integration.test.ts` does the copies through the real helper.
+`iterate-world.test-helpers.ts`; `iterate-flow.test.ts` is about picking several jobs beside one that is done. `iterate.integration.test.ts` does the copies through the real helper.
 
 ## `TurnRunner`
 
@@ -2282,7 +2291,7 @@ operator's decision, not yours.
 
 8. **An iteration's messages to its three agents** (`iterate-service.ts` `deliver`, 2026-12-23): the
    gateway drives that loop, so each message is the whole of what an agent there goes by — what its
-   part is, the job, how to hand in, the command that writes the status page. All of the words are in
+   part is, the job, how to hand in, the commands there are, the list and the page when jobs are picked. All of the words are in
    `core/i18n/iterate.ts` and nowhere else. The first one of each conversation says at its top which
    directory the agent has been put in (`compose`: the very path `renewTask` is given), so that it does not
    `cd` there before every command; it stands outside `reviewer.body`, whose wording was tried out.

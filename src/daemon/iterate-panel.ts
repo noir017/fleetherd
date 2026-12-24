@@ -148,7 +148,7 @@ function markOf(service: IterateService, platform: string, ref: ConversationRef)
   if (!it) return undefined;
   if (seat.role === 'main') return { id: it.id, role: 'main', row: rowOf(service, it) };
   const state = service.topics.stateOf(it, seat, ref);
-  return { id: it.id, role: seat.role, ...(seat.n !== undefined ? { job: seat.n } : {}), ...(state ? { state } : {}) };
+  return { id: it.id, role: seat.role, ...(seat.n !== undefined && seat.role !== 'pick' ? { job: seat.n } : {}), ...(state ? { state } : {}) };
 }
 
 function itemOf(i: IterateEntry): IteratePanelItem {
@@ -167,7 +167,7 @@ function itemOf(i: IterateEntry): IteratePanelItem {
     sentBack: i.sentBack,
     ...(i.oldFailures ? { oldFailures: i.oldFailures } : {}),
     doneAt: i.doneAt ?? i.startedAt ?? i.at,
-    ...(topics.worker || topics.reviewer ? { topics } : {}),
+    ...(topics.worker || topics.reviewer || topics.pick ? { topics } : {}),
     ...(i.picked ? { picked: i.picked } : {}),
     ...(i.steps ? { steps: briefSteps(i.steps) } : {}),
   };

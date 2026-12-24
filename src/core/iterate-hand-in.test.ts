@@ -3,7 +3,6 @@ import { newIteration, type HandIn, type Iteration, type LinePhase, type Role } 
 import {
   handInBlock,
   handInBlocks,
-  JUDGEMENT_CHARS,
   listRefusal,
   notYetText,
   pageBlock,
@@ -448,7 +447,7 @@ describe('who hands in what', () => {
   it('takes no "nothing to change" over a commit', () => {
     let it = running();
     it = reduce(it, { type: 'handIn', hand: { kind: 'next', ...PARTS } }, NOW).it;
-    it = reduce(it, { type: 'ended', role: 'main', end: { kind: 'done' } }, NOW).it;
+    it = reduce(it, { type: 'begin', n: 1 }, NOW).it;
     const at = (phase: LinePhase): Iteration => ({ ...it, lines: it.lines.map((l) => ({ ...l, phase })) });
     it = at('work');
     const unneeded: HandIn = { kind: 'unneeded', why: 'mended' };
@@ -520,21 +519,14 @@ describe('what the list refuses', () => {
 });
 
 describe('what the loop does nothing with yet', () => {
-  it('is refused in one sentence that says so, and what works today goes on working', () => {
-    for (const hand of [taken(['next'], JOB), taken(['none'], 'x'), taken(['ask'], 'x?'), taken(['verdict', 'pass'], 'fine\nNotes: the title')]) expect(takenNow(hand), hand.kind).toBe(true);
-    const later: Array<[HandIn, string]> = [
-      [taken(['next', '12'], JOB), '`iterate next 12`'],
-      [taken(['next'], `${JOB}\ntouches: src/a.ts`), '`touches:`'],
-      [taken(['decline', '7'], 'x'), '`iterate decline`'],
-      [taken(['add'], 'x'), '`iterate add`'],
-      [taken(['move', '1', 'first']), '`iterate move`'],
-      [taken(['pause']), '`iterate pause`'],
-      [taken(['unneeded'], 'x'), '`iterate unneeded`'],
-    ];
-    for (const [hand, name] of later) {
-      expect(takenNow(hand), name).toBe(false);
-      expect(notYetText(hand, 'en')).toBe(`${name} cannot be used yet; nothing was changed`);
-      expect(notYetText(hand, 'zh-CN')).toBe(`${name.replace('touches:', '会改哪里:')} 现在还不能用，什么都没改`);
+  it('is refused in one sentence that says so: in the main topic whatever changes the list, and nothing while jobs are picked', () => {
+    const lists = [taken(['decline', '7'], 'x'), taken(['add'], 'x')];
+    for (const hand of [taken(['next'], JOB), taken(['next', '12'], `${JOB}\ntouches: src/a.ts`), taken(['none'], 'x'), taken(['ask'], 'x?'), ...lists]) expect(takenNow(hand, 'pick'), hand.kind).toBe(true);
+    expect([takenNow(taken(['ask'], 'x?'), 'main'), takenNow(taken(['verdict', 'pass'], 'fine\nNotes: the title'), 'reviewer'), takenNow(taken(['unneeded'], 'x'), 'worker')]).toEqual([true, true, true]);
+    for (const hand of [...lists, taken(['move', '1', 'first']), taken(['pause'])]) {
+      expect(takenNow(hand, 'main'), hand.kind).toBe(false);
+      expect(notYetText(hand, 'en')).toBe(`\`iterate ${hand.kind}\` cannot be used yet; nothing was changed`);
+      expect(notYetText(hand, 'zh-CN')).toBe(`\`iterate ${hand.kind}\` 现在还不能用，什么都没改`);
     }
   });
 });
@@ -554,9 +546,8 @@ describe('what is answered to one that was taken', () => {
 });
 
 describe('the few sentences for the page', () => {
-  it('have a limit of their own, and today\'s page keeps its', () => {
-    expect(pageRefusal('x'.repeat(1_501), 'en', JUDGEMENT_CHARS)).toContain('at most 1500');
-    expect(pageRefusal('x'.repeat(1_500), 'en', JUDGEMENT_CHARS)).toBeUndefined();
-    expect(pageRefusal('x'.repeat(4_000))).toBeUndefined();
+  it('have a limit', () => {
+    expect(pageRefusal('x'.repeat(1_501))).toContain('at most 1500');
+    expect(pageRefusal('x'.repeat(1_500))).toBeUndefined();
   });
 });

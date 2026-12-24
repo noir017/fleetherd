@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, expect, vi } from 'vitest';
 import { parseConfig, type Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
-import type { Iteration, Role } from '../core/iterate.js';
+import type { Desk, Iteration } from '../core/iterate.js';
 import type { OlderIteration } from '../core/iterate-older.js';
 import { asVersion2 } from '../core/iterate.test-helpers.js';
 import type { IpcAction } from '../ipc/protocol.js';
@@ -30,7 +30,7 @@ export function git(dir: string, ...args: string[]): string {
 }
 
 export interface Sent {
-  role: Role;
+  role: Desk;
   text: string;
   header: string;
 }
@@ -58,7 +58,7 @@ export class World {
   readonly dir = path.join(this.root, 'app');
   readonly bare = path.join(this.root, 'remote.git');
   readonly sent: Sent[] = [];
-  readonly renewed: Array<{ role: Role; agent: string; cwd: string; title: string; model?: string }> = [];
+  readonly renewed: Array<{ role: Desk; agent: string; cwd: string; title: string; model?: string }> = [];
   readonly posts: string[] = [];
   /** The jobs' cards, by name, and what was said in the topics of jobs. */
   readonly cards = new Map<string, string>();
@@ -70,7 +70,7 @@ export class World {
   readonly live = new Set<string>();
   readonly bound = new Set<string>();
   readonly released: string[] = [];
-  readonly acts: Record<Role, Act> = { main: () => {}, worker: () => {}, reviewer: () => {} };
+  readonly acts: Record<Desk, Act> = { main: () => {}, pick: () => {}, worker: () => {}, reviewer: () => {} };
   readonly outcomes = new Map<string, TurnOutcome>();
   readonly replies = new Map<string, { text: string; at: number }>();
   readonly sessions = new Set<string>();
@@ -239,6 +239,10 @@ export class World {
       [...this.topics].filter(([, t]) => t.under === at).flatMap(([id, t]) => [`${'  '.repeat(depth)}${t.name}`, ...under(id, depth + 1)]);
     return under(undefined, 0);
   }
+  /** The same without the ones jobs were picked in, which come and go beside these. */
+  get jobs(): string[] {
+    return this.tree.filter((name) => !name.trim().startsWith('Picking'));
+  }
   card(n: number): string {
     return this.cards.get(`iterate:${this.id}:${n}`) ?? '';
   }
@@ -340,7 +344,7 @@ export class World {
     this.now = to;
   }
 
-  /** The state with the job under way and the shelf by name. */
+  /** The state with the job under way and the shelf by name, and one phase and turn for whoever is at work (`asVersion2`). */
   get flat(): OlderIteration {
     return asVersion2(this.it);
   }
@@ -350,7 +354,7 @@ export class World {
   get id(): string {
     return this.it.id;
   }
-  key(role: Role): ConversationId {
+  key(role: Desk): ConversationId {
     return this.service.keyOf(this.it, role)!;
   }
   /** The topic a job was done or checked in, wherever that job is by now. */
@@ -374,18 +378,18 @@ export class World {
   page(text: string): void {
     fs.writeFileSync(path.join(this.it.home, 'status.md'), text);
   }
-  handIn(role: Role, words: string[], text: string): Promise<unknown> {
-    return this.service.handle(this.key(role), { kind: 'iterate-hand-in', words, text }, false);
+  handIn(role: Desk, words: string[], text: string): Promise<{ text: string }> {
+    return this.service.handle(this.key(role), { kind: 'iterate-hand-in', words, text }, false) as Promise<{ text: string }>;
   }
   get status(): string {
     return fs.readFileSync(path.join(this.it.home, 'status.md'), 'utf8');
   }
   /** `fleetherd iterate page|records|show` in one of its topics, or in a conversation that has nothing to do with it. */
-  run(role: Role | 'elsewhere', action: Extract<IpcAction, { kind: `iterate-${string}` }>): Promise<{ text: string; refused?: true }> {
+  run(role: Desk | 'elsewhere', action: Extract<IpcAction, { kind: `iterate-${string}` }>): Promise<{ text: string; refused?: true }> {
     const key = role === 'elsewhere' ? ('web#main#elsewhere' as ConversationId) : this.key(role);
     return this.service.handle(key, action, false) as Promise<{ text: string; refused?: true }>;
   }
-  writes(text: string, role: Role | 'elsewhere' = 'main'): Promise<{ text: string; refused?: true }> {
+  writes(text: string, role: Desk | 'elsewhere' = 'main'): Promise<{ text: string; refused?: true }> {
     return this.run(role, { kind: 'iterate-page-write', text });
   }
   /** The person saves the status page on the web UI, over what it holds now. */
@@ -400,20 +404,20 @@ export class World {
     fs.writeFileSync(path.join(this.it.home, 'evidence', `${n}-${checks}`, 'seen it.txt'), 'it works\n');
   }
   /** The person writes in a topic; `reply` is what the agent does with it. */
-  says(role: Role, text: string, reply: () => ReturnType<Act> = () => 'ok'): void {
+  says(role: Desk, text: string, reply: () => ReturnType<Act> = () => 'ok'): void {
     const k = this.key(role);
     this.sessions.add(k);
     this.turn(k, reply);
     this.service.personWrote(k, { text, attachments: [] });
   }
   /** `/clear` typed there. */
-  clears(role: Role): void {
+  clears(role: Desk): void {
     const k = this.key(role);
     this.sessions.delete(k);
     this.outcomes.delete(k);
     this.service.contextCleared(k);
   }
-  to(role: Role): Sent[] {
+  to(role: Desk): Sent[] {
     return this.sent.filter((s) => s.role === role);
   }
   landed(n: number): boolean {
@@ -447,12 +451,15 @@ export const DOCS = (n: number): Record<string, string> => ({ 'README.md': `app,
 export const CODE = (n: number): Record<string, string> => ({ [`src/${n}.ts`]: 'x\n' });
 export const LONG = 60_000;
 
+/** One job and nothing beside it, so that the next is looked for in half an hour: jobs come one by one. */
+export async function picksOne(w: World): Promise<void> {
+  await w.handIn('pick', ['next'], JOB);
+  await w.handIn('pick', ['none'], 'looked everywhere else');
+}
+
 /** Agents that do what they are asked, first time. */
 export function willing(w: World, files: (n: number) => Record<string, string>): void {
-  w.acts.main = async () => {
-    w.page(`after ${w.sent.length}\n`);
-    if (w.flat.phase === 'choose') await w.handIn('main', ['next'], JOB);
-  };
+  w.acts.pick = () => picksOne(w);
   w.acts.worker = () => void w.commit(w.copy('work'), files(w.flat.item!.n), `job ${w.flat.item!.n}`);
   w.acts.reviewer = async () => {
     w.evidence();

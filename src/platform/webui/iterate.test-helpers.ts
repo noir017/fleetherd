@@ -211,7 +211,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     skip: (d, op) => {
       if (d.row.item) record(d, sampleItem(d.row.item.n, { title: d.row.item.title }), 'skipped', op.reason);
       delete d.row.item;
-      Object.assign(d.row, { phase: 'wrap', wait: { why: 'turn', role: 'main' } });
+      Object.assign(d.row, { phase: 'rest', wait: { why: 'turn' } });
       return undefined;
     },
     accept: (d, op) => {

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { ITERATE, type Role } from '../core/iterate.js';
+import { ITERATE, type Desk } from '../core/iterate.js';
 import type { ConversationId } from '../types.js';
 import { buildIteratePanel } from './iterate-panel.js';
 import { IterateStore } from './iterate-store.js';
@@ -11,83 +11,63 @@ import { CODE, DOCS, gate, git, JOB, LONG, useWorlds, willing, World } from './i
 
 useWorlds();
 
-describe('the status page, written without its file', () => {
-  const PICKS = { run: async (w: World) => void (await w.handIn('main', ['next'], JOB)), reply: `\`\`\`\niterate next\n${JOB}\n\`\`\`` };
-  const FINDS_NONE = { run: async (w: World) => void (await w.handIn('main', ['none'], 'looked around')), reply: '```\niterate none\nlooked around\n```' };
-
-  it.each(['commands', 'blocks at the end of a reply'] as const)('goes from round to round by %s alone, and is asked for no second time', async (how) => {
+describe('the page of what was found out, written without its file', () => {
+  it.each(['commands', 'blocks at the end of a reply'] as const)('is boiled down by whoever picks, by %s, and nobody is asked for it', async (how) => {
     const w = await World.started(DOCS);
     // Nobody can name a file they were never told of.
-    w.acts.main = async () => {
-      const page = `# After ${w.sent.length}\n\`\`\`\nnpm test\n\`\`\`\nfine`;
-      const hand = w.flat.phase !== 'choose' ? undefined : w.it.round.n === 1 ? PICKS : FINDS_NONE;
-      if (how !== 'commands') return [`\`\`\`\niterate page\n${page}\n\`\`\``, hand?.reply ?? ''].filter(Boolean).join('\n\n');
-      expect((await w.writes(page)).text).toMatch(/^saved, \d+ of at most 4000 characters$/);
-      await hand?.run(w);
+    w.acts.pick = async (_t, n) => {
+      const page = `# After ${n}\n\`\`\`\nnpm test\n\`\`\`\nfine`;
+      const [words, text] = n === 1 ? ['next', JOB] : ['none', 'looked around'];
+      if (how !== 'commands') return `\`\`\`\niterate page\n${page}\n\`\`\`\n\n\`\`\`\niterate ${words}\n${text}\n\`\`\``;
+      expect((await w.writes(page, 'pick')).text).toMatch(/^saved, \d+ of at most 1500 characters$/);
+      await w.handIn('pick', [words!], text!);
       return 'ok';
     };
-    await w.until(() => w.it.rest?.why === 'none', 'a second round that found nothing');
-    expect(w.flat.phase).toBe('rest');
-    expect(w.landed(1)).toBe(true);
-    expect(w.to('main').map((m) => m.header)).toEqual(['**Iteration · round 1**', '**Iteration · result of #1**', '**Iteration · round 2**']);
-    const last = w.sent.length;
-    expect(w.status).toBe(`# After ${last}\n\`\`\`\nnpm test\n\`\`\`\nfine`);
-    // What it wrote is what the next round began with.
-    expect(w.to('main')[2]!.text).toContain('# After ');
+    await w.until(() => w.it.rest?.why === 'none' && w.landed(1), 'a second picking that found nothing');
+    expect(w.sent.map((m) => m.role).filter((r) => r === 'main')).toEqual([]);
+    expect(w.to('pick').map((m) => m.header)).toEqual(['**Iteration · picking, round 1**', '**Iteration · picking, round 2**']);
+    expect(w.status).toBe('# After 2\n```\nnpm test\n```\nfine');
+    // What it wrote is what the next one began with.
+    expect(w.to('pick')[1]!.text).toContain('# After 1');
     expect(fs.existsSync(path.join(w.it.home, 'records.md'))).toBe(false);
-  }, LONG);
-
-  it('is still asked for when it was not written, and the page the person saved does not count for it', async () => {
-    const w = await World.started(DOCS);
-    w.acts.main = async () => {
-      if (w.flat.phase === 'choose') await w.handIn('main', ['next'], JOB);
-      else await w.saves(`theirs ${w.sent.length}`);
-      return 'ok';
-    };
-    await w.until(() => w.it.round.n === 2, 'the next round');
-    expect(w.to('main').map((m) => m.header).slice(0, 3)).toEqual(['**Iteration · round 1**', '**Iteration · result of #1**', '**Iteration · status page**']);
-    // It says what the person made of it.
-    expect(w.to('main')[2]!.text).toMatch(/after you last saw it[^]*theirs/);
   }, LONG);
 
   it('is asked for again when the one in a reply could not be saved, with the reason; what the person wrote is in the message and stays', async () => {
     const w = await World.started(DOCS);
     const answers = ['x'.repeat(ITERATE.pageChars + 1), 'mine', 'mine and theirs'];
-    w.acts.main = async () => {
-      if (w.flat.phase === 'choose') return PICKS.reply;
+    w.acts.pick = async (_t, n) => {
       const page = answers.shift();
       if (page === 'mine') await w.saves('theirs');
-      return `\`\`\`\niterate page\n${page}\n\`\`\``;
+      return `${page ? `\`\`\`\niterate page\n${page}\n\`\`\`\n\n` : ''}${n === 1 || !page ? `\`\`\`\niterate none\nlooked around ${n}\n\`\`\`` : ''}`;
     };
-    await w.until(() => w.it.round.n === 2, 'the next round');
-    const asked = w.to('main').slice(1, 4).map((m) => m.text);
-    expect(asked[1]).toContain('it is 4001 characters long; cut it to at most 4000');
+    await w.until(() => w.it.pick === undefined && w.it.round.n === 1 && w.it.rest !== undefined, 'the picking over');
+    const asked = w.to('pick').map((m) => m.text);
+    expect(asked).toHaveLength(3);
+    expect(asked[1]).toContain('it is 1501 characters long; cut it to at most 1500');
+    expect(asked[1]).toContain('- noted; end your turn');
     expect(asked[2]).toMatch(/was not saved\.[^]*after you last saw it[^]*theirs/);
     expect(w.status).toBe('mine and theirs');
   }, LONG);
 
-  it('is known to be written, and changed by the person, by the next gateway process too', async () => {
+  it('is known to be changed by the person by the next gateway process too', async () => {
     const w = await World.started(DOCS);
     const held = gate();
     let wrote = '';
-    w.acts.main = async () => {
-      if (w.flat.phase === 'choose') return void (await w.handIn('main', ['next'], JOB));
-      if (wrote) return;
-      wrote = (await w.writes('mine')).text;
+    w.acts.pick = async (_t, n) => {
+      if (n > 1) return void (await w.handIn('pick', ['none'], 'nothing'));
+      wrote = (await w.writes('mine', 'pick')).text;
       await held.wait;
     };
     await w.until(() => wrote !== '', 'the page written');
     await w.saves('mine, and theirs');
     // Its turn is over with this process: no hook, no outcome.
     w.cut();
-    w.stops.get(w.key('main'))!();
+    w.stops.get(w.key('pick'))!();
     await Promise.all(w.running.values());
     held.open();
     w.boot();
-    expect(await w.writes('mine again')).toMatchObject({ refused: true, text: expect.stringContaining('mine, and theirs') });
+    expect(await w.writes('mine again', 'pick')).toMatchObject({ refused: true, text: expect.stringContaining('mine, and theirs') });
     expect(w.status).toBe('mine, and theirs');
-    await w.until(() => w.to('main').length === 3, 'the next message');
-    expect(w.to('main')[2]!.header).toBe('**Iteration · round 2**');
   }, LONG);
 });
 
@@ -100,14 +80,14 @@ describe('`iterate page` and `records`', () => {
 
   it('answer a page at once: how much was saved, or why nothing was', async () => {
     const w = await made();
-    expect(await w.run('main', { kind: 'iterate-page' })).toEqual({ text: 'Status page of "app": 0 of at most 4000 characters\n\n(not written yet)' });
-    expect(await w.writes('  # Now\nit works\n')).toEqual({ text: 'saved, 14 of at most 4000 characters' });
+    expect(await w.run('main', { kind: 'iterate-page' })).toEqual({ text: 'What was found out in "app": 0 of at most 1500 characters\n\n(not written yet)' });
+    expect(await w.writes('  # Now\nit works\n')).toEqual({ text: 'saved, 14 of at most 1500 characters' });
     expect(w.status).toBe('# Now\nit works');
-    expect(await w.run('main', { kind: 'iterate-page' })).toEqual({ text: 'Status page of "app": 14 of at most 4000 characters\n\n# Now\nit works' });
-    await expect(w.writes('x'.repeat(4812))).rejects.toThrow('not saved: it is 4812 characters long; cut it to at most 4000');
+    expect(await w.run('main', { kind: 'iterate-page' })).toEqual({ text: 'What was found out in "app": 14 of at most 1500 characters\n\n# Now\nit works' });
+    await expect(w.writes('x'.repeat(4812))).rejects.toThrow('not saved: it is 4812 characters long; cut it to at most 1500');
     await expect(w.writes(' \n')).rejects.toThrow(/^not saved: nothing was written/);
     expect(w.status).toBe('# Now\nit works');
-    expect(await w.writes('x'.repeat(4000))).toEqual({ text: 'saved, 4000 of at most 4000 characters' });
+    expect(await w.writes('x'.repeat(1500))).toEqual({ text: 'saved, 1500 of at most 1500 characters' });
   });
 
   it('let nobody but the main agent write it', async () => {
@@ -165,12 +145,11 @@ describe('`iterate page` and `records`', () => {
     const w = await made();
     await w.writes('as it was');
     const file = path.join(w.root, 'config', 'iterate', `${w.id}.json`);
-    const { pageSeen, ...old } = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown> & { round: Record<string, unknown> };
-    expect(pageSeen).toBe('as it was');
-    delete old.round.paged;
+    const { pageSeen, ...old } = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    expect(pageSeen).toEqual({ main: 'as it was', pick: '' });
     fs.writeFileSync(file, JSON.stringify(old));
     w.boot();
-    expect(await w.writes('newer')).toEqual({ text: 'saved, 5 of at most 4000 characters' });
+    expect(await w.writes('newer')).toEqual({ text: 'saved, 5 of at most 1500 characters' });
   });
 
   it('show the last known page of a machine that is away, with its time, and save nothing there', async () => {
@@ -226,7 +205,9 @@ describe('`iterate page` and `records`', () => {
     await w.until(() => w.landed(2), 'the second job in');
     expect((await w.run('main', { kind: 'iterate-records' })).text.split('\n')).toEqual([
       '- #2 Say what the app is (passed the check and is in main)',
+      '- r2 looked everywhere else (nothing found)',
       '- #1 Say what the app is (passed the check, waiting for the person to take it; not in main yet)',
+      '- r1 looked everywhere else (nothing found)',
     ]);
     // On the shelf, the checker's words are still there.
     expect((await w.run('main', { kind: 'iterate-records', job: '1' })).text).toMatch(/^#1 Say what the app is\n\nResult: passed the check, waiting[^]*\nReason:\nit reads well\nand line two of 1$/);
@@ -242,13 +223,13 @@ describe('`iterate page` and `records`', () => {
 describe('where an agent is told that it stands', () => {
   const HERE = 'You are already in this directory, so there is no need to `cd`: ';
   /** What each message of a role says of it, `no` for one that says nothing. */
-  const told = (w: World, role: Role): string[] =>
+  const told = (w: World, role: Desk): string[] =>
     w.to(role).map(({ text }) => {
       expect(text.split(HERE).length, text.slice(0, 200)).toBeLessThanOrEqual(2);
       return text.startsWith(HERE) ? text.slice(HERE.length).split('\n')[0]! : 'no';
     });
   /** The directory each new conversation of a role was put in. */
-  const put = (w: World, role: Role): string[] => w.renewed.filter((r) => r.role === role).map((r) => r.cwd);
+  const put = (w: World, role: Desk): string[] => w.renewed.filter((r) => r.role === role).map((r) => r.cwd);
 
   it('is where it was put, in the first message of every new conversation and in no other', async () => {
     const w = new World();
@@ -267,9 +248,9 @@ describe('where an agent is told that it stands', () => {
     expect(told(w, 'worker').slice(0, 3)).toEqual([w.copy('work'), 'no', 'no']);
     // Each check has a conversation of its own.
     expect(told(w, 'reviewer').slice(0, 2)).toEqual([w.copy('check'), w.copy('check')]);
-    // Opened, told of the result, and cleared for the next round.
-    expect(told(w, 'main').slice(0, 3)).toEqual([w.copy('main'), 'no', w.copy('main')]);
-    for (const role of ['main', 'worker', 'reviewer'] as const) expect(told(w, role).filter((t) => t !== 'no')).toEqual(put(w, role));
+    // And so has each picking.
+    expect(told(w, 'pick').slice(0, 2)).toEqual([w.copy('main'), w.copy('main')]);
+    for (const role of ['pick', 'worker', 'reviewer'] as const) expect(told(w, role).filter((t) => t !== 'no')).toEqual(put(w, role));
   }, LONG);
 
   it('is in the draft of the direction, and in a rework whose agent has to begin anew', async () => {
@@ -318,7 +299,7 @@ describe('where an agent is told that it stands', () => {
     willing(w, CODE);
     await w.op({ op: 'start' });
     await w.until(() => w.to('reviewer').length === 1, 'the check');
-    for (const [role, dir] of [['main', 'main'], ['worker', 'work'], ['reviewer', 'check']] as const) {
+    for (const [role, dir] of [['pick', 'main'], ['worker', 'work'], ['reviewer', 'check']] as const) {
       expect(w.to(role)[0]!.text.split('\n')[0]).toBe(`你已经在这个目录里，不用 \`cd\`：${w.copy(dir)}`);
     }
     expect(w.to('reviewer')[0]!.text).toContain('\n\n你来验收一件改动。你没参与过它；');
@@ -335,9 +316,9 @@ describe('the whole of a job', () => {
       const first = w.flat.item!.checks === 1;
       await w.handIn('reviewer', ['verdict', first ? 'redo' : 'pass'], first ? REASON : 'it reads well');
     };
-    const { main } = w.acts;
-    w.acts.main = (turn, n) => (w.it.round.n === 1 ? main(turn, n) : void w.page('done\n'));
-    await w.until(() => w.flat.shelf.length === 1 && w.flat.phase !== 'wrap', 'the job done');
+    const { pick } = w.acts;
+    w.acts.pick = async (turn, n) => (n === 1 ? pick(turn, n) : void (await w.handIn('pick', ['none'], 'nothing')));
+    await w.until(() => w.flat.shelf.length === 1, 'the job done');
     return w;
   }
   const file = (w: World, name: string): string => fs.readFileSync(path.join(w.root, 'config', 'iterate', name), 'utf8');
@@ -369,7 +350,7 @@ describe('the whole of a job', () => {
     expect(file(w, `${w.id}.json`)).not.toMatch(/the end of it|read it as a newcomer/);
     const sent = JSON.stringify([w.panel.records(w.id), (await w.panel.detail(w.id))!.recent]);
     expect(sent).not.toMatch(/the end of it|read it as a newcomer/);
-    expect(w.panel.records(w.id).records[0]).toMatchObject({ key: '1', outcome: 'landed', steps: [{ what: 'work' }, { bad: 'redo' }, {}, {}, {}, {}, {}] });
+    expect(w.panel.records(w.id).records.find((r) => r.key === '1')).toMatchObject({ outcome: 'landed', steps: [{ what: 'work' }, { bad: 'redo' }, {}, {}, {}, {}, {}] });
     expect(w.panel.record(w.id, '1')).toMatchObject({ key: '1', outcome: 'landed', landed: git(w.bare, 'rev-parse', 'main'), asked: { verify: 'read it as a newcomer' }, steps: [{}, { why: REASON }, {}, {}, {}, {}, {}] });
     expect([w.panel.record(w.id, '9'), w.panel.record('zzzzzz', '1')]).toEqual([undefined, undefined]);
     expect(buildIteratePanel(w.service, 'elsewhere').record(w.id, '1')).toBeUndefined();
@@ -414,9 +395,9 @@ describe('the whole of a job', () => {
 describe('what the agents use', () => {
   /** Each says at the end of a turn what it used: so many tokens, and what its conversation has cost by then, but for the worker's. */
   function reporting(w: World): void {
-    const EACH = { main: [100, 1], worker: [1000, 0], reviewer: [10, 0.5] } as const;
+    const EACH = { main: [100, 1], pick: [100, 1], worker: [1000, 0], reviewer: [10, 0.5] } as const;
     const bills = new Map<string, number>();
-    for (const role of ['main', 'worker', 'reviewer'] as const) {
+    for (const role of ['main', 'pick', 'worker', 'reviewer'] as const) {
       const act = w.acts[role];
       w.acts[role] = async (turn, n) => {
         const key = w.key(role);
@@ -439,11 +420,10 @@ describe('what the agents use', () => {
       w.evidence();
       await w.handIn('reviewer', ['verdict', w.flat.item!.checks === 1 ? 'redo' : 'pass'], 'the button is cut off');
     };
-    const { main } = w.acts;
-    const held = gate();
-    w.acts.main = (turn, n) => (w.it.round.n === 2 ? held.wait : main(turn, n));
     reporting(w);
-    await w.until(() => w.it.round.n === 2 && w.flat.turn?.sent === true, 'the first job done and told of');
+    await w.until(() => w.flat.shelf.length === 1, 'the first job done');
+    w.says('main', 'how is it?', () => w.acts.main({ role: 'main', text: '', header: '' }, 1));
+    await w.until(() => w.it.spent!.other !== undefined, 'the answer');
     const { text } = await w.run('elsewhere', { kind: 'iterate-records', id: w.id, job: '1' });
     const none = ', cache read 0, cache write 0, output 0)';
     expect(text).toContain(
@@ -461,14 +441,14 @@ describe('what the agents use', () => {
         '- Check again: agents 1 · turns 1 · tokens 10 · cost 0.5000 USD',
       ].join('\n')
     );
-    // … and one turn of the main agent's, which was told how the job came out.
+    // … and one turn of the main agent's with the person.
     const shown = (await w.run('worker', { kind: 'iterate-show', id: w.id })) as unknown as { usage: string[] };
     expect(shown.usage).toEqual([
-      `Since 2026-01-05 08:00 (UTC): agents 5 · turns 6 · tokens 2,220 (input 2,220${none} · cost at least 3.0000 USD`,
-      'main agent: agents 1 · turns 2 · tokens 200 · cost 2.0000 USD',
+      `Since 2026-01-05 08:00 (UTC): agents 6 · turns 6 · tokens 2,220 (input 2,220${none} · cost at least 3.0000 USD`,
+      'main agent: agents 2 · turns 2 · tokens 200 · cost 2.0000 USD',
       'worker: agents 2 · turns 2 · tokens 2,000 · cost -',
       'checker: agents 2 · turns 2 · tokens 20 · cost 1.0000 USD',
-      expect.stringMatching(/^not for a job .*: no new agent · turns 1 · tokens 100 · cost 1\.0000 USD$/),
+      expect.stringMatching(/^not for a job .*: agents 1 · turns 1 · tokens 100 · cost 1\.0000 USD$/),
     ]);
   }, LONG);
 
@@ -505,18 +485,18 @@ describe('what the agents use', () => {
     expect(onDisk(w).get(w.id)!.spent!.roles).toMatchObject({ main: { turns: 1, cost: { USD: 1 } } });
     const work = w.key('worker');
     await w.op({ op: 'skip', reason: 'not this week' });
-    expect(onDisk(w).records(w.id)).toMatchObject([{ key: '1', outcome: 'skipped', steps: [{ what: 'work' }] }]);
+    expect(onDisk(w).record(w.id, '1')).toMatchObject({ outcome: 'skipped', steps: [{ what: 'work' }] });
     w.service.used(work, { session: 'worker1', opened: true, tokens: tokens(700), sessionCost: { amount: 3, currency: 'USD' }, subagents: 0 });
     const spent = { turns: 1, agents: 1, tokens: tokens(700), cost: { USD: 3 } };
-    expect(onDisk(w).records(w.id)).toMatchObject([{ key: '1', outcome: 'skipped', note: 'not this week', picked: { turns: 1 }, steps: [{ what: 'work', spent }] }]);
+    expect(onDisk(w).record(w.id, '1')).toMatchObject({ outcome: 'skipped', note: 'not this week', picked: { turns: 1 }, steps: [{ what: 'work', spent }] });
     held.open();
-    await w.until(() => w.it.round.n === 2 && w.flat.phase === 'work', 'the next job');
+    await w.until(() => w.it.round.n === 2 && w.it.pick === undefined && w.flat.phase === 'work', 'the next job');
     const { spent: before, sessions } = w.it;
     w.boot();
     expect([w.it.spent, w.it.sessions]).toEqual([before, sessions]);
     expect((await w.run('elsewhere', { kind: 'iterate-records', id: w.id, job: '1' })).text).toContain('- Work: agents 1 · turns 1 · tokens 700 · cost 3.0000 USD');
     // The next reading of a conversation counted before the restart, after it.
-    w.service.used(w.key('main'), { session: 'main2', tokens: tokens(5), sessionCost: { amount: 1.25, currency: 'USD' }, subagents: 0 });
+    w.service.used(w.key('main'), { session: 'pick2', tokens: tokens(5), sessionCost: { amount: 1.25, currency: 'USD' }, subagents: 0 });
     expect(w.it.spent!.roles.main!.cost).toEqual({ USD: before!.roles.main!.cost!.USD! + 0.25 });
     // Nobody's conversation, and one of no iteration's.
     w.service.used('web#main#elsewhere' as ConversationId, { session: 'x', tokens: tokens(9), subagents: 0 });
@@ -542,7 +522,7 @@ describe('what the agents use', () => {
     // As the next process finds it: a turn that began then, and no word of its end.
     w.service.used(work, { session: 'W1', subagents: 0, unseen: w.now });
     await w.until(() => w.flat.item?.steps?.[0]?.spent?.turns === 2, 'its second turn');
-    expect((await w.run('elsewhere', { kind: 'iterate-records', id: w.id })).text).toContain('nothing yet');
+    expect((await w.run('elsewhere', { kind: 'iterate-records', id: w.id })).text).not.toContain('#1');
     second.open();
     await w.until(() => w.flat.shelf.length === 1, 'the job done');
     const { text } = await w.run('elsewhere', { kind: 'iterate-records', id: w.id, job: '1' });
