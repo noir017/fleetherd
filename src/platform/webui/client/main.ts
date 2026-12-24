@@ -2364,6 +2364,16 @@ function buildTopicPluginDeps(rt: AppRuntime): Pick<BuiltinPluginsDeps, 'topics'
   };
 }
 
+function buildIterateDeps(rt: AppRuntime): NonNullable<BuiltinPluginsDeps['iterate']> {
+  return {
+    overlays: rt.overlays,
+    notify: (msg) => rt.shell.notify(msg),
+    offline: () => rt.state.offline,
+    getOnScreen: () => rt.readsService.onScreen(),
+    talks: { recorded: rt.boot.history, open: (id, title) => void openTalk(rt, id, title) },
+  };
+}
+
 function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
   const { boot, icons, overlays, commands, keybindings, registry, shell, storage, state, codeView, api } = rt;
   const codeBlocks = (root: Element): void => focusedSession(state)?.editor?.transcript?.codeBlocks.enhance(root);
@@ -2407,13 +2417,7 @@ function buildBuiltinDeps(rt: AppRuntime): BuiltinPluginsDeps {
       },
       onBadgeChange: () => registry.refreshActivityBadges(),
     },
-    iterate: {
-      overlays,
-      notify: (msg) => shell.notify(msg),
-      offline: () => state.offline,
-      getOnScreen: () => rt.readsService.onScreen(),
-      talks: { recorded: boot.history, open: (id, title) => void openTalk(rt, id, title) },
-    },
+    iterate: buildIterateDeps(rt),
     reviews: {
       overlays,
       createTopic: (seed) => createTopic(rt, seed),

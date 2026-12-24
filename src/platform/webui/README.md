@@ -1497,8 +1497,8 @@ already have versions, deltas and a resumed stream. The main topic's mark carrie
 (`IterateStore.follow`), and the open page asks every 10 seconds for the two things no row tells: a
 job on its way in, and the status page.
 
-**A row of the list opens the iteration's page**, and is marked while that page or one of its three
-topics is on screen (`plugin.ts` `inFront`). The plugin API names no editor in front, so each page tells
+**A row of the list opens the iteration's page**, and is marked while that page or one of its topics, a
+finished job's too, is on screen (`plugin.ts` `inFront`). The plugin API names no editor in front, so each page tells
 of its own visibility, and the topics are `readsService.onScreen`.
 
 **A job's topic speaks of that job, not of the one under way.** `iterateHere` (`words.ts`) puts the

@@ -265,11 +265,18 @@ describe('the list of iterations', () => {
       sampleIteration({ row: { id: 'one', name: 'one', topics: { main: 't1', worker: 't2' } } }),
       sampleIteration({ row: { id: 'two', name: 'two', topics: { main: 't4' } } }),
     ]);
-    r.setTopics([{ id: 't1', title: 'x', lastAt: 0 } as TopicInfo]);
+    const topic = (id: string, iteration: string, over: object = {}): TopicInfo =>
+      ({ id, title: 'x', lastAt: 0, iterate: { id: iteration, role: 'worker', ...over } }) as TopicInfo;
+    r.setTopics([topic('t1', 'one', { role: 'main' }), topic('t2', 'one', { job: 9 }), topic('t3', 'one', { job: 8, state: 'waiting' }), topic('t5', 'two', { job: 4, state: 'over' })]);
     const v = await r.view();
     const marked = (): string[] => v.all('.it-row.on').map((e) => e.dataset.iterate!);
     r.setOnScreen('t2');
     expect(marked()).toEqual(['one']);
+    // A finished job's topic is one of its own as well, waiting for the person or over.
+    r.setOnScreen('t3');
+    expect(marked()).toEqual(['one']);
+    r.setOnScreen('t5');
+    expect(marked()).toEqual(['two']);
     // The page of the other covers it, though its topic is still the active one.
     r.setOnScreen();
     const p = await r.page({ id: 'two' });

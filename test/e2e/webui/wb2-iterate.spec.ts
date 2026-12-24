@@ -248,6 +248,8 @@ test.describe('The topics of its jobs', () => {
     await expect(strip(page).locator('[data-it="results"]')).toHaveCount(0);
     await expect(listed(page, eight.worker).locator('.topic-fold')).toHaveCount(0);
     await expect(page.locator('#log')).toContainText('The error names the file now.');
+    await openRightView(page, 'iterate');
+    await expect(page.locator('.it-view .it-row')).toHaveClass(/\bon\b/);
 
     web.change({ drop: [eight.reviewer, eight.worker] });
     const read = page.locator('.wb-history-editor');

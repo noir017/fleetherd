@@ -8,6 +8,7 @@ import { createIterateEditor } from './editor.js';
 import { IterateStore } from './store.js';
 import { ITERATE_EDITOR_KIND, ITERATE_VIEW_ID, type IterateButton, type IterateEditorInput, type IteratePanelComponent, type IteratePluginDeps, type IterateTab } from './types.js';
 import { createIterateView } from './view.js';
+import { iterateIdOf } from './words.js';
 
 type Part = IteratePanelComponent & { refreshLocale(): void; shows?(id: string): boolean };
 
@@ -37,10 +38,10 @@ export function createIteratePlugin(deps: IteratePluginDeps = {}): WebuiPlugin {
       const repaint = (): void => {
         for (const part of drawn) part.refreshLocale();
       };
-      /** Its page or one of its topics is on screen. */
+      /** Its page or one of its topics is on screen, that of a finished job too, which `row.topics` leaves out. */
       const inFront = (row: IteratePanelRow): boolean => {
-        const topics = deps.getOnScreen?.() ?? [];
-        return [...drawn].some((part) => part.shows?.(row.id)) || Object.values(row.topics).some((id) => topics.includes(id));
+        const front = deps.getOnScreen?.() ?? [];
+        return [...drawn].some((part) => part.shows?.(row.id)) || ctx.topics.list().some((t) => front.includes(t.id) && iterateIdOf(t) === row.id);
       };
 
       ctx.activity.register({ id: ITERATE_VIEW_ID, title: tr('iter.title'), icon: 'iterate', view: ITERATE_VIEW_ID, order: 22 });

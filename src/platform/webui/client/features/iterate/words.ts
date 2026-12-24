@@ -30,6 +30,11 @@ export function iterateRowOf(topic: IterateTopicLike | null | undefined, topics:
   return mark.row ?? topics.find((t) => t.iterate?.id === mark.id && t.iterate.row)?.iterate?.row;
 }
 
+/** Which iteration a topic is one of, by its row. */
+export function iterateIdOf(topic: unknown): string | undefined {
+  return (topic as IterateTopicLike).iterate?.id;
+}
+
 export function iterateHere(topic: IterateTopicLike | null | undefined, topics: readonly IterateTopicLike[]): IterateHere | undefined {
   const row = iterateRowOf(topic, topics);
   const mark = topic?.iterate;
