@@ -16,9 +16,23 @@ export function oneLine(text: string, max: number): string {
 
 const TITLE_CHARS = 60;
 
+const FENCE = /^\s*(?:`{3,}[^`]*|~{3,}.*)$/;
+
+/** What a text says, and then what stands in its blocks of code. */
+function outsideFirst(text: string): string[] {
+  const said: string[] = [];
+  const code: string[] = [];
+  let into = said;
+  for (const line of text.split('\n')) {
+    if (FENCE.test(line)) into = into === said ? code : said;
+    else into.push(line);
+  }
+  return [...said, ...code];
+}
+
 /** A job's name: the first line of what is to be done, or the first sentence of a line that is too long for one. */
 export function titleOf(what: string): string {
-  const line = what.split('\n').map((l) => l.replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+/, '').replace(/\*\*|`/g, '').trim()).find(Boolean) ?? '';
+  const line = outsideFirst(what).map((l) => l.replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+/, '').replace(/\*\*|`/g, '').trim()).find(Boolean) ?? '';
   const sentence = line.length > TITLE_CHARS ? /^.{4,}?(?:[。！？]|[.!?](?= ))/.exec(line)?.[0].replace(/[。.]$/, '') : undefined;
   return sentence && sentence.length <= TITLE_CHARS ? sentence : clip(line, TITLE_CHARS);
 }

@@ -12,6 +12,7 @@ import {
   refusalOf,
   takenNow,
   tookListText,
+  withoutNotes,
 } from './iterate-hand-in.js';
 import type { EntryBase, EntrySource, EntryState } from './iterate-list.js';
 import { reduce } from './iterate-reduce.js';
@@ -161,6 +162,23 @@ describe('the small things in a verdict', () => {
     for (const none of ['none', 'None.', '无', '“无”', '没有。', '- 无', 'n/a', '']) expect(notes(`Reason: fine\nNotes: ${none}`), none).toEqual([]);
     expect(notes('It works.')).toEqual([]);
     expect(notes('小毛病：没有更新日志')).toEqual(['没有更新日志']);
+  });
+
+  it('are none where the check says so in more words, and are where a word like that only begins one', () => {
+    for (const none of ['无明显问题', '没有发现问题。', '暂无', '没发现其他问题', '无异常', 'no issues', 'No obvious problems found.', 'nothing to report', 'none found', 'No other small things']) {
+      expect(notes(`Reason: fine\nNotes: ${none}`), none).toEqual([]);
+      expect(notes(`Reason: fine\nNotes:\n- ${none}`), none).toEqual([]);
+    }
+    for (const note of ['没有错误提示', '无法用键盘关闭', '没有问题编号', 'no error is shown', 'nothing happens on a second click', 'no issues link']) expect(notes(`Notes: ${note}`), note).toEqual([note]);
+  });
+
+  it('are left out for whoever goes by the rest, wherever they stand, and nothing that is not one of them', () => {
+    expect(withoutNotes('理由：按钮点不到\n做过：点了 → 没反应 → a.png\n小毛病：\n- 标签是灰的\n  在手机上\n\n- 页脚有错别字')).toBe('理由：按钮点不到\n做过：点了 → 没反应 → a.png');
+    expect(withoutNotes('Reason: it jumps\nNotes: the title is cut\nno hover\nDone: opened it')).toBe('Reason: it jumps\nDone: opened it');
+    expect(withoutNotes('Reason: it jumps\n\n## Notes\n\n- the title is cut\n- no hover')).toBe('Reason: it jumps');
+    // What stands apart below them may be what has to change: that is rather told twice than lost.
+    expect(withoutNotes('Reason: it jumps\nNotes: none\n\nTo pass: keep the list where it is')).toBe('Reason: it jumps\n\nTo pass: keep the list where it is');
+    for (const whole of ['It jumps.\n\nMore of it.', 'Notes: the title is cut', '小毛病：\n- 标签是灰的']) expect(withoutNotes(whole)).toBe(whole);
   });
 
   it('stay in the reason too, which is all the one who mends it is shown', () => {
@@ -439,6 +457,8 @@ describe('who hands in what', () => {
       expect(refused(it, 'main', hand), hand.kind).toBeUndefined();
       expect(refused(it, 'reviewer', hand), hand.kind).toMatch(/main agent changes the list/);
       expect(refused(it, 'worker', hand), hand.kind).toContain('committing');
+      // As its opening says: the one command that is for it.
+      for (const locale of ['en', 'zh-CN'] as const) expect(refusalOf(it, 'worker', hand, { evidence: 0, evidenceDir: '/e', locale }), hand.kind).toContain('`fleetherd iterate unneeded`');
     }
     const unneeded: HandIn = { kind: 'unneeded', why: 'mended' };
     for (const role of ['main', 'reviewer'] as const) expect(refused(it, role, unneeded)).toContain('doing the job');

@@ -376,6 +376,18 @@ describe('the small things a check came across', () => {
     expect(await r.op({ op: 'cross', item: found[0]!.n })).toMatchObject({ ok: true, detail: { row: { counts: { candidate: 3 } } } });
   }, LONG);
 
+  it('are not among what a job is sent back for: neither its worker nor its next check hears of them, and its record has them', async () => {
+    const r = await Rig.started();
+    r.acts.reviewer = (_t, n) => r.verdict(n === 1 ? 'redo' : 'pass', n === 1 ? NOTES.replace('it reads well', 'the button is cut off') : 'Reason: fine\nNotes: none');
+    await r.until(() => r.it.entries.some((e) => e.shelf === 'waiting'), 'a job for the person');
+    const [, back] = r.to('worker');
+    expect(back).toContain('Reason: the button is cut off\nDone: read it → fine → seen.txt\n\nFix it');
+    expect(r.to('reviewer')[1]).toContain('the button is cut off');
+    for (const text of [back!, r.to('reviewer')[1]!]) expect(text).not.toMatch(/the label is grey|a typo in the footer/);
+    expect((await r.detail()).row.counts.candidate).toBe(3);
+    expect(r.panel.record(r.it.id, '1')!.steps!.find((s) => s.bad === 'redo')!.why).toContain('- a typo in the footer');
+  }, LONG);
+
   it('are taken from a block at the end of a reply too, and are none where the check says so', async () => {
     const r = await Rig.started();
     r.acts.reviewer = (_t, n) => {

@@ -17,6 +17,7 @@ import {
   type Role,
 } from './iterate.js';
 import type { MessageKind } from './iterate-due.js';
+import { withoutNotes } from './iterate-hand-in.js';
 import { clip, stepsText, withMore, type AskedJob, type JobStep } from './iterate-record.js';
 import type { Say } from './iterate-reduce.js';
 import { noteOf } from './iterate-tally.js';
@@ -170,7 +171,7 @@ function workerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, t:
   const { branch } = it.project;
   const task = workMessage({ job: askedOf(item), added: sentOf(item), files: ctx.rules, rules: it.settings.rules?.work, itemBranch: ctx.itemBranch, branch, locale: ctx.locale });
   if (kind === 'nudge') return turn?.nudge === 'dirty' || turn?.nudge === 'broke' ? t(`worker.${turn.nudge}`, { note }) : workNudge(ctx.locale);
-  if (kind === 'redo') return t('worker.redo', { note });
+  if (kind === 'redo') return t('worker.redo', { note: withoutNotes(note) });
   if (kind !== 'conflict' && kind !== 'broken') return task;
   // Taken back off the shelf: a clean conversation, which has not seen the job.
   return item.rework ? joined([task, '---', t(`worker.${kind}`, { note })]) : t(`worker.${kind}`, { note });
@@ -197,7 +198,7 @@ function reviewerMessage(it: Iteration, kind: MessageKind, ctx: MessageContext, 
     base: item.base ?? '',
     // Named after the iteration and the job: a browser command shared by the machine keeps sessions by name.
     session: `it-${it.id}-${item.n}`,
-    previous: item.redo ? t('reviewer.previous', { note: item.redo }) : '',
+    previous: item.redo ? t('reviewer.previous', { note: withoutNotes(item.redo) }) : '',
   });
   return checkMessage(joined([body, handIn]), { rules: it.settings.rules?.check, locale: ctx.locale });
 }

@@ -38,7 +38,8 @@ All notable changes to this project are documented here. The format is based on
   job comes back and a new conversation begins, so nobody has to write it into each job.
 - **Small things a check comes across are kept.** They were a line at the end of a verdict, and gone with the job.
   Each is a **candidate** on the iteration's list now, with the job it was found with, for you to cross off or for a later
-  pick to take up. The same one is not listed twice, and the latest 50 are kept.
+  pick to take up. The worker is not told of them when a job is sent back. The same one is not listed twice, and the
+  latest 50 are kept.
 - **Settings saved in two windows do not go over each other.** The second to save is told that they were changed, and
   either takes them as they are or changes only what it had changed.
 

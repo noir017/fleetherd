@@ -340,7 +340,7 @@ const en = {
   'check.more':
     '# Two more things\n' +
     '- Start no sub-agents; check all of it yourself.\n' +
-    '- Under "Notes", write one small thing a line: where it is and what it is, so that someone who has not seen this change understands it. Each goes on the list by itself, and whoever picks decides about it. So never send a job back for one.',
+    '- Under "Notes", write one small thing a line: where it is and what it is, so that someone who has not seen this change understands it. Each goes on the list by itself, and whoever picks decides about it. So never send a job back for one, and leave out a missing changelog entry or version number: they are written at release.',
   'check.rules': 'In every check (set by the person)',
 
   // ── The list, for `iterate jobs` and in the messages (core/iterate-list-text.ts) ──
@@ -393,7 +393,7 @@ const en = {
   'refuse.notHere': 'this conversation is not one of an iteration\'s agents; to look at one, add its id: `fleetherd iterate list` shows the iterations',
   'refuse.role.next': 'only the iteration\'s main agent hands in next, ask or none',
   'refuse.role.verdict': 'only the agent checking the job hands in a verdict',
-  'refuse.role.worker': 'the job is handed in by committing it with git; there is nothing to run',
+  'refuse.role.worker': 'the job is handed in by committing it with git. If nothing needs changing, hand that in with `fleetherd iterate unneeded`; no other command here is for you',
   'refuse.draft': 'the iteration has not started; hand in the direction with `fleetherd iterate ask`, the whole page after `direction:`',
   'refuse.role.page': 'the status page is written by the iteration\'s main agent',
   'refuse.role.reader': 'the status page and the records are not shown to the agent doing the job: what only its check goes by may be on them. All it needs is in the message it was sent',
@@ -956,7 +956,7 @@ const zhCN: DictOf<typeof en> = {
   'check.more':
     '# 还有两条\n' +
     '- 不开子代理，从头到尾自己验。\n' +
-    '- 「小毛病」一栏，每行写一条：在哪、是什么，没看过这次改动的人也能看懂。它们会自动记进清单，做不做由挑活的来定，所以不要为了它们退回。',
+    '- 「小毛病」一栏，每行写一条：在哪、是什么，没看过这次改动的人也能看懂。它们会自动记进清单，做不做由挑活的来定，所以不要为了它们退回；没写更新日志和版本号的不用记，发版时才写。',
   'check.rules': '每次验收都要做的（人定的）',
 
   'jobs.doing': '正在做',
@@ -1007,7 +1007,7 @@ const zhCN: DictOf<typeof en> = {
   'refuse.notHere': '这个会话不属于任何迭代；要看哪一个就带上它的 id，`fleetherd iterate list` 列出所有迭代',
   'refuse.role.next': 'next、ask、none 只由迭代的主 agent 交',
   'refuse.role.verdict': '判定只由验收的 agent 交',
-  'refuse.role.worker': '用 git 提交就是交活，不用跑别的命令',
+  'refuse.role.worker': '用 git 提交就是交活；不用改的，用 `fleetherd iterate unneeded` 交上来，写明原因。别的命令都用不着你跑',
   'refuse.draft': '迭代还没开始；用 `fleetherd iterate ask` 交方向页，整页写在 `direction:` 后面',
   'refuse.role.page': '现状页由主 agent 写',
   'refuse.role.reader': '现状页和记录不给干活的 agent 看：上面可能写着只给验收看的东西。干活要用的都在发给它的消息里',

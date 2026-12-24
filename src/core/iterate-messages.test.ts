@@ -70,7 +70,7 @@ const SENT: Record<string, string> = {
   'en worker redo': 'fa5cce11bc4a',
   'en worker conflict': '2df50ef0322f',
   'en worker broken': '9c966fea5050',
-  'en reviewer opening': 'f2a0c6bfc39c',
+  'en reviewer opening': 'df7270e98861',
   'en reviewer nudge': '2473ae9a50ac',
   'zh-CN main draft': 'f0fad2ff94de',
   'zh-CN main opening': '216d7a2c8722',
@@ -84,7 +84,7 @@ const SENT: Record<string, string> = {
   'zh-CN worker redo': 'c0162b716eff',
   'zh-CN worker conflict': 'b77af8193b1d',
   'zh-CN worker broken': 'c4ba1d8b2b8e',
-  'zh-CN reviewer opening': '0499d68d95f0',
+  'zh-CN reviewer opening': 'f01171648194',
   'zh-CN reviewer nudge': '162b2a7860c7',
 };
 

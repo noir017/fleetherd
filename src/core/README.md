@@ -275,7 +275,8 @@ of them.
   words are on record as what was asked where a rough one is crossed off, and the reason goes to whoever picks (`words`).
 - **What a check names under "Notes" is put on the list as it is handed in** (`addNotes`), whatever the verdict and
   whatever becomes of the job. Its words say which job it was found with, in the gateway's language, so the service
-  writes them (`foundIn`). The same line is not added twice, and only the latest 50 are kept (`Reduced.dropped`, which
+  writes them (`foundIn`). Where a job is sent back, its worker and its next check are told the rest of the verdict
+  (`withoutNotes`), or it would be done twice; its record has all of it. The same line is not added twice, and only the latest 50 are kept (`Reduced.dropped`, which
   goes to the log).
 - **A job under way holds a line** (`lines`, one at most so far): its phase, the turn that is owed for it, how often
   that failed and when it is tried again. What stays with the job when it is off the line is in its entry. The same
