@@ -245,6 +245,17 @@ describe('whose turn it is', () => {
     l.addsUp();
   });
 
+  it('stays with a job that is crossed off before anybody began it', () => {
+    const l = running().picks(first('M1', 10, 1), NEXT).picks(first('M2', 3, 1), { kind: 'decline', n: 1, why: 'it is so already' });
+    expect(l.rec('1')).toMatchObject({ outcome: 'declined', picked: { turns: 1, tokens: { total: 10 } } });
+    expect(l.rec('r2')).toMatchObject({ outcome: 'none', picked: { turns: 1, tokens: { total: 3 } } });
+    l.addsUp();
+    // By the picking that queued it: nothing is that job's yet, and the turn is on that picking's own record.
+    const own = running().picks(first('M1', 10, 1), NEXT, { kind: 'decline', n: 1, why: 'it is so already' });
+    expect(own.rec('r1')).toMatchObject({ outcome: 'none', picked: { turns: 1, tokens: { total: 10 } } });
+    own.addsUp();
+  });
+
   it('is nobody\'s while the main agent drafts or talks with the person', () => {
     const l = new Loop(newIteration({ ...new Loop().it, direction: undefined }, T0)).turn('main', first('M0', 5, 1));
     expect(l.it.spent!.other).toMatchObject({ turns: 1 });

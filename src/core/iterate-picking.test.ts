@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addEntry } from './iterate-entries.js';
-import { stepsOf, type Facts, type Steps } from './iterate-due.js';
+import { stepOf, stepsOf, type Facts, type Steps } from './iterate-due.js';
 import { repeats } from './iterate-picking.js';
 import { reduce, type IterateEvent } from './iterate-reduce.js';
 import type { EntrySource } from './iterate-list.js';
@@ -94,6 +94,22 @@ describe('when jobs are picked', () => {
     expect(new Loop().picks({ kind: 'ask', question: 'q?', options: [] }).steps().pick).toEqual({ do: 'pick' });
   });
 
+  it('is not for a while either when it only took off the list what it, or the one before, had queued: else that goes on without end', () => {
+    const off = (n: number): TakenHandIn => ({ kind: 'decline', n, why: 'it is not worth it' });
+    const own = new Loop().picks(FOUR[0]!, off(1));
+    expect(own.steps().pick).toMatchObject({ do: 'wait', why: 'none', until: own.now + ITERATE.noneMs[0]! });
+    own.after(ITERATE.noneMs[0]!).picks(FOUR[1]!, off(2));
+    expect(own.steps().pick).toMatchObject({ do: 'wait', why: 'none', until: own.now + ITERATE.noneMs[1]! });
+    // One in place of another, each time, while the line has a job.
+    const swap = new Loop().picks(FOUR[0]!, FOUR[1]!).begins(1).picks(off(2), FOUR[2]!);
+    expect(swap.steps().pick).toMatchObject({ do: 'wait', why: 'none' });
+    // More than it took off is something found; so is what only the person did not want.
+    expect(new Loop().picks(FOUR[0]!).picks(off(1), FOUR[1]!, FOUR[2]!).steps().pick).toEqual({ do: 'pick' });
+    const l = new Loop().picks(FOUR[0]!);
+    l.add('check');
+    expect(l.picks(off(2), FOUR[1]!).steps().pick).toEqual({ do: 'pick' });
+  });
+
   it('is at once when the person added something that has to be written out, but not over and over when that is left as it is', () => {
     const l = new Loop().picks(...FOUR.slice(0, 3)).after(MIN);
     l.add('person');
@@ -146,6 +162,21 @@ describe('which job is done next', () => {
     l.begins(2).send({ type: 'skip' });
     expect(l.steps().line).toEqual({ do: 'wait', why: 'entry' });
     expect(l.send({ type: 'refuse', n: 1, reason: 'no' }).steps().line).toEqual({ do: 'begin', n: 3 });
+  });
+
+  it('waits for the person alone, or also until others are looked for, which they can have at once', () => {
+    const held = (...hands: TakenHandIn[]): Loop => {
+      const l = new Loop().picks(next('a', ['src/a.ts']), next('b', ['src/a.ts']), ...hands).begins(1);
+      Object.assign(l.it.entries.find((e) => e.n === 1)!, { state: 'waiting', shelf: 'waiting', files: ['src/a.ts'] });
+      l.it.lines = [];
+      return l;
+    };
+    const rests = held(NONE);
+    const now = (l: Loop): unknown => stepOf(l.it, {}, l.now);
+    expect(now(rests)).toEqual({ do: 'wait', why: 'entry', until: rests.now + ITERATE.noneMs[0]! });
+    expect(now(rests.send({ type: 'go' }))).toMatchObject({ do: 'send', role: 'pick' });
+    // As many are lined up as there should be: nobody looks for more, whatever the time.
+    expect(now(held(next('c', ['src/a.ts']), next('d', ['src/a.ts']), NONE))).toEqual({ do: 'wait', why: 'entry' });
   });
 
   it('is none of an agent\'s for a while after jobs that came to nothing, and the person\'s all the same', () => {

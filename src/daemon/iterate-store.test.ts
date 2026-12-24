@@ -62,6 +62,8 @@ function lived(): { it: Iteration; events: IterateEvent[] } {
     { type: 'sent', gen: 7 },
     { type: 'handIn', hand: { kind: 'ask', question: 'which?', options: [] } },
     { type: 'handIn', hand: { kind: 'next', what: 'another', evidence: 'e', done: 'd', verify: 'v' } },
+    { type: 'handIn', hand: { kind: 'next', what: 'no good', evidence: 'e', done: 'd', verify: 'v' } },
+    { type: 'handIn', hand: { kind: 'decline', n: 3, why: 'it is so already' } },
     { type: 'handIn', hand: { kind: 'none', looked: 'the footer' } },
     { type: 'used', role: 'pick', n: 2, used: used('m2', { opened: true }) },
     { type: 'ended', role: 'pick', end: { kind: 'done' }, wrong: ['missing: done'], took: ['#2 is queued'] },
@@ -78,7 +80,7 @@ describe('IterateStore', () => {
     const { it: state } = lived();
     expect(asVersion2(state)).toMatchObject({ phase: 'choose', shelf: [{ shelf: 'blocked', verdict: { evidence: [{ size: 3 }] } }], words: [{}, {}, {}] });
     expect(state).toMatchObject({ pageSeen: { main: 'mine', pick: 'page' }, clear: { note: 'too long' }, mainSince: T0, gone: [{ role: 'worker' }, { role: 'pick', at: { thread: 'p1' }, n: 1 }] });
-    expect(state.pick).toMatchObject({ topic: { thread: 'p2' }, jobs: [2], took: 'before', asked: true, looked: 'the footer', spent: { turns: 1 }, turn: { role: 'pick', kind: 'nudge', wrong: ['missing: done'], took: ['#2 is queued'] } });
+    expect(state.pick).toMatchObject({ topic: { thread: 'p2' }, jobs: [2, 3], crossed: 1, took: 'before', asked: true, looked: 'the footer', spent: { turns: 1 }, turn: { role: 'pick', kind: 'nudge', wrong: ['missing: done'], took: ['#2 is queued'] } });
     expect(asVersion2(state)).toMatchObject({
       spent: { since: T0, roles: { main: { turns: 3, costShort: true }, worker: { agents: 2, tokensShort: true } }, other: { turns: 1 } },
       sessions: [{ id: 'm1', cost: { amount: 0.5 } }, { id: 'w1', unsure: true }, { id: 't1' }, { id: 'm2' }],

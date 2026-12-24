@@ -123,9 +123,10 @@ function waitText(row: IteratePanelRow, now: number): string | undefined {
   const { why, role, until } = row.wait ?? {};
   if (why === 'machine') return tr('iter.wait.machine');
   if (why === 'busy') return tr('iter.wait.busy', { who: iterateRole(role) });
-  if (why === 'entry') return tr('iter.wait.entry');
-  const key = why && until !== undefined && until > now ? WAITS[why] : undefined;
-  return key && until !== undefined ? tr(key, { who: iterateRole(role), time: ageClock(until, new Date(now)) }) : undefined;
+  const time = until !== undefined && until > now ? ageClock(until, new Date(now)) : undefined;
+  if (why === 'entry') return time === undefined ? tr('iter.wait.entry') : tr('iter.wait.entryRest', { time });
+  const key = why && time !== undefined ? WAITS[why] : undefined;
+  return key && time !== undefined ? tr(key, { who: iterateRole(role), time }) : undefined;
 }
 
 /** The main agent is at the direction page, or about to be; `wait.why` is `draft` once nobody is. */

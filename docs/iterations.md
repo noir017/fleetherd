@@ -121,7 +121,8 @@ It does one job at a time, and picks the next ones beside it whenever fewer than
 how a job came out; whoever picks next sees it. Only the merge waits for the main agent to be done reading: both use the same copy.
 
 When it finds nothing more, it looks again after half an hour, then two hours, then every six; what is queued
-is done meanwhile. A sentence you add is written out at once all the same. When jobs keep coming to nothing
+is done meanwhile. A sentence you add is written out at once all the same. Where all that is queued waits for jobs you
+have not taken, the page says that as well as the time, and **Go on now** has others looked for at once. When jobs keep coming to nothing
 (nothing was changed, the check threw it away), it takes its time: ten minutes after the second in a row, then
 half an hour, one hour and two, and after the sixth it pauses. What you added yourself does not wait for
 that. One that is finished starts the count again, and so does **Go on**.

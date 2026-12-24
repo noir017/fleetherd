@@ -73,6 +73,7 @@ export function crossEntry(d: Draft, n: number, why: string | undefined): boolea
     ...(entry.words ? { words: entry.words } : {}),
     ...(entry.what === undefined ? {} : { asked: askedOf(entry) }),
     ...(entry.pickedIn ? { topics: { pick: entry.pickedIn } } : {}),
+    ...(entry.picked ? { picked: entry.picked } : {}),
   });
   return true;
 }

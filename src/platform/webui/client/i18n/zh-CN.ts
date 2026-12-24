@@ -428,6 +428,7 @@ export const zhCN = {
   'iter.wait.trouble': '出了点问题，{time} 继续',
   'iter.wait.fruitless': '前几件都没做出成果，{time} 再挑',
   'iter.wait.entry': '排队的都在等你先收下前面的',
+  'iter.wait.entryRest': '{time} 再挑；排队的在等你先收下前面的',
   'iter.open': '打开这个迭代',
   'iter.pause': '暂停',
   'iter.resume': '继续',
