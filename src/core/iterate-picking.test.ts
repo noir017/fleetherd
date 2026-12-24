@@ -94,6 +94,22 @@ describe('when jobs are picked', () => {
     expect(new Loop().picks({ kind: 'ask', question: 'q?', options: [] }).steps().pick).toEqual({ do: 'pick' });
   });
 
+  it('is not for a while either when it only took off the list what it, or the one before, had queued: else that goes on without end', () => {
+    const off = (n: number): TakenHandIn => ({ kind: 'decline', n, why: 'it is not worth it' });
+    const own = new Loop().picks(FOUR[0]!, off(1));
+    expect(own.steps().pick).toMatchObject({ do: 'wait', why: 'none', until: own.now + ITERATE.noneMs[0]! });
+    own.after(ITERATE.noneMs[0]!).picks(FOUR[1]!, off(2));
+    expect(own.steps().pick).toMatchObject({ do: 'wait', why: 'none', until: own.now + ITERATE.noneMs[1]! });
+    // One in place of another, each time, while the line has a job.
+    const swap = new Loop().picks(FOUR[0]!, FOUR[1]!).begins(1).picks(off(2), FOUR[2]!);
+    expect(swap.steps().pick).toMatchObject({ do: 'wait', why: 'none' });
+    // More than it took off is something found; so is what only the person did not want.
+    expect(new Loop().picks(FOUR[0]!).picks(off(1), FOUR[1]!, FOUR[2]!).steps().pick).toEqual({ do: 'pick' });
+    const l = new Loop().picks(FOUR[0]!);
+    l.add('check');
+    expect(l.picks(off(2), FOUR[1]!).steps().pick).toEqual({ do: 'pick' });
+  });
+
   it('is at once when the person added something that has to be written out, but not over and over when that is left as it is', () => {
     const l = new Loop().picks(...FOUR.slice(0, 3)).after(MIN);
     l.add('person');

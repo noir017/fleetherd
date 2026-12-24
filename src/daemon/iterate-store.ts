@@ -204,6 +204,7 @@ const IterationSchema = z
       .object({
         topic: AddressSchema.optional(),
         jobs: z.array(z.number().int()),
+        crossed: z.number().int().optional(),
         took: z.enum(['now', 'before']).optional(),
         asked: z.literal(true).optional(),
         looked: z.string().optional(),

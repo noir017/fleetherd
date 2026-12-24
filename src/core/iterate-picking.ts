@@ -34,7 +34,7 @@ export function takePicked(d: Draft, hand: PickedHandIn): void {
       return hand.job ? queued(d, entry) : undefined;
     }
     case 'decline':
-      if (hand.n !== undefined) return void crossEntry(d, hand.n, hand.why);
+      if (hand.n !== undefined) return crossed(d, hand.n, hand.why);
       return log(d, { key: String(++d.it.items), at: d.now, outcome: 'declined', title: hand.title ?? titleOf(hand.why), ...kept('note', hand.why), ...(pickedIn ? { topics: { pick: pickedIn } } : {}) });
     case 'none':
       pick.looked = hand.looked;
@@ -44,6 +44,11 @@ export function takePicked(d: Draft, hand: PickedHandIn): void {
       throw new Error(`unknown hand-in: ${JSON.stringify(_exhaustive)}`);
     }
   }
+}
+
+function crossed(d: Draft, n: number, why: string): void {
+  const wasQueued = d.it.entries.some((e) => e.n === n && e.state === 'queued');
+  if (crossEntry(d, n, why) && wasQueued) d.it.pick!.crossed = (d.it.pick!.crossed ?? 0) + 1;
 }
 
 function queued(d: Draft, entry: IterateEntry | undefined): void {
@@ -93,7 +98,9 @@ export function endPicking(d: Draft, how: 'done' | 'skipped' | 'trouble', said =
   const { jobs, topic, looked, asked, spent = NO_TURNS } = pick;
   if (topic) leavePicking(d, topic, it.round.n);
   const alone = jobs.length === 1 && credit(d, jobs[0]!, spent);
-  if (how === 'done') restAfter(d, jobs.length > 0, looked !== undefined || (!jobs.length && !asked));
+  // One that takes off the list as many as it puts there could be followed by the like of it without end.
+  const found = jobs.length > (pick.crossed ?? 0);
+  if (how === 'done') restAfter(d, found, looked !== undefined || (!found && !asked));
   // Nothing more to say than its one job does; or nobody was asked anything yet.
   if (alone ? looked === undefined : how === 'skipped' && !topic && !spent.turns) return;
   log(d, { key: keyOf(it.round.n), at: d.now, ...wordOf(pick, how, said), ...(topic?.thread ? { topics: { pick: topic.thread } } : {}), ...(alone ? {} : { picked: spent }) });

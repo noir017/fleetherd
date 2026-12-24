@@ -68,6 +68,7 @@ export function crossEntry(d: Draft, n: number, why: string | undefined): boolea
     // Never written out, it was asked for in the words it came in.
     asked: askedOf(entry.what === undefined ? { ...entry, what: entry.words ?? entry.title } : entry),
     ...(entry.pickedIn ? { topics: { pick: entry.pickedIn } } : {}),
+    ...(entry.picked ? { picked: entry.picked } : {}),
   });
   return true;
 }

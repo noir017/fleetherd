@@ -285,6 +285,8 @@ of them.
   then not in the wait after none were found (`rest`), after jobs that came to nothing (`slow`), or while the person
   is talking. A sentence the last picking left as it was is no reason by itself, or it would be asked about it over and over.
 - **`rest` holds back the looking, `slow` also what an agent queued.** After nothing was found, what is queued is still done.
+  A picking that took as many off the list as it queued (`Picking.crossed`) found nothing: it could be followed by the like
+  of it without end, each in a conversation of its own.
   After jobs that came to nothing the loop as a whole slows down, but for what the person put on the list.
 - **What a picking hands in counts at once**, one by one, and may be begun before it is over (`takePicked`). It is over when
   its turn is and all it handed in was taken; what was not is asked for again, and only that (`IterateTurn.took`, `wrong`).
@@ -368,7 +370,7 @@ of them.
 - **Every turn of its agents is counted once, where it belongs** (`used`, `iterate-usage.ts`): with the step of
   the job whose topic it was in, with the picking (`pick.spent`, which goes to the job when that queued one and to
   its own record otherwise, since nobody can tell how much of it was for which), or in `spent.other`. `spent.roles` has all of them, so
-  the whole is its jobs, its pickings that queued none or several and the rest, in every number; `iterate-usage.test.ts` adds
+  the whole is its jobs, those crossed off before they were begun among them, its pickings that queued none or several and the rest, in every number; `iterate-usage.test.ts` adds
   them up after each case. That is why an agent counts only where it was first at work.
 - **A cost is measured against the last one of the same conversation** (`sessions`), which is in the state, so a
   restart does not count it again. One the loop cleared itself began with nothing (`fresh`), also when the gateway

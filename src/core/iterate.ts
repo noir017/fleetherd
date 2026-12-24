@@ -378,6 +378,8 @@ export interface Picking extends Owed {
   topic?: ConversationAddress;
   /** The jobs it has queued. */
   jobs: number[];
+  /** How many that were queued it took off the list, its own among them. */
+  crossed?: number;
   /** Something was handed in, since it was last asked or before that: with either it may end. */
   took?: 'now' | 'before';
   /** The person was asked something: with nothing else, others are looked for at once that do not depend on it. */
