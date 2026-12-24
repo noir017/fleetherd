@@ -31,6 +31,7 @@ export const en = {
   'common.reachServerError': 'Could not reach the server.',
   'common.didNotWork': 'That did not work.',
   'common.retry': 'Retry',
+  'common.panelLoadFailed': 'This panel did not load.',
   'common.discard': 'Discard',
   'common.selectAbove': 'Select it above',
   'common.showingOf': 'Showing {shown} of {total}',

@@ -481,6 +481,12 @@
   .fh-empty-desc {
     font-size: var(--fh-fs-ui);
   }
+  .wb-lazy-host > .fh-empty-host .fh-btn {
+    min-width: 96px;
+    min-height: 44px;
+    border-radius: 10px;
+    font-size: var(--fh-fs-body);
+  }
 }
 
 .wb-root[data-wb-mode="mobile"] .fh-sidebar-seg {

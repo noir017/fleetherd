@@ -33,6 +33,7 @@ export const zhCN = {
   'common.reachServerError': '无法连接到服务器。',
   'common.didNotWork': '操作失败。',
   'common.retry': '重试',
+  'common.panelLoadFailed': '这个面板没加载出来。',
   'common.discard': '丢弃',
   'common.selectAbove': '请在上方选中复制',
   'common.showingOf': '显示 {shown} / {total}',
