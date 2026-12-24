@@ -2,6 +2,9 @@ import { addDisposableListener, focusSafely, setCountBadge } from '../../base/do
 import { Emitter, type Event } from '../../base/event.js';
 import { icon } from '../../../icons.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
+import { isDialogOpen, openConfirmDialog } from '../../components/dialog/index.js';
+import { t as tr } from '../../i18n/index.js';
+import type { OverlayManager } from '../../services/overlays.js';
 import type { GridNodeState, PanelComponent, PanelHeaderAction, PanelRef } from '../contracts.js';
 
 export type GridLeafState = Extract<GridNodeState, { readonly type: 'leaf' }>;
@@ -39,6 +42,7 @@ export interface EditorGroupTabReorderEvent {
 export interface EditorGroupOptions {
   readonly id: string;
   readonly doc?: Document;
+  readonly overlays?: OverlayManager;
   readonly resolveIcon?: (name: string) => string;
   readonly alwaysShowTabs?: boolean;
   readonly renderSingleHeader?: (
@@ -154,6 +158,7 @@ export class EditorGroup implements Disposable {
   readonly bodyElement: HTMLElement;
 
   private readonly _doc: Document;
+  private readonly _overlays?: OverlayManager;
   private readonly _resolveIcon: (name: string) => string;
   private readonly _alwaysShowTabs: boolean;
   private readonly _renderSingleHeader?: EditorGroupOptions['renderSingleHeader'];
@@ -189,6 +194,7 @@ export class EditorGroup implements Disposable {
   constructor(options: EditorGroupOptions) {
     this.id = options.id;
     this._doc = options.doc ?? document;
+    this._overlays = options.overlays;
     this._resolveIcon = options.resolveIcon ?? defaultResolveIcon;
     this._alwaysShowTabs = options.alwaysShowTabs ?? false;
     this._renderSingleHeader = options.renderSingleHeader;
@@ -458,6 +464,30 @@ export class EditorGroup implements Disposable {
     return true;
   }
 
+  /** A person's close. `removePanel` is the program's, and never asks. */
+  requestClose(panelId: string): void {
+    const panel = this._findPanel(panelId);
+    if (!panel) return;
+    const question = panel.component.unsaved?.() ?? null;
+    if (question === null) {
+      this.removePanel(panelId);
+      return;
+    }
+    // The command palette opens over a dialog: the one that is up is answered first.
+    if (isDialogOpen(this._doc)) return;
+    void openConfirmDialog({
+      title: tr('wb.closeTab.title'),
+      body: question,
+      confirmLabel: tr('wb.closeTab.confirm'),
+      danger: true,
+      overlays: this._overlays,
+      doc: this._doc,
+    }).then((confirmed) => {
+      // By now it may be in another group, or gone with a new tab under its id: `owner` follows the one asked about.
+      if (confirmed) panel.owner?.removePanel(panel.id);
+    });
+  }
+
   setActivePanel(panelId: string, focusComponent = false): void {
     const panel = this._findPanel(panelId);
     if (!panel) return;
@@ -576,6 +606,9 @@ export class EditorGroup implements Disposable {
       close: () => {
         managed.owner?.removePanel(managed.id);
       },
+      requestClose: () => {
+        managed.owner?.requestClose(managed.id);
+      },
     };
     (managed as { ref: PanelRef }).ref = ref;
     return managed;
@@ -664,7 +697,7 @@ export class EditorGroup implements Disposable {
         this._renderSingleHeader(this.headerElement, only ? this._toTabInfo(only) : undefined, {
           focus: (id) => this.setActivePanel(id, true),
           close: (id) => {
-            this.removePanel(id);
+            this.requestClose(id);
           },
           reorder: (from, to) => {
             this.reorderTab(from, to);
@@ -833,7 +866,7 @@ export class EditorGroup implements Disposable {
       addDisposableListener(btn, 'click', (ev) => {
         if (closeEl && ev.target instanceof Node && closeEl.contains(ev.target)) {
           ev.stopPropagation();
-          this.removePanel(panel.id);
+          this.requestClose(panel.id);
           return;
         }
         this.setActivePanel(panel.id, true);
@@ -845,7 +878,7 @@ export class EditorGroup implements Disposable {
         if (ev.button === 1 && panel.closable) {
           ev.preventDefault();
           ev.stopPropagation();
-          this.removePanel(panel.id);
+          this.requestClose(panel.id);
         }
       }),
     );

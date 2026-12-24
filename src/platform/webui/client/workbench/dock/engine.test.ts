@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { LayoutState, PanelComponent, PanelInitContext, PartId } from '../contracts.js';
 import { createActionBar, createSidebarActionBarHost } from '../../components/actionbar/index.js';
+import { CommandRegistry } from '../../services/commands.js';
+import { OverlayManager } from '../../services/overlays.js';
 import { type DockPartHost, type DockTabInfo, DynamicDockEngine, MAIN_GROUP_ID } from './engine.js';
+import { LAYOUT_COMMAND_IDS, registerLayoutCommands } from './layout-commands.js';
 import { LAYOUT_STORAGE_KEY } from './serialize.js';
 import { SplitView } from './splitview.js';
 
@@ -601,5 +604,80 @@ describe('workbench/dock/engine (DynamicDockEngine)', () => {
 
     engine.dispose();
     root.remove();
+  });
+});
+
+describe('closing an editor that holds something unsaved', () => {
+  function openTwo() {
+    const overlays = new OverlayManager();
+    const engine = new DynamicDockEngine({ doc: document, overlays });
+    const commands = new CommandRegistry();
+    const sub = registerLayoutCommands({ engine, commands });
+    const made = new Map<string, ReturnType<typeof createStubComponent>>();
+    engine.registerComponent('note', () => {
+      const stub = createStubComponent('note');
+      return {
+        ...stub.component,
+        init: (_params, ctx) => void made.set(ctx.id, stub),
+        unsaved: () => 'Discard what is typed?',
+      };
+    });
+    for (const id of ['one', 'two']) engine.addPanel({ id, component: 'note', title: id });
+    const stop = (): void => {
+      sub.dispose();
+      engine.dispose();
+      overlays.dispose();
+      document.body.innerHTML = '';
+    };
+    return { engine, overlays, commands, made, stop };
+  }
+  const dialogs = () => document.querySelectorAll('.fh-dialog').length;
+  const discard = async () => {
+    document.querySelector<HTMLElement>('[data-dialog-action="confirm"]')!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+
+  it('asks on Close Active Editor, about the active one; Escape is a no', async () => {
+    const h = openTwo();
+    h.engine.getPanel('one')!.focus();
+    await h.commands.execute(LAYOUT_COMMAND_IDS.closeActiveEditor);
+    await h.commands.execute(LAYOUT_COMMAND_IDS.closeActiveEditor);
+    expect(dialogs()).toBe(1);
+    h.overlays.handleEscape();
+    await Promise.resolve();
+    expect(dialogs()).toBe(0);
+    expect(h.engine.getGroupPanels()).toEqual(['one', 'two']);
+
+    await h.commands.execute(LAYOUT_COMMAND_IDS.closeActiveEditor);
+    await discard();
+    expect(h.engine.getGroupPanels()).toEqual(['two']);
+    expect(h.engine.getPanel('one')).toBeUndefined();
+    expect(h.made.get('one')!.dispose).toHaveBeenCalledTimes(1);
+    h.stop();
+  });
+
+  it('closes it where it is by the time of the answer, and its emptied group with it', async () => {
+    const h = openTwo();
+    h.engine.getPanel('one')!.requestClose!();
+    h.engine.movePanel('one', { group: MAIN_GROUP_ID, direction: 'right' });
+    expect(h.engine.getGroups()).toHaveLength(2);
+    await discard();
+    expect(h.engine.getPanel('one')).toBeUndefined();
+    expect(h.engine.getPanel('two')).toBeDefined();
+    expect(h.engine.getGroups()).toHaveLength(1);
+    h.stop();
+  });
+
+  it('asks nothing of a close by the program, and a late answer about it closes nothing', async () => {
+    const h = openTwo();
+    h.engine.removePanel('two');
+    expect(dialogs()).toBe(0);
+    h.engine.addPanel({ id: 'two', component: 'note', title: 'two' });
+    h.engine.getPanel('one')!.requestClose!();
+    h.engine.removePanel('one');
+    await discard();
+    expect(h.engine.getGroupPanels()).toEqual(['two']);
+    h.stop();
   });
 });

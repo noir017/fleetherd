@@ -4,6 +4,7 @@ import { addDisposableListener } from '../../base/dom.js';
 import { html, nothing, render } from '../../base/html.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
 import {
+  isDialogOpen,
   openConfirmDialog,
   renderActionBar,
   renderEmptyState,
@@ -610,15 +611,20 @@ function createInitialEditorState(): EditorState {
   };
 }
 
+function closeQuestion({ state, ctx }: EditorContext): string | null {
+  if (!state.dirty) return null;
+  return ctx.i18n.t('files.confirmDiscard', { name: state.rel || state.name || ctx.i18n.t('files.thisFile') });
+}
+
 async function requestEditorClose(ec: EditorContext): Promise<boolean> {
   const { state, ctx, deps, doc } = ec;
   if (state.disposed) return false;
-  if (state.dirty) {
+  const question = closeQuestion(ec);
+  if (question !== null) {
+    if (isDialogOpen(doc)) return false;
     const confirmed = await openConfirmDialog({
       title: ctx.i18n.t('files.closeTab'),
-      body: ctx.i18n.t('files.confirmDiscard', {
-        name: state.rel || state.name || ctx.i18n.t('files.thisFile'),
-      }),
+      body: question,
       confirmLabel: ctx.i18n.t('files.discardAndClose'),
       danger: true,
       overlays: deps.overlays,
@@ -807,6 +813,7 @@ export function createFileEditorPanel(
       if (state.tabKey) tabStore?.setActive(state.tabKey);
       state.view?.focus();
     },
+    unsaved: () => closeQuestion(ec),
     dispose(): void {
       if (state.disposed) return;
       state.disposed = true;

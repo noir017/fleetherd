@@ -249,6 +249,7 @@ export function createLazyPanel(
       else if (failure) failure.el.querySelector('button')?.focus();
       else pendingFocus = true;
     },
+    unsaved: () => real?.unsaved?.() ?? null,
     dispose(): void {
       disposed = true;
       clearFailure();

@@ -1971,6 +1971,15 @@ one `[webui] POST /api/send: refused — …` line, the last with how many of th
 arrived; and the `[in]` line says `(+N files)`. Before, a refused upload told the page and told
 nobody else, and "the file never left the browser" and "the server threw it away" read the same.
 
+**A panel whose code did not arrive can be tried again** (`client/plugins/lazy-extras.ts`). All lazily
+loaded panels share one download of the extras chunk. A browser keeps a failed module under its address
+and never asks for it again, so after a failure the loader puts a fragment that differs each time
+(`#retry-<n>`) on the address; it is not sent, so the file is the same. No code can also mean that there
+is no chunk, or that it came without the panel: `failed()` says that the last download did not arrive,
+and only then is there "This panel did not load." with **Retry**. A panel saying so tries again
+by itself when `stream.state` becomes `open`, once more if that came during a try that then failed, and
+on `onLoaded`, which fires when the chunk arrives for whoever asked, so one Retry brings up all that wait.
+
 ## The local transcript cache
 
 A transcript lives in the daemon's memory. That is still true, and it used to mean the page went
@@ -2602,6 +2611,20 @@ Routes: `GET /api/instructions` (the list), `GET /api/instructions/refs?agent=` 
 which reads its machine), `GET /api/instructions/read`, `POST /api/instructions/write`. All 404
 when the feature is off, whether or not a panel was handed over, and the page is told at render
 time (`INSTR_OK`).
+
+## Closing a tab
+
+A panel with something to lose declares it: `PanelComponent.unsaved()` (`client/workbench/contracts.ts`)
+returns the question to ask, naming what would go, or `null` when nothing would. Nothing is also a text
+typed and put back, or a form as it was filled in, so an editor whose dirty flag stays up compares with
+what it read. **A person's close asks**: the tab's ×, the middle button and **Close Active Editor** all
+go through `EditorGroup.requestClose`, which closes at once on `null`, puts up no second dialog while one
+is open, and acts on the tab it asked about wherever that is by the time of the answer. **The program's
+close never does**: `PanelRef.close()` and `DockEngine.removePanel()` are for a topic, file or task that
+is gone, a plugin taken out, a form just saved, and a panel that has asked for itself (the file editor's
+own ×, a form's Cancel). An editor in the extras chunk sits in the page inside `createLazyPanel`'s host,
+which has to pass `unsaved` on as it does `update` and `focus`: without that the editor's unit tests
+pass and the page asks nothing. `test/e2e/webui/unsaved-tabs.spec.ts` opens all five in the page.
 
 ## Security
 

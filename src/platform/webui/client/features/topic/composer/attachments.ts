@@ -32,6 +32,8 @@ export interface AttachmentsController {
   renderChips(): void;
   hasPending(topicId: string): boolean;
   queueSend(topicId: string): void;
+  /** The composer turned to `topicId`: a Send that waits for a picture in another one is off. */
+  dropQueuedSend(topicId: string): void;
   notePending(): void;
   clearPendingNote(): void;
   take(list: ArrayLike<File> | null, rename?: (file: File) => string): void;
@@ -128,6 +130,10 @@ class AttachmentsControllerImpl implements AttachmentsController {
   queueSend(topicId: string): void {
     this.queuedSend = { topic: topicId };
     this.notePending();
+  }
+
+  dropQueuedSend(topicId: string): void {
+    if (this.queuedSend?.topic !== topicId) this.queuedSend = null;
   }
 
   clearPendingNote(): void {

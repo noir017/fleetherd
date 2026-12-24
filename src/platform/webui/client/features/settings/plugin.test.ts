@@ -728,4 +728,38 @@ describe('features/settings/plugin', () => {
     devDisp.dispose();
     h.cleanup();
   });
+
+  it('has something unsaved in an instruction file only while the text differs from the file', async () => {
+    const h = await makeHarness({ instrOk: true });
+    const editor = h.registry.getEditor('instruction')!.component();
+    document.body.appendChild(editor.element);
+    const answer = (body: Record<string, unknown>) => async () => ({ ok: true, status: 200, body });
+    const source = {
+      title: 'Shared',
+      get: answer({ text: 'Be brief.', name: 'common.md', mtimeMs: 1, size: 9 }),
+      post: answer({ mtimeMs: 2, size: 18 }),
+      renderTree: () => '',
+      said: () => '',
+    };
+    editor.init({ source, fileId: 'g:common.md' }, makePanelInitCtx('editor:instruction:1').ctx);
+    expect(editor.unsaved!()).toBeNull();
+    const box = editor.element.querySelector<HTMLTextAreaElement>('.wb-instr-text')!;
+    await vi.waitFor(() => expect(box.value).toBe('Be brief.'));
+    expect(editor.unsaved!()).toBeNull();
+
+    const type = (text: string): void => {
+      box.value = text;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    type('Be brief. Be kind.');
+    expect(editor.unsaved!()).toBe('Discard the unsaved changes to Shared · common.md?');
+    type('Be brief.');
+    expect(editor.unsaved!()).toBeNull();
+    type('Be brief. Be kind.');
+    editor.element.querySelector<HTMLButtonElement>('.wb-instr-save')!.click();
+    await vi.waitFor(() => expect(editor.unsaved!()).toBeNull());
+    expect(box.value).toBe('Be brief. Be kind.');
+    editor.dispose();
+    h.cleanup();
+  });
 });

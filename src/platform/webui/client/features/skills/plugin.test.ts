@@ -697,4 +697,44 @@ describe('features/skills plugin', () => {
     viewPanel.dispose();
     h.cleanup();
   });
+
+  it('has something unsaved while the text differs from what was read, and in a new file that has a path or a text', async () => {
+    const h = createHarness({ pluginDeps: { codeView: async () => null } });
+    await h.manager.activate(SKILLS_PLUGIN_ID);
+    const editor = h.registry.getEditor(SKILL_EDITOR_KIND)!.component();
+    document.body.appendChild(editor.element);
+    editor.init({ name: 'beta-library' }, makePanelInitCtx('skill:beta-library').ctx);
+    expect(editor.unsaved!()).toBeNull();
+    await flushMicrotasks();
+    expect(editor.unsaved!()).toBeNull();
+
+    const $ = <T extends HTMLElement>(sel: string): T => editor.element.querySelector<T>(sel)!;
+    const type = (sel: string, value: string): void => {
+      const field = $<HTMLTextAreaElement>(sel);
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const box = 'textarea.fh-skill-ed-textarea';
+    const read = $<HTMLTextAreaElement>(box).value;
+    type(box, `${read}more`);
+    expect(editor.unsaved!()).toBe('Discard the unsaved changes to beta-library?');
+    type(box, read);
+    expect(editor.unsaved!()).toBeNull();
+    type(box, `${read}more`);
+    $('[data-sop="save"]').click();
+    await flushMicrotasks();
+    expect(h.opCalls.map((op) => op.action)).toContain('patch');
+    expect(editor.unsaved!()).toBeNull();
+
+    $('[data-sop="new-file"]').click();
+    expect(editor.unsaved!()).toBeNull();
+    type('#fh-skill-ed-path', 'references/notes.md');
+    expect(editor.unsaved!()).not.toBeNull();
+    type('#fh-skill-ed-path', '');
+    expect(editor.unsaved!()).toBeNull();
+    type(box, 'a note');
+    expect(editor.unsaved!()).not.toBeNull();
+    editor.dispose();
+    h.cleanup();
+  });
 });

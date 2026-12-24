@@ -1320,4 +1320,54 @@ describe('features/schedules plugin', () => {
       registry.dispose();
     }
   });
+
+  it('has something unsaved in a new or edited task as Cancel has it, and nothing in a form nobody touched', async () => {
+    const { registry, events, manager, topicsData } = makeHarness();
+    manager.register(createSchedulesPlugin({ now: () => 1700000100000 }), { builtin: true });
+    await manager.activateAll();
+    const mount = async (params: unknown) => {
+      const editor = registry.getEditor('schedule')!.component();
+      document.body.appendChild(editor.element);
+      editor.init(params, makePanelInitContext('schedule:x').ctx);
+      expect(editor.unsaved!()).toBeNull();
+      await flushMicrotasks();
+      const type = (sel: string, value: string): void => {
+        const field = editor.element.querySelector<HTMLInputElement>(sel)!;
+        field.value = value;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      return { editor, type, press: (sel: string) => editor.element.querySelector<HTMLElement>(sel)!.click() };
+    };
+
+    const made = await mount({ id: null, mode: 'new' });
+    expect(made.editor.unsaved!()).toBeNull();
+    made.type('#tp-text', 'Check the disks.');
+    expect(made.editor.unsaved!()).toBe('Discard this new task?');
+    made.type('#tp-text', '');
+    expect(made.editor.unsaved!()).toBeNull();
+    made.editor.dispose();
+
+    const edited = await mount({ id: 'task-1', mode: 'edit' });
+    expect(edited.editor.unsaved!()).toBeNull();
+    // The topic it posts to is gone: the form no longer matches the task, and nobody typed a thing.
+    const [main] = topicsData.splice(0, 1);
+    expect(edited.editor.unsaved!()).toBeNull();
+    topicsData.unshift(main!);
+    edited.type('#tp-name', 'renamed');
+    expect(edited.editor.unsaved!()).toBe('Discard the unsaved changes to nightly-ci-report?');
+    edited.type('#tp-name', 'nightly-ci-report');
+    expect(edited.editor.unsaved!()).toBeNull();
+    edited.type('#tp-name', 'renamed');
+    edited.press('[data-tp-act="save"]');
+    await flushMicrotasks();
+    expect(edited.editor.unsaved!()).toBeNull();
+    edited.editor.dispose();
+
+    const viewed = await mount({ id: 'task-1', mode: 'view' });
+    expect(viewed.editor.unsaved!()).toBeNull();
+    viewed.editor.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });
