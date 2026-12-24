@@ -1131,7 +1131,7 @@ function openDraftRow(rt: AppRuntime, key: string): void {
   paintTopicList(rt);
 }
 
-/** The topics the lists show and a search finds: all of them but those of finished jobs nobody has open. */
+/** The topics the lists show and a search finds: all but those of finished jobs, neither open nor starred. */
 function shownTopics(state: AppState): readonly Topic[] {
   return withoutOver(state.topics, (id) => sessionsForTopic(state, id).length > 0);
 }

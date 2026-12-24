@@ -49,11 +49,12 @@ export const STATE_KEYS = ['needs', 'running', 'idle', 'none'] as const;
 
 /**
  * The topics less those of jobs that are over: the gateway deletes these only once no page follows
- * them, which can take hours. One that is `open` stays, under the nearest topic above it that does.
+ * them, which can take hours. One that is `open` or starred stays, under the nearest topic above it
+ * that does: the gateway does not delete a starred one.
  */
 export function withoutOver(topics: readonly Topic[], open: (id: string) => boolean): readonly Topic[] {
   const left = new Map<string, string | undefined>();
-  for (const t of topics) if (t.iterate?.state === 'over' && !open(t.id)) left.set(t.id, t.parent);
+  for (const t of topics) if (t.iterate?.state === 'over' && !t.starred && !open(t.id)) left.set(t.id, t.parent);
   if (!left.size) return topics;
   const under = (parent: string | undefined): string | undefined => {
     let up = parent;

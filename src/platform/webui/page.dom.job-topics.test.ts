@@ -86,6 +86,15 @@ describe('the topics of a job that is over', () => {
     expect(h.streams.length).toBe(streams);
   });
 
+  it('stay when they are starred, and count on the row above', async () => {
+    const h = await start(PLAIN, 'waiting');
+    await h.click(`#topics [data-fold="${MAIN}"]`);
+    await h.emit({ t: 'topics', topics: list('over').map((t) => (t.id === WORK ? { ...t, starred: true } : t)), tv: 2 });
+    expect(rows(h)).toContain(WORK);
+    expect(rows(h)).not.toContain(CHECK);
+    expect([fold(h, MAIN), fold(h, WORK)]).toEqual(['2', undefined]);
+  });
+
   it('stay while one is open here, under the row above that is left, and go when it is left', async () => {
     const h = await start(CHECK, 'waiting');
     await topics(h, 'over');

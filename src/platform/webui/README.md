@@ -1506,7 +1506,8 @@ reads what is typed there (`IterateStripDeps.input`), since no agent works in it
 **A job that is over (`state: 'over'`) leaves the lists at once** (`tree.ts` `withoutOver`, applied by
 `main.ts` `shownTopics` to the topic list, its counts, its filters and the quick pick), because the
 gateway deletes its topics only once no page follows them. A topic held by a panel, in front or behind
-another tab, stays, under the nearest topic above it that does; `onScreenSig` draws the lists again when
+another tab, or starred, which the gateway does not delete, stays, under the nearest topic above it
+that does; `onScreenSig` draws the lists again when
 the panels change. The strip then says what came of the job, asked of the records. Everything that
 opens a topic by its id still finds it: only the lists leave it out.
 

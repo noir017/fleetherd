@@ -292,6 +292,9 @@ describe('topics/tree', () => {
     expect(shown()).toEqual(['i<', 'w8<i', 'c8<w8']);
     expect(shown('c7')).toEqual(['i<', 'c7<i', 'w8<i', 'c8<w8']);
     expect(shown('w7')).toEqual(['i<', 'w7<i', 'w8<i', 'c8<w8']);
+    // The person's star holds on to one, and counts it on the row above.
+    const starred = withoutOver(list.map((t) => (t.id === 'c7' ? { ...t, starred: true } : t)), () => false);
+    expect(starred.map((t) => `${t.id}<${t.parent ?? ''}`)).toEqual(['i<', 'c7<i', 'w8<i', 'c8<w8']);
     const kept = list.filter((t) => t.iterate?.state !== 'over');
     expect(withoutOver(kept, () => false)).toBe(kept);
   });
