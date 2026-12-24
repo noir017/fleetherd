@@ -47,7 +47,14 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-tally.ts` | What an iteration, a job or a step comes to: tallies that add up, how long a job took, and the words for both, for the gateway's texts and the page alike |
 | `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, and the tallies as the gateway's text |
 | `token-count.ts` | Adding up tokens |
-| `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, what an agent hands in, every message and rule of the loop |
+| `iterate.ts` | An iteration as data: the state and what is read of it everywhere, and what an agent hands in |
+| `iterate-reduce.ts` | Every event of an iteration and `reduce`, the only writer of its state |
+| `iterate-due.ts` | `stepOf`: the one thing that is due in an iteration, or what it waits for |
+| `iterate-merging.ts` | What of a checked job may land and whether the person is asked: documentation, listed paths, the project's checks, commits that went around the program |
+| `iterate-messages.ts` | Every message the loop sends its agents, its records as text, the results card |
+| `iterate-list.ts` | A job on the list of an iteration: how far it is, where it came from, what it waits for |
+| `iterate-older.ts` | The state as versions 1 and 2 have it, and `fromOlder`, which makes it into this one's |
+| `iterate-text.ts` | The small pieces those texts are made of, and how a job gets its name |
 | `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |
 | `named-docs.ts` | Which documents a project's agents are sent to by what their rule files say: by path, name, a list in braces, a pattern or a directory |
 | `schedule-card.ts` | The card a task's change posts: built once as data (`taskCard`), said as chat text (`cardText`) or handed whole to a platform that draws it |
@@ -235,10 +242,12 @@ and the append-only `sca:` action indices (a posted menu's buttons carry them).
 
 ## `iterate.ts`
 
-The iteration loop (daemon README, *Iterations*) without the daemon. `reduce(state, event, now)` returns
-the next state, the records for the log and what to say, and is the only thing that changes a state.
-`stepOf(state, facts, now)` names the one thing that is due, or what is being waited for and until when.
-The facts are the few that are not in the state: who is busy, whether the machine is away, a quota.
+The iteration loop (daemon README, *Iterations*) without the daemon, in `iterate.ts` and the `iterate-*.ts`
+beside it. `reduce(state, event, now)` (`iterate-reduce.ts`) returns the next state, the records for the log and
+what to say, and is the only thing that changes a state. `stepOf(state, facts, now)` (`iterate-due.ts`) names
+the one thing that is due, or what is being waited for and until when. The facts are the few that are not in the
+state: who is busy, whether the machine is away, a quota. The others import from `iterate.ts` and it from none
+of them.
 
 - **What is stored is what should happen, never what is going on.** A message that is owed is
   `turn: { sent: false }` and an effect has no entry of its own, so a restart needs no recovery: the same
@@ -246,11 +255,23 @@ The facts are the few that are not in the state: who is busy, whether the machin
   clears its conversation first.
 - **`gen` moves whenever what is due changes.** An effect answers with the one it was started under, so a
   merge that was called off half-way cannot land on the next job.
+- **Every job that is not over is in `entries`, in the order the person sees them**; one that is over is in the log
+  alone. `state` says how far it is, and what waits for the person has `shelf` for how it stands. An entry keeps its
+  number whatever becomes of it. `candidate`, `rough` and `queued` are kept and read back, and so far nothing makes
+  one or does anything with one.
+- **A job under way holds a line** (`lines`, one at most so far): its phase, the turn that is owed for it, how often
+  that failed and when it is tried again. What stays with the job when it is off the line is in its entry. The same
+  fields beside `lines` are the main agent's own turns (drafting, picking, being told, its page), and are empty while
+  a job is on a line. Nobody but `reduce` goes into `lines`: `jobOf(it, line)` and `lineOf(it, n)` give the job and
+  the line, `phaseOf`, `turnOf` and `owedOf` what is due whoever it is due from, `shelfOf` and `waitingItems` what is
+  done.
+- **An older state is made into this one's shape when it is read** (`fromOlder`), so nothing else has to know that
+  there was another. What was due in it is due in what it becomes: `iterate-store.test.ts` has states that gateways of
+  3.109.0, 3.113.0 and 3.115.0 wrote in every phase (`daemon/fixtures/`). A new version of the state needs its own.
 - **A job carries what is its own**: the topics it is done and checked in (`topics`, by address) and what
   happened to it so far (`steps`). They stay with it on the shelf and when it is taken up again. Once nothing
   more happens to it, its topics are in `gone` until they are off the list (`cleared`), its steps in `over`
-  for its card, and the topic ids on its record for good. `placeOf` is where a role works now. A state with
-  two topics for every job is read by `fromFixedTopics`.
+  for its card, and the topic ids on its record for good. `placeOf` is where a role works now.
 - **The cards are made from the state each time** (`iterate-cards.ts` `jobCards`), so there is nothing to
   keep in step with it. They are for the person alone: no message to an agent has anything of them. A merge has
   a line there only when the job had to go back for it, and the wait for the person has none.

@@ -8,7 +8,7 @@ export { addUp, NO_TURNS, type JobSpent, type Tally, type TotalSpent } from './i
 
 /**
  * What the agents of an iteration used: turns as the runtime reports them (`TurnUsage`), into tallies
- * (`iterate-tally.ts`), and those as the gateway's text. `core/iterate.ts` says which one a turn goes to.
+ * (`iterate-tally.ts`), and those as the gateway's text. `iterate-reduce.ts` says which one a turn goes to.
  */
 
 /** A conversation that was counted before: what its next turn is measured against. */

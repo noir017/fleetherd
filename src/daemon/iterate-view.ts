@@ -1,7 +1,8 @@
 import type { Config } from '../config/schema.js';
 import { localeOf } from '../core/i18n/index.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
-import { placeOf, ROLES, waitingItems, type IterateRecord, type Iteration, type Step } from '../core/iterate.js';
+import { jobOf, phaseOf, placeOf, ROLES, waitingItems, type IterateRecord, type Iteration } from '../core/iterate.js';
+import type { Step } from '../core/iterate-due.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IteratePanelRow } from '../platform/workbench.js';
@@ -22,6 +23,7 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     if (a?.thread && tree?.hasThread(a) !== false) topics[role] = a.thread;
   }
   const step = source.stepNow(it);
+  const job = jobOf(it);
   return {
     id: it.id,
     name: it.name,
@@ -29,10 +31,10 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     status: it.status,
     topics,
     round: it.round.n,
-    phase: it.phase,
+    phase: phaseOf(it),
     ...(step.do === 'wait' ? { wait: { why: step.why, ...(step.role ? { role: step.role } : {}), ...(step.until !== undefined ? { until: step.until } : {}) } } : {}),
     ...(it.pause ? { pause: it.pause } : {}),
-    ...(it.item ? { item: { n: it.item.n, title: it.item.title, sentBack: it.item.sentBack, since: it.item.startedAt } } : {}),
+    ...(job ? { item: { n: job.n, title: job.title, sentBack: job.sentBack, since: job.startedAt } } : {}),
     waiting: waitingItems(it).length,
     ...(it.answered ? { answered: it.answered } : {}),
     asks: it.asks.map(({ direction, ...a }) => ({ ...a, ...(direction !== undefined ? { direction: true as const } : {}) })),
@@ -49,7 +51,7 @@ function lineOf(source: IterateSource, it: Iteration): IterateRow {
     project: `${it.project.host}:${it.project.dir}`,
     status: it.pause ? `${it.status} (${it.pause.why})` : it.status,
     now: it.status === 'running' ? [row.phase, waits].filter(Boolean).join(', ') : '',
-    job: it.item ? `#${it.item.n} ${it.item.title}` : '',
+    job: row.item ? `#${row.item.n} ${row.item.title}` : '',
     waiting: row.waiting,
     asks: it.asks.length,
     topic: main?.thread ? `${it.platform}:${main.channel}/${main.thread}` : '',

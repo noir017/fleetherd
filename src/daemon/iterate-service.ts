@@ -4,45 +4,33 @@ import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
 import {
-  cardDue,
-  cardText,
-  committed,
   endsUnnamed,
-  handedIn,
   handInBlock,
-  headerFor,
   ITERATE,
-  landingOf,
-  landsItself,
+  jobOf,
+  lineOf,
   mainPhase,
-  messageFor,
   pageBlock,
   parseHandIn,
+  phaseOf,
   placeOf,
-  quotaHold,
-  reduce,
   refusalOf,
   resolveRole,
   ROLES,
-  sayText,
-  shownPage,
-  stepOf,
+  shelfOf,
   tookText,
-  type Facts,
+  turnOf,
   type HandIn,
-  type IterateEvent,
   type IterateItem,
   type Iteration,
-  type MergeResult,
-  type MessageContext,
-  type MessageKind,
   type ResolvedRole,
   type Role,
   type RoleDefault,
-  type Say,
-  type Step,
-  type TurnEndFact,
 } from '../core/iterate.js';
+import { landingOf, quotaHold, stepOf, type Facts, type MessageKind, type Step } from '../core/iterate-due.js';
+import { landsItself } from '../core/iterate-merging.js';
+import { cardDue, cardText, headerFor, messageFor, sayText, shownPage, type MessageContext } from '../core/iterate-messages.js';
+import { committed, handedIn, reduce, type IterateEvent, type MergeResult, type Say, type TurnEndFact } from '../core/iterate-reduce.js';
 import type { IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';
@@ -208,7 +196,7 @@ export class IterateService {
       this.stopSweep = this.deps.clock.schedule(sweep, SWEEP_MS);
       for (const it of this.deps.store.list()) {
         // One that is over still lands what the person takes, and answers them.
-        if (it.status !== 'ended' || it.talk !== undefined || it.shelf.some((i) => i.shelf === 'accepted')) this.poke(it.id);
+        if (it.status !== 'ended' || it.talk !== undefined || shelfOf(it).some((i) => i.shelf === 'accepted')) this.poke(it.id);
         else this.clearAway(it.id);
         void this.topics.paint(it.id);
         this.card(it);
@@ -246,7 +234,7 @@ export class IterateService {
     const it = seat && this.deps.store.get(seat.id);
     if (key === undefined || !it) return undefined;
     if (seat.role === 'main') return { key, since: it.round.at };
-    return { key, since: this.topics.sits(seat, key) ? it.item!.startedAt : Infinity };
+    return { key, since: this.topics.sits(seat, key) ? jobOf(it)!.startedAt : Infinity };
   }
 
   /** Something about a conversation changed: its turn ended, asks a question, or its background work is over. */
@@ -351,8 +339,9 @@ export class IterateService {
     this.deps.store.save(r.it, r.records);
     const running = this.aborts.get(id);
     if (running?.gen !== undefined && running.gen !== r.it.gen) running.ctl.abort();
-    if (before.phase === 'check' && r.it.phase !== 'check') this.tidy(id, 'reviewer');
-    if (before.item && before.item.n !== r.it.item?.n) this.tidy(id, 'worker');
+    if (phaseOf(before) === 'check' && phaseOf(r.it) !== 'check') this.tidy(id, 'reviewer');
+    const job = jobOf(before);
+    if (job && !lineOf(r.it, job.n)) this.tidy(id, 'worker');
     for (const say of r.say) this.say(r.it, say);
     if ((r.it.gone?.length ?? 0) > (before.gone?.length ?? 0)) this.poke(id, SETTLE_MS);
     this.notify();
@@ -425,7 +414,7 @@ export class IterateService {
   facts(it: Iteration): Facts {
     const busy: Partial<Record<Role, boolean>> = {};
     for (const role of ROLES) if (this.busy(it, role)) busy[role] = true;
-    const role = it.turn?.role;
+    const role = turnOf(it)?.role;
     const until = role && this.quotaUntil(it, role);
     return { busy, offline: this.offline(it), ...(role && until !== undefined ? { quotaUntil: { [role]: until } } : {}) };
   }
@@ -569,12 +558,14 @@ export class IterateService {
 
   /** Whether anything is to be taken from the role's turn: it owes an answer, talked with the person, or handed something in. */
   private due(it: Iteration, role: Role): boolean {
-    if (role !== 'main') return it.status !== 'ended' && it.turn?.sent === true && it.turn.role === role;
+    const turn = turnOf(it);
+    const asked = turn?.sent === true && turn.role === role;
+    if (role !== 'main') return it.status !== 'ended' && asked;
     // Over, it still answers the person.
     if (it.talk !== undefined || it.status === 'ended') return it.talk !== undefined;
     // Handed in by a turn nobody asked for: one of its own background tasks woke it.
     const picked = it.status !== 'draft' && mainPhase(it) && it.round.result !== undefined;
-    return picked || it.clear?.sent === true || (it.turn?.sent === true && it.turn.role === 'main');
+    return picked || it.clear?.sent === true || asked;
   }
 
   /** … and it is done. */
@@ -618,7 +609,8 @@ export class IterateService {
 
   /** It has nothing to show yet and something of its own still running, a build perhaps: a reminder now would only interrupt that. */
   private carriesOn(it: Iteration, role: Role, key: ConversationId, facts: Partial<EndedEvent>): boolean {
-    const owed = it.turn?.sent === true && it.turn.role === role && it.phase !== 'wrap';
+    const turn = turnOf(it);
+    const owed = turn?.sent === true && turn.role === role && it.phase !== 'wrap';
     if (!owed || handedIn(it, role) || (role === 'worker' && committed(it, facts) && !facts.dirty?.length)) return false;
     return this.backgroundOf(it, placeOf(it, role)!, key) !== undefined;
   }
@@ -626,7 +618,8 @@ export class IterateService {
   /** What the turn left behind; undefined while the machine does not answer, which is no fault of the turn's. */
   private async factsOf(it: Iteration, role: Role, key: ConversationId): Promise<Partial<EndedEvent> | undefined> {
     try {
-      const facts = role === 'main' ? await this.mainFacts(it, key) : it.item ? await this.copiesOf(it).work(it.item) : {};
+      const job = jobOf(it);
+      const facts = role === 'main' ? await this.mainFacts(it, key) : job ? await this.copiesOf(it).work(job) : {};
       this.unread.delete(key);
       return facts;
     } catch (e) {
@@ -649,7 +642,8 @@ export class IterateService {
 
   /** When its turn began, as far as the state knows. */
   private askedAt(it: Iteration, role: Role): number | undefined {
-    if (it.turn?.role === role && it.turn.at !== undefined) return it.turn.at;
+    const turn = turnOf(it);
+    if (turn?.role === role && turn.at !== undefined) return turn.at;
     return role === 'main' ? it.talk : undefined;
   }
 
@@ -714,13 +708,14 @@ export class IterateService {
   /** Take a hand-in, or say why not. */
   private async accept(it: Iteration, role: Role, hand: HandIn): Promise<{ it: Iteration; left: string[]; refused?: undefined } | { refused: string }> {
     const locale = localeOf(this.deps.config);
-    const item = hand.kind === 'verdict' && role === 'reviewer' && it.phase === 'check' ? it.item : undefined;
+    const item = hand.kind === 'verdict' && role === 'reviewer' && phaseOf(it) === 'check' ? jobOf(it) : undefined;
     const evidenceDir = item ? this.copiesOf(it).evidenceDir(item.n, item.checks) : '';
     const proof = item ? await this.takeEvidence(it, item, evidenceDir) : { files: [], left: [] };
     const now = this.deps.store.get(it.id);
     if (!now) return { refused: tIterate(locale, 'refuse.ended') };
     // Called off, or on to the next check, while the evidence was copied: this verdict is about neither.
-    if (item && (now.item?.n !== item.n || now.item.checks !== item.checks)) return { refused: tIterate(locale, 'refuse.noVerdictDue') };
+    const still = jobOf(now);
+    if (item && (still?.n !== item.n || still.checks !== item.checks)) return { refused: tIterate(locale, 'refuse.noVerdictDue') };
     const refused = refusalOf(now, role, hand, { evidence: proof.files.length, evidenceDir, locale });
     if (refused) return { refused };
     return { it: this.dispatch(it.id, { type: 'handIn', hand, evidence: proof.files }) ?? now, left: proof.left };
@@ -849,7 +844,8 @@ export class IterateService {
   private async sync(id: string): Promise<string> {
     const it = this.deps.store.get(id);
     if (!it) throw new CalledOff();
-    const ours = [...it.shelf.filter((i) => i.shelf === 'accepted'), ...(it.phase === 'merge' && it.item ? [it.item] : [])]
+    const ours = it.entries
+      .filter((i) => i.shelf === 'accepted' || lineOf(it, i.n)?.phase === 'merge')
       .map((i) => i.commit)
       .concat(it.recent.filter((r) => r.outcome === 'landed').map((r) => r.commit))
       .filter((c): c is string => c !== undefined);
@@ -864,16 +860,17 @@ export class IterateService {
   private async prepare(it: Iteration, gen: number, signal: AbortSignal): Promise<void> {
     if (!this.putDown(it.id, 'worker')) throw new CalledOff();
     const main = await this.sync(it.id);
-    await this.copiesOf(it).prepare(it.item!, main, it.settings.setup, signal);
+    await this.copiesOf(it).prepare(jobOf(it)!, main, it.settings.setup, signal);
     if (signal.aborted) throw new CalledOff();
     this.dispatch(it.id, { type: 'prepared', gen, base: main });
   }
 
   private async merge(it: Iteration, gen: number, signal: AbortSignal): Promise<void> {
     this.mainIdle(it.id);
-    this.dispatch(it.id, { type: 'merging', n: it.item!.n, gen });
-    const result = await this.mergeItem(it, it.item!, true, signal, () => this.deps.store.get(it.id)?.gen === gen);
-    this.dispatch(it.id, { type: 'merged', n: it.item!.n, gen, result });
+    const job = jobOf(it)!;
+    this.dispatch(it.id, { type: 'merging', n: job.n, gen });
+    const result = await this.mergeItem(it, job, true, signal, () => this.deps.store.get(it.id)?.gen === gen);
+    this.dispatch(it.id, { type: 'merged', n: job.n, gen, result });
   }
 
   /**
@@ -951,7 +948,9 @@ export class IterateService {
     this.inCopies(id, undefined, async () => {
       const it = this.deps.store.get(id);
       // Already on its next piece of work, which began by clearing the last one away.
-      if (!it || this.offline(it) || (role === 'worker' ? it.phase === 'prepare' || it.phase === 'work' : it.phase === 'check')) return;
+      if (!it || this.offline(it)) return;
+      const phase = phaseOf(it);
+      if (role === 'worker' ? phase === 'prepare' || phase === 'work' : phase === 'check') return;
       if (this.putDown(id, role)) await this.copiesOf(it).tellStrays(role === 'worker' ? 'work' : 'check');
       else again();
     }).catch((e) => {
@@ -999,7 +998,7 @@ export class IterateService {
     const tried = last?.n === item.n ? last : { n: item.n, fails: 0, at: 0 };
     const early = tried.at - this.deps.clock.now();
     if (early > 0) return this.landLater(id, early);
-    const still = (): boolean => this.deps.store.get(id)?.shelf.some((i) => i.n === item.n && i.shelf === 'accepted') === true;
+    const still = (): boolean => this.deps.store.get(id)?.entries.some((i) => i.n === item.n && i.shelf === 'accepted') === true;
     try {
       const result = await this.inCopies(id, undefined, (signal) => {
         this.mainIdle(id);
@@ -1051,7 +1050,7 @@ export class IterateService {
       if (!lane.fresh) return this.deliver(was.id, step, lane, context);
       const found = await this.inCopies(was.id, step.gen, async (signal) => {
         if (!this.putDown(was.id, 'reviewer')) throw new CalledOff();
-        return copies.check(was.item!, await this.sync(was.id), was.settings.setup, signal);
+        return copies.check(jobOf(was)!, await this.sync(was.id), was.settings.setup, signal);
       });
       return this.deliver(was.id, step, lane, { ...context, ...found });
     }
@@ -1066,7 +1065,7 @@ export class IterateService {
   }
 
   private contextOf(it: Iteration, copies: IterateCopies): MessageContext {
-    const { item } = it;
+    const item = jobOf(it);
     return {
       mainDir: copies.dir('main'),
       checkDir: copies.dir('check'),
@@ -1081,7 +1080,7 @@ export class IterateService {
   private stillDue(id: string, step: SendStep): Iteration {
     const it = this.deps.store.get(id);
     const active = it?.status === 'running' || it?.status === 'draft';
-    const due = step.clear ? it?.clear?.sent === false : it?.gen === step.gen && it.turn?.sent === false;
+    const due = step.clear ? it?.clear?.sent === false : it?.gen === step.gen && turnOf(it)?.sent === false;
     if (!it || !active || !due || this.held) throw new CalledOff();
     return it;
   }

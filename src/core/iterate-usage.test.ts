@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { TurnUsage } from '../types.js';
 import { addUp, jobUsageText, meterTurn, totalUsageLines, type MeteredSession, type Tally } from './iterate-usage.js';
-import { newIteration, recordText, reduce, type HandIn, type IterateEvent, type IterateRecord, type Iteration, type Role } from './iterate.js';
+import { jobOf, newIteration, type HandIn, type IterateRecord, type Iteration, type Role } from './iterate.js';
+import { recordText } from './iterate-messages.js';
+import { reduce, type IterateEvent } from './iterate-reduce.js';
+import type { OlderIteration } from './iterate-older.js';
+import { asVersion2 } from './iterate.test-helpers.js';
 
 const T0 = Date.UTC(2026, 0, 5, 2, 0, 0);
 const NEXT: HandIn = { kind: 'next', what: 'Show the queue length', evidence: 'users ask', done: 'it shows', verify: 'open the page' };
@@ -29,6 +33,10 @@ class Loop {
       T0
     )
   ) {}
+  /** The state with the job under way and the shelf by name. */
+  get flat(): OlderIteration {
+    return asVersion2(this.it);
+  }
   send(...events: IterateEvent[]): this {
     for (const ev of events) {
       const out = reduce(this.it, ev, (this.now += 1_000));
@@ -37,7 +45,7 @@ class Loop {
     }
     return this;
   }
-  used(role: Role, used: TurnUsage, n = role === 'main' ? undefined : this.it.item?.n): this {
+  used(role: Role, used: TurnUsage, n = role === 'main' ? undefined : this.flat.item?.n): this {
     return this.send({ type: 'used', role, ...(n !== undefined ? { n } : {}), used });
   }
   sent(): this {
@@ -51,17 +59,17 @@ class Loop {
     return this.sent().send({ type: 'handIn', hand }).used('main', used).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'p', changed: true } });
   }
   works(used: TurnUsage, head: string): this {
-    if (this.it.phase === 'prepare') this.send({ type: 'prepared', gen: this.it.gen, base: 'base1' });
+    if (this.flat.phase === 'prepare') this.send({ type: 'prepared', gen: this.it.gen, base: 'base1' });
     return this.turn('worker', used).send({ type: 'ended', role: 'worker', end: DONE, head, files: ['src/a.ts'] });
   }
   judged(used: TurnUsage, verdict: 'pass' | 'redo'): this {
     return this.sent()
       .send({ type: 'handIn', hand: { kind: 'verdict', verdict, reason: 'seen' }, evidence: PROOF })
       .used('reviewer', used)
-      .send({ type: 'ended', role: 'reviewer', end: DONE, head: this.it.item?.commit });
+      .send({ type: 'ended', role: 'reviewer', end: DONE, head: this.flat.item?.commit });
   }
   merged(): this {
-    return this.send({ type: 'merged', n: this.it.item!.n, gen: this.it.gen, result: { kind: 'ready' } });
+    return this.send({ type: 'merged', n: this.flat.item!.n, gen: this.it.gen, result: { kind: 'ready' } });
   }
   wrapped(used: TurnUsage): this {
     return this.turn('main', used).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'q', changed: true } }, { type: 'next', gen: this.it.gen });
@@ -73,7 +81,7 @@ class Loop {
   addsUp(): Tally {
     const { roles, other } = this.it.spent!;
     const whole = addUp([roles.main, roles.worker, roles.reviewer]);
-    const open = this.it.item;
+    const open = this.flat.item;
     const parts = addUp([
       ...[...this.log.values()].filter((r) => r.key !== String(open?.n)).flatMap((r) => [r.picked, ...(r.steps ?? []).map((s) => s.spent)]),
       open?.picked,
@@ -179,7 +187,7 @@ describe('whose turn it is', () => {
     l.send({ type: 'accept', n: 1 }, { type: 'merged', n: 1, result: { kind: 'conflict', main: 'mm', files: ['src/a.ts'] } });
     // The round that was on goes first.
     l.picks(first('M2', 10, 0.1), { kind: 'none', looked: 'nothing' }).send({ type: 'go' });
-    expect(l.it.item).toMatchObject({ n: 1, picked: { turns: 2 } });
+    expect(l.flat.item).toMatchObject({ n: 1, picked: { turns: 2 } });
     l.works(first('W2', 5), 'c3');
     const waited = ['work', 'check', 'work', 'check', 'merge', 'wait'];
     expect(l.rec('1').steps!.map((s) => s.what)).toEqual(waited);
@@ -213,7 +221,7 @@ describe('whose turn it is', () => {
     l.send({ type: 'direction', text: 'Better.' }, { type: 'start' }).picks(first('M1', 5, 1));
     l.used('main', again('M1', 9, 2));
     expect(l.it.spent!.other).toMatchObject({ turns: 2, tokens: { total: 14 } });
-    expect(l.it.item!.picked).toMatchObject({ turns: 1, tokens: { total: 5 } });
+    expect(l.flat.item!.picked).toMatchObject({ turns: 1, tokens: { total: 5 } });
     l.addsUp();
   });
 
@@ -223,7 +231,7 @@ describe('whose turn it is', () => {
     l.turn('worker', again('W1', 10)).send({ type: 'ended', role: 'worker', end: { kind: 'failed', note: 'broke' } });
     l.turn('worker', again('W1', 10)).send({ type: 'ended', role: 'worker', end: DONE, head: 'b' });
     l.works(again('W1', 10), 'c1');
-    expect(l.it.item!.steps![0]!.spent).toEqual({ turns: 4, agents: 1, tokens: tokens(30), tokensShort: true, costShort: true });
+    expect(l.flat.item!.steps![0]!.spent).toEqual({ turns: 4, agents: 1, tokens: tokens(30), tokensShort: true, costShort: true });
     l.addsUp();
   });
 });
@@ -236,7 +244,7 @@ describe('a conversation whose first turn the gateway was killed in', () => {
     return (cleared ? l.send({ type: 'renewed', role: 'worker' }) : l).sent();
   };
   const goesOn = (l: Loop, used: TurnUsage): Loop => l.send({ type: 'ended', role: 'worker', end: { kind: 'failed', note: 'gone' } }).turn('worker', used);
-  const work = (l: Loop): Tally => l.it.item!.steps![0]!.spent!;
+  const work = (l: Loop): Tally => l.flat.item!.steps![0]!.spent!;
 
   it('began with nothing when it was cleared for that turn: all it has cost counts, and there may be more', () => {
     const l = goesOn(atWork().used('worker', lost('W1')), again('W1', 10, 0.2));
@@ -292,9 +300,9 @@ describe('a turn that is told of after its job was called off', () => {
     l.turn('main', again('M1', 1, 1.5)).send({ type: 'ended', role: 'main', end: DONE, page: { text: 'q', changed: true } }, { type: 'next', gen: l.it.gen });
     l.picks(first('M2', 1, 1)).works(first('W2', 20), 'c1').used('worker', first('W1', 500), 1);
     expect(l.rec('1').steps![0]!.spent!.tokens!.total).toBe(500);
-    expect(l.it.item!.steps![0]!.spent!.tokens!.total).toBe(20);
+    expect(l.flat.item!.steps![0]!.spent!.tokens!.total).toBe(20);
     l.judged(first('R2', 1, 1), 'pass').merged().used('reviewer', again('R2', 4, 2), 2);
-    expect(l.it.shelf[0]!.steps![1]!.spent).toMatchObject({ turns: 2, tokens: { total: 5 } });
+    expect(l.flat.shelf[0]!.steps![1]!.spent).toMatchObject({ turns: 2, tokens: { total: 5 } });
     expect(l.rec('2').steps![1]!.spent).toMatchObject({ turns: 2, tokens: { total: 5 } });
     // Of a job nobody remembers it is still in the whole.
     l.used('worker', first('W0', 3), 77);
@@ -315,7 +323,7 @@ describe('an iteration from before turns were counted', () => {
   function before(): Loop {
     const l = running().picks(first('M1', 10, 40)).send({ type: 'prepared', gen: 3, base: 'b' }).sent();
     const { spent: _s, sessions: _m, ...it } = l.it;
-    delete it.item!.picked;
+    delete jobOf(it)!.picked;
     l.it = it;
     l.log.clear();
     return l;

@@ -1574,7 +1574,7 @@ asks the history before it settles for another.
 (`iterate-stage.ts`). Its agents finish a turn every few minutes with nobody meant to read it, so
 `iterateStanding` turns *finished*, *failed* and *waiting for a go-ahead* into `idle`, and a question or
 a pause that is not the person's own into `answer` with the words in `line`. The main agent's reply to
-the person is told apart by the daemon (`IteratePanelRow.answered`, `core/iterate.ts` `heard`): it is
+the person is told apart by the daemon (`IteratePanelRow.answered`, `core/iterate-reduce.ts` `heard`): it is
 `review`, or `failed`, until they looked, beside whatever the other two do and whatever the main agent
 does next. Only a question and a pause are pushed; `iterateNewsAt` makes a second question news while
 the first still waits. A permission request of one of its agents stays what it is.
@@ -1607,7 +1607,7 @@ because Safari plays nothing from a server that ignores `Range`, and the page's 
 **The strip over the composer** (`topic/status/iterate-strip.ts`) and **the questions under the log**
 (`topic/transcript/iterate-ask-card.ts`) are drawn from the row and are in `app-*.js`: they are there
 before the feature's own code is, which their buttons load. Whatever the person says in the main topic
-answers every open question (`core/iterate.ts` `said`). So an option is sent as it is when one question
+answers every open question (`core/iterate-reduce.ts` `said`). So an option is sent as it is when one question
 is open, and goes into the message box beside its question when there are more. A suggested direction
 has no yes on the card: the page shows what it changes, and the yes is there.
 

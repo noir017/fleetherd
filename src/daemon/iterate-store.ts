@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { refilled } from '../core/iterate-record.js';
-import { fromFixedTopics, STATE_VERSION, type IterateRecord, type Iteration } from '../core/iterate.js';
+import { STATE_VERSION, type IterateRecord, type Iteration } from '../core/iterate.js';
+import { fromOlder, type OlderIteration } from '../core/iterate-older.js';
 
 /**
  * Iterations on disk: `<configDir>/iterate/<id>.json`, one file each so that a damaged one costs
@@ -11,6 +12,7 @@ import { fromFixedTopics, STATE_VERSION, type IterateRecord, type Iteration } fr
  * 0600 and written atomically, like schedules.json: the state holds commands the gateway runs. A
  * file that cannot be read is set aside under another name and reported, never repaired; one that
  * only has something this version does not know (a gateway that was rolled back) stays where it is.
+ * One of an older version is written anew as this one has it, once a copy of it is kept beside it.
  */
 
 const ID = /^[a-z0-9]{6}$/;
@@ -86,6 +88,20 @@ const ItemSchema = z
   })
   .strict();
 
+const EntrySchema = ItemSchema.extend({
+  what: z.string().optional(),
+  evidence: z.string().optional(),
+  done: z.string().optional(),
+  verify: z.string().optional(),
+  state: z.enum(['candidate', 'rough', 'queued', 'doing', 'waiting']),
+  source: z.enum(['person', 'main', 'routine', 'schedule', 'check']),
+  at: z.number(),
+  words: z.string().optional(),
+  touches: z.array(z.string()).optional(),
+  notBefore: z.number().optional(),
+  placed: z.literal(true).optional(),
+});
+
 const RecordSchema = z
   .object({
     key: z.string().min(1),
@@ -138,7 +154,7 @@ const TurnSchema = z
 
 const IterationSchema = z
   .object({
-    v: z.union([z.literal(1), z.literal(STATE_VERSION)]).transform((): typeof STATE_VERSION => STATE_VERSION),
+    v: z.literal(STATE_VERSION),
     id: z.string().regex(ID),
     name: z.string().min(1),
     project: z
@@ -146,7 +162,7 @@ const IterationSchema = z
       .strict(),
     home: z.string().min(1),
     platform: z.string().min(1),
-    topics: z.object({ main: AddressSchema.optional(), worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict(),
+    topics: z.object({ main: AddressSchema.optional() }).strict(),
     roles: z.object({ main: RoleChoiceSchema, worker: RoleChoiceSchema, reviewer: RoleChoiceSchema }).strict(),
     settings: z
       .object({
@@ -185,8 +201,20 @@ const IterationSchema = z
         spent: TallySchema.optional(),
       })
       .strict(),
-    phase: z.enum(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest']),
+    phase: z.enum(['choose', 'wrap', 'rest']).optional(),
     turn: TurnSchema.optional(),
+    lines: z.array(
+      z
+        .object({
+          n: z.number().int(),
+          phase: z.enum(['prepare', 'work', 'check', 'merge']),
+          turn: TurnSchema.optional(),
+          fails: z.number().int(),
+          notBefore: z.number().optional(),
+        })
+        .strict()
+    ),
+    entries: z.array(EntrySchema),
     gen: z.number().int(),
     fails: z.number().int(),
     notBefore: z.number().optional(),
@@ -195,9 +223,7 @@ const IterationSchema = z
       .strict()
       .optional(),
     clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean(), note: z.string().optional() }).strict().optional(),
-    item: ItemSchema.optional(),
     told: z.string().optional(),
-    shelf: z.array(ItemSchema),
     recent: z.array(RecordSchema),
     gone: z.array(z.object({ role: z.enum(['worker', 'reviewer']), at: AddressSchema, n: z.number().int().optional() }).strict()).optional(),
     over: z
@@ -257,28 +283,47 @@ const IterationSchema = z
   })
   .strict();
 
+const OlderSchema = IterationSchema.omit({ lines: true, entries: true }).extend({
+  v: z.union([z.literal(1), z.literal(2)]),
+  topics: z.object({ main: AddressSchema.optional(), worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict(),
+  phase: z.enum(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest']),
+  item: ItemSchema.optional(),
+  shelf: z.array(ItemSchema),
+});
+
 // Drift between the persisted shape and the domain type fails to compile.
 type _Aligned = [
   z.infer<typeof IterationSchema> extends Iteration ? true : never,
   Iteration extends z.infer<typeof IterationSchema> ? true : never,
+  z.infer<typeof OlderSchema> extends OlderIteration ? true : never,
+  OlderIteration extends z.infer<typeof OlderSchema> ? true : never,
   z.infer<typeof RecordSchema> extends IterateRecord ? true : never,
   IterateRecord extends z.infer<typeof RecordSchema> ? true : never,
 ];
-const _aligned: _Aligned = [true, true, true, true];
+const _aligned: _Aligned = [true, true, true, true, true, true];
 
-type Read = { ok: true; it: Iteration } | { ok: false; error: string; newer?: true };
+/** `older`: the file as it was, and the version it is of. */
+type Read = { ok: true; it: Iteration; older?: { v: number; bytes: Buffer } } | { ok: false; error: string; newer?: true };
 
 function readState(file: string): Read {
+  let bytes: Buffer;
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    bytes = fs.readFileSync(file);
+    raw = JSON.parse(bytes.toString('utf8'));
   } catch (e) {
     return { ok: false, error: message(e) };
   }
-  const parsed = IterationSchema.safeParse(raw);
-  if (parsed.success) return { ok: true, it: fromFixedTopics(parsed.data) };
-  const { issues } = parsed.error;
   const v = (raw as { v?: unknown } | null)?.v;
+  if (v === 1 || v === 2) {
+    const older = OlderSchema.safeParse(raw);
+    return older.success ? { ok: true, it: fromOlder(older.data), older: { v, bytes } } : unread(older.error, v);
+  }
+  const parsed = IterationSchema.safeParse(raw);
+  return parsed.success ? { ok: true, it: parsed.data } : unread(parsed.error, v);
+}
+
+function unread({ issues }: z.ZodError, v: unknown): Read {
   const newer = (typeof v === 'number' && v > STATE_VERSION) || issues.every((i) => i.code === 'unrecognized_keys');
   const first = issues[0];
   return { ok: false, error: `${first?.path.join('.') || '(root)'} ${first?.message ?? ''}`.trim(), ...(newer ? { newer: true } : {}) };
@@ -307,7 +352,8 @@ export class IterateStore {
     const file = path.join(this.dir, name);
     const read = readState(file);
     if (read.ok && `${read.it.id}.json` === name) {
-      this.items.set(read.it.id, read.it);
+      if (read.older) this.renew(file, read.it, read.older);
+      else this.items.set(read.it.id, read.it);
       return;
     }
     const why = read.ok ? `it holds the iteration ${read.it.id}` : read.error;
@@ -319,6 +365,18 @@ export class IterateStore {
     } catch (e) {
       this.problem(`${file} is damaged (${why}) and could not be set aside: ${message(e)}`);
     }
+  }
+
+  /** The file of an older version in this one's shape. Until the copy is there, nothing is written over it. */
+  private renew(file: string, it: Iteration, was: { v: number; bytes: Buffer }): void {
+    const copy = olderCopy(file, was.v);
+    try {
+      keepOnce(copy, was.bytes);
+    } catch (e) {
+      return this.problem(`${file} is of version ${was.v} and is left as it is, because no copy of it could be kept: ${message(e)}`);
+    }
+    console.log(`[iterate] ${it.id}: its state is of version ${was.v} and is written as version ${STATE_VERSION} from here on; the file as it was is kept as ${path.basename(copy)}`);
+    this.save(it);
   }
 
   private problem(text: string): void {
@@ -398,7 +456,8 @@ export class IterateStore {
   remove(id: string): void {
     this.items.delete(id);
     this.logs.delete(id);
-    fs.rmSync(path.join(this.dir, `${id}.json`), { force: true });
+    const file = path.join(this.dir, `${id}.json`);
+    for (const f of [file, ...Array.from({ length: STATE_VERSION - 1 }, (_, i) => olderCopy(file, i + 1))]) fs.rmSync(f, { force: true });
     fs.rmSync(this.dirOf(id), { recursive: true, force: true });
   }
 
@@ -410,6 +469,24 @@ export class IterateStore {
   private logFile(id: string): string {
     return path.join(this.dirOf(id), 'log.jsonl');
   }
+}
+
+const olderCopy = (file: string, v: number): string => `${file}.v${v}`;
+
+/** Whole or not at all, and never over one that is there: that one is from before anything was changed. */
+function keepOnce(file: string, bytes: Buffer): void {
+  if (fs.existsSync(file)) return;
+  // One name, so that the next try uses up what a crash left.
+  const tmp = `${file}.tmp`;
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, bytes);
+    // The original is written over next: a name without its bytes would be all that a power cut leaves.
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, file);
 }
 
 function parseLine(line: string): IterateRecord | undefined {
