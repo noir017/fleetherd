@@ -25,6 +25,13 @@ All notable changes to this project are documented here. The format is based on
   counted. Until now all of this was only to be had from `fleetherd iterate records`. What you have open, the older
   jobs you went back to and your place on the page stay as they are while the iteration goes on.
 
+### Changed
+
+- **The agents of an iteration are told where they are.** The first message of each new conversation, whether it is
+  to draft, pick, do or check, begins with the directory its agent has been put in and that there is no need to `cd`
+  there. They were told where the project is and went there first, command after command. A reminder or a rework in
+  the same conversation does not repeat it.
+
 ### Fixed
 
 - **The log of a scheduled command is complete by the time its run is reported.** The gateway told of the

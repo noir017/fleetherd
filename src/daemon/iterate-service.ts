@@ -1086,8 +1086,8 @@ export class IterateService {
     return it;
   }
 
-  /** The text for a step, after everything else the agent needs in a conversation that knows nothing; and the status page as that shows it. */
-  private compose(was: Iteration, step: SendStep, fresh: boolean, context: MessageContext): { text: string; pageSeen?: string } {
+  /** The text for a step, after everything else the agent needs in a conversation that knows nothing, where it stands (`cwd`) above all; and the status page as that shows it. */
+  private compose(was: Iteration, step: SendStep, fresh: boolean, context: MessageContext, cwd: string): { text: string; pageSeen?: string } {
     const { role } = step;
     const kinds: MessageKind[] = fresh && !step.fresh ? [was.status === 'draft' ? 'draft' : 'opening', step.kind] : [step.kind];
     let it = was;
@@ -1096,7 +1096,8 @@ export class IterateService {
       it = { ...it, pageSeen: shownPage(it, kind) ?? it.pageSeen };
       return text;
     });
-    return { text: parts.join('\n\n---\n\n'), ...(role === 'main' ? { pageSeen: it.pageSeen } : {}) };
+    const here = fresh ? `${tIterate(context.locale, 'opening.here', { dir: cwd })}\n\n` : '';
+    return { text: here + parts.join('\n\n---\n\n'), ...(role === 'main' ? { pageSeen: it.pageSeen } : {}) };
   }
 
   private async deliver(id: string, step: SendStep, lane: Lane, context: MessageContext): Promise<void> {
@@ -1110,14 +1111,15 @@ export class IterateService {
     // Somebody wrote there meanwhile: their turn is not cut off, and this waits for its end.
     if (this.busy(it, role)) throw new CalledOff();
     const locale = localeOf(this.deps.config);
-    const { text, pageSeen } = this.compose(it, step, lane.fresh, context);
+    const cwd = this.copiesOf(it).dir(role === 'main' ? 'main' : role === 'worker' ? 'work' : 'check');
+    const { text, pageSeen } = this.compose(it, step, lane.fresh, context, cwd);
     if (lane.fresh) {
       this.background.delete(key);
       await this.deps.registry.renewTask(key, {
         platform: it.platform,
         address,
         agentId: who.agent,
-        cwd: this.copiesOf(it).dir(role === 'main' ? 'main' : role === 'worker' ? 'work' : 'check'),
+        cwd,
         title: this.topics.nameOf(it, role),
         ...(who.model ? { model: who.model } : {}),
         ...(who.effort ? { effort: who.effort } : {}),

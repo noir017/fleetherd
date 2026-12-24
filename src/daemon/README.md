@@ -2277,7 +2277,9 @@ operator's decision, not yours.
 8. **An iteration's messages to its three agents** (`iterate-service.ts` `deliver`, 2026-12-23): the
    gateway drives that loop, so each message is the whole of what an agent there goes by — what its
    part is, the job, how to hand in, the command that writes the status page. All of the words are in
-   `core/i18n/iterate.ts` and nowhere else.
+   `core/i18n/iterate.ts` and nowhere else. The first one of each conversation says at its top which
+   directory the agent has been put in (`compose`: the very path `renewTask` is given), so that it does not
+   `cd` there before every command; it stands outside `reviewer.body`, whose wording was tried out.
    Each goes out through `handTo`, so the topic shows it whole, under a header the agent is not sent.
    No other conversation gets any of it.
 

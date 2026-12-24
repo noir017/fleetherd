@@ -6,6 +6,9 @@ import { createTranslator, type DictOf, type DomainTranslator } from './index.js
  * an agent is told nothing else, needs no skill, and may be any harness.
  */
 const en = {
+  // ── At the top of each new conversation, whoever's (iterate-service.ts `compose`) ──
+  'opening.here': 'You are already in this directory, so there is no need to `cd`: {dir}',
+
   // ── The main agent ──
   'main.intro':
     'You keep one project getting better, one job a round. This message is all you have for this round; the conversation before it was cleared.\n\n' +
@@ -401,6 +404,7 @@ const en = {
 export type IterateMessageKey = keyof typeof en;
 
 const zhCN: DictOf<typeof en> = {
+  'opening.here': '你已经在这个目录里，不用 `cd`：{dir}',
   'main.intro':
     '你负责让一个项目持续变好，一轮做一件活。这条消息是本轮的全部依据，之前的对话已经清空。\n\n' +
     '你管三件事：挑出最值得做的一件，写清楚交出去；结果回来后更新现状页；回答人的问题。活由另一个 agent 干，再由第三个 agent 验。你自己不改项目，也不派别的子任务。跟人说话用中文。',

@@ -862,6 +862,92 @@ describe('`iterate page` and `records`', () => {
   }, LONG);
 });
 
+describe('where an agent is told that it stands', () => {
+  const HERE = 'You are already in this directory, so there is no need to `cd`: ';
+  /** What each message of a role says of it, `no` for one that says nothing. */
+  const told = (w: World, role: Role): string[] =>
+    w.to(role).map(({ text }) => {
+      expect(text.split(HERE).length, text.slice(0, 200)).toBeLessThanOrEqual(2);
+      return text.startsWith(HERE) ? text.slice(HERE.length).split('\n')[0]! : 'no';
+    });
+  /** The directory each new conversation of a role was put in. */
+  const put = (w: World, role: Role): string[] => w.renewed.filter((r) => r.role === role).map((r) => r.cwd);
+
+  it('is where it was put, in the first message of every new conversation and in no other', async () => {
+    const w = new World();
+    await w.create();
+    willing(w, (n) => ({ [`src/${n}.ts`]: `${w.sent.length}\n` }));
+    // Its first turn commits nothing, and it is reminded; the first check sends the job back.
+    const { worker } = w.acts;
+    w.acts.worker = (turn, n) => (n === 1 ? undefined : worker(turn, n));
+    w.acts.reviewer = async () => {
+      w.evidence();
+      await w.handIn('reviewer', ['verdict', w.it.item!.checks === 1 ? 'redo' : 'pass'], 'look again');
+    };
+    await w.op({ op: 'start' });
+    await w.until(() => w.it.shelf.length === 1 && w.it.round.n === 2 && w.it.item !== undefined, 'the first job done and the second picked');
+    expect(put(w, 'worker')[0]).toBe(w.copy('work'));
+    expect(told(w, 'worker').slice(0, 3)).toEqual([w.copy('work'), 'no', 'no']);
+    // Each check has a conversation of its own.
+    expect(told(w, 'reviewer').slice(0, 2)).toEqual([w.copy('check'), w.copy('check')]);
+    // Opened, told of the result, and cleared for the next round.
+    expect(told(w, 'main').slice(0, 3)).toEqual([w.copy('main'), 'no', w.copy('main')]);
+    for (const role of ['main', 'worker', 'reviewer'] as const) expect(told(w, role).filter((t) => t !== 'no')).toEqual(put(w, role));
+  }, LONG);
+
+  it('is in the draft of the direction, and in a rework whose agent has to begin anew', async () => {
+    const w = new World();
+    await w.create({ direction: '' });
+    await w.until(() => w.to('main').length === 1, 'the draft asked for');
+    expect(w.to('main')[0]!.header).toContain('drafting');
+    expect(told(w, 'main')).toEqual([w.copy('main')]);
+
+    const r = await World.started(() => ({ 'src/a.ts': 'theirs\n' }));
+    await r.until(() => r.it.shelf.length === 1, 'a job done');
+    r.push({ 'src/a.ts': 'somebody else\'s\n' }, 'theirs');
+    const before = r.to('worker').length;
+    const held = gate();
+    // Whatever it is at when the person takes the first one, it gets that done.
+    r.acts.worker = () => (r.it.item?.rework ? held.wait : void r.commit(r.copy('work'), { 'src/z.ts': `${r.sent.length}\n` }, 'another'));
+    await r.op({ op: 'accept', items: [1] });
+    await r.until(() => r.it.item?.rework !== undefined && r.it.turn?.sent === true, 'the worker back at it');
+    const back = r.to('worker').slice(before).find((s) => s.text.includes('collides'))!;
+    expect(back.text.startsWith(`${HERE}${r.copy('work')}\n\n# What to do`)).toBe(true);
+    held.open();
+  }, LONG);
+
+  it('is told again to one whose conversation was cleared, above all it is told then', async () => {
+    const w = new World();
+    await w.create();
+    willing(w, CODE);
+    const held = gate();
+    w.acts.worker = () => held.wait;
+    await w.op({ op: 'start' });
+    await w.until(() => w.it.phase === 'work' && w.running.size > 0, 'the worker at work');
+    w.acts.worker = (_t, n) => (n > 1 ? void w.commit(w.copy('work'), { 'src/x.ts': 'x\n' }, 'x') : undefined);
+    const work = w.key('worker');
+    w.sessions.delete(work);
+    held.open();
+    await w.until(() => w.to('worker').length >= 2, 'its reminder');
+    // The whole job and the reminder in one message, and the directory once, at its top.
+    expect(w.to('worker')[1]!.text).toMatch(/# What to do[^]*There is no new commit/);
+    expect(told(w, 'worker').slice(0, 2)).toEqual([w.copy('work'), w.copy('work')]);
+  }, LONG);
+
+  it('is said in Chinese too, outside the text of the check that was tried out', async () => {
+    const w = new World();
+    (w.config as { locale: string }).locale = 'zh-CN';
+    await w.create();
+    willing(w, CODE);
+    await w.op({ op: 'start' });
+    await w.until(() => w.to('reviewer').length === 1, 'the check');
+    for (const [role, dir] of [['main', 'main'], ['worker', 'work'], ['reviewer', 'check']] as const) {
+      expect(w.to(role)[0]!.text.split('\n')[0]).toBe(`你已经在这个目录里，不用 \`cd\`：${w.copy(dir)}`);
+    }
+    expect(w.to('reviewer')[0]!.text).toContain('\n\n你来验收一件改动。你没参与过它；');
+  }, LONG);
+});
+
 describe('the whole of a job', () => {
   const REASON = `the button is cut off\n${'and once more '.repeat(400)}\nthe end of it`;
   /** The first job is sent back once, and waits for the person. */
