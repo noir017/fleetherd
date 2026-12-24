@@ -179,7 +179,8 @@ describe('createAttachmentIngestDeps · platform fetch first', () => {
     const declined = vi.fn(async () => undefined);
     const deps = createAttachmentIngestDeps(config, declined);
     const got = await deps.download('https://cdn.example.com/a.gif');
-    expect(declined).toHaveBeenCalledWith('https://cdn.example.com/a.gif');
+    // The cap goes along, for a platform that can refuse by size before it reads (the web UI).
+    expect(declined).toHaveBeenCalledWith('https://cdn.example.com/a.gif', 100);
     expect(got.contentType).toBe('image/gif');
   });
 

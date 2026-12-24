@@ -4269,6 +4269,49 @@ describe('a published file, for whoever acts from a topic', () => {
     expect(room.publishedIn(other, token)).toMatchObject({ name: 'report.pdf' });
   });
 
+  describe('linked to in a message the person sends', () => {
+    const inbox = () => {
+      const { room, topic } = attached();
+      const got: InboundMessage[] = [];
+      room.onMessage((m) => void got.push(m));
+      return { room, topic, got };
+    };
+
+    it('goes with the message, whatever address the link has, and leaves the words as typed', () => {
+      const { room, topic, got } = inbox();
+      const plan = room.publish('/work/plan.md', 'a&b.md');
+      const shot = room.publish('/work/shot.png', 'shot.png');
+      const text = `看 https://gw.example/sub/${plan}，和 http://127.0.0.1:8787/${room.viewUrl(shot)}?x=1 再看 ${plan}`;
+      room.submit({ topic, text });
+      expect(got[0]?.content).toBe(text);
+      expect(got[0]?.linkedFiles).toEqual([
+        { type: 'file', url: plan, name: 'a&b.md' },
+        { type: 'image', url: shot, name: 'shot.png' },
+      ]);
+      // Apart from attachments: `/btw`, an answer to a question and a voice message go by those.
+      expect(got[0]?.attachments).toBeUndefined();
+      const mine = room.snapshot(topic)?.messages.at(-1)?.html;
+      expect(mine).toContain('<span class="chip">a&amp;b.md</span><span class="chip">shot.png</span>');
+      expect(mine).toContain(`<img class="shot" src="${shot}" alt="shot.png"`);
+    });
+
+    it('is left out when the page does not serve it, and past the most one message brings', () => {
+      const { room, topic, got } = inbox();
+      const real = room.publish('/work/plan.md', 'plan.md');
+      const text = [`https://gw.example/f/${'a'.repeat(32)}`, `https://gw.example/${real}0`, `https://gw.example/x${real}`, 'https://example.org/f/plan'].join(' ');
+      room.submit({ topic, text });
+      expect(got[0]?.linkedFiles).toBeUndefined();
+      expect(room.snapshot(topic)?.messages.at(-1)?.html).toBe(`<div class="raw">${text}</div>`);
+
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const many = Array.from({ length: 12 }, (_, i) => room.publish(`/work/${i}.md`, `${i}.md`));
+      room.submit({ topic, text: many.join('\n') });
+      expect(got[1]?.linkedFiles?.map((f) => f.url)).toEqual(many.slice(0, 10));
+      expect(warned).toHaveBeenCalledWith(expect.stringContaining('links to 12 files'));
+      warned.mockRestore();
+    });
+  });
+
   it('lists the files a message shows as its attachments, by their page links', () => {
     const { room, topic } = attached();
     room.useUploads({

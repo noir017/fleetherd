@@ -113,12 +113,13 @@ function rig(opts: { agent?: string; side?: SideScript; noSide?: boolean; reply?
   const reg = new ConversationRegistry(config(opts.agent ?? 'cc'), new Map([['discord', platform]]), factory, clock);
 
   let n = 0;
-  const send = async (content: string): Promise<void> => {
+  const send = async (content: string, extra: Partial<InboundMessage> = {}): Promise<void> => {
     reg.route({
       conversation: { platform: 'discord', channel: 'c1', kind: 'direct', user: 'u1' },
       messageId: `m${++n}`,
       content,
       timestamp: 0,
+      ...extra,
     } as InboundMessage);
     await drain();
   };
@@ -157,6 +158,14 @@ describe('/btw while a turn runs', () => {
     await r.release();
     // Nothing was queued behind the turn either.
     expect(r.prompts).toEqual(['run the full suite']);
+  });
+
+  it('takes a question that links to a file of the page, as the words it is', async () => {
+    const r = rig();
+    await r.send('run the full suite');
+    await r.send('/btw is https://gw.example/f/1 the old plan?', { linkedFiles: [{ type: 'file', url: 'f/1', name: 'plan.md' }] });
+    expect(r.asked).toEqual(['is https://gw.example/f/1 the old plan?']);
+    await r.release();
   });
 
   it('says how many tools the answer ran, and that it was stopped', async () => {

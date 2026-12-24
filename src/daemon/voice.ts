@@ -606,7 +606,7 @@ export class VoiceIntake {
         this.deps.attachmentDeps?.(adapter) ??
         createAttachmentIngestDeps(
           this.config,
-          adapter.fetchAttachment ? (url) => adapter.fetchAttachment!(url) : undefined
+          adapter.fetchAttachment ? (url, max) => adapter.fetchAttachment!(url, max) : undefined
         );
       const prepared = await prepareAudio(atts, io);
       if (!prepared.ok) {

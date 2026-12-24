@@ -339,7 +339,8 @@ The optional `fetchAttachment(bot, url)` is the way out: the profile gets first 
 URL and returns `undefined` for anything it does not own, so a platform mixing public CDN links
 with private ones needs no branch of its own. Lark is the only one of the eight that needs it
 (the other seven emit public https links — verified by grepping their adapters for
-`getInternalUrl`).
+`getInternalUrl`). The web UI has one too, for the files a person's message links to
+([`webui/README.md`](webui/README.md#a-link-to-a-file-brings-the-file)).
 
 It also returns `name` and `mime`, because the platform that needs the hook is the platform
 whose elements carry neither: a Feishu **image** message has no filename anywhere, and the
