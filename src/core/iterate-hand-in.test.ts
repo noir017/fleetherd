@@ -47,9 +47,23 @@ describe('a job that is handed in', () => {
     for (const word of ['next', 'add']) expect(error([word], `${JOB}\ntouches: ${many}`), word).toMatch(/^touches is \d+ characters long/);
   });
 
+  it('takes a list in braces for the directory it is in, and says so of the rest of it', () => {
+    expect(error(['next'], `${JOB}\ntouches: src/{a,b}.ts`)).toContain('"b}.ts"');
+    expect(taken(['next'], `${JOB}\ntouches: src/{a}.ts`)).toMatchObject({ touches: ['src/'] });
+  });
+
   it('names a place that is none of the project\'s', () => {
     for (const place of ['/home/me/x.ts', '../x.ts', '.', '*.ts', '~/x']) expect(error(['next'], `${JOB}\ntouches: src/a.ts, ${place}`), place).toContain(`"${place}"`);
     expect(error(['next'], `${JOB}\n会改哪里：/abs/x.ts`, 'zh-CN')).toBe('会改哪里：「/abs/x.ts」不是项目里的文件或目录。从项目根目录写起，比如 src/a.ts、src/core/；说不准就不写这一项');
+  });
+});
+
+describe('a word that is no command', () => {
+  it('is refused, whatever else it is the name of', () => {
+    for (const word of ['resume', 'constructor', 'toString', '__proto__', '']) {
+      expect(error([word], 'x'), word).toContain(`not "${word.toLowerCase()}"`);
+      expect(error(['verdict', word], 'x'), word).toContain(`not "${word.toLowerCase()}"`);
+    }
   });
 });
 

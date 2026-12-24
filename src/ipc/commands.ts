@@ -1315,7 +1315,9 @@ function buildHandIn(action: string, args: string[]): IpcAction | undefined {
   switch (action) {
     case 'next':
     case 'decline': {
-      const named = JOB_NUMBER.test(args[0] ?? '') ? [args[0]!] : [];
+      // A lone word before a whole text stands where the number goes: what it is not is said where that is read.
+      const [first = '', text = ''] = args;
+      const named = JOB_NUMBER.test(first) || (args.length === 2 && ITERATE_WORD.test(first) && /\s/.test(text.trim())) ? [first] : [];
       return withText([action, ...named], args.slice(named.length));
     }
     case 'ask':

@@ -779,6 +779,10 @@ describe('iterate <action> [arg] [text]', () => {
     sent(['move', '12', 'up'], ['move', '12', 'up']);
     sent(['pause'], ['pause']);
     sent(['pause', 'until Friday'], ['pause'], 'until Friday');
+    // Meant for a number, and told so where a number is read. Words that were not quoted are the text.
+    sent(['next', 'twelve', job], ['next', 'twelve'], job);
+    sent(['decline', 'seven', 'it is mended'], ['decline', 'seven'], 'it is mended');
+    sent(['decline', 'mended', 'already'], ['decline'], 'mended already');
     // A number that begins a text of several words is one only where something follows it.
     sent(['add', '3 more tests'], ['add'], '3 more tests');
   });

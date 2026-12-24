@@ -29,7 +29,7 @@ type Field = keyof typeof FIELDS;
 
 const PARTS = ['what', 'evidence', 'done', 'verify'] as const;
 
-const VERDICTS: Readonly<Record<string, VerdictWord>> = { pass: 'pass', redo: 'redo', drop: 'drop', 通过: 'pass', 退回: 'redo', 扔掉: 'drop' };
+const VERDICTS: ReadonlyMap<string, VerdictWord> = new Map([['pass', 'pass'], ['redo', 'redo'], ['drop', 'drop'], ['通过', 'pass'], ['退回', 'redo'], ['扔掉', 'drop']]);
 
 /**
  * What an agent handed in: `words` are the command's (`['next']`, `['verdict', 'pass']`), `body` the
@@ -37,7 +37,7 @@ const VERDICTS: Readonly<Record<string, VerdictWord>> = { pass: 'pass', redo: 'r
  */
 export function parseHandIn(words: readonly string[], body: string, locale: Locale = 'en'): ParsedHandIn {
   const [word = '', ...args] = commandOf(words);
-  const reader = READERS[word.toLowerCase()];
+  const reader = READERS.get(word.toLowerCase());
   const hand = reader ? reader(args, body.trim()) : wrong('refuse.action', { word: word.toLowerCase() });
   if ('refused' in hand) return { ok: false, error: tIterate(locale, hand.refused, hand.params) };
   const long = tooLong(hand);
@@ -61,7 +61,7 @@ type Reader = (args: readonly string[], text: string) => HandIn | Wrong;
 /** One that needs its text. */
 const texted = (reader: Reader): Reader => (args, text) => (text ? reader(args, text) : wrong('refuse.empty'));
 
-const READERS: Readonly<Record<string, Reader>> = {
+const READERS: ReadonlyMap<string, Reader> = new Map(Object.entries<Reader>({
   next: texted(([at], text) => {
     const n = numberOf(at);
     if (at !== undefined && n === undefined) return wrong('refuse.number', { word: at });
@@ -72,7 +72,7 @@ const READERS: Readonly<Record<string, Reader>> = {
   ask: texted((_args, text) => askOf(text)),
   none: texted((_args, text) => ({ kind: 'none', looked: text })),
   verdict: ([word = ''], text) => {
-    const verdict = VERDICTS[word.toLowerCase()];
+    const verdict = VERDICTS.get(word.toLowerCase());
     if (!verdict) return wrong('refuse.verdictWord', { word: word.toLowerCase() });
     return text ? { kind: 'verdict', verdict, reason: text, notes: notesOf(text) } : wrong('refuse.empty');
   },
@@ -92,7 +92,7 @@ const READERS: Readonly<Record<string, Reader>> = {
     return { kind: 'pause', ...(why ? { why } : {}) };
   },
   unneeded: texted((_args, text) => ({ kind: 'unneeded', why: text })),
-};
+}));
 
 /** `12` or `#12`. */
 function numberOf(word: string | undefined): number | undefined {
@@ -153,7 +153,7 @@ function touchesOf(value: string): string[] | Wrong {
 /** A file or directory as the list has it; a pattern stands for the directory it is in. */
 function pathOf(text: string): string | undefined {
   const parts = text.split('/');
-  const wild = parts.findIndex((p) => /[*?]/.test(p));
+  const wild = parts.findIndex((p) => /[*?{}]/.test(p));
   const from = wild < 0 ? text : `${parts.slice(0, wild).join('/')}/`;
   const at = projectPath(from);
   return at && (from.endsWith('/') ? `${at}/` : at);

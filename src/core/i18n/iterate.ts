@@ -497,8 +497,6 @@ const en = {
   'outcome.conflict': 'collided with newer changes in {main} and could not be resolved, thrown away',
   'outcome.trouble': 'not done, because of trouble on the machine or with an agent',
   'outcome.none': 'nothing found',
-  'outcome.unneeded': 'nothing needed changing',
-  'outcome.declined': 'not to be done',
 
   // ── Words quoted back to the main agent ──
   'word.answer': '(answering "{about}") {text}',
@@ -1092,8 +1090,6 @@ const zhCN: DictOf<typeof en> = {
   'outcome.conflict': '和 {main} 上的新改动撞了，没能解开，已经扔掉',
   'outcome.trouble': '没做成，是机器或 agent 出了问题',
   'outcome.none': '没找到值得做的',
-  'outcome.unneeded': '不用改',
-  'outcome.declined': '不做',
 
   'word.answer': '（回答「{about}」）{text}',
   'word.refused': '（不收第 {about} 件）{text}',
