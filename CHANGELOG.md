@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.111.0] - 2026-12-24
+
 ### Changed
 
 - **A tap on an iteration in the list opens its page, with the results, the direction and the settings.**
