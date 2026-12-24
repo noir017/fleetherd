@@ -1,4 +1,4 @@
-import type { Config, UserConfig } from '../config/schema.js';
+import { findAgent, type AgentDef, type Config, type PermissionLevel, type UserConfig } from '../config/schema.js';
 
 /**
  * Applying an edited config.yaml to the running daemon (`/reload`, `fleetherd reload`) — the pure
@@ -11,7 +11,8 @@ import type { Config, UserConfig } from '../config/schema.js';
  * (`/setting` has relied on that since it was written). So a reload copies the new sections INTO
  * that object rather than building a new daemon around a new one: nothing has to be re-wired, and
  * a turn already running keeps working on what it started with — an agent definition is captured
- * by its session when the session is created, which is why changed agents need respawnAgents.
+ * by its session when the session is created, which is why changed agents need respawnAgents. Its
+ * permission level is the exception: sessions look that up as it is now (permissionLevelOf).
  */
 
 /**
@@ -144,6 +145,9 @@ function withLiveFields(live: Platforms, next: Platforms): Platforms {
  * were built from, and the IPC server validates `--channel` instance ids against it.
  */
 export function applyConfig(live: Config, next: Config): void {
+  const removed = removedAgents.get(live) ?? new Map<string, AgentDef>();
+  for (const def of live.agents) if (!findAgent(next, def.id)) removed.set(def.id, def);
+  removedAgents.set(live, removed);
   // Spliced rather than reassigned: the array itself is shared, not just the Config around it.
   live.agents.splice(0, live.agents.length, ...next.agents);
   const copy = <K extends LiveSection>(k: K): void => {
@@ -151,6 +155,24 @@ export function applyConfig(live: Config, next: Config): void {
   };
   for (const k of LIVE_SECTIONS) copy(k);
   Object.assign(live.platforms, withLiveFields(live.platforms, next.platforms));
+}
+
+/** By live config, the agents reloads removed, each as it was when it went. */
+const removedAgents = new WeakMap<Config, Map<string, AgentDef>>();
+
+/**
+ * The permission level in force for an agent (security invariant 1). An open session asks here, never
+ * the definition it was created with: applyConfig replaces that object, and `/setting` writes the new
+ * one. A removed agent keeps its last level; one nobody has heard of asks, so a miss is never a yes.
+ */
+export function permissionLevelOf(cfg: Config, agentId: string): PermissionLevel | undefined {
+  const def = findAgent(cfg, agentId) ?? removedAgents.get(cfg)?.get(agentId);
+  return def ? def.permissions : 'ask';
+}
+
+/** The agents whose level in force `next` changes. To be read before applyConfig. */
+export function changedLevels(live: Config, next: Config): string[] {
+  return next.agents.filter((a) => a.permissions !== permissionLevelOf(live, a.id)).map((a) => a.id);
 }
 
 /** What the registry did with the conversations that were running a changed or removed agent. */

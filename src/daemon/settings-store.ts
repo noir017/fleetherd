@@ -235,8 +235,9 @@ function applyToConfig(cfg: Config, row: SettingRow, value: string | number | bo
       applyModel(cfg, row, value);
       return;
     case 'permissions':
-      // Live: the runtime reads the level off this definition per permission request, and the
-      // onPermissionsChanged hook moves running sessions to its mode.
+      // Live: the runtime looks the level up in this config per permission request
+      // (config-reload.ts permissionLevelOf), and the onPermissionsChanged hook moves running
+      // sessions to its mode.
       applyPermissions(cfg, row, value);
       return;
     case 'delegation':
@@ -390,8 +391,8 @@ function applyModel(cfg: Config, row: SettingRow, value: string | number | boole
 }
 
 /**
- * A permission row's write, in place on the definition for the reason applyModel gives. A pod's
- * agent is written to `podPermissions` and its merged level follows it; the row offers no clearing,
+ * A permission row's write, on the live definition, which every open session's level is looked up
+ * from. A pod's agent is written to `podPermissions` and its merged level follows it; the row offers no clearing,
  * so there is no pod value to fall back to here.
  */
 function applyPermissions(cfg: Config, row: SettingRow, value: string | number | boolean | undefined): void {

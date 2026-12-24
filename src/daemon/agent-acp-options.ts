@@ -1,6 +1,6 @@
 import type { ClientContext, SessionConfigOption, SessionModeState } from '@agentclientprotocol/sdk';
 import type { SessionOption } from '../types.js';
-import type { AgentDef } from '../config/schema.js';
+import type { AgentDef, PermissionLevel } from '../config/schema.js';
 import { HARNESS_FACTS } from '../core/harness-facts.js';
 import { levelMode } from '../core/permission-levels.js';
 import type {
@@ -447,8 +447,8 @@ export interface ModeState {
  * was sent).
  *
  * Run when a session starts or reloads — after the model and the pinned options, since both can
- * reshape the option set — and when the level is changed from chat (applyPermissions). Not after
- * every turn or model switch: the harness moves its own mode when the person approves leaving
+ * reshape the option set — and when `/setting` or `/reload` changes the level (applyPermissions).
+ * Not after every turn or model switch: the harness moves its own mode when the person approves leaving
  * `plan` ("Yes, and auto-accept edits"), and putting it back behind them would undo the answer they
  * just gave. A reload does put the level back, because claude and CodeBuddy reload at their
  * default mode and opencode at the last one (measured 2026-11-18): the level is where a session
@@ -539,7 +539,9 @@ export class AcpOptionState {
   constructor(
     private readonly def: AgentDef,
     conversationId: string,
-    store?: SessionMemory
+    store?: SessionMemory,
+    /** The level in force now, which a reload may have moved away from `def`'s. */
+    private readonly permissionLevel: () => PermissionLevel | undefined = () => def.permissions
   ) {
     this.modelPreference = store?.conversationChoice?.(conversationId, def.id, 'model');
     this.effortPreference = store?.conversationChoice?.(conversationId, def.id, 'effort');
@@ -608,7 +610,7 @@ export class AcpOptionState {
   }
 
   async reapplyPermissionLevel(ctx: Pick<ClientContext, 'request'>, sessionId: string): Promise<void> {
-    const after = await applyPermissionLevel(ctx, sessionId, this.def, {
+    const after = await applyPermissionLevel(ctx, sessionId, { ...this.def, permissions: this.permissionLevel() }, {
       modes: this.liveModes,
       options: this.liveConfigOptions,
     });

@@ -517,7 +517,7 @@ export class ConversationCommands {
   }
 
   /** A changed permission level moves every running session of that agent now; nothing is spawned. */
-  private applyPermissionsLive(agentId: string): void {
+  applyPermissionsLive(agentId: string): void {
     for (const [id, state] of this.ctx.conversations) {
       if (state.agentId !== agentId) continue;
       void this.ctx.agents.peek(id)?.applyPermissions?.();

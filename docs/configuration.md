@@ -108,6 +108,9 @@ config.yaml reloaded.
 - A changed agent restarts its process on each conversation's next message and resumes the
   session there. A reply already in progress finishes first. An agent whose harness cannot resume a
   session stays on its old definition in conversations that already use it, until `/new`.
+- An agent's [permission level](agents.md#permission-levels) is the exception: a changed
+  `permissions:` holds at once in every open conversation, for the rest of a reply in progress and in
+  the ones left on an old definition too.
 - A new `model:` is picked up by new sessions only, as with `/setting`: a resumed session keeps
   the model it was on. `/new` starts one on the new model.
 - Conversations bound to a removed agent move to whichever agent routing picks now.

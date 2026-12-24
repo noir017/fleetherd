@@ -17,7 +17,7 @@ import type {
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
 import type { BackgroundTaskOutput, BackgroundTasksView, PermissionAnswer, SessionOption, SteerOutcome } from '../types.js';
-import type { AgentDef, Config } from '../config/schema.js';
+import type { AgentDef, Config, PermissionLevel } from '../config/schema.js';
 import type { HarnessQuota } from './harness/profile.js';
 import { findAgent } from '../config/schema.js';
 import { callerToolsFor } from '../config/mcp-callers.js';
@@ -78,6 +78,7 @@ import {
   type AgentChild,
 } from './agent-common.js';
 import { PreLaunchCancelled, runPreLaunchHook } from './agent-hooks.js';
+import { permissionLevelOf } from './config-reload.js';
 import { remoteHosts } from './remote-hosts.js';
 import { agyTurnWatch, agyWindow } from './agy-acp.js';
 import { createQuotaHub, type QuotaHub } from './quota-hub.js';
@@ -271,6 +272,7 @@ export function createAcpAgentFactory(
         if (!def) throw new Error(`unknown agent id: ${agentId} (check the routing and agents config)`);
         s = new AcpSession(
           def,
+          () => permissionLevelOf(cfg, agentId),
           socketPath,
           sessionId,
           turnTimeoutMs,
@@ -315,6 +317,7 @@ export function createAcpAgentFactory(
       if (!host || !child || child.exitCode !== null || child.signalCode !== null) return false;
       const s = new AcpSession(
         def,
+        () => permissionLevelOf(cfg, agentId),
         socketPath,
         sessionId,
         turnTimeoutMs,
@@ -340,6 +343,7 @@ export function createAcpAgentFactory(
       if (!def) throw new Error(`unknown agent id: ${agentId} (check the routing and agents config)`);
       const candidate = new AcpSession(
         def,
+        () => permissionLevelOf(cfg, agentId),
         socketPath,
         conversationId,
         turnTimeoutMs,
@@ -479,7 +483,10 @@ class AcpSession implements AgentSession {
   private startHandlers: AgentStreamHandlers | undefined;
 
   constructor(
+    /** As the config had it when this session was created: a reload does not reach it. */
     private readonly def: AgentDef,
+    /** The one field of it that is followed (config-reload.ts permissionLevelOf); never read `def`'s own. */
+    private readonly permissionLevel: () => PermissionLevel | undefined,
     private readonly socketPath: string,
     conversationId: string,
     private readonly turnTimeoutMs: number,
@@ -495,7 +502,7 @@ class AcpSession implements AgentSession {
     this.conversationId = conversationId;
     this.cwd = resolveConversationCwd(def, conversationId, store);
     this.stopGraceMs = turnTimeoutMs > 0 ? Math.min(STOP_GRACE_MS, turnTimeoutMs / 2) : STOP_GRACE_MS;
-    this.options = new AcpOptionState(def, conversationId, store);
+    this.options = new AcpOptionState(def, conversationId, store, permissionLevel);
     this.agyMeter = new AgyMeterHelper(def, conversationId, this.options, () => this.disposed, () => this.active?.sessionId);
     this.quota = new SessionQuota(def, conversationId, this.options, quota, () => this.disposed);
   }
@@ -539,7 +546,7 @@ class AcpSession implements AgentSession {
    * unanswered request is always declined, never approved.
    */
   private async answerPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
-    if (!asksPerson(this.def.permissions)) return decidePermission(params);
+    if (!asksPerson(this.permissionLevel())) return decidePermission(params);
     // Asked between a restart and the turn it belongs to starting here: there is nobody to ask yet.
     if (this.takeover) await this.takeover.ready;
     const ask = (this.sideAsks.get(params.sessionId)?.state ?? this.turnState ?? this.followUp(false))?.handlers.onPermission;
@@ -948,7 +955,8 @@ class AcpSession implements AgentSession {
     return {
       hostId,
       childId: child.id,
-      def: this.startedAs ?? agentFingerprint(this.def),
+      // With the level it was moved to: matched by the old one, a session put in `full` would be taken back as `ask`.
+      def: this.startedAs ?? agentFingerprint({ ...this.def, permissions: this.permissionLevel() }),
       carriage: carriageFingerprint(this.def),
       state: state as unknown as Record<string, unknown>,
       ...(turn ? { inTurn: true } : {}),

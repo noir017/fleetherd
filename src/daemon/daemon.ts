@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { AgentDef, Config, HostDef } from '../config/schema.js';
 import { accessUnrestricted, agentDisplayName, findAgent } from '../config/schema.js';
 import { configDir, readConfig, readRawConfigIfExists, UNRESTRICTED_WARNING, type ReadConfig } from '../config/load.js';
-import { applyConfig, describeReload, diffConfig } from './config-reload.js';
+import { applyConfig, changedLevels, describeReload, diffConfig } from './config-reload.js';
 import type { HistoryStore } from '../history/store.js';
 import {
   agentCommandSpecs,
@@ -915,6 +915,7 @@ export class Daemon {
     }
     const next = read.config;
     const diff = diffConfig(this.config, next);
+    const relevelled = changedLevels(this.config, next);
     const commandsBefore = JSON.stringify(buildRegisteredSpecs(this.config));
     const wasRestricted = !accessUnrestricted(this.config);
 
@@ -935,6 +936,8 @@ export class Daemon {
       void this.externalMcp.configure().catch((e: Error) => console.error(`[external-mcp] ⚠️  not listening: ${e.message}`));
     }
     const respawn = this.registry.respawnAgents(new Set([...diff.agentsChanged, ...diff.agentsRemoved]));
+    // After it, so a process it just ended is not sent a mode first.
+    for (const id of relevelled) this.registry.permissionsChanged(id);
     // Re-register only when the spec set changed; Telegram and Discord rate-limit command registration.
     if (JSON.stringify(buildRegisteredSpecs(this.config)) !== commandsBefore) void this.registerCommands();
 
