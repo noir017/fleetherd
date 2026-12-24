@@ -1755,8 +1755,13 @@ full re-send of the conversation. A `Last-Event-ID` the backlog no longer reache
 a full sync rather than handing over a transcript with a hole in it, and the cross-topic
 `topics` event deliberately carries no id so it cannot move a resume point.
 
+The backlog keeps a message event as its number and the message's id, never the body: every edit
+makes a new body, and a copy per event grew each topic with every refresh and was let go only by a
+restart. A replay takes the body from the topic as it is now, and a message no longer in the topic
+is not replayed, only the deletion or the rewind that took it.
+
 The replay is folded by message: a reply still streaming when the stream dropped is in the
-backlog once per flush, so the page is handed its last body once, where it first appeared, and
+backlog once per flush, so the page is handed its current body once, where it first appeared, and
 every other event keeps its order. The last event carries the newest number in the replay even
 when the message it belonged to was folded back — the page resumes from the last id it saw, so
 an id below the room's would leave it looking caught up while it is not.
