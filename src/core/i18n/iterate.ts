@@ -214,6 +214,13 @@ const en = {
   'pick.todo.candidate': '- Small things from checks: {n}. Write out what is worth doing and cross off the rest.',
   'pick.todo.find': '- Queued: {n}. If there are still fewer than {stock} after that, look for more until there are {stock}.',
   'pick.todo.enough': '- Queued: {n}. That is enough, so look for no new ones.',
+  'pick.todo.candidateFull': '- Small things from checks: {n}. Write out what is worth doing and goes in without waiting, cross off what is not worth doing, and leave the others for later.',
+  'pick.todo.findFull': '- Queued: {n}. Look for new ones only where they go in without waiting, and stop at {stock} queued. If there are none, that is fine.',
+  'pick.fullTitle': 'So much waits for the person that new jobs have to go in by themselves',
+  'pick.full':
+    '{count} finished jobs already wait for the person. What is to be written out you write out all the same; it is queued as ever. A new job may only be one that goes in without waiting: its whole change is documentation. Documentation here is READMEs, changelogs, and Markdown at the top of the project or in its docs directory; what agents go by (AGENTS.md and the like, and every document they name) and Markdown a program reads are not.',
+  'pick.fullPaths':
+    '{count} finished jobs already wait for the person. What is to be written out you write out all the same; it is queued as ever. A new job may only be one that goes in without waiting: its whole change is documentation or in these paths: {paths}. One file anywhere else and the job waits too. Documentation here is READMEs, changelogs, and Markdown at the top of the project or in its docs directory. What agents go by (AGENTS.md and the like, and every document they name) always waits.',
   'pick.how':
     'The project\'s latest code is in this directory. Read it and run it as you like; whatever you change here is wiped. To see a page, use playwright-cli if it is there (`-s={session}`; close it when you are done). Keep temporary files in one directory made with `mktemp -d`, and delete it.\n' +
     '- Only what the direction asks for. What the person said lately is newer than the direction; where they differ, follow the later one.\n' +
@@ -235,8 +242,8 @@ const en = {
     'touches: src/a.ts, src/core/\n' +
     'EOF\n' +
     '```\n' +
-    "To write out #12 of the list, begin with `fleetherd iterate next 12 - <<'EOF'`; the rest is the same. What the person wrote stays with it, so do not copy it.\n\n" +
-    '#12 is not to be done:\n' +
+    "To write out one of the list, #12 for example, begin with `fleetherd iterate next 12 - <<'EOF'`; the rest is the same. What the person wrote stays with it, so do not copy it.\n\n" +
+    'To cross one off, #12 for example, say why it is not to be done:\n' +
     '```\n' +
     "fleetherd iterate decline 12 - <<'EOF'\n" +
     'why not\n' +
@@ -288,6 +295,8 @@ const en = {
     'If you cannot run it: a code block with `iterate add` on its first line and the sentence under it.\n' +
     '2. Rewrite the page with `fleetherd iterate page`: only what turned out how, which way leads nowhere, and where it is still worth looking.\n\n' +
     'Of what you put on the list, write out as many this time as it takes to have {stock} queued. The rest is for the next time. The page as it was is kept, so nothing is lost. Here it is:',
+  'pick.took': 'This was taken, do not hand it in again:',
+  'pick.notTaken': 'This was not. Put right what is wrong with it and hand in only this once more:',
   'pick.nudge': 'Nothing has been handed in yet. Hand in next for what is to be written out or worth doing and decline for what is not, or none when there is neither.',
 
   // ── Before the first words of the person in a chat that was cleared ──
@@ -318,6 +327,7 @@ const en = {
   'work.how':
     '{rules}The working directory is a copy of the project of your own, on branch {branch}, started from the latest {main}.\n' +
     '- First see for yourself that the problem is still there. If it is not, or this should not be done, change nothing and hand in that it is not needed, as below.\n' +
+    '- If the problem is there but you cannot do it (something is missing here, or the person has to decide first), commit nothing and say in your reply where you are stuck and what you tried. That is not the same as nothing needing a change.\n' +
     '- Do this one job and nothing beside it.\n' +
     '- You may have sub-agents of your own change code. Divide the files first, so that no two change the same one; at most 3 at a time; only you commit; build and test once all of them are done; do not wake one that has finished.\n' +
     '- Run it and look at it yourself before you hand it in.\n' +
@@ -332,7 +342,7 @@ const en = {
     '```\n' +
     'It is not taken once there is a commit. If you cannot run it, end your reply with a code block: `iterate unneeded` on the first line in it, the reason under it.',
   'work.commit':
-    'There is no new commit. If the job is done, commit it. If nothing needs changing, or it should not be done, commit nothing and hand that in with `fleetherd iterate unneeded`, with the reason.',
+    'There is no new commit. If the job is done, commit it. If nothing needs changing, or it should not be done, commit nothing and hand that in with `fleetherd iterate unneeded`, with the reason. If you cannot do it, commit nothing and say in your reply where you are stuck and what you tried.',
 
   // ── After what the agent checking it is told ──
   'check.more':
@@ -353,6 +363,7 @@ const en = {
   'jobs.sep': '; ',
   'jobs.comma': ', ',
   'jobs.quote': '"{text}"',
+  'jobs.beginning': '{quote} (the beginning; `fleetherd iterate jobs {n}` has all of it)',
   'jobs.by': 'from {who}',
   'jobs.who.person': 'the person',
   'jobs.who.main': 'the main agent',
@@ -419,6 +430,8 @@ const en = {
   'refuse.touches': 'touches: "{path}" is no file or directory of the project. Write them from its root, like src/a.ts or src/core/; leave this part out if you cannot tell',
   'refuse.block': 'Block {i} of {count} (`iterate {command}`, "{text}") was not taken: {why}',
   'refuse.blockEmpty': 'Block {i} of {count} (`iterate {command}`) was not taken: {why}',
+  'refuse.left': 'Block {i} of {count}: this stands under a command that was over by then, and was not taken: "{text}"',
+  'refuse.pageApart': 'the page goes in a block of its own',
   'refuse.role.list': 'only the iteration\'s main agent changes the list of jobs',
   'refuse.role.jobs': 'the list of jobs is not shown to the agent doing one: how each is checked is on it. All it needs is in the message it was sent',
   'refuse.role.unneeded': 'only the agent doing the job can say that nothing needs changing',
@@ -818,6 +831,13 @@ const zhCN: DictOf<typeof en> = {
   'pick.todo.candidate': '- 候选 {n} 条，是验收时顺带发现的小毛病：值得做的补全，其余划掉。',
   'pick.todo.find': '- 排队 {n} 件：上面的做完还不到 {stock} 件，就去找，找到 {stock} 件为止。',
   'pick.todo.enough': '- 排队 {n} 件，够了，不用再找新的。',
+  'pick.todo.candidateFull': '- 候选 {n} 条，是验收时顺带发现的小毛病：值得做、又不用等人就能合进去的，补全；不值得做的划掉；其余先留着。',
+  'pick.todo.findFull': '- 排队 {n} 件：再找新的，只找不用等人就能合进去的，排满 {stock} 件就停；没有就不找。',
+  'pick.fullTitle': '等人收的太多了，新的活只找不用等人的',
+  'pick.full':
+    '已经有 {count} 件做好了在等人收。待补全的照样补，补好照常排队。新的活只找不用等人就能合进去的：改动全在文档里。这里的文档指 README、更新日志，以及项目最外层和 docs 目录里的 Markdown；智能体照着做事的（AGENTS.md 之类，和它们点到名的每一篇）、程序会读的 Markdown 都不算。',
+  'pick.fullPaths':
+    '已经有 {count} 件做好了在等人收。待补全的照样补，补好照常排队。新的活只找不用等人就能合进去的：改动全在文档，或者下面这些地方里：{paths}。有一个文件在别处，整件就要等人收。这里的文档指 README、更新日志，以及项目最外层和 docs 目录里的 Markdown；智能体照着做事的（AGENTS.md 之类，和它们点到名的每一篇）一律要等人收。',
   'pick.how':
     '项目的最新代码就在这个目录里，随便看、随便跑；你在这里的改动会被清掉。要看网页，有 playwright-cli 就用它（写 `-s={session}`，用完关掉）。临时文件放在一个 `mktemp -d` 建的目录里，用完删掉。\n' +
     '- 只做方向页要的。人最近说的话比方向页新，两者不一致时听后说的。\n' +
@@ -839,8 +859,8 @@ const zhCN: DictOf<typeof en> = {
     'touches: src/a.ts, src/core/\n' +
     'EOF\n' +
     '```\n' +
-    "补全清单里的第 12 条，第一行换成 `fleetherd iterate next 12 - <<'EOF'`，下面一样写。人的原话会一直留着，不用抄。\n\n" +
-    '第 12 条不做：\n' +
+    "补全清单里已有的，比如第 12 条，就把第一行换成 `fleetherd iterate next 12 - <<'EOF'`，下面一样写。人的原话会一直留着，不用抄。\n\n" +
+    '清单里的某一条不该做，就划掉。比如第 12 条：\n' +
     '```\n' +
     "fleetherd iterate decline 12 - <<'EOF'\n" +
     '为什么不做\n' +
@@ -892,6 +912,8 @@ const zhCN: DictOf<typeof en> = {
     '跑不了这个命令，就放一个代码块，块里第一行写 `iterate add`，下面写这句话。\n' +
     '2. 用 `fleetherd iterate page` 重写这一页，只留：什么事查清楚了、哪条路走不通、哪里还值得看。\n\n' +
     '刚记进去的这些，这次补全到排满 {stock} 件就行，剩下的下次再补。原来的整页另存了一份，不会丢。原文如下：',
+  'pick.took': '这些已经收下，不要再交：',
+  'pick.notTaken': '这些没有收。照着说的改好，只把这几样再交一次：',
   'pick.nudge': '这次还什么都没交。要补全的、值得做的交 next，不该做的交 decline，两样都没有就交 none。',
 
   'chat.label': '↳ 迭代「{name}」· 这段对话是新开的，附上现在的清单、方向和人最近说的话',
@@ -920,6 +942,7 @@ const zhCN: DictOf<typeof en> = {
   'work.how':
     '{rules}工作目录是项目的一份副本，归你用，在分支 {branch} 上，从最新的 {main} 开始。\n' +
     '- 动手前先亲自确认问题还在。不在了，或者这件不该做，就什么都别改，按下面的写法交「不用改」。\n' +
+    '- 问题还在，但你做不了（缺权限、缺环境、要人先定），就不要提交，在回复里写明卡在哪、试过什么。这不算「不用改」。\n' +
     '- 只做这一件，不顺手改别的。\n' +
     '- 可以让你自带的子代理改代码：先分好文件，两个不改同一个；最多同时 3 个；只有你自己提交；全部改完再统一构建、测试；已经结束的不要再叫醒。\n' +
     '- 自己先跑过、看过再交。\n' +
@@ -933,7 +956,7 @@ const zhCN: DictOf<typeof en> = {
     'EOF\n' +
     '```\n' +
     '有了提交就不能再交这个。跑不了这个命令，就在回复最后放一个代码块，块里第一行写 `iterate unneeded`，下面写原因。',
-  'work.commit': '没有看到新的提交。做完了就提交；不用改，或者不该做，就不要提交，用 `fleetherd iterate unneeded` 交上来，写明原因。',
+  'work.commit': '没有看到新的提交。做完了就提交；不用改，或者不该做，就不要提交，用 `fleetherd iterate unneeded` 交上来，写明原因。做不了，就不要提交，在回复里写明卡在哪、试过什么。',
 
   'check.more':
     '# 还有两条\n' +
@@ -952,6 +975,7 @@ const zhCN: DictOf<typeof en> = {
   'jobs.sep': '；',
   'jobs.comma': '、',
   'jobs.quote': '「{text}」',
+  'jobs.beginning': '{quote}（只有开头，用 `fleetherd iterate jobs {n}` 看全文）',
   'jobs.by': '{who}',
   'jobs.who.person': '人加的',
   'jobs.who.main': '主 agent 挑的',
@@ -1015,6 +1039,8 @@ const zhCN: DictOf<typeof en> = {
   'refuse.touches': '会改哪里：「{path}」不是项目里的文件或目录。从项目根目录写起，比如 src/a.ts、src/core/；说不准就不写这一项',
   'refuse.block': '第 {i} 块（共 {count} 块，`iterate {command}`，「{text}」）没有收：{why}',
   'refuse.blockEmpty': '第 {i} 块（共 {count} 块，`iterate {command}`）没有收：{why}',
+  'refuse.left': '第 {i} 块（共 {count} 块）里，命令写完以后还有几句，没有收：「{text}」',
+  'refuse.pageApart': '这一页要单独放一个代码块',
   'refuse.role.list': '清单只由迭代的主 agent 改',
   'refuse.role.jobs': '清单不给干活的 agent 看：上面有每一件怎么验。干活要用的都在发给它的消息里',
   'refuse.role.unneeded': '「不用改」只由干活的 agent 交',

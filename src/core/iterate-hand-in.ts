@@ -50,48 +50,66 @@ interface Wrong {
 }
 const wrong = (refused: IterateMessageKey, params?: Wrong['params']): Wrong => ({ refused, params });
 
-/** The command's own words: written out whole in a block, it goes on with where its text comes from. */
+/** The words before what a shell reads the text from, where a command is written out whole in a block. */
 function commandOf(words: readonly string[]): readonly string[] {
-  const end = words.findIndex((w) => w === '-' || w.startsWith('<<'));
-  return end < 0 ? words : words.slice(0, end);
+  const from = words.findIndex((w, i) => w.startsWith('<<') || (w.startsWith('<') && words[i - 1] === '-'));
+  const own = from < 0 ? words : words.slice(0, from);
+  return own.at(-1) === '-' ? own.slice(0, -1) : own;
 }
 
-type Reader = (args: readonly string[], text: string) => HandIn | Wrong;
+/** The quotes a shell takes off. */
+const unquoted = (text: string): string => /^(["'])((?:(?!\1)[\s\S])*)\1$/.exec(text)?.[2]?.trim() ?? text;
+
+/** A text that begins on the command's line, as the command line takes it, and goes on below. */
+function textOf(args: readonly string[], body: string): string {
+  const inline = (args[0] === '-' ? args.slice(1) : args).join(' ');
+  return inline ? unquoted([unquoted(inline), body].filter(Boolean).join('\n')) : body;
+}
+
+type Reader = (args: readonly string[], body: string) => HandIn | Wrong;
 
 /** One that needs its text. */
-const texted = (reader: Reader): Reader => (args, text) => (text ? reader(args, text) : wrong('refuse.empty'));
+const texted = (read: (text: string) => HandIn | Wrong): Reader => (args, body) => {
+  const text = textOf(args, body);
+  return text ? read(text) : wrong('refuse.empty');
+};
+
+/** One that may name an entry before its text. A lone word before a whole text stands where the number goes. */
+const aimed = (read: (n: number | undefined, text: string) => HandIn | Wrong): Reader => (args, body) => {
+  const [first, ...more] = args;
+  const n = numberOf(first);
+  const meant = first !== undefined && (/^#?\d{1,5}$/.test(first) || (!more.length && body !== '' && /^[#\w.+-]{1,40}$/.test(first)));
+  if (meant && n === undefined) return wrong('refuse.number', { word: first });
+  const text = textOf(n === undefined ? args : more, body);
+  return text ? read(n, text) : wrong('refuse.empty');
+};
 
 const READERS: ReadonlyMap<string, Reader> = new Map(Object.entries<Reader>({
-  next: texted(([at], text) => {
-    const n = numberOf(at);
-    if (at !== undefined && n === undefined) return wrong('refuse.number', { word: at });
+  next: aimed((n, text) => {
     const job = readJob(text);
     if ('missing' in job) return wrong('refuse.missing', { fields: job.missing.join(', '), example: job.missing[0]! });
     return 'refused' in job ? job : { kind: 'next', ...(n !== undefined ? { n } : {}), ...job };
   }),
-  ask: texted((_args, text) => askOf(text)),
-  none: texted((_args, text) => ({ kind: 'none', looked: text })),
-  verdict: ([word = ''], text) => {
+  ask: texted(askOf),
+  none: texted((text) => ({ kind: 'none', looked: text })),
+  verdict: ([word = '', ...more], body) => {
     const verdict = VERDICTS.get(word.toLowerCase());
     if (!verdict) return wrong('refuse.verdictWord', { word: word.toLowerCase() });
+    const text = textOf(more, body);
     return text ? { kind: 'verdict', verdict, reason: text, notes: notesOf(text) } : wrong('refuse.empty');
   },
-  decline: texted(([at], text) => {
-    if (at === undefined) return declinedOf(text);
-    const n = numberOf(at);
-    return n === undefined ? wrong('refuse.number', { word: at }) : { kind: 'decline', n, why: text };
-  }),
-  add: texted((_args, text) => {
+  decline: aimed((n, text) => (n === undefined ? declinedOf(text) : { kind: 'decline', n, why: text })),
+  add: texted((text) => {
     const job = readJob(text);
     if ('refused' in job) return job;
     return 'missing' in job ? { kind: 'add', text } : { kind: 'add', job };
   }),
   move: (args) => moveOf(args) ?? wrong('refuse.move'),
-  pause: (args, text) => {
-    const why = [args.join(' '), text].filter(Boolean).join('\n');
+  pause: (args, body) => {
+    const why = textOf(args, body);
     return { kind: 'pause', ...(why ? { why } : {}) };
   },
-  unneeded: texted((_args, text) => ({ kind: 'unneeded', why: text })),
+  unneeded: texted((text) => ({ kind: 'unneeded', why: text })),
 }));
 
 /** `12` or `#12`. */
@@ -115,7 +133,10 @@ function declinedOf(text: string): HandIn | Wrong {
   const below = rest.join('\n').trim();
   const title = titleOf(first);
   if (!title || !below) return wrong('refuse.declineWhy');
-  return { kind: 'decline', title, why: title.endsWith('…') ? `${first.trim()}\n${below}` : below };
+  // What of a long line did not become the title belongs to the reason.
+  const line = first.replace(/\*\*|`/g, '').trim();
+  const whole = line.indexOf(title) + title.length === line.length;
+  return { kind: 'decline', title, why: whole ? below : `${first.trim()}\n${below}` };
 }
 
 /** The four parts and where it changes something; `missing` when it is not all of a job. */
@@ -133,13 +154,18 @@ const UNSURE = /^(?:unknown|unsure|not sure|\?|不确定|不知道|说不准)$/i
 const bare = (text: string): string => text.trim().replace(/^[“”"'「（(]+|[“”"'」）).。]+$/g, '');
 const BULLET = /^\s*(?:[-*+•]|\d+[.)、])\s+/;
 
+const PATH_END = /(?:\/|\.\w{1,10})$/;
+const AND = /^(?:和|与|及|以及|and|or|&|\+)$/i;
+
 function touchesOf(value: string): string[] | Wrong {
   const out = new Set<string>();
   for (const line of value.split('\n')) {
-    const quoted = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+    // `src/{a,b}.ts` is two files, and its comma is none between places.
+    const spelt = line.replace(/([^\s,，、;；`{}]*)\{([^{}]*)\}([^\s,，、;；`{}]*)/g, (_all, before: string, among: string, after: string) => among.split(',').map((x) => `${before}${x.trim()}${after}`).join(', '));
+    const quoted = [...spelt.matchAll(/`([^`]+)`/g)].flatMap((m) => m[1]!.split(','));
     // What is said of a file beside it is not a part of its name; `(group)` inside a path is.
-    const plain = line.replace(BULLET, '').replace(/\s+\([^)]*\)|（[^）]*）/g, '');
-    for (const word of quoted.length ? quoted : plain.split(/[,，、;；]/)) {
+    const plain = spelt.replace(BULLET, '').replace(/\s+\([^)]*\)|（[^）]*）/g, '');
+    for (const word of quoted.length ? quoted : plain.split(/[,，、;；]/).flatMap(placesIn)) {
       const text = word.trim();
       if (!text || NOTHING.test(bare(text)) || UNSURE.test(bare(text))) continue;
       const at = pathOf(text);
@@ -150,10 +176,24 @@ function touchesOf(value: string): string[] | Wrong {
   return [...out];
 }
 
+/** The places in a piece without commas: several beside each other, or one and what is said of it. A name with spaces in it stays one. */
+function placesIn(piece: string): string[] {
+  const words = piece
+    .replace(/(\.\w{1,10})(?:以及|[和与及])(?=\S*[/.])/g, '$1 ')
+    .replace(/(\/|\.\w{1,10})\s*[:：].*$/, '$1')
+    .split(/\s+/)
+    .filter((w) => w && !AND.test(w));
+  const other = words.findIndex((w) => !PATH_END.test(w));
+  const rest = other < 0 ? [] : words.slice(other);
+  const said = /^[-–—]+$/.test(rest[0] ?? '') || !rest.some((w) => w.includes('/') || PATH_END.test(w));
+  if (other !== 0 && said) return words.slice(0, words.length - rest.length);
+  return words.every((w) => w.includes('/')) ? words : [piece];
+}
+
 /** A file or directory as the list has it; a pattern stands for the directory it is in. */
 function pathOf(text: string): string | undefined {
   const parts = text.split('/');
-  const wild = parts.findIndex((p) => /[*?{}]/.test(p));
+  const wild = parts.findIndex((p) => /[*?]/.test(p));
   const from = wild < 0 ? text : `${parts.slice(0, wild).join('/')}/`;
   const at = projectPath(from);
   return at && (from.endsWith('/') ? `${at}/` : at);
@@ -352,26 +392,90 @@ function handInsIn(lines: readonly string[]): Array<Opening & { start: number; e
 /** What a reply hands in with the blocks at its end. */
 export interface HandInBlocks {
   hands: HandIn[];
-  /** For each block that was not taken: which it is, and why. */
+  /** For each that was not taken: which block it is in, and why. */
   wrong: string[];
   /** Nothing is said after them. A reply that goes on may only show somebody the command. */
   last: boolean;
 }
 
-/** Every hand-in of a reply without its page (`pageBlock`), in order. `broke`: the turn broke off, so a last block that is not closed is half of one. */
+interface Written {
+  words: readonly string[];
+  body: string;
+}
+
+/** What a line of a block commands, and whether it is written the way a shell wants it. */
+function commandAt(line: string | undefined): { words: string[]; full: boolean } | undefined {
+  const words = COMMAND.exec(line ?? '')?.[1];
+  return words === undefined ? undefined : { words: wordsOf(words), full: /^\s*fleetherd\b/i.test(line!) };
+}
+
+const markOf = (words: readonly string[]): string | undefined => /<<-?\s*['"]?(\w+)/.exec(words.join(' '))?.[1];
+
+/**
+ * Where the text of a command ends that begins on line `at`. With a mark: there, or where another command with
+ * that mark begins, which a text cannot quote. Without: at the next command that is written like its own; one
+ * written the other way, or in a block inside, is quoted. A page without a mark is all of its block.
+ */
+function endOfText({ words, full }: { words: readonly string[]; full: boolean }, lines: readonly string[], at: number): number {
+  const mark = markOf(words);
+  let fences = 0;
+  for (let i = at; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (mark !== undefined && (line.trim() === mark || markOf(commandAt(line)?.words ?? []) === mark)) return i;
+    if (FENCE.test(line)) fences++;
+    if (mark === undefined && fences % 2 === 0 && words[0]?.toLowerCase() !== 'page' && commandAt(line)?.full === full) return i;
+  }
+  return lines.length;
+}
+
+/** The commands of one block, each with its text, and what is not a part of any: it stands after a text that is over, or under a command that takes none. */
+function commandsIn(opening: Opening, full: boolean, lines: readonly string[]): { written: Written[]; left: string[] } {
+  const written: Written[] = [];
+  const left: string[] = [];
+  let at = 0;
+  for (let now: ReturnType<typeof commandAt> = { words: opening.words, full }; now; ) {
+    const { words } = now;
+    const end = endOfText(now, lines, at);
+    const body = lines.slice(at, end).join('\n').trim();
+    const takesNone = words[0]?.toLowerCase() === 'move';
+    written.push({ words, body: takesNone ? '' : body });
+    at = end + (lines[end]?.trim() === markOf(words) ? 1 : 0);
+    const next = lines.findIndex((l, i) => i >= at && commandAt(l) !== undefined);
+    left.push(takesNone ? body : '', lines.slice(at, next < 0 ? lines.length : next).join('\n').trim());
+    now = commandAt(lines[next]);
+    at = next + 1;
+  }
+  return { written, left: left.filter(Boolean) };
+}
+
+/**
+ * Every hand-in of a reply, in order; its page is `pageBlock`'s to take. `broke`: the turn broke off, so the last
+ * command of a last block that is not closed is half of one.
+ */
 export function handInBlocks(reply: string, locale: Locale = 'en', broke = false): HandInBlocks {
   const lines = linesOf(reply);
   const found = handInsIn(lines);
   const tail = found.at(-1);
-  const blocks = broke && tail && tail.end === undefined ? found.slice(0, -1) : found;
+  const blocks = found.map((b) => commandsIn(b, /(?:^|[\s`~])fleetherd\s+iterate\b/i.test(lines[b.from - 1] ?? ''), lines.slice(b.from, b.end ?? b.until)));
+  if (broke && tail && tail.end === undefined) blocks.at(-1)!.written.pop();
+  const only = blocks.flatMap((b) => b.written).length === 1;
   const out: HandInBlocks = { hands: [], wrong: [], last: !tail || !lines.slice((tail.end ?? tail.until) + 1).some((l) => l.trim()) };
-  blocks.forEach((b, i) => {
-    const body = hereText(b.words, lines.slice(b.from, b.end ?? b.until));
-    const parsed = parseHandIn(b.words, body, locale);
-    if (parsed.ok) return out.hands.push(parsed.hand);
-    const text = clip(body.split('\n')[0]!.trim(), 60);
-    const which = { i: i + 1, count: blocks.length, command: commandOf(b.words).join(' '), why: parsed.error };
-    return out.wrong.push(blocks.length === 1 ? parsed.error : tIterate(locale, text ? 'refuse.block' : 'refuse.blockEmpty', { ...which, text }));
+  blocks.forEach(({ written, left }, i) => {
+    const at = { i: i + 1, count: blocks.length };
+    const refused = (words: readonly string[], text: string, why: string): string => {
+      const which = { ...at, command: clip(commandOf(words).join(' '), 60), text: clip(text.split('\n')[0]!.trim(), 60), why };
+      return tIterate(locale, which.text ? 'refuse.block' : 'refuse.blockEmpty', which);
+    };
+    written.forEach(({ words, body }, k) => {
+      if (words[0]?.toLowerCase() === 'page') {
+        if (k > 0) out.wrong.push(refused(words, body, tIterate(locale, 'refuse.pageApart')));
+        return;
+      }
+      const parsed = parseHandIn(words, body, locale);
+      if (parsed.ok) out.hands.push(parsed.hand);
+      else out.wrong.push(only ? parsed.error : refused(words, body, parsed.error));
+    });
+    for (const text of left) out.wrong.push(tIterate(locale, 'refuse.left', { ...at, text: clip(text.replace(/\s+/g, ' '), 120) }));
   });
   return out;
 }

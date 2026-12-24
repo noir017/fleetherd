@@ -286,10 +286,14 @@ The facts are the few that are not in the state: who is busy, whether the machin
   the command must not replace the page with the example. What stands beside the fence
   may not arrive (Gemini's page drops it), so the command's words are asked for inside the block, and one
   that begins with a part's name is known by that.
-- **As many blocks as a reply ends with are as many hand-ins** (`handInBlocks`). One that is not taken names
-  itself (which of how many, its command, its first line) and what is wrong with it, and costs the others
-  nothing. A block without its closing fence ends where the next begins, told from one quoted inside a part by
-  the number of fences up to there. `last` says whether the reply ends with them: one that goes on may only
+- **Nothing that is handed in is lost without a word** (`handInBlocks`). A reply may end with as many blocks as it
+  hands in, and a block may hold several commands. One that is not taken names itself (which block of how many,
+  its command, its first line) and what is wrong with it, and costs the others nothing; so does what is left over
+  after a text that has ended. A text may begin on the line of its command, as on the command line, which
+  `commands/reverse-cli.test.ts` holds the two to for some thousands of lines. A block without its closing fence ends where the next begins, told from one quoted inside a part by
+  the number of fences up to there. A command quoted in a text is told from the next one by how it is written:
+  between the two marks of a here-document it is always quoted, elsewhere when it is written the other way than
+  the text's own, with or without `fleetherd`. `last` says whether the reply ends with them: one that goes on may only
   show somebody the command, which must not pause anything.
 - **What is read and what the loop does something with are two types** (`HandIn`, `TakenHandIn`). `takenNow`
   stands between them, and what it does not let through is answered that it cannot be used yet: nothing that
@@ -329,6 +333,8 @@ The facts are the few that are not in the state: who is busy, whether the machin
 - **What is sent is held word for word** (`iterate-messages.test.ts`: a hash for each message, in both
   languages). The texts for the list of jobs stand beside today's under keys of their own (`pick.*`, `chat.*`,
   `work.*`, `check.*`) and are sent by nobody yet. A change that is meant to alter a message changes its hash.
+- **What the picking agent is shown has an end** (`iterate-list-text.ts` `ALL_WORDS_CHARS`): the person's words
+  first, and of what does not fit the beginning and the command that prints the rest.
 - **The order of the list is worked out, not stored** (`iterate-list.ts` `inOrder`), from whose an entry is, when
   it is due and which ones the person moved. Neither is what one waits for (`waitOf`): a wait that is stored is
   wrong the moment the other job is taken.

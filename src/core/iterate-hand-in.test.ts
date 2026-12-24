@@ -47,9 +47,26 @@ describe('a job that is handed in', () => {
     for (const word of ['next', 'add']) expect(error([word], `${JOB}\ntouches: ${many}`), word).toMatch(/^touches is \d+ characters long/);
   });
 
-  it('takes a list in braces for the directory it is in, and says so of the rest of it', () => {
-    expect(error(['next'], `${JOB}\ntouches: src/{a,b}.ts`)).toContain('"b}.ts"');
-    expect(taken(['next'], `${JOB}\ntouches: src/{a}.ts`)).toMatchObject({ touches: ['src/'] });
+  it.each([
+    ['src/{a,b}.ts', ['src/a.ts', 'src/b.ts']],
+    ['`src/{a, b}.ts`, lib/c.ts', ['src/a.ts', 'src/b.ts']],
+    ['src/a.ts src/b.ts', ['src/a.ts', 'src/b.ts']],
+    ['src/core src/a.ts', ['src/core', 'src/a.ts']],
+    ['README.md package.json', ['README.md', 'package.json']],
+    ['src/a.ts 和 src/b.ts', ['src/a.ts', 'src/b.ts']],
+    ['src/a.ts和src/core/', ['src/a.ts', 'src/core/']],
+    ['src/a.ts and src/b.ts', ['src/a.ts', 'src/b.ts']],
+    ['src/a.ts - 解析', ['src/a.ts']],
+    ['src/a.ts — the parser, src/b.ts', ['src/a.ts', 'src/b.ts']],
+    ['src/a.ts：解析', ['src/a.ts']],
+    ['src/a.ts - as in lib/b.ts', ['src/a.ts']],
+    ['src/a.ts 的解析部分', ['src/a.ts']],
+    // Names that have such things in them.
+    ['docs/a b.md', ['docs/a b.md']],
+    ['研究/调和.md', ['研究/调和.md']],
+    ['src/a-b - c.ts', ['src/a-b - c.ts']],
+  ])('reads %j as the places it names', (value, touches) => {
+    expect(taken(['next'], `${JOB}\ntouches: ${value}`)).toMatchObject({ touches });
   });
 
   it('names a place that is none of the project\'s', () => {
@@ -73,6 +90,11 @@ describe('what is not to be done', () => {
     expect(taken(['decline'], '# **The queue** loses a line\n\nIt does not:\nseen three times')).toEqual({ kind: 'decline', title: 'The queue loses a line', why: 'It does not:\nseen three times' });
     const long = `The queue ${'really '.repeat(12)}loses a line`;
     expect(taken(['decline'], `${long}\nno`)).toMatchObject({ why: `${long}\nno` });
+    // A title that is only the first sentence of its line: the others are part of the reason.
+    const first = '换图表库走不通。离线用不了，体积也会大三倍，而且现在用的这个还在更新，上个月刚修过我们碰到的那个毛病，所以没有什么理由要把它换掉';
+    expect(taken(['decline'], `${first}\n量过两次`)).toEqual({ kind: 'decline', title: '换图表库走不通', why: `${first}\n量过两次` });
+    // Dressed up or not, one that is the title whole is not said twice.
+    expect(taken(['decline'], '- **换图表库**走不通。\n量过两次')).toEqual({ kind: 'decline', title: '换图表库走不通。', why: '量过两次' });
     expect(error(['decline'], 'The queue loses a line')).toMatch(/first line.*below/);
     expect(error(['decline', '7'], ' ')).toContain('nothing was written');
   });
@@ -212,6 +234,90 @@ describe('every command', () => {
       expect(taken(block.words, block.body), reply).toEqual(direct);
       expect(handInBlocks(reply).hands, reply).toEqual([direct]);
     }
+  });
+});
+
+describe('a text that begins on the line of its command', () => {
+  // As `fleetherd iterate add 搜索框漏字` is taken by the command line (ipc/commands.ts).
+  it('is a part of it, with what stands below', () => {
+    const block = (text: string): HandIn[] => {
+      const { hands, wrong } = handInBlocks(`\`\`\`\n${text}\n\`\`\``);
+      expect(wrong, text).toEqual([]);
+      const one = handInBlock(`\`\`\`\n${text}\n\`\`\``)!;
+      if (hands.length === 1) expect(taken(one.words, one.body), text).toEqual(hands[0]);
+      return hands;
+    };
+    expect(block('iterate add 搜索框漏字')).toEqual([{ kind: 'add', text: '搜索框漏字' }]);
+    expect(block('iterate decline 7 已经修好')).toEqual([{ kind: 'decline', n: 7, why: '已经修好' }]);
+    expect(block('iterate decline 7 已经修好\n见 3.1')).toEqual([{ kind: 'decline', n: 7, why: '已经修好\n见 3.1' }]);
+    expect(block('iterate decline 队列会丢一行\n试了三次都没丢')).toEqual([{ kind: 'decline', title: '队列会丢一行', why: '试了三次都没丢' }]);
+    expect(block('iterate unneeded 已经修好')).toEqual([{ kind: 'unneeded', why: '已经修好' }]);
+    expect(block('iterate none looked around\nand found nothing')).toEqual([{ kind: 'none', looked: 'looked around\nand found nothing' }]);
+    expect(block('iterate ask Should it go?')).toEqual([{ kind: 'ask', question: 'Should it go?', options: [] }]);
+    expect(block('iterate verdict pass 理由：能用\n小毛病：标题被截断')).toEqual([{ kind: 'verdict', verdict: 'pass', reason: '理由：能用\n小毛病：标题被截断', notes: ['标题被截断'] }]);
+    expect(block('iterate next what: a\nevidence: b\ndone: c\nverify: d')).toEqual([{ kind: 'next', ...PARTS }]);
+    // In the quotes a shell wants, or behind the dash that stands for the text.
+    expect(block('iterate add "搜索框 漏字"')).toEqual([{ kind: 'add', text: '搜索框 漏字' }]);
+    expect(block("iterate decline 7 '已经修好\n见 3.1'")).toEqual([{ kind: 'decline', n: 7, why: '已经修好\n见 3.1' }]);
+    expect(block('iterate decline 7 "已经修好"\n见 3.1')).toEqual([{ kind: 'decline', n: 7, why: '已经修好\n见 3.1' }]);
+    expect(block('iterate pause - 等周五')).toEqual([{ kind: 'pause', why: '等周五' }]);
+    expect(block('iterate add 搜索框 - 漏字')).toEqual([{ kind: 'add', text: '搜索框 - 漏字' }]);
+  });
+
+  it('is no number where one is meant, and none where a file was to be read', () => {
+    for (const word of ['twelve', '0', '1.5']) expect(error(['next', word], JOB), word).toContain(`"${word}"`);
+    expect(error(['decline', '0', 'mended'])).toContain('"0"');
+    // Alone it is the text, and too little of one.
+    expect(error(['decline', 'mended'])).toMatch(/first line.*below/);
+    expect(error(['add', '-', '<', 'job.md'])).toContain('nothing was written');
+  });
+});
+
+describe('several commands in one block', () => {
+  const inOne = (text: string, broke = false): ReturnType<typeof handInBlocks> => handInBlocks(`\`\`\`\n${text}\n${broke ? '' : '```'}`, 'en', broke);
+  const here = (command: string, body: string): string => `fleetherd iterate ${command} - <<'EOF'\n${body}\nEOF`;
+
+  it('are all taken, written out for a shell or line by line', () => {
+    expect(inOne(`${here('next', JOB)}\n\n${here('next 12', JOB)}\n${here('decline 7', 'mended')}`)).toEqual({ hands: [{ kind: 'next', ...PARTS }, { kind: 'next', n: 12, ...PARTS }, { kind: 'decline', n: 7, why: 'mended' }], wrong: [], last: true });
+    expect(inOne('iterate move 12 first\niterate decline 7 mended\niterate pause').hands).toEqual([{ kind: 'move', n: 12, to: 'first' }, { kind: 'decline', n: 7, why: 'mended' }, { kind: 'pause' }]);
+    expect(inOne(`iterate next\n${JOB}\niterate decline 7\nmended`).hands).toEqual([{ kind: 'next', ...PARTS }, { kind: 'decline', n: 7, why: 'mended' }]);
+  });
+
+  it('are told apart from one that is quoted in a text', () => {
+    // Between the two marks, in the other way of writing it, or in a block of its own.
+    expect(inOne(here('add', 'this fails:\nfleetherd iterate pause')).hands).toEqual([{ kind: 'add', text: 'this fails:\nfleetherd iterate pause' }]);
+    expect(inOne('iterate add\nthis fails:\nfleetherd iterate pause').hands).toEqual([{ kind: 'add', text: 'this fails:\nfleetherd iterate pause' }]);
+    expect(inOne('iterate add\nthis fails:\n```\niterate pause\n```\noften').hands).toEqual([{ kind: 'add', text: 'this fails:\n```\niterate pause\n```\noften' }]);
+  });
+
+  it('do not go into the one before when its mark was forgotten', () => {
+    const open = `fleetherd iterate next - <<'EOF'\n${JOB}`;
+    expect(inOne(`${open}\n${here('decline 7', 'mended')}`).hands).toEqual([{ kind: 'next', ...PARTS }, { kind: 'decline', n: 7, why: 'mended' }]);
+    expect(inOne(`${open}\n${open}`).hands).toEqual([{ kind: 'next', ...PARTS }, { kind: 'next', ...PARTS }]);
+    // One that has no such mark of its own is quoted.
+    expect(inOne(`${open}\nfleetherd iterate pause`).hands).toEqual([{ kind: 'next', ...PARTS, verify: 'd\nfleetherd iterate pause' }]);
+  });
+
+  it('name the one that is not taken, and what is left over', () => {
+    const { hands, wrong } = inOne(`${here('next', JOB)}\n${here('next', 'what: only this')}`);
+    expect(hands).toEqual([{ kind: 'next', ...PARTS }]);
+    expect(wrong).toEqual([expect.stringMatching(/^Block 1 of 1 \(`iterate next`, "what: only this"\) was not taken: missing/)]);
+    const over = inOne(`${here('next', JOB)}\nand one more: the header`);
+    expect(over).toMatchObject({ hands: [{ kind: 'next' }], wrong: [expect.stringMatching(/^Block 1 of 1: .*"and one more: the header"/)] });
+    expect(inOne('iterate move 12 first\nit is urgent')).toMatchObject({ hands: [{ kind: 'move' }], wrong: [expect.stringContaining('"it is urgent"')] });
+  });
+
+  it('may have the page before them, but not after', () => {
+    const reply = `\`\`\`\n${here('page', '# Now\niterate next is broken')}\n${here('next', JOB)}\n\`\`\``;
+    expect(pageBlock(reply).page?.body).toBe('# Now\niterate next is broken');
+    expect(handInBlocks(reply)).toEqual({ hands: [{ kind: 'next', ...PARTS }], wrong: [], last: true });
+    // A page without the marks goes on to the end of its block, whatever is on it.
+    expect(handInBlocks('```\niterate page\n# Now\niterate pause\n```')).toEqual({ hands: [], wrong: [], last: true });
+    expect(inOne(`${here('next', JOB)}\n${here('page', '# Now')}`)).toMatchObject({ hands: [{ kind: 'next' }], wrong: [expect.stringMatching(/page.*a block of its own/)] });
+  });
+
+  it('lose only the last one with a turn that broke off', () => {
+    expect(inOne(`${here('next', JOB)}\nfleetherd iterate next - <<'EOF'\nwhat: a\nevid`, true)).toEqual({ hands: [{ kind: 'next', ...PARTS }], wrong: [], last: true });
   });
 });
 

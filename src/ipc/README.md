@@ -178,7 +178,8 @@ one of them, so the two cannot drift. Not a native tool: only the agents of an i
 message that starts its turn. Not offered to the external entrance.
 
 A number after `next` or `decline` is the entry it is about, and only where a text follows it. `move` has all it
-says in its words, so `words` holds up to four, and `pause` may come without a text. Those of them that have no
+says in its words, so `words` holds up to four, and `pause` may come without a text. In a block the same line is read by
+`parseHandIn` alone, so what the spec does with words that are not quoted it does too, and a test compares them. Those of them that have no
 place in the state yet are read, checked for who sends them, and answered that they cannot be used yet
 (`takenNow`): a command never seems to have worked.
 

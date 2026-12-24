@@ -43,6 +43,13 @@ describe('two lists of what is changed', () => {
   it('do not clash over documentation, but do over what agents go by', () => {
     expect(clash(['README.md', 'CHANGELOG.md'], ['CHANGELOG.md', 'README.md'])).toBe(false);
     expect(clash(['docs/'], ['docs/usage.md'])).toBe(false);
+    expect(clash(['docs/'], ['docs/'])).toBe(false);
+    expect(clash(['docs/'], ['./Docs/zh/'])).toBe(false);
+    expect(clash(['site/docs/'], ['site/'])).toBe(false);
+    // What is in there and is none still counts, and so does a directory agents are run by.
+    expect(clash(['docs/'], ['docs/build.js'])).toBe(true);
+    expect(clash(['docs/prompts/'], ['docs/prompts/'])).toBe(true);
+    expect(clash(['docs/Makefile'], ['docs/Makefile'])).toBe(true);
     expect(clash(['CHANGELOG.md', 'src/a.ts'], ['CHANGELOG.md', 'src/a.ts'])).toBe(true);
     expect(clash(['AGENTS.md'], ['AGENTS.md'])).toBe(true);
   });

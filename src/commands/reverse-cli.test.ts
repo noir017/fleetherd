@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
 import { tIterate } from '../core/i18n/iterate.js';
-import { pageRefusal, parseHandIn } from '../core/iterate-hand-in.js';
+import { handInBlocks, pageRefusal, parseHandIn } from '../core/iterate-hand-in.js';
 import { HELP_TOPICS, REVERSE_COMMANDS } from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { newProgram } from './program.js';
@@ -280,6 +280,32 @@ describe('iterate on the command line', () => {
       if (action.kind !== 'iterate-hand-in') throw new Error(`${command} built ${action.kind}`);
       expect(parseHandIn(action.words, action.text), command).toMatchObject({ ok: true });
     }
+  });
+
+  it('takes a line the same from the command line as from a block, whatever words are in it', () => {
+    const vocabulary = ['7', '#12', '0', '1.5', 'twelve', 'mended', '修好了', 'first', 'before', 'pass', 'redo', '-x'];
+    const lines = ['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'unneeded', 'verdict'].flatMap((word) => {
+      const one = vocabulary.map((a) => [word, a]);
+      const two = one.flatMap((w) => vocabulary.map((b) => [...w, b]));
+      return [[word], ...one, ...two, ...two.flatMap((w) => ['7', '见', 'why'].map((c) => [...w, c]))];
+    });
+    const typed = (words: string[]): unknown => {
+      try {
+        const action = iterateSpec.build(words, {});
+        if (action.kind !== 'iterate-hand-in') throw new Error(action.kind);
+        const parsed = parseHandIn(action.words, action.text);
+        return parsed.ok ? parsed.hand : 'refused';
+      } catch {
+        return 'refused';
+      }
+    };
+    const taken = lines.filter((words) => {
+      const { hands, wrong } = handInBlocks(`\`\`\`\niterate ${words.join(' ')}\n\`\`\``);
+      expect(wrong.length ? 'refused' : hands[0], words.join(' ')).toEqual(typed(words));
+      return hands.length === 1;
+    });
+    // Not all of them refused, which would be the same as well.
+    expect(taken.length).toBeGreaterThan(lines.length / 3);
   });
 
   it.each(['en', 'zh-CN'] as const)('takes every command the %s messages about the list show, and each is what it is shown for', async (locale) => {

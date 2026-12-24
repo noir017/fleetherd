@@ -70,35 +70,39 @@ export function pickMessage(c: PickContext): string {
     c.declined.length ? section(t('pick.declined'), c.declined.slice(-DECLINED).map((title) => `- ${title}`).join('\n')) : '',
     c.asks.length ? section(t('main.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
     c.full ? fullSection(c.full, t) : '',
-    section(t('pick.todoTitle'), todoOf(c.entries, t)),
+    section(t('pick.todoTitle'), todoOf(c.entries, c.full !== undefined, t)),
     section(t('main.howTitle'), [t('pick.how'), c.fixed ? t('pick.fixed') : ''].filter(Boolean).join('\n')),
     section(t('main.handInTitle'), t('pick.handIn')),
   ]);
 }
 
-/** What is to be written out comes before anything new. */
-function todoOf(entries: readonly ListedEntry[], t: Say): string {
+/** What is to be written out comes before anything new, and is written out however much waits for the person (`full`). */
+function todoOf(entries: readonly ListedEntry[], full: boolean, t: Say): string {
   const count = (state: ListedEntry['state']): number => entries.filter((e) => e.state === state).length;
   const [rough, candidate, queued] = [count('rough'), count('candidate'), count('queued')];
   return [
     rough ? t('pick.todo.rough', { n: rough }) : '',
-    candidate ? t('pick.todo.candidate', { n: candidate }) : '',
-    t(queued < STOCK ? 'pick.todo.find' : 'pick.todo.enough', { n: queued }),
+    candidate ? t(full ? 'pick.todo.candidateFull' : 'pick.todo.candidate', { n: candidate }) : '',
+    t(queued >= STOCK ? 'pick.todo.enough' : full ? 'pick.todo.findFull' : 'pick.todo.find', { n: queued }),
   ]
     .filter(Boolean)
     .join('\n');
 }
 
 function fullSection({ count, paths }: NonNullable<PickContext['full']>, t: Say): string {
-  return paths.length
-    ? section(t('main.shelfFullPathsTitle'), t('main.shelfFullPaths', { count, paths: paths.map((p) => `\`${p}\``).join(', ') }))
-    : section(t('main.shelfFullTitle'), t('main.shelfFull', { count }));
+  const text = paths.length ? t('pick.fullPaths', { count, paths: paths.map((p) => `\`${p}\``).join(', ') }) : t('pick.full', { count });
+  return section(t('pick.fullTitle'), text);
 }
 
-/** To one that ended without handing anything in; `wrong` is what was not taken of its reply. */
-export function pickNudge(wrong: readonly string[], locale: Locale): string {
+/**
+ * To one that ended without handing anything in, or with something that was not taken (`wrong`). `took` is what
+ * the rest was answered (`tookListText`): not told of it, it would hand that in once more.
+ */
+export function pickNudge({ took = [], wrong }: { took?: readonly string[]; wrong: readonly string[] }, locale: Locale): string {
   const t = sayer({ locale, branch: '' });
-  return joined([t('pick.nudge'), ...wrong, section(t('main.handInTitle'), t('pick.handIn'))]);
+  const list = (items: readonly string[]): string => items.map((item) => `- ${item}`).join('\n');
+  const what = took.length ? [`${t('pick.took')}\n${list(took)}`, `${t('pick.notTaken')}\n${list(wrong)}`] : [t('pick.nudge'), ...wrong];
+  return joined([...what, section(t('main.handInTitle'), t('pick.handIn'))]);
 }
 
 /** The person's first words in a chat that was cleared, and before them what they cannot see is gone. Theirs are the last, as they are. */
