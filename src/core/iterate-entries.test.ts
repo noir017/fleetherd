@@ -51,7 +51,7 @@ describe('crossing one off', () => {
     expect([crossEntry(d, 1, 'the system does it'), crossEntry(d, 2, undefined), crossEntry(d, 3, 'x'), crossEntry(d, 9, 'x')]).toEqual([true, true, false, false]);
     expect(d.it.entries.map((e) => e.n)).toEqual([3]);
     expect(d.records).toEqual([
-      { key: '1', at: NOW, outcome: 'declined', title: 'Dark mode', note: 'the system does it', asked: { what: 'Dark mode\nfor the night', evidence: '', done: '', verify: '' } },
+      { key: '1', at: NOW, outcome: 'declined', title: 'Dark mode', note: 'the system does it', words: 'Dark mode\nfor the night' },
       { key: '2', at: NOW, outcome: 'declined', title: 'Say why a run was skipped', asked: JOB, topics: { pick: 't9' } },
     ]);
     // Only the log has them: whoever picks is told their titles from there, and what was done is not pushed out by them.

@@ -195,7 +195,8 @@ because the files are on the same machine.
 3. **Under way**: the job being done and which of its four steps it is at (**Prepare**, **Do**, **Check**,
    **Merge**), and what you accepted and is on its way in. **Picking a job** stands here too while that goes on.
 4. **Up next**: what is lined up, in the order it will be done, each with what it waits for: its turn, a job that
-   changes the same place, quota. **Add a job** takes one sentence; it is marked **Rough** until the rest is worked
+   changes the same place, quota, your **Start**. What the main agent added also waits while the loop takes its time
+   after jobs that came to nothing, and says until when. **Add a job** takes one sentence; it is marked **Rough** until the rest is worked
    out, when jobs are picked. Drag a row by its grip to change the order, or put the focus on the grip and press the
    up and down keys; on a phone there are **Earlier** and **Later**. Esc, or letting go beside the page, leaves the
    order as it was. **Cross off** takes one away, with a reason if you like. **Candidates**, folded, are small things
@@ -213,7 +214,7 @@ Tap a job under **Done**, or run `fleetherd iterate records <id> 12`. All of job
 long over:
 
 - **What was asked**, word for word: what to do, the evidence, when it is right and how to check it, and
-  what you told the worker while it was at it.
+  what you told the worker while it was at it. One you added has the sentence you wrote as well.
 - **Every step**, from when to when: each piece of work, check and merge, a rework and a second check by
   themselves. A step the job was called off in ends when you called it off.
 - **Every reason it was sent back for**, whole, not only the last one.

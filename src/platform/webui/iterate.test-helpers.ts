@@ -149,7 +149,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     d.entries = [...waiting, ...doing, ...next];
     for (const e of d.entries) {
       delete e.wait;
-      if (e.state === 'queued') e.wait = waitOf(d, e, [...doing, ...waiting]);
+      if (e.state === 'queued' && row.status !== 'ended') e.wait = waitOf(d, e, [...doing, ...waiting]);
       else if (e.state !== 'waiting') delete e.item;
     }
     const count = (state: IteratePanelEntry['state']): number => d.entries.filter((e) => e.state === state).length;
@@ -168,6 +168,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
   };
   const waitOf = (d: IteratePanelDetail, e: IteratePanelEntry, taken: readonly IteratePanelEntry[]): EntryWait => {
     if (d.row.status === 'paused') return { why: 'paused' };
+    if (d.row.status === 'draft') return { why: 'draft' };
     const under = (a: string, b: string): boolean => a === b || (b.endsWith('/') && a.startsWith(b));
     const hit = taken.find((t) => (t.item?.changed ?? t.touches ?? []).some((a) => e.touches?.some((b) => under(a, b) || under(b, a))));
     return hit ? { why: 'entry', n: hit.n } : { why: 'line' };

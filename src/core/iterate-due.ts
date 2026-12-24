@@ -1,9 +1,10 @@
 import type { QuotaPool } from '../types.js';
-import { nextUp, STOCK } from './iterate-list.js';
+import { byAgent, nextUp, STOCK, type WaitFacts } from './iterate-list.js';
 import { docsOnly } from './iterate-merging.js';
 import {
   ITERATE,
   jobOf,
+  lineFree,
   owedOf,
   shelfOf,
   type Desk,
@@ -130,19 +131,32 @@ function copyStep(it: Iteration, phase: LinePhase & ('prepare' | 'merge'), facts
   return { do: phase, gen, n };
 }
 
-/** An agent put it on the list. */
-export const byAgent = (e: Pick<IterateEntry, 'source'>): boolean => e.source === 'main' || e.source === 'check';
-
 /** The loop takes its time after jobs that came to nothing, until then or until the person says something. */
 const slowed = (it: Iteration, now: number): number | undefined => (it.slow && it.slow.until > now && (it.lastSaidAt ?? -Infinity) <= it.slow.at ? it.slow.until : undefined);
+
+function handOut(it: Iteration, now: number): Pick<WaitFacts, 'now' | 'isDoc' | 'slowUntil'> {
+  const slowUntil = slowed(it, now);
+  return { now, isDoc: (f) => docsOnly([f]), ...(slowUntil !== undefined ? { slowUntil } : {}) };
+}
+
+/** What each job on the list waits for goes by this, for the person and for the agents: the same that hands them out. `quotaUntil`: the worker's. */
+export function waitFacts(it: Iteration, now: number, quotaUntil: number | undefined): WaitFacts {
+  const { status } = it;
+  return {
+    ...handOut(it, now),
+    free: status === 'running' && lineFree(it),
+    paused: status === 'paused',
+    draft: status === 'draft',
+    over: status === 'ended',
+    ...(quotaUntil !== undefined ? { quotaUntil } : {}),
+  };
+}
 
 /** For a line that is free: one the person took and that has to be done over, or the next on the list. */
 function nextJob(it: Iteration, facts: Facts, now: number): Step {
   const slow = slowed(it, now);
   const queued = it.entries.filter((e) => e.state === 'queued');
-  // What waits is still there to be in the way of another.
-  const open = slow === undefined ? it.entries : it.entries.filter((e) => e.state !== 'queued' || !byAgent(e));
-  const next = it.entries.find((e) => e.shelf === 'rework') ?? nextUp(open, { now, isDoc: (f) => docsOnly([f]) });
+  const next = it.entries.find((e) => e.shelf === 'rework') ?? nextUp(it.entries, handOut(it, now));
   const quota = facts.quotaUntil?.worker;
   if (next && quota !== undefined && quota > now) return { do: 'wait', why: 'quota', role: 'worker', until: quota };
   if (next) return { do: 'begin', n: next.n };

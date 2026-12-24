@@ -80,8 +80,12 @@ export function waitText(wait: EntryWait, entries: readonly IteratePanelEntry[],
       return tr(dueText(entries.find((e) => e.n === wait.n)), { n: wait.n });
     case 'quota':
       return wait.until === undefined ? tr('iterate.wait.quota') : tr('iterate.wait.quotaUntil', { time: ageClock(wait.until, new Date(now)) });
+    case 'rest':
+      return wait.until === undefined ? tr('iterate.wait.rest') : tr('iterate.wait.restUntil', { time: ageClock(wait.until, new Date(now)) });
     case 'paused':
       return tr('iterate.wait.paused');
+    case 'draft':
+      return tr('iterate.wait.draft');
     default: {
       const _exhaustive: never = wait;
       return _exhaustive;

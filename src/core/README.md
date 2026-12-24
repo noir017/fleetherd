@@ -276,8 +276,10 @@ of them.
   they are written out and `queued`. An entry has no `steps`, and with them no card, before it is begun.
 - **A move is counted from what the person sees, and leaves the list like that** (`iterate-entries.ts` `asSeen`,
   `moveEntry`). The page is sent the same order. What is begun stands behind everything that is not: `inOrder` keeps
-  one that was moved behind all it stands behind, so a finished job in front of it would hold it back. A person's own
-  words are on record as what was asked where a rough one is crossed off, and the reason goes to whoever picks (`words`).
+  one that was moved behind all it stands behind, so a finished job in front of it would hold it back. The reason a
+  person gives for crossing one off goes to whoever picks (`Iteration.words`).
+- **The words an entry came in stay with it to its record** (`IterateRecord.words`), beside the four parts that were made
+  of them. One that was crossed off before that has only these.
 - **What a check names under "Notes" is put on the list as it is handed in** (`addNotes`), whatever the verdict and
   whatever becomes of the job. Its words say which job it was found with, in the gateway's language, so the service
   writes them (`foundIn`). Where a job is sent back, its worker and its next check are told the rest of the verdict
@@ -317,7 +319,7 @@ of them.
 - **The cards are made from the state each time** (`iterate-cards.ts` `jobCards`), so there is nothing to
   keep in step with it. They are for the person alone: no message to an agent has anything of them. A merge has
   a line there only when the job had to go back for it, and the wait for the person has none.
-- **What is long about a record is in the log alone** (`iterate-record.ts`): what was asked, and what was said of
+- **What is long about a record is in the log alone** (`iterate-record.ts`): the words it came in, what was asked, and what was said of
   each step. A job has it in the state for as long as something can still happen to it, so whatever is written
   under its key last has all that came before, and the files it changed, 200 at most. `recent` goes without (`briefOf`) and `over` has as much of a
   reason as a card shows, because the state is written whole at every event and `recent` is sent to every open
@@ -404,7 +406,9 @@ of them.
   first, and of what does not fit the beginning and the command that prints the rest.
 - **The order of the list is worked out, not stored** (`iterate-list.ts` `inOrder`), from whose an entry is, when
   it is due and which ones the person moved. Neither is what one waits for (`waitOf`): a wait that is stored is
-  wrong the moment the other job is taken.
+  wrong the moment the other job is taken. `nextUp` hands out and `waitOf` tells by the same facts (`iterate-due.ts`
+  `waitFacts`), so what is said to be next is: what an agent added rests after jobs that came to nothing, and not
+  when only the picking found none.
 
 ## `stream-buffer.ts`
 

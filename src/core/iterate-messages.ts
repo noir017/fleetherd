@@ -200,6 +200,7 @@ export function recordText(r: IterateRecord, o: { branch: string; locale: Locale
   return joined([
     `${nameOf(r)} ${r.title}`,
     facts.filter(Boolean).join('\n'),
+    r.words ? section(t('jobs.words'), r.words) : '',
     r.asked ? askedText(r.asked, t) : '',
     stepsText(r.steps ?? [], { ...o, but: from }),
     reason ? `${t('record.reason')}\n${withMore(reason, r.noteMore, t)}` : '',
@@ -217,14 +218,12 @@ function reasonOf(r: IterateRecord, given = ''): { reason: string; from?: JobSte
   return passed && last?.why && !last.bad ? { reason: last.why, from: last } : { reason: given };
 }
 
-/** One that was never written out has its first part alone. */
 export function askedText(asked: AskedJob, t: Say1): string {
-  const part = (key: IterateMessageKey, text: string): string => (text ? section(t(key), text, 2) : '');
   return joined([
     `# ${t('record.asked')}\n${section(t('worker.what'), asked.what, 2)}`,
-    part('worker.evidence', asked.evidence),
-    part('worker.done', asked.done),
-    part('record.verify', asked.verify),
+    section(t('worker.evidence'), asked.evidence, 2),
+    section(t('worker.done'), asked.done, 2),
+    section(t('record.verify'), asked.verify, 2),
     withMore(added(asked.added, t, 2), asked.addedMore, t),
   ]);
 }

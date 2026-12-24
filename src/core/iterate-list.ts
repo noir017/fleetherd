@@ -86,7 +86,35 @@ export type EntryWait =
   /** That one to be over, or taken: it changes the same place. */
   | { why: 'entry'; n: number }
   | { why: 'quota'; until?: number }
-  | { why: 'paused' };
+  /** An agent added it, and the loop takes its time after jobs that came to nothing. */
+  | { why: 'rest'; until?: number }
+  | { why: 'paused' }
+  /** The person has not started the iteration. */
+  | { why: 'draft' };
+
+/** An agent put it on the list. */
+export const byAgent = (e: Pick<EntryBase, 'source'>): boolean => e.source === 'main' || e.source === 'check';
+
+/** What says which job can be handed out. */
+export interface HandOutFacts {
+  now: number;
+  isDoc: (f: string) => boolean;
+  /** Until then nothing is that an agent added. */
+  slowUntil?: number;
+}
+
+/** … and what the others wait for. */
+export interface WaitFacts extends HandOutFacts {
+  /** A line has nothing to do. */
+  free: boolean;
+  paused: boolean;
+  draft?: boolean;
+  /** The iteration has ended: nothing on its list waits for anything. */
+  over?: boolean;
+  quotaUntil?: number;
+}
+
+const rests = (e: EntryBase, { slowUntil, now }: HandOutFacts): boolean => slowUntil !== undefined && slowUntil > now && byAgent(e);
 
 /** What the project may differ by because of a job that is begun: what it set out to change, and what it did. */
 function placesOf(e: EntryBase): readonly string[] {
@@ -102,23 +130,21 @@ function heldBy(entry: EntryBase, all: readonly EntryBase[], now: number, isDoc:
   return other && { why: 'entry', n: other.n };
 }
 
-/** `free`: a line has nothing to do. Its own reasons come first: they still hold once the iteration goes on. */
-export function waitOf(
-  entry: EntryBase,
-  all: readonly EntryBase[],
-  facts: { now: number; free: boolean; paused: boolean; quotaUntil?: number; isDoc: (f: string) => boolean }
-): EntryWait | undefined {
-  if (entry.state !== 'queued') return undefined;
+/** Its own reasons come first: they still hold once the iteration goes on. */
+export function waitOf(entry: EntryBase, all: readonly EntryBase[], facts: WaitFacts): EntryWait | undefined {
+  if (entry.state !== 'queued' || facts.over) return undefined;
   const held = heldBy(entry, all, facts.now, facts.isDoc);
   if (held) return held;
+  if (facts.draft) return { why: 'draft' };
   if (facts.paused) return { why: 'paused' };
+  if (rests(entry, facts)) return { why: 'rest', until: facts.slowUntil };
   if (facts.quotaUntil !== undefined && facts.quotaUntil > facts.now) return { why: 'quota', until: facts.quotaUntil };
   return facts.free && nextUp(all, facts)?.n === entry.n ? undefined : { why: 'line' };
 }
 
 /** The job to hand out next, if there is one that can be. */
-export function nextUp(entries: readonly EntryBase[], facts: { now: number; isDoc: (f: string) => boolean }): EntryBase | undefined {
-  return inOrder(entries, facts.now).find((e) => e.state === 'queued' && !heldBy(e, entries, facts.now, facts.isDoc));
+export function nextUp(entries: readonly EntryBase[], facts: HandOutFacts): EntryBase | undefined {
+  return inOrder(entries, facts.now).find((e) => e.state === 'queued' && !rests(e, facts) && !heldBy(e, entries, facts.now, facts.isDoc));
 }
 
 /**
@@ -135,7 +161,7 @@ export function mayDo(who: 'person' | 'chat' | 'pick', act: 'add' | 'move' | 'cr
     case 'move':
       return who !== 'pick' && !begun;
     case 'cross':
-      return entry !== undefined && !begun && (who === 'person' || entry.source === 'main' || entry.source === 'check');
+      return entry !== undefined && !begun && (who === 'person' || byAgent(entry));
     default: {
       const _exhaustive: never = act;
       throw new Error(`unknown act: ${String(_exhaustive)}`);

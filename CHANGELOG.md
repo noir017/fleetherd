@@ -46,6 +46,7 @@ All notable changes to this project are documented here. The format is based on
 
 - **`fleetherd iterate jobs` prints an iteration's list**, and `iterate jobs 12` all of one that is not over yet.
 - **The record of a job has the files it changed**, for as long as the record is kept: open one that is done to see them.
+  A job you added has the sentence you wrote as well, beside what was made of it, and the search finds it by that.
 - **What every job has to keep to, and what every check has to do**, are two boxes in an iteration's settings. The
   first is given to the worker with every job and the second to the reviewer with every check, word for word, also when a
   job comes back and a new conversation begins, so nobody has to write it into each job.

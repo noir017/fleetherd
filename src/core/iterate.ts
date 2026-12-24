@@ -295,7 +295,9 @@ export interface IterateRecord extends JobSpent {
   note?: string;
   /** How many characters of that were too many to keep. */
   noteMore?: number;
-  /** Absent on a record of a version that did not keep it, and on one from the state. */
+  /** What it came on the list in, as the person, a scheduled task or a check wrote it: the log alone has it. */
+  words?: string;
+  /** Absent on a record of a version that did not keep it, on one from the state, and on a job that was never written out. */
   asked?: AskedJob;
   steps?: JobStep[];
   commit?: string;

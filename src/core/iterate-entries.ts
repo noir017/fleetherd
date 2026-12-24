@@ -70,8 +70,8 @@ export function crossEntry(d: Draft, n: number, why: string | undefined): boolea
     outcome: 'declined',
     title: entry.title,
     ...kept('note', why),
-    // Never written out, it was asked for in the words it came in.
-    asked: askedOf(entry.what === undefined ? { ...entry, what: entry.words ?? entry.title } : entry),
+    ...(entry.words ? { words: entry.words } : {}),
+    ...(entry.what === undefined ? {} : { asked: askedOf(entry) }),
     ...(entry.pickedIn ? { topics: { pick: entry.pickedIn } } : {}),
   });
   return true;

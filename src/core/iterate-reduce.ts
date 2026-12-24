@@ -39,8 +39,9 @@ import {
   type RoleChoice,
   type ShelfState,
 } from './iterate.js';
-import { byAgent, toPick } from './iterate-due.js';
+import { toPick } from './iterate-due.js';
 import { addEntry, addNotes, crossEntry, log, moveEntry, type Draft as ListDraft } from './iterate-entries.js';
+import { byAgent } from './iterate-list.js';
 import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from './iterate-picking.js';
 import { clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
 import { joined, oneLine } from './iterate-text.js';
@@ -1088,6 +1089,7 @@ function record(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, l
     outcome,
     title: item.title,
     ...kept('note', note),
+    ...(item.words ? { words: item.words } : {}),
     asked: { ...askedOf(item), ...(added ? { added } : {}), ...(addedMore ? { addedMore } : {}) },
     ...(item.commit ? { commit: item.commit, ...filesKept(item.files) } : {}),
     ...(landed ? { landed } : {}),

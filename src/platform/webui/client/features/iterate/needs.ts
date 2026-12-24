@@ -105,7 +105,7 @@ function renderNotes(item: IteratePanelItem): TemplateResult {
 function renderDetails(item: IteratePanelItem, { whole, error }: Opened<IterateEntry>, o: { now: number; waits: boolean }, retry: () => void): TemplateResult {
   const { what, evidence, done, verify, picked, steps } = item;
   return html`<div class="it-whole" data-it-whole>
-    ${renderJobRecord({ asked: { what, evidence, done, verify, ...(whole?.added ? { added: whole.added } : {}) }, picked, steps: whole?.steps ?? steps }, o)}
+    ${renderJobRecord({ words: whole?.words, asked: { what, evidence, done, verify, ...(whole?.added ? { added: whole.added } : {}) }, picked, steps: whole?.steps ?? steps }, o)}
     ${error ? renderFailed(error, retry) : nothing}
     ${renderFiles(item.changed, undefined, [tr('iterate.commit', { sha: item.commit.slice(0, 9) })])}
   </div>`;

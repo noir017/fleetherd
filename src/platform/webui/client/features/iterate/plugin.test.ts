@@ -699,6 +699,9 @@ describe('the list', () => {
     [{ why: 'time', until: NOW + 600 * MIN }, /^waits until \d/],
     [{ why: 'quota' }, /^waits for quota$/],
     [{ why: 'quota', until: NOW + 600 * MIN }, /^waits for quota, until \d/],
+    [{ why: 'rest', until: NOW + 600 * MIN }, /^resting until \d/],
+    [{ why: 'rest' }, /^resting$/],
+    [{ why: 'draft' }, /^waits for you to press Start$/],
   ] as const)('has words for %j', async (wait, want) => {
     await start([busy()]);
     const { detail } = r.panel;
@@ -1656,6 +1659,15 @@ describe('what the jobs took', () => {
     expect(times('r3', 'The end of it')).toBe(1);
     expect(text(row(p, '2').querySelector('[data-it-whole]'))).toBe('Nothing more is on record of this one.');
     expect(text(row(p, '1').querySelector('.it-why'))).toContain('[1,234 more characters were not kept]');
+  });
+
+  it('has the words a job came in, above what was made of them, and by themselves where that is all there was', async () => {
+    const words = 'The app says nothing\nof itself';
+    const p = await records([landed({ words }), { key: '2', at: NOW - 5 * MIN, outcome: 'declined', title: 'Dark mode', words: 'Dark mode\nfor the night', note: 'The system does it.' }]);
+    await open(p, '12');
+    expect(text(row(p, '12').querySelector('[data-it-whole]'))).toMatch(/^As it was written The app says nothing of itself\s?What was asked Show the queue length/);
+    await open(p, '2');
+    expect(text(row(p, '2').querySelector('[data-it-whole]'))).toMatch(/^As it was written\s?Dark mode for the night\s?Reason\s?The system does it\.$/);
   });
 
   it('says so when a record cannot be fetched, and tries again', async () => {

@@ -1,7 +1,7 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import type { IterateItem } from './iterate.js';
-import { inOrder, waitOf, type EntryBase, type EntryState } from './iterate-list.js';
+import { inOrder, waitOf, type EntryBase, type EntryState, type WaitFacts } from './iterate-list.js';
 import { askedText } from './iterate-messages.js';
 import { joined, oneLine, section } from './iterate-text.js';
 import { clip } from './iterate-record.js';
@@ -14,7 +14,7 @@ export type ListedEntry = EntryBase & Partial<Pick<IterateItem, 'what' | 'eviden
 
 export interface ListOptions {
   /** What `waitOf` goes by. */
-  facts: Parameters<typeof waitOf>[2];
+  facts: WaitFacts;
   branch: string;
   locale: Locale;
   tz: string;
@@ -87,7 +87,7 @@ function entryLine(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, 
 const waitsItself = (e: ListedEntry, all: readonly ListedEntry[], o: ListOptions): boolean => ['time', 'entry'].includes(waitOf(e, all, o.facts)?.why ?? '');
 
 function waitText(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t: Say): string {
-  if (e.state !== 'queued') return '';
+  if (e.state !== 'queued' || o.facts.over) return '';
   const wait = waitOf(e, all, o.facts);
   const at = (epoch: number): string => formatInZone(epoch, o.tz);
   switch (wait?.why) {
@@ -99,8 +99,11 @@ function waitText(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t
       return t('jobs.wait.entry', { n: wait.n });
     case 'quota':
       return wait.until === undefined ? t('jobs.wait.quotaOpen') : t('jobs.wait.quota', { at: at(wait.until) });
+    case 'rest':
+      return wait.until === undefined ? t('jobs.wait.restOpen') : t('jobs.wait.rest', { at: at(wait.until) });
     case 'line':
     case 'paused':
+    case 'draft':
       return t(`jobs.wait.${wait.why}`);
     default: {
       const _exhaustive: never = wait;

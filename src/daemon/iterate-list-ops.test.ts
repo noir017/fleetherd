@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CANDIDATES } from '../core/iterate-entries.js';
 import type { IterateEntry } from '../core/iterate.js';
 import type { IteratePanelDetail, IteratePanelEntry, IteratePanelOp } from '../platform/workbench.js';
-import { LONG, useWorlds, World } from './iterate-world.test-helpers.js';
+import { JOB, LONG, useWorlds, World } from './iterate-world.test-helpers.js';
 
 /** The list of jobs from the page to the state and back, what the person wants of every job and every check, and what a check comes across. */
 
@@ -62,6 +62,27 @@ describe('what a person adds on the page', () => {
   }, LONG);
 });
 
+describe('the words one came in', () => {
+  it('are on record beside what was made of them, once it is done: by the command, on the page and for a search, and not on a page of records', async () => {
+    const w = await started({ merge: 'paths', paths: ['src'] });
+    const words = 'The app says nothing of itself\nnobody knows what it is for';
+    w.acts.pick = async () => {
+      const rough = w.it.entries.find((e) => e.state === 'rough');
+      if (rough) await w.handIn('pick', ['next', String(rough.n)], JOB);
+      else await w.handIn('pick', ['none'], 'nothing else');
+    };
+    await op(w, { op: 'add', text: words });
+    await w.until(() => w.landed(1), 'it in');
+    w.boot();
+    const whole = w.panel.record(w.id, '1')!;
+    expect(whole).toMatchObject({ outcome: 'landed', title: 'Say what the app is', words, asked: { what: 'Say what the app is' } });
+    expect((await w.run('elsewhere', { kind: 'iterate-records', id: w.id, job: '1' })).text).toContain(`# As it was written\n${words}\n\n# Asked\n## What to do\nSay what the app is\n`);
+    const { records } = w.panel.records(w.id, undefined, 'nobody KNOWS what');
+    expect(records.map((r) => [r.key, r.words])).toEqual([['1', undefined]]);
+    expect(w.it.recent.find((r) => r.key === '1')!.words).toBeUndefined();
+  }, LONG);
+});
+
 describe('two pages that sort the same list', () => {
   it('do not go over each other, and what is not there any more, or is begun, is a conflict that changes nothing', async () => {
     const r = await created();
@@ -89,10 +110,10 @@ describe('two pages that sort the same list', () => {
     await op(r, { op: 'add', text: 'Dark mode\nfor the night' });
     await op(r, { op: 'cross', item: 1, reason: 'the system does it' });
     expect(r.panel.records(r.it.id, undefined, 'the night').records).toMatchObject([{ key: '1', outcome: 'declined', title: 'Dark mode', note: 'the system does it' }]);
-    expect(r.panel.record(r.it.id, '1')!.asked!.what).toBe('Dark mode\nfor the night');
+    expect(r.panel.record(r.it.id, '1')!.words).toBe('Dark mode\nfor the night');
     const { text } = await r.run('elsewhere', { kind: 'iterate-records', id: r.it.id, job: '1' });
-    expect(text).toContain('## What to do\nDark mode\nfor the night');
-    expect(text).not.toMatch(/## (?:Evidence|Right when|How to check)/);
+    expect(text).toContain('# As it was written\nDark mode\nfor the night');
+    expect(text).not.toMatch(/# (?:Asked|What to do|Evidence|Right when|How to check)/);
     await op(r, { op: 'start' });
     await r.until(() => texts(r, 'pick').length > 0, 'the picking');
     expect(texts(r, 'pick')[0]).toContain('the system does it');
@@ -132,6 +153,31 @@ describe('what one waits for', () => {
     expect(await next(r)).toEqual([[2, undefined], [1, { why: 'line' }]]);
     await op(r, { op: 'cross', item: 2 });
     expect(await next(r)).toEqual([[1, undefined]]);
+  }, LONG);
+});
+
+describe('what one waits for that is the loop\'s to say', () => {
+  const TOUCHES = { what: 'w', evidence: 'e', done: 'd', verify: 'v' };
+
+  it('is the start, a rest or nothing, on the page as in the list the command prints, and as it is handed out', async () => {
+    const r = await created();
+    const said = async (): Promise<string> => (await r.run('elsewhere', { kind: 'iterate-jobs', id: r.id })).text;
+    lay(r, { n: 1, ...TOUCHES }, { n: 2, source: 'person', ...TOUCHES });
+    expect(await next(r)).toEqual([[2, { why: 'draft' }], [1, { why: 'draft' }]]);
+    expect((await said()).match(/waits for the person to start/g)).toHaveLength(2);
+
+    const until = r.now + 30 * 60_000;
+    r.service.deps.store.save({ ...r.it, status: 'running', slow: { until, at: r.now } });
+    expect(await next(r)).toEqual([[2, undefined], [1, { why: 'rest', until }]]);
+    expect(await said()).toMatch(/#2 job 2 \(from the person; next\)\n- #1 job 1 \(rests until 2026-01-05 08:30/);
+    expect(r.service.stepsNow(r.it).line).toEqual({ do: 'begin', n: 2 });
+    // Nothing found is a rest from picking alone: what is queued is done.
+    r.service.deps.store.save({ ...r.it, status: 'running', slow: undefined, rest: { until, why: 'none', at: r.now } });
+    expect(await next(r)).toEqual([[2, undefined], [1, { why: 'line' }]]);
+
+    r.service.deps.store.save({ ...r.it, status: 'ended' });
+    expect(await next(r)).toEqual([[2, undefined], [1, undefined]]);
+    expect(await said()).toMatch(/#2 job 2 \(from the person\)\n- #1 job 1\n/);
   }, LONG);
 });
 

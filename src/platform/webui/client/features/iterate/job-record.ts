@@ -19,12 +19,12 @@ export function renderFailed(error: string, retry: () => void): TemplateResult {
 }
 
 export function detailRow(label: MessageKey, value: string | undefined): TemplateResult | typeof nothing {
-  if (!value) return nothing;
+  if (value === undefined) return nothing;
   return html`<div class="it-dt">${tr(label)}</div>
     <div class="it-dd">${value}</div>`;
 }
 
-/** The four parts of a job as they were handed in; one that was never written out has the first alone. */
+/** The four parts of a job as they were handed in. */
 function askedRows(asked: Partial<AskedJob>): TemplateResult {
   return html`${detailRow('iterate.f.what', asked.what)}${detailRow('iterate.f.evidence', asked.evidence)}${detailRow('iterate.f.done', asked.done)}
   ${detailRow('iterate.f.verify', asked.verify)}`;
@@ -41,7 +41,7 @@ function spanText(s: Pick<JobStep, 'at' | 'end'>, o: RecordView): string {
 }
 
 /** What a record has of the course of a job. One that is not over has it too. */
-export type Course = Partial<Pick<IterateRecord, 'picked' | 'steps' | 'note' | 'noteMore'>> & { readonly asked?: Partial<AskedJob> };
+export type Course = Partial<Pick<IterateRecord, 'words' | 'picked' | 'steps' | 'note' | 'noteMore'>> & { readonly asked?: Partial<AskedJob> };
 
 export interface RecordView {
   readonly now: number;
@@ -91,26 +91,29 @@ export function renderFiles(files: readonly string[] | undefined, more: number |
     <div class="it-files">${files.map((f) => html`<code>${f}</code>`)}${more ? html`<span>${tr('iterate.filesMore', { n: whole(more) })}</span>` : nothing}${line}</div>`;
 }
 
+/** The words it came in, what was made of them, and what the person told its worker since. */
+function renderAsked(words: string | undefined, asked: Course['asked']): TemplateResult {
+  return html`<div class="it-details">
+    ${words ? detailRow('iterate.f.words', words) : nothing}${asked ? askedRows(asked) : nothing}
+    ${asked?.added
+      ? html`<div class="it-dt">${tr('iterate.f.added')}</div>
+          <div class="it-dd it-added">${asked.added.map((said) => html`<div>${said}</div>`)}${asked.addedMore ? html`<div>${tr('iterate.cut', { n: whole(asked.addedMore) })}</div>` : nothing}</div>`
+      : nothing}
+  </div>`;
+}
+
 export function renderJobRecord(rec: Course, o: RecordView): TemplateResult {
-  const { asked, picked, steps = [] } = rec;
+  const { words, asked, picked, steps = [] } = rec;
   const lines = steps.some((s) => s.at !== undefined || s.end !== undefined || s.why || s.spent) ? stepLines(steps, picked) : [];
   const note = noteOf(rec);
-  if (!asked && lines.length === 0 && !note) return html`<p class="it-lead">${tr('iterate.recordBare')}</p>`;
-  return html`${asked
-      ? html`<div class="it-details">
-          ${askedRows(asked)}
-          ${asked.added
-            ? html`<div class="it-dt">${tr('iterate.f.added')}</div>
-                <div class="it-dd it-added">${asked.added.map((said) => html`<div>${said}</div>`)}${asked.addedMore ? html`<div>${tr('iterate.cut', { n: whole(asked.addedMore) })}</div>` : nothing}</div>`
-            : nothing}
-        </div>`
-      : nothing}
+  if (!words && !asked && lines.length === 0 && !note) return html`<p class="it-lead">${tr('iterate.recordBare')}</p>`;
+  return html`${words || asked ? renderAsked(words, asked) : nothing}
     ${lines.length
       ? html`<h4 class="it-h">${tr('iterate.course')}</h4>
           <ol class="it-course">${lines.map((l) => renderStep(l, o))}</ol>`
       : nothing}
     ${note
-      ? html`${lines.length || asked ? html`<h4 class="it-h">${tr('iterate.f.reason')}</h4>` : nothing}
+      ? html`${lines.length || asked || words ? html`<h4 class="it-h">${tr('iterate.f.reason')}</h4>` : nothing}
           <div class="it-why">${withMore(note, rec.noteMore)}</div>`
       : nothing}`;
 }

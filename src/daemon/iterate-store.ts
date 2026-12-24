@@ -112,6 +112,7 @@ const RecordSchema = z
     title: z.string(),
     note: z.string().optional(),
     noteMore: z.number().int().optional(),
+    words: z.string().optional(),
     asked: z.object({ what: z.string(), evidence: z.string(), done: z.string(), verify: z.string(), added: z.array(z.string()).optional(), addedMore: z.number().int().optional() }).strict().optional(),
     commit: z.string().optional(),
     files: z.array(z.string()).optional(),

@@ -25,11 +25,11 @@ import {
   type RoleDefault,
 } from '../core/iterate.js';
 import { CANDIDATES } from '../core/iterate-entries.js';
-import { firstOf, landingOf, quotaHold, stepsOf, type Facts, type MessageKind, type Step, type Steps } from '../core/iterate-due.js';
+import { firstOf, landingOf, quotaHold, stepsOf, waitFacts, type Facts, type MessageKind, type Step, type Steps } from '../core/iterate-due.js';
 import { endsUnnamed, handInBlock, handInBlocks, listRefusal, notYetText, pageBlock, parseHandIn, refusalOf, takenNow, tookText } from '../core/iterate-hand-in.js';
 import { STOCK } from '../core/iterate-list.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
-import { docsOnly, landsItself } from '../core/iterate-merging.js';
+import { landsItself } from '../core/iterate-merging.js';
 import { cardDue, cardText, headerFor, messageFor, sayText, type MessageContext } from '../core/iterate-messages.js';
 import { chatOpening, pickContext, pickMessage, pickNudge, shownPage } from '../core/iterate-pick.js';
 import { pickedAll, repeats } from '../core/iterate-picking.js';
@@ -875,8 +875,7 @@ export class IterateService {
 
   /** What each job on the list waits for goes by this, on the page and in what the agents are told alike. */
   listFacts(it: Iteration): ListOptions['facts'] {
-    const quotaUntil = this.quotaUntil(it, 'worker');
-    return { now: this.deps.clock.now(), free: it.status === 'running' && lineFree(it), paused: it.status !== 'running', isDoc: (f) => docsOnly([f]), ...(quotaUntil !== undefined ? { quotaUntil } : {}) };
+    return waitFacts(it, this.deps.clock.now(), this.quotaUntil(it, 'worker'));
   }
 
   /** How the list of jobs is told of, with what each waits for as things stand now. */

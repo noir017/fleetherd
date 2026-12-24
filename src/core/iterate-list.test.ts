@@ -152,6 +152,29 @@ describe('what a queued job waits for', () => {
     expect(waitOf(timed, [timed], { ...free, paused: true })).toEqual({ why: 'time', until: NOW + HOUR });
   });
 
+  it('is a rest for what an agent added, after jobs that came to nothing, and nothing for the person\'s', () => {
+    const slow = { ...free, slowUntil: NOW + HOUR };
+    const all = [entry(1), entry(2, { source: 'check' }), person(3), entry(4, { source: 'routine' })];
+    for (const e of [all[0]!, all[1]!]) expect(waitOf(e, all, { ...slow, quotaUntil: NOW + 2 * HOUR })).toEqual({ why: 'rest', until: NOW + HOUR });
+    expect(waitOf(all[2]!, all, slow)).toBeUndefined();
+    expect(waitOf(all[3]!, all, slow)).toEqual({ why: 'line' });
+    // Put ahead of all, one that rests is in nobody's way.
+    expect(waitOf(all[2]!, [entry(5, { placed: true }), ...all], slow)).toBeUndefined();
+    expect(waitOf(all[0]!, [all[0]!], { ...slow, now: NOW + HOUR })).toBeUndefined();
+    const held = entry(6, { touches: ['src/a.ts'] });
+    expect(waitOf(held, [held, entry(10, { state: 'waiting', files: ['src/a.ts'] })], slow)).toEqual({ why: 'entry', n: 10 });
+    expect(waitOf(all[0]!, all, { ...slow, paused: true })).toEqual({ why: 'paused' });
+  });
+
+  it('is the start while the direction is drafted, and nothing is said of it once all is over', () => {
+    const one = entry(1);
+    const draft = { ...free, free: false, draft: true };
+    expect(waitOf(one, [one], draft)).toEqual({ why: 'draft' });
+    const timed = entry(2, { notBefore: NOW + HOUR });
+    expect(waitOf(timed, [timed], draft)).toEqual({ why: 'time', until: NOW + HOUR });
+    for (const e of [one, timed]) expect(waitOf(e, [e], { ...free, free: false, over: true })).toBeUndefined();
+  });
+
   it('is asked of queued jobs only', () => {
     for (const state of ['candidate', 'rough', 'doing', 'waiting'] as const) expect(waitOf(entry(1, { state }), [entry(1, { state })], { ...free, paused: true })).toBeUndefined();
   });
@@ -166,6 +189,13 @@ describe('the next job', () => {
     expect(nextUp(entries.filter((e) => e !== waiting), facts)?.n).toBe(3);
     expect(nextUp(entries, { ...facts, now: NOW + HOUR })?.n).toBe(2);
     expect(nextUp([waiting, entry(6, { state: 'candidate' })], facts)).toBeUndefined();
+  });
+
+  it('is none of an agent\'s while the loop rests from them, and the person\'s all the same', () => {
+    const facts = { now: NOW, isDoc, slowUntil: NOW + HOUR };
+    expect(nextUp([entry(1), person(2)], facts)?.n).toBe(2);
+    expect(nextUp([entry(1), entry(2, { source: 'check' })], facts)).toBeUndefined();
+    expect(nextUp([entry(1)], { ...facts, now: NOW + HOUR })?.n).toBe(1);
   });
 
   it('is the one that waits for nothing, always', () => {

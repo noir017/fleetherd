@@ -47,6 +47,11 @@ describe('`iterate jobs`', () => {
     expect(wait({ free: true })).toBe('#13 Keep the tab (from the person; next)');
     expect(wait({ paused: true })).toContain('waits: the iteration is paused');
     expect(wait({ quotaUntil: NOW + HOUR })).toContain('waits for quota, until 2026-01-05 11:00');
+    expect(wait({ draft: true })).toContain('waits for the person to start the iteration');
+    expect(wait({ over: true })).toBe('#13 Keep the tab (from the person)');
+    const rests = (locale: 'en' | 'zh-CN'): string => jobsText([entry(1)], { ...o, locale, facts: { ...o.facts, slowUntil: NOW + HOUR } });
+    expect(rests('en')).toContain('#1 Job 1 (rests until 2026-01-05 11:00, after jobs that came to nothing)');
+    expect(rests('zh-CN')).toContain('#1 Job 1（连着几件没成果，歇到 2026-01-05 11:00）');
   });
 
   it('says how a finished one stands, and cuts a long list of files', () => {

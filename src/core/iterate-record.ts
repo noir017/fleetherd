@@ -44,6 +44,7 @@ export interface JobStep extends SpentStep {
 
 /** The part of a record that is not everywhere. */
 interface Told {
+  words?: string;
   asked?: AskedJob;
   note?: string;
   noteMore?: number;
@@ -81,7 +82,7 @@ export const briefSteps = (steps: readonly JobStep[]): BriefStep[] => steps.map(
 
 /** A record without what makes it long. */
 export function briefOf<T extends Told>(rec: T): T {
-  const { asked: _asked, noteMore: _more, files: _files, filesMore: _filesMore, ...rest } = rec;
+  const { words: _words, asked: _asked, noteMore: _more, files: _files, filesMore: _filesMore, ...rest } = rec;
   return {
     ...rest,
     ...(rec.note !== undefined ? { note: clip(rec.note, NOTE_CHARS) } : {}),
@@ -94,9 +95,10 @@ export function refilled<T extends Told>(rec: T, was: T | undefined): T {
   if (rec.asked || !was) return rec;
   // Of a picking there is only what it said.
   if (!was.asked) return was.note !== undefined && rec.note === clip(was.note, NOTE_CHARS) ? { ...rec, note: was.note, ...(was.noteMore !== undefined ? { noteMore: was.noteMore } : {}) } : rec;
-  const { asked, note, noteMore, steps, files, filesMore } = was;
+  const { words, asked, note, noteMore, steps, files, filesMore } = was;
   return {
     ...rec,
+    ...(words !== undefined ? { words } : {}),
     asked,
     ...(note !== undefined ? { note } : {}),
     ...(noteMore !== undefined ? { noteMore } : {}),
@@ -106,12 +108,12 @@ export function refilled<T extends Told>(rec: T, was: T | undefined): T {
   };
 }
 
-/** Whether its title, what was asked or any reason has `words` in it, in whatever case. */
-export function mentions(rec: Told & { title: string }, words: string): boolean {
+/** Whether its title, the words it came in, what was asked or any reason has `text` in it, in whatever case. */
+export function mentions(rec: Told & { title: string }, text: string): boolean {
   const { asked, steps = [] } = rec;
-  const all = [rec.title, rec.note, asked?.what, asked?.evidence, asked?.done, asked?.verify, ...(asked?.added ?? []), ...steps.map((s) => s.why)];
-  const find = words.trim().toLowerCase();
-  return all.some((text) => text?.toLowerCase().includes(find));
+  const all = [rec.title, rec.words, rec.note, asked?.what, asked?.evidence, asked?.done, asked?.verify, ...(asked?.added ?? []), ...steps.map((s) => s.why)];
+  const find = text.trim().toLowerCase();
+  return all.some((part) => part?.toLowerCase().includes(find));
 }
 
 const saidOf = ({ why, whyMore }: Pick<JobStep, 'why' | 'whyMore'> = {}): Pick<JobStep, 'why' | 'whyMore'> => ({
