@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { describe, expect, it } from 'vitest';
 import { tIterate } from '../core/i18n/iterate.js';
-import { pageRefusal, parseHandIn } from '../core/iterate.js';
+import { pageRefusal, parseHandIn } from '../core/iterate-hand-in.js';
 import { HELP_TOPICS, REVERSE_COMMANDS } from '../ipc/commands.js';
 import type { IpcAction } from '../ipc/protocol.js';
 import { newProgram } from './program.js';

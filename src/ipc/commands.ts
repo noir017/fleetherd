@@ -1269,7 +1269,7 @@ function buildSessions(p: string[], opts: Record<string, unknown>): IpcAction {
 
 /**
  * `iterate …`. Only the shape is checked here: which words there are, whose they are and what the
- * text must hold is core/iterate.ts's to say (parseHandIn, refusalOf), the same for a command and
+ * text must hold is core/iterate-hand-in.ts's to say (parseHandIn, refusalOf), the same for a command and
  * for a block at the end of a reply.
  */
 function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {

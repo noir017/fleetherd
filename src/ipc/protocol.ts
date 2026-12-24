@@ -376,7 +376,7 @@ const IpcActionSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   // An iteration's agent hands in: `words` are the command's (`next`, `verdict pass`), read with the
-  // text by core/iterate.ts parseHandIn, as a block at the end of a reply is.
+  // text by core/iterate-hand-in.ts parseHandIn, as a block at the end of a reply is.
   z
     .object({
       kind: z.literal('iterate-hand-in'),

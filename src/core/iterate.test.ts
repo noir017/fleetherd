@@ -1,13 +1,12 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { tIterate } from './i18n/iterate.js';
+import { endsUnnamed, handInBlock, pageBlock, pageRefusal, parseHandIn, refusalOf, tookText } from './iterate-hand-in.js';
 import {
   cardDue,
   cardText,
   docsOnly,
   foreignCommits,
-  endsUnnamed,
-  handInBlock,
   headerFor,
   ITERATE,
   judgeChecks,
@@ -16,20 +15,15 @@ import {
   landsItself,
   messageFor,
   newIteration,
-  pageBlock,
-  pageRefusal,
-  parseHandIn,
   quotaHold,
   recordText,
   recordsText,
   reduce,
-  refusalOf,
   resolveRole,
   sayText,
   shownPage,
   stepOf,
   titleOf,
-  tookText,
   type Facts,
   type HandIn,
   type IterateEvent,

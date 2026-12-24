@@ -3,31 +3,26 @@ import type { Config } from '../config/schema.js';
 import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
+import { endsUnnamed, handInBlock, pageBlock, parseHandIn, refusalOf, tookText } from '../core/iterate-hand-in.js';
 import {
   cardDue,
   cardText,
   committed,
-  endsUnnamed,
   handedIn,
-  handInBlock,
   headerFor,
   ITERATE,
   landingOf,
   landsItself,
   mainPhase,
   messageFor,
-  pageBlock,
-  parseHandIn,
   placeOf,
   quotaHold,
   reduce,
-  refusalOf,
   resolveRole,
   ROLES,
   sayText,
   shownPage,
   stepOf,
-  tookText,
   type Facts,
   type HandIn,
   type IterateEvent,
