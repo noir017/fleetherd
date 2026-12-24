@@ -1551,6 +1551,11 @@ finished one says where it stands and leads to its result, and the message box s
 reads what is typed there (`IterateStripDeps.input`), since no agent works in it any more. Without a
 `state` a job other than the one under way is taken to wait for the person.
 
+**Its rows name whoever is at work** (`atWorkOf` in `row-render.ts`), drawn as on any other topic: the main
+topic's and that of the job under way have the worker's agent while it is done and the reviewer's while it is
+checked, whose own row is mostly folded away. In every other phase, while it waits or is paused
+(`iterateState`), and on every other row it is the topic's own, as it is where the one at work is not in the list.
+
 **A job that is over (`state: 'over'`) leaves the lists at once** (`tree.ts` `withoutOver`, applied by
 `main.ts` `shownTopics` to the topic list, its counts, its filters and the quick pick), because the
 gateway deletes its topics only once no page follows them. A topic held by a panel, in front or behind

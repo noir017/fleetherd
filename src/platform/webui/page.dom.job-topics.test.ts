@@ -64,6 +64,33 @@ const reading = (h: Harness): string[] => [...h.doc.querySelectorAll('.fake-hist
 const mainPane = (h: Harness): string | null | undefined => h.doc.querySelector('.wb-topic-editor')?.getAttribute('data-topic-id');
 const asked = (h: Harness): string[] => h.calls.map((c) => c.path).filter((p) => p.includes('history/read'));
 
+describe('whose agent the rows of an iteration name', () => {
+  it('goes to the checking agent and back as the job does, the check’s own row folded away', async () => {
+    const h = await start(PLAIN, 'waiting');
+    const step = (tv: number, phase: string, status = 'running') =>
+      h.emit({
+        t: 'topics',
+        tv,
+        topics: [
+          topic(MAIN, 'Iteration · sample-app', { agent: { id: 'cc', harness: 'claude' }, iterate: { id: 'abc123', role: 'main', row: { ...ROW, status, phase, item: { n: 34, title: 'Say why', sentBack: 0, since: 1_000 }, topics: { main: MAIN, worker: NEXT, reviewer: CHECK } } } }),
+          topic(NEXT, 'Job 34: Say why', { parent: MAIN, agent: { id: 'cx', harness: 'codex' }, iterate: { id: 'abc123', role: 'worker', job: 34 } }),
+          topic(CHECK, 'Check of job 34', { parent: NEXT, agent: { id: 'oc', harness: 'opencode' }, iterate: { id: 'abc123', role: 'reviewer', job: 34 } }),
+        ],
+      });
+    const named = (): Array<string | undefined> => [MAIN, NEXT].map((id) => h.doc.querySelector(`#topics [data-topic="${id}"] .topic-hc`)?.textContent ?? undefined);
+    await step(2, 'work');
+    if (!rows(h).includes(NEXT)) await h.click(`#topics [data-fold="${MAIN}"]`);
+    if (rows(h).includes(CHECK)) await h.click(`#topics [data-fold="${NEXT}"]`);
+    expect(rows(h)).toEqual([MAIN, NEXT]);
+    expect(named()).toEqual(['cx', 'cx']);
+    await step(3, 'check');
+    expect(rows(h)).toEqual([MAIN, NEXT]);
+    expect(named()).toEqual(['oc', 'oc']);
+    await step(4, 'merge');
+    expect(named()).toEqual(['cc', 'cx']);
+  });
+});
+
 describe('the topics of a job that is over', () => {
   it('leave the list, the count on the row above and a search at once, while the gateway still has them', async () => {
     const h = await start(PLAIN, 'waiting');
