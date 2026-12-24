@@ -62,7 +62,7 @@ export function escapeHtml(text: string): string {
  * it could not parse would lose part of an answer, which is worse than showing it unstyled.
  */
 export function renderWebMarkdown(src: string): string {
-  return renderBlocks(src.split('\n'));
+  return renderBlocks(src.split('\n'), 0);
 }
 
 /**
@@ -310,24 +310,45 @@ function scheduleDiff(lines: NonNullable<ScheduleCard['body']['diff']>, code: bo
 // costs nothing — the caller always has the full text anyway.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Each taker reports how many lines it consumed, or null when the construct is not there. */
-type Taker = (lines: readonly string[], i: number, out: string[]) => number | null;
+/**
+ * Each taker reports how many lines it consumed, or null when the construct is not there. `depth` is
+ * how many quotes `lines` is inside.
+ */
+type Taker = (lines: readonly string[], i: number, out: string[], depth: number) => number | null;
 
-const TAKERS: readonly Taker[] = [takeBlank, takeFence, takeHeading, takeRule, takeQuote, takeTable, takeList];
+/**
+ * `starts` says whether `take` would claim the line, without rendering anything: it is what ends a
+ * paragraph. Asking `take` there rendered each block twice, so the time doubled with every level of
+ * nested quote.
+ */
+interface Block {
+  starts: (line: string, next: string | undefined, depth: number) => boolean;
+  take: Taker;
+}
 
-function renderBlocks(lines: readonly string[]): string {
+const BLOCKS: readonly Block[] = [
+  { starts: (line) => line.trim() === '', take: takeBlank },
+  { starts: (line) => FENCE_RE.test(line), take: takeFence },
+  { starts: (line) => HEADING_RE.test(line), take: takeHeading },
+  { starts: (line) => RULE_RE.test(line), take: takeRule },
+  { starts: (line, _next, depth) => startsQuote(line, depth), take: takeQuote },
+  { starts: (line, next) => startsTable(line, next), take: takeTable },
+  { starts: (line) => ITEM_RE.test(line), take: takeList },
+];
+
+function renderBlocks(lines: readonly string[], depth: number): string {
   const out: string[] = [];
   let i = 0;
   while (i < lines.length) {
     let consumed: number | null = null;
-    for (const take of TAKERS) {
-      consumed = take(lines, i, out);
+    for (const { take } of BLOCKS) {
+      consumed = take(lines, i, out, depth);
       if (consumed !== null) break;
     }
-    // takeParagraph is the fallback rather than a member of TAKERS: it matches everything,
+    // takeParagraph is the fallback rather than a member of BLOCKS: it matches everything,
     // so having it in the list would only ever be reached last anyway, and keeping it out
     // makes "the list is ordered by specificity" true without an exception at the end.
-    i += consumed ?? takeParagraph(lines, i, out);
+    i += consumed ?? takeParagraph(lines, i, out, depth);
   }
   return out.join('');
 }
@@ -336,7 +357,9 @@ function takeBlank(lines: readonly string[], i: number): number | null {
   return (lines[i] ?? '').trim() === '' ? 1 : null;
 }
 
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})\s*([^`]*)$/;
+// Here, in HEADING_RE and in TABLE_SEP_RE no two neighbouring parts can match the same character:
+// where they could, a line that fails at its end is retried at every split of the run between them.
+const FENCE_RE = /^ {0,3}(`{3,}(?!`)|~{3,}(?!~))([^`]*)$/;
 
 /**
  * A fenced code block, closed by a fence of the same character and at least the same
@@ -416,20 +439,37 @@ function diffLines(body: string): string {
     .join('\n');
 }
 
+const HEADING_RE = /^ {0,3}(#{1,6})\s+(\S.*)?$/;
+
 function takeHeading(lines: readonly string[], i: number, out: string[]): number | null {
-  const m = /^ {0,3}(#{1,6})\s+(.*)$/.exec(lines[i] ?? '');
+  const m = HEADING_RE.exec(lines[i] ?? '');
   if (!m) return null;
   const level = (m[1] ?? '#').length;
-  // Trailing `###` is a closing sequence in CommonMark, not content.
-  const text = (m[2] ?? '').replace(/\s+#+\s*$/, '');
+  // Trailing `###` is a closing sequence in CommonMark, not content. The lookbehind has a run of
+  // spaces tried from its start only, not from every space in it.
+  const text = (m[2] ?? '').replace(/(?<!\s)\s+#+\s*$/, '');
   out.push(`<h${level}>${inline(escapeHtml(text))}</h${level}>`);
   return 1;
 }
 
+const RULE_RE = /^ {0,3}([-*_])\s*(?:\1\s*){2,}$/;
+
 function takeRule(lines: readonly string[], i: number, out: string[]): number | null {
-  if (!/^ {0,3}([-*_])\s*(?:\1\s*){2,}$/.test(lines[i] ?? '')) return null;
+  if (!RULE_RE.test(lines[i] ?? '')) return null;
   out.push('<hr>');
   return 1;
+}
+
+const QUOTE_RE = /^ {0,3}> ?/;
+
+/**
+ * How many quotes are drawn inside one another; a `>` past them is text. Each level is a nested call
+ * of the block parser, and a line of 5 000 `>` overflowed the stack, so the message was never sent.
+ */
+const MAX_QUOTE_DEPTH = 32;
+
+function startsQuote(line: string, depth: number): boolean {
+  return depth < MAX_QUOTE_DEPTH && QUOTE_RE.test(line);
 }
 
 /**
@@ -439,19 +479,23 @@ function takeRule(lines: readonly string[], i: number, out: string[]): number | 
  * inside a quote work without a single line of extra code — and agents quote tool output
  * containing all three.
  */
-function takeQuote(lines: readonly string[], i: number, out: string[]): number | null {
-  if (!/^ {0,3}>/.test(lines[i] ?? '')) return null;
+function takeQuote(lines: readonly string[], i: number, out: string[], depth: number): number | null {
+  if (!startsQuote(lines[i] ?? '', depth)) return null;
   const inner: string[] = [];
   let n = i;
-  while (n < lines.length && /^ {0,3}>/.test(lines[n] ?? '')) {
-    inner.push((lines[n] ?? '').replace(/^ {0,3}> ?/, ''));
+  while (n < lines.length && QUOTE_RE.test(lines[n] ?? '')) {
+    inner.push((lines[n] ?? '').replace(QUOTE_RE, ''));
     n += 1;
   }
-  out.push(`<blockquote>${renderBlocks(inner)}</blockquote>`);
+  out.push(`<blockquote>${renderBlocks(inner, depth + 1)}</blockquote>`);
   return n - i;
 }
 
-const TABLE_SEP_RE = /^ {0,3}\|?(?:\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$/;
+const TABLE_SEP_RE = /^ {0,3}\|?(?:\s*:?-+:?\s*\|)+\s*(?:(?:::?|:?-+:?)\s*)?(?:\|\s*)?$/;
+
+function startsTable(header: string, sep: string | undefined): boolean {
+  return header.includes('|') && sep !== undefined && TABLE_SEP_RE.test(sep);
+}
 
 /**
  * A GFM table — converted only once BOTH its header row and its `|---|` separator have
@@ -460,8 +504,7 @@ const TABLE_SEP_RE = /^ {0,3}\|?(?:\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$/;
  */
 function takeTable(lines: readonly string[], i: number, out: string[]): number | null {
   const header = lines[i] ?? '';
-  const sep = lines[i + 1];
-  if (!header.includes('|') || sep === undefined || !TABLE_SEP_RE.test(sep)) return null;
+  if (!startsTable(header, lines[i + 1])) return null;
   const heads = splitRow(header);
   if (heads.length === 0) return null;
   const rows: string[][] = [];
@@ -698,13 +741,13 @@ function itemOpen(item: Item): string {
  * always deliberate (a list of paths, a stack trace, a wrapped explanation it laid out
  * itself), and the chat converters in this directory preserve them too.
  */
-function takeParagraph(lines: readonly string[], i: number, out: string[]): number {
+function takeParagraph(lines: readonly string[], i: number, out: string[], depth: number): number {
   const body: string[] = [];
   let n = i;
   while (n < lines.length) {
     const line = lines[n] ?? '';
-    // Stop at a blank line or at anything a more specific taker would claim on the next pass.
-    if (line.trim() === '' || TAKERS.some((take) => take(lines, n, []) !== null)) break;
+    // Stop at anything a more specific taker would claim on the next pass, a blank line included.
+    if (BLOCKS.some((block) => block.starts(line, lines[n + 1], depth))) break;
     body.push(line);
     n += 1;
   }
@@ -740,8 +783,8 @@ type Scanner = (s: string, i: number) => Match | null;
 
 // Ordered by precedence. Code first, because a code span suppresses everything inside it —
 // `` `**not bold**` `` has to come out as literal asterisks, and any other order gets that
-// wrong.
-const SCANNERS: readonly Scanner[] = [scanCode, scanLink, scanAutolink, scanEmphasis, scanStrike];
+// wrong. A link has a scanner of its own (linkScanner): no other starts at `[`.
+const SCANNERS: readonly Scanner[] = [scanCode, scanAutolink, scanEmphasis, scanStrike];
 
 /**
  * Where a scanner can start: at one of its delimiter characters, or — scanAutolink — at an
@@ -758,7 +801,12 @@ const SCAN_START_RE = /[`[*_~]|https?:\/\//;
  * every streaming edit, over every paragraph of the message.
  */
 function plainRunEnd(s: string, from: number): number {
-  const at = s.slice(from).search(SCAN_START_RE);
+  return nextMatch(s, SCAN_START_RE, from);
+}
+
+/** Index of the first match of `re` at or after `from`, or `s.length` when there is none. */
+function nextMatch(s: string, re: RegExp, from: number): number {
+  const at = s.slice(from).search(re);
   return at < 0 ? s.length : from + at;
 }
 
@@ -771,15 +819,7 @@ function closingBracket(s: string, i: number): number {
 export function inline(s: string): string {
   let out = '';
   let i = 0;
-  // A link's text runs to the first `]` after its `[`, so unless that `]` is followed by `(` no
-  // link starts at this `[` — nor at any other before that `]`. Remembering where it is keeps a
-  // paragraph of unmatched `[` linear: scanLink finding it again from every `[` took 0.8 s for
-  // 20 000 of them.
-  let close = -1;
-  const linkMayStart = (at: number): boolean => {
-    if (close <= at) close = closingBracket(s, at);
-    return s[close + 1] === '(';
-  };
+  const scanLink = linkScanner(s);
   while (i < s.length) {
     const end = plainRunEnd(s, i);
     if (end > i) {
@@ -788,8 +828,9 @@ export function inline(s: string): string {
       continue;
     }
     let hit: Match | null = null;
-    // scanLink is the only scanner that starts at `[`, so a `[` no link can start at is literal.
-    if (s[i] !== '[' || linkMayStart(i)) {
+    if (s[i] === '[') {
+      hit = scanLink(i);
+    } else {
       for (const scan of SCANNERS) {
         hit = scan(s, i);
         if (hit) break;
@@ -856,18 +897,47 @@ const SAFE_URL_RE = /^(?:https?:\/\/|mailto:)/i;
  */
 const TOPIC_LINK_RE = /^\?t=([0-9a-f]{8})$/;
 
-function scanLink(s: string, i: number): Match | null {
-  if (s[i] !== '[') return null;
-  const m = /^\[([^\]]*)\]\(\s*([^\s)]*)\s*\)/.exec(s.slice(i));
-  if (!m) return null;
-  const url = m[2] ?? '';
-  const label = inline(m[1] ?? '');
+/** What follows a link's text: the URL in its `(…)`, and the index after the `)`. */
+interface LinkTarget {
+  url: string;
+  next: number;
+}
+
+/**
+ * The scanner for the links of `s`, asked about its `[` from left to right.
+ *
+ * It remembers what it looked up last, because many `[` can share it: a link's text runs to the
+ * first `]`, which is the same for every `[` before that one, and the URLs of `[a]([a]([a](` all run
+ * to the same space or `)`. Looking again from each is quadratic: 0.8 s for 20 000 `[`.
+ */
+function linkScanner(s: string): (i: number) => Match | null {
+  let close = -1;
+  let target: LinkTarget | null = null;
+  let urlEnd = -1;
+  let paren = -1;
+  const targetAt = (from: number): LinkTarget | null => {
+    const start = nextMatch(s, /\S/, from);
+    if (urlEnd < start) {
+      urlEnd = nextMatch(s, /[\s)]/, start);
+      paren = nextMatch(s, /\S/, urlEnd);
+    }
+    return s[paren] === ')' ? { url: s.slice(start, urlEnd), next: paren + 1 } : null;
+  };
+  return (i) => {
+    if (close <= i) {
+      close = closingBracket(s, i);
+      target = s[close + 1] === '(' ? targetAt(close + 2) : null;
+    }
+    return target && { html: linkHtml(target.url, inline(s.slice(i + 1, close))), next: target.next };
+  };
+}
+
+function linkHtml(url: string, label: string): string {
   const topic = TOPIC_LINK_RE.exec(url)?.[1];
-  if (topic) return { html: `<a href="?t=${topic}" data-goto="${topic}">${label}</a>`, next: i + m[0].length };
+  if (topic) return `<a href="?t=${topic}" data-goto="${topic}">${label}</a>`;
   // An unsafe or relative href is dropped, not rendered as a dead link: the label is kept so
   // no text is lost, and nothing clickable is produced that this file cannot vouch for.
-  if (!SAFE_URL_RE.test(url)) return { html: label, next: i + m[0].length };
-  return { html: anchor(url, label), next: i + m[0].length };
+  return SAFE_URL_RE.test(url) ? anchor(url, label) : label;
 }
 
 /**
@@ -882,8 +952,9 @@ function scanAutolink(s: string, i: number): Match | null {
   const m = /^https?:\/\/[^\s<>"']+/.exec(s.slice(i));
   if (!m) return null;
   // Trailing punctuation belongs to the sentence, not the URL. `&` is here because escaping
-  // turned `&` into `&amp;`, so a trailing `;` would otherwise be eaten off the entity.
-  const url = (m[0] ?? '').replace(/[.,:!?)\]]+$/, '');
+  // turned `&` into `&amp;`, so a trailing `;` would otherwise be eaten off the entity. The
+  // lookbehind has a run of punctuation tried from its start only, as in takeHeading.
+  const url = (m[0] ?? '').replace(/(?<![.,:!?)\]])[.,:!?)\]]+$/, '');
   if (!url) return null;
   return { html: anchor(url, url), next: i + url.length };
 }

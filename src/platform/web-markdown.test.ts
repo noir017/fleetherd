@@ -754,6 +754,119 @@ describe('inline output is unchanged by the fast paths', () => {
   });
 });
 
+/**
+ * The renderer runs on the gateway's own thread, on every streaming edit: while it works, every topic,
+ * host connection and schedule waits. The lengths here fail in seconds without the fix. Longer ones
+ * would not be stricter: no timeout interrupts a synchronous test, and a quote twice as deep as this
+ * one took days.
+ */
+describe('web-markdown: inputs that took more than linear time', () => {
+  const LINK = 'target="_blank" rel="noopener noreferrer"';
+  const spaces = (n: number): string => ' '.repeat(n);
+  const dotted = `https://e.com/x${'.'.repeat(40_000)}y`;
+
+  const CASES: Array<[string, string, string]> = [
+    ['a table separator with a run of spaces', `|a|\n|-|${spaces(1500)}x`, `<p>|a|<br>|-|${spaces(1500)}x</p>`],
+    ['a fence opener with spaces before a backtick', `\`\`\`${spaces(30_000)}\``, `<p>\`\`<code>${spaces(30_000)}</code></p>`],
+    ['a run of ~ before a backtick', `${'~'.repeat(30_000)}\``, `<p>${'~'.repeat(30_000)}\`</p>`],
+    ['a heading with spaces inside', `# a${spaces(40_000)}b`, `<h1>a${spaces(40_000)}b</h1>`],
+    ['a heading that is spaces, then a carriage return', `# ${spaces(30_000)}b\r`, `<p># ${spaces(30_000)}b\r</p>`],
+    ['a URL with a run of punctuation', dotted, `<p><a href="${dotted}" ${LINK}>${dotted}</a></p>`],
+    ['link openers never closed', '[a]('.repeat(15_000), `<p>${'[a]('.repeat(15_000)}</p>`],
+    ['a link of spaces never closed', `[a](${spaces(40_000)}x`, `<p>[a](${spaces(40_000)}x</p>`],
+    ['many [ before one link never closed', `${'['.repeat(20_000)}a](x${spaces(20_000)}y`, `<p>${'['.repeat(20_000)}a](x${spaces(20_000)}y</p>`],
+  ];
+
+  it.each(CASES)('%s', (_name, src, want) => {
+    const t0 = performance.now();
+    const html = renderWebMarkdown(src);
+    const took = performance.now() - t0;
+    expect(html === want, html.slice(0, 200)).toBe(true);
+    // A few milliseconds now, over a second before: a loaded machine has two orders of magnitude.
+    expect(took).toBeLessThan(1000);
+  });
+
+  it('nested quotes, a line at each level', () => {
+    const levels = Array.from({ length: 21 }, (_, i) => i + 1);
+    const t0 = performance.now();
+    const html = renderWebMarkdown(levels.map((d) => `${'>'.repeat(d)} line ${d}`).join('\n'));
+    const took = performance.now() - t0;
+    expect(html).toBe(levels.map((d) => `<blockquote><p>line ${d}</p>`).join('') + '</blockquote>'.repeat(21));
+    expect(took).toBeLessThan(1000);
+  });
+});
+
+describe('web-markdown: quotes past the deepest level drawn', () => {
+  const quoted = (depth: number, inner: string): string => '<blockquote>'.repeat(depth) + inner + '</blockquote>'.repeat(depth);
+
+  it('draws 32 levels, and reads a `>` past them as text', () => {
+    expect(renderWebMarkdown(`${'>'.repeat(32)} - x`)).toBe(quoted(32, '<ul><li>x</li></ul>'));
+    expect(renderWebMarkdown(`${'>'.repeat(33)} x`)).toBe(quoted(32, '<p>&gt; x</p>'));
+  });
+
+  it('renders a line of thousands of `>`, which overflowed the stack and lost the message', () => {
+    expect(renderWebMarkdown(`${'>'.repeat(5000)}x`)).toBe(quoted(32, `<p>${'&gt;'.repeat(4968)}x</p>`));
+  });
+
+  it('keeps the text of every line, escaped', () => {
+    // Deepest first: the order that took linear time before, so the test is quick on that code too.
+    const depths = Array.from({ length: 200 }, (_, i) => 200 - i);
+    const html = renderWebMarkdown(depths.map((d) => `${'>'.repeat(d)} <img src=${d}>`).join('\n'));
+    expect(depths.filter((d) => !html.includes(`&lt;img src=${d}&gt;`))).toEqual([]);
+    expect(html.match(/<blockquote>/g)?.length).toBe(32);
+    expect(tagNames(html).sort()).toEqual(['blockquote', 'br', 'p']);
+  });
+
+  it('keeps every tag balanced at every truncation across the last level', () => {
+    const src = Array.from({ length: 6 }, (_, i) => `${'>'.repeat(30 + i)} **b${i}**`).join('\n');
+    for (let n = 1; n <= src.length; n += 1) {
+      const html = renderWebMarkdown(src.slice(0, n));
+      expect(balanced(html), `cut at ${n}: ${html}`).toBe(true);
+    }
+  });
+});
+
+/** What ends a paragraph is asked of each block apart from rendering it, so each block is asked here. */
+describe('web-markdown: a paragraph ends where a block starts', () => {
+  it.each(['\nq', '```js\nx', '~~~\nx\n~~~', '## h ##', '* * *', '> q', '| a |\n|---|\n| 1 |', 'a|b\n-|-', '- i', '2) i'])('%j', (block) => {
+    expect(renderWebMarkdown(`p\n${block}`)).toBe(`<p>p</p>${renderWebMarkdown(block)}`);
+  });
+
+  it.each(['```a`b', '~~~ a`b', '#h', '####### h', '**', '| a |\n| b |', '-i', '2)i'])('and not at %j', (line) => {
+    expect(renderWebMarkdown(`p\n${line}`).match(/<p>/g)?.length).toBe(1);
+    expect(renderWebMarkdown(`p\n${line}`)).toMatch(/^<p>p<br>.*<\/p>$/);
+  });
+});
+
+/** Pinned from the patterns before they were made linear: the same rows, headings and links are read. */
+describe('web-markdown: the linear patterns read what the old ones did', () => {
+  it.each(['|-|', '-|', ' | --- | :-: | ', '-|-', ':-|-:', '|-|:', '|-| :: |', '|-| |', '|-|   ', '     -|-\t'])('takes %j for a separator', (sep) => {
+    expect(renderWebMarkdown(`|a|\n${sep}`)).toContain('<table>');
+  });
+
+  it.each(['-', '|', '| |', '|:|-|', '|-| x', '|-|:-:-', '|-|:::', '|-|||', '    |-|', '|- -|'])('does not take %j for one', (sep) => {
+    expect(renderWebMarkdown(`|a|\n${sep}`)).not.toContain('<table>');
+  });
+
+  const LINK = 'target="_blank" rel="noopener noreferrer"';
+  it.each([
+    ['# a # #', '<h1>a #</h1>'],
+    ['# a  ##  ', '<h1>a</h1>'],
+    ['# a#', '<h1>a#</h1>'],
+    ['# a  ', '<h1>a  </h1>'],
+    ['# ###', '<h1>###</h1>'],
+    ['#  ', '<h1></h1>'],
+    ['# a\r', '<p># a\r</p>'],
+    ['[[a]( https://e.com )](https://f.com)', `<p><a href="https://e.com" ${LINK}>[a</a>](<a href="https://f.com" ${LINK}>https://f.com</a>)</p>`],
+    ['[a]([b](https://e.com)', '<p>a</p>'],
+    ['[a](x y) [b](\nhttps://e.com\n)', `<p>[a](x y) <a href="https://e.com" ${LINK}>b</a></p>`],
+    ['[a]( ) [b](  c', '<p>a [b](  c</p>'],
+    ['https://e.com/a.b?!. https://).', `<p><a href="https://e.com/a.b" ${LINK}>https://e.com/a.b</a>?!. <a href="https://" ${LINK}>https://</a>).</p>`],
+  ])('%j', (src, want) => {
+    expect(renderWebMarkdown(src)).toBe(want);
+  });
+});
+
 describe('a thought in a tool bubble', () => {
   const glyph = (g: string): string | undefined => (g === '💭' ? '<svg class="ic ic-bulb"></svg>' : undefined);
 

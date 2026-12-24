@@ -447,6 +447,12 @@ its header and its `|---|` separator have arrived.
 Send and edit must run the identical converter, or the message flickers between two
 renderings between edits.
 
+**Keep `web-markdown.ts` linear.** It runs on the gateway's one thread, so a message that is slow to
+render stops every topic, host and schedule until it is done. What you add there must not render a
+block only to learn whether one starts (`Block.starts` answers that), put two parts that match the
+same character side by side in a pattern, search the same text again from each character of a run,
+or recurse without a limit (`MAX_QUOTE_DEPTH`). Time it on 20 000 characters of its own delimiter.
+
 ## `profile-helpers.ts`
 
 Collapses only **identical** decisions across profiles: outbound id extraction,
