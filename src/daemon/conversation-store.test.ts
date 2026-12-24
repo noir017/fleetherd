@@ -396,6 +396,181 @@ describe('ConversationStore: durability', () => {  it('a missing file starts emp
   });
 });
 
+describe('ConversationStore: a file that cannot be read', () => {
+  const root = process.getuid?.() === 0; // root reads and writes past any mode
+  const TITLE = 'a-name-someone-typed';
+  const two = (): Record<string, unknown> => ({
+    'web#main#a': { agent: 'cc', agentSessions: { cc: 'ses-a' }, title: TITLE },
+    'web#main#b': { agent: 'oc', agentSessions: { oc: 'ses-b' }, cwd: '/srv/app' },
+  });
+  const text = (v: unknown): string => JSON.stringify(v, null, 2) + '\n';
+  const kept = (): string[] => fs.readdirSync(dir).filter((n) => n.startsWith('conversations.json.damaged-'));
+  const mode = (name: string): number => fs.statSync(path.join(dir, name)).mode & 0o777;
+
+  let said: string[];
+  beforeEach(() => {
+    said = [];
+    for (const level of ['log', 'warn', 'error'] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void said.push(args.map(String).join(' ')));
+    }
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.chmodSync(dir, 0o700);
+  });
+
+  const unreadable: Array<[string, string, RegExp]> = [
+    ['cut short', text(two()).slice(0, -40), /not valid JSON/],
+    ['empty', '', /empty/],
+    ['not JSON, starting with what somebody wrote', `${TITLE} {}`, /not valid JSON/],
+    ['null', 'null', /not a JSON object/],
+    ['a list', text([two()]), /not a JSON object/],
+  ];
+  it.each(unreadable)('is kept whole beside a fresh start: %s', (_name, bytes, why) => {
+    fs.writeFileSync(file, bytes, { mode: 0o600 });
+    const s = new ConversationStore(file);
+    expect(s.entries()).toEqual([]);
+
+    const [copy, ...more] = kept();
+    expect(more).toEqual([]);
+    expect(copy).toMatch(/^conversations\.json\.damaged-\d{4}-\d\d-\d\dT[\d-]+Z$/);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(`${file} `);
+    expect(said[0]).toContain(path.join(dir, copy!));
+    expect(said[0]).toMatch(why);
+    expect(said[0]).not.toContain(TITLE.slice(0, 6)); // V8's own message quotes the text it stopped at
+
+    // Neither a start with nothing said in between nor any number of turns touches it or adds another.
+    new ConversationStore(file);
+    for (const id of ['1', '2', '3']) {
+      const next = new ConversationStore(file);
+      next.setAgentSession('web#main#c', 'cc', `ses-${id}`);
+      next.setInFlight('web#main#c', 1);
+    }
+    expect(new ConversationStore(file).agentSession('web#main#c', 'cc')).toBe('ses-3');
+    expect(kept()).toEqual([copy]);
+    expect(fs.readFileSync(path.join(dir, copy!), 'utf8')).toBe(bytes);
+    expect(fs.readdirSync(dir)).toHaveLength(2);
+    expect(said).toHaveLength(1);
+  });
+
+  it.skipIf(root)('is kept whole when it is only out of reach, and still is not readable by others', () => {
+    fs.writeFileSync(file, text(two()));
+    fs.chmodSync(file, 0o000);
+    new ConversationStore(file).bind('web#main#a', 'oc');
+    const [copy] = kept();
+    expect(mode(copy!)).toBe(0);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/EACCES/);
+    fs.chmodSync(path.join(dir, copy!), 0o600);
+    expect(fs.readFileSync(path.join(dir, copy!), 'utf8')).toBe(text(two()));
+  });
+
+  it('loses only the records that are bad, and the good ones are on disk before anything is said', () => {
+    const bytes = text({ ...two(), 'web#main#c': { agentSessions: { cc: 'ses-c' }, title: TITLE }, 'web#main#d': TITLE });
+    fs.writeFileSync(file, bytes, { mode: 0o600 });
+    for (let start = 0; start < 3; start++) {
+      const s = new ConversationStore(file);
+      expect(s.entries().map(([key]) => key)).toEqual(['web#main#a', 'web#main#b']);
+      expect(s.agentSession('web#main#a', 'cc')).toBe('ses-a');
+      expect(s.conversationCwd('web#main#b')).toBe('/srv/app');
+    }
+    const [copy, ...more] = kept();
+    expect(more).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, copy!), 'utf8')).toBe(bytes);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('2 of its 4 records');
+    expect(said[0]).not.toContain(TITLE);
+    expect(said[0]).not.toContain('web#main');
+  });
+
+  it('resumes everything once the copy is repaired and put back', () => {
+    fs.writeFileSync(file, text(two()).slice(0, -40));
+    new ConversationStore(file).setAgentSession('web#main#a', 'cc', 'ses-new');
+    const [copy] = kept();
+    fs.writeFileSync(path.join(dir, copy!), text(two()));
+    fs.renameSync(path.join(dir, copy!), file);
+    const s = new ConversationStore(file);
+    expect(s.agentSession('web#main#a', 'cc')).toBe('ses-a');
+    expect(s.agentSession('web#main#b', 'oc')).toBe('ses-b');
+    expect(fs.readdirSync(dir)).toEqual(['conversations.json']);
+  });
+
+  it('is kept owner-only, whatever its mode was', () => {
+    fs.writeFileSync(file, '{');
+    fs.chmodSync(file, 0o664);
+    new ConversationStore(file);
+    expect(mode(kept()[0]!)).toBe(0o600);
+  });
+
+  it('is kept owner-only when it is another user\'s, whose mode is not ours to change', () => {
+    fs.writeFileSync(file, '{ "cut');
+    fs.chmodSync(file, 0o644);
+    vi.spyOn(fs, 'chmodSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('EPERM: operation not permitted, chmod'), { code: 'EPERM' });
+    });
+    new ConversationStore(file);
+    const [copy, ...more] = kept();
+    expect(more).toEqual([]);
+    expect(mode(copy!)).toBe(0o600);
+    expect(fs.readFileSync(path.join(dir, copy!), 'utf8')).toBe('{ "cut');
+  });
+
+  it.skipIf(root)('is left alone where it cannot be moved, until it can be', () => {
+    fs.writeFileSync(file, '{ "cut', { mode: 0o600 });
+    fs.chmodSync(dir, 0o500);
+    const s = new ConversationStore(file);
+    expect(said.join('\n')).toMatch(/could not read .*conversations\.json \(.*not valid JSON.*\).*left as it is/);
+    s.setAgentSession('web#main#c', 'cc', 'ses-c');
+    expect(s.agentSession('web#main#c', 'cc')).toBe('ses-c');
+    expect(fs.readdirSync(dir)).toEqual(['conversations.json']);
+    expect(fs.readFileSync(file, 'utf8')).toBe('{ "cut');
+
+    fs.chmodSync(dir, 0o700);
+    s.bind('web#main#d', 'oc');
+    expect(fs.readFileSync(path.join(dir, kept()[0]!), 'utf8')).toBe('{ "cut');
+    expect(new ConversationStore(file).agentSession('web#main#c', 'cc')).toBe('ses-c');
+  });
+
+  it('is never written over when only the move fails, and no longer waited for once somebody took it away', () => {
+    fs.writeFileSync(file, '{ "cut', { mode: 0o600 });
+    const real = fs.renameSync;
+    // What a file mounted on its own into a container answers.
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (from === file) throw Object.assign(new Error('EBUSY: resource busy or locked, rename'), { code: 'EBUSY' });
+      real(from, to);
+    });
+    const s = new ConversationStore(file);
+    s.setAgentSession('web#main#c', 'cc', 'ses-c');
+    expect(fs.readFileSync(file, 'utf8')).toBe('{ "cut');
+    expect(fs.readdirSync(dir)).toEqual(['conversations.json']);
+
+    rename.mockRestore();
+    fs.rmSync(file);
+    s.bind('web#main#d', 'oc');
+    expect(new ConversationStore(file).agentSession('web#main#c', 'cc')).toBe('ses-c');
+    expect(kept()).toEqual([]);
+  });
+
+  it('is not what a first start or a good file is: nothing said, nothing written, nothing beside it', () => {
+    new ConversationStore(file);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    for (const good of [text(two()), '{}']) {
+      fs.writeFileSync(file, good);
+      const writes = vi.spyOn(fs, 'writeFileSync');
+      const renames = vi.spyOn(fs, 'renameSync');
+      new ConversationStore(file);
+      expect(writes).not.toHaveBeenCalled();
+      expect(renames).not.toHaveBeenCalled();
+      expect(fs.readFileSync(file, 'utf8')).toBe(good);
+      writes.mockRestore();
+      renames.mockRestore();
+    }
+    expect(fs.readdirSync(dir)).toEqual(['conversations.json']);
+    expect(said).toEqual([]);
+  });
+});
+
 describe('parseLegacyKey', () => {
   it('splits the old <agent>:<platform>:<marker>:<rest> shape', () => {
     expect(parseLegacyKey('cc:telegram:c:5865716608')).toEqual({

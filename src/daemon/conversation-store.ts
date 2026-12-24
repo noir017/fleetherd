@@ -32,8 +32,10 @@ import type { ConversationChoice } from './agent.js';
  * the actual history on its own disk; this file only remembers which of its sessions belongs
  * where, so a daemon restart can reattach instead of starting blank.
  *
- * A missing/corrupt file degrades to empty (bindings lost, not a crash — the agents' own histories
- * are untouched either way).
+ * A missing file is a first start. One that cannot be read, or not all of it, is not a crash either:
+ * what can be read is used, and the original is set aside as `conversations.json.damaged-<time>`
+ * before anything is written, with a line in the log. While it cannot be set aside nothing is written.
+ * The agents' own histories are untouched either way.
  *
  * ── When a change reaches the disk ────────────────────────────────────────────
  * Every write is the whole file: ~175 KB and ~4 ms of blocked event loop for 700 conversations
@@ -50,9 +52,9 @@ import type { ConversationChoice } from './agent.js';
  *    itself in flight, and that write carries it. Every immediate write carries whatever is held.
  *
  * Written atomically (temp file + rename). The old in-place write truncated first, so a kill during
- * it left a partial file — which the constructor reads as corrupt and replaces with nothing, every
- * binding and session id at once. Anything still held is written on the way out (`flush`, and a
- * process 'exit' hook for a stop that ends in `process.exit`).
+ * it left a partial file — which the constructor can only set aside, every binding and session id at
+ * once. Anything still held is written on the way out (`flush`, and a process 'exit' hook for a stop
+ * that ends in `process.exit`).
  */
 
 /** How long a change that can wait (see above) is held for company before it is written alone. */
@@ -149,20 +151,24 @@ export interface ConversationRecord {
 }
 
 export class ConversationStore {
-  private map = new Map<string, ConversationRecord>();
+  private readonly map: Map<string, ConversationRecord>;
+  /** Why the file on disk could not be read, for as long as it is still there: no write may go over it. */
+  private damage: string | undefined;
   /** Armed while a change that can wait is in `map` but not on disk (see "When a change reaches the disk"). */
   private deferred: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly file: string) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Record<string, unknown>;
-      for (const [k, v] of Object.entries(raw)) {
-        const rec = toRecord(v);
-        if (rec) this.map.set(k, rec);
-      }
-    } catch {
-      /* first run or corrupt file: start empty */
-    }
+    const { records, damage } = readRecords(this.file);
+    this.map = records;
+    this.damage = damage;
+    if (damage === undefined) return;
+    // Now, not with the first change: the good records take the original's place, so the next start finds a good file.
+    this.write();
+    if (this.damage === undefined) return;
+    console.error(
+      `[conversations] could not read ${this.file} (${damage}), nor set it aside (the line above says why): it is left as it is, ` +
+        'and no conversation is saved until it can be moved'
+    );
   }
 
   /**
@@ -444,6 +450,7 @@ export class ConversationStore {
    * The whole map to disk, atomically: temp file, then rename over the old one, so a kill at any
    * point leaves either the previous file or this one — never a truncated one that loads as empty.
    * 0600, like schedules.json: titles are taken from what people wrote, and nobody else reads it.
+   * A file that could not be read is moved out of the way in between, or not written over at all.
    */
   private write(): void {
     if (this.deferred !== undefined) {
@@ -455,10 +462,11 @@ export class ConversationStore {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.map), null, 2) + '\n', { mode: 0o600 });
+      if (this.damage !== undefined) this.setAside(this.damage);
       fs.renameSync(tmp, this.file);
     } catch (e) {
       // The map is still whole in memory, and the next change writes all of it again.
-      console.warn('[conversations] failed to persist:', e instanceof Error ? e.message : e);
+      console.warn('[conversations] failed to persist:', message(e));
       try {
         fs.rmSync(tmp, { force: true });
       } catch {
@@ -466,6 +474,79 @@ export class ConversationStore {
       }
     }
   }
+
+  /** Move the file that could not be read out of the way of the write under way. Throws when it stays. */
+  private setAside(damage: string): void {
+    const kept = `${this.file}.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    try {
+      fs.renameSync(this.file, kept);
+    } catch (e) {
+      // Taken away by hand since the start: there is nothing left to protect.
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+      this.damage = undefined;
+      return;
+    }
+    this.damage = undefined;
+    let open = '';
+    try {
+      ownerOnly(kept);
+    } catch (e) {
+      open = ` Others may be able to read it, and its mode could not be changed: ${message(e)}.`;
+    }
+    console.error(
+      `[conversations] could not read ${this.file} (${damage}); kept it as ${kept}.${open} A conversation that could not be read ` +
+        'starts a new agent session with its next message. To get them back, see "If conversations.json cannot be read" in ' +
+        'docs/conversation-history.md'
+    );
+  }
+}
+
+/** The records on disk. `damage` says why some or all of them could not be read, and quotes nothing they hold. */
+function readRecords(file: string): { records: Map<string, ConversationRecord>; damage?: string } {
+  const records = new Map<string, ConversationRecord>();
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { records } : { records, damage: message(e) };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    // Never V8's own message: it quotes the text around the error, which may be a title.
+    return { records, damage: text === '' ? 'it is empty' : 'it is not valid JSON' };
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { records, damage: 'it is not a JSON object' };
+  const rows = Object.entries(raw);
+  for (const [key, value] of rows) {
+    const rec = toRecord(value);
+    if (rec) records.set(key, rec);
+  }
+  const bad = rows.length - records.size;
+  return { records, ...(bad > 0 ? { damage: `${bad} of its ${rows.length} records malformed` } : {}) };
+}
+
+/** At most 0600. Another user's file cannot be chmodded, but one we can read can be replaced by a copy of our own. */
+function ownerOnly(file: string): void {
+  const mode = fs.statSync(file).mode & 0o777;
+  if ((mode & ~0o600) === 0) return;
+  try {
+    fs.chmodSync(file, mode & 0o600);
+  } catch {
+    const copy = `${file}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(copy, fs.readFileSync(file), { mode: 0o600 });
+      fs.renameSync(copy, file);
+    } catch (e) {
+      fs.rmSync(copy, { force: true });
+      throw e;
+    }
+  }
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }
 
 /** Validate one on-disk entry; anything malformed is dropped rather than trusted. */

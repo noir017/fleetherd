@@ -219,3 +219,33 @@ loud. That is the same sensitivity as the harnesses' own session files, which is
 `0600` and why the import and the library live in the gateway's config directory. Deleting
 `history.db` deletes the library; the web UI transcripts are untouched, and a later start
 imports them again (their once-only marks went with the file).
+
+## If `conversations.json` cannot be read
+
+`conversations.json`, beside the library, ties each conversation to its agent: which one answers it,
+which of that agent's sessions it continues, in which directory and with which model. If the gateway
+cannot read it at start — cut short, edited wrong by hand, owned by another user after a run with
+`sudo` — it starts all the same:
+
+- The file is renamed to `conversations.json.damaged-<time>` in the same directory, its content
+  unchanged and closed to other users. The log says which file, why, and the new name. The gateway
+  never touches that copy again.
+- If only some of its records are bad, the log says how many, and every other conversation goes on as
+  before.
+- A conversation whose record was lost starts over with its next message, as a new one would: with the
+  agent your routing picks, in a new session. The old session is still on the agent's own disk.
+- If the file cannot be renamed, because the directory is not writable for instance, it is left as it
+  is and nothing is written over it. The gateway works, but forgets at the next restart what changed
+  since this one. The log says that too.
+
+To get the lost conversations back:
+
+1. Stop the gateway; a running one writes over the file you put back.
+2. Repair the `.damaged-…` file: fix its owner or mode, or complete the JSON. Every record needs its
+   `agent`.
+3. Rename it to `conversations.json` and start the gateway. Its conversations continue their old
+   sessions.
+
+Step 3 replaces what was recorded in the meantime: a conversation opened since then loses its agent and
+session and starts over with its next message. To keep those, copy their records from the current
+`conversations.json` into the repaired file first.
