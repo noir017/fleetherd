@@ -4,45 +4,28 @@ import type { ConversationAddress } from '../core/conversation.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
 import {
-  cardDue,
-  cardText,
-  committed,
   endsUnnamed,
-  handedIn,
   handInBlock,
-  headerFor,
   ITERATE,
-  landingOf,
-  landsItself,
   mainPhase,
-  messageFor,
   pageBlock,
   parseHandIn,
   placeOf,
-  quotaHold,
-  reduce,
   refusalOf,
   resolveRole,
   ROLES,
-  sayText,
-  shownPage,
-  stepOf,
   tookText,
-  type Facts,
   type HandIn,
-  type IterateEvent,
   type IterateItem,
   type Iteration,
-  type MergeResult,
-  type MessageContext,
-  type MessageKind,
   type ResolvedRole,
   type Role,
   type RoleDefault,
-  type Say,
-  type Step,
-  type TurnEndFact,
 } from '../core/iterate.js';
+import { landingOf, quotaHold, stepOf, type Facts, type MessageKind, type Step } from '../core/iterate-due.js';
+import { landsItself } from '../core/iterate-merging.js';
+import { cardDue, cardText, headerFor, messageFor, sayText, shownPage, type MessageContext } from '../core/iterate-messages.js';
+import { committed, handedIn, reduce, type IterateEvent, type MergeResult, type Say, type TurnEndFact } from '../core/iterate-reduce.js';
 import type { IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';

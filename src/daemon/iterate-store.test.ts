@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { newIteration, reduce, type IterateEvent, type Iteration } from '../core/iterate.js';
+import { newIteration, type Iteration } from '../core/iterate.js';
+import { reduce, type IterateEvent } from '../core/iterate-reduce.js';
 import { useTempDirs } from '../test-utils/temp-dir.test-helpers.js';
 import type { TurnUsage } from '../types.js';
 import { IterateStore } from './iterate-store.js';

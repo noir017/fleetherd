@@ -2,44 +2,27 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { tIterate } from './i18n/iterate.js';
 import {
-  cardDue,
-  cardText,
-  docsOnly,
-  foreignCommits,
   endsUnnamed,
   handInBlock,
-  headerFor,
   ITERATE,
-  judgeChecks,
   knownPage,
-  landingOf,
-  landsItself,
-  messageFor,
   newIteration,
   pageBlock,
   pageRefusal,
   parseHandIn,
-  quotaHold,
-  recordText,
-  recordsText,
-  reduce,
   refusalOf,
   resolveRole,
-  sayText,
-  shownPage,
-  stepOf,
-  titleOf,
   tookText,
-  type Facts,
   type HandIn,
-  type IterateEvent,
   type IterateItem,
   type IterateRecord,
   type Iteration,
-  type Merged,
-  type MessageContext,
-  type Say,
 } from './iterate.js';
+import { landingOf, quotaHold, stepOf, type Facts } from './iterate-due.js';
+import { docsOnly, foreignCommits, judgeChecks, landsItself, type Merged } from './iterate-merging.js';
+import { cardDue, cardText, headerFor, messageFor, recordsText, recordText, sayText, shownPage, type MessageContext } from './iterate-messages.js';
+import { reduce, type IterateEvent, type Say } from './iterate-reduce.js';
+import { titleOf } from './iterate-text.js';
 
 const T0 = Date.UTC(2026, 0, 5, 2, 0, 0);
 const MIN = 60_000;

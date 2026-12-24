@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { jobCards } from './iterate-cards.js';
-import { newIteration, reduce, type IterateEvent, type Iteration, type MergeResult } from './iterate.js';
+import { newIteration, type Iteration } from './iterate.js';
+import { reduce, type IterateEvent, type MergeResult } from './iterate-reduce.js';
 
 const MIN = 60_000;
 const DONE = { kind: 'done' } as const;

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { messageFor, newIteration, recordsText, recordText, reduce, type HandIn, type IterateEvent, type IterateRecord, type Iteration, type MergeResult, type MessageContext } from './iterate.js';
+import { newIteration, type HandIn, type IterateRecord, type Iteration } from './iterate.js';
+import { messageFor, recordsText, recordText, type MessageContext } from './iterate-messages.js';
+import { reduce, type IterateEvent, type MergeResult } from './iterate-reduce.js';
 
 const T0 = Date.UTC(2026, 0, 5, 8, 0, 0);
 const MIN = 60_000;

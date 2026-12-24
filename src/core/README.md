@@ -47,7 +47,12 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-tally.ts` | What an iteration, a job or a step comes to: tallies that add up, how long a job took, and the words for both, for the gateway's texts and the page alike |
 | `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, and the tallies as the gateway's text |
 | `token-count.ts` | Adding up tokens |
-| `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, what an agent hands in, every message and rule of the loop |
+| `iterate.ts` | An iteration as data: the state and what is read of it everywhere, and what an agent hands in |
+| `iterate-reduce.ts` | Every event of an iteration and `reduce`, the only writer of its state |
+| `iterate-due.ts` | `stepOf`: the one thing that is due in an iteration, or what it waits for |
+| `iterate-merging.ts` | What of a checked job may land and whether the person is asked: documentation, listed paths, the project's checks, commits that went around the program |
+| `iterate-messages.ts` | Every message the loop sends its agents, its records as text, the results card |
+| `iterate-text.ts` | The small pieces those texts are made of, and how a job gets its name |
 | `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |
 | `named-docs.ts` | Which documents a project's agents are sent to by what their rule files say: by path, name, a list in braces, a pattern or a directory |
 | `schedule-card.ts` | The card a task's change posts: built once as data (`taskCard`), said as chat text (`cardText`) or handed whole to a platform that draws it |
@@ -235,10 +240,12 @@ and the append-only `sca:` action indices (a posted menu's buttons carry them).
 
 ## `iterate.ts`
 
-The iteration loop (daemon README, *Iterations*) without the daemon. `reduce(state, event, now)` returns
-the next state, the records for the log and what to say, and is the only thing that changes a state.
-`stepOf(state, facts, now)` names the one thing that is due, or what is being waited for and until when.
-The facts are the few that are not in the state: who is busy, whether the machine is away, a quota.
+The iteration loop (daemon README, *Iterations*) without the daemon, in `iterate.ts` and the `iterate-*.ts`
+beside it. `reduce(state, event, now)` (`iterate-reduce.ts`) returns the next state, the records for the log and
+what to say, and is the only thing that changes a state. `stepOf(state, facts, now)` (`iterate-due.ts`) names
+the one thing that is due, or what is being waited for and until when. The facts are the few that are not in the
+state: who is busy, whether the machine is away, a quota. The others import from `iterate.ts` and it from none
+of them.
 
 - **What is stored is what should happen, never what is going on.** A message that is owed is
   `turn: { sent: false }` and an effect has no entry of its own, so a restart needs no recovery: the same

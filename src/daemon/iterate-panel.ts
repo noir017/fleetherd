@@ -12,12 +12,12 @@ import {
   ROLES,
   topicIds,
   waitingItems,
-  type IterateEvent,
   type IterateItem,
   type Iteration,
   type Role,
   type RoleChoice,
 } from '../core/iterate.js';
+import type { IterateEvent } from '../core/iterate-reduce.js';
 import { asksPerson } from '../core/permission-levels.js';
 import type {
   FilesPanelExpect,

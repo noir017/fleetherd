@@ -1,7 +1,8 @@
 import type { Config } from '../config/schema.js';
 import { localeOf } from '../core/i18n/index.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
-import { placeOf, ROLES, waitingItems, type IterateRecord, type Iteration, type Step } from '../core/iterate.js';
+import { placeOf, ROLES, waitingItems, type IterateRecord, type Iteration } from '../core/iterate.js';
+import type { Step } from '../core/iterate-due.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IteratePanelRow } from '../platform/workbench.js';

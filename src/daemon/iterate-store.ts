@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { refilled } from '../core/iterate-record.js';
-import { fromFixedTopics, STATE_VERSION, type IterateRecord, type Iteration } from '../core/iterate.js';
+import { STATE_VERSION, type IterateRecord, type Iteration } from '../core/iterate.js';
+import { fromFixedTopics } from '../core/iterate-reduce.js';
 
 /**
  * Iterations on disk: `<configDir>/iterate/<id>.json`, one file each so that a damaged one costs
