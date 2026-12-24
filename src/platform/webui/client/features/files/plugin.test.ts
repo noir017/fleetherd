@@ -715,4 +715,53 @@ describe('features/files plugin', () => {
     events.dispose();
     registry.dispose();
   });
+
+  it('has something unsaved only while the text differs from the file, and asks about it once', async () => {
+    const { registry, events, manager } = makeHarness(TOPIC_WITH_DIR);
+    const path = '/workspace/demo-repo/notes.txt';
+    const daemon = fakeDaemon({
+      [`GET read host=local path=${path}`]: { ok: true, host: 'local', path, rel: 'notes.txt', name: 'notes.txt', kind: 'text', text: 'one', mtimeMs: 1, size: 3, eol: 'lf' },
+      'POST write': { ok: true, mtimeMs: 2, size: 7 },
+    });
+    manager.register(createFilesPlugin({ filesEnabled: true, fetchFn: daemon.fetchFn }), { builtin: true });
+    await manager.activate(FILES_PLUGIN_ID);
+    const editor = registry.getEditor(FILE_EDITOR_KIND)!.component();
+    document.body.appendChild(editor.element);
+    const init = makePanelInitCtx('file:notes');
+    editor.init({ topicId: 'topic-beta', path }, init.ctx);
+    expect(editor.unsaved!()).toBeNull();
+    await settle();
+    expect(editor.unsaved!()).toBeNull();
+
+    const box = editor.element.querySelector<HTMLTextAreaElement>('textarea')!;
+    const type = (text: string): void => {
+      box.value = text;
+      box.dispatchEvent(new Event('input'));
+    };
+    type('one two');
+    expect(editor.unsaved!()).toBe('Discard the unsaved changes to notes.txt?');
+    type('one');
+    expect(editor.unsaved!()).toBeNull();
+
+    // Its own × waits for a dialog that is up, as the tab's does.
+    type('one two');
+    const cross = editor.element.querySelector<HTMLButtonElement>('[data-action-id="close"]')!;
+    cross.click();
+    cross.click();
+    await settle();
+    expect(document.querySelectorAll('.fh-dialog')).toHaveLength(1);
+    document.querySelector<HTMLButtonElement>('[data-dialog-action="cancel"]')!.click();
+    await settle();
+    expect(init.close).not.toHaveBeenCalled();
+    expect(box.value).toBe('one two');
+
+    editor.element.querySelector<HTMLButtonElement>('[data-action-id="save"]')!.click();
+    await settle();
+    expect(daemon.seen).toContain('POST write');
+    expect(editor.unsaved!()).toBeNull();
+    editor.dispose();
+    manager.dispose();
+    events.dispose();
+    registry.dispose();
+  });
 });

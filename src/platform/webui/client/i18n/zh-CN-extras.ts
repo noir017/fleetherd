@@ -691,6 +691,7 @@ export const zhCNExtras = {
   'iterate.mergesInto': '收下的会合进 {branch}。',
   'iterate.settingsWhen': '换 agent 从下一件开始。',
   'iterate.create': '创建',
+  'iterate.discardNew': '放弃新建此迭代吗？',
   'iterate.creating': '正在创建…',
   'iterate.needDir': '还没选项目目录。',
   'iterate.needAgent': '{role}：要选一个和项目在同一台机器上的。',

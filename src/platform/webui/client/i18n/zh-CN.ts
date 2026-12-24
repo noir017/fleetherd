@@ -535,6 +535,8 @@ export const zhCN = {
   // Workbench chrome
   'wb.secondarySide.open': '打开右侧栏',
   'wb.secondarySide.close': '关闭右侧栏',
+  'wb.closeTab.title': '关闭标签',
+  'wb.closeTab.confirm': '放弃并关闭',
   'mobile.more': '更多',
   'mobile.back': '返回',
   'mobile.reviews': '复盘',

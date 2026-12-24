@@ -507,7 +507,8 @@ function createEditorCommandSpecs(
       run: (rawPanelId?: unknown): boolean => {
         const panel = resolveEditorPanel(engine, asNonEmptyString(rawPanelId), getTrackedActive);
         if (!panel) return false;
-        engine.removePanel(panel.id);
+        if (panel.requestClose) panel.requestClose();
+        else engine.removePanel(panel.id);
         return true;
       },
     },

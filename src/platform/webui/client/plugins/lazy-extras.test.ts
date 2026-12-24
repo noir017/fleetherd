@@ -655,3 +655,58 @@ describe('a panel whose code did not download', () => {
     typing.remove();
   });
 });
+
+describe('a lazily loaded editor with something unsaved', () => {
+  it('passes on its question before a close, and has none before the code is there or after the end', async () => {
+    const h = makeHarness();
+    let typed = false;
+    const mod = dummyExtras({
+      createSkillsPlugin: () =>
+        definePlugin({
+          id: 'skills',
+          activate(ctx) {
+            ctx.editors.register({
+              kind: 'skill',
+              title: () => 'skill',
+              component: () => ({
+                element: document.createElement('div'),
+                init() {},
+                unsaved: () => (typed ? 'Discard it?' : null),
+                dispose() {},
+              }),
+            });
+            // A panel that says nothing about it has nothing to ask.
+            ctx.views.register({
+              id: 'skills',
+              title: 'Skills',
+              part: 'sidebar',
+              component: () => ({ element: document.createElement('div'), init() {}, dispose() {} }),
+            });
+          },
+        }),
+    });
+    const loader = createExtrasLoader({ bundleUrl: '/assets/extras.js', importModule: async () => mod, doc: document, warn: vi.fn() });
+    h.manager.register(createLazySkillsPlugin(loader), { builtin: true });
+    await h.manager.activateAll();
+
+    const editor = h.registry.getEditor('skill')!.component();
+    editor.init({ name: 'demo' }, makePanelInitCtx());
+    typed = true;
+    expect(editor.unsaved!()).toBeNull();
+    await vi.waitFor(() => expect(editor.unsaved!()).toBe('Discard it?'));
+    typed = false;
+    expect(editor.unsaved!()).toBeNull();
+
+    const view = h.registry.getView('skills')!.component();
+    view.init(undefined, makePanelInitCtx());
+    expect(view.unsaved!()).toBeNull();
+
+    typed = true;
+    editor.dispose();
+    expect(editor.unsaved!()).toBeNull();
+    view.dispose();
+    h.manager.dispose();
+    h.events.dispose();
+    h.registry.dispose();
+  });
+});

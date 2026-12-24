@@ -476,6 +476,15 @@ describe('layout-commands', () => {
       // No remaining editor panel
       expect(await commands.execute(LAYOUT_COMMAND_IDS.closeActiveEditor)).toBe(false);
     });
+
+    it('leaves the close to a panel that can be asked first', async () => {
+      const { engine, commands } = createHarness();
+      const requestClose = vi.fn();
+      Object.assign(engine.seedPanel('ed-1', 'g1'), { requestClose });
+      expect(await commands.execute(LAYOUT_COMMAND_IDS.closeActiveEditor, 'ed-1')).toBe(true);
+      expect(requestClose).toHaveBeenCalledTimes(1);
+      expect(engine.removedIds).toEqual([]);
+    });
   });
 
   describe('toggleSidebar / toggleSecondary / togglePanel', () => {

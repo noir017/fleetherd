@@ -715,6 +715,10 @@ class SkillEditorPanel implements SkillPanelComponent {
     else this._textarea.focus();
   }
 
+  unsaved(): string | null {
+    return isEditorDirty(this._st) ? tr('files.confirmDiscard', { name: this._st.name }) : null;
+  }
+
   dispose(): void {
     if (this._disposed) return;
     this._disposed = true;

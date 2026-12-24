@@ -533,6 +533,8 @@ export const en = {
   // Workbench chrome
   'wb.secondarySide.open': 'Open right side bar',
   'wb.secondarySide.close': 'Close right side bar',
+  'wb.closeTab.title': 'Close tab',
+  'wb.closeTab.confirm': 'Discard & close',
   'mobile.more': 'More',
   'mobile.back': 'Back',
   'mobile.reviews': 'Reviews',

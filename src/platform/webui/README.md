@@ -2568,6 +2568,20 @@ which reads its machine), `GET /api/instructions/read`, `POST /api/instructions/
 when the feature is off, whether or not a panel was handed over, and the page is told at render
 time (`INSTR_OK`).
 
+## Closing a tab
+
+A panel with something to lose declares it: `PanelComponent.unsaved()` (`client/workbench/contracts.ts`)
+returns the question to ask, naming what would go, or `null` when nothing would. Nothing is also a text
+typed and put back, or a form as it was filled in, so an editor whose dirty flag stays up compares with
+what it read. **A person's close asks**: the tab's ×, the middle button and **Close Active Editor** all
+go through `EditorGroup.requestClose`, which closes at once on `null`, puts up no second dialog while one
+is open, and acts on the tab it asked about wherever that is by the time of the answer. **The program's
+close never does**: `PanelRef.close()` and `DockEngine.removePanel()` are for a topic, file or task that
+is gone, a plugin taken out, a form just saved, and a panel that has asked for itself (the file editor's
+own ×, a form's Cancel). An editor in the extras chunk sits in the page inside `createLazyPanel`'s host,
+which has to pass `unsaved` on as it does `update` and `focus`: without that the editor's unit tests
+pass and the page asks nothing. `test/e2e/webui/unsaved-tabs.spec.ts` opens all five in the page.
+
 ## Security
 
 New trust boundary, so it is spelled out. The port binds every interface by default and what
