@@ -47,6 +47,7 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-tally.ts` | What an iteration, a job or a step comes to: tallies that add up, how long a job took, and the words for both, for the gateway's texts and the page alike |
 | `iterate-usage.ts` | What the agents of an iteration used: one turn against the last of its conversation, and the tallies as the gateway's text |
 | `token-count.ts` | Adding up tokens |
+| `iterate-list.ts` | The list of jobs that are not over: the order they are handed out in, what each waits for, which two change the same place, who may do what to it |
 | `iterate-hand-in.ts` | What an agent hands in, read from its command or a block at the end of its reply, and who may hand in what now |
 | `iterate.ts` | An iteration as data: the state, `reduce` and `stepOf`, every message and rule of the loop |
 | `project-path.ts` | A file or directory of a project as a person writes it, the way git names it; imported by the page too, so it imports nothing |
