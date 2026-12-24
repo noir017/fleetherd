@@ -165,23 +165,33 @@ describe('the small things in a verdict', () => {
   });
 
   it('are none where the check says so in more words, and are where a word like that only begins one', () => {
-    for (const none of ['无明显问题', '没有发现问题。', '暂无', '没发现其他问题', '无异常', 'no issues', 'No obvious problems found.', 'nothing to report', 'none found', 'No other small things']) {
+    for (const none of ['无明显问题', '没有发现问题。', '暂无', '没发现其他问题', '无异常', 'no issues', 'No obvious problems found.', 'nothing to report', 'none found', 'No other small things', '未发现问题', '未见异常', '没有其他问题了', '没了', 'nothing else', 'Nothing else found.']) {
       expect(notes(`Reason: fine\nNotes: ${none}`), none).toEqual([]);
       expect(notes(`Reason: fine\nNotes:\n- ${none}`), none).toEqual([]);
     }
-    for (const note of ['没有错误提示', '无法用键盘关闭', '没有问题编号', 'no error is shown', 'nothing happens on a second click', 'no issues link']) expect(notes(`Notes: ${note}`), note).toEqual([note]);
+    for (const note of ['没有错误提示', '无法用键盘关闭', '没有问题编号', 'no error is shown', 'nothing happens on a second click', 'no issues link', '未保存时没有提示', 'nothing else than the title is shown']) expect(notes(`Notes: ${note}`), note).toEqual([note]);
+  });
+
+  it('end where a paragraph begins that is none: what stays with the rest is not on the list as well', () => {
+    const verdict = (under: string): string => `理由：按钮点不到\n小毛病：${under}\n\n改成什么样算过：390 宽点得到`;
+    expect(notes(verdict('无'))).toEqual([]);
+    expect(notes(verdict('\n- 标签是灰的\n- 页脚有错别字'))).toEqual(['标签是灰的', '页脚有错别字']);
+    for (const under of ['无', '\n- 标签是灰的\n- 页脚有错别字']) expect(withoutNotes(verdict(under))).toBe('理由：按钮点不到\n\n改成什么样算过：390 宽点得到');
+    // Bullets with room between them are one list, and so is what is written as YAML has it.
+    expect(notes('Notes:\n\n- the title is cut\n\n  on a phone\n\n- no hover')).toEqual(['the title is cut on a phone', 'no hover']);
+    expect(notes('Notes: |\n  the title is cut\n\n  no hover')).toEqual(['the title is cut', 'no hover']);
   });
 
   it('are left out for whoever goes by the rest, wherever they stand, and nothing that is not one of them', () => {
     expect(withoutNotes('理由：按钮点不到\n做过：点了 → 没反应 → a.png\n小毛病：\n- 标签是灰的\n  在手机上\n\n- 页脚有错别字')).toBe('理由：按钮点不到\n做过：点了 → 没反应 → a.png');
     expect(withoutNotes('Reason: it jumps\nNotes: the title is cut\nno hover\nDone: opened it')).toBe('Reason: it jumps\nDone: opened it');
     expect(withoutNotes('Reason: it jumps\n\n## Notes\n\n- the title is cut\n- no hover')).toBe('Reason: it jumps');
-    // What stands apart below them may be what has to change: that is rather told twice than lost.
+    // What stands apart below them may be what has to change.
     expect(withoutNotes('Reason: it jumps\nNotes: none\n\nTo pass: keep the list where it is')).toBe('Reason: it jumps\n\nTo pass: keep the list where it is');
     for (const whole of ['It jumps.\n\nMore of it.', 'Notes: the title is cut', '小毛病：\n- 标签是灰的']) expect(withoutNotes(whole)).toBe(whole);
   });
 
-  it('stay in the reason too, which is all the one who mends it is shown', () => {
+  it('stay in the reason too, which goes on record as it was handed in', () => {
     const body = 'Reason: it jumps\nNotes: the title is cut';
     expect(taken(['verdict', 'redo'], body)).toEqual({ kind: 'verdict', verdict: 'redo', reason: body, notes: ['the title is cut'] });
   });

@@ -340,7 +340,7 @@ const en = {
   'check.more':
     '# Two more things\n' +
     '- Start no sub-agents; check all of it yourself.\n' +
-    '- Under "Notes", write one small thing a line: where it is and what it is, so that someone who has not seen this change understands it. Each goes on the list by itself, and whoever picks decides about it. So never send a job back for one, and leave out a missing changelog entry or version number: they are written at release.',
+    '- Under "Notes", write one small thing a line: where it is and what it is, so that someone who has not seen this change understands it. Each goes on the list by itself, and whoever picks decides about it. So never send a job back for one. After redo the agent that fixes it is not shown this part: what it has to change goes under "Reason". Leave out a missing changelog entry or version number: they are written at release.',
   'check.rules': 'In every check (set by the person)',
 
   // ── The list, for `iterate jobs` and in the messages (core/iterate-list-text.ts) ──
@@ -956,7 +956,7 @@ const zhCN: DictOf<typeof en> = {
   'check.more':
     '# 还有两条\n' +
     '- 不开子代理，从头到尾自己验。\n' +
-    '- 「小毛病」一栏，每行写一条：在哪、是什么，没看过这次改动的人也能看懂。它们会自动记进清单，做不做由挑活的来定，所以不要为了它们退回；没写更新日志和版本号的不用记，发版时才写。',
+    '- 「小毛病」一栏，每行写一条：在哪、是什么，没看过这次改动的人也能看懂。它们会自动记进清单，做不做由挑活的来定，所以不要为了它们退回。判 redo 时，去改的人看不到这一栏，必须改的写进「理由」。没写更新日志和版本号的不用记，发版时才写。',
   'check.rules': '每次验收都要做的（人定的）',
 
   'jobs.doing': '正在做',

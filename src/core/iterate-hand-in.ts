@@ -160,7 +160,7 @@ function readJob(text: string): JobText | { missing: string[] } | Wrong {
 
 /** The ways a check says that it came across nothing. Closed at its end: `没有错误提示` is a thing that is missing. */
 const NO_NOTES =
-  /^(?:(?:none|nothing|no)(?: (?:(?:obvious|other|further|more) )?(?:small )?(?:issues?|problems?|notes?|things?))?(?: (?:found|noticed|seen|to (?:note|report|add)))?|n\/a|-|(?:暂时?|都|均)?(?:无|没有?)(?:发现|看到)?(?:什么|任何|明显|其他|别的)?的?(?:小毛病|毛病|问题|异常)?)$/i;
+  /^(?:(?:none|nothing|no)(?: else)?(?: (?:(?:obvious|other|further|more) )?(?:small )?(?:issues?|problems?|notes?|things?))?(?: (?:found|noticed|seen|to (?:note|report|add)))?|n\/a|-|(?:暂时?|都|均)?(?:无|没有?|未(?=[发见]))(?:发现|看到|见)?(?:什么|任何|明显|其他|别的)?的?(?:小毛病|毛病|问题|异常)?了?)$/i;
 const NOTHING = /^(?:none|nothing|no|n\/a|无|没有|-)$/i;
 const UNSURE = /^(?:unknown|unsure|not sure|\?|不确定|不知道|说不准)$/i;
 const bare = (text: string): string => text.trim().replace(/^[“”"'「（(]+|[“”"'」）).。]+$/g, '');
@@ -224,9 +224,34 @@ function pathOf(text: string): string | undefined {
 
 const VERDICT_PARTS = ['reason', 'did', 'notes'] as const satisfies readonly Field[];
 
+/**
+ * The lines under "Notes" in a verdict, and the rest of it. A paragraph below them that is no bullet belongs to the
+ * rest: it may be what has to change.
+ */
+function apart(verdict: string): { under: string[]; rest: string[] } {
+  const seen: Partial<Record<Field, string>> = {};
+  const under: string[] = [];
+  const rest: string[] = [];
+  let into = rest;
+  for (const line of verdict.split('\n')) {
+    const part = fieldStart(line, VERDICT_PARTS, seen);
+    if (part) seen[part.name] = part.rest;
+    if (part?.name === 'notes') {
+      into = under;
+      under.push(part.rest);
+      continue;
+    }
+    const ends = under.some((l) => l.trim()) && under.at(-1)!.trim() === '' && /^\S/.test(line) && !BULLET.test(line);
+    if (into === under && ends) rest.push('');
+    if (part || ends) into = rest;
+    into.push(line);
+  }
+  return { under, rest };
+}
+
 /** What stands under "Notes" in a verdict, one a line; a line under a bullet that has none of its own belongs to it. */
 function notesOf(text: string): string[] {
-  const lines = (fieldsOf(text, VERDICT_PARTS).notes ?? '').split('\n').filter((l) => l.trim());
+  const lines = unfolded(apart(text).under.join('\n')).split('\n').filter((l) => l.trim());
   const bullets = lines.some((l) => BULLET.test(l));
   const out: string[] = [];
   for (const line of lines) {
@@ -239,27 +264,9 @@ function notesOf(text: string): string[] {
 
 /**
  * A verdict for whoever goes by what is wrong: its notes are on the list, where it is decided whether they get
- * done. A paragraph below them that is no bullet stays, since it may be what has to change, and so does all of
- * a verdict that has nothing else.
+ * done. One that has nothing else stays whole.
  */
-export function withoutNotes(text: string): string {
-  const seen: Partial<Record<Field, string>> = {};
-  const rest: string[] = [];
-  let under: { said: boolean; gap: boolean } | undefined;
-  for (const line of text.split('\n')) {
-    const part = fieldStart(line, VERDICT_PARTS, seen);
-    if (part) {
-      seen[part.name] = part.rest;
-      under = part.name === 'notes' ? { said: part.rest !== '', gap: false } : undefined;
-    } else if (under && !line.trim()) under.gap = under.said;
-    else if (under?.gap && /^\S/.test(line) && !BULLET.test(line)) {
-      under = undefined;
-      rest.push('');
-    } else if (under) under = { said: true, gap: false };
-    if (!under) rest.push(line);
-  }
-  return rest.join('\n').trim() || text;
-}
+export const withoutNotes = (text: string): string => apart(text).rest.join('\n').trim() || text;
 
 function askOf(text: string): HandIn | Wrong {
   // The page is last and may hold any heading, so nothing after it is read as a part.
