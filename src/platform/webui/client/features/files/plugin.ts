@@ -1,4 +1,3 @@
-import { addDisposableListener } from '../../base/dom.js';
 import { definePlugin, type PluginContext, type WebuiPlugin } from '../../plugins/api.js';
 import { createFileEditorPanel } from './file-editor.js';
 import { createFilesToolPanel } from './files-tool.js';
@@ -25,16 +24,6 @@ export function createFilesPlugin(deps: FilesPluginDeps = {}): WebuiPlugin {
       ctx.i18n.add('en', FILES_I18N_EN);
       ctx.i18n.add('zh-CN', FILES_I18N_ZH);
       const tabStore = ctx.subscriptions.add(new FileTabStore());
-      const win = deps.doc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
-      if (win) {
-        ctx.subscriptions.add(
-          addDisposableListener(win, 'beforeunload', (ev: BeforeUnloadEvent) => {
-            if (!tabStore.hasDirtyTabs()) return;
-            ev.preventDefault();
-            ev.returnValue = '';
-          }),
-        );
-      }
 
       // Security invariant 9: with files.enabled off there is no view and no button.
       const enabled = (): boolean => isFilesFeatureEnabled(deps);

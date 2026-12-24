@@ -264,6 +264,10 @@ export class DynamicDockEngine implements DockEngine {
     return this._gridView.getGroups();
   }
 
+  hasUnsaved(): boolean {
+    return this.getGroups().some((group) => group.hasUnsaved());
+  }
+
   refreshGroupHeaders(): void {
     for (const group of this.getGroups()) group.refreshHeader();
   }

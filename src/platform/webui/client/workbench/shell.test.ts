@@ -980,3 +980,63 @@ describe('workbench/shell', () => {
     root2.remove();
   });
 });
+
+describe('leaving the page', () => {
+  /** What the browser is told as it is about to reload or close: true when it is to ask first. */
+  const wouldAsk = (): boolean => {
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  };
+
+  function openNotes(solo = false) {
+    const shell = new WorkbenchShell({ root: document.createElement('div'), storage: makeMemoryStorage(), solo, initialWidth: 1440, initialHeight: 900 });
+    const typed = new Set<string>();
+    shell.editors.register({
+      kind: 'note',
+      title: () => 'Note',
+      component: () => {
+        let id = '';
+        return { ...makePanel('note'), init: (_params, ctx) => void (id = ctx.id), unsaved: () => (typed.has(id) ? `Discard ${id}?` : null) };
+      },
+    });
+    shell.editors.register({ kind: 'reader', title: () => 'Reader', component: () => makePanel('reader') });
+    for (const id of ['one', 'two']) shell.editors.open('note', {}, { id });
+    shell.editors.open('reader', {}, { id: 'three' });
+    return { shell, typed };
+  }
+
+  it.each([false, true])('has the browser ask while any tab, in front or behind, holds something unsaved (a window of its own: %s)', (solo) => {
+    const { shell, typed } = openNotes(solo);
+    expect(wouldAsk()).toBe(false);
+
+    typed.add('one');
+    expect(shell.editors.active()?.id).toBe('three');
+    expect(wouldAsk()).toBe(true);
+    shell.dock.getPanel('one')!.focus();
+    expect(wouldAsk()).toBe(true);
+
+    typed.clear();
+    expect(wouldAsk()).toBe(false);
+    shell.dispose();
+  });
+
+  it('counts a tab in another group, one under a maximized group too, and none that is closed', () => {
+    const { shell, typed } = openNotes();
+    shell.dock.movePanel('one', { group: shell.dock.getActiveGroupId()!, direction: 'right' });
+    shell.dock.getPanel('two')!.focus();
+    typed.add('one');
+    expect(shell.dock.getGroups()).toHaveLength(2);
+    expect(wouldAsk()).toBe(true);
+    shell.dock.maximizeGroup(shell.dock.getPanel('two')!.group);
+    expect(wouldAsk()).toBe(true);
+
+    shell.dock.removePanel('one');
+    expect(wouldAsk()).toBe(false);
+
+    typed.add('two');
+    expect(wouldAsk()).toBe(true);
+    shell.dispose();
+    expect(wouldAsk()).toBe(false);
+  });
+});
