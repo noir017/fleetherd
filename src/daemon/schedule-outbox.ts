@@ -25,7 +25,7 @@ export interface Outgoing {
   file?: { path: string; name: string };
   /** Why the person has to look (countsAsFailure): the alert topic this lands in is marked failed with it, and `to` if `own`. */
   failed?: string;
-  /** `to` is a topic the task opened, and no agent's turn there reports this run. */
+  /** `to` is a topic the task opened, or the one its agent was to answer in, and no agent's turn there reports this run. */
   own?: boolean;
 }
 

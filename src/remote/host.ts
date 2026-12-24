@@ -53,6 +53,24 @@ export interface RunOptions {
   stdin?: Uint8Array | string;
 }
 
+/** How long a request puts up with its host being away; without this, for as long as that lasts. */
+export interface Patience {
+  /** For a connection to go out on. */
+  connectMs: number;
+  /** For its answer, counted from when it went out, outages included. */
+  answerMs: number;
+}
+
+/** A request ran out of `Patience`. Not `sent`, the host never hears of it; `sent`, it may have carried it out. */
+export class HostAwayError extends Error {
+  constructor(
+    readonly host: string,
+    readonly sent: boolean
+  ) {
+    super(sent ? `host "${host}" gave no answer in time` : `host "${host}" is offline`);
+  }
+}
+
 export interface RunResult {
   code: number | null;
   signal?: string;
@@ -290,12 +308,13 @@ export class RemoteHost extends EventEmitter {
   /**
    * One operation on the host. `timeoutMs` bounds the whole wait — including an outage — for
    * callers with a person waiting on a menu; the operation is cancelled on the host if it ran out.
+   * `patience` bounds the wait before it goes out and the one after apart, and rejects with HostAwayError.
    */
   async rpc(
     op: string,
     fields: Omit<FrameHeader, 't' | 'op' | 'rid'> = {},
     body?: Uint8Array,
-    opts: { timeoutMs?: number; signal?: AbortSignal; onSent?: (rid: string) => void } = {}
+    opts: { timeoutMs?: number; signal?: AbortSignal; onSent?: (rid: string) => void; patience?: Patience } = {}
   ): Promise<{ res: Record<string, unknown>; body: Buffer }> {
     if (!this.conn.welcome) await this.conn.ready();
     this.seq += 1;
@@ -304,24 +323,42 @@ export class RemoteHost extends EventEmitter {
     const settled = new Promise<{ res: Record<string, unknown>; body: Buffer }>((resolve, reject) => {
       this.rpcs.set(rid, { resolve, reject, sent: false });
     });
+    const { patience } = opts;
+    let away = patience && setTimeout(() => this.cancelRpc(rid, new HostAwayError(this.id, false)), patience.connectMs);
     this.whenUp(() => {
       const p = this.rpcs.get(rid);
       if (!p) return; // timed out or cancelled while it waited
       p.sent = true;
+      clearTimeout(away);
+      away = patience && setTimeout(() => this.cancelRpc(rid, new HostAwayError(this.id, true)), patience.answerMs);
       this.conn.send({ ...fields, t: 'rpc', op, rid }, body);
       opts.onSent?.(rid);
     });
     const timer =
       opts.timeoutMs !== undefined
-        ? setTimeout(() => this.cancelRpc(rid, `${op} on host "${this.id}" took longer than ${opts.timeoutMs}ms`), opts.timeoutMs)
+        ? setTimeout(() => this.cancelRpc(rid, new Error(`${op} on host "${this.id}" took longer than ${opts.timeoutMs}ms`)), opts.timeoutMs)
         : undefined;
     return this.awaitRpc(rid, settled, opts.signal, `${op} on host "${this.id}" was cancelled`).finally(() => {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
+      clearTimeout(away);
     });
   }
 
+  /**
+   * Whether the host answers within `ms` (without one: in the end), the wait for a lost connection
+   * included. A round trip, because a connection whose host has just gone still reads as up. A host
+   * never reached rejects at once with its reason, like any first request.
+   */
+  async answers(ms: number | undefined, signal?: AbortSignal): Promise<boolean> {
+    if (!this.conn.welcome) await this.conn.ready();
+    return this.rpc('stat', { path: '/' }, undefined, { ...(ms !== undefined ? { timeoutMs: ms } : {}), ...(signal ? { signal } : {}) }).then(
+      () => true,
+      () => this.isUp // refused by the host, or lost with a daemon that restarted: it is there
+    );
+  }
+
   private async awaitRpc<T>(rid: string, settled: Promise<T>, signal: AbortSignal | undefined, why: string): Promise<T> {
-    const onAbort = (): void => this.cancelRpc(rid, why);
+    const onAbort = (): void => this.cancelRpc(rid, new Error(why));
     if (signal?.aborted) onAbort();
     else signal?.addEventListener('abort', onAbort, { once: true });
     try {
@@ -331,13 +368,13 @@ export class RemoteHost extends EventEmitter {
     }
   }
 
-  private cancelRpc(rid: string, why: string): void {
+  private cancelRpc(rid: string, why: Error): void {
     const p = this.rpcs.get(rid);
     if (!p) return;
     this.rpcs.delete(rid);
     this.conn.release();
     if (p.sent) this.conn.send({ t: 'rpc-cancel', rid });
-    p.reject(new Error(why));
+    p.reject(why);
   }
 
   async stat(path: string, timeoutMs?: number): Promise<{ exists: boolean; dir?: boolean; size?: number; mtimeMs?: number; mode?: number }> {
@@ -525,7 +562,7 @@ export class RemoteHost extends EventEmitter {
    * `onSent` is told the request's id once it is on the link: from then on a restart can leave it
    * running for the next process (handOver `keep.run`), which claims its answer with takeBackRun.
    */
-  async run(o: RunOptions, signal?: AbortSignal, onSent?: (rid: string) => void): Promise<RunResult> {
+  async run(o: RunOptions, signal?: AbortSignal, onSent?: (rid: string) => void, patience?: Patience): Promise<RunResult> {
     // A non-empty body IS the child's stdin (remote/ops.go opRun); no header field says so, so an
     // empty stdin and no stdin are the same thing — which is what every caller but the reviewer
     // means anyway.
@@ -535,20 +572,24 @@ export class RemoteHost extends EventEmitter {
         'run',
         { argv: o.argv, bash: o.bash, cwd: o.cwd, env: definedOnly(o.env), unset: o.unset, timeoutMs: o.timeoutMs, merge: o.merge, max: o.max },
         stdin,
-        { signal, ...(onSent ? { onSent } : {}) }
+        { signal, ...(onSent ? { onSent } : {}), ...(patience ? { patience } : {}) }
       )
     );
   }
 
   /**
    * The answer to a `run` the previous gateway process handed over (HostHandover.runs); once. It
-   * rejects if the host's daemon was replaced meanwhile, which took the command down with it.
+   * rejects if the host's daemon was replaced meanwhile, which took the command down with it, and
+   * with HostAwayError once `answerMs` is over.
    */
-  takeBackRun(rid: string, signal?: AbortSignal): Promise<RunResult> | undefined {
+  takeBackRun(rid: string, signal?: AbortSignal, answerMs?: number): Promise<RunResult> | undefined {
     const settled = this.handedOverRuns.get(rid);
     if (!settled) return undefined;
     this.handedOverRuns.delete(rid);
-    return this.awaitRpc(rid, settled, signal, `run on host "${this.id}" was cancelled`).then(runResultOf);
+    const away = answerMs === undefined ? undefined : setTimeout(() => this.cancelRpc(rid, new HostAwayError(this.id, true)), answerMs);
+    return this.awaitRpc(rid, settled, signal, `run on host "${this.id}" was cancelled`)
+      .finally(() => clearTimeout(away))
+      .then(runResultOf);
   }
 
   /**
@@ -780,7 +821,7 @@ export class RemoteHost extends EventEmitter {
     for (const child of left) child.kill('SIGTERM');
     const runs = [...this.handedOverRuns.keys()];
     this.handedOverRuns.clear();
-    for (const rid of runs) this.cancelRpc(rid, `run on host "${this.id}" was not taken back`);
+    for (const rid of runs) this.cancelRpc(rid, new Error(`run on host "${this.id}" was not taken back`));
     return { processes: left.length, runs: runs.length };
   }
 

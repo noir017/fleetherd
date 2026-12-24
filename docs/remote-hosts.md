@@ -272,8 +272,11 @@ went to sleep is the usual case. While it is:
   agents on a new topic (they stay dimmed but can still be chosen), and a line above the composer
   of a topic on it, saying since when.
 - The `/agent` menu says `offline` after its name, on every platform.
+- A scheduled run that needs it waits up to 10 minutes and then fails
+  ([scheduled tasks](scheduled-tasks.md#when-the-host-is-offline)). A message you send to an agent on it
+  waits for as long as the machine is gone.
 
-Both go at the next check after it answers again. A machine is marked only when every agent placed
+The marks go at the next check after it answers again. A machine is marked only when every agent placed
 there (`group`, else `host`) runs on a host that is down.
 
 ## Versions

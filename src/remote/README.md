@@ -24,7 +24,9 @@ reach them.
 - **Down is not dead.** Everything is queued while a connection is down and delivered on the next
   one; processes keep running on the host. Only `reset` (the host's daemon came back without our
   state) fails what was in flight. Code that waits on a host while a person waits on it (a menu, a
-  status read) passes a timeout instead of assuming the link is up.
+  status read) passes a timeout instead of assuming the link is up. A scheduled command passes
+  `Patience`, which bounds the wait to go out and the wait for the answer apart (`HostAwayError.sent`
+  says which ran out), and `answers()` asks whether the host is there at all.
 - **A reset fails only what the old daemon was given.** The frames of something already running
   (stdin, a signal, a cancel) queue in the link; a NEW process or request waits in `RemoteHost`
   for a connection instead (`whenUp`), so the one that sets off a reconnect to a restarted daemon —
@@ -67,4 +69,5 @@ the new one), the operations, the shim bridge, a new epoch stopping the old agen
 version retiring the old daemon and its directory, and a handover: a process and its half line,
 a native-tools session, what was not kept, and a daemon replaced in between. The fixture they share
 with the daemon's handover test is `local-host.test-helpers.ts`. Skipped where there is no Go toolchain (CI has
-one).
+one). `fake-host.test-helpers.ts` is a host inside the test, for outages of hours on a fake clock
+(`daemon/schedule-offline.test.ts`); it speaks the protocol and runs nothing.
