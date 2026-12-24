@@ -551,6 +551,15 @@ interface Client {
   send: Sink;
 }
 
+/**
+ * One event as the backlog keeps it. A message goes by its id alone: every edit makes a new body, so
+ * a copy per event held hundreds of outdated ones for as long as the topic was in memory.
+ */
+interface BacklogEntry {
+  seq: number;
+  ev: Exclude<WebEvent, { t: 'msg' }> | { t: 'msg'; id: string };
+}
+
 /** One topic's live state. Created on demand for any topic the store knows. */
 interface Room {
   stored: Map<string, Stored>;
@@ -565,7 +574,7 @@ interface Room {
    */
   typingSince: number | null;
   seq: number;
-  backlog: Array<{ seq: number; ev: WebEvent }>;
+  backlog: BacklogEntry[];
   /** Message ids whose edits are waiting to go out, in the order they were first held. */
   queue: string[];
   timer: NodeJS.Timeout | null;
@@ -2292,7 +2301,7 @@ export class WebRoom {
       const room = this.roomOf(topicId);
       const lastId = this.bestLastEventId(topicId, lastEventIds);
       const missed = this.replayFrom(room, topicId, lastId);
-      const replay = missed && mergeReplay(missed);
+      const replay = missed && mergeReplay(withBodies(room, missed));
       return { topicId, room, replay };
     });
     const anyFullSync = plans.some((p) => !p.replay);
@@ -2361,11 +2370,7 @@ export class WebRoom {
   }
 
   /** Events after `lastEventId`, or undefined when a full sync is the only honest answer. */
-  private replayFrom(
-    room: Room,
-    topicId: string,
-    lastEventId: string | undefined
-  ): Array<{ seq: number; ev: WebEvent }> | undefined {
+  private replayFrom(room: Room, topicId: string, lastEventId: string | undefined): BacklogEntry[] | undefined {
     if (!lastEventId) return undefined;
     const [topic, run, seq, ...more] = lastEventId.split('.');
     // Another topic's numbering, another process's, or an id from before ids named their process:
@@ -2444,8 +2449,8 @@ export class WebRoom {
     for (const { ev } of missed) {
       if ((ev as { t: string }).t === 'rewound') return undefined;
       if (ev.t === 'msg') {
-        touched.add(ev.msg.id);
-        gone.delete(ev.msg.id);
+        touched.add(ev.id);
+        gone.delete(ev.id);
       } else if (ev.t === 'del') {
         touched.delete(ev.id);
         gone.add(ev.id);
@@ -2583,7 +2588,7 @@ export class WebRoom {
   private emit(topicId: string, ev: WebEvent): void {
     const room = this.roomOf(topicId);
     room.seq += 1;
-    room.backlog.push({ seq: room.seq, ev });
+    room.backlog.push({ seq: room.seq, ev: ev.t === 'msg' ? { t: 'msg', id: ev.msg.id } : ev });
     if (room.backlog.length > MAX_BACKLOG) room.backlog.shift();
     let data: string | undefined;
     let muxData: string | undefined;
@@ -3762,19 +3767,37 @@ export function isControlMenu(msg: WebMessage): boolean {
 }
 
 /**
+ * Backlog entries as events to send: each message as the room holds it now, and none for one the
+ * room no longer has. Whatever takes a message out of the room is followed by an event of its own,
+ * so the last entry is never one of those left out and the replay still ends on the room's number.
+ */
+function withBodies(room: Room, entries: readonly BacklogEntry[]): Array<{ seq: number; ev: WebEvent }> {
+  const out: Array<{ seq: number; ev: WebEvent }> = [];
+  for (const { seq, ev } of entries) {
+    if (ev.t !== 'msg') {
+      out.push({ seq, ev });
+      continue;
+    }
+    const rec = room.stored.get(ev.id);
+    if (rec) out.push({ seq, ev: { t: 'msg', msg: rec.msg } });
+  }
+  return out;
+}
+
+/**
  * Fold a replay down to one event per message, at the place the message first appeared.
  *
- * A message being streamed is re-emitted whole on every flush, so a topic that was being
- * answered when the stream dropped keeps up to `MAX_BACKLOG` copies of the same growing body.
- * Replaying them all is what the page would then paint: the same bubble rewritten over and over
- * on a link that just proved it is weak. What it needs is the final body once.
+ * A message being streamed is re-emitted on every flush, so a topic that was being answered when
+ * the stream dropped has up to `MAX_BACKLOG` entries for the same message, each filled in with the
+ * body the room holds now (`withBodies`). Replaying them all would send that body once per flush,
+ * on a link that just proved it is weak. What the page needs is that body once.
  *
  * The rules, and why each one:
  * - Only `msg` events are folded, by `msg.id`; everything else (a deletion, a reaction, typing)
  *   is an event in its own right and keeps its place and order.
  * - The survivor stays where the message FIRST appeared, because a later non-message event may
  *   describe it (`del`, a reaction) and moving it below that event would apply it out of order.
- * - It carries its LAST content, which is what the room holds now.
+ * - It carries the content of its LAST entry, which is what the room holds now.
  * - The last event sent carries the newest number in the replay. The page takes its resume point
  *   from the SSE id of the last event it received, and a folded message is no longer at the end:
  *   without this, resuming right after a replay would ask for events the page already has, or

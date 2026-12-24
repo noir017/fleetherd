@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { RETRY_PREFIX } from '../../core/turn-retry.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -92,6 +94,13 @@ function attached(over?: Partial<WebuiInstance>): {
     held = applyList(held, ev);
   });
   return { room, topic, seen, off, list: () => held };
+}
+
+/** A full collection, a turn later: what the job that called this touched is no longer held by it. */
+async function collectGarbage(): Promise<void> {
+  await new Promise((done) => setImmediate(done));
+  v8.setFlagsFromString('--expose-gc');
+  (vm.runInNewContext('gc') as () => void)();
 }
 
 const kinds = (seen: Seen[]): string[] => seen.map((s) => s.ev.t);
@@ -934,11 +943,103 @@ describe('WebRoom: resuming a dropped stream', () => {
     const resumed: Seen[] = [];
     room.subscribe(topic, (id, ev) => resumed.push({ id, ev }), lastId);
     const replay = resumed.filter((s) => s.id);
-    // The folded message stays where it first appeared and the deletion follows it, so applying
-    // the replay in order ends where the room is: the message gone.
-    expect(replay.map((s) => s.ev.t)).toEqual(['msg', 'del']);
-    expect(replay[0]?.ev).toMatchObject({ msg: { id: doomed.id, html: '<p>v3</p>' } });
-    expect(replay[1]?.ev).toMatchObject({ t: 'del', id: doomed.id });
+    // The room no longer has a body to send for it, so the deletion is all there is to replay, and
+    // applying it ends where the room is: the message gone.
+    expect(replay.map((s) => s.ev)).toEqual([{ t: 'del', id: doomed.id }]);
+  });
+
+  it('lets go of every body an edit replaced, however many edits the backlog still counts', async () => {
+    const store = new TopicStore(path.join(dir, 'bodies.json'));
+    const room = new WebRoom(instance(), store);
+    const topic = store.current().id;
+    const sent: Array<WeakRef<WebMessage>> = [];
+    room.subscribe(topic, (_id, ev) => {
+      if (ev.t === 'msg') sent.push(new WeakRef(ev.msg));
+    });
+    const msg = room.post(topic, { own: false, html: '<p>v0</p>' }, 'v0').id;
+    // An edit that carries buttons is sent at once, so each of these is an event of its own.
+    for (let i = 1; i <= 50; i += 1) room.revise(topic, msg, `v${i}`, []);
+    expect(sent).toHaveLength(51);
+
+    await collectGarbage();
+    const held = sent.map((ref) => ref.deref()?.html).filter((html) => html !== undefined);
+    expect(held).toEqual(['<p>v50</p>']);
+  });
+
+  it('replays a missed message as the room holds it now, with its reactions and buttons', () => {
+    vi.useFakeTimers();
+    const { room, topic, off } = attached();
+    const lastId = room.snapshot(topic)!.last;
+    off();
+    const msg = room.post(topic, { own: false, html: '<p>v0</p>' }, 'v0');
+    room.revise(topic, msg.id, 'v1', [{ id: 'go', label: 'Go' }]);
+    room.react(topic, msg.id, '✅', true);
+    room.revise(topic, msg.id, 'v2'); // held: no event of its own yet
+
+    const resumed: Seen[] = [];
+    room.subscribe(topic, (id, ev) => resumed.push({ id, ev }), lastId);
+    const replay = resumed.filter((s) => s.id);
+    expect(replay.map((s) => s.ev.t)).toEqual(['msg', 'react']);
+    expect(replay[0]?.ev).toEqual({ t: 'msg', msg: room.snapshot(topic)!.messages[0] });
+    expect(replay[0]?.ev).toMatchObject({ msg: { html: '<p>v2</p>', buttons: [{ id: 'go' }], reactions: ['✅'] } });
+  });
+
+  it('replays no body for a message posted and deleted while the client was away', () => {
+    const { room, topic, off } = attached();
+    const lastId = room.snapshot(topic)!.last;
+    off();
+    const kept = room.post(topic, { own: false, html: '<p>kept</p>' }, 'kept');
+    const doomed = room.post(topic, { own: false, html: '<p>doomed</p>' }, 'doomed');
+    room.remove(topic, doomed.id);
+
+    const resumed: Seen[] = [];
+    const drop = room.subscribe(topic, (id, ev) => resumed.push({ id, ev }), lastId);
+    const replay = resumed.filter((s) => s.id);
+    expect(replay.map((s) => (s.ev.t === 'msg' ? ['msg', s.ev.msg.id] : [s.ev.t, (s.ev as { id: string }).id]))).toEqual([
+      ['msg', kept.id],
+      ['del', doomed.id],
+    ]);
+    // Ends on the room's own position, so dropping and resuming again goes on from here.
+    expect(replay.at(-1)?.id).toBe(room.snapshot(topic)!.last);
+    drop();
+    const next = room.post(topic, { own: false, html: '<p>next</p>' }, 'next');
+    const again: Seen[] = [];
+    room.subscribe(topic, (id, ev) => again.push({ id, ev }), replay.at(-1)?.id);
+    expect(again.filter((s) => s.id).map((s) => s.ev)).toEqual([{ t: 'msg', msg: next }]);
+  });
+
+  it('replays no body for an edited message that has since aged out of the topic', () => {
+    const { room, topic, off } = attached();
+    off();
+    const oldest = room.post(topic, { own: false, html: '' }, '');
+    for (let i = 1; i < 1000; i += 1) room.post(topic, { own: false, html: '' }, '');
+    const lastId = room.snapshot(topic)!.last;
+    room.revise(topic, oldest.id, 'edited', []);
+    const newest = room.post(topic, { own: false, html: '<p>newest</p>' }, 'newest');
+
+    const resumed: Seen[] = [];
+    room.subscribe(topic, (id, ev) => resumed.push({ id, ev }), lastId);
+    expect(resumed.filter((s) => s.id)).toEqual([{ id: room.snapshot(topic)!.last, ev: { t: 'msg', msg: newest } }]);
+  });
+
+  it('replays no body for messages a rewind took back while the client was away', () => {
+    const { room, topic, off } = attached();
+    const lastId = room.snapshot(topic)!.last;
+    off();
+    const kept = room.post(topic, { own: false, html: '<p>kept</p>' }, 'kept');
+    const ask = room.post(topic, { own: true, html: '<p>ask</p>' }, 'ask');
+    room.markRewindTurn(topic, ask.id, 1);
+    room.post(topic, { own: false, html: '<p>answer</p>' }, 'answer');
+    expect(room.rewindTopic(topic, 1, 'ask')).toBe(true);
+
+    for (const ids of [[topic], [topic, room.createTopic('other').id]]) {
+      const resumed: Seen[] = [];
+      room.subscribeMany(ids, (id, ev) => resumed.push({ id, ev }), [lastId]);
+      const replay = resumed.filter((s) => s.id.startsWith(`${topic}.`));
+      expect(replay.map((s) => s.ev.t)).toEqual(['msg', 'rewound']);
+      expect(replay[0]?.ev).toMatchObject({ msg: { id: kept.id } });
+      expect(replay.at(-1)?.id).toBe(room.snapshot(topic)!.last);
+    }
   });
 
   it('resumes with nothing to replay when the client is already at the room’s position', () => {
