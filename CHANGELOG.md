@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.110.1] - 2026-12-24
+
 ### Fixed
 
 - **A short message can no longer freeze the gateway while the web UI draws it.** Deeply nested quotes, a
