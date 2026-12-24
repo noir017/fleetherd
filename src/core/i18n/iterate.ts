@@ -133,20 +133,12 @@ const en = {
   'worker.evidence': 'Evidence',
   'worker.done': 'Right when',
   'worker.added': 'Added by the person while it was being done (as much a part of it; where the two differ, this counts)',
-  'worker.how':
-    '{rules}The working directory is a copy of the project of your own, on branch {branch}, started from the latest {main}.\n' +
-    '- Do this one job and nothing beside it.\n' +
-    '- Run it and look at it yourself before you hand it in.\n' +
-    '- Commit with git and leave nothing uncommitted. The commit is how you hand in; there is no remote and nothing to push.\n' +
-    '- Before you hand in, stop the servers and close the browsers you started. If a port is taken, use another one; do not end a process you did not start.\n' +
-    '- If the evidence does not hold, or this should not be done, commit nothing and say why in your reply.',
   'worker.rules': 'Read the project\'s rules first: {files}.\n',
   'worker.redo': 'The check did not pass. What has to change:\n\n{note}\n\nFix it on the same branch and commit.',
   'worker.conflict':
     '{main} has moved on and your change collides with it in: {note}.\nThe new {main} is in this copy, as branch {main}. Merge it into your branch, resolve the conflicts so that both changes keep working, run it, and commit.',
   'worker.broken':
     'Your change passed its check, but on top of the latest {main} the project\'s own checks fail. They passed before it:\n\n{note}\n\nThe latest {main} is in this copy, as branch {main}. Merge it into your branch, fix this, and commit.',
-  'worker.commit': 'There is no new commit. If the job is done, commit it. If it should not or cannot be done, commit nothing and say why in your reply.',
   'worker.dirty': 'The commit is there, but this is still uncommitted:\n{note}\nCommit what belongs to the job and remove the rest.',
   'worker.broke': 'Your last turn broke off ({note}). Go on from where you were, and commit when it is done.',
 
@@ -348,7 +340,7 @@ const en = {
   'check.more':
     '# Two more things\n' +
     '- Start no sub-agents; check all of it yourself.\n' +
-    '- Under "Notes", write one small thing a line: where it is and what it is, so that someone who has not seen this change understands it. Each goes on the list by itself, and whoever picks decides about it. So never send a job back for one.',
+    '- Under "Notes", write one small thing a line: where it is and what it is, so that someone who has not seen this change understands it. Each goes on the list by itself, and whoever picks decides about it. So never send a job back for one. After redo the agent that fixes it is not shown this part: what it has to change goes under "Reason". Leave out a missing changelog entry or version number: they are written at release.',
   'check.rules': 'In every check (set by the person)',
 
   // ── The list, for `iterate jobs` and in the messages (core/iterate-list-text.ts) ──
@@ -370,6 +362,7 @@ const en = {
   'jobs.who.routine': 'a routine',
   'jobs.who.schedule': 'a scheduled task',
   'jobs.who.check': 'a check',
+  'jobs.foundIn': 'found while job #{n} was checked: {title}',
   'jobs.touches': 'changes {files}',
   'jobs.changed': 'changed {files}',
   'jobs.more': '{files} and {n} more',
@@ -400,7 +393,7 @@ const en = {
   'refuse.notHere': 'this conversation is not one of an iteration\'s agents; to look at one, add its id: `fleetherd iterate list` shows the iterations',
   'refuse.role.next': 'only the iteration\'s main agent hands in next, ask or none',
   'refuse.role.verdict': 'only the agent checking the job hands in a verdict',
-  'refuse.role.worker': 'the job is handed in by committing it with git; there is nothing to run',
+  'refuse.role.worker': 'the job is handed in by committing it with git. If nothing needs changing, hand that in with `fleetherd iterate unneeded`; no other command here is for you',
   'refuse.draft': 'the iteration has not started; hand in the direction with `fleetherd iterate ask`, the whole page after `direction:`',
   'refuse.role.page': 'the status page is written by the iteration\'s main agent',
   'refuse.role.reader': 'the status page and the records are not shown to the agent doing the job: what only its check goes by may be on them. All it needs is in the message it was sent',
@@ -586,7 +579,9 @@ const en = {
   'err.stale': 'this has changed since you opened it',
   'err.notWaiting': 'job #{n} is not waiting for you any more',
   'err.status': 'that cannot be done now',
-  'err.notYet': 'this cannot be used yet',
+  'err.entry.gone': 'job #{n} is not on the list any more',
+  'err.entry.doing': 'job #{n} is being done already',
+  'err.entry.waiting': 'job #{n} is done already',
   'err.reason': 'say why: the main agent goes by it',
 
   // ── A job's card in the main topic, and the answer in the topic of one that is finished ──
@@ -761,20 +756,12 @@ const zhCN: DictOf<typeof en> = {
   'worker.evidence': '证据',
   'worker.done': '做成什么样算对',
   'worker.added': '做的时候人又说了（同样是要求；和上面不一致时以它为准）',
-  'worker.how':
-    '{rules}工作目录是项目的一份副本，归你用，在分支 {branch} 上，从最新的 {main} 开始。\n' +
-    '- 只做这一件，不顺手改别的。\n' +
-    '- 自己先跑过、看过再交。\n' +
-    '- 用 git 提交，不留没提交的改动。提交就是交活；这里没有远端，不用推送。\n' +
-    '- 交活前关掉自己启动的服务和浏览器。端口被占就换一个，不要去结束不是自己启动的进程。\n' +
-    '- 证据对不上，或者这件不该做，就不要提交，在回复里说明原因。',
   'worker.rules': '先读项目的规矩：{files}。\n',
   'worker.redo': '验收没过，要改的是：\n\n{note}\n\n在同一个分支上改好，提交。',
   'worker.conflict':
     '{main} 上有了新的改动，和你的撞在：{note}。\n新的 {main} 已经在这份副本里，就是分支 {main}。把它合进你的分支，解开冲突，让两边的改动都还管用，跑一遍，提交。',
   'worker.broken':
     '你的改动验收过了，但放到最新的 {main} 上，项目自己的检查没过，而改之前是过的：\n\n{note}\n\n最新的 {main} 已经在这份副本里，就是分支 {main}。把它合进你的分支，改好，提交。',
-  'worker.commit': '没有看到新的提交。做完了就提交；不该做或做不了，就不要提交，在回复里说明原因。',
   'worker.dirty': '提交看到了，但还有这些没提交：\n{note}\n属于这件活的提交上去，其余的删掉。',
   'worker.broke': '你上一轮断了（{note}）。接着做，做完提交。',
 
@@ -969,7 +956,7 @@ const zhCN: DictOf<typeof en> = {
   'check.more':
     '# 还有两条\n' +
     '- 不开子代理，从头到尾自己验。\n' +
-    '- 「小毛病」一栏，每行写一条：在哪、是什么，没看过这次改动的人也能看懂。它们会自动记进清单，做不做由挑活的来定，所以不要为了它们退回。',
+    '- 「小毛病」一栏，每行写一条：在哪、是什么，没看过这次改动的人也能看懂。它们会自动记进清单，做不做由挑活的来定，所以不要为了它们退回。判 redo 时，去改的人看不到这一栏，必须改的写进「理由」。没写更新日志和版本号的不用记，发版时才写。',
   'check.rules': '每次验收都要做的（人定的）',
 
   'jobs.doing': '正在做',
@@ -990,6 +977,7 @@ const zhCN: DictOf<typeof en> = {
   'jobs.who.routine': '例行',
   'jobs.who.schedule': '定时任务送来的',
   'jobs.who.check': '验收时发现的',
+  'jobs.foundIn': '验收第 {n} 件「{title}」时发现的',
   'jobs.touches': '会改 {files}',
   'jobs.changed': '改了 {files}',
   'jobs.more': '{files} 等，另有 {n} 个',
@@ -1019,7 +1007,7 @@ const zhCN: DictOf<typeof en> = {
   'refuse.notHere': '这个会话不属于任何迭代；要看哪一个就带上它的 id，`fleetherd iterate list` 列出所有迭代',
   'refuse.role.next': 'next、ask、none 只由迭代的主 agent 交',
   'refuse.role.verdict': '判定只由验收的 agent 交',
-  'refuse.role.worker': '用 git 提交就是交活，不用跑别的命令',
+  'refuse.role.worker': '用 git 提交就是交活；不用改的，用 `fleetherd iterate unneeded` 交上来，写明原因。别的命令都用不着你跑',
   'refuse.draft': '迭代还没开始；用 `fleetherd iterate ask` 交方向页，整页写在 `direction:` 后面',
   'refuse.role.page': '现状页由主 agent 写',
   'refuse.role.reader': '现状页和记录不给干活的 agent 看：上面可能写着只给验收看的东西。干活要用的都在发给它的消息里',
@@ -1197,7 +1185,9 @@ const zhCN: DictOf<typeof en> = {
   'err.stale': '你打开之后这里已经改过了',
   'err.notWaiting': '第 {n} 件已经不在等你了',
   'err.status': '现在不能这样做',
-  'err.notYet': '还不能用',
+  'err.entry.gone': '第 {n} 件已经不在清单里了',
+  'err.entry.doing': '第 {n} 件已经开始做了',
+  'err.entry.waiting': '第 {n} 件已经做好了',
   'err.reason': '写一下原因：主 agent 要照着它来',
 
   'job.head': '**第 {n} 件 {title}**',

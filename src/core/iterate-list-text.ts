@@ -125,6 +125,9 @@ function shelfText(e: ListedEntry, t: Say): string {
   return t(`jobs.shelf.${e.shelf}`, { why: oneLine(e.note ?? '', QUOTED_CHARS) });
 }
 
+/** A small thing that the check of a job came across, as the words of its entry: they have to do without that check. */
+export const foundIn = (note: string, { n, title }: Pick<EntryBase, 'n' | 'title'>, locale: Locale): string => `${note}\n${tIterate(locale, 'jobs.foundIn', { n, title })}`;
+
 /** `iterate jobs`. */
 export function jobsText(entries: readonly ListedEntry[], o: ListOptions): string {
   const t = sayer(o);

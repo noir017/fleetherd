@@ -54,8 +54,10 @@ conversation, not part of its name — see [`daemon/README.md`](../daemon/README
 | `iterate-merging.ts` | What of a checked job may land and whether the person is asked: documentation, listed paths, the project's checks, commits that went around the program |
 | `iterate-messages.ts` | Every message the loop sends its agents, its records as text, the results card |
 | `iterate-list.ts` | The list of jobs that are not over: the order they are handed out in, what each waits for, which two change the same place, who may do what to it |
+| `iterate-entries.ts` | What `reduce` does to that list: one more, one written out, crossed off or moved, and the small things of a check |
+| `iterate-work.ts` | What the worker and the checker are told of a job |
 | `iterate-list-text.ts` | That list in words, for `iterate jobs` and for the messages |
-| `iterate-pick.ts` | What the agents are sent once there is a list: the one that picks, a chat that was cleared, the worker, the checker |
+| `iterate-pick.ts` | What the main agent is sent once there is a list: the one that picks, and a chat that was cleared |
 | `iterate-hand-in.ts` | What an agent hands in, read from its command or a block at the end of its reply, and who may hand in what now |
 | `iterate-older.ts` | The state as versions 1 and 2 have it, and `fromOlder`, which makes it into this one's |
 | `iterate-text.ts` | The small pieces those texts are made of, and how a job gets its name |
@@ -264,8 +266,19 @@ of them.
   off the merge beside it. So far the three take turns.
 - **Every job that is not over is in `entries`, in the order the person sees them**; one that is over is in the log
   alone. `state` says how far it is, and what waits for the person has `shelf` for how it stands. An entry keeps its
-  number whatever becomes of it. `candidate`, `rough` and `queued` are kept and read back, and so far nothing makes
-  one or does anything with one.
+  number whatever becomes of it. What the person adds is `rough` and what a check came across is a `candidate`; so far
+  nothing writes one out, and nothing hands out one that is `queued`. An entry has no `steps`, and with them no card,
+  until it is begun.
+- **A move is counted from what the person sees, and leaves the list like that** (`iterate-entries.ts` `asSeen`,
+  `moveEntry`). The page is sent the same order. What is begun stands behind everything that is not: `inOrder` keeps
+  one that was moved behind all it stands behind, so a finished job in front of it would hold it back. A person's own
+  words are on record as what was asked where a rough one is crossed off, and the reason goes to whoever picks (`words`).
+- **What a check names under "Notes" is put on the list as it is handed in** (`addNotes`), whatever the verdict and
+  whatever becomes of the job. Its words say which job it was found with, in the gateway's language, so the service
+  writes them (`foundIn`). Where a job is sent back, its worker and its next check are told the rest of the verdict
+  (`withoutNotes`), or it would be done twice; its record has all of it. A paragraph below the notes is one or the
+  other, never both. The same line is not added twice, and only the latest 50 are kept (`Reduced.dropped`, which
+  goes to the log).
 - **A job under way holds a line** (`lines`, one at most so far): its phase, the turn that is owed for it, how often
   that failed and when it is tried again. What stays with the job when it is off the line is in its entry. The same
   fields beside `lines` are the main agent's own turns (drafting, picking, being told, its page), and are empty while
@@ -358,10 +371,11 @@ of them.
   written again under its key. A job without `picked` is from before anything was counted.
 - **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its
   wording is a change of behaviour: run those again first. What the checker is told beside it goes after the
-  whole message (`iterate-pick.ts` `checkMessage`).
+  whole message (`iterate-work.ts` `checkMessage`): to start no sub-agents, what the notes are for, and what the person
+  wants of every check. `iterate-messages.test.ts` holds the tried part to its hash.
 - **What is sent is held word for word** (`iterate-messages.test.ts`: a hash for each message, in both
-  languages). The texts for the list of jobs stand beside today's under keys of their own (`pick.*`, `chat.*`,
-  `work.*`, `check.*`) and are sent by nobody yet. A change that is meant to alter a message changes its hash.
+  languages). The texts for the one that picks and for a chat that was cleared stand beside today's under keys of their
+  own (`pick.*`, `chat.*`) and are sent by nobody yet. A change that is meant to alter a message changes its hash.
 - **What the picking agent is shown has an end** (`iterate-list-text.ts` `ALL_WORDS_CHARS`): the person's words
   first, and of what does not fit the beginning and the command that prints the rest.
 - **The order of the list is worked out, not stored** (`iterate-list.ts` `inOrder`), from whose an entry is, when

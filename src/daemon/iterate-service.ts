@@ -22,8 +22,10 @@ import {
   type Role,
   type RoleDefault,
 } from '../core/iterate.js';
+import { CANDIDATES } from '../core/iterate-entries.js';
 import { landingOf, quotaHold, stepOf, type Facts, type MessageKind, type Step } from '../core/iterate-due.js';
 import { endsUnnamed, handInBlock, notYetText, pageBlock, parseHandIn, refusalOf, takenNow, tookText } from '../core/iterate-hand-in.js';
+import { foundIn } from '../core/iterate-list-text.js';
 import { landsItself } from '../core/iterate-merging.js';
 import { cardDue, cardText, headerFor, messageFor, sayText, shownPage, type MessageContext } from '../core/iterate-messages.js';
 import { committed, handedIn, reduce, type IterateEvent, type MergeResult, type Say, type TurnEndFact } from '../core/iterate-reduce.js';
@@ -333,6 +335,7 @@ export class IterateService {
     if (!before) return undefined;
     const r = reduce(before, ev, this.deps.clock.now());
     this.deps.store.save(r.it, r.records);
+    for (const e of r.dropped) console.log(`[iterate] ${id}: #${e.n} "${e.title}" is off the list: more than ${CANDIDATES} small things from checks are on it, and this was the oldest`);
     const running = this.aborts.get(id);
     if (running?.gen !== undefined && !owedAt(r.it, running.gen)) running.ctl.abort();
     if (phaseOf(before) === 'check' && phaseOf(r.it) !== 'check') this.tidy(id, 'reviewer');
@@ -715,7 +718,8 @@ export class IterateService {
     const refused = refusalOf(now, role, hand, { evidence: proof.files.length, evidenceDir, locale });
     if (refused) return { refused };
     if (!takenNow(hand)) return { refused: notYetText(hand, locale) };
-    return { it: this.dispatch(it.id, { type: 'handIn', hand, evidence: proof.files }) ?? now, left: proof.left };
+    const told = hand.kind === 'verdict' && item ? { ...hand, notes: hand.notes.map((note) => foundIn(note, item, locale)) } : hand;
+    return { it: this.dispatch(it.id, { type: 'handIn', hand: told, evidence: proof.files }) ?? now, left: proof.left };
   }
 
   private evidenceAt(id: string): string {

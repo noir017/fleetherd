@@ -4,7 +4,7 @@ import type { EntryState } from '../core/iterate-list.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
 import { jobOf, lineOf, phaseOf, placeOf, ROLES, waitingItems, type IterateRecord, type Iteration } from '../core/iterate.js';
 import type { Step } from '../core/iterate-due.js';
-import { formatDay } from '../core/schedule.js';
+import { formatDay, zonedToEpoch } from '../core/schedule.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IteratePanelRow } from '../platform/workbench.js';
@@ -61,8 +61,10 @@ function linesOf(it: Iteration, { main: _main, ...topics }: IteratePanelRow['top
 }
 
 function doneToday({ deps }: IterateSource, it: Iteration): number {
-  const today = formatDay(deps.clock.now(), deps.tz);
-  return deps.store.records(it.id).filter((r) => (r.outcome === 'landed' || r.outcome === 'waiting') && formatDay(r.at, deps.tz) === today).length;
+  const [y = 0, m = 0, day = 0] = formatDay(deps.clock.now(), deps.tz).split('-').map(Number);
+  // Asked again with every change, of records that go into the thousands: one number to hold each against.
+  const midnight = zonedToEpoch(y, m, day, 0, 0, 0, deps.tz);
+  return deps.store.records(it.id).filter((r) => r.at >= midnight && (r.outcome === 'landed' || r.outcome === 'waiting')).length;
 }
 
 function listRow(source: IterateSource, it: Iteration): IterateRow {

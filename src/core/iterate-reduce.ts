@@ -37,7 +37,8 @@ import {
   type RoleChoice,
   type ShelfState,
 } from './iterate.js';
-import { briefOf, clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
+import { addEntry, addNotes, crossEntry, log, moveEntry, type Draft as ListDraft } from './iterate-entries.js';
+import { clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
 import { joined, oneLine, titleOf } from './iterate-text.js';
 import { addUp, meterTurn, NO_TURNS, type JobSpent, type Tally } from './iterate-usage.js';
 import { failureLine, replyLine } from './topic-stage.js';
@@ -82,6 +83,11 @@ export type IterateEvent =
   | { type: 'direction'; text: string }
   /** The answer to a suggested direction; any other question is put aside. */
   | { type: 'dismiss'; ask: number; agree: boolean }
+  /** One more on the list, in their words. */
+  | { type: 'add'; text: string }
+  /** To right before another; `null` for the end. */
+  | { type: 'move'; n: number; before: number | null }
+  | { type: 'cross'; n: number; reason?: string }
   | { type: 'settings'; name?: string; settings?: Partial<IterateSettings>; roles?: Partial<Record<Role, RoleChoice>> }
   /** `over`: said in the topic of a job that nobody works on any more. */
   | { type: 'said'; role: Role; text: string; over?: { n?: number } }
@@ -148,20 +154,20 @@ export interface Reduced {
   /** For the log, before the state is saved: the same key written twice is one record. One that was in the state is short, and has to be `refilled`. */
   records: IterateRecord[];
   say: Say[];
+  /** What went off the list for want of room, for the gateway's log. */
+  dropped: IterateEntry[];
 }
 
-interface Draft extends Reduced {
-  now: number;
-}
+interface Draft extends Reduced, ListDraft {}
 
 type Handlers = { [K in IterateEvent['type']]: (d: Draft, ev: Extract<IterateEvent, { type: K }>) => void };
 
 export function reduce(it: Iteration, ev: IterateEvent, now: number): Reduced {
-  const d: Draft = { it: structuredClone(it), records: [], say: [], now };
+  const d: Draft = { it: structuredClone(it), records: [], say: [], dropped: [], now };
   (ON[ev.type] as (d: Draft, ev: IterateEvent) => void)(d, ev);
   settle(d);
   d.it.updatedAt = now;
-  return { it: d.it, records: d.records, say: d.say };
+  return { it: d.it, records: d.records, say: d.say, dropped: d.dropped };
 }
 
 const ON: Handlers = {
@@ -230,6 +236,11 @@ const ON: Handlers = {
     if (ask.direction === undefined) return;
     if (ev.agree) setDirection(d, ask.direction, 'main');
     said(d, { at: d.now, text: '', about: { kind: ev.agree ? 'agreed' : 'declined' } });
+  },
+  add: (d, ev) => void addEntry(d, { source: 'person', words: ev.text }),
+  move: (d, ev) => void moveEntry(d, ev.n, ev.before === null ? 'last' : { before: ev.before }),
+  cross: (d, ev) => {
+    if (crossEntry(d, ev.n, ev.reason) && ev.reason) said(d, { at: d.now, text: ev.reason, about: { kind: 'item', n: ev.n } });
   },
   settings: (d, ev) => {
     if (ev.name) d.it.name = ev.name;
@@ -526,6 +537,7 @@ function takeHandIn(d: Draft, hand: TakenHandIn, evidence: EvidenceFile[]): void
       const item = jobOf(it);
       if (!item?.commit) return;
       item.verdict = { commit: item.commit, verdict: hand.verdict, reason: hand.reason, evidence, at: now };
+      addNotes(d, hand.notes ?? []);
       return;
     }
     default: {
@@ -1147,9 +1159,4 @@ function record(d: Draft, item: IterateItem, outcome: Outcome, note?: string, la
     ...(topics.worker || topics.reviewer ? { topics } : {}),
     ...spentOn(item),
   });
-}
-
-function log(d: Draft, rec: IterateRecord): void {
-  d.records = [...d.records.filter((r) => r.key !== rec.key), rec];
-  d.it.recent = [...d.it.recent.filter((r) => r.key !== rec.key), briefOf(rec)].slice(-ITERATE.records);
 }

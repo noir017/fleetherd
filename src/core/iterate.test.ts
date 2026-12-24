@@ -1502,6 +1502,10 @@ describe('the texts', () => {
     expect(titleOf(`修掉「改书时把评分弄丢」的问题。src/store.js 的 updateBook 只保留${'几个字段'.repeat(12)}。`)).toBe('修掉「改书时把评分弄丢」的问题');
     expect(titleOf(`Keep the rating in store.js when a book is changed. ${'More of it. '.repeat(8)}`)).toBe('Keep the rating in store.js when a book is changed');
     expect(titleOf('Fix a.js. Then b.js')).toBe('Fix a.js. Then b.js');
+    // Begun with a block of code, it is called by what is said about that, or else by the code: never by the block's language.
+    expect(titleOf('```js\nsave(book)\n```\nloses the rating')).toBe('loses the rating');
+    expect(titleOf('~~~\nsave(book)\n~~~')).toBe('save(book)');
+    expect(titleOf('```js save(book)```')).toBe('js save(book)');
   });
 
   it('list the whole log newest first', () => {

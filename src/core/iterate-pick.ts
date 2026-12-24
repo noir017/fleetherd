@@ -1,16 +1,16 @@
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
-import { ITERATE, type IterateAsk, type IterateRecord, type IterateWord, type JobText } from './iterate.js';
+import { ITERATE, type IterateAsk, type IterateRecord, type IterateWord } from './iterate.js';
 import { JUDGEMENT_CHARS } from './iterate-hand-in.js';
 import { STOCK } from './iterate-list.js';
 import { listSections, type ListedEntry, type ListOptions } from './iterate-list-text.js';
-import { added, recordLine, wordLines } from './iterate-messages.js';
+import { recordLine, wordLines } from './iterate-messages.js';
 import { joined, oneLine, section } from './iterate-text.js';
 
 /**
  * What the agents of an iteration are sent once it keeps a list of jobs: the one that picks, in a
- * conversation of its own each time; the main one, before the person's first words in a chat that was
- * cleared; the worker and the checker. Nobody sends these yet, iterate.ts `messageFor` still says it all.
+ * conversation of its own each time, and the main one, before the person's first words in a chat that was
+ * cleared. Nobody sends these yet, iterate-messages.ts `messageFor` still says it to the main agent.
  */
 
 /** Titles of what is not to be done, the latest; all of them are among the records. */
@@ -118,26 +118,4 @@ export function chatMessage(c: PickContext, o: { dir: string; says: string }): s
     section(t('chat.howTitle'), t('chat.how')),
   ]);
   return `${openedIn(o.dir, before, c.locale)}\n\n---\n\n${t('chat.now')}\n\n${o.says}`;
-}
-
-/** The job as its worker gets it. `files` are the project's own rules, `rules` what the person wants of every job. */
-export function workMessage(o: { job: JobText; added?: readonly string[]; files: readonly string[]; rules?: string; itemBranch: string; branch: string; locale: Locale }): string {
-  const t = sayer(o);
-  return joined([
-    section(t('worker.what'), o.job.what),
-    section(t('worker.evidence'), o.job.evidence),
-    section(t('worker.done'), o.job.done),
-    added(o.added, t, 1),
-    o.rules?.trim() ? section(t('work.rules'), o.rules) : '',
-    t('work.how', { branch: o.itemBranch, rules: o.files.length ? t('worker.rules', { files: o.files.join(', ') }) : '' }),
-  ]);
-}
-
-/** To a worker whose turn ended without a commit. */
-export const workNudge = (locale: Locale): string => tIterate(locale, 'work.commit');
-
-/** What the checker is told today and, after it, what is new: `reviewer.body` was tried out and stays as it is. */
-export function checkMessage(today: string, o: { rules?: string; locale: Locale }): string {
-  const t = sayer({ ...o, branch: '' });
-  return joined([today, t('check.more'), o.rules?.trim() ? section(t('check.rules'), o.rules) : '']);
 }

@@ -1531,7 +1531,8 @@ on screen, else by the row at the top. Words typed about a job that has moved on
 are given back in the notice, never dropped. What was a tab of its own is still asked for by its name, in a saved
 layout or by a page from before: `types.ts` `placeOf` knows where that is now.
 
-**A move says what goes before what, never the whole order**, so two windows can sort at once. It is done here at
+**A move says what goes before what, never the whole order**, so two windows can sort at once. The entries come in the
+order they are to be shown in (`core/iterate-entries.ts` `asSeen`), and are not sorted here. It is done here at
 once and sent after the one before it; until the daemon's own order has it, it is laid over that
 (`IterateList._next`). A row is dragged by its grip, with pointer events and not the browser's own drag, whose
 picture of the row would go with the first redraw. The list stands still as it was when the row was taken, news or

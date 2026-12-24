@@ -15,12 +15,15 @@ All notable changes to this project are documented here. The format is based on
   half dragged stays as it is while the iteration goes on, and two windows can work on the list at once. **Direction** has
   what was the status page below it, as **A few judgements**, with room for 1,500 characters. Links and layouts from
   before open the right place.
+- **An iteration's worker first makes sure the problem is still there**, and may have sub-agents of its own change
+  code: three at a time, no two in one file, and only the worker commits. The reviewer starts none and does all of the
+  check itself. What the reviewer goes by in judging a job is word for word what it was.
 - **An iteration's rows in the topic list say which agent is at work.** Every other topic has its agent in front of the
   second line; an iteration's had only the job and its step, so nobody could see who was on it, least of all on a phone.
   Now the iteration's row and the job's have the agent that does the job, and the one that checks it while that goes on.
   While none is at work, during a merge, a wait or a pause, each row has its own.
 - **An iteration's state is kept in another shape, and an older gateway does not read it.** That is the ground for
-  a list of jobs you can add to and put in order; nothing you see or an agent is told is different yet. Each
+  a list of jobs you can add to and put in order. Each
   iteration is taken over as the gateway starts, wherever it is: drafting, in the middle of a job, waiting for you,
   paused or ended. The file as it was is kept beside the new one in `iterate/` in the gateway's configuration
   directory, as `<id>.json.v2` (`.v1` for one from 3.114.0 or before). A gateway that is rolled back leaves the new
@@ -30,7 +33,13 @@ All notable changes to this project are documented here. The format is based on
 ### Added
 
 - **The record of a job has the files it changed**, for as long as the record is kept: open one that is done to see them.
-- **What every job has to keep to, and what every check has to do**, are two boxes in an iteration's settings.
+- **What every job has to keep to, and what every check has to do**, are two boxes in an iteration's settings. The
+  first is given to the worker with every job and the second to the reviewer with every check, word for word, also when a
+  job comes back and a new conversation begins, so nobody has to write it into each job.
+- **Small things a check comes across are kept.** They were a line at the end of a verdict, and gone with the job.
+  Each is a **candidate** on the iteration's list now, with the job it was found with, for you to cross off or for a later
+  pick to take up. The worker is not told of them when a job is sent back. The same one is not listed twice, and the
+  latest 50 are kept.
 - **Settings saved in two windows do not go over each other.** The second to save is told that they were changed, and
   either takes them as they are or changes only what it had changed.
 
