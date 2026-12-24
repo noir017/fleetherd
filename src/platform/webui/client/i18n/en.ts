@@ -426,6 +426,7 @@ export const en = {
   'iter.wait.trouble': 'Something went wrong, goes on at {time}',
   'iter.wait.fruitless': 'The last jobs came to nothing, picks again at {time}',
   'iter.wait.entry': 'What is lined up waits for jobs you have not taken',
+  'iter.wait.entryRest': 'Picks again at {time}; the queue waits for you',
   'iter.open': 'Open this iteration',
   'iter.pause': 'Pause',
   'iter.resume': 'Go on',

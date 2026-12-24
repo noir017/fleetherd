@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addEntry } from './iterate-entries.js';
-import { stepsOf, type Facts, type Steps } from './iterate-due.js';
+import { stepOf, stepsOf, type Facts, type Steps } from './iterate-due.js';
 import { repeats } from './iterate-picking.js';
 import { reduce, type IterateEvent } from './iterate-reduce.js';
 import type { EntrySource } from './iterate-list.js';
@@ -162,6 +162,21 @@ describe('which job is done next', () => {
     l.begins(2).send({ type: 'skip' });
     expect(l.steps().line).toEqual({ do: 'wait', why: 'entry' });
     expect(l.send({ type: 'refuse', n: 1, reason: 'no' }).steps().line).toEqual({ do: 'begin', n: 3 });
+  });
+
+  it('waits for the person alone, or also until others are looked for, which they can have at once', () => {
+    const held = (...hands: TakenHandIn[]): Loop => {
+      const l = new Loop().picks(next('a', ['src/a.ts']), next('b', ['src/a.ts']), ...hands).begins(1);
+      Object.assign(l.it.entries.find((e) => e.n === 1)!, { state: 'waiting', shelf: 'waiting', files: ['src/a.ts'] });
+      l.it.lines = [];
+      return l;
+    };
+    const rests = held(NONE);
+    const now = (l: Loop): unknown => stepOf(l.it, {}, l.now);
+    expect(now(rests)).toEqual({ do: 'wait', why: 'entry', until: rests.now + ITERATE.noneMs[0]! });
+    expect(now(rests.send({ type: 'go' }))).toMatchObject({ do: 'send', role: 'pick' });
+    // As many are lined up as there should be: nobody looks for more, whatever the time.
+    expect(now(held(next('c', ['src/a.ts']), next('d', ['src/a.ts']), NONE))).toEqual({ do: 'wait', why: 'entry' });
   });
 
   it('is none of an agent\'s for a while after jobs that came to nothing, and the person\'s all the same', () => {

@@ -72,6 +72,8 @@ describe('the strip over the composer', () => {
     ['running', {}, ['list', 'pause', 'menu']],
     ['short of quota, which no press brings back', { wait: { why: 'quota', role: 'worker', until: NOW + MIN }, phase: 'work', waiting: 0 }, ['pause', 'menu']],
     ['waiting for a time', { item: undefined, phase: 'rest', wait: { why: 'none', until: NOW + 30 * MIN }, waiting: 0 }, ['go', 'menu']],
+    ['waiting for the person, and for a time to look for others', { item: undefined, phase: 'rest', wait: { why: 'entry', until: NOW + 30 * MIN } }, ['list', 'go', 'menu']],
+    ['waiting for the person alone', { item: undefined, phase: 'rest', wait: { why: 'entry' } }, ['list', 'pause', 'menu']],
     ['paused', { status: 'paused', pause: { why: 'person', at: 1 }, waiting: 0 }, ['resume', 'menu']],
     ['ended', { status: 'ended', item: undefined, waiting: 0 }, ['resume', 'menu']],
     ['a draft', { status: 'draft', item: undefined, waiting: 0, wait: { why: 'draft' } }, ['direction', 'menu']],

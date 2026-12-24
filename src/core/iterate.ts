@@ -486,7 +486,7 @@ export interface Iteration extends Owed {
   updatedAt: number;
 }
 
-/** `entry`: all that is queued waits for other jobs to be taken. */
+/** `entry`: all that is queued waits for other jobs to be taken. A time with it is that of the next picking. */
 export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet' | 'entry';
 
 export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | RestWhy;

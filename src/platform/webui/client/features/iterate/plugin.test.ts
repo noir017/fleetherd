@@ -235,6 +235,19 @@ describe('the list of iterations', () => {
     expect(rows[6]).toBe('fresh Settle the direction, then start it');
   });
 
+  it('says that what is lined up waits for the person, and until when nothing else is looked for, with the button for that', async () => {
+    const row = { topics: { main: 't1' }, phase: 'rest' as const, item: undefined };
+    await start([
+      sampleIteration({ row: { ...row, id: 'both01', name: 'both', wait: { why: 'entry', until: NOW + 30 * MIN } }, shelf: [sampleItem(7)] }),
+      sampleIteration({ row: { ...row, id: 'only01', name: 'only', wait: { why: 'entry' } }, shelf: [sampleItem(7)] }),
+    ]);
+    const rows = (await r.view()).all('.it-row').map((e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim());
+    expect(rows[0]).toMatch(/^both Picks again at \d[\d:]*; the queue waits for you 1 to accept$/);
+    expect(rows[1]).toBe('only What is lined up waits for jobs you have not taken 1 to accept');
+    const go = async (id: string): Promise<number> => (await r.page({ id })).all('[data-it-over] [data-it-act="go"]').length;
+    expect([await go('both01'), await go('only01')]).toEqual([1, 0]);
+  });
+
   it('opens its page from a row, with the keys too, and what waits to be accepted from its count', async () => {
     await start([sampleIteration({ row: { topics: { main: 't1' } }, shelf: [sampleItem(7)] })]);
     const v = await r.view();

@@ -70,6 +70,8 @@ export const stepOf = (it: Iteration, facts: Facts, now: number): Step => firstO
 
 /** The wait to tell the person of, when all there is to do is that. */
 export function waitNow({ main, line, pick }: Steps): Step {
+  // The person can have others looked for at once, whatever the list waits for.
+  if (line.do === 'wait' && line.why === 'entry' && pick.do === 'wait' && pick.until !== undefined) return { ...line, until: pick.until };
   return [line, pick, main].find((s) => s.do !== 'wait' || !(s.why === 'turn' && s.role === undefined)) ?? line;
 }
 
