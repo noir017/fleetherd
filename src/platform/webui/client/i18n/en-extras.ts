@@ -579,7 +579,7 @@ export const enExtras = {
   'iterate.page': 'Jobs and settings',
   'iterate.topic': 'Open its topic',
   'iterate.goTitle': 'Do not wait until the time shown',
-  'iterate.clear': 'Clear the main agent’s conversation…',
+  'iterate.clearTalk': 'Clear the main agent’s conversation…',
   'iterate.clearTitle': 'Clear the main agent’s conversation?',
   'iterate.clearBody': 'It forgets what was said in the main topic, and stops if it is answering. What you say next goes to it with the list, the direction and what you said lately. The jobs go on.',
   'iterate.clearDo': 'Clear',

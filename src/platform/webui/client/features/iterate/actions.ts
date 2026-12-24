@@ -155,7 +155,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
         ...(row.status === 'ended' ? [op('resume', tr('iter.restart'), icon('play'))] : []),
         ...(running && row.item ? [{ id: 'iterate.skip', label: tr('iterate.skip'), icon: icon('cross'), onSelect: () => skip(row) }] : []),
         ...(row.status === 'draft' && !iterateDrafting(row) ? [op('clear', tr('iterate.redraft'), icon('refresh'))] : []),
-        ...(running || row.status === 'paused' ? [{ id: 'iterate.clear', label: tr('iterate.clear'), icon: icon('refresh'), onSelect: () => void clear(row) }] : []),
+        ...(running || row.status === 'paused' ? [{ id: 'iterate.clear', label: tr('iterate.clearTalk'), icon: icon('refresh'), onSelect: () => void clear(row) }] : []),
       ];
       const places: MenuEntry[] = [
         ...(other === 'page' ? [{ id: 'iterate.page', label: tr('iterate.page'), icon: icon('iterate'), onSelect: () => open(row.id) }] : []),
