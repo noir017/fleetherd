@@ -471,7 +471,7 @@ describe('a state of an older version', () => {
   });
 
   it('is kept once: what is there from the first time is not written over', () => {
-    quiet();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const dir = tmp();
     const at = put(dir, sampled('at work'));
     new IterateStore(dir);
@@ -481,6 +481,7 @@ describe('a state of an older version', () => {
     put(dir, later);
     expect(new IterateStore(dir).get(later.id)!.name).toBe('later');
     expect(fs.readFileSync(`${at}.v2`, 'utf8')).toBe(first);
+    expect(log.mock.lastCall![0]).toContain(`the file as it was is not kept, ${later.id}.json.v2 is from the first time`);
     // A file of the version before that has a copy of its own.
     put(dir, { ...later, v: 1 });
     new IterateStore(dir);

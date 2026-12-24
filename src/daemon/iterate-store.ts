@@ -377,12 +377,13 @@ export class IterateStore {
   /** The file of an older version in this one's shape. Until the copy is there, nothing is written over it. */
   private renew(file: string, it: Iteration, was: { v: number; bytes: Buffer }): void {
     const copy = olderCopy(file, was.v);
+    let first: boolean;
     try {
-      keepOnce(copy, was.bytes);
+      first = keepOnce(copy, was.bytes);
     } catch (e) {
       return this.problem(`${file} is of version ${was.v} and is left as it is, because no copy of it could be kept: ${message(e)}`);
     }
-    console.log(`[iterate] ${it.id}: its state is of version ${was.v} and is written as version ${STATE_VERSION} from here on; the file as it was is kept as ${path.basename(copy)}`);
+    console.log(`[iterate] ${it.id}: its state is of version ${was.v} and is written as version ${STATE_VERSION} from here on; ${first ? `the file as it was is kept as ${path.basename(copy)}` : `the file as it was is not kept, ${path.basename(copy)} is from the first time`}`);
     this.save(it);
   }
 
@@ -480,9 +481,9 @@ export class IterateStore {
 
 const olderCopy = (file: string, v: number): string => `${file}.v${v}`;
 
-/** Whole or not at all, and never over one that is there: that one is from before anything was changed. */
-function keepOnce(file: string, bytes: Buffer): void {
-  if (fs.existsSync(file)) return;
+/** Whole or not at all, and never over one that is there: that one is from before anything was changed. False: there was one. */
+function keepOnce(file: string, bytes: Buffer): boolean {
+  if (fs.existsSync(file)) return false;
   // One name, so that the next try uses up what a crash left.
   const tmp = `${file}.tmp`;
   const fd = fs.openSync(tmp, 'w', 0o600);
@@ -494,6 +495,7 @@ function keepOnce(file: string, bytes: Buffer): void {
     fs.closeSync(fd);
   }
   fs.renameSync(tmp, file);
+  return true;
 }
 
 function parseLine(line: string): IterateRecord | undefined {
