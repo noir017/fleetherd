@@ -27,6 +27,12 @@ All notable changes to this project are documented here. The format is based on
   again, all in the topic where you talk with it. Now it is woken once, in a new topic called *Picking, round 5*,
   keeps three jobs queued and is done; the gateway hands them out, yours first. Others are picked while one is being
   done. The main topic has the cards of the jobs and your talk, and nothing of the work is sent into it any more.
+- **An iteration's main topic is for talking with the main agent, and nothing else goes on there.** It was cleared every
+  round and whenever it got long, after a turn to write up its page, and new jobs waited until you had been
+  quiet for half an hour. Now the work never writes into it and never waits for you: jobs are picked and handed out while
+  you talk. Only you clear it, at once and with no turn before that; what you say next goes to the main agent with the
+  list, the direction and what you said lately, which you see folded under your words. **Clear the main agent's
+  conversation…** asks first, and is there while the iteration is paused too.
 - **A worker that finds nothing to change says so, and that is the end of the job.** It had to end its turn without a
   commit, was reminded twice, and the job was written down as failed. **Not needed** has the reason, and takes no check.
 - **What is looked into and not worth doing is written down as ruled out**, with the reason, so the next picking does not
@@ -44,6 +50,12 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **The main agent can change an iteration's list while you talk with it.** Tell it what you want done and it is on the list
+  (`iterate add`), in the order you want (`move`); it can cross off what an agent added (`decline`) and pause. What you
+  added it cannot take away, and starting, going on, taking a job, the settings and deleting stay with you, on the page.
+  Until now what you said was only noted for the next round.
+- **A line over the message box says when going on in an iteration's main topic costs more**: over 80,000 tokens in it, and the
+  cache expired. **Clear…** is beside it. Only for agents that tell when their cache expires, which is Claude.
 - **`fleetherd iterate jobs` prints an iteration's list**, and `iterate jobs 12` all of one that is not over yet.
 - **The record of a job has the files it changed**, for as long as the record is kept: open one that is done to see them.
   A job you added has the sentence you wrote as well, beside what was made of it, and the search finds it by that.

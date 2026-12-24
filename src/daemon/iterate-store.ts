@@ -188,7 +188,7 @@ const IterationSchema = z
     status: z.enum(['draft', 'running', 'paused', 'ended']),
     pause: z
       .object({
-        why: z.enum(['person', 'stopped', 'shelf', 'errors', 'fruitless', 'foreign', 'agent', 'topic']),
+        why: z.enum(['person', 'main', 'stopped', 'shelf', 'errors', 'fruitless', 'foreign', 'agent', 'topic']),
         note: z.string().optional(),
         at: z.number(),
       })
@@ -218,7 +218,7 @@ const IterationSchema = z
     gens: z.number().int(),
     rest: z.object({ until: z.number(), why: z.enum(['none', 'trouble']), at: z.number() }).strict().optional(),
     slow: z.object({ until: z.number(), at: z.number() }).strict().optional(),
-    clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean(), note: z.string().optional() }).strict().optional(),
+    chat: z.enum(['clear', 'brief']).optional(),
     mainSince: z.number().optional(),
     recent: z.array(RecordSchema),
     gone: z.array(z.object({ role: z.enum(['pick', 'worker', 'reviewer']), at: AddressSchema, n: z.number().int().optional() }).strict()).optional(),
@@ -279,8 +279,9 @@ const IterationSchema = z
   })
   .strict();
 
-const OlderSchema = IterationSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true }).extend({
+const OlderSchema = IterationSchema.omit({ lines: true, entries: true, pick: true, gens: true, slow: true, oldPage: true, mainSince: true, chat: true }).extend({
   v: z.union([z.literal(1), z.literal(2)]),
+  clear: z.object({ state: z.enum(['page', 'open']), sent: z.boolean(), note: z.string().optional() }).strict().optional(),
   topics: z.object({ main: AddressSchema.optional(), worker: AddressSchema.optional(), reviewer: AddressSchema.optional() }).strict(),
   phase: z.enum(['choose', 'prepare', 'work', 'check', 'merge', 'wrap', 'rest']),
   turn: TurnSchema.omit({ took: true, wrong: true })

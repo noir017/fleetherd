@@ -11,8 +11,8 @@ You say where it should go and take the finished work. Three agents share the re
 | **Worker** | does the job and commits it, starting from a clean conversation each time |
 | **Reviewer** | tries the result like a user would and leaves proof: a recording, screenshots, command output. It starts clean too, and is not shown what the worker says about its own work |
 
-The gateway runs the loop. It wakes each agent when its part is due, clears their conversations
-between jobs, makes sure nothing skips the check, merges, and keeps the records. It never judges the
+The gateway runs the loop. It wakes each agent when its part is due, begins each job in a clean
+conversation, makes sure nothing skips the check, merges, and keeps the records. It never judges the
 work itself.
 
 It is in the [web UI](web-ui.md) only, and needs a git project with at least one commit, on the
@@ -164,7 +164,7 @@ whatever decides what gets in: the scripts your checks run, and their configurat
   paused, being drafted or ended is among the other topics.
 - **A card for each job**, in the main topic: one message that is kept up to date. It says how long the work
   took, why the check sent it back, and whether it waits for you, went in, or came to nothing and why, with
-  links to both of its topics. Nothing else of the jobs is said there, and none of it to the main agent.
+  links to both of its topics. Nothing else of the jobs is said there, and none of it to the main agent: that topic is for your talk with it.
 - **The iteration's page** has **Jobs**, **Direction** and **Settings**. Tap its row in the list to open it, or the
   strip; **Open its topic** in the row's ⋯ menu leads to the main topic. **Jobs** is
   [one list](#the-list) of everything, from what needs you to what is done.
@@ -254,20 +254,39 @@ three agents. It is written down at the end of every turn.
 
 | you want | do this |
 |---|---|
-| a certain job next, or something handled differently | say it in the main topic. It is kept word for word and, where it differs from the direction, the later one counts. The next pick goes by it |
+| a certain job next, or something handled differently | say it in the main topic. The main agent puts jobs on the [list](#the-list), in the order you want. What you say is also kept word for word and, where it differs from the direction, the later one counts: whoever picks next goes by it |
 | a lasting change | edit **Direction**. The main agent may suggest a change of its own; **See the change** shows it, and it counts once you press **Agree** |
 | to answer a question | tap an option, or write in the main topic: the first thing you say there answers whatever is open. It does not stand still meanwhile, it picks jobs that do not depend on the answer, and has at most three questions open. With several open, a tapped option goes into the message box, so that one message can answer them all |
 | a certain job done, when its turn comes | **Add a job** on the page's [list](#the-list), and drag it to where you want it |
 | the current job stopped | **Drop this job…** beside it on **Jobs**, or in the ⋯ menu |
 | another agent, or other rules | **Settings** on its page. A changed agent starts with the next job |
-| a break | **Pause**. Turns under way finish and count, and nothing new starts. `/stop` in the topic of the agent whose turn it is pauses it too |
+| a break | **Pause**. Turns under way finish and count, and nothing new starts. `/stop` in the topic of the agent whose turn it is pauses it too, and so does the main agent when you tell it to |
 | no waiting | **Go on now**, there while it says until when it waits |
-| the main agent to forget a muddle | **Clear the main agent's conversation**: it writes up its page first. `/clear` in its topic clears at once. Picking has a new conversation each time anyway |
+| the main agent to forget a muddle | **Clear the main agent's conversation…** in the ⋯ menu, or `/clear` in the main topic. See [talking with the main agent](#talking-with-the-main-agent) |
 
-Your talk with the main agent is never cut off by the work, and jobs go on beside it. New ones are looked for once
-you have been quiet for half an hour, so that all you said is heard. What you write to the worker while it is at a
-job is part of that job, and its check is told of it. Whoever picks next hears what you wrote in any of the topics. What
-counts stays the same: the commit, and the verdict.
+### Talking with the main agent
+
+The main topic is for that and nothing else. The work goes on beside your talk, picks and hands out new jobs while you
+write, and never cuts in; only a merge waits for the main agent to finish what it is saying.
+
+In that topic the main agent can put a job on the list, move one, cross off one that an agent added, pause, ask you
+something and suggest another direction. It cannot cross off what you added, nor start, go on, take or decline a job,
+change the settings, clear or delete anything: those are yours, on the page. An agent that cannot run commands
+does the same with blocks at the very end of its reply, and a line under it says what was done and what was not. A command
+it only shows you further up is not done.
+
+Only you clear that conversation, and it is done at once. The list, the direction and what you said lately
+are not in it: they go to the main agent with the next thing you say, and you see them folded under your words. Once more than
+80,000 tokens are in it and the agent's cache has expired, a line over the message box says that going on costs more, with
+**Clear…** beside it. Only Claude tells when its cache expires; with other agents the status line has the length alone.
+
+An answer to a question has jobs picked at once, and so does a job that was put on the list. Anything else you say is heard with the next
+picking; when that waits because nothing was found, the wait is over half an hour after it began.
+
+### In the topics of the jobs
+
+What you write to the worker while it is at a job is part of that job, and its check is told of it. Whoever picks next
+hears what you wrote in any of the topics. What counts stays the same: the commit, and the verdict.
 
 Once a job is done no agent works in its topics any more, also while it waits for you: the copy of the
 project it was done in belongs to the next one. The same goes for a topic jobs were picked in once that is over.

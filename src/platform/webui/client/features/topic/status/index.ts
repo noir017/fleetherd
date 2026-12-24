@@ -4,6 +4,7 @@ import { t as tr } from '../../../i18n/index.js';
 import { hasCountdown, renderBareStatus, statusSegments, stElapsed } from './format.js';
 import { renderPlanCard, planSummary } from './plan-card.js';
 import { createGoalBanner, type GoalBanner } from './goal.js';
+import { createIterateCost, type IterateCost } from './iterate-cost.js';
 import { createIterateStrip, type IterateStrip, type IterateStripActions, type IterateStripDeps } from './iterate-strip.js';
 import { createModelPopController, EFFORT_OPT_ID, PERM_OPT_ID, type ModelPopElements } from './model-pop.js';
 import { createPendingQueueController } from './pending-queue.js';
@@ -39,7 +40,12 @@ export interface TopicStatusDeps {
   /** The goal banner above the strip (status/goal.ts); absent where the layout has none. */
   readonly goalEl?: HTMLElement | null;
   /** The strip of an iteration's topics (status/iterate-strip.ts); absent where the page has none. */
-  readonly iterate?: Pick<IterateStripDeps, 'el' | 'input' | 'hereOf' | 'outcomeOf'> & { readonly actions: IterateStripActions };
+  readonly iterate?: Pick<IterateStripDeps, 'el' | 'input' | 'hereOf' | 'outcomeOf'> & {
+    readonly actions: IterateStripActions;
+    /** The hint that going on in the main topic costs more (status/iterate-cost.ts). */
+    readonly costEl: HTMLElement | null;
+    readonly clear: (id: string) => void;
+  };
   readonly pendingQueueEl: HTMLElement | null;
   readonly modelPopEls: ModelPopElements;
   readonly doc?: Document;
@@ -109,6 +115,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   private readonly pendingQueue: ReturnType<typeof createPendingQueueController>;
   private readonly goal: GoalBanner;
   private readonly iterate: IterateStrip | undefined;
+  private readonly cost: IterateCost | undefined;
 
   private agentStatus: AgentStatus | null = null;
   private statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -179,6 +186,9 @@ class TopicStatusControllerImpl implements TopicStatusController {
     });
     this.iterate = deps.iterate
       ? createIterateStrip({ ...deps.iterate, doc: this.doc, now: this.nowFn, getTopic: deps.getTopic })
+      : undefined;
+    this.cost = deps.iterate
+      ? createIterateCost({ el: deps.iterate.costEl, now: this.nowFn, getTopic: deps.getTopic, hereOf: deps.iterate.hereOf, status: () => this.agentStatus, clear: deps.iterate.clear })
       : undefined;
     this.pendingQueue = createPendingQueueController({
       pendingQueueEl: deps.pendingQueueEl,
@@ -368,6 +378,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
   }
 
   paintStatus(): void {
+    this.cost?.sync();
     const statusEl = this.deps.statusEl;
     if (!statusEl) return;
     const t = this.statusKey();
@@ -465,6 +476,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
 
   syncIterate(): void {
     this.iterate?.sync();
+    this.cost?.sync();
   }
 
   addLocalPending(item: LocalPendingItem): void {
@@ -486,6 +498,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.paintPlan();
     this.goal.repaint();
     this.iterate?.repaint();
+    this.cost?.repaint();
     this.pop.refreshI18n();
   }
 
@@ -578,6 +591,7 @@ class TopicStatusControllerImpl implements TopicStatusController {
     this.listeners.dispose();
     this.goal.dispose();
     this.iterate?.dispose();
+    this.cost?.dispose();
     if (this.statusTimer) {
       clearInterval(this.statusTimer);
       this.statusTimer = null;

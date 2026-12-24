@@ -50,9 +50,7 @@ function lived(): { it: Iteration; events: IterateEvent[] } {
     { type: 'used', role: 'main', used: used('t1') },
     { type: 'carded', day: '2026-01-05' },
     { type: 'dismiss', ask: 1, agree: true },
-    { type: 'clear', atOnce: false },
-    { type: 'sent', gen: 0, clear: true },
-    { type: 'ended', role: 'main', end: { kind: 'done' }, unsaved: 'too long' },
+    { type: 'clear' },
     { type: 'renewed', role: 'main' },
     { type: 'wrote', text: 'mine', by: 'main' },
     { type: 'renewed', role: 'reviewer' },
@@ -79,7 +77,7 @@ describe('IterateStore', () => {
     const store = new IterateStore(dir);
     const { it: state } = lived();
     expect(asVersion2(state)).toMatchObject({ phase: 'choose', shelf: [{ shelf: 'blocked', verdict: { evidence: [{ size: 3 }] } }], words: [{}, {}, {}] });
-    expect(state).toMatchObject({ pageSeen: { main: 'mine', pick: 'page' }, clear: { note: 'too long' }, mainSince: T0, gone: [{ role: 'worker' }, { role: 'pick', at: { thread: 'p1' }, n: 1 }] });
+    expect(state).toMatchObject({ pageSeen: { main: 'mine', pick: 'page' }, chat: 'brief', mainSince: T0, gone: [{ role: 'worker' }, { role: 'pick', at: { thread: 'p1' }, n: 1 }] });
     expect(state.pick).toMatchObject({ topic: { thread: 'p2' }, jobs: [2, 3], crossed: 1, took: 'before', asked: true, looked: 'the footer', spent: { turns: 1 }, turn: { role: 'pick', kind: 'nudge', wrong: ['missing: done'], took: ['#2 is queued'] } });
     expect(asVersion2(state)).toMatchObject({
       spent: { since: T0, roles: { main: { turns: 3, costShort: true }, worker: { agents: 2, tokensShort: true } }, other: { turns: 1 } },
@@ -446,7 +444,7 @@ describe('a state of an older version', () => {
     ['3.115.0', 'merging', 'merge #1: merge', '1 doing'],
     ['3.115.0', 'paused while it is told', 'rest: wait for paused', '1 waiting, 2 waiting'],
     ['3.115.0', 'one taken', 'rest: pick', '2 waiting, 3 accepted'],
-    ['3.115.0', 'broke off, with one to be cleared', 'work #4: send main busy fresh broke', '2 rework, 3 blocked, 4 doing'],
+    ['3.115.0', 'broke off, with one to be cleared', 'work #4: clear broke', '2 rework, 3 blocked, 4 doing'],
     ['3.115.0', 'back at one that collided', 'work #2: wait for turn worker', '3 blocked, 4 waiting, 2 doing'],
     ['3.115.0', 'at rest, asked something', 'rest: pick', '3 blocked, 4 waiting'],
     ['3.115.0', 'ended', 'rest: wait for ended', '3 blocked, 4 waiting'],
@@ -469,13 +467,14 @@ describe('a state of an older version', () => {
 
     // Nothing of it is lost. The two topics every job had once are with the one under way, or on their way out.
     const { topics, gone, item, round, ...rest } = asVersion2(it);
-    const { v: _v, topics: before, gone: _gone, item: held, round: { n, at: began }, told: _told, ...all } = was;
+    const { v: _v, topics: before, gone: _gone, item: held, round: { n, at: began }, told: _told, clear, ...all } = was;
     const job = jobOf(it);
     // What the main agent was at is done over by whoever picks next: nothing of that is asked of it any more.
     const mains = job || was.status === 'draft' ? {} : { phase: 'rest', turn: undefined, gen: 0, fails: 0, notBefore: undefined };
     expect({ ...rest, ...mains }).toEqual({ ...all, v: 2, ...mains, ...(rest.pageSeen !== undefined ? { pageSeen: was.pageSeen } : {}) });
     expect(round).toEqual({ n, at: began });
     expect([it.pick, it.oldPage, it.round.items]).toEqual([undefined, 'here', was.items]);
+    expect(it.chat).toBe(was.status === 'draft' ? undefined : clear ? 'clear' : 'brief');
     const { worker, reviewer } = before;
     expect(topics).toEqual({ main: before.main });
     if (!worker) expect([item, gone]).toEqual([held, was.gone]);

@@ -1,5 +1,5 @@
 import type { ConversationAddress } from '../types.js';
-import { addEntry, crossEntry, fillEntry, log, type Draft } from './iterate-entries.js';
+import { addEntry, crossEntry, fillEntry, log, ruleOut, type Draft } from './iterate-entries.js';
 import { kept } from './iterate-record.js';
 import { titleOf } from './iterate-text.js';
 import { addUp, NO_TURNS, type Tally } from './iterate-usage.js';
@@ -34,8 +34,7 @@ export function takePicked(d: Draft, hand: PickedHandIn): void {
       return hand.job ? queued(d, entry) : undefined;
     }
     case 'decline':
-      if (hand.n !== undefined) return crossed(d, hand.n, hand.why);
-      return log(d, { key: String(++d.it.items), at: d.now, outcome: 'declined', title: hand.title ?? titleOf(hand.why), ...kept('note', hand.why), ...(pickedIn ? { topics: { pick: pickedIn } } : {}) });
+      return hand.n === undefined ? ruleOut(d, hand, pickedIn) : crossed(d, hand.n, hand.why);
     case 'none':
       pick.looked = hand.looked;
       return;
@@ -62,12 +61,13 @@ function queued(d: Draft, entry: IterateEntry | undefined): void {
 export const pickedAll = (it: Iteration, stock: number): boolean => it.pick?.looked !== undefined || it.entries.filter((e) => e.state === 'queued').length >= stock;
 
 /**
- * This picking has handed it in before: the blocks at the end of a reply often repeat what was said by command, and
- * the answer to a reminder all of the reply before. `records` are all there are.
+ * It has been handed in before: the blocks at the end of a reply often repeat what was said by command, and
+ * the answer to a reminder all of the reply before. `records` are all there are. Without a picking, where the main
+ * agent talks with the person, a whole job is the same as any on the list.
  */
-export function repeats(it: Iteration, hand: HandIn | TakenHandIn, records: readonly IterateRecord[]): boolean {
+export function repeats(it: Iteration, hand: HandIn | TakenHandIn, records: readonly IterateRecord[], picks = it.pick !== undefined): boolean {
   const jobs = it.pick?.jobs ?? [];
-  const mine = [...it.entries.filter((e) => jobs.includes(e.n)).map((e) => e.what), ...records.filter((r) => jobs.includes(Number(r.key))).map((r) => r.asked?.what)];
+  const mine = [...it.entries.filter((e) => !picks || jobs.includes(e.n)).map((e) => e.what), ...records.filter((r) => jobs.includes(Number(r.key))).map((r) => r.asked?.what)];
   const declined = records.filter((r) => r.outcome === 'declined');
   switch (hand.kind) {
     case 'next':
@@ -80,6 +80,8 @@ export function repeats(it: Iteration, hand: HandIn | TakenHandIn, records: read
       return it.pick?.looked !== undefined;
     case 'ask':
       return it.asks.some((a) => a.question === hand.question);
+    case 'pause':
+      return it.status === 'paused';
     default:
       return false;
   }

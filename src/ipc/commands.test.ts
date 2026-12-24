@@ -809,7 +809,7 @@ describe('iterate <action> [arg] [text]', () => {
   // `pause` is the one the main agent has, decided with the operator on 2026-12-24: it can only stop what the person started.
   it('offers nothing that sets up, starts, goes on, changes, accepts or deletes one (security invariant 6)', () => {
     for (const word of ['new', 'create', 'start', 'resume', 'continue', 'go', 'unpause', 'end', 'edit', 'set', 'settings', 'rules', 'accept', 'take', 'merge', 'refuse', 'skip', 'delete', 'rm']) {
-      expect(() => iterate([word, 'a1b2c3']), word).toThrow(/unknown iterate action .*by the person, on the web UI/);
+      expect(() => iterate([word, 'a1b2c3']), word).toThrow(/there is no `iterate \w+`: only the person can .*start it, make it go on, take a job.*on its web page/);
     }
     expect(actionsOf(spec('iterate'))!.map((a) => a.name)).toEqual(['next', 'ask', 'none', 'decline', 'add', 'move', 'pause', 'unneeded', 'verdict', 'page', 'records', 'jobs', 'list', 'show']);
   });

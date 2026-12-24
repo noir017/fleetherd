@@ -605,6 +605,7 @@ export function createLazyIteratePlugin(loader: ExtrasLoader, deps?: IteratePlug
       { id: 'iterate.refresh', title: tr('common.refresh') },
       { id: 'iterate.open' },
       { id: 'iterate.op' },
+      { id: 'iterate.clear' },
       { id: 'iterate.menu' },
     ],
   });

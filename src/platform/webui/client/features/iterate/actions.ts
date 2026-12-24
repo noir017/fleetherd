@@ -21,6 +21,8 @@ export interface IterateActions {
   say(id: string, op: IteratePanelOp): Promise<void>;
   /** Asks for a reason first, which may be left out. */
   skip(row: IteratePanelRow): void;
+  /** Asks first: what was only said in that conversation is gone. */
+  clear(row: IteratePanelRow): Promise<void>;
   /** `other`: of its page and its topic, the one the person is not at, which the menu leads to. */
   menu(row: IteratePanelRow, other: 'page' | 'topic'): MenuEntry[];
 }
@@ -62,6 +64,11 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
         if (failed) throw new Error(failed);
       },
     });
+  };
+
+  const clear = async (row: IteratePanelRow): Promise<void> => {
+    const yes = await openConfirmDialog({ ...dialog, title: tr('iterate.clearTitle'), body: tr('iterate.clearBody'), confirmLabel: tr('iterate.clearDo') });
+    if (yes) await say(row.id, { op: 'clear' });
   };
 
   const end = async (row: IteratePanelRow): Promise<void> => {
@@ -131,6 +138,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     run,
     say,
     skip,
+    clear,
     menu(row, other) {
       const op = (id: 'pause' | 'resume' | 'go' | 'clear', label: string, glyph: string, title?: string): MenuEntry => ({
         id: `iterate.${id}`,
@@ -147,7 +155,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
         ...(row.status === 'ended' ? [op('resume', tr('iter.restart'), icon('play'))] : []),
         ...(running && row.item ? [{ id: 'iterate.skip', label: tr('iterate.skip'), icon: icon('cross'), onSelect: () => skip(row) }] : []),
         ...(row.status === 'draft' && !iterateDrafting(row) ? [op('clear', tr('iterate.redraft'), icon('refresh'))] : []),
-        ...(running ? [op('clear', tr('iterate.clear'), icon('refresh'), tr('iterate.clearTitle'))] : []),
+        ...(running || row.status === 'paused' ? [{ id: 'iterate.clear', label: tr('iterate.clear'), icon: icon('refresh'), onSelect: () => void clear(row) }] : []),
       ];
       const places: MenuEntry[] = [
         ...(other === 'page' ? [{ id: 'iterate.page', label: tr('iterate.page'), icon: icon('iterate'), onSelect: () => open(row.id) }] : []),

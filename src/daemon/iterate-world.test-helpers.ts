@@ -60,6 +60,8 @@ export class World {
   readonly sent: Sent[] = [];
   readonly renewed: Array<{ role: Desk; agent: string; cwd: string; title: string; model?: string }> = [];
   readonly posts: string[] = [];
+  /** The person's words as an agent got them. */
+  readonly heard: string[] = [];
   /** The jobs' cards, by name, and what was said in the topics of jobs. */
   readonly cards = new Map<string, string>();
   readonly said: Array<{ thread: string; text: string }> = [];
@@ -82,7 +84,6 @@ export class World {
   readonly waking = new Set<string>();
   readonly asking = new Set<string>();
   quota?: IterateRegistry['quotaOf'];
-  context?: { used: number; size: number };
   offline = false;
   hooks = true;
   /** Runs in place of the project's commands, when set. */
@@ -139,8 +140,8 @@ export class World {
     return sha;
   }
 
-  /** A gateway process: what it kept in memory is gone, the files are not. */
-  boot(): void {
+  /** A gateway process: what it kept in memory is gone, the files are not. `early`: what reaches it once its platforms are up, before the loop is. */
+  boot(early?: () => void): void {
     this.service?.stop();
     this.timers = [];
     this.outcomes.clear();
@@ -148,6 +149,8 @@ export class World {
     this.panel = buildIteratePanel(this.service, 'web');
     // Whatever was saved so far loads again.
     expect(this.service.deps.store.problems).toEqual([]);
+    this.service.clearAsked();
+    early?.();
     this.service.start();
   }
 
@@ -166,7 +169,6 @@ export class World {
       isAsking: (k) => this.asking.has(k),
       isBusy: (k) => this.running.has(k),
       quotaOf: (k, agent) => this.quota?.(k, agent),
-      statusOf: () => (this.context ? ({ context: this.context } as never) : undefined),
       killConversation: (k) => {
         if (this.running.has(k)) throw new Error(`${k} was ended in the middle of a turn`);
         if (!this.live.delete(k)) return 'no-child';
@@ -403,10 +405,13 @@ export class World {
     const { n, checks } = this.flat.item!;
     fs.writeFileSync(path.join(this.it.home, 'evidence', `${n}-${checks}`, 'seen it.txt'), 'it works\n');
   }
-  /** The person writes in a topic; `reply` is what the agent does with it. */
+  /** The person writes in a topic; `reply` is what the agent does with it. What goes before their words is made as the turn runner has it made. */
   says(role: Desk, text: string, reply: () => ReturnType<Act> = () => 'ok'): void {
     const k = this.key(role);
     this.sessions.add(k);
+    const before = this.service.introduce(k, text);
+    this.heard.push(before?.prompt ?? text);
+    before?.went();
     this.turn(k, reply);
     this.service.personWrote(k, { text, attachments: [] });
   }

@@ -385,6 +385,7 @@ export class Daemon {
         this.iterates?.changed(id);
       },
       onContextCleared: (id: ConversationId) => this.iterates?.contextCleared(id) ?? false,
+      introduce: (id: ConversationId, says: string) => this.iterates?.introduce(id, says),
       onPersonWords: (
         id: ConversationId,
         words: Parameters<Delegation['personWrote']>[1]
@@ -548,6 +549,9 @@ export class Daemon {
           hostUp: (hostId) => !this.availability.offline().has(hostId),
         });
       }
+    }
+    this.iterates?.clearAsked();
+    for (const [id, adapter] of this.platforms) {
       await adapter.start();
       console.log(`[daemon] platform instance "${id}" (${adapter.platformType}) started`);
     }

@@ -421,6 +421,25 @@ describe('while the gateway waits to restart', () => {
     expect(next.prompts).toEqual(['<carried on>']);
   });
 
+  it('does not carry on with the turn of one that was begun anew before the platforms were up', async () => {
+    const store = new ConversationStore(join(mkdtempSync(join(tmpdir(), 'drain-')), 'conversations.json'));
+    const r = rig(undefined, store);
+    for (const c of ['anew', 'kept']) {
+      await r.send(c, 'a long job');
+      r.midTurn.add(c);
+    }
+    const { handed, flushed } = r.reg.handOver();
+    await flushed;
+    const next = rig(undefined, store);
+    next.reg.takeBack(JSON.parse(JSON.stringify(handed)) as typeof handed);
+    next.reg.resetConversation(next.reg.conversationAt('discord', { channel: 'anew' })!.key);
+    expect(next.alive('anew')).toBe(false);
+    expect([next.reg.recoverInterruptedTurns(), next.reg.resumeTakenOverTurns()]).toEqual([0, 1]);
+    await settle();
+    expect(next.prompts).toEqual(['<carried on>']);
+    expect(next.alive('anew')).toBe(false);
+  });
+
   it('ends an agent redefined meanwhile only once its turn and its subagents are done', async () => {
     const store = new ConversationStore(join(mkdtempSync(join(tmpdir(), 'drain-')), 'conversations.json'));
     const r = rig(undefined, store);

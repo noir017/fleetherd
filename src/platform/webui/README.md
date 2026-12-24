@@ -1635,6 +1635,13 @@ else is a download, or escaped source through `reading.ts` (`view=1`). `parseRan
 because Safari plays nothing from a server that ignores `Range`, and the page's CSP has `media-src
 'self'` for this alone.
 
+**The line that says going on costs more** (`topic/status/iterate-cost.ts`), under that strip in the main topic, goes by
+the topic's own status: over 80,000 tokens in context and a `cacheExpiresAt` that is past. An agent that does not
+tell when its cache expires has none, so the line never guesses. It is gone while a turn runs, which has the whole read
+again. Its button runs `iterate.clear`, which asks first, as the menu's does. A command that anything outside the feature
+runs has to be in `lazy-extras.ts` too, or a press before the feature's code is there does nothing;
+`lazy-extras.test.ts` holds the two together.
+
 **The strip over the composer** (`topic/status/iterate-strip.ts`) and **the questions under the log**
 (`topic/transcript/iterate-ask-card.ts`) are drawn from the row and are in `app-*.js`: they are there
 before the feature's own code is, which their buttons load. Whatever the person says in the main topic

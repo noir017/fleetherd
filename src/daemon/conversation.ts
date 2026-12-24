@@ -109,7 +109,7 @@ export function agentSwitchRefusalText(p: {
 export class ConversationRegistry {
   private conversations = new Map<ConversationId, ConversationState>();
   /** Conversations taken back mid-turn, whose turn runs once the platforms are up (resumeTakenOverTurns). */
-  private readonly takenOverTurns: ConversationId[] = [];
+  private readonly takenOverTurns = new Set<ConversationId>();
   /** Set by handOver: a conversation that starts after it keeps its input for the next process too. */
   private handingOff = false;
   /** Auto-created thread → the conversation that opened it (in memory only: a restart degrades gracefully). */
@@ -1264,6 +1264,7 @@ export class ConversationRegistry {
     const generation = (this.store?.conversationGeneration?.(id) ?? 0) + 1;
     const putSetupBack = this.keepSetup(id, agentId);
     this.agents.dispose(id);
+    this.takenOverTurns.delete(id);
     this.store?.clear(id);
     this.turns.forgetTurns(id);
     this.progress.forget(id);
@@ -1401,7 +1402,7 @@ export class ConversationRegistry {
       if (h.inTurn && this.agents.peek(id)?.takesOverTurn?.() === true) {
         // Not a turn the last process never finished (recoverInterruptedTurns): this one goes on.
         this.store?.setInFlight(id, undefined);
-        this.takenOverTurns.push(id);
+        this.takenOverTurns.add(id);
       }
       n++;
     }
@@ -1415,7 +1416,9 @@ export class ConversationRegistry {
    */
   resumeTakenOverTurns(): number {
     let n = 0;
-    for (const id of this.takenOverTurns.splice(0)) {
+    const ids = [...this.takenOverTurns];
+    this.takenOverTurns.clear();
+    for (const id of ids) {
       const lane = this.laneFor(id);
       const agentId = this.boundAgentOf(id);
       if (!lane || !agentId) continue;

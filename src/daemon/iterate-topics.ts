@@ -5,7 +5,7 @@ import { tIterate } from '../core/i18n/iterate.js';
 import { jobCards } from '../core/iterate-cards.js';
 import { jobOf, placeOf, shelfOf, type Desk, type IterateRecord, type Iteration, type JobRole, type ShelfState } from '../core/iterate.js';
 import type { IterateEvent } from '../core/iterate-reduce.js';
-import type { PlatformAdapter } from '../platform/adapter.js';
+import type { PlatformAdapter, SendOptions } from '../platform/adapter.js';
 import type { ConversationId, ConversationRef } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import { CalledOff, scrub } from './iterate-git.js';
@@ -224,10 +224,10 @@ export class IterateTopics {
 
   // ── what is said in them ──
 
-  post(it: Iteration, text: string, address = it.topics.main): void {
+  post(it: Iteration, text: string, address = it.topics.main, o?: SendOptions): void {
     const adapter = this.deps.platforms.get(it.platform);
     if (!address || !adapter) return;
-    void adapter.sendMessage(address, text).catch((e: Error) => console.warn(`[iterate] ${it.id}: could not post: ${e.message}`));
+    void adapter.sendMessage(address, text, o).catch((e: Error) => console.warn(`[iterate] ${it.id}: could not post: ${e.message}`));
   }
 
   /** Bring the jobs' cards in the main topic up to date, one at a time. */

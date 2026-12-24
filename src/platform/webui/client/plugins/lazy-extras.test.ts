@@ -8,12 +8,14 @@ import { CommandRegistry } from '../services/commands.js';
 import { KeybindingService } from '../services/keybindings.js';
 import { StorageService, type StorageLike } from '../services/storage.js';
 import type { PanelComponent, PanelInitContext } from '../workbench/contracts.js';
+import { createIteratePlugin } from '../features/iterate/plugin.js';
 import { SCHEDULE_SESSIONS_VIEW_ID } from '../features/schedules/types.js';
 import { definePlugin, type PluginContext, type TopicInfo, type WebuiPlugin } from './api.js';
 import { PluginManager } from './host.js';
 import {
   createExtrasLoader,
   createLazyHistoryPlugin,
+  createLazyIteratePlugin,
   createLazyPalettePlugin,
   createLazyPanel,
   createLazyReviewsPlugin,
@@ -135,6 +137,19 @@ describe('lazy-extras', () => {
     });
     await loader();
     expect(ctxI18n.t(key)).toBe('From the chunk');
+  });
+
+  it('has every command of the iterations before their code is there: what the strip and the line over the composer run', async () => {
+    const real = makeHarness();
+    const register = vi.spyOn(real.commands, 'register');
+    real.manager.register(createIteratePlugin(), { builtin: true });
+    await real.manager.activateAll();
+    const ids = register.mock.calls.map(([id]) => id).filter((id) => id.startsWith('iterate.'));
+    expect(ids).toContain('iterate.clear');
+    const lazy = makeHarness();
+    lazy.manager.register(createLazyIteratePlugin(createExtrasLoader({ bundleUrl: null })), { builtin: true });
+    await lazy.manager.activateAll();
+    expect(ids.filter((id) => !lazy.commands.has(id))).toEqual([]);
   });
 
   it('registers palette commands & allowInInput keybindings eagerly and loads real plugin on first trigger', async () => {
