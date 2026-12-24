@@ -590,6 +590,7 @@ export const zhCN = {
   'topics.nextWaiting': '下一个等你的话题',
   'topics.groupNew': '新建',
   'topics.groupRunning': '进行中',
+  'topics.groupIterate': '迭代',
   'topics.groupStarred': '收藏',
   'topics.groupIdle': '空闲',
   'topics.newPlaceholderTitle': '新话题',

@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **The iterations that are on have a section of their own in the topic list.** They sat under Running,
+  where the few topics somebody is waiting for got lost among them, and fell under Idle while they rested
+  until the next round, though they go on by themselves. **Iterations** comes right under Running, which
+  counts them no more, and holds the resting ones too. One that needs you is still at the top of the list;
+  one that is paused, being drafted or ended stands where it stood.
+- **A scheduled task's session that asks you something, waits for your go-ahead or failed is now in the
+  topic list too.** It was only in Sessions on the right, behind an amber dot, and a failure did not even
+  have the dot. It stands under **Needs your decision** or **Failed** with a clock in front of its title,
+  is counted on the Topics button, the phone's menu and the page's title, and leaves the list once you have
+  answered or read it; so does a question from a sub-agent it started. A task that keeps failing takes one
+  row, its latest failure. **Next topic waiting for you** now goes to these failures as well. Finished
+  results stay in Sessions, which lists everything as before.
+
 ## [3.112.0] - 2026-12-24
 
 ### Added

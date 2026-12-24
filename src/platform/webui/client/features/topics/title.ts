@@ -9,11 +9,11 @@ const RUN_STAMP = /\s+·\s+(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2})(?::\d{2}
 
 /**
  * A title as markup, its leading ⏰ drawn as the page's clock icon: chat platforms get the emoji, this
- * page draws no emoji (a font glyph is tofu where the font lacks it).
+ * page draws no emoji (a font glyph is tofu where the font lacks it). `clock` puts one in front anyway.
  */
-export function clockTitleHtml(title: string): string {
+export function clockTitleHtml(title: string, clock = false): string {
   const m = CLOCK_LEAD.exec(title);
-  return m ? `${icon('clock')} ${text(title.slice(m[0].length))}` : text(title);
+  return m || clock ? `${icon('clock')} ${text(title.slice(m?.[0].length ?? 0))}` : text(title);
 }
 
 /** As clockTitleHtml, for a whole topic title: the clock may follow the `[agent] ` tag. */

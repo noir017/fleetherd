@@ -147,6 +147,27 @@ describe('webui page: a proposal waiting for a go-ahead', () => {
     expect(sectionOf(h, C)).toBe('Needs your decision 1');
   });
 
+  it('takes in a scheduled run that failed: counted, marked read with the rest, next in line, and off the list once on screen', async () => {
+    const run = (id: string, over: Record<string, unknown>): Row => row(id, { title: '[cc] ⏰ nightly · 2026-12-09 08:00', scheduled: true, ...over });
+    const list = [proposing(A), run(B, { stage: 'failed', line: 'exit 1' }), run(C, { stage: 'review', line: 'All green.' })];
+    const h = await show(list);
+    expect(headings(h)).toEqual(['Needs your decision 1', 'Failed 1']);
+    expect(sectionOf(h, B)).toBe('Failed 1');
+    expect(h.doc.title.startsWith('(2) ')).toBe(true);
+    expect(face(card(h)!.querySelector('.ask-next'))).toBe('1 more waiting · Next[chevronRight]');
+
+    const before = seenCalls(h).length;
+    await h.click('[data-action-id="topics.markAllRead"]');
+    await tick();
+    expect(seenCalls(h).slice(before)).toEqual([{ topic: B }]);
+
+    await h.click('#log .ask-next');
+    expect(activeTopic(h)).toBe(B);
+    await h.emit(sync(B, [plan], [], { topics: list }));
+    expect(sectionOf(h, B)).toBeNull();
+    expect(h.doc.title.startsWith('(1) ')).toBe(true);
+  });
+
   it('counts on the phone\'s menu button, on the topic and on a file over it', async () => {
     const h = await open({ url: `http://localhost:8787/?t=${A}`, width: 390, height: 844 });
     const file = { ...message('w1', ''), file: { name: 'plan.md', url: 'f/aa', view: 'view/aa' } };

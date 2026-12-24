@@ -141,7 +141,7 @@ function rowTitleHtml(
   o: TreeRowOpts,
   running: boolean,
 ): { readonly html: string; readonly time?: string } {
-  if (!o.runs) return { html: clockTitleHtml(title) };
+  if (!o.runs) return { html: clockTitleHtml(title, o.scheduled) };
   const run = runTitleParts(title);
   if (!run.scheduled && o.label === undefined) return { html: clockTitleHtml(title) };
   const clock = running ? '' : run.clock ?? clockOfLastAt(t);

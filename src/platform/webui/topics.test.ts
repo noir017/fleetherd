@@ -288,6 +288,64 @@ describe('TopicStore', () => {
     expect(read.get('cccccccc')).not.toHaveProperty('task');
   });
 
+  describe('the failures of one task (`laterFailed`)', () => {
+    const failed = (at: number) => ({ kind: 'failed' as const, at, line: 'exit 1' });
+    const runOf = (store: TopicStore, task: string | undefined) => store.create('[cc] ⏰ CI · 2026-11-04', undefined, { scheduled: true, ...(task ? { task } : {}) }).id;
+    const passed = (store: TopicStore, ...ids: string[]) => ids.map((id) => Boolean(store.get(id)?.laterFailed));
+
+    it('marks all but the last, and keeps the mark whatever becomes of that one, across a restart too', () => {
+      const store = new TopicStore(file);
+      const [a, b, c, other] = [runOf(store, 'a1b2c3'), runOf(store, 'a1b2c3'), runOf(store, 'a1b2c3'), runOf(store, 'dddddd')];
+      store.setActivity(other, failed(5), undefined);
+      store.setActivity(a, failed(10), undefined);
+      store.setActivity(b, failed(20), undefined);
+      expect(passed(store, a, b, other)).toEqual([true, false, false]);
+      store.setActivity(c, failed(30), undefined);
+      expect(passed(store, a, b, c)).toEqual([true, true, false]);
+
+      // The person goes on in the last one, then deletes it.
+      store.markSeen(c, 40);
+      store.setActivity(c, undefined, undefined);
+      store.setActivity(c, { kind: 'done', at: 50 }, undefined);
+      expect(passed(new TopicStore(file), a, b, c)).toEqual([true, true, false]);
+      store.delete(c);
+      expect(passed(new TopicStore(file), a, b)).toEqual([true, true]);
+      // The same outcome told again changes nothing.
+      store.setActivity(a, failed(10), undefined);
+      expect(passed(store, a, b)).toEqual([true, true]);
+    });
+
+    it('takes the mark off one that fails again, and off one that goes on', () => {
+      const store = new TopicStore(file);
+      const [a, b] = [runOf(store, 'a1b2c3'), runOf(store, 'a1b2c3')];
+      store.setActivity(a, failed(10), undefined);
+      store.setActivity(b, failed(20), undefined);
+      store.setActivity(a, undefined, undefined);
+      expect(passed(store, a, b)).toEqual([false, false]);
+      store.setActivity(a, failed(30), undefined);
+      expect(passed(store, a, b)).toEqual([false, true]);
+    });
+
+    it('waits for a failure that is still being retried, and leaves runs of no known task alone', () => {
+      const store = new TopicStore(file);
+      const [a, b, x, y] = [runOf(store, 'a1b2c3'), runOf(store, 'a1b2c3'), runOf(store, undefined), runOf(store, undefined)];
+      store.setActivity(a, failed(10), undefined);
+      store.setActivity(b, failed(20), { attempt: 1, max: 3, at: 25 });
+      expect(passed(store, a, b)).toEqual([false, false]);
+      store.setActivity(b, failed(20), undefined);
+      expect(passed(store, a, b)).toEqual([true, false]);
+      store.setActivity(x, failed(10), undefined);
+      store.setActivity(y, failed(20), undefined);
+      expect(passed(store, x, y)).toEqual([false, false]);
+    });
+
+    it('tells them apart in a file written before the mark existed', () => {
+      const row = (at: number) => ({ title: '[cc] ⏰ CI', lastAt: at, scheduled: true, task: 'a1b2c3', outcome: failed(at) });
+      fs.writeFileSync(file, JSON.stringify({ aaaaaaaa: row(10), bbbbbbbb: row(30), cccccccc: row(20) }));
+      expect(passed(new TopicStore(file), 'aaaaaaaa', 'bbbbbbbb', 'cccccccc')).toEqual([true, false, true]);
+    });
+  });
+
   it('recognises the scheduled runs a file written before the flag existed', () => {
     // `openScheduledConversation` names a run `[agent] ⏰ <task> · <time>` and the automatic
     // namer never replaces that title, so it is the one trace an older file has left.

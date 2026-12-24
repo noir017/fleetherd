@@ -4,6 +4,16 @@ import { seedTopics } from './seed.js';
 
 let gateway: GatewayHandle;
 let seededIds: Record<string, string> = {};
+let cookie = '';
+
+async function ask<T>(route: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${gateway.baseUrl}/api/${route}`, {
+    headers: { 'content-type': 'application/json', cookie },
+    ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+  });
+  expect(res.ok).toBe(true);
+  return (await res.json()) as T;
+}
 
 const TOPIC_REVIEW = 'Review PR #42';
 const TOPIC_STARRED = 'Deploy notes for 3.38';
@@ -18,6 +28,7 @@ test.describe('Workbench topics list, row menu, confirm dialog, and mobile gestu
       { title: TOPIC_FAILED, message: 'fail', mode: 'prompt-error' },
     ]);
     seededIds = seeded.topics;
+    cookie = seeded.cookie;
   });
 
   test.afterAll(async () => {
@@ -89,6 +100,51 @@ test.describe('Workbench topics list, row menu, confirm dialog, and mobile gestu
     await dlg.locator('[data-dialog-action="cancel"]').click();
     await expect(dlg).toBeHidden();
     await expect(row).toBeVisible();
+  });
+
+  test('a scheduled run that failed stands in the list with a clock, is counted, and leaves once read', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // The other failure is in front, and so read: the run's is the only one there is.
+    await loginViaUi(page, `${gateway.baseUrl}/?t=${seededIds[TOPIC_FAILED]}`, gateway.secret);
+    const failed = page.locator('.wb-sidebar .wb-topics-grp', { hasText: 'Failed' });
+    const badge = page.locator('[data-activity-id="topics"] .wb-badge');
+    await expect(page.locator(`.wb-sidebar [data-topic="${seededIds[TOPIC_FAILED]}"]`)).toBeVisible();
+    await expect(failed).toHaveCount(0);
+    await expect(badge).toHaveCount(0);
+
+    const target = { topic: seededIds[TOPIC_STARRED] };
+    const task = { name: 'nightly-report', prompt: 'Report.', agent: 'alpha', session: 'new', cron: '0 2 * * *', tz: 'UTC', target };
+    await ask('schedules/add', { task });
+    const listed = async (): Promise<{ id: string; running: boolean; last?: { status: string } }> =>
+      (await ask<{ tasks: { id: string; name: string; running: boolean; last?: { status: string } }[] }>('schedules')).tasks.find((t) => t.name === task.name)!;
+    const { id } = await listed();
+    const row = page.locator('.wb-sidebar .wb-topic-row', { hasText: task.name });
+
+    // One that went well stays where the runs are listed.
+    await ask('schedules/op', { id, action: 'run' });
+    await expect.poll(async () => (await listed()).last?.status).toBe('ok');
+    await expect(row).toHaveCount(0);
+
+    gateway.setMode('prompt-error');
+    await ask('schedules/op', { id, action: 'run' });
+    await expect(failed).toHaveText('Failed 1');
+    const first = await row.getAttribute('data-topic');
+    // The next one that fails takes its place: one row for the failures of a task.
+    await expect.poll(async () => (await listed()).running).toBe(false);
+    await ask('schedules/op', { id, action: 'run' });
+    await expect(page.locator(`.wb-sidebar [data-topic="${first}"]`)).toHaveCount(0);
+    gateway.setMode('ok');
+    await expect(row).toHaveCount(1);
+    await expect(failed).toHaveText('Failed 1');
+    await expect(row.locator('.topic-title svg.ic-clock')).toHaveCount(1);
+    await expect(badge).toHaveText('1');
+    await expect(page).toHaveTitle(/^\(1\) /);
+
+    await row.click();
+    await expect(page.locator('.wb-topic-editor:visible')).toContainText('nightly-report');
+    await expect(row).toHaveCount(0);
+    await expect(failed).toHaveCount(0);
+    await expect(badge).toHaveCount(0);
   });
 
   test('mobile drawer supports left-swipe actions, bottom sheet, and delete alert', async ({ page }) => {
