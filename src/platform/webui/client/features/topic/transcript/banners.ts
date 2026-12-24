@@ -1,9 +1,9 @@
 import { addDisposableListener } from '../../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
+import { agentCardsHtml, chosenMarks, offlineMarks, type OfflineMarks } from '../../../components/agentpicker/index.js';
+import { setWorkdirMarkup, unmountWorkdirIndexes, withCurrentWorkdir, workdirPickerHtml } from '../../../components/workdirpicker/index.js';
 import { t as tr } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
-import { workdirPickerHtml } from './markup.js';
-import { setWorkdirMarkup, unmountWorkdirIndexes } from './workdir-index.js';
 import type {
   LaunchChoice,
   OfflineMachine,
@@ -18,16 +18,6 @@ export const SKELETON_HTML =
   '<div class="sk"><i style="width:86%"></i><i style="width:73%"></i><i style="width:41%"></i></div>' +
   '<div class="sk own"><i style="width:52%"></i><i style="width:28%"></i></div>' +
   '<div class="sk"><i style="width:79%"></i><i style="width:62%"></i></div>';
-
-const OFFLINE_RECENT_MS = 20 * 3600000;
-
-export function offWhen(
-  at: number,
-  formatClock: (ms: number) => string,
-  now = Date.now(),
-): string {
-  return now - at < OFFLINE_RECENT_MS ? formatClock(at) : new Date(at).toLocaleString();
-}
 
 export function forkNoteSignature(
   cur: TranscriptTopicLike | null | undefined,
@@ -50,59 +40,12 @@ export function forkNoteMarkup(
   );
 }
 
-export interface LaunchOfflineView {
-  readonly offSince: (name: string) => number;
-  readonly offWhen: (at: number) => string;
-  readonly offTitle: (name: string) => string;
-}
-
 export interface LaunchFoldState {
   readonly agents?: boolean;
   readonly workdir?: boolean;
 }
 
 export type LaunchFoldPart = 'agents' | 'workdir';
-
-/** An agent's id under its machine's heading: `cc@uniagent` reads `cc` beneath "uniagent". Only
- *  where that heading is drawn; a lone machine has none, and the suffix is all that names it. */
-export function launchAgentLabel(id: string, group: LaunchChoice['groups'][number]): string {
-  const suffix = `@${group.name}`;
-  if (!group.name || !id.endsWith(suffix) || id.length === suffix.length) return id;
-  const short = id.slice(0, -suffix.length);
-  return group.agents.some((a) => a.id === short) ? id : short;
-}
-
-function launchCardHtml(
-  a: LaunchChoice['groups'][number]['agents'][number],
-  label: string,
-  on: boolean,
-  offSuffix: string,
-  icons: TranscriptIcons,
-): string {
-  const harnessBadge =
-    a.harness && a.harness !== 'custom'
-      ? `<span class="ac-hc h-${text(a.harness)}">${text(a.harness)}</span>`
-      : '';
-  const checkMark =
-    on && icons.icon.check ? `<span class="ac-check" aria-hidden="true">${icons.icon.check}</span>` : '';
-  // A custom agent with no command has its id for a kind (agentKindOf); saying it twice says nothing.
-  const kind = a.kind && a.kind !== a.id ? a.kind : '';
-  const model = a.model ? `<span class="ac-model" title="${text(a.model)}">${text(a.model)}</span>` : '';
-  const kindLine =
-    kind || model
-      ? '<span class="ac-kind">' +
-        (kind ? `<span class="ac-k">${text(kind)}</span>` : '') +
-        (kind && model ? '<span class="ac-sep" aria-hidden="true"> \u00b7 </span>' : '') +
-        model +
-        '</span>'
-      : '';
-  return (
-    `<button type="button" class="agent-card${on ? ' def' : ''}" data-agent="${text(a.id)}" title="/agent ${text(a.id)}${kind ? ` \u00b7 ${text(kind)}` : ''}${offSuffix}">` +
-    `<span class="ac-top">${harnessBadge}<span class="ac-id">${text(label)}</span>${on ? `<span class="ac-tag">${text(tr('chat.defaultTag'))}</span>` : ''}${checkMark}</span>` +
-    kindLine +
-    '</button>'
-  );
-}
 
 function launchHeadHtml(choice: LaunchChoice, icons: TranscriptIcons, folded: boolean): string {
   const refreshLabel = tr('chat.launchRefresh');
@@ -123,49 +66,23 @@ function launchHeadHtml(choice: LaunchChoice, icons: TranscriptIcons, folded: bo
 export function launchHtml(
   choice: LaunchChoice,
   icons: TranscriptIcons,
-  offline: LaunchOfflineView,
+  offline: OfflineMarks,
   _cwd = '',
   fold: LaunchFoldState = {},
 ): string {
-  let h = `<div class="agent-picker${fold.agents ? ' folded' : ''}">` + launchHeadHtml(choice, icons, Boolean(fold.agents));
-  h += `<div class="launch-agents"${fold.agents ? ' hidden' : ''}>`;
-  const many = choice.groups.length > 1;
-  for (let i = 0; i < choice.groups.length; i++) {
-    const g = choice.groups[i];
-    if (!g) continue;
-    const off = offline.offSince(g.name);
-    const headed = many || Boolean(off);
-    h += `<section class="launch-group${off ? ' off' : ''}">`;
-    if (headed) {
-      h +=
-        `<h3 class="launch-host">${text(g.name)} <span class="n">${g.agents.length}</span>` +
-        (off
-          ? `<span class="off" title="${text(offline.offTitle(g.name))}">${icons.icon.offline ?? ''}${text(tr('chat.offlineSince', { when: offline.offWhen(off) }))}</span>`
-          : '') +
-        '</h3>';
-    }
-    h += '<div class="launch-grid">';
-    const offSuffix = off ? text(tr('chat.agentOffline', { name: g.name })) : '';
-    for (let j = 0; j < g.agents.length; j++) {
-      const a = g.agents[j];
-      if (!a) continue;
-      const label = headed ? launchAgentLabel(a.id, g) : a.id;
-      h += launchCardHtml(a, label, a.id === choice.current, offSuffix, icons);
-    }
-    h += '</div></section>';
-  }
-  h += '</div></div>';
-  h += '<div class="launch-wd" hidden></div>';
-  return h;
-}
-
-function withCurrentWorkdir(screen: WorkdirScreen, cwd: string): WorkdirScreen {
-  return {
-    ...screen,
-    current: cwd,
-    selectCurrent: { ...screen.selectCurrent, current: screen.selectCurrent.path === cwd },
-    entries: (screen.entries ?? []).map((e) => ({ ...e, current: e.path === cwd })),
-  };
+  const cards = agentCardsHtml({
+    groups: choice.groups,
+    current: choice.current,
+    icons,
+    offline,
+    tag: tr('chat.defaultTag'),
+    titlePrefix: '/agent ',
+  });
+  return (
+    `<div class="agent-picker${fold.agents ? ' folded' : ''}">${launchHeadHtml(choice, icons, Boolean(fold.agents))}` +
+    `<div class="launch-agents"${fold.agents ? ' hidden' : ''}>${cards}</div></div>` +
+    '<div class="launch-wd" hidden></div>'
+  );
 }
 
 export interface BannersDeps {
@@ -243,26 +160,25 @@ class BannersControllerImpl implements BannersController {
   private _dividerEl: HTMLElement | null = null;
   private _syncingEl: HTMLElement | null = null;
   private _forkNoteKey = '';
-  private _offlineMachines: Record<string, number> = {};
+  private _offline: OfflineMarks;
   private _offlineSig = '[]';
   private readonly _disposables = new DisposableStore();
 
   constructor(deps: BannersDeps) {
     this._deps = deps;
+    this._offline = offlineMarks([], deps.formatStatusClock);
   }
 
   offSince(name: string): number {
-    return name && Object.prototype.hasOwnProperty.call(this._offlineMachines, name)
-      ? (this._offlineMachines[name] ?? 0)
-      : 0;
+    return this._offline.offSince(name);
   }
 
   offWhen(at: number): string {
-    return offWhen(at, this._deps.formatStatusClock);
+    return this._offline.offWhen(at);
   }
 
   offTitle(name: string): string {
-    return tr('chat.machineOfflineTitle', { name, when: this.offWhen(this.offSince(name)) });
+    return this._offline.offTitle(name);
   }
 
   clearSkeleton(): void {
@@ -401,11 +317,7 @@ class BannersControllerImpl implements BannersController {
     this._launchEl.innerHTML = launchHtml(
       launch,
       this._deps.getIcons(),
-      {
-        offSince: (name) => this.offSince(name),
-        offWhen: (at) => this.offWhen(at),
-        offTitle: (name) => this.offTitle(name),
-      },
+      this._offline,
       cwd,
       { agents: this._agentsFolded, workdir: this._wdFolded },
     );
@@ -429,19 +341,7 @@ class BannersControllerImpl implements BannersController {
       if (!top) continue;
       top.querySelector('.ac-tag')?.remove();
       top.querySelector('.ac-check')?.remove();
-      if (on) {
-        const tag = card.ownerDocument.createElement('span');
-        tag.className = 'ac-tag';
-        tag.textContent = tr('chat.defaultTag');
-        top.appendChild(tag);
-        if (icons.icon.check) {
-          const chk = card.ownerDocument.createElement('span');
-          chk.className = 'ac-check';
-          chk.setAttribute('aria-hidden', 'true');
-          chk.innerHTML = icons.icon.check;
-          top.appendChild(chk);
-        }
-      }
+      if (on) top.insertAdjacentHTML('beforeend', chosenMarks(tr('chat.defaultTag'), icons));
     }
     const subB = this._launchEl.querySelector('.launch-sub b');
     if (subB) subB.textContent = agentId;
@@ -577,12 +477,7 @@ class BannersControllerImpl implements BannersController {
     const items = list ?? [];
     const sigNow = JSON.stringify(items);
     if (sigNow === this._offlineSig) return false;
-    const next: Record<string, number> = {};
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (item) next[item.name] = item.since;
-    }
-    this._offlineMachines = next;
+    this._offline = offlineMarks(items, this._deps.formatStatusClock);
     this._offlineSig = sigNow;
     return true;
   }

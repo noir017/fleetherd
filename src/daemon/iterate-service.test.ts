@@ -1271,6 +1271,17 @@ describe('what only the page may do', () => {
     expect(at('main')).toEqual({ key: w.key('main'), since: w.it.round.at });
   }, LONG);
 
+  it('offers a form the agents that are not private, with what a new topic says of each, by machine', () => {
+    const w = new World();
+    w.config.agents.push({ ...w.config.agents[0]!, id: 'mine', private: true });
+    const form = w.panel.form();
+    expect(form.agents).toEqual([{ id: 'alpha' }, { id: 'beta' }, { id: 'elsewhere', host: 'other' }]);
+    expect(form.groups).toEqual([
+      { name: 'this machine', agents: [{ id: 'alpha', harness: 'claude', kind: 'Claude Code' }, { id: 'beta', harness: 'codex', kind: 'Codex' }] },
+      { name: 'other', agents: [{ id: 'elsewhere', harness: 'claude', kind: 'Claude Code' }] },
+    ]);
+  });
+
   it('refuses an agent on another machine, a second iteration on the project, and an outdated page', async () => {
     const w = new World();
     expect(await w.panel.create({ dir: w.dir, roles: { worker: { follow: false, agent: 'elsewhere' } } })).toMatchObject({ ok: false, error: expect.stringContaining('not on the machine') });

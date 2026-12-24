@@ -24,7 +24,7 @@ const ALLOWED_BRANCHES: Readonly<Record<string, number>> = {
   // isApiAgent: a structural test of the definition, not per-harness data.
   'core/permission-levels.ts': 1,
   // Browser code cannot import the daemon.
-  'platform/webui/client/features/topic/transcript/banners.ts': 1,
+  'platform/webui/client/components/agentpicker/markup.ts': 1,
 };
 
 const NAMES: ReadonlySet<string> = new Set(HARNESSES);

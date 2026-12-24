@@ -23,15 +23,17 @@ gateway's machine or on a [host](remote-hosts.md) where your agents run.
 **Iterations** on the right activity bar opens the list, and **New iteration** (the **+** in its head) the
 form. It asks for two things:
 
-- **Project directory**: any directory in the repository. Where your agents run on several machines, the
-  machine is chosen above it. Neither can be changed later, and a project has one iteration at a time:
-  end it before you start another there.
-- **The three agents**: each follows the default, or is one you choose here, with its model and
-  thinking effort. All three have to be on the project's machine, because they work in directories
-  there. A reviewer from another vendor than the worker finds more; for a project with a web page it
-  also needs a browser it can drive on that machine, such as `playwright-cli`. An agent whose
-  [permission level](agents.md#permission-levels) asks you first works too, but waits all night for
-  an answer, unless the agent is set to allow everything on its own side.
+- **Project directory**: any directory in the repository. Click through the folders as in a new topic
+  and press **Select** beside the one you mean, or type or paste a path. Where your agents run on
+  several machines, the machine is chosen above it. Neither can be changed later, and a project has one
+  iteration at a time: end it before you start another there.
+- **The three agents**: each follows the default, and its line says which agent that is. **Change**
+  opens the cards a new topic has, to choose one here, with its model and thinking effort. All three
+  have to be on the project's machine, because they work in directories there. A reviewer from another
+  vendor than the worker finds more; for a project with a web page it also needs a browser it can drive
+  on that machine, such as `playwright-cli`. An agent whose [permission
+  level](agents.md#permission-levels) asks you first works too, but waits all night for an answer,
+  unless the agent is set to allow everything on its own side.
 
 The rest is under **More settings**, and can be changed at any time on the iteration's own page:
 

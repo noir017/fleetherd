@@ -14,6 +14,31 @@ import { fakeIteratePanel, sampleItem, sampleIteration } from '../../../src/plat
 
 export { sampleItem, sampleIteration };
 
+const HOME = '/home/me/projects';
+
+/** One folder as the daemon lists it: `folders` in the first, `src` and `docs` in any below. */
+function folderScreen(agentId, browsing, folders) {
+  if (!browsing.startsWith(HOME)) return { ok: false, error: `${browsing}: no such directory` };
+  const at = (dir, name) => ({ name, path: `${dir === '/' ? '' : dir}/${name}`, enterId: '', pickId: '' });
+  const crumbs = [{ name: '/', path: '/', buttonId: '' }];
+  for (const name of browsing.split('/').filter(Boolean)) crumbs.push({ ...at(crumbs.at(-1).path, name), buttonId: '' });
+  const home = browsing === HOME;
+  return {
+    ok: true,
+    screen: {
+      agentId,
+      root: HOME,
+      current: HOME,
+      browsing,
+      breadcrumbs: crumbs,
+      ...(home ? {} : { parent: { path: crumbs.at(-2).path, buttonId: '' }, home: { path: HOME, buttonId: '' } }),
+      selectCurrent: { path: browsing, buttonId: '', current: home, root: home },
+      entries: (home ? folders : ['docs', 'src']).map((name) => at(browsing, name)),
+      truncated: 0,
+    },
+  };
+}
+
 /**
  * `onTold` gets every call the panel was made and every message heard, each time there is one more.
  * @returns the adapter, the panel, and `say`/`topic` to put things on the page with.
@@ -31,19 +56,7 @@ export async function serveIterates({ port, dir, token, title = 'iterates', pane
     listForAgent: async (agent) => ({ ok: true, agent, options: ['large', 'small'].map((value) => ({ value, name: `${agent} ${value}` })) }),
     choose: async () => ({ ok: false, text: 'not here' }),
   });
-  adapter.workbench.useWorkdirBrowser(async (_ref, opts = {}) => ({
-    ok: true,
-    screen: {
-      agentId: opts.agent ?? agents[0],
-      root: '/home/me/projects',
-      current: '/home/me/projects',
-      browsing: opts.dir ?? '/home/me/projects',
-      breadcrumbs: [],
-      selectCurrent: { path: '/home/me/projects', buttonId: '', current: true, root: true },
-      entries: folders.map((name) => ({ name, path: `${opts.dir ?? '/home/me/projects'}/${name}`, pickId: '', enterId: '' })),
-      truncated: 0,
-    },
-  }));
+  adapter.workbench.useWorkdirBrowser(async (_ref, opts = {}) => folderScreen(opts.agent ?? agents[0], opts.dir ?? HOME, folders));
   adapter.onMessage((m) => {
     heard.push({ topic: m.conversation.thread, text: m.content });
     onTold?.({ calls: panel.calls, heard });

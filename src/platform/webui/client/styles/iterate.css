@@ -155,6 +155,9 @@
 .it-form .fh-fld{margin-bottom:16px}
 .it-form .it-host{margin-bottom:12px}
 .it-form .it-code{min-height:64px}
+.it-path{display:flex;gap:8px;margin-bottom:8px}
+.it-path>fh-combobox{flex:1;margin-top:0}
+.it-role .it-lead+.fh-pick{margin-top:6px}
 .it-warn{color:var(--fh-warn)}
 .it-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .it-unit{display:flex;align-items:center;gap:6px;margin-top:4px}

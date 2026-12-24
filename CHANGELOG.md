@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An iteration's project directory and agents are chosen the way a new topic's are.** The directory
+  opens as folders to click through, with the way up, a refresh and the A–Z bar; each of the three
+  agents is one line that says who it is, or whom it follows, and opens into the same cards, with the
+  badge, the model and the mark of a machine that is offline. They were a text field and plain
+  drop-down lists, which showed an id and nothing else. A path can still be typed or pasted, and what
+  can be chosen is unchanged.
+
 ## [3.109.0] - 2026-12-24
 
 ### Added

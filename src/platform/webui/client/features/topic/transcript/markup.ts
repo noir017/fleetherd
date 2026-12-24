@@ -1,5 +1,5 @@
 import type { BackgroundTask, SubagentEnd } from '../../../../../../types.js';
-import { compareIndexLabels, indexKeyOf } from '../../../components/indexbar/index.js';
+import { workdirPickerHtml } from '../../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
 import { btwAsked } from './btw.js';
@@ -11,8 +11,6 @@ import type {
   ToolOpenState,
   TranscriptIcons,
   TranscriptMessage,
-  WorkdirCrumb,
-  WorkdirEntry,
 } from './types.js';
 
 const SUB_K: Readonly<Record<string, 'msg.dispatch' | 'msg.report' | 'msg.aside'>> = {
@@ -405,156 +403,6 @@ export function askCard(m: TranscriptMessage, ask: AskCard, live: boolean, icons
   return (
     `<div class="ask${perm ? ' perm' : ''}" data-st="${face}">${head}` +
     `<div class="b ask-q">${m.html}</div>${options}${askFoot(m, ask, face)}</div>`
-  );
-}
-
-export type WorkdirPickerMode =
-  | { readonly kind: 'msg'; readonly msg: string }
-  | { readonly kind: 'launch'; readonly folded?: boolean; readonly selectedPath?: string };
-
-function wdBrowseAttr(mode: WorkdirPickerMode, buttonId: string, path: string): string {
-  return mode.kind === 'msg'
-    ? `data-msg="${mode.msg}" data-btn="${text(buttonId)}"`
-    : `data-wd-browse="${text(path)}"`;
-}
-
-function wdPickAttr(mode: WorkdirPickerMode, buttonId: string, path: string): string {
-  return mode.kind === 'msg'
-    ? `data-msg="${mode.msg}" data-btn="${text(buttonId)}"`
-    : `data-wd-pick="${text(path)}"`;
-}
-
-function workdirBreadcrumbs(list: readonly WorkdirCrumb[], mode: WorkdirPickerMode): string {
-  let crumbs = '';
-  for (let i = 0; i < list.length; i++) {
-    const c = list[i];
-    if (!c) continue;
-    const prev = i > 0 ? list[i - 1] : undefined;
-    if (prev && prev.name !== '/' && !/\\$/.test(prev.name)) {
-      crumbs += '<span class="wd-sep" aria-hidden="true">/</span>';
-    }
-    if (i === list.length - 1) {
-      crumbs += `<span class="wd-crumb cur" title="${text(c.path)}">${text(c.name)}</span>`;
-    } else {
-      crumbs += `<button type="button" class="wd-crumb" ${wdBrowseAttr(mode, c.buttonId, c.path)} title="${text(c.path)}">${text(c.name)}</button>`;
-    }
-  }
-  return crumbs;
-}
-
-function workdirEntryRow(e: WorkdirEntry, mode: WorkdirPickerMode, icons: TranscriptIcons): string {
-  const rowTag = e.current
-    ? `<span class="wd-tag on">${text(tr('workdir.currentTag'))}</span>`
-    : e.root
-      ? `<span class="wd-tag">${text(tr('workdir.rootTag'))}</span>`
-      : '';
-  return (
-    `<div class="wd-row${e.current ? ' on' : ''}" data-wd-name="${text(String(e.name).toLowerCase())}" data-index-key="${text(indexKeyOf(e.name))}">` +
-    `<button type="button" class="wd-open" ${wdBrowseAttr(mode, e.enterId, e.path)} title="${text(tr('workdir.openTitle', { name: e.name }))}">` +
-    `<span class="wd-ic">${e.root ? (icons.icon.home ?? '') : (icons.icon.folder ?? '')}</span>` +
-    `<span class="wd-name">${text(e.name)}</span>` +
-    rowTag +
-    `<span class="wd-go" aria-hidden="true">${icons.icon.chevronRight ?? ''}</span>` +
-    '</button>' +
-    `<button type="button" class="wd-choose${e.current ? ' on' : ''}" ${wdPickAttr(mode, e.pickId, e.path)} title="${text(tr('workdir.chooseTitle', { path: e.path }))}">` +
-    `${icons.icon.check ?? ''}<span>${text(tr('workdir.choose'))}</span>` +
-    '</button></div>'
-  );
-}
-
-function workdirActionsBar(
-  w: NonNullable<TranscriptMessage['workdir']>,
-  mode: WorkdirPickerMode,
-  icons: TranscriptIcons,
-): string {
-  const crumbs = workdirBreadcrumbs(w.breadcrumbs ?? [], mode);
-  const upIcon = icons.icon.arrowUp ?? '';
-  const upBtn = w.parent
-    ? `<button type="button" class="wd-act wd-up" ${wdBrowseAttr(mode, w.parent.buttonId, w.parent.path)} title="${text(tr('workdir.upTitle', { path: w.parent.path }))}">${upIcon}<span>${text(tr('workdir.up'))}</span></button>`
-    : `<button type="button" class="wd-act wd-up" disabled>${upIcon}<span>${text(tr('workdir.up'))}</span></button>`;
-  const homeBtn = w.home
-    ? `<button type="button" class="wd-act wd-home" ${wdBrowseAttr(mode, w.home.buttonId, w.home.path)} title="${text(tr('workdir.rootTitle', { path: w.home.path }))}">${icons.icon.home ?? ''}<span>${text(tr('workdir.root'))}</span></button>`
-    : '';
-  const refreshLabel = tr('common.refresh');
-  const refreshBtn =
-    mode.kind === 'msg'
-      ? w.refreshId
-        ? `<button type="button" class="wd-act wd-refresh" data-msg="${mode.msg}" data-btn="${text(w.refreshId)}" title="${text(refreshLabel)}" aria-label="${text(refreshLabel)}">${icons.icon.refresh ?? ''}</button>`
-        : ''
-      : `<button type="button" class="wd-act wd-refresh" data-wd-refresh="${text(w.browsing)}" title="${text(refreshLabel)}" aria-label="${text(refreshLabel)}">${icons.icon.refresh ?? ''}</button>`;
-  const mkdirLabel = tr('workdir.newFolder');
-  const mkdirBtn =
-    `<button type="button" class="wd-act wd-mkdir-toggle" data-wd-mkdir-toggle="1" title="${text(mkdirLabel)}" aria-label="${text(mkdirLabel)}" aria-expanded="false">${icons.icon.folderPlus ?? icons.icon.plus ?? ''}</button>`;
-  const sc = w.selectCurrent;
-  const pickBtn =
-    `<button type="button" class="wd-choose wd-pick-bar${sc.current ? ' on' : ''}" ${wdPickAttr(mode, sc.buttonId, sc.path)} title="${text(tr('workdir.chooseTitle', { path: sc.path }))}">` +
-    `${icons.icon.check ?? ''}<span>${text(tr('workdir.choose'))}</span></button>`;
-  return `<div class="wd-bar"><div class="wd-acts">${upBtn}${homeBtn}${refreshBtn}${mkdirBtn}</div><nav class="wd-crumbs" aria-label="Path">${crumbs}</nav>${pickBtn}</div>`;
-}
-
-function workdirMkdirBar(icons: TranscriptIcons): string {
-  const ph = tr('workdir.newFolderPlaceholder');
-  return (
-    '<div class="wd-mkdir" hidden>' +
-    '<div class="wd-mkdir-row">' +
-    `<span class="wd-mkdir-ic" aria-hidden="true">${icons.icon.folderPlus ?? icons.icon.folder ?? ''}</span>` +
-    `<input type="text" class="wd-mkdir-input" placeholder="${text(ph)}" aria-label="${text(ph)}" autocomplete="off" spellcheck="false" maxlength="255">` +
-    `<button type="button" class="wd-act wd-mkdir-submit" data-wd-mkdir-submit="1">${text(tr('workdir.create'))}</button>` +
-    `<button type="button" class="wd-act wd-mkdir-cancel" data-wd-mkdir-cancel="1">${text(tr('common.cancel'))}</button>` +
-    '</div>' +
-    '<div class="wd-mkdir-err" role="alert" hidden></div>' +
-    '</div>'
-  );
-}
-
-function workdirEntriesBody(
-  entries: readonly WorkdirEntry[],
-  mode: WorkdirPickerMode,
-  icons: TranscriptIcons,
-  byUse: boolean,
-): string {
-  const filterHtml =
-    entries.length >= 6
-      ? `<div class="wd-filter">${icons.icon.search ?? ''}<input type="search" class="wd-q" placeholder="${text(tr('workdir.filterPlaceholder'))}" aria-label="${text(tr('workdir.filterPlaceholder'))}" autocomplete="off" spellcheck="false"></div>`
-      : '';
-  if (!entries.length) return filterHtml + `<div class="wd-empty">${text(tr('workdir.empty'))}</div>`;
-  // By name, re-sorted here rather than by the daemon (whose order IM menus keep): the index bar
-  // (workdir-index.ts, mounted on .wd-list-wrap) files a Han name under its pinyin initial, and its
-  // keys follow list order. A most-used order is kept as ranked, and gets no bar.
-  const ordered = byUse ? entries : [...entries].sort((a, b) => compareIndexLabels(a.name, b.name));
-  let rows = '';
-  for (const entry of ordered) rows += workdirEntryRow(entry, mode, icons);
-  const list = `<div class="wd-list">${rows}<div class="wd-empty wd-filter-empty" hidden>${text(tr('workdir.noMatch'))}</div></div>`;
-  return filterHtml + (byUse ? list : `<div class="wd-list-wrap">${list}</div>`);
-}
-
-export function workdirPickerHtml(
-  w: NonNullable<TranscriptMessage['workdir']>,
-  icons: TranscriptIcons,
-  mode: WorkdirPickerMode,
-): string {
-  const hostPill = w.host ? `<span class="wd-meta">${text(w.host)}</span>` : '';
-  const isLaunch = mode.kind === 'launch';
-  const folded = Boolean(isLaunch && mode.folded);
-  const selectedPath = (isLaunch && mode.selectedPath) || w.current || w.browsing;
-  const changeBtn = isLaunch
-    ? `<button type="button" class="launch-choice-change wd-change" data-launch-unfold="workdir"${folded ? '' : ' hidden'}>${text(tr('chat.launchChange'))}</button>`
-    : '';
-  const selectedRow = isLaunch
-    ? `<div class="wd-selected"${folded ? '' : ' hidden'}><code class="wd-path" title="${text(selectedPath)}">${text(selectedPath)}</code></div>`
-    : '';
-  return (
-    `<div class="wd-picker${folded ? ' folded' : ''}" data-browsing="${text(w.browsing)}" data-wd-agent="${text(w.agentId)}" data-wd-mode="${mode.kind}">` +
-    `<div class="wd-head"><div class="wd-title-row"><span class="wd-title">${icons.icon.folder ?? ''}<span>${text(tr('workdir.title'))}</span></span>` +
-    `<span class="wd-head-right"><span class="wd-badges"><span class="wd-meta">${text(w.agentId)}</span>${hostPill}</span>${changeBtn}</span></div>` +
-    `<div class="wd-hint"${folded ? ' hidden' : ''}>${text(tr('workdir.hint'))}</div>${selectedRow}</div>` +
-    `<div class="wd-body"${folded ? ' hidden' : ''}>` +
-    workdirActionsBar(w, mode, icons) +
-    workdirMkdirBar(icons) +
-    (w.error ? `<div class="wd-err" role="alert">${text(w.error)}</div>` : '') +
-    workdirEntriesBody(w.entries ?? [], mode, icons, w.order === 'frecency') +
-    (w.truncated > 0 ? `<div class="wd-more">${text(tr('workdir.truncated', { count: w.truncated }))}</div>` : '') +
-    '</div></div>'
   );
 }
 

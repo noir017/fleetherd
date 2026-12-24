@@ -99,8 +99,13 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     calls.push(call);
     opts.onCall?.(calls);
   };
+  const agents = opts.form?.agents ?? [{ id: 'alpha' }, { id: 'beta' }];
   const form: IteratePanelForm = {
-    agents: [{ id: 'alpha' }, { id: 'beta' }],
+    agents,
+    groups: [...new Set(agents.map((a) => a.host))].map((host) => ({
+      name: host ?? 'this machine',
+      agents: agents.filter((a) => a.host === host).map(({ id }) => ({ id, harness: 'claude', kind: 'Claude Code' })),
+    })),
     defaults: { main: { agent: 'alpha' }, worker: { agent: 'alpha' }, reviewer: { agent: 'beta' } },
     settings: { ...DEFAULT_ITERATE_SETTINGS },
     ...opts.form,

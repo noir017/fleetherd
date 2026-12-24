@@ -1,13 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import {
-  createBannersController,
-  forkNoteMarkup,
-  forkNoteSignature,
-  launchAgentLabel,
-  launchHtml,
-  offWhen,
-} from './banners.js';
+import { launchAgentLabel, offWhen } from '../../../components/agentpicker/index.js';
+import { createBannersController, forkNoteMarkup, forkNoteSignature, launchHtml } from './banners.js';
 import { attachLogEvents } from './events.js';
 import type { LaunchChoice, TranscriptIcons, TranscriptMessage, TranscriptTopicLike } from './types.js';
 

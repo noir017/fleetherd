@@ -1,10 +1,16 @@
 import { addDisposableListener } from '../../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../../base/lifecycle.js';
-import { t as tr } from '../../../i18n/index.js';
+import { handleAgentPickerClick } from '../../../components/agentpicker/index.js';
+import {
+  filterWorkdirPicker,
+  handleWorkdirPickerClick,
+  handleWorkdirPickerKeydown,
+  type WorkdirMkdirRequest,
+  type WorkdirPickerActions,
+} from '../../../components/workdirpicker/index.js';
 import { post } from '../../../services/api.js';
 import { handleToolbarKeydown } from './message-actions.js';
 import type { TranscriptTopicLike } from './types.js';
-import { syncWorkdirIndex } from './workdir-index.js';
 
 export type PostClickFn = (
   url: string,
@@ -35,75 +41,6 @@ export function postButton(
       b.disabled = false;
       b.classList.remove('busy');
     });
-}
-
-export function filterWorkdirPicker(inputEl: HTMLInputElement): void {
-  const box = inputEl.closest('.wd-picker');
-  if (!box) return;
-  const needle = String(inputEl.value || '')
-    .trim()
-    .toLowerCase();
-  const rows = box.querySelectorAll<HTMLElement>('.wd-row');
-  let shown = 0;
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    if (!row) continue;
-    const match = !needle || String(row.getAttribute('data-wd-name') || '').indexOf(needle) !== -1;
-    row.hidden = !match;
-    if (match) shown++;
-  }
-  const empty = box.querySelector<HTMLElement>('.wd-filter-empty');
-  if (empty) empty.hidden = shown > 0;
-  syncWorkdirIndex(box);
-}
-
-export interface WorkdirMkdirRequest {
-  readonly picker: HTMLElement;
-  readonly dir: string;
-  readonly agentId: string;
-  readonly name: string;
-  readonly mode: 'launch' | 'msg';
-}
-
-function setMkdirBarOpen(picker: HTMLElement, open: boolean, restoreFocus = false): void {
-  const bar = picker.querySelector<HTMLElement>('.wd-mkdir');
-  const toggle = picker.querySelector<HTMLButtonElement>('button[data-wd-mkdir-toggle]');
-  if (!bar) return;
-  bar.hidden = !open;
-  if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-  const err = bar.querySelector<HTMLElement>('.wd-mkdir-err');
-  if (err) {
-    err.textContent = '';
-    err.hidden = true;
-  }
-  const input = bar.querySelector<HTMLInputElement>('.wd-mkdir-input');
-  if (open) {
-    input?.focus();
-  } else {
-    if (input) input.value = '';
-    if (restoreFocus) toggle?.focus();
-  }
-}
-
-function submitWorkdirMkdir(picker: HTMLElement, deps: LogEventsDeps): void {
-  const bar = picker.querySelector<HTMLElement>('.wd-mkdir');
-  const input = bar?.querySelector<HTMLInputElement>('.wd-mkdir-input');
-  const err = bar?.querySelector<HTMLElement>('.wd-mkdir-err');
-  if (!bar || !input) return;
-  const name = input.value.trim();
-  if (!name) {
-    if (err) {
-      err.textContent = tr('workdir.nameRequired');
-      err.hidden = false;
-    }
-    input.focus();
-    return;
-  }
-  const dir = picker.getAttribute('data-browsing') || '';
-  const agentId = picker.getAttribute('data-wd-agent') || '';
-  const mode = picker.getAttribute('data-wd-mode') === 'msg' ? 'msg' : 'launch';
-  if (!dir || !agentId) return;
-  deps.createWorkdir?.({ picker, dir, agentId, name, mode });
 }
 
 export interface LogEventsDeps {
@@ -154,73 +91,24 @@ function handleLocalAction(act: HTMLElement, deps: LogEventsDeps): void {
   if (discard) deps.discardLocal(discard);
 }
 
-function handleLaunchCardClick(target: Element, deps: LogEventsDeps): boolean {
-  const unfold = target.closest('button[data-launch-unfold]');
-  if (unfold) {
-    const part = unfold.getAttribute('data-launch-unfold');
-    deps.unfoldLaunch?.(part === 'agents' || part === 'workdir' ? part : undefined);
-    return true;
-  }
-  if (target.closest('button[data-launch-refresh]')) {
-    deps.refreshLaunchAgents?.();
-    return true;
-  }
-  return false;
-}
-
 function handleLaunchClick(target: Element, deps: LogEventsDeps): boolean {
-  if (handleLaunchCardClick(target, deps)) return true;
-  const card = target.closest('button[data-agent]');
-  if (card) {
-    const agentId = card.getAttribute('data-agent');
-    if (agentId) {
-      if (deps.selectLaunchAgent) deps.selectLaunchAgent(agentId);
-      else deps.sendCommand(`/agent ${agentId}`);
-    }
-    return true;
-  }
-  const wdBrowse = target.closest('button[data-wd-browse]');
-  if (wdBrowse) {
-    const dir = wdBrowse.getAttribute('data-wd-browse');
-    if (dir) deps.browseLaunchWorkdir?.(dir);
-    return true;
-  }
-  const wdRefresh = target.closest('button[data-wd-refresh]');
-  if (wdRefresh) {
-    const dir = wdRefresh.getAttribute('data-wd-refresh');
-    if (dir) deps.refreshLaunchWorkdir?.(dir);
-    return true;
-  }
-  const wdPick = target.closest('button[data-wd-pick]');
-  if (wdPick) {
-    const cwd = wdPick.getAttribute('data-wd-pick');
-    if (cwd) deps.pickLaunchWorkdir?.(cwd);
-    return true;
-  }
-  return handleWorkdirMkdirClick(target, deps);
+  return (
+    handleAgentPickerClick(target, {
+      pick: (id) => (deps.selectLaunchAgent ? deps.selectLaunchAgent(id) : deps.sendCommand(`/agent ${id}`)),
+      unfold: () => deps.unfoldLaunch?.('agents'),
+      refresh: () => deps.refreshLaunchAgents?.(),
+    }) || handleWorkdirPickerClick(target, folderActions(deps))
+  );
 }
 
-function handleWorkdirMkdirClick(target: Element, deps: LogEventsDeps): boolean {
-  const toggle = target.closest('button[data-wd-mkdir-toggle]');
-  if (toggle) {
-    const picker = toggle.closest<HTMLElement>('.wd-picker');
-    const bar = picker?.querySelector<HTMLElement>('.wd-mkdir');
-    if (picker && bar) setMkdirBarOpen(picker, bar.hidden);
-    return true;
-  }
-  const cancel = target.closest('button[data-wd-mkdir-cancel]');
-  if (cancel) {
-    const picker = cancel.closest<HTMLElement>('.wd-picker');
-    if (picker) setMkdirBarOpen(picker, false, true);
-    return true;
-  }
-  const submit = target.closest('button[data-wd-mkdir-submit]');
-  if (submit) {
-    const picker = submit.closest<HTMLElement>('.wd-picker');
-    if (picker) submitWorkdirMkdir(picker, deps);
-    return true;
-  }
-  return false;
+function folderActions(deps: LogEventsDeps): WorkdirPickerActions {
+  return {
+    browse: (dir) => deps.browseLaunchWorkdir?.(dir),
+    refresh: (dir) => deps.refreshLaunchWorkdir?.(dir),
+    pick: (dir) => deps.pickLaunchWorkdir?.(dir),
+    unfold: () => deps.unfoldLaunch?.('workdir'),
+    createFolder: (req) => deps.createWorkdir?.(req),
+  };
 }
 
 function handleNavClick(target: Element, e: MouseEvent, deps: LogEventsDeps): boolean {
@@ -424,17 +312,7 @@ export function attachLogEvents(
         if (msgId) deps.onJumpToMessage?.(msgId);
         return;
       }
-      if (target instanceof HTMLInputElement && target.classList.contains('wd-mkdir-input')) {
-        const picker = target.closest<HTMLElement>('.wd-picker');
-        if (!picker) return;
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          submitWorkdirMkdir(picker, deps);
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          setMkdirBarOpen(picker, false, true);
-        }
-      }
+      if (target) handleWorkdirPickerKeydown(target, e, folderActions(deps));
     }),
   );
   store.add(

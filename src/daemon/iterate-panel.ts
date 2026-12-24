@@ -1,6 +1,7 @@
 import { createHash, randomInt } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { agentCatalog, agentGroups } from '../core/agent-menu.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import {
@@ -74,8 +75,10 @@ export function buildIteratePanel(service: IterateService, platform: string): It
     form: () => {
       const { config } = service.deps;
       const fallback = config.routing.default;
+      const agents = config.agents.filter((a) => !a.private);
       return {
-        agents: config.agents.filter((a) => !a.private).map((a) => ({ id: a.id, ...(a.host ? { host: a.host } : {}), ...(asksPerson(a.permissions) ? { asks: true as const } : {}) })),
+        groups: agentCatalog(agentGroups(agents), fallback).groups,
+        agents: agents.map((a) => ({ id: a.id, ...(a.host ? { host: a.host } : {}), ...(asksPerson(a.permissions) ? { asks: true as const } : {}) })),
         defaults: {
           main: config.iterate?.main ?? { agent: fallback },
           worker: config.iterate?.worker ?? { agent: fallback },

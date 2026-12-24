@@ -1,13 +1,17 @@
-import type { IterateAsk, IterateRecord } from '../../../../../core/iterate.js';
+import type { IterateAsk, IterateRecord, Role } from '../../../../../core/iterate.js';
 import type { IteratePanelDetail, IteratePanelForm, IteratePanelOp, IteratePanelRow } from '../../../../workbench.js';
 import { icon } from '../../../icons.js';
 import { html, nothing, render, type TemplateResult } from '../../base/html.js';
 import { DisposableStore } from '../../base/lifecycle.js';
+import { type AgentFieldController, createAgentField, offlineMarks } from '../../components/agentpicker/index.js';
 import { createMenu, type FhComboboxElement, type MenuController, type NoticeTone, renderNotice, renderTabs } from '../../components/index.js';
+import type { IconSet } from '../../components/shared.js';
+import { createWorkdirField, type WorkdirFieldController } from '../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import type { AgentModelChoices } from '../../services/agent-models.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+import { ageClock } from '../topics/age.js';
 import { type IterateActions, isWaiting } from './actions.js';
 import {
   agentFields,
@@ -44,6 +48,10 @@ const NO_DRAFT: PageDraft = { text: '', dirty: false, saving: false, conflict: f
 const REFRESH_MS = 10_000;
 const TICK_MS = 30_000;
 
+const PICKER_ICONS: IconSet = {
+  icon: Object.fromEntries((['arrowUp', 'bot', 'check', 'chevronRight', 'folder', 'home', 'offline', 'refresh', 'search'] as const).map((n) => [n, icon(n)])),
+};
+
 export interface IterateEditorController extends IteratePanelComponent {
   refreshLocale(): void;
 }
@@ -53,8 +61,11 @@ class IterateEditor implements IterateEditorController {
   private readonly _subs = new DisposableStore();
   private readonly _doc: Document;
   private readonly _now: () => number;
+  private readonly _offline: NonNullable<IteratePluginDeps['offline']>;
   private readonly _menu: MenuController;
   private readonly _dirs: ProjectDirs;
+  private readonly _dirField: WorkdirFieldController;
+  private readonly _agentFields: Readonly<Record<Role, AgentFieldController>>;
   private _api: IteratePanelInitContext['api'] | null = null;
   private _id = '';
   private _tab: IterateTab = 'results';
@@ -88,12 +99,25 @@ class IterateEditor implements IterateEditorController {
     private readonly _actions: IterateActions,
     deps: IteratePluginDeps,
   ) {
+    this._offline = deps.offline ?? (() => []);
     this._doc = deps.doc ?? document;
     this._now = deps.now ?? Date.now;
     this.element = this._doc.createElement('div');
     this.element.className = 'fh-schedule-editor it-editor';
     this._menu = this._subs.add(createMenu({ overlays: deps.overlays, doc: this._doc, win: deps.win ?? window }));
     this._dirs = this._subs.add(new ProjectDirs(_ctx, () => this._paint()));
+    this._dirField = this._subs.add(
+      createWorkdirField({
+        doc: this._doc,
+        icons: PICKER_ICONS,
+        load: (dir, refresh) => this._dirs.screen(this._browser(), dir, refresh),
+        onPick: (dir) => this._patch({ dir }),
+        onToggle: () => this._paint(),
+      }),
+    );
+    const agentField = (role: Role): AgentFieldController =>
+      this._subs.add(createAgentField({ doc: this._doc, icons: PICKER_ICONS, onPick: (agent) => this._pickAgent(role, agent) }));
+    this._agentFields = { main: agentField('main'), worker: agentField('worker'), reviewer: agentField('reviewer') };
     this._subs.add(this._store.onDidChange(() => this._follow()));
     const poll = setInterval(() => {
       if (this._id && this._onScreen() && (this._tab === 'status' || this._detail?.shelf.some((i) => i.state === 'accepted'))) void this._load();
@@ -163,6 +187,7 @@ class IterateEditor implements IterateEditorController {
     this._formDirty = false;
     this._refusing = null;
     for (const set of [this._picked, this._opened, this._sending, this._playing]) set.clear();
+    for (const field of [this._dirField, ...Object.values(this._agentFields)]) field.reset();
   }
 
   private _onScreen(): boolean {
@@ -390,22 +415,37 @@ class IterateEditor implements IterateEditorController {
     this._paint();
   }
 
+  private _patch(change: Partial<IterateFormValues>): void {
+    if (!this._values) return;
+    this._values = { ...this._values, ...change };
+    this._formDirty = true;
+    this._paint();
+  }
+
+  private _pickAgent(role: Role, agent: string): void {
+    if (!this._values) return;
+    this._patch({ roles: { ...this._values.roles, [role]: { agent, model: '', effort: '' } } });
+    if (agent) this._wantModels(agent);
+  }
+
+  /** The agent the project's folders are listed as: any of that machine's will do. */
+  private _browser(): string | undefined {
+    return this._form?.agents.find((a) => (a.host ?? '') === this._values?.host)?.id;
+  }
+
   private _formView(form: IteratePanelForm, values: IterateFormValues): IterateFormView {
-    const browser = form.agents.find((a) => (a.host ?? '') === values.host)?.id;
     return {
       id: this._id,
       form,
       values,
+      agents: this._agentFields,
+      offline: offlineMarks(this._offline(), (at) => ageClock(at)),
+      dir: this._dirField,
       dirs: this._dirs.list(values.host),
       models: (agent) => this._models.get(agent),
       wantModels: (agent) => this._wantModels(agent),
-      wantDirs: (typed) => this._dirs.want(values.host, browser, typed, () => this._openCombo(fieldId(this._id, 'dir'))),
-      patch: (change) => {
-        if (!this._values) return;
-        this._values = { ...this._values, ...change };
-        this._formDirty = true;
-        this._paint();
-      },
+      wantDirs: (typed) => this._dirs.want(values.host, this._browser(), typed, () => this._openCombo(fieldId(this._id, 'dir'))),
+      patch: (change) => this._patch(change),
     };
   }
 

@@ -3,6 +3,11 @@ import { html, nothing, type TemplateResult } from '../base/html.js';
 
 export type IconInput = string | TemplateResult;
 
+/** The page's icons as markup, by name, for a component that builds its own as a string. */
+export interface IconSet {
+  readonly icon: Readonly<Record<string, string>>;
+}
+
 export function renderIcon(
   icon: IconInput | null | undefined,
   cls = 'fh-icon',
