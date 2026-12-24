@@ -339,27 +339,29 @@ export async function until(what: string, ok: () => boolean): Promise<void> {
   throw new Error(`never happened: ${what}`);
 }
 
+const POLL_MS = 25;
+
 /**
  * `until`, for a wait that really is wall-clock. The page's own back-off between two attempts at a
  * send is 700 ms, which a count of macrotask turns cannot stand in for.
+ * The sleeps are counted, not the clock: a busy machine can hold the whole process for a second
+ * inside one of them, and the page got none of that time either.
  */
 export async function within(what: string, ms: number, ok: () => boolean): Promise<void> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
+  for (let waited = 0; ; waited += POLL_MS) {
     if (ok()) return;
-    await new Promise((r) => setTimeout(r, 25));
+    if (waited >= ms) throw new Error(`never happened within ${ms} ms: ${what}`);
+    await new Promise((r) => setTimeout(r, POLL_MS));
   }
-  throw new Error(`never happened within ${ms} ms: ${what}`);
 }
 
 /** `within`, for a condition that is itself a database read — one the prefetch's debounce comes before. */
 export async function withinAsync(what: string, ms: number, ok: () => Promise<boolean>): Promise<void> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
+  for (let waited = 0; ; waited += POLL_MS) {
     if (await ok()) return;
-    await new Promise((r) => setTimeout(r, 25));
+    if (waited >= ms) throw new Error(`never happened within ${ms} ms: ${what}`);
+    await new Promise((r) => setTimeout(r, POLL_MS));
   }
-  throw new Error(`never happened within ${ms} ms: ${what}`);
 }
 
 /** The same wait, for a condition that is itself a database read. */
