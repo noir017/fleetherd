@@ -92,6 +92,14 @@ export function refilled<T extends Told>(rec: T, was: T | undefined): T {
   };
 }
 
+/** Whether its title, what was asked or any reason has `words` in it, in whatever case. */
+export function mentions(rec: Told & { title: string }, words: string): boolean {
+  const { asked, steps = [] } = rec;
+  const all = [rec.title, rec.note, asked?.what, asked?.evidence, asked?.done, asked?.verify, ...(asked?.added ?? []), ...steps.map((s) => s.why)];
+  const find = words.trim().toLowerCase();
+  return all.some((text) => text?.toLowerCase().includes(find));
+}
+
 const saidOf = ({ why, whyMore }: Pick<JobStep, 'why' | 'whyMore'> = {}): Pick<JobStep, 'why' | 'whyMore'> => ({
   ...(why !== undefined ? { why } : {}),
   ...(whyMore !== undefined ? { whyMore } : {}),

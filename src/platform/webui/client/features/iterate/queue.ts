@@ -1,0 +1,252 @@
+import type { EntrySource, EntryWait } from '../../../../../core/iterate-list.js';
+import type { IterateEntry, IteratePanelEntry } from '../../../../workbench.js';
+import { icon } from '../../../icons.js';
+import { html, nothing, type TemplateResult } from '../../base/html.js';
+import { renderNotice } from '../../components/index.js';
+import { t as tr, type MessageKey } from '../../i18n/index.js';
+import { ageClock, schedAgo } from '../topics/age.js';
+import { repeat } from 'lit-html/directives/repeat.js';
+import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+import { detailRow, type RecordView, renderJobRecord } from './job-record.js';
+import type { Opened } from './wholes.js';
+
+/** What comes next: a box to add to it, what is lined up in its order, and what a check came across, folded. */
+
+export interface QueueState {
+  /** What is typed in the box, and whether it is on its way. */
+  readonly adding: { readonly text: string; readonly sending: boolean };
+  /** The one being crossed off, and the reason typed so far. */
+  readonly crossing: { readonly n: number; readonly reason: string } | null;
+  readonly sending: ReadonlySet<number>;
+  /** The row that is dragged, and before which it would go: `null` for the end, undefined for where it is. */
+  readonly drag: { readonly item: number; readonly before: number | null | undefined } | undefined;
+  readonly candidates: boolean;
+}
+
+export interface QueueActions {
+  type(text: string): void;
+  add(): void;
+  open(n: number): void;
+  retry(n: number): void;
+  grab(ev: PointerEvent, n: number): void;
+  /** One place up or down. */
+  shift(n: number, by: -1 | 1): void;
+  cross(n: number, reason: string): void;
+  /** Opens or closes the reason of a crossing-off, or takes what is typed there. */
+  reason(value: { n: number; reason: string } | null): void;
+  foldCandidates(): void;
+}
+
+export interface QueueView {
+  readonly id: string;
+  /** All that is not over. */
+  readonly entries: readonly IteratePanelEntry[];
+  /** What is lined up, as it is drawn now. */
+  readonly next: readonly IteratePanelEntry[];
+  readonly state: QueueState;
+  readonly actions: QueueActions;
+  readonly opened: (n: number) => Opened<IterateEntry> | undefined;
+  /** On a phone Enter begins a new line, as in the message box. */
+  readonly narrow: boolean;
+  readonly now: number;
+}
+
+export const isLinedUp = (e: IteratePanelEntry): boolean => e.state === 'queued' || e.state === 'rough';
+
+export const addId = (iteration: string): string => `it-${iteration}-add`;
+export const crossId = (iteration: string, n: number): string => `it-${iteration}-cross-${n}`;
+
+const SOURCE = {
+  person: 'iterate.source.person',
+  main: 'iterate.source.main',
+  routine: 'iterate.source.routine',
+  schedule: 'iterate.source.schedule',
+  check: 'iterate.source.check',
+} as const satisfies Record<EntrySource, MessageKey>;
+
+/** What one waits for, in words. */
+export function waitText(wait: EntryWait, entries: readonly IteratePanelEntry[], now: number): string {
+  switch (wait.why) {
+    case 'line':
+      return tr('iterate.wait.line');
+    case 'time':
+      return tr('iterate.wait.time', { time: ageClock(wait.until, new Date(now)) });
+    case 'entry':
+      return tr(entries.find((e) => e.n === wait.n)?.state === 'waiting' ? 'iterate.wait.taken' : 'iterate.wait.done', { n: wait.n });
+    case 'quota':
+      return wait.until === undefined ? tr('iterate.wait.quota') : tr('iterate.wait.quotaUntil', { time: ageClock(wait.until, new Date(now)) });
+    case 'paused':
+      return tr('iterate.wait.paused');
+    default: {
+      const _exhaustive: never = wait;
+      return _exhaustive;
+    }
+  }
+}
+
+function renderAdd({ id, state: { adding }, actions, narrow }: QueueView): TemplateResult {
+  const ready = Boolean(adding.text.trim()) && !adding.sending;
+  return html`<form
+    class="it-add"
+    @submit=${(ev: Event) => {
+      ev.preventDefault();
+      if (ready) actions.add();
+    }}
+  >
+    <textarea
+      id=${addId(id)}
+      class="it-field"
+      rows="1"
+      maxlength="4000"
+      aria-label=${tr('iterate.add')}
+      placeholder=${tr('iterate.addHint')}
+      .value=${adding.text}
+      @input=${(ev: Event) => {
+        const box = ev.currentTarget as HTMLTextAreaElement;
+        actions.type(box.value);
+        box.style.height = 'auto';
+        box.style.height = `${box.scrollHeight + 2}px`;
+      }}
+      @keydown=${(ev: KeyboardEvent) => {
+        if (ev.key !== 'Enter' || ev.isComposing || ev.shiftKey || ev.altKey || (narrow && !ev.ctrlKey && !ev.metaKey)) return;
+        ev.preventDefault();
+        if (ready) actions.add();
+      }}
+    ></textarea>
+    <button type="submit" class="fh-btn fh-btn--primary" data-it-act="add" ?disabled=${!ready}>${tr(adding.sending ? 'common.adding' : 'iterate.add')}</button>
+  </form>`;
+}
+
+function renderCrossing({ id, state, actions }: QueueView, n: number, reason: string): TemplateResult {
+  const box = crossId(id, n);
+  const busy = state.sending.has(n);
+  return html`<div class="it-refuse">
+    <label class="tp-hint" for=${box}>${tr('iterate.crossWhy')}</label>
+    <textarea
+      id=${box}
+      class="it-field"
+      rows="2"
+      maxlength="4000"
+      .value=${reason}
+      @input=${(ev: Event) => actions.reason({ n, reason: (ev.currentTarget as HTMLTextAreaElement).value })}
+    ></textarea>
+    <div class="it-acts">
+      <button type="button" class="fh-btn fh-btn--secondary" ?disabled=${busy} @click=${() => actions.reason(null)}>${tr('common.cancel')}</button>
+      <button type="button" class="fh-btn fh-btn--danger" data-it-act="cross-off" ?disabled=${busy} @click=${() => actions.cross(n, reason.trim())}>${tr('iterate.cross')}</button>
+    </div>
+  </div>`;
+}
+
+/** All there is of one that nobody works on any more or yet: the words it came in, what is asked, and its steps so far. */
+export function renderEntry(opened: Opened<IterateEntry>, o: RecordView, retry: () => void): TemplateResult {
+  const { whole, error } = opened;
+  if (error) {
+    return renderNotice({
+      tone: 'err',
+      message: error,
+      actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="retry" @click=${retry}>${tr('common.retry')}</button>`,
+    });
+  }
+  if (!whole) return html`<p class="it-lead">${tr('common.loading')}</p>`;
+  const asked = whole.what || whole.done ? whole : undefined;
+  const { touches, words, picked, steps, note } = whole;
+  const more = Boolean(asked || steps?.length || note);
+  return html`${words || touches?.length
+      ? html`<div class="it-details">
+          ${words ? detailRow('iterate.f.words', words) : nothing}
+          ${touches?.length ? html`<div class="it-dt">${tr('iterate.f.touches')}</div><div class="it-dd it-files">${touches.map((f) => html`<code>${f}</code>`)}</div>` : nothing}
+        </div>`
+      : nothing}
+    ${more || !words ? renderJobRecord({ asked, picked, steps, note }, o) : nothing}`;
+}
+
+/** Where it came from, when, and what it will change. */
+function renderFrom(e: IteratePanelEntry, now: number): TemplateResult {
+  const [first, ...others] = e.touches ?? [];
+  return html`<span>${tr(SOURCE[e.source])} · ${schedAgo(e.at, now)}</span>
+    ${first ? html`<span class="it-touch"><code>${first}</code>${others.length ? ` +${others.length}` : nothing}</span>` : nothing}`;
+}
+
+function renderGrip(actions: QueueActions, n: number): TemplateResult {
+  const label = tr('iterate.grip', { n });
+  return html`<button
+    type="button"
+    class="it-grip"
+    data-it-grip=${n}
+    title=${label}
+    aria-label=${label}
+    @pointerdown=${(ev: PointerEvent) => actions.grab(ev, n)}
+    @keydown=${(ev: KeyboardEvent) => {
+      if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+      ev.preventDefault();
+      actions.shift(n, ev.key === 'ArrowUp' ? -1 : 1);
+    }}
+  >${unsafeHTML(icon('menu'))}</button>`;
+}
+
+function renderActs({ state, actions }: QueueView, n: number, shifts: { readonly first: boolean; readonly last: boolean } | undefined): TemplateResult {
+  const button = (act: string, glyph: 'arrowUp' | 'arrowDown' | 'cross', label: MessageKey, off: boolean, run: () => void, cls = ''): TemplateResult =>
+    html`<button type="button" class=${`fh-btn fh-btn--ghost${cls}`} data-it-act=${act} ?disabled=${off} @click=${run}>${unsafeHTML(icon(glyph))}<span>${tr(label)}</span></button>`;
+  return html`<div class="it-next-acts">
+    ${shifts
+      ? html`${button('earlier', 'arrowUp', 'iterate.earlier', shifts.first, () => actions.shift(n, -1), ' it-shift')}
+          ${button('later', 'arrowDown', 'iterate.later', shifts.last, () => actions.shift(n, 1), ' it-shift')}`
+      : nothing}
+    ${button('cross', 'cross', 'iterate.cross', state.sending.has(n), () => actions.reason({ n, reason: '' }))}
+  </div>`;
+}
+
+/** Marks on a row while one is dragged: that one, and the line where it would go. */
+function dragClass(drag: QueueState['drag'], n: number, last: boolean): string {
+  if (!drag) return '';
+  if (drag.item === n) return drag.before === null && last ? ' is-held is-after' : ' is-held';
+  return drag.before === n ? ' is-before' : drag.before === null && last ? ' is-after' : '';
+}
+
+function renderWaits({ entries, now }: QueueView, e: IteratePanelEntry): TemplateResult | typeof nothing {
+  const { wait } = e;
+  const text = e.state === 'rough' ? tr('iterate.wait.rough') : wait ? waitText(wait, entries, now) : '';
+  return text ? html`<span class=${`it-wait-for${wait && wait.why !== 'line' ? ' is-held-up' : ''}`} data-it-waits>${text}</span> ` : nothing;
+}
+
+function renderRow(view: QueueView, e: IteratePanelEntry, at: number): TemplateResult {
+  const { state, actions, now } = view;
+  const { n } = e;
+  const opened = view.opened(n);
+  const crossing = state.crossing?.n === n ? state.crossing : null;
+  const last = at === view.next.length - 1;
+  const sorts = isLinedUp(e) ? { first: at === 0, last } : undefined;
+  return html`<article class=${`it-next${opened ? ' is-open' : ''}${sorts ? dragClass(state.drag, n, last) : ''}`} data-it-next=${n} data-it-key=${`next ${n}`}>
+    <div class="it-next-row">
+      ${sorts ? renderGrip(actions, n) : nothing}
+      <button type="button" class="it-item-title" aria-expanded=${opened ? 'true' : 'false'} @click=${() => actions.open(n)}>
+        <span class="it-item-name"><b>${tr('iter.job', { n })}</b> ${e.title}</span>
+        ${e.state === 'rough' ? html`<span class="fh-pill fh-pill--neutral">${tr('iterate.rough')}</span>` : nothing}
+        ${unsafeHTML(icon('chevronDown'))}
+      </button>
+    </div>
+    <div class="it-next-sub">${renderWaits(view, e)}${renderFrom(e, now)}</div>
+    ${e.crossable && !crossing ? renderActs(view, n, sorts) : nothing}${crossing ? renderCrossing(view, n, crossing.reason) : nothing}
+    ${opened ? html`<div class="it-whole" data-it-whole>${renderEntry(opened, { now, waits: false }, () => actions.retry(n))}</div>` : nothing}
+  </article>`;
+}
+
+const rowsOf = (view: QueueView, list: readonly IteratePanelEntry[]): unknown => repeat(list, (e) => e.n, (e, at) => renderRow(view, e, at));
+
+export function renderQueue(view: QueueView): TemplateResult {
+  const { entries, next, state, actions } = view;
+  const candidates = entries.filter((e) => e.state === 'candidate');
+  return html`<section class="it-sect" data-it-part="next">
+    <h3 class="it-h" data-it-key="next">${tr('iterate.next')}${next.length ? html` <span class="it-count">${next.length}</span>` : nothing}</h3>
+    ${renderAdd(view)}
+    <div class="it-list" data-it-sort>${next.length ? rowsOf(view, next) : html`<div class="it-none">${tr('iterate.nextNone')}</div>`}</div>
+    ${candidates.length
+      ? html`<div class="it-candidates">
+          <button type="button" class=${`it-fold${state.candidates ? ' is-open' : ''}`} data-it-act="candidates" aria-expanded=${state.candidates ? 'true' : 'false'} @click=${() => actions.foldCandidates()}>
+            ${unsafeHTML(icon('chevronDown'))}<span>${tr('iterate.candidates', { count: candidates.length })}</span>
+          </button>
+          ${state.candidates ? html`<p class="it-lead">${tr('iterate.candidatesHint')}</p><div class="it-list">${rowsOf(view, candidates)}</div>` : nothing}
+        </div>`
+      : nothing}
+  </section>`;
+}

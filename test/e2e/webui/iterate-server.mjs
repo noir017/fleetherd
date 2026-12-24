@@ -12,7 +12,7 @@ import { WebuiConfigSchema } from '../../../src/config/platform-schemas.js';
 import { buildHistoryPanel } from '../../../src/daemon/history-panel.js';
 import { HistoryStore } from '../../../src/history/store.js';
 import { createWebuiAdapter } from '../../../src/platform/webui/index.js';
-import { fakeIteratePanel, sampleItem, sampleIteration } from '../../../src/platform/webui/iterate.test-helpers.js';
+import { fakeIteratePanel, sampleEntry, sampleItem, sampleIteration } from '../../../src/platform/webui/iterate.test-helpers.js';
 
 export { sampleItem, sampleIteration };
 
@@ -145,6 +145,12 @@ async function seed({ panel, topic, say, proof, recorded, drop }) {
         sampleItem(7, { title: 'Skip the second dependency check', doneAt: now - 3_600_000, files: [proof(7, 1, 'after.png', PNG), proof(7, 1, 'run.webm', Buffer.from('not a real video')), proof(7, 1, 'out.txt', Buffer.from('12 passed\n'))] }),
         sampleItem(8, { title: 'Name the missing file in the error', topics: eight, picked: spent(500, 0.1), steps: [{ what: 'work', at: now - 60 * 60_000, end: now - 40 * 60_000, spent: spent(9_500, 0.4) }, { what: 'check', at: now - 40 * 60_000, end: now - 30 * 60_000, spent: spent(5_000, 0.5) }, { what: 'wait', at: now - 30 * 60_000 }], doneAt: now - 1_800_000, files: [proof(8, 1, 'error.txt', Buffer.from('config.yaml not found\n'))] }),
       ],
+      entries: [
+        sampleEntry(10, { title: 'Sort the list by date', at: now - 5_400_000, touches: ['src/list.ts'] }),
+        sampleEntry(11, { title: 'Ask before a file is written over', source: 'person', at: now - 3_600_000, touches: ['src/run.ts'] }),
+        sampleEntry(12, { title: 'The table is too wide on a phone', state: 'rough', source: 'person', at: now - 1_800_000, words: 'The table is too wide on a phone' }),
+        sampleEntry(13, { title: 'A typo in the help', state: 'candidate', source: 'check', at: now - 1_200_000 }),
+      ],
       recent: [{ key: '6', at: now - 7_200_000, outcome: 'landed', title: 'Shorten the first run', topics: six }],
       spent: { since: now - 86_400_000, roles: { main: spent(4_000, 1), worker: spent(300_000, 3) } },
     }),
@@ -171,12 +177,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   // The spec changes what the panel says, and reads what it was told, one JSON line at a time.
   process.stdin.on('data', (data) => {
     for (const line of String(data).split('\n').filter(Boolean)) {
-      const { asks, row, over, drop, records } = JSON.parse(line);
+      const { asks, row, over, drop, records, begin } = JSON.parse(line);
       page.panel.change('abc123', (d) => {
         // Jobs that were done meanwhile, from this number to that.
         for (let n = records?.from; n <= records?.to; n++) page.panel.older.get('abc123').unshift(whole(String(n), `Done ${n}`, Date.now(), 40));
         if (asks) d.asks = asks;
         if (row) Object.assign(d.row, row);
+        // One that was lined up is begun, in the place of the job in hand.
+        const next = begin && d.entries.find((e) => e.n === begin);
+        if (next) Object.assign(d.row, { phase: 'work', item: { n: next.n, title: next.title, sentBack: 0, since: Date.now() } });
         // A finished job is decided on: off the shelf, and a line of the records with its topics.
         const item = over && d.shelf.find((i) => i.n === over.n);
         if (item) {

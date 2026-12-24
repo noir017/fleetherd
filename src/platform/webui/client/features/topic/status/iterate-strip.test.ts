@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IteratePanelRow } from '../../../../../workbench.js';
 import type { Outcome } from '../../../../../../core/iterate.js';
 import { setLocale } from '../../../i18n/index.js';
-import type { IterateHere } from '../../iterate/words.js';
+import { type IterateHere, iterateHere } from '../../iterate/words.js';
 import { createIterateStrip, ITERATE_TICK_MS, type IterateStrip } from './iterate-strip.js';
 
 const NOW = 1_700_000_000_000;
@@ -20,6 +20,8 @@ const ROW: IteratePanelRow = {
   item: { n: 9, title: 'Say <why> it was skipped', sentBack: 0, since: NOW - 26 * MIN },
   waiting: 3,
   asks: [],
+  lines: [],
+  counts: { candidate: 0, rough: 0, queued: 0, doing: 1, waiting: 3, doneToday: 0 },
 };
 
 let strip: IterateStrip | undefined;
@@ -67,7 +69,7 @@ describe('the strip over the composer', () => {
   });
 
   it.each([
-    ['running', {}, ['results', 'pause', 'menu']],
+    ['running', {}, ['list', 'pause', 'menu']],
     ['short of quota, which no press brings back', { wait: { why: 'quota', role: 'worker', until: NOW + MIN }, phase: 'work', waiting: 0 }, ['pause', 'menu']],
     ['waiting for a time', { item: undefined, phase: 'rest', wait: { why: 'none', until: NOW + 30 * MIN }, waiting: 0 }, ['go', 'menu']],
     ['paused', { status: 'paused', pause: { why: 'person', at: 1 }, waiting: 0 }, ['resume', 'menu']],
@@ -79,8 +81,8 @@ describe('the strip over the composer', () => {
 
   it('asks the page to do what was pressed', () => {
     const h = setup();
-    h.tap('results');
-    expect(h.actions.open).toHaveBeenLastCalledWith('abc123', 'results');
+    h.tap('list');
+    expect(h.actions.open).toHaveBeenLastCalledWith('abc123', 'list', undefined);
     h.tap('open');
     h.tap('pause');
     h.tap('menu');
@@ -109,18 +111,18 @@ describe('the strip over the composer', () => {
     expect(h.el.querySelector('.it-job')?.textContent).toBe('Job 7: Name <the> file');
     expect(h.el.querySelector('.it-state')?.textContent).toBe('Waiting for you to accept');
     expect(h.el.dataset.tone).toBe('wait');
-    expect(h.buttons()).toEqual(['results', 'main', 'menu']);
-    h.tap('results');
-    expect(h.actions.open).toHaveBeenLastCalledWith('abc123', 'results', 7);
+    expect(h.buttons()).toEqual(['list', 'main', 'menu']);
+    h.tap('list');
+    expect(h.actions.open).toHaveBeenLastCalledWith('abc123', 'list', 7);
     h.tap('main');
     expect(h.actions.goTopic).toHaveBeenCalledWith('t1');
     expect(h.outcomeOf).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['accepted', 'Going into main', 'run', ['results', 'main', 'menu']],
-    ['blocked', 'Did not get into main', 'attn', ['results', 'main', 'menu']],
-    ['rework', 'Being redone, newer code got in its way', 'wait', ['results', 'main', 'menu']],
+    ['accepted', 'Going into main', 'run', ['list', 'main', 'menu']],
+    ['blocked', 'Did not get into main', 'attn', ['list', 'main', 'menu']],
+    ['rework', 'Being redone, newer code got in its way', 'wait', ['list', 'main', 'menu']],
     ['over', 'Over', 'idle', ['main', 'menu']],
   ] as const)('says where a finished job stands: %s', (state, text, tone, buttons) => {
     const h = setup(ROW, 't7');
@@ -144,6 +146,21 @@ describe('the strip over the composer', () => {
     expect(state()).toBe('Over · In main');
     await vi.advanceTimersByTimeAsync(4 * ITERATE_TICK_MS);
     expect(h.outcomeOf).toHaveBeenCalledTimes(3);
+  });
+
+  it('is about the picking in a topic jobs are picked in, whatever job is in hand, and about that topic once it is over', () => {
+    const topics = (state?: 'over') => [
+      { id: 't1', title: 'Iteration', iterate: { id: 'abc123', role: 'main' as const, row: { ...ROW, pick: { since: NOW - 3 * MIN, topic: 'p5' } } } },
+      { id: 'p5', title: 'Picking no. 5', iterate: { id: 'abc123', role: 'pick' as const, ...(state ? { state } : {}) } },
+    ];
+    const here = (state?: 'over') => iterateHere(topics(state)[1], topics(state))!;
+    const h = setup(here().row, 'p5');
+    const says = (): Array<string | null | undefined> => ['.it-job', '.it-state'].map((sel) => h.el.querySelector(sel)?.textContent);
+    expect(says()).toEqual(['Picking no. 5', 'Picking a job · 3 min']);
+    expect(h.buttons()).toEqual(['main', 'menu']);
+    Object.assign(h.page, here('over'));
+    h.strip.sync();
+    expect(says()).toEqual(['Picking no. 5', 'Over']);
   });
 
   it('says in the message box who reads what is typed there, and takes that back', () => {

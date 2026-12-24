@@ -4,7 +4,7 @@ import path from 'node:path';
 import { agentCatalog, agentGroups } from '../core/agent-menu.js';
 import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
-import { briefOf, briefSteps } from '../core/iterate-record.js';
+import { briefOf, briefSteps, mentions } from '../core/iterate-record.js';
 import {
   askedOf,
   DEFAULT_ITERATE_SETTINGS,
@@ -15,7 +15,10 @@ import {
   shelfOf,
   topicIds,
   waitingItems,
+  type IterateEntry,
   type IterateItem,
+  type IterateRules,
+  type IterateSettings,
   type Iteration,
   type Role,
   type RoleChoice,
@@ -28,6 +31,7 @@ import type {
   IteratePanel,
   IteratePanelDetail,
   IteratePanelEdit,
+  IteratePanelEntry,
   IteratePanelError,
   IteratePanelItem,
   IteratePanelNew,
@@ -100,7 +104,7 @@ export function buildIteratePanel(service: IterateService, platform: string): It
       if (!it) return gone();
       const problem = rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change);
       if (problem) return { ok: false, error: problem };
-      service.dispatch(id, { type: 'settings', ...change });
+      service.dispatch(id, { type: 'settings', ...change, ...(change.settings ? { settings: filled(change.settings) } : {}) });
       service.poke(id);
       return done(id);
     },
@@ -117,8 +121,10 @@ export function buildIteratePanel(service: IterateService, platform: string): It
       const it = mine(id);
       return it ? writePage(service, it, text, expect, say) : gone();
     },
-    records: (id, before) => {
-      const all = mine(id) ? [...service.deps.store.records(id)].reverse() : [];
+    entry: (id, n) => mine(id)?.entries.find((e) => e.n === n),
+    records: (id, before, q) => {
+      const kept = mine(id) ? service.deps.store.records(id) : [];
+      const all = (q ? kept.filter((r) => mentions(r, q)) : [...kept]).reverse();
       const from = before === undefined ? 0 : all.findIndex((r) => r.key === before) + 1;
       return { records: all.slice(from, from + RECORDS_PAGE).map(briefOf), more: all.length > from + RECORDS_PAGE };
     },
@@ -168,6 +174,21 @@ function itemOf(i: IterateItem): IteratePanelItem {
   };
 }
 
+function entryOf(i: IterateEntry): IteratePanelEntry {
+  return {
+    n: i.n,
+    title: i.title,
+    state: i.state,
+    source: i.source,
+    at: i.at,
+    crossable: false,
+    sentBack: i.sentBack,
+    ...(i.picked ? { picked: i.picked } : {}),
+    ...(i.steps ? { steps: briefSteps(i.steps) } : {}),
+    ...(i.state === 'waiting' ? { item: itemOf(i) } : {}),
+  };
+}
+
 async function detailOf(service: IterateService, it: Iteration): Promise<IteratePanelDetail> {
   const roleOf = (role: Role): IteratePanelDetail['roles'][Role] => {
     const r = service.resolve(it, role);
@@ -180,6 +201,7 @@ async function detailOf(service: IterateService, it: Iteration): Promise<Iterate
     settings: it.settings,
     roles: { main: roleOf('main'), worker: roleOf('worker'), reviewer: roleOf('reviewer') },
     shelf: shelfOf(it).map(itemOf),
+    entries: it.entries.map(entryOf),
     asks: it.asks,
     recent: it.recent,
     ...(it.spent ? { spent: it.spent } : {}),
@@ -245,6 +267,14 @@ function onProject(service: IterateService, project: Iteration['project'], but?:
     .find((i) => i.id !== but && i.status !== 'ended' && i.project.host === project.host && i.project.dir === project.dir);
 }
 
+/** A rule that was emptied is none. */
+function filled(settings: Partial<IterateSettings>): Partial<IterateSettings> {
+  if (!settings.rules) return settings;
+  const [work, check] = [settings.rules.work?.trim(), settings.rules.check?.trim()];
+  const rules: IterateRules = { ...(work ? { work } : {}), ...(check ? { check } : {}) };
+  return { ...settings, rules: work || check ? rules : undefined };
+}
+
 async function create(service: IterateService, platform: string, input: IteratePanelNew, say: SayErr): Promise<Iteration | string> {
   const { deps } = service;
   if (!deps.platforms.get(platform)?.capabilities.thread) return say('err.noTopics');
@@ -261,7 +291,7 @@ async function create(service: IterateService, platform: string, input: IterateP
       home: path.posix.join(at.home, '.fleetherd', 'iterate', id),
       platform,
       roles: input.roles,
-      settings: input.settings,
+      settings: input.settings && filled(input.settings),
       direction,
     },
     deps.clock.now()
@@ -319,6 +349,10 @@ function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): I
       act({ type: 'end' });
       service.stopTurns(it);
       return undefined;
+    case 'add':
+    case 'move':
+    case 'cross':
+      return no('err.notYet');
     default: {
       const _exhaustive: never = op;
       throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);

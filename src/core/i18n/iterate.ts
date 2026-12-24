@@ -496,6 +496,8 @@ const en = {
   'outcome.skipped': 'the person called it off',
   'outcome.conflict': 'collided with newer changes in {main} and could not be resolved, thrown away',
   'outcome.trouble': 'not done, because of trouble on the machine or with an agent',
+  'outcome.unneeded': 'nothing had to be changed',
+  'outcome.declined': 'not to be done',
   'outcome.none': 'nothing found',
 
   // ── Words quoted back to the main agent ──
@@ -568,6 +570,7 @@ const en = {
   'err.stale': 'this has changed since you opened it',
   'err.notWaiting': 'job #{n} is not waiting for you any more',
   'err.status': 'that cannot be done now',
+  'err.notYet': 'this cannot be used yet',
   'err.reason': 'say why: the main agent goes by it',
 
   // ── A job's card in the main topic, and the answer in the topic of one that is finished ──
@@ -604,6 +607,8 @@ const en = {
   'job.was.empty': 'Came to nothing, nothing was changed: {why}',
   'job.was.conflict': 'Came to nothing: it collided with newer changes in {main} too often',
   'job.was.trouble': 'Came to nothing, trouble on the machine or with an agent: {why}',
+  'job.was.unneeded': 'Nothing had to be changed: {why}',
+  'job.was.declined': 'Not to be done: {why}',
   'job.over': 'Nobody works on job {n} any more, so there is no agent here.',
   'job.overOld': 'This topic is not used any more, so there is no agent here.',
   'job.overWords': ' What you wrote was passed on to the main agent, which reads it in its next round. To talk to it now, write in [its topic]({link}).',
@@ -1089,6 +1094,8 @@ const zhCN: DictOf<typeof en> = {
   'outcome.skipped': '人叫停了这件',
   'outcome.conflict': '和 {main} 上的新改动撞了，没能解开，已经扔掉',
   'outcome.trouble': '没做成，是机器或 agent 出了问题',
+  'outcome.unneeded': '不用改',
+  'outcome.declined': '不做',
   'outcome.none': '没找到值得做的',
 
   'word.answer': '（回答「{about}」）{text}',
@@ -1158,6 +1165,7 @@ const zhCN: DictOf<typeof en> = {
   'err.stale': '你打开之后这里已经改过了',
   'err.notWaiting': '第 {n} 件已经不在等你了',
   'err.status': '现在不能这样做',
+  'err.notYet': '还不能用',
   'err.reason': '写一下原因：主 agent 要照着它来',
 
   'job.head': '**第 {n} 件 {title}**',
@@ -1193,6 +1201,8 @@ const zhCN: DictOf<typeof en> = {
   'job.was.empty': '没做成，没有改出东西：{why}',
   'job.was.conflict': '没做成：和 {main} 上的新改动撞了太多次',
   'job.was.trouble': '没做成，机器或 agent 出了问题：{why}',
+  'job.was.unneeded': '不用改：{why}',
+  'job.was.declined': '不做：{why}',
   'job.over': '第 {n} 件已经不在做了，这里没有 agent。',
   'job.overOld': '这个话题已经不用了，这里没有 agent。',
   'job.overWords': '你说的话已经转给主 agent，它下一轮会看到。想现在就跟它说，到[主话题]({link})里说。',

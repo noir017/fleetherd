@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { briefOf } from '../../core/iterate-record.js';
-import { DEFAULT_ITERATE_SETTINGS, type IterateRecord, type Role } from '../../core/iterate.js';
+import { DEFAULT_ITERATE_SETTINGS, type IterateEntry, type IterateRecord, type Role } from '../../core/iterate.js';
+import type { EntryWait } from '../../core/iterate-list.js';
+import { briefOf, mentions } from '../../core/iterate-record.js';
 import type {
   IteratePanel,
   IteratePanelDetail,
+  IteratePanelEntry,
   IteratePanelForm,
   IteratePanelItem,
   IteratePanelOp,
@@ -39,6 +41,13 @@ export function sampleItem(n: number, over: Partial<IteratePanelItem> = {}): Ite
   };
 }
 
+/** Something on the list that nobody works on yet: queued unless told otherwise. */
+export function sampleEntry(n: number, over: Partial<IteratePanelEntry> = {}): IteratePanelEntry {
+  return { n, title: `Job ${n}`, state: 'queued', source: 'main', at: 1_000, crossable: true, ...over };
+}
+
+const NO_COUNTS = { candidate: 0, rough: 0, queued: 0, doing: 0, waiting: 0, doneToday: 0 };
+
 export function sampleIteration(over: DeepPartial<IteratePanelDetail> = {}): IteratePanelDetail {
   const follow = { choice: { follow: true as const }, now: { agent: 'alpha' } };
   const base: IteratePanelDetail = {
@@ -53,12 +62,15 @@ export function sampleIteration(over: DeepPartial<IteratePanelDetail> = {}): Ite
       wait: { why: 'turn', role: 'main' },
       waiting: 0,
       asks: [],
+      lines: [],
+      counts: { ...NO_COUNTS },
     },
     direction: { text: '# Direction\n\nKeep the first run short.', version: 1, at: 1_000, by: 'person' },
     page: { ok: true, text: '# Where it stands\n\nNothing yet.', mtimeMs: 1, size: 30, sha256: '0'.repeat(64) },
     settings: { ...DEFAULT_ITERATE_SETTINGS },
     roles: { main: { ...follow }, worker: { ...follow }, reviewer: { ...follow } },
     shelf: [],
+    entries: [],
     asks: [],
     recent: [],
     createdAt: 1_000,
@@ -72,6 +84,8 @@ export interface FakeIteratePanel extends IteratePanel {
   readonly calls: string[];
   readonly all: Map<string, IteratePanelDetail>;
   readonly older: Map<string, IterateRecord[]>;
+  /** By `<iteration>/<number>`: what `entry` has of one besides what the detail says. */
+  readonly whole: Map<string, Partial<IterateEntry>>;
   problems: string[];
   /** Change one and tell whoever listens. */
   change(id: string, patch: (d: IteratePanelDetail) => void): void;
@@ -95,6 +109,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
   const listeners = new Set<() => void>();
   const all = new Map<string, IteratePanelDetail>();
   const older = new Map<string, IterateRecord[]>();
+  const whole = new Map<string, Partial<IterateEntry>>();
   const calls: string[] = [];
   const called = (call: string): void => {
     calls.push(call);
@@ -112,8 +127,33 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     ...opts.form,
   };
 
+  /** The one line there is follows from the job in hand, and so does whether one is picked. */
+  const settleLines = (row: IteratePanelRow): void => {
+    const { phase, item } = row;
+    const { main: _main, ...topics } = row.topics;
+    row.lines = item && (phase === 'prepare' || phase === 'work' || phase === 'check' || phase === 'merge') ? [{ ...item, phase, topics, ...(row.wait ? { wait: row.wait } : {}) }] : [];
+    if (row.status === 'running' && phase === 'choose') row.pick ??= { since: now(), ...(row.topics.main ? { topic: row.topics.main } : {}) };
+    else if (row.lines.length === 0) delete row.pick;
+  };
+  /** The list and its counts follow from the job in hand, the shelf and what else is on it. */
   const settle = (d: IteratePanelDetail): void => {
-    d.row.waiting = d.shelf.filter((i) => i.state === 'waiting' || i.state === 'blocked').length;
+    const { row } = d;
+    const { item } = row;
+    row.waiting = d.shelf.filter((i) => i.state === 'waiting' || i.state === 'blocked').length;
+    settleLines(row);
+    const known = (n: number): Partial<IteratePanelEntry> => d.entries.find((e) => e.n === n) ?? {};
+    const doing = item ? [{ ...sampleEntry(item.n, { title: item.title, sentBack: item.sentBack }), at: item.since, ...known(item.n), state: 'doing' as const, crossable: false }] : [];
+    const waiting = d.shelf.map((i) => ({ ...sampleEntry(i.n, { title: i.title, sentBack: i.sentBack }), at: i.doneAt, ...known(i.n), state: 'waiting' as const, crossable: false, item: i }));
+    const taken = new Set([...doing, ...waiting].map((e) => e.n));
+    const next = d.entries.filter((e) => !taken.has(e.n) && e.state !== 'doing' && e.state !== 'waiting');
+    d.entries = [...waiting, ...doing, ...next];
+    for (const e of d.entries) {
+      delete e.wait;
+      if (e.state === 'queued') e.wait = waitOf(d, e, [...doing, ...waiting]);
+      else if (e.state !== 'waiting') delete e.item;
+    }
+    const count = (state: IteratePanelEntry['state']): number => d.entries.filter((e) => e.state === state).length;
+    row.counts = { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: row.counts.doneToday };
     d.row.asks = d.asks.map(({ direction, ...ask }) => ({ ...ask, ...(direction !== undefined ? { direction: true as const } : {}) }));
   };
   const tell = (): void => {
@@ -125,6 +165,12 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     patch(d);
     settle(d);
     tell();
+  };
+  const waitOf = (d: IteratePanelDetail, e: IteratePanelEntry, taken: readonly IteratePanelEntry[]): EntryWait => {
+    if (d.row.status === 'paused') return { why: 'paused' };
+    const under = (a: string, b: string): boolean => a === b || (b.endsWith('/') && a.startsWith(b));
+    const hit = taken.find((t) => (t.item?.changed ?? t.touches ?? []).some((a) => e.touches?.some((b) => under(a, b) || under(b, a))));
+    return hit ? { why: 'entry', n: hit.n } : { why: 'line' };
   };
   const put = (given: IteratePanelDetail): void => {
     const detail = structuredClone(given);
@@ -183,6 +229,29 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       d.direction = { text: op.text, version: op.version + 1, at: now(), by: 'person' };
       return undefined;
     },
+    add: (d, op) => {
+      const n = Math.max(0, ...d.entries.map((e) => e.n), ...(older.get(d.row.id) ?? []).map((r) => Number(r.key) || 0), ...d.recent.map((r) => Number(r.key) || 0)) + 1;
+      const title = op.text.split('\n')[0]!.slice(0, 100);
+      const at = d.entries.findIndex((e) => (e.state === 'queued' || e.state === 'rough') && e.source !== 'person');
+      d.entries.splice(at < 0 ? d.entries.length : at, 0, sampleEntry(n, { title, state: 'rough', source: 'person', at: now(), words: op.text.slice(0, 200) }));
+      whole.set(`${d.row.id}/${n}`, { words: op.text });
+      return undefined;
+    },
+    move: (d, op) => {
+      const item = d.entries.find((e) => e.n === op.item && e.crossable);
+      if (!item || (op.before !== null && !d.entries.some((e) => e.n === op.before && e.crossable))) return 'conflict';
+      const rest = d.entries.filter((e) => e !== item);
+      rest.splice(op.before === null ? rest.length : rest.findIndex((e) => e.n === op.before), 0, item);
+      d.entries = rest;
+      return undefined;
+    },
+    cross: (d, op) => {
+      const item = d.entries.find((e) => e.n === op.item);
+      if (!item?.crossable) return 'conflict';
+      d.entries = d.entries.filter((e) => e !== item);
+      older.set(d.row.id, [{ key: String(item.n), at: now(), outcome: 'declined', title: item.title, ...(op.reason ? { note: op.reason } : {}) }, ...(older.get(d.row.id) ?? [])]);
+      return undefined;
+    },
     dismiss: (d, op) => {
       const ask = d.asks.find((a) => a.id === op.ask);
       d.asks = d.asks.filter((a) => a !== ask);
@@ -219,6 +288,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     calls,
     all,
     older,
+    whole,
     problems: [],
     change,
     put,
@@ -289,8 +359,16 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       d.page = { ok: true, text, mtimeMs: now(), size: text.length, sha256: createHash('sha256').update(text).digest('hex') };
       return { ok: true, page: structuredClone(d.page) };
     },
-    records(id, before) {
-      const list = older.get(id) ?? [];
+    entry(id, n) {
+      const e = all.get(id)?.entries.find((x) => x.n === n);
+      if (!e) return undefined;
+      const { wait: _wait, crossable: _crossable, item, ...short } = e;
+      const asked = item && { what: item.what, evidence: item.evidence, done: item.done, verify: item.verify };
+      const none = { startedAt: e.at, checks: 0, conflicts: 0, rechecks: 0 };
+      return structuredClone({ ...none, ...short, sentBack: e.sentBack ?? 0, ...asked, ...(item ? { files: item.changed, commit: item.commit, base: item.base, steps: item.steps, picked: item.picked } : {}), ...whole.get(`${id}/${n}`) });
+    },
+    records(id, before, q) {
+      const list = (older.get(id) ?? []).filter((r) => !q || mentions(r, q));
       const from = before === undefined ? 0 : list.findIndex((r) => r.key === before) + 1;
       return { records: list.slice(from, from + RECORDS_PAGE).map(briefOf), more: list.length > from + RECORDS_PAGE };
     },

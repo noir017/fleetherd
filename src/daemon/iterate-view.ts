@@ -1,8 +1,10 @@
 import type { Config } from '../config/schema.js';
 import { localeOf } from '../core/i18n/index.js';
+import type { EntryState } from '../core/iterate-list.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
-import { jobOf, phaseOf, placeOf, ROLES, waitingItems, type IterateRecord, type Iteration } from '../core/iterate.js';
+import { jobOf, lineOf, phaseOf, placeOf, ROLES, waitingItems, type IterateRecord, type Iteration } from '../core/iterate.js';
 import type { Step } from '../core/iterate-due.js';
+import { formatDay } from '../core/schedule.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { IteratePanelRow } from '../platform/workbench.js';
@@ -11,7 +13,13 @@ import type { IterateStore } from './iterate-store.js';
 /** An iteration as one line: on the page's list and its topic, and for `fleetherd iterate list` and `show`. Nothing here changes one. */
 
 export interface IterateSource {
-  readonly deps: { readonly config: Config; readonly store: IterateStore; readonly platforms: ReadonlyMap<string, PlatformAdapter>; readonly tz: string };
+  readonly deps: {
+    readonly config: Config;
+    readonly store: IterateStore;
+    readonly platforms: ReadonlyMap<string, PlatformAdapter>;
+    readonly tz: string;
+    readonly clock: { now(): number };
+  };
   stepNow(it: Iteration): Step;
 }
 
@@ -24,6 +32,8 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
   }
   const step = source.stepNow(it);
   const job = jobOf(it);
+  const count = (state: EntryState): number => it.entries.filter((e) => e.state === state).length;
+  const wait = step.do === 'wait' ? { wait: { why: step.why, ...(step.role ? { role: step.role } : {}), ...(step.until !== undefined ? { until: step.until } : {}) } } : {};
   return {
     id: it.id,
     name: it.name,
@@ -32,16 +42,30 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     topics,
     round: it.round.n,
     phase: phaseOf(it),
-    ...(step.do === 'wait' ? { wait: { why: step.why, ...(step.role ? { role: step.role } : {}), ...(step.until !== undefined ? { until: step.until } : {}) } } : {}),
+    ...wait,
     ...(it.pause ? { pause: it.pause } : {}),
     ...(job ? { item: { n: job.n, title: job.title, sentBack: job.sentBack, since: job.startedAt } } : {}),
     waiting: waitingItems(it).length,
     ...(it.answered ? { answered: it.answered } : {}),
     asks: it.asks.map(({ direction, ...a }) => ({ ...a, ...(direction !== undefined ? { direction: true as const } : {}) })),
+    lines: linesOf(it, topics, wait),
+    ...(it.status === 'running' && it.phase === 'choose' ? { pick: { since: it.round.at, ...(topics.main ? { topic: topics.main } : {}) } } : {}),
+    counts: { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: doneToday(source, it) },
   };
 }
 
-function lineOf(source: IterateSource, it: Iteration): IterateRow {
+function linesOf(it: Iteration, { main: _main, ...topics }: IteratePanelRow['topics'], wait: Pick<IteratePanelRow, 'wait'>): IteratePanelRow['lines'] {
+  const job = jobOf(it);
+  const line = job && lineOf(it, job.n);
+  return line ? [{ n: job.n, title: job.title, phase: line.phase, since: job.startedAt, sentBack: job.sentBack, ...wait, topics }] : [];
+}
+
+function doneToday({ deps }: IterateSource, it: Iteration): number {
+  const today = formatDay(deps.clock.now(), deps.tz);
+  return deps.store.records(it.id).filter((r) => (r.outcome === 'landed' || r.outcome === 'waiting') && formatDay(r.at, deps.tz) === today).length;
+}
+
+function listRow(source: IterateSource, it: Iteration): IterateRow {
   const row = rowOf(source, it);
   const main = it.topics.main;
   const waits = row.wait ? `${row.wait.why}${row.wait.role ? ` (${row.wait.role})` : ''}` : '';
@@ -59,14 +83,14 @@ function lineOf(source: IterateSource, it: Iteration): IterateRow {
 }
 
 export function listResult(source: IterateSource): IterateListResult {
-  return { iterations: source.deps.store.list().map((it) => lineOf(source, it)) };
+  return { iterations: source.deps.store.list().map((it) => listRow(source, it)) };
 }
 
 /** `withheld`: why whoever asks does not get to see the direction and the status page. */
 export function showResult(source: IterateSource, it: Iteration, withheld?: string): IterateShowResult {
   const record = (r: IterateRecord): string => `${r.key.startsWith('r') ? r.key : `#${r.key}`} ${r.outcome}: ${r.title}`;
   return {
-    iteration: lineOf(source, it),
+    iteration: listRow(source, it),
     ...(withheld ? { withheld } : { direction: it.direction.text, page: it.page?.text ?? '' }),
     usage: totalUsageLines(it.spent, localeOf(source.deps.config), source.deps.tz),
     shelf: waitingItems(it).map((i) => `#${i.n} ${i.title}`),

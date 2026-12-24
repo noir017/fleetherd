@@ -5,7 +5,7 @@ import { type MenuEntry, openConfirmDialog, openDialog } from '../../components/
 import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import type { IterateStore } from './store.js';
-import { ITERATE_EDITOR_KIND, type IteratePluginDeps, type IterateTab } from './types.js';
+import { ITERATE_EDITOR_KIND, type IteratePluginDeps } from './types.js';
 import { iterateCanGo, iterateDrafting } from './words.js';
 
 /**
@@ -13,7 +13,7 @@ import { iterateCanGo, iterateDrafting } from './words.js';
  * the iteration's page all offer these.
  */
 export interface IterateActions {
-  open(id: string, tab?: IterateTab, job?: number): void;
+  open(id: string, tab?: string, job?: number): void;
   openTopic(row: IteratePanelRow): void;
   /** Undefined once it is done; otherwise why it was not. */
   run(id: string, op: IteratePanelOp): Promise<string | undefined>;
@@ -113,7 +113,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     });
   };
 
-  const open = (id: string, tab?: IterateTab, job?: number): void => {
+  const open = (id: string, tab?: string, job?: number): void => {
     ctx.editors.open(
       ITERATE_EDITOR_KIND,
       { id, ...(tab ? { tab } : {}), ...(job === undefined ? {} : { job }), title: store.row(id)?.name ?? tr('iter.title') },

@@ -49,6 +49,8 @@ export interface IterateRoute {
 const EVIDENCE_FILE = /^\d{1,9}\/\d{1,9}\/(?!\.+$)[\w.-]{1,255}$/;
 /** A record's key: a job's number, or `r<round>`. */
 const RECORD_KEY = /^r?\d{1,9}$/;
+const ENTRY_NO = /^\d{1,9}$/;
+const MAX_QUERY_CHARS = 200;
 
 /** `bytes=a-b`, `a-` or `-n` of a file `size` bytes long; null when nothing of it can be had. */
 export function parseRange(header: string | undefined, size: number): { start: number; end: number } | null | undefined {
@@ -112,7 +114,19 @@ export function iterateRoutes(tools: IterateRouteTools): IterateRoute[] {
       run: one(({ req, res, url }, panel, id) => {
         const before = url.searchParams.get('before') ?? undefined;
         if (before !== undefined && !RECORD_KEY.test(before)) return send(req, res, 400, { error: 'not a record' });
-        send(req, res, 200, { ok: true, ...panel.records(id, before) });
+        const q = url.searchParams.get('q')?.trim() || undefined;
+        if (q && q.length > MAX_QUERY_CHARS) return send(req, res, 400, { error: 'too much to search for' });
+        send(req, res, 200, { ok: true, ...panel.records(id, before, q) });
+      }),
+    },
+    {
+      method: 'GET',
+      path: '/api/iterate/entry',
+      run: one(({ req, res, url }, panel, id) => {
+        const n = url.searchParams.get('n') ?? '';
+        if (!ENTRY_NO.test(n)) return send(req, res, 400, { error: 'not a job' });
+        const entry = panel.entry(id, Number(n));
+        send(req, res, entry ? 200 : 404, entry ? { ok: true, entry } : { error: 'no such job' });
       }),
     },
     {

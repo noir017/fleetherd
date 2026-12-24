@@ -240,25 +240,26 @@ function rowDetailHtml(t: Topic, ctx: TreeRowRenderContext, untitled: boolean, n
 }
 
 function jobDetailHtml(t: Topic, here: IterateHere, now: number): string {
-  return t.iterate?.role === 'worker' ? `<span class="topic-dir topic-iterate">${text(iterateStateHere(here, now).text)}</span>` : '';
+  return t.iterate?.role !== 'reviewer' ? `<span class="topic-dir topic-iterate">${text(iterateStateHere(here, now).text)}</span>` : '';
 }
 
 /**
  * What an iteration's topic says under its name. The main one: what it asks, else the job, where that
  * stands and how many wait. A job's: where that job stands, on the worker's row only, which the
- * reviewer's hangs from. Their directory is a copy the gateway made, which tells a person nothing.
+ * reviewer's hangs from. One jobs are picked in: that they are. Their directory is a copy the gateway made, which tells a person nothing.
  */
 function iterateDetailHtml(t: Topic, ctx: TreeRowRenderContext): string | undefined {
   const here = iterateHere(t, ctx.topics);
   if (!here) return undefined;
   const { row } = here;
   const now = ctx.now ?? Date.now();
-  if (t.iterate?.role === 'main') {
+  const { role, job } = t.iterate!;
+  if (role === 'main') {
     const line = t.line && (row.asks.length > 0 || t.stage === 'review' || t.stage === 'failed') ? t.line : iterateLine(row, now);
     return `<span class="topic-dir topic-iterate${iterateNeeds(row) ? ' needs' : ''}">${text(line)}</span>`;
   }
-  if (here.done || t.iterate?.job !== undefined) return jobDetailHtml(t, here, now);
-  const theirs = row.status === 'running' && row.phase === (t.iterate?.role === 'worker' ? 'work' : 'check');
+  if (here.done || job !== undefined || role === 'pick') return jobDetailHtml(t, here, now);
+  const theirs = row.status === 'running' && row.phase === (role === 'worker' ? 'work' : 'check');
   const line = theirs ? `${iterateJob(row)} · ${iterateState(row, now).text}` : tr('iter.standby');
   return `<span class="topic-dir topic-iterate">${text(line)}</span>`;
 }

@@ -1,0 +1,203 @@
+import type { IterateEntry, IteratePanelDetail, IteratePanelItem } from '../../../../workbench.js';
+import { icon } from '../../../icons.js';
+import { html, nothing, type TemplateResult } from '../../base/html.js';
+import { renderNotice } from '../../components/index.js';
+import { t as tr, type MessageKey } from '../../i18n/index.js';
+import type { PluginContext } from '../../plugins/api.js';
+import { schedAgo } from '../topics/age.js';
+import { repeat } from 'lit-html/directives/repeat.js';
+import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
+import { isWaiting } from './actions.js';
+import { type EvidenceState, renderEvidence, renderPlaying } from './evidence.js';
+import { renderJobRecord } from './job-record.js';
+import { type JobTalks, renderTalks } from './talks.js';
+import { renderTook } from './took.js';
+import type { Opened } from './wholes.js';
+
+/** What the person has done to the jobs that wait for them and not sent yet. */
+export interface NeedsState extends EvidenceState {
+  readonly picked: ReadonlySet<number>;
+  /** The job being turned down, and the reason typed so far. */
+  readonly refusing: { readonly n: number; readonly reason: string } | null;
+  /** Jobs whose yes or no is on its way. */
+  readonly sending: ReadonlySet<number>;
+}
+
+export interface NeedsActions {
+  pick(n: number, on: boolean): void;
+  pickAll(on: boolean): void;
+  open(n: number): void;
+  retry(n: number): void;
+  accept(items: readonly number[]): void;
+  refuse(n: number, reason: string): void;
+  /** Opens or closes the reason of a refusal, or takes what is typed there. */
+  reason(value: { n: number; reason: string } | null): void;
+  dismiss(ask: number): void;
+  toTopic(id: string): void;
+  toDirection(): void;
+}
+
+export interface NeedsView {
+  readonly ctx: PluginContext;
+  readonly detail: IteratePanelDetail;
+  readonly state: NeedsState;
+  readonly actions: NeedsActions;
+  /** One that is open, all of it once that was fetched. */
+  readonly opened: (n: number) => Opened<IterateEntry> | undefined;
+  readonly talks: JobTalks;
+  readonly now: number;
+}
+
+function renderAsks({ detail, actions }: NeedsView): TemplateResult | typeof nothing {
+  if (detail.asks.length === 0) return nothing;
+  const { main } = detail.row.topics;
+  return html`<div class="it-list" data-it-asks>
+    ${repeat(
+      detail.asks,
+      (a) => a.id,
+      (a) => html`<div class="ask" data-st="open" data-it-key=${`ask ${a.id}`}>
+        <div class="ask-q ia-q">${a.question}</div>
+        <div class="ask-os row">
+          ${a.direction !== undefined
+            ? html`<button type="button" class="ask-o allow" @click=${() => actions.toDirection()}><span class="ask-l">${tr('iter.askSee')}</span></button>`
+            : html`<button type="button" class="ask-o allow" @click=${() => main && actions.toTopic(main)}><span class="ask-l">${tr('iterate.answerThere')}</span></button>
+                <button type="button" class="ask-o" @click=${() => actions.dismiss(a.id)}><span class="ask-l">${tr('iterate.askDrop')}</span></button>`}
+        </div>
+      </div>`,
+    )}
+  </div>`;
+}
+
+const STATE = {
+  accepted: { label: 'iter.state.accepted', cls: 'fh-pill--ok' },
+  blocked: { label: 'iter.state.blocked', cls: 'fh-pill--err' },
+  rework: { label: 'iter.state.rework', cls: 'fh-pill--neutral' },
+} as const satisfies Record<Exclude<IteratePanelItem['state'], 'waiting'>, { label: MessageKey; cls: string }>;
+
+/** Two iterations' pages can be open side by side, and a label finds its field by id. */
+export const refusalId = (iteration: string, n: number): string => `it-${iteration}-why-${n}`;
+
+function renderRefusal(id: string, item: IteratePanelItem, reason: string, busy: boolean, actions: NeedsActions): TemplateResult {
+  return html`<div class="it-refuse">
+    <label class="tp-hint" for=${id}>${tr('iterate.refuseWhy')}</label>
+    <textarea
+      id=${id}
+      class="it-field"
+      rows="2"
+      maxlength="4000"
+      .value=${reason}
+      @input=${(ev: Event) => actions.reason({ n: item.n, reason: (ev.currentTarget as HTMLTextAreaElement).value })}
+    ></textarea>
+    <div class="it-acts">
+      <button type="button" class="fh-btn fh-btn--secondary" ?disabled=${busy} @click=${() => actions.reason(null)}>${tr('common.cancel')}</button>
+      <button type="button" class="fh-btn fh-btn--danger" data-it-act="refuse" ?disabled=${busy || !reason.trim()} @click=${() => actions.refuse(item.n, reason.trim())}>
+        ${tr('iterate.refuseDo')}
+      </button>
+    </div>
+  </div>`;
+}
+
+function renderNotes(item: IteratePanelItem): TemplateResult {
+  return html`${item.note && item.state !== 'accepted' ? html`<p class="it-note">${item.note}</p>` : nothing}
+  ${item.oldFailures?.length ? html`<p class="it-note">${tr('iterate.oldFailures', { checks: item.oldFailures.join(', ') })}</p>` : nothing}`;
+}
+
+/** What was asked, step by step what became of it, and what it changed: at once, and why a step went wrong when that is there. */
+function renderDetails(item: IteratePanelItem, { whole, error }: Opened<IterateEntry>, o: { now: number; waits: boolean }, retry: () => void): TemplateResult {
+  const { what, evidence, done, verify, picked, steps } = item;
+  return html`<div class="it-whole" data-it-whole>
+    ${renderJobRecord({ asked: { what, evidence, done, verify, ...(whole?.added ? { added: whole.added } : {}) }, picked, steps: whole?.steps ?? steps }, o)}
+    ${error
+      ? renderNotice({ tone: 'err', message: error, actions: html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="retry" @click=${retry}>${tr('common.retry')}</button>` })
+      : nothing}
+    <h4 class="it-h">${tr('iterate.f.changed')}</h4>
+    <div class="it-files">${item.changed.map((f) => html`<code>${f}</code>`)}<span class="it-commit">${tr('iterate.commit', { sha: item.commit.slice(0, 9) })}</span></div>
+  </div>`;
+}
+
+export function renderItem(view: NeedsView, item: IteratePanelItem): TemplateResult {
+  const { ctx, detail, state, actions, now } = view;
+  const waits = isWaiting(item);
+  const opened = view.opened(item.n);
+  const open = opened !== undefined;
+  const busy = state.sending.has(item.n);
+  const branch = detail.row.project.branch;
+  const refusing = waits && state.refusing?.n === item.n ? state.refusing : null;
+  const pill = item.state === 'waiting' ? undefined : STATE[item.state];
+  return html`<article class=${`it-item${waits ? '' : ' is-going'}${open ? ' is-open' : ''}`} data-it-item=${item.n} data-it-key=${`item ${item.n}`}>
+    <div class="it-item-head">
+      ${waits
+        ? html`<label class="it-tick"
+            ><input
+              type="checkbox"
+              class="it-check"
+              aria-label=${tr('iterate.pick', { n: item.n })}
+              .checked=${state.picked.has(item.n)}
+              ?disabled=${busy}
+              @change=${(ev: Event) => actions.pick(item.n, (ev.currentTarget as HTMLInputElement).checked)}
+          /></label>`
+        : nothing}
+      <button type="button" class="it-item-title" aria-expanded=${open ? 'true' : 'false'} @click=${() => actions.open(item.n)}>
+        <span class="it-item-name"><b>${tr('iter.job', { n: item.n })}</b> ${item.title}</span>
+        ${pill ? html`<span class=${`fh-pill ${pill.cls}`}>${tr(pill.label, { branch })}</span>` : nothing}
+        <span class="it-item-age">${schedAgo(item.doneAt, now)}</span>
+        ${unsafeHTML(icon('chevronDown'))}
+      </button>
+    </div>
+    <div class="it-item-body">
+      ${renderTook(item, { now, waits })}
+      <p class="it-reason">${item.reason}</p>
+      <div class="it-foot">
+        ${renderEvidence(ctx, detail.row.id, item.files, state, open ? undefined : () => actions.open(item.n))}${renderTalks(view.talks, item.topics, item)}
+        ${waits && !refusing
+          ? html`<div class="it-acts">
+              <button type="button" class="fh-btn fh-btn--secondary" data-it-act="no" ?disabled=${busy} @click=${() => actions.reason({ n: item.n, reason: '' })}>
+                ${tr('iterate.refuse')}
+              </button>
+              <button type="button" class="fh-btn fh-btn--primary" data-it-act="accept" ?disabled=${busy} @click=${() => actions.accept([item.n])}>
+                ${tr(item.state === 'blocked' ? 'iterate.again' : 'iterate.accept')}
+              </button>
+            </div>`
+          : nothing}
+      </div>
+      ${refusing ? renderRefusal(refusalId(detail.row.id, item.n), item, refusing.reason, busy, actions) : nothing}${renderPlaying(detail.row.id, item.files, state)}
+      ${renderNotes(item)}${opened ? renderDetails(item, opened, { now, waits }, () => actions.retry(item.n)) : nothing}
+    </div>
+  </article>`;
+}
+
+/** What waits for a word from the person: questions first, then finished jobs, the newest on top. */
+export function renderNeeds(view: NeedsView): TemplateResult {
+  const { detail, state, actions } = view;
+  const waiting = detail.shelf.filter(isWaiting).sort((a, b) => b.doneAt - a.doneAt);
+  const picked = waiting.filter((i) => state.picked.has(i.n));
+  const all = `it-${detail.row.id}-all`;
+  const count = waiting.length + detail.asks.length;
+  return html`<section class="it-sect" data-it-part="needs">
+    <h3 class="it-h" data-it-key="needs">${tr('iterate.needs')}${count ? html` <span class="it-count is-on">${count}</span>` : nothing}</h3>
+    ${count ? nothing : html`<div class="it-none">${tr('iterate.needsNone')}</div>`}
+    ${renderAsks(view)}
+    <div class="it-bar" ?hidden=${waiting.length < 2 && !picked.length}>
+      <label class="it-tick">
+        <input
+          type="checkbox"
+          class="it-check"
+          id=${all}
+          .checked=${picked.length === waiting.length}
+          .indeterminate=${picked.length > 0 && picked.length < waiting.length}
+          @change=${(ev: Event) => actions.pickAll((ev.currentTarget as HTMLInputElement).checked)}
+        />${tr('iterate.pickAll', { count: waiting.length })}
+      </label>
+      ${picked.length > 0
+        ? html`<button
+            type="button"
+            class="fh-btn fh-btn--primary"
+            data-it-act="accept-picked"
+            ?disabled=${picked.some((i) => state.sending.has(i.n))}
+            @click=${() => actions.accept(picked.map((i) => i.n))}
+          >${tr('iterate.acceptPicked', { count: picked.length })}</button>`
+        : nothing}
+    </div>
+    ${waiting.length ? html`<div class="it-list">${repeat(waiting, (i) => i.n, (i) => renderItem(view, i))}</div>` : nothing}
+  </section>`;
+}

@@ -203,7 +203,7 @@ class IterateView implements IterateViewController {
                     class="it-tag is-wait"
                     @click=${(ev: MouseEvent) => {
                       ev.stopPropagation();
-                      this._actions.open(row.id, 'results');
+                      this._actions.open(row.id, 'list');
                     }}
                   >${waiting}</button>`
                 : nothing}

@@ -280,6 +280,18 @@ describe('IterateStore', () => {
     expect(JSON.stringify(JSON.parse(fs.readFileSync(file, 'utf8')).recent)).not.toContain('end of it');
   });
 
+  it('keeps the standing rules, and the records of a job nobody had to change anything for and of one that was ruled out', () => {
+    const dir = tmp();
+    const store = new IterateStore(dir);
+    const it = reduce(fresh(), { type: 'settings', settings: { rules: { work: 'Run the tests.', check: 'Try 390 px.' } } }, T0).it;
+    const records = (['unneeded', 'declined'] as const).map((outcome, i) => ({ key: String(i + 1), at: T0, outcome, title: 't', note: 'It is so already.' }));
+    store.save(it, records);
+    const again = new IterateStore(dir);
+    expect(again.problems).toEqual([]);
+    expect(again.get('abc123')!.settings.rules).toEqual({ work: 'Run the tests.', check: 'Try 390 px.' });
+    expect(again.records('abc123')).toEqual(records);
+  });
+
   it('reads the records of a version that did not keep the whole of a job, beside those of this one', () => {
     const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const dir = tmp();

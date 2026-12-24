@@ -8,13 +8,14 @@ import { renderParts, sayTook, usedParts } from './took.js';
 
 /** All there is on record of one job. It draws what it is given, so whatever lists jobs can show one with it. */
 
-export function detailRow(label: MessageKey, value: string): TemplateResult {
+export function detailRow(label: MessageKey, value: string | undefined): TemplateResult | typeof nothing {
+  if (value === undefined) return nothing;
   return html`<div class="it-dt">${tr(label)}</div>
     <div class="it-dd">${value}</div>`;
 }
 
 /** The four parts of a job as they were handed in. */
-export function askedRows(asked: Pick<AskedJob, 'what' | 'evidence' | 'done' | 'verify'>): TemplateResult {
+function askedRows(asked: Partial<AskedJob>): TemplateResult {
   return html`${detailRow('iterate.f.what', asked.what)}${detailRow('iterate.f.evidence', asked.evidence)}${detailRow('iterate.f.done', asked.done)}
   ${detailRow('iterate.f.verify', asked.verify)}`;
 }
@@ -28,6 +29,9 @@ function spanText(s: Pick<JobStep, 'at' | 'end'>, o: RecordView): string {
   if (from === undefined) return tr('iterate.until', { at: ageClock(s.end, new Date(o.now)) });
   return `${from} – ${ageClock(s.end, new Date(s.at!))} · ${lastedText(s.end - s.at!, sayTook)}`;
 }
+
+/** What a record has of the course of a job. One that is not over has it too. */
+export type Course = Partial<Pick<IterateRecord, 'picked' | 'steps' | 'note' | 'noteMore'>> & { readonly asked?: Partial<AskedJob> };
 
 export interface RecordView {
   readonly now: number;
@@ -57,7 +61,7 @@ function stepLines(steps: readonly JobStep[], picked: Tally | undefined): StepLi
 
 function renderStep({ name, step, used }: StepLine, o: RecordView): TemplateResult {
   const wrong = step && badKey(step);
-  const tone = wrong ? 'is-bad' : step?.what === 'wait' ? 'is-wait' : step ? 'is-ok' : '';
+  const tone = wrong ? 'is-bad' : step?.what === 'wait' ? 'is-wait' : step?.end !== undefined ? 'is-ok' : '';
   return html`<li class=${tone} data-it-step>
     <div class="it-step-head">
       <b>${name}</b>
@@ -69,7 +73,7 @@ function renderStep({ name, step, used }: StepLine, o: RecordView): TemplateResu
   </li>`;
 }
 
-export function renderJobRecord(rec: IterateRecord, o: RecordView): TemplateResult {
+export function renderJobRecord(rec: Course, o: RecordView): TemplateResult {
   const { asked, picked, steps = [] } = rec;
   const lines = steps.some((s) => s.at !== undefined || s.end !== undefined || s.why || s.spent) ? stepLines(steps, picked) : [];
   const note = noteOf(rec);

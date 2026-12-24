@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebuiConfigSchema } from '../../config/platform-schemas.js';
 import { loadAssets } from './assets.js';
 import { WebAuth } from './auth.js';
-import { fakeIteratePanel, sampleItem, sampleIteration, type FakeIteratePanel } from './iterate.test-helpers.js';
+import { fakeIteratePanel, sampleEntry, sampleItem, sampleIteration, type FakeIteratePanel } from './iterate.test-helpers.js';
 import { parseRange } from './iterate-routes.js';
 import { WebRoom, type TopicNotice, type WebuiInstance } from './room.js';
 import { createWebServer, type WebServer } from './server.js';
@@ -80,7 +80,7 @@ async function serve(withPanel = true) {
 }
 
 const ROUTES = {
-  get: ['/api/iterate', '/api/iterate/form', '/api/iterate/one?id=abc123', '/api/iterate/records?id=abc123', '/api/iterate/record?id=abc123&key=1', '/api/iterate/evidence?id=abc123&file=1/1/a.png'],
+  get: ['/api/iterate', '/api/iterate/form', '/api/iterate/one?id=abc123', '/api/iterate/records?id=abc123', '/api/iterate/record?id=abc123&key=1', '/api/iterate/entry?id=abc123&n=1', '/api/iterate/evidence?id=abc123&file=1/1/a.png'],
   post: ['/api/iterate/new', '/api/iterate/edit', '/api/iterate/page', '/api/iterate/op'],
 };
 
@@ -139,6 +139,50 @@ describe('the iteration routes', () => {
     }
   });
 
+  it('hand on only the records that mention what is searched for', async () => {
+    const { get, panel } = await serve();
+    const asked = vi.spyOn(panel, 'records');
+    panel.older.set('abc123', [
+      { key: '3', at: 1, outcome: 'landed', title: 'Faster export' },
+      { key: '2', at: 1, outcome: 'rejected', title: 'Shorter start', note: 'The EXPORT broke.' },
+      { key: '1', at: 1, outcome: 'landed', title: 'Clearer error' },
+    ]);
+    const keys = async (query: string): Promise<string[]> => (await (await get(`/api/iterate/records?id=abc123${query}`)).json()).records.map((r: { key: string }) => r.key);
+    expect(await keys('&q=%20Export')).toEqual(['3', '2']);
+    expect(await keys('&q=export&before=3')).toEqual(['2']);
+    expect(await keys('&q=%20')).toEqual(['3', '2', '1']);
+    expect(asked.mock.calls.map(([, before, q]) => [before, q])).toEqual([[undefined, 'Export'], ['3', 'export'], [undefined, undefined]]);
+    expect((await get(`/api/iterate/records?id=abc123&q=${'x'.repeat(201)}`)).status).toBe(400);
+  });
+
+  it('hand on one thing on the list whole, by its number', async () => {
+    const { get, panel } = await serve();
+    panel.change('abc123', (d) => void d.entries.push(sampleEntry(12, { title: 'Faster export' })));
+    panel.whole.set('abc123/12', { words: 'the export takes a minute' });
+    expect(await (await get('/api/iterate/entry?id=abc123&n=12')).json()).toMatchObject({ ok: true, entry: { n: 12, state: 'queued', words: 'the export takes a minute' } });
+    for (const [query, status] of [['id=abc123&n=13', 404], ['id=zzzzzz&n=12', 404], ['id=abc123&n=r3', 400], ['id=abc123', 400], ['id=../../x&n=12', 400]] as const) {
+      expect((await get(`/api/iterate/entry?${query}`)).status, query).toBe(status);
+    }
+  });
+
+  it('add to the list, sort it and cross off it, and answer 409 for what is not there any more', async () => {
+    const { post, panel } = await serve();
+    panel.change('abc123', (d) => void d.entries.push(sampleEntry(12), sampleEntry(13)));
+    const op = async (body: object) => post('/api/iterate/op', { id: 'abc123', ...body });
+    const left = (): number[] => panel.all.get('abc123')!.entries.map((e) => e.n);
+    expect((await op({ op: 'move', item: 13, before: 12 })).status).toBe(200);
+    expect(left()).toEqual([13, 12]);
+    expect((await op({ op: 'move', item: 13, before: null })).status).toBe(200);
+    expect((await op({ op: 'cross', item: 12, reason: 'Not worth it.' })).status).toBe(200);
+    expect((await op({ op: 'add', text: 'Dark mode' })).status).toBe(200);
+    expect(panel.all.get('abc123')!.entries.map((e) => [e.n, e.source, e.state])).toEqual([[14, 'person', 'rough'], [13, 'main', 'queued']]);
+    for (const body of [{ op: 'move', item: 13, before: 12 }, { op: 'cross', item: 12 }]) {
+      const gone = await op(body);
+      expect([gone.status, (await gone.json()).conflict], JSON.stringify(body)).toEqual([409, true]);
+    }
+    expect(left()).toEqual([14, 13]);
+  });
+
   it('carry out what a person asks, with the refusal and the conflict as their own answers', async () => {
     const { post, panel } = await serve();
     const made = await post('/api/iterate/new', { dir: '/home/me/projects/other', roles: { worker: { follow: false, agent: 'beta', effort: 'high' } } });
@@ -169,6 +213,13 @@ describe('the iteration routes', () => {
     ['a floor over 90', '/api/iterate/edit', { id: 'abc123', settings: { quotaFloor: 91 } }],
     ['a role that half follows', '/api/iterate/new', { dir: '/x', roles: { main: { follow: true, model: 'm' } } }],
     ['a page with no version to check', '/api/iterate/page', { id: 'abc123', text: 'x' }],
+    ['more judgements than there is room for', '/api/iterate/page', { id: 'abc123', text: 'x'.repeat(1501), expect: {} }],
+    ['nothing to add', '/api/iterate/op', { id: 'abc123', op: 'add', text: ' ' }],
+    ['more to add than a sentence or many', '/api/iterate/op', { id: 'abc123', op: 'add', text: 'x'.repeat(4001) }],
+    ['a move to nowhere', '/api/iterate/op', { id: 'abc123', op: 'move', item: 1 }],
+    ['a whole order', '/api/iterate/op', { id: 'abc123', op: 'move', item: 1, before: 2, order: [1, 2] }],
+    ['a rule longer than its box', '/api/iterate/edit', { id: 'abc123', settings: { rules: { work: 'x'.repeat(4001) } } }],
+    ['a rule for nobody', '/api/iterate/edit', { id: 'abc123', settings: { rules: { main: 'x' } } }],
   ])('refuse %s', async (_name, route, body) => {
     const { post, panel } = await serve();
     expect((await post(route, body)).status).toBe(400);
@@ -281,6 +332,17 @@ describe('an iteration on the topic rows', () => {
       { id: 'abc123', role: 'worker', job: 7, state: 'over' },
     ]);
     expect([worker, eight, check, seven].map((id) => row(id)?.stage)).toEqual(['idle', 'idle', 'idle', 'idle']);
+  });
+
+  it('knows a topic jobs are picked in, which asks for nobody and leaves the list when that is over', () => {
+    const { room, row, panel, main } = roomRig();
+    const [fourth, fifth] = [room.createTopic('Picking no. 4', main).id, room.createTopic('Picking no. 5', main).id];
+    const { markOf } = panel;
+    const picks = new Map([[fourth, { id: 'abc123', role: 'pick' as const, state: 'over' as const }], [fifth, { id: 'abc123', role: 'pick' as const }]]);
+    panel.markOf = (ref) => picks.get(ref.thread ?? '') ?? markOf(ref);
+    room.setActivity(fifth, done(Date.now(), 'Three jobs handed in.'));
+    expect([fourth, fifth].map((id) => row(id)?.iterate)).toEqual([...picks.values()]);
+    expect([fourth, fifth].map((id) => row(id)?.stage)).toEqual(['idle', 'idle']);
   });
 
   it('asks for nobody over a finished turn, a failed one or a proposal', () => {
