@@ -122,6 +122,12 @@ const GC_MIN_GAP_MS = 60 * 60 * 1000;
 const GC_PRUNE = '1.day.ago';
 /** `rm -f -- "$1" "$1.lock"`: the dynamic half is a positional argument, never part of the text. */
 const RM_SCRIPT = 'rm -f -- "$1" "$1.lock"';
+/**
+ * Where git starts when it needs the snapshot repository alone. Never the topic's directory: that
+ * one is often deleted before anybody looks back, and a process cannot start in it then.
+ */
+const ANYWHERE = '/';
+const UNREACHABLE = 'the repository is no longer reachable on that machine';
 
 /** One finished turn, as the file keeps it. Small on purpose: the counts, not the file list. */
 interface TurnRecord {
@@ -328,7 +334,7 @@ export class TurnChanges {
     const ws = this.opts.workspaceFor(ref);
     if (!ws) return { ok: false, reason: 'error', text: 'this conversation has no agent to reach its files' };
     const diff = await this.diffOf(ws, record);
-    if (!diff) return { ok: false, reason: 'error', text: 'the repository is no longer reachable on that machine' };
+    if (!diff) return { ok: false, reason: 'error', text: UNREACHABLE };
     return {
       ok: true,
       repo: { root: record.root, ...(record.branch ? { branch: record.branch } : {}), base: record.startTree },
@@ -344,7 +350,7 @@ export class TurnChanges {
     const ws = this.opts.workspaceFor(ref);
     if (!ws) return { ok: false, text: 'this conversation has no agent to reach its files' };
     const diff = await this.diffOf(ws, record);
-    if (!diff) return { ok: false, text: 'the repository is no longer reachable on that machine' };
+    if (!diff) return { ok: false, text: UNREACHABLE };
     const entry = diff.files.find((f) => f.path === rel);
     if (!entry) return { ok: false, text: `${rel} did not change in that turn` };
     const answer: TurnChangeFileResult = {
@@ -361,8 +367,9 @@ export class TurnChanges {
     const after = entry.status === 'deleted' ? { text: '' } : await this.blobOf(ws, env, record.endTree, rel);
     if (before.tooLarge || after.tooLarge) return { ...answer, tooLarge: true as const };
     const patch = await this.patchOf(ws, env, record, rel);
-    if (patch === undefined) return { ...answer, tooLarge: true as const };
-    return { ...answer, original: before.text ?? '', modified: after.text ?? '', patch };
+    if (!patch) return { ok: false, text: UNREACHABLE };
+    if (patch.tooLarge) return { ...answer, tooLarge: true as const };
+    return { ...answer, original: before.text ?? '', modified: after.text ?? '', patch: patch.text ?? '' };
   }
 
   /**
@@ -701,7 +708,11 @@ export class TurnChanges {
 
   // ── Reading the two trees ─────────────────────────────────────────────────
 
-  /** The diff of two trees, computed once. The trees never change, so a cached answer always holds. */
+  /**
+   * The diff of two trees, computed once. The trees never change, so a cached answer always holds —
+   * but one made without the directory's `.gitattributes` only while the directory is away, so it is
+   * kept under a key of its own and the directory is tried first every time.
+   */
   private async diffOf(
     ws: Workspace,
     t: { startTree: string; endTree: string; gitDir: string }
@@ -709,12 +720,27 @@ export class TurnChanges {
     const key = `${t.gitDir}\u0000${t.startTree}\u0000${t.endTree}`;
     const hit = this.diffs.get(key);
     if (hit) return hit;
-    const env = { GIT_DIR: t.gitDir };
+    const here = await this.readDiff(ws, t, key);
+    if (here !== 'no directory') return here;
+    const bare = `${key}\u0000${ANYWHERE}`;
+    const there = this.diffs.get(bare) ?? (await this.readDiff(ws, t, bare, ANYWHERE));
+    return there === 'no directory' ? undefined : there;
+  }
+
+  /** `diffOf`'s two commands, started in `cwd` (the topic's directory when absent), cached under `key`. */
+  private async readDiff(
+    ws: Workspace,
+    t: { startTree: string; endTree: string; gitDir: string },
+    key: string,
+    cwd?: string
+  ): Promise<Diff | 'no directory' | undefined> {
+    const o = { cwd, env: { GIT_DIR: t.gitDir }, maxBytes: DIFF_MAX_BYTES };
     const range = [t.startTree, t.endTree];
     const [numstat, raw] = await Promise.all([
-      git(ws, ['diff', '--numstat', '--no-renames', '-z', ...range], { env, maxBytes: DIFF_MAX_BYTES }),
-      git(ws, ['diff', '--raw', '--no-renames', '-z', ...range], { env, maxBytes: DIFF_MAX_BYTES }),
+      git(ws, ['diff', '--numstat', '--no-renames', '-z', ...range], o),
+      git(ws, ['diff', '--raw', '--no-renames', '-z', ...range], o),
     ]);
+    if (couldNotStart(numstat) || couldNotStart(raw)) return 'no directory';
     if (!numstat || numstat.code !== 0 || !raw || raw.code !== 0) return undefined;
     const counts = parseNumstat(numstat.output.toString('utf8'), numstat.truncated);
     const statuses = parseRaw(raw.output.toString('utf8'), raw.truncated);
@@ -749,10 +775,11 @@ export class TurnChanges {
     rel: string
   ): Promise<{ text?: string; tooLarge?: boolean }> {
     const spec = `${tree}:${rel}`;
-    const size = await git(ws, ['cat-file', '-s', spec], { env, timeoutMs: END_TIMEOUT_MS });
+    const size = await git(ws, ['cat-file', '-s', spec], { cwd: ANYWHERE, env, timeoutMs: END_TIMEOUT_MS });
     if (!size || size.code !== 0) return { text: '' };
     if (Number(size.output.toString('utf8').trim()) > FILE_MAX_BYTES) return { tooLarge: true };
     const out = await git(ws, ['cat-file', '-p', spec], {
+      cwd: ANYWHERE,
       env,
       timeoutMs: END_TIMEOUT_MS,
       maxBytes: FILE_MAX_BYTES,
@@ -761,20 +788,20 @@ export class TurnChanges {
     return out.truncated ? { tooLarge: true } : { text: out.output.toString('utf8') };
   }
 
-  /** The unified diff of one file, or undefined when it is too large to send. */
+  /** The unified diff of one file, or that it is too large to send; undefined when git cannot read it. */
   private async patchOf(
     ws: Workspace,
     env: Record<string, string>,
     record: Pick<TurnRecord, 'startTree' | 'endTree'>,
     rel: string
-  ): Promise<string | undefined> {
-    const out = await git(
-      ws,
-      ['diff', '--no-color', '--no-ext-diff', '--no-renames', record.startTree, record.endTree, '--', `:(literal)${rel}`],
-      { env, timeoutMs: END_TIMEOUT_MS, maxBytes: PATCH_MAX_BYTES }
-    );
-    if (!out || out.code !== 0 || out.truncated) return undefined;
-    return out.output.toString('utf8');
+  ): Promise<{ text?: string; tooLarge?: boolean } | undefined> {
+    const argv = ['diff', '--no-color', '--no-ext-diff', '--no-renames', record.startTree, record.endTree, '--', `:(literal)${rel}`];
+    const o = { env, timeoutMs: END_TIMEOUT_MS, maxBytes: PATCH_MAX_BYTES };
+    // From the topic's directory while it is there, for its .gitattributes — see `diffOf`.
+    let out = await git(ws, argv, o);
+    if (couldNotStart(out)) out = await git(ws, argv, { ...o, cwd: ANYWHERE });
+    if (!out || out.noAnswer || (out.code !== 0 && !out.timedOut)) return undefined;
+    return out.timedOut || out.truncated ? { tooLarge: true } : { text: out.output.toString('utf8') };
   }
 
   // ── Keeping the objects ───────────────────────────────────────────────────
@@ -810,8 +837,7 @@ export class TurnChanges {
    * "the repository is no longer reachable" a day later.
    */
   private async checkRefs(ws: Workspace, gitDir: string, input: string, why: string): Promise<void> {
-    // Not from the work tree: a topic often goes after the directory it worked in.
-    const r = await git(ws, ['update-ref', '--stdin'], { cwd: '/', env: { GIT_DIR: gitDir }, stdin: input });
+    const r = await git(ws, ['update-ref', '--stdin'], { cwd: ANYWHERE, env: { GIT_DIR: gitDir }, stdin: input });
     if (!r || r.code !== 0) {
       const said = r ? `${r.spawnError ?? ''}\n${r.stderr}\n${r.output.toString('utf8')}`.trim().split('\n').pop() : 'no answer';
       // Deleted with what it was of: nothing is left to release.
@@ -832,6 +858,7 @@ export class TurnChanges {
     this.gcSeen.set(gitDir, seen);
     if (!due) return;
     void git(ws, ['gc', `--prune=${GC_PRUNE}`, '--quiet'], {
+      cwd: ANYWHERE,
       env: { GIT_DIR: gitDir },
       timeoutMs: 5 * 60_000,
     }).then((r) => {
@@ -1054,6 +1081,14 @@ async function git(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The machine answered that the command never started, which for git means its directory is gone.
+ * Not the same as no answer: asking again elsewhere would only wait for that machine a second time.
+ */
+function couldNotStart(r: WorkspaceRunResult | undefined): boolean {
+  return r?.spawnError !== undefined && !r.noAnswer;
 }
 
 /**

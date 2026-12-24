@@ -14,7 +14,7 @@ import path from 'node:path';
 
 import type { ConversationAddress, ConversationRef } from '../core/conversation.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
-import type { TurnChangeEntry } from '../platform/workbench.js';
+import type { TurnChangeEntry, TurnChangeFile, TurnChangeFileResult } from '../platform/workbench.js';
 import type { MessageRef } from '../types.js';
 import { TurnChanges, type TurnChangesOptions } from './turn-changes.js';
 import { localWorkspace, type Workspace } from './workspace.js';
@@ -138,6 +138,20 @@ function snapRoot(repo: string): string {
 function refs(repo: string): string[] {
   const out = sh(repo, 'git', '--git-dir', `${snapRoot(repo)}/.git`, 'for-each-ref', '--format=%(refname)', 'refs/turns');
   return out.trim().split('\n').filter(Boolean);
+}
+
+/** The same records and work tree, read by a gateway that has just started: nothing in memory. */
+function restarted(b: Bench, ws: Workspace = b.ws): TurnChanges {
+  return new TurnChanges({ dir: b.dir, clock: { now: () => 0 }, workspaceFor: () => ws, log: (line) => b.logs.push(line) });
+}
+
+/** Everything the page can show of turn 1: its list, and each file on it. */
+async function pageOf(changes: TurnChanges): Promise<{ list: TurnChangeFile[]; files: Record<string, TurnChangeFileResult> }> {
+  const answer = await changes.status(ID, REF, 1);
+  if (!answer.ok) throw new Error(answer.text);
+  const files: Record<string, TurnChangeFileResult> = {};
+  for (const f of answer.files) files[f.path] = await changes.file(ID, REF, 1, f.path);
+  return { list: answer.files, files };
 }
 
 let b: Bench;
@@ -832,6 +846,191 @@ describe('turn changes: the repository it keeps', () => {
     fs.rmSync(b.repo, { recursive: true });
     b.changes.forget(ID, REF);
     await within(() => kept() === '');
+  });
+});
+
+describe('turn changes: a directory that was deleted afterwards', () => {
+  const UNREACHABLE = 'the repository is no longer reachable on that machine';
+
+  it('still lists the turn and opens each of its files, before and after a restart', async () => {
+    // A sub-agent's worktree, removed once its branch was merged. The workspace keeps naming it, as
+    // a remote topic's does: only the host could say that the directory is gone.
+    const project = repoWith({ 'a.txt': 'one\ntwo\nthree\n', 'sub/n.txt': 'n\n', 'gone.txt': 'bye\n' });
+    sh(project, 'git', 'add', '-A');
+    sh(project, 'git', '-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'seed');
+    const tree = path.join(project, '.worktrees', 'job');
+    sh(project, 'git', 'worktree', 'add', '-q', '-b', 'job', tree);
+    const w = bench({ ws: () => localWorkspace(tree) });
+    const handle = await begin(w);
+    fs.writeFileSync(path.join(tree, 'a.txt'), 'one\nTWO\nthree\n');
+    fs.writeFileSync(path.join(tree, 'sub/n.txt'), 'n\nm\n');
+    fs.writeFileSync(path.join(tree, 'new.txt'), 'new\n');
+    fs.rmSync(path.join(tree, 'gone.txt'));
+    w.changes.finish(handle);
+    await w.next();
+    const before = await pageOf(w.changes);
+
+    sh(project, 'git', 'worktree', 'remove', '--force', tree);
+    const written = (): string => sh(project, 'find', '.git', '-type', 'f', '-printf', '%p %s %T@\\n');
+    const projectGit = written();
+    for (const changes of [w.changes, restarted(w)]) {
+      const after = await pageOf(changes);
+      expect(after.list).toEqual([
+        { path: 'a.txt', status: 'modified', additions: 1, deletions: 1 },
+        { path: 'gone.txt', status: 'deleted', additions: 0, deletions: 1 },
+        { path: 'new.txt', status: 'added', additions: 1, deletions: 0 },
+        { path: 'sub/n.txt', status: 'modified', additions: 1, deletions: 0 },
+      ]);
+      expect(after.files['a.txt']).toMatchObject({ ok: true, original: 'one\ntwo\nthree\n', modified: 'one\nTWO\nthree\n' });
+      expect(after.files['gone.txt']).toMatchObject({ ok: true, original: 'bye\n', modified: '' });
+      expect(after.files['new.txt']).toMatchObject({ ok: true, original: '', modified: 'new\n' });
+      // The patches too, and nothing else: what it was while the directory stood.
+      expect(after).toEqual(before);
+    }
+    expect(fs.existsSync(tree)).toBe(false);
+    expect(written()).toBe(projectGit);
+  });
+
+  it('still says a file is too large, and only the one that is', async () => {
+    const handle = await begin(b);
+    fs.writeFileSync(path.join(b.repo, 'a.txt'), 'changed\n');
+    fs.writeFileSync(path.join(b.repo, 'big.txt'), `${'x'.repeat(300 * 1024)}\n`);
+    b.changes.finish(handle);
+    await b.next();
+    fs.rmSync(b.repo, { recursive: true });
+    for (const changes of [b.changes, restarted(b)]) {
+      const { files } = await pageOf(changes);
+      expect(files['big.txt']).toMatchObject({ ok: true, tooLarge: true, original: '', modified: '', patch: '' });
+      expect(files['a.txt']).toMatchObject({ ok: true, modified: 'changed\n' });
+      expect(files['a.txt']).not.toHaveProperty('tooLarge');
+    }
+  });
+
+  it('goes by the .gitattributes of a directory that is there, also once it is back', async () => {
+    const files = { '.gitattributes': '*.lock -diff\n*.dat binary\n', 'x.lock': 'a\n', 'x.dat': 'a\n', 'a.txt': 'a\n' };
+    const g = bench({ files });
+    const handle = await begin(g);
+    for (const name of ['x.lock', 'x.dat', 'a.txt']) fs.writeFileSync(path.join(g.repo, name), 'b\n');
+    g.changes.finish(handle);
+    await g.next();
+    const binary = async (changes: TurnChanges): Promise<string[]> => {
+      const page = await pageOf(changes);
+      const listed = page.list.filter((f) => f.binary).map((f) => f.path);
+      expect(Object.keys(page.files).filter((p) => (page.files[p] as { binary?: true }).binary)).toEqual(listed);
+      return listed;
+    };
+    expect(await binary(g.changes)).toEqual(['x.dat', 'x.lock']);
+    const later = restarted(g);
+    expect(await binary(restarted(g))).toEqual(['x.dat', 'x.lock']);
+
+    // With nothing left to read them from, both are the text they are.
+    const away = `${g.repo}-away`;
+    fs.renameSync(g.repo, away);
+    expect(await binary(later)).toEqual([]);
+    expect(await later.file(ID, REF, 1, 'x.lock')).toMatchObject({ ok: true, original: 'a\n', modified: 'b\n' });
+    fs.renameSync(away, g.repo);
+    expect(await binary(later)).toEqual(['x.dat', 'x.lock']);
+  });
+
+  it('does not diff the two trees again for each file', async () => {
+    const handle = await begin(b);
+    fs.writeFileSync(path.join(b.repo, 'a.txt'), 'changed\n');
+    fs.writeFileSync(path.join(b.repo, 'b.txt'), 'new\n');
+    b.changes.finish(handle);
+    await b.next();
+    fs.rmSync(b.repo, { recursive: true });
+    let diffs = 0;
+    const counted: Workspace = {
+      ...b.ws,
+      run: async (argv, o) => {
+        const r = await b.ws.run(argv, o);
+        if (argv[1] === 'diff' && (argv[2] === '--numstat' || argv[2] === '--raw') && r.code === 0) diffs += 1;
+        return r;
+      },
+    };
+    await pageOf(restarted(b, counted));
+    expect(diffs).toBe(2);
+  });
+
+  it('records a turn that deleted the directory it worked in', async () => {
+    const repo = repoWith({ 'a.txt': 'one\n', 'sub/n.txt': 'n\n' });
+    const s = bench({ ws: () => localWorkspace(path.join(repo, 'sub')) });
+    const handle = await begin(s);
+    fs.rmSync(path.join(repo, 'sub'), { recursive: true });
+    s.changes.finish(handle);
+    expect(await s.next()).toMatchObject({ turn: 1, files: 1, additions: 0, deletions: 1 });
+  });
+
+  it('collects old objects from anywhere', async () => {
+    const repo = repoWith({ 'a.txt': 'one\n', 'sub/n.txt': 'n\n' });
+    const gcs: Array<number | null> = [];
+    const base = localWorkspace(path.join(repo, 'sub'));
+    const s = bench({
+      ws: () => ({
+        ...base,
+        run: async (argv, o) => {
+          const r = await base.run(argv, o);
+          if (argv[1] === 'gc') gcs.push(r.code);
+          return r;
+        },
+      }),
+    });
+    const handle = await begin(s);
+    // The next finished snapshot is the one that is due.
+    (s.changes as unknown as { gcSeen: Map<string, { count: number; at: number }> }).gcSeen.set(handle.gitDir, { count: 19, at: 0 });
+    fs.rmSync(path.join(repo, 'sub'), { recursive: true });
+    s.changes.finish(handle);
+    await within(() => gcs.length > 0);
+    expect(gcs).toEqual([0]);
+    expect((await restarted(s).status(ID, REF, 1)).ok).toBe(true);
+  });
+
+  it('says the repository is not reachable when the snapshots went too', async () => {
+    const handle = await begin(b);
+    fs.writeFileSync(path.join(b.repo, 'a.txt'), 'changed\n');
+    b.changes.finish(handle);
+    await b.next();
+    const store = snapRoot(b.repo);
+    fs.rmSync(b.repo, { recursive: true });
+    fs.rmSync(store, { recursive: true });
+
+    const after = restarted(b);
+    expect(await after.status(ID, REF, 1)).toEqual({ ok: false, reason: 'error', text: UNREACHABLE });
+    expect(await after.file(ID, REF, 1, 'a.txt')).toEqual({ ok: false, text: UNREACHABLE });
+    // The list is still in memory here; the file is three lines, not "too large".
+    expect(await b.changes.file(ID, REF, 1, 'a.txt')).toEqual({ ok: false, text: UNREACHABLE });
+    expect(fs.existsSync(store)).toBe(false);
+  });
+
+  it('says so of a host that does not answer, and does not ask it twice', async () => {
+    const handle = await begin(b);
+    fs.writeFileSync(path.join(b.repo, 'a.txt'), 'changed\n');
+    b.changes.finish(handle);
+    await b.next();
+    const nothing = { code: null, output: Buffer.alloc(0), stderr: '', truncated: false, noAnswer: true as const };
+    for (const down of [
+      { ...nothing, timedOut: true },
+      { ...nothing, timedOut: false, spawnError: 'cannot reach host "devbox"' },
+    ]) {
+      let asked = 0;
+      let up = true;
+      const flaky: Workspace = {
+        ...b.ws,
+        run: (argv, o) => {
+          if (up) return b.ws.run(argv, o);
+          asked += 1;
+          return Promise.resolve(down);
+        },
+      };
+      const listed = restarted(b, flaky);
+      expect((await listed.status(ID, REF, 1)).ok).toBe(true);
+      up = false;
+      expect(await listed.file(ID, REF, 1, 'a.txt')).toEqual({ ok: false, text: UNREACHABLE });
+      asked = 0;
+      expect(await restarted(b, flaky).status(ID, REF, 1)).toEqual({ ok: false, reason: 'error', text: UNREACHABLE });
+      // The two halves of one diff, and no second try from another directory.
+      expect(asked).toBe(2);
+    }
   });
 });
 
