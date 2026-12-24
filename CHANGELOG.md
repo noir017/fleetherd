@@ -110,6 +110,25 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- **The skill editor keeps what you have not saved.** Refresh, Pin, a click on the same skill in the list,
+  or a save you typed on during used to replace the text with what was read again. They now leave it alone,
+  and opening another file or New file asks first. A SKILL.md changed elsewhere is still refused when you
+  save.
+- **A `conversations.json` that cannot be read is kept, not written over.** The gateway renames it to
+  `conversations.json.damaged-<time>`, says in the log why it could not read it, and starts with the
+  conversations it could read. Before, it started empty without a word and the next message replaced the
+  file, so every topic began again with nothing to restore from. How to repair one:
+  docs/conversation-history.md.
+- **A `schedules.json` that cannot be read is kept, not written over.** The gateway renames it to
+  `schedules.json.damaged-<time>`, says in the log why it could not read it and which tasks were lost, and
+  starts with the tasks it could read. Before, it started with none, or without the ones it did not know,
+  and the next change replaced the file for good; a restart later the lost tasks' run logs were deleted as
+  well. They are now kept for as long as the copy is there. How to repair one: docs/scheduled-tasks.md.
+- **A permission level changed after a `/reload` holds at once in conversations already open.** Any
+  `/reload` cut open conversations off from later changes: an agent tightened to `ask` went on being
+  approved without asking, though the settings page said `ask`, and one loosened to `full` went on asking. A
+  level edited in config.yaml now applies on `/reload` the same way, the turn then running and conversations
+  left on their old definition included.
 - **A web address ends where the sentence goes on.** In `https://example.com/a，thanks` the link took in
   the comma and the words after it, and likewise a closing quote or bracket such as `”`, `」` or `）`, so it
   opened, and would now copy, an address that does not exist.
