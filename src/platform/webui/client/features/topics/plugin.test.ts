@@ -131,6 +131,8 @@ describe('topics built-in plugin', () => {
   });
 
   afterEach(() => {
+    // Test files share a process: the next one expects English.
+    setLocale('en');
     vi.useRealTimers();
   });
 

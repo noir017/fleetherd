@@ -42,6 +42,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
 });
 afterEach(() => {
+  // Test files share a process: the next one expects English.
+  setLocale('en');
   strip?.dispose();
   vi.useRealTimers();
 });
