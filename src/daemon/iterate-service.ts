@@ -1119,6 +1119,7 @@ export class IterateService {
         ...(who.model ? { model: who.model } : {}),
         ...(who.effort ? { effort: who.effort } : {}),
       });
+      this.dispatch(id, { type: 'renewed', role });
       this.stillDue(id, step);
     }
     // On record before it goes out: the agent can be quicker with its page than the answer to this.

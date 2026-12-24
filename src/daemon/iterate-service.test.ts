@@ -949,6 +949,32 @@ describe('what the agents use', () => {
     w.service.used('web#main#elsewhere' as ConversationId, { session: 'x', tokens: tokens(9), subagents: 0 });
     expect(w.it.spent!.roles.main!.tokens!.total).toBe(before!.roles.main!.tokens!.total + 5);
   }, LONG);
+
+  it('has all that the worker\'s conversation cost when the gateway was killed in its first turn', async () => {
+    const w = await World.started(CODE);
+    const { worker } = w.acts;
+    const [first, second] = [gate(), gate()];
+    w.acts.worker = async (turn, n) => {
+      if (n === 1) return first.wait;
+      await worker(turn, n);
+      w.service.used(w.key('worker'), { session: 'W1', tokens: tokens(10), sessionCost: { amount: 0.2, currency: 'USD' }, subagents: 0 });
+      return second.wait;
+    };
+    await w.until(() => w.it.phase === 'work' && w.it.turn?.sent === true && w.running.size > 0, 'the worker at work');
+    const work = w.key('worker');
+    w.cut();
+    first.open();
+    await Promise.all(w.running.values());
+    w.boot();
+    // As the next process finds it: a turn that began then, and no word of its end.
+    w.service.used(work, { session: 'W1', subagents: 0, unseen: w.now });
+    await w.until(() => w.it.item?.steps?.[0]?.spent?.turns === 2, 'its second turn');
+    expect((await w.run('elsewhere', { kind: 'iterate-records', id: w.id })).text).toContain('nothing yet');
+    second.open();
+    await w.until(() => w.it.shelf.length === 1, 'the job done');
+    const { text } = await w.run('elsewhere', { kind: 'iterate-records', id: w.id, job: '1' });
+    expect(text).toContain('- Work: agents at least 1 · turns 2 · tokens at least 10 · cost at least 0.2000 USD');
+  }, LONG);
 });
 
 describe('when a turn is over', () => {

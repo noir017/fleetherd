@@ -46,6 +46,7 @@ function lived(): { it: Iteration; events: IterateEvent[] } {
     { type: 'sent', gen: 0, clear: true },
     { type: 'ended', role: 'main', end: { kind: 'done' }, unsaved: 'too long' },
     { type: 'wrote', text: 'mine' },
+    { type: 'renewed', role: 'reviewer' },
   ];
   let it = fresh();
   for (const ev of events) it = reduce(it, ev, T0).it;
@@ -62,6 +63,7 @@ describe('IterateStore', () => {
     expect(state).toMatchObject({
       spent: { since: T0, roles: { main: { turns: 2, costShort: true }, worker: { agents: 2, tokensShort: true } }, other: { turns: 1 } },
       sessions: [{ id: 'w1', unsure: true }, { id: 'm1', cost: { amount: 0.5 } }],
+      fresh: ['reviewer'],
       shelf: [{ picked: { cost: { USD: 0.5 } }, steps: [{ spent: { turns: 1 } }, {}] }],
       recent: [{ picked: { turns: 1 }, steps: [{ what: 'work', spent: { agents: 2 } }, { what: 'check' }] }],
     });
@@ -85,7 +87,7 @@ describe('IterateStore', () => {
     const dir = tmp();
     const counted = lived().it;
     const strip = <T extends { picked?: unknown }>({ picked: _picked, ...r }: T): Omit<T, 'picked'> => r;
-    const { spent: _spent, sessions: _sessions, ...rest } = counted;
+    const { spent: _spent, sessions: _sessions, fresh: _fresh, ...rest } = counted;
     const old = {
       ...rest,
       round: { n: 1, at: T0 },

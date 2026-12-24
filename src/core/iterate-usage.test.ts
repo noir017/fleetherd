@@ -224,6 +224,43 @@ describe('whose turn it is', () => {
   });
 });
 
+describe('a conversation whose first turn the gateway was killed in', () => {
+  const lost = (session: string): TurnUsage => again(session, undefined, undefined, { unseen: T0 });
+  /** At its first turn, in a conversation that was cleared for it or, as before this was kept, may not have been. */
+  const atWork = (cleared = true): Loop => {
+    const l = running().picks(first('M1', 10, 1)).send({ type: 'prepared', gen: 3, base: 'b' });
+    return (cleared ? l.send({ type: 'renewed', role: 'worker' }) : l).sent();
+  };
+  const goesOn = (l: Loop, used: TurnUsage): Loop => l.send({ type: 'ended', role: 'worker', end: { kind: 'failed', note: 'gone' } }).turn('worker', used);
+  const work = (l: Loop): Tally => l.it.item!.steps![0]!.spent!;
+
+  it('began with nothing when it was cleared for that turn: all it has cost counts, and there may be more', () => {
+    const l = goesOn(atWork().used('worker', lost('W1')), again('W1', 10, 0.2));
+    expect(work(l)).toEqual({ turns: 2, agents: 1, agentsShort: true, tokens: tokens(10), tokensShort: true, cost: { USD: 0.2 }, costShort: true });
+    l.send({ type: 'skip' });
+    expect(recordText(l.rec('1'), { branch: 'main', locale: 'en', tz: 'UTC', evidenceDir: '/e' })).toContain('- Work: agents at least 1 · turns 2 · tokens at least 10 · cost at least 0.2000 USD');
+    l.addsUp();
+    // The same for the main agent, whose conversation goes on when what it handed in stands.
+    const m = running().send({ type: 'renewed', role: 'main' }).sent().send({ type: 'handIn', hand: NEXT }).used('main', lost('M1'));
+    m.send({ type: 'ended', role: 'main', end: { kind: 'failed', note: 'gone' } }).used('main', again('M1', 5, 0.3));
+    expect(m.it.spent!.roles.main!.cost).toEqual({ USD: 0.3 });
+  });
+
+  it('is only a point to measure from when nobody knows how it began', () => {
+    const l = goesOn(atWork(false).used('worker', lost('W1')), again('W1', 10, 40));
+    expect(work(l)).toMatchObject({ turns: 2, tokens: tokens(10), costShort: true });
+    expect(work(l).cost).toBeUndefined();
+  });
+
+  it('is told from one that took its place after a turn was heard, which may be a copy with the cost of the first', () => {
+    const l = goesOn(atWork().used('worker', again('W1', 10, 5)).used('worker', lost('W2')), again('W2', 10, 5.5));
+    expect(work(l).cost).toEqual({ USD: 5 });
+    // A turn of the last job's that is told of late is not the first of this one's.
+    const other = atWork().used('worker', again('W0', 1, 9), 77).used('worker', lost('W1'));
+    expect(work(goesOn(other, again('W1', 10, 0.2))).cost).toEqual({ USD: 0.2 });
+  });
+});
+
 describe('a turn that is told of after its job was called off', () => {
   const working = (): Loop => running().picks(first('M1', 10, 1)).send({ type: 'prepared', gen: 3, base: 'b' }).sent();
 

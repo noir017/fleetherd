@@ -392,6 +392,8 @@ export interface Iteration {
   spent?: TotalSpent;
   /** The agents' conversations counted lately, the latest last. */
   sessions?: MeteredSession[];
+  /** Whose conversation was cleared for a message and has had no turn told of since: whatever it says it cost was from there on. */
+  fresh?: Role[];
   /** The day (`YYYY-MM-DD`) the last results card was for, and when it was posted. */
   card?: { day: string; at: number };
   createdAt: number;
@@ -542,6 +544,8 @@ export type IterateEvent =
   | { type: 'opened'; topics: Partial<Record<Role, ConversationAddress>>; n?: number }
   /** Topics of jobs that are over are off the list. */
   | { type: 'cleared'; topics: readonly ConversationAddress[] }
+  /** The conversation the role works in was cleared, and its message goes out next. */
+  | { type: 'renewed'; role: Role }
   /** A turn of one of its agents is over; `n` is the job whose topic it was in. It may come after the job has ended, from the turn that was stopped for that. */
   | { type: 'used'; role: Role; n?: number; used: TurnUsage }
   /** The conversation of an agent that owes an answer was cleared by hand: it no longer knows what it was told. */
@@ -703,6 +707,9 @@ const ON: Handlers = {
       const step = d.it.turn.role === 'main' ? undefined : openStep(d.it.item);
       if (step) step.at ??= at;
     }
+  },
+  renewed: (d, ev) => {
+    d.it.fresh = [...(d.it.fresh ?? []).filter((r) => r !== ev.role), ev.role];
   },
   used,
   forgot: (d, ev) => {
@@ -1274,7 +1281,7 @@ const samePlace = (a: ConversationAddress, b: ConversationAddress): boolean => a
 /** One more turn: into the whole, and into the job, the picking or the rest that it was for. */
 function used(d: Draft, ev: Extract<IterateEvent, { type: 'used' }>): void {
   const { it } = d;
-  const metered = meterTurn(it.sessions ?? [], ev.used, d.now);
+  const metered = meterTurn(it.sessions ?? [], beganHere(it, ev) ? { ...ev.used, opened: true } : ev.used, d.now);
   if (!metered) return;
   const one = metered.turn;
   it.sessions = metered.sessions;
@@ -1284,6 +1291,17 @@ function used(d: Draft, ev: Extract<IterateEvent, { type: 'used' }>): void {
     if (!spentOnJob(d, ev.role, ev.n ?? (it.item?.fixed ? it.item.n : undefined), one)) spent.other = addUp([spent.other, one]);
   } else if (picking(it)) it.round.spent = addUp([it.round.spent, one]);
   else spent.other = addUp([spent.other, one]);
+}
+
+/**
+ * Whether this is the first turn told of since the loop cleared that conversation. Its agent cannot say so
+ * itself when the gateway went away in the middle of it: the next process only finds the conversation there.
+ */
+function beganHere(it: Iteration, ev: Extract<IterateEvent, { type: 'used' }>): boolean {
+  if (!it.fresh?.includes(ev.role) || (ev.role !== 'main' && (ev.n === undefined || ev.n !== it.item?.n))) return false;
+  it.fresh = it.fresh.filter((r) => r !== ev.role);
+  if (!it.fresh.length) delete it.fresh;
+  return true;
 }
 
 /** Whether the main agent's turn now is one of picking: it was asked to, or did so of itself. */

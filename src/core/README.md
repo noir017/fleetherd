@@ -285,8 +285,9 @@ The facts are the few that are not in the state: who is busy, whether the machin
   the whole is its jobs, its rounds that found nothing and the rest, in every number; `iterate-usage.test.ts` adds
   them up after each case. That is why an agent counts only where it was first at work.
 - **A cost is measured against the last one of the same conversation** (`sessions`), which is in the state, so a
-  restart does not count it again. A conversation that was not seen from its start only gives a point to measure
-  from, and what is missing for that or any other reason is said (`tokensShort`, `costShort`), never guessed.
+  restart does not count it again. One the loop cleared itself began with nothing (`fresh`), also when the gateway
+  was killed in its first turn. Any other that was not seen from its start only gives a point to measure from, and
+  what is missing for that or any other reason is said (`tokensShort`, `costShort`), never guessed.
 - **A turn may be told of after its job is over**, from the turn that was stopped for that. The record is then
   written again under its key. A job without `picked` is from before anything was counted.
 - **`reviewer.*` in `i18n/iterate.ts` was tried against known good and bad changes.** A change to its

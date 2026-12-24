@@ -236,6 +236,7 @@ const IterationSchema = z
       })
       .strict()
       .optional(),
+    fresh: z.array(z.enum(['main', 'worker', 'reviewer'])).optional(),
     sessions: z
       .array(
         z
