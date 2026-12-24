@@ -864,6 +864,8 @@ export interface IterateMark {
   role: Role;
   /** The job the topic is for; absent on the main topic. */
   job?: number;
+  /** Where that job stands once nobody works on it: on the shelf, or `over`. Absent while it is under way. */
+  state?: ShelfState | 'over';
   row?: IteratePanelRow;
 }
 
@@ -988,6 +990,8 @@ export interface TopicTree {
   hasThread: (address: ConversationAddress) => boolean;
   /** Deletes the lane as its × does. Only for a person's own "delete" of what opened it. */
   removeThread?: (address: ConversationAddress) => boolean;
+  /** Takes a lane off the list that the daemon opened and is done with. False while a page may have it open, or it is starred: ask again later. */
+  retireThread?: (address: ConversationAddress) => boolean;
   forkThread: (
     source: ConversationAddress,
     opts: { turn?: number }

@@ -274,6 +274,12 @@ export interface SendOptions {
   schedule?: ScheduleCard;
   /** The question this message is, as data (AskCard); a platform that does not draw it shows the text. */
   ask?: AskCard;
+  /**
+   * The name of a card that is kept up to date in its topic: sent again under the same one, it says the
+   * new text where it stands, or is posted anew where it is gone. It is about the conversation, not of
+   * it, so a rewind leaves it. The web UI's alone; elsewhere each is a message of its own.
+   */
+  card?: string;
 }
 
 export interface PlatformCapabilities {

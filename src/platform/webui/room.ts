@@ -833,7 +833,9 @@ export class WebRoom {
    * lists a millisecond apart would only redraw the switcher twice.
    */
   private makeRoom(): void {
-    const victim = this.topics.evictable((t) => this.inUse(t.id));
+    // Those of an iteration's finished jobs first: they are off the page's list already. One with another under it would leave that at the top.
+    const over = (t: Topic): boolean => this.iterateMark(t.id)?.state === 'over' && this.topics.children(t.id).length === 0;
+    const victim = this.topics.evictable((t) => !over(t) || this.inUse(t.id)) ?? this.topics.evictable((t) => this.inUse(t.id));
     if (!victim) {
       // No `[webui]` prefix, unlike the store's own refusal: this sentence is shown to the operator
       // as it is (server.ts → the page's alert), and the server's log line adds the prefix.
@@ -924,8 +926,21 @@ export class WebRoom {
   }
 
   /**
+   * Take a topic off the list that the daemon is done with (TopicTree.retireThread). Not while it is
+   * starred, nor while a page carries it in its stream or has a terminal in it. A page carries more
+   * than what is on screen, so this can be late, by as long as a page follows a topic it does not
+   * show (client `stream-set.ts`), but it never takes one away from whoever reads it.
+   */
+  retireTopic(id: string): boolean {
+    if (this.topics.get(id)?.starred || this.terminal?.has(id)) return false;
+    for (const client of this.clients) if (client.topics.has(id)) return false;
+    return this.deleteTopic(id);
+  }
+
+  /**
    * Forget every topic that is not starred and open a fresh one, announcing once rather than once
-   * per topic. An iteration's topics stay: its page deletes them, with the rest of it.
+   * per topic. An iteration's topics stay, but for those of its finished jobs: its page deletes them,
+   * with the rest of it.
    *
    * The sweep for a sidebar grown long: before every topic kept its transcript, every topic older
    * than this process opened onto nothing (see `syncEvent`'s `stale`), and some from before that
@@ -938,7 +953,10 @@ export class WebRoom {
    * happened. The exception is a list that is all stars, where there is no room to open one.
    */
   clearTopics(): Topic {
-    const held = (id: string): boolean => this.iterateMark(id) !== undefined;
+    const held = (id: string): boolean => {
+      const mark = this.iterateMark(id);
+      return mark !== undefined && mark.state !== 'over';
+    };
     // The rooms as well as the list: a room is made on demand, so one can outlive its topic's row.
     for (const id of new Set([...this.rooms.keys(), ...this.topics.list().map((t) => t.id)])) {
       const kept = this.topics.get(id);
@@ -1084,6 +1102,7 @@ export class WebRoom {
   /** A topic's stage, and what its row says about it. An iteration's topic waits for the person only over what the iteration asks. */
   private standing(t: Topic, room: Room | undefined, asking: boolean, bg: number, mark: IterateMark | undefined): Standing {
     const own = this.ownStanding(t, room, asking, bg);
+    if (mark?.state === 'over') return { stage: 'idle' };
     return mark && !asking ? iterateStanding(mark, { stage: own.stage, ...(t.seenAt !== undefined ? { seenAt: t.seenAt } : {}) }, this.locale) : own;
   }
 
@@ -1492,8 +1511,13 @@ export class WebRoom {
     const first = entries[idx]![1];
     const fromKey = `${first.msg.g ?? this.startedAt}:${first.msg.id}`;
     const drop = new Set<string>();
+    const cards: WebMessage[] = [];
     for (let i = idx; i < entries.length; i += 1) {
-      const id = entries[i]![0];
+      const [id, { msg }] = entries[i]!;
+      if (msg.card !== undefined) {
+        cards.push(msg);
+        continue;
+      }
       drop.add(id);
       room.stored.delete(id);
       room.awaiting.delete(id);
@@ -1501,6 +1525,8 @@ export class WebRoom {
     room.queue = room.queue.filter((id) => !drop.has(id));
     this.keep(topicId);
     this.emit(topicId, { t: 'rewound', topic: topicId, fromKey, turn, text });
+    // The page drops everything from there on.
+    for (const msg of cards) this.emit(topicId, { t: 'msg', msg });
     this.announceTopics();
     return true;
   }
@@ -2118,7 +2144,7 @@ export class WebRoom {
         msgCount: room?.msgCount ?? 0,
         ...this.standing(topic, room, asking, bg, mark),
         ...work,
-        ...(mark ? { iterate: mark } : {}),
+        ...(mark ? { iterate: listed(mark, t.starred) } : {}),
       };
     });
   }
@@ -2807,6 +2833,16 @@ export class WebRoom {
     // topic is waiting on the user. Announced only when the set actually changed: a menu turning
     // its page edits buttons too, and the sidebar has nothing to redraw for that.
     if (buttons && this.setAwaiting(room, id, buttons.length > 0)) this.announceTopics();
+  }
+
+  /** Have the card of that name say `text` where it stands (SendOptions.card), and answer its message id; undefined where it is gone. */
+  recard(topicId: string, card: string, text: string): string | undefined {
+    for (const [id, rec] of this.roomOf(topicId).stored) {
+      if (rec.msg.card !== card) continue;
+      if (rec.text !== text) this.revise(topicId, id, text);
+      return id;
+    }
+    return undefined;
   }
 
   /** Fill in the web UI topic id and title when the daemon's store did not carry them. */
@@ -3649,6 +3685,13 @@ function subagentEndOf(t: BackgroundTask): SubagentEnd | undefined {
 
 /** Ended tasks shown at once across sources; one source keeps at most this many itself (core MAX_SETTLED_TASKS). */
 const MAX_SETTLED_SHOWN = 20;
+
+/** A finished job's topic is not drawn in the list. A starred one stays there for good, so its row says nothing of that. */
+function listed(mark: IterateMark, starred: boolean | undefined): IterateMark {
+  if (!starred || mark.state !== 'over') return mark;
+  const { state: _over, ...rest } = mark;
+  return rest;
+}
 
 /** How many background tasks the daemon last said are still going in a room. */
 function liveTasksOf(room: Room | undefined): number {
