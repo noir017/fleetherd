@@ -695,11 +695,12 @@ describe('the list', () => {
     expect(bar()).toBe('');
   });
 
+  // The next day in some time zones, where the date stands before the hour.
   it.each([
-    [{ why: 'time', until: NOW + 600 * MIN }, /^waits until \d/],
+    [{ why: 'time', until: NOW + 600 * MIN }, /^waits until (?:Nov \d+ )?\d\d:\d\d$/],
     [{ why: 'quota' }, /^waits for quota$/],
-    [{ why: 'quota', until: NOW + 600 * MIN }, /^waits for quota, until \d/],
-    [{ why: 'rest', until: NOW + 600 * MIN }, /^resting until \d/],
+    [{ why: 'quota', until: NOW + 600 * MIN }, /^waits for quota, until (?:Nov \d+ )?\d\d:\d\d$/],
+    [{ why: 'rest', until: NOW + 600 * MIN }, /^resting until (?:Nov \d+ )?\d\d:\d\d$/],
     [{ why: 'rest' }, /^resting$/],
     [{ why: 'draft' }, /^waits for you to press Start$/],
   ] as const)('has words for %j', async (wait, want) => {

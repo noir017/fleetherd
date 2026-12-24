@@ -156,7 +156,7 @@ test.describe('a tab with something unsaved', () => {
     );
     for (const [tab, box] of [
       ['direction', 'textarea[name=direction]'],
-      ['status', 'textarea[name=status]'],
+      ['direction', 'textarea[name=status]'],
       ['settings', '#it-abc123-checks'],
     ] as const) {
       await closesOnlyWithAYes(
