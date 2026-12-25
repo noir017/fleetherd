@@ -206,6 +206,23 @@ describe('features/schedules helpers', () => {
     expect(loading.every((g) => g.priority === 0)).toBe(true);
   });
 
+  it('orders the tasks by the last run somebody was told of, so a run nobody was told of moves no group', () => {
+    const run = (id: string, title: string, lastAt: number, task: string): TopicInfo => ({ id, title, lastAt, scheduled: true, task });
+    const quiet = (id: string, at: number, task: string): TopicInfo => ({ ...run(id, `[coder] ⏰ ${task} · 2026-12-17`, at, task), quiet: true }) as TopicInfo;
+    const roots = [
+      run('told-old', '[coder] ⏰ often · 2026-12-16', 100, 'often'),
+      quiet('q1', 900, 'often'),
+      run('told-new', '[coder] ⏰ daily · 2026-12-17', 500, 'daily'),
+      quiet('q2', 950, 'zz'),
+      quiet('q3', 990, 'aa'),
+    ];
+    const order = (list: readonly TopicInfo[]) => groupSessionsByTask(list, null).map((g) => g.key);
+    expect(order(roots)).toEqual(['task:daily', 'task:often', 'task:aa', 'task:zz']);
+    // Another quiet run of the last one changes nothing; the newest still heads its own group.
+    expect(order([...roots, quiet('q4', 999, 'zz')])).toEqual(order(roots));
+    expect(groupSessionsByTask(roots, null)[1]!.items.map((t) => t.id)).toEqual(['q1', 'told-old']);
+  });
+
   it('folds below the threshold, and nothing when it is off', () => {
     expect(aboveFold(-1, 0)).toBe(false);
     expect(aboveFold(0, 0)).toBe(true);

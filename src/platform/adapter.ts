@@ -71,7 +71,8 @@ export interface PlatformAdapter {
 
   sendFile(
     address: ConversationAddress,
-    file: { path: string; name?: string; caption?: string }
+    file: { path: string; name?: string; caption?: string },
+    opts?: Pick<SendOptions, 'quiet'>
   ): Promise<MessageRef>;
 
   /** Lifecycle reaction (👀 / ✅ / ❌). */
@@ -144,6 +145,8 @@ export interface PlatformAdapter {
        * still holds. Ignored by every other adapter, for the reason `scheduled` is.
        */
       task?: string;
+      /** With `scheduled`: nobody is told of the run (`capabilities.quietTopics`), so its topic is the first to make room. */
+      quiet?: boolean;
     }
   ): Promise<{ address: ConversationAddress }>;
 
@@ -282,6 +285,8 @@ export interface SendOptions {
    * it, so a rewind leaves it. The web UI's alone; elsewhere each is a message of its own.
    */
   card?: string;
+  /** Kept to be looked up, not to be told: it is not unread and moves nothing (`capabilities.quietTopics`). */
+  quiet?: boolean;
 }
 
 export interface PlatformCapabilities {
@@ -391,6 +396,12 @@ export interface PlatformCapabilities {
   workdirScreen?: boolean;
   /** Whether the platform can render a one-tap handoff action on a refused agent switch (opening a new topic with an unsent draft). */
   handoffAction?: boolean;
+  /**
+   * A topic can be opened and written in without anybody being told (`createThread` and `SendOptions`
+   * `quiet`), so a scheduled run can leave its result there whatever `--notify` says. The web UI alone:
+   * in a chat app a new topic rings.
+   */
+  quietTopics?: boolean;
   /**
    * Whether a scheduled task's card is drawn from `SendOptions.schedule` instead of shown as its
    * text. Such a card is sent as one message, never split by `maxMessageLength`: the limit measures

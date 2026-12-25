@@ -277,6 +277,12 @@ export function describeWake(t: SchedulePanelTask): string {
   return tr('sched.wakeRule', { rule: t.wakeOn, count });
 }
 
+/** The iteration a task's results go to, by name where it still has one, and that it is over. */
+export function describeIterate(it: NonNullable<SchedulePanelTask['iterate']>): string {
+  if (it.state === 'gone') return tr('sched.iterateGone', { id: it.id });
+  return it.state === 'ended' ? tr('sched.iterateEnded', { name: it.name }) : it.name;
+}
+
 /** The state as a word: running, active, paused, expired, done. */
 export function taskStateWord(t: Pick<SchedulePanelTask, 'state' | 'running'>): string {
   if (t.running) return tr('sched.statusRunning');

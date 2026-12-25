@@ -16,7 +16,7 @@ platforms:
     host: 0.0.0.0             # default; 127.0.0.1 to keep it to an SSH tunnel
     port: 8787                # default
     title: Chat               # default; the browser tab's title
-    maxTopics: 200            # default (10–2000); oldest unstarred topic is evicted past this
+    maxTopics: 200            # default (10–2000); past this, quiet scheduled runs are evicted first, then the oldest unstarred topic
     decide: [Go ahead]        # default empty = off; see "Waiting for your go-ahead"
 
 access:
@@ -320,7 +320,7 @@ Active, Paused, and Ended (expired and done together) — is always on screen, a
 between **Status** (the default), **Next run**, **Last run** and **Created**, either direction, and
 a task with nothing to sort by stays last. The keyword, the filters and the sort are kept in this
 browser, and **Showing N of M** with **Clear** says what survived. **Sessions** lists the
-topics a new-session run opened; those topics are kept out of the main topic list, but for one that
+topics the runs opened, [one for every run](scheduled-tasks.md#a-topic-for-every-run-on-the-web-ui) or one a day; those topics are kept out of the main topic list, but for one that
 needs you (below), so this is where they live, and tapping one opens it (its ⋯ holds **Star**, **Copy reference**, **Fork**, **End agent** and **Delete topic**, the
 same menu a topic row has). A sub-agent a run opened is listed under that run, folded behind the
 same count pill a topic's sub-agents are. The list groups this month's runs by day and

@@ -36,6 +36,17 @@ const base = {
 };
 
 describe('ScheduleStore', () => {
+  it('keeps the iteration a task sends its results to, and drops a bad one without the task', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const run = { kind: 'bash', command: 'make', timeoutMs: 1000 };
+    const file = fileWith([{ ...base, run, iterate: 'abc123', bringing: 7 }, { ...base, id: 'b1b2c3', run, iterate: 7, bringing: 'now' }]);
+    const store = new ScheduleStore(file);
+    expect(store.get('a1b2c3')).toMatchObject({ iterate: 'abc123', bringing: 7 });
+    expect(store.get('b1b2c3')).toMatchObject({ run });
+    expect(Object.keys(store.get('b1b2c3')!)).not.toEqual(expect.arrayContaining(['iterate']));
+    expect(warn.mock.calls.map(([m]) => String(m))).toEqual([expect.stringMatching(/#b1b2c3: dropped iterate/), expect.stringMatching(/#b1b2c3: dropped bringing/)]);
+  });
+
   it('loads a task written before daily sessions existed, with nothing added', () => {
     const store = new ScheduleStore(
       fileWith([{ ...base, run: { kind: 'agent', agent: 'cc', prompt: 'x', session: 'new' } }])

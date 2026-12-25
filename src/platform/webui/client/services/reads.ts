@@ -13,6 +13,8 @@ export interface ReadTopicLike {
   readonly outcome?: { readonly at: number };
   /** One of an iteration's topics: its agents talk there all day, and none of it waits to be read. */
   readonly iterate?: unknown;
+  /** A scheduled run nobody was told of (Topic.quiet). */
+  readonly quiet?: boolean;
 }
 
 export interface ReadsServiceDeps {
@@ -259,8 +261,12 @@ class ReadsServiceImpl implements ReadsService {
     return this._visibleTopicIds();
   }
 
-  /** A result to read, or a proposal not read yet: that one stays waiting, but no push need announce it. */
+  /**
+   * A result to read, or a proposal not read yet: that one stays waiting, but no push need announce it.
+   * And a run nobody was told of, once: the gateway gives those up first, but not one a person opened.
+   */
   private _reportable(topic: ReadTopicLike): boolean {
+    if (topic.quiet && topic.seenAt === undefined) return true;
     if (topic.stage === 'decide') return (topic.seenAt ?? 0) < (topic.outcome?.at ?? 0);
     return topic.stage === 'review' || topic.stage === 'failed';
   }

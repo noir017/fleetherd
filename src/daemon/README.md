@@ -797,6 +797,16 @@ What each piece is shaped by, one line each:
   and nothing else, after a restart too, with nothing added to `schedules.json`. What an agent had left
   under it is put back, from memory. In an outage a task due more often than `HOST_WAIT_MS` alternates
   "offline" and "still going"; `saidLastTime` looks past the one for the other, so each is said once.
+- **Every command run has a topic where one can be opened unannounced** (`capabilities.quietTopics`, the web UI alone: in a
+  chat app a new topic rings). `--notify` decides who is told, not whether there is a record: a run it does not pick goes
+  to the topic it would have had, `quiet` (`keepQuietly`), so the page counts nothing, marks nothing and moves nothing,
+  and no `--notify-channel` hears of it. A task that posts into a topic somebody named leaves a quiet copy a day as well,
+  always quiet since the message there is the notice; that topic is the task's `daySession`, so what holds for a daily
+  one (restart, deletion, edits: `sameDailyTopicScope`) holds for it. A command its own conversation waits for opens
+  none, and its record names that conversation. A quiet run that can have no topic is not a failure and is said nowhere.
+  A topic the page clears away to make room is told to the daemon (`useQuietGone` → `forgetUnused`), or every run would
+  leave a record in `conversations.json` for good; one that ever had a turn keeps its own. No turn records the lane of a
+  command's topic, so the task's page finds it by the key (`ConversationRegistry.placeOf`).
 - **A task keeps its last 20 runs** (`history` on the task, newest first, capped by
   `MAX_RUN_HISTORY` because the whole task is rewritten on every run): time, status, duration,
   exit code, error and the conversation the output went to. Missed and skipped runs are in it too,
@@ -806,6 +816,17 @@ What each piece is shaped by, one line each:
   print. The wait is 10m by default, at most 1h, refused in words outside that range; when it runs
   out the answer says the run is still going and the run carries on — the output still reaches the
   conversation and the history still keeps the record.
+- **What a run comes to can go on an iteration's list as well** (`iterate` on the task; `bring`): a command's output or the
+  last reply of a prompt's turn, cut and labelled by `core/schedule-result.ts`, whatever the chat hears of it. It is put
+  there in the tick the run ends, before anything is posted and before an agent is woken with it, because those take
+  time and a gateway that goes away then would lose it. `bringing` on the task, written before the run, is what is left
+  when that tick never came: at the next start `recordCutRuns` writes an `interrupted` run that says nothing was sent,
+  unless the list has it all the same (`hasBrought`). So it is there once or the record says it is not, and it is never
+  sent again. What the record says of it is in the run's `error` in `history` and not in `lastRun`, by which a
+  repeated failure is told to be the same. The reply is that turn's own: one from before the run, or of a turn the
+  schedule did not start, is somebody else's (`daemon.ts` `lastReplyIn`). Only `addFromPanel` and `editFromPanel` set
+  which iteration, beside their input, since the input is what a command fills in; and an edit from a conversation may
+  not change what a connected task runs (`assertMayChangeWork`, [security invariant #6](../../AGENTS.md#security-invariants)).
 - **An ended task is archived a day later** (`Scheduler.tidy`, at start and hourly; the rules are
   `core/schedule-archive.ts`): out of `schedules.json`, which is rewritten whole on every run and read
   whole by every `list`, into the directory of its logs. Whatever reads a task by id goes through
@@ -1020,6 +1041,11 @@ and in the same tick as it was looked at (`iterate-panel.ts` `performOnList`). W
 conflict and changes nothing. What an entry waits for is worked out for each reading (`entriesOf`), so taking or
 declining the job in its way is all there is to do. A topic's row has only how many entries there are in each state: it
 goes out to every open page with every change, and the list itself is read when the row or ten seconds say so.
+
+**What a connected scheduled task brings** (`bring`) is one more rough entry, in the task's name, taken in every state but
+`ended`. While nobody did anything about the one before, it takes that one's place (`core/iterate-entries.ts`
+`bringEntry`): under the same number as long as nobody was told of that, and under a new one after, which is what has jobs
+picked for it. A picking under way keeps the one it was shown.
 
 **What the person wants of every job and of every check** (`settings.rules`) stands in the first message of each
 conversation, wherever one begins: a rework in a new one, or one that lost its conversation. A message into a conversation

@@ -44,6 +44,7 @@ const ROW_KEY = {
   when: 'schedule.field.when',
   runs: 'schedule.field.runs',
   postsTo: 'schedule.field.postsTo',
+  iterate: 'schedule.field.iterate',
   notifyChannels: 'schedule.field.notifyChannels',
   tags: 'schedule.field.tags',
   priority: 'schedule.field.priority',
@@ -60,6 +61,7 @@ const ROW_ORDER: readonly ScheduleCardRowKey[] = [
   'when',
   'runs',
   'postsTo',
+  'iterate',
   'notifyChannels',
   'tags',
   'priority',
@@ -71,7 +73,7 @@ const ROW_ORDER: readonly ScheduleCardRowKey[] = [
 ];
 
 /** The rows the text card prints above the task's text; tags and priority come after it, the rest only on a page. */
-const TEXT_HEAD_ROWS: readonly ScheduleCardRowKey[] = ['when', 'runs', 'postsTo', 'notifyChannels'];
+const TEXT_HEAD_ROWS: readonly ScheduleCardRowKey[] = ['when', 'runs', 'postsTo', 'iterate', 'notifyChannels'];
 
 /** The value of a setting an update took away or added. */
 const NONE = '—';
@@ -93,6 +95,7 @@ export type TaskField =
   | 'model'
   | 'session'
   | 'postsTo'
+  | 'iterate'
   | 'notifyChannels'
   | 'tags'
   | 'priority'
@@ -112,6 +115,7 @@ const FIELD_KEY = {
   model: 'schedule.field.model',
   session: 'schedule.field.session',
   postsTo: 'schedule.field.postsTo',
+  iterate: 'schedule.field.iterate',
   notifyChannels: 'schedule.field.notifyChannels',
   tags: 'schedule.field.tags',
   priority: 'schedule.field.priority',
@@ -137,6 +141,7 @@ function fieldKeys(task: ScheduleTask): Record<TaskField, string> {
     model: run.kind === 'agent' ? (run.model ?? '') : '',
     session: run.session ?? 'fixed',
     postsTo: targetId(task.target),
+    iterate: task.iterate ?? '',
     notifyChannels: (task.notifyChannels ?? []).map(targetId).join('\n'),
     tags: (task.tags ?? []).join('\n'),
     priority: String(task.priority ?? 0),
@@ -258,7 +263,7 @@ function withSkips(ops: readonly LineOp[], context: number): LineOp[] {
 /**
  * The card as data. `opensTopics` is whether the target's platform can open a topic with no message
  * (where a `new` run goes). `before` is the task an update started from; without it an update is
- * told like a registration.
+ * told like a registration. `iterateName` says which iteration an id is.
  */
 export function taskCard(
   task: ScheduleTask,
@@ -266,7 +271,8 @@ export function taskCard(
   now: number,
   locale: Locale = 'en',
   opensTopics = true,
-  before?: ScheduleTask
+  before?: ScheduleTask,
+  iterateName: (id: string) => string = (id) => id
 ): ScheduleCard {
   const was = verb === 'updated' ? before : undefined;
   const changes = was ? taskChanges(was, task) : undefined;
@@ -279,7 +285,7 @@ export function taskCard(
     state: task.state,
     stateLabel: stateLabel(task.state, locale, false),
     ...(changes ? { changes: changes.map((f) => fieldLabel(f, task, locale)) } : {}),
-    rows: cardRows(task, now, locale, opensTopics, was),
+    rows: cardRows(task, was, (of) => rowValues(of, now, locale, opensTopics, iterateName), locale),
     body: cardBody(task, locale, was),
     words: {
       changes: t('schedule.card.changes'),
@@ -322,9 +328,9 @@ function diffLines(before: string, after: string, locale: Locale): ScheduleCardD
  * compared without its next run, which moves with the clock, and a row on either side is kept — a
  * setting the update took away shows `—` as its value.
  */
-function cardRows(task: ScheduleTask, now: number, locale: Locale, opensTopics: boolean, was: ScheduleTask | undefined): ScheduleCardRow[] {
-  const after = rowValues(task, now, locale, opensTopics);
-  const before = was ? rowValues(was, now, locale, opensTopics) : undefined;
+function cardRows(task: ScheduleTask, was: ScheduleTask | undefined, valuesOf: (task: ScheduleTask) => RowValues, locale: Locale): ScheduleCardRow[] {
+  const after = valuesOf(task);
+  const before = was ? valuesOf(was) : undefined;
   return ROW_ORDER.flatMap((key): ScheduleCardRow[] => {
     const label = tWorkflows(locale, ROW_KEY[key]);
     const value = after[key];
@@ -344,8 +350,10 @@ function shown(key: ScheduleCardRowKey, value: string): boolean {
 
 const codes = (list: readonly string[]): string => list.map((v) => `\`${v}\``).join(', ');
 
+type RowValues = Partial<Record<ScheduleCardRowKey, string>>;
+
 /** Each row's value as inline markdown, or nothing where the task has none. */
-function rowValues(task: ScheduleTask, now: number, locale: Locale, opensTopics: boolean): Partial<Record<ScheduleCardRowKey, string>> {
+function rowValues(task: ScheduleTask, now: number, locale: Locale, opensTopics: boolean, iterateName: (id: string) => string): RowValues {
   const until =
     task.expiresAt !== undefined ? tWorkflows(locale, 'schedule.card.until', { time: formatInZone(task.expiresAt, task.when.tz) }) : '';
   return {
@@ -353,6 +361,7 @@ function rowValues(task: ScheduleTask, now: number, locale: Locale, opensTopics:
     when: `${describeWhen(task.when, false, locale)}${nextSuffix(task, now, locale)}`,
     runs: `${describeRun(task.run, locale)}${until}`,
     postsTo: postsTo(task, opensTopics, locale),
+    ...(task.iterate !== undefined ? { iterate: iterateName(task.iterate) } : {}),
     ...(task.notifyChannels?.length ? { notifyChannels: codes(task.notifyChannels.map(targetId)) } : {}),
     ...(task.tags?.length ? { tags: codes(task.tags) } : {}),
     ...(task.priority ? { priority: String(task.priority) } : {}),

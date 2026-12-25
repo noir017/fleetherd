@@ -304,6 +304,11 @@ export function createSchedulesPlugin(deps: SchedulesPluginDeps = {}): WebuiPlug
         { title: tr('sideTasks.newTask') },
       );
 
+      ctx.commands.register('schedules.open', (id, title) => {
+        const task = String(id);
+        ctx.editors.open('schedule', { id: task, mode: 'view', ...(typeof title === 'string' ? { title } : {}) }, { id: `schedule:${task}` });
+      });
+
       ctx.commands.register(
         'schedules.refresh',
         async () => {

@@ -739,6 +739,8 @@ export interface ScheduleTaskView {
   next: string;
   runs: string;
   target: string;
+  /** The iteration its results go to as well: its id, its name, and that it is over where it is. Empty without one. */
+  iterate: string;
   last: string;
   count: number;
   expires: string;
@@ -781,6 +783,8 @@ export interface ScheduleLogResult {
   took: string;
   exitCode?: number;
   error?: string;
+  /** Where the run's output went, as `schedule show` lists it. */
+  conversation?: string;
   log?: string;
   bytes?: number;
   truncated?: boolean;

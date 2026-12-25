@@ -54,11 +54,14 @@ const RECORDS_PAGE = 50;
 const WORDS_CHARS = 200;
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
+/** What a scheduled task is called, as long as there is one. */
+type TaskName = (id: string) => string | undefined;
+
 /**
  * The only way to create, start, change, accept or delete an iteration, for the web UI's routes
  * alone: no reverse command, tool or schedule may reach it (AGENTS.md security invariant 6).
  */
-export function buildIteratePanel(service: IterateService, platform: string): IteratePanel {
+export function buildIteratePanel(service: IterateService, platform: string, taskName: TaskName = () => undefined): IteratePanel {
   const say = (key: IterateMessageKey, params?: Record<string, string | number>): string => tIterate(localeOf(service.deps.config), key, params);
   const mine = (id: string): Iteration | undefined => {
     const it = service.get(id);
@@ -67,7 +70,7 @@ export function buildIteratePanel(service: IterateService, platform: string): It
   const gone = (): IteratePanelError => ({ ok: false, error: say('err.gone') });
   const done = async (id: string): Promise<IteratePanelResult> => {
     const it = mine(id);
-    return it ? { ok: true, detail: await detailOf(service, it) } : gone();
+    return it ? { ok: true, detail: await detailOf(service, it, taskName) } : gone();
   };
 
   return {
@@ -81,7 +84,7 @@ export function buildIteratePanel(service: IterateService, platform: string): It
     }),
     detail: async (id) => {
       const it = mine(id);
-      return it && detailOf(service, it);
+      return it && detailOf(service, it, taskName);
     },
     form: () => {
       const { config } = service.deps;
@@ -178,18 +181,20 @@ function itemOf(i: IterateEntry): IteratePanelItem {
 }
 
 /** All that is not over, in the order the person sees it, each with what it waits for as things stand now. */
-function entriesOf(service: IterateService, it: Iteration): IteratePanelEntry[] {
+function entriesOf(service: IterateService, it: Iteration, taskName: TaskName): IteratePanelEntry[] {
   const facts = service.listFacts(it);
-  return asSeen(it.entries, facts.now).map((e) => entryOf(e, waitOf(e, it.entries, facts)));
+  return asSeen(it.entries, facts.now).map((e) => entryOf(e, waitOf(e, it.entries, facts), taskName));
 }
 
-function entryOf(i: IterateEntry, wait: EntryWait | undefined): IteratePanelEntry {
+function entryOf(i: IterateEntry, wait: EntryWait | undefined, taskName: TaskName): IteratePanelEntry {
+  const name = i.task === undefined ? undefined : taskName(i.task);
   return {
     n: i.n,
     title: i.title,
     state: i.state,
     source: i.source,
     at: i.at,
+    ...(i.task !== undefined ? { task: { id: i.task, ...(name !== undefined ? { name } : {}) } } : {}),
     ...(i.words ? { words: clip(i.words, WORDS_CHARS) } : {}),
     ...(i.touches?.length ? { touches: i.touches } : {}),
     ...(wait ? { wait } : {}),
@@ -201,7 +206,7 @@ function entryOf(i: IterateEntry, wait: EntryWait | undefined): IteratePanelEntr
   };
 }
 
-async function detailOf(service: IterateService, it: Iteration): Promise<IteratePanelDetail> {
+async function detailOf(service: IterateService, it: Iteration, taskName: TaskName): Promise<IteratePanelDetail> {
   const roleOf = (role: Role): IteratePanelDetail['roles'][Role] => {
     const r = service.resolve(it, role);
     return { choice: it.roles[role], ...(r.ok ? { now: r.value } : { problem: service.resolveText(r, it, role) }) };
@@ -213,7 +218,7 @@ async function detailOf(service: IterateService, it: Iteration): Promise<Iterate
     settings: it.settings,
     roles: { main: roleOf('main'), worker: roleOf('worker'), reviewer: roleOf('reviewer') },
     shelf: shelfOf(it).map(itemOf),
-    entries: entriesOf(service, it),
+    entries: entriesOf(service, it, taskName),
     asks: it.asks,
     recent: it.recent,
     ...(it.spent ? { spent: it.spent } : {}),

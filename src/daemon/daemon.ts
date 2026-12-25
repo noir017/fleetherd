@@ -4,7 +4,7 @@ import type { AgentDef, Config, HostDef } from '../config/schema.js';
 import { accessUnrestricted, agentDisplayName, findAgent } from '../config/schema.js';
 import { configDir, readConfig, readRawConfigIfExists, UNRESTRICTED_WARNING, type ReadConfig } from '../config/load.js';
 import { applyConfig, changedLevels, describeReload, diffConfig } from './config-reload.js';
-import type { HistoryStore } from '../history/store.js';
+import type { HistoryKind, HistoryStore } from '../history/store.js';
 import {
   agentCommandSpecs,
   agentForCommand,
@@ -130,12 +130,12 @@ export function buildRegisteredSpecs(cfg: Pick<Config, 'agents' | 'routing'>, su
   return specs.filter((s) => (seen.has(s.name) ? false : (seen.add(s.name), true)));
 }
 
-/** The reply a conversation's last turn ended on, from the library; undefined when there is none, or none since then. */
-function lastReplyIn(history: HistoryStore, key: string, since = 0): string | undefined {
+/** The reply a conversation's last turn ended on, from the library; undefined when there is none, or none since then, or that turn was started by something else. */
+function lastReplyIn(history: HistoryStore, key: string, since: number, kind?: HistoryKind): string | undefined {
   try {
     if (!history.sessionOf(key)) return undefined;
     const last = history.read(key, { turn: 'last', role: 'agent' }).messages.at(-1);
-    return last && Date.parse(last.at) >= since ? last.text : undefined;
+    return last && Date.parse(last.at) >= since && (kind === undefined || last.kind === kind) ? last.text : undefined;
   } catch (e) {
     console.warn(`[schedule] could not read the reply of ${key}:`, e instanceof Error ? e.message : e);
     return undefined;
@@ -256,12 +256,13 @@ export class Daemon {
         schedules.store,
         schedules.runsDir,
         (platform, address) => this.externalTopics.get(platform, address) !== undefined,
-        history ? (key) => lastReplyIn(history, key) : undefined,
+        (key, since) => (history ? lastReplyIn(history, key, since, 'schedule') : this.registry.replyOf(key)?.text),
         {
           carryOn: (key) => this.delegation.carryOn(key),
           ranOut: (key) => this.delegation.backgroundSettled(key),
         },
-        (platform, address) => this.iterates?.at(platform, address)
+        (platform, address) => this.iterates?.at(platform, address),
+        () => this.iterates
       );
     }
     if (iterateStore) this.iterates = this.buildIterates(iterateStore, clock);

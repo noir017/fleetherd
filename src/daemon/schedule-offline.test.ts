@@ -177,6 +177,7 @@ async function rig(opts: { never?: boolean; locale?: 'zh-CN' } = {}) {
     seen: (id: string): void => void room.markSeen(id),
     stage: (id: string) => room.topicList().find((t) => t.id === id)?.stage,
     line: (id: string) => room.topicList().find((t) => t.id === id)?.line,
+    quiet: (id: string) => room.topicList().find((t) => t.id === id)?.quiet,
     /** Every topic a task opened, oldest first. */
     opened: () => room.topics.list().filter((t) => t.scheduled).reverse().map((t) => ({ id: t.id, title: t.title, said: said(t.id) })),
     async put(input: NewTaskInput, thread?: string): Promise<ScheduleTask> {
@@ -254,7 +255,11 @@ describe('a command whose host is offline', () => {
     r.start(task.id);
     await wait(11 * MINUTE);
     expect(r.last(task.id)).toMatchObject({ status: 'failed', error: OFFLINE });
-    expect(r.opened()).toEqual([]);
+    // It is kept to be looked up, unread and marked nowhere.
+    const [kept, ...more] = r.opened();
+    expect(more).toEqual([]);
+    expect(kept!.said).toEqual([expect.stringContaining(OFFLINE)]);
+    expect([r.stage(kept!.id), r.quiet(kept!.id)]).toEqual(['idle', true]);
     expect(r.pushed).toEqual([]);
   });
 
@@ -407,6 +412,7 @@ describe('a prompt whose agent\'s host is offline', () => {
     expect(more).toEqual([]);
     expect(alerts).toMatchObject({ title: '⏰ Job · alerts', said: [expect.stringContaining(OFFLINE)] });
     expect([r.stage(alerts!.id), r.line(alerts!.id)]).toEqual(['failed', OFFLINE]);
+    expect(r.store.get(task.id)!.history![0]!.conversation).toBe(`web#main#${alerts!.id}`);
     await wait(5 * SECOND);
     expect(r.pushed.map((p) => [p.topic, p.body])).toEqual([[alerts!.id, OFFLINE]]);
 

@@ -96,6 +96,7 @@ const EntrySchema = ItemSchema.extend({
   verify: z.string().optional(),
   state: z.enum(['candidate', 'rough', 'queued', 'doing', 'waiting']),
   source: z.enum(['person', 'main', 'routine', 'schedule', 'check']),
+  task: z.string().min(1).optional(),
   at: z.number(),
   words: z.string().optional(),
   touches: z.array(z.string()).optional(),

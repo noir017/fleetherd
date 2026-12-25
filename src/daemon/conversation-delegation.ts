@@ -29,6 +29,8 @@ export interface ScheduledConversationOptions {
   task?: string;
   /** A daily session must be a topic the user can reply into: no silent downgrade to a throwaway. */
   mustOpen?: boolean;
+  /** Nobody is told of this run (`capabilities.quietTopics`). */
+  quiet?: boolean;
 }
 
 /** What a task names beyond the agent: a model from its `/model` list, and its own settings by id. */
@@ -263,7 +265,7 @@ export class ConversationDelegation {
       throw new Error('the target does not map to a conversation of its own under this deployment\'s scope; a daily-session task needs one');
     }
     const title = formatLaneTitle(opts.agentId, opts.title);
-    const opened = await this.openScheduledTopic(adapter, opts.address, title, opts.mustOpen === true, opts.task);
+    const opened = await this.openScheduledTopic(adapter, opts, title);
     const conv = opened ? this.ctx.conversationAt(opts.platform, opened) : undefined;
     if (opts.mustOpen && !conv) {
       throw new Error('the new topic does not map to a conversation of its own under this deployment\'s scope');
@@ -279,10 +281,8 @@ export class ConversationDelegation {
 
   private async openScheduledTopic(
     adapter: PlatformAdapter,
-    address: ConversationAddress,
-    title: string,
-    mustOpen: boolean,
-    task: string | undefined
+    { address, mustOpen, task, quiet }: ScheduledConversationOptions,
+    title: string
   ): Promise<ConversationAddress | undefined> {
     if (!adapter.capabilities.thread) {
       if (mustOpen) throw new Error(`platform instance "${adapter.platform}" cannot open a topic`);
@@ -290,7 +290,11 @@ export class ConversationDelegation {
     }
     try {
       const opened = (
-        await adapter.createThread({ address, messageId: '' }, title, { scheduled: true, ...(task !== undefined ? { task } : {}) })
+        await adapter.createThread({ address, messageId: '' }, title, {
+          scheduled: true,
+          ...(task !== undefined ? { task } : {}),
+          ...(quiet ? { quiet } : {}),
+        })
       ).address;
       // No `thread` names the channel (Slack echoes the empty messageId): posting there would land in the
       // person's own topic, and a daily task would persist a thread the store's schema later rejects.

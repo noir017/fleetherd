@@ -1,3 +1,4 @@
+import { fenced } from './code-fence.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import type { IterateItem } from './iterate.js';
@@ -26,7 +27,7 @@ const STATES: readonly EntryState[] = ['doing', 'waiting', 'queued', 'rough', 'c
 const FILES = 8;
 const QUOTED_CHARS = 200;
 /** As much as a scheduled task may bring. */
-const WORDS_CHARS = 4_000;
+export const WORDS_CHARS = 4_000;
 /** All of what was written together, in a message; of what does not fit there is the beginning. */
 const ALL_WORDS_CHARS = 12_000;
 const BEGINNING_CHARS = 120;
@@ -71,18 +72,27 @@ function wordsOf(e: ListedEntry): string {
   return words === e.title ? '' : words.startsWith(`${e.title}\n`) ? words.slice(e.title.length).trim() : words;
 }
 
-/** `whole`: for whoever writes them out, those whose words go in whole. */
+/**
+ * `whole`: for whoever writes them out, those whose words go in whole. What a scheduled task sent is nobody's word, but a
+ * log or a page that was fetched: it is said to be that, and nothing in it ends the block it is in.
+ */
 function entryLine(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, t: Say, whole: ReadonlySet<number> | undefined): string {
-  const by = e.source === 'main' || e.source === 'check' ? '' : t('jobs.by', { who: t(`jobs.who.${e.source}`) });
+  const by = e.source === 'main' || e.source === 'check' ? '' : t('jobs.by', { who: whoText(e, o, t) });
   const wait = whole && !waitsItself(e, all, o) ? '' : waitText(e, all, o, t);
   const facts = [by, placesText(e, t), wait, shelfText(e, t)].filter(Boolean).join(t('jobs.sep'));
-  const line = facts ? t('jobs.line', { n: e.n, title: e.title, facts }) : `#${e.n} ${e.title}`;
+  const named = facts ? t('jobs.line', { n: e.n, title: e.title, facts }) : `#${e.n} ${e.title}`;
   const words = wordsOf(e);
-  if (!words) return line;
-  if (whole?.has(e.n)) return `${line}\n  ${clip(words, WORDS_CHARS).replace(/\n/g, '\n  ')}`;
+  if (!words) return named;
+  const sent = e.source === 'schedule';
+  const line = sent ? t('jobs.sentLine', { line: named }) : named;
+  if (whole?.has(e.n)) return `${line}\n  ${(sent ? fenced(clip(words, WORDS_CHARS)) : clip(words, WORDS_CHARS)).replace(/\n/g, '\n  ')}`;
   const quote = t('jobs.quote', { text: oneLine(words, whole ? BEGINNING_CHARS : QUOTED_CHARS) });
   return `${line}\n  ${whole ? t('jobs.beginning', { quote, n: e.n }) : quote}`;
 }
+
+/** Of what a scheduled task brought, which one it was and when: the title is another once it is written out. */
+const whoText = (e: ListedEntry, o: ListOptions, t: Say): string =>
+  e.task === undefined ? t(`jobs.who.${e.source}`) : t('jobs.who.task', { id: e.task, at: formatInZone(e.at, o.tz) });
 
 const waitsItself = (e: ListedEntry, all: readonly ListedEntry[], o: ListOptions): boolean => ['time', 'entry'].includes(waitOf(e, all, o.facts)?.why ?? '');
 
@@ -146,7 +156,7 @@ export function jobText(e: ListedEntry, all: readonly ListedEntry[], o: ListOpti
   const state = [t(`jobs.state.${e.state}`), waitText(e, all, o, t), shelfText(e, t)].filter(Boolean).join(t('jobs.sep'));
   const facts = [
     t('jobs.state', { state }),
-    t('jobs.from', { who: t(`jobs.who.${e.source}`) }),
+    t('jobs.from', { who: whoText(e, o, t) }),
     at('jobs.at', e.at),
     e.notBefore === undefined ? '' : at('jobs.notBefore', e.notBefore),
     e.touches?.length ? t('jobs.willChange', { files: e.touches.join(t('jobs.comma')) }) : '',
@@ -157,7 +167,7 @@ export function jobText(e: ListedEntry, all: readonly ListedEntry[], o: ListOpti
   return joined([
     `#${e.n} ${e.title}`,
     facts.filter(Boolean).join('\n'),
-    e.words ? section(t('jobs.words'), e.words) : '',
+    e.words ? section(t('jobs.words'), e.source === 'schedule' ? `${t('jobs.sent')}\n${fenced(e.words)}` : e.words) : '',
     what === undefined ? '' : askedText({ what, evidence, done, verify, ...(e.added ? { added: e.added } : {}), ...(e.addedMore ? { addedMore: e.addedMore } : {}) }, t),
   ]);
 }

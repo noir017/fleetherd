@@ -73,7 +73,10 @@
    time went, its tags — one line, ellipsised as a whole by .topic-dir. */
 .sched-next{color:var(--fg-muted)}
 .topic-item.running .sched-next{color:var(--fh-running)}
-.sched-last.bad{color:var(--err)}
+.sched-last.bad,.sched-iterate.bad{color:var(--err)}
+.sched-iterate{display:inline-flex;align-items:center;gap:3px;flex:none;max-width:75%;font-size:var(--fh-fs-xs);color:var(--fg-mid)}
+.sched-iterate>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sched-iterate .ic{flex:none;width:12px;height:12px}
 .sched-row-tag{color:var(--fg-mid)}
 /* A task's labels, in its page's editor: the same chip the filter panel's Tags group draws, so a
    tag reads as one thing in both places. */

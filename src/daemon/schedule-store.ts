@@ -111,6 +111,8 @@ const TaskSchema = z
       .strict()
       .optional(),
     alertTopic: TargetSchema.optional(),
+    iterate: z.string().min(1).optional(),
+    bringing: z.number().finite().optional(),
     state: z.enum(['active', 'paused', 'expired', 'done']),
     createdAt: z.number().finite(),
     createdBy: z.object({ conversation: z.string(), platform: z.string() }),
@@ -200,6 +202,19 @@ function repairedPriority(entry: unknown): unknown {
   return rest;
 }
 
+/** Where its results go besides is not worth the task either. */
+function repairedLink(entry: unknown): unknown {
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+  const kept = { ...(entry as Record<string, unknown>) };
+  const id = typeof kept.id === 'string' ? `#${kept.id}` : '(no id)';
+  for (const [name, fits] of [['iterate', typeof kept.iterate === 'string' && kept.iterate !== ''], ['bringing', Number.isFinite(kept.bringing)]] as const) {
+    if (!(name in kept) || fits) continue;
+    console.warn(`[schedule] ${id}: dropped ${name} ${JSON.stringify(kept[name])}`);
+    delete kept[name];
+  }
+  return kept;
+}
+
 /**
  * A run history is a log, not the task: a hand-edited file with one bad row must cost that row, not
  * the schedule. Unlike `repairedTags` this cannot repair a row, only drop it — the scheduler writes
@@ -229,7 +244,7 @@ const FIELD_NAME = /^[a-z][A-Za-z]{0,31}$/;
 
 /** One stored entry as a task: repaired where it can be, else why it cannot be one, quoting nothing it holds. */
 export function readTask(entry: unknown): { ok: true; task: ScheduleTask } | { ok: false; error: string } {
-  const parsed = TaskSchema.safeParse(repairedHistory(repairedPriority(repairedTags(entry))));
+  const parsed = TaskSchema.safeParse(repairedHistory(repairedLink(repairedPriority(repairedTags(entry)))));
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     // The one message of zod's that quotes the file: whatever a garbled entry has in a key's place.

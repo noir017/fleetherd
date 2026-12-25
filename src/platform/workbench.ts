@@ -50,6 +50,9 @@ export interface ConversationWorkdir {
 /** One scheduled task DTO for the web UI side panel (`daemon/schedule-panel.ts`). */
 export type SchedulePanelRunStatus = 'ok' | 'failed' | 'refused' | 'interrupted' | 'skipped' | 'missed';
 
+/** The iteration a task's results go to as well. Once it is `ended`, or `gone` with all of its name, nothing gets there. */
+export type SchedulePanelIterate = { id: string; name: string; project: string; state: 'on' | 'ended' } | { id: string; name?: undefined; project?: undefined; state: 'gone' };
+
 export interface SchedulePanelTask {
   id: string;
   name: string;
@@ -64,6 +67,7 @@ export interface SchedulePanelTask {
   run: string;
   target: string;
   targetTopic?: string;
+  iterate?: SchedulePanelIterate;
   last?: {
     at: number;
     atText: string;
@@ -366,6 +370,8 @@ export interface SchedulePanelFormContext {
   hosts: string[];
   channels: Array<{ id: string; title: string }>;
   shapes: Record<SchedulePanelShape, SchedulePanelSetting[]>;
+  /** The iterations a task's results may go to: those that are not over. Absent where there is none. */
+  iterates?: Array<{ id: string; name: string; project: string }>;
   tz: string;
   agent: string;
 }
@@ -391,6 +397,7 @@ export interface SchedulePanelTaskDetail extends SchedulePanelFormContext {
     wakeOn?: string;
     wakeMax?: number;
     wakePrompt?: string;
+    iterate?: string;
     target: string;
   };
   locked?: string;
@@ -425,6 +432,8 @@ export interface SchedulePanelEdit {
   wakePrompt?: string | null;
   tags?: string[];
   priority?: number;
+  /** An iteration's id; `null` for none. No command has this (security invariant 6). */
+  iterate?: string | null;
   target?: string;
 }
 
@@ -946,6 +955,8 @@ export interface IteratePanelEntry {
   state: EntryState;
   source: EntrySource;
   at: number;
+  /** The scheduled task that brought it; without a name that is deleted. */
+  task?: { id: string; name?: string };
   /** Cut to 200 characters. */
   words?: string;
   touches?: string[];
@@ -1127,6 +1138,8 @@ export interface WorkbenchHost {
   useLivenessLookup: (lookup: (ref: ConversationRef) => boolean) => void;
   useGitPanel: (panel: GitPanel) => void;
   useScheduleLookup: (lookup: (ref: ConversationRef) => boolean) => void;
+  /** Told of each quiet topic the page cleared away to make room: nobody ever spoke there, so its conversation can go too. */
+  useQuietGone?: (gone: (ref: ConversationRef) => void) => void;
   useSchedulePanel: (panel: SchedulePanel) => void;
   useIteratePanel?: (panel: IteratePanel) => void;
   useSkillsPanel: (panel: SkillsPanel) => void;

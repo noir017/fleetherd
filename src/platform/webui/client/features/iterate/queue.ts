@@ -26,6 +26,8 @@ export interface QueueActions {
   type(text: string): void;
   add(): void;
   open(n: number): void;
+  /** The page of the scheduled task one came from. */
+  openTask(id: string, name: string): void;
   retry(n: number): void;
   grab(ev: PointerEvent, n: number): void;
   /** One place up or down. */
@@ -163,10 +165,16 @@ export function renderEntry(opened: Opened<IterateEntry>, o: RecordView, retry: 
     ${more || !words ? renderJobRecord({ asked, picked, steps, note }, o) : nothing}`;
 }
 
+/** Which scheduled task brought it: by name to its page, and by its id once that is deleted. */
+function renderTask({ id, name }: NonNullable<IteratePanelEntry['task']>, actions: QueueActions): TemplateResult {
+  if (name === undefined) return html`${tr('iterate.source.taskGone', { id })}`;
+  return html`${tr('iterate.source.task')} <button type="button" class="it-task" data-it-task=${id} title=${tr('iterate.openTask')} @click=${() => actions.openTask(id, name)}>${name}</button>`;
+}
+
 /** Where it came from, when, and what it will change. */
-function renderFrom(e: IteratePanelEntry, now: number): TemplateResult {
+function renderFrom(e: IteratePanelEntry, now: number, actions: QueueActions): TemplateResult {
   const [first, ...others] = e.touches ?? [];
-  return html`<span>${tr(SOURCE[e.source])} · ${schedAgo(e.at, now)}</span>
+  return html`<span title=${new Date(e.at).toLocaleString()}>${e.task ? renderTask(e.task, actions) : tr(SOURCE[e.source])} · ${schedAgo(e.at, now)}</span>
     ${first ? html`<span class="it-touch"><code>${first}</code>${others.length ? ` +${others.length}` : nothing}</span>` : nothing}`;
 }
 
@@ -228,7 +236,7 @@ function renderRow(view: QueueView, e: IteratePanelEntry, at: number): TemplateR
         ${unsafeHTML(icon('chevronDown'))}
       </button>
     </div>
-    <div class="it-next-sub">${renderWaits(view, e)}${renderFrom(e, now)}</div>
+    <div class="it-next-sub">${renderWaits(view, e)}${renderFrom(e, now, actions)}</div>
     ${e.crossable && !crossing ? renderActs(view, n, sorts) : nothing}${crossing ? renderCrossing(view, n, crossing.reason) : nothing}
     ${opened ? html`<div class="it-whole" data-it-whole>${renderEntry(opened, { now, waits: false }, () => actions.retry(n))}</div>` : nothing}
   </article>`;

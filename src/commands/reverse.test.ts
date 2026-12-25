@@ -380,6 +380,7 @@ describe('schedule run --wait output', () => {
     next: '2026-11-14 03:00',
     runs: 'gateway · bash · 10m limit',
     target: 'web:main/t1',
+    iterate: '',
     last: 'ok 2026-11-13 03:00',
     count: 4,
     expires: '',

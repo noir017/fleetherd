@@ -146,7 +146,7 @@ export class World {
     this.timers = [];
     this.outcomes.clear();
     this.service = new IterateService(this.deps());
-    this.panel = buildIteratePanel(this.service, 'web');
+    this.panel = buildIteratePanel(this.service, 'web', (task) => (task === 'a1b2c3' ? 'The task' : undefined));
     // Whatever was saved so far loads again.
     expect(this.service.deps.store.problems).toEqual([]);
     this.service.clearAsked();

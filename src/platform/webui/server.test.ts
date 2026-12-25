@@ -2587,6 +2587,12 @@ describe('webui server: traffic', () => {
       expect(await res.json()).toEqual({ ok: true, detail: shown, tasks: [task] });
       expect(calls).toEqual([{ id: 'a1b2c3', edit: { prompt: 'new text', cwd: null } }]);
 
+      // The iteration its results go to, or none: an id of theirs, and nothing else.
+      for (const iterate of ['abc123', null]) expect((await post({ id: 'a1b2c3', edit: { iterate } })).status).toBe(200);
+      expect(calls.splice(1)).toEqual([{ id: 'a1b2c3', edit: { iterate: 'abc123' } }, { id: 'a1b2c3', edit: { iterate: null } }]);
+      for (const iterate of ['../etc', '', 7, 'abc1234']) expect((await post({ id: 'a1b2c3', edit: { iterate } })).status).toBe(400);
+      expect(calls).toHaveLength(1);
+
       refuse = true;
       const refused = await post({ id: 'a1b2c3', edit: { cron: 'nope' } });
       expect(refused.status).toBe(400);

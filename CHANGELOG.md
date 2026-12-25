@@ -5,12 +5,40 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **The results of a scheduled task can go on an iteration's list.** A nightly test run or a scan of the logs found
+  something, and you had to read it and write it down as a job yourself. Now you choose the iteration in the task's
+  form on the web UI, under **Results go to iteration**, and each run brings its output, or the agent's last reply, to
+  that list, up to 4,000 characters, to be worked out when jobs are next picked. A run that says nothing brings
+  nothing, and as long as nobody did anything about the last result the next one takes its place. The task's row and page
+  say where its results go, and each one on the list names the task and opens it. When the iteration has ended or is
+  deleted, the task goes on and its runs say that nothing was sent. Only you can connect a task, and only you can change
+  what a connected one runs; agents see it in `schedule list` and `show`. See
+  [Scheduled tasks](docs/scheduled-tasks.md#sending-the-results-to-an-iteration).
+
+- **Every run of a scheduled task has a topic on the web UI, commands without an agent included.** A command with a
+  `--notify` condition left nothing to look at when the condition was not met, and one that posts into a topic you named
+  was in **Sessions** not at all. Now each run is there, one topic per run or one a day, with its exit code, duration and
+  output, and you can go on in it. `--notify` says only which runs you are told of, and when you are is as before: the
+  others are not unread, not pushed, not marked failed, and folded as **Quiet runs** in their task's group. A task keeps
+  30 of them, and when the topic list is full they are the first to go. Other chat apps get what they got. See
+  [Scheduled tasks](docs/scheduled-tasks.md#a-topic-for-every-run-on-the-web-ui).
+
 ### Changed
 
 - **A file's link you paste into a message is gone from it once the file goes along.** The agent had the file and
   still tried to open the address, which is behind the page's login. Now it reads your words and the file: a link
   with a line to itself leaves nothing, one in a sentence leaves the file's name. Your message looks the same way on the
   page, and a topic that begins with a link is named by the file.
+- **A scheduled run no longer takes the place of a topic you talked in while an older run's can go.** Past `maxTopics` the
+  oldest topic went, whatever it was, so a task due every few minutes cleared away your conversations.
+
+### Fixed
+
+- **Every command run on a task's page opens its topic.** The list had a dash there: the gateway did not know where a
+  topic was until an agent had answered in it. A prompt that could not use its model, or whose machine was offline, now
+  leads to where that was said, and `schedule log` names the conversation of a command's run too.
 
 ## [3.117.0] - 2026-12-25
 
