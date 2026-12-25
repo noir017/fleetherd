@@ -101,6 +101,6 @@ describe('a settled form', () => {
     const fields: AskCard['fields'] = ['toString', 'constructor', '__proto__'].map((key) => ({ key, label: key, required: false, kind: 'text' }));
     const host = document.createElement('div');
     host.innerHTML = settledFormHtml({ ...ASK, fields, submitted: { toString: 'x' } as unknown as AskCard['submitted'] }, true);
-    expect(Array.from(host.querySelectorAll('.ask-v')).map((v) => v.textContent)).toEqual(['toString:x']);
+    expect(Array.from(host.querySelectorAll('.ask-v')).map((v) => v.textContent)).toEqual(['toString: x']);
   });
 });

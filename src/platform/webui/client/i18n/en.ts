@@ -272,7 +272,7 @@ export const en = {
   'msg.askFormNone': 'Leave it empty',
   'msg.askFormYes': 'Yes',
   'msg.askFormNo': 'No',
-  'msg.askFormName': '{label}:',
+  'msg.askFormName': '{label}: ',
   'msg.askFormFailed': 'This was not sent. Try again.',
   'msg.askWaiting': 'Waiting for you',
   'decide.title': 'Needs your decision',

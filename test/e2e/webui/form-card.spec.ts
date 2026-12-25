@@ -51,7 +51,7 @@ test.describe('A form card', () => {
     expect(web.clicks()).toEqual([]);
 
     await page.keyboard.press('Enter');
-    await expect(page.locator('#log .ask[data-st="answered"] .ask-v').first()).toHaveText('Account:张三');
+    await expect(page.locator('#log .ask[data-st="answered"] .ask-v').first()).toHaveText('Account: 张三');
     expect(web.clicks()).toEqual([{ buttonId: 'ask:r1:0', form: { account: '张三', password: 'hunter2', port: 443, keep: false, by: 'z1' } }]);
   });
 

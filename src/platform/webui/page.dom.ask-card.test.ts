@@ -303,7 +303,7 @@ describe('webui page: a form\'s card', () => {
   it('once answered lists what was sent, a password too, and not what was left empty', async () => {
     const h = await open();
     await h.emit(sync(T, [form('m1', { state: 'answered', submitted: { account: 'ada', password: 's3cret', keep: false, region: 'eu' } })], [T]));
-    expect(Array.from(h.doc.querySelectorAll('#log .ask-v')).map((v) => v.textContent)).toEqual(['Account:ada', 'Password:s3cret', 'Stay signed in:No', 'Region:Europe']);
+    expect(Array.from(h.doc.querySelectorAll('#log .ask-v')).map((v) => v.textContent)).toEqual(['Account: ada', 'Password: s3cret', 'Stay signed in: No', 'Region: Europe']);
     expect(h.doc.querySelector('#log .ask input, #log .ask button')).toBeNull();
   });
 
@@ -453,6 +453,6 @@ describe('webui page: a form\'s card', () => {
     const h = await halfFilled();
     await h.emit({ t: 'msg', msg: form('m1', { state: 'answered', submitted: { account: 'bob' } }) });
     expect(h.doc.querySelector('#log .ask-form')).toBeNull();
-    expect(face(h.doc.querySelector('#log .ask-vs'))).toBe('Account:bob');
+    expect(face(h.doc.querySelector('#log .ask-vs'))).toBe('Account: bob');
   });
 });
