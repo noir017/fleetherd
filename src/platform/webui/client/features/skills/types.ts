@@ -1,4 +1,5 @@
 import type {
+  SkillPanelConflict,
   SkillPanelDetail,
   SkillPanelEntry,
   SkillPanelHistoryEntry,
@@ -26,6 +27,8 @@ export interface SkillOpResponse {
   readonly error?: string;
   readonly skills?: SkillPanelEntry[];
   readonly detail?: SkillPanelDetail;
+  readonly fileVersion?: string;
+  readonly conflict?: SkillPanelConflict;
 }
 
 export interface SkillsPluginDeps {

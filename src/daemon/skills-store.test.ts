@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { conversationCommitPaths, gitSync } from './skills-git.js';
 import {
   MAX_SKILL_BYTES,
+  SkillFileConflictError,
   activeSkillFiles,
   applyReplacements,
   archiveSkill,
@@ -14,6 +15,7 @@ import {
   isResidentFor,
   listSkills,
   listSkillFiles,
+  openSkillFile,
   patchSkill,
   pinSkill,
   removeSkillFile,
@@ -206,6 +208,33 @@ describe('extra files', () => {
     expect(() =>
       writeSkillFile({ name: skill.name, file: 'references/big.md', content: 'x'.repeat(1024 * 1024 + 1), now: T0 + 2 }, dir)
     ).toThrow(/over the 1048576-byte limit/);
+  });
+});
+
+describe('a file written from what was read', () => {
+  const file = 'references/api.md';
+  const write = (content: string, expected?: string | null) =>
+    writeSkillFile({ name: 'deploy-check', file, content, ...(expected !== undefined ? { expected } : {}) }, dir);
+
+  it('is written whatever is there without one, as `write-file` and the review do', () => {
+    create();
+    write('one');
+    write('two');
+    expect(showSkill('deploy-check', file, dir).content).toBe('two');
+    expect(skillHistory('deploy-check', dir).map((h) => h.action)).toEqual(['write-file', 'write-file', 'create']);
+  });
+
+  it('is written only over the version named, and with null only where there is none', () => {
+    create();
+    write('one', null);
+    const one = openSkillFile('deploy-check', file, dir).fileVersion;
+    expect(() => write('two', null)).toThrow(SkillFileConflictError);
+    write('two', one);
+    expect(() => write('three', one)).toThrow(SkillFileConflictError);
+    expect(showSkill('deploy-check', file, dir).content).toBe('two');
+    removeSkillFile({ name: 'deploy-check', file }, dir);
+    expect(() => write('three', one)).toThrow(SkillFileConflictError);
+    expect(listSkillFiles('deploy-check', dir).map((f) => f.path)).toEqual(['SKILL.md']);
   });
 });
 

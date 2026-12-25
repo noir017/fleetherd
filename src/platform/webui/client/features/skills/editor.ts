@@ -18,7 +18,7 @@ import {
   type DiffResult,
   extractEmbeddedHistoryContent,
 } from './history-diff.js';
-import type { SkillsStore } from './store.js';
+import type { SkillOpOutcome, SkillsStore } from './store.js';
 import {
   formatIsoAgo,
   getSkillIcon,
@@ -35,6 +35,8 @@ interface SkillEditorState {
   detail: SkillPanelDetail | null;
   loading: boolean;
   saving: boolean;
+  /** A save was refused over what the file holds now, which is not what was read. */
+  outdated: boolean;
   error: string | null;
   newFileMode: boolean;
   draftPath: string;
@@ -98,7 +100,7 @@ function isEditorDirty(st: SkillEditorState): boolean {
 
 /**
  * The file unsaved text is compared with and saved over, after the skill was read again. Security
- * invariant #8: a newer version is taken only with the same text; over a SKILL.md changed elsewhere the
+ * invariant #8: a newer version is taken only with the same text; over a file changed elsewhere the
  * old one stays, and the save is refused.
  */
 function baseOfKept(base: SkillPanelDetail['file'], read: SkillPanelDetail['file']): SkillPanelDetail['file'] {
@@ -406,9 +408,13 @@ function renderEditorBoxHead(
   const detail = st.detail!;
   const isSkillMd = !st.newFileMode && detail.file.path === 'SKILL.md';
   const dirty = isEditorDirty(st);
-  const statusText = dirty
-    ? tSkill('wb.skills.unsavedVersion', `Unsaved changes · v${detail.file.version}`, { version: detail.file.version })
-    : tSkill('wb.skills.versionNote', `v${detail.file.version}`, { version: detail.file.version });
+  const statusText = !dirty
+    ? tSkill('wb.skills.versionNote', `v${detail.file.version}`, { version: detail.file.version })
+    : st.newFileMode
+      ? tSkill('wb.skills.unsavedNewFile', 'Unsaved changes')
+      : isSkillMd
+        ? tSkill('wb.skills.unsavedVersion', `Unsaved changes · v${detail.file.version}`, { version: detail.file.version })
+        : tSkill('wb.skills.unsavedFile', 'Unsaved changes');
 
   return html`
     <div class="fh-skill-ed-box-head">
@@ -625,6 +631,7 @@ class SkillEditorPanel implements SkillPanelComponent {
     detail: null,
     loading: false,
     saving: false,
+    outdated: false,
     error: null,
     newFileMode: false,
     draftPath: '',
@@ -879,6 +886,7 @@ class SkillEditorPanel implements SkillPanelComponent {
     this._st.historyDiffLoading = false;
     this._st.historyDiff = null;
     this._selectedHistoryContent = null;
+    this._st.outdated = false;
     this._st.error = null;
     this._store.recordSnapshot(name, outcome.detail.file.path, outcome.detail.file.version, outcome.detail.file.content);
     const latestHist = outcome.detail.history[0];
@@ -913,18 +921,25 @@ class SkillEditorPanel implements SkillPanelComponent {
     const outcome =
       targetPath === 'SKILL.md'
         ? await this._store.patchSkillMd(skillName, this._st.detail.file.version, content)
-        : await this._store.writeFile(skillName, targetPath, content);
+        : await this._store.writeFile(
+            skillName,
+            targetPath,
+            content,
+            this._st.newFileMode ? undefined : this._st.detail.file.fileVersion,
+          );
     if (this._disposed) return;
     if (!outcome.ok) {
       this._st.saving = false;
-      this._st.error = outcome.error || tr('common.didNotWork');
+      this._st.outdated = outcome.conflict !== undefined;
+      this._st.error = this._saveRefusal(outcome, targetPath);
       this._paint();
       return;
     }
     if (this._st.draftPath.trim() === targetPath) {
-      // From here on, unsaved is what differs from the text just saved. Its version comes only with the
-      // text read back: the list in this answer may already count a change made elsewhere since.
-      this._st.detail = { ...this._st.detail, file: { ...this._st.detail.file, path: targetPath, content } };
+      // From here on, unsaved is what differs from the text just saved. The skill's version comes only with
+      // the text read back: the list in this answer may already count a change made elsewhere since.
+      const fileVersion = outcome.fileVersion ?? this._st.detail.file.fileVersion;
+      this._st.detail = { ...this._st.detail, file: { ...this._st.detail.file, path: targetPath, content, fileVersion } };
       this._st.newFileMode = false;
       this._st.draftPath = targetPath;
     }
@@ -933,6 +948,11 @@ class SkillEditorPanel implements SkillPanelComponent {
     if (this._disposed) return;
     this._st.saving = false;
     this._paint();
+  }
+
+  private _saveRefusal(outcome: SkillOpOutcome, path: string): string {
+    const said = outcome.error || tr('common.didNotWork');
+    return outcome.conflict ? this._tSkill(`wb.skills.conflict.${outcome.conflict}`, said, { path }) : said;
   }
 
   private async _removeCurrentFile(): Promise<void> {
@@ -1213,8 +1233,8 @@ class SkillEditorPanel implements SkillPanelComponent {
     this._updateTitle();
     this._paint();
     this._refreshActiveDiff();
-    // The text kept through a re-read may have been written over one the skill no longer holds.
-    if (detail.file.version !== detail.skill.version) void this._loadSkill(detail.skill.name, detail.file.path);
+    // The text kept through a re-read or a refused save may have been written over one the skill no longer holds.
+    if (this._st.outdated || detail.file.version !== detail.skill.version) void this._loadSkill(detail.skill.name, detail.file.path);
   }
 
   private _buildCallbacks(): EditorCallbacks {

@@ -445,14 +445,15 @@ export type GitCommitFileQuery = z.infer<typeof GitCommitFileQuerySchema>;
  * A discriminated union, so each verb carries exactly the fields it needs and a body carrying
  * another verb's field is refused rather than ignored. The bounds here are the request's outer
  * envelope, not the rules: `daemon/skills-store.ts` still validates the name, the path, the
- * frontmatter and the 64 KB / 1 MB limits, and `patch` still refuses a version that is not the
- * one `show` printed. Keeping the numbers in step matters only so a page cannot make the daemon
+ * frontmatter and the 64 KB / 1 MB limits, `patch` still refuses a version that is not the one
+ * `show` printed, and `write-file` a file that is not the one `fileVersion` names. Keeping the numbers in step matters only so a page cannot make the daemon
  * buffer something the store will reject a moment later.
  *
  * There is no `delete`: the store has no hard delete, and the page's "Off" switch is `archive`.
  */
 const SkillName = z.string().min(1).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'not a skill name');
 const SkillFilePath = z.string().min(1).max(300);
+const SkillVersion = z.string().regex(/^[0-9a-f]{12}$/, 'not a skill version');
 const SkillMd = z.string().max(64 * 1024);
 const SkillExtra = z.string().max(1024 * 1024);
 /** A history entry is a commit in the skills repository: what `skillHistory` prints is 12 hex, git takes 7–40. */
@@ -473,11 +474,19 @@ export const SkillOpRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('patch'),
       name: SkillName,
-      version: z.string().regex(/^[0-9a-f]{12}$/, 'not a skill version'),
+      version: SkillVersion,
       content: SkillMd,
     })
     .strict(),
-  z.object({ action: z.literal('write-file'), name: SkillName, file: SkillFilePath, content: SkillExtra }).strict(),
+  z
+    .object({
+      action: z.literal('write-file'),
+      name: SkillName,
+      file: SkillFilePath,
+      content: SkillExtra,
+      fileVersion: SkillVersion.optional(),
+    })
+    .strict(),
   z.object({ action: z.literal('remove-file'), name: SkillName, file: SkillFilePath }).strict(),
   z.object({ action: z.literal('archive'), name: SkillName }).strict(),
   z.object({ action: z.literal('restore'), name: SkillName }).strict(),

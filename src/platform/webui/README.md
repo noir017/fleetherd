@@ -1006,7 +1006,8 @@ from a name, a one-line description and an optional body; a skill opens onto its
 `SKILL.md` editor and every recorded change. **Delete** archives it — **Restore** brings it back —
 and there is no hard delete, here or in the store. Saving `SKILL.md` sends the version the page
 read, so a stale edit is refused rather than overwriting a newer one; extra files go through
-`write-file`. **Restore this version** is `revert`, and is itself recorded as a new change.
+`write-file` with `fileVersion`, the file's own version, so a change to the rest of the skill does
+not refuse them, and without one for a new file, which is refused where there is a file. **Restore this version** is `revert`, and is itself recorded as a new change.
 
 **Data.** `WorkbenchHost.useSkillsPanel` (`../workbench.ts`) hands the room the list and every operation;
 `daemon/skills-panel.ts` builds it from `skills-store.ts`, the same functions the reverse command
@@ -1031,10 +1032,11 @@ name has a copy button, with the `execCommand` fallback a plain-http origin need
 decides when the answer is there, not when it was asked for: with something unsaved by then (`isEditorDirty`,
 what `unsaved()` answers from) it takes the record, the files and the history, and leaves the draft and the file
 it was written over. The one draft it replaces is the one a person has just given up. `file.version` moves on
-only when the text read back is the text the draft was written over (`baseOfKept`), so a `SKILL.md` changed
+only when the text read back is the text the draft was written over (`baseOfKept`), so a file changed
 elsewhere is still refused (security invariant 8). A save makes what it sent that text at once, but takes the
-version from the read after it, never from the list in the save's answer, which may already count someone else's
-change. The buttons that go to another file ask first (`_unlessUnsaved`).
+skill's version from the read after it, never from the list in the save's answer, which may already count someone
+else's change; the `fileVersion` in that answer is of the text sent, so it is taken at once. A `write-file` refused
+for what the file holds now says which way in `conflict`, and the page words it. The buttons that go to another file ask first (`_unlessUnsaved`).
 
 ## The git window
 

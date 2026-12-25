@@ -31,6 +31,14 @@ const SKILLS_EN_STRINGS: Record<string, string> = {
   'wb.skills.pinnedHint': 'Pinned skills do not expire when unused.',
   'wb.skills.dirty': 'Modified',
   'wb.skills.unsavedVersion': 'Unsaved changes · saves with version {version}; refused if changed elsewhere',
+  'wb.skills.unsavedFile': 'Unsaved changes · refused if this file was changed elsewhere',
+  'wb.skills.unsavedNewFile': 'Unsaved changes · refused if there is already a file at this path',
+  'wb.skills.conflict.changed':
+    '{path} was changed elsewhere since you opened it, so nothing was saved. Your text is still here: copy what you want to keep, then Discard shows what the file holds now.',
+  'wb.skills.conflict.gone':
+    '{path} was removed elsewhere since you opened it, so nothing was saved. Your text is still here: to keep it, copy it into a new file.',
+  'wb.skills.conflict.exists':
+    'There is already a file at {path}, so nothing was saved. Your text is still here: give it another path, or copy it and open that file.',
   'wb.skills.versionNote': 'Version {version}',
   'wb.skills.discard': 'Discard',
   'wb.skills.current': 'Current',
@@ -66,6 +74,12 @@ const SKILLS_ZH_STRINGS: Record<string, string> = {
   'wb.skills.pinnedHint': '钉住的技能不会因为久未使用而过期',
   'wb.skills.dirty': '已改动',
   'wb.skills.unsavedVersion': '有未保存的改动 · 保存时带上版本 {version}，别处改过会拒绝',
+  'wb.skills.unsavedFile': '有未保存的改动 · 这个文件在别处改过会拒绝保存',
+  'wb.skills.unsavedNewFile': '有未保存的改动 · 这个路径已经有文件会拒绝保存',
+  'wb.skills.conflict.changed':
+    '{path} 在你打开之后被别处改过，这次没有保存。你打的字还在：先复制要留的部分，再点「撤销」看文件现在的内容。',
+  'wb.skills.conflict.gone': '{path} 在你打开之后被别处删掉了，这次没有保存。你打的字还在：要留下就复制到一个新文件里。',
+  'wb.skills.conflict.exists': '{path} 已经有文件了，这次没有保存。你打的字还在：换个路径，或者先复制下来再打开那个文件。',
   'wb.skills.versionNote': '版本 {version}',
   'wb.skills.discard': '撤销',
   'wb.skills.current': '当前',

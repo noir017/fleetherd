@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildSkillsPanel } from './skills-panel.js';
 import type { SkillPanelDetail, SkillPanelResult } from '../platform/workbench.js';
-import { skillDir, type SkillRecord } from './skills-store.js';
+import { removeSkillFile, skillDir, skillHistory, writeSkillFile, type SkillRecord } from './skills-store.js';
 
 /**
  * The daemon's side of the web UI's skills page.
@@ -222,5 +222,86 @@ describe('skills panel', () => {
     const cleared = await panel.op({ action: 'resident-agents', name: 'laptop-notes', agents: [] });
     expect(cleared.ok).toBe(true);
     expect(panel.list()[0]?.residentAgents).toBeUndefined();
+  });
+});
+
+// Security invariant 8: a stale edit is refused, never written over the newer one.
+describe('skills panel: saving a file that is not SKILL.md', () => {
+  const name = 'deploy-check';
+  const file = 'references/a.md';
+  const onDisk = (rel = file): string => fs.readFileSync(path.join(skillDir(name, dir), ...rel.split('/')), 'utf8');
+  /** As an agent's `write-file` and the automatic review write: no version, whatever is there. */
+  const elsewhere = (content: string, rel = file): void => void writeSkillFile({ name, file: rel, content }, dir);
+
+  const opened = async () => {
+    const panel = build();
+    await panel.op({ action: 'create', name, description: 'Use when checking a deployment' });
+    elsewhere('first');
+    const read = async (rel = file) => detail(await panel.op({ action: 'show', name, file: rel })).file;
+    const save = (content: string, fileVersion?: string, rel = file) =>
+      panel.op({ action: 'write-file', name, file: rel, content, ...(fileVersion ? { fileVersion } : {}) });
+    return { panel, read, save, base: await read() };
+  };
+
+  it('is refused when the file was changed elsewhere, and leaves what is there', async () => {
+    const { save, base } = await opened();
+    elsewhere('changed by an agent meanwhile');
+    const commits = skillHistory(name, dir).length;
+    expect(await save('mine', base.fileVersion)).toMatchObject({
+      ok: false,
+      conflict: 'changed',
+      error: expect.stringContaining(`${file} of "${name}" was changed`),
+    });
+    expect(onDisk()).toBe('changed by an agent meanwhile');
+    expect(skillHistory(name, dir)).toHaveLength(commits);
+  });
+
+  it('is refused when the file was removed elsewhere, and does not bring it back', async () => {
+    const { save, base } = await opened();
+    removeSkillFile({ name, file }, dir);
+    expect(await save('mine', base.fileVersion)).toMatchObject({ ok: false, conflict: 'gone', error: expect.stringContaining('was removed') });
+    expect(fs.existsSync(path.join(skillDir(name, dir), 'references', 'a.md'))).toBe(false);
+  });
+
+  it('goes through when only the rest of the skill changed', async () => {
+    const { panel, save, base } = await opened();
+    await panel.op({ action: 'category', name, category: 'ops' });
+    elsewhere('another file', 'references/b.md');
+    expect(await save('mine', base.fileVersion)).toMatchObject({ ok: true });
+    expect([onDisk(), onDisk('references/b.md')]).toEqual(['mine', 'another file']);
+  });
+
+  it('goes through twice in a row, from the version the first save answered with', async () => {
+    const { save, read, base } = await opened();
+    const first = await save('mine 中文', base.fileVersion);
+    if (!first.ok) throw new Error(first.error);
+    expect(first.fileVersion).toBe((await read()).fileVersion);
+    expect(await save('mine again', first.fileVersion)).toMatchObject({ ok: true });
+    expect(onDisk()).toBe('mine again');
+    expect(await save('from the first read', base.fileVersion)).toMatchObject({ ok: false, conflict: 'changed' });
+  });
+
+  it.each([file, `./${file}`, ` ${file} `])('is refused as a new file where there is one: %j', async (rel) => {
+    const { save } = await opened();
+    expect(await save('mine', undefined, rel)).toMatchObject({ ok: false, conflict: 'exists', error: expect.stringContaining('already has') });
+    expect(onDisk()).toBe('first');
+  });
+
+  it('is refused as a new file where a link to one is, which no list shows', async () => {
+    const { save } = await opened();
+    fs.symlinkSync('a.md', path.join(skillDir(name, dir), 'references', 'link.md'));
+    expect(await save('mine', undefined, 'references/link.md')).toMatchObject({ ok: false, conflict: 'exists' });
+    expect(onDisk()).toBe('first');
+  });
+
+  it('goes by the bytes of the file, not by the text a page can show of them', async () => {
+    const { read, save } = await opened();
+    const at = path.join(skillDir(name, dir), 'references', 'a.md');
+    fs.writeFileSync(at, Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+    const latin1 = await read();
+    fs.writeFileSync(at, Buffer.from([0x63, 0x61, 0x66, 0xe8]));
+    expect((await read()).content).toBe(latin1.content);
+    expect(await save('mine', latin1.fileVersion)).toMatchObject({ ok: false, conflict: 'changed' });
+    expect(await save('mine', (await read()).fileVersion)).toMatchObject({ ok: true });
   });
 });

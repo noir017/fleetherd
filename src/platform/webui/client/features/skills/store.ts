@@ -1,4 +1,5 @@
 import type {
+  SkillPanelConflict,
   SkillPanelDetail,
   SkillPanelEntry,
   SkillPanelOp,
@@ -45,6 +46,8 @@ export interface SkillOpOutcome {
   readonly ok: boolean;
   readonly error?: string;
   readonly detail?: SkillPanelDetail;
+  readonly fileVersion?: string;
+  readonly conflict?: SkillPanelConflict;
 }
 
 function errorMessage(err: unknown): string {
@@ -52,6 +55,11 @@ function errorMessage(err: unknown): string {
     return err.message;
   }
   return tr('common.networkError');
+}
+
+/** What a refused save says besides its sentence, in the body of the ApiError. */
+function conflictOf(err: unknown): SkillPanelConflict | undefined {
+  return (err as { body?: SkillOpResponse } | null)?.body?.conflict;
 }
 
 export function isValidSkillEntry(value: unknown): value is SkillPanelEntry {
@@ -232,10 +240,10 @@ export class SkillsStore implements Disposable {
       this._emit();
       this._onDidMutateSkill.fire({ name: op.name, detail: res.detail, action: op.action });
       this._replayIfIdle();
-      return { ok: true, detail: res.detail };
+      return { ok: true, detail: res.detail, fileVersion: res.fileVersion };
     } catch (err: unknown) {
       this._replayIfIdle();
-      return { ok: false, error: failureText(err) };
+      return { ok: false, error: failureText(err), conflict: conflictOf(err) };
     }
   }
 
@@ -336,8 +344,9 @@ export class SkillsStore implements Disposable {
     return this.execOp({ action: 'patch', name, version, content });
   }
 
-  writeFile(name: string, file: string, content: string): Promise<SkillOpOutcome> {
-    return this.execOp({ action: 'write-file', name, file, content });
+  writeFile(name: string, file: string, content: string, fileVersion: string | undefined): Promise<SkillOpOutcome> {
+    // Security invariant #8: the version show() gave for this file; undefined only for a new one.
+    return this.execOp({ action: 'write-file', name, file, content, ...(fileVersion !== undefined ? { fileVersion } : {}) });
   }
 
   removeFile(name: string, file: string): Promise<SkillOpOutcome> {

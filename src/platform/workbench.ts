@@ -473,7 +473,8 @@ export interface SkillPanelHistoryEntry {
 export interface SkillPanelDetail {
   skill: SkillPanelEntry;
   files: SkillPanelFile[];
-  file: { path: string; content: string; version: string };
+  /** `version` is the skill's, which a `patch` names; `fileVersion` this file's own, which a `write-file` names. */
+  file: { path: string; content: string; version: string; fileVersion: string };
   history: SkillPanelHistoryEntry[];
 }
 
@@ -482,7 +483,8 @@ export type SkillPanelOp =
   | { action: 'show'; name: string; file?: string }
   | { action: 'create'; name: string; description: string; body?: string; category?: string }
   | { action: 'patch'; name: string; version: string; content: string }
-  | { action: 'write-file'; name: string; file: string; content: string }
+  /** Without `fileVersion` it is a new file, refused when the path has one. */
+  | { action: 'write-file'; name: string; file: string; content: string; fileVersion?: string }
   | { action: 'remove-file'; name: string; file: string }
   | { action: 'archive'; name: string }
   | { action: 'restore'; name: string }
@@ -492,9 +494,13 @@ export type SkillPanelOp =
   | { action: 'category'; name: string; category: string }
   | { action: 'revert'; name: string; id: string };
 
+/** Why a `write-file` was refused: the file is no longer what was read, is no longer there, or already is. */
+export type SkillPanelConflict = 'changed' | 'gone' | 'exists';
+
 export type SkillPanelResult =
-  | { ok: true; skills: SkillPanelEntry[]; detail?: SkillPanelDetail }
-  | { ok: false; error: string };
+  /** `fileVersion` answers a `write-file`: of what it wrote. */
+  | { ok: true; skills: SkillPanelEntry[]; detail?: SkillPanelDetail; fileVersion?: string }
+  | { ok: false; error: string; conflict?: SkillPanelConflict };
 
 export interface SkillsPanel {
   list(): SkillPanelEntry[];
