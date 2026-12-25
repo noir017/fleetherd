@@ -3588,6 +3588,7 @@ export class WebRoom {
       messageId: req.messageId,
       buttonId: req.buttonId,
       ...(req.value !== undefined ? { value: req.value } : {}),
+      ...(req.form !== undefined ? { form: req.form } : {}),
       ...(locale ? { locale } : {}),
     });
     // A tap moves a topic as typing does (a `/cd` or `/agent` menu pick), so the same as `submit`.
