@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [3.119.2] - 2026-12-25
+
 ### Fixed
 
 - **A web agent that forgot which topic it is in can find it again.** An agent on a web page is told its topic in its
