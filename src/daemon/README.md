@@ -1112,6 +1112,26 @@ goes out to every open page with every change, and the list itself is read when 
 `bringEntry`): under the same number as long as nobody was told of that, and under a new one after, which is what has jobs
 picked for it. A picking under way keeps the one it was shown.
 
+**What it does by the clock** is worked out from the state each time ([`core/iterate-when.ts`, `iterate-routine.ts`](../core/README.md#iteratets)),
+in the zone of the schedules (`deps.tz`), and there is no timer for it beside the pump's: that wakes at the next time
+there is, and the look around once a minute finds what it missed. What has come due is put down before anything else is
+done (`takeDue`), a routine's job with it in one `reduce`, so a gateway that is killed there neither loses one nor does it
+twice. A picking that is for a time (`Picking.look`) has dealt with that only once it is over: when nobody could pick,
+it is due again within the hour. Where jobs are not picked at the start, the main topic is put in the project by itself
+(`seat`), for the person to talk there; it holds up nothing and is tried again each minute.
+
+| while it is | jobs looked for at a time | a job with its time | a routine |
+|---|---|---|---|
+| a draft | not, and nothing is noted | written out and done after Start | not, and nothing is noted |
+| paused | skipped, noted as `paused` | waits, and is done once it goes on | skipped, noted as `paused` |
+| ended | not, and nothing is noted; from now on when it is started again | stays on the list | as with a draft |
+| without its machine | once it is back, if that is within the hour; else `missed` | when it is back | comes on the list at its time and waits there |
+| short of quota | the picking is opened, and its message waits | waits for its worker's quota | comes on the list and waits there |
+| at 20 jobs that wait for the person | as ever, for what lands by itself alone | done | done |
+| at 25 | paused, as above | as above | as above |
+| slowed down after jobs that came to nothing | all the same, but what it queues waits | done | done, and `unneeded` counts for nothing |
+| outside its hours | once they begin, if that is within the hour; else `missed` | written out and done | done |
+
 **What the person wants of every job and of every check** (`settings.rules`) stands in the first message of each
 conversation, wherever one begins: a rework in a new one, or one that lost its conversation. A message into a conversation
 that has it does not repeat it, and a change to it counts from the next that begins.

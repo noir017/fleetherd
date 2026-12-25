@@ -3,7 +3,7 @@ import { addEntry } from './iterate-entries.js';
 import { stepOf, stepsOf, type Facts, type Steps } from './iterate-due.js';
 import { repeats } from './iterate-picking.js';
 import { reduce, type IterateEvent } from './iterate-reduce.js';
-import type { EntrySource } from './iterate-list.js';
+import { STOCK, type EntrySource } from './iterate-list.js';
 import { ITERATE, newIteration, type IterateEntry, type IterateRecord, type Iteration, type TakenHandIn } from './iterate.js';
 
 const T0 = Date.UTC(2026, 0, 5, 2, 0, 0);
@@ -69,21 +69,70 @@ const NONE: TakenHandIn = { kind: 'none', looked: 'everywhere' };
 const FOUR = [next('a'), next('b'), next('c'), next('d')];
 
 describe('when jobs are picked', () => {
-  it('is when fewer than three are queued, beside the one that is done, and never twice at a time', () => {
+  it('is when one is left or none, beside the one that is done, and never twice at a time', () => {
     const l = new Loop().picks(...FOUR.slice(0, 3));
     expect(l.steps()).toEqual({ main: { do: 'wait', why: 'turn' }, line: { do: 'begin', n: 1 }, pick: { do: 'wait', why: 'turn' } });
     l.begins(1);
-    expect(l.steps()).toMatchObject({ line: { do: 'prepare', n: 1 }, pick: { do: 'pick' } });
+    // Two are left: that is enough for now.
+    expect(l.steps()).toMatchObject({ line: { do: 'prepare', n: 1 }, pick: { do: 'wait', why: 'turn' } });
+    l.send({ type: 'skip' }).begins(2);
+    expect(l.steps()).toMatchObject({ line: { do: 'prepare', n: 2 }, pick: { do: 'pick' } });
     l.send({ type: 'pick' });
     const { pick } = l.it;
     expect(l.send({ type: 'pick' }).it.pick).toEqual(pick);
     expect(l.it.round.n).toBe(2);
   });
 
+  it('has the main agent woken once for every two jobs, and not for each', () => {
+    const l = new Loop();
+    let [woken, done, found] = [0, 0, 0];
+    const looks = (): void => {
+      while (l.steps().pick.do !== 'wait') {
+        woken++;
+        const room = STOCK - l.it.entries.filter((e) => e.state === 'queued').length;
+        l.picks(...Array.from({ length: room }, () => next(`job ${++found}`)));
+      }
+    };
+    for (; done < 12; done++) {
+      looks();
+      const { line } = l.steps();
+      if (line.do !== 'begin') throw new Error(`nothing to do: ${JSON.stringify(line)}`);
+      l.begins(line.n);
+      looks();
+      l.send({ type: 'skip' });
+    }
+    expect(woken).toBe(7);
+  });
+
+  it('is also when all that is queued waits for something of its own and the line is free, as long as there is room', () => {
+    // Two that change what a job waiting for the person changed.
+    const held = (...hands: TakenHandIn[]): Loop => {
+      const l = new Loop().picks(...hands).begins(1);
+      Object.assign(l.it.entries.find((e) => e.n === 1)!, { state: 'waiting', shelf: 'waiting', files: ['src/a.ts'] });
+      l.it.lines = [];
+      return l;
+    };
+    const [one, two, three] = ['b', 'c', 'd'].map((what) => next(what, ['src/a.ts'])) as [TakenHandIn, TakenHandIn, TakenHandIn];
+    const l = held(next('a', ['src/a.ts']), one, two);
+    expect(l.steps()).toMatchObject({ line: { do: 'wait', why: 'entry' }, pick: { do: 'pick' } });
+    expect(held(next('a', ['src/a.ts']), one, two, three).steps().pick).toEqual({ do: 'wait', why: 'turn' });
+    // One of the two can be done, or the line has a job, or gets one: it is not idle.
+    expect(held(next('a', ['src/a.ts']), one, next('c', ['src/c.ts'])).steps().pick).toEqual({ do: 'wait', why: 'turn' });
+    l.it.entries.find((e) => e.n === 1)!.shelf = 'rework';
+    expect(l.steps()).toMatchObject({ line: { do: 'begin', n: 1 }, pick: { do: 'wait', why: 'turn' } });
+    expect(l.begins(1).steps().pick).toEqual({ do: 'wait', why: 'turn' });
+    // Not before their time, for the same reason.
+    const timed = new Loop().picks(...FOUR.slice(0, 2));
+    for (const e of timed.it.entries) e.notBefore = timed.now + 60 * MIN;
+    expect(timed.steps().pick).toEqual({ do: 'pick' });
+    delete timed.it.entries[0]!.notBefore;
+    expect(timed.steps().pick).toEqual({ do: 'wait', why: 'turn' });
+  });
+
   it('is not for a while when nothing was found, while what is queued is still done', () => {
     const l = new Loop().picks(FOUR[0]!, FOUR[1]!, NONE);
     const wait = { do: 'wait', why: 'none', until: l.now + ITERATE.noneMs[0]! };
-    expect(l.steps()).toMatchObject({ line: { do: 'begin', n: 1 }, pick: wait });
+    expect(l.steps()).toMatchObject({ line: { do: 'begin', n: 1 }, pick: { do: 'wait', why: 'turn' } });
     l.begins(1).send({ type: 'skip' });
     expect(l.steps()).toMatchObject({ line: { do: 'begin', n: 2 }, pick: wait });
     // Something was found that time: the next wait is the first one again.
@@ -104,10 +153,10 @@ describe('when jobs are picked', () => {
     const swap = new Loop().picks(FOUR[0]!, FOUR[1]!).begins(1).picks(off(2), FOUR[2]!);
     expect(swap.steps().pick).toMatchObject({ do: 'wait', why: 'none' });
     // More than it took off is something found; so is what only the person did not want.
-    expect(new Loop().picks(FOUR[0]!).picks(off(1), FOUR[1]!, FOUR[2]!).steps().pick).toEqual({ do: 'pick' });
+    expect(new Loop().picks(FOUR[0]!).picks(off(1), FOUR[1]!, FOUR[2]!).it.rest).toBeUndefined();
     const l = new Loop().picks(FOUR[0]!);
     l.add('check');
-    expect(l.picks(off(2), FOUR[1]!).steps().pick).toEqual({ do: 'pick' });
+    expect(l.picks(off(2), FOUR[1]!).it.rest).toBeUndefined();
   });
 
   it('is at once when the person added something that has to be written out, but not over and over when that is left as it is', () => {
@@ -131,11 +180,12 @@ describe('when jobs are picked', () => {
     expect(l.steps().pick).toEqual({ do: 'pick' });
   });
 
-  it('is again when what a picking put on the list itself is still to be written out and there is room, not before', () => {
+  it('is again when what a picking put on the list itself is still to be written out and others are picked, not before', () => {
     const l = new Loop().after(MIN).picks({ kind: 'add', text: 'the tab is lost' }, ...FOUR.slice(0, 3));
     expect(l.it.entries.map((e) => [e.n, e.state, e.source])).toEqual([[1, 'rough', 'main'], [2, 'queued', 'main'], [3, 'queued', 'main'], [4, 'queued', 'main']]);
     expect(l.steps().pick).toEqual({ do: 'wait', why: 'turn' });
-    expect(l.begins(2).steps().pick).toEqual({ do: 'pick' });
+    expect(l.begins(2).steps().pick).toEqual({ do: 'wait', why: 'turn' });
+    expect(l.send({ type: 'skip' }).begins(3).steps().pick).toEqual({ do: 'pick' });
   });
 
   it('is never while it is paused or its machine is away, and goes on when the person says so', () => {

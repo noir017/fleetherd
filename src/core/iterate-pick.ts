@@ -2,7 +2,8 @@ import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { ITERATE, onlyUnshelved, ownPaths, waitingItems, type IterateAsk, type IterateRecord, type IterateWord, type Iteration } from './iterate.js';
 import { STOCK } from './iterate-list.js';
-import { listSections, type ListedEntry, type ListOptions } from './iterate-list-text.js';
+import { listSections, routineLines, type ListedEntry, type ListOptions } from './iterate-list-text.js';
+import { goalOf } from './iterate-when.js';
 import { recordLine, unseenPage, wordLines } from './iterate-messages.js';
 import { joined, oneLine, section } from './iterate-text.js';
 
@@ -36,12 +37,15 @@ export interface PickContext extends Omit<ListOptions, 'id'> {
   full?: { count: number; paths: readonly string[] };
   /** The person wants something of every job or of every check. */
   fixed?: boolean;
+  /** So many are to be queued in the end (`STOCK`), and so many of them may be new, where that is limited. */
+  goal?: number;
+  room?: number;
   /** The status page of before there was a list, whole: only for the first one after that. */
   oldPage?: string;
 }
 
 /** What an agent at either of the main agent's desks goes by. `records` are all there are; `oldPage` is what is on the page while that is still the one of before (`Iteration.oldPage`). */
-export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'locale' | 'tz'> & { records: readonly IterateRecord[]; oldPage?: string }): PickContext {
+export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'locale' | 'tz' | 'routines'> & { records: readonly IterateRecord[]; oldPage?: string }): PickContext {
   const { records, oldPage, ...how } = o;
   return {
     ...how,
@@ -59,6 +63,8 @@ export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'local
     asks: it.asks,
     ...(onlyUnshelved(it) ? { full: { count: waitingItems(it).length, paths: ownPaths(it) } } : {}),
     ...(it.settings.rules ? { fixed: true } : {}),
+    goal: goalOf(it.settings.look),
+    ...(it.pick?.room !== undefined ? { room: it.pick.room } : {}),
     ...(oldPage !== undefined ? { oldPage } : {}),
   };
 }
@@ -86,7 +92,7 @@ export function shownPage({ page, oldPage }: Pick<PickContext, 'page' | 'oldPage
 
 /** All the picking agent goes by. */
 export function pickMessage(c: PickContext): string {
-  const t = sayer(c, { session: c.session });
+  const t = sayer(c, { session: c.session, stock: c.goal ?? STOCK });
   const records = c.records.slice(-ITERATE.records).reverse();
   return joined([
     t('pick.intro'),
@@ -95,24 +101,26 @@ export function pickMessage(c: PickContext): string {
     wordsOf(c, t),
     c.oldPage === undefined ? section(t('pick.page'), paged(c.page, ITERATE.pageChars, t)) : '',
     section(t('pick.list'), listSections(c.entries, c, 2, true) || t('jobs.empty')),
+    c.routines?.length ? section(t('pick.routines'), routineLines(c)) : '',
     section(t('main.records'), records.map((r) => recordLine(r, t)).join('\n') || t('main.recordsEmpty')),
     c.declined.length ? section(t('pick.declined'), c.declined.slice(-DECLINED).map((title) => `- ${title}`).join('\n')) : '',
     c.asks.length ? section(t('main.asks'), c.asks.map((a) => `- ${oneLine(a.question, 400)}`).join('\n')) : '',
-    c.full ? fullSection(c.full, t) : '',
-    section(t('pick.todoTitle'), todoOf(c.entries, c.full !== undefined, t)),
+    c.full && c.room !== 0 ? fullSection(c.full, t) : '',
+    section(t('pick.todoTitle'), todoOf(c, t)),
     section(t('main.howTitle'), [t('pick.how'), c.fixed ? t('pick.fixed') : ''].filter(Boolean).join('\n')),
     section(t('main.handInTitle'), t('pick.handIn')),
   ]);
 }
 
-/** What is to be written out comes before anything new, and is written out however much waits for the person (`full`). */
-function todoOf(entries: readonly ListedEntry[], full: boolean, t: Say): string {
+/** What is to be written out comes before anything new, and is written out however much waits for the person (`full`) and however few new ones may be found (`room`). */
+function todoOf({ entries, full, room, goal = STOCK }: PickContext, t: Say): string {
   const count = (state: ListedEntry['state']): number => entries.filter((e) => e.state === state).length;
   const [rough, candidate, queued] = [count('rough'), count('candidate'), count('queued')];
   return [
     rough ? t('pick.todo.rough', { n: rough }) : '',
-    candidate ? t(full ? 'pick.todo.candidateFull' : 'pick.todo.candidate', { n: candidate }) : '',
-    t(queued >= STOCK ? 'pick.todo.enough' : full ? 'pick.todo.findFull' : 'pick.todo.find', { n: queued }),
+    candidate ? t(room === 0 ? 'pick.todo.candidateLater' : full ? 'pick.todo.candidateFull' : 'pick.todo.candidate', { n: candidate }) : '',
+    t(room === 0 ? 'pick.todo.noNew' : queued >= goal ? 'pick.todo.enough' : full ? 'pick.todo.findFull' : 'pick.todo.find', { n: queued }),
+    room && queued < goal ? t('pick.todo.limit', { room }) : '',
   ]
     .filter(Boolean)
     .join('\n');

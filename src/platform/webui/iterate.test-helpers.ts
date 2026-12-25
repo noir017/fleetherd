@@ -71,6 +71,8 @@ export function sampleIteration(over: DeepPartial<IteratePanelDetail> = {}): Ite
     roles: { main: { ...follow }, worker: { ...follow }, reviewer: { ...follow } },
     shelf: [],
     entries: [],
+    routines: [],
+    tz: 'UTC',
     asks: [],
     recent: [],
     createdAt: 1_000,
@@ -124,6 +126,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     })),
     defaults: { main: { agent: 'alpha' }, worker: { agent: 'alpha' }, reviewer: { agent: 'beta' } },
     settings: { ...DEFAULT_ITERATE_SETTINGS },
+    tz: 'UTC',
     ...opts.form,
   };
 
@@ -149,7 +152,7 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
     d.entries = [...waiting, ...doing, ...next];
     for (const e of d.entries) {
       delete e.wait;
-      if (e.state === 'queued' && row.status !== 'ended') e.wait = waitOf(d, e, [...doing, ...waiting]);
+      if (e.state === 'queued' && row.status !== 'ended') e.wait = e.notBefore !== undefined && e.notBefore > now() ? { why: 'time', until: e.notBefore } : waitOf(d, e, [...doing, ...waiting]);
       else if (e.state !== 'waiting') delete e.item;
     }
     const count = (state: IteratePanelEntry['state']): number => d.entries.filter((e) => e.state === state).length;
@@ -236,8 +239,27 @@ export function fakeIteratePanel(opts: FakeIterateOptions): FakeIteratePanel {
       const n = Math.max(0, ...d.entries.map((e) => e.n), ...(older.get(d.row.id) ?? []).map((r) => Number(r.key) || 0), ...d.recent.map((r) => Number(r.key) || 0)) + 1;
       const title = op.text.split('\n')[0]!.slice(0, 100);
       const at = d.entries.findIndex((e) => (e.state === 'queued' || e.state === 'rough') && e.source !== 'person');
-      d.entries.splice(at < 0 ? d.entries.length : at, 0, sampleEntry(n, { title, state: 'rough', source: 'person', at: now(), words: op.text.slice(0, 200) }));
+      d.entries.splice(at < 0 ? d.entries.length : at, 0, sampleEntry(n, { title, state: 'rough', source: 'person', at: now(), words: op.text.slice(0, 200), ...(op.at !== undefined ? { notBefore: op.at } : {}) }));
       whole.set(`${d.row.id}/${n}`, { words: op.text });
+      return undefined;
+    },
+    when: (d, op) => {
+      const item = d.entries.find((e) => e.n === op.item && e.crossable);
+      if (!item) return 'conflict';
+      if (op.at === null) delete item.notBefore;
+      else item.notBefore = op.at;
+      return undefined;
+    },
+    routine: (d, { op: _op, id, off, ...said }) => {
+      const was = d.routines.find((r) => r.id === id);
+      if (id !== undefined && !was) return 'conflict';
+      const next = { ...said, id: id ?? `rout${String(d.routines.length).padStart(2, '0')}`, since: now(), ...(was?.last ? { last: was.last } : {}), ...(off ? { off: true as const } : { next: now() + 3_600_000 }) };
+      d.routines = was ? d.routines.map((r) => (r === was ? next : r)) : [...d.routines, next];
+      return undefined;
+    },
+    routineDrop: (d, op) => {
+      if (!d.routines.some((r) => r.id === op.id)) return 'conflict';
+      d.routines = d.routines.filter((r) => r.id !== op.id);
       return undefined;
     },
     move: (d, op) => {

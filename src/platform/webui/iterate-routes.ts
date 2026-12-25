@@ -10,7 +10,8 @@
 import { createReadStream } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { stat } from 'node:fs/promises';
-import type { IteratePanel, IteratePanelError } from '../workbench.js';
+import type { z } from 'zod';
+import type { IteratePanel, IteratePanelError, IteratePanelOp } from '../workbench.js';
 import { inlineImageType, inlineVideoType, readableKind } from './file-kinds.js';
 import {
   IterateEditRequestSchema,
@@ -143,8 +144,15 @@ export function iterateRoutes(tools: IterateRouteTools): IterateRoute[] {
     { method: 'POST', path: '/api/iterate/new', run: write(IterateNewRequestSchema, (panel, body) => panel.create(body)) },
     { method: 'POST', path: '/api/iterate/edit', run: write(IterateEditRequestSchema, (panel, { id, ...change }) => panel.edit(id, change)) },
     { method: 'POST', path: '/api/iterate/page', run: write(IteratePageRequestSchema, (panel, b) => panel.writePage(b.id, b.text, b.expect)) },
-    { method: 'POST', path: '/api/iterate/op', run: write(IterateOpRequestSchema, (panel, { id, ...op }) => panel.op(id, op)) },
+    { method: 'POST', path: '/api/iterate/op', run: write(IterateOpRequestSchema, (panel, body) => panel.op(body.id, opOf(body))) },
   ];
+}
+
+/** What is asked of the panel, which has the routine's own id where the request has the iteration's. */
+function opOf({ id: _iteration, ...op }: z.infer<typeof IterateOpRequestSchema>): IteratePanelOp {
+  if (op.op !== 'routine' && op.op !== 'routineDrop') return op;
+  const { routine, ...rest } = op;
+  return { ...rest, ...(routine !== undefined ? { id: routine } : {}) } as IteratePanelOp;
 }
 
 async function evidence({ req, res, url }: Rq, panel: IteratePanel, id: string, tools: IterateRouteTools): Promise<void> {

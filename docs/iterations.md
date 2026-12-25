@@ -37,6 +37,8 @@ form. It asks for two things:
 
 The rest is under **More settings**, and can be changed at any time on the iteration's own page:
 
+- **Looking for jobs** and **Only work at certain hours**: see [when it works](#when-it-works). Unless you change
+  them it looks whenever hardly any job is left, around the clock.
 - **What goes in by itself**: documents (the default), documents and [the paths you
   list](#code-that-goes-in-by-itself), or nothing.
 - **The project's own checks**: types, lint, tests, one command a line. They run before anything goes
@@ -120,8 +122,11 @@ one under that. They are opened as the agents are needed.
    checks. One that fails there goes back to the worker. A check that failed before this change too is
    not held against it, and the job says so. Then it goes in, or waits for you.
 
-It does one job at a time, and picks the next ones beside it whenever fewer than three are queued. Nobody is told
-how a job came out; whoever picks next sees it. Merging waits for nobody: it is done in a copy that no agent works in.
+It does one job at a time. Once only one is left in the queue, or none, the main agent is woken to bring it up to three
+again, beside the job under way: about once for every two jobs, since it has everything to read anew each time. It is
+woken at once when you have added a sentence, and also when everything queued has to wait for something, a job you have not
+taken for example, and nothing would be done meanwhile, unless three are queued already. Nobody is told how a job came
+out; whoever picks next sees it. Merging waits for nobody: it is done in a copy that no agent works in.
 
 When it finds nothing more, it looks again after half an hour, then two hours, then every six; what is queued
 is done meanwhile. A sentence you add is written out at once all the same. Where all that is queued waits for jobs you
@@ -129,6 +134,8 @@ have not taken, the page says that as well as the time, and **Go on now** has ot
 (nothing was changed, the check threw it away), it takes its time: ten minutes after the second in a row, then
 half an hour, one hour and two, and after the sixth it pauses. What you added yourself does not wait for
 that. One that is finished starts the count again, and so does **Go on**.
+
+It does all of this around the clock, unless you set [when it works](#when-it-works).
 
 "Documents" means what is there for people to read: READMEs and changelogs wherever they are, and Markdown
 (or reStructuredText, AsciiDoc) at the top of the project or in a directory for it, such as `docs`,
@@ -154,6 +161,46 @@ project that nothing else depends on, where the checks say whether a job is any 
 What agents go by, and everything whose name starts with a dot or is in such a directory (`.github`,
 `.env`), waits for you even if you list it. Only you can change the list, here on the page. Leave off it
 whatever decides what gets in: the scripts your checks run, and their configuration.
+
+## When it works
+
+All times here are in the zone of the gateway's [scheduled tasks](scheduled-tasks.md), which the page names, wherever you
+read it.
+
+**Looking for jobs**, in **Settings**, is one of three:
+
+| | |
+|---|---|
+| **Whenever hardly any is left** (the default) | Once one job is left in the queue, or none, the main agent looks for more, up to three. **New jobs a day, at most** limits that; the count begins anew at midnight |
+| **At set times** | On days of the week, every so often, or by a cron expression. Each time it looks once, until as many are queued as you say (three if you say nothing), and not at all when there are as many already. If it finds none, it waits for the next time |
+| **Never, only do what comes from elsewhere** | The main agent finds none by itself |
+
+The limits are for what the main agent finds by itself, and the small things from checks that it picks up. What you add,
+routines and what a scheduled task brings are none of that: a sentence you add is worked out at once and done, also with
+**Never**. The main agent is told how many it may still find, and one more than that is not taken. **Look for jobs now** has
+it look once, whatever is set here.
+
+**Only work at certain hours** has it pick and begin nothing outside them. What is under way is finished, and what you accept
+goes in at any time. Hours that end before they begin go over midnight, and count for the day they begin on: *Fri 22:00–06:00*
+ends on Saturday morning.
+
+**A job with a time.** Under **Add a job** choose **At a time**, or press **Time…** on one that nobody has begun. It is worked
+out at once and begun then, before anything else that is queued, also outside the hours. The time is the earliest: when the
+gateway was down or a job was under way, it is done after that. With **Right away** it takes its turn again.
+
+**A routine** is a job that comes again and again: choose **Repeating**, say what is to be done and how to check it.
+It is queued at its time as you wrote it, with nobody asked to work it out, and before anything else, also outside the
+hours. While the job from the time before is not over, or waits for you, it is skipped. A worker that finds nothing to
+change says so, and that is as good a result as any: it is never a reason to slow down or to pause. Routines are listed
+under **Up next**, each with when it comes next and what came of it last; there you change one, switch it off or delete
+it. There can be twenty.
+
+**What was missed** because the gateway was down is made up for within an hour, once, however many times fell into it. After
+that it is skipped until the next time, and the page says so. What falls into a pause, or into the time before you press
+**Start**, is not made up for.
+
+Only you set any of this. The main agent can put a job on the list, but not say when, and `fleetherd iterate jobs` shows it the
+routines without a way to change them.
 
 ## Following along
 
@@ -199,14 +246,15 @@ because the files are on the same machine.
 3. **Under way**: the job being done and which of its four steps it is at (**Prepare**, **Do**, **Check**,
    **Merge**), and what you accepted and is on its way in. **Picking a job** stands here too while that goes on.
 4. **Up next**: what is lined up, in the order it will be done, each with what it waits for: its turn, a job that
-   changes the same place, quota, your **Start**. What the main agent added also waits while the loop takes its time
+   changes the same place, quota, [the hours or its own time](#when-it-works), your **Start**. What the main agent added also waits while the loop takes its time
    after jobs that came to nothing, and says until when. **Add a job** takes one sentence; it is marked **Rough** until the rest is worked
-   out, when jobs are picked. Drag a row by its grip to change the order, or put the focus on the grip and press the
+   out, when jobs are picked. Below it you say whether that is **Right away**, **At a time** or **Repeating**. Drag a row by its grip to change the order, or put the focus on the grip and press the
    up and down keys; on a phone there are **Earlier** and **Later**. Esc, or letting go beside the page, leaves the
    order as it was. **Cross off** takes one away, with a reason if you like. What a
    [scheduled task](scheduled-tasks.md#sending-the-results-to-an-iteration) you connected brings stands here too, also
    **Rough**, with the task's name, which opens it, and when it came. **Candidates**, folded, are small things
-   the checks came across, each with the job it was found with. The latest 50 are kept.
+   the checks came across, each with the job it was found with. The latest 50 are kept. **Routines** have rows of their own
+   below the queue.
 5. **Done**: every job that is over, how it ended, how long it took and what it cost. The box beside it searches
    titles, what was asked and every reason, in all of them.
 
@@ -262,11 +310,13 @@ three agents. It is written down at the end of every turn.
 | a certain job next, or something handled differently | say it in the main topic. The main agent puts jobs on the [list](#the-list), in the order you want. What you say is also kept word for word and, where it differs from the direction, the later one counts: whoever picks next goes by it |
 | a lasting change | edit **Direction**. The main agent may suggest a change of its own; **See the change** shows it, and it counts once you press **Agree** |
 | to answer a question | tap an option, or write in the main topic: the first thing you say there answers whatever is open. It does not stand still meanwhile, it picks jobs that do not depend on the answer, and has at most three questions open. With several open, a tapped option goes into the message box, so that one message can answer them all |
+| a job at a certain time, or again and again | **At a time** or **Repeating** below **Add a job**. See [when it works](#when-it-works) |
+| it to work only at night, find fewer jobs, or none | **Looking for jobs** and **Only work at certain hours** in **Settings** |
 | a certain job done, when its turn comes | **Add a job** on the page's [list](#the-list), and drag it to where you want it |
 | the current job stopped | **Drop this job…** beside it on **Jobs**, or in the ⋯ menu |
 | another agent, or other rules | **Settings** on its page. A changed agent starts with the next job |
 | a break | **Pause**. Turns under way finish and count, and nothing new starts. `/stop` in the topic of the agent whose turn it is pauses it too, and so does the main agent when you tell it to |
-| no waiting | **Go on now**, there while it says until when it waits |
+| no waiting | **Go on now**, there while it says until when it waits. Where it waits for a time you set it is **Look for jobs now** |
 | the main agent to forget a muddle | **Clear the main agent's conversation…** in the ⋯ menu, or `/clear` in the main topic. See [talking with the main agent](#talking-with-the-main-agent) |
 
 ### Talking with the main agent
@@ -277,7 +327,7 @@ once it has finished what it is saying.
 
 In that topic the main agent can put a job on the list, move one, cross off one that an agent added, pause, ask you
 something and suggest another direction. It cannot cross off what you added, nor start, go on, take or decline a job,
-change the settings, clear or delete anything: those are yours, on the page. An agent that cannot run commands
+set a time or a routine, change the settings, clear or delete anything: those are yours, on the page. An agent that cannot run commands
 does the same with blocks at the very end of its reply, and a line under it says what was done and what was not. A command
 it only shows you further up is not done.
 

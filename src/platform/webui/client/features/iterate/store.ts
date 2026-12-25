@@ -118,7 +118,9 @@ export class IterateStore implements Disposable {
   }
 
   op(id: string, op: IteratePanelOp): Promise<Done<{ detail?: IteratePanelDetail; deleted?: true; left?: string }>> {
-    return this._write(() => this._ctx.api.post('/api/iterate/op', { id, ...op }));
+    // On the way there `id` is the iteration's, and a routine's own is told apart from it (protocol.ts).
+    const { id: routine, ...rest } = op as IteratePanelOp & { id?: string };
+    return this._write(() => this._ctx.api.post('/api/iterate/op', { ...rest, ...(routine !== undefined ? { routine } : {}), id }));
   }
 
   models(agent: string): Promise<AgentModelChoices> {

@@ -6,6 +6,8 @@ import { localeOf } from '../core/i18n/index.js';
 import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import { asSeen } from '../core/iterate-entries.js';
 import { mayDo, waitOf, type EntryWait } from '../core/iterate-list.js';
+import { routinesOf } from '../core/iterate-routine.js';
+import { cronProblem, nextOf } from '../core/iterate-when.js';
 import { briefOf, briefSteps, clip, mentions } from '../core/iterate-record.js';
 import {
   askedOf,
@@ -26,6 +28,7 @@ import {
 } from '../core/iterate.js';
 import type { IterateEvent } from '../core/iterate-reduce.js';
 import { asksPerson } from '../core/permission-levels.js';
+import { projectPath } from '../core/project-path.js';
 import type {
   FilesPanelExpect,
   IterateMark,
@@ -99,6 +102,7 @@ export function buildIteratePanel(service: IterateService, platform: string, tas
           reviewer: config.iterate?.reviewer ?? { agent: fallback },
         },
         settings: DEFAULT_ITERATE_SETTINGS,
+        tz: service.deps.tz,
       };
     },
     create: async (input) => {
@@ -108,7 +112,7 @@ export function buildIteratePanel(service: IterateService, platform: string, tas
     edit: async (id, change) => {
       const it = mine(id);
       if (!it) return gone();
-      const problem = rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change);
+      const problem = rolesProblem(service, { ...it, roles: { ...it.roles, ...change.roles } }, change) ?? lookProblem(service, change.settings?.look, say);
       if (problem) return { ok: false, error: problem };
       service.dispatch(id, { type: 'settings', ...change, ...(change.settings ? { settings: filled(change.settings) } : {}) });
       service.poke(id);
@@ -198,6 +202,8 @@ function entryOf(i: IterateEntry, wait: EntryWait | undefined, taskName: TaskNam
     ...(i.words ? { words: clip(i.words, WORDS_CHARS) } : {}),
     ...(i.touches?.length ? { touches: i.touches } : {}),
     ...(wait ? { wait } : {}),
+    ...(i.notBefore !== undefined ? { notBefore: i.notBefore } : {}),
+    ...(i.routine ? { routine: i.routine } : {}),
     crossable: mayDo('person', 'cross', i),
     sentBack: i.sentBack,
     ...(i.picked ? { picked: i.picked } : {}),
@@ -219,11 +225,20 @@ async function detailOf(service: IterateService, it: Iteration, taskName: TaskNa
     roles: { main: roleOf('main'), worker: roleOf('worker'), reviewer: roleOf('reviewer') },
     shelf: shelfOf(it).map(itemOf),
     entries: entriesOf(service, it, taskName),
+    routines: routinesOf(it, service.deps.tz, service.deps.clock.now()),
+    ...looksOf(service, it),
+    tz: service.deps.tz,
     asks: it.asks,
     recent: it.recent,
     ...(it.spent ? { spent: it.spent } : {}),
     createdAt: it.createdAt,
   };
+}
+
+function looksOf({ deps }: IterateService, { settings: { look }, looks, status }: Iteration): Pick<IteratePanelDetail, 'looks'> {
+  if (look?.when !== 'cron') return {};
+  const next = status === 'running' ? nextOf(look.cron, deps.tz, deps.clock.now()) : undefined;
+  return { looks: { ...(looks?.last ? { last: looks.last } : {}), ...(next !== undefined ? { next } : {}) } };
 }
 
 async function readPage(service: IterateService, it: Iteration): Promise<IteratePanelPage> {
@@ -295,6 +310,8 @@ function filled(settings: Partial<IterateSettings>): Partial<IterateSettings> {
 async function create(service: IterateService, platform: string, input: IteratePanelNew, say: SayErr): Promise<Iteration | string> {
   const { deps } = service;
   if (!deps.platforms.get(platform)?.capabilities.thread) return say('err.noTopics');
+  const never = lookProblem(service, input.settings?.look, say);
+  if (never) return never;
   const direction = input.direction?.trim() ?? '';
   if (direction.length > ITERATE.directionChars) return say('err.longDirection', { length: direction.length, max: ITERATE.directionChars });
   const at = await findProject(service, input, say);
@@ -339,14 +356,25 @@ function rolesProblem(service: IterateService, it: Pick<Iteration, 'roles' | 'pr
   return undefined;
 }
 
+const cronError = (service: IterateService, cron: string, say: SayErr): string | undefined => {
+  const problem = cronProblem(cron, service.deps.tz, service.deps.clock.now());
+  return problem && say(`err.cron.${problem}`, { cron });
+};
+const lookProblem = (service: IterateService, look: IterateSettings['look'], say: SayErr): string | undefined => (look?.when === 'cron' ? cronError(service, look.cron, say) : undefined);
+
 type Op = Exclude<IteratePanelOp, { op: 'delete' }>;
 type JobOp = Extract<Op, { op: 'skip' | 'accept' | 'refuse' | 'direction' | 'dismiss' }>;
-type ListOp = Extract<Op, { op: 'add' | 'move' | 'cross' }>;
+type ListOp = Extract<Op, { op: 'add' | 'move' | 'cross' | 'when' }>;
+type RoutineOp = Extract<Op, { op: 'routine' | 'routineDrop' }>;
 const isJobOp = (op: Op): op is JobOp => op.op === 'skip' || op.op === 'accept' || op.op === 'refuse' || op.op === 'direction' || op.op === 'dismiss';
+const isListOp = (op: Op): op is ListOp => op.op === 'add' || op.op === 'move' || op.op === 'cross' || op.op === 'when';
+const isRoutineOp = (op: Op): op is RoutineOp => op.op === 'routine' || op.op === 'routineDrop';
 
 /** The state change a page asks for, or why not. */
 function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): IteratePanelError | undefined | Promise<IteratePanelError | undefined> {
   if (isJobOp(op)) return performOnJob(service, it, op, say);
+  if (isListOp(op)) return performOnList(service, it, op, say);
+  if (isRoutineOp(op)) return performOnRoutine(service, it, op, say);
   const no = (key: IterateMessageKey): IteratePanelError => ({ ok: false, error: say(key) });
   const act = (ev: IterateEvent): undefined => void service.dispatch(it.id, ev);
   switch (op.op) {
@@ -357,7 +385,10 @@ function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): I
       return act({ type: 'start' });
     case 'pause':
     case 'go':
-      return it.status === 'running' ? act({ type: op.op }) : no('err.status');
+      if (it.status !== 'running') return no('err.status');
+      // What was due before is not a matter of the pause.
+      if (op.op === 'pause') service.takeDue(it.id);
+      return act({ type: op.op });
     case 'resume':
       return resume(service, it, say);
     case 'clear':
@@ -367,10 +398,6 @@ function perform(service: IterateService, it: Iteration, op: Op, say: SayErr): I
       act({ type: 'end' });
       service.stopTurns(it);
       return undefined;
-    case 'add':
-    case 'move':
-    case 'cross':
-      return performOnList(service, it, op, say);
     default: {
       const _exhaustive: never = op;
       throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
@@ -388,7 +415,9 @@ function performOnList(service: IterateService, it: Iteration, op: ListOp, say: 
   };
   switch (op.op) {
     case 'add':
-      return act({ type: 'add', text: op.text.trim() });
+      return act({ type: 'add', text: op.text.trim(), ...(op.at !== undefined ? { at: op.at } : {}) });
+    case 'when':
+      return refusal(op.item, 'move') ?? act({ type: 'when', n: op.item, at: op.at });
     case 'move':
       return refusal(op.item, 'move') ?? (op.before === null ? undefined : refusal(op.before, 'move')) ?? act({ type: 'move', n: op.item, before: op.before });
     case 'cross': {
@@ -400,6 +429,27 @@ function performOnList(service: IterateService, it: Iteration, op: ListOp, say: 
       throw new Error(`unknown op: ${JSON.stringify(_exhaustive)}`);
     }
   }
+}
+
+/** A routine another page took away meanwhile is a conflict: written anew it would be back. */
+function performOnRoutine(service: IterateService, it: Iteration, op: RoutineOp, say: SayErr): IteratePanelError | undefined {
+  const { routines = [] } = it;
+  if (op.id !== undefined && !routines.some((r) => r.id === op.id)) return { ok: false, error: say('err.routineGone'), conflict: true };
+  if (op.op === 'routineDrop') return void service.dispatch(it.id, { type: 'routineDrop', id: op.id });
+  if (op.id === undefined && routines.length >= ITERATE.routines) return { ok: false, error: say('err.routines', { max: ITERATE.routines }) };
+  const error = cronError(service, op.cron, say);
+  if (error) return { ok: false, error };
+  const [cron, what, verify, done] = [op.cron, op.what, op.verify, op.done ?? ''].map((text) => text.trim()) as [string, string, string, string];
+  const touches = [...new Set((op.touches ?? []).flatMap(placeOfText))];
+  const id = op.id ?? newId((x) => !routines.some((r) => r.id === x));
+  service.dispatch(it.id, { type: 'routine', routine: { id, cron, what, verify, ...(done ? { done } : {}), ...(touches.length ? { touches } : {}), ...(op.off ? { off: true as const } : {}) } });
+  return undefined;
+}
+
+/** As `EntryBase.touches` has it, a directory with a slash at its end. */
+function placeOfText(text: string): string[] {
+  const at = projectPath(text);
+  return at ? [text.trim().endsWith('/') ? `${at}/` : at] : [];
 }
 
 function performOnJob(service: IterateService, it: Iteration, op: JobOp, say: SayErr): IteratePanelError | undefined {
@@ -444,6 +494,8 @@ async function resume(service: IterateService, it: Iteration, say: SayErr): Prom
   // Another one may have taken the project while this one was over.
   const other = onProject(service, it.project, it.id);
   if (it.status === 'ended' && other) return { ok: false, error: say('err.taken', { name: other.name }) };
+  // What fell in the pause goes on record as that first.
+  service.takeDue(it.id);
   service.dispatch(it.id, { type: 'resume' });
   return undefined;
 }
@@ -471,10 +523,12 @@ async function remove(service: IterateService, it: Iteration, shown: readonly nu
   return { ok: true, deleted: true, ...(files ? { left: say('left', { files, dir: it.project.host === 'local' ? it.home : `${it.project.host}:${it.home}` }) } : {}) };
 }
 
-function freeId(service: IterateService): string {
+const freeId = (service: IterateService): string => newId((id) => service.deps.store.free(id));
+
+function newId(isFree: (id: string) => boolean): string {
   for (;;) {
     const id = Array.from({ length: 6 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
-    if (service.deps.store.free(id)) return id;
+    if (isFree(id)) return id;
   }
 }
 

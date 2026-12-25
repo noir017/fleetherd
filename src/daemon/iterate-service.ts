@@ -28,13 +28,15 @@ import {
 import { CANDIDATES, type Brought } from '../core/iterate-entries.js';
 import { firstOf, landingOf, quotaHold, stepsOf, waitFacts, type Facts, type Step, type Steps } from '../core/iterate-due.js';
 import { endsUnnamed, handInBlock, handInBlocks, listRefusal, pageBlock, parseHandIn, refusalOf, sameDeed, tookText, withoutSent } from '../core/iterate-hand-in.js';
-import { STOCK } from '../core/iterate-list.js';
 import { foundIn, jobsText, jobText, type ListOptions } from '../core/iterate-list-text.js';
 import { landsItself } from '../core/iterate-merging.js';
 import { cardDue, cardText, headerFor, messageFor, sayText, type MessageContext } from '../core/iterate-messages.js';
 import { chatBrief, chatMessage, pickContext, pickMessage, pickNudge, shownPage, type PickContext } from '../core/iterate-pick.js';
-import { pickedAll, repeats } from '../core/iterate-picking.js';
+import { beyondRoom, pickedAll, repeats } from '../core/iterate-picking.js';
 import { committed, handedIn, reduce, type IterateEvent, type MergeResult, type Say, type TurnEndFact } from '../core/iterate-reduce.js';
+import { dueNow, routinesOf } from '../core/iterate-routine.js';
+import { goalOf, nextOf } from '../core/iterate-when.js';
+import { titleOf } from '../core/iterate-text.js';
 import type { IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';
@@ -541,7 +543,7 @@ export class IterateService {
       const until = turnOf(it, desk)?.sent === false || (desk === 'worker' && lineFree(it)) ? this.quotaUntil(it, desk) : undefined;
       if (until !== undefined) quotaUntil[desk] = until;
     }
-    return { busy, offline: this.offline(it), quotaUntil };
+    return { busy, offline: this.offline(it), quotaUntil, tz: this.deps.tz };
   }
 
   private quotaUntil(it: Iteration, desk: Desk): number | undefined {
@@ -568,7 +570,7 @@ export class IterateService {
       return true;
     }
     // Whoever picks hands in one job after another: what it waits for may bring the next.
-    const done = desk === 'pick' ? pickedAll(it, STOCK) : handedIn(it, desk);
+    const done = desk === 'pick' ? pickedAll(it, goalOf(it.settings.look)) : handedIn(it, desk);
     return !done && this.backgroundOf(it, placeOf(it, desk)!, key) === 'awaited';
   }
 
@@ -662,6 +664,7 @@ export class IterateService {
     const over = this.offline(it) ? undefined : DESKS.find((desk) => this.ended(it, desk));
     if (over) return this.collect(it, over);
     if (this.held || it.status === 'ended') return false;
+    if (this.takeDue(id)) return true;
     if (it.status === 'running' && this.lostTopic(it)) {
       this.dispatch(id, { type: 'problem', why: 'topic' });
       return true;
@@ -674,9 +677,22 @@ export class IterateService {
     const steps = this.stepsNow(it);
     const step = firstOf(steps);
     if (step.do !== 'wait') return this.take(it, step);
-    const until = Math.min(...[steps.main, steps.line, steps.pick].map((s) => (s.do === 'wait' ? (s.until ?? Infinity) : Infinity)));
+    const until = Math.min(this.nextRoutine(it), ...[steps.main, steps.line, steps.pick].map((s) => (s.do === 'wait' ? (s.until ?? Infinity) : Infinity)));
     if (until < Infinity) this.wake(id, Math.max(1_000, Math.min(until - this.deps.clock.now(), 6 * 60 * 60_000)));
     return false;
+  }
+
+  /** Puts on record what has come due, and what comes of it on the list with it. False: nothing has. */
+  takeDue(id: string): boolean {
+    const it = this.deps.store.get(id);
+    const due = it && dueNow(it, this.deps.tz, this.deps.clock.now(), localeOf(this.deps.config));
+    if (due) this.dispatch(id, { type: 'due', due });
+    return due !== undefined;
+  }
+
+  private nextRoutine(it: Iteration): number {
+    const now = this.deps.clock.now();
+    return Math.min(...(it.status === 'running' ? (it.routines ?? []) : []).map((r) => (r.off ? undefined : nextOf(r.cron, this.deps.tz, now)) ?? Infinity));
   }
 
   private lostTopic(it: Iteration): boolean {
@@ -817,13 +833,17 @@ export class IterateService {
     const done = ({ hand, page }: (typeof shown)[number]): boolean =>
       page ? seen.paged === true : hand !== undefined && (did(hand) || hands.some((h) => sameDeed(h, hand)));
     const not = [...shown.filter((s) => !done(s)).map((s) => s.why), ...wrong];
+    const beyond: HandIn[] = [];
     for (const hand of hands) {
       if (did(hand)) continue;
-      const r = await this.accept(it, desk, hand).catch((e: unknown) => ({ refused: messageOf(e) }));
-      if (r.refused !== undefined) not.push(r.refused);
+      const r = await this.accept(it, desk, hand).catch((e: unknown) => ({ refused: messageOf(e), beyond: undefined }));
+      if (r.refused !== undefined && r.beyond) beyond.push(hand);
+      else if (r.refused !== undefined) not.push(r.refused);
       // The person has the question already, and hears of the pause.
       else if (!chat || (hand.kind !== 'ask' && hand.kind !== 'pause')) took.push(r.text);
     }
+    // Nothing it could put right: it is not asked for once more, and the topic says what became of them.
+    if (beyond.length) this.topics.post(it, tIterate(localeOf(this.deps.config), 'say.beyond', { list: beyond.map((hand) => `- ${titleOf(textIn(hand))}`).join('\n') }), placeOf(it, desk));
     return { ...(took.length ? { took } : {}), ...(not.length ? { wrong: not } : {}) };
   }
 
@@ -867,7 +887,7 @@ export class IterateService {
   // ── handing in ──
 
   /** Take a hand-in, or say why not. */
-  private async accept(it: Iteration, desk: Desk, hand: HandIn): Promise<{ text: string; refused?: undefined } | { refused: string }> {
+  private async accept(it: Iteration, desk: Desk, hand: HandIn): Promise<{ text: string; refused?: undefined } | { refused: string; beyond?: true }> {
     const locale = localeOf(this.deps.config);
     const { item, evidenceDir, proof } = await this.proofOf(it, desk, hand);
     const commits = hand.kind === 'unneeded' && desk === 'worker' && (await this.hasCommits(it));
@@ -877,8 +897,9 @@ export class IterateService {
     // Called off, or on to the next check, while its copy was looked at: this is about neither.
     const was = item ?? (hand.kind === 'unneeded' ? jobOf(it) : undefined);
     if (was && (still?.n !== was.n || still.checks !== was.checks)) return { refused: tIterate(locale, item ? 'refuse.noVerdictDue' : 'refuse.noJobDue') };
-    const refused = refusalOf(now, desk, hand, { evidence: proof.files.length, evidenceDir, locale, commits }) ?? this.refusedByList(now, desk, hand);
-    if (refused) return { refused };
+    const refused = refusalOf(now, desk, hand, { evidence: proof.files.length, evidenceDir, locale, commits });
+    const not = refused === undefined ? this.refusedByList(now, desk, hand) : { refused };
+    if (not) return not;
     const after = this.dispatch(it.id, { type: 'handIn', hand: withJob(hand, item, locale), from: desk === 'main' ? 'main' : 'pick', evidence: proof.files }) ?? now;
     // It is on its way at once, whatever else this turn is still for.
     if (desk === 'pick' || desk === 'main') this.poke(it.id);
@@ -900,9 +921,13 @@ export class IterateService {
     return { item, evidenceDir, proof: await this.takeEvidence(it, item, evidenceDir) };
   }
 
-  private refusedByList(it: Iteration, desk: Desk, hand: HandIn): string | undefined {
+  /** `beyond`: there is nothing wrong with it, but it is one more than the person lets it find this time. */
+  private refusedByList(it: Iteration, desk: Desk, hand: HandIn): { refused: string; beyond?: true } | undefined {
     if (it.status === 'draft' || (desk !== 'main' && desk !== 'pick')) return undefined;
-    return listRefusal(hand, it.entries, desk === 'main' ? 'chat' : 'pick', localeOf(this.deps.config));
+    const locale = localeOf(this.deps.config);
+    const refused = listRefusal(hand, it.entries, desk === 'main' ? 'chat' : 'pick', locale);
+    if (refused) return { refused };
+    return desk === 'pick' && beyondRoom(it, hand) ? { refused: tIterate(locale, 'refuse.room'), beyond: true } : undefined;
   }
 
   /** Whether its worker's copy is past where the job began: with that the job is handed in as done. */
@@ -999,25 +1024,26 @@ export class IterateService {
 
   /** What each job on the list waits for goes by this, on the page and in what the agents are told alike. */
   listFacts(it: Iteration): ListOptions['facts'] {
-    return waitFacts(it, this.deps.clock.now(), this.quotaUntil(it, 'worker'));
+    return waitFacts(it, this.deps.clock.now(), this.quotaUntil(it, 'worker'), this.deps.tz);
   }
 
   /** How the list of jobs is told of, with what each waits for as things stand now. */
   private listOptions(it: Iteration): Omit<ListOptions, 'id'> {
-    return { facts: this.listFacts(it), branch: it.project.branch, locale: localeOf(this.deps.config), tz: this.deps.tz };
+    return { facts: this.listFacts(it), branch: it.project.branch, locale: localeOf(this.deps.config), tz: this.deps.tz, routines: routinesOf(it, this.deps.tz, this.deps.clock.now()) };
   }
 
   // ── doing what is due ──
 
   private async take(it: Iteration, step: Exclude<Step, { do: 'wait' }>): Promise<boolean> {
     if (step.do === 'pick' || step.do === 'begin') {
-      this.dispatch(it.id, step.do === 'pick' ? { type: 'pick' } : { type: 'begin', n: step.n });
+      this.dispatch(it.id, step.do === 'pick' ? { type: 'pick', ...(step.may ? { may: step.may } : {}) } : { type: 'begin', n: step.n });
       return true;
     }
     if (step.do === 'clear') {
       if (!this.clearing.has(it.id)) await this.clearChat(it.id, 'loop');
       return this.deps.store.get(it.id)?.chat !== 'clear';
     }
+    if (step.do === 'seat') return this.seat(it);
     try {
       if (step.do === 'send') await this.send(it, step);
       else if (step.do === 'prepare') await this.inCopy(it.id, 'work', step.gen, (signal) => this.prepare(it, step.gen, signal));
@@ -1032,6 +1058,27 @@ export class IterateService {
       console.warn(`[iterate] ${it.id}: ${step.do} did not go through: ${note}`);
       this.dispatch(it.id, { type: 'trouble', gen: step.gen, note });
       return true;
+    }
+  }
+
+  /** The main topic in the project, though no jobs are picked yet. The sweep tries it again; the person can talk there meanwhile as in any topic. */
+  private async seat(it: Iteration): Promise<boolean> {
+    const who = this.resolve(it, 'main');
+    if (!who.ok) {
+      this.dispatch(it.id, { type: 'problem', why: 'agent', note: this.resolveText(who, it, 'main') });
+      return true;
+    }
+    try {
+      const copies = this.copiesOf(it);
+      await this.inCopy(it.id, 'main', undefined, async (signal) => {
+        await this.showMain(it, copies, signal);
+        await copies.writePage('direction.md', it.direction.text);
+        await this.seatMain(it.id, who.value);
+      });
+      return true;
+    } catch (e) {
+      if (!this.held && !(e instanceof ForeignCommits) && !(e instanceof CalledOff) && !this.offline(it)) console.warn(`[iterate] ${it.id}: the main agent could not be put in the project yet: ${messageOf(e)}`);
+      return false;
     }
   }
 
@@ -1562,6 +1609,9 @@ export class IterateService {
 function withJob<T extends HandIn>(hand: T, item: IterateItem | undefined, locale: Locale): T {
   return hand.kind === 'verdict' && item ? { ...hand, notes: hand.notes.map((note) => foundIn(note, item, locale)) } : hand;
 }
+
+/** What a job that is handed in says is to be done. */
+const textIn = (hand: HandIn): string => (hand.kind === 'next' ? hand.what : hand.kind === 'add' ? (hand.job?.what ?? hand.text ?? '') : '');
 
 function messageOf(e: unknown): string {
   return scrub(e instanceof Error ? e.message : String(e));

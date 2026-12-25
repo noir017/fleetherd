@@ -6,7 +6,7 @@ import { t as tr } from '../../i18n/index.js';
 import type { PluginContext } from '../../plugins/api.js';
 import type { IterateStore } from './store.js';
 import { ITERATE_EDITOR_KIND, type IteratePluginDeps } from './types.js';
-import { iterateCanGo, iterateDrafting } from './words.js';
+import { iterateCanGo, iterateDrafting, iterateGo } from './words.js';
 
 /**
  * What a person can do to an iteration, once: the list's row menu, the strip over the composer and
@@ -23,6 +23,8 @@ export interface IterateActions {
   skip(row: IteratePanelRow): void;
   /** Asks first: what was only said in that conversation is gone. */
   clear(row: IteratePanelRow): Promise<void>;
+  /** Asks whether the routine that says this is to go. */
+  dropRoutine(what: string): Promise<boolean>;
   /** `other`: of its page and its topic, the one the person is not at, which the menu leads to. */
   menu(row: IteratePanelRow, other: 'page' | 'topic'): MenuEntry[];
 }
@@ -139,6 +141,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
     say,
     skip,
     clear,
+    dropRoutine: async (what) => Boolean(await openConfirmDialog({ ...dialog, title: tr('iterate.when.dropTitle', { what }), body: tr('iterate.when.dropBody'), confirmLabel: tr('common.delete') })),
     menu(row, other) {
       const op = (id: 'pause' | 'resume' | 'go' | 'clear', label: string, glyph: string, title?: string): MenuEntry => ({
         id: `iterate.${id}`,
@@ -149,7 +152,7 @@ export function createIterateActions(ctx: PluginContext, store: IterateStore, de
       });
       const running = row.status === 'running';
       const now: MenuEntry[] = [
-        ...(iterateCanGo(row) ? [op('go', tr('iter.go'), icon('bolt'), tr('iterate.goTitle'))] : []),
+        ...(iterateCanGo(row) ? [op('go', iterateGo(row), icon('bolt'), tr(iterateGo(row) === tr('iter.go') ? 'iterate.goTitle' : 'iterate.when.goTitle'))] : []),
         ...(running ? [op('pause', tr('iter.pause'), icon('pause'))] : []),
         ...(row.status === 'paused' ? [op('resume', tr('iter.resume'), icon('play'))] : []),
         ...(row.status === 'ended' ? [op('resume', tr('iter.restart'), icon('play'))] : []),

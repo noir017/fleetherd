@@ -23,6 +23,15 @@ All notable changes to this project are documented here. The format is based on
   others are not unread, not pushed, not marked failed, and folded as **Quiet runs** in their task's group. A task keeps
   30 of them, and when the topic list is full they are the first to go. Other chat apps get what they got. See
   [Scheduled tasks](docs/scheduled-tasks.md#a-topic-for-every-run-on-the-web-ui).
+- **You decide when an iteration looks for jobs, and when it works.** It looked for more around the clock, which spends
+  quota on jobs nobody waits for. **Looking for jobs** in its settings has it look whenever hardly any is left, with a limit for each
+  day if you like, only at times you set, or never, so that it does just what you add. **Only work at certain
+  hours** has it begin nothing outside them. Left alone, both are as before. **Look for jobs now** has it look once, whatever is set.
+- **A job in an iteration can have a time, or come again and again.** **Add a job** asks for when: right away, at a time, or
+  repeating. One with a time is worked out at once and begun then. A routine, such as bringing the dependencies up to
+  date every Monday, is lined up at its time as you wrote it, unless the one before is not over; finding nothing to
+  change is a good result. What was missed while the gateway was down is made up for within an hour. The main agent sees
+  the routines (`iterate jobs`), and only you can set one up, change it or take it away.
 
 ### Changed
 
@@ -46,6 +55,11 @@ All notable changes to this project are documented here. The format is based on
   Iterations that are running change over by themselves, and the job on hand is finished where it is. One thing to know if
   the command that installs a project's dependencies writes to `.git/hooks`: in a working tree `.git` is a file, so it has to ask for the
   place with `git rev-parse --git-path hooks`.
+- **An iteration wakes its main agent about half as often to pick jobs.** It was woken as soon as fewer than three jobs
+  were queued, which after the first picking was with every job: 13 times for twelve jobs, each time to read the
+  direction, the list and the project anew for one more. Now it is woken when one is left in the queue or none, and brings
+  it up to three again: 7 times for the same twelve. A sentence you add has it woken at once as before, and so does a queue in which
+  everything waits for something else while nothing is being done.
 
 ### Fixed
 

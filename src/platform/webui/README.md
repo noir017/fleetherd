@@ -1564,6 +1564,15 @@ not, and a line shows where it would go: nothing in the page moves under the poi
 there is no line, it stays where it was. Without a mouse, or on a narrow
 page, there are buttons instead of the grip.
 
+**Every time on the page is in the zone of the gateway's schedules** (`IteratePanelDetail.tz`), said as the tasks' page
+says it and with the zone named where the reader's is another (`features/iterate/when.ts`, over
+`schedules/describe.ts`). What a date field holds becomes a moment here (`momentOf`), since `at` is sent as one. The strip and the topic rows
+know no zone and stay with the reader's clock, as for every other wait.
+
+**A routine's own id is `routine` in a request**, where `id` is the iteration's as everywhere: `store.ts` and
+`iterate-routes.ts` (`opOf`) turn one into the other. It is written in the box a job is added in, or in its row, and what is
+typed there is kept like anything else that is (`IterateList.unsent`).
+
 **The settings carry no version**, so the page reads the iteration again right before it saves them, and asks when
 they are not what the form was filled in with. *Keep mine* then changes only what was changed there
 (`form.ts` `mergedSettings`). When that reading fails nothing is saved: the form would go over whatever it could not

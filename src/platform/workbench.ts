@@ -4,7 +4,9 @@ import type {
   IterateAsk,
   IterateEntry,
   IterateRecord,
+  IterateRoutine,
   IterateSettings,
+  Iteration,
   IterateStatus,
   JobTopics,
   PauseWhy,
@@ -962,6 +964,10 @@ export interface IteratePanelEntry {
   touches?: string[];
   /** Of a queued one only. */
   wait?: EntryWait;
+  /** Not to be begun before then. */
+  notBefore?: number;
+  /** The routine it comes from. */
+  routine?: string;
   /** Whether the person can cross it off: not one that is being done or waits for them, which have buttons of their own. */
   crossable: boolean;
   picked?: Tally;
@@ -981,6 +987,12 @@ export interface IteratePanelDetail {
   shelf: IteratePanelItem[];
   /** All that is not over, in the order the person sees it. */
   entries: IteratePanelEntry[];
+  /** `next`: when it comes again, while the iteration is on. */
+  routines: Array<IterateRoutine & { next?: number }>;
+  /** Of the times jobs are looked for at: what came of the last one that is dealt with, and which is the next. */
+  looks?: Pick<NonNullable<Iteration['looks']>, 'last'> & { next?: number };
+  /** The zone every time here is in, that of the gateway's schedules. */
+  tz: string;
   asks: IterateAsk[];
   recent: IterateRecord[];
   /** Absent until a turn was counted, for one from before that was done. */
@@ -995,6 +1007,7 @@ export interface IteratePanelForm {
   groups: AgentCatalogGroup[];
   defaults: Record<Role, RoleDefault>;
   settings: IterateSettings;
+  tz: string;
 }
 
 export interface IteratePanelNew {
@@ -1023,8 +1036,13 @@ export type IteratePanelOp =
   /** `version` is the one the person edited; a newer one is a conflict. */
   | { op: 'direction'; text: string; version: number }
   | { op: 'dismiss'; ask: number; agree: boolean }
-  /** One sentence is enough. */
-  | { op: 'add'; text: string }
+  /** One sentence is enough. `at`: not to be begun before then. */
+  | { op: 'add'; text: string; at?: number }
+  /** The same of one that nobody has begun; `null`: as soon as it is its turn. */
+  | { op: 'when'; item: number; at: number | null }
+  /** A new one, or with its `id` one that is there, written anew. */
+  | { op: 'routine'; id?: string; cron: string; what: string; done?: string; verify: string; touches?: string[]; off?: boolean }
+  | { op: 'routineDrop'; id: string }
   /** To right before another, `null` for the end. One that is off the list by then is a conflict. */
   | { op: 'move'; item: number; before: number | null }
   /** One that was begun meanwhile is a conflict. */

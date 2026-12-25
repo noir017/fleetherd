@@ -100,7 +100,7 @@ describe('once it has started, the main topic', () => {
   });
 
   it('holds up neither the picking nor a job while the person talks there', () => {
-    const l = seated().picks(next('a'), next('b')).after(MIN).send({ type: 'said', role: 'main', text: 'one moment' });
+    const l = seated().picks(next('a')).after(MIN).send({ type: 'said', role: 'main', text: 'one moment' });
     const talking = { busy: { main: true } };
     expect(l.steps(talking)).toMatchObject({ line: { do: 'begin', n: 1 }, pick: { do: 'pick' } });
     l.send({ type: 'begin', n: 1 }, { type: 'pick' });

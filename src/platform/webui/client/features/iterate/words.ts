@@ -1,4 +1,5 @@
 import type { Outcome, Role } from '../../../../../core/iterate.js';
+import { STOCK } from '../../../../../core/iterate-list.js';
 import type { IterateMark, IteratePanelRow } from '../../../../workbench.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
 import { ageClock } from '../topics/age.js';
@@ -66,8 +67,17 @@ export function iterateNeeds(row: IteratePanelRow): boolean {
 
 /** It only waits for a time that a person can cut short (core/iterate.ts `go`): not for a quota, nor for the person to finish. */
 export function iterateCanGo(row: IteratePanelRow): boolean {
-  return row.status === 'running' && row.wait?.until !== undefined && row.wait.why !== 'quota' && (row.wait.why === 'retry' || row.phase === 'rest');
+  if (row.status !== 'running' || !row.wait) return false;
+  // Not a wait of the loop's own: it has jobs looked for, where there is something to look for or to write out.
+  if (byClock(row)) return row.phase === 'rest' && (row.counts.queued < STOCK || row.counts.rough > 0);
+  return row.wait.until !== undefined && row.wait.why !== 'quota' && (row.wait.why === 'retry' || row.phase === 'rest');
 }
+
+/** It waits for a time that was set: when to look for jobs, its hours, or that of a job. */
+const byClock = ({ wait }: IteratePanelRow): boolean => wait?.why === 'look' || wait?.why === 'hours' || (wait?.why === 'turn' && wait.until !== undefined);
+
+/** What the button for that says. */
+export const iterateGo = (row: IteratePanelRow): string => tr(byClock(row) ? 'iter.when.go' : 'iter.go');
 
 function iterateElapsed(ms: number): string {
   const m = Math.max(0, Math.floor(ms / 60_000));
@@ -114,6 +124,9 @@ const WAITS: Readonly<Partial<Record<NonNullable<IteratePanelRow['wait']>['why']
   none: 'iter.wait.none',
   trouble: 'iter.wait.trouble',
   fruitless: 'iter.wait.fruitless',
+  hours: 'iter.when.hours',
+  look: 'iter.when.look',
+  turn: 'iter.when.job',
 };
 
 export function pauseText(row: IteratePanelRow): string {
@@ -124,6 +137,7 @@ function waitText(row: IteratePanelRow, now: number): string | undefined {
   const { why, role, until } = row.wait ?? {};
   if (why === 'machine') return tr('iter.wait.machine');
   if (why === 'busy') return tr('iter.wait.busy', { who: iterateRole(role) });
+  if (why === 'look' && until === undefined) return tr('iter.when.never');
   const time = until !== undefined && until > now ? ageClock(until, new Date(now)) : undefined;
   if (why === 'entry') return time === undefined ? tr('iter.wait.entry') : tr('iter.wait.entryRest', { time });
   const key = why && time !== undefined ? WAITS[why] : undefined;

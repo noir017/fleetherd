@@ -140,9 +140,11 @@
 .it-field:focus,.it-page:focus{outline:none;border-color:var(--fh-accent)}
 
 /* What comes next: a box to add to it, and rows that go where they are dragged. Without a mouse there are buttons. */
-.it-add{display:flex;align-items:flex-start;gap:8px}
-.it-add .it-field{flex:1;min-width:0;min-height:32px;max-height:12em;padding:5px 9px;resize:none}
-.it-add .fh-btn{flex:none;height:32px}
+.it-add{display:flex;flex-direction:column;gap:8px}
+.it-add-what{display:flex;align-items:flex-start;gap:8px}
+.it-add>[data-it-add-when]{display:flex}
+.it-add-what>.it-field{flex:1;min-width:0;min-height:32px;max-height:12em;padding:5px 9px;resize:none}
+.it-add-what>.fh-btn{flex:none;height:32px}
 .it-list[data-it-sort],.it-candidates .it-list{gap:0;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
 .it-list[data-it-sort]:has(>.it-none){border:0;background:none}
 .it-next{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:2px 8px;padding:7px 8px 8px 12px}
@@ -178,6 +180,33 @@
 .it-fold .ic{width:14px;height:14px;transform:rotate(-90deg);transition:transform .15s}
 .it-fold.is-open .ic{transform:none}
 .it-next-acts .it-shift{display:none}
+
+/* Times: when a job is to be done, what comes again and again, and when jobs are looked for. */
+:is(.it-when-row,.it-again,.it-routine-form,.it-when-hours){display:flex;gap:8px;min-width:0}
+.it-when-row{flex-wrap:wrap;align-items:center}
+:is(.it-again,.it-routine-form,.it-when-hours){flex-direction:column}
+.it-again>.fh-seg{align-self:flex-start;max-width:100%}
+.it-when-row .tp-hint{margin:0}
+.it-editor .it-when-row .skill-field{width:auto;min-height:32px;margin:0;padding:4px 8px;border:1px solid var(--fh-input-line);border-radius:var(--fh-radius-ctrl);background:var(--fh-input);color:var(--fh-fg-hi);font:inherit;font-size:var(--fh-fs-ui);box-sizing:border-box}
+.it-editor .it-when-row .it-when-num{width:84px}
+.it-editor .it-when-row .it-when-cron{flex:1 1 180px;max-width:280px;font-family:var(--fh-font-mono)}
+.it-editor .it-when-row .it-when-unit{min-width:96px}
+.it-routine-form{padding:10px 12px;border:1px solid var(--fh-line);border-radius:var(--fh-radius-card);background:var(--fh-card)}
+.it-refuse .it-routine-form{padding:0;border:0;background:none}
+.it-routine-form .tp-label{margin:2px 0 -4px}
+.it-form [data-it-when]>:is(.it-when-row,.it-again){margin-top:10px}
+[data-it-when]>.it-h{margin-bottom:8px}
+.it-when-hours{margin-top:14px}
+.it-when-hours>.fh-switch{align-self:flex-start}
+.it-days{display:flex;flex-wrap:wrap;gap:4px}
+.it-day{min-width:40px;height:28px;padding:0 8px;border:1px solid var(--fh-input-line);border-radius:14px;background:none;color:var(--fh-fg-dim);font:inherit;font-size:var(--fh-fs-xs);cursor:pointer}
+.it-day:hover{color:var(--fh-fg-hi)}
+.it-day[aria-pressed="true"]{border-color:var(--fh-accent);background:var(--fh-act-hover);color:var(--fh-fg-hi);font-weight:600}
+.it-day:focus-visible{outline:1px solid var(--fh-accent);outline-offset:1px}
+.it-sub{display:flex;align-items:center;gap:8px;margin:4px 0 0;font-size:var(--fh-fs-sm);font-weight:600;color:var(--fh-fg)}
+.it-routine .it-item-name{padding:4px 0;color:var(--fh-fg-hi)}
+.it-routine.is-off :is(.it-item-name,.it-next-sub){opacity:.65}
+.it-routine .is-held-up{color:var(--fh-warn)}
 
 /* Proof: pictures, recordings, text. */
 .it-proof{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -336,8 +365,8 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-over{padding:10px 12px}
   .it-over-acts .fh-btn{height:44px;min-width:72px;border-radius:10px}
   .it-task{min-height:44px;margin:-13px -4px;padding:13px 4px}
-  .it-add .it-field{min-height:44px;padding:10px 12px}
-  .it-add .fh-btn{height:44px;border-radius:10px}
+  .it-add-what>.it-field{min-height:44px;padding:10px 12px}
+  .it-add-what>.fh-btn{height:44px;border-radius:10px}
   .it-next{padding:4px 12px 2px}
   .it-fold{min-height:44px}
   .it-done-head{flex-direction:column;align-items:stretch;gap:8px}
@@ -368,6 +397,14 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-rec-title{flex:1 1 100%;order:3}
   .it-rec-head .it-item-age{margin-left:auto}
   .it-pair{grid-template-columns:minmax(0,1fr)}
+  .it-add>[data-it-add-when]>.fh-seg,.it-again>.fh-seg{flex:1;align-self:stretch}
+  :is(.it-add,.it-again) .fh-seg-item{flex:1;min-width:0;min-height:44px;padding:0 6px}
+  :is(.it-add,.it-again) .fh-seg-label{overflow:hidden;text-overflow:ellipsis}
+  .it-editor .it-when-row .skill-field{min-height:44px;font-size:var(--fh-fs-lg)}
+  .it-editor .it-when-row .it-when-at{flex:1 1 100%}
+  .it-days{flex:1 1 100%;gap:6px}
+  .it-when-hours>.fh-switch,.it-routine-form .it-field{min-height:44px}
+  .it-day{flex:1;min-width:0;height:44px;padding:0;border-radius:10px;font-size:var(--fh-fs-sm)}
   .it-form :is(.skill-field,.launch-choice-change){min-height:44px}
   .it-form .it-rest .fh-fld{padding:0;border:0;background:none}
 }

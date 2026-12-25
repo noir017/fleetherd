@@ -174,6 +174,11 @@ keeps it that narrow:
   is not done (`talkBlocks`): only the blocks it ends with count, nothing but blank lines between and after them, and each has
   to name its command. One further up counts for nothing, whatever other block the reply ends with, and never becomes a part of
   it. What was not taken is said to the person in the topic, never to the agent.
+- When it works is the person's alone, on the page: how jobs are looked for and up to how many (`settings.look`), its hours,
+  the time of a job and its routines (`IteratePanelOp` `when`, `routine`, `routineDrop`). A routine starts agents again
+  and again on what is written in it, so no command, block or tool reaches one, not even for the main agent to add one
+  the person asked for (`refuse.persons`); `iterate jobs` shows them. What the main agent finds by itself beyond the limit is refused as
+  it is handed in (`core/iterate-picking.ts` `beyondRoom`), not only asked of it.
 - The main topic is the person's talk with the main agent. Once the iteration has started the gateway runs no turn in it,
   and only the person clears it, on the page or with `/clear` (`IterateService.clearChat`): not the loop, not the length
   of the talk, no command. Their next words then go to the agent with the list, the direction and what they said lately

@@ -1300,7 +1300,7 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
     default:
       if (ITERATE_PERSONS.test(action)) {
         throw new Error(
-          `there is no \`iterate ${action}\`: only the person can set an iteration up, start it, make it go on, take a job or turn it down, change the settings or the direction, clear a conversation, end or delete it, on its web page. Tell them so`
+          `there is no \`iterate ${action}\`: only the person can set an iteration up, start it, make it go on, take a job or turn it down, set a time or a routine, change the settings or the direction, clear a conversation, end or delete it, on its web page. Tell them so`
         );
       }
       throw new Error(
@@ -1311,7 +1311,7 @@ function buildIterate(p: string[], opts: Record<string, unknown>): IpcAction {
 }
 
 /** What an agent may take for a command, and only the person can do (security invariant 6). As core/iterate-hand-in.ts has them, which no import reaches from here. */
-const ITERATE_PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction)$/;
+const ITERATE_PERSONS = /^(?:start|restart|resume|continue|unpause|go|accept|take|merge|refuse|reject|settings?|set|edit|rules|delete|remove|rm|end|stop|skip|clear|create|new|direction|routines?|when|at|time|hours|look|schedule|cron)$/;
 
 /** What an agent of an iteration hands in, or undefined for another action. */
 function buildHandIn(action: string, args: string[]): IpcAction | undefined {
