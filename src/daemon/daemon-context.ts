@@ -24,6 +24,8 @@ export interface AskButtonsOptions {
   acceptsText?: boolean;
   multi?: boolean;
   timeoutNote?: string;
+  /** Said when half of the wait is over, in place of the words for a question. */
+  reminderNote?: string;
   signal?: AbortSignal;
   kind?: MessageKind;
   /** The question as data (SendOptions.ask), kept in step with the message until it is settled. */

@@ -49,11 +49,14 @@ afterEach(() => {
 });
 
 /** Run one turn that asks `questions`: what reached onElicit, and what went back to the agent. */
-async function ask(questions: unknown[], answer: ElicitAnswer): Promise<{ asked: AgentElicitation[]; answered: unknown }> {
+const ask = (questions: unknown[], answer: ElicitAnswer): ReturnType<typeof askForm> =>
+  askForm(askUserQuestionsToCreateRequest(questions, 's1', 'toolu_1', true), answer);
+
+async function askForm(request: unknown, answer: ElicitAnswer): Promise<{ asked: AgentElicitation[]; answered: unknown }> {
   const dir = makeTempDir('aa-acp-elicit-');
   const [script, form, log] = [join(dir, 'fake.cjs'), join(dir, 'form.json'), join(dir, 'answer.json')];
   writeFileSync(script, FAKE_AGENT);
-  writeFileSync(form, JSON.stringify(askUserQuestionsToCreateRequest(questions, 's1', 'toolu_1', true)));
+  writeFileSync(form, JSON.stringify(request));
   const cfg = parseConfig({
     platforms: { discord: { type: 'discord', token: 't' } },
     agents: [{ id: 'fake', harness: 'custom', command: process.execPath, args: [script, form, log], cwd: dir }],
@@ -129,6 +132,37 @@ describe('the ACP runtime putting elicitation/create to the person', () => {
   it('sends a tapped, a ticked and a typed answer back as they were given', async () => {
     const content = { question_0: 'Token', question_1: ['Audit log', 'Rate limit'], question_1_custom: 'and a captcha' };
     const { answered } = await ask([LOGIN, EXTRAS], { action: 'accept', content });
+    expect(answered).toEqual({ action: 'accept', content });
+  });
+
+  it('puts a form to fill in to the person whole, whatever format a field names, and sends each value back in its type', async () => {
+    const request = {
+      mode: 'form',
+      sessionId: 's1',
+      message: 'Sign in to example.com',
+      requestedSchema: {
+        type: 'object',
+        properties: {
+          user: { type: 'string', title: 'User name' },
+          secret: { type: 'string', title: 'Password', format: 'password' },
+          port: { type: 'integer' },
+          save: { type: 'boolean', default: true },
+          region: { type: 'string', enum: ['eu', 'ap'] },
+        },
+        required: ['user', 'secret'],
+      },
+    };
+    const content = { user: 'demo', secret: 'open sesame', port: 443, save: false, region: 'ap' };
+    const { asked, answered } = await askForm(request, { action: 'accept', content });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.questions).toEqual([]);
+    expect(asked[0]!.fields!.map((f) => [f.key, f.kind, f.required])).toEqual([
+      ['user', 'text', true],
+      ['secret', 'text', true],
+      ['port', 'number', false],
+      ['save', 'boolean', false],
+      ['region', 'choice', false],
+    ]);
     expect(answered).toEqual({ action: 'accept', content });
   });
 });
