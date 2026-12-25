@@ -9,7 +9,7 @@ import { tIterate, type IterateMessageKey } from '../core/i18n/iterate.js';
 import type { RemoteHost } from '../remote/host.js';
 import { COPY_MS, CopyError, FETCH, GIT_LOCATION, GitError, gitIn, inTurn, IterateRepo, lines, NET_MS, scrub, type GitOpts, type Out } from './iterate-repo.js';
 import { findStrays } from './iterate-strays.js';
-import { COPY_DEPS, copyDir, COPY_DIRS, DELETE, DROP, EMPTY, INSTALLED, LEAVE, STILL, type CopyName } from './iterate-tree.js';
+import { begins, COPY_DEPS, copyDir, COPY_DIRS, DELETE, DROP, EMPTY, INSTALLED, LEAVE, STILL, type CopyName } from './iterate-tree.js';
 import { commandEnv, endUnfinished, runBashCommand, runRemoteBashCommand, unfinishedOver, type BashRunResult } from './shell-run.js';
 import { snapshotDirOf } from './turn-changes.js';
 import type { Workspace, WorkspaceWriteExpect } from './workspace.js';
@@ -367,7 +367,7 @@ export class IterateCopies {
       }
     }
     const what = `what was installed in ${this.file(name)} could not be told from the commit`;
-    await this.repo.shared(() => this.repo.sh(INSTALLED, [name], { what, timeoutMs: COPY_MS, copy: name }));
+    await this.repo.shared(() => this.repo.sh(INSTALLED, [name, begins(name) ? '1' : '0'], { what, timeoutMs: COPY_MS, copy: name }));
     if (name === 'main') this.shown = shownAs(at, setup);
     return undefined;
   }

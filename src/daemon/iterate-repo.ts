@@ -4,7 +4,7 @@ import type { IterateProject } from '../core/iterate.js';
 import type { Locale } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
 import {
-  AROUND, CLEAR, CLONES, COPY_DIRS, FINISH, FIT, FOLLOW, GUARD, HOLD, LEFT_OVER, MADE, MAIN, MOVE, NOTE, NOT_OWN, OLD_ONES, ONE_BY_ONE, SALVAGE, SETTLE, SOUND, SWAP, TAKE,
+  AROUND, begins, CLEAR, CLONES, COPY_DIRS, FINISH, FIT, FOLLOW, GUARD, HOLD, LEFT_OVER, MADE, MAIN, MOVE, NOTE, NOT_OWN, OLD_ONES, ONE_BY_ONE, SALVAGE, SETTLE, SOUND, SWAP, TAKE,
 } from './iterate-tree.js';
 import type { Workspace } from './workspace.js';
 
@@ -360,7 +360,7 @@ export class IterateRepo {
   /** What an agent left in the way of the next use of this copy, in what it shares. */
   settle(copy: string): Promise<void> {
     const what = `${this.file(REPO)} could not be cleared of what was left half done`;
-    const [alone, fresh] = [!this.o.atWork?.(), /^(?:work|check)/.test(copy)].map((yes) => (yes ? '1' : '0')) as [string, string];
+    const [alone, fresh] = [!this.o.atWork?.(), begins(copy)].map((yes) => (yes ? '1' : '0')) as [string, string];
     return this.alone(async () => void (await this.sh(SETTLE, [this.o.home, copy, alone, fresh], { what, timeoutMs: COPY_MS, copy: '' })));
   }
 
