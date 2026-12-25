@@ -379,7 +379,7 @@ export class TopicEditorPanel implements TopicEditorHandle {
   }
 
   focus(): void {
-    if (this._disposed) return;
+    if (this._disposed || this._transcript?.forms?.holdsFocus()) return;
     focusSafely(this.els.input);
   }
 
@@ -541,7 +541,8 @@ export class TopicEditorPanel implements TopicEditorHandle {
         const target = ev.target;
         if (!(target instanceof Element)) return;
         const msgEl = target.closest<HTMLElement>('[data-k]');
-        if (!msgEl) return;
+        // A field's own menu is the one with Paste.
+        if (!msgEl || target.closest('input, textarea')) return;
         // A long press belongs to the platform's own text selection; the selection bar and the
         // tap-revealed action bar carry the menu on touch. One on a link is _wireLinkMenus'.
         if (this._isTouchContextMenu(ev)) return;

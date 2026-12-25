@@ -3,6 +3,7 @@ import { linkBareUrls } from '../../../../../bare-url.js';
 import { workdirPickerHtml } from '../../../components/workdirpicker/index.js';
 import { t as tr, type MessageKey } from '../../../i18n/index.js';
 import { text } from '../../../services/api.js';
+import { askFormHtml, settledFormHtml } from './ask-form-markup.js';
 import { btwAsked } from './btw.js';
 import { messageActionsMarkup, polishLabel } from './message-actions.js';
 import { turnAwayText, type TurnDiffOutcome } from './turn-diff.js';
@@ -379,6 +380,7 @@ function askSettledOptions(ask: AskCard, face: AskFace, icons: TranscriptIcons):
 function askNotes(ask: AskCard, face: AskFace): string[] {
   if (face === 'open') {
     const notes: string[] = [];
+    if (ask.problem) notes.push(`<span class="ask-bad" role="alert">${text(ask.problem)}</span>`);
     if (ask.emptyDone) notes.push(`<span class="ask-warn">${text(tr('msg.askPickFirst'))}</span>`);
     else if (ask.multi) notes.push(text(tr('msg.askPickMany')));
     if (ask.acceptsText) notes.push(text(tr('msg.askOrType')));
@@ -403,24 +405,36 @@ function askFoot(m: TranscriptMessage, ask: AskCard, face: AskFace): string {
   return `<div class="ask-f"><span class="ask-n">${notes.join('<span class="ask-sep"> · </span>')}</span>${done}</div>`;
 }
 
+const ASK_KIND: Readonly<Record<AskCard['variant'], { readonly icon: string; readonly title: MessageKey }>> = {
+  question: { icon: 'question', title: 'msg.askQuestion' },
+  permission: { icon: 'shield', title: 'msg.askPermission' },
+  form: { icon: 'pencil', title: 'msg.askForm' },
+};
+
+/** What the person answers with, or what is left of it once the card is settled. */
+function askBody(m: TranscriptMessage, ask: AskCard, face: AskFace, icons: TranscriptIcons): string | null {
+  if (ask.variant === 'form') return face === 'open' ? askFormHtml(m, ask) : settledFormHtml(ask, face === 'answered');
+  return face === 'open' ? askLiveOptions(m, ask, icons) : askSettledOptions(ask, face, icons);
+}
+
 /**
- * A question or permission request drawn from its data (protocol.ts WebMessage.ask) around the
+ * A question, permission request or form drawn from its data (protocol.ts WebMessage.ask) around the
  * question the server rendered. Null when the posted buttons do not line up with its options, and
  * the message is drawn as a plain menu rather than as a card that could send the wrong answer.
  */
 export function askCard(m: TranscriptMessage, ask: AskCard, live: boolean, icons: TranscriptIcons): string | null {
   const face: AskFace = ask.state === 'open' && !live ? 'stale' : ask.state;
-  const options = face === 'open' ? askLiveOptions(m, ask, icons) : askSettledOptions(ask, face, icons);
-  if (options === null) return null;
-  const perm = ask.variant === 'permission';
+  const body = askBody(m, ask, face, icons);
+  if (body === null) return null;
+  const kind = ASK_KIND[ask.variant];
   const head =
-    `<div class="ask-h"><span class="ask-ic">${icons.icon[perm ? 'shield' : 'question'] ?? ''}</span>` +
-    `<span class="ask-t">${text(tr(perm ? 'msg.askPermission' : 'msg.askQuestion'))}</span>` +
+    `<div class="ask-h"><span class="ask-ic">${icons.icon[kind.icon] ?? ''}</span>` +
+    `<span class="ask-t">${text(tr(kind.title))}</span>` +
     (ask.step ? `<span class="ask-step">${ask.step.n}/${ask.step.of}</span>` : '') +
     `<span class="ask-st">${text(tr(ASK_STATE[face]))}</span></div>`;
   return (
-    `<div class="ask${perm ? ' perm' : ''}" data-st="${face}">${head}` +
-    `<div class="b ask-q">${m.html}</div>${options}${askFoot(m, ask, face)}</div>`
+    `<div class="ask${ask.variant === 'permission' ? ' perm' : ''}" data-st="${face}">${head}` +
+    `<div class="b ask-q">${m.html}</div>${body}${askFoot(m, ask, face)}</div>`
   );
 }
 

@@ -108,6 +108,8 @@ const CAPABILITIES: PlatformAdapter['capabilities'] = {
   handoffAction: true,
   /** A scheduled task's card is drawn as a card (web-markdown.ts renderWebScheduleCard), not as its text. */
   scheduleCard: true,
+  /** Drawn as one card and sent back whole (client/features/topic/transcript/ask-form.ts). */
+  forms: true,
   /**
    * The most core allows, and twice what the chat platforms declare. It was their 12, so that
    * which client someone read from did not change how many models `/model` offered — until the

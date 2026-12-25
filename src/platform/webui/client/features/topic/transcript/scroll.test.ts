@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createScrollManager } from './scroll.js';
 
 function makeRect(top: number, height: number): DOMRect {
@@ -55,6 +55,23 @@ describe('createScrollManager', () => {
     log.append(m1, divider, m2);
     const scroll = createScrollManager(log);
     expect(scroll.firstVisible()).toBe(m2);
+  });
+
+  it('follows the newest line, but not away from a form field being typed in', () => {
+    const log = setupLog(1000, 400, 600);
+    log.innerHTML = '<form class="ask-form"><input></form><input id="other">';
+    document.body.append(log);
+    const field = log.querySelector('input')!;
+    const shown = (field.scrollIntoView = vi.fn());
+    const scroll = createScrollManager(log);
+    field.focus();
+    scroll.toBottom();
+    expect(log.scrollTop).toBe(600);
+    expect(shown).toHaveBeenCalledWith({ block: 'nearest' });
+    log.querySelector<HTMLInputElement>('#other')!.focus();
+    scroll.toBottom();
+    expect(log.scrollTop).toBe(1000);
+    log.remove();
   });
 
   it('saves and restores reading position across topic switches', () => {

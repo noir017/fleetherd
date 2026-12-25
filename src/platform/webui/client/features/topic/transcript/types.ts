@@ -1,4 +1,4 @@
-import type { SubagentEnd } from '../../../../../../types.js';
+import type { ElicitField, FormValues, SubagentEnd } from '../../../../../../types.js';
 import type { LaunchGroup, OfflineMachine } from '../../../components/agentpicker/types.js';
 import type { WorkdirScreen } from '../../../components/workdirpicker/types.js';
 
@@ -11,7 +11,7 @@ export interface ButtonSpec {
 
 /** protocol.ts WebMessage.ask — mirrors src/types.ts AskCard. */
 export interface AskCard {
-  readonly variant: 'question' | 'permission';
+  readonly variant: 'question' | 'permission' | 'form';
   readonly prompt: string;
   readonly detail?: string;
   readonly step?: { readonly n: number; readonly of: number };
@@ -24,6 +24,9 @@ export interface AskCard {
   readonly typed?: string;
   readonly reason?: string;
   readonly emptyDone?: boolean;
+  readonly fields?: readonly ElicitField[];
+  readonly submitted?: FormValues;
+  readonly problem?: string;
 }
 
 export interface AskCardOption {
