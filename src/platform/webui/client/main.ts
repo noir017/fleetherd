@@ -724,7 +724,6 @@ function enterFollowed(rt: AppRuntime, session: TopicEditorSession, id: string):
   const editor = session.editor;
   editor?.status?.setStatus(state.topicStatus.get(id));
   editor?.status?.setPending(state.topicPending.get(id) || []);
-  if (editor) editor.els.typingEl.hidden = !topicById(state, id)?.running;
   finishSessionResume(rt, session);
   scheduleStreamPlan(rt);
   return true;
@@ -2959,7 +2958,6 @@ function handleTypingEvent(rt: AppRuntime, on: boolean, evTopic?: string): void 
   rt.events.emit('topic.list', { topics: toTopicInfos(rt.state.topics) });
   for (const session of sessionsForTopic(rt.state, targetTopic)) {
     const editor = session.editor;
-    if (editor) editor.els.typingEl.hidden = !on;
     if (!on) editor?.transcript?.codeBlocks.sweep();
     editor?.refreshHeader();
     syncSessionStopButton(rt, session);
