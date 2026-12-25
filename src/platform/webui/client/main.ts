@@ -36,7 +36,7 @@ import type { FilesPanelBookmark } from '../../workbench.js';
 import { LOCAL_HOST } from './features/files/helpers.js';
 import type { FilesPluginDeps, TopicAgentPlace } from './features/files/types.js';
 import { xhrUpload } from './features/files/upload.js';
-import { isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
+import { isBeforeLoaded, isRowCurrent, planStreamTopics, withinBacklog, type TopicSnapshotPayload } from './features/topics/index.js';
 import type { HistoryReadResponse } from './features/history/helpers.js';
 import { countWaiting, subtreeOf, waitingTopics, withoutOver } from './features/topics/tree.js';
 import type { DraftTopic, ListView } from './features/topics/types.js';
@@ -144,6 +144,8 @@ interface TopicEditorSession {
   hasMore: boolean;
   oldestSeq: number;
   loadingOlder: boolean;
+  /** Changes to messages not loaded yet that came while an older page was on its way: it may predate them. */
+  olderChanges: WebMessage[] | null;
   olderError: boolean;
   autoFillPages: number;
   resumeHealAttempted: boolean;
@@ -284,6 +286,7 @@ function createSession(): TopicEditorSession {
     hasMore: false,
     oldestSeq: 0,
     loadingOlder: false,
+    olderChanges: null,
     olderError: false,
     autoFillPages: 0,
     resumeHealAttempted: false,
@@ -538,6 +541,7 @@ function resetSessionView(session: TopicEditorSession, id: string): void {
   session.hasMore = false;
   session.oldestSeq = 0;
   session.loadingOlder = false;
+  session.olderChanges = null;
   session.olderError = false;
   session.autoFillPages = 0;
   session.resumeHealAttempted = false;
@@ -597,6 +601,21 @@ interface OlderMessagesPage {
   readonly totalCount: number;
 }
 
+function placeOlderPage(
+  session: TopicEditorSession,
+  page: OlderMessagesPage,
+  changes: readonly WebMessage[],
+  epoch: number,
+): void {
+  const transcript = session.editor?.transcript;
+  session.loadingOlder = false;
+  session.hasMore = Boolean(page.hasMore);
+  session.oldestSeq = page.oldestSeq ?? 0;
+  transcript?.prependOlder(page.messages as unknown as readonly TranscriptMessage[]);
+  for (const msg of changes) if (session.data[messageKey(msg, epoch)]) transcript?.upsert(msg);
+  syncOlderIndicator(session);
+}
+
 async function loadOlderPage(
   rt: AppRuntime,
   session: TopicEditorSession,
@@ -608,6 +627,8 @@ async function loadOlderPage(
   const before = session.oldestSeq;
   const limit = opts?.limit ?? 50;
   session.loadingOlder = true;
+  const changes: WebMessage[] = [];
+  session.olderChanges = changes;
   session.olderError = false;
   syncOlderIndicator(session);
   try {
@@ -618,11 +639,7 @@ async function loadOlderPage(
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const page = (await res.json()) as OlderMessagesPage;
     if (token !== session.enterToken || topicId !== session.topicId) return false;
-    session.loadingOlder = false;
-    session.hasMore = Boolean(page.hasMore);
-    session.oldestSeq = page.oldestSeq ?? 0;
-    session.editor?.transcript?.prependOlder(page.messages as unknown as readonly TranscriptMessage[]);
-    syncOlderIndicator(session);
+    placeOlderPage(session, page, changes, rt.state.epoch);
     rt.cacheService.scheduleSave(topicId);
     return true;
   } catch {
@@ -631,6 +648,8 @@ async function loadOlderPage(
     session.olderError = true;
     syncOlderIndicator(session);
     return false;
+  } finally {
+    if (session.olderChanges === changes) session.olderChanges = null;
   }
 }
 
@@ -2765,7 +2784,7 @@ function applySyncToSession(
   if (composer) composer.showUnsent(session.topicId);
   const partial = Boolean(ev.hasMore) && overlaps;
   const dropDisconnected = Boolean(ev.hasMore) && !overlaps;
-  if (transcript) transcript.reconcile(ev.messages, { partial, dropDisconnected });
+  if (transcript) transcript.reconcile(ev.messages, { partial, dropDisconnected, rewindAbove: ev.rewindAbove === true });
   syncComposerAfterReconcile(composer, ev);
   if (transcript) {
     syncOlderIndicator(session);
@@ -2815,18 +2834,34 @@ function eventTargetTopic(state: AppState, evTopic?: string): string {
   return evTopic || mainSession(state)?.topicId || state.topic;
 }
 
-function handleMessageEvent(rt: AppRuntime, msg: WebMessage, evTopic?: string): void {
-  const { state } = rt;
-  const targetTopic = eventTargetTopic(state, evTopic);
-  const targets = sessionsForTopic(state, targetTopic);
-  if (targets.length > 0 && state.settingsBridge?.handleMessage(msg)) return;
-  for (const session of targets) {
-    const editor = session.editor;
-    editor?.composer?.claim(msg);
-    editor?.transcript?.upsert(msg);
-    editor?.transcript?.btw.onArrived(msg);
-    editor?.status?.onMessageArrived();
+/** A message's key, as the transcript keys it (`keyOf`): its run, then its id. */
+function messageKey(m: { readonly id?: unknown; readonly g?: unknown }, epoch: number): string {
+  return `${typeof m.g === 'number' && m.g ? m.g : epoch}:${String(m.id)}`;
+}
+
+/** Put a message on a pane; false for a change to one the pane has not loaded, which is left to paging. */
+function takeMessage(session: TopicEditorSession, ev: Extract<WebEvent, { t: 'msg' }>, epoch: number): boolean {
+  const { msg, seq } = ev;
+  if (!session.data[messageKey(msg, epoch)] && isBeforeLoaded(seq, session.oldestSeq)) {
+    session.olderChanges?.push(msg);
+    return false;
   }
+  const editor = session.editor;
+  editor?.composer?.claim(msg);
+  editor?.transcript?.upsert(msg);
+  editor?.transcript?.btw.onArrived(msg);
+  editor?.status?.onMessageArrived();
+  return true;
+}
+
+function handleMessageEvent(rt: AppRuntime, ev: Extract<WebEvent, { t: 'msg' }>): void {
+  const { state } = rt;
+  const { msg } = ev;
+  const targetTopic = eventTargetTopic(state, ev.topic);
+  const all = sessionsForTopic(state, targetTopic);
+  if (all.length > 0 && state.settingsBridge?.handleMessage(msg)) return;
+  const taken = all.filter((s) => takeMessage(s, ev, state.epoch));
+  if (all.length > 0 && taken.length === 0) return;
   rt.cacheService.scheduleSave(targetTopic);
   if (countsAsNews(msg)) {
     if (visibleTopicIds(rt).includes(targetTopic)) rt.readsService.increment(targetTopic);
@@ -3094,10 +3129,7 @@ function handleStreamEvent(rt: AppRuntime, raw: StreamEventPayload): void {
   }
   const handlers: Record<WebEvent['t'], () => void> = {
     sync: () => handleSyncEvent(rt, ev as Extract<WebEvent, { t: 'sync' }>),
-    msg: () => {
-      const e = ev as Extract<WebEvent, { t: 'msg' }>;
-      handleMessageEvent(rt, e.msg, e.topic);
-    },
+    msg: () => handleMessageEvent(rt, ev as Extract<WebEvent, { t: 'msg' }>),
     del: () => {
       const e = ev as Extract<WebEvent, { t: 'del' }>;
       const targetTopic = eventTargetTopic(state, e.topic);
@@ -3156,14 +3188,20 @@ function cachedKey(m: CacheMessage, epoch: number): string {
   return `${m._g || epoch}:${String(m.id)}`;
 }
 
-function upsertCached(msgs: readonly CacheMessage[], msg: WebMessage, epoch: number): CacheMessage[] {
+function upsertCached(
+  msgs: readonly CacheMessage[],
+  ev: Extract<WebEvent, { t: 'msg' }>,
+  epoch: number,
+  oldestSeq: number | undefined,
+): CacheMessage[] {
+  const { msg } = ev;
   const g = typeof msg.g === 'number' && msg.g ? msg.g : epoch;
-  const key = `${g}:${msg.id}`;
+  const key = messageKey(msg, epoch);
   const at = msgs.findIndex((m) => cachedKey(m, epoch) === key);
   // The /setting page is never a transcript row (`snapshotMsgs`): one that became it leaves the copy.
   if (msg.settings || msg.wasSettings) return at < 0 ? [...msgs] : msgs.filter((_, i) => i !== at);
   const next = { ...(msg as unknown as CacheMessage), _g: g };
-  if (at < 0) return [...msgs, next];
+  if (at < 0) return isBeforeLoaded(ev.seq, oldestSeq) ? [...msgs] : [...msgs, next];
   const out = [...msgs];
   out[at] = next;
   return out;
@@ -3206,7 +3244,7 @@ function followStep(rt: AppRuntime, topic: string, c: CacheCopy): 'next' | 'seen
 function followEdit(
   rt: AppRuntime,
   topic: string,
-  change: (msgs: readonly CacheMessage[], epoch: number) => readonly CacheMessage[],
+  change: (msgs: readonly CacheMessage[], epoch: number, oldestSeq: number | undefined) => readonly CacheMessage[],
 ): void {
   const c = liveCopyOf(rt, topic);
   if (!c) {
@@ -3220,7 +3258,7 @@ function followEdit(
     if (rt.state.streamSet.includes(topic)) rt.streamClient.retarget(true);
     return;
   }
-  const msgs = change(c.msgs, c.epoch);
+  const msgs = change(c.msgs, c.epoch, c.oldestSeq);
   rt.cacheService.hold(topic, msgs, {
     epoch: c.epoch,
     last: rt.streamClient.getLastEventId(topic),
@@ -3271,7 +3309,7 @@ function handlePanelessEvent(rt: AppRuntime, ev: WebEvent, topic: string): boole
       followSync(rt, ev, topic);
       return true;
     case 'msg':
-      followEdit(rt, topic, (msgs, epoch) => upsertCached(msgs, ev.msg, epoch));
+      followEdit(rt, topic, (msgs, epoch, oldestSeq) => upsertCached(msgs, ev, epoch, oldestSeq));
       return true;
     case 'del':
       followEdit(rt, topic, (msgs, epoch) => msgs.filter((m) => cachedKey(m, epoch) !== `${epoch}:${ev.id}`));
