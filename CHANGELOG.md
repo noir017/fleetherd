@@ -15,6 +15,40 @@ All notable changes to this project are documented here. The format is based on
   no question put to you and changes no direction. Starting, taking a job, the settings and the direction are still yours
   alone, the agents doing and checking a job still hear nobody, and callers of the MCP entrance cannot do it.
 
+### Changed
+
+- **The topic list keeps idle and stopped topics apart, each by when it was last active.** Idle (the agent process is
+  up) stands above Iterations and Stopped (no agent process) is at the bottom; both go by the time on the row, so a
+  topic whose long turn has just ended is on top. Starred topics no longer have a heading of their own: they come
+  first in every section, and those whose agent is not running are in the list too. The state filter "No agent" is now
+  called "Stopped".
+
+### Fixed
+
+- **Saving a skill's reference, template or script on the web UI's skills page no longer overwrites a change made
+  elsewhere.** The page promised to refuse such a save, but only `SKILL.md` was checked; for any other file, what an
+  agent or the automatic review had written since you opened it was silently replaced. The save is now refused, your
+  text stays in the editor, and Discard shows what the file holds now. **New file** is refused at a path that already
+  has a file. `fleetherd skills write-file` works as before.
+- **When a save on the skills page is refused, the reason is on the screen.** It was shown at the top of the page, out
+  of sight of anyone typing in the editor further down, so the save seemed to do nothing. It is now right under the
+  bar with **Save**, however far down you have scrolled, and the line you are typing stays where it is.
+- **A command that was running on the gateway's own machine when the gateway was killed or crashed no longer
+  vanishes.** The next gateway records the run as interrupted, with when it started, why, and the output it had logged
+  by then, says so in the topic its result would have gone to, and wakes the agent waiting for it (`schedule
+  background`, `--wake`) once. The command is not run again, and a recurring task goes on at its next time. If the
+  command had already ended and only its agent was still at work on the result, the run is recorded the way it ended.
+- **The web UI's skills page and task form say what you are about to lose.** Going to another file over unsaved text,
+  removing a file or restoring an older version on the skills page asked with a button that only said **Done**, and
+  cancelling a half-filled task form asked under the title "Cancel", also with **Done**. The buttons now read
+  **Discard changes**, **Remove file**, **Restore files** and **Discard new task**.
+- **A question you answered still shows what was asked and what you chose after the gateway restarts.** Every restart,
+  an update included, turned the web UI's question, permission and form cards into one line of text. They now come
+  back as they were; one nobody had answered by then reads Unanswered and has nothing to tap.
+- **The gateway keeps running when whatever reads its output goes away.** After `fleetherd start | head`, a closed
+  terminal or a dead log collector, it used to spin on one core and overwrite all of its log files with the same
+  error. It now says once in `logs/daemon.log` that the output is gone, and goes on logging there.
+
 ## [3.119.2] - 2026-12-25
 
 ### Fixed
