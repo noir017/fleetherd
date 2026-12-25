@@ -66,7 +66,7 @@ describe('several jobs in one picking', () => {
     expect(w.renewed.filter((r) => r.title === 'Picking, round 1')).toHaveLength(1);
   }, LONG);
 
-  it('go on beside the job under way: that is done and checked, and goes in once nobody reads the copy any more', async () => {
+  it('go on beside the job under way: that is done, checked and goes in while others are still picked', async () => {
     const w = await World.started(DOCS);
     const held = gate();
     w.acts.pick = async (_t, n) => {
@@ -75,11 +75,16 @@ describe('several jobs in one picking', () => {
       await held.wait;
       await w.handIn('pick', ['next'], job(THREE[1]!));
     };
-    await w.until(() => w.it.lines[0]?.phase === 'merge', 'the first one checked');
+    const read = (): string => git(w.copy('main'), 'rev-parse', 'HEAD');
+    await w.until(() => w.to('pick').length === 1, 'whoever picks at work');
+    const from = read();
+    await w.until(() => w.landed(1), 'the first one in');
     expect([w.to('worker').length, w.to('reviewer').length, w.it.pick?.jobs]).toEqual([1, 1, [1]]);
-    expect(w.panel.list().rows[0]).toMatchObject({ phase: 'merge', wait: { why: 'busy', role: 'main' }, pick: { topic: thread(w.key('pick')) }, lines: [{ n: 1 }] });
+    expect(w.running.has(w.key('pick'))).toBe(true);
     await w.pass(60_000);
-    expect(w.landed(1)).toBe(false);
+    // What they are reading does not change under them.
+    expect(read()).toBe(from);
+    expect(fs.readFileSync(path.join(w.copy('main'), 'README.md'), 'utf8')).toBe('app\n');
     held.open();
     await w.until(() => w.landed(2), 'both in');
     expect(w.to('pick').filter((s) => s.header.includes('round 1'))).toHaveLength(1);

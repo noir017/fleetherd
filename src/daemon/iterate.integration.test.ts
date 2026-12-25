@@ -46,7 +46,8 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
     return git(dir, 'rev-parse', 'HEAD');
   }
 
-  function project(): { home: string; dir: string; bare: string; copies: (host: RemoteHost) => IterateCopies } {
+  function project(): { home: string; dir: string; bare: string; jobs: Array<{ n: number; commit?: string }>; copies: (host: RemoteHost) => IterateCopies } {
+    const jobs: Array<{ n: number; commit?: string }> = [];
     const home = local.newHome();
     const [dir, bare] = [path.join(home, 'app'), path.join(home, 'remote.git')];
     fs.mkdirSync(dir);
@@ -59,6 +60,7 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
       home,
       dir,
       bare,
+      jobs,
       copies: (host) =>
         new IterateCopies({
           id: 'abc123',
@@ -67,6 +69,7 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
           home: path.join(home, '.fleetherd/iterate/abc123'),
           run: commandRunner(host, path.join(home, 'logs')),
           locale: () => 'en',
+          jobs: () => jobs,
         }),
     };
   }
@@ -98,6 +101,21 @@ describe.skipIf(!hasGo)('an iteration on a host', () => {
     expect(git(p.dir, 'status', '--porcelain')).toBe('M README.md');
     await c.remove();
     expect(fs.existsSync(path.join(p.home, '.fleetherd/iterate/abc123'))).toBe(false);
+  }, 60_000);
+
+  it('still has what waits for the person when all of its directory there is gone', async () => {
+    const p = project();
+    const c = p.copies(connect(p.home));
+    const item = await job(c);
+    p.jobs.push({ n: 1, commit: item.commit });
+    const o = { checks: ['test -f b.txt'], onHand: true, wanted: () => true, sync: async () => (await c.sync(item.base, [item.commit!])).sha, signal: never };
+    expect(await c.merge(item, { ...o, lands: () => false })).toEqual({ kind: 'ready' });
+    expect(git(p.dir, 'rev-parse', 'refs/iterate/abc123/job/1')).toBe(item.commit);
+    fs.rmSync(path.join(p.home, '.fleetherd/iterate/abc123'), { recursive: true });
+    expect(await c.merge(item, { ...o, onHand: false, lands: () => true })).toMatchObject({ kind: 'landed' });
+    p.jobs.length = 0;
+    await c.keepResults();
+    expect(git(p.dir, 'for-each-ref', 'refs/iterate/abc123/job')).toBe('');
   }, 60_000);
 
   it('writes the status page there over the version it read, and over no other', async () => {

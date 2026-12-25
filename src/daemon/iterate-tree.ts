@@ -1,37 +1,107 @@
 /**
- * The scripts that put one of an iteration's copies (iterate-git.ts) back to a commit and nothing else,
- * on whichever machine the copy is.
+ * The names of an iteration's copies, and the scripts that keep them (iterate-repo.ts), on whichever machine they are.
+ *
+ * `HOME/repo.git` is the repository, `HOME/<copy>` a working tree of it, and `repo.git/worktrees/fleetherd-<copy>`
+ * what git keeps of that one: called so that no tree an agent adds, which git names after its directory, is taken for it.
+ * `repo.git/fleetherd` is the same repository as the gateway goes by it, with a configuration that no agent's `git config`
+ * writes to. A copy that has a repository of its own in it is one of 3.117.0 or before.
  */
 
-/** The exit code of GUARD for what is no copy. */
+export type CopyName = 'main' | 'merge' | 'work' | 'check';
+
+/** The directory of a copy, beside the repository. Each line of jobs has a `work` and a `check`, the first by the plain name. */
+export const copyDir = (name: CopyName, line = 1): string => (line > 1 && (name === 'work' || name === 'check') ? `${name}-${line}` : name);
+/** The highest number a line of jobs has. */
+export const LINES = 3;
+/** All there can be. */
+export const COPY_DIRS: readonly string[] = [
+  ...new Set((['main', 'merge', 'work', 'check'] as const).flatMap((name) => Array.from({ length: LINES }, (_, i) => copyDir(name, i + 1)))),
+];
+
+/** The exit code of GUARD for what is none of an iteration's own. */
 export const NOT_OWN = 97;
 
+/** What `repo.git/fleetherd` has of the repository beside it; all else in there is the gateway's alone. */
+const SHARED = 'refs objects logs worktrees info packed-refs shallow';
+
 /**
- * `own COPY`: whether it, its .git and all that is written to in there are its own. An agent can have made any
- * of these a link to the person's repository. Links in `hooks` are only read, and many a project's setup makes them.
+ * Whether what git writes to is an iteration's own. An agent can have made any of it a link to the person's
+ * repository, and `commondir`, a `.git` file or `alternates` lead there without one. Links in `hooks` are only
+ * read, and many a project's setup makes them. Alternates are there where the person's repository has some.
+ * What git keeps of a copy is looked at with that copy alone: the others, and all that is committed, are not lost with it.
  */
 const OWN = `
-own() {
-  for d in "$1" "$1/.git"; do
-    [ -d "$d" ] && [ ! -L "$d" ] || { echo "$d is no directory of its own" >&2; return 1; }
-  done
-  [ ! -e "$1/.git/commondir" ] || { echo "$1/.git leads on to another repository" >&2; return 1; }
-  links=$(find "$1/.git" \\( -path '*/.git/hooks' -o -path '*/.git/modules/*/hooks' -o -path '*/.git/objects/??' \\) -prune -o -type l -print 2>/dev/null) || [ $? -eq 1 ] || exit 126
-  [ -z "$links" ] || { echo "links lead out of it: $links" >&2; return 1; }
+no() { printf '%s\\n' "$*" >&2; return 1; }
+unlinked() {
+  links=$(find "$1" \\( -path "$1/hooks" -o -path '*/modules/*/hooks' -o -path "$1/objects/??" -o -path "$1/fleetherd" -o -path "$1/worktrees/fleetherd-*" \\) -prune -o -type l -print 2>/dev/null) || [ $? -eq 1 ] || exit 126
+  [ -z "$links" ] || no "links lead out of it: $links"
+}
+dir_of_its_own() { [ -d "$1" ] && [ ! -L "$1" ] || no "$1 is no directory of its own"; }
+place_of_its_own() { dir_of_its_own "$1" && unlinked "$1"; }
+own_clone() {
+  dir_of_its_own "$1" && dir_of_its_own "$1/.git" || return 1
+  [ ! -e "$1/.git/commondir" ] || no "$1/.git leads on to another repository" || return 1
+  unlinked "$1/.git" || return 1
+  [ -f "$1/.git/fleetherd-copy" ] || no "$1 was never finished"
+}
+own_repo() {
+  dir_of_its_own "$1" || return 1
+  [ ! -e "$1/commondir" ] || no "$1 leads on to another repository" || return 1
+  unlinked "$1" || return 1
+  dir_of_its_own "$1/fleetherd" && [ -f "$1/fleetherd/config" ] || no "$1 was never finished" || return 1
+  for l in config HEAD alternates; do [ ! -L "$1/fleetherd/$l" ] || no "$1/fleetherd/$l is a link" || return 1; done
+  for l in ${SHARED}; do [ "$(readlink "$1/fleetherd/$l")" = "../$l" ] || no "$1/fleetherd/$l does not lead to $1/$l" || return 1; done
+  [ "$(cat "$1/objects/info/alternates" 2>/dev/null)" = "$(cat "$1/fleetherd/alternates" 2>/dev/null)" ] || no "$1 has objects from elsewhere"
 }
 `;
 
-/** Runs a command that reads or writes COPY, once that is certain to be one. */
-export const GUARD = `${OWN}
-own "$1" || exit ${NOT_OWN}
-shift; exec "$@"
+/** `at HOME COPY`: git's environment for that copy, or without one for the repository, once that is certain to be its own. */
+const AT = `${OWN}
+at() {
+  repo=$1/repo.git; copy=$1/$2
+  if [ -n "$2" ]; then
+    dir_of_its_own "$copy" || return 1
+    if [ -d "$copy/.git" ]; then
+      own_clone "$copy" || return 1
+      GIT_DIR=$copy/.git; GIT_WORK_TREE=$copy; export GIT_DIR GIT_WORK_TREE
+      return 0
+    fi
+  fi
+  own_repo "$repo" || return 1
+  GIT_COMMON_DIR=$repo/fleetherd; export GIT_COMMON_DIR
+  if [ -z "$2" ]; then GIT_DIR=$repo/fleetherd; export GIT_DIR; return 0; fi
+  tree=$repo/worktrees/fleetherd-$2
+  [ -f "$copy/.git" ] && [ ! -L "$copy/.git" ] && [ "$(cat "$copy/.git")" = "gitdir: $tree" ] || no "$copy/.git does not lead to $repo" || return 1
+  place_of_its_own "$tree" || return 1
+  [ "$(cat "$tree/commondir" 2>/dev/null)" = ../.. ] || no "$tree does not lead to $repo" || return 1
+  GIT_DIR=$tree; GIT_WORK_TREE=$copy; export GIT_DIR GIT_WORK_TREE
+}
 `;
 
-/** Prints why this is no finished copy, `none` where there is nothing, and nothing when all is well. */
-export const FIT = `${OWN}
-[ -e "$1" ] || [ -L "$1" ] || { echo none; exit 0; }
-own "$1" 2>&1 || exit 0
-[ -f "$1/.git/fleetherd-copy" ] || echo "it was never finished"
+/** `HOME COPY command…`: runs what reads or writes a copy, or with an empty name the repository. */
+export const GUARD = `${AT}
+at "$1" "$2" || exit ${NOT_OWN}
+shift 2; exec "$@"
+`;
+
+/** `HOME COPY`: prints why there is no such copy, or repository, that is its own and finished; nothing when all is well. */
+export const FIT = `${AT}
+p=$1/\${2:-repo.git}
+[ -e "$p" ] || [ -L "$p" ] || { echo none; exit 0; }
+at "$1" "$2" 2>&1 || exit 0
+`;
+
+/** `HOME COPY…`: the ones among these that are clones of their own, as 3.117.0 and before had them, or had put aside. */
+export const CLONES = `${OWN}
+home=$1; shift
+for c; do
+  for p in "$home/$c" "$home/$c".old-*; do if [ -d "$p/.git" ] && own_clone "$p" 2>/dev/null; then printf '%s\\n' "\${p##*/}"; fi; done
+done
+`;
+
+/** `HOME`: what was put aside there, or not finished. */
+export const LEFT_OVER = `
+for p in "$1"/*.old-* "$1"/*.part; do if [ -e "$p" ] || [ -L "$p" ]; then printf '%s\\n' "$p"; fi; done
 `;
 
 /**
@@ -78,14 +148,29 @@ for p; do
 done
 `;
 
+/** `REPO`: ends the making of a repository. The configuration the gateway goes by is written last: without it this is made again. */
+export const FINISH = `
+cd "$1" && mkdir -p refs logs worktrees info fleetherd || exit 1
+: > logs/HEAD
+printf 'ref: refs/heads/none\\n' > HEAD && cp HEAD fleetherd/HEAD || exit 1
+for l in ${SHARED}; do ln -s "../$l" "fleetherd/$l" || exit 1; done
+[ ! -f objects/info/alternates ] || cp objects/info/alternates fleetherd/alternates || exit 1
+printf '\\n/node_modules\\n' >> info/exclude && cp config fleetherd/config.part && mv fleetherd/config.part fleetherd/config
+`;
+
+/** `REPO`: this one and those of the name that were put aside, as far as nothing in them leads elsewhere. */
+export const OLD_ONES = `${OWN}
+for p in "$1" "$1".old-*; do if own_repo "$p" 2>/dev/null; then printf '%s\\n' "$p"; fi; done
+`;
+
 /**
- * Makes a repository that is given up readable enough to fetch from: with the configuration of a sound one,
- * on a commit that is there, and without references that lead nowhere.
+ * `OLD GOOD`: makes a repository that is given up readable enough to fetch from, with the configuration of a
+ * sound one and without references that lead nowhere.
  */
 export const SALVAGE = `
-old=$1; good=$2; at=$3
+old=$1; good=$2
 cat "$good/config" > "$old/config" 2>/dev/null
-printf '%s\\n' "$at" > "$old/HEAD" 2>/dev/null
+printf 'ref: refs/heads/none\\n' > "$old/HEAD" 2>/dev/null
 git --git-dir="$old" for-each-ref >/dev/null 2>&1 || rm -f "$old/packed-refs"
 find "$old/refs" -type f -print | while IFS= read -r f; do
   git --git-dir="$old" cat-file -e "$(cat "$f")^{commit}" 2>/dev/null || rm -f "$f"
@@ -93,40 +178,144 @@ done
 exit 0
 `;
 
-/** Puts a new copy in the place of the old one, which is put aside whole. Prints all that were ever put aside. */
+/** `REPO NEW`: puts a new one in the place of the old, which is put aside whole and named. */
 export const SWAP = `${ASIDE}
-if there "$1"; then aside "$1" || exit 1; fi
-mv "$2" "$1" || exit 1
-for p in "$1".old-*; do ! there "$p" || printf '%s\\n' "$p"; done
-`;
-
-/** Copies of this name that were put aside, and the one there is: what of their own they have is still wanted. */
-export const OLD_ONES = `${OWN}
-for p in "$1" "$1".old-*; do if own "$p" 2>/dev/null; then printf '%s\\n' "$p"; fi; done
+if there "$1"; then aside "$1" && printf '%s\\n' "$1.old-$n" || exit 1; fi
+mv "$2" "$1"
 `;
 
 /**
- * Drop the locks and half-done operations left in a copy's repository, once what left them has been ended,
- * and its index: a file marked there as unchanged, or as not wanted, would be left as it is.
- *
- * Working trees an agent added to the repository are dropped from it: git moves no branch one of them
- * has checked out. What was committed in one is still to be known afterwards (`madeIn`), so its reflog stays.
+ * `HOME OLD COPY…`: gives each copy a place in the new repository, where it was in the old one: its files, its
+ * branch and its commit are as its agent left them, only nothing is staged any more. One whose commit did not come
+ * along has none, and is made anew when it is next used.
  */
-export const SETTLE = `${OPEN_UP}
-copy=$1; git=$2
-open_up "$copy"
-find "$git" -path "$git/objects" -prune -o -name '*.lock' ! -type d -exec rm -f {} + || exit 1
-rm -f "$git"/index "$git"/MERGE_HEAD "$git"/MERGE_MODE "$git"/MERGE_MSG "$git"/CHERRY_PICK_HEAD "$git"/REVERT_HEAD "$git"/BISECT_*
-rm -rf "$git"/rebase-merge "$git"/rebase-apply "$git"/sequencer
-[ -d "$git"/worktrees ] || exit 0
-for w in "$git"/worktrees/*/; do cat "$w/logs/HEAD" >> "$git"/logs/HEAD 2>/dev/null; done
-rm -rf "$git"/worktrees
+export const FOLLOW = `${AT}
+home=$1; old=$2; shift 2
+for c; do
+  was=$old/worktrees/fleetherd-$c; tree=$home/repo.git/worktrees/fleetherd-$c
+  dir_of_its_own "$home/$c" 2>/dev/null && place_of_its_own "$was" 2>/dev/null && [ "$(cat "$home/$c/.git" 2>/dev/null)" = "gitdir: $tree" ] || continue
+  head=$(cat "$was/HEAD" 2>/dev/null); branch=\${head#ref: }
+  case $head in 'ref: refs/heads/'*) at=$(git --git-dir="$old" rev-parse -q --verify "$branch^{commit}") ;; *) branch=; at=$head ;; esac
+  [ -n "$at" ] && git --git-dir="$home/repo.git" cat-file -e "$at^{commit}" 2>/dev/null || continue
+  mkdir -p "$tree/logs" && printf '%s\\n' "$home/$c/.git" > "$tree/gitdir" && echo ../.. > "$tree/commondir" && echo fleetherd > "$tree/locked" && printf '%s\\n' "$at" > "$tree/HEAD" || exit 1
+  [ ! -d "$was/modules" ] || mv "$was/modules" "$tree/modules"
+  [ ! -f "$was/logs/HEAD" ] || cat "$was/logs/HEAD" > "$tree/logs/HEAD"
+  ( at "$home" "$c" && { [ -z "$branch" ] || { git update-ref "$branch" "$at" && git symbolic-ref HEAD "$branch"; }; } && git read-tree HEAD ) || rm -rf "$tree"
+done
+exit 0
 `;
 
-/** Deletes all there is in a copy but its repository. Not `git clean`, which does not look into a submodule. */
-export const EMPTY = `
-for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-  [ "$p" = "$1/.git" ] || rm -rf "$p" || exit 1
+/**
+ * What was committed in here, one a line: all that any reference or record of git's own names, but what the gateway
+ * itself put or merged there. What is the project's is among it. Runs behind GUARD, or with a repository given up.
+ */
+export const MADE = `
+r=\${GIT_COMMON_DIR:-$GIT_DIR}
+{
+  git for-each-ref --format='%(refname) %(objectname)' | sed -n '/^refs\\/iterate\\/\\(main\\|landing\\) /d; s/.* //p'
+  find -H "$r/logs/" "$r/worktrees/" \\( -path '*/logs/refs/iterate' -o -path '*/worktrees/fleetherd-merge' -o -path '*/worktrees/*/modules' \\) -prune -o -type f \\( -path '*/logs/*' -o -name HEAD \\) -print | while IFS= read -r f; do
+    case $f in */logs/*) cut -d' ' -f2 "$f" ;; *) cat "$f" ;; esac
+  done
+  [ ! -f "$r/HEAD" ] || cat "$r/HEAD"
+} 2>/dev/null | grep -xE '[0-9a-f]{40}|[0-9a-f]{64}' | grep -vxE '0+' | sort -u
+exit 0
+`;
+
+/** Puts commits, one a line, on record as made here: their branches and trees are going, and one may still turn up in the project. */
+export const NOTE = `
+r=\${GIT_COMMON_DIR:-$GIT_DIR}; now=$(date +%s)
+while IFS= read -r c; do printf '%s %s fleetherd <fleetherd@localhost> %s +0000\\tkept\\n' "$(printf %s "$c" | tr '0-9a-f' 0)" "$c" "$now"; done >> "$r/logs/HEAD"
+`;
+
+/**
+ * `HOME COPY ALONE`: what stands in the way of the next use of a copy goes from the repository. Agents may be at
+ * work in the others. So a lock only goes when it is the same one a moment later, since git holds none for that long,
+ * and a working tree an agent added only when nobody is at work (`ALONE` is 1) who may have it, or when its files are
+ * gone or in this copy. What was committed in it stays on record.
+ */
+export const SETTLE = `
+home=$1; copy=$2; alone=$3; repo=$home/repo.git
+locks() {
+  find "$repo" \\( -path "$repo/objects" -o -path "$repo/worktrees" -o -path "$repo/fleetherd" \\) -prune -o -name '*.lock' ! -type d -exec ls -di {} + 2>/dev/null | while read -r i f; do printf '%s %s\\n' "$i" "$f"; done
+}
+was=$(locks)
+[ -z "$was" ] || { sleep 2; locks | while IFS= read -r l; do if printf '%s\\n' "$was" | grep -qxF -e "$l"; then rm -f "\${l#* }"; fi; done; }
+git config --file "$repo/config" --list >/dev/null 2>&1 || { cp "$repo/fleetherd/config" "$repo/config.new" && mv "$repo/config.new" "$repo/config"; } || exit 1
+[ -s "$repo/HEAD" ] || cp "$repo/fleetherd/HEAD" "$repo/HEAD" || exit 1
+here=$(cd "$home/$copy" 2>/dev/null && pwd -P) || here=/dev/null
+for w in "$repo"/worktrees/*/; do
+  w=\${w%/}
+  case $w in */worktrees/fleetherd-*|*/worktrees/'*') continue ;; esac
+  if [ "$alone" != 1 ]; then
+    tree=$(cat "$w/gitdir" 2>/dev/null); tree=$(cd "$w" && cd "\${tree%/.git}" 2>/dev/null && pwd -P)
+    case $tree/ in /|"$here"/*) ;; *) continue ;; esac
+  fi
+  cat "$w/logs/HEAD" >> "$repo/logs/HEAD" 2>/dev/null
+  rm -rf "$w" || exit 1
+done
+exit 0
+`;
+
+/**
+ * `HOME COPY COMMIT`: an empty copy, at that commit on no branch, whatever is there: all in it is deleted, and what git
+ * kept of it is written anew. Not `git clean`, which does not look into a submodule. The directory stays the same one
+ * for whoever sits in it, unless something in it cannot be deleted: then it is put aside, and that name is printed.
+ * What was fetched of submodules is kept.
+ */
+export const TAKE = `${OWN}${OPEN_UP}${ASIDE}
+copy=$1/$2; tree=$1/repo.git/worktrees/fleetherd-$2; logs=$1/repo.git/logs
+if there "$copy"; then
+  rest=1
+  if [ -d "$copy" ] && [ ! -L "$copy" ]; then
+    open_up "$copy"; rest=
+    for p in "$copy"/* "$copy"/.[!.]* "$copy"/..?*; do rm -rf "$p" 2>/dev/null || rest=1; done
+  fi
+  [ -z "$rest" ] || { aside "$copy" && printf '%s\\n' "$copy.old-$n"; } || exit 1
+fi
+place_of_its_own "$tree" 2>/dev/null || rm -rf "$tree" || exit 1
+if [ -d "$tree" ]; then
+  open_up "$tree"
+  [ "$2" = merge ] || cat "$tree/logs/HEAD" >> "$logs/HEAD" 2>/dev/null
+  for p in "$tree"/* "$tree"/.[!.]*; do [ "$p" = "$tree/modules" ] || rm -rf "$p" || exit 1; done
+  [ ! -d "$tree/modules" ] || find "$tree/modules" -name '*.lock' ! -type d -exec rm -f {} + || exit 1
+fi
+mkdir -p "$copy" "$tree" || exit 1
+printf '%s\\n' "$copy/.git" > "$tree/gitdir" && echo ../.. > "$tree/commondir" && echo fleetherd > "$tree/locked" && printf '%s\\n' "$3" > "$tree/HEAD" && printf 'gitdir: %s\\n' "$tree" > "$copy/.git"
+`;
+
+/** Behind GUARD in a copy: its half-done operations go, and its index: a file marked there as unchanged, or as not wanted, would be left as it is. */
+export const STILL = `${OPEN_UP}
+open_up "$GIT_WORK_TREE"
+find "$GIT_DIR" -name '*.lock' ! -type d -exec rm -f {} + || exit 1
+rm -f "$GIT_DIR"/index "$GIT_DIR"/MERGE_HEAD "$GIT_DIR"/MERGE_MODE "$GIT_DIR"/MERGE_MSG "$GIT_DIR"/CHERRY_PICK_HEAD "$GIT_DIR"/REVERT_HEAD "$GIT_DIR"/BISECT_*
+rm -rf "$GIT_DIR"/rebase-merge "$GIT_DIR"/rebase-apply "$GIT_DIR"/sequencer
+`;
+
+/**
+ * `BRANCH COMMIT`, behind GUARD: moves a branch. Whoever has it checked out keeps the commit they are at, on no
+ * branch: moved under them, all that is new would look like changes of theirs, and git has a branch in one tree only.
+ */
+export const MOVE = `
+b=refs/heads/$1; r=\${GIT_COMMON_DIR:-$GIT_DIR}
+g() { git -c core.hooksPath=/dev/null "$@"; }
+for h in "$GIT_DIR/HEAD" "$r"/worktrees/*/HEAD; do
+  [ ! -L "\${h%/HEAD}" ] && [ ! -L "$h" ] && [ "$(cat "$h" 2>/dev/null)" = "ref: $b" ] || continue
+  if at=$(g rev-parse -q --verify "$b^{commit}"); then printf '%s\\n' "$at" > "$h.new" && mv "$h.new" "$h" || exit 1; fi
+done
+g update-ref "$b" "$2" 2>/dev/null || { rm -f "$r/$b" 2>/dev/null; g update-ref "$b" "$2"; }
+`;
+
+/** Behind GUARD in a copy: deletes what git ignores there, its dependencies above all. The code stays, and what nobody committed. */
+export const LEAVE = `${OPEN_UP}
+open_up "$GIT_WORK_TREE"
+git -c core.fsmonitor=false clean -q -ffdX
+`;
+
+/** Behind GUARD in a copy: deletes all there is in it but its place in the repository. */
+export const EMPTY = `${OPEN_UP}
+open_up "$GIT_WORK_TREE"
+for p in "$GIT_WORK_TREE"/* "$GIT_WORK_TREE"/.[!.]* "$GIT_WORK_TREE"/..?*; do
+  [ "$p" = "$GIT_WORK_TREE/.git" ] || rm -rf "$p" || exit 1
 done
 `;
 
@@ -146,13 +335,17 @@ cp -a --reflink=auto "$@" "$TO/" 2>/dev/null || { rm -rf "$TO" && mkdir -p "$TO"
 `;
 
 /**
- * After an install: what it did to the commit's own files is undone, and what it left beside them that the
- * project does not ignore is ignored here, not the worker's to commit.
+ * `COPY`, behind GUARD, after an install: what it did to the commit's own files is undone, and what it left beside them
+ * that the project does not ignore is ignored here, not the worker's to commit. All copies go by one file for that, in
+ * which each has its own part.
  */
 export const INSTALLED = `${OPEN_UP}
-copy=$1; git=$1/.git
-g() { git --git-dir="$git" --work-tree="$copy" -c core.quotePath=false -c core.fsmonitor=false "$@"; }
-open_up "$copy"
+g() { git -c core.quotePath=false -c core.fsmonitor=false "$@"; }
+open_up "$GIT_WORK_TREE"
 g reset -q --hard || exit 1
-mkdir -p "$git/info" && { printf '/node_modules\\n'; g ls-files -o --directory --exclude-per-directory=.gitignore | sed 's/[][\\\\*?!# ]/\\\\&/g; s/^/\\//'; } > "$git/info/exclude"
+x=$GIT_COMMON_DIR/info/exclude
+{
+  sed "/^# $1 {\\$/,/^# }\\$/d" "$x" 2>/dev/null
+  printf '# %s {\\n' "$1"; g ls-files -o --directory --exclude-per-directory=.gitignore | sed 's/[][\\\\*?!# ]/\\\\&/g; s/^/\\//'; printf '# }\\n'
+} > "$x.new" && mv "$x.new" "$x"
 `;

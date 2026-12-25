@@ -5,6 +5,23 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **An iteration merges while its main agent is still talking or picking jobs.** All of that used one copy of the project, so
+  a finished job waited for whoever was reading there, up to an hour when jobs were being picked. Merging has a copy of
+  its own now, which no agent works in, and the main agent's is brought up to date as soon as it is done with what it is saying.
+- **What waits for you is safe when the iteration's own directory is not.** The code of a job that passed its check was only in
+  `~/.fleetherd/iterate/<id>/`, where the agents work. It is in your repository now as well, as
+  `refs/iterate/<id>/job/<number>`, until you take it or turn it down: you can look at it there with `git show`, and if
+  that directory is damaged or deleted, the rest is made anew and you can still accept. If it cannot be written there, the
+  job says so.
+- **An iteration's copies are quicker to make, and between jobs only one of them has the project's dependencies.** Three whole
+  clones have become one repository and working trees of it. What was installed for a job is deleted with that job, and what
+  the project's checks needed as soon as they are through; while those run there are four copies with dependencies, not three.
+  Iterations that are running change over by themselves, and the job on hand is finished where it is. One thing to know if
+  the command that installs a project's dependencies writes to `.git/hooks`: in a working tree `.git` is a file, so it has to ask for the
+  place with `git rev-parse --git-path hooks`.
+
 ## [3.117.0] - 2026-12-25
 
 ### Changed

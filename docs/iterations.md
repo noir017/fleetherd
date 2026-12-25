@@ -44,7 +44,9 @@ The rest is under **More settings**, and can be changed at any time on the itera
   can enter a command, here and in the next field.
 - **Command that installs what it needs**. It runs about three times for each job: for the worker, for the
   reviewer, and before the project's checks. Each time the copy is emptied first, so that nothing an earlier
-  job left there counts for this one. Left empty, the project's own `node_modules` is copied each time.
+  job left there counts for this one. Left empty, the project's own `node_modules` is copied each time. The copies
+  are git working trees, in which `.git` is a file: a command that puts something in `.git/hooks` has to ask for the
+  place with `git rev-parse --git-path hooks`.
 - **Every job has to keep to** and **Every check has to do**: what holds for all of them, in your words. The first
   goes to the worker with every job, the second to the reviewer with every check, so that nobody has to repeat it.
   Up to 4,000 characters each, and only a person can write them.
@@ -118,7 +120,7 @@ one under that. They are opened as the agents are needed.
    not held against it, and the job says so. Then it goes in, or waits for you.
 
 It does one job at a time, and picks the next ones beside it whenever fewer than three are queued. Nobody is told
-how a job came out; whoever picks next sees it. Only the merge waits for the main agent to be done reading: both use the same copy.
+how a job came out; whoever picks next sees it. Merging waits for nobody: it is done in a copy that no agent works in.
 
 When it finds nothing more, it looks again after half an hour, then two hours, then every six; what is queued
 is done meanwhile. A sentence you add is written out at once all the same. Where all that is queued waits for jobs you
@@ -267,7 +269,8 @@ three agents. It is written down at the end of every turn.
 ### Talking with the main agent
 
 The main topic is for that and nothing else. The work goes on beside your talk, picks and hands out new jobs while you
-write, and never cuts in; only a merge waits for the main agent to finish what it is saying.
+write, merges what is finished, and never cuts in. The code the main agent has in front of it is brought up to date
+once it has finished what it is saying.
 
 In that topic the main agent can put a job on the list, move one, cross off one that an agent added, pause, ask you
 something and suggest another direction. It cannot cross off what you added, nor start, go on, take or decline a job,
@@ -314,6 +317,12 @@ its title for what was asked and why, each step, and the files changed.
 - Has newer code got in the way, the worker sorts it out, the result is checked again, and then goes in
   without asking you twice.
 - **Did not get into main** comes with the reason. **Try again** once that is dealt with.
+
+To look at the code of a job that waits, ask your own repository on the project's machine: it is there as
+`refs/iterate/<id>/job/<number>`, so `git show refs/iterate/6n63lb/job/12` has its last commit, and a `git diff
+main...` with that name all it changes. It is kept there and not only in the iteration's directory, which you can
+lose without losing what waits for you. Once the job is in or turned down, that name goes. Where it cannot be written
+(the disk is full, say), a job that would wait says so under **Needs you**.
 
 Each job is one merge commit, so `git revert -m 1 <commit>` takes one back.
 
@@ -367,8 +376,9 @@ Some more to know:
   what matters.
 - **It spends quota around the clock.** The quota line only works for agents that
   [report theirs](agents.md#quota-command).
-- **It takes disk space and time**: three copies of the project, and its dependencies are installed anew in
-  them for every job.
+- **It takes disk space and time**: the project's files up to four times over (its history is shared with your
+  repository), and its dependencies are installed anew for every job. They are deleted when a job is over, so
+  between jobs only the main agent's copy has them.
 - **What an agent leaves running stays running.** The three are told to stop what they started. A server or
   a browser that one of them forgot is named in the gateway's log (`was left running in …`) and never ended,
   because it cannot be told from a tunnel or a build daemon that others use by now. End it yourself when it
@@ -383,9 +393,11 @@ listing what you have not accepted; the project's machine has to be reachable fo
 stays in either way.
 
 On the project's machine everything of it is in `~/.fleetherd/iterate/<id>/`; its state, its records and
-the evidence are in `iterate/` in the gateway's configuration directory. When an update keeps the state in
+the evidence are in `iterate/` in the gateway's configuration directory. An iteration from 3.117.0 or before has three
+whole copies in there; they are replaced one by one as each is next used, and a job that is under way is finished in the one it
+is in. When an update keeps the state in
 another shape, the file as it was stays beside it, as `<id>.json.v2`, until you delete the iteration. The status
 page of an iteration from 3.116.0 or before is kept whole too, as `<id>/page-before-list.md`, and the first picking after the
 update puts the jobs that were noted on it on the list and boils the rest down to a few sentences.
 Evidence of a job that did not get in is deleted after 30 days. In your repository it writes only its own
-refs, `refs/iterate/<id>/`, and the branch work goes into.
+refs, `refs/iterate/<id>/`, and the branch work goes into. `git log --all` shows what is under those refs too.
