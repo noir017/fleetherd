@@ -1294,6 +1294,11 @@ matters here is the page's half:
   The check is at draw time, so a page served without that panel shows no entry at all rather than a
   button that does nothing; the two URLs it hands over are `api/turn-changes/status` and
   `api/turn-changes/file`, and the window appends `&path=<the URL-encoded path>` to `fileUrl`.
+- **Side by side** (`transcript/turn-diff.ts`): the row's second button opens the turn's files as diff
+  tabs beside the topic, the first `MAX_SIDE_DIFF_FILES` of them. A press that opened nothing, or not
+  every file, leaves a line in the row (`TurnDiffOutcome`, `.tc-note`): the daemon's reason, or how many
+  of how many. It is kept by the transcript and not on the message, so a repaint keeps it, and the next
+  press, leaving the topic or a reload drops it.
 - **Only where something can show it.** The daemon snapshots for a platform that provides
   `adapter.workbench` (`attachTurnChanges`), which is this one; every chat platform skips the work for free.
 - **One directory, two topics, is not separated.** A turn's diff is its own "before" against its

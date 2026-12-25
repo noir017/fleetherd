@@ -27,6 +27,7 @@ import {
   TOPIC_POLISH_EN,
   TOPIC_POLISH_ZH,
   type TurnChangesStatusResponse,
+  type TurnDiffOutcome,
 } from './transcript/index.js';
 
 export const TOPIC_PLUGIN_ID = 'topic';
@@ -401,7 +402,7 @@ function registerTopicCommands(
   deps: TopicPluginDeps,
   instanceId: string,
   findEditor: (topicId?: string) => TopicEditorHandle | undefined,
-  openTurnDiff: (topicId: string, turn: number, panelId?: string) => Promise<number>,
+  openTurnDiff: (topicId: string, turn: number, panelId?: string) => Promise<TurnDiffOutcome>,
 ): void {
   ctx.commands.register(
     TOPIC_COMMANDS.focusComposer,
@@ -496,7 +497,7 @@ function registerTopicCommands(
       }
       if (!topicId || !turn) return 0;
       const editor = findEditor(topicId);
-      return openTurnDiff(topicId, turn, panelId ?? editor?.getPanelId());
+      return (await openTurnDiff(topicId, turn, panelId ?? editor?.getPanelId())).opened;
     },
     { title: polishLabel('msg.openDiffSideBySide') },
   );
@@ -510,7 +511,7 @@ function registerTopicEditor(
     getStreamState: () => TopicStreamState;
     setLastFocused: (handle: TopicEditorHandle | null) => void;
     getLastFocused: () => TopicEditorHandle | null;
-    readonly openTurnDiff: (topicId: string, turn: number, panelId?: string) => Promise<number>;
+    readonly openTurnDiff: (topicId: string, turn: number, panelId?: string) => Promise<TurnDiffOutcome>;
   },
 ): void {
   const resolveTools = (topic: TopicInfo): readonly TopicEditorToolDescriptor[] => {
@@ -554,9 +555,7 @@ function registerTopicEditor(
         getLinkMenuGroups: resolveLinkMenus,
         isNarrow: deps.isNarrow,
         onRewindMessage: (topicId, turn) => confirmRewind(ctx, deps, topicId, turn),
-        onOpenTurnDiffSideBySide: async (topicId, turn, panelId) => {
-          await state.openTurnDiff(topicId, turn, panelId);
-        },
+        onOpenTurnDiffSideBySide: (topicId, turn, panelId) => state.openTurnDiff(topicId, turn, panelId),
         canOpenSideDiff,
         onBack: deps.onBack,
         onToggleSidebar: deps.onToggleSidebar,
@@ -619,10 +618,11 @@ export function createTopicPlugin(deps: TopicPluginDeps = {}): WebuiPlugin {
         return undefined;
       };
 
-      const openTurnDiff = async (topicId: string, turn: number, panelId?: string): Promise<number> => {
+      const openTurnDiff = async (topicId: string, turn: number, panelId?: string): Promise<TurnDiffOutcome> => {
         if (deps.onOpenTurnDiff) {
           const res = await deps.onOpenTurnDiff(topicId, turn, panelId);
-          return typeof res === 'number' ? res : 1;
+          const opened = typeof res === 'number' ? res : 1;
+          return { opened, total: opened };
         }
         return openTurnDiffSideBySide({
           topicId,
