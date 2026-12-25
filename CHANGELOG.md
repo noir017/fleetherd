@@ -5,18 +5,6 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
-### Added
-
-- **An agent is advised against scheduling a prompt back into a conversation long after it went quiet.** By then the
-  model's cache of the conversation has usually expired, and the whole conversation is paid for again: in a month of
-  Claude Code sessions every scheduled run within 50 minutes hit the cache, and every one past 62 missed it and wrote
-  73,000 tokens again on average. A prompt an agent schedules into an existing conversation, with more than 50 minutes
-  before its first run or between two of its runs, is now turned down once, whichever agent it is: use a new session and
-  write the background into the prompt. When it does need the conversation, `--keep-context "<why>"` on the command line
-  registers it all the same, and the reason is on the task's card and in `schedule show`. Change the 50 minutes, or turn
-  it off, on the settings page or with `/setting keep-context`. What you add or change on the web page is not checked,
-  nor are tasks already registered, waking commands and background commands.
-
 ## [3.121.0] - 2026-12-25
 
 ### Added
