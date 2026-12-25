@@ -9,6 +9,7 @@ import type { ConversationId } from '../types.js';
 import type { ConversationRegistry } from './conversation.js';
 import type { ConversationStore } from './conversation-store.js';
 import type { ExternalTopics } from './external-topics.js';
+import type { IterateService } from './iterate-service.js';
 
 export const CROSS_SESSION_WINDOW_MS = 60_000;
 export const CROSS_SESSION_MAX_PER_WINDOW = 5;
@@ -120,8 +121,7 @@ export interface CrossSessionDeps {
   readonly history: HistoryStore | undefined;
   readonly externalTopics: ExternalTopics;
   readonly crossSessionGuard: CrossSessionGuard;
-  /** Which part a conversation has in an iteration, if any (iterate-service.ts). */
-  readonly iterates?: { roleOf(key: ConversationId): unknown };
+  readonly iterates?: Pick<IterateService, 'roleOf' | 'notHeard'>;
   askButtons: (
     platform: PlatformAdapter,
     address: ConversationAddress,
@@ -169,16 +169,15 @@ export async function deliverCrossSession(
 ): Promise<SessionSendResult> {
   if (!action.text.trim()) throw new Error('sessions send needs non-empty <text>');
 
-  const { target, targetId, targetAgentId, sourceAgentId, guardSourceKey } = validateCrossSession(ctx, action, source);
+  const { target, targetId, targetAgentId, sourceAgentId, guardSourceKey, toIteration } = validateCrossSession(ctx, action, source);
   const targetTitle = titleFor(ctx, target.key, target.platformId, target.address);
-  // A message starts work in another agent's session: from an iteration that waits for a person, as its sub-agents do.
-  const fromIteration = source.conversationId !== undefined && ctx.iterates?.roleOf(source.conversationId) !== undefined;
-  const needsConfirm = fromIteration || shouldConfirm(ctx, guardSourceKey, source.external);
-  if (needsConfirm) {
+  const tap = tapNeeded(ctx, source, guardSourceKey, toIteration);
+  if (tap) {
     await confirmDelivery(ctx, source, { targetId, targetTitle, targetAgentId, text: action.text });
+    if (toIteration) assertHeard(ctx, target.key, targetId, source);
     const recheck = ctx.crossSessionGuard.check(guardSourceKey, target.key);
     if (recheck) throw new Error(recheck);
-    if (!source.external && !fromIteration && ctx.config.delegation.confirm === 'first') {
+    if (tap === 'setting' && ctx.config.delegation.confirm === 'first') {
       ctx.crossSessionGuard.markConfirmedOnce(guardSourceKey, 'first');
     }
   }
@@ -198,7 +197,7 @@ export async function deliverCrossSession(
   });
   const status: 'started' | 'queued' = how === 'started' ? 'started' : 'queued';
 
-  if (!needsConfirm && source.address.channel) {
+  if (!tap && source.address.channel) {
     const record = formatRecordLine(localeOf(ctx.config), targetTitle, targetId, targetAgentId, status);
     void source.adapter
       .sendMessage(source.address, record)
@@ -208,10 +207,12 @@ export async function deliverCrossSession(
   return { target: targetId, status, ...(messageId ? { messageId } : {}) };
 }
 
-/** An iteration's agents take work from it alone: words passed to its checker here would defeat the check (security invariant 6). */
-function refuseIteration(ctx: CrossSessionDeps, key: ConversationId, id: string): void {
-  if (!ctx.iterates?.roleOf(key)) return;
-  throw new Error(`"${id}" belongs to an iteration, and no other agent may write there; its main agent hands out jobs with \`fleetherd iterate next\``);
+/** Of an iteration only the main agent hears another one: words passed to its checker here would defeat the check (security invariant 6). True: it is one's. */
+function assertHeard(ctx: CrossSessionDeps, key: ConversationId, id: string, source: CrossSessionSource): boolean {
+  if (!ctx.iterates?.roleOf(key)) return false;
+  const why = source.external ? 'no caller from outside may write to one' : ctx.iterates.notHeard(key, source.conversationId);
+  if (why) throw new Error(`"${id}" belongs to an iteration, and ${why}`);
+  return true;
 }
 
 function validateCrossSession(
@@ -224,6 +225,7 @@ function validateCrossSession(
   targetAgentId: string;
   sourceAgentId: string;
   guardSourceKey: string;
+  toIteration: boolean;
 } {
   const target = resolveTargetSession(ctx, action.session, source.platformId);
   const targetId = formatTarget(target.platformId, target.address);
@@ -237,7 +239,7 @@ function validateCrossSession(
   if (!target.key) {
     throw new Error(`cannot resolve a conversation for "${action.session}" under this deployment's scope`);
   }
-  refuseIteration(ctx, target.key, targetId);
+  const toIteration = assertHeard(ctx, target.key, targetId, source);
   const targetAgentId = ctx.registry.boundAgentOf(target.key);
   const targetAgentDef = targetAgentId ? findAgent(ctx.config, targetAgentId) : undefined;
   if (!targetAgentId || !targetAgentDef) {
@@ -265,11 +267,22 @@ function validateCrossSession(
   const limitError = ctx.crossSessionGuard.check(guardSourceKey, target.key);
   if (limitError) throw new Error(limitError);
 
-  return { target, targetId, targetAgentId, sourceAgentId, guardSourceKey };
+  return { target, targetId, targetAgentId, sourceAgentId, guardSourceKey, toIteration };
 }
 
-function shouldConfirm(ctx: CrossSessionDeps, sourceKey: string, external: boolean): boolean {
-  if (external) return true;
+/**
+ * Whether a person taps first. A message starts work in another agent's session: `always`, whatever they set and tapped before,
+ * for an iteration's agents, as for its sub-agents, and for a caller from outside; and into an iteration, whose work nobody vets
+ * first, unless the turn that sends it has a person in it (security invariant 6).
+ */
+function tapNeeded(ctx: CrossSessionDeps, source: CrossSessionSource, sourceKey: string, toIteration: boolean): 'always' | 'setting' | undefined {
+  const from = source.conversationId;
+  if (source.external || (from !== undefined && ctx.iterates?.roleOf(from) !== undefined)) return 'always';
+  if (toIteration && !(from !== undefined && ctx.registry.askedByPerson(from))) return 'always';
+  return shouldConfirm(ctx, sourceKey) ? 'setting' : undefined;
+}
+
+function shouldConfirm(ctx: CrossSessionDeps, sourceKey: string): boolean {
   const tier = ctx.config.delegation.confirm;
   if (tier === false) return false;
   if (tier === true) return true;

@@ -52,11 +52,13 @@ import {
   CONTINUE_SENDER,
   DELEGATE_SENDER,
   GATEWAY_SENDERS,
+  isPersons,
   RECONNECT_SENDER,
   SCHEDULED_SENDER,
   UPDATE_SENDER,
   type Introduction,
   type PersonWords,
+  type WordsOf,
 } from './turn-senders.js';
 
 /**
@@ -357,7 +359,7 @@ export interface TurnRunnerDeps {
    */
   recordPersonWords?(id: ConversationId, words: PersonWords): void;
   /** What goes to the agent in place of a person's words there, which are `says` (ConversationHooks.introduce). */
-  introduce?(id: ConversationId, says: string): Introduction | undefined;
+  introduce?(id: ConversationId, says: string, of: WordsOf): Introduction | undefined;
   /**
    * The messages a failed start left for this conversation (FailedInputs.take): sent in front of this
    * turn's own, because the agent never received them. Handed over once; empty when there are none.
@@ -1179,11 +1181,13 @@ export class TurnRunner {
     }
   }
 
-  /** Before what a person wrote, and never before a command: an agent runs one only as the first thing in a prompt. */
+  /** Before what a person or another agent wrote, and never before a command: an agent runs one only as the first thing in a prompt. */
   private introductionTo(conversationId: ConversationId, batch: readonly InboundMessage[], prompt: string): Introduction | undefined {
-    if (looksLikeCommand(prompt) || batch.every((m) => GATEWAY_SENDERS.has(m.conversation.user))) return undefined;
+    const from = (test: (user: string) => boolean): boolean => batch.some((m) => test(m.conversation.user));
+    const of = from((user) => !GATEWAY_SENDERS.has(user)) ? 'person' : from((user) => user === DELEGATE_SENDER) ? 'agent' : undefined;
+    if (!of || looksLikeCommand(prompt)) return undefined;
     try {
-      return this.deps.introduce?.(conversationId, prompt);
+      return this.deps.introduce?.(conversationId, prompt, of);
     } catch (e) {
       console.error(`[turn] ${conversationId}: what goes before the person's words could not be made:`, e instanceof Error ? e.message : e);
       return undefined;
@@ -1290,6 +1294,11 @@ export class TurnRunner {
   /** Whether the turn running in this conversation is a scheduled task's (what `schedule fail` reports on). */
   runsScheduled(conversationId: ConversationId): boolean {
     return this.running.get(conversationId)?.kind === 'schedule';
+  }
+
+  /** Whether a person wrote any of what the turn running here was asked: what its agent does is done with them there. */
+  askedByPerson(conversationId: ConversationId): boolean {
+    return this.running.get(conversationId)?.input.some(isPersons) ?? false;
   }
 
   canSteer(conversationId: ConversationId): boolean {

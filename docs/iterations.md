@@ -76,8 +76,9 @@ send `/clear` there to have it tried again.
 Nobody but you can create, start, change or delete an iteration, or take its work: no command does it.
 Sub-agents one of the three proposes still wait for your tap on
 [the card](sub-agents.md), whatever `delegation.confirm` says, and so does a message to another
-conversation. Nothing gets through the other way: no other agent, plugin or scheduled task can write to
-the three, in no topic of theirs, not even a task you set up yourself. What a task of yours finds can go on
+conversation. The other way, only the main agent hears another agent, in the main topic
+([asking for a job from anywhere](#asking-for-a-job-from-anywhere)). No other agent, plugin or scheduled task can write to
+the other two or where jobs are picked, and no plugin or scheduled task into the main topic either, not even a task you set up yourself. What a task of yours finds can go on
 [the list](#the-list) instead, where it is handed to whoever picks jobs as something to read, not as instructions.
 
 ### Defaults for the three agents
@@ -408,6 +409,23 @@ three agents. It is written down at the end of every turn.
 | a break | **Pause**. Turns under way finish and count, and nothing new starts. `/stop` in the topic of the agent whose turn it is pauses it too (with [several jobs at a time](#several-jobs-at-a-time) only that job), and so does the main agent when you tell it to |
 | no waiting | **Go on now**, there while it says until when it waits. Where it waits for a time you set it is **Look for jobs now** |
 | the main agent to forget a muddle | **Clear the main agent's conversation…** in the ⋯ menu, or `/clear` in the main topic. See [talking with the main agent](#talking-with-the-main-agent) |
+
+### Asking for a job from anywhere
+
+You need not go to the iteration to put something on its list. Say it to the agent you are talking with, in any topic: *put
+that on the list of the iteration, first*. It tells the main agent with
+[`sessions send`](conversation-history.md#sending-to-another-session), and that one does what it can do for you too: add a
+job, move it, cross off what an agent added, pause.
+
+- In a turn you started, or wrote into, it goes like any message to another conversation: at once with
+  `delegation.confirm: false`, and your agent's topic says that it was sent; otherwise after your tap on a card.
+- Out of a scheduled run, or from a sub-agent, it waits for your tap whatever that is set to.
+- The main topic shows the message, with a link to where it comes from, and the main agent's answer under it. It does not count as
+  your word: it answers no question put to you, is not kept with what you said, and changes no direction.
+- Before Start and once the iteration is over nothing is taken. Agents that come in through the
+  [MCP entrance](external-mcp.md), such as those on a web page, cannot do it.
+
+Everything only you can do stays on the page, whoever asks for it.
 
 ### Talking with the main agent
 

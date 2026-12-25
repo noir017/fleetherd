@@ -185,7 +185,7 @@ without interrupting it, and returns `{ target, status: 'started' | 'queued', me
 
 The target chat shows a visible header (`↳ Message from <source> (<agent>)`, linked on the web
 UI), and the target agent receives the text under a single-line source label with no gateway
-instructions around it. Five guardrails apply:
+instructions around it. Six guardrails apply:
 
 - **Confirmation gating**: reuses `delegation.confirm` (`true` confirms every send with Send /
   Cancel buttons in the source conversation — typed replies never confirm; `'first'` confirms
@@ -194,6 +194,8 @@ instructions around it. Five guardrails apply:
 - **No self-delivery or external coordination topics**: sending to the current conversation or
   to an external caller's coordination topic is refused.
 - **Private agent isolation**: private agents cannot send to or receive from other sessions.
+- **Iterations**: of an [iteration](iterations.md#asking-for-a-job-from-anywhere) only the main agent can be written to, in the
+  main topic; from a turn no person is in, that waits for a tap at any setting, and external callers cannot do it.
 - **No slash commands**: delivery goes through the internal dispatch path, so `/setting` or
   `/kill` in the payload is never executed as a user command.
 - **Anti-loop circuit breaker**: capped at 5 sends per 60 seconds per source conversation, and

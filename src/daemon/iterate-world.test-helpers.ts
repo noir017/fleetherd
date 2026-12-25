@@ -451,11 +451,20 @@ export class World {
   says(role: Desk, text: string, reply: () => ReturnType<Act> = () => 'ok'): void {
     const k = this.key(role);
     this.sessions.add(k);
-    const before = this.service.introduce(k, text);
+    const before = this.service.introduce(k, text, 'person');
     this.heard.push(before?.prompt ?? text);
     before?.went();
     this.turn(k, reply);
     this.service.personWrote(k, { text, attachments: [] });
+  }
+  /** Another agent's message arrives in the main topic, as `sessions send` hands it over. */
+  passes(text: string, reply: () => ReturnType<Act> = () => 'ok'): void {
+    const k = this.key('main');
+    this.sessions.add(k);
+    const before = this.service.introduce(k, text, 'agent');
+    this.heard.push(before?.prompt ?? text);
+    before?.went();
+    this.turn(k, reply);
   }
   /** `/clear` typed there. */
   clears(role: Desk): void {

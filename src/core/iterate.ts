@@ -554,7 +554,7 @@ export interface Iteration extends Owed {
   asks: IterateAsk[];
   words: IterateWord[];
   lastSaidAt?: number;
-  /** When they last spoke to the main agent, until the turn that heard it is over. */
+  /** When they last spoke to the main agent, or another agent did, until the turn that heard it is over. */
   talk?: number;
   /** What the main agent last told the person, for them to read. Every other turn of its is the loop's own. */
   answered?: { at: number; line: string; failed?: true };

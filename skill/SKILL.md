@@ -39,7 +39,7 @@ reference), or `fleetherd help <topic> <command>` for one command's options and 
 | `pods` | the machines agents run on: adding or removing one, the agents it declares, ssh between them |
 | `skills` | the skills the gateway keeps for every agent: reading one, writing or changing one, archiving |
 | `tasks` | handing parts of a job to other agents (sub-agents) that run in parallel — the person confirms starts according to `delegation.confirm` (every time, once per agent per conversation, or never); web UI only |
-| `iterate` | an iteration, the loop in which three agents improve one project job by job: reading how one stands (`iterate list`, `iterate show`, `iterate page`, `iterate jobs`, `iterate records`), and handing in or writing its page for the agents that are part of one; a person sets it up and starts it on the web UI |
+| `iterate` | an iteration, the loop in which three agents improve one project job by job: reading how one stands (`iterate list`, `iterate show`, `iterate page`, `iterate jobs`, `iterate records`), and handing in or writing its page for the agents that are part of one; asked to put a job on its list from elsewhere, tell its main agent with `sessions send <topic from iterate list> <text>`; a person sets it up and starts it on the web UI |
 
 ### Common commands
 

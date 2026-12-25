@@ -186,11 +186,24 @@ keeps it that narrow:
   of the talk, no command. Their next words then go to the agent with the list, the direction and what they said lately
   before them, under a label, once (`IterateService.introduce`; decided with the operator on 2026-12-24). The
   text is the gateway's and what it quotes the person's or on the list already; the topic shows all of it, and the
-  library has their words alone. Nothing goes before what anybody else sends there.
+  library has their words alone.
+- Another agent may tell the main agent something there with `sessions send`, and it alone (decided with the operator on
+  2026-12-25: having to add every job by hand was too much). `daemon/cross-session.ts` asks `IterateService.notHeard`: the main
+  topic only, from Start until it is over, and none of the iteration's own agents, or the one doing a job would order the next.
+  It goes without a tap only out of a turn that a person wrote something in (`TurnRunner.askedByPerson`; a plugin's text is not a
+  person's), because that is them asking for it; out of a scheduled run, a sub-agent's turn or one another agent's message began
+  it waits for a tap at every tier of `delegation.confirm`, and one tap is none for the next. A caller of the external MCP
+  entrance, which reads pages nobody vetted, is refused, trusted or not. What arrives stands under the topic it comes from
+  and is never the person's word: it is under a gateway sender, so `personWrote` does not see it, it answers no question, is
+  not among what they said and changes no direction (event `passed`), and after a clearing it has how things stand before it
+  under a label of its own (`chat.passed`). What the main agent may do about it is what it may do anyway (`mayDo`), so
+  starting, going on, taking a job, the settings and the direction stay the person's whoever asks. What is left: an agent
+  misled in the middle of the person's turn can have a job added, the order changed or the loop paused. All of that is in the
+  main topic and can be undone, and code still waits to be taken unless they said otherwise.
 - `Delegation.startsAtOnce` answers no for a conversation of an iteration and for every one under it, so
   a sub-agent proposed there waits on the card at every tier of `delegation.confirm`. A `sessions send`
   from one waits for the person too: it starts work in another agent's session.
-- `Delegation.child` and `daemon/cross-session.ts` refuse an iteration's topics as a target: the main one,
+- `Delegation.child` refuses an iteration's topics as a target, and so does `daemon/cross-session.ts` but for the main one (above):
   the one jobs are picked in, new each time (2026-12-25), and the two each job has. Words passed to whoever
   picks would be another agent choosing what is done. What they ask, `IterateService.roleOf`, knows every topic
   the iteration ever had, from its state and its log (`daemon/iterate-topics.ts`), so one is refused while its

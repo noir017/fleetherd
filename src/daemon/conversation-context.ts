@@ -28,7 +28,7 @@ import type { ModelCatalog } from './model-catalog.js';
 import type { StatusBoard } from './status-board.js';
 import type { TurnChanges } from './turn-changes.js';
 import type { TurnProgressBoard } from './turn-progress.js';
-import type { Introduction, PersonWords } from './turn-senders.js';
+import type { Introduction, PersonWords, WordsOf } from './turn-senders.js';
 import type { WorkdirUsageStore } from './workdir-usage.js';
 
 /** All per-conversation runtime state; the reverse-command token lives in SessionTokenRegistry. */
@@ -150,8 +150,8 @@ export interface ConversationHooks {
   /** The agent's own background tasks here have all ended (a sub-agent's held end may be news now). */
   onBackgroundSettled?(id: ConversationId): void;
   onPersonWords?(id: ConversationId, words: PersonWords): void;
-  /** What a person says here goes to the agent with something before it (an iteration's main topic that was cleared). The library and the chat keep their own words. */
-  introduce?(id: ConversationId, says: string): Introduction | undefined;
+  /** What a person or another agent says here goes to the agent with something before it (an iteration's main topic that was cleared). The library and the chat keep their own words. */
+  introduce?(id: ConversationId, says: string, of: WordsOf): Introduction | undefined;
   /** A turn of the agent's is over, the person's or one of its own: what it used. Before the conversation reads as idle. */
   onTurnUsage?(id: ConversationId, used: TurnUsage): void;
   /** `/new` or `/clear` was typed and is done. True: this conversation's directory is not the person's to pick, so no menu asks. */

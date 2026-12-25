@@ -121,6 +121,8 @@ export type IterateEvent =
   | { type: 'after' }
   /** `over`: said in the topic of a job that nobody works on any more. */
   | { type: 'said'; role: Desk; n?: number; text: string; over?: { n?: number } }
+  /** Another agent's message is with the main agent: none of the person's words, and no answer to what they were asked. */
+  | { type: 'passed' }
   // The agents'.
   /** `from`: where the main agent is that hands it in; the other two have one desk each. */
   | { type: 'handIn'; hand: TakenHandIn; from?: MainDesk; n?: number; evidence?: EvidenceFile[] }
@@ -362,6 +364,9 @@ const ON: Handlers = {
     const question = d.it.asks.filter((a) => a.direction === undefined).map((a) => a.question).join(' / ');
     d.it.asks = d.it.asks.filter((a) => a.direction !== undefined);
     said(d, { at: d.now, text: ev.text, ...(question ? { about: { kind: 'ask', question } } : {}) });
+  },
+  passed: (d) => {
+    d.it.talk = d.now;
   },
   handIn: (d, ev) => takeHandIn(d, ev.hand, ev),
   ended,

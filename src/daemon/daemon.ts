@@ -57,6 +57,7 @@ import {
   type ConversationRef,
 } from '../core/conversation.js';
 import type { AgentFactory } from './agent.js';
+import type { WordsOf } from './turn-senders.js';
 import { ConversationRegistry } from './conversation.js';
 import type { ConversationStore } from './conversation-store.js';
 import { CompactionPoints } from './compaction-points.js';
@@ -386,7 +387,7 @@ export class Daemon {
         this.iterates?.changed(id);
       },
       onContextCleared: (id: ConversationId) => this.iterates?.contextCleared(id) ?? false,
-      introduce: (id: ConversationId, says: string) => this.iterates?.introduce(id, says),
+      introduce: (id: ConversationId, says: string, of: WordsOf) => this.iterates?.introduce(id, says, of),
       onPersonWords: (
         id: ConversationId,
         words: Parameters<Delegation['personWrote']>[1]
