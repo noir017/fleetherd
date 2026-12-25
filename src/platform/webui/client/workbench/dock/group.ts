@@ -464,6 +464,11 @@ export class EditorGroup implements Disposable {
     return true;
   }
 
+  /** Whether leaving the page now would throw away something typed in any of its tabs, in front or behind. */
+  hasUnsaved(): boolean {
+    return this._panels.some((p) => (p.component.unsaved?.() ?? null) !== null);
+  }
+
   /** A person's close. `removePanel` is the program's, and never asks. */
   requestClose(panelId: string): void {
     const panel = this._findPanel(panelId);

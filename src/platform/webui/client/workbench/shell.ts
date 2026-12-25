@@ -1121,6 +1121,13 @@ export class WorkbenchShell implements Disposable {
           this.layout(this._win?.innerWidth, this._win?.innerHeight);
         }),
       );
+      this._disposables.add(
+        addDisposableListener(this._win, 'beforeunload', (ev: BeforeUnloadEvent) => {
+          if (!this.dock.hasUnsaved()) return;
+          ev.preventDefault();
+          ev.returnValue = '';
+        }),
+      );
     }
 
     this._disposables.add(

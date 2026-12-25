@@ -2722,6 +2722,12 @@ own ×, a form's Cancel). An editor in the extras chunk sits in the page inside 
 which has to pass `unsaved` on as it does `update` and `focus`: without that the editor's unit tests
 pass and the page asks nothing. `test/e2e/webui/unsaved-tabs.spec.ts` opens all five in the page.
 
+**Leaving the page asks by the same `unsaved()`.** The shell has the page's one `beforeunload` listener:
+it asks every editor group (`DynamicDockEngine.hasUnsaved`), so a tab behind another counts, and an
+editor that declares `unsaved` needs nothing of its own. The browser words that question, so of the
+answer only whether there is one matters. A reload the page starts itself (the status bar's newer
+version) goes through it too.
+
 ## Security
 
 New trust boundary, so it is spelled out. The port binds every interface by default and what

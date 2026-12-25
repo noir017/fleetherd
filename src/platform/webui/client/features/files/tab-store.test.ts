@@ -117,9 +117,9 @@ describe('FileTabStore', () => {
     const input = { host: 'local', path: '/repo/a.ts' };
     store.register(makeTab(keyOfInput(input), input));
     store.setDirty(keyOfInput(input), true);
-    expect(store.hasDirtyTabs()).toBe(true);
+    expect(store.list().some((tab) => tab.dirty)).toBe(true);
     store.setDirty(keyOfInput(input), false);
-    expect(store.hasDirtyTabs()).toBe(false);
+    expect(store.list().some((tab) => tab.dirty)).toBe(false);
 
     store.requestReveal({ host: 'local', path: '/repo/a.ts' });
     store.clearPendingReveal({ host: 'myhost', path: '/repo/a.ts' });

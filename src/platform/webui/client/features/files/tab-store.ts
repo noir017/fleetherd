@@ -113,13 +113,6 @@ export class FileTabStore implements Disposable {
     this._onDidChange.fire();
   }
 
-  hasDirtyTabs(): boolean {
-    for (const tab of this._tabs.values()) {
-      if (tab.dirty) return true;
-    }
-    return false;
-  }
-
   openOrFocus(input: FileEditorInput, openNew: (input: FileEditorInput) => void): OpenOrFocusResult {
     const existing = this.getByInput(input);
     if (existing) {
