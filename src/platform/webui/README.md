@@ -315,6 +315,11 @@ renamed) and `useTranscripts` reads them back before anything can attach. Decisi
   are stripped on the server too, since the process that would answer them is gone.
 - **The id counter starts past every restored id.** `nextId` restarts at `w1` each run, and the
   ring is a map by id, so a new `w5` would overwrite a kept one.
+- **A question's card is read back whole or not at all** (`index.ts` `keptAsk`): every field of
+  `AskCard` is checked, and one of the wrong shape leaves the message its text, the question. The
+  schema is typed by `AskCard`, so a field added there does not compile until it is read back too. A
+  card still open stays `open`; without its buttons the page draws it as **Unanswered**, and the topic
+  is not waiting on anyone.
 - **What is kept is what the ring had**: up to 1000 messages. A file shown in one comes back
   openable, because the download table is kept too ([below](#files-outlive-a-restart)); one the
   table let go of answers 404, and a picture hides itself, as it does from the browser's cache.

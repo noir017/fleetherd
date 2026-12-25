@@ -27,7 +27,9 @@ way the question is edited in place: the buttons come off and what you answered 
 In the web UI a question is a card: which question of how many, each option on a row of its own
 with the model's reason under it — a multi-select is ticked and then sent with **Done** — and
 whether typing an answer works. Once answered, the card keeps only what you chose. A permission
-request is the same card, with the options that let the call run in the accent colour.
+request is the same card, with the options that let the call run in the accent colour. A restart of
+the gateway leaves the cards as they were; one nobody had answered by then reads **Unanswered** and
+can no longer be answered.
 
 **Some agents ask for more than a choice: a name, a number, a box to tick.** In the web UI all of it is one form in one
 card. Fill it in and press **Submit**, and the agent gets it all at once. A field that has to be filled in says so.
