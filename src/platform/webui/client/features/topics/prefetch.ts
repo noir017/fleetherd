@@ -35,6 +35,14 @@ function isNeeds(t: Topic): boolean {
 }
 
 /**
+ * Whether a change is to a message from before what is loaded, which paging will read as it is by then.
+ * Told by its place, never its id: a queued message is posted below messages with newer ids.
+ */
+export function isBeforeLoaded(seq: number | undefined, oldestSeq: number | undefined): boolean {
+  return seq !== undefined && oldestSeq !== undefined && seq < oldestSeq;
+}
+
+/**
  * A cached copy with a `?since=` answer applied: changed messages replaced in place or appended,
  * removed ones dropped. Keyed by run and id the way the transcript keys them (`_g`), so a message
  * kept from an earlier run is never taken for a new one with the same id. A changed message older
@@ -72,8 +80,7 @@ export function mergeTopicDelta(
       out[i] = next;
       return;
     }
-    const seq = d.seqs ? d.seqs[j] : undefined;
-    if (oldestSeq && seq !== undefined && seq < oldestSeq) return;
+    if (isBeforeLoaded(d.seqs?.[j], oldestSeq)) return;
     at.set(key, out.length);
     out.push(next);
   });

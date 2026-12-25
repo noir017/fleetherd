@@ -84,7 +84,8 @@ export const CACHE_CORE = `
       out = out.slice(Math.max(1, Math.round(out.length/4)));
       json = JSON.stringify(out);
     }
-    var rec = {topic:tId, at:Date.now(), json:json};
+    // placed: not from a page that could put an old message after the newest one (cache.ts messagesOf).
+    var rec = {topic:tId, at:Date.now(), json:json, placed:true};
     if(!meta || !meta.epoch) return rec;
     rec.epoch = meta.epoch;
     if(meta.stale) rec.stale = true;

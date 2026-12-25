@@ -27,6 +27,8 @@ async function three(files = CODE): Promise<World> {
 }
 const titles = (w: World): string[] => w.it.entries.filter((e) => e.state === 'queued' || e.state === 'rough').map((e) => `#${e.n} ${e.title}`);
 
+const brief = /^You are already in this directory[^\n]*\n\n↳ Iteration "app"[^]*# The list[^]*# Direction[^]*Make it easy to follow\.[^]*\n---\n\n↳ What the person says now\n\n/;
+
 describe('while the person talks in the main topic', () => {
   it('jobs are picked, done and checked beside it, and nothing is put into it but their cards', async () => {
     const w = await started();
@@ -86,7 +88,8 @@ describe('the main agent, in the main topic', () => {
       expect.stringContaining('`iterate add`'),
       expect.stringContaining('only the agent doing the job'),
       expect.stringContaining('only the agent checking'),
-      ...Array(6).fill(expect.stringMatching(/^no: .*only the person can start.*web page/)),
+      ...Array(2).fill(expect.stringMatching(/^no: .*only as a command.*only the person can do it.*web page/)),
+      ...Array(4).fill(expect.stringMatching(/^no: .*only the person can take a job.*web page/)),
     ]);
     expect(JSON.stringify(w.it)).toBe(before);
 
@@ -118,7 +121,7 @@ describe('the main agent, in the main topic', () => {
     );
     await w.until(() => w.posts.some((p) => p.includes('Not done')), 'the answer');
     const said = w.posts.find((p) => p.includes('Not done'))!;
-    expect(said).toMatch(/^\*\*Done, as the reply above says\*\*\n- #3 is moved\n- #4 is on the list[^]*\n\n\*\*Not done[^]*only the person can start[^]*there is no #9 on the list[^]*iterate add/);
+    expect(said).toMatch(/^\*\*Done, as the reply above says\*\*\n- #3 is moved\n- #4 is on the list[^]*\n\n\*\*Not done[^]*`iterate resume` is not done from a block[^]*there is no #9 on the list[^]*iterate add/);
     expect(titles(w).slice(0, 3)).toEqual(['#3 c', '#2 b', '#4 The footer is cut off']);
     // What it only shows is not done, and what it did by command and repeats is not done twice.
     const list = titles(w);
@@ -195,7 +198,6 @@ describe('the main agent, in the main topic', () => {
 });
 
 describe('clearing the main topic', () => {
-  const brief = /^You are already in this directory[^\n]*\n\n↳ Iteration "app"[^]*# The list[^]*# Direction[^]*Make it easy to follow\.[^]*\n---\n\n↳ What the person says now\n\n/;
 
   it('is done at once, whatever runs there or in the project, and runs no turn; the next words go with how things stand, once', async () => {
     const w = await three();
@@ -268,11 +270,11 @@ describe('clearing the main topic', () => {
     // A prompt that turned out not to have got there takes what went before it along again.
     w.clears('main');
     await w.until(() => w.it.chat === 'brief', 'it cleared');
-    const lost = w.service.introduce(w.key('main'), 'five')!;
+    const lost = w.service.introduce(w.key('main'), 'five', 'person')!;
     lost.went();
-    expect(w.service.introduce(w.key('main'), 'five')).toBeUndefined();
+    expect(w.service.introduce(w.key('main'), 'five', 'person')).toBeUndefined();
     lost.lost();
-    expect(w.service.introduce(w.key('main'), 'five')!.prompt).toMatch(brief);
+    expect(w.service.introduce(w.key('main'), 'five', 'person')!.prompt).toMatch(brief);
     expect(w.to('main')).toEqual([]);
     work.open();
   }, LONG);
@@ -355,8 +357,78 @@ describe('clearing the main topic', () => {
     w.says('main', 'the footer next');
     expect(w.heard.at(-1)).toBe('the footer next');
     await w.op({ op: 'clear' });
-    expect(w.service.introduce(w.key('worker'), 'x')).toBeUndefined();
-    expect(w.service.introduce('web#main#elsewhere' as ConversationId, 'x')).toBeUndefined();
+    for (const of of ['person', 'agent'] as const) {
+      expect(w.service.introduce(w.key('worker'), 'x', of)).toBeUndefined();
+      expect(w.service.introduce('web#main#elsewhere' as ConversationId, 'x', of)).toBeUndefined();
+    }
+  }, LONG);
+});
+
+describe('another agent\'s message to the main agent', () => {
+  it('is answered and done like a word of the person\'s, and is none: not on record, no answer to a question, no direction (security invariant 6)', async () => {
+    const w = await three();
+    const work = gate();
+    w.acts.worker = () => work.wait;
+    await w.until(() => w.it.pick === undefined && w.it.lines[0]?.n === 1 && w.to('worker').length === 1, 'jobs on the list');
+    w.says('main', 'hello');
+    await w.until(() => w.it.talk === undefined, 'an answer');
+    await w.handIn('main', ['ask'], 'question: Drop the old one?');
+    const [asks, words, said] = [w.it.asks, w.it.words, w.it.lastSaidAt];
+    expect(asks).toHaveLength(1);
+    w.now += 1_000;
+    // One that cannot run commands: the blocks it ends with are taken, since its end is looked at.
+    w.passes('↳ Message from Other (web:main/x · cc)\n\nAdd it: the card stays.', () => ['On the list, first.', block('add', 'The card stays'), block('move 3 first')].join('\n\n'));
+    expect(w.heard.at(-1)).toBe('↳ Message from Other (web:main/x · cc)\n\nAdd it: the card stays.');
+    await w.until(() => !w.running.has(w.key('main')) && w.it.talk === undefined, 'the answer');
+    expect(titles(w)).toEqual(expect.arrayContaining([expect.stringMatching(/The card stays$/)]));
+    expect(titles(w)[0]).toBe('#3 c');
+    expect(w.posts.at(-1)).toMatch(/^\*\*Done, as the reply above says\*\*/);
+    expect(w.it.answered).toMatchObject({ at: expect.any(Number) });
+    expect([w.it.asks, w.it.words, w.it.lastSaidAt]).toEqual([asks, words, said]);
+    // What only the person does stays theirs, whoever asks for it.
+    await expect(w.handIn('main', ['start'], '')).rejects.toThrow('only the person');
+    work.open();
+  }, LONG);
+
+  it('has how things stand before it where the conversation was cleared, once, and is said to be another agent\'s', async () => {
+    const w = await three();
+    const work = gate();
+    w.acts.worker = () => work.wait;
+    await w.until(() => w.it.pick === undefined && w.it.lines[0]?.n === 1, 'jobs on the list');
+    await w.op({ op: 'clear' });
+    w.now += 1_000;
+    w.passes('put it first');
+    expect(w.heard.at(-1)).toMatch(/^You are already in this directory[^\n]*\n\n↳ Iteration "app"[^]*# The list[^]*# Direction/);
+    expect(w.heard.at(-1)!.endsWith('\n\n↳ What another agent passes on now, not the person\'s own words\n\nput it first')).toBe(true);
+    expect(w.heard.at(-1)).not.toContain('What the person says now');
+    await w.until(() => w.it.talk === undefined, 'an answer');
+    w.now += 1_000;
+    w.says('main', 'thanks');
+    expect(w.heard.at(-1)).toBe('thanks');
+    work.open();
+  }, LONG);
+
+  it('goes into the main topic alone, from its start until it is over, and never from its own agents', async () => {
+    const w = new World();
+    w.acts.main = async (_t, n) => {
+      if (n === 1) await w.handIn('main', ['ask'], 'direction:\nMake it easy to follow.');
+    };
+    w.acts.worker = () => gate().wait;
+    w.acts.pick = async () => void (await w.handIn('pick', ['next'], JOB));
+    const other = 'web#main#elsewhere' as ConversationId;
+    await w.create({ direction: undefined });
+    await w.until(() => w.it.direction.text !== '' && !w.running.size, 'the draft');
+    expect(w.service.notHeard(w.key('main'), other)).toContain('not started');
+    await w.op({ op: 'start' });
+    await w.until(() => w.to('worker').length === 1, 'a job at work');
+    expect(w.service.notHeard(w.key('main'), other)).toBeUndefined();
+    expect(w.service.notHeard(w.key('main'), undefined)).toBeUndefined();
+    expect(w.service.notHeard(w.key('worker'), other)).toContain('its main agent hears you in web:main/t1');
+    expect(w.service.notHeard(w.key('main'), w.key('worker'))).toContain('its own agents');
+    await w.op({ op: 'pause' });
+    expect(w.service.notHeard(w.key('main'), other)).toBeUndefined();
+    await w.op({ op: 'end' });
+    expect(w.service.notHeard(w.key('main'), other)).toContain('over');
   }, LONG);
 });
 

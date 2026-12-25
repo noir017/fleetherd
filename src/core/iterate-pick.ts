@@ -156,9 +156,9 @@ export function pickNudge({ took = [], wrong = [] }: { took?: readonly string[];
   return joined([...what, it ? unseenPage(it, 'pick', t) : '', section(t('main.handInTitle'), t('pick.handIn'))]);
 }
 
-/** The person's first words in a chat that was cleared, and before them what they cannot see is gone. Theirs are the last, as they are. */
-export function chatMessage(c: PickContext, o: { dir: string; says: string }): string {
-  return `${chatBrief(c, o.dir)}\n\n---\n\n${tIterate(c.locale, 'chat.now')}\n\n${o.says}`;
+/** The first words in a chat that was cleared, and before them what their writer cannot see is gone. Those are the last, as they are, and said to be the person's only when they are. */
+export function chatMessage(c: PickContext, o: { dir: string; says: string; of: 'person' | 'agent' }): string {
+  return `${chatBrief(c, o.dir)}\n\n---\n\n${tIterate(c.locale, o.of === 'person' ? 'chat.now' : 'chat.passed')}\n\n${o.says}`;
 }
 
 /** All of that but their own words, which stand in the topic already. */

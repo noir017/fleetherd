@@ -1105,6 +1105,15 @@ export class ConversationRegistry {
     return this.turns.runner.canSteer(id);
   }
 
+  /** Whether the turn running here has anything a person wrote in it. */
+  askedByPerson(id: ConversationId): boolean {
+    return this.turns.runner.askedByPerson(id);
+  }
+
+  askedByPlugin(id: ConversationId): boolean {
+    return this.turns.runner.askedByPlugin(id);
+  }
+
   scheduledTurnRunning(id: ConversationId): boolean {
     return this.turns.runner.runsScheduled(id);
   }

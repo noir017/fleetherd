@@ -144,34 +144,35 @@ export interface IterateProject {
   remote?: string;
 }
 
+/** Theirs to set, every one: on the page, or by an agent they ask for it (daemon/iterate-asked.ts). Nothing that is handed in changes one. */
 export interface IterateSettings {
   /** What lands without the person: documentation, that and what is in `paths`, or nothing. */
   merge: 'docs' | 'paths' | 'ask';
-  /** Files and directories of the project (`projectPath`). Only a person writes these. */
+  /** Files and directories of the project (`projectPath`). */
   paths?: string[];
-  /** All its jobs may change, documentation too, written as `paths` are: a job that changed anything else goes back to its worker. Absent: the whole project. Only a person writes these. */
+  /** All its jobs may change, documentation too, written as `paths` are: a job that changed anything else goes back to its worker. Absent: the whole project. */
   only?: string[];
   /** Percent of an agent's quota left under which its role waits; 0 never waits. */
   quotaFloor: number;
   /** When the results card is posted, `HH:MM` in the gateway's schedule zone. */
   cardAt: string;
-  /** The project's own checks, one command each. Only a person writes these. */
+  /** The project's own checks, one command each. */
   checks: string[];
-  /** Run each time a copy is put at a commit. Only a person writes it. */
+  /** Run each time a copy is put at a commit. */
   setup?: string;
-  /** What every job, and every check, has to keep to. Only a person writes these. */
+  /** What every job, and every check, has to keep to. */
   rules?: IterateRules;
-  /** When the main agent looks for jobs by itself: always, and as many as it finds, where this is absent. Only a person writes it. */
+  /** When the main agent looks for jobs by itself: always, and as many as it finds, where this is absent. */
   look?: IterateLook;
-  /** When jobs are picked and begun: always, where this is absent. Only a person writes it. */
+  /** When jobs are picked and begun: always, where this is absent. */
   hours?: IterateHours;
-  /** Run once in the copy that is merged in when what the person took is in. Only a person writes it: no hand-in, command or suggested direction may reach it (security invariant 6). */
+  /** Run once in the copy that is merged in when what the person took is in. No hand-in or suggested direction may reach it, and an agent only with the person's tap (security invariant 6). */
   after?: string;
   /** … and when a job went in by itself. */
   afterAuto?: true;
-  /** How many jobs are done at a time: one, where this is absent. Only a person writes it. */
+  /** How many jobs are done at a time: one, where this is absent. */
   lines?: 1 | 2 | 3;
-  /** Absent: every job is checked. `some`: the main agent may say that a simple one is not. `none`: none is. Only a person writes it, and `needsCheck` alone goes by it (iterate-check.ts; security invariant 6). */
+  /** Absent: every job is checked. `some`: the main agent may say that a simple one is not. `none`: none is. `needsCheck` alone goes by it (iterate-check.ts; security invariant 6). */
   verify?: 'some' | 'none';
 }
 
@@ -554,7 +555,7 @@ export interface Iteration extends Owed {
   asks: IterateAsk[];
   words: IterateWord[];
   lastSaidAt?: number;
-  /** When they last spoke to the main agent, until the turn that heard it is over. */
+  /** When they last spoke to the main agent, or another agent did, until the turn that heard it is over. */
   talk?: number;
   /** What the main agent last told the person, for them to read. Every other turn of its is the loop's own. */
   answered?: { at: number; line: string; failed?: true };

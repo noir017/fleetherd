@@ -140,7 +140,7 @@ describe('what only the page may do', () => {
     await w.staffed();
     await expect(w.handIn('worker', ['next'], JOB)).rejects.toThrow(/committing it with git/);
     await expect(w.handIn('main', ['verdict', 'pass'], 'x')).rejects.toThrow(/checking/);
-    await expect(w.handIn('main', ['start'], 'x')).rejects.toThrow(/only the person can start/);
+    await expect(w.handIn('main', ['start'], 'x')).rejects.toThrow(/only as a command.*only the person can do it/);
     await expect(w.service.handle('web#main#elsewhere' as ConversationId, { kind: 'iterate-hand-in', words: ['none'], text: 'x' }, false)).rejects.toThrow(/not one of/);
     await expect(w.service.handle(undefined, { kind: 'iterate-list' }, true)).rejects.toThrow();
     expect(w.it.status).toBe('draft');

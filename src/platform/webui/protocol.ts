@@ -16,7 +16,7 @@
  */
 import { z } from 'zod';
 
-import { projectPath } from '../../core/project-path.js';
+import { IterateCron, IterateDirection, IterateName, IterateRoles, IterateSettingsFields, ProjectPlace } from '../../core/iterate-request.js';
 import type { ButtonSpec, MessageKind } from '../adapter.js';
 import type { TurnChangeEntry } from '../workbench.js';
 import type {
@@ -561,58 +561,6 @@ export type ReviewOpRequest = z.infer<typeof ReviewOpRequestSchema>;
  */
 export const IterateId = z.string().regex(/^[a-z0-9]{6}$/, 'not an iteration id');
 
-const IterateRole = z.union([
-  z.object({ follow: z.literal(true) }).strict(),
-  z
-    .object({
-      follow: z.literal(false),
-      agent: z.string().min(1).max(200),
-      model: z.string().min(1).max(200).optional(),
-      effort: z.string().min(1).max(64).optional(),
-    })
-    .strict(),
-]);
-const IterateRoles = z.object({ main: IterateRole, worker: IterateRole, reviewer: IterateRole }).partial().strict();
-
-const ClockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'not a time of day');
-/** Whether it is a time that comes is the daemon's to say: it has the zone. */
-const IterateCron = z.string().trim().min(1).max(200);
-const ProjectPlace = z.string().max(500).refine((p) => projectPath(p) !== undefined, 'not a file or a directory in the project');
-
-const IterateSettingsFields = z
-  .object({
-    merge: z.enum(['docs', 'paths', 'ask']),
-    /** Empty takes them away. */
-    paths: z.array(ProjectPlace).max(50),
-    /** Empty takes them away. */
-    only: z.array(ProjectPlace).max(50),
-    quotaFloor: z.number().int().min(0).max(90),
-    cardAt: ClockTime,
-    checks: z.array(z.string().trim().min(1).max(2000)).max(20),
-    /** Empty takes it away. */
-    setup: z.string().max(2000),
-    /** Both at once: one that is left out or empty is taken away. */
-    rules: z.object({ work: z.string().max(4000), check: z.string().max(4000) }).partial().strict(),
-    /** `always` without a number takes the limit away. */
-    look: z.discriminatedUnion('when', [
-      z.object({ when: z.literal('always'), perDay: z.number().int().min(1).max(50).optional() }).strict(),
-      z.object({ when: z.literal('cron'), cron: IterateCron, max: z.number().int().min(1).max(20).optional() }).strict(),
-      z.object({ when: z.literal('never') }).strict(),
-    ]),
-    /** `null` takes them away. */
-    hours: z.object({ from: ClockTime, to: ClockTime, days: z.array(z.number().int().min(0).max(6)).max(7).optional() }).strict().nullable(),
-    /** Empty takes it away. */
-    after: z.string().max(4000),
-    afterAuto: z.boolean(),
-    lines: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-    /** `all` takes the other two away. */
-    verify: z.enum(['all', 'some', 'none']),
-  })
-  .partial()
-  .strict();
-
-const IterateName = z.string().trim().min(1).max(100);
-const IterateDirection = z.string().max(8000);
 const IterateReason = z.string().trim().min(1).max(4000);
 const IterateItemNo = z.number().int().min(1);
 /** One part of a job, as long as an agent may write it. */
@@ -858,6 +806,11 @@ export type WebEvent =
       hasMore?: boolean;
       /** Monotonic room-local sequence cursor of `messages[0]` for `GET /api/messages?before=`. */
       oldestSeq?: number;
+      /**
+       * Some message before `messages[0]` can still be gone back to (`rewindTurn`). Absent, that mark goes
+       * from whatever the page holds up there: it was cleared further back than the backlog reaches.
+       */
+      rewindAbove?: true;
       /** Send nonces confirmed in messages older than the tail window, so `settleUnsure` does not misclassify them. */
       recentNonces?: string[];
       /**
@@ -899,7 +852,12 @@ export type WebEvent =
       /** The topic's background tasks as of this sync; absent when it has none, live or ended. */
       bgtasks?: BackgroundTasksView;
     }
-  | { t: 'msg'; topic?: string; msg: WebMessage }
+  /**
+   * A message: a new one, or, with `seq`, a change to one the topic already had. `seq` is where that
+   * one stands (the `oldestSeq` cursor): a page that has not loaded that far back leaves the change to
+   * paging, or it would add an old message after the newest one.
+   */
+  | { t: 'msg'; topic?: string; msg: WebMessage; seq?: number }
   | { t: 'del'; topic?: string; id: string }
   | { t: 'react'; topic?: string; id: string; emoji: string; on: boolean }
   | { t: 'typing'; topic?: string; on: boolean }

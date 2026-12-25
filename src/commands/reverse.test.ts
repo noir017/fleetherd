@@ -458,6 +458,9 @@ describe('iterate output', () => {
     const worker = renderResult({ kind: 'iterate-show' }, { iteration, withheld: 'not for the one doing the job', shelf: [], records: [] }).stdout;
     expect(worker).toContain('# Direction, status page\nnot for the one doing the job');
     expect(worker).not.toMatch(/# Status page|undefined/);
+    expect(renderResult({ kind: 'iterate-show' }, { iteration, direction: 'd', page: 'p', settings: ['lines: 2', 'after: |\n    x\n    y'], shelf: [], records: [] }).stdout).toContain(
+      '# Settings, as `iterate set` takes them\nlines: 2\nafter: |\n    x\n    y\n\n# Finished'
+    );
   });
 });
 

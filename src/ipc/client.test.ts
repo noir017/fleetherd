@@ -9,6 +9,12 @@ import { ASK_CLIENT_TIMEOUT_MARGIN_MS, DEFAULT_ASK_TIMEOUT_MS } from './protocol
  * an agent that retries leaves a duplicate behind.
  */
 describe('clientTimeoutFor', () => {
+  it('waits as long for a tap as the daemon does', () => {
+    for (const kind of ['iterate-start', 'iterate-resume'] as const) expect(clientTimeoutFor({ kind })).toBeGreaterThan(3_600_000);
+    expect(clientTimeoutFor({ kind: 'iterate-set', typed: { lines: '2' } })).toBeGreaterThan(3_600_000);
+    expect(clientTimeoutFor({ kind: 'iterate-new', dir: '/srv/app', typed: {} })).toBeGreaterThan(3_600_000);
+  });
+
   it('gives schedule add enough time to read a model list', () => {
     expect(clientTimeoutFor({ kind: 'schedule-add', cron: '0 8 * * *', prompt: 'x', model: 'fast-model' })).toBe(60_000);
   });

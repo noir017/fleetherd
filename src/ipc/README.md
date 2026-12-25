@@ -167,7 +167,7 @@ conversation library (`history/`), so its `--role`/`--turn`/`--turns`/`--since`/
 the other side: a reviewer the review loop started (`task-new --review-by`) answers with it from its
 own topic, and the daemon refuses it anywhere else.
 
-### `iterate`: hand-ins, one page, and five reads
+### `iterate`: hand-ins, one page, five reads, and four things done for the person
 
 `iterate next|ask|none|decline|add|move|pause|unneeded|verdict` is how an iteration's agents hand in (`daemon/iterate-service.ts`). The
 spec checks the shape only and sends the command's words and the text as they are: what a hand-in must
@@ -194,13 +194,16 @@ because it had been changed is answered with the page as it is now, so it is a r
 would be one quoted line; `refused` makes the command exit with 1 all the same.
 
 Who may read what is the daemon's (`IterateService.look`). The agent doing the job gets neither page nor
-records nor the list of jobs, and `show` without the direction and the page: the person may have written there what only its
+records nor the list of jobs, and `show` without the direction, the page and the settings: the person may have written there what only its
 check is to go by, and a record says how its job is checked. It keeps that agent from coming across them and is no more than that.
 
-There is no action that sets up, starts, goes on with, changes, accepts or deletes one, and none may be added
-(AGENTS.md security invariant 6): Start is the person's yes to three agents, given on the page. `pause` is the one
-that touches how an iteration stands, for the main agent where the person talks to it: it only stops what they
-started, and there is none that undoes it.
+`iterate set|new|start|resume` are what an agent does when the person asks it to. The options are sent as they were typed
+(`IterateTyped` in `types.ts`, by option): `core/iterate-typed.ts` reads them, and what each may be is the page's own shape.
+Whether it is done at once, waits for a tap or is refused is `daemon/iterate-asked.ts`'s to say. They are commands alone: the same
+words in a block are refused, since a block is read when the turn is over and nobody can tell any more who asked.
+
+There is no action that accepts, turns down, ends, clears or deletes one, or changes its direction or its routines, and none may be added
+(AGENTS.md security invariant 6). `pause` is for the main agent where the person talks to it, and only stops what they started.
 
 ### The external entrance: the same commands, a third door
 
@@ -301,7 +304,8 @@ Timeout precedence is deliberate:
   an operator's misconfiguration gets no feedback.
 - Blocking commands pass an explicit larger `timeoutMs`; the effective value is
   `max(env, explicit)`, so a small operator-set env cannot truncate a long wait and make
-  the client give up before the daemon does. `ask` relies on this.
+  the client give up before the daemon does. `ask` relies on this, and what may wait for a tap (`sessions send`,
+  `iterate set`, `new`, `start`, `resume`).
 - Otherwise: env, or a 10 s default. The actions that outlast it — `schedule add`/`edit`,
   `task-new`, `reload`, `pod-add`, `fetch-file`, `iterate-hand-in` (a verdict's evidence is copied off
   the machine first), `iterate-page` and `iterate-page-write` (a file on the project's machine), and a

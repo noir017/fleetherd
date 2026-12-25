@@ -39,7 +39,7 @@ reference), or `fleetherd help <topic> <command>` for one command's options and 
 | `pods` | the machines agents run on: adding or removing one, the agents it declares, ssh between them |
 | `skills` | the skills the gateway keeps for every agent: reading one, writing or changing one, archiving |
 | `tasks` | handing parts of a job to other agents (sub-agents) that run in parallel — the person confirms starts according to `delegation.confirm` (every time, once per agent per conversation, or never); web UI only |
-| `iterate` | an iteration, the loop in which three agents improve one project job by job: reading how one stands (`iterate list`, `iterate show`, `iterate page`, `iterate jobs`, `iterate records`), and handing in or writing its page for the agents that are part of one; a person sets it up and starts it on the web UI |
+| `iterate` | an iteration, the loop in which three agents improve one project job by job: reading how one stands (`iterate list`, `iterate show`, `iterate page`, `iterate jobs`, `iterate records`), and handing in or writing its page for the agents that are part of one; asked to put a job on its list from elsewhere, tell its main agent with `sessions send <topic from iterate list> <text>`; when the person asks for it, changing its settings (`iterate set <id> --lines 2`), setting one up, starting it or going on with it (`iterate new`, `start`, `resume`): `fleetherd help iterate set`; taking the finished work, ending and deleting are theirs, on the web UI |
 
 ### Common commands
 
@@ -47,7 +47,7 @@ reference), or `fleetherd help <topic> <command>` for one command's options and 
 - **`sessions`**: `sessions search "<words>" [-a <agent>] [-d <days>] [-l <n>] [--tools]` · `sessions list [-d <days>] [-l <n>] [--before <id>]` · `sessions read <id|key|8hex> [--reply | --tail <n> --limit <n> --role <r> --turn <w> --turns <n> --since <id> --grep <t> | --around <msg> --window <n>]` · `sessions send <id|key|8hex> <text|->`
 - **`skills`**: `skills search <words>` · `skills show <name> [file] [--again | --raw]` · `skills patch <name> --version <v> (--content <text|-> | --replace <old> <new> | --replace -)`
 
-Commands accepting long text (`task-new`, `task-send`, `sessions send`, `schedule add/edit --prompt`, `skills create --body` / `patch --content` / `write-file --content`, `send-message`, `reply`, `edit-message`, `iterate next/ask/none/verdict/page`) accept `-` to read from stdin (e.g. `fleetherd task-new --title "x" - <<'EOF'`).
+Commands accepting long text (`task-new`, `task-send`, `sessions send`, `schedule add/edit --prompt`, `skills create --body` / `patch --content` / `write-file --content`, `send-message`, `reply`, `edit-message`, `iterate next/ask/none/verdict/page`, `iterate set/new --work-rules`, `--after` and the other long ones) accept `-` to read from stdin (e.g. `fleetherd task-new --title "x" - <<'EOF'`).
 
 ## Output and errors
 

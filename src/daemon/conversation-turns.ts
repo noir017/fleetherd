@@ -228,7 +228,7 @@ export class ConversationTurns {
         this.recordTurnEnd(id, end);
       },
       recordPersonWords: (id, words) => ctx.hooks?.onPersonWords?.(id, words),
-      introduce: (id, says) => ctx.hooks?.introduce?.(id, says),
+      introduce: (id, says, of) => ctx.hooks?.introduce?.(id, says, of),
       takeUndelivered: (id) => this.failedInputs.take(id),
       keepFailedInput: (id, failure) => this.failedInputs.failed(id, failure),
       keepInterrupted: (id, agentId) => this.failedInputs.interrupted(id, agentId),

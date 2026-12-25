@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { Config } from '../config/schema.js';
-import type { ConversationAddress } from '../core/conversation.js';
+import { formatTarget, type ConversationAddress } from '../core/conversation.js';
 import { localeOf, type Locale } from '../core/i18n/index.js';
 import { tIterate } from '../core/i18n/iterate.js';
 import {
@@ -46,7 +46,8 @@ import { committed, handedIn, reduce, type IterateEvent, type MergeResult, type 
 import { dueNow, routinesOf } from '../core/iterate-routine.js';
 import { closedUntil, goalOf, nextOf } from '../core/iterate-when.js';
 import { titleOf } from '../core/iterate-text.js';
-import type { IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
+import { typedRole } from '../core/iterate-typed.js';
+import type { IterateAskedAction, IterateListResult, IterateShowResult, IterateTextResult, IpcAction } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
 import type { RemoteHost } from '../remote/host.js';
 import type { ConversationId, QuotaPool, TurnUsage, TurnOutcome } from '../types.js';
@@ -60,7 +61,7 @@ import { pageResult, recordsResult, savePage, writePageResult } from './iterate-
 import type { IterateStore } from './iterate-store.js';
 import { IterateTopics, jobAt, type Seat } from './iterate-topics.js';
 import { listResult, showResult } from './iterate-view.js';
-import type { Introduction, PersonWords } from './turn-senders.js';
+import type { Introduction, PersonWords, WordsOf } from './turn-senders.js';
 import type { Workspace } from './workspace.js';
 
 /**
@@ -74,7 +75,7 @@ import type { Workspace } from './workspace.js';
  * and are shown whole in the topic.
  */
 
-type IterateAction = Extract<IpcAction, { kind: `iterate-${string}` }>;
+type IterateAction = Exclude<Extract<IpcAction, { kind: `iterate-${string}` }>, IterateAskedAction>;
 type DueStep = Exclude<Step, { do: 'wait' }>;
 type SendStep = Extract<Step, { do: 'send' }>;
 /** Whose turn it is with a step: the job's it is for, or 0 where it is for none under way. */
@@ -328,6 +329,21 @@ export class IterateService {
   }
 
   /**
+   * Why another agent's message may not go into one of its topics; undefined where it may (security invariant 6): to
+   * the main agent alone, where the person talks with it, from the first Start until it is over. `from` is where it comes from.
+   */
+  notHeard(key: ConversationId, from: ConversationId | undefined): string | undefined {
+    const at = this.topics.of(key);
+    const it = at && this.deps.store.get(at.id);
+    if (!at || !it) return 'it is gone';
+    if (from !== undefined && this.topics.of(from)?.id === at.id) return 'its own agents hand in with `fleetherd iterate`';
+    if (it.status === 'ended') return 'that is over';
+    if (it.status === 'draft' || it.mainSince === undefined || !it.topics.main) return 'the person has not started that yet';
+    if (at.role !== 'main' || !this.topics.sits(at, key)) return `no other agent may write in this topic of it; its main agent hears you in ${formatTarget(it.platform, it.topics.main)}`;
+    return undefined;
+  }
+
+  /**
    * The conversation at one of its topics, and since when its agent is on what it is on. What it
    * arranged for itself before that was for work it has been cleared of, and is not its own any more.
    */
@@ -359,13 +375,16 @@ export class IterateService {
   personWrote(key: ConversationId, words: PersonWords): boolean {
     const at = this.topics.of(key);
     if (!at) return false;
-    if (at.role === 'main' || at.role === 'pick') {
-      const { end: _over, ...seen } = this.seen.get(key) ?? {};
-      this.seen.set(key, { ...seen, since: seen.since ?? this.deps.clock.now() });
-    }
+    if (at.role === 'main' || at.role === 'pick') this.takesUp(key);
     this.pass(key, at, words);
     this.poke(at.id, SETTLE_MS);
     return true;
+  }
+
+  /** A turn that nobody asked for here has words to answer: its end is looked at. */
+  private takesUp(key: ConversationId): void {
+    const { end: _over, ...seen } = this.seen.get(key) ?? {};
+    this.seen.set(key, { ...seen, since: seen.since ?? this.deps.clock.now() });
   }
 
   /** On record for the main agent, and for the worker's job while it is under way. False: there was nothing in it. */
@@ -469,20 +488,29 @@ export class IterateService {
   }
 
   /**
-   * What goes before the person's words in the main topic, for its agent alone: how things stand, once after the
+   * What goes before the words in the main topic, for its agent alone: how things stand, once after the
    * conversation began anew. Undefined where nothing does. On record as told only when the agent has it, so that a
    * gateway that goes away before that tells it again and one that goes away after that does not.
+   * Another agent's words have none of what the person's have (`personWrote`), only an end that is looked at.
    */
-  introduce(key: ConversationId, says: string): Introduction | undefined {
+  introduce(key: ConversationId, says: string, of: WordsOf): Introduction | undefined {
     const at = this.topics.of(key);
     const it = at?.role === 'main' && this.topics.sits(at, key) ? this.deps.store.get(at.id) : undefined;
-    if (!it?.chat || it.mainSince === undefined || it.status === 'draft') return undefined;
+    if (!it || it.mainSince === undefined || it.status === 'draft') return undefined;
     const { id } = it;
+    const passed = (): void => {
+      if (of === 'person') return;
+      this.takesUp(key);
+      this.dispatch(id, { type: 'passed' });
+      this.poke(id, SETTLE_MS);
+    };
+    if (!it.chat) return of === 'person' ? undefined : { prompt: says, went: passed, lost: () => {} };
     const all = this.contextFor(it);
     const dir = this.cwdOf(it, 'main');
     return {
-      prompt: chatMessage(all, { dir, says }),
+      prompt: chatMessage(all, { dir, says, of }),
       went: () => {
+        passed();
         if (!this.deps.store.get(id)?.chat) return;
         this.dispatch(id, { type: 'briefed' });
         const text = `${tIterate(all.locale, 'header.brief')}\n\n${chatBrief(all, dir)}`;
@@ -620,6 +648,12 @@ export class IterateService {
       agents: config.agents,
       host: it.project.host,
     });
+  }
+
+  /** Who a role is now, as `iterate set` takes one, or why nobody. */
+  roleNow(it: Pick<Iteration, 'roles' | 'project'>, role: Role): string {
+    const r = this.resolve(it, role);
+    return r.ok ? typedRole({ follow: false, ...r.value }) : this.resolveText(r, it, role);
   }
 
   resolveText(r: Extract<ResolvedRole, { ok: false }>, it: Pick<Iteration, 'project'>, role: Role): string {
@@ -1120,9 +1154,9 @@ export class IterateService {
 
   /**
    * `fleetherd iterate …`, from an agent: what is due from it now, the list of jobs as far as `mayDo` lets it,
-   * the main agent's own page, or a look at what is going on. Never more: Start on the page is the yes for this
-   * iteration's three agents, so nothing an agent can reach may create, start, resume, accept or delete one, nor
-   * write for another of the three (AGENTS.md security invariant 6).
+   * the main agent's own page, or a look at what is going on. Never more, and nothing written for another of the
+   * three: what an agent does with one for the person who asks for it is iterate-asked.ts's, which has them tap where it
+   * must (AGENTS.md security invariant 6).
    */
   async handle(
     conversation: ConversationId | undefined,
@@ -1962,10 +1996,10 @@ export class IterateService {
   // ── the page's ──
 
   /** Stop the turns of a job that is called off, or without one all of an iteration that is over. */
-  stopTurns(it: Iteration, job?: number): void {
+  stopTurns(it: Iteration, { job, but }: { job?: number; but?: ConversationId } = {}): void {
     for (const { desk, n } of placesOf(it)) {
       const key = job === undefined || n === job ? this.keyOf(it, desk, n) : undefined;
-      if (key) this.stopTurn(key, 'stopped from the iteration page');
+      if (key && key !== but) this.stopTurn(key, 'stopped from the iteration page');
     }
   }
 
