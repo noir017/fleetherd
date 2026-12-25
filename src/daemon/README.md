@@ -817,17 +817,20 @@ What each piece is shaped by, one line each:
   print. The wait is 10m by default, at most 1h, refused in words outside that range; when it runs
   out the answer says the run is still going and the run carries on — the output still reaches the
   conversation and the history still keeps the record.
-- **What a run comes to can go on an iteration's list as well** (`iterate` on the task; `bring`): a command's output or the
-  last reply of a prompt's turn, cut and labelled by `core/schedule-result.ts`, whatever the chat hears of it. It is put
-  there in the tick the run ends, before anything is posted and before an agent is woken with it, because those take
-  time and a gateway that goes away then would lose it. `bringing` on the task, written before the run, is what is left
-  when that tick never came: at the next start `recordCutRuns` writes an `interrupted` run that says nothing was sent,
-  unless the list has it all the same (`hasBrought`). So it is there once or the record says it is not, and it is never
-  sent again. What the record says of it is in the run's `error` in `history` and not in `lastRun`, by which a
-  repeated failure is told to be the same. The reply is that turn's own: one from before the run, or of a turn the
-  schedule did not start, is somebody else's (`daemon.ts` `lastReplyIn`). Only `addFromPanel` and `editFromPanel` set
-  which iteration, beside their input, since the input is what a command fills in; and an edit from a conversation may
-  not change what a connected task runs (`assertMayChangeWork`, [security invariant #6](../../AGENTS.md#security-invariants)).
+- **What a run comes to can go on an iteration's list as well** (`iterate` on the task; `bring`): a
+  command's output or the last reply of a prompt's turn, cut and labelled by `core/schedule-result.ts`,
+  whatever the chat hears of it. How much of an output was left out is counted in `raw`, the bytes as they
+  were written: as text, what is no UTF-8 is longer. It is put there in the tick the run ends, before
+  anything is posted and before an agent is woken with it, because those take time and a gateway that goes
+  away then would lose it. `bringing` on the task, written before the run, is what is left when that tick
+  never came: at the next start `recordCutRuns` writes an `interrupted` run that says nothing was sent,
+  unless the list has it all the same (`hasBrought`). So it is there once or the record says it is not, and
+  it is never sent again. What the record says of it is in the run's `error` in `history` and not in
+  `lastRun`, by which a repeated failure is told to be the same. The reply is that turn's own: one from
+  before the run, or of a turn the schedule did not start, is somebody else's (`daemon.ts` `lastReplyIn`).
+  Only `addFromPanel` and `editFromPanel` set which iteration, beside their input, since the input is what a
+  command fills in; and an edit from a conversation may not change what a connected task runs
+  (`assertMayChangeWork`, [security invariant #6](../../AGENTS.md#security-invariants)).
 - **An ended task is archived a day later** (`Scheduler.tidy`, at start and hourly; the rules are
   `core/schedule-archive.ts`): out of `schedules.json`, which is rewritten whole on every run and read
   whole by every `list`, into the directory of its logs. Whatever reads a task by id goes through
@@ -1122,10 +1125,16 @@ conflict and changes nothing. What an entry waits for is worked out for each rea
 declining the job in its way is all there is to do. A topic's row has only how many entries there are in each state: it
 goes out to every open page with every change, and the list itself is read when the row or ten seconds say so.
 
-**What a connected scheduled task brings** (`bring`) is one more rough entry, in the task's name, taken in every state but
-`ended`. While nobody did anything about the one before, it takes that one's place (`core/iterate-entries.ts`
-`bringEntry`): under the same number as long as nobody was told of that, and under a new one after, which is what has jobs
-picked for it. A picking under way keeps the one it was shown.
+**What a connected scheduled task brings** (`bring`) is one more rough entry, in the task's name, taken in every state
+but `ended`. While nobody did anything about the one before, it takes that one's place (`core/iterate-entries.ts`
+`bringEntry`): under the same number as long as nobody was told of that, and under a new one after, which is what has
+jobs picked for it. While jobs are picked it is always a new one: whoever picks can look the list up in the middle of
+it, and what they write out by a number has to be of the text they read there. One that is gone is refused, and they
+are told to look again. The same text again changes the time and nothing else, or a task that runs more often than a
+picking takes would have jobs picked without end. A picking under way keeps the one it was shown beside the latest,
+until it is over (`onlyLatest`). What it was shown is settled as its message is put together and not as that is `sent`
+(`tellList`, `deliver`): a result that comes between the two would else stand under a number whose old text it is
+about to write out.
 
 **What it does by the clock** is worked out from the state each time ([`core/iterate-when.ts`, `iterate-routine.ts`](../core/README.md#iteratets)),
 in the zone of the schedules (`deps.tz`), and there is no timer for it beside the pump's: that wakes at the next time

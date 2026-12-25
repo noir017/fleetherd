@@ -374,7 +374,7 @@ export class World {
     this.service.deps.store.save({ ...this.it, lines: [{ n: 1, phase: 'prepare', fails: 0, gen: this.it.gens }], entries: [entry] });
     await this.service.topics.open(this.it, 'reviewer');
   }
-  copy(name: 'main' | 'work' | 'check'): string {
+  copy(name: 'main' | 'merge' | 'work' | 'check'): string {
     return path.join(this.it.home, name);
   }
   page(text: string): void {

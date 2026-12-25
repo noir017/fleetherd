@@ -1773,6 +1773,8 @@ export interface BashOutcome {
   timedOut: boolean;
   aborted: boolean;
   tail: string;
+  /** The bytes `tail` was read from, where they are no UTF-8. */
+  raw?: Buffer;
   bytes: number;
   spawnError?: string;
   /** With `aborted`: a gateway restart lost the run, and why. A stop wakes nobody; this still does. */

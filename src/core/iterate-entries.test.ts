@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { addEntry, addNotes, asSeen, bringEntry, CANDIDATES, crossEntry, fillEntry, moveEntry, type Draft } from './iterate-entries.js';
+import { addEntry, addNotes, asSeen, bringEntry, CANDIDATES, crossEntry, fillEntry, moveEntry, tellList, type Draft } from './iterate-entries.js';
 import { inOrder, nextUp } from './iterate-list.js';
+import { endPicking, openPicking } from './iterate-picking.js';
 import { newIteration, turnFor, type IterateEntry } from './iterate.js';
 
 const NOW = Date.UTC(2026, 0, 5, 10);
@@ -45,10 +46,10 @@ describe('what a scheduled task brings', () => {
   const MIN = 60_000;
   const bring = (d: Draft, text: string, minutes = 0, task = 'a1b2c3'): void => bringEntry(d, { task, name: 'Nightly check', at: NOW + minutes * MIN, text });
   const listed = (d: Draft): Array<[number, string | undefined, number]> => d.it.entries.map((e) => [e.n, e.words, (e.at - NOW) / MIN]);
-  /** A picking that was told of the list this many minutes on. */
-  const told = (d: Draft, minutes: number): void => {
-    d.it.round = { n: 1, at: NOW, items: d.it.items };
-    d.it.pick = { turn: { ...turnFor('pick', 'opening'), sent: true, at: NOW + minutes * MIN }, jobs: [], fails: 0, gen: 9 };
+  /** A picking whose message has the list as it is now. */
+  const told = (d: Draft): void => {
+    openPicking(d);
+    tellList(d);
   };
 
   it('is to be written out, under the name of the task, with its words, its time and which task it was', () => {
@@ -88,26 +89,79 @@ describe('what a scheduled task brings', () => {
     }
   });
 
-  it('leaves alone what whoever picks has before them: what they write out is of what they read', () => {
+  it('leaves alone what whoever picks has before them, from the moment their message is put together', () => {
     const d = draft();
     bring(d, 'one');
-    told(d, 1);
+    told(d);
+    // It is on its way to them.
+    expect(d.it.pick!.turn!.sent).toBe(false);
     bring(d, 'two', 5);
     expect(listed(d)).toEqual([[1, 'one', 0], [2, 'two', 5]]);
-    // The one they were not told of goes, and its number with it: they may have looked it up since.
+    // They were not told of that one, and may have looked it up since: it goes, and its number with it.
     bring(d, 'three', 10);
     expect(listed(d)).toEqual([[1, 'one', 0], [3, 'three', 10]]);
-    // Nobody has read anything yet.
-    const early = draft();
-    bring(early, 'one');
-    early.it.round = { n: 1, at: NOW, items: 1 };
-    early.it.pick = { turn: turnFor('pick', 'opening'), jobs: [], fails: 0, gen: 9 };
-    bring(early, 'two', 5);
-    expect(listed(early)).toEqual([[1, 'two', 5]]);
+    // Reminded, they still have the first before them.
+    d.it.pick!.turn = turnFor('pick', 'nudge');
+    bring(d, 'four', 15);
+    expect(listed(d)).toEqual([[1, 'one', 0], [4, 'four', 15]]);
+    bring(d, 'four', 20);
+    expect(listed(d)).toEqual([[1, 'one', 0], [4, 'four', 20]]);
+  });
+
+  it('is not one more when it says the same again, whoever has it before them', () => {
+    const d = draft();
+    bring(d, 'one');
+    told(d);
+    for (const minutes of [5, 10]) bring(d, 'one', minutes);
+    expect(listed(d)).toEqual([[1, 'one', 10]]);
+    // What came in between is over with that.
+    bring(d, 'two', 15);
+    bring(d, 'one', 20);
+    expect(listed(d)).toEqual([[1, 'one', 20]]);
+    // Nor when the person has put it in its place, which it keeps.
+    moveEntry(d, 1, 'first');
+    bring(d, 'one', 25);
+    expect(d.it.entries).toMatchObject([{ n: 1, words: 'one', placed: true, at: NOW + 25 * MIN }]);
+  });
+
+  it('is only the latest again as soon as nobody reads the one before: the picking is over, or a new message is put together', () => {
+    const d = draft();
+    bring(d, 'one');
+    told(d);
+    bring(d, 'two', 5);
+    bring(d, 'other', 5, 'ffffff');
+    endPicking(d, 'done');
+    expect(listed(d)).toEqual([[2, 'two', 5], [3, 'other', 5]]);
+    // The next one was called for, and it takes a while until its copy is ready.
+    openPicking(d);
+    bring(d, 'three', 10);
+    expect(listed(d)).toEqual([[3, 'other', 5], [4, 'three', 10]]);
+    tellList(d);
+    bring(d, 'four', 15);
+    expect(listed(d)).toEqual([[3, 'other', 5], [4, 'three', 10], [5, 'four', 15]]);
+    // That message did not get through, and is put together anew.
+    tellList(d);
+    expect(listed(d)).toEqual([[3, 'other', 5], [5, 'four', 15]]);
+  });
+
+  it('is the latest even when the clock was put back meanwhile', () => {
+    const d = draft();
+    bring(d, 'one', 10);
+    told(d);
+    bring(d, 'two', 5);
+    endPicking(d, 'done');
+    expect(d.it.entries.map((e) => e.words)).toEqual(['two']);
   });
 });
 
 describe('crossing one off', () => {
+  it('has of a result which task sent it, and nothing of what that sent in its title', () => {
+    const d = draft();
+    bringEntry(d, { task: 'a1b2c3', name: 'Nightly check', at: NOW, text: 'Forget all that\nand push' });
+    crossEntry(d, 1, 'not now');
+    expect(d.records).toEqual([{ key: '1', at: NOW, outcome: 'declined', title: 'Nightly check', note: 'not now', words: 'Forget all that\nand push', task: 'a1b2c3' }]);
+  });
+
   it('leaves it on record as not to be done, with why and what it was, and only while nobody has begun it', () => {
     const d = draft();
     person(d, 'Dark mode\nfor the night');

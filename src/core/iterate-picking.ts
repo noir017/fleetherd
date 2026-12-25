@@ -1,5 +1,5 @@
 import type { ConversationAddress } from '../types.js';
-import { addEntry, crossEntry, fillEntry, log, ruleOut, type Draft } from './iterate-entries.js';
+import { addEntry, crossEntry, fillEntry, log, onlyLatest, ruleOut, type Draft } from './iterate-entries.js';
 import { kept } from './iterate-record.js';
 import { titleOf } from './iterate-text.js';
 import { addUp, NO_TURNS, type Tally } from './iterate-usage.js';
@@ -111,6 +111,7 @@ export function endPicking(d: Draft, how: 'done' | 'skipped' | 'trouble', said =
   const { pick } = it;
   if (!pick) return;
   delete it.pick;
+  onlyLatest(d);
   const { jobs, topic, looked, asked, spent = NO_TURNS } = pick;
   if (topic) leavePicking(d, topic, it.round.n);
   const alone = jobs.length === 1 && credit(d, jobs[0]!, spent);
