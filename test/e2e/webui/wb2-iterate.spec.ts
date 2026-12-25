@@ -177,7 +177,9 @@ test.describe('Iterations', () => {
 
   test('does it all on a phone, in Chinese, with nothing wider than the screen and no key for a word', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('fh_lang', 'zh-CN'));
-    web.change({ row: { status: 'running', phase: 'rest', wait: { why: 'none', until: Date.now() + 1_800_000 } } });
+    // The browser may be on another machine than the gateway, and a zone that is not its own is named.
+    const tz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+    web.change({ row: { status: 'running', phase: 'rest', wait: { why: 'none', until: Date.now() + 1_800_000 }, tz } });
     await open(page, web.topics.main, true);
     const fits = async (what: string): Promise<void> => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), what).toBeLessThanOrEqual(0);
@@ -483,13 +485,23 @@ test.describe('The list of an iteration', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), tab).toBeLessThanOrEqual(0);
       }
     });
-    web.change({ asks: [] });
+    web.change({ asks: [], routines: [] });
   });
 });
 
 /** All there is to choose about times, on the tabs that have some. */
 async function showTimes(page: Page, tab: string): Promise<void> {
-  if (tab === 'list') await page.locator('[data-it-add-when] [data-seg-value="again"]').click();
+  if (tab === 'list') {
+    await page.locator('[data-it-add-when] [data-seg-value="again"]').click();
+    const routine = { id: 'weekly', cron: '0 9 * * 1', what: 'Weed the README', verify: 'read it', since: 0 };
+    web.change({ routines: [routine], row: { round: 40 } });
+    await page.locator('[data-it-act="routine-edit"]').click();
+    await page.locator('#it-abc123-routine-weekly-what').fill('Weed all of it');
+    // Another window has it otherwise, which this one is not told.
+    web.change({ routines: [{ ...routine, cron: '0 18 * * 5' }] });
+    await page.locator('[data-it-act="routine-save"]').click();
+    await expect(page.locator('[data-it-act="routine-force"]')).toBeVisible();
+  }
   if (tab !== 'settings') return;
   await page.locator('#it-abc123-look').click();
   await page.getByRole('option', { name: '按时间找' }).click();

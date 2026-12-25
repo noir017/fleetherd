@@ -32,6 +32,8 @@ All notable changes to this project are documented here. The format is based on
   quota on jobs nobody waits for. **Looking for jobs** in its settings has it look whenever hardly any is left, with a limit for each
   day if you like, only at times you set, or never, so that it does just what you add. **Only work at certain
   hours** has it begin nothing outside them. Left alone, both are as before. **Look for jobs now** has it look once, whatever is set.
+  All times of an iteration are in the zone of your scheduled tasks now, in the topic list too, and that is named where
+  yours is another.
 - **A job in an iteration can have a time, or come again and again.** **Add a job** asks for when: right away, at a time, or
   repeating. One with a time is worked out at once and begun then. A routine, such as bringing the dependencies up to
   date every Monday, is lined up at its time as you wrote it, unless the one before is not over; finding nothing to

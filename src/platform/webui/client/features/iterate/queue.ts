@@ -4,13 +4,14 @@ import { icon } from '../../../icons.js';
 import { html, nothing, type TemplateResult } from '../../base/html.js';
 import { renderSegmented } from '../../components/index.js';
 import { t as tr, type MessageKey } from '../../i18n/index.js';
-import { ageClock, schedAgo } from '../topics/age.js';
+import { schedAgo } from '../topics/age.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { unsafeHTML } from 'lit-html/directives/unsafe-html.js';
 import { detailRow, type RecordView, renderFailed, renderJobRecord } from './job-record.js';
 import { type RoutineDraft, renderRoutineFields, renderRoutines, routineProblem, type RoutinesView } from './routines.js';
 import { inZone, localOf, momentOf, renderMoment, stamp } from './when.js';
 import type { Opened } from './wholes.js';
+import { iterateTime } from './words.js';
 
 /** What comes next: a box to add to it, what is lined up in its order, and what a check came across, folded. */
 
@@ -27,7 +28,8 @@ export interface Adding {
 export interface QueueState {
   readonly adding: Adding;
   /** The one that gets another time, and what is in the field for it. */
-  readonly timing: { readonly n: number; readonly at: string } | null;
+  /** `was`: the time it had when this was opened. */
+  readonly timing: { readonly n: number; readonly at: string; readonly was?: number } | null;
   /** The one being crossed off, and the reason typed so far. */
   readonly crossing: { readonly n: number; readonly reason: string } | null;
   readonly sending: ReadonlySet<number>;
@@ -50,7 +52,7 @@ export interface QueueActions {
   /** Opens or closes the reason of a crossing-off, or takes what is typed there. */
   reason(value: { n: number; reason: string } | null): void;
   /** The same for its time. */
-  timing(value: { n: number; at: string } | null): void;
+  timing(value: QueueState['timing']): void;
   /** `null`: as soon as it is its turn. */
   time(n: number, at: number | null): void;
   foldCandidates(): void;
@@ -104,9 +106,9 @@ export function waitText(wait: EntryWait, entries: readonly IteratePanelEntry[],
     case 'entry':
       return tr(dueText(entries.find((e) => e.n === wait.n)), { n: wait.n });
     case 'quota':
-      return wait.until === undefined ? tr('iterate.wait.quota') : tr('iterate.wait.quotaUntil', { time: ageClock(wait.until, new Date(now)) });
+      return wait.until === undefined ? tr('iterate.wait.quota') : tr('iterate.wait.quotaUntil', { time: iterateTime(wait.until, now, tz) });
     case 'rest':
-      return wait.until === undefined ? tr('iterate.wait.rest') : tr('iterate.wait.restUntil', { time: ageClock(wait.until, new Date(now)) });
+      return wait.until === undefined ? tr('iterate.wait.rest') : tr('iterate.wait.restUntil', { time: iterateTime(wait.until, now, tz) });
     case 'paused':
       return tr('iterate.wait.paused');
     case 'draft':
@@ -178,12 +180,12 @@ function renderAdd({ id, state: { adding }, actions, narrow, tz }: QueueView): T
 }
 
 /** Another time for one that nobody has begun. */
-function renderTiming({ id, state, actions, tz }: QueueView, e: IteratePanelEntry, at: string): TemplateResult {
-  const { n } = e;
+function renderTiming({ id, state, actions, tz }: QueueView, e: IteratePanelEntry, timing: NonNullable<QueueState['timing']>): TemplateResult {
+  const { n, at } = timing;
   const busy = state.sending.has(n);
   const moment = momentOf(at, tz);
   return html`<div class="it-refuse" data-it-timing>
-    ${renderMoment({ id: timeId(id, n), label: tr('iterate.when.at'), value: at, tz, onInput: (value) => actions.timing({ n, at: value }) })}
+    ${renderMoment({ id: timeId(id, n), label: tr('iterate.when.at'), value: at, tz, onInput: (value) => actions.timing({ ...timing, at: value }) })}
     <div class="it-acts">
       <button type="button" class="fh-btn fh-btn--secondary" ?disabled=${busy} @click=${() => actions.timing(null)}>${tr('common.cancel')}</button>
       ${e.notBefore === undefined ? nothing : html`<button type="button" class="fh-btn fh-btn--secondary" data-it-act="time-off" ?disabled=${busy} @click=${() => actions.time(n, null)}>${tr('iterate.when.now')}</button>`}
@@ -266,7 +268,7 @@ function renderActs({ state, actions, tz }: QueueView, { n, notBefore }: Iterate
     ${shifts
       ? html`${button('earlier', 'arrowUp', 'iterate.earlier', shifts.first, () => actions.shift(n, -1), ' it-shift')}
           ${button('later', 'arrowDown', 'iterate.later', shifts.last, () => actions.shift(n, 1), ' it-shift')}
-          ${button('time', 'clock', 'iterate.when.time', state.sending.has(n), () => actions.timing({ n, at: notBefore === undefined ? '' : localOf(notBefore, tz) }))}`
+          ${button('time', 'clock', 'iterate.when.time', state.sending.has(n), () => actions.timing({ n, ...(notBefore === undefined ? { at: '' } : { at: localOf(notBefore, tz), was: notBefore }) }))}`
       : nothing}
     ${button('cross', 'cross', 'iterate.cross', state.sending.has(n), () => actions.reason({ n, reason: '' }))}
   </div>`;
@@ -287,7 +289,7 @@ function renderWaits({ entries, now, tz }: QueueView, e: IteratePanelEntry): Tem
 }
 
 function renderRow(view: QueueView, e: IteratePanelEntry, at: number): TemplateResult {
-  const { state, actions, now } = view;
+  const { state, actions, now, tz } = view;
   const { n } = e;
   const opened = view.opened(n);
   const crossing = state.crossing?.n === n ? state.crossing : null;
@@ -304,8 +306,8 @@ function renderRow(view: QueueView, e: IteratePanelEntry, at: number): TemplateR
       </button>
     </div>
     <div class="it-next-sub">${renderWaits(view, e)}${renderFrom(e, now, actions)}</div>
-    ${e.crossable && !crossing && !timing ? renderActs(view, e, sorts) : nothing}${crossing ? renderCrossing(view, n, crossing.reason) : nothing}${timing ? renderTiming(view, e, timing.at) : nothing}
-    ${opened ? html`<div class="it-whole" data-it-whole>${renderEntry(opened, { now, waits: false }, () => actions.retry(n))}</div>` : nothing}
+    ${e.crossable && !crossing && !timing ? renderActs(view, e, sorts) : nothing}${crossing ? renderCrossing(view, n, crossing.reason) : nothing}${timing ? renderTiming(view, e, timing) : nothing}
+    ${opened ? html`<div class="it-whole" data-it-whole>${renderEntry(opened, { now, waits: false, tz }, () => actions.retry(n))}</div>` : nothing}
   </article>`;
 }
 

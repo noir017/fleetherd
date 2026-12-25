@@ -768,6 +768,7 @@ describe('the list', () => {
     r.panel.detail = async (id) => {
       const d = (await detail(id))!;
       d.entries.find((e) => e.n === 11)!.wait = wait;
+      if (wait.why === 'time' || wait.why === 'hours') d.row.tz = 'UTC';
       return d;
     };
     expect(text((await r.page()).$('[data-it-next="11"] [data-it-waits]'))).toMatch(want);
@@ -2065,17 +2066,28 @@ describe('when it works', () => {
     expect(said('[data-it-again]')).toEqual(['Weekdays at 18:00']);
     await p.tap('#it-abc123-hours');
     await p.tap('[data-it-act="save"]');
-    expect(last('edit')).toMatchObject({ settings: { look: { when: 'cron', cron: '0 18 * * 1-5', max: 4 }, hours: { from: '00:00', to: '00:00' } } });
+    expect(last('edit')).toMatchObject({ settings: { look: { when: 'cron', cron: '0 18 * * 1-5', max: 4 }, hours: null } });
     p.type('#it-abc123-look-max', '40');
     await p.tap('[data-it-act="save"]');
     expect(said('.it-noticebar')[0]).toContain('Lined up after that, at most: write a number from 1 to 20');
+    p.type('#it-abc123-look-max', '4');
+    await p.tap('#it-abc123-hours');
+    p.type('#it-abc123-from', '09:00');
+    p.type('#it-abc123-to', '09:00');
+    expect(p.$('[data-it-overnight]')).toBeNull();
+    const sent = r.panel.calls.length;
+    await p.tap('[data-it-act="save"]');
+    expect(said('.it-noticebar')[0]).toContain('The hours begin and end at the same time');
+    expect(r.panel.calls).toHaveLength(sent);
   });
 
   it('is said at the top of the list, with what came of the last time jobs were to be looked for', async () => {
     const at = NOW - 3 * HOUR;
-    await start([sampleIteration({ settings: { merge: 'docs', quotaFloor: 30, cardAt: '09:00', checks: [], look: { when: 'cron', cron: '0 19 * * *' }, hours: { from: '09:00', to: '18:00' } }, looks: { last: { planned: at, skipped: 'missed' }, next: NOW + 21 * HOUR }, tz: 'UTC' })]);
+    await start([sampleIteration({ settings: { merge: 'docs', quotaFloor: 30, cardAt: '09:00', checks: [], look: { when: 'cron', cron: '0 19 * * *' }, hours: { from: '09:00', to: '18:00' } }, looks: { last: { planned: at, skipped: 'missed' }, next: NOW + 21 * HOUR }, row: { tz: 'UTC' } })]);
     const p = await r.page();
     expect(p.$('[data-it-times]')!.textContent).toMatch(/^looks for jobs Daily at 19:00 · works 09:00–18:00 · next: Tomorrow 19:13 · last: Today 19:13, not looked, it was more than an hour late(?: \(UTC\))?$/);
+    await hears((d) => void (d.looks = { last: { planned: at, skipped: 'hours' } }));
+    expect(p.$('[data-it-times]')!.textContent).toMatch(/ · last: Today 19:13, not looked, it was outside the hours(?: \(UTC\))?$/);
     await hears((d) => {
       delete d.looks;
       delete d.settings.look;
@@ -2098,15 +2110,47 @@ describe('when it works', () => {
     expect((await wait({ why: 'look', until: NOW + HOUR }))[0]).toMatch(/^Looks for jobs again at \d\d:\d\d$/);
     expect((await wait({ why: 'turn', until: NOW + HOUR }))[0]).toMatch(/^The next job starts at \d\d:\d\d$/);
     expect(await wait({ why: 'hours', until: NOW + HOUR })).toEqual([expect.stringMatching(/^Outside its hours, goes on at \d\d:\d\d$/), 'Look for jobs now']);
-    // Enough are lined up: there would be nothing to look for.
+    // Enough are lined up: there would be nothing to look for. What is enough is in the settings.
     expect((await wait({ why: 'hours', until: NOW + HOUR }, 3))[1]).toBe('');
+    for (const [max, queued, go] of [[1, 1, ''], [10, 5, 'Look for jobs now'], [10, 10, '']] as const) {
+      await hears((d) => void (d.settings.look = { when: 'cron', cron: '0 9 * * *', max }));
+      expect((await wait({ why: 'look', until: NOW + HOUR }, queued))[1], `${queued} of ${max}`).toBe(go);
+    }
+    await hears((d) => void (d.settings.look = { when: 'never' }));
+    expect(await wait({ why: 'rough', until: NOW + HOUR })).toEqual([expect.stringMatching(/^Works out the rest of the list at \d\d:\d\d$/), 'Look for jobs now']);
     expect(await wait({ why: 'none', until: NOW + HOUR })).toEqual([expect.stringContaining('looks again at'), 'Go on now']);
     await p.tap('[data-it-act="go"]');
     expect(last('go')).toEqual({ op: 'go' });
   });
 
+  it('has every time on the page by the clock of the gateway’s schedules, and says whose that is where it is not the reader’s', async () => {
+    const [until, zone] = [NOW + HOUR, '(America/New_York)'];
+    const entries = [sampleEntry(3), sampleEntry(4), sampleEntry(5, { notBefore: until })];
+    const waits: Record<number, NonNullable<IteratePanelDetail['entries'][number]['wait']>> = { 3: { why: 'quota', until }, 4: { why: 'rest', until } };
+    const steps = [{ what: 'work' as const, at: NOW - HOUR, end: NOW - 30 * MIN }];
+    await start([sampleIteration({ row: { tz: 'America/New_York', phase: 'rest', wait: { why: 'look', until } }, entries, spent: { since: Date.UTC(2023, 10, 15, 2), roles: {} } })]);
+    r.panel.older.set('abc123', [{ key: '2', at: NOW - 30 * MIN, outcome: 'landed', title: 'Done', steps }]);
+    const { detail } = r.panel;
+    r.panel.detail = async (id) => {
+      const d = await detail(id);
+      for (const e of d?.entries ?? []) if (waits[e.n]) e.wait = waits[e.n];
+      return d;
+    };
+    const p = await r.page();
+    expect(said('.it-over .it-state')).toEqual([`Looks for jobs again at 18:13 ${zone}`]);
+    expect(said('[data-it-waits]')).toEqual([`waits for quota, until 18:13 ${zone}`, `resting until 18:13 ${zone}`, `waits until Today 18:13 ${zone}`]);
+    expect(said('.it-since-day')).toEqual(['since Nov 14']);
+    expect(said('[data-it-rec="2"] .it-item-age')).toEqual(['16:43']);
+    await p.tap('[data-it-rec="2"] .it-rec-head');
+    expect(said('[data-it-rec="2"] .it-step-time')[0]).toMatch(/^16:13 – 16:43 · /);
+    expect(said('[data-it-zone]')).toEqual(['Times are in America/New_York, as for scheduled tasks.']);
+    await hears((d) => void (d.row.tz = Intl.DateTimeFormat().resolvedOptions().timeZone));
+    expect(p.$('[data-it-zone]')).toBeNull();
+    expect(p.el.textContent).not.toContain('America/New_York');
+  });
+
   it('is asked with a job that is added, and can be changed as long as nobody has begun it', async () => {
-    await start([sampleIteration({ entries: [sampleEntry(3), sampleEntry(4, { state: 'candidate', source: 'check' })] })]);
+    await start([sampleIteration({ row: { tz: 'UTC' }, entries: [sampleEntry(3), sampleEntry(4, { state: 'candidate', source: 'check' })] })]);
     const p = await r.page();
     p.type('#it-abc123-add', 'Weed the README');
     await p.tap('[data-it-add-when] [data-seg-value="at"]');
@@ -2135,7 +2179,7 @@ describe('when it works', () => {
   });
 
   it('can be again and again: a routine says how it is checked, and is written, changed, switched off and deleted under what comes next', async () => {
-    await start();
+    await start([sampleIteration({ row: { tz: 'UTC' } })]);
     const p = await r.page();
     p.type('#it-abc123-add', 'Bring the dependencies up to date');
     await p.tap('[data-it-add-when] [data-seg-value="again"]');
@@ -2195,6 +2239,104 @@ describe('when it works', () => {
     p.type('#it-abc123-routine-weekly-what', 'Weed all of it');
     await hears((d) => void (d.routines = []));
     expect(said('.it-noticebar')[0]).toContain('was deleted meanwhile, so it was not saved: Weed all of it');
+  });
+
+  describe('changed in another window meanwhile', () => {
+    const WEED = { id: 'weekly', cron: '0 9 * * 1', what: 'Weed the README', done: 'no weeds', verify: 'read it', since: 0 };
+    const WHAT = '#it-abc123-routine-weekly-what';
+    /** Nobody told this page of it yet. */
+    const elsewhere = (change: object): void => r.panel.change('abc123', (d) => void Object.assign(d.routines[0]!, change));
+    const there = (): object => r.panel.all.get('abc123')!.routines[0]!;
+    const sent = (): number => r.panel.calls.length;
+    const open = async (): Promise<Awaited<ReturnType<Rig['page']>>> => {
+      await start([sampleIteration({ routines: [WEED] })]);
+      const p = await r.page();
+      await p.tap('[data-it-act="routine-edit"]');
+      return p;
+    };
+
+    it('a routine is not written over before the person says so, and then only with what they changed', async () => {
+      const p = await open();
+      p.type(WHAT, 'Weed all of it');
+      elsewhere({ cron: '0 18 * * 5', done: 'none at all' });
+      await p.tap('[data-it-act="routine-save"]');
+      expect(sent()).toBe(0);
+      expect(said('[data-it-routine] .fh-notice')[0]).toContain('This routine was changed elsewhere while you were at it.');
+      expect(p.$<HTMLTextAreaElement>(WHAT)!.value).toBe('Weed all of it');
+      await p.tap('[data-it-act="routine-force"]');
+      expect(there()).toMatchObject({ cron: '0 18 * * 5', what: 'Weed all of it', done: 'none at all', verify: 'read it' });
+      expect(p.$(WHAT)).toBeNull();
+    });
+
+    it('a routine can be had as it is now, and written anew from there', async () => {
+      const p = await open();
+      p.type(WHAT, 'Weed all of it');
+      elsewhere({ what: 'Weed the docs' });
+      await p.tap('[data-it-act="routine-save"]');
+      await p.tap('[data-it-act="routine-reload"]');
+      expect([p.$<HTMLTextAreaElement>(WHAT)!.value, p.$('[data-it-act="routine-force"]'), sent()]).toEqual(['Weed the docs', null, 0]);
+      p.type(WHAT, 'Weed the docs well');
+      await p.tap('[data-it-act="routine-save"]');
+      expect(there()).toMatchObject({ what: 'Weed the docs well' });
+    });
+
+    it('a routine that is open and not touched is the one that is there now', async () => {
+      const p = await open();
+      await hears((d) => void (d.routines[0]!.what = 'Weed the docs'));
+      expect(p.$<HTMLTextAreaElement>(WHAT)!.value).toBe('Weed the docs');
+      p.type(WHAT, 'mine');
+      await hears((d) => void (d.routines[0]!.last = { planned: NOW, n: 3 }));
+      await p.tap('[data-it-act="routine-save"]');
+      expect(there()).toMatchObject({ what: 'mine' });
+    });
+
+    it('a routine is switched off as it is now, and stays off where that is what changed', async () => {
+      const p = await open();
+      p.type(WHAT, 'Weed all of it');
+      elsewhere({ off: true });
+      await p.tap('[data-it-act="routine-save"]');
+      expect(there()).toMatchObject({ what: 'Weed all of it', off: true });
+      elsewhere({ what: 'Weed the docs' });
+      await p.tap('[data-it-act="routine-on"]');
+      expect(there()).toMatchObject({ what: 'Weed the docs' });
+      expect(there()).not.toHaveProperty('off');
+    });
+
+    it('a routine that is gone is said to be, with what was typed', async () => {
+      const p = await open();
+      p.type(WHAT, 'Weed all of it');
+      r.panel.change('abc123', (d) => void (d.routines = []));
+      await p.tap('[data-it-act="routine-save"]');
+      expect(said('.it-noticebar')[0]).toContain('was deleted meanwhile, so it was not saved: Weed all of it');
+      expect(sent()).toBe(0);
+    });
+
+    it('nothing is saved where that cannot be told', async () => {
+      const p = await open();
+      p.type(WHAT, 'Weed all of it');
+      const { detail } = r.panel;
+      r.panel.detail = async () => Promise.reject(new Error('offline'));
+      await p.tap('[data-it-act="routine-save"]');
+      r.panel.detail = detail;
+      expect([sent(), p.$<HTMLTextAreaElement>(WHAT)!.value]).toEqual([0, 'Weed all of it']);
+      expect(p.$('.it-noticebar')).not.toBeNull();
+      await p.tap('[data-it-act="routine-save"]');
+      expect(there()).toMatchObject({ what: 'Weed all of it' });
+    });
+
+    it('the time of a job is told first, and set by saying so again', async () => {
+      await start([sampleIteration({ row: { tz: 'UTC' }, entries: [sampleEntry(3)] })]);
+      const p = await r.page();
+      await p.tap('[data-it-next="3"] [data-it-act="time"]');
+      p.type('#it-abc123-time-3', '2023-11-16T10:00');
+      r.panel.change('abc123', (d) => void (d.entries.find((e) => e.n === 3)!.notBefore = Date.UTC(2023, 10, 15, 9)));
+      await p.tap('[data-it-act="time-set"]');
+      expect(sent()).toBe(0);
+      expect(said('.it-noticebar')[0]).toMatch(/^Job 3 was given another time elsewhere: Tomorrow 09:00.*\. Press again to set yours\.$/);
+      expect(p.$<HTMLInputElement>('#it-abc123-time-3')!.value).toBe('2023-11-16T10:00');
+      await p.tap('[data-it-act="time-set"]');
+      expect(last('when')).toEqual({ op: 'when', item: 3, at: Date.UTC(2023, 10, 16, 10) });
+    });
   });
 });
 

@@ -2,6 +2,7 @@ import { addDisposableListener } from '../../base/dom.js';
 import { type Disposable, DisposableStore } from '../../base/lifecycle.js';
 import { getLocale, t as tr, type MessageKey } from '../../i18n/index.js';
 import { text } from '../../services/api.js';
+import { zonedParts } from '../schedules/describe.js';
 import type { SubtreeRunInfo, Topic, TopicAgeInfo } from './types.js';
 
 export const AGE_TICK_MS = 30000;
@@ -46,21 +47,20 @@ export function ageText(ms: number, done: boolean): string {
   return done ? tr('age.ago', { dur: d }) : d;
 }
 
-export function ageClock(at: number, now = new Date()): string {
-  const d = new Date(at);
-  const hm = `${d.getHours() < 10 ? '0' : ''}${d.getHours()}:${d.getMinutes() < 10 ? '0' : ''}${d.getMinutes()}`;
-  if (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  ) {
-    return hm;
-  }
-  const monthKey = MONTH_KEYS[d.getMonth()] ?? 'age.month0';
-  const mn = tr(monthKey);
-  if (getLocale() === 'zh-CN') return `${d.getFullYear() === now.getFullYear() ? '' : `${d.getFullYear()}年`}${mn}${d.getDate()}日 ${hm}`;
-  const day = `${mn.slice(0, 3)} ${d.getDate()}`;
-  return `${d.getFullYear() === now.getFullYear() ? day : `${day}, ${d.getFullYear()}`} ${hm}`;
+type OnTheWall = Pick<ReturnType<typeof zonedParts>, 'year' | 'month' | 'day' | 'hour' | 'minute'>;
+
+const localParts = (d: Date): OnTheWall => ({ year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), hour: d.getHours(), minute: d.getMinutes() });
+
+/** By the reader's own clock, or by that of the zone `tz`. */
+export function ageClock(at: number, now = new Date(), tz?: string): string {
+  const read = (d: Date): OnTheWall => (tz ? zonedParts(d.getTime(), tz) : localParts(d));
+  const [d, today] = [read(new Date(at)), read(now)];
+  const hm = `${d.hour < 10 ? '0' : ''}${d.hour}:${d.minute < 10 ? '0' : ''}${d.minute}`;
+  if (d.year === today.year && d.month === today.month && d.day === today.day) return hm;
+  const mn = tr(MONTH_KEYS[d.month - 1] ?? 'age.month0');
+  if (getLocale() === 'zh-CN') return `${d.year === today.year ? '' : `${d.year}年`}${mn}${d.day}日 ${hm}`;
+  const day = `${mn.slice(0, 3)} ${d.day}`;
+  return `${d.year === today.year ? day : `${day}, ${d.year}`} ${hm}`;
 }
 
 const childrenIndexCache = new WeakMap<readonly Topic[], { len: number; byParent: Map<string, Topic[]> }>();

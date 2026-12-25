@@ -177,11 +177,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   // The spec changes what the panel says, and reads what it was told, one JSON line at a time.
   process.stdin.on('data', (data) => {
     for (const line of String(data).split('\n').filter(Boolean)) {
-      const { asks, row, over, drop, records, begin, entry } = JSON.parse(line);
+      const { asks, routines, row, over, drop, records, begin, entry } = JSON.parse(line);
       page.panel.change('abc123', (d) => {
         // Jobs that were done meanwhile, from this number to that.
         for (let n = records?.from; n <= records?.to; n++) page.panel.older.get('abc123').unshift(whole(String(n), `Done ${n}`, Date.now(), 40));
         if (asks) d.asks = asks;
+        if (routines) d.routines = routines;
         if (row) Object.assign(d.row, row);
         if (entry) d.entries.push(sampleEntry(entry.n, entry));
         // One that was lined up is begun, in the place of the job in hand.

@@ -169,7 +169,7 @@ export type IterateLook =
   | { when: 'cron'; cron: string; max?: number }
   | { when: 'never' };
 
-/** `HH:MM` both, in the gateway's schedule zone. With `to` no later than `from` they end on the next day, and are those of the day they began. */
+/** `HH:MM` both, never the same, in the gateway's schedule zone. With `to` before `from` they end on the next day, and are those of the day they began. */
 export interface IterateHours {
   from: string;
   to: string;
@@ -177,8 +177,8 @@ export interface IterateHours {
   days?: number[];
 }
 
-/** A change of them, as the page sends it: what is emptied or `false` is taken away. */
-export type IterateSettingsChange = Partial<Omit<IterateSettings, 'afterAuto'>> & { afterAuto?: boolean };
+/** A change of them, as the page sends it: what is emptied, `false` or `null` is taken away. */
+export type IterateSettingsChange = Omit<Partial<IterateSettings>, 'afterAuto' | 'hours'> & { afterAuto?: boolean; hours?: IterateHours | null };
 
 export interface IterateRules {
   work?: string;
@@ -531,7 +531,7 @@ export interface Iteration extends Owed {
   items: number;
   routines?: IterateRoutine[];
   /** Of the times jobs are looked for at (`settings.look`): as with a routine. `full`: as many were queued as there should be. */
-  looks?: { since: number; last?: { planned: number; skipped?: 'missed' | 'paused' | 'full' } };
+  looks?: { since: number; last?: { planned: number; skipped?: 'missed' | 'paused' | 'full' | 'hours' } };
   /** When the main agent found its last jobs by itself. */
   found?: number[];
   askSeq: number;
@@ -560,9 +560,10 @@ export type RestWhy = 'none' | 'trouble' | 'fruitless' | 'quiet' | 'entry';
 
 /**
  * `hours`: not in the hours it works in. `look`: no jobs are looked for now, and with no time given not at all.
+ * `rough`: none are, but a sentence that was left as it was is taken up again then.
  * `turn` with a time and no role: the next job is not to be begun before that.
  */
-export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | RestWhy;
+export type WaitWhy = IterateStatus | 'machine' | 'turn' | 'busy' | 'retry' | 'quota' | 'hours' | 'look' | 'rough' | RestWhy;
 
 export interface NewIteration {
   id: string;
@@ -618,7 +619,7 @@ export function settingsWith(now: IterateSettings, change: IterateSettingsChange
   return {
     ...rest,
     ...(look && !(look.when === 'always' && look.perDay === undefined) ? { look } : {}),
-    ...hoursWith(hours),
+    ...(hours ? { hours: hoursWith(hours) } : {}),
     ...(own.length ? { paths: own } : {}),
     checks: checks.map((c) => c.trim()).filter(Boolean),
     ...(setup?.trim() ? { setup: setup.trim() } : {}),
@@ -627,13 +628,9 @@ export function settingsWith(now: IterateSettings, change: IterateSettingsChange
   };
 }
 
-/** Around the clock on every day is no hours at all, which is how a page takes them away. */
-function hoursWith(hours: IterateHours | undefined): Pick<IterateSettings, 'hours'> {
-  if (!hours) return {};
-  const { from, to } = hours;
-  const days = [...new Set(hours.days ?? [])].sort();
-  const some = days.length > 0 && days.length < 7;
-  return from === to && !some ? {} : { hours: { from, to, ...(some ? { days } : {}) } };
+function hoursWith({ from, to, days: on = [] }: IterateHours): IterateHours {
+  const days = [...new Set(on)].sort();
+  return { from, to, ...(days.length > 0 && days.length < 7 ? { days } : {}) };
 }
 
 // ── What is read of it ──

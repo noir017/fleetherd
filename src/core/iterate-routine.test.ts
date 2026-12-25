@@ -305,10 +305,49 @@ describe('jobs that are looked for', () => {
     l.picks(next('The footer', 1));
     expect([l.it.rest, l.it.found]).toEqual([undefined, undefined]);
     expect(l.steps()).toMatchObject({ line: { do: 'begin', n: 1 }, pick: WAIT_LOOK });
-    // Not again and again over what it could not write out, but when the person has said something.
-    const left = new Loop({ look: { when: 'never' } }).send({ type: 'add', text: 'x' }).picks(NONE);
-    expect(left.steps().pick).toEqual(WAIT_LOOK);
-    expect(left.after(MIN).send({ type: 'said', role: 'main', text: 'I mean the left one' }).after(HOUR).steps().pick).toEqual({ do: 'pick', may: { room: 0 } });
+  });
+
+  const MAY_NOT = [{ look: { when: 'never' } }, { look: { when: 'always', perDay: 1 } }, { look: { when: 'cron', cron: '0 9 * * 1', max: 3 } }] as const;
+
+  it.each(MAY_NOT)('or not: a sentence that was left as it was is taken up again, at the same intervals as ever, with %j', (settings) => {
+    const l = new Loop(settings).to('2026-01-05 09:00');
+    // What may be looked for is used up first, and that job over.
+    if (settings.look.when !== 'never') l.picks(next('a'), NONE).after(MIN).does(1);
+    l.after(MIN).send({ type: 'add', text: 'x' });
+    for (const ms of [...ITERATE.noneMs, ITERATE.noneMs.at(-1)!]) {
+      expect(l.steps().pick).toEqual({ do: 'pick', may: { room: 0 } });
+      l.picks(NONE);
+      expect(l.steps().pick).toEqual({ do: 'wait', why: 'rough', until: l.now + ms });
+      expect(waitNow(l.steps())).toEqual({ do: 'wait', why: 'rough', until: l.now + ms });
+      expect(l.after(ms - 1).steps().pick.do).toBe('wait');
+      l.after(1);
+    }
+    // Written out, there is nothing more to it.
+    l.picks(next('X', l.it.entries[0]!.n));
+    expect([l.it.rest, l.steps().pick]).toMatchObject([undefined, WAIT_LOOK]);
+  });
+
+  it.each(MAY_NOT)('or not: a sentence nobody could write out is not given up, with %j', (settings) => {
+    const l = new Loop(settings).to('2026-01-05 09:00');
+    if (settings.look.when !== 'never') l.picks(next('a'), NONE).after(MIN).does(1);
+    l.after(MIN).send({ type: 'add', text: 'x' }, { type: 'pick', may: { room: 0 } });
+    for (let i = 0; i <= ITERATE.retryMs.length; i++) l.send({ type: 'trouble', gen: l.it.pick!.gen, note: 'no' });
+    expect(l.steps().pick).toEqual({ do: 'wait', why: 'trouble', until: l.now + ITERATE.troubleRestMs });
+    expect(l.after(ITERATE.troubleRestMs).steps().pick).toEqual({ do: 'pick', may: { room: 0 } });
+  });
+
+  it('or not: what is asked about a sentence is waited for, and what the person says of it taken up as ever', () => {
+    const l = new Loop({ look: { when: 'never' } }).send({ type: 'add', text: 'x' }).picks({ kind: 'ask', question: 'Which one?' } as TakenHandIn);
+    expect(l.steps().pick).toEqual({ do: 'wait', why: 'rough', until: l.now + ITERATE.noneMs[0] });
+    expect(l.after(MIN).send({ type: 'said', role: 'main', text: 'The left one' }).steps().pick).toEqual({ do: 'pick', may: { room: 0 } });
+  });
+
+  it('or not: a sentence with its time is taken up again outside the hours too, and one without when they begin', () => {
+    const l = new Loop({ hours: { from: '09:00', to: '18:00' } }).to('2026-01-05 20:00').send({ type: 'add', text: 'x', at: at('2026-01-05 23:00') }).picks(NONE);
+    expect(l.steps().pick).toEqual({ do: 'wait', why: 'rough', until: l.now + ITERATE.noneMs[0] });
+    expect(l.after(ITERATE.noneMs[0]).steps().pick).toEqual({ do: 'pick', may: { room: 0 } });
+    delete l.it.entries[0]!.notBefore;
+    expect(l.steps().pick).toEqual({ do: 'wait', why: 'hours', until: at('2026-01-06 09:00') });
   });
 
   it('are once when the person asks for it, whatever is set, as many as are missing', () => {
@@ -403,9 +442,56 @@ describe('jobs that are looked for', () => {
     expect(l.after(HOUR).looks().it.looks!.last).toMatchObject({ skipped: 'missed' });
   });
 
-  it('are not found any more by a picking under way once the person says never', () => {
-    const l = new Loop().send({ type: 'settings', settings: { look: { when: 'never' } } });
-    expect(beyondRoom(l.it, next('a') as never)).toBe(true);
+  it('are not where the hours do not let them, and it says that it is for those', () => {
+    const l = new Loop({ look: { when: 'cron', cron: '0 18 * * *' }, hours: { from: '09:00', to: '18:00', days: [1, 2, 3, 4, 5] } });
+    for (const day of ['05', '06', '10']) {
+      l.to(`2026-01-${day} 18:00`).looks();
+      expect(l.it.looks!.last, day).toEqual({ planned: l.now, skipped: 'hours' });
+      expect(l.steps().pick.do).toBe('wait');
+    }
+    // Also where the gateway was away then, but what was in a pause is said to have been.
+    expect(l.to('2026-01-11 23:00').looks().it.looks!.last).toEqual({ planned: at('2026-01-11 18:00'), skipped: 'hours' });
+    expect(l.send({ type: 'pause' }).to('2026-01-12 18:00').looks().it.looks!.last).toEqual({ planned: l.now, skipped: 'paused' });
+    // Those that begin within the hour are waited for.
+    const early = new Loop({ look: { when: 'cron', cron: '30 8 * * *' }, hours: { from: '09:00', to: '18:00' } }).to('2026-01-05 08:30').looks();
+    expect([early.it.looks?.last, early.steps().pick]).toEqual([undefined, { do: 'wait', why: 'hours', until: at('2026-01-05 09:00') }]);
+    expect(early.to('2026-01-05 09:00').looks().steps().pick).toEqual({ do: 'pick', may: { room: 3, look: at('2026-01-05 08:30') } });
+  });
+
+  describe('by a picking under way are as many as is set meanwhile', () => {
+    const under = (settings: Partial<IterateSettings>, ...found: string[]): Loop => {
+      const l = new Loop(settings).to('2026-01-05 09:00');
+      const { pick } = l.steps();
+      l.send({ type: 'pick', ...(pick.do === 'pick' && pick.may ? { may: pick.may } : {}) });
+      return l.send(...found.map((w) => ({ type: 'handIn' as const, hand: next(w) })));
+    };
+    const set = (l: Loop, look: IterateSettings['look']) => l.send({ type: 'settings', settings: { look }, tz: TZ }).it.pick!.room;
+    const NOW = { when: 'always' } as const;
+
+    it.each<[string, Loop, IterateSettings['look'], number | undefined]>([
+      ['none', under({}), { when: 'never' }, 0],
+      ['so many a day', under({}), { when: 'always', perDay: 1 }, 1],
+      ['so many a day, of which it found some', under({}, 'a'), { when: 'always', perDay: 3 }, 2],
+      ['fewer a day than it found', under({}, 'a', 'b'), { when: 'always', perDay: 1 }, 0],
+      ['more a day', under({ look: { ...NOW, perDay: 1 } }, 'a'), { when: 'always', perDay: 3 }, 2],
+      ['any number again', under({ look: { ...NOW, perDay: 1 } }, 'a'), NOW, undefined],
+      ['those of a time that has not come', under({}), { when: 'cron', cron: '0 12 * * *' }, 0],
+      ['more at its time', under({ look: { when: 'cron', cron: '0 9 * * *', max: 1 } }, 'a'), { when: 'cron', cron: '0 9 * * *', max: 4 }, 3],
+    ])('%s', (_what, l, look, room) => {
+      expect(set(l, look)).toBe(room);
+      expect(beyondRoom(l.it, next('one more') as never)).toBe(room === 0);
+    });
+
+    it('and not others with a change of something else', () => {
+      const asked = new Loop({ look: { when: 'never' } }).send({ type: 'go' });
+      expect(asked.send({ type: 'settings', settings: { quotaFloor: 5, look: { when: 'never' } }, tz: TZ }).it.pick!.room).toBe(3);
+    });
+
+    it('with the day the person has, not that of the machine', () => {
+      const l = under({}, 'a').to('2026-01-06 07:00');
+      expect(l.now).toBeLessThan(Date.UTC(2026, 0, 6));
+      expect(set(l, { when: 'always', perDay: 1 })).toBe(1);
+    });
   });
 
   it('puts the main agent in the project where none is picked at the start, for the person to talk with', () => {

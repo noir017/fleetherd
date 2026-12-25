@@ -42,9 +42,9 @@ export function renderAfterStep(rec: Pick<IterateRecord, 'key' | 'outcome' | 'af
   const time = going
     ? going.ran === undefined
       ? tr('iterate.after.stepOwed')
-      : spanText({ at: going.ran }, { now, waits: true })
+      : spanText({ at: going.ran }, { now, waits: true, tz: row.tz })
     : rec.after
-      ? spanText(rec.after, { now, waits: false })
+      ? spanText(rec.after, { now, waits: false, tz: row.tz })
       : tr('iterate.after.stepNone');
   return html`<li class=${ok === undefined ? '' : ok ? 'is-ok' : 'is-bad'} data-it-step="after">
     <div class="it-step-head">

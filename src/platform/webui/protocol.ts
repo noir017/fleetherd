@@ -583,8 +583,8 @@ const IterateSettingsFields = z
       z.object({ when: z.literal('cron'), cron: IterateCron, max: z.number().int().min(1).max(20).optional() }).strict(),
       z.object({ when: z.literal('never') }).strict(),
     ]),
-    /** Around the clock on every day takes them away. */
-    hours: z.object({ from: ClockTime, to: ClockTime, days: z.array(z.number().int().min(0).max(6)).max(7).optional() }).strict(),
+    /** `null` takes them away. */
+    hours: z.object({ from: ClockTime, to: ClockTime, days: z.array(z.number().int().min(0).max(6)).max(7).optional() }).strict().nullable(),
     /** Empty takes it away. */
     after: z.string().max(4000),
     afterAuto: z.boolean(),

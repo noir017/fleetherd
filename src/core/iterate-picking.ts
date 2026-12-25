@@ -139,11 +139,15 @@ function outcomeOf(how: 'done' | 'skipped' | 'trouble', jobs: readonly number[])
 
 const keyOf = (n: number): string => `r${n}`;
 
-/** The next one is not before the next time that is set for it, nor, where nobody may look for more now, for want of having found any. */
+/**
+ * The next one is not before the next time that is set for it. Where more may be looked for, or a sentence is left as
+ * it was, it is not at once either for want of having got anywhere.
+ */
 function nextAfter(d: Draft, { look, room }: Picking, found: boolean, enough: boolean): void {
   const { it } = d;
   if (look !== undefined) it.looks = { since: it.looks?.since ?? it.createdAt, last: { planned: look } };
-  if (byItself(it) && room !== 0) restAfter(d, found, enough);
+  const looks = byItself(it) && room !== 0;
+  if (looks || it.entries.some((e) => e.state === 'rough')) restAfter(d, found, enough || (!looks && !found));
 }
 
 /** `enough`: nothing queued, or nothing more to be found. It is not looked for again at once then. */

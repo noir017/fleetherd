@@ -51,7 +51,7 @@ import { cameIn, clip, filesKept, kept, withAdded, type JobStep } from './iterat
 import { dropRoutine, fromNow, setRoutine, takeDue, type DueNow } from './iterate-routine.js';
 import { joined, oneLine } from './iterate-text.js';
 import { addUp, meterTurn, NO_TURNS, type JobSpent, type Tally } from './iterate-usage.js';
-import { roomFor } from './iterate-when.js';
+import { roomFor, roomLeft } from './iterate-when.js';
 import { failureLine, replyLine } from './topic-stage.js';
 
 /**
@@ -104,7 +104,8 @@ export type IterateEvent =
   /** To right before another; `null` for the end. */
   | { type: 'move'; n: number; before: number | null }
   | { type: 'cross'; n: number; reason?: string }
-  | { type: 'settings'; name?: string; settings?: IterateSettingsChange; roles?: Partial<Record<Role, RoleChoice>> }
+  /** `tz`: the zone the day is counted in; UTC without one. */
+  | { type: 'settings'; name?: string; settings?: IterateSettingsChange; roles?: Partial<Record<Role, RoleChoice>>; tz?: string }
   /** Their command for once work is in, once more: the last run did not go through. */
   | { type: 'after' }
   /** `over`: said in the topic of a job that nobody works on any more. */
@@ -301,12 +302,16 @@ const ON: Handlers = {
   },
   settings: (d, ev) => {
     if (ev.name) d.it.name = ev.name;
-    const was = cronOf(d.it);
+    const [was, looked] = [cronOf(d.it), JSON.stringify(d.it.settings.look)];
     d.it.settings = settingsWith(d.it.settings, ev.settings);
     const cron = cronOf(d.it);
     if (cron === undefined) delete d.it.looks;
     else if (cron !== was) d.it.looks = { since: d.now };
-    if (d.it.pick && d.it.settings.look?.when === 'never') d.it.pick.room = 0;
+    if (d.it.pick && JSON.stringify(d.it.settings.look) !== looked) {
+      const { room: _room, ...pick } = d.it.pick;
+      const room = roomLeft(d.it, ev.tz ?? 'UTC', d.now);
+      d.it.pick = { ...pick, ...(room !== undefined ? { room } : {}) };
+    }
     if (!d.it.settings.after && d.it.after?.ran === undefined) delete d.it.after;
     d.it.roles = { ...d.it.roles, ...ev.roles };
   },

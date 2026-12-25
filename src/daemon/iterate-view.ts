@@ -4,7 +4,7 @@ import { localeOf } from '../core/i18n/index.js';
 import type { EntryState } from '../core/iterate-list.js';
 import { totalUsageLines } from '../core/iterate-usage.js';
 import { jobOf, lineOf, phaseOf, placeOf, roleAt, ROLES, topicIds, waitingItems, type IterateRecord, type Iteration } from '../core/iterate.js';
-import { waitNow, type Step, type Steps } from '../core/iterate-due.js';
+import { toPick, waitNow, type Step, type Steps } from '../core/iterate-due.js';
 import { formatDay, zonedToEpoch } from '../core/schedule.js';
 import type { IterateListResult, IterateRow, IterateShowResult } from '../ipc/protocol.js';
 import type { PlatformAdapter } from '../platform/adapter.js';
@@ -61,6 +61,8 @@ export function rowOf(source: IterateSource, it: Iteration): IteratePanelRow {
     ...pickOf(it, (a) => tree?.hasThread(a) !== false),
     ...(it.after ? { after: it.after } : {}),
     counts: { candidate: count('candidate'), rough: count('rough'), queued: count('queued'), doing: count('doing'), waiting: count('waiting'), doneToday: doneToday(source, it) },
+    ...(it.status === 'running' && !it.pick && toPick(it) ? { canPick: true as const } : {}),
+    tz: source.deps.tz,
   };
 }
 

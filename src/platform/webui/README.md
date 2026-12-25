@@ -1568,19 +1568,24 @@ not, and a line shows where it would go: nothing in the page moves under the poi
 there is no line, it stays where it was. Without a mouse, or on a narrow
 page, there are buttons instead of the grip.
 
-**Every time on the page is in the zone of the gateway's schedules** (`IteratePanelDetail.tz`), said as the tasks' page
-says it and with the zone named where the reader's is another (`features/iterate/when.ts`, over
-`schedules/describe.ts`). What a date field holds becomes a moment here (`momentOf`), since `at` is sent as one. The strip and the topic rows
-know no zone and stay with the reader's clock, as for every other wait.
+**Every time of an iteration is in the zone of the gateway's schedules** (`IteratePanelRow.tz`), on its page, the strip and the
+topic rows, and that zone is named where the reader's is another. What is chosen or planned is said as the tasks' page says it
+(`features/iterate/when.ts`, over `schedules/describe.ts`), a wait and a record as before (`iterateTime`, `ageClock`), since
+the page script has none of the `sched.` strings. What a date field holds becomes a moment here (`momentOf`), since `at` is sent as one.
 
 **A routine's own id is `routine` in a request**, where `id` is the iteration's as everywhere: `store.ts` and
 `iterate-routes.ts` (`opOf`) turn one into the other. It is written in the box a job is added in, or in its row, and what is
 typed there is kept like anything else that is (`IterateList.unsent`).
 
+**The button to look for jobs at once is the daemon's to offer** (`IteratePanelRow.canPick`): how many are enough is in the
+settings, and what `go` would find to do is `toPick`'s to say.
+
 **The settings carry no version**, so the page reads the iteration again right before it saves them, and asks when
 they are not what the form was filled in with. *Keep mine* then changes only what was changed there
 (`form.ts` `mergedSettings`). When that reading fails nothing is saved: the form would go over whatever it could not
-see. It is a check before the write, not a lock.
+see. It is a check before the write, not a lock. A routine is saved the same way (`list.ts` `_saveRoutine`,
+`mergedRoutine`), is switched on or off as it is by then, and another time for a job is told before it is written over
+(`_time`).
 
 **A reading that failed is not an answer to anything the person did.** The page reads by itself all the time, and a
 gateway that restarts fails one. So it is kept apart (`editor.ts` `_unread`) and goes with the next that gets through,

@@ -1161,7 +1161,9 @@ there is, and the look around once a minute finds what it missed. What has come 
 done (`takeDue`), a routine's job with it in one `reduce`, so a gateway that is killed there neither loses one nor does it
 twice. A picking that is for a time (`Picking.look`) has dealt with that only once it is over: when nobody could pick,
 it is due again within the hour. Where jobs are not picked at the start, the main topic is put in the project by itself
-(`seat`), for the person to talk there; it holds up nothing and is tried again each minute.
+(`seat`), for the person to talk there; it holds up nothing and is tried again each minute. Hours that end when they begin,
+and times to look for jobs of which none is within the hours, are refused when they are set, whichever of the two is
+set last (`timesProblem`). A change of the limit counts for the picking under way too (`roomLeft`).
 
 | while it is | jobs looked for at a time | a job with its time | a routine |
 |---|---|---|---|
@@ -1173,7 +1175,7 @@ it is due again within the hour. Where jobs are not picked at the start, the mai
 | at 20 jobs that wait for the person | as ever, for what lands by itself alone | done | done |
 | at 25 | paused, as above | as above | as above |
 | slowed down after jobs that came to nothing | all the same, but what it queues waits | done | done, and `unneeded` counts for nothing |
-| outside its hours | once they begin, if that is within the hour; else `missed` | written out and done | done |
+| outside its hours | once they begin, if that is within the hour; else skipped within a minute, noted as `hours` | written out and done | done |
 
 **What the person wants of every job and of every check** (`settings.rules`) stands in the first message of each
 conversation, wherever one begins: a rework in a new one, or one that lost its conversation. A message into a conversation

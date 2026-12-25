@@ -895,6 +895,10 @@ export interface IteratePanelRow {
   counts: IteratePanelCounts;
   /** The person's command for once work is in, while it runs (`ran`) or is still to. */
   after?: Iteration['after'];
+  /** A picking the person asks for now would have something to do, whatever limits the ones that come by themselves. */
+  canPick?: true;
+  /** The zone every time of the iteration is in, that of the gateway's schedules. */
+  tz: string;
 }
 
 export interface IteratePanelLine {
@@ -994,8 +998,6 @@ export interface IteratePanelDetail {
   routines: Array<IterateRoutine & { next?: number }>;
   /** Of the times jobs are looked for at: what came of the last one that is dealt with, and which is the next. */
   looks?: Pick<NonNullable<Iteration['looks']>, 'last'> & { next?: number };
-  /** The zone every time here is in, that of the gateway's schedules. */
-  tz: string;
   asks: IterateAsk[];
   recent: IterateRecord[];
   /** Absent until a turn was counted, for one from before that was done. */
