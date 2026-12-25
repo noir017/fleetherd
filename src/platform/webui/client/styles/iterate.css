@@ -424,7 +424,7 @@ button.it-rec-head:focus-visible{outline:1px solid var(--fh-accent);outline-offs
   .it-editor .it-when-row .skill-field{min-height:44px;font-size:var(--fh-fs-lg)}
   .it-editor .it-when-row .it-when-at{flex:1 1 100%}
   .it-days{flex:1 1 100%;gap:6px}
-  .it-when-hours>.fh-switch,.it-routine-form .it-field{min-height:44px}
+  .it-when-hours>.fh-switch,.it-routine-form :is(.it-field,.skill-field){min-height:44px}
   .it-day{flex:1;min-width:0;height:44px;padding:0;border-radius:10px;font-size:var(--fh-fs-sm)}
   .it-form :is(.skill-field,.launch-choice-change){min-height:44px}
   .it-form .it-rest .fh-fld{padding:0;border:0;background:none}
