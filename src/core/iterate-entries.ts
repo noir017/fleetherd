@@ -1,5 +1,5 @@
 import { inOrder, type EntrySource } from './iterate-list.js';
-import { briefOf, kept } from './iterate-record.js';
+import { briefOf, cameIn, kept } from './iterate-record.js';
 import { titleOf } from './iterate-text.js';
 import { askedOf, ITERATE, type IterateEntry, type IterateRecord, type Iteration, type JobText } from './iterate.js';
 
@@ -61,12 +61,13 @@ export interface Brought {
 
 /**
  * What a scheduled task brings, to be written out: one entry, the latest, as long as nobody has done anything about it
- * (`onlyLatest`). The same text again is no news, and no entry. Under a number whoever picks may have been told of
- * (`tellList`) the text never changes: what they write out of the old one is not taken for this one.
+ * (`onlyLatest`). The same text again is no news, and no entry. While jobs are picked the text under a number never
+ * changes, nor that of one whoever picked was told of: they can look the list up at any time, and what they write out of
+ * the old text would be taken for this one.
  */
 export function bringEntry(d: Draft, { task, name, at, text }: Brought): void {
   const before = d.it.entries.filter((e) => e.task === task && e.state === 'rough');
-  const entry = before.find((e) => e.words === text) ?? before.find((e) => !e.placed && e.n > d.it.round.items) ?? addEntry(d, { source: 'schedule', words: text });
+  const entry = before.find((e) => e.words === text) ?? before.find((e) => !d.it.pick && !e.placed && e.n > d.it.round.items) ?? addEntry(d, { source: 'schedule', words: text });
   // The latest whatever the clock says: it may have been put back.
   const latest = Math.max(at, ...before.filter((e) => e !== entry).map((e) => e.at + 1));
   Object.assign(entry, { task, at: latest, words: text, title: titleOf(name) || titleOf(text) });
@@ -103,13 +104,6 @@ export function fillEntry(d: Draft, n: number, job: JobText, pickedIn?: string):
   return true;
 }
 
-/** A result has the name of its task, and so will the next one: what is not to be done is what this one says, below what is said about it. */
-function ruledOut(e: IterateEntry): string {
-  if (e.task === undefined || e.state !== 'rough') return e.title;
-  const lines = (e.words ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
-  return titleOf(`${e.title}: ${lines.find((l) => !/^\[.*\]$/.test(l)) ?? lines[0] ?? ''}`);
-}
-
 /** Off the list before anybody began it, and on record as not to be done. */
 export function crossEntry(d: Draft, n: number, why: string | undefined): boolean {
   const entry = openOne(d.it, n);
@@ -119,9 +113,9 @@ export function crossEntry(d: Draft, n: number, why: string | undefined): boolea
     key: String(n),
     at: d.now,
     outcome: 'declined',
-    title: ruledOut(entry),
+    title: entry.title,
     ...kept('note', why),
-    ...(entry.words ? { words: entry.words } : {}),
+    ...cameIn(entry),
     ...(entry.what === undefined ? {} : { asked: askedOf(entry) }),
     ...(entry.pickedIn ? { topics: { pick: entry.pickedIn } } : {}),
     ...(entry.picked ? { picked: entry.picked } : {}),

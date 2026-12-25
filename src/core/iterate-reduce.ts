@@ -44,7 +44,7 @@ import { toPick } from './iterate-due.js';
 import { addEntry, addNotes, bringEntry, crossEntry, log, moveEntry, ruleOut, tellList, type Brought, type Draft as ListDraft } from './iterate-entries.js';
 import { byAgent } from './iterate-list.js';
 import { endPicking, leavePicking, openPicking, spentPicking, takePicked } from './iterate-picking.js';
-import { clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
+import { cameIn, clip, filesKept, kept, withAdded, type JobStep } from './iterate-record.js';
 import { joined, oneLine } from './iterate-text.js';
 import { addUp, meterTurn, NO_TURNS, type JobSpent, type Tally } from './iterate-usage.js';
 import { failureLine, replyLine } from './topic-stage.js';
@@ -1101,7 +1101,7 @@ function record(d: Draft, item: IterateEntry, outcome: Outcome, note?: string, l
     outcome,
     title: item.title,
     ...kept('note', note),
-    ...(item.words ? { words: item.words } : {}),
+    ...cameIn(item),
     asked: { ...askedOf(item), ...(added ? { added } : {}), ...(addedMore ? { addedMore } : {}) },
     ...(item.commit ? { commit: item.commit, ...filesKept(item.files) } : {}),
     ...(landed ? { landed } : {}),

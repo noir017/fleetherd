@@ -419,8 +419,9 @@ of them.
   languages). A change that is meant to alter a message changes its hash.
 - **What the picking agent is shown has an end** (`iterate-list-text.ts` `ALL_WORDS_CHARS`): the person's words
   first, and of what does not fit the beginning and the command that prints the rest.
-- **What a scheduled task sent is said to be that wherever an agent reads it** (`iterate-list-text.ts`): whole, it is in a
-  block nothing in it can close (`code-fence.ts` `fenced`), and in part on one line in quotes.
+- **What a scheduled task sent is said to be that wherever an agent reads it** (`iterate-messages.ts`, for the list and the
+  records alike): whole, it is in a block nothing in it can close (`sentWhole`), and in part on one line in quotes
+  (`sentPart`). None of it is ever in a title: titles are printed as they are.
 - **The order of the list is worked out, not stored** (`iterate-list.ts` `inOrder`), from whose an entry is, when
   it is due and which ones the person moved. Neither is what one waits for (`waitOf`): a wait that is stored is
   wrong the moment the other job is taken. `nextUp` hands out and `waitOf` tells by the same facts (`iterate-due.ts`

@@ -79,6 +79,8 @@ const UNREAD_MS = 5 * 60_000;
 const MAX_STEPS = 40;
 /** How long a deletion waits for the turns it stopped to unwind. */
 const UNWIND_MS = 10_000;
+/** So many texts with a command in them are remembered. */
+const COMMANDING = 20;
 
 /** The status page of before may be as long as anybody made it: all of it is kept. */
 const OLD_PAGE_BYTES = 4 * 1024 * 1024;
@@ -180,6 +182,8 @@ export class IterateService {
   private readonly landing = new Set<string>();
   /** The accepted job that did not get through, how often, and when it is tried again. */
   private readonly landTries = new Map<string, { n: number; fails: number; at: number }>();
+  /** By iteration, what scheduled tasks sent that has a command in it, the last few: an agent may show one it read when the next has taken its place. */
+  private readonly commanding = new Map<string, string[]>();
   private readonly removing = new Set<string>();
   /** Iterations whose main topic is just being cleared. */
   private readonly clearing = new Set<string>();
@@ -445,6 +449,7 @@ export class IterateService {
   bring(id: string, from: Brought): 'added' | 'updated' | 'gone' {
     const was = this.deps.store.get(id);
     if (!was || was.status === 'ended') return 'gone';
+    if (/\biterate\b/i.test(from.text)) this.commanding.set(id, [...(this.commanding.get(id) ?? []).filter((text) => text !== from.text), from.text].slice(-COMMANDING));
     const it = this.dispatch(id, { type: 'bring', ...from }) ?? was;
     this.poke(id);
     return it.entries.length > was.entries.length ? 'added' : 'updated';
@@ -773,13 +778,19 @@ export class IterateService {
   private async takeBlocks(it: Iteration, desk: Desk, reply: string | undefined, seen: Seen, end: TurnEndFact): Promise<Blocks> {
     if (!reply || end.kind === 'stopped') return {};
     const broke = end.kind === 'failed';
-    const { page, rest } = pageBlock(reply, desk === 'main' && it.status !== 'draft');
+    const { page, rest } = pageBlock(withoutSent(reply, this.sentTo(it)), desk === 'main' && it.status !== 'draft');
     const writes = desk === 'main' || desk === 'pick' ? desk : undefined;
     const out: Blocks = page && writes && !seen.paged && (page.closed || !broke) ? await this.takePage(it.id, page.body, writes) : {};
     // Kept with what was seen of this turn: its end can be looked at more than once.
     if (out.paged) seen.paged = true;
     if (desk === 'pick' || (desk === 'main' && it.status !== 'draft')) return { ...out, ...(await this.takeAll(it, desk, rest, broke, seen)) };
     return seen.handed ? out : { ...out, refused: await this.takeBlock(it, desk, rest, broke) };
+  }
+
+  /** All that scheduled tasks sent and an agent of this one can have read: on the list, on record, or neither any more. */
+  private sentTo(it: Iteration): string[] {
+    const known = [...it.entries, ...this.deps.store.records(it.id)].flatMap((e) => (e.task !== undefined && e.words ? [e.words] : []));
+    return [...new Set([...known, ...(this.commanding.get(it.id) ?? [])])];
   }
 
   private async takePage(id: string, text: string, by: 'main' | 'pick'): Promise<Blocks> {
@@ -795,8 +806,7 @@ export class IterateService {
    */
   private async takeAll(it: Iteration, desk: 'main' | 'pick', reply: string, broke: boolean, seen: Seen): Promise<Pick<Blocks, 'took' | 'wrong'>> {
     const chat = desk === 'main';
-    const sent = it.entries.flatMap((e) => (e.source === 'schedule' && e.words ? [e.words] : []));
-    const { hands, wrong, shown = [] } = handInBlocks(withoutSent(reply, sent), localeOf(this.deps.config), broke, chat);
+    const { hands, wrong, shown = [] } = handInBlocks(reply, localeOf(this.deps.config), broke, chat);
     const did = (hand: HandIn): boolean =>
       (seen.handed ?? []).some((h) => sameDeed(h, hand)) || repeats(this.deps.store.get(it.id) ?? it, hand, this.deps.store.records(it.id), !chat);
     const took: string[] = [];
@@ -1490,6 +1500,7 @@ export class IterateService {
     this.pumps.delete(it.id);
     this.copies.delete(it.id);
     this.landTries.delete(it.id);
+    this.commanding.delete(it.id);
     // Off the record first: a topic that goes is then nobody's, and nothing is opened in its place.
     this.deps.store.remove(it.id);
     this.topics.drop(it.id);

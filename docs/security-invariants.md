@@ -165,8 +165,9 @@ keeps it that narrow:
   no reverse command, tool or external call, `buildTask` and `editTask` do not know it, and it is set by
   `ScheduleService.addFromPanel` and `editFromPanel` alone. From then on nobody but a person changes what the task runs
   (`assertMayChangeWork`), or an agent could put its own words on the list through a task the person trusted. What it
-  brought is quoted to whoever picks as data, in a fence that nothing in it closes, and a hand-in inside it that a reply
-  only shows is not taken (`withoutSent`). The small things a check names go on the list as
+  brought is quoted as data wherever an agent reads it, on the list, in a message and in the record of what was crossed off
+  or done (`IterateRecord.task`): in a fence that nothing in it closes, or in part on one line in quotes. A hand-in or a
+  page inside it that a reply only shows is not taken (`withoutSent`), also when the list has the next result already. The small things a check names go on the list as
   candidates, which nobody works on until one is picked and written out. Nothing is moved or crossed off once it is begun. A pause
   only stops what they started, so there is no command that goes on again. Starting, going on, taking a job or
   turning it down, the settings, clearing, ending and deleting are refused by name (`refuse.persons`): the agent is told

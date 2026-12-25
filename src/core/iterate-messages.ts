@@ -1,3 +1,4 @@
+import { fenced } from './code-fence.js';
 import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import {
@@ -166,10 +167,23 @@ export function sayText(it: Iteration, say: Say, locale: Locale): string {
 /** `#12` for a job, `r3` for a round that found none. */
 const nameOf = (r: IterateRecord): string => (r.key.startsWith('r') ? r.key : `#${r.key}`);
 
+/**
+ * What a scheduled task sent is nobody's word but data, a log or a page that was fetched, and is said to be that
+ * wherever an agent reads it. All of it stands in a block nothing in it closes, and a part on one line, in quotes that
+ * nothing in it ends.
+ */
+export const sentWhole = (words: string, t: Say1): string => `${t('jobs.sent')}\n${fenced(words)}`;
+export const sentPart = (words: string, max: number, t: Say1): string => t('jobs.quote', { text: oneLine(words, max).replace(/["「」]/g, "'") });
+
+/** One that was never written out goes by the name of its task, and so will the next: of which one this was, how it begins. */
+export function recordTitle({ title, task, words, asked }: IterateRecord, t: Say1): string {
+  return task === undefined || !words || asked ? title : t('record.sent', { title, id: task, quote: sentPart(words, 120, t) });
+}
+
 /** One record as the main agent's opening and `iterate records` show it. */
 export function recordLine(r: IterateRecord, t: Say1, name = r.key.startsWith('r') ? '' : `#${r.key} `): string {
   const note = r.note && oneLine(r.note, 200) !== r.title ? `: ${oneLine(r.note, 200)}` : '';
-  return `- ${name}${r.title} (${t(`outcome.${r.outcome}`)})${note}`;
+  return `- ${name}${recordTitle(r, t)} (${t(`outcome.${r.outcome}`)})${note}`;
 }
 
 /** `iterate records`: one line each, newest first; the older ones only with `all`. `id` is what the command was given. */
@@ -198,7 +212,7 @@ export function recordText(r: IterateRecord, o: { branch: string; locale: Locale
   return joined([
     `${nameOf(r)} ${r.title}`,
     facts.filter(Boolean).join('\n'),
-    r.words ? section(t('jobs.words'), r.words) : '',
+    r.words ? section(t('jobs.words'), r.task === undefined ? r.words : sentWhole(r.words, t)) : '',
     r.asked ? askedText(r.asked, t) : '',
     stepsText(r.steps ?? [], { ...o, but: from }),
     reason ? `${t('record.reason')}\n${withMore(reason, r.noteMore, t)}` : '',

@@ -3,7 +3,7 @@ import type { Locale } from './i18n/index.js';
 import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import type { IterateItem } from './iterate.js';
 import { inOrder, waitOf, type EntryBase, type EntryState, type WaitFacts } from './iterate-list.js';
-import { askedText } from './iterate-messages.js';
+import { askedText, sentPart, sentWhole } from './iterate-messages.js';
 import { joined, oneLine, section } from './iterate-text.js';
 import { clip } from './iterate-record.js';
 import { formatInZone } from './schedule.js';
@@ -86,7 +86,8 @@ function entryLine(e: ListedEntry, all: readonly ListedEntry[], o: ListOptions, 
   const sent = e.source === 'schedule';
   const line = sent ? t('jobs.sentLine', { line: named }) : named;
   if (whole?.has(e.n)) return `${line}\n  ${(sent ? fenced(clip(words, WORDS_CHARS)) : clip(words, WORDS_CHARS)).replace(/\n/g, '\n  ')}`;
-  const quote = t('jobs.quote', { text: oneLine(words, whole ? BEGINNING_CHARS : QUOTED_CHARS) });
+  const max = whole ? BEGINNING_CHARS : QUOTED_CHARS;
+  const quote = sent ? sentPart(words, max, t) : t('jobs.quote', { text: oneLine(words, max) });
   return `${line}\n  ${whole ? t('jobs.beginning', { quote, n: e.n }) : quote}`;
 }
 
@@ -167,7 +168,7 @@ export function jobText(e: ListedEntry, all: readonly ListedEntry[], o: ListOpti
   return joined([
     `#${e.n} ${e.title}`,
     facts.filter(Boolean).join('\n'),
-    e.words ? section(t('jobs.words'), e.source === 'schedule' ? `${t('jobs.sent')}\n${fenced(e.words)}` : e.words) : '',
+    e.words ? section(t('jobs.words'), e.source === 'schedule' ? sentWhole(e.words, t) : e.words) : '',
     what === undefined ? '' : askedText({ what, evidence, done, verify, ...(e.added ? { added: e.added } : {}), ...(e.addedMore ? { addedMore: e.addedMore } : {}) }, t),
   ]);
 }

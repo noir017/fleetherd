@@ -3,7 +3,7 @@ import { tIterate, type IterateMessageKey } from './i18n/iterate.js';
 import { ITERATE, onlyUnshelved, ownPaths, waitingItems, type IterateAsk, type IterateRecord, type IterateWord, type Iteration } from './iterate.js';
 import { STOCK } from './iterate-list.js';
 import { listSections, type ListedEntry, type ListOptions } from './iterate-list-text.js';
-import { recordLine, unseenPage, wordLines } from './iterate-messages.js';
+import { recordLine, recordTitle, unseenPage, wordLines } from './iterate-messages.js';
 import { joined, oneLine, section } from './iterate-text.js';
 
 /**
@@ -29,7 +29,7 @@ export interface PickContext extends Omit<ListOptions, 'id'> {
   entries: readonly ListedEntry[];
   /** What is over, the latest last, without what was declined. */
   records: readonly IterateRecord[];
-  /** The titles of what is not to be done, the latest last. */
+  /** What is not to be done, a line each, the latest last. */
   declined: readonly string[];
   asks: readonly IterateAsk[];
   /** So many finished jobs wait that only what goes in by itself is picked: documentation, and these paths. */
@@ -55,7 +55,7 @@ export function pickContext(it: Iteration, o: Pick<ListOptions, 'facts' | 'local
     entries: it.entries,
     // What waits for the person is on the list, and of a picking only where it looked in vain is news to the next.
     records: records.filter((r) => (r.key.startsWith('r') ? r.outcome === 'none' || (r.outcome === 'picked' && r.note) : r.outcome !== 'declined' && r.outcome !== 'waiting')),
-    declined: records.filter((r) => r.outcome === 'declined').map((r) => r.title),
+    declined: records.filter((r) => r.outcome === 'declined').map((r) => recordTitle(r, sayer({ locale: o.locale, branch: it.project.branch }))),
     asks: it.asks,
     ...(onlyUnshelved(it) ? { full: { count: waitingItems(it).length, paths: ownPaths(it) } } : {}),
     ...(it.settings.rules ? { fixed: true } : {}),

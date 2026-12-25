@@ -1021,13 +1021,16 @@ conflict and changes nothing. What an entry waits for is worked out for each rea
 declining the job in its way is all there is to do. A topic's row has only how many entries there are in each state: it
 goes out to every open page with every change, and the list itself is read when the row or ten seconds say so.
 
-**What a connected scheduled task brings** (`bring`) is one more rough entry, in the task's name, taken in every state but
-`ended`. While nobody did anything about the one before, it takes that one's place (`core/iterate-entries.ts`
-`bringEntry`): under the same number as long as nobody was told of that, and under a new one after, which is what has jobs
-picked for it. The same text again changes the time and nothing else, or a task that runs more often than a picking takes
-would have jobs picked without end. A picking under way keeps the one it was shown beside the latest, until it is over
-(`onlyLatest`). What it was shown is settled as its message is put together and not as that is `sent` (`tellList`,
-`deliver`): a result that comes between the two would else stand under a number whose old text it is about to write out.
+**What a connected scheduled task brings** (`bring`) is one more rough entry, in the task's name, taken in every state
+but `ended`. While nobody did anything about the one before, it takes that one's place (`core/iterate-entries.ts`
+`bringEntry`): under the same number as long as nobody was told of that, and under a new one after, which is what has
+jobs picked for it. While jobs are picked it is always a new one: whoever picks can look the list up in the middle of
+it, and what they write out by a number has to be of the text they read there. One that is gone is refused, and they
+are told to look again. The same text again changes the time and nothing else, or a task that runs more often than a
+picking takes would have jobs picked without end. A picking under way keeps the one it was shown beside the latest,
+until it is over (`onlyLatest`). What it was shown is settled as its message is put together and not as that is `sent`
+(`tellList`, `deliver`): a result that comes between the two would else stand under a number whose old text it is
+about to write out.
 
 **What the person wants of every job and of every check** (`settings.rules`) stands in the first message of each
 conversation, wherever one begins: a rework in a new one, or one that lost its conversation. A message into a conversation

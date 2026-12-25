@@ -293,6 +293,8 @@ export interface IterateRecord extends JobSpent {
   noteMore?: number;
   /** What it came on the list in, as the person, a scheduled task or a check wrote it: the log alone has it. */
   words?: string;
+  /** The scheduled task that sent those. The log alone has it, too. */
+  task?: string;
   /** Absent on a record of a version that did not keep it, on one from the state, and on a job that was never written out. */
   asked?: AskedJob;
   steps?: JobStep[];

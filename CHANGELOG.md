@@ -16,9 +16,9 @@ All notable changes to this project are documented here. The format is based on
   names the task and opens it. When the iteration has ended or is deleted, the task goes on and its runs say that
   nothing was sent. Only you can connect a task, and only you can change what a connected one runs; agents see it in
   `schedule list` and `show`. If you go back to 3.117.0, the tasks run on but forget their iteration, also once you
-  are on this version again; and an iteration that has such a result on its list cannot be opened there. Its file
-  stays as it is, and it is back with this version. See [Scheduled
-  tasks](docs/scheduled-tasks.md#sending-the-results-to-an-iteration).
+  are on this version again; and an iteration that has such a result on its list cannot be opened there, nor does it
+  show one that was crossed off, or a job made of one, among what is done. The files stay as they are, and all of it
+  is back with this version. See [Scheduled tasks](docs/scheduled-tasks.md#sending-the-results-to-an-iteration).
 
 ## [3.117.0] - 2026-12-25
 
